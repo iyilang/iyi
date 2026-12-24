@@ -1,0 +1,227 @@
+# What the client has open and where the rest is (hosted lsp/server.cr, "Paths"): the buffers, the folders and their files,
+# and the two spellings of a file, the client's URI and the path the compiler knows it by.
+
+module compiler/lsp/workspace
+
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/lsp/text::{WireText}
+import compiler/lsp/wire::{WireRefusal}
+import compiler/mod/modfile::{ModErrors}
+import std/dir::{Dir}
+import std/file::{File}
+import std/uri::{URI}
+
+# A buffer of the client's.
+pub class OpenDocument
+  getter uri : String
+  getter path : String
+  getter text : String
+  property version : Int64 = 0_i64
+  # The last text of it that type-checked: what a question about a place is answered from while the buffer does not.
+  property clean : String? = nil
+
+  def initialize(@uri : String, @path : String, @text : String)
+    EntrySource.give(@path, @text)
+  end
+
+  def text=(text : String) : Nil
+    @text = text
+    EntrySource.give(@path, text)
+  end
+end
+
+# A file of the workspace.
+pub class WorkspaceFile
+  getter path : String
+  # Whether it is under a `lib` directory: a dependency's.
+  getter library : Bool
+
+  def initialize(@path : String, @library : Bool)
+  end
+end
+
+pub class Workspace
+  getter documents : Hash(String, OpenDocument) = Hash(String, OpenDocument).new
+  property roots : Array(String) = [] of String
+  # The lines of the files the request being answered has read.
+  @lines : Hash(String, Array(String)) = Hash(String, Array(String)).new
+
+  def initialize
+  end
+
+  # What was read of the disk for one request is not the next one's.
+  def forget_lines : Nil
+    @lines = Hash(String, Array(String)).new unless @lines.empty?
+  end
+
+  def open(uri : String, text : String, version : Int64) : OpenDocument
+    document = OpenDocument.new(uri, Workspace.path_of(uri), text)
+    document.version = version
+    if known = @documents[uri]?
+      document.clean = known.clean
+    end
+    @documents[uri] = document
+    document
+  end
+
+  def close(uri : String) : Nil
+    if document = @documents.delete(uri)
+      # The file may be open under another spelling of its name.
+      other = document_at(document.path)
+      other ? EntrySource.give(other.path, other.text) : EntrySource.withdraw(document.path)
+    end
+  end
+
+  def document_at(path : String) : OpenDocument?
+    @documents.each_value { |document| return document if Workspace.same_path?(document.path, path) }
+    nil
+  end
+
+  def self.same_path?(one : String, other : String) : Bool
+    {% if flag?(:win32) %}
+      Workspace.native(one).downcase == Workspace.native(other).downcase
+    {% else %}
+      one == other
+    {% end %}
+  end
+
+  # *path* with the host's separators.
+  def self.native(path : String) : String
+    {% if flag?(:win32) %}
+      path.tr("/", "\\")
+    {% else %}
+      path
+    {% end %}
+  end
+
+  # *path* with `/`, the way a module path is written.
+  def self.posix(path : String) : String
+    {% if flag?(:win32) %}
+      path.tr("\\", "/")
+    {% else %}
+      path
+    {% end %}
+  end
+
+  def self.path_of(uri : String) : String
+    named = uri.starts_with?("file://")
+    written = named ? uri[7, uri.bytesize - 7] : uri
+    path = URI.decode?(written) || written
+    {% if flag?(:win32) %}
+      if path.bytesize > 2 && path.starts_with?("/") && path[2] == ':'
+        path = path[1, path.bytesize - 1]
+      elsif named && !path.starts_with?("/") && !path.starts_with?("localhost/") && !(path.bytesize > 1 && path[1] == ':')
+        # The authority of a URI is a server, and its path a share's.
+        path = "//" + path
+      end
+      path = Workspace.native(path)
+    {% end %}
+    path
+  end
+
+  # The client's own URI for an open file, or the one RFC 8089 gives its path.
+  def uri_of(path : String) : String
+    if document = document_at(path)
+      return document.uri
+    end
+    {% if flag?(:win32) %}
+      posix = Workspace.posix(path)
+      return "file:///#{posix[0, 2]}#{URI.encode_path(posix[2, posix.bytesize - 2])}" if posix.bytesize > 1 && posix[1] == ':'
+      return "file:#{URI.encode_path(posix)}" if posix.starts_with?("//")
+      return "file://#{URI.encode_path(posix)}"
+    {% end %}
+    "file://#{URI.encode_path(path)}"
+  end
+
+  # The text the client means by *uri*: its buffer, or the disk's.
+  def text_of(uri : String) : String
+    if document = @documents[uri]?
+      return document.text
+    end
+    path = Workspace.path_of(uri)
+    WireRefusal.params("#{path}: Is a directory") if Dir.exists?(path)
+    WireRefusal.params("#{path}: No such file or directory") unless File.exists?(path)
+    read = File.read?(path)
+    WireRefusal.params(read.message) unless read.is_a?(String)
+    read
+  end
+
+  # The text of the file *path*, a buffer's first; nil when it cannot be read.
+  def text_at(path : String) : String?
+    if document = document_at(path)
+      return document.text
+    end
+    return nil unless File.file?(path)
+    read = File.read?(path)
+    read.is_a?(String) ? read : nil
+  end
+
+  def lines_at(path : String) : Array(String)
+    if known = @lines[path]?
+      return known
+    end
+    text = text_at(path)
+    lines = text ? text.lines : [] of String
+    @lines[path] = lines
+    lines
+  end
+
+  # Line *line* of a file, counted from 1; empty when there is none.
+  def line_at(path : String, line : Int32) : String
+    line < 1 ? "" : (lines_at(path)[line - 1]? || "")
+  end
+
+  # The `.iyi` files of every folder, one under two folders once, those of a `lib` directory with *libraries* alone. A
+  # directory whose name starts with `.` is not the project's, one that cannot be listed holds nothing, and a link to one is
+  # not followed. At most *limit* of a folder.
+  def files(libraries : Bool, limit : Int32 = 2000) : Array(WorkspaceFile)
+    found = [] of WorkspaceFile
+    seen = Set(String).new
+    @roots.each do |root|
+      met = [] of WorkspaceFile
+      walk(Workspace.native(root), false, libraries, limit, met)
+      met.each do |file|
+        key = file.path
+        {% if flag?(:win32) %}
+          key = key.downcase
+        {% end %}
+        next if seen.includes?(key)
+        seen.add(key)
+        found << file
+      end
+    end
+    found
+  end
+
+  private def walk(dir : String, library : Bool, libraries : Bool, limit : Int32, found : Array(WorkspaceFile)) : Nil
+    names = [] of String
+    return if ModErrors.caught { names = Dir.children(dir) }
+    names.sorted.each do |name|
+      return if found.size >= limit
+      next if name.starts_with?('.')
+      path = File.join(dir, name)
+      info = File.info?(path, false)
+      next if info.nil?
+      if info.directory?
+        next if name == "lib" && !libraries
+        walk(path, library || name == "lib", libraries, limit, found)
+      elsif name.ends_with?(".iyi") && File.file?(path)
+        found << WorkspaceFile.new(path, library)
+      end
+    end
+  end
+
+  # The open buffers and the workspace's own files, each by its path with its text; at most 200.
+  def entries : Array(Tuple(String, String))
+    found = [] of Tuple(String, String)
+    @documents.each_value { |document| found << {document.path, document.text} }
+    files(false).each do |file|
+      next if document_at(file.path)
+      if text = text_at(file.path)
+        found << {file.path, text}
+      end
+      break if found.size >= 200
+    end
+    found
+  end
+end

@@ -196,6 +196,18 @@ assert_equal("reduce?", it_red_opt.reduce? { |acc, x| acc + x }.to_s, "10")
 it_red_empty = Iterator.of([] of Int32)
 assert_true("reduce? empty", it_red_empty.reduce? { |acc, x| acc + x }.nil?)
 
+# A nil first element is an element, and a nil answer does not end the fold:
+# both used to restart the fold without calling the block, so `[nil, 2]`
+# answered 2 and a block answering nil stopped before the next element.
+nil_red = Iterator.of([nil, 2] of Int32?).reduce? { |acc, x| (acc || 0) + (x || 0) + 10 }
+assert_equal("reduce? from a nil element", nil_red.inspect, "12")
+red_calls = 0
+nil_answer = Iterator.of([1, 2, 3] of Int32?).reduce? do |acc, x|
+  red_calls = red_calls + 1
+  nil
+end
+assert_equal("reduce? block answering nil keeps folding", "#{nil_answer.inspect} #{red_calls}", "nil 2")
+
 # `?` is the nilable one and the plain name raises - the rule
 # `std/enumerable` states and this file keeps for `first?`/`first` and
 # `first?`/`first`. `max` and `min` were written without their halves, so on

@@ -57,10 +57,14 @@
 #
 # Path safety on extract: `extract` checks every name before it writes
 # anything, and refuses the whole archive if one is absolute, has a `..`
-# part, or holds a `\` or `:` ("zip slip"), so it never writes outside
-# the directory. `ZipReader.unsafe_name` gives the same verdict. Files
-# already there are written over; symbolic links and Unix permissions
-# are not made.
+# part, or holds a `\` or `:` ("zip slip"). It also refuses an entry that
+# would be written through a symbolic link on the way to it, so a link
+# on disk cannot carry it outside the directory while nothing else
+# changes the tree during extraction. `ZipReader.unsafe_name`
+# gives the name verdict. Files already there are written over; a
+# symbolic link where a file or directory goes is replaced, not written
+# through; symbolic links and Unix permissions in an archive are not
+# made.
 #
 # Not done: encryption, the other methods (deflate64, PPMd and the rest),
 # writing LZMA or xz, split archives, extended timestamps, and appending
@@ -134,7 +138,9 @@ module std/zip
 # spent. `ZipReader#extract(dir)` writes the entries under a directory
 # and refuses, before it writes anything, a name that is absolute, climbs
 # out with `..`, or uses `\` or a drive (`:`) - the "zip slip" (Snyk,
-# 2018) - and so never writes outside *dir*.
+# 2018). An entry that would be written through a symbolic link on disk
+# is refused too, as the entry is written, so nothing is written outside
+# *dir* while nothing else changes the tree during extraction.
 #
 # `ZipWriter` writes to any `IyiIO`, and needs no seeking: an entry from
 # a `String` is compressed first - deflated, stored, bzip2 or Zstandard,
@@ -624,25 +630,46 @@ pub class ZipReader
   # that are there already written over. Every name is checked before
   # anything is written: one that is absolute, has a `..` part, or holds
   # a `\` or a `:` (a separator and a drive on Windows) would land outside
-  # *dir*, and the archive is refused whole. A file whose content fails
-  # its check is deleted and the error answered.
+  # *dir*, and the archive is refused whole. An entry whose path has a
+  # symbolic link before its last part is refused, and a symbolic link
+  # where a file or directory goes is replaced, not written through; that
+  # check is made as the entry is written, and promises protection only
+  # while nothing else changes the tree during extraction, so what came
+  # before the entry is already written. A file whose content fails its
+  # check is deleted and the error answered.
   def extract(dir : String) : Nil | ZipError
     @entries.each do |e|
       reason = ZipReader.unsafe_name(e.name)
       return ZipError.new("zip: #{e.name.inspect} would be extracted outside the directory (zip slip): #{reason}") if reason
     end
     @entries.each do |e|
-      path = dir + "/" + e.name
+      parts = parts(e.name)
+      if parts.empty?
+        next if e.directory?
+        return ZipError.new("zip: #{e.name.inspect} names the directory itself, and is not a directory")
+      end
+      if why = through(dir, parts, e.name)
+        return ZipError.new(why)
+      end
+      parent = parts.size > 1 ? dir + "/" + parts[0, parts.size - 1].join("/") : dir
+      Dir.mkdir_p(parent)
+      path = dir + "/" + parts.join("/")
+      there = File.info?(path, follow_symlinks: false)
       if e.directory?
-        Dir.mkdir_p(path)
+        if there
+          next if there.directory? && !there.symlink?
+          File.delete(path)
+        end
+        Dir.mkdir(path)
         next
       end
-      cut = e.name.bytesize - 1
-      while cut >= 0 && e.name.to_unsafe[cut] != 47_u8
-        cut = cut - 1
+      if there && there.directory? && !there.symlink?
+        return ZipError.new("zip: #{e.name.inspect} is a directory on disk, and a file in the archive")
       end
-      Dir.mkdir_p(cut > 0 ? dir + "/" + e.name[0, cut] : dir)
       stream = open(e)!
+      if there
+        File.delete(path)
+      end
       io = File.open(path, "w")
       failed = nil.as(ZipError | Nil)
       while true
@@ -659,6 +686,25 @@ pub class ZipReader
         File.delete(path)
         return fault
       end
+    end
+    nil
+  end
+
+  # Nil when no part of *dir*/*parts* before the last is a symbolic link,
+  # junction or other than a directory; the refusal sentence otherwise.
+  private def through(dir : String, parts : Array(String), name : String) : String?
+    path = dir
+    i = 0
+    while i < parts.size - 1
+      path = path + "/" + parts[i]
+      info = File.info?(path, follow_symlinks: false)
+      if info
+        if info.symlink?
+          return "zip: #{name.inspect} would be written through the symbolic link #{parts[0, i + 1].join("/").inspect} (zip slip)"
+        end
+        return "zip: #{name.inspect} needs #{parts[0, i + 1].join("/").inspect} to be a directory, and it is not one" unless info.directory?
+      end
+      i = i + 1
     end
     nil
   end
@@ -680,6 +726,11 @@ pub class ZipReader
     return "the name holds a NUL byte" if name.includes?("\u0000")
     return "the name climbs out with .." if name.split('/').includes?("..")
     nil
+  end
+
+  # *name*'s parts, without empty ones and `.`.
+  private def parts(name : String) : Array(String)
+    name.split('/').reject { |p| p.empty? || p == "." }
   end
 
   private def self.load(source : ZipSource, limit : Int64) : ZipReader | ZipError

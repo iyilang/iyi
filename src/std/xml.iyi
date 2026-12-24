@@ -262,10 +262,11 @@ end
 # ```
 #
 # Make nodes with `new_element`, `new_text`, `new_cdata`, `new_comment`
-# and `new_pi`, and attach them with `add_child`. The setters on
-# `children`, `parent`, `attributes`, `namespaces` and the name parts
-# change the node as they are told and keep nothing else in step: prefer
-# `add_child`, `set_attribute` and `text=`.
+# and `new_pi`, and attach them with `add_child`. The setters on `name`,
+# `prefix`, `local_name`, `children` and `parent` keep the name parts and
+# the tree in step; the setters on `attributes` and `namespaces` replace
+# those arrays as they are told. Prefer `add_child`, `set_attribute` and
+# `text=`.
 pub class Node
   @@next_id : Int32 = 0
   # A number unique to this node among the nodes made in this program,
@@ -275,20 +276,20 @@ pub class Node
   property node_type : NodeType
   # An element's name as written, prefix included (`"d:creator"`); a
   # processing instruction's target; `"#document"` for a document; "" for
-  # the rest. Setting it does not update `prefix` and `local_name`.
-  property name : String
+  # the rest.
+  getter name : String
   # The part of an element's name before its colon, or "".
-  property prefix : String
+  getter prefix : String
   # An element's name without its prefix.
-  property local_name : String
+  getter local_name : String
   # An element's attributes, in the order they were written; namespace
   # declarations are in `namespaces`, not here.
   property attributes : Array(Attribute)
   # The child nodes, in document order.
-  property children : Array(Node)
+  getter children : Array(Node)
   # The node this one is a child of, or nil for a document or a node not
   # yet attached.
-  property parent : Node?
+  getter parent : Node?
   # The namespace declarations written on this element, in order.
   property namespaces : Array(Namespace)
   @content : String
@@ -323,6 +324,135 @@ pub class Node
     @parent = nil
     @namespaces = [] of Namespace
     check_content(@content)
+  end
+
+  # Splits `name` at its first colon into `prefix` and `local_name`.
+  private def derive_name_parts : Nil
+    @prefix = ""
+    @local_name = @name
+    colon = @name.index(':')
+    if !colon.nil? && colon > 0
+      @prefix = @name[0, colon]
+      @local_name = @name[colon + 1, @name.bytesize - colon - 1]
+    end
+  end
+
+  # Builds `name` from `prefix` and `local_name`.
+  private def compose_name : Nil
+    @name = @prefix.empty? ? @local_name : @prefix + ":" + @local_name
+  end
+
+  # Sets `name` to *value* and recomputes `prefix` and `local_name` by
+  # splitting at its first colon.
+  def name=(value : String) : Nil
+    @name = value
+    derive_name_parts
+  end
+
+  # Sets `prefix` to *value* and recomputes `name` from `prefix` and
+  # `local_name`. Panics when *value* holds a colon.
+  def prefix=(value : String) : Nil
+    raise "a prefix cannot contain a colon" if value.includes?(":")
+    @prefix = value
+    compose_name
+  end
+
+  # Sets `local_name` to *value* and recomputes `name` from `prefix` and
+  # `local_name`.
+  def local_name=(value : String) : Nil
+    @local_name = value
+    compose_name
+  end
+
+  # Replaces `children` with *value*: checks every child as `add_child`
+  # does, detaches children no longer listed and moves listed ones from
+  # their old parents, their `parent` set to this node.
+  def children=(value : Array(Node)) : Nil
+    i = 0
+    while i < value.size
+      child = value[i]
+      raise "a document cannot be the child of a node" if child.node_type.document?
+      j = 0
+      while j < i
+        raise "a node cannot appear twice in children" if value[j] == child
+        j = j + 1
+      end
+      n = self
+      while true
+        raise "a node cannot be added under itself or one of its own descendants" if n == child
+        up = n.parent
+        break if up.nil?
+        n = up
+      end
+      i = i + 1
+    end
+    i = 0
+    while i < @children.size
+      child = @children[i]
+      child.link_parent(nil) if !list_has_node?(value, child) && child.parent == self
+      i = i + 1
+    end
+    i = 0
+    while i < value.size
+      child = value[i]
+      old = child.parent
+      old.remove_child_node(child) if !old.nil? && old != self
+      child.link_parent(self)
+      i = i + 1
+    end
+    copy = [] of Node
+    i = 0
+    while i < value.size
+      copy << value[i]
+      i = i + 1
+    end
+    @children = copy
+  end
+
+  private def list_has_node?(list : Array(Node), node : Node) : Bool
+    i = 0
+    while i < list.size
+      return true if list[i] == node
+      i = i + 1
+    end
+    false
+  end
+
+  # Sets `parent` to *value*, detaching this node from its old parent and
+  # appending it to the new parent's `children`; nil detaches it. Panics
+  # for a document or a cycle.
+  def parent=(value : Node?) : Nil
+    if value.nil?
+      old = @parent
+      if !old.nil?
+        old.remove_child_node(self)
+        @parent = nil
+      end
+      return
+    end
+    raise "a document cannot be the child of a node" if @node_type.document?
+    n = value
+    while true
+      raise "a node cannot be added under itself or one of its own descendants" if n == self
+      up = n.parent
+      break if up.nil?
+      n = up
+    end
+    old = @parent
+    old.remove_child_node(self) if !old.nil? && old != value
+    @parent = value
+    value.children << self unless list_has_node?(value.children, self)
+  end
+
+  # Sets the parent pointer without touching either child list: parsing
+  # marks an element early so namespaces resolve, before its parent adopts it.
+  protected def link_parent(value : Node?) : Nil
+    @parent = value
+  end
+
+  # Takes *child* out of this node's `children` without touching its parent.
+  protected def remove_child_node(child : Node) : Nil
+    @children = @children.reject { |c| c == child }
   end
 
   # A comment or a processing instruction has no escape, so content that
@@ -402,7 +532,7 @@ pub class Node
     if @node_type.element?
       i = 0
       while i < @children.size
-        @children[i].parent = nil
+        @children[i].link_parent(nil)
         i = i + 1
       end
       @children = [] of Node
@@ -549,14 +679,14 @@ pub class Node
       n = up
     end
     old = child.parent
-    old.children = old.children.reject { |c| c == child } unless old.nil?
+    old.remove_child_node(child) unless old.nil?
     append_parsed(child)
   end
 
   # The parser's own append: the child was just made, under this node, and
   # is in no list yet. Internal.
   protected def append_parsed(child : Node) : Node
-    child.parent = self
+    child.link_parent(self)
     @children << child
     child
   end
@@ -1120,7 +1250,7 @@ end
 #
 # doc = parse(%(<?xml version="1.0" standalone="yes"?><a/>))
 # doc.version    # => "1.0"
-# doc.encoding   # => ""
+# doc.encoding   # => "UTF-8"
 # doc.standalone # => true
 # doc.root.name  # => "a"
 #
@@ -1131,10 +1261,10 @@ end
 pub class Document < Node
   # The declaration's version, `"1.0"` when there was no declaration.
   property version : String
-  # The declaration's encoding as written; "" when a parsed document did
-  # not declare one, in which case `to_xml` writes none. A document
-  # declared `US-ASCII` (or `ascii`) is written with references for every
-  # character past U+007F.
+  # The declaration's encoding, `"UTF-8"` when none was declared (or the
+  # declaration is absent); an empty string leaves the encoding attribute
+  # out of `to_xml`. A document declared `US-ASCII` (or `ascii`) is written
+  # with references for every character past U+007F.
   property encoding : String
   # The declaration's standalone, `yes` as true and `no` as false; nil
   # when not given, and then not written.
@@ -1533,7 +1663,6 @@ pub class Parser
     start_line = @line
     start_col = @col
     consume("<?xml")
-    doc.encoding = ""
     stage = 0 # 1 after version, 2 after encoding, 3 after standalone
     while @pos < @len
       had_space = skip_whitespace
@@ -2212,7 +2341,7 @@ pub class Parser
     return elem if failed?
     return elem unless qualified_name?(name, start_line, start_col)
     elem = Node.new_element(name)
-    elem.parent = parent
+    elem.link_parent(parent)
 
     seen = Hash(String, Bool).new
     raw_names = [] of String

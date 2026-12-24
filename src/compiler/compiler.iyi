@@ -10,10 +10,11 @@
 
 module compiler/compiler
 
+import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
-import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, TopLevelVisitor, dir_of, normalize_path, finished_scope_node}
+import compiler/semantic/top_level::{Deprecated, LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, TopLevelVisitor, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger, SiteTrees}
 import compiler/semantic/closured_hints::{ClosuredHints}
@@ -264,12 +265,11 @@ pub class Compiler
       @typed_links = [] of LinkAnnotationRecord
       @typed_thread_call = nil
       @typed_iyi_funs = [] of String
-      InlineMacroLedger.reset
       @loader = fresh_loader(@loader)
       @closured_runs += 1
       @late_runs += 1
       # The run before is garbage: collected here, its memory holds the next one instead of standing beside it.
-      forget_typed_program
+      Compiler.forget_typed_program
       clear_dead_stack
       collect_garbage
       # The collection left addresses of its own in the zeroed stack. The frame of compile_once is laid over them, and in a
@@ -422,13 +422,18 @@ pub class Compiler
     made
   end
 
-  # Drops what the process keeps of the last run's typed program by name: the macro type keys, the cover's answers and the
-  # owners' tables hold types, and the closure analysis's tables its defs.
-  def forget_typed_program : Nil
+  # Drops what the process keeps of the last run's typed program by name: the macro type keys, the cover's answers and
+  # the owners' tables hold types, the closure analysis's tables its defs, and the errors' places its nodes. What is
+  # deprecated is kept by place, and what is public by default by address: the next run's are its own.
+  def self.forget_typed_program : Nil
     MacroTypeKeys.reset
     CallCover.reset
     OwnerTables.reset
     ClosuredHints.forget_typed
+    ErrorSites.reset
+    Deprecated.reset
+    MacroMethods.reset
+    InlineMacroLedger.reset
     nil
   end
 
@@ -440,7 +445,7 @@ pub class Compiler
     defines = @config.release ? ["release"] : [] of String
     @config.flags.each { |flag| defines << flag }
     flags = MacroTargetFlags.for_triple(triple, defines)
-    forget_typed_program
+    Compiler.forget_typed_program
     CallMarks.reset
     MacroCoverage.begin_run
     StdHints.search(@loader.iyi_path.entries, @loader.load_prelude)
@@ -490,7 +495,7 @@ pub class Compiler
     # while it lived: collect so the budget of what follows (the optimizer, the native phase) is a multiple of what is
     # left.
     note_lowered_heap
-    forget_typed_program
+    Compiler.forget_typed_program
     clear_dead_stack
     tier_passes(@config.opt_tier).empty? ? collect_before_native : collect_garbage
     pace_from_here
@@ -965,6 +970,7 @@ pub class Compiler
     prog.normalizer.host_flags = loader.macro_engine.host_flags_now
     host_flags = prog.normalizer.host_flags
     resolved.each do |mod_info|
+      CompileStop.check
       ast = prog.normalizer.normalize(mod_info.ast)
       # A file that is one inline macro site parses to that site alone. The declarations pass splices a site in
       # place only among an Expressions' children, so wrap it: the unit's tree then holds the expansion the pass
@@ -1120,6 +1126,9 @@ pub class Compiler
         runtime << Compiler.class_with_body(cd, parts[1])
       end
     else
+      if values = Compiler.enum_values(top)
+        runtime << values
+      end
       Compiler.extract_declarations(top, classes, funs, defs, libs, runtime, flags, host_flags, true)
       Compiler.typed_top_defs([top] of ASTNode, all_defs)
     end
@@ -1280,7 +1289,8 @@ pub class Compiler
       return target.is_a?(Path) || target.is_a?(ClassVar)
     end
     if exp.is_a?(TypeDeclaration)
-      return exp.as(TypeDeclaration).var.is_a?(ClassVar) && !exp.as(TypeDeclaration).value.nil?
+      declared = exp.as(TypeDeclaration)
+      return (declared.var.is_a?(ClassVar) || declared.var.is_a?(Path)) && !declared.value.nil?
     end
     exp.is_a?(Call) && exp.as(Call).expanded.nil? && exp.as(Call).name != "derive"
   end
@@ -1305,6 +1315,8 @@ pub class Compiler
         decl = ModuleDef.new(md.name, Expressions.from(parts[0]), md.type_vars, md.splat_index).at(md)
         runtime << ModuleDef.new(md.name, Expressions.from(parts[1]), md.type_vars, md.splat_index).at(md)
       end
+    elsif values = Compiler.enum_values(exp)
+      runtime << values
     else
       return false
     end
@@ -1318,6 +1330,18 @@ pub class Compiler
       declarations << child
     end
     true
+  end
+
+  # What runs where the enum *node* is written, in a module of its name: the values of its class variables (hosted
+  # codegen.cr visit(EnumDef)). Nil for a node that is no enum, and for an enum with none.
+  def self.enum_values(node : ASTNode) : ModuleDef?
+    return enum_values(node.as(VisibilityModifier).exp) if node.is_a?(VisibilityModifier)
+    return nil unless node.is_a?(EnumDef)
+    values = [] of ASTNode
+    node.as(EnumDef).members.each do |member|
+      values << member if member.is_a?(Assign) && member.as(Assign).target.is_a?(ClassVar)
+    end
+    values.empty? ? nil : ModuleDef.new(node.as(EnumDef).name, Expressions.from(values)).at(node).as(ModuleDef)
   end
 
   # A class of *cd*'s name and kind holding *body*: one part of a class body class_parts split.
@@ -1408,14 +1432,8 @@ pub class Compiler
       val = 0
       ed.members.each do |m|
         if m.is_a?(Assign) && m.as(Assign).target.is_a?(ClassVar)
-          # `@@counter = 0` in an enum body (hosted parse_enum_body_expressions): a class variable the declarations pass
-          # has made. Hosted runs its initializer where the enum is written (codegen visit(EnumDef)); a literal has nothing
-          # to run, and a read of the variable is refused where the body pass cannot infer its type. Any other value
-          # (a constructor with effects) is not run here, so it is refused by name.
-          initializer = m.as(Assign).value
-          unless initializer.is_a?(NumberLiteral) || initializer.is_a?(StringLiteral) || initializer.is_a?(BoolLiteral) || initializer.is_a?(NilLiteral) || initializer.is_a?(CharLiteral) || initializer.is_a?(SymbolLiteral)
-            raise "can't run the initializer of class variable #{m.as(Assign).target} of enum #{enum_name}: only a literal is ported (hosted codegen.cr visit(EnumDef) runs it where the enum is written)"
-          end
+          # `@@counter = 0` in an enum body (hosted parse_enum_body_expressions) is no member: the declarations pass has
+          # made the variable, and the value runs where the enum is written (enum_values).
         elsif m.is_a?(Assign)
           a = m.as(Assign)
           m_name = a.target.to_s
@@ -1433,6 +1451,8 @@ pub class Compiler
       end
       cdef.body = Expressions.new(body_nodes)
       classes << cdef
+    elsif node.is_a?(VisibilityModifier) && node.exp.is_a?(Call) && !(marks && Compiler.expansion_requires?(node.exp))
+      top_level << node # refused where it is typed, unless the call is a macro's
     elsif node.is_a?(VisibilityModifier)
       extract_declarations(node.as(VisibilityModifier).exp, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
     elsif node.is_a?(MacroIf)

@@ -42,7 +42,7 @@ body_prove prove_mutation "a splat call is not resolved by the calls lookup" "$R
   "    splat = definition.splat_index
     return MatchAttempt.none unless splat.nil?" -- bodies_at_floor || status=1
 body_prove prove_mutation "a union restriction is not instantiated from its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "      found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound)" \
+  "      found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)" \
   "      found = LookupError.new(\"unbound union\")" -- bodies_at_floor || status=1
 body_prove prove_mutation "pointer_set types the assigned value" "$MAIN_VISITOR" \
   "set_type(node, pst)" \
@@ -386,7 +386,7 @@ macro_value_at_floor() {
   [ "$matched" -ge 9 ]
 }
 body_prove prove_mutation "a value-position macro expansion is not typed" "$MAIN_VISITOR" \
-  "    expanded.accept(self)
+  "    accept_expansion(node, expanded)
     if et = child_type(expanded)
       set_type(node, et)
     end

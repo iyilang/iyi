@@ -1399,7 +1399,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "instance variable lookup returns nil instead of inferred type" "$SEM_MAIN" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
-        set_type(node, ivar.type)" \
+        set_type(node, ivar.read_type)" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
         set_type(node, @program.nil_type)" \
@@ -1407,7 +1407,7 @@ prove_mutation "instance variable lookup returns nil instead of inferred type" "
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "class variable non-nilable initializer check is bypassed" "$SEM_MAIN" \
-  "if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?(\"#{cls.full_name} #{cvar.name}\")) && !cvar.type.nilable?" \
+  "if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?(\"#{cls.full_name} #{cvar.name}\")) && !cvar.uninitialized && !cvar.type.nilable?" \
   "if false && (cvar.initializer.nil? || @program.nested_only_class_vars.includes?(\"#{cls.full_name} #{cvar.name}\"))" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -2174,8 +2174,8 @@ prove_mutation "a number literal written to a declared local keeps its own type"
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a number literal declared to a float type keeps its own type" "$SEM_MAIN" \
-  "        autocast = autocast_number_literal(val, decl_type)" \
-  "        autocast = nil" \
+  "        if cast = autocast_number_literal(val, decl_type)" \
+  "        if false && (cast = autocast_number_literal(val, decl_type))" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

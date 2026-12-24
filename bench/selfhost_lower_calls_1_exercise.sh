@@ -1128,10 +1128,10 @@ uncovered_mutation_check() {
 }
 if uncovered_check "$WORK/port$EXE"; then
   prove_mutation "uncovered argument combinations are accepted" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     trace_arg_dispatch(receiver, node.name, node.args, node, found, nil)
     unless found.cover_all?' \
-    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     trace_arg_dispatch(receiver, node.name, node.args, node, found, nil)
     unless true' -- uncovered_mutation_check || status=1
 else
@@ -1401,7 +1401,7 @@ if symbol_check; then
   prove_mutation "an initializer that calls a def is left to the main pass" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    return if @program.pretyped_initializers.has_key?(value.object_id)' '    return if @program.pretyped_initializers.has_key?(value.object_id) || value.is_a?(Call)' -- symbol_check || status=1
   prove_mutation "a constant's value is typed where it is written" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    if node.target.is_a?(Path)\n      target = node.target.as(Path)' $'    if false\n      target = node.target.as(Path)' -- symbol_check || status=1
+    $'    if node.target.is_a?(Path)\n      bind_const_path' $'    if false\n      bind_const_path' -- symbol_check || status=1
   prove_mutation "a def a macro writes is probed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
     'if !location.macro_expansion && filename' 'if filename' -- symbol_check || status=1
   prove_mutation "a parenthesised literal class-variable initialiser keeps its function" "$REPO/src/compiler/lower/class_var.iyi" \
@@ -1426,7 +1426,7 @@ else
   status=1
 fi
 prove_mutation "a lib fun is imported from no library" "$REPO/src/compiler/lower/call.iyi" \
-  "    made.import_library = import_from" "    made.import_library = nil" -- link_import_check || status=1
+  "  made.import_library = import_from" "  made.import_library = nil" -- link_import_check || status=1
 prove_mutation "a function's linkage is external" "$REPO/src/compiler/lower/fun.iyi" \
   "fn.linkage = Linkage::Internal" "fn.linkage = Linkage::External" -- lower_calls_check || status=1
 prove_mutation "a mangled argument list has no separator" "$REPO/src/compiler/lower/fun.iyi" \

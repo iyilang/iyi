@@ -1,0 +1,52 @@
+# A number a pointer's instruction takes is as wide as the pointer needs it: a value written is the element's width, an
+# offset is an Int64 with the sign of its own type, a count and an address are UInt64.
+@[Unsafe("writes through pointers")]
+module compile_pointer_numbers
+
+import std/float
+import std/int
+
+words = Pointer(Int64).malloc(4_u64)
+words.value = -1_i64
+words.value = 5
+puts words.value
+small = 7_u8
+words.value = -1_i64
+words.value = small
+puts words.value
+whole = -3
+words.value = 0_i64
+words.value = whole
+puts words.value
+
+shorts = Pointer(UInt16).malloc(2_u64)
+shorts.value = 65535_u16
+(shorts + 1).value = 65535_u16
+shorts.value = 1
+puts shorts.value, (shorts + 1).value
+
+reals = Pointer(Float64).malloc(2_u64)
+reals.value = 3
+puts reals.value
+singles = Pointer(Float32).malloc(2_u64)
+singles.value = 2
+puts singles.value
+
+bytes = Pointer(UInt8).malloc(70000_u64)
+(bytes + 200).value = 9_u8
+(bytes + 65000).value = 8_u8
+near = 200_u8
+far = 65000_u16
+puts (bytes + near).value, (bytes + far).value
+back = -56_i8
+middle = bytes + 256
+puts (middle + back).value, (bytes + near) - bytes
+
+grown = words.realloc(8_u64)
+grown.value = 6
+puts grown.value
+place = 65000_u16
+puts Pointer(Int32).new(place).address, Pointer(Int32).new(16).address
+
+given = (words.value = 5)
+puts given, typeof(given)

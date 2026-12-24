@@ -419,14 +419,14 @@ pub class CallError
   end
 
   # The names as "A", "A or B", or "A, B or C".
-  def self.to_sentence(names : Array(String)) : String
+  def self.to_sentence(names : Array(String), last : String = " or ") : String
     text = ""
     i = 0
     while i < names.size
       if i == 0
         text = names[0]
       elsif i == names.size - 1
-        text = text + " or " + names[i]
+        text = text + last + names[i]
       else
         text = text + ", " + names[i]
       end

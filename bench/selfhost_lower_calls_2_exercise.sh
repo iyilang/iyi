@@ -52,10 +52,10 @@ prove_mutation "a lib call omits the unreachable after NoReturn" "$REPO/src/comp
     low.last = llvm_nil(low)
   elsif ret.is_a?(NilType)
     low.last = llvm_nil(low)
-  else" "    low.last = llvm_nil(low)
+  elsif ret.is_a?(ProcInstanceType)" "    low.last = llvm_nil(low)
   elsif ret.is_a?(NilType)
     low.last = llvm_nil(low)
-  else" -- lower_calls_check || status=1
+  elsif ret.is_a?(ProcInstanceType)" -- lower_calls_check || status=1
 prove_mutation "the return after a terminated block is not skipped" "$REPO/src/compiler/lower/fun.iyi" \
   "  return if block_ended?(low)" "  low.last = low.last" -- lower_calls_check || status=1
 prove_mutation "a def's unwind table is async on aarch64" "$REPO/src/compiler/lower/fun.iyi" \
@@ -109,16 +109,16 @@ prove_mutation "a block call does not bind self in the inlined def" "$REPO/src/c
 prove_mutation "a method's self is not the first parameter" "$REPO/src/compiler/lower/fun.iyi" \
   '    first = 1' '    first = 0' -- lower_calls_check || status=1
 prove_mutation "a lib call passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
-  'func.as(Function).call_convention), func.as(Function), values, invoke_target?' 'func.as(Function).call_convention), func.as(Function), [] of Value, invoke_target?' -- lower_calls_check || status=1
+  'func.call_convention), func, values, invoke_target?' 'func.call_convention), func, [] of Value, invoke_target?' -- lower_calls_check || status=1
 prove_mutation "a lib fun is declared with the iyi calling convention" "$REPO/src/compiler/lower/call.iyi" \
-  'made = low.module.add_function(callee, fn_type, CallConv::C)' 'made = low.module.add_function(callee, fn_type, CallConv::Iyi)' -- lower_calls_check || status=1
+  'made = low.module.add_function(callee, low.module.types.func(params, result, lib_fun.varargs?), CallConv::C)' 'made = low.module.add_function(callee, low.module.types.func(params, result, lib_fun.varargs?), CallConv::Iyi)' -- lower_calls_check || status=1
 # The mutant's first failing fixture is lowcall_clib_calloc: a nil result type leaves `a` undefined, which the IR printer
 # refuses. lowcall_block_lexical_locals no longer fails under it since a fun the module already defines is called with its
 # own type (main-return-type 512505616, as hosted codegen_call_or_invoke).
 prove_mutation "a lib call's function type returns nil" "$REPO/src/compiler/lower/call.iyi" \
-  'fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' 'fn_type = low.module.types.func(params, low.typer.llvm_return_type(low.analysed.program.nil_type), lib_fun.varargs?)' -- lower_calls_check '^a value is used but not defined in this function$' lowcall_clib_calloc src/compiler/ir/printer.iyi || status=1
+  'low.module.types.func(params, result, lib_fun.varargs?)' 'low.module.types.func(params, low.typer.llvm_return_type(low.analysed.program.nil_type), lib_fun.varargs?)' -- lower_calls_check '^a value is used but not defined in this function$' lowcall_clib_calloc src/compiler/ir/printer.iyi || status=1
 prove_mutation "a lib call's result is declared as an integer (a pointer result is caught)" "$REPO/src/compiler/lower/call.iyi" \
-  'fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' 'fn_type = low.module.types.func(params, low.module.types.int32, lib_fun.varargs?)' -- lower_calls_check || status=1
+  'low.module.types.func(params, result, lib_fun.varargs?)' 'low.module.types.func(params, low.module.types.int32, lib_fun.varargs?)' -- lower_calls_check || status=1
 
 intrinsic_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/intrinsic_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/intrinsic_mut.build.log" 2>&1; then
@@ -327,11 +327,11 @@ prove_mutation "numeric arguments ignore their matched type" "$REPO/src/compiler
 prove_mutation "dispatched numeric arguments ignore their matched type" "$REPO/src/compiler/lower/call.iyi" \
   '          passed = lib_number_value(low, arguments[i].as(NumberLiteral), params[i])' \
   '          passed = lib_number_value(low, arguments[i].as(NumberLiteral), arg_types[i])' -- lower_calls_check || status=1
-# A typing pass that writes its argument list back over the written one is first seen at the first fixture in order
-# (lowcall_alias_union_redefine): its `&*` and `&+` primitives reach lowering with typing's list, not the written one.
+# A typing pass that writes its argument list back over the written one is first seen at the first fixture in order that
+# types a call with named arguments again (lowcall_dispatch_named_arg, an arm at a time): the names go with a list that has them placed.
 prove_mutation "typing mutates the written argument list" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    CallExpansion.new(target, arguments)' '    node.args = arguments
-    CallExpansion.new(target, arguments)' -- lower_calls_check '^lower: visit\(a primitive called with named arguments or an omitted magic default \(hosted cleanup_transformer\.cr:776-783\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_alias_union_redefine || status=1
+    CallExpansion.new(target, arguments)' -- lower_calls_check '^not ported: splat or unmatched default arguments$' lowcall_dispatch_named_arg src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "named argument match types are dropped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      result << arg.type' '      result << arg.type if false' -- lower_calls_check || status=1
 prove_mutation "magic arguments precede named arguments" "$REPO/src/compiler/semantic/main_visitor.iyi" \

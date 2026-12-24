@@ -272,32 +272,32 @@ prove_mutation 'named argument types participate in matching' "$REPO/src/compile
   '      named_types = collected' \
   '      named_types = nil' -- check_arms || status=1
 prove_mutation 'module-only walk does not search the superclass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return Matches.new(matches, CallCover.all?(signature, matches, @program.cover_epoch)) if walk == ArmWalk::Modules && matches.size > level_start' \
-  '      return Matches.new(matches, CallCover.all?(signature, matches, @program.cover_epoch)) if false' -- check_arms || status=1
+  '      return Matches.new(matches, covered, nil, considered) if covered || (walk == ArmWalk::Modules && matches.size > level_start)' \
+  '      return Matches.new(matches, covered, nil, considered) if covered' -- check_arms || status=1
 prove_mutation 'unmatched numeric calls receive an autocast pass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    unless autocast && (NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))' \
-  '    unless autocast && false' -- check_arms || status=1
+  '    converting = autocast && (NumericAutocast.any?(cast_nodes, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))' \
+  '    converting = false' -- check_arms || status=1
 prove_mutation 'unresolved restrictions are reported only when no arm matches' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return Matches.new(matches, false, first_error) if matches.empty? && first_error' \
   '    return Matches.new(matches, false, first_error) if first_error' -- check_arms || status=1
 prove_mutation 'autocast compares every viable overload' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          return Matches.new(matches, true) if arm.exact && signature.autocast_nodes.nil?' \
-  '          return Matches.new(matches, true) if arm.exact' -- check_arms || status=1
+  '            return Matches.new(matches, true) unless casting' \
+  '            return Matches.new(matches, true)' -- check_arms || status=1
 prove_mutation 'multiple union arms with the same numeric cast are not ambiguous' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes, widened.matches.any? { |m| m.cast })' \
-  '      if error = arm_autocast_ambiguity(widened.matches, args, named_nodes, widened.matches.any? { |m| m.cast }) || "ambiguity"' -- check_arms || status=1
+  '        if error = arm_cast_ambiguity(considered, args, named_nodes)' \
+  '        if error = arm_cast_ambiguity(considered, args, named_nodes) || "ambiguity"' -- check_arms || status=1
 prove_mutation 'widened calls preserve coverage of every union member' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return Matches.new(widened.matches, cover)' \
-  '      return Matches.new(widened.matches, true)' -- check_arms || status=1
+  '    Matches.new(matches, !matches.empty? && arm_levels_cover(signature, matches, args, call_node), nil, considered)' \
+  '    Matches.new(matches, true, nil, considered)' -- check_arms || status=1
 prove_mutation 'positional widened types are used for coverage' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        type = matches[0].arg_types[i]' \
   '        type = signature.arg_types[i]' -- check_arms || status=1
 prove_mutation 'named widened types are used for coverage' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          type = matches[0].named_arg_types[i].type' \
   '          type = named[i].type' -- check_arms || status=1
-prove_mutation 'autocast stops after the first matching owner level' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if signature.autocast_nodes && matches.size > level_start' \
-  '      if false' -- check_arms || status=1
+prove_mutation 'a call its own level covers goes on to the parents' "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'if covered || (walk == ArmWalk::Modules' \
+  'if (walk == ArmWalk::Modules' -- check_arms || status=1
 prove_mutation 'a supplied block can bind free names in its output' "$REPO/src/compiler/semantic/match.iyi" \
   '                    deferred = true if FreeBindings.mentions?(output, [free_names[j]])' \
   '                    nil' -- check_arms || status=1
@@ -324,6 +324,6 @@ prove_mutation 'named numeric nodes participate in the autocast pass' "$REPO/src
   '    signature.named_autocast_nodes = named_nodes' \
   '    signature.named_autocast_nodes = nil' -- check_arms || status=1
 prove_mutation 'named autocast selects the differing argument for ambiguity' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if names.size > 1 && NumericAutocast.supports?(named_nodes[i], type_of(named_nodes[i]))' \
-  '      if false' -- check_arms || status=1
+  '    while i < args.size + named_nodes.size' \
+  '    while i < args.size' -- check_arms || status=1
 exit "$status"

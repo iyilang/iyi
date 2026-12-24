@@ -319,12 +319,10 @@ body_prove prove_mutation "a constant initializer uses its declaring scope" "$MA
 # constant first types it), so the later Path branch, which once typed it, is never reached. The mutant types the
 # assignment as its value instead of Nil; the value is not typed yet there, so the assignment loses its type.
 body_prove prove_mutation "a constant assignment has type Nil" "$MAIN_VISITOR" \
-  "        set_type(target, bound)
-      end
+  "      bind_const_path(node.target.as(Path), node.value)
       set_type(node, @program.nil_type)" \
-  "        set_type(target, bound)
-      end
-      set_type(node, bound) if bound" -- const_owner_at_expected || status=1
+  "      bind_const_path(node.target.as(Path), node.value)
+      set_type(node, @program.int32_type)" -- const_owner_at_expected || status=1
 # This fixture is separate from the floored corpus so the existing floor file
 # stays unchanged. Its impossible else branch leaves the final read untyped.
 dead_return_tail_at_expected() {
@@ -931,8 +929,8 @@ body_prove prove_mutation "a symbol literal that initializes an instance variabl
   $'        elsif (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' \
   $'        elsif false && (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && (enum_type = symbol_enum_target(val, decl_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol literal initializer is no mismatch with its instance variable's enum type when an instance is typed" "$MAIN_VISITOR" \
-  $'          unless val_type.subtype_of?(declared) || !symbol_enum_target(value, declared).nil?' \
-  $'          unless val_type.subtype_of?(declared)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
+  $'          unless field_takes?(ivar.as(MetaTypeVar), val_type) || !symbol_enum_target(value, declared).nil?' \
+  $'          unless field_takes?(ivar.as(MetaTypeVar), val_type)' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol literal that initializes an instance variable of an enum type is stored as that member" "$REPO/src/compiler/lower/primitives.iyi" \
   $'      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' \
   $'      if false && (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
@@ -995,10 +993,10 @@ body_prove prove_mutation "a local untyped on both paths of an if stays untyped 
   "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
         merged_untyped[name] = reason" \
   "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
-        nil" -- dead_untyped_literals_at_expected || status=1
+        nil" -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
 body_prove prove_mutation "a local untyped past an if whose then branch returns stays untyped" "$MAIN_VISITOR" \
   "        merged_untyped[name] = reason unless then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name)" \
-  "        nil" -- dead_untyped_literals_at_expected || status=1
+  "        nil" -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1
 # The block a narrowed-out branch passes stays narrowed out while its live callee yields it: typed live, its proc
 # literals (`->{ t }`) would read the narrowed-out `t` as never assigned. (sem_bodies_narrowed_block_capture's `other`
 # no longer tells: a local narrowed out on the path past its `if`s now reads as no type there too.)
@@ -1145,8 +1143,8 @@ body_prove prove_mutation "a block typed again starts from no entry it learned" 
   "    close_loop_hint(blk.object_id, entry_now)" \
   "    @loop_hint_depth -= 1" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
-  "      if @dead_depth > 0 && @speculation.depth == 0" \
-  "      if false" -- dead_refusal_at_expected || status=1
+  $'      if @dead_depth > 0\n        refuse(anchor, UNTYPED_BLOCK)' \
+  $'      if false\n        refuse(anchor, UNTYPED_BLOCK)' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "the tail after a narrowed-out branch's returning if still refuses what it refused" "$MAIN_VISITOR" \
   "        surface_dead_refusals(dead_mark)" \
   "        nil" -- dead_refusal_at_expected || status=1
@@ -1542,11 +1540,9 @@ array_restriction_matches() {
   "$MUT_TD" "$(native_path "$fx")" "$REPO_NATIVE/src" > "$WORK/array_restriction.port" 2>"$WORK/body_mut_run.err" || { cat "$WORK/body_mut_run.err" >&9; return 2; }
   diff -q "$WORK/array_restriction.hosted" "$WORK/array_restriction.port" >/dev/null
 }
-body_prove prove_mutation "generic argument restrictions accept covariant element types" "$REPO/src/compiler/semantic/match.iyi" \
-  'if restricted.nil? && written.is_a?(Generic)
-          generic_match' \
-  'if false && restricted.nil? && written.is_a?(Generic)
-          generic_match' -- array_restriction_matches || status=1
+body_prove prove_mutation "generic argument restrictions accept covariant element types" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return ArgRestriction.restrict_generic_or_parents(ts, scope, written, arg, owner, free, bound, self_type)' \
+  '      return RestrictResult.no_match' -- array_restriction_matches || status=1
 body_prove prove_mutation "an abstract requirement is typed as an empty implementation" "$MAIN_VISITOR" \
   '    if target_def.abstract' '    if false && target_def.abstract' -- abstract_probe_at_expected || status=1
 owner_mutant_at_expected() {
@@ -1601,6 +1597,9 @@ bare_ivar_at_expected() {
     "diff_string_rev:instance variable '@b' of Holder must be String, not Box(Int32)" \
     "diff_box_string:instance variable '@b' of Holder must be Box(String), not Box(Int32)" \
     "diff_int:instance variable '@b' of Holder must be Int32, not Box(Int32)" \
+    "seq_diff:instance variable '@b' of Holder must be Box(String), not Box(Int32)" \
+    "seq_call:instance variable '@b' of Holder must be Int32, not Box(Int32)" \
+    "seq_unread:can't infer the type of instance variable '@b' of Holder" \
     "diff_case_string:instance variable '@b' of Holder must be String, not Box(Int32)" \
     "case_else_only_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
     "case_empty_when_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
@@ -1626,7 +1625,7 @@ bare_ivar_at_expected() {
     fi
   done
   local ok_name
-  for ok_name in ok declared_assign declared_shorthand declared_generic_owner declared_cvar declared_union declared_paren declared_else_both cond_reset cond_reset_while declared_before_conditional declared_after_conditional declared_default_conditional case_all_declared both_branch_bare_concrete both_branch_concrete_bare case_bare_concrete_undeclared; do
+  for ok_name in ok declared_assign declared_shorthand declared_generic_owner declared_cvar declared_union declared_paren declared_else_both cond_reset cond_reset_while declared_before_conditional declared_after_conditional declared_default_conditional case_all_declared both_branch_bare_concrete both_branch_concrete_bare case_bare_concrete_undeclared seq_concrete; do
     fixture="$REPO/bench/fixtures/bodies_bare_ivar_$ok_name.iyi"
     "$IYI" run "$(native_path "$fixture")" > "$WORK/bare_ivar_$ok_name.hosted.out" 2> "$WORK/bare_ivar_$ok_name.hosted.err" || { echo "INVALID PROOF: hosted did not run bodies_bare_ivar_$ok_name" >&9; cat "$WORK/bare_ivar_$ok_name.hosted.err" >&9; return 2; }
     rc=0
@@ -1643,13 +1642,6 @@ bare_ivar_at_expected() {
       fi
     fi
   done
-}
-# Two rules refuse an instance variable no guess types: the call reads what the `initialize` assigns, and the assignment
-# itself asks for the variable. A proof about the first switches the second off.
-bare_ivar_from_the_call() {
-  mutation_with_line "$MAIN_VISITOR" \
-    '          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, mod_type))' '          nil' \
-    bare_ivar_at_expected
 }
 # An `initialize` that leaves a variable that is not nilable unassigned on some path is refused as hosted refuses it
 # (the variable would be Nil there): a read before the assignment, an assignment on some paths only, in a block or a
@@ -1799,22 +1791,10 @@ body_prove prove_mutation "a variable assigned on every path is refused" "$MAIN_
 body_prove prove_mutation "a bare generic field type is not refused" "$MAIN_VISITOR" \
   " || node.var.is_a?(InstanceVar) || node.var.is_a?(Path))" \
   " || node.var.is_a?(Path))" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "a bare generic initialize argument is not refused" "$MAIN_VISITOR" \
-  "      if restriction_node = param.restriction" \
-  "      if false && (restriction_node = param.restriction)" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "a bare generic assigned to an already declared ivar is refused" "$MAIN_VISITOR" \
-  "owner_type.lookup_instance_var?(assigned_name)" \
-  "nil" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "a bare generic assigned only inside a conditional is not refused" "$MAIN_VISITOR" \
-  "      then_found = param_ivar_assign_scan?(node.then, name)" \
-  "      then_found = [] of String" -- bare_ivar_from_the_call || status=1
-body_prove prove_mutation "a guessed bare ivar entry counts as a declaration" "$MAIN_VISITOR" \
-  "    return true if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" \
-  "    return false if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "an undeclared ivar assigned bare beside a compatible concrete branch is not inferred" "$MAIN_VISITOR" \
-  "if bare_t.subtype_of?(merged_concrete)" \
-  "if false" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "an undeclared ivar assigned bare beside an incompatible concrete branch is not refused must-be" "$MAIN_VISITOR" \
-  "if bare_t.subtype_of?(merged_concrete)" \
-  "if true" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a parameter written with a bare generic types the variable it is assigned to" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "            if arg_type.is_a?(GenericClassType) || arg_type.is_a?(GenericModuleType)" \
+  "            if false" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "an instance variable no guess reads takes its first value's type" "$MAIN_VISITOR" \
+  '          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, mod_type))' \
+  '          nil' -- bare_ivar_at_expected || status=1
 bodies_verdict

@@ -1182,7 +1182,10 @@ def scaling(k, tier='default', shape='calls'):
     small_path = prepare(k, tier, shape)
     large_path = prepare(2 * k, tier, shape)
     small = large = None
-    for i in range(ROUNDS):
+    i = 0
+    # Elapsed time takes the neighbours' too (no `resource` on Windows): over the bound, it is told from twice the rounds. A
+    # Windows runner once read 1.563 s against 0.515 s, a 3.035 ratio from loops four runs put at 2.04-2.18.
+    while i < ROUNDS or (not resource and i < 2 * ROUNDS and large > 3.0 * small):
         order = ((k, small_path), (2 * k, large_path))
         for n, path in (order if i % 2 == 0 else order[::-1]):
             spent = run(n, False, 1, tier, shape, path)
@@ -1190,6 +1193,7 @@ def scaling(k, tier='default', shape='calls'):
                 small = spent if small is None else min(small, spent)
             else:
                 large = spent if large is None else min(large, spent)
+        i += 1
     return small, large
 
 def method():

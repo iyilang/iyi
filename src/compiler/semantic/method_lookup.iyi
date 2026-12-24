@@ -20,8 +20,11 @@ pub class Matches
   getter matches : Array(Match)
   getter cover_all : Bool
   getter error : String?
+  # Every def that took the call with its literals cast, the ones after the target too: what an ambiguous literal is
+  # looked for in (hosted `analyze_all`). Nil for a lookup that casts nothing.
+  getter considered : Array(Match)?
 
-  def initialize(@matches : Array(Match), @cover_all : Bool, @error : String? = nil)
+  def initialize(@matches : Array(Match), @cover_all : Bool, @error : String? = nil, @considered : Array(Match)? = nil)
   end
 
   def cover_all? : Bool
@@ -491,10 +494,7 @@ pub class MethodLookup
     value = "0"
     i = 0
     while i < nodes.size
-      if nodes[i].is_a?(NumberLiteral)
-        value = nodes[i].as(NumberLiteral).value
-        break
-      elsif nodes[i].is_a?(SymbolLiteral)
+      if nodes[i].is_a?(NumberLiteral) || nodes[i].is_a?(SymbolLiteral)
         value = nodes[i].to_s
         break
       end

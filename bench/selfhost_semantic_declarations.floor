@@ -1,6 +1,6 @@
 # semantic declaration floors: <repo-relative file> <agreeing declarations>, and <repo-relative file>@<host>
 # <agreeing declarations> for a file a host measures differently (its platform arms are other code). A count may only rise; a row above what its file now holds, every declaration agreeing, is written down to the file and noted (file shrank). Raise with: SEMDECL_RAISE=1 bash bench/selfhost_semantic_declarations_exercise.sh
-<initial> 76
+<initial> 77
 samples/iyi/basics.iyi 2
 samples/iyi/calc.iyi 4
 samples/iyi/collections.iyi 15
@@ -50,14 +50,16 @@ src/compiler/codegen/codegen.iyi 258
 src/compiler/collector_growth.iyi 33
 src/compiler/command/affected_check.iyi 26
 src/compiler/command/analysis.iyi 13
-src/compiler/command/build_inputs.iyi 42
+src/compiler/command/build_inputs.iyi 45
+src/compiler/command/clean.iyi 3
 src/compiler/command/context.iyi 34
 src/compiler/command/coverage_report.iyi 21
 src/compiler/command/cursor.iyi 83
 src/compiler/command/daemon.iyi 79
 src/compiler/command/dependencies.iyi 17
 src/compiler/command/doc.iyi 25
-src/compiler/command/driver.iyi 240
+src/compiler/command/doctor.iyi 4
+src/compiler/command/driver.iyi 246
 src/compiler/command/environment.iyi 13
 src/compiler/command/execute.iyi 22
 src/compiler/command/fix.iyi 38
@@ -69,7 +71,7 @@ src/compiler/command/imports.iyi 9
 src/compiler/command/init.iyi 6
 src/compiler/command/json_report.iyi 8
 src/compiler/command/mcp.iyi 20
-src/compiler/command/mod_commands.iyi 36
+src/compiler/command/mod_commands.iyi 40
 src/compiler/command/path_filter.iyi 15
 src/compiler/command/release.iyi 24
 src/compiler/command/source_tools.iyi 33
@@ -208,12 +210,12 @@ src/compiler/macros/trace.iyi 7
 src/compiler/macros/type_facts.iyi 46
 src/compiler/mod/cache.iyi 12
 src/compiler/mod/fetcher.iyi 24
-src/compiler/mod/installer.iyi 15
-src/compiler/mod/modfile.iyi 46
+src/compiler/mod/installer.iyi 16
+src/compiler/mod/modfile.iyi 47
 src/compiler/mod/proxy.iyi 29
 src/compiler/mod/reach.iyi 44
 src/compiler/mod/resolution.iyi 12
-src/compiler/mod/resolver.iyi 10
+src/compiler/mod/resolver.iyi 27
 src/compiler/mod/sum.iyi 33
 src/compiler/mod/sumdb.iyi 140
 src/compiler/mod/zip.iyi 43
@@ -299,7 +301,7 @@ src/compiler/semantic/closures.iyi 155
 src/compiler/semantic/cover.iyi 19
 src/compiler/semantic/default_arguments.iyi 18
 src/compiler/semantic/definition_typing.iyi 42
-src/compiler/semantic/deprecations.iyi 28
+src/compiler/semantic/deprecations.iyi 36
 src/compiler/semantic/error_hints.iyi 46
 src/compiler/semantic/error_report.iyi 73
 src/compiler/semantic/error_sites.iyi 56
@@ -390,15 +392,15 @@ src/compiler/types/type_system.iyi 32
 # file shrank: the file holds 337 declarations and every one agrees; this row was 338 while the file held more
 src/compiler/types/types.iyi 337
 src/compiler/types/unification.iyi 8
-src/iyi/array.iyi 108
+src/iyi/array.iyi 109
 src/iyi/atomic.iyi 11
 src/iyi/chaos.iyi 79
 src/iyi/chaos_points.iyi 7
-src/iyi/concurrency.iyi 610
+src/iyi/concurrency.iyi 621
 # Windows takes the `{% if flag?(:win32) %}` arm of IyiSchedulerState that declares
 # `@deadline_timer` and `stdin_waiter`: two more instance variables, both agreeing.
-# CI's Windows host (x86-64) measures 612 of 612 (run 46081444018).
-src/iyi/concurrency.iyi@windows 612
+# CI's Windows host (x86-64) measures 623 of 623 (Tuntii/iyi run 51010633848).
+src/iyi/concurrency.iyi@windows 623
 src/iyi/enum.iyi 16
 src/iyi/file.iyi 9
 src/iyi/float.iyi 74
@@ -412,7 +414,7 @@ src/iyi/io.iyi 56
 src/iyi/io.iyi@windows 58
 src/iyi/macros.iyi 1
 src/iyi/number.iyi 35
-src/iyi/object.iyi 26
+src/iyi/object.iyi 28
 src/iyi/prelude.iyi 55
 src/iyi/primitives.iyi 36
 src/iyi/range.iyi 18
@@ -422,7 +424,7 @@ src/iyi/testing.iyi 16
 src/iyi/thread.iyi 0
 src/std/acme.iyi 146
 src/std/aead.iyi 115
-src/std/annotations.iyi 7
+src/std/annotations.iyi 8
 src/std/asn1.iyi 88
 src/std/atomic.iyi 23
 src/std/autocert.iyi 155
@@ -447,7 +449,7 @@ src/std/deque.iyi 45
 src/std/derives.iyi 10
 src/std/digest.iyi 212
 src/std/dir.iyi 52
-src/std/dns.iyi 151
+src/std/dns.iyi 152
 src/std/ecdsa.iyi 129
 src/std/eiy.iyi 70
 src/std/eiy/process.iyi 1
@@ -455,11 +457,11 @@ src/std/enum.iyi 19
 src/std/enumerable.iyi 77
 src/std/env.iyi 42
 src/std/errno.iyi 38
-src/std/file.iyi 168
+src/std/file.iyi 170
 # Linux takes the `{% else %}` arm of the platform block at the top of the file (its syscall
 # layer, with its own architecture arms), which declares more than the Darwin arm. CI's Linux
 # host (x86-64) measures 176 of 176 (run 46435058220, after open_new?, rename_new? and fsync).
-src/std/file.iyi@linux 176
+src/std/file.iyi@linux 178
 src/std/file_utils.iyi 20
 src/std/fileserver.iyi 7
 src/std/float.iyi 15
@@ -468,8 +470,9 @@ src/std/gc.iyi 22
 src/std/heap.iyi 13
 src/std/hpack.iyi 102
 src/std/hpke.iyi 135
-src/std/html.iyi 10
-src/std/http.iyi 642
+src/std/html.iyi 11
+src/std/html5_entities.iyi 9
+src/std/http.iyi 644
 src/std/http3.iyi 0
 src/std/http_proxy.iyi 5
 src/std/idna.iyi 56
@@ -518,7 +521,7 @@ src/std/regex.iyi 264
 src/std/router.iyi 74
 src/std/rsa.iyi 78
 src/std/secure_dns.iyi 48
-src/std/semantic_version.iyi 41
+src/std/semantic_version.iyi 45
 src/std/set.iyi 20
 src/std/shared_proc.iyi 9
 src/std/shlex.iyi 19
@@ -534,7 +537,8 @@ src/std/static_array.iyi 64
 src/std/steppable.iyi 19
 src/std/string_pool.iyi 21
 src/std/string_scanner.iyi 42
-src/std/symbol.iyi 17
+# file shrank: the file holds 15 declarations and every one agrees; this row was 17 while the file held more
+src/std/symbol.iyi 15
 src/std/system.iyi 7
 src/std/system_roots.iyi 34
 src/std/tar.iyi 143
@@ -545,12 +549,12 @@ src/std/tls.iyi 766
 src/std/toml.iyi 223
 src/std/traits.iyi 18
 src/std/tuple.iyi 32
-src/std/udp.iyi 60
+src/std/udp.iyi 61
 src/std/unicode.iyi 182
 src/std/unit.iyi 10
 src/std/uri.iyi 87
 src/std/user.iyi 37
-src/std/uuid.iyi 21
+src/std/uuid.iyi 28
 src/std/weak_ref.iyi 10
 src/std/websocket.iyi 113
 src/std/webtransport.iyi 0
@@ -558,5 +562,5 @@ src/std/x509.iyi 255
 src/std/xml.iyi 444
 src/std/xz.iyi 193
 src/std/yaml.iyi 205
-src/std/zip.iyi 142
+src/std/zip.iyi 144
 src/std/zstd.iyi 238

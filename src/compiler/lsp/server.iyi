@@ -1,0 +1,626 @@
+# `iyi lsp`, the language server (hosted lsp/server.cr): one process that keeps the client's buffers, compiles them and
+# answers. Hosted runs two, a proxy and a worker it replaces, because its front end gives no memory back and a panic ends
+# it; this one collects, and a phase that ends in a panic is a diagnostic (compiler/lsp/programs).
+#
+# The client's stream is read by a task of its own, so what it says while a compile runs is there when the compile is done:
+# a cancel is met before the request it names, and the changes typed meanwhile make one verdict.
+
+module compiler/lsp/server
+
+import compiler/command/analysis::{Analysis}
+import compiler/command/diagnostic::{Diagnostic}
+import compiler/command/driver::{CommandDriver, CompilerOptions}
+import compiler/foundation/compile_stop::{CompileStop}
+import compiler/foundation/suggestions::{Suggestions}
+import compiler/lsp/completion::{Completion}
+import compiler/lsp/edits::{Edits}
+import compiler/lsp/files::{FileAnswers}
+import compiler/lsp/programs::{BufferPrograms, Verdict}
+import compiler/lsp/questions::{Questions}
+import compiler/lsp/runs::{VerbRun}
+import compiler/lsp/text::{WireText}
+import compiler/lsp/tokens::{TokenColors}
+import compiler/lsp/wire::{Arrival, Asked, Wire, WireRefusal}
+import compiler/lsp/workspace::{OpenDocument, Workspace}
+import compiler/macros/interpreter::{MacroInterpreter}
+import compiler/mod/modfile::{ModErrors}
+import compiler/tools/formatter::{Formatter}
+import std/dir::{Dir}
+import std/file::{File}
+import std/json::{Any, JSON}
+import std/process::{Process}
+import std/time::{Span, Time}
+
+pub class LspServer
+  @workspace : Workspace = Workspace.new
+  @programs : BufferPrograms
+  @questions : Questions
+  @completion : Completion
+  @edits : Edits
+  @files : FileAnswers
+  # What the client sends and what is made beside the loop; the verbs to be run, and how many are.
+  @arrivals : Channel(Arrival) = Channel(Arrival).new(64)
+  @runs : Channel(VerbRun) = Channel(VerbRun).new(VerbRun::AT_ONCE)
+  @running : Int32 = 0
+  @inbox : Array(Any) = [] of Any
+  # The ids the client cancelled, as JSON.
+  @cancelled : Set(String) = Set(String).new
+  # The id of the request being answered.
+  @answering : String? = nil
+  # The buffers whose verdict is still to be told, by uri: it is made when nothing waits, or for the first question it is
+  # needed for.
+  @owed : Array(String) = [] of String
+  # Since when the client has waited for a verdict.
+  @waited : Span? = nil
+  @ended : Bool = false
+  @initialized : Bool = false
+  @shut_down : Bool = false
+  # Whether the client is to be asked to tell of files that change on the disk.
+  @watches : Bool = false
+
+  def self.run(config_path : String?) : Int32
+    # Set before the reader's task starts the pool: every compile asks for the same.
+    IyiWorkers.count = CompilerOptions.new.n_threads
+    # Standard output is the client's.
+    MacroInterpreter.quiet = true
+    LspServer.new(config_path).run
+  end
+
+  def initialize(config_path : String?)
+    @programs = BufferPrograms.new(@workspace, config_path)
+    @questions = Questions.new(@workspace, @programs)
+    @completion = Completion.new(@workspace, @programs)
+    library = Analysis.search_path(config_path).entries.select { |dir| dir.starts_with?("/") || (dir.bytesize > 1 && dir[1] == ':') }
+    @edits = Edits.new(@workspace, @programs, @questions, library)
+    @files = FileAnswers.new(@workspace, @programs)
+  end
+
+  def run : Int32
+    arrivals = @arrivals
+    runs = @runs
+    group do |g|
+      g.spawn do
+        VerbRun.serve(runs, arrivals)
+        0
+      end
+      g.spawn do
+        while body = Wire.read(STDIN)
+          arrivals.send(Arrival.new(Arrival::FRAME, body))
+        end
+        arrivals.send(Arrival.new(Arrival::END, ""))
+        0
+      end
+      # The reader waits for a stream that may never end, and the process ends with it.
+      exit(serve)
+      0
+    end
+    0
+  end
+
+  private def serve : Int32
+    while true
+      drain
+      if @inbox.empty?
+        if uri = @owed.first?
+          settle(uri, true)
+          @workspace.forget_lines
+          @programs.forget_stamps
+          next
+        end
+        return 0 if @ended
+        first = @arrivals.receive
+        return 0 unless first.is_a?(Arrival)
+        take(first)
+        next
+      end
+      message = @inbox.shift
+      method = text_in(message, "method")
+      return @shut_down ? 0 : 1 if method == "exit"
+      handle(message, method || "")
+      @workspace.forget_lines
+      @programs.forget_stamps
+    end
+    0
+  end
+
+  # What has arrived, without waiting for more.
+  private def drain : Nil
+    # The reader runs in this unit, and reads when it is given a turn.
+    sleep(0)
+    waiting = true
+    while waiting
+      select
+      when arrival = @arrivals.receive
+        arrival.is_a?(Arrival) ? take(arrival) : (waiting = false)
+      else
+        waiting = false
+      end
+    end
+  end
+
+  private def take(arrival : Arrival) : Nil
+    if arrival.kind == Arrival::END
+      @ended = true
+      return
+    end
+    if arrival.kind == Arrival::ANSWER
+      @running -= 1
+      Wire.send(arrival.text)
+      return
+    end
+    message = JSON.parse?(arrival.text) || JSON.parse?(WireText.mended(arrival.text))
+    if message.nil?
+      Wire.send(Wire.error("null", WireRefusal::PARSE, "parse error: the frame's body is not JSON"))
+    elsif message.as_h?.nil?
+      Wire.send(Wire.error("null", WireRefusal::INVALID_REQUEST, "invalid request: the frame's body is JSON but not an object"))
+    elsif text_in(message, "method") == "$/cancelRequest"
+      cancel(message["params"]?)
+    else
+      @inbox << message
+    end
+  end
+
+  # A cancel names a request by its id: one that waits, or the pull being answered. Any other was answered.
+  private def cancel(params : Any?) : Nil
+    named = params ? params["id"]? : nil
+    return if named.nil?
+    id = named.to_json
+    @cancelled.add(id) if id == @answering || @inbox.any? { |queued| (other = queued["id"]?) ? other.to_json == id : false }
+  end
+
+  private def text_in(of : Any, name : String) : String?
+    found = of[name]?
+    found ? found.as_s? : nil
+  end
+
+  private def handle(message : Any, method : String) : Nil
+    named = message["id"]?
+    id = named ? named.to_json : nil
+    params = message["params"]?
+    if id && @cancelled.includes?(id)
+      @cancelled.delete(id)
+      Wire.send(Wire.error(id, WireRefusal::CANCELLED, "the client cancelled the request"))
+      return
+    end
+    if @shut_down
+      Wire.send(Wire.error(id, WireRefusal::INVALID_REQUEST, "the server has shut down; only `exit` is left")) if id
+      return
+    end
+    if method.empty?
+      # A client's answer to the server's own request has no method either, and is owed nothing.
+      answering = message["result"]? || message["error"]?
+      Wire.send(Wire.error(id, WireRefusal::INVALID_REQUEST, "invalid request: no method")) if id && answering.nil?
+      return
+    end
+    unless @initialized || method == "initialize"
+      Wire.send(Wire.error(id, WireRefusal::NOT_INITIALIZED, "the server is not initialized: `initialize` comes first")) if id
+      return
+    end
+    @owed.dup.each { |uri| settle(uri, false) } if id && LspServer.needs_verdict?(method)
+    WireRefusal.reset
+    CompileStop.watch(id ? -> { cancelled? } : nil)
+    @answering = id
+    asked = Asked.new(method, params)
+    result = ""
+    known = true
+    ended = ModErrors.caught do
+      if id
+        found = answer(method, asked, id)
+        found ? (result = found) : (known = false)
+      else
+        notice(method, asked)
+      end
+      nil
+    end
+    stopped = CompileStop.met?
+    CompileStop.watch(nil)
+    return if id.nil?
+    if stopped
+      @cancelled.delete(id)
+      Wire.send(Wire.error(id, WireRefusal::CANCELLED, "the client cancelled the request"))
+      return
+    end
+    # A verb's answer comes when it is done.
+    if ended
+      Wire.send(Wire.error(id, WireRefusal.code, ended))
+    elsif !known
+      Wire.send(Wire.error(id, WireRefusal::UNKNOWN_METHOD, "method not found: #{method}"))
+    elsif !result.empty?
+      Wire.send(Wire.answer(id, result))
+    end
+  end
+
+  # -- what is told ----------------------------------------------------------------------------------------------------
+
+  private def notice(method : String, asked : Asked) : Nil
+    case method
+    when "initialized"
+      watch if @watches
+    when "textDocument/didOpen"
+      told = asked.field("textDocument")
+      version = told["version"]?
+      document = @workspace.open(asked.text("uri", told), asked.text("text", told), (version ? version.as_i64? : nil) || 0_i64)
+      owe(document)
+    when "textDocument/didChange"
+      change(asked)
+    when "textDocument/didSave"
+      if document = @workspace.documents[asked.uri]?
+        owe(document)
+      end
+    when "textDocument/didClose"
+      if document = @workspace.documents[asked.uri]?
+        @workspace.close(document.uri)
+        @owed.delete(document.uri)
+        @files.close(document.uri)
+        @programs.close(document.path) if @workspace.document_at(document.path).nil?
+      end
+    when "workspace/didChangeWatchedFiles"
+      # A buffer whose verdict read a file that changed, or looked for one that is there now, has another.
+      @workspace.documents.values.each do |document|
+        owe(document) if @programs.kept(document.path, document.text).nil?
+      end
+    end
+  end
+
+  private def owe(document : OpenDocument) : Nil
+    @owed << document.uri unless @owed.includes?(document.uri)
+    @waited = Time.monotonic if @waited.nil?
+  end
+
+  private def change(asked : Asked) : Nil
+    uri = asked.uri
+    document = @workspace.documents[uri]? || @workspace.open(uri, "", 0_i64)
+    document.version = apply(document, asked.params, document.version + 1_i64)
+    owe(document)
+  end
+
+  # Makes the changes of *params* in *document*, and answers the version they make it.
+  private def apply(document : OpenDocument, params : Any?, version : Int64) : Int64
+    return version if params.nil?
+    changes = params["contentChanges"]?
+    listed = changes ? changes.as_a? : nil
+    if listed
+      text = document.text
+      listed.each { |change| text = WireText.apply(text, change) }
+      document.text = text
+    end
+    told = params["textDocument"]?
+    said = told ? told["version"]? : nil
+    (said ? said.as_i64? : nil) || version
+  end
+
+  private def watch : Nil
+    patterns = ["**/*.iyi", "**/iyi.mod", "**/iyi.sum"].map { |glob| "{\"globPattern\":\"#{glob}\"}" }
+    Wire.send("{\"jsonrpc\":\"2.0\",\"id\":\"iyi/watch\",\"method\":\"client/registerCapability\",\"params\":{\"registrations\":[" \
+              "{\"id\":\"iyi/watched-files\",\"method\":\"workspace/didChangeWatchedFiles\",\"registerOptions\":{\"watchers\":#{Wire.list(patterns)}}}]}}")
+  end
+
+  # How long a client that types on is left without a verdict: a compile is not given up after that.
+  PATIENCE = Span.seconds(8_i64)
+  # How long after a compile began a question that does not need it ends it: an editor asks for the colours of a change
+  # right after it.
+  SOON = Span.seconds(1_i64)
+
+  private def superseded?(uri : String) : Bool
+    drain
+    @inbox.any? do |queued|
+      method = text_in(queued, "method")
+      next true if method == "shutdown" || method == "exit"
+      next false unless method == "textDocument/didChange" || method == "textDocument/didClose"
+      params = queued["params"]?
+      told = params ? params["textDocument"]? : nil
+      told ? text_in(told, "uri") == uri : false
+    end
+  end
+
+  # Whether a request that waits is answered off the text, soon after the compile *began*, or from the program *document*
+  # had.
+  private def outrun?(document : OpenDocument, began : Span) : Bool
+    @inbox.any? do |queued|
+      method = text_in(queued, "method") || ""
+      next false if queued["id"]?.nil? || method.empty?
+      next Time.monotonic - began < SOON if LspServer.off_text?(method)
+      LspServer.typed_on?(method) && !@programs.ready(document.path, document.text).nil?
+    end
+  end
+
+  # What a file's text alone answers.
+  def self.off_text?(method : String) : Bool
+    case method
+    when "textDocument/documentSymbol", "textDocument/foldingRange", "textDocument/semanticTokens/full", "textDocument/semanticTokens/full/delta",
+         "textDocument/selectionRange", "textDocument/codeLens", "textDocument/formatting"
+      true
+    else
+      false
+    end
+  end
+
+  # What is asked while a person types.
+  def self.typed_on?(method : String) : Bool
+    method == "textDocument/completion" || method == "textDocument/signatureHelp"
+  end
+
+  def self.needs_verdict?(method : String) : Bool
+    !off_text?(method) && !typed_on?(method) && method != "initialize" && method != "shutdown"
+  end
+
+  private def cancelled? : Bool
+    drain
+    id = @answering
+    id ? @cancelled.includes?(id) : false
+  end
+
+  # -- diagnostics -----------------------------------------------------------------------------------------------------
+
+  # Tells what a compile of the buffer *uri* says. The compile is given up when the buffer changes meanwhile, and, made while
+  # nothing waited (*idle*), when a question arrives that can be answered without it; it is made again after.
+  private def settle(uri : String, idle : Bool) : Nil
+    document = @workspace.documents[uri]?
+    return if document.nil?
+    began = Time.monotonic
+    waited = @waited || began
+    CompileStop.watch(-> { Time.monotonic - waited < PATIENCE && (superseded?(uri) || (idle && outrun?(document, began))) })
+    ended = ModErrors.caught do
+      verdict = @programs.verdict(document.path, document.text)
+      unless CompileStop.met?
+        @owed.delete(uri)
+        @waited = nil if @owed.empty?
+        Wire.send(Wire.notice("textDocument/publishDiagnostics",
+          "{\"uri\":#{Wire.quoted(document.uri)},\"version\":#{document.version},\"diagnostics\":#{diagnostics(verdict)}}"))
+      end
+      nil
+    end
+    @owed.delete(uri) if ended
+    CompileStop.watch(nil)
+  end
+
+  private def diagnostics(verdict : Verdict) : String
+    return "[]" if verdict.clean?
+    lines = verdict.text.lines
+    Wire.list(verdict.found.map { |one| diagnostic(one, lines) })
+  end
+
+  private def diagnostic(one : Diagnostic, lines : Array(String)) : String
+    text = "{\"range\":#{Wire.span(lines[one.line - 1]? || "", one.line, one.column, one.size)},\"severity\":1,\"source\":\"iyi\",\"message\":#{Wire.quoted(one.message)}"
+    sections = Suggestions.sections(one.message)
+    unless sections.empty?
+      text += ",\"code\":\"SPEC #{sections[0]}\",\"codeDescription\":{\"href\":\"https://github.com/iyilang/iyi/blob/master/SPEC.md\"}"
+    end
+    unless one.related.empty?
+      related = one.related.map { |frame| "{\"location\":#{location(frame.file, frame.line, frame.column)},\"message\":#{Wire.quoted(frame.message)}}" }
+      text += ",\"relatedInformation\":#{Wire.list(related)}"
+    end
+    text + "}"
+  end
+
+  # A place of the compiler's as the wire writes one: a point, or *size* characters.
+  private def location(file : String, line : Int32, column : Int32, size : Int32 = 0) : String
+    "{\"uri\":#{Wire.quoted(@workspace.uri_of(file))},\"range\":#{Wire.span(@workspace.line_at(file, line), line, column, size)}}"
+  end
+
+  private def pulled(asked : Asked) : String
+    uri = asked.uri
+    path = Workspace.path_of(uri)
+    text = @workspace.text_of(uri)
+    before = asked.option("previousResultId")
+    verdict = @programs.verdict(path, text)
+    return "{\"resultId\":\"#{verdict.id}\",\"kind\":\"unchanged\"}" if before && before.as_s? == verdict.id
+    "{\"resultId\":\"#{verdict.id}\",\"kind\":\"full\",\"items\":#{diagnostics(verdict)}}"
+  end
+
+  # Whether something else waits for its answer.
+  private def others_wait? : Bool
+    @inbox.any? { |queued| text_in(queued, "method") != "workspace/diagnostic" }
+  end
+
+  # Whether the pull *id* ends here, and then says so to the client.
+  private def pull_stopped?(id : String) : Bool
+    if cancelled?
+      @cancelled.delete(id)
+      Wire.send(Wire.error(id, WireRefusal::CANCELLED, "the client cancelled the request"))
+      return true
+    end
+    return false unless others_wait?
+    Wire.send(Wire.error(id, WireRefusal::RETRIGGER, "the server stopped the workspace pull to answer what was waiting", "{\"retriggerRequest\":true}"))
+    true
+  end
+
+  # Every file of the workspace, the buffers first, at most 200. The walk stops for a request that waits, and the client
+  # asks again: the verdicts made so far are kept.
+  private def pull_all(asked : Asked, id : String) : String
+    before = Hash(String, String).new
+    given = asked.option("previousResultIds")
+    listed = given ? given.as_a? : nil
+    listed.each { |entry| before[text_in(entry, "uri") || ""] = text_in(entry, "value") || "" } if listed
+    items = [] of String
+    @workspace.entries.each do |entry|
+      uri = @workspace.uri_of(entry[0])
+      verdict = @programs.kept(entry[0], entry[1])
+      if verdict.nil?
+        return "" if pull_stopped?(id)
+        CompileStop.watch(-> { cancelled? || others_wait? })
+        verdict = @programs.verdict(entry[0], entry[1])
+        stopped = CompileStop.met?
+        CompileStop.watch(nil)
+        return "" if stopped && pull_stopped?(id)
+      end
+      text = "{\"uri\":#{Wire.quoted(uri)},\"version\":null,\"resultId\":\"#{verdict.id}\","
+      items << (before[uri]? == verdict.id ? "#{text}\"kind\":\"unchanged\"}" : "#{text}\"kind\":\"full\",\"items\":#{diagnostics(verdict)}}")
+    end
+    "{\"items\":#{Wire.list(items)}}"
+  end
+
+  # -- what is asked ---------------------------------------------------------------------------------------------------
+
+  # The result of the request *method*, as JSON; empty for one that is answered later or was answered, and nil for a method
+  # there is none of.
+  private def answer(method : String, asked : Asked, id : String) : String?
+    case method
+    when "initialize"
+      begin_session(asked)
+    when "shutdown"
+      @shut_down = true
+      @owed = [] of String
+      "null"
+    when "textDocument/diagnostic"
+      pulled(asked)
+    when "workspace/diagnostic"
+      pull_all(asked, id)
+    when "textDocument/formatting"
+      formatting(asked)
+    when "textDocument/hover"
+      @questions.hover(asked)
+    when "textDocument/definition"
+      @questions.definition(asked)
+    when "textDocument/typeDefinition"
+      @questions.type_definition(asked)
+    when "textDocument/implementation"
+      @questions.implementation(asked)
+    when "textDocument/documentHighlight"
+      @questions.highlight(asked)
+    when "textDocument/inlayHint"
+      @questions.inlay_hints(asked)
+    when "textDocument/selectionRange"
+      @questions.selections(asked)
+    when "textDocument/prepareCallHierarchy"
+      @questions.call_nodes(asked)
+    when "callHierarchy/incomingCalls"
+      @questions.incoming(asked)
+    when "callHierarchy/outgoingCalls"
+      @questions.outgoing(asked)
+    when "textDocument/prepareTypeHierarchy"
+      @questions.type_nodes(asked)
+    when "typeHierarchy/supertypes"
+      @questions.related_types(asked, true)
+    when "typeHierarchy/subtypes"
+      @questions.related_types(asked, false)
+    when "textDocument/completion"
+      @completion.offers(asked)
+    when "textDocument/signatureHelp"
+      @completion.signatures(asked)
+    when "textDocument/references"
+      @edits.references(asked)
+    when "textDocument/prepareRename"
+      @edits.prepare_rename(asked)
+    when "textDocument/rename"
+      @edits.rename(asked)
+    when "textDocument/codeAction"
+      @edits.actions(asked)
+    when "workspace/willRenameFiles"
+      @edits.files_renamed(asked)
+    when "textDocument/documentSymbol"
+      @files.symbols(asked)
+    when "textDocument/foldingRange"
+      @files.folds(asked)
+    when "textDocument/semanticTokens/full"
+      @files.colors(asked)
+    when "textDocument/semanticTokens/full/delta"
+      @files.color_changes(asked)
+    when "textDocument/documentLink"
+      @files.links(asked)
+    when "textDocument/codeLens"
+      @files.lenses(asked)
+    when "workspace/symbol"
+      @files.workspace_symbols(asked)
+    when "workspace/executeCommand"
+      execute(asked, id)
+    when "iyi/contextPack"
+      start_verb(id, asked.uri, ["mod", "context", "--json"])
+    when "iyi/surface"
+      start_verb(id, asked.uri, ["doc"])
+    end
+  end
+
+  private def begin_session(asked : Asked) : String
+    @initialized = true
+    params = asked.params
+    @workspace.roots = params ? roots(params) : [] of String
+    dynamic = params ? params.dig?("capabilities", "workspace", "didChangeWatchedFiles", "dynamicRegistration") : nil
+    @watches = dynamic ? dynamic.as_bool? == true : false
+    snippets = params ? params.dig?("capabilities", "textDocument", "completion", "completionItem", "snippetSupport") : nil
+    @completion.snippets = snippets ? snippets.as_bool? == true : false
+    "{\"capabilities\":#{CAPABILITIES},\"serverInfo\":{\"name\":\"iyi\",\"version\":\"#{CommandDriver::IYI_VERSION}\"}}"
+  end
+
+  # The folders of the client's, or the one an older client names.
+  private def roots(params : Any) : Array(String)
+    found = [] of String
+    folders = params["workspaceFolders"]?
+    if listed = (folders ? folders.as_a? : nil)
+      listed.each do |folder|
+        if uri = text_in(folder, "uri")
+          found << Workspace.path_of(uri)
+        end
+      end
+      return found unless found.empty?
+    end
+    if uri = text_in(params, "rootUri")
+      found << Workspace.path_of(uri)
+    elsif path = text_in(params, "rootPath")
+      found << path
+    end
+    found
+  end
+
+  CAPABILITIES = "{\"textDocumentSync\":{\"openClose\":true,\"change\":2,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true," \
+                 "\"typeDefinitionProvider\":true,\"typeHierarchyProvider\":true,\"documentLinkProvider\":{\"resolveProvider\":false}," \
+                 "\"documentSymbolProvider\":true,\"documentHighlightProvider\":true,\"referencesProvider\":true," \
+                 "\"documentFormattingProvider\":true,\"foldingRangeProvider\":true,\"workspaceSymbolProvider\":true,\"inlayHintProvider\":true," \
+                 "\"implementationProvider\":true,\"callHierarchyProvider\":true,\"selectionRangeProvider\":true," \
+                 "\"diagnosticProvider\":{\"interFileDependencies\":true,\"workspaceDiagnostics\":true},\"renameProvider\":{\"prepareProvider\":true}," \
+                 "\"codeActionProvider\":{\"codeActionKinds\":[\"quickfix\",\"source.organizeImports\"]}," \
+                 "\"workspace\":{\"fileOperations\":{\"willRename\":{\"filters\":[{\"pattern\":{\"glob\":\"**/*.iyi\"}}]}}}," \
+                 "\"completionProvider\":{\"triggerCharacters\":[\".\"]},\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}," \
+                 "\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":#{JSON.to_json(TokenColors::LEGEND)},\"tokenModifiers\":[]},\"full\":{\"delta\":true}}," \
+                 "\"codeLensProvider\":{\"resolveProvider\":false},\"executeCommandProvider\":{\"commands\":[\"iyi.run\"]}}"
+
+  # -- verbs -----------------------------------------------------------------------------------------------------------
+
+  private def execute(asked : Asked, id : String) : String
+    command = asked.text("command")
+    WireRefusal.params("unknown command '#{command}'") unless command == "iyi.run"
+    given = asked.option("arguments")
+    first = given ? given[0]? : nil
+    uri = first ? first.as_s? : nil
+    WireRefusal.params("iyi.run takes the document uri") if uri.nil?
+    start_verb(id, uri, ["run"])
+  end
+
+  # Starts a verb on what the client sees of *uri*: a buffer that is not the disk's is written beside its file first.
+  private def start_verb(id : String, uri : String, words : Array(String)) : String
+    return VerbRun.refused if @running >= VerbRun::AT_ONCE
+    path = Workspace.path_of(uri)
+    scratch : String? = nil
+    directory : String? = nil
+    document = @workspace.documents[uri]?
+    if !uri.starts_with?("file:")
+      WireRefusal.params("#{uri} is not open, and names no file") if document.nil?
+      directory = File.join(Dir.tempdir, "iyi-lsp-#{Process.pid}-#{id.hash}")
+      Dir.mkdir_p(directory)
+      name = uri.split('/').last.split(':').last.chars.map { |char| char.ascii_alphanumeric? || char == '-' || char == '_' ? char.to_s : "_" }.join
+      scratch = File.join(directory, "#{name.empty? ? "untitled" : name}.iyi")
+    elsif document && (!File.file?(path) || File.read(path) != document.text)
+      scratch = File.join(File.dirname(path), ".#{File.basename(path, ".iyi")}.iyi-lsp.iyi")
+    end
+    if scratch && document
+      File.write(scratch, document.text)
+      path = scratch
+    end
+    @running += 1
+    @runs.send(VerbRun.new(id, words + [path], scratch, directory))
+    ""
+  end
+
+  # One edit of the whole buffer; none when it is formatted, and nothing when it does not parse.
+  private def formatting(asked : Asked) : String
+    uri = asked.uri
+    text = @workspace.text_of(uri)
+    path = Workspace.path_of(uri)
+    formatted = Formatter.format?(text, path)
+    return "null" unless formatted.is_a?(String)
+    written = Formatter.as_written(path, text, formatted)
+    return "[]" if written == text
+    lines = text.split('\n')
+    Wire.list([Wire.edit(Wire.range(0, 0, lines.size - 1, WireText.length(lines[lines.size - 1])), written)])
+  end
+end

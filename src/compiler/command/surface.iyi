@@ -121,7 +121,7 @@ pub class ModuleSurface
     artifact.exports.functions.each do |signature|
       io << "\n"
       write_doc(io, signature.doc, "") if docs
-      io << "pub " << IyiMod.render_signature(signature) << "\n"
+      io << (signature.visibility.empty? ? "pub " : "") << IyiMod.render_signature(signature) << "\n"
     end
     IyiMod.exported_macros(artifact).each do |source|
       io << "\n"

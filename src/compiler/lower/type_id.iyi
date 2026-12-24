@@ -16,6 +16,7 @@ module compiler/lower/type_id
 # `type.subclasses` does; the id walk leaves generic instance subclasses out
 # (`subclasses_of`), as the hosted `subclasses_of` does.
 
+import compiler/foundation/errors::{raise}
 import compiler/semantic/top_level::{Type, ClassType, MetaclassType, NilType, NonGenericClassType, GenericClassType, TypeDefType}
 import compiler/types/types::{GenericInstanceType, GenericClassInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
 import compiler/lower/typer::{primitive_kind}

@@ -15,6 +15,7 @@ module compiler/lower/typer
 # pointer answers with a word instead of its layout. Caches are keyed by the
 # type's full name, which the port's type model keeps unique.
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/types::{IrType, TypeTable}
 import compiler/ir/layout::{DataLayout}
 import compiler/semantic/top_level::{Type, ClassType, EnumType, LibType, MetaclassType, NilType, NonGenericClassType, NonGenericModuleType, GenericClassType, NoReturnType, VoidType, AliasType, TypeDefType, ModuleType, TraitType, UnionType}

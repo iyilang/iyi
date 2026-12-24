@@ -1,5 +1,6 @@
 module compiler/syntax/ast
 
+import compiler/foundation/errors::{raise}
 import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/location::{Location, LocMark}
 import compiler/foundation/enums
@@ -4182,6 +4183,10 @@ pub class Def < ASTNode
   # is the derive's code as well, and `run` is not available to it. A clone keeps it.
   property from_derive : Bool = false
   # The def this one replaced, and the def that replaced this one.
+  # The bounds a `forall` gives this def's own type parameters, and those a `where` gives an associated type of the trait
+  # it is written in (SPEC.md II.6, II.7). A clone keeps them: no pass rewrites a bound.
+  property free_var_bounds : Hash(String, ASTNode)? = nil
+  property where_bounds : Hash(String, ASTNode)? = nil
   # Hosted `Def#previous` is a DefWithMetadata; the port keeps the def itself.
   property previous : Def? = nil
   property next : Def? = nil
@@ -4225,6 +4230,8 @@ pub class Def < ASTNode
   def iyi_defer? : Bool
     @iyi_defer
   end
+
+  property name_location : Location? = nil
 
   def initialize(
     @name : String = "",
@@ -4288,6 +4295,9 @@ pub class Def < ASTNode
     d.iyi_defer = @iyi_defer
     d.unsafe_contract = @unsafe_contract
     d.annotations = @annotations
+    d.free_var_bounds = @free_var_bounds
+    d.where_bounds = @where_bounds
+    d.name_location = @name_location
     d
   end
 
@@ -4384,6 +4394,7 @@ pub class ClassDef < ASTNode
   property abstract : Bool
   property struct : Bool
   property splat_index : Int32?
+  property name_location : Location? = nil
 
   def initialize(
     @name : Path = Path.new(""),
@@ -4398,7 +4409,7 @@ pub class ClassDef < ASTNode
   end
 
   def clone_without_location : self
-    ClassDef.new(
+    copy = ClassDef.new(
       @name.clone.as(Path),
       @body.clone,
       clone_node(@superclass),
@@ -4407,6 +4418,8 @@ pub class ClassDef < ASTNode
       @struct,
       @splat_index
     )
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -4477,6 +4490,7 @@ pub class ModuleDef < ASTNode
   # file. It is not in the source: the formatter writes no keyword and looks
   # for no `end`.
   property iyi_unit : Bool = false
+  property name_location : Location? = nil
 
   def initialize(
     @name : Path = Path.new(""),
@@ -4495,6 +4509,7 @@ pub class ModuleDef < ASTNode
       @splat_index
     )
     copy.iyi_unit = @iyi_unit
+    copy.name_location = @name_location
     copy
   end
 
@@ -4552,6 +4567,7 @@ pub class TraitDef < ASTNode
   property type_vars : Array(String)?
   property assoc_types : Array(String)?
   property supertraits : Array(ASTNode)?
+  property name_location : Location? = nil
 
   def initialize(
     @name : Path = Path.new(""),
@@ -4565,13 +4581,15 @@ pub class TraitDef < ASTNode
 
   def clone_without_location : self
     cloned_supertraits = clone_opt_nodes(@supertraits)
-    TraitDef.new(
+    copy = TraitDef.new(
       @name.clone.as(Path),
       @body.clone,
       clone_opt_strings(@type_vars),
       clone_opt_strings(@assoc_types),
       cloned_supertraits
     )
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -4627,6 +4645,7 @@ pub class ImplDef < ASTNode
   property assoc_types : Array(AssocTypeDecl)?
   # Hosted ast.cr:2508: the bound written after a `forall` name, `forall T : Show`.
   property type_var_bounds : Hash(String, ASTNode)? = nil
+  property name_location : Location? = nil
 
   def initialize(
     @trait : Path = Path.new(""),
@@ -4660,6 +4679,7 @@ pub class ImplDef < ASTNode
       bounds.each { |name, bound| cloned_bounds[name] = bound.clone }
       copy.type_var_bounds = cloned_bounds
     end
+    copy.name_location = @name_location
     copy
   end
 
@@ -4720,12 +4740,18 @@ end
 pub class AssocTypeDecl < ASTNode
   property name : String
   property value : ASTNode?
+  property name_location : Location? = nil
+  # Whether it is written directly in a trait's or an impl's body, the only place it means something.
+  property in_type_body : Bool = false
 
   def initialize(@name : String, @value : ASTNode? = nil)
   end
 
   def clone_without_location : self
-    AssocTypeDecl.new(@name, clone_node(@value))
+    copy = AssocTypeDecl.new(@name, clone_node(@value))
+    copy.name_location = @name_location
+    copy.in_type_body = @in_type_body
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -5093,13 +5119,16 @@ end
 pub class LibDef < ASTNode
   property name : Path
   property body : ASTNode
+  property name_location : Location? = nil
 
   def initialize(@name : Path = Path.new(""), body : ASTNode? = nil)
     @body = body || Nop.new
   end
 
   def clone_without_location : self
-    LibDef.new(@name.clone.as(Path), @body.clone)
+    copy = LibDef.new(@name.clone.as(Path), @body.clone)
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -5231,12 +5260,15 @@ end
 pub class TypeDef < ASTNode
   property name : String
   property type_spec : ASTNode
+  property name_location : Location? = nil
 
   def initialize(@name : String, @type_spec : ASTNode)
   end
 
   def clone_without_location : self
-    TypeDef.new(@name, @type_spec.clone)
+    copy = TypeDef.new(@name, @type_spec.clone)
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -5587,12 +5619,15 @@ end
 
 pub class AnnotationDef < ASTNode
   property name : Path
+  property name_location : Location? = nil
 
   def initialize(@name : Path)
   end
 
   def clone_without_location : self
-    AnnotationDef.new(@name.clone.as(Path))
+    copy = AnnotationDef.new(@name.clone.as(Path))
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil

@@ -1159,8 +1159,8 @@ body_prove prove_mutation "a parameter is written without its external name when
   '    if @external_name != @name' \
   '    if true' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "an interpolation holds a do block as hosted reads it" "$REPO/src/compiler/syntax/parser.iyi" \
-  '    expression = preserve_stop_on_do { parse_expression }' \
-  '    expression = parse_expression' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+  $'    exp = preserve_stop_on_do { parse_expression }\n    skip_space_or_newline\n    raise_syntax_error("Unterminated string interpolation")' \
+  $'    exp = parse_expression\n    skip_space_or_newline\n    raise_syntax_error("Unterminated string interpolation")' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "a string literal ends where its closing quote does, so a block holding it is one line" "$REPO/src/compiler/syntax/parser.iyi" \
   '      interpolation = StringInterpolation.new(nodes).at(location).at_end(@delimiter_end_location)' \
   '      interpolation = StringInterpolation.new(nodes).at(location)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
@@ -1275,7 +1275,7 @@ body_prove prove_mutation "a literal that two alternatives of a retried union ta
   '      if partial.size > 1 && ambiguous.empty?' \
   '      if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous.iyi || status=1
 body_prove prove_mutation "a literal that two written alternatives of a union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
-  '    LiteralCast.new(allowed, false, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial)))' \
+  '    LiteralCast.new(allowed, false, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial))))' \
   '    LiteralCast.new(nil)' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
 body_prove prove_mutation "a union that writes only bound variables binds nothing, so a literal that two of its alternatives take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }' \

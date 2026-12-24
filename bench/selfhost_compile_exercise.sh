@@ -1013,6 +1013,10 @@ super_named_port() {
 union_tuple_cast_port() {
   prelude_port union_tuple_cast "$REPO/bench/fixtures/compile_union_tuple_cast" main.iyi
 }
+# A generic written with a wider argument takes a narrower instance, alone, in a union and through an alias.
+generic_members_port() {
+  prelude_port generic_members "$REPO/bench/fixtures/compile_generic_members" main.iyi
+}
 # A union written as the restriction of a named, splatted or double splatted parameter takes its alternatives alone.
 restriction_kinds_port() {
   prelude_port restriction_kinds "$REPO/bench/fixtures/compile_restriction_kinds" main.iyi
@@ -1902,6 +1906,15 @@ if prelude_shipped union_tuple_cast "$REPO/bench/fixtures/compile_union_tuple_ca
   echo "  compile_union_tuple_cast: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_tuple_cast.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_union_tuple_cast diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped generic_members "$REPO/bench/fixtures/compile_generic_members" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_members.txt")" = "$(printf 'wide Array(Int32)\nwide Array(Int32)\nwide Array(Int32 | String)\nof Char\nwide Array(Int32)\nwide Array(Int32)\nwide Array(Int32 | String)\nwide Nil\nany Array(Char)\nitems Array(Int32)\nitems Array(Int32)\nitems Array(Int32 | String)\nitems Char\nany Int32\nitems Array(Int32)\nitems Array(Int32)\nitems Array(Int32 | String)\nany Array(Char)\nwide Tuple(Array(Int32))\nwide Tuple(Array(Int32), Array(Int32 | String) | Array(Int32))\nwide Tuple(Array(Int32 | String) | Array(Int32))\nany Tuple(Array(Int32), Char)\nwide Array(Int32)\nwide Array(Int32)\nany Array(Char)\nnested Array(Array(Int32))\nnested Array(Array(Int32 | String))\nany Array(Array(Char))\nnested Nil\ntable Hash(Int32, Int32)\ntable Hash(Int32 | String, Int32)\nany Hash(Int32, Char)\ntable Int32\npets Array(Dog)\nany Array(Animal)\nany Array(Animal)\nbarks Array(Barks)\nbarks Nil\nanimals DogCrate\nanimals Crate(Animal)\nwide Array(Int32)\nitems Array(Int32)\nitems Array(Int32)\nwide Array(Int32 | String)\nitems Array(Int32 | String)\nitems Array(Int32 | String)\nany Char\nitems Char\nany Char\nwide Nil\nany Nil\nany Nil')" ] \
+   && generic_members_port; then
+  echo "  compile_generic_members: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_members.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_members diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5513,10 +5526,28 @@ mutate_compiler_source "a nilable proc is not put in a union" \
   'value_type.is_a?(NilableType) || value_type.is_a?(NilableProcType) ||' \
   'value_type.is_a?(NilableType) ||' \
   -- check_port_fn union_tuple_cast_port
+mutate_compiler_source "a union given to a generic is restricted as a whole" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    if arg.is_a?(UnionType) && arg != allowed && written.is_a?(Generic)' \
+  '    if arg.is_a?(UnionType) && arg == allowed && written.is_a?(Generic)' \
+  -- check_port_fn generic_members_port
+mutate_compiler_source "a union written inside a generic is the class its members come from" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return false unless written.is_a?(Generic)
+    written.type_vars.any?' \
+  '    return false unless written.is_a?(ProcNotation)
+    written.inputs.as(Array(ASTNode)).any?' \
+  -- check_port_fn generic_members_port
+mutate_compiler_source "an alias of a generic takes only its own instance" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    restricted = ts.restrict(arg, allowed)
+    return restricted unless restricted.nil?' \
+  '    return ts.restrict(arg, allowed)' \
+  -- check_port_fn generic_members_port
 # Each alternative of a written union restricts by itself.
 mutate_compiler_source "a named argument restricted by B | C takes any class under the one both come from" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  $'    if written.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, written.as(Union), type, owner, bound)\n    end\n' \
+  $'    if written.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, written.as(Union), type, owner, bound, free, self_type)\n    end\n' \
   '' \
   -- check_port_fn restriction_kinds_port
 # A literal is cast to the alternative of a union it fits.

@@ -920,6 +920,10 @@ macro_written_types_port() {
 import_reach_port() {
   prelude_port import_reach "$REPO/bench/fixtures/compile_import_reach" main.iyi
 }
+# A derive's own `{% if %}` reads the defs the derive wrote above it.
+derive_reads_defs_port() {
+  prelude_port derive_reads_defs "$REPO/bench/fixtures/compile_derive_reads_defs" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -2122,6 +2126,15 @@ if prelude_shipped import_reach "$REPO/bench/fixtures/compile_import_reach" main
   echo "  compile_import_reach: identical stdout ($(tr -d '\r' < "$WORK/out_cr_import_reach.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_import_reach diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped derive_reads_defs "$REPO/bench/fixtures/compile_derive_reads_defs" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_derive_reads_defs.txt")" = "$(printf 'early seen\nlate missing\n"no association a"\n3')" ] \
+   && derive_reads_defs_port; then
+  echo "  compile_derive_reads_defs: identical stdout ($(tr -d '\r' < "$WORK/out_cr_derive_reads_defs.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_derive_reads_defs diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4988,6 +5001,11 @@ mutate_compiler_source "a module stands where a nested one's file was read first
   '    header : Location? = nil
 ' \
   -- check_port_fn import_reach_port
+mutate_compiler_source "the defs of one derive are not placed against each other" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '      return in_one_text(at, site) if at.macro_expansion' \
+  '      return 2 if at.macro_expansion' \
+  -- check_port_fn derive_reads_defs_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

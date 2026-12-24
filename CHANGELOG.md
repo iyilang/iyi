@@ -2815,6 +2815,11 @@
   `Pointer` was not refused, and `UInt64x2.new(1_u64)` counted arguments
   where hosted finds no method.
 
+- **A derive macro in the self-hosted compiler can ask for the defs it
+  wrote itself.** `{% unless @type.methods.any? { |m| m.name == "link" }
+  %}` further down in the same derive was refused, or the def it guards
+  was left out.
+
 - **The self-hosted compiler writes a macro's block body back as code that
   parses.** `got = x == 0 ? [] of Int32 : load(x)!` in a block a macro
   places with `{{ block.body }}` was refused with "unexpected token:

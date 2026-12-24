@@ -12966,19 +12966,20 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The type of a body, block or call with the values its jumps carry merged in (hosted: `return`
-  # binds to the def, `next` to the block). A speculative pass merges only its typed inputs.
+  # binds to the def, `next` to the block). A speculative pass merges only its typed inputs, and so does a narrowed-out
+  # branch: what reads a narrowed-out local there has no type and adds none (`next false if no; v` is a Bool).
   def merge_jump_values(base : Type?, values : Array(Type?)?) : Type?
     vs = values
     return base if vs.nil?
     return base if vs.empty?
-    speculative = @speculation.depth > 0
-    return nil if base.nil? && !speculative
+    partial = @speculation.depth > 0 || @dead_depth > 0
+    return nil if base.nil? && !partial
     result = base
     i = 0
     while i < vs.size
       if v = vs[i]
         result = (r = result) ? merge_flow(r, v) : v
-      elsif !speculative
+      elsif !partial
         return nil
       end
       i += 1

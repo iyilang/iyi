@@ -70,7 +70,7 @@ import compiler/lower/typer::{passed_by_value?, primitive_bytes, primitive_kind}
 import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{codegen_pointerof_instance_var, instance_var_pointer, self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
-import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, If, NamedArgument, NamedTupleLiteral, Not, StringInterpolation, TupleLiteral}
+import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, HashLiteral, If, NamedArgument, NamedTupleLiteral, Not, StringInterpolation, TupleLiteral}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
 import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
@@ -249,6 +249,7 @@ private def untyped_operands(node : ASTNode) : Array(ASTNode)
   when TupleLiteral                then node.elements
   when NamedTupleLiteral           then node.entries.map(&.value)
   when ArrayLiteral                then node.elements
+  when HashLiteral                 then node.entries.flat_map { |entry| [entry.key, entry.value] }
   when If                          then [node.then, node.else]
   when StringInterpolation         then node.expressions
   when Generic                     then node.type_vars
@@ -261,8 +262,8 @@ end
 # Whether hosted's cleanup replaces *node*, which has no type, by a `raise` of its own (untyped_expression).
 private def raises_untyped?(node : ASTNode) : Bool
   case node
-  when Compiler::Syntax::Ast::Call, Assign, TupleLiteral, NamedTupleLiteral, ArrayLiteral, StringInterpolation, Expressions then true
-  else                                                                                                                           false
+  when Compiler::Syntax::Ast::Call, Assign, TupleLiteral, NamedTupleLiteral, ArrayLiteral, HashLiteral, StringInterpolation, Expressions then true
+  else                                                                                                                                        false
   end
 end
 

@@ -68,3 +68,10 @@ puts maybe([Dog.new]), either([1]), written([Dog.new])
 puts same(1, 2), same("a", "b")
 puts pick(left: 1), pick(right: 1)
 puts last_of(->(x : Int32, y : String) { x }), dropped(->(x : Int32) { x })
+
+# The body reads the names a splat, a cast literal and a named argument bound.
+def bound(*items : *T, key : U) : String forall T, U
+  "#{T} #{U}"
+end
+
+puts same(1, 2_i64), bound(1, 'c', key: "s"), bound(key: 1)

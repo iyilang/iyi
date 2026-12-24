@@ -608,8 +608,8 @@ if "$IYI" build ${startup_target[@]+"${startup_target[@]}"} --prelude empty --em
    startup_string_check; then
   : > "$WORK/startup.baseline"
   prove_mutation "a string constant's global is not emitted at the program's start" "$REPO/src/compiler/lower/const.iyi" \
-    '      initialize_simple_const(low, const) if string_const?(const) || float_const?(const)' \
-    '      initialize_simple_const(low, const) if float_const?(const)' -- startup_string_check || status=1
+    '        initialize_simple_const(low, const)' \
+    '        initialize_simple_const(low, const) unless string_const?(const)' -- startup_string_check || status=1
 else
   echo 'FAIL: startup-string baseline does not match the hosted module'
   cat "$WORK/startup-host.log" "$WORK/startup-baseline.err" 2>/dev/null

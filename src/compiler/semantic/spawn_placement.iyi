@@ -24,9 +24,9 @@ end
 pub class SpawnVerdict
   getter target : SpawnTarget
   getter placement : String
-  # A refusal says hosted's words for the first check that refuses, in hosted's order: a call's block and arguments are
-  # checked before the call is, so a refused call inside another's block is the one hosted names.
-  property reason : String
+  # Hosted's words for the first check of this call that refuses. Which refused call of a program is the one told is
+  # SpawnNotes's, which meets them in hosted's order.
+  getter reason : String
   getter site : String
   # What the reason is about, when hosted tells it at another place than the call's or the block's: the captured variable,
   # the constant, the assignment.
@@ -466,8 +466,6 @@ end
 # entry point. The reach walk below decides which verdicts affect lowering.
 class SpawnSiteCollector < Visitor
   @facts : ClosureFacts? = nil
-  # Per call being visited, the first refusal found inside it (end_visit).
-  @inner_refusals : Array(String?) = [] of String?
 
   def initialize(@visitor : MainVisitor, @analysis : SpawnAnalysis, @share : SpawnProofs, @root : ASTNode, @in_def : Def?, @self_type : Type?, @threads : Bool, @root_scope : Bool)
   end
@@ -495,25 +493,8 @@ class SpawnSiteCollector < Visitor
     false
   end
 
-  def end_visit(node : Call) : Nil
-    inner = @inner_refusals.pop
-    own = @analysis.verdicts[node]? || @analysis.boundaries[node]?
-    reason = inner
-    if own && own.target == SpawnTarget::Refused
-      if inner
-        own.reason = inner
-      else
-        reason = own.reason
-      end
-    end
-    if reason && !@inner_refusals.empty? && @inner_refusals.last.nil?
-      @inner_refusals[@inner_refusals.size - 1] = reason
-    end
-  end
-
   def visit(node : Call) : Bool
     check_closures_to_c(node)
-    @inner_refusals << nil
     unless @analysis.verdicts.has_key?(node)
       if spawn_call?(@visitor, node)
         @analysis.record(node, classify(node))

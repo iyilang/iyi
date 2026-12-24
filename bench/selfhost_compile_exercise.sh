@@ -822,6 +822,10 @@ cast_failure_port() {
 union_free_var_port() {
   prelude_port union_free_var "$REPO/bench/fixtures/compile_union_free_var" main.iyi
 }
+# A `break` with a value gives a `while` its value.
+while_break_value_port() {
+  prelude_port while_break_value "$REPO/bench/fixtures/compile_while_break_value" main.iyi
+}
 # `self` as the answer of a class method called on a class only the run knows, and the class of a class.
 metaclass_self_port() {
   prelude_port metaclass_self "$REPO/bench/fixtures/compile_metaclass_self" main.iyi
@@ -1533,6 +1537,15 @@ if prelude_shipped union_free_var "$REPO/bench/fixtures/compile_union_free_var" 
   echo "  compile_union_free_var: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_free_var.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_union_free_var diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped while_break_value "$REPO/bench/fixtures/compile_while_break_value" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_while_break_value.txt")" = "$(printf '8\nnil\n(Float64 | String | Nil)\n(Float64 | String | Nil)\n(Float64 | String | Nil)\nthree\n1.5\nnil\nleft 1\nleft 2\nleft 3\nleft 1\nleft 2\nleft 3\n3\n7\ndropped 6\nafter 6\n6\ntrue')" ] \
+   && while_break_value_port; then
+  echo "  compile_while_break_value: identical stdout ($(tr -d '\r' < "$WORK/out_cr_while_break_value.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_while_break_value diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4169,6 +4182,18 @@ mutate_compiler_source "T | Array(T) given an array takes nothing" \
   '          return false if conflict && !met && !(single' \
   '          return false if conflict && !met && !(false' \
   -- check_port_fn union_free_var_port
+# The value a break gives reaches the loop.
+mutate_compiler_source "a break in a while drops its value" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '    branch_to_phi(low, phi, node.exp, jump_target(node, low.loop_target))' \
+  '    branch_to_phi(low, phi, nil, jump_target(node, low.loop_target))' \
+  -- check_port_fn while_break_value_port
+# The values of the breaks are the type of the loop.
+mutate_compiler_source "a while is nil whatever its breaks give" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if types = @while_break_types.delete(node.object_id)' \
+  '    if (types = @while_break_types.delete(node.object_id)) && false' \
+  -- check_port_fn while_break_value_port
 # `self` of a virtual metaclass is its instance.
 mutate_compiler_source "self answered by a class method called on any class of a hierarchy is the class" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

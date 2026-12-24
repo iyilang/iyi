@@ -1192,6 +1192,8 @@ pub class MainVisitor < TypeNodeHost
   # A filter can leave a variable no type, making its guarded branch impossible.
   property narrowed_out : Bool = false
   property while_break_vars : Array(Array(Hash(String, Type))) = [] of Array(Hash(String, Type))
+  # The types of the values the `break`s of each enclosing loop give it, by the loop (hosted `target_while.bind_to`).
+  property while_break_types : Hash(UInt64, Array(Type?)) = Hash(UInt64, Array(Type?)).new
   property while_next_vars : Array(Array(Hash(String, Type))) = [] of Array(Hash(String, Type))
   # Assignment types visible from each enclosing handler's ensure.
   property handler_vars : Array(Hash(String, Type)) = [] of Hash(String, Type)
@@ -2921,6 +2923,10 @@ pub class MainVisitor < TypeNodeHost
     elsif !@while_break_vars.empty?
       note_settle_states(@while_break_vars.last)
       @while_break_vars.last << @vars.dup
+    end
+    if (loop = @jump_whiles.last?) && (given = @while_break_types[loop.object_id]?)
+      note_settle_list(given)
+      given << value_t
     end
     @unreachable = true
     set_type(node, @program.no_return_type)
@@ -6594,6 +6600,7 @@ pub class MainVisitor < TypeNodeHost
       @unreachable = false
       @while_break_vars.push([] of Hash(String, Type))
       @while_next_vars.push([] of Hash(String, Type))
+      @while_break_types[node.object_id] = [] of Type?
       @jump_whiles << node
       old_handler_direct_exit = @handler_direct_exit
       @handler_direct_exit = false
@@ -6707,7 +6714,13 @@ pub class MainVisitor < TypeNodeHost
       end
       filter_vars(TypeFilters.invert(cond_type_filters))
     end
-    set_type(node, @program.nil_type)
+    given = [] of Type
+    if types = @while_break_types.delete(node.object_id)
+      types.each { |type| given << type if type }
+    end
+    given << @program.nil_type unless endless_while
+    # An endless loop left only by a `break` whose value has no type has none either.
+    set_type(node, given.empty? ? @program.nil_type : @program.type_merge(given))
     false
   end
 

@@ -273,9 +273,11 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   saved_next = low.loop_next
   saved_break = low.loop_break
   saved_target = low.loop_target
+  saved_phi = low.loop_phi
   low.loop_next = nil
   low.loop_break = nil
   low.loop_target = nil
+  low.loop_phi = nil
 
   low.context = body
   low.needs_value = wants
@@ -312,6 +314,7 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   low.loop_next = saved_next
   low.loop_break = saved_break
   low.loop_target = saved_target
+  low.loop_phi = saved_phi
   low.needs_value = wants
   if noreturn
     low.last = llvm_nil(low)

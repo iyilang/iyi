@@ -1806,8 +1806,26 @@ end
 # The hosted `visit(While)`. The `while` block tests the condition, the `body` runs and branches
 # back, and `fail` is where the loop leaves. A `break` makes the `exit` block (created at the first
 # break), which `fail` then branches to. `next` branches to the `while` block. The value of a while
-# is nil.
+# is what a `break` gives it, and nil where the condition ends it: a phi merges them when the value is wanted
+# (hosted opens one for every while).
 pub def codegen_while(low : Lowerer, node : While) : Nil
+  saved_phi = low.loop_phi
+  phi = while_phi(low, node)
+  low.loop_phi = phi
+  emit_while(low, node, phi)
+  low.loop_phi = saved_phi
+end
+
+# The phi of a while whose value is wanted and can be other than nil.
+def while_phi(low : Lowerer, node : While) : LowerPhi?
+  return nil unless low.needs_value
+  merged = low.analysed.type_of?(node)
+  return nil if merged.nil? || merged.is_a?(NilType) || merged.is_a?(VoidType) || merged.is_a?(NoReturnType)
+  t = merged.as(Type)
+  LowerPhi.new(true, joins_by_pointer?(t) ? low.module.types.ptr(0) : low.typer.llvm_type(t), t)
+end
+
+def emit_while(low : Lowerer, node : While, phi : LowerPhi?) : Nil
   set_ensure_exception_handler(low, node)
   saved_target = low.loop_target
   low.loop_target = node
@@ -1831,6 +1849,7 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
       low.builder.position_at_end(exit_block.as(Block))
     end
     low.last = llvm_nil(low)
+    phi.close(low) if phi
     low.loop_next = saved_next
     low.loop_break = saved_break
     low.loop_target = saved_target
@@ -1869,13 +1888,20 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
     low.builder.position_at_end(exit_block.as(Block))
   end
   low.last = llvm_nil(low)
+  if phi
+    merged = phi.semantic_join_type.as(Type)
+    nil_type = low.analysed.program.nil_type
+    phi.add(low, joins_by_pointer?(merged) ? union_temp(low, merged, nil_type, llvm_nil(low)) : upcast(low, llvm_nil(low), nil_type, merged), true)
+    phi.close(low)
+  end
 
   low.loop_next = saved_next
   low.loop_break = saved_break
   low.loop_target = saved_target
 end
 
-# The hosted `visit(Break)` without a value: a branch to the loop's exit block, made at the first break.
+# The hosted `visit(Break)`: a branch to the loop's exit block, made at the first break, with the break's value when the
+# loop's is wanted (codegen_while).
 pub def codegen_break(low : Lowerer, node : Break) : Nil
   set_debug_location(low, node) # hosted visit(Break) (codegen.cr:1477)
   if low.loop_next.nil?
@@ -1887,8 +1913,17 @@ pub def codegen_break(low : Lowerer, node : Break) : Nil
     branch_to_phi(low, block_phi.as(BranchPhi), node.exp, jump_target(node, low.current_context.break_target))
     return
   end
-  if node.exp
-    pending_visit_node("break with a value in a while (hosted codegen.cr: visit(Break))")
+  if phi = low.loop_phi
+    branch_to_phi(low, phi, node.exp, jump_target(node, low.loop_target))
+    return
+  end
+  if exp = node.exp
+    # Hosted accept_control_expression computes the value nothing wants.
+    wants = low.needs_value
+    low.needs_value = true
+    codegen_node(low, exp)
+    low.needs_value = wants
+    return if block_ended?(low)
   end
   execute_ensures_until(low, jump_target(node, low.loop_target), nil)
   return if block_ended?(low)

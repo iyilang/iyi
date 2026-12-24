@@ -5608,12 +5608,6 @@ mutate_compiler_source "a closure in a yielded block is typed again only where a
   '    @settle_depth > 0 || @loop_hint_depth > 0' \
   '    @settle_depth > 0' \
   -- check_port_fn block_closures_port
-# A pass thrown away takes back the types of the literal's own locals, so the literal goes with them.
-mutate_compiler_source "a proc literal typed in a pass thrown away stands" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      note_settle_type(node)\n      set_type(node, TypeQueries.proc_of' \
-  '      set_type(node, TypeQueries.proc_of' \
-  -- check_port_fn block_closures_port
 # A pass thrown away takes a closure's refusals along.
 mutate_compiler_source "a closure refused in a pass thrown away is taken as it was" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

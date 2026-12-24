@@ -302,6 +302,7 @@ def copy_of_inst(inst : MInst) : MInst
   m.fp = inst.fp
   m.signed = inst.signed
   m.cond = inst.cond
+  m.scale = inst.scale
   m.imm = inst.imm
   inst.defs.each { |d| m.defs << d }
   inst.uses.each { |u| m.uses << u }
@@ -354,7 +355,7 @@ def drop_flag_tests(block : MBlock) : Int32
   removed
 end
 
-# `mov a, t; and $c, t` whose result nothing reads, only its flags, is `test $c, a`.
+# `mov a, t; and $c, t` whose result nothing reads, only its flags, is `test $c, a`, and so with a register in place of the number.
 def fold_bit_tests(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts
   k = 1
@@ -368,10 +369,12 @@ def fold_bit_tests(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) :
   removed = 0
   while k < insts.size
     if bit_test_at?(insts, k) && (after[k] & bit_of(insts[k].defs[0].reg)) == 0_u64 && flags_wanted?(insts, k) # bit-test-dead
-      m = MInst.new(XOp::TestImm.value.to_i32)
+      by_register = amd64_op(insts[k].opcode) == XOp::And
+      m = MInst.new((by_register ? XOp::Test : XOp::TestImm).value.to_i32)
       m.size = insts[k].size
       m.imm = insts[k].imm
       m.uses << insts[k - 1].uses[0]
+      m.uses << insts[k].uses[1] if by_register
       insts[k] = m
       gone[k - 1] = true
       removed = removed + 1
@@ -386,7 +389,12 @@ end
 def bit_test_at?(insts : Array(MInst), k : Int32) : Bool
   mask = insts[k]
   copy = insts[k - 1]
-  return false unless amd64_op(mask.opcode) == XOp::AndImm && amd64_op(copy.opcode) == XOp::Mov && mask.asm.nil? && copy.asm.nil?
+  return false unless amd64_op(copy.opcode) == XOp::Mov && mask.asm.nil? && copy.asm.nil?
+  if amd64_op(mask.opcode) == XOp::And
+    return false unless mask.size != 32 && mask.uses.size == 2 && mask.uses[1].kind == OperandKind::Physical && copy.defs[0].kind == OperandKind::Physical && mask.uses[1].reg != copy.defs[0].reg # bit-test-register
+  elsif amd64_op(mask.opcode) != XOp::AndImm
+    return false
+  end
   return false unless mask.defs.size == 1 && copy.defs.size == 1 && copy.uses.size == 1
   return false unless mask.defs[0].kind == OperandKind::Physical && copy.defs[0].kind == OperandKind::Physical && copy.uses[0].kind == OperandKind::Physical
   mask.defs[0].reg == copy.defs[0].reg
@@ -698,7 +706,7 @@ def last_through(insts : Array(MInst), after : Array(UInt64), k : Int32) : Int32
 end
 
 # The load, store or memory operation `user` through the parts of the address `lea` makes, or nil when it has no such form: an
-# index is scaled by the width of what is read or written, and the address itself may not be what is stored.
+# index is scaled as the address scales it, and the address itself may not be what is stored.
 def through_address(lea : MInst, lop : XOp, user : MInst) : MInst?
   return nil unless user.asm.nil? && !user.uses.empty?
   uop = amd64_op(user.opcode)
@@ -717,7 +725,6 @@ def through_address(lea : MInst, lop : XOp, user : MInst) : MInst?
          else
            return nil
          end
-  return nil if indexed && user.size != lea.size # address-scale
   packed = uop == XOp::StoreImm
   imm = (packed ? store_imm_disp(user.imm) : user.imm) + lea.imm
   return nil unless imm >= -2147483648_i64 && imm <= 2147483647_i64
@@ -726,6 +733,7 @@ def through_address(lea : MInst, lop : XOp, user : MInst) : MInst?
   end
   m = copy_of_inst(user)
   m.opcode = form.value.to_i32
+  m.scale = lea.size // 8 if indexed && user.size != lea.size # address-scale
   m.imm = packed ? store_imm_operand(imm, store_imm_value(user.imm)) : imm
   m.loc = user.loc
   m.uses = [] of Operand
@@ -913,6 +921,7 @@ def memory_form(load : MInst, lop : XOp, user : MInst, uop : XOp, r : Int32, zer
   m.fp = float >= 0
   m.signed = left || zero
   m.cond = float >= 0 ? float : (zero ? 7 : digit)
+  m.scale = load.scale
   m.imm = load.imm
   m.sym = load.sym
   user.defs.each { |d| m.defs << d }
@@ -994,7 +1003,8 @@ def flags_wanted?(insts : Array(MInst), k : Int32) : Bool
   false
 end
 
-# `mov a, d; add $n, d` is `lea n(a), d`, and `mov a, d; add b, d` is `lea (a, b), d`, when nothing reads the sum's flags.
+# `mov a, d; add $n, d` is `lea n(a), d`, and `mov a, d; add b, d` is `lea (a, b), d`, when nothing reads the sum's flags. A product
+# with a number names the register it is of itself.
 def fold_copied_sums(block : MBlock) : Int32
   insts = block.insts
   return 0 if insts.size < 2
@@ -1005,11 +1015,19 @@ def fold_copied_sums(block : MBlock) : Int32
     copy = insts[k]
     sum = insts[k + 1]
     op = amd64_op(sum.opcode)
-    if (op == XOp::AddImm || op == XOp::SubImm || op == XOp::Add) && amd64_op(copy.opcode) == XOp::Mov && copy.asm.nil? && sum.asm.nil? && sum.size == 64 && copy.defs.size == 1 && copy.uses.size == 1 && copy.defs[0].kind == OperandKind::Physical && copy.uses[0].kind == OperandKind::Physical
+    if (op == XOp::ImulImm || ((op == XOp::AddImm || op == XOp::SubImm || op == XOp::Add) && sum.size == 64)) && amd64_op(copy.opcode) == XOp::Mov && copy.asm.nil? && sum.asm.nil? && copy.defs.size == 1 && copy.uses.size == 1 && copy.defs[0].kind == OperandKind::Physical && copy.uses[0].kind == OperandKind::Physical
       d = copy.defs[0].reg
       a = copy.uses[0].reg
       tied = sum.defs.size == 1 && sum.defs[0].kind == OperandKind::Physical && sum.defs[0].reg == d && sum.uses[0].kind == OperandKind::Physical && sum.uses[0].reg == d
-      if tied && a != d && a != 4 && a != 5 && !flags_wanted?(insts, k + 1) # sum-flags-unread
+      if op == XOp::ImulImm && tied && a != d
+        m = copy_of_inst(sum)
+        m.loc = sum.loc
+        m.uses[0] = copy.uses[0]
+        insts[k + 1] = m
+        gone = Array(Bool).new(insts.size, false) if gone.empty?
+        gone[k] = true
+        removed = removed + 1
+      elsif op != XOp::ImulImm && tied && a != d && a != 4 && a != 5 && !flags_wanted?(insts, k + 1) # sum-flags-unread
         m = nil.as(MInst?)
         if op != XOp::Add
           offset = op == XOp::AddImm ? sum.imm : 0_i64 &- sum.imm

@@ -10,7 +10,9 @@ module compiler/native/regalloc_linear
 #
 # Order. The values are taken by what a register is worth to them (density: the accesses a spill would add, by how often
 # their blocks run, for each position the register is held), the most first, and each takes a register free over its whole
-# range, or none. No value is moved once placed: what is left without a register is worth less than all that have one there.
+# range, or none. What is left without a register is worth less for each position than all that have one there, but it may be worth
+# more than they are together: a value of a loop's every turn that short-lived ones of a rare block in the loop keep out. Such a value
+# takes the register, and the ones it puts out are placed again (evict_for).
 #
 # Fixed registers. A physical operand reserves its register from the last point that clobbered it up to
 # the point that reads it. An argument move reserves its register up to the call that reads it, a call
@@ -944,7 +946,7 @@ end
 
 # How many times less often than the entry block (in quarters) each block is expected to run, from the branches
 # that guard it: of the two ways out of a conditional branch, the one that ends in a trap runs a sixteenth as often as
-# the other, and one that holds a call, when the other holds none, a quarter. Only edges to a later block count (a
+# the other, and so does one that is bound for a call, when the other is not. Only edges to a later block count (a
 # loop's back edge leaves a block as often as the loop is entered, and the loop depth already weights it); a block
 # several branches reach is as often run as its most frequent way in. A block no earlier block reaches counts as hot.
 pub def block_coldness(fn : MFunction, succs : Array(Array(Int32))) : Array(Int32)
@@ -958,6 +960,15 @@ pub def block_coldness(fn : MFunction, succs : Array(Array(Int32))) : Array(Int3
     calls[b] = block_calls?(fn.blocks[b])
     traps[b] = block_traps?(fn.isa, fn.blocks[b])
     b = b + 1
+  end
+  # A way on which a call is made whatever is decided there is as rare as the call: an array's growth asks a few things first.
+  b = n - 1
+  while b >= 0
+    unless calls[b]
+      ahead = succs[b].select { |s| s > b && s < n && !traps[s] }
+      calls[b] = !ahead.empty? && ahead.all? { |s| calls[s] }
+    end
+    b = b - 1
   end
   cold[0] = 0 if n > 0
   b = 0
@@ -974,7 +985,7 @@ pub def block_coldness(fn : MFunction, succs : Array(Array(Int32))) : Array(Int3
           if traps[s] && !traps[other]
             step = 2
           elsif calls[s] && !calls[other] && !traps[other]
-            step = 1
+            step = 2
           end
         end
         cold[s] = cold[b] + step if cold[b] + step < cold[s]
@@ -1049,6 +1060,8 @@ class LinearScan
   property seg_next : Array(Int32)
   # The positions each register is taken at, a bit each.
   property busy : Array(Array(UInt64))
+  # Those a physical operand holds it at.
+  property fixed : Array(Array(UInt64))
   property optimistic : Bool
   property callee_used : Array(Bool)
   # The values and registers each value is copied to and from, linked from @hint_head[v].
@@ -1094,6 +1107,7 @@ class LinearScan
     @seg_hi = [] of Int32
     @seg_next = [] of Int32
     @busy = [] of Array(UInt64)
+    @fixed = [] of Array(UInt64)
     @callee_used = [] of Bool
     @hint_head = [] of Int32
     @hint_next = [] of Int32
@@ -1132,6 +1146,7 @@ class LinearScan
     classify
     collect_hints
     record_reservations
+    @fixed = @busy.map { |row| row.dup } unless @optimistic
     assign
     assert_assignment
   end
@@ -1165,7 +1180,7 @@ class LinearScan
         factor = factor * 8_i64
         d = d - 1
       end
-      # A block a call or a trap guards runs a quarter or a sixteenth as often as the block that guards it.
+      # A block a call or a trap guards runs a sixteenth as often as the block that guards it.
       factor = factor >> (2 * cold[b])
       factor = 1_i64 if factor < 1_i64
       @block_factor << factor
@@ -1926,8 +1941,115 @@ class LinearScan
       place(iv, fresh)
       return if @optimistic && @homes[iv] < 0 # the caller allocates again with the scratch registers kept back
     end
+    take_over(order, keys, fresh) unless @optimistic
     keep_in_loops(order, fresh)
     nil
+  end
+
+  # The values left without a register, the costliest to spill first, each against those in its way. What a value puts out may put out
+  # others in its turn: every step lowers the cost of all spills together, and there are at most `take_over_tries` of them.
+  def take_over(order : Array(Int32), keys : Array(Int64), fresh : Int64) : Nil
+    waiting = order.select { |v| @homes[v] < 0 && @weights[v] > fresh && !@fn.vreg_wide[v] }
+    return if waiting.empty?
+    waiting = sort_by_key(waiting, @weights)
+    residents = Array(Array(Int32)).new(64) { [] of Int32 }
+    order.each { |v| residents[@homes[v]] << v if @homes[v] >= 0 }
+    at = 0
+    while at < waiting.size && at < take_over_tries
+      v = waiting[at]
+      at = at + 1
+      next if @homes[v] >= 0
+      gone = evict_for(v, residents, fresh)
+      next if gone.empty?
+      gone = sort_by_key(gone, keys)
+      gone.each do |u|
+        place(u, fresh)
+        if @homes[u] >= 0
+          residents[@homes[u]] << u
+        elsif @weights[u] > fresh
+          waiting << u
+        end
+      end
+    end
+    @callee_used = Array(Bool).new(64, false)
+    callee = @callee_pool + @callee_fpr_pool
+    order.each { |v| @callee_used[@homes[v]] = true if @homes[v] >= 0 && member?(callee, @homes[v]) }
+    nil
+  end
+
+  def take_over_tries : Int32
+    96
+  end
+
+  # Gives the value the register whose holders in its way are worth the least together, when that is clearly less than the value
+  # is. The holders put out are the result.
+  def evict_for(v : Int32, residents : Array(Array(Int32)), fresh : Int64) : Array(Int32)
+    fp = @fn.vreg_classes[v] == RegClass::Fpr
+    callee = fp ? @callee_fpr_pool : @callee_pool
+    pool = callee
+    unless @crossing[v]
+      pool = (fp ? fp_allocatable_pool(regs_of(@fn)) : @caller_pool) + callee
+    end
+    none = [] of Int32
+    return none if @crossing[v] && (fp ? @pointer[v] : @fn.vreg_rematerializable[v]) # evict-collector-constraint
+    limit = @weights[v] - (@weights[v] >> 2)                                         # evict-gain
+    found = -1
+    pool.each do |reg|
+      next unless clear_of_fixed?(reg, v) # evict-fixed
+      cost = member?(callee, reg) && !@callee_used[reg] ? fresh : 0_i64
+      residents[reg].each do |u|
+        break if cost >= limit
+        next unless overlap?(u, v)
+        cost = @fn.vreg_wide[u] ? limit : cost + @weights[u]
+      end
+      next if cost >= limit
+      limit = cost
+      found = reg
+    end
+    return none if found < 0
+    gone = residents[found].select { |u| overlap?(u, v) }
+    residents[found] = residents[found].reject { |u| overlap?(u, v) }
+    gone.each do |u|
+      k = @seg_head[u]
+      while k >= 0
+        free_span(found, @seg_lo[k], @seg_hi[k])
+        k = @seg_next[k]
+      end
+      @homes[u] = -1
+      @saver[u] = false
+    end
+    @callee_used[found] = true if member?(callee, found)
+    settle_in(v, found)
+    residents[found] << v
+    gone
+  end
+
+  # Whether the spans of two values meet: both lists are in position order.
+  def overlap?(a : Int32, b : Int32) : Bool
+    i = @seg_head[a]
+    j = @seg_head[b]
+    while i >= 0 && j >= 0
+      if @seg_hi[i] < @seg_lo[j]
+        i = @seg_next[i]
+      elsif @seg_hi[j] < @seg_lo[i]
+        j = @seg_next[j]
+      else
+        return true
+      end
+    end
+    false
+  end
+
+  # Whether no physical operand holds the register where the value is live.
+  def clear_of_fixed?(reg : Int32, v : Int32) : Bool
+    row = @fixed[reg]
+    return true if row.empty?
+    k = @seg_head[v]
+    while k >= 0
+      return false if span_taken?(row, @seg_lo[k], @seg_hi[k])
+      k = @seg_next[k]
+    end
+    true
   end
 
   # A value without a register is read from its slot at every use. Where a loop reads it and never writes it, and a register

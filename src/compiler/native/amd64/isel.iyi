@@ -1606,6 +1606,23 @@ class X64Isel
         m.uses << vop(a.index)
         emit(m)
         return
+      elsif a.base.kind == OperandKind::FrameSlot && word_store?(i.args[0], a.scale * 8)
+        # The frame's own register is the base: the value and the index are the two others.
+        immediate = store_immediate(i.args[0])
+        m = xop(immediate.nil? ? XOp::StoreIdx : XOp::StoreImmIdx)
+        m.size = a.scale * 8
+        if immediate.nil?
+          value = i.args[0]
+          value = value.as(Inst).args[0] if @deferred[value]? == DeferredKind::Narrow
+          m.imm = a.disp
+          m.uses << vop(materialize(value)[0])
+        else
+          m.imm = store_imm_operand(a.disp, immediate.as(Int64))
+        end
+        m.uses << a.base
+        m.uses << vop(a.index)
+        emit(m)
+        return
       else
         base = vop(address_register(a)) # an indexed store of a general register needs three scratch registers if all are spilled
       end
@@ -1634,6 +1651,12 @@ class X64Isel
       store_leaf(vals[k], base, disp + flat[k][0], lt)
       k = k + 1
     end
+  end
+
+  # Whether a stored value is one general register's worth of `bits` bits.
+  def word_store?(value : Value, bits : Int32) : Bool
+    return bits == 64 if value.type.pointer?
+    value.type.int? && !i128?(value.type) && !long_int?(value.type) && mem_bits(value.type) == bits
   end
 
   # The value a store writes when it is a constant of 8, 16, 32 or 64 bits, an integer or a null pointer, that a signed
@@ -1686,9 +1709,9 @@ class X64Isel
         while (1_i64 << shift_count) < stride
           shift_count = shift_count + 1
         end
-        dyn = tied(XOp::Add, dyn, tied_imm(XOp::ShlImm, index, shift_count.to_i64))
+        dyn = sum_address(dyn, tied_imm(XOp::ShlImm, index, shift_count.to_i64))
       elsif fits_simm32?(stride)
-        dyn = tied(XOp::Add, dyn, tied_imm(XOp::ImulImm, index, stride))
+        dyn = sum_address(dyn, tied_imm(XOp::ImulImm, index, stride))
       else
         dyn = tied(XOp::Add, dyn, tied(XOp::Imul, index, const_gpr(stride)))
       end
@@ -1697,6 +1720,19 @@ class X64Isel
     d = add_imm(dyn, gep.const_off)
     @mf.mark_pointer(d)
     bind_result(i, [d])
+  end
+
+  # base + distance, as the address it is: the accesses through it may then name both themselves.
+  def sum_address(base : Int32, distance : Int32) : Int32
+    d = gpr
+    @mf.mark_pointer(d)
+    m = xop(XOp::LeaIdx)
+    m.size = 8
+    m.defs << vop(d)
+    m.uses << vop(base)
+    m.uses << vop(distance)
+    emit(m)
+    d
   end
 
   # ---- thread-locals: the local-exec model (ELF TLS ABI, variant II) -------------------------------
@@ -2026,7 +2062,9 @@ class X64Isel
         return true
       end
       # (a + (a < 0 ? 2^k - 1 : 0)) >> k rounds toward zero
-      bias = tied_imm(XOp::ShrImm, tied_imm(XOp::SarImm, dividend, 63_i64), (64 - shift).to_i64)
+      # A register holds a value widened with its sign, so its highest bits are the sign's already, as many as the type leaves and one.
+      signs = shift <= 65 - t.bits ? dividend : tied_imm(XOp::SarImm, dividend, 63_i64) # half-sign-bits
+      bias = tied_imm(XOp::ShrImm, signs, (64 - shift).to_i64)
       biased = tied(XOp::Add, dividend, bias)
       if remainder
         mask = 0_i64 &- 1_i64.unsafe_shl(shift.to_i64)
@@ -3161,11 +3199,12 @@ class X64Isel
       @deferred[gep] = DeferredKind::Address
       return
     end
-    return unless single && shape.terms.size == 1
+    # An element of an array in the frame: rsp is the base, so every access names it for no more than the index.
+    base = gep.args[0]
+    in_frame = base.is_a?(Inst) && base.as(Inst).op == Op::Alloca
+    return unless (single || in_frame) && shape.terms.size == 1
     stride = shape.terms[0][1]
     return unless stride == 1_i64 || stride == 2_i64 || stride == 4_i64 || stride == 8_i64
-    base = gep.args[0]
-    return if base.is_a?(Inst) && base.as(Inst).op == Op::Alloca
     index = gep.args[shape.terms[0][0]]
     return unless index.type.int? && index.type.bits <= 64 && !i128?(index.type)
     @deferred[gep] = DeferredKind::IndexedAddress
@@ -3328,7 +3367,9 @@ class X64Isel
     shape = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args).as(GepPlan)
     base_value = gep.args[0]
     if slot = @slots[base_value]?
-      return FoldedAddress.new(Operand.new(OperandKind::FrameSlot, slot, shape.const_off), -1, 1, 0_i64)
+      place = Operand.new(OperandKind::FrameSlot, slot, shape.const_off)
+      return FoldedAddress.new(place, -1, 1, 0_i64) if kind == DeferredKind::Address
+      return FoldedAddress.new(place, first_leaf(gep.args[shape.terms[0][0]]), shape.terms[0][1].to_i32, 0_i64) # frame-index
     end
     base = vop(first_leaf(base_value))
     return FoldedAddress.new(base, -1, 1, shape.const_off) if kind == DeferredKind::Address

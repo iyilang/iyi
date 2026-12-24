@@ -270,6 +270,7 @@ pub class MInst
   property fp : Bool      # operates on the floating-point register file
   property signed : Bool  # loads: sign-extending
   property cond : Int32   # aarch64 condition code 0..15
+  property scale : Int32  # x86_64, an indexed access: what the index is multiplied by, 0 for the width of the access
   property imm : Int64
   property defs : Array(Operand)
   property uses : Array(Operand)
@@ -289,6 +290,7 @@ pub class MInst
     @fp = false
     @signed = false
     @cond = 0
+    @scale = 0
     @imm = 0_i64
     @defs = [] of Operand
     @uses = [] of Operand

@@ -92,6 +92,14 @@ pub class FnEncoder
     mem_base(rsp, @frame.offsets[op.reg] + op.imm)
   end
 
+  # The memory operand of a base, a scaled index and a constant: the base is a register or a frame slot.
+  def indexed_mem(inst : MInst, base : Operand, index : Operand, disp : Int64) : XMem
+    scale = inst.scale > 0 ? inst.scale : inst.size // 8 # index-scale
+    return mem_index(reg(base), reg(index), scale, disp) unless base.kind == OperandKind::FrameSlot
+    slot = slot_mem(base)
+    mem_index(@in_funclet ? rbp : rsp, reg(index), scale, slot.disp + disp) # frame-index-base
+  end
+
   def load(inst : MInst, dst : Int32, m : XMem) : Nil
     if inst.fp && inst.size == 128
       put(with_mem(movups_load(dst, 0), m))
@@ -131,7 +139,7 @@ pub class FnEncoder
     m = if op == XOp::OpMem
           mem_base(reg(inst.uses[n - 1]), inst.imm)
         elsif op == XOp::OpMemIdx
-          mem_index(reg(inst.uses[n - 2]), reg(inst.uses[n - 1]), inst.size // 8, inst.imm)
+          indexed_mem(inst, inst.uses[n - 2], inst.uses[n - 1], inst.imm)
         elsif op == XOp::OpMemTpOff
           mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)
         else
@@ -207,11 +215,11 @@ pub class FnEncoder
     elsif op == XOp::Store
       store(inst, reg(inst.uses[0]), mem_base(reg(inst.uses[1]), inst.imm))
     elsif op == XOp::LoadIdx
-      load(inst, reg(inst.defs[0]), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), inst.size // 8, inst.imm))
+      load(inst, reg(inst.defs[0]), indexed_mem(inst, inst.uses[0], inst.uses[1], inst.imm))
     elsif op == XOp::StoreImm
       put(with_mem(mov_imm(inst.size, 0, store_imm_value(inst.imm)), mem_base(reg(inst.uses[0]), store_imm_disp(inst.imm)))) # store-imm-width
     elsif op == XOp::StoreImmIdx
-      put(with_mem(mov_imm(inst.size, 0, store_imm_value(inst.imm)), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), inst.size // 8, store_imm_disp(inst.imm))))
+      put(with_mem(mov_imm(inst.size, 0, store_imm_value(inst.imm)), indexed_mem(inst, inst.uses[0], inst.uses[1], store_imm_disp(inst.imm))))
     elsif op == XOp::FrameAluImm
       unless simm32?(inst.imm)
         refuse("an immediate of #{inst.imm} does not fit a signed 32-bit field")
@@ -223,15 +231,15 @@ pub class FnEncoder
     elsif op == XOp::FrameAlu
       put(with_mem(alu_load(inst.cond, width(inst), reg(inst.defs.empty? ? inst.uses[0] : inst.defs[0]), 0), slot_mem(inst.uses[inst.uses.size - 1]))) # frame-alu-operand
     elsif op == XOp::StoreIdx
-      store(inst, reg(inst.uses[0]), mem_index(reg(inst.uses[1]), reg(inst.uses[2]), inst.size // 8, inst.imm))
+      store(inst, reg(inst.uses[0]), indexed_mem(inst, inst.uses[1], inst.uses[2], inst.imm))
     elsif op == XOp::LeaIdx
-      put(with_mem(lea(reg(inst.defs[0]), 0), mem_index(reg(inst.uses[0]), reg(inst.uses[1]), inst.size // 8, inst.imm)))
+      put(with_mem(lea(reg(inst.defs[0]), 0), indexed_mem(inst, inst.uses[0], inst.uses[1], inst.imm)))
     elsif op == XOp::ImulImm
       unless simm32?(inst.imm)
         refuse("a multiplier of #{inst.imm} does not fit a signed 32-bit field")
         return
       end
-      put(imul_imm(width(inst), reg(inst.defs[0]), reg(inst.defs[0]), inst.imm))
+      put(imul_imm(width(inst), reg(inst.defs[0]), reg(inst.uses[0]), inst.imm))
     elsif op == XOp::LoadFrame
       load(inst, reg(inst.defs[0]), slot_mem(inst.uses[0]))
     elsif op == XOp::StoreFrame

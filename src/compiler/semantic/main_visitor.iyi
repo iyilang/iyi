@@ -2523,7 +2523,7 @@ pub class MainVisitor < TypeNodeHost
     rest
   end
 
-  # The expansion the declarations pass made of a site written inside a top-level expression (SemanticProgram#nested_site_expansions).
+  # The expansion the declarations pass made of a site (SemanticProgram#nested_site_expansions).
   def nested_expansion(node : ASTNode) : ASTNode?
     @program.nested_site_expansions[node.object_id]?
   end
@@ -4960,11 +4960,6 @@ pub class MainVisitor < TypeNodeHost
             return refuse(node, class_var_mismatch(node.value, cvar_node.name, mod_type, cvar.type, val_type))
           end
           set_type(cvar_node, cvar.type)
-          # A nested type a macro site writes is expanded again here (nested_site_expansions holds top-level sites only): the
-          # guess kept the value of the declarations pass's expansion, which nothing types, and this is that value's copy.
-          if @scope.nil? && @body_cvar_assigns.includes?(node.object_id) && (own = mod_type.class_vars[cvar_node.name]?) && (kept = own.initializer)
-            own.initializer = node.value if kept.object_id != node.value.object_id && type_of?(kept).nil? && !@program.class_var_initializer_values.has_key?(kept.object_id)
-          end
         else
           # Hosted declares a class variable only from a written type or a guess (class_vars_initializer_visitor.cr
           # 95-97, lookup_class_var): no guess reads this value, so hosted refuses the assignment.
@@ -7673,9 +7668,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The type a class, module or trait definition declares or reopens (hosted `node.resolved_type`): what the
-  # declarations pass recorded for its name node, and for a definition in an inline macro site, which is expanded
-  # again here into nodes it never saw, the declaration's own lookup made again. Not the lookup a type position
-  # makes, which walks the namespaces around.
+  # declarations pass recorded for its name node, and for a wrapper it made no note of, the declaration's own lookup made
+  # again. Not the lookup a type position makes, which walks the namespaces around.
   def declared_scope(name : Path, owner : ModuleType) : ModuleType?
     @program.declared_scopes[name]? || @program.declared_type_of?(name, owner)
   end

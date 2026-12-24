@@ -9701,18 +9701,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   # The lookup as the file that wrote the definition sees names (declared_scope_in_file): without it the definitions of the
   # imported files, a site's expansion among them, name no declared type and the typed pipeline refuses the program.
-  prove_mutation "a definition an inline macro site expands again is not looked up where it is met" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  prove_mutation "a definition the declarations pass noted no type of is not looked up where it is met" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    found = @program.declared_type_of?(name, owner)' \
     '    found = nil' -- \
     closure_run_refusal_check pipeline_decl_path_macro_site || status=1
-  prove_mutation "a definition with a prefix an inline macro site expands again is not looked up where it is met" "$REPO/src/compiler/semantic/top_level.iyi" \
+  prove_mutation "the prefix of an enum's wrapper is not looked up where the wrapper is met" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      scope = lookup_type_def_path(prefix, base)\n      scope = remove_alias_if_simple(scope.as(Type)) if scope\n    end\n    return nil unless scope.is_a?(ModuleType)' \
     $'      scope = nil\n    end\n    return nil unless scope.is_a?(ModuleType)' -- \
-    closure_run_refusal_check pipeline_decl_path_macro_site || status=1
-  prove_mutation "a class variable of a class a nested macro site writes keeps the value of the site's first expansion" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '            own.initializer = node.value if kept.object_id != node.value.object_id' \
-    '            own.initializer = kept if kept.object_id != node.value.object_id' -- \
-    decl_path_crash_mutation_check pipeline_decl_path_macro_site 'BUG: the analysed program has no type for the call to make' || status=1
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "the wrapper the compiler makes of an enum under a prefix names a type where it is typed" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    if path.names.size == 1 && path.names[0].includes?("::")' \
     '    if false && path.names.size == 1 && path.names[0].includes?("::")' -- \
@@ -9790,9 +9786,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    if false && target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))' -- \
     after_typing_mutation_check pipeline_decl_path_alias_instance_broken "Real(Int32) can't be used as a namespace" || status=1
   prove_mutation "a class variable without an initializer in a class an inline macro site declares is not read" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    t = declared_scope_in_file(node, node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?' \
-    '    t = @program.declared_scopes[node.name]?' -- \
-    after_typing_mutation_check pipeline_decl_path_site_cvar_broken "class variable '"'"'@@cv'"'"' of Sub::A is not nilable (it's Int32) so it must have an initializer" || status=1
+    '        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{cls.full_name} #{cvar.name}"))' \
+    '        if (@program.nested_only_class_vars.includes?("#{cls.full_name} #{cvar.name}"))' -- \
+    after_typing_mutation_check pipeline_decl_path_site_cvar_broken "class variable '@@cv' of Sub::A is not nilable (it's Int32) so it must have an initializer" || status=1
 else
   host_limited "selfhost_pipeline: pipeline_decl_path_prefix's run check needs a host that runs the programs it builds"
 fi

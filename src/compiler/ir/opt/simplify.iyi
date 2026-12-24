@@ -484,6 +484,32 @@ class Simplifier
     nil
   end
 
+  # A checked conversion to an unsigned type tests `x < 0 | (x >= 0 & x > C)`: with C not negative, the sign test
+  # beside `x > C` adds nothing to the `and`, and `x < 0 | x > C` is `x >u C`.
+  def sign_test_of_range(inst : Inst) : Value?
+    return nil unless inst.type.int? && inst.type.bits == 1 && inst.args.size == 2
+    return nil unless inst.args[0].is_a?(Inst) && inst.args[1].is_a?(Inst)
+    sign = inst.args[0].as(Inst)
+    bound = inst.args[1].as(Inst)
+    if bound.op == Op::ICmp && int_value(bound.args[1]) == 0_i64
+      swapped = sign
+      sign = bound
+      bound = swapped
+    end
+    return nil unless sign.op == Op::ICmp && bound.op == Op::ICmp && int_value(sign.args[1]) == 0_i64
+    x = sign.args[0]
+    return nil unless x.type.int? && same_value?(x, bound.args[0]) && !indeterminate?(x) && !pointer_derived?(x)
+    c = int_value(bound.args[1])
+    return nil if c.nil? || c.as(Int64) < 0_i64 || bound.aux_int != IntPredicate::SGT.value.to_i64
+    if inst.op == Op::And && sign.aux_int == IntPredicate::SGE.value.to_i64
+      return bound
+    end
+    return nil unless inst.op == Op::Or && sign.aux_int == IntPredicate::SLT.value.to_i64
+    above = new_inst(Op::ICmp, inst.type, [x, bound.args[1]] of Value, IntPredicate::UGT.value.to_i64)
+    insert_before(inst, above)
+    above
+  end
+
   # A value extended from a type the signed `bits` range holds: never outside it.
   def widened_within?(x : Value, bits : Int32) : Bool
     return false unless x.is_a?(Inst)
@@ -530,6 +556,7 @@ class Simplifier
       value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[1], inst.aux_int)
       value = identity(inst) unless value
       value = outside_narrow_range(inst) if !value && inst.op == Op::Or
+      value = sign_test_of_range(inst) if !value && (inst.op == Op::And || inst.op == Op::Or)
       replace(inst, value) if value
     when Op::FNeg
       if value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[0], inst.aux_int)

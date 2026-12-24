@@ -1,0 +1,21 @@
+; iyi-ir 1
+source_filename = "sign_test_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; A negative bound lets the sign test decide, and a test of another value says nothing about this one.
+define internal i1 @negative_bound(i32 %x) {
+entry:
+  %low = icmp slt i32 %x, 0
+  %high = icmp sgt i32 %x, -5
+  %out = or i1 %low, %high
+  ret i1 %out
+}
+
+define internal i1 @other_value(i32 %x, i32 %y) {
+entry:
+  %low = icmp slt i32 %x, 0
+  %high = icmp sgt i32 %y, 255
+  %out = or i1 %low, %high
+  ret i1 %out
+}

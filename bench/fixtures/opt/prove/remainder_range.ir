@@ -1,0 +1,22 @@
+; iyi-ir 1
+source_filename = "remainder_range"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; A remainder by 10 lies in -9..9, and in 0..9 once it is known not negative.
+define external i1 @digit(i64 %value) {
+entry:
+  %r = srem i64 %value, 10
+  %far = icmp sgt i64 %r, 9
+  br i1 %far, label %failed, label %sign
+sign:
+  %negative = icmp slt i64 %r, 0
+  br i1 %negative, label %done, label %positive
+positive:
+  %past = icmp sge i64 %r, 10
+  ret i1 %past
+done:
+  %low = icmp slt i64 %r, -9
+  ret i1 %low
+failed:
+  unreachable
+}

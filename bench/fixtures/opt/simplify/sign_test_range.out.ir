@@ -1,0 +1,20 @@
+; iyi-ir 1
+source_filename = "sign_test_range"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i1 @above_u8(i32 %x) {
+entry:
+  %low = icmp slt i32 %x, 0
+  %positive = icmp sge i32 %x, 0
+  %high = icmp sgt i32 %x, 255
+  %0 = icmp ugt i32 %x, 255
+  ret i1 %0
+}
+
+define internal i1 @positive_and_high(i64 %x) {
+entry:
+  %high = icmp sgt i64 %x, 7
+  %positive = icmp sge i64 %x, 0
+  ret i1 %high
+}
+

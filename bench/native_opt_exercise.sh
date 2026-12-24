@@ -327,6 +327,8 @@ fixture_check simplify fold_overflow_var_keep keep
 fixture_check simplify narrow_range changed
 fixture_check simplify narrow_range_keep keep
 fixture_check simplify widened_cast changed
+fixture_check simplify sign_test_range changed
+fixture_check simplify sign_test_keep keep
 # An unsigned compare of a value whose own instruction bounds it (a logical shift right, an and with a constant, a zero
 # extension) against a constant that settles it is that constant.
 fixture_check simplify fold_bounded changed
@@ -541,7 +543,7 @@ for file in "$FIXTURES/prove/"*.ir; do
   fixture_stats prove "$file"
 done
 # R5 (range proof): each rule's changed and keep fixture, pinned by name. The loop above also runs them.
-for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith widened_index; do fixture_check prove "$name" changed; done
+for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith widened_index remainder_range; do fixture_check prove "$name" changed; done
 for name in srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep widened_index_keep; do fixture_check prove "$name" keep; done
 
 echo '== 2b-rt. range proof: runtime negatives, hosted and native at release'
@@ -1413,6 +1415,16 @@ prove_mutation 'PW2: a round trip through a narrower type is the value' src/comp
   'x' \
   -- mutation_check PW2 prove widened_index_keep || fail 'PW2 was not caught'
 mutation_result PW2
+prove_mutation 'ST1: a sign test beside a bound below zero is dropped' src/compiler/ir/opt/simplify.iyi \
+  'return nil if c.nil? || c.as(Int64) < 0_i64 || bound.aux_int != IntPredicate::SGT.value.to_i64' \
+  'return nil if c.nil? || c.as(Int64) < -10_i64 || bound.aux_int != IntPredicate::SGT.value.to_i64' \
+  -- mutation_check ST1 simplify sign_test_keep || fail 'ST1 was not caught'
+mutation_result ST1
+prove_mutation 'SR1: a remainder is never negative' src/compiler/ir/opt/prove.iyi \
+  'return Interval.new(dividend.lo >= 0_i64 ? 0_i64 : -bound, dividend.hi <= 0_i64 ? 0_i64 : bound)' \
+  'return Interval.new(0_i64, dividend.hi <= 0_i64 ? 0_i64 : bound)' \
+  -- mutation_check SR1 prove remainder_range || fail 'SR1 was not caught'
+mutation_result SR1
 prove_mutation 'ID1: a copy whose ranges meet is made by the call' src/compiler/ir/opt/idiom.iyi \
   '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \
   '@builder.icmp(IntPredicate::UGE, @builder.sub(gap, bytes), room) # idiom-apart' \

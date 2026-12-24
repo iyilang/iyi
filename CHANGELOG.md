@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **The release optimizer drops range checks that cannot fail.** A signed
+  remainder by a positive constant lies in its range, and a checked conversion
+  to an unsigned type is one unsigned compare. `Int#to_s` runs 11% fewer
+  instructions (`--release`, self-hosted).
+
+### Changed
+
 - **The release optimizer sees through widenings.** A cast of a sign or zero
   extension is one cast of the source or the source itself, so a checked
   conversion's round trip folds; a bound on an `Int32` counter holds for

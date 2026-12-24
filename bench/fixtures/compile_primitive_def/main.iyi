@@ -1,0 +1,21 @@
+# A def the program adds to a primitive type is typed by its calls, as hosted types it: one nothing calls may read what this
+# program does not import. `std/symbol` adds one of its own that way.
+import std/symbol
+
+struct ::Int32
+  def shown(io : IyiIO) : ::Nil
+    io.never_declared(self)
+  end
+
+  def twice : Int32
+    self * 2
+  end
+end
+
+struct ::Bool
+  def self.from_text(text : String) : Bool
+    text.never_declared
+  end
+end
+
+puts 21.twice, :"a b".inspect, :b > :a

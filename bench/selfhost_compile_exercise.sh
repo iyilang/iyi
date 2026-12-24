@@ -880,6 +880,10 @@ closured_param_port() {
 block_next_scope_port() {
   prelude_port block_next_scope "$REPO/bench/fixtures/compile_block_next_scope" main.iyi
 }
+# A def added to a primitive type is typed by its calls only.
+primitive_def_port() {
+  prelude_port primitive_def "$REPO/bench/fixtures/compile_primitive_def" main.iyi
+}
 # A block with several parameters takes a tuple apart, also where the def's free variable is what the block answers.
 block_tuple_port() {
   prelude_port block_tuple "$REPO/bench/fixtures/compile_block_tuple" main.iyi
@@ -1105,12 +1109,13 @@ write_probe_memory() {
   else sed '/^def show/,/^end/d; $d' "$REPO/bench/fixtures/compile_probe_many_refused.iyi"; fi
 }
 # The first of two typings is garbage when the second starts, and its memory is collected before it: the peak is near that
-# of one typing (1.1 times it; 2.3 times it when the first is left standing).
+# of one typing (1.1 times it; 2.1 times it when the first is left standing). The collector's growth is held at 200 for this:
+# the compile's own lets so much garbage stand beside a small live set that the second peak was 1.6 times the first.
 probe_memory_port() {
   local kind runs once twice
   for kind in plain late; do
     write_probe_memory "$kind" > "$WORK/probe_memory_$kind.iyi"
-    /usr/bin/time -f '%M' -o "$WORK/probe_memory_$kind.peak" "$COMPILE" "$WORK_NATIVE/probe_memory_$kind.iyi" -o "$WORK_NATIVE/probe_memory$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/probe_memory_$kind.log" 2>&1
+    IYI_GC_GROWTH=200 /usr/bin/time -f '%M' -o "$WORK/probe_memory_$kind.peak" "$COMPILE" "$WORK_NATIVE/probe_memory_$kind.iyi" -o "$WORK_NATIVE/probe_memory$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/probe_memory_$kind.log" 2>&1
     grep -q '^20 errors, one per definition' "$WORK/probe_memory_$kind.log" || { set_why "the $kind program is not refused with its twenty errors"; return 1; }
   done
   runs=$(grep -c '^\[phase\] bodies: start' "$WORK/probe_memory_late.log" || true)
@@ -2060,6 +2065,15 @@ if prelude_shipped block_next_scope "$REPO/bench/fixtures/compile_block_next_sco
   echo "  compile_block_next_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_next_scope.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_next_scope diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped primitive_def "$REPO/bench/fixtures/compile_primitive_def" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_primitive_def.txt")" = "$(printf '42\n:"a b"\ntrue')" ] \
+   && primitive_def_port; then
+  echo "  compile_primitive_def: identical stdout ($(tr -d '\r' < "$WORK/out_cr_primitive_def.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_primitive_def diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4985,6 +4999,14 @@ mutate_compiler_source "a next typed ahead of the call leaves the block around i
   '    @jump_whiles = [] of While
     @type_filters = nil' \
   -- check_port_fn block_next_scope_port
+# Hosted's PrimitiveType owns no probe.
+mutate_compiler_source "a def added to a primitive type is typed where it stands" \
+  "$REPO/src/compiler/semantic/definition_typing.iyi" \
+  '          if owner.macro_class?
+            collect_owner(owner) unless' \
+  '          if true
+            collect_owner(owner) unless' \
+  -- check_port_fn primitive_def_port
 # Hosted call.cr 1308-1326 unpacks a lone tuple input.
 mutate_compiler_source "a tuple reaches the first of a block's parameters whole" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

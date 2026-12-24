@@ -2936,6 +2936,13 @@
   next 0 if k == "x"; ... } }` with an `a` around it was refused where that
   `a` was read next ("downcast ... not ported"), or its `typeof` was wrong.
 
+- **The self-hosted compiler builds a program that imports `std/symbol`
+  alone.** A def a program or a module adds to `Int32`, `Bool`, `Symbol` or
+  another primitive type was typed even when nothing calls it, and
+  `Symbol.quote_for_named_argument(io, name)` read an `IyiIO#<<` only
+  `std/io` declares. That method now prints to the `io` it is given with no
+  other import.
+
 - **The self-hosted compiler takes a tuple apart for a block whose def
   answers what the block does.** `pairs.map { |k, v| v }` on an array of
   tuples was refused with "read before assignment to local variable 'v'",

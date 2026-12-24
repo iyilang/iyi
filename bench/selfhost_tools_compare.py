@@ -89,6 +89,8 @@ def run_case(index, who, inst, case, options):
     env = {key: value for key, value in os.environ.items() if not key.startswith(("IYI_", "CRYSTAL_")) and key != "NO_COLOR"}
     # PWD stays the caller's: a program that changes directory for a child and leaves it is a caller iyi has.
     env.update(TMPDIR=tmp, IYI_CACHE_DIR=cache, HOME=os.path.join(options.work, "home"), LC_ALL="C.UTF-8")
+    # Git's own words on line endings are the machine's.
+    env.update(GIT_CONFIG_NOSYSTEM="1")
     env.update(TMP=tmp, TEMP=tmp, USERPROFILE=env["HOME"])
     # Hosted links with what a developer's prompt puts on PATH.
     tools = [os.environ["PATH"]] if WINDOWS else ["/usr/local/bin", "/usr/bin", "/bin"]
@@ -111,6 +113,8 @@ def run_case(index, who, inst, case, options):
         text = re.sub(r'(\\?"seconds\\?"):[\d.]+', r"\1:N", text)
         text = re.sub(r"after \d+ ms", "after N ms", text)
         text = re.sub(r"chaos seeds \d+ to \d+", "chaos seeds N to N", text)
+        # Apple's linker, of a hosted compiler built for another version of macOS.
+        text = re.sub(r"ld: warning: object file .* was built for newer .*\n", "", text)
         # The linker hosted finds on this machine and asks the C compiler driver for.
         text = re.sub(r" -fuse-ld=\w+", "", text)
         # The commit, the date and whether the build was a release's are the build's own.
@@ -161,6 +165,8 @@ def main():
     parser.add_argument("-v", action="store_true")
     parser.add_argument("-o")
     options = parser.parse_args()
+    # A Windows console's code page has no place for what a program printed.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     options.work = os.path.abspath(options.work)
     hosted, port = os.path.abspath(options.hosted), os.path.abspath(options.port)
 
@@ -183,7 +189,7 @@ def main():
 
     floor = {}
     if options.floor:
-        for number, line in enumerate(open(options.floor), 1):
+        for number, line in enumerate(open(options.floor, encoding="utf-8"), 1):
             if line.startswith("#") or not line.strip():
                 continue
             held, _, case = line.rstrip("\n").partition("\t")
@@ -228,7 +234,7 @@ def main():
     print(f"  {counts['same']} same, {counts['differs']} differ, {counts['hosted']} left to iyi-hosted, of {len(chosen)}")
     shutil.rmtree(os.path.join(options.work, "w"), ignore_errors=True)
     if options.o:
-        with open(options.o, "w") as out:
+        with open(options.o, "w", encoding="utf-8") as out:
             out.write("\n".join(rows) + "\n")
     return 1 if bad else 0
 

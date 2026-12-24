@@ -19,6 +19,8 @@ hosted	build --ll hello.iyi
 hosted	build --iyi-keep App hello.iyi
 differs	build --emit-iyimod mods -o a.out app/app.iyi
 hosted	build --crystal cr.cr
+hosted	run --stdin-filename s.cr
+hosted	check --stdin-filename s.cr
 # build
 differs	build twice, --force, --stats
 # run

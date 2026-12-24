@@ -96,7 +96,7 @@
   relative path under a stale `PWD` names a file of the directory the
   compiler runs in. `bench/selfhost_tools_exercise.sh` runs 681 command
   lines under both compilers in one fixture tree and compares streams,
-  status and files; 34 are not the same, 21 of them left to the hosted
+  status and files; 36 are not the same, 23 of them left to the hosted
   compiler, each a line of
   `bench/selfhost_tools.floor`, and fifty-four broken copies are caught.
 

@@ -530,6 +530,13 @@ pub abstract class ControlExpression < ASTNode
   def initialize(@exp : ASTNode? = nil)
   end
 
+  def end_location : Location?
+    if place = @end_location
+      return place
+    end
+    (exp = @exp) ? exp.end_location : nil
+  end
+
   def accept_children(visitor) : Nil
     if e = @exp
       e.accept(visitor)
@@ -2025,6 +2032,13 @@ pub class Yield < ASTNode
   property has_parentheses : Bool
 
   def initialize(@exps : Array(ASTNode) = [] of ASTNode, @scope : ASTNode? = nil, @has_parentheses : Bool = false)
+  end
+
+  def end_location : Location?
+    if place = @end_location
+      return place
+    end
+    (last = @exps.last?) ? last.end_location : nil
   end
 
   def clone_without_location : self

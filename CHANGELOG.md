@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- **The self-hosted AArch64 back end divides a signed value by a positive
+  constant with a signed reciprocal.** It took the magnitude, divided it and
+  put the sign back. A loop of signed divisions runs 40% fewer instructions
+  and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`).
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`

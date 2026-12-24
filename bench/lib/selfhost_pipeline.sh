@@ -8667,7 +8667,7 @@ fi
 # A generic subclass with no initialize takes its `new` from the superclass written as an instance (hosted new.cr:87-104,
 # lower_new_inherited_generic: `Kid(T) < Cell(T)`). Without the copied `new`, Kid gets the argless pair, and a `new`
 # lookup stops at a generic class's own (hosted lookup_new_in_ancestors?, method_lookup.cr:233), so compile_native
-# refuses `Kid.new(8)`: "wrong number of arguments for 'Kid.new' (given 1, expected 0)". inherited_generic_check TOOL:
+# refuses `Kid.new(8)`: "wrong number of arguments for 'Kid(T).new' (given 1, expected 0)". inherited_generic_check TOOL:
 # 0 when the tool builds the fixture, 1 when it refuses it with that message, 2 otherwise.
 inherited_generic_check() {
   local rc=0

@@ -1,0 +1,7 @@
+module test/language/import_protected/visibility_test
+
+import app/main::*
+
+test "lets a module call its own type's protected method" do
+  assert_eq 1, result
+end

@@ -40,3 +40,17 @@ def run
 end
 
 run
+
+# A captured block's parameter that a block in it gives another type, inside a block whose writer has a variable of its name.
+def widened
+  b = [1]
+  give(7) do |x|
+    keep(3) do |b|
+      give("s") { |z| b = z }
+      puts b, typeof(b)
+    end
+  end
+  puts b, typeof(b)
+end
+
+widened

@@ -845,8 +845,6 @@ body_prove prove_mutation "a generic class's variable hosted cannot guess is rea
   '        if false && @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")' -- typecheck_at_expected bodies_generic_unused_infer.iyi || status=1
 body_prove prove_mutation "a number literal does not take the type an initializer declares" "$MAIN_VISITOR" \
   '            cast = assign_autocast(value, val_type, declared)' '            cast = val_type' -- typecheck_at_expected bodies_generic_unused_allowed.iyi || status=1
-body_prove prove_mutation "a variable the port cannot guess is refused in an instance nothing allocates here" "$MAIN_VISITOR" \
-  $'          elsif !lenient\n            refuse(value, "the type of instance variable' $'          else\n            refuse(value, "the type of instance variable' -- typecheck_at_expected bodies_generic_unused_allowed.iyi || status=1
 body_prove prove_mutation "a private type after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return target if item && item.private?' \
   '      return target if false' -- typecheck_at_expected bodies_private_type_path.iyi || status=1

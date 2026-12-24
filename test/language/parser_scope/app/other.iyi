@@ -1,0 +1,5 @@
+module app/other
+
+pub def answer : Int32
+  4
+end

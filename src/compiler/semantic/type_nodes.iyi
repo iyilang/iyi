@@ -370,7 +370,7 @@ pub def visit_union(visitor : TypeNodeHost, node : Union) : Bool
       return false
     end
     stored = t.as(Type)
-    unless lookup.can_be_stored?(stored) && !(member_node.is_a?(Path) && bare_generic_trait?(stored))
+    unless lookup.can_be_stored?(stored)
       return visitor.refuse(node, "can't use #{lookup.shown(stored)} in unions yet, use a more specific type")
     end
     types << TypeQueries.virtual_type(stored)

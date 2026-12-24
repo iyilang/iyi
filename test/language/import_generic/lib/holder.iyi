@@ -1,0 +1,13 @@
+module lib/holder
+
+# A type argument need not be imported by this module.
+pub struct Holder(T)
+  @value : T
+
+  def initialize(@value : T)
+  end
+
+  pub def each(& : T -> Nil) : Nil
+    yield @value
+  end
+end

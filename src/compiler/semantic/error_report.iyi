@@ -9,14 +9,14 @@ import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/semantic/arrival_hints::{ArrivalHints}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, UndefinedMethodHint, VariableTypeHint}
-import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites}
+import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites, MacroTextHint}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal}
 import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, underscore}
-import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, Var, Visibility}
+import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
 import compiler/types/types::{GenericInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
 
@@ -204,7 +204,7 @@ pub class ErrorReport
   def frame(message : String) : ErrorFrame
     if raised = ErrorSites.macro_raise(message)
       refusal = refusal_of(message)
-      return ErrorReport.macro_raise(raised, refusal ? outermost_site(refusal) : ErrorSites.reading)
+      return ErrorReport.macro_raise(raised, refusal ? sites_around(refusal) : ErrorReport.declaring_site)
     end
     if refusal = refusal_of(message)
       return refusal_frame(refusal)
@@ -217,35 +217,97 @@ pub class ErrorReport
     ErrorFrame.new(message, nil)
   end
 
-  # The call a refusal is met in last, from its own outwards.
-  private def outermost_site(refusal : Refusal) : ASTNode
-    site = refusal.node
-    call = refusal.call_frame
-    while met = call
-      site = met.site
-      call = met.outer
+  # *told*, what stopped a macro, inside the part of its text that was evaluated and the call that expanded it, *expanded*.
+  def self.in_macro(told : ErrorFrame, site : ErrorSite, expanded : ASTNode?) : ErrorFrame
+    hint = site.hint
+    return told unless hint.is_a?(MacroTextHint)
+    frame = told
+    evaluated = hint.as(MacroTextHint).evaluated
+    if (about = site.about) && about.object_id != evaluated.object_id
+      frame = ErrorReport.at(evaluated, site.message)
+      frame.inner = told
     end
-    site
+    hint.as(MacroTextHint).around.each do |call|
+      outer = ErrorReport.at(call, site.message)
+      outer.inner = frame
+      frame = outer
+    end
+    return frame if expanded.nil?
+    outer = ErrorReport.at(expanded, "expanding macro")
+    outer.inner = frame
+    outer
   end
 
-  # What the `raise` of a macro says: at the `raise`, then at the outermost class or call it was expanded in, *site* (hosted
-  # TopLevelMacroRaiseException). One no macro call holds stands alone.
-  def self.macro_raise(raised : ErrorSite, site : ASTNode?) : ErrorFrame
-    frame = ErrorFrame.new(raised.message, raised.location, raised.size)
-    last = ErrorSites.macro_raise_class || site
-    unless last.nil? || last.is_a?(MacroIf) || last.is_a?(MacroFor) || last.is_a?(MacroExpression)
-      frame.inner = ErrorFrame.new(raised.message, ErrorSites.place(last), ErrorSites.name_size(last))
+  # *told* inside the macro calls whose expansions hold its place, for what hosted reads after it expanded them.
+  def self.in_expansions(told : ErrorFrame) : ErrorFrame
+    frame = told
+    place = told.location
+    while place && (text = place.macro_text || place.pasted_by) && (site = text.site)
+      outer = ErrorFrame.new("expanding macro", site, text.name.starts_with?("macro_") ? 0 : text.name.size)
+      outer.inner = frame
+      frame = outer
+      place = site
     end
     frame
+  end
+
+  # The node a refusal is about and the calls around it, outwards.
+  private def sites_around(refusal : Refusal) : Array(ASTNode)
+    sites = [refusal.node]
+    call = refusal.call_frame
+    while met = call
+      sites << met.site
+      call = met.outer
+    end
+    sites
+  end
+
+  # The macro call the declarations pass is reading.
+  def self.declaring_site : Array(ASTNode)
+    node = ErrorSites.reading
+    called = node.is_a?(Call) || node.is_a?(Include) || node.is_a?(Extend)
+    node && called ? [node] : [] of ASTNode
+  end
+
+  # What the `raise` of a macro says, expanded in *sites* (outwards). Its own is told at the `raise`, then at the outermost
+  # class or call (hosted TopLevelMacroRaiseException), and alone when no macro call holds it; a node's is told at every call,
+  # from the outermost, then at the class or at the node (MacroRaiseException). A symbol has no place in hosted's tree.
+  def self.macro_raise(raised : ErrorSite, sites : Array(ASTNode)) : ErrorFrame
+    message = raised.message
+    about : ErrorFrame? = nil
+    about = ErrorFrame.new(message, raised.location, raised.size) unless ErrorSites.macro_raise_of_node && raised.about.is_a?(SymbolLiteral)
+    declared = ErrorSites.macro_raise_class
+    unless ErrorSites.macro_raise_of_node
+      frame = about.as(ErrorFrame)
+      last = declared || sites.last?
+      unless last.nil? || last.is_a?(MacroIf) || last.is_a?(MacroFor) || last.is_a?(MacroExpression)
+        frame.inner = ErrorReport.at(last, message)
+      end
+      return frame
+    end
+    about = ErrorReport.at(declared, message) if declared
+    sites.each do |site|
+      outer = ErrorReport.at(site, message)
+      outer.inner = about
+      about = outer
+    end
+    about || ErrorFrame.new(message, nil)
+  end
+
+  def self.at(node : ASTNode, message : String) : ErrorFrame
+    ErrorFrame.new(message, ErrorSites.place(node), ErrorSites.name_size(node))
   end
 
   # The frame of a sentence raised where no typed program is.
   def self.noted(message : String) : ErrorFrame
     if raised = ErrorSites.macro_raise(message)
-      return ErrorReport.macro_raise(raised, ErrorSites.reading)
+      return ErrorReport.macro_raise(raised, ErrorReport.declaring_site)
     end
     if site = ErrorSites.of(message)
-      return ErrorFrame.new(ConstantHints.told(message, site.hint) || message, site.location, site.size)
+      frame = ErrorFrame.new(ConstantHints.told(message, site.hint) || message, site.location, site.size)
+      # Hosted types the declared variables once every macro call is expanded, and says which it reads them through.
+      return ErrorReport.in_expansions(frame) if ErrorSites.reading.is_a?(TypeDeclaration)
+      return ErrorReport.in_macro(frame, site, ErrorSites.reading)
     end
     if node = ErrorSites.reading
       return ErrorFrame.new(message, ErrorSites.place(node), ErrorSites.name_size(node))
@@ -275,7 +337,7 @@ pub class ErrorReport
       frame = ErrorFrame.new(told(refusal.reason, site.hint), site.location, site.size)
       if (cause = site.hint) && cause.is_a?(NilReasonHint)
         reason = cause.as(NilReasonHint)
-        nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), ErrorSites.name_size(met)) }
+        nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), met.is_a?(Call) || ErrorSites.name_location(met) ? ErrorSites.name_size(met) : -1) }
         frame.trace = ErrorTrace.new("", [] of ErrorFrame, reason.reason, nodes)
       elsif @traced
         frame.trace = owner_trace(site.hint, refusal)
@@ -285,10 +347,12 @@ pub class ErrorReport
       end
       # What a def's restriction names is read as the call is matched: hosted tells it inside that call.
       frame = calling(frame, node, node.as(Call).name, node.as(Call).args) if site.hint.is_a?(UndefinedConstantHint) && node.is_a?(Call)
+      frame = ErrorReport.in_macro(frame, site, node)
     else
       frame = ErrorFrame.new(refusal.reason, ErrorSites.place(node), ErrorSites.name_size(node))
     end
-    called(frame, refusal.call_frame)
+    frame = called(frame, refusal.call_frame)
+    refusal.probe ? frame : ErrorReport.in_expansions(frame)
   end
 
   # *told* inside the calls that led to it, as a full trace shows them.

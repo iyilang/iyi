@@ -112,7 +112,7 @@ def returned_source?(inst : Inst) : Bool
 end
 
 # The byte offset that a getelementptr with constant indices adds to its base, through the data layout.
-def gep_delta(layout : DataLayout, gep : Inst) : Int64?
+pub def gep_delta(layout : DataLayout, gep : Inst) : Int64?
   delta = 0_i64
   current = gep.aux.as(GepAux).source_type
   k = 1

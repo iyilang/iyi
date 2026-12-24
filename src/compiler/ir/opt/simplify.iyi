@@ -2,7 +2,7 @@ module compiler/ir/opt/simplify
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block, IntPredicate, IntrinsicAux}
+import compiler/ir/inst::{Op, Inst, Block, IntPredicate, GepAux, IntrinsicAux}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -10,7 +10,7 @@ import compiler/ir/builder::{Builder}
 import compiler/ir/opt/analysis::{DefUse, Use, local_value?}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
-import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, fold_range_icmp, fold_cast, fold_overflow, value_bound}
+import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_overflow, value_bound, unsigned_value}
 
 # Constants are not interned: equal incoming constants can be separate objects.
 def same_value?(a : Value, b : Value) : Bool
@@ -87,6 +87,31 @@ def power_of_two(v : Value) : Int32?
     k = k + 1
   end
   found == -1 ? nil : found
+end
+
+# The bits of an integer that may be set, as the masks, shifts and extensions that make it say.
+def possible_bits(v : Value, depth : Int32 = 0) : UInt64
+  bits = v.type.bits
+  all = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - bits)
+  return all unless v.is_a?(Inst) && depth < 6
+  inst = v.as(Inst)
+  case inst.op
+  when Op::ConstInt
+    unsigned_value(bits, inst.aux_int)
+  when Op::And
+    possible_bits(inst.args[0], depth + 1) & possible_bits(inst.args[1], depth + 1)
+  when Op::Or, Op::Xor
+    possible_bits(inst.args[0], depth + 1) | possible_bits(inst.args[1], depth + 1)
+  when Op::ZExt
+    possible_bits(inst.args[0], depth + 1)
+  when Op::Shl, Op::LShr
+    k = int_value(inst.args[1])
+    return all if k.nil? || k.as(Int64) < 0_i64 || k.as(Int64) >= bits.to_i64
+    from = possible_bits(inst.args[0], depth + 1)
+    inst.op == Op::Shl ? from.unsafe_shl(k.as(Int64).to_i32) & all : from.unsafe_shr(k.as(Int64).to_i32) # possible-shift
+  else
+    all
+  end
 end
 
 def reflexive_icmp(b : Builder, predicate : Int64) : Value?
@@ -221,6 +246,167 @@ class Simplifier
     narrow = new_inst(Op::Trunc, inst.type, [masked.args[0]] of Value)
     insert_before(inst, narrow)
     replace(inst, narrow)
+  end
+
+  # Whether a value can be left out of the bits that are read: it is defined, and no address is made from it.
+  def droppable?(value : Value) : Bool
+    !indeterminate?(value) && !pointer_derived?(value)
+  end
+
+  # A compare with a number of one of two numbers that a truth value picks: that truth value, its opposite, or known.
+  def compare_of_choice(inst : Inst) : Value?
+    choice = inst.args[0]
+    by = int_value(inst.args[1])
+    return nil unless choice.is_a?(Inst) && !by.nil?
+    made = choice.as(Inst)
+    if made.op == Op::ZExt && made.args[0].type.int? && made.args[0].type.bits == 1
+      yes = 1_i64
+      no = 0_i64
+    elsif made.op == Op::Select && made.args[0].type.int? && made.args[0].type.bits == 1
+      one = int_value(made.args[1])
+      other = int_value(made.args[2])
+      return nil if one.nil? || other.nil?
+      yes = one.as(Int64)
+      no = other.as(Int64)
+    else
+      return nil
+    end
+    bits = choice.type.bits
+    holds = icmp_holds?(inst.aux_int, bits, yes, by.as(Int64))
+    fails = icmp_holds?(inst.aux_int, bits, no, by.as(Int64))
+    return nil if holds.nil? || fails.nil?
+    return @builder.const_int(inst.type, holds.as(Bool) ? 1_i64 : 0_i64) if holds == fails
+    return made.args[0] if holds.as(Bool) # compare-of-choice
+    opposite = new_inst(Op::Xor, inst.type, [made.args[0], @builder.const_int(inst.type, 1_i64)] of Value)
+    insert_before(inst, opposite)
+    opposite
+  end
+
+  # Twice a float is the float added to itself, with no constant to make.
+  def doubled_float(inst : Inst) : Value?
+    two = inst.type.float32? ? 1073741824_i64 : 4611686018427387904_i64 # float-two
+    at = inst.args.index { |arg| arg.is_a?(Inst) && arg.as(Inst).op == Op::ConstFloat && arg.as(Inst).aux_int == two }
+    return nil if at.nil?
+    x = inst.args[1 - at]
+    sum = new_inst(Op::FAdd, inst.type, [x, x] of Value, inst.aux_int)
+    insert_before(inst, sum)
+    sum
+  end
+
+  # `!(a < b)` is `a >= b`, where nothing else reads the compare. A compare of floats has no such pair: one with a NaN is neither.
+  def inverted_compare(inst : Inst) : Value?
+    return nil unless inst.type.int? && inst.type.bits == 1 && integer_is?(inst.args[1], 1) && inst.args[0].is_a?(Inst)
+    test = inst.args[0].as(Inst)
+    return nil unless test.op == Op::ICmp && @du.use_count(test) == 1
+    inverse = case test.aux_int
+              when IntPredicate::EQ.value.to_i64  then IntPredicate::NE
+              when IntPredicate::NE.value.to_i64  then IntPredicate::EQ
+              when IntPredicate::UGT.value.to_i64 then IntPredicate::ULE
+              when IntPredicate::UGE.value.to_i64 then IntPredicate::ULT
+              when IntPredicate::ULT.value.to_i64 then IntPredicate::UGE
+              when IntPredicate::ULE.value.to_i64 then IntPredicate::UGT
+              when IntPredicate::SGT.value.to_i64 then IntPredicate::SLE
+              when IntPredicate::SGE.value.to_i64 then IntPredicate::SLT
+              when IntPredicate::SLT.value.to_i64 then IntPredicate::SGE
+              when IntPredicate::SLE.value.to_i64 then IntPredicate::SGT
+              else
+                return nil
+              end
+    compared = new_inst(Op::ICmp, inst.type, [test.args[0], test.args[1]] of Value, inverse.value.to_i64)
+    insert_before(inst, compared)
+    compared
+  end
+
+  def zero_indices?(gep : Inst) : Bool
+    k = 1
+    while k < gep.args.size
+      return false unless int_value(gep.args[k]) == 0_i64
+      k = k + 1
+    end
+    true
+  end
+
+  # The part of a word that is read: of `a | b`, the side whose bits are not all outside `read`; the value itself when it has no such
+  # side.
+  def read_side(value : Value, read : UInt64) : Value
+    current = value
+    while current.is_a?(Inst) && current.as(Inst).op == Op::Or
+      inst = current.as(Inst)
+      if (possible_bits(inst.args[0]) & read) == 0_u64 && droppable?(inst.args[0]) # read-side-first
+        current = inst.args[1]
+      elsif (possible_bits(inst.args[1]) & read) == 0_u64 && droppable?(inst.args[1])
+        current = inst.args[0]
+      else
+        break
+      end
+    end
+    current
+  end
+
+  # Masks, shifts and truncations of words put together from parts: what a union kept as words leaves behind.
+  def simplify_word(inst : Inst) : Value?
+    return nil unless inst.type.int? && inst.type.bits <= 64 && inst.args[0].type.int? && inst.args[0].type.bits <= 64
+    value = inst.args[0]
+    if inst.op == Op::Trunc
+      read = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - inst.type.bits)
+      side = read_side(value, read)
+      if side.is_a?(Inst) && (side.as(Inst).op == Op::ZExt || side.as(Inst).op == Op::SExt)
+        from = side.as(Inst).args[0]
+        return from if from.type == inst.type
+        if from.type.bits < inst.type.bits
+          wider = new_inst(side.as(Inst).op, inst.type, [from] of Value) # trunc-of-extension
+          insert_before(inst, wider)
+          return wider
+        end
+        side = from
+      end
+      return nil if side == value
+      narrow = new_inst(Op::Trunc, inst.type, [side] of Value)
+      insert_before(inst, narrow)
+      return narrow
+    end
+    c = int_value(inst.args[1])
+    return nil if c.nil?
+    if inst.op == Op::And
+      mask = unsigned_value(inst.type.bits, c.as(Int64))
+      possible = possible_bits(value)
+      return value if (possible & ~mask) == 0_u64 # word-mask
+      side = read_side(value, mask)
+      return nil if side == value
+      masked = new_inst(Op::And, inst.type, [side, inst.args[1]] of Value)
+      insert_before(inst, masked)
+      return masked
+    end
+    k = c.as(Int64)
+    return nil unless inst.op == Op::LShr && k > 0_i64 && k < inst.type.bits.to_i64
+    side = read_side(value, 0xFFFFFFFFFFFFFFFF_u64.unsafe_shl(k.to_i32)) # word-shift-read
+    if side.is_a?(Inst) && side.as(Inst).op == Op::Shl && int_value(side.as(Inst).args[1]) == k
+      from = side.as(Inst).args[0]
+      return from if (possible_bits(from) & ~(0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - inst.type.bits + k.to_i32))) == 0_u64 # word-shift-back
+    end
+    return nil if side == value
+    shifted = new_inst(Op::LShr, inst.type, [side, inst.args[1]] of Value)
+    insert_before(inst, shifted)
+    shifted
+  end
+
+  # The value an extract takes out of an aggregate that was put together here, or a shorter way to it.
+  def taken_from(inst : Inst) : Value?
+    from = inst.args[0]
+    while from.is_a?(Inst) && from.as(Inst).op == Op::InsertValue
+      return from.as(Inst).args[1] if from.as(Inst).aux_int == inst.aux_int # extract-of-insert
+      from = from.as(Inst).args[0]
+    end
+    if from.is_a?(Inst) && from.as(Inst).op == Op::ConstZero
+      return @builder.const_int(inst.type, 0_i64) if inst.type.int?
+      return @builder.const_float(inst.type, 0.0) if inst.type.float?
+      return @builder.const_null(inst.type) if inst.type.pointer?
+      return @builder.const_zero(inst.type)
+    end
+    return nil if from == inst.args[0]
+    shorter = new_inst(Op::ExtractValue, inst.type, [from] of Value, inst.aux_int)
+    insert_before(inst, shorter)
+    shorter
   end
 
   # `(x & 2^k) != 0` as an integer is bit k of x: `(x >> k) & 1`, and its complement for `== 0`.
@@ -545,6 +731,9 @@ class Simplifier
       value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[1], inst.aux_int)
       value = identity(inst) unless value
       value = outside_narrow_range(inst) if !value && inst.op == Op::Or
+      value = simplify_word(inst) if !value && (inst.op == Op::And || inst.op == Op::LShr)
+      value = inverted_compare(inst) if !value && inst.op == Op::Xor
+      value = doubled_float(inst) if !value && inst.op == Op::FMul
       replace(inst, value) if value
     when Op::FNeg
       if value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[0], inst.aux_int)
@@ -554,6 +743,7 @@ class Simplifier
       value = fold_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1])
       value = fold_range_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1]) unless value
       value = fold_bounded_icmp(inst) unless value
+      value = compare_of_choice(inst) unless value
       if !value && inst.args[0].type.int? && !wide_constant_pair?(inst.args[0], inst.args[1]) && same_value?(inst.args[0], inst.args[1]) && !indeterminate?(inst.args[0]) && !pointer_derived?(inst.args[0])
         value = reflexive_icmp(@builder, inst.aux_int)
       end
@@ -564,11 +754,16 @@ class Simplifier
       elsif inst.op == Op::ZExt
         extract_bit(inst)
       elsif inst.op == Op::Trunc
-        drop_mask(inst)
+        if value = simplify_word(inst)
+          replace(inst, value)
+        else
+          drop_mask(inst)
+        end
       end
     when Op::Gep
-      # One index and it is zero: the address is the base, whatever the element type.
-      if inst.args.size == 2 && int_value(inst.args[1]) == 0_i64 && inst.type == inst.args[0].type # gep-zero
+      # One index and it is zero: the address is the base, whatever the element type. So is an array's first element, whose address a
+      # program indexes from; that of a struct's first field tells the field, by which a slot is taken apart.
+      if (inst.args.size == 2 || (inst.aux.is_a?(GepAux) && inst.aux.as(GepAux).source_type.array?)) && zero_indices?(inst) && inst.type == inst.args[0].type # gep-zero
         replace(inst, inst.args[0])
       end
     when Op::Select
@@ -595,6 +790,18 @@ class Simplifier
     when Op::ExtractValue
       if @du.use_count(inst) == 0 && inst.args[0].is_a?(Inst)
         enqueue(inst.args[0].as(Inst))
+      elsif value = taken_from(inst)
+        replace(inst, value)
+      end
+    when Op::IntToPtr, Op::PtrToInt, Op::BitCast
+      # A cast back: the pointer of a pointer's address, the bits of a value made from bits.
+      from = inst.args[0]
+      if from.is_a?(Inst)
+        back = from.as(Inst).op
+        opposite = (inst.op == Op::BitCast && back == Op::BitCast) || (inst.op == Op::IntToPtr && back == Op::PtrToInt) || (inst.op == Op::PtrToInt && back == Op::IntToPtr)
+        # An integer narrower than a pointer keeps a part of it alone.
+        whole = inst.op == Op::BitCast || (from.type.int? ? from.type.bits : inst.type.bits) == @mod.layout.pointer_size(0) * 8 # cast-back-width
+        replace(inst, from.as(Inst).args[0]) if opposite && whole && from.as(Inst).args[0].type == inst.type
       end
     when Op::Intrinsic
       aux = inst.aux

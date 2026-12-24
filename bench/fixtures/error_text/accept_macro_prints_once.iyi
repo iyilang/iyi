@@ -1,0 +1,15 @@
+# A type's body that is one macro site is expanded once, so what it prints is printed once.
+class Holder
+  {% puts @type.type_vars %}
+end
+
+module Around
+  {% begin %}
+    {% puts "outer" %}
+    class Inner
+      {% puts "inner" %}
+    end
+  {% end %}
+end
+
+puts Holder.new.class

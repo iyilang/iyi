@@ -17,8 +17,8 @@ import compiler/mod/cache::{ModCache}
 import compiler/mod/modfile::{ModErrors}
 import compiler/lower/program::{TypedProgram}
 import compiler/macros/runner::{MacroRunBuild}
+import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/platform/target::{Target}
-import compiler/semantic/top_level::{PortWarnings}
 import compiler/syntax/parser::{Parser}
 import std/file
 import std/process::{Process}
@@ -144,6 +144,9 @@ pub class Analysis
       frames << JsonReport.message(refusal) if frames.empty?
       STDERR.puts JsonReport.array(frames)
     else
+      if warned = PortWarnings.report(opts.color && ErrorText.colored?)
+        STDERR.puts warned
+      end
       # Hosted ends the text with a line's end of its own, whatever the text ends with.
       STDERR.print "#{compiler.error_text || "Error: #{refusal}"}\n"
     end

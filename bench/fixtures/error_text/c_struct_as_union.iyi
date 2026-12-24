@@ -1,0 +1,12 @@
+@[Unsafe("a C struct")]
+module main
+
+lib LibShapes
+  struct Point
+    x : Int32
+  end
+
+  union Point
+    x : Int32
+  end
+end

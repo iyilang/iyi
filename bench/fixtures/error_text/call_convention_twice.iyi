@@ -1,0 +1,8 @@
+@[Unsafe("calls C")]
+module main
+
+lib LibC2
+  @[CallConvention("C")]
+  @[CallConvention("Fast")]
+  fun abs(value : Int32) : Int32
+end

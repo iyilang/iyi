@@ -2,6 +2,7 @@
 module compiler/syntax/lexer
 
 pub import std/text
+import compiler/foundation/port_warnings::{PortWarnings}
 pub import compiler/foundation/location
 pub import compiler/foundation/errors
 pub import compiler/foundation/enums
@@ -37,6 +38,7 @@ end
 
 pub class Lexer
   property doc_enabled : Bool
+  property warns : Bool = false
   property comments_enabled : Bool
   property count_whitespace : Bool
   property wants_raw : Bool
@@ -1772,8 +1774,24 @@ pub class Lexer
     end
   end
 
+  # Whether a space precedes the token read now, which is one byte long.
+  def space_before_byte_token? : Bool
+    at = current_pos - 2
+    return true if at < 0
+    before = @source.byte_at(at)
+    before == 32_u8 || before == 9_u8 || before == 10_u8 || before == 13_u8
+  end
+
+  # A warning about the source being read, when what reads it asked for them (*warns*).
+  def warn(location : Location, message : String) : Nil
+    PortWarnings.add(location, 1, message) if @warns
+  end
+
   private def consume_variable(kind : TokenKind, start_pos : Int32)
     if Lexer.ident_start?(current_char)
+      if current_char.ascii_uppercase? && kind != TokenKind::GLOBAL
+        warn(@token.location, "uppercase #{kind == TokenKind::INSTANCE_VAR ? "instance" : "class"} variables are deprecated")
+      end
       while Lexer.ident_part?(next_char)
       end
       @token.type = kind
@@ -2199,11 +2217,13 @@ pub class Lexer
       elsif negative
         integer_doesnt_fit(literal, "Int64", "i128", start_pos)
       else
+        warn_large_literal(literal)
         NumberKind::U64
       end
     elsif sz == 20
       integer_doesnt_fit(literal, "Int64", "i128", start_pos) if negative
       if fits_in_u64?(num_str)
+        warn_large_literal(literal)
         NumberKind::U64
       else
         integer_doesnt_fit(literal, "UInt64", "i128", start_pos)
@@ -2221,6 +2241,10 @@ pub class Lexer
     else
       integer_doesnt_fit(literal, limit_type, nil, start_pos)
     end
+  end
+
+  private def warn_large_literal(literal : String) : Nil
+    warn(@token.location, "#{literal} doesn't fit in an Int64, try using the suffix u64 or i128")
   end
 
   private def fits_in_i32?(s : String, negative : Bool) : Bool
@@ -2606,18 +2630,18 @@ pub class Lexer
       when '\0'
         raise_syntax_error("Unexpected EOF on heredoc identifier")
       when '\''
+        end_here = current_pos
         if has_single_quote
           found_closing_single_quote = true
-          end_here = current_pos
           char = next_char
           if char == '\0'
             raise_syntax_error("Unexpected EOF on heredoc identifier")
           end
-          break
         end
+        break
       else
-        if Lexer.ident_part?(char)
-          # valid identifier char
+        if Lexer.ident_part?(char) || has_single_quote
+          # part of the name; a quoted one runs to its closing quote (`<<-'END OF TEXT'`)
         else
           end_here = current_pos
           break

@@ -11,7 +11,7 @@ import compiler/foundation/error_text::{ErrorEdit, ErrorText}
 import compiler/foundation/suggestions::{Suggestions}
 import compiler/foundation/working_dir::{hosted_current_dir, HostNames, relative_to}
 import compiler/mod/zip::{ModZip}
-import compiler/semantic/top_level::{PortWarnings}
+import compiler/foundation/port_warnings::{PortWarnings}
 import std/dir::{Dir}
 import std/file::{File}
 import std/json::{JSON}

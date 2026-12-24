@@ -1340,8 +1340,8 @@ prove_mutation "an impl that leaves a required method unwritten is accepted" "$S
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an impl is accepted without the impl of its trait's supertrait" "$SEM" \
-  '      missing << impl_type_label(supertrait) unless impl_implements?(target, supertrait)' \
-  '      missing << impl_type_label(supertrait) if false' \
+  '      elsif !impl_implements?(target, supertrait)' \
+  '      elsif false' \
   -- check_decl_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

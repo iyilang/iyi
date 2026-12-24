@@ -3794,6 +3794,23 @@ def print_lines_in_parenthesis(node : ASTNode, sb : StringBuilder) : Nil
   sb << ")"
 end
 
+# A command, `ls`, its text between backticks (hosted visit_backtick).
+def print_command(written : ASTNode, sb : StringBuilder) : Nil
+  sb << "`"
+  if written.is_a?(StringLiteral) || written.is_a?(StringInterpolation)
+    held = StringBuilder.new
+    written.to_s(held)
+    text = held.to_s
+    sb << text[1, text.size - 2].gsub("`", "\\`")
+  else
+    sb << "#" << "{"
+    written.to_s(sb)
+    sb << "}"
+  end
+  sb << "`"
+  nil
+end
+
 def print_expression_operand(node : ASTNode, sb : StringBuilder) : Nil
   print_in_parenthesis(need_parens?(node), node, sb)
 end
@@ -3937,6 +3954,15 @@ pub class Call < ASTNode
   # Hosted to_s.cr visit_call. A `foo &.bar` block (one argument named __arg…, a body calling a method on it) is
   # written as `foo(&.bar)`.
   def to_s_text(sb : StringBuilder) : Nil
+    write_call(sb, @obj)
+  end
+
+  # The call as written on *obj* (hosted visit_call), nil for the call of a short block, `&.name`.
+  def write_call(sb : StringBuilder, obj : ASTNode?) : Nil
+    if @name == "`" && !@args.empty?
+      print_command(@args[0], sb)
+      return
+    end
     block = @block
     short_block_call : Call? = nil
     if b = block
@@ -3951,7 +3977,6 @@ pub class Call < ASTNode
         end
       end
     end
-    obj = @obj
     need = false
     if ro = obj
       need = need_parens?(ro)
@@ -3971,7 +3996,7 @@ pub class Call < ASTNode
         if sbc = short_block_call
           sb << ", " if @args.size > 0 || @named_args
           sb << "&."
-          sbc.write_call_ignoring_obj(sb)
+          sbc.write_call(sb, nil)
         end
         sb << (@name == "[]" ? "]" : "]?")
       elsif @name == "[]=" && @args.size > 0 && block.nil?
@@ -3981,7 +4006,7 @@ pub class Call < ASTNode
         if sbc = short_block_call
           sb << ", " if @args.size > 1 || @named_args
           sb << "&."
-          sbc.write_call_ignoring_obj(sb)
+          sbc.write_call(sb, nil)
         end
         sb << "] = "
         print_as_expression(@args[@args.size - 1], sb)
@@ -4017,14 +4042,6 @@ pub class Call < ASTNode
     sb.indent = sb.indent - 1 if is_multiline
   end
 
-  def write_call_ignoring_obj(sb : StringBuilder) : Nil
-    write_name_and_args(sb, nil)
-    if b = @block
-      sb << " "
-      b.to_s(sb)
-    end
-  end
-
   def write_name_and_args(sb : StringBuilder, short_block_call : Call?) : Nil
     if @name.size > 1 && @name.ends_with?("=") && call_name_ident?(@name)
       sb << @name[0, @name.size - 1]
@@ -4043,7 +4060,7 @@ pub class Call < ASTNode
         if sbc = short_block_call
           sb << ", " if @args.size > 0 || @named_args
           sb << "&."
-          sbc.write_call_ignoring_obj(sb)
+          sbc.write_call(sb, nil)
         end
         sb << ")"
       end
@@ -4096,7 +4113,9 @@ pub class Arg < ASTNode
   end
 
   def clone_without_location : self
-    Arg.new(@name, clone_node(@default_value), clone_node(@restriction), @external_name)
+    copy = Arg.new(@name, clone_node(@default_value), clone_node(@restriction), @external_name)
+    copy.parsed_annotations = @parsed_annotations
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -4130,18 +4149,23 @@ pub class Arg < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    write_annotations(sb)
     write_arg(sb, false)
   end
 
-  # The parameter as its def writes it: behind its annotations, *mark* is `*`, `**`, `&` or nothing.
-  def to_s_marked(sb : StringBuilder, mark : String, drop_proc_parens : Bool = true) : Nil
-    sb.mark_node(@location)
+  private def write_annotations(sb : StringBuilder) : Nil
     if written = @parsed_annotations
       written.each do |mark_above|
         mark_above.to_s(sb)
         sb << " "
       end
     end
+  end
+
+  # The parameter as its def writes it: behind its annotations, *mark* is `*`, `**`, `&` or nothing.
+  def to_s_marked(sb : StringBuilder, mark : String, drop_proc_parens : Bool = true) : Nil
+    sb.mark_node(@location)
+    write_annotations(sb)
     sb << mark
     write_arg(sb, drop_proc_parens)
   end

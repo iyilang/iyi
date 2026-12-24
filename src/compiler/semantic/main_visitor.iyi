@@ -13760,6 +13760,7 @@ pub class MainVisitor < TypeNodeHost
         params = target.arg_types
         raise "BUG: dispatch target has no argument types" if params.nil?
         @matched_call_args[node] = params.as(Array(Type))
+        keep_free_bound(node, arms[i])
         key = def_instance_key(arms[i].definition, owner, node)
         @call_target_defs[node] = target.definition
         result = type_method_body(target.definition, owner, arguments[i], block, node, key, node, true)

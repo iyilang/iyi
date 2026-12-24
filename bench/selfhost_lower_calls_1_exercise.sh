@@ -692,8 +692,8 @@ prove_mutation "a forwarded initialize loses its definition location" "$REPO/src
 # as one type, `UnionSelMod | UnionSelUnres` is UnionSelTy+ again and takes UnionSelOther away from its own overload
 # (lowcall_union_restriction_overload exits 111 where hosted exits 112).
 prove_mutation "a union restriction restricts the argument per alternative" "$REPO/src/compiler/semantic/match.iyi" \
-  '        if written.is_a?(Union)' \
-  '        if false' -- lower_calls_check || status=1
+  '    if written.is_a?(Union)' \
+  '    if false' -- lower_calls_check || status=1
 # Hosted resolves an alias of a union merged: `AliasRedefAB` is AliasRedefTy+, as strict as AliasRedefC both ways
 # (VirtualType#restriction_of?), so the later def replaces the earlier. Placed only by the declaration pass, before
 # the alias resolves merged, both stay and AliasRedefC keeps its own overload (lowcall_alias_union_redefine exits
@@ -1114,7 +1114,7 @@ prove_mutation "a while next carries no flow to its loop head" "$REPO/src/compil
 prove_mutation "a revisited literal is expanded again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    tree = @expansions[node]?' '    tree = nil' -- block_cache_check lowcall_while_next_flow || status=1
 prove_mutation "a block next carries no flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        merge_block_exit(ctx, @vars, block, writer_untyped || Hash(String, String).new)' '        ctx' -- block_cache_check lowcall_block_exit_flow || status=1
+  '        left_by_next.each { |state| merge_block_exit(ctx, state, blk, writer_locals || Hash(String, String).new) }' '        left_by_next' -- block_cache_check lowcall_block_exit_flow || status=1
 prove_mutation "a block break carries no flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk, old_untyped_locals) }' '          exit_owner.exits' -- block_cache_check lowcall_block_exit_flow || status=1
 
@@ -1391,8 +1391,8 @@ if symbol_check; then
   prove_mutation "a class-variable value a later one replaced is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if @program.replaced_initializers.has_key?(node.value.object_id)' '      if false' -- symbol_check || status=1
   prove_mutation "a declared class variable whose value a later one replaced is left with no initializer" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, kept))' \
-    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, nil))' -- symbol_check || status=1
+    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, kept))' \
+    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, nil))' -- symbol_check || status=1
   prove_mutation "a def in the block a macro yields is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \
     ' || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' ' || false' -- symbol_check || status=1
   prove_mutation "a def a macro pastes from its argument (\`{{ definition }}\`) is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \

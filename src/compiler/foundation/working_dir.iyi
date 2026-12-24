@@ -2,6 +2,7 @@ module compiler/foundation/working_dir
 
 import std/file
 import std/dir::{Dir}
+import compiler/foundation/location::{Location}
 
 # The working directory as the hosted compiler reads it, Crystal's Dir.current (crystal/system/unix/dir.cr): PWD when
 # it is absolute and is the same file as `.`, spelled as PWD spells it (a directory reached through a symbolic link
@@ -90,6 +91,13 @@ pub class HostNames
   # *internal* as a program sees it: the name hosted gave the file, or *internal* itself when nothing recorded one.
   def self.of(internal : String) : String
     HostNames.recorded(internal) || internal
+  end
+
+  # *where* as a message of the program's own names it (hosted Location#to_s): file, line and column, the name a pragma
+  # wrote kept as it is, a macro expansion's place being the site that expanded it.
+  def self.place(where : Location) : String
+    return where.to_s if where.pragma_file
+    "#{HostNames.of(where.filename)}:#{where.expanded_line}:#{where.expanded_column}"
   end
 
   # *internal* as a macro reads a node's file (`filename`): the name hosted gave the file, else File.expand_path's.

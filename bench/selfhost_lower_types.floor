@@ -26,17 +26,19 @@ src/compiler/ir/inst.iyi 19
 src/compiler/ir/intrinsics.iyi 3
 src/compiler/ir/layout.iyi 3
 src/compiler/ir/module.iyi 2
-src/compiler/ir/opt/analysis.iyi 10
+src/compiler/ir/numbering.iyi 8
+# file shrank: the file declares 8 types and every one is identical; this row was 10 while the file declared more
+src/compiler/ir/opt/analysis.iyi 8
 src/compiler/ir/opt/barrier.iyi 7
 # file shrank: the file declares 2 types and every one is identical; this row was 3 while the file declared more
 src/compiler/ir/opt/callgraph.iyi 2
 src/compiler/ir/opt/cfg_simplify.iyi 4
-src/compiler/ir/opt/cse.iyi 7
+src/compiler/ir/opt/cse.iyi 9
 src/compiler/ir/opt/dce.iyi 1
 src/compiler/ir/opt/deadfn.iyi 1
 src/compiler/ir/opt/edit.iyi 2
 src/compiler/ir/opt/effects.iyi 2
-src/compiler/ir/opt/escape.iyi 13
+src/compiler/ir/opt/escape.iyi 14
 src/compiler/ir/opt/fold.iyi 2
 src/compiler/ir/opt/idiom.iyi 2
 src/compiler/ir/opt/ifconv.iyi 1
@@ -150,6 +152,7 @@ src/compiler/native/const_expr.iyi 3
 src/compiler/native/driver.iyi 1
 src/compiler/native/emit.iyi 4
 src/compiler/native/frame.iyi 1
+src/compiler/native/function_values.iyi 5
 src/compiler/native/jump_table.iyi 2
 src/compiler/native/link/codesign.iyi 5
 src/compiler/native/link/elf_exe.iyi 4

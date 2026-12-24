@@ -1307,11 +1307,13 @@ pub class FreeBindings
     # binds T to Int32 from the Array, then restricts the Int32 by it). The bare names are the second pass for a union
     # argument; any other type meets the alternatives in written order (`f([1])` binds T to Array(Int32)).
     consumed = [] of Type
+    single = !arg_type.is_a?(UnionType)
     pass = 0
     a = 0
     while pass < 2
       alternative = node.types[a]
-      bare = arg_type.is_a?(UnionType) && alternative.is_a?(Path) && alternative.as(Path).names.size == 1 && FreeBindings.free?(alternative.as(Path).names[0], free)
+      bare_name = FreeBindings.bare_free_name(alternative, free)
+      bare = !single && !bare_name.nil?
       if bare != (pass == 1)
         a += 1
         if a >= node.types.size
@@ -1321,8 +1323,9 @@ pub class FreeBindings
         next
       end
       if FreeBindings.mentions?(alternative, free)
-        if bare && bound.has_key?(alternative.as(Path).names[0])
-          # An earlier alternative bound it: the members left are restricted by the type it is bound to.
+        if bare_name && bound.has_key?(bare_name)
+          # An earlier alternative bound it: the members left are restricted by the type it is bound to, and a single
+          # type an earlier alternative took needs no other (`Array(T) | T` given `[1]`).
         elsif alternative.is_a?(Generic)
           # The first member that meets the generic binds it, by the same walk as a single argument (`Named(T)?` takes
           # T from a Kid that includes Named(Int32)).
@@ -1346,7 +1349,8 @@ pub class FreeBindings
             end
             l += 1
           end
-          return false if conflict && !met
+          # A bare name written before it took the single type (`T | Array(T)` given `[1]` binds T to Array(Int32)).
+          return false if conflict && !met && !(single && node.types.first(a).any? { |earlier| !FreeBindings.bare_free_name(earlier, free).nil? })
         else
           remaining = [] of Type
           left.each { |member| remaining << member unless consumed.includes?(member) }

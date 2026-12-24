@@ -292,9 +292,11 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   saved_next = low.loop_next
   saved_break = low.loop_break
   saved_target = low.loop_target
+  saved_phi = low.loop_phi
   low.loop_next = nil
   low.loop_break = nil
   low.loop_target = nil
+  low.loop_phi = nil
 
   low.context = body
   low.needs_value = wants
@@ -314,10 +316,16 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
     end
   else
     value = low.last
-    if phi.needs_value && !block_ended?(low) && !value.nil? && passed_by_value?(bt.as(Type))
+    if phi.needs_value && !block_ended?(low) && !value.nil?
+      join_t = bt.as(Type)
       body_type = low.analysed.type_of?(block.body)
-      raise "BUG: the yielded block body has no type" if body_type.nil?
-      low.last = join_pointer(low, value.as(Value), body_type.as(Type), bt.as(Type))
+      if passed_by_value?(join_t)
+        raise "BUG: the yielded block body has no type" if body_type.nil?
+        low.last = join_pointer(low, value.as(Value), body_type.as(Type), join_t)
+      elsif body_type && !join_t.is_a?(NilType) && !join_t.is_a?(VoidType)
+        # A body that ends in nil joins a `next` with an object: the value is the null reference (hosted Phi#add upcasts).
+        low.last = upcast(low, value.as(Value), body_type.as(Type), join_t)
+      end
     end
     phi.add(low, low.last, true)
   end
@@ -325,6 +333,7 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   low.loop_next = saved_next
   low.loop_break = saved_break
   low.loop_target = saved_target
+  low.loop_phi = saved_phi
   low.needs_value = wants
   if noreturn
     low.last = llvm_nil(low)

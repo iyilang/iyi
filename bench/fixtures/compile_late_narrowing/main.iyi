@@ -1,0 +1,53 @@
+# A type test on a member that had no such subclass when the def was typed: Marked(Char) and Marked(Bool) are made by the last
+# lines, are a Tagged and a Cell, and take the branch. The shipped compiler's test narrows them out, and says "plain" or runs into
+# undefined behaviour (hosted bug H10), so the port is held to the written answer.
+module Tagged
+  def tag : String
+    "tagged"
+  end
+end
+
+class Shape
+end
+
+class Round < Shape
+  include Tagged
+end
+
+class Cell(T)
+end
+
+class Ring < Cell(Char)
+end
+
+class Marked(T) < Cell(T)
+  include Tagged
+
+  def mark : String
+    "mark"
+  end
+end
+
+struct Spot
+  include Tagged
+end
+
+def leaf(x : Cell(Char) | Round | Spot | Nil) : String
+  x.is_a?(Tagged) ? "#{x.tag} #{x.class}" : "plain #{x.class}"
+end
+
+def kind(x : Cell(Bool) | Spot) : String
+  case x
+  when Marked, Round then "marked #{x.class}"
+  when Spot          then "spot"
+  else                    "cell"
+  end
+end
+
+def marked(x : Cell(Char) | Int32) : String
+  x.responds_to?(:mark) ? "#{x.mark} #{x.class}" : "bare #{x.class}"
+end
+
+[Marked(Char).new, Cell(Char).new, Ring.new, Round.new, Spot.new, nil].each { |x| puts leaf(x) }
+[Marked(Bool).new, Cell(Bool).new, Spot.new].each { |x| puts kind(x) }
+[Marked(Char).new, Cell(Char).new, 3].each { |x| puts marked(x) }

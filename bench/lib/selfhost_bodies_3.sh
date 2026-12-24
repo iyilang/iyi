@@ -507,18 +507,19 @@ body_prove prove_mutation "a generic instance asks for protected access as its g
 body_prove prove_mutation "a dispatched call checks each arm's visibility" "$MAIN_VISITOR" \
   '    return nil unless check_visibility(node, arm.definition, caller)' \
   '    nil' -- visibility_at_expected bodies_visibility_private_dispatch.iyi || status=1
-# The late implementer lives in its own fixture and takes the trait branch of the recalculation: in
-# the allowed fixture another generic call's deferred refusal retries the whole compilation with
-# the late instance preseeded (LateInstances), so the call is typed with its arm from the start and
-# the recalculation this proof patches never fires. A virtual receiver's recalculation is no proof
-# either: its mutated refusal defers for the same retry, which preseeds and types the arm up front.
+# A generic implementer made after the call was typed: the program is typed again with it made first (LateInstances), as for a
+# generic class's and a virtual receiver's late instance, so what the recalculation gives the call the first time is thrown away
+# and no mutation of it shows. The program is held to its answer: the call reaches the arm from the scope it is written in.
 visibility_late_subclass() {
   visibility_tool || return $?
   visibility_allowed "$VISIBILITY_LATE_SUBCLASS" "$VISIBILITY_LATE_SUBCLASS_OUTPUT"
 }
-body_prove prove_mutation "a recalculated call keeps the scope it was written in" "$MAIN_VISITOR" \
-  '          if recalculate_subclass_call(site.call, receiver, module_type, site.caller)' \
-  '          if recalculate_subclass_call(site.call, receiver, module_type, caller_scope)' -- visibility_late_subclass || status=1
+if visibility_late_subclass; then
+  echo "  bodies_visibility_late_subclass: the late implementer's private arm is reached from the scope the call is written in"
+else
+  echo "  FAIL: bodies_visibility_late_subclass does not print $VISIBILITY_LATE_SUBCLASS_OUTPUT"
+  status=1
+fi
 body_prove prove_mutation "a block written outside a def is typed in its writer's scope" "$MAIN_VISITOR" \
   '      @scope = owner.scope' \
   '      @scope = owner.scope || @scope' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
@@ -1268,14 +1269,14 @@ body_prove prove_mutation "a literal cast to one alternative of a union is recor
   '    made.cast = true if union_cast' \
   '    made.cast = true if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that fits one alternative of a union of numbers takes it" "$REPO/src/compiler/semantic/match.iyi" \
-  '              if partial.size == 1' \
-  '              if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+  '    return LiteralCast.new(partial[0], true) if partial.size == 1' \
+  '    return LiteralCast.new(partial[0], true) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that two alternatives of a retried union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '      if partial.size > 1 && ambiguous.empty?' \
   '      if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous.iyi || status=1
 body_prove prove_mutation "a literal that two written alternatives of a union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
-  '              elsif partial.size > 1' \
-  '              elsif false' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
+  '    LiteralCast.new(allowed, false, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial)))' \
+  '    LiteralCast.new(nil)' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
 body_prove prove_mutation "a union that writes only bound variables binds nothing, so a literal that two of its alternatives take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }' \
   '    names_left = true' -- typecheck_at_expected bodies_free_name_cast_ambiguous_closed.iyi || status=1

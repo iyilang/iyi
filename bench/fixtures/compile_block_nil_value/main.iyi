@@ -1,0 +1,28 @@
+# A block that ends in nil, left by a `next` with an object: the yield's value is nil or the object.
+class Cell
+  property a : Int32
+
+  def initialize(@a : Int32)
+  end
+end
+
+def kept(cell : Cell, &) : Cell
+  got = yield cell
+  got.is_a?(Cell) ? got : cell
+end
+
+def told(cell : Cell, &) : String
+  got = yield cell
+  got ? "cell #{got.a}" : "nil"
+end
+
+cell = Cell.new(1)
+[true, false].each do |leaves|
+  other = kept(cell) do |c|
+    c.a += 1
+    next Cell.new(70) if leaves
+  end
+  puts other.a
+  puts told(cell) { |c| next Cell.new(9) if leaves }
+  puts told(cell) { |c| next if leaves; Cell.new(8) }
+end

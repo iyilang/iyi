@@ -1,0 +1,20 @@
+@[Unsafe("measures the fields of a struct")]
+# `offsetof` in a proc literal names an instance variable and reads none, and `typeof` reads nothing: neither needs a self.
+struct Pair
+  property a : Int8
+  property b : Int32
+
+  def initialize(@a : Int8, @b : Int32)
+  end
+end
+
+f = -> do
+  offsetof(Pair, @b)
+end
+puts f.call
+group do |g|
+  g.spawn(unit: :same) do
+    puts "#{offsetof(Pair, @a)} #{offsetof(Pair, @b)}"
+    0
+  end
+end

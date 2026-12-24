@@ -2283,7 +2283,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a block typed at a yield stands in the callee's handler" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    @handler_vars = [] of Hash(String, Type)\n    @handler_writes = [] of Set(String)\n    @handler_inside_ensure = false\n    @handler_inside_defer = false\n' '' -- \
+    $'    @handler_vars = [] of LocalTable\n    @handler_writes = [] of Set(String)\n    @handler_inside_ensure = false\n    @handler_inside_defer = false\n' '' -- \
     closure_run_refusal_check pipeline_yield_handler_scope || status=1
   prove_mutation "a captured block checks its entry types when reused" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \

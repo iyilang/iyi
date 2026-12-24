@@ -31,6 +31,7 @@ import compiler/syntax/ast::{RegexOptions, Unreachable, Visibility}
 import compiler/semantic/default_arguments::{DefaultArguments}
 import compiler/semantic/closured_hints::{ClosuredHints, ClosuredMeta}
 import compiler/semantic/late_instances::{LateInstances}
+import compiler/semantic/local_table::{LocalTable}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/type_nodes::{visit_offset_of, visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_pointer_of, visit_enum_def, visit_uninitialized_var}
@@ -176,17 +177,17 @@ end
 # A block that yields runs the block of the def it is written in: `yield_entry` is what that block's names held in its
 # writer's flow, and on up while that block yields too (MainVisitor#yield_entry), nil for a block that does not yield.
 pub class BlockFlow
-  getter storage : Hash(String, Type)
+  getter storage : LocalTable
   getter names : Array(String)
-  getter entry : Hash(String, Type)
-  getter delta : Hash(String, Type)
+  getter entry : LocalTable
+  getter delta : LocalTable
   getter yield_entry : Array(Type?)?
   # The union of every value the block assigns each outer local, as typed (BlockWrites), which the handler a `defer`
   # stands in records (MainVisitor#handler_block_write).
-  getter writes : Hash(String, Type)
+  getter writes : LocalTable
   getter reads : Array(Tuple(ClosuredMeta, Int32))
 
-  def initialize(@storage : Hash(String, Type), @names : Array(String), @entry : Hash(String, Type), @delta : Hash(String, Type), @yield_entry : Array(Type?)? = nil, @writes : Hash(String, Type) = Hash(String, Type).new, @reads : Array(Tuple(ClosuredMeta, Int32)) = [] of Tuple(ClosuredMeta, Int32))
+  def initialize(@storage : LocalTable, @names : Array(String), @entry : LocalTable, @delta : LocalTable, @yield_entry : Array(Type?)? = nil, @writes : LocalTable = LocalTable.new, @reads : Array(Tuple(ClosuredMeta, Int32)) = [] of Tuple(ClosuredMeta, Int32))
   end
 end
 
@@ -355,10 +356,10 @@ end
 # binds every assignment of a block into the handler variables of the `defer` it stands in, not only the type the block
 # ends with). Not the procs, defs and types written in it.
 pub class BlockWrites < Visitor
-  getter types : Hash(String, Type)
+  getter types : LocalTable
 
   def initialize(@visitor : MainVisitor)
-    @types = Hash(String, Type).new
+    @types = LocalTable.new
   end
 
   def visit_any(node : ASTNode) : Bool
@@ -427,11 +428,11 @@ end
 
 pub class CapturedTyping
   getter names : Array(String)
-  getter entry : Hash(String, Type)
+  getter entry : LocalTable
   getter reads : Array(Tuple(ClosuredMeta, Int32))
   property generation : Int32
 
-  def initialize(@names : Array(String), @entry : Hash(String, Type), @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32)
+  def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32)
   end
 end
 
@@ -571,7 +572,7 @@ pub class SpeculationLedger
 
   # The type a declared def settled at when an enclosing recursive frame's pass typed it; that frame's
   # next pass instantiates it again and its recursive calls read this (see recursive_answer).
-  getter recursive_seeds : Hash(String, Type) = Hash(String, Type).new
+  getter recursive_seeds : LocalTable = LocalTable.new
 end
 
 # The def a block is written in, and the return values of its body (hosted: a `return` in a
@@ -583,7 +584,7 @@ pub class BlockOwner
   # written in, with that def's block context and self. Without them the body's own `yield`
   # found the block it sits in and the typing never ended.
   getter call_block : Block?
-  getter context_vars : Hash(String, Type)?
+  getter context_vars : LocalTable?
   getter yield_nodes : Array(Yield)?
   getter scope : Type?
   getter writer_type : ModuleType?
@@ -601,7 +602,7 @@ pub class BlockOwner
   # Storage belongs to the block, including writes from its nested blocks.
   getter local_storage : LocalStorage
   # Break flow joins the caller only after every yield has been typed.
-  getter exits : Array(Hash(String, Type))
+  getter exits : Array(LocalTable)
   # The writer's def was instantiated by a call named `new` (CallerScope#in_new).
   getter in_new : Bool
   # How deep in branches a type filter narrowed out the block is written: the callee that yields it is typed
@@ -614,19 +615,19 @@ pub class BlockOwner
   # are that code's, as hosted types a block with the visitor of the def it is written in.
   getter reach_owner : UInt64
 
-  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : Hash(String, Type)? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false, @dead_depth : Int32 = 0, @reach_owner : UInt64 = 0_u64)
-    @local_storage = LocalStorage.new(Hash(String, Type).new, Set(String).new, Set(String).new, Hash(String, DeclaredLocal).new)
-    @exits = [] of Hash(String, Type)
+  def initialize(@def_node : Def?, @return_types : Array(Type?)?, @call_block : Block? = nil, @context_vars : LocalTable? = nil, @yield_nodes : Array(Yield)? = nil, @scope : Type? = nil, @writer_type : ModuleType? = nil, @var_owners : Hash(String, LocalStorage)? = nil, @untyped_locals : Hash(String, String)? = nil, @jump_proc : Def? = nil, @return_owner : Type? = nil, @in_new : Bool = false, @dead_depth : Int32 = 0, @reach_owner : UInt64 = 0_u64)
+    @local_storage = LocalStorage.new(LocalTable.new, Set(String).new, Set(String).new, Hash(String, DeclaredLocal).new)
+    @exits = [] of LocalTable
   end
 end
 
 pub class LocalStorage
-  getter unions : Hash(String, Type)
+  getter unions : LocalTable
   getter nil_candidates : Set(String)
   getter nil_resets : Set(String)
   getter declared : Hash(String, DeclaredLocal)
 
-  def initialize(@unions : Hash(String, Type), @nil_candidates : Set(String), @nil_resets : Set(String), @declared : Hash(String, DeclaredLocal))
+  def initialize(@unions : LocalTable, @nil_candidates : Set(String), @nil_resets : Set(String), @declared : Hash(String, DeclaredLocal))
   end
 end
 
@@ -657,7 +658,7 @@ end
 
 # The state visit(Expressions) types its statements again from, while a declaration in them widens (DeclaredLocal#flow).
 pub class DeclaredSettle
-  getter vars : Hash(String, Type)
+  getter vars : LocalTable
   getter untyped : Hash(String, String)
   getter unreachable : Bool
   getter flow_dead : Bool
@@ -677,7 +678,7 @@ pub class DeclaredSettle
   property closured_mark : Int32 = 0
   property closured : Bool = false
 
-  def initialize(@vars : Hash(String, Type), @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
+  def initialize(@vars : LocalTable, @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
     @passes = 1
   end
 end
@@ -689,14 +690,14 @@ end
 # taken back, last first (MainVisitor#undo_settle_writes). One of `node`, `types`, `list` and `states` is set.
 pub class SettleUndo
   getter node : ASTNode?
-  getter types : Hash(String, Type)?
+  getter types : LocalTable?
   getter name : String
   getter before : Type?
   getter list : Array(Type?)?
-  getter states : Array(Hash(String, Type))?
+  getter states : Array(LocalTable)?
   getter size : Int32
 
-  def initialize(@node : ASTNode?, @types : Hash(String, Type)?, @name : String, @before : Type?, @list : Array(Type?)?, @states : Array(Hash(String, Type))?, @size : Int32)
+  def initialize(@node : ASTNode?, @types : LocalTable?, @name : String, @before : Type?, @list : Array(Type?)?, @states : Array(LocalTable)?, @size : Int32)
   end
 end
 
@@ -705,14 +706,14 @@ end
 # `states`.
 pub class SettleRedo
   getter node : ASTNode?
-  getter types : Hash(String, Type)?
+  getter types : LocalTable?
   getter name : String
   getter value : Type?
   getter list : Array(Type?)?
-  getter states : Array(Hash(String, Type))?
-  getter state : Hash(String, Type)?
+  getter states : Array(LocalTable)?
+  getter state : LocalTable?
 
-  def initialize(@node : ASTNode?, @types : Hash(String, Type)?, @name : String, @value : Type?, @list : Array(Type?)?, @states : Array(Hash(String, Type))?, @state : Hash(String, Type)?)
+  def initialize(@node : ASTNode?, @types : LocalTable?, @name : String, @value : Type?, @list : Array(Type?)?, @states : Array(LocalTable)?, @state : LocalTable?)
   end
 end
 
@@ -726,41 +727,35 @@ end
 pub class RebindFrame
   # Both nil until a name goes in: most branches rebind nothing and filter nothing.
   @names : Set(String)? = nil
-  @start : Hash(String, Type)? = nil
+  @start : LocalTable? = nil
   property all : Bool = false
   # A bit for each name in the tables (name_bit): where an `if` ends every local of the def is asked about, and a branch
   # touches few of them, so most names are told from their bit and not hashed.
   @names_bits : UInt64 = 0_u64
   @start_bits : UInt64 = 0_u64
 
-  def self.name_bit(name : String) : UInt64
-    size = name.bytesize
-    return 1_u64 if size == 0
-    1_u64 << ((name.byte_at(0).to_i32 + name.byte_at(size - 1).to_i32 * 5 + size * 11) & 63)
-  end
-
   def rebind(name : String) : Nil
-    @names_bits = @names_bits | RebindFrame.name_bit(name)
+    @names_bits = @names_bits | LocalTable.name_bit(name)
     names = @names ||= Set(String).new
     names.add(name)
     nil
   end
 
   def start_at(name : String, type : Type) : Nil
-    @start_bits = @start_bits | RebindFrame.name_bit(name)
-    start = @start ||= Hash(String, Type).new
+    @start_bits = @start_bits | LocalTable.name_bit(name)
+    start = @start ||= LocalTable.new
     start[name] = type
     nil
   end
 
   def started?(name : String) : Type?
-    return nil if (@start_bits & RebindFrame.name_bit(name)) == 0_u64
+    return nil if (@start_bits & LocalTable.name_bit(name)) == 0_u64
     (start = @start) ? start[name]? : nil
   end
 
   def rebound?(name : String) : Bool
     return true if @all
-    return false if (@names_bits & RebindFrame.name_bit(name)) == 0_u64
+    return false if (@names_bits & LocalTable.name_bit(name)) == 0_u64
     (names = @names) ? names.includes?(name) : false
   end
 
@@ -937,7 +932,7 @@ pub class MainVisitor < TypeNodeHost
   property program : SemanticProgram
   property current_type : ModuleType
   property scope : Type?
-  property vars : Hash(String, Type)
+  property vars : LocalTable
   # Only while typing a generic module's initializer: module parameters may
   # differ from the allocating class's own parameters.
   property initializer_type_vars : Hash(String, Type)? = nil
@@ -1002,7 +997,7 @@ pub class MainVisitor < TypeNodeHost
   @ivar_initializer_owners : Hash(String, Array(ModuleType))? = nil
   @ivar_initializer_count : Int32 = -1
   @clash_call : Call?
-  property current_block_context_vars : Hash(String, Type)?
+  property current_block_context_vars : LocalTable?
   property current_yield_nodes : Array(Yield)?
   property total : Bool = false
   # The first refusal the closure analysis puts off instead of raising: the program is typed again with a declaration
@@ -1177,22 +1172,22 @@ pub class MainVisitor < TypeNodeHost
   property initialize_assigned : Hash(UInt64, Set(String)) = Hash(UInt64, Set(String)).new
   # A yielded next joins the call's entry flow; breaks wait until the call ends.
   # Scratch block typing leaves both unset.
-  property jump_block_context : Hash(String, Type)? = nil
-  property jump_block_exits : Array(Hash(String, Type))? = nil
+  property jump_block_context : LocalTable? = nil
+  property jump_block_exits : Array(LocalTable)? = nil
   # The flow at each `next` of the block body being typed: hosted binds it to the block's entry variables as it does the
   # flow at the body's end (main_visitor.cr end_visit(Next)).
-  property block_next_states : Array(Hash(String, Type)) = [] of Hash(String, Type)
+  property block_next_states : Array(LocalTable) = [] of LocalTable
   # The entry a block ended with in the typing of the outermost block it is written in, which types it again with the
   # entry it learned (nested blocks that each widen a captured name would be typed twice at every level otherwise,
   # twice to the power of the depth). Cleared when the outermost block is done.
-  property block_hints : Hash(UInt64, Hash(String, Type)) = Hash(UInt64, Hash(String, Type)).new
+  property block_hints : Hash(UInt64, LocalTable) = Hash(UInt64, LocalTable).new
   property block_hint_depth : Int32 = 0
   # The type a block's scratch typing before the body answered (type_block_before_body), by what that typing reads: the
   # block, the parameter types it takes, the locals in scope, the scope and the program's shape. A call whose def binds
   # its free output from the block types the block twice, once here and once at the yield; a block written in such a
   # call's block is then reached twice at every level, so each level doubled the typing of the levels inside it (hosted
   # types a block once). Kept until the outermost call is done (call_depth is back to 0).
-  property scratch_block_types : Hash(String, Type) = Hash(String, Type).new
+  property scratch_block_types : LocalTable = LocalTable.new
   property call_depth : Int32 = 0
   # A captured block's `next` returns from its proc when no inner jump boundary applies.
   # Keep this separate from current_def, which carries the writer's lookup bindings.
@@ -1221,10 +1216,10 @@ pub class MainVisitor < TypeNodeHost
   property unreachable : Bool = false
   # A filter can leave a variable no type, making its guarded branch impossible.
   property narrowed_out : Bool = false
-  property while_break_vars : Array(Array(Hash(String, Type))) = [] of Array(Hash(String, Type))
-  property while_next_vars : Array(Array(Hash(String, Type))) = [] of Array(Hash(String, Type))
+  property while_break_vars : Array(Array(LocalTable)) = [] of Array(LocalTable)
+  property while_next_vars : Array(Array(LocalTable)) = [] of Array(LocalTable)
   # Assignment types visible from each enclosing handler's ensure.
-  property handler_vars : Array(Hash(String, Type)) = [] of Hash(String, Type)
+  property handler_vars : Array(LocalTable) = [] of LocalTable
   property handler_writes : Array(Set(String)) = [] of Set(String)
   # The flow of the variables at the first construct a cleanup being typed replaces its flow with, by the cleanup's
   # writes set (CleanupSwap).
@@ -1297,8 +1292,8 @@ pub class MainVisitor < TypeNodeHost
   # yet), not as the cleanup's last write left it. The variables whose flow differs, with the type hosted gives them;
   # the variable's storage (hosted's MetaVar) still holds every type assigned, so a read of the flow's type there is
   # hosted's read of the union's slot as one of its members.
-  def hosted_drops_cleanup_write(node : ASTNode, swap : CleanupSwap, writes : Set(String), before_body : Hash(String, Type), after_body : Hash(String, Type), after_cleanup : Hash(String, Type)) : Hash(String, Type)
-    kept = Hash(String, Type).new
+  def hosted_drops_cleanup_write(node : ASTNode, swap : CleanupSwap, writes : Set(String), before_body : LocalTable, after_body : LocalTable, after_cleanup : LocalTable) : LocalTable
+    kept = LocalTable.new
     held = swap.vars
     swapped = swap.writes
     return kept if held.nil? || swapped.nil?
@@ -1326,7 +1321,7 @@ pub class MainVisitor < TypeNodeHost
   # not hold (`v = 2.5; [1].each { defer [2].each { v = nil } }; puts typeof(v)` prints Float64, the variable holds a Nil).
   # The port types the flow as hosted does; a read of the variable's value there reads the slot as the flow's type, as
   # hosted does, which is refused (misread_vars), and a `typeof` is not.
-  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : Hash(String, Type), after_body : Hash(String, Type)) : Nil
+  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : LocalTable, after_body : LocalTable) : Nil
     swap.block_writes.each do |name, type|
       next unless before_body.has_key?(name)
       flow = after_body[name]?
@@ -1421,8 +1416,8 @@ pub class MainVisitor < TypeNodeHost
 
   # The union of the types each variable of the body being typed is assigned, keyed
   # by name; `def_var_unions` keeps it per instantiated def (the lowering's storage type).
-  property var_unions : Hash(String, Type)
-  property def_var_unions : NodeMap(Hash(String, Type))
+  property var_unions : LocalTable
+  property def_var_unions : NodeMap(LocalTable)
   property nil_candidates : Set(String)
   property nil_resets : Set(String)
   # The locals of the storage being typed that have a written type (see DeclaredLocal), routed as var_unions is.
@@ -1471,15 +1466,15 @@ pub class MainVisitor < TypeNodeHost
     define_new_methods(@program)
     @current_type = @program
     @scope = nil
-    @vars = Hash(String, Type).new
+    @vars = LocalTable.new
     @node_types = NodeMap(Type).new
     @untyped_reasons = NodeMap(String).new
     @call_target_defs = NodeMap(Def).new
     @call_dispatch_targets = NodeMap(Array(DispatchTarget)).new
     @call_arguments = NodeMap(Array(ASTNode)).new
     @clash_call = nil
-    @var_unions = Hash(String, Type).new
-    @def_var_unions = NodeMap(Hash(String, Type)).new
+    @var_unions = LocalTable.new
+    @def_var_unions = NodeMap(LocalTable).new
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
     @var_declared = Hash(String, DeclaredLocal).new
@@ -1522,7 +1517,7 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  def note_settle_entry(types : Hash(String, Type), name : String) : Nil
+  def note_settle_entry(types : LocalTable, name : String) : Nil
     @settle_undo << SettleUndo.new(nil, types, name, types[name]?, nil, nil, 0) if @settle_depth > 0
     nil
   end
@@ -1532,7 +1527,7 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  def note_settle_states(states : Array(Hash(String, Type))) : Nil
+  def note_settle_states(states : Array(LocalTable)) : Nil
     @settle_undo << SettleUndo.new(nil, nil, "", nil, nil, states, states.size) if @settle_depth > 0
     nil
   end
@@ -2693,7 +2688,7 @@ pub class MainVisitor < TypeNodeHost
     end
     message = StringLiteral.new("Unhandled case: enum value outside of defined enum members").at(node)
     call = Call.new(nil, "raise", [message] of ASTNode, global: true).at(node)
-    inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+    inner = sub_visitor(LocalTable.new).as(MainVisitor)
     inner.current_type = @program
     call.accept(inner)
     an_if.as(If).else = call
@@ -3072,7 +3067,7 @@ pub class MainVisitor < TypeNodeHost
             base_type = instance.is_a?(VirtualType) ? instance.as(VirtualType).base_type : instance
             message = StringLiteral.new("Can't instantiate abstract #{base_type.type_desc} #{base_type.full_name}").at(node)
             extra = Call.new(nil, "raise", [message] of ASTNode, global: true).at(node)
-            inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+            inner = sub_visitor(LocalTable.new).as(MainVisitor)
             inner.current_type = @program
             extra.accept(inner)
             node.extra = extra
@@ -3145,7 +3140,7 @@ pub class MainVisitor < TypeNodeHost
         base_type = instance.as(VirtualType).base_type
         message = StringLiteral.new("Can't pre-initialize abstract #{base_type.type_desc} #{base_type.full_name}").at(node)
         extra = Call.new(nil, "raise", [message] of ASTNode, global: true).at(node)
-        inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+        inner = sub_visitor(LocalTable.new).as(MainVisitor)
         inner.current_type = @program
         extra.accept(inner)
         node.extra = extra
@@ -3861,7 +3856,7 @@ pub class MainVisitor < TypeNodeHost
     return if @program.pretyped_initializers.has_key?(value.object_id)
     saved_imports = @program.current_imports
     saved_import_defs = @program.current_import_defs
-    inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+    inner = sub_visitor(LocalTable.new).as(MainVisitor)
     inner.current_type = owner
     inner.scope = owner.metaclass
     enter_file_scope(value)
@@ -3950,7 +3945,7 @@ pub class MainVisitor < TypeNodeHost
     old_vars = @vars
     old_rebind_frames = @rebind_frames
     @scope = owner.metaclass
-    @vars = Hash(String, Type).new
+    @vars = LocalTable.new
     @rebind_frames = [] of RebindFrame
     value.accept(self) unless @program.pretyped_initializers.has_key?(value.object_id)
     @scope = old_scope
@@ -4191,7 +4186,7 @@ pub class MainVisitor < TypeNodeHost
         generic = entry.owner.is_a?(GenericClassType) || entry.owner.is_a?(GenericModuleType)
         value = generic ? entry.value.clone : entry.value
         if generic || type_of?(value).nil?
-          inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+          inner = sub_visitor(LocalTable.new).as(MainVisitor)
           inner.scope = meta
           inner.current_type = entry.owner
           if binding = bindings[entry.owner.object_id]?
@@ -5334,7 +5329,7 @@ pub class MainVisitor < TypeNodeHost
         # lexical scope with fresh locals, not in the scope of the reader.
         saved_imports = @program.current_imports
         saved_import_defs = @program.current_import_defs
-        inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+        inner = sub_visitor(LocalTable.new).as(MainVisitor)
         inner.reach_owner = c.object_id
         inner.current_type = c.namespace || @program
         inner.scope = nil
@@ -5859,7 +5854,7 @@ pub class MainVisitor < TypeNodeHost
 
   # The visitor that types the probes after one that raised: what is typed is shared, what was being typed is not.
   def after_raised_probe : MainVisitor
-    inner = sub_visitor(Hash(String, Type).new).as(MainVisitor)
+    inner = sub_visitor(LocalTable.new).as(MainVisitor)
     inner.speculation = SpeculationLedger.new
     inner.current_type = @program
     inner.scope = nil
@@ -5980,13 +5975,6 @@ pub class MainVisitor < TypeNodeHost
     "variable '#{name}' cannot be typed"
   end
 
-  # Whether the filters name one of the locals: applying them to these may write the table.
-  def filters_local?(filters : TypeFilters?, locals : Hash(String, Type)) : Bool
-    return false if filters.nil?
-    filters.as(TypeFilters).pos.each_key { |name| return true if locals.has_key?(name) }
-    false
-  end
-
   # Applies a TypeFilters map to @vars for the current branch.
   def filter_vars(filters : TypeFilters?) : Nil
     return nil if filters.nil?
@@ -6097,29 +6085,19 @@ pub class MainVisitor < TypeNodeHost
   # then each is read once by position, and a name the branches added is looked up in the other branch; the merge is
   # written into the then branch's table, which nothing reads after this, so a name whose type that branch has already
   # costs no write. When a branch dropped or reordered a name, the tables are read by name.
-  def merge_if_vars(cond_vars : Hash(String, Type), then_vars : Hash(String, Type), else_vars : Hash(String, Type), then_untyped : Hash(String, String), else_untyped : Hash(String, String), then_unreachable : Bool, else_unreachable : Bool, then_frame : RebindFrame, else_frame : RebindFrame) : Nil
+  def merge_if_vars(cond_vars : LocalTable, then_vars : LocalTable, else_vars : LocalTable, then_untyped : Hash(String, String), else_untyped : Hash(String, String), then_unreachable : Bool, else_unreachable : Bool, then_frame : RebindFrame, else_frame : RebindFrame) : Nil
     merged_vars = then_vars
     merged_untyped = Hash(String, String).new
-    keys = then_vars.keys
-    cond_keys = cond_vars.keys
-    else_keys = else_vars.keys
-    cond_count = cond_keys.size
-    shared = keys.size >= cond_count && else_keys.size >= cond_count
-    i = 0
-    while shared && i < cond_count
-      shared = keys[i].object_id == cond_keys[i].object_id && else_keys[i].object_id == cond_keys[i].object_id
-      i = i + 1
-    end
-    if shared
-      then_values = then_vars.values
-      else_values = else_vars.values
-      cond_values = cond_vars.values
+    # The then branch as it ended: the merge is written into its table.
+    then_vars = merged_vars.dup
+    cond_count = cond_vars.size
+    if then_vars.starts_with_names?(cond_vars) && else_vars.starts_with_names?(cond_vars)
       i = 0
-      while i < keys.size
-        name = keys[i]
-        then_value = then_values[i]
-        else_value = i < cond_count ? else_values[i] : else_vars[name]?
-        merged = merge_if_var(name, then_value, else_value, i < cond_count ? cond_values[i] : nil, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
+      while i < then_vars.size
+        name = then_vars.name_at(i)
+        then_value = then_vars.type_at(i)
+        else_value = i < cond_count ? else_vars.type_at(i) : else_vars[name]?
+        merged = merge_if_var(name, then_value, else_value, i < cond_count ? cond_vars.type_at(i) : nil, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
         if merged.nil?
           merged_vars.delete(name)
         elsif merged.as(Type).object_id != then_value.object_id
@@ -6128,21 +6106,21 @@ pub class MainVisitor < TypeNodeHost
         i = i + 1
       end
       i = cond_count
-      while i < else_keys.size
-        name = else_keys[i]
+      while i < else_vars.size
+        name = else_vars.name_at(i)
         # One the then branch added too is bound above, whatever its two types.
-        unless then_vars.has_key?(name)
-          keys << name
-          if merged = merge_if_var(name, nil, else_values[i], nil, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
+        unless merged_vars.has_key?(name)
+          if merged = merge_if_var(name, nil, else_vars.type_at(i), nil, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
             merged_vars[name] = merged
           end
         end
         i = i + 1
       end
     else
-      else_keys.each { |k| keys << k unless keys.includes?(k) }
-      cond_keys.each { |k| keys << k unless keys.includes?(k) }
-      merged_vars = Hash(String, Type).new
+      keys = then_vars.keys
+      else_vars.each_key { |k| keys << k unless then_vars.has_key?(k) }
+      cond_vars.each_key { |k| keys << k unless then_vars.has_key?(k) || else_vars.has_key?(k) }
+      merged_vars = LocalTable.new
       keys.each do |name|
         if merged = merge_if_var(name, then_vars[name]?, else_vars[name]?, cond_vars[name]?, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
           merged_vars[name] = merged
@@ -6152,7 +6130,7 @@ pub class MainVisitor < TypeNodeHost
     # A local with no type on every path that goes on past the `if` (the value of a yield its narrowed-out block
     # leaves unbound) keeps none: hosted binds nothing to it there, and a later read of it is no error.
     then_untyped.each do |name, reason|
-      next if keys.includes?(name)
+      next if then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name)
       if !then_unreachable && !else_unreachable && !else_untyped.has_key?(name)
         # Assigned a value with no type in one branch only, the other path never assigning it (hosted merge_if_var 2545-2551): the
         # variable is bound to Nil there, nil if read, and the untyped assignment adds nothing.
@@ -6165,11 +6143,11 @@ pub class MainVisitor < TypeNodeHost
     end
     if then_unreachable && !else_unreachable
       else_untyped.each do |name, reason|
-        merged_untyped[name] = reason unless keys.includes?(name)
+        merged_untyped[name] = reason unless then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name)
       end
     elsif !then_unreachable && !else_unreachable
       else_untyped.each do |name, reason|
-        next if keys.includes?(name) || then_untyped.has_key?(name)
+        next if then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name) || then_untyped.has_key?(name)
         merged_vars[name] = @program.nil_type
         merge_nil_if_read(name)
         note_rebind(name)
@@ -6376,8 +6354,7 @@ pub class MainVisitor < TypeNodeHost
     then_unreachable = @unreachable
 
     else_filters = TypeFilters.invert(cond_type_filters)
-    # Only the filters write a local in a branch that is not there, and the merge reads its table alone.
-    @vars = node.else.is_a?(Nop) && !filters_local?(else_filters, cond_vars) ? cond_vars : cond_vars.dup
+    @vars = cond_vars.dup
     @untyped_locals = cond_untyped.dup
     @type_filters = nil
     @unreachable = false
@@ -6472,8 +6449,8 @@ pub class MainVisitor < TypeNodeHost
     c.is_a?(BoolLiteral) && c.as(BoolLiteral).value
   end
 
-  def merge_while_vars(endless : Bool, before_cond_vars : Hash(String, Type), after_cond_vars : Hash(String, Type), body_vars : Hash(String, Type), break_vars_list : Array(Hash(String, Type))) : Nil
-    after_while = Hash(String, Type).new
+  def merge_while_vars(endless : Bool, before_cond_vars : LocalTable, after_cond_vars : LocalTable, body_vars : LocalTable, break_vars_list : Array(LocalTable)) : Nil
+    after_while = LocalTable.new
     if endless
       if !break_vars_list.empty?
         keys = [] of String
@@ -6604,7 +6581,7 @@ pub class MainVisitor < TypeNodeHost
     cond_type_filters : TypeFilters? = nil
     after_cond_vars = before_cond_vars_copy
     body_vars = before_cond_vars_copy
-    break_vars_list = [] of Hash(String, Type)
+    break_vars_list = [] of LocalTable
 
     # Hosted types the body once and widens its variables through bindings, raising the first error any
     # intermediate type meets (a `return [x]` checked while `x` is still Int32). A pass this loop discards
@@ -6638,8 +6615,8 @@ pub class MainVisitor < TypeNodeHost
       body_dead = @narrowed_out
       @type_filters = nil
       @unreachable = false
-      @while_break_vars.push([] of Hash(String, Type))
-      @while_next_vars.push([] of Hash(String, Type))
+      @while_break_vars.push([] of LocalTable)
+      @while_next_vars.push([] of LocalTable)
       @jump_whiles << node
       old_handler_direct_exit = @handler_direct_exit
       @handler_direct_exit = false
@@ -6655,7 +6632,7 @@ pub class MainVisitor < TypeNodeHost
       @loop_speculation = @loop_speculation - 1
 
       changed = false
-      next_vars = Hash(String, Type).new
+      next_vars = LocalTable.new
       pass_start_vars.each do |name, start_t|
         if end_t = body_vars[name]?
           if end_t != start_t
@@ -7273,7 +7250,7 @@ pub class MainVisitor < TypeNodeHost
     saved_yield_handler_writes = @handler_writes
     saved_yield_inside_ensure = @handler_inside_ensure
     saved_yield_inside_defer = @handler_inside_defer
-    @handler_vars = [] of Hash(String, Type)
+    @handler_vars = [] of LocalTable
     @handler_writes = [] of Set(String)
     @handler_inside_ensure = false
     @handler_inside_defer = false
@@ -7290,7 +7267,7 @@ pub class MainVisitor < TypeNodeHost
     saved_rebind_frames = @rebind_frames
     @rebind_frames = [] of RebindFrame
     saved_next_states = @block_next_states
-    @block_next_states = [] of Hash(String, Type)
+    @block_next_states = [] of LocalTable
     @block_hint_depth += 1
     if hint = @block_hints[blk.object_id]?
       hint.each do |name, learned|
@@ -7365,7 +7342,7 @@ pub class MainVisitor < TypeNodeHost
       @vars = blk_vars
       @untyped_locals = entry_untyped_locals.dup
       blk_vars.each_key { |name| @untyped_locals.delete(name) }
-      @block_next_states = [] of Hash(String, Type)
+      @block_next_states = [] of LocalTable
       accept_settled_body(blk.body)
       revisit = false
       ctx.each do |name, _|
@@ -9432,7 +9409,7 @@ pub class MainVisitor < TypeNodeHost
 
   # What the names of `call_block`, the block a yield in the def being typed runs, hold in its writer's flow
   # `context`, in order; while that block yields too, the same for its own writer's block (BlockOwner#call_block).
-  def yield_entry(call_block : Block?, context : Hash(String, Type)?) : Array(Type?)
+  def yield_entry(call_block : Block?, context : LocalTable?) : Array(Type?)
     entry = [] of Type?
     blk = call_block
     ctx = context
@@ -9488,7 +9465,7 @@ pub class MainVisitor < TypeNodeHost
 
   # A write a block makes is seen from the ensure of the handler the call stands in (a `defer`'s inline cleanup), as the
   # caller's own assignment is (handler_assign): `vars` and `writes` are that handler's, the caller's.
-  def handler_block_write(vars : Array(Hash(String, Type)), writes : Array(Set(String)), name : String, type : Type, in_flow : Type, inside_ensure : Bool, assigned : Type?) : Nil
+  def handler_block_write(vars : Array(LocalTable), writes : Array(Set(String)), name : String, type : Type, in_flow : Type, inside_ensure : Bool, assigned : Type?) : Nil
     # `assigned` is what the block's own assignments gave the variable, `type` that joined to the flow it ended with.
     if inside_ensure && !writes.empty? && assigned
       if swap = @cleanup_swaps[writes.last.object_id]?
@@ -9519,16 +9496,16 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # `outer_block` and `outer_context` are the caller's block and its writer's flow, which the block's yields run.
-  def capture_block_flow(blk : Block, caller_vars : Hash(String, Type), storage : Hash(String, Type), ctx : Hash(String, Type), outer_block : Block?, outer_context : Hash(String, Type)?, reads : Array(Tuple(ClosuredMeta, Int32))) : BlockFlow
+  def capture_block_flow(blk : Block, caller_vars : LocalTable, storage : LocalTable, ctx : LocalTable, outer_block : Block?, outer_context : LocalTable?, reads : Array(Tuple(ClosuredMeta, Int32))) : BlockFlow
     walk = BlockNames.new(self)
     blk.body.accept(walk)
-    entry = Hash(String, Type).new
+    entry = LocalTable.new
     walk.names.each do |name|
       if t = caller_vars[name]?
         entry[name] = t
       end
     end
-    delta = Hash(String, Type).new
+    delta = LocalTable.new
     ctx.each do |name, left|
       if before = caller_vars[name]?
         delta[name] = left if before != left
@@ -9557,7 +9534,7 @@ pub class MainVisitor < TypeNodeHost
         list << write.value
       elsif states = write.states
         note_settle_states(states)
-        states << write.state.as(Hash(String, Type))
+        states << write.state.as(LocalTable)
       end
     end
     nil
@@ -9591,7 +9568,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Only captured names leave a yielded block; its arguments own their slots.
-  def merge_block_exit(flow : Hash(String, Type), state : Hash(String, Type), blk : Block) : Nil
+  def merge_block_exit(flow : LocalTable, state : LocalTable, blk : Block) : Nil
     flow.each do |name, before|
       shadowed = false
       blk.args.each { |arg| shadowed = true if arg.name == name }
@@ -10385,7 +10362,7 @@ pub class MainVisitor < TypeNodeHost
                 proc_nexts = [] of Type?
                 @jump_proc = literal_def
                 @jump_block = nil
-                @var_unions = Hash(String, Type).new
+                @var_unions = LocalTable.new
                 @nil_candidates = Set(String).new
                 @nil_resets = Set(String).new
                 # Hosted visit(ProcLiteral) types the body with `@meta_vars.dup`.
@@ -10394,8 +10371,8 @@ pub class MainVisitor < TypeNodeHost
                 @next_types = proc_nexts
                 @break_types = nil
                 @return_types = nil
-                @while_break_vars = [] of Array(Hash(String, Type))
-                @while_next_vars = [] of Array(Hash(String, Type))
+                @while_break_vars = [] of Array(LocalTable)
+                @while_next_vars = [] of Array(LocalTable)
                 @unreachable = false
                 @type_filters = nil
                 @needs_type_filters = 0
@@ -10448,7 +10425,7 @@ pub class MainVisitor < TypeNodeHost
                 if @settle_depth > 0
                   walk = BlockNames.new(self)
                   blk.body.accept(walk)
-                  entry = Hash(String, Type).new
+                  entry = LocalTable.new
                   walk.names.each do |name|
                     if type = saved_vars[name]?
                       entry[name] = type
@@ -10654,7 +10631,7 @@ pub class MainVisitor < TypeNodeHost
     old_handler_vars = @handler_vars
     old_handler_writes = @handler_writes
     old_rebind_frames = @rebind_frames
-    @handler_vars = [] of Hash(String, Type)
+    @handler_vars = [] of LocalTable
     @handler_writes = [] of Set(String)
     @rebind_frames = [] of RebindFrame
     old_handler_inside_ensure = @handler_inside_ensure
@@ -10689,7 +10666,7 @@ pub class MainVisitor < TypeNodeHost
       unions.clear
       @var_unions = unions
     else
-      @var_unions = Hash(String, Type).new
+      @var_unions = LocalTable.new
     end
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
@@ -10712,8 +10689,8 @@ pub class MainVisitor < TypeNodeHost
     @flow_dead_mark = -1
     old_while_break_vars = @while_break_vars
     old_while_next_vars = @while_next_vars
-    @while_break_vars = [] of Array(Hash(String, Type))
-    @while_next_vars = [] of Array(Hash(String, Type))
+    @while_break_vars = [] of Array(LocalTable)
+    @while_next_vars = [] of Array(LocalTable)
     @break_types = nil
     @next_types = nil
     @return_types = fresh_returns(target_def, block)
@@ -10745,7 +10722,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
-    new_vars = Hash(String, Type).new
+    new_vars = LocalTable.new
     if rec_type.is_a?(MetaclassType)
       new_vars["self"] = rec_type
     elsif rec_type.is_a?(SemanticProgram)
@@ -11090,7 +11067,7 @@ pub class MainVisitor < TypeNodeHost
         @speculation.entries.truncate(0, recursive_entry_mark)
         truncate_refusals(recursive_refusal_mark)
         @vars = recursive_start_vars.dup
-        @var_unions = Hash(String, Type).new
+        @var_unions = LocalTable.new
         @nil_candidates = Set(String).new
         @nil_resets = Set(String).new
         @var_declared = Hash(String, DeclaredLocal).new
@@ -11103,8 +11080,8 @@ pub class MainVisitor < TypeNodeHost
         @unreachable = false
         @flow_dead = false
         @dead_depth = recursive_start_dead_depth
-        @while_break_vars = [] of Array(Hash(String, Type))
-        @while_next_vars = [] of Array(Hash(String, Type))
+        @while_break_vars = [] of Array(LocalTable)
+        @while_next_vars = [] of Array(LocalTable)
         @jump_whiles = [] of While
         @current_block_context_vars = if ctx = recursive_start_context
                                         ctx.dup
@@ -11513,20 +11490,20 @@ pub class MainVisitor < TypeNodeHost
     @needs_type_filters = 0
     @unreachable = false
     @handler_direct_exit = false
-    @handler_vars = [] of Hash(String, Type)
+    @handler_vars = [] of LocalTable
     @handler_writes = [] of Set(String)
     @rebind_frames = [] of RebindFrame
     @handler_inside_ensure = false
     @handler_inside_defer = false
-    @var_unions = Hash(String, Type).new
+    @var_unions = LocalTable.new
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
     @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
     # A block a narrowed-out branch writes reads that branch's narrowed-out and untyped locals as no type, as hosted.
     @untyped_locals = @dead_depth > 0 ? saved_untyped_locals.dup : Hash(String, String).new
-    @while_break_vars = [] of Array(Hash(String, Type))
-    @while_next_vars = [] of Array(Hash(String, Type))
+    @while_break_vars = [] of Array(LocalTable)
+    @while_next_vars = [] of Array(LocalTable)
     saved_init_found_self = @init_found_self
     saved_init_used_ivars = @init_used_ivars
     @init_found_self = false
@@ -15050,7 +15027,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The visitor of a fun body: its own locals, sharing the maps lowering reads.
-  def sub_visitor(vars : Hash(String, Type)) : TypeNodeHost
+  def sub_visitor(vars : LocalTable) : TypeNodeHost
     inner = MainVisitor.new(@program, @speculation)
     inner.vars = vars
     inner.scope = @program
@@ -15635,11 +15612,11 @@ class InitReadCollector < Visitor
   getter ivars : Array(String)
   getter found_self : Bool
   @visitor : MainVisitor
-  @vars : Hash(String, Type)
+  @vars : LocalTable
   @in_super : Int32
   @visited : Array(UInt64)
 
-  def initialize(@visitor : MainVisitor, @vars : Hash(String, Type))
+  def initialize(@visitor : MainVisitor, @vars : LocalTable)
     @ivars = [] of String
     @found_self = false
     @in_super = 0
@@ -15692,10 +15669,10 @@ end
 # What a `defer` cleanup being typed has put another flow in place of (MainVisitor#note_cleanup_swap): the flow of the
 # variables and the variables the cleanup had written, at the first such construct.
 class CleanupSwap
-  property vars : Hash(String, Type)? = nil
+  property vars : LocalTable? = nil
   property writes : Set(String)? = nil
   # What the blocks the cleanup runs wrote to the variables of the scope.
-  getter block_writes : Hash(String, Type) = Hash(String, Type).new
+  getter block_writes : LocalTable = LocalTable.new
 end
 
 # What a statement written in an `initialize` does with the instance variable `name`: whether it assigns it anywhere

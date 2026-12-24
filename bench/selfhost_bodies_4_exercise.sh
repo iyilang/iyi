@@ -267,10 +267,13 @@ body_prove prove_mutation "early exit in then branch narrows the rest of the bod
 # branches' types folds it into `(Ty+ | Nil)`. An assignment, a loop, a call with a block and an inner `if` that
 # cannot reach one branch each rebind it, so ucol_sink_assign/loop/block/early get the merged `(Ty+ | Nil)`.
 union_fixture="$REPO/bench/fixtures/sem_bodies_if_keeps_union.iyi"
-# An `if` with no else lends its else branch the locals from before it, unless the condition's filters write them.
-body_prove prove_mutation "the filters of an else branch that is not there write the locals from before the if" "$MAIN_VISITOR" \
-  "    @vars = node.else.is_a?(Nop) && !filters_local?(else_filters, cond_vars) ? cond_vars : cond_vars.dup" \
-  "    @vars = node.else.is_a?(Nop) ? cond_vars : cond_vars.dup" -- typed_fixture_at_floor "$union_fixture" || status=1
+# The branches of an `if` share the table from before it until one of them writes (LocalTable#dup).
+body_prove prove_mutation "a branch writes a local's type in the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
+  "      own_types # locals-copied-on-write" \
+  "      nil" -- typed_fixture_at_floor "$union_fixture" || status=1
+body_prove prove_mutation "a branch adds a local to the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
+  "    @names = @names.dup" \
+  "    @names = @names" -- typed_fixture_at_floor "$union_fixture" || status=1
 # ucol_left: a local the then branch made before it left is gone after the `if`.
 body_prove prove_mutation "a name the then branch dropped keeps its type after the if" "$MAIN_VISITOR" \
   "          merged_vars.delete(name)" \

@@ -22,6 +22,8 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+# Python starts the compiler itself on Windows, where bin/iyi, a shell script, is no program.
+[ ! -x "$REPO/.build/iyi.exe" ] || IYI="${IYI_COMPILER:-$REPO_NATIVE/.build/iyi.exe}"
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"

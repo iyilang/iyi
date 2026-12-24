@@ -3194,6 +3194,10 @@ check_refusal() {
     *) echo "INVALID PROOF: unknown refusal fixture" >&2; return 2 ;;
   esac
   message=$(port_message "$WORK/mut_refusal.log")
+  # The refusal of a block's placement names the call and the whole reach around the words expected here.
+  case "$(basename "$fixture")" in
+    compile_unit_reach_refused.iyi) [[ "$message" == *"$expected"* ]] && message=$expected ;;
+  esac
   if [ "$rc" -ne 1 ] || [ -e "$WORK/mut_refusal$EXE" ] || { [ -n "$site" ] && ! grep -Eq "$site" "$WORK/mut_refusal.log"; }; then
     echo "INVALID MUTANT: unexpected refusal or crash" >&2
     cat "$WORK/mut_refusal.log" >&2

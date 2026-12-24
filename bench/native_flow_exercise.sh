@@ -78,8 +78,8 @@ if runs_code; then
     '      nil # call-clobber-invalidates-reload' \
     -- changes_a_function native_cg code || fail 'the machine code check does not see the allocator'
   prove_mutation 'peephole: a result goes to its place though its register is read later' src/compiler/native/amd64/peephole.iyi \
-    ' && (live_after[k + 1] & bit_of(a)) == 0_u64' \
-    '' \
+    '        if (live_after[k + 1] & bit_of(a)) == 0_u64' \
+    '        if true' \
     -- changes_a_function native_cg code || fail 'the machine code check does not see the peephole'
 else
   host_limited 'the proofs of the machine code check need Linux x86_64'

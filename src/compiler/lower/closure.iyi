@@ -1,5 +1,6 @@
 module compiler/lower/closure
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/inst::{CallConv, Op}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}

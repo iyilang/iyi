@@ -1,7 +1,7 @@
 module compiler/types/types
 
+import compiler/foundation/errors::{raise, refuse_port}
 import compiler/foundation/named_key::{quote_for_named_argument}
-import compiler/foundation/errors::{refuse_port}
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibility}
 import compiler/syntax/token::{NumberKind}
@@ -320,7 +320,7 @@ pub class GenericClassInstanceType < GenericInstanceType
   @included_modules : Array(Type)
   @included_epoch : Int64 = -1_i64
   # Set by the instantiation of a generic class; a tuple, proc or pointer instance is
-  # built elsewhere and keeps the list it was given.
+  # built elsewhere and is no includer its generic's modules record.
   property tracks_includes : Bool = false
   @metaclass : GenericClassInstanceMetaclassType?
   property virtual_type_cache : Type? = nil
@@ -385,14 +385,14 @@ pub class GenericClassInstanceType < GenericInstanceType
   # as an includer.
   def included_modules : Array(Type)
     epoch = @program.shape_epoch
-    return @included_modules if epoch == @included_epoch || !@tracks_includes
+    return @included_modules if epoch == @included_epoch
     @included_epoch = epoch
     fresh = [] of Type
     parents.each do |parent|
       plain = parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
       next unless plain || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
       fresh << parent
-      next unless plain || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
+      next unless @tracks_includes
       known = false
       @included_modules.each { |old| known = true if old.object_id == parent.object_id }
       next if known
@@ -400,7 +400,9 @@ pub class GenericClassInstanceType < GenericInstanceType
         parent.as(GenericModuleInstanceType).add_including_type(self)
       elsif parent.is_a?(GenericTraitInstanceType)
         parent.as(GenericTraitInstanceType).add_including_type(self)
-      else
+      elsif !TypeQueries.unbound?(self)
+        # Hosted NonGenericModuleType#add_including_type (types.cr:1415-1416): an unbound instance is no includer. The
+        # `Shelf(T)` that `Capped(T) < Shelf(T)` names has no type id, so a match over the includers cannot ask for it.
         parent.as(ModuleType).add_including_type(self)
       end
     end
@@ -1367,6 +1369,8 @@ pub class TypeQueries
   # Hosted Type#replace_type_parameters (types.cr): the type with each type parameter replaced by the
   # instance argument of that name, rebuilt only where something changed. A generic instance
   # is rebuilt through the type system's hook, since its arguments may name other instances.
+  # A virtual type is the replaced base's own virtual type, and a metaclass the replaced instance's
+  # metaclass: `property next : Q(T)?` in a `Q(T)` that has a subclass is written `(Q(T)+ | Nil)`.
   def self.replace_type_parameters(type : Type, tv_map : Hash(String, Type)) : Type
     if type.is_a?(TypeParameterType)
       if replacement = tv_map[type.name]?
@@ -1598,7 +1602,7 @@ pub class TypeQueries
   # raises before it caches the instance.
   def self.refuse_too_nested(inst : Type) : Nil
     return if inst.generic_nest <= 300
-    raise("generic type too nested: #{inst.full_name}")
+    raise("generic type too nested: #{inst.to_s}")
   end
 
   def self.record_builtin(generic : GenericClassType, key : String, inst : Type) : Nil

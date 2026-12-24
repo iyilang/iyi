@@ -112,6 +112,11 @@ pub class ModZip
 
   # Whether *text* is well-formed UTF-8.
   def self.valid_utf8?(text : String) : Bool
+    ModZip.malformed_at(text).nil?
+  end
+
+  # Where the first byte that begins no character of *text* is, or nil when it is well-formed UTF-8.
+  def self.malformed_at(text : String) : Int32?
     size = text.bytesize
     i = 0
     while i < size
@@ -144,18 +149,18 @@ pub class ModZip
         extra = 3
         high = 0x8f_u8
       else
-        return false
+        return i
       end
-      return false if i + extra >= size
-      return false if text.byte_at(i + 1) < low || text.byte_at(i + 1) > high
+      return i if i + extra >= size
+      return i if text.byte_at(i + 1) < low || text.byte_at(i + 1) > high
       k = 2
       while k <= extra
-        return false if text.byte_at(i + k) < 0x80_u8 || text.byte_at(i + k) > 0xbf_u8
+        return i if text.byte_at(i + k) < 0x80_u8 || text.byte_at(i + k) > 0xbf_u8
         k += 1
       end
       i += extra + 1
     end
-    true
+    nil
   end
 
   # Extracts *archive* into the new directory *target*; every name must start with `path@version/`.
@@ -261,6 +266,111 @@ pub class ModZip
            size.to_i == central_size && start.to_i == central_start && reader.pos + comment.to_i == data.bytesize
       mod_fail("zip: invalid end record")
     end
+  end
+end
+
+# The archive of a checkout, as a proxy serves it (hosted Zip.write): every file stored whole under `path@version/`, in
+# name order, with fixed times, so one tree is one zip.
+pub class ZipWriter
+  @bytes : String::Builder = String::Builder.new
+  @size : Int64 = 0_i64
+  @names : Array(String) = [] of String
+  @crcs : Array(UInt32) = [] of UInt32
+  @sizes : Array(UInt32) = [] of UInt32
+  @offsets : Array(UInt32) = [] of UInt32
+
+  def self.write(root : String, path : String, version : String, output : String) : Nil
+    names = [] of String
+    ZipWriter.collect(root, "", names)
+    mod_fail("zip: too many files") if names.size > 65535
+    ZipWriter.new.archive(root, "#{path}@#{version}/", names.sorted, output)
+  end
+
+  def self.collect(root : String, prefix : String, found : Array(String)) : Nil
+    Dir.children(File.join(root, prefix)).each do |name|
+      relative = prefix.empty? ? name : "#{prefix}/#{name}"
+      path = File.join(root, relative)
+      mod_fail("zip: symlink is not a checkout file: #{relative}") if File.symlink?(path)
+      if File.directory?(path)
+        ZipWriter.collect(root, relative, found)
+      elsif File.file?(path)
+        found << relative
+      else
+        mod_fail("zip: not a regular file: #{relative}")
+      end
+    end
+  end
+
+  def archive(root : String, prefix : String, names : Array(String), output : String) : Nil
+    keys = [] of String
+    values = [] of String
+    total = 0_i64
+    names.each do |relative|
+      ModZip.check_name(relative, keys, values)
+      name = prefix + relative
+      mod_fail("zip: filename too long") if name.bytesize > 65535
+      data = File.read(File.join(root, relative))
+      total += data.bytesize.to_i64
+      if total > ModZip::LIMIT || (relative == "iyi.mod" && data.bytesize > ModZip::MOD_LIMIT)
+        mod_fail("zip: module exceeds size limit")
+      end
+      @names << name
+      @crcs << ModZip.crc32(data, 0, data.bytesize)
+      @sizes << data.bytesize.to_u32
+      @offsets << @size.to_u32
+      u32(ModZip::LOCAL)
+      [20, 0x800, 0, 0, 0x21].each { |value| u16(value) }
+      entry(@names.size - 1)
+      u16(0)
+      text(name)
+      text(data)
+    end
+    start = @size
+    @names.each_with_index do |name, index|
+      u32(ModZip::CENTRAL)
+      [0x0314, 20, 0x800, 0, 0, 0x21].each { |value| u16(value) }
+      entry(index)
+      4.times { u16(0) }
+      u32(0o100644_u32 << 16)
+      u32(@offsets[index])
+      text(name)
+    end
+    ended = @size
+    u32(ModZip::END_RECORD)
+    [0, 0, @names.size, @names.size].each { |value| u16(value) }
+    u32((ended - start).to_u32)
+    u32(start.to_u32)
+    u16(0)
+    mod_fail("zip: archive exceeds size limit") if @size > ModZip::LIMIT
+    File.write(output, @bytes.to_s)
+  end
+
+  # The fields both headers of an entry share: its checksum, its two sizes and its name's length.
+  private def entry(index : Int32) : Nil
+    u32(@crcs[index])
+    u32(@sizes[index])
+    u32(@sizes[index])
+    u16(@names[index].bytesize)
+  end
+
+  private def u16(value : Int32) : Nil
+    @bytes.write_byte((value & 0xff).to_u8)
+    @bytes.write_byte(((value >> 8) & 0xff).to_u8)
+    @size += 2
+  end
+
+  private def u32(value : UInt32) : Nil
+    shift = 0
+    while shift < 32
+      @bytes.write_byte(((value >> shift) & 0xff_u32).to_u8)
+      shift += 8
+    end
+    @size += 4
+  end
+
+  private def text(value : String) : Nil
+    @bytes << value
+    @size += value.bytesize.to_i64
   end
 end
 

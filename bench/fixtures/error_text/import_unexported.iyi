@@ -1,0 +1,5 @@
+module import_unexported
+
+import shop/stock::{Item, Shelf}
+
+puts Item.new("pen", 2).count

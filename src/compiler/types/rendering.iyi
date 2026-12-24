@@ -40,7 +40,7 @@ pub class TypeRenderer
   # A type as hosted's messages print it (types.cr to_s_with_options): the members of a union a generic instance holds, as
   # the element type of `[1, Animal.new]`, are written without the `+` this compiler's names keep.
   def self.message_name(type : Type) : String
-    name = type.full_name
+    name = type.to_s
     return name unless name.includes?("+")
     return "#{message_name(type.as(MetaclassType).instance_type)}.class" if type.is_a?(MetaclassType) && name.ends_with?(".class")
     render(type)

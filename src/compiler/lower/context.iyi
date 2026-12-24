@@ -16,6 +16,8 @@ module compiler/lower/context
 # finished, an alloca block with nothing in it is removed from the function, and an
 # alloca block with allocas branches to the entry block.
 
+import compiler/foundation/errors::{raise}
+import compiler/semantic/local_table::{LocalTable}
 import compiler/ir/module::{Module}
 import compiler/ir/function::{Function}
 import compiler/syntax/ast::{ASTNode, ExceptionHandler, FunDef}
@@ -84,7 +86,7 @@ pub class LowerContext
   property top_level : Bool
   # The union type of each variable the function's body assigns more than one type (the analysis's
   # `def_var_unions` for the instantiated def, keyed by name). A variable in this table is stored as its union.
-  property var_unions : Hash(String, Type)?
+  property var_unions : LocalTable?
   # Locals read while possibly unassigned, initialized to nil at allocation.
   property nil_resets : Set(String)?
   # Heap context shared by the enclosing function and its proc literals.
@@ -285,6 +287,8 @@ pub class Lowerer
   property loop_next : Block?
   property loop_break : Block?
   property loop_target : ASTNode?
+  # The phi of the innermost while whose value is wanted and is not nil: a `break` in it gives the value.
+  property loop_phi : BranchPhi?
   # The hosted `@strings`: the program's pointer to each literal, by text. Under iyi's
   # layout that pointer is the object past the header word, not the global.
   property strings : Hash(String, Value)
@@ -386,6 +390,7 @@ pub class Lowerer
     @loop_next = nil
     @loop_break = nil
     @loop_target = nil
+    @loop_phi = nil
     @strings = Hash(String, Value).new
     @string_type_id = 0
     @type_ids = LowerTypeIds.new

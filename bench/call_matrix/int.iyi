@@ -1,0 +1,380 @@
+# Calls of the standard library: int. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/int
+import std/float
+import std/number
+import std/number_format
+import std/text
+import std/traits::{Comparable, Num}
+import std/math
+import std/steppable
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Int#!=
+say(9_u32 != -3.75)
+say(42_u64 != 1.25)
+
+# Int#%
+say(7_u8 % 2)
+say(99_i128 % 1)
+
+# Int#&*
+say(13_i8 &* 5_i8)
+
+# Int#&+
+say(13_i16 &+ 5_i16)
+say(13_u64 &+ 5_u64)
+
+# Int#&-
+say(13_i64 &- 5_i64)
+
+# Int#&
+say(13_i8 & 5_i8)
+
+# Int#+
+say(+13_i128)
+say(+13_u64)
+
+# Int#-
+say(-(-5_i8))
+say(-13_i64)
+
+# Int#-
+say(13_i64 - 5_i64)
+
+# Int#
+say(42_u64 // 12_u64)
+say((-5_i8) // 1)
+
+# Int#
+say(7_u8 / 1.25_f32)
+say(9_u32 / -3.75)
+
+# Int#<
+say((-5_i8) < -3.75)
+say(42_u64 < 1.25)
+
+# Int#<<
+say(7_u8 << 2)
+say((-5_i8) << 1)
+
+# Int#<=
+say(9_u32 <= 1.25)
+say(9_u32 <= 12_u32)
+
+# Int#<=>
+say(7_u8 <=> 200_u8)
+say(9_u32 <=> 1.25)
+
+# Int#==
+say((-5_i8) == -3.75)
+say(99_i128 == 1.25)
+
+# Int#===
+say(7_u8 === "a")
+say(13_u64 === 5_i64)
+
+# Int#>
+say(7_u8 > 200_u8)
+say(9_u32 > 1.25)
+
+# Int#>=
+say(42_u64 >= -3.75)
+say((-5_i8) >= 1.25)
+
+# Int#>>
+say(99_i128 >> 2)
+say(7_u8 >> 1)
+
+# Int#Float64.zero
+say(Float64.zero)
+
+# Int#Float64::EPSILON
+say(Float64::EPSILON)
+
+# Int#Float64::INFINITY
+say(Float64::INFINITY)
+
+# Int#Float64::MAX
+say(Float64::MAX)
+
+# Int#Float64::NAN
+say(Float64::NAN)
+
+# Int#Int32.one
+say(Int32.one)
+
+# Int#Int32.zero
+say(Int32.zero)
+
+# Int#^
+say(13_i16 ^ 5_i16)
+
+# Int#abs
+say(42_u64.abs)
+say((-5_i8).abs)
+
+# Int#abs2
+say(7_u8.abs2)
+say((-5_i8).abs2)
+
+# Int#add
+say(9_u32.add(other: 3_u32))
+say(42_u64.add(12_u64))
+
+# Int#between?
+say(7_u8.between?(min: 65_u8, max: 65_u8))
+say(42_u64.between?(1_u64, 1_u64))
+
+# Int#bit
+say(42_u64.bit(n: 3))
+say(9_u32.bit(2))
+
+# Int#bit_length
+say(99_i128.bit_length)
+say(42_u64.bit_length)
+
+# Int#bits_set?
+say(9_u32.bits_set?(mask: 3_u32))
+say(42_u64.bits_set?(1_u64))
+
+# Int#chr
+say(7_u8.chr)
+say(42_u64.chr)
+
+# Int#clamp
+say(99_i128.clamp(range: 1..2))
+say((-42_i64).clamp(1..2))
+
+# Int#clamp
+say(7_u8.clamp(min: 65_u8, max: 65_u8))
+say(42_u64.clamp(12_u64, 12_u64))
+
+# Int#digits
+say(99_i128.digits(16))
+say(9_u32.digits(base: 16))
+
+# Int#divmod
+say(42.divmod(number: 1))
+
+# Int#even?
+say(7_u8.even?)
+say((-42_i64).even?)
+
+# Int#format
+say(99_i128.format(decimal_places: 3, group: 3))
+say((-42_i64).format(decimal_places: 3, group: 3))
+
+# Int#gcd
+say(42_u64.gcd(other: 3_u64))
+say(9_u32.gcd(1_u32))
+
+# Int#humanize
+say((-5_i8).humanize(precision: 3))
+say((-42_i64).humanize(precision: 3))
+
+# Int#humanize_bytes
+say((-5_i8).humanize_bytes(precision: 3))
+say((-42_i64).humanize_bytes(precision: 3))
+
+# Int#in?
+say((-5_i8).in?(3, 1, 2))
+say(99_i128.in?(3, 1))
+
+# Int#inspect
+say((-5_i8).inspect)
+say((-42_i64).inspect)
+
+# Int#lcm
+say(42_u64.lcm(other: 3_u64))
+say(9_u32.lcm(12_u32))
+
+# Int#leading_zeros_count
+say(7_u8.leading_zeros_count)
+say((-5_i8).leading_zeros_count)
+
+# Int#mul
+say(9_u32.mul(other: 3_u32))
+say(42_u64.mul(12_u64))
+
+# Int#negative?
+say(42_u64.negative?)
+say((-5_i8).negative?)
+
+# Int#odd?
+say(7_u8.odd?)
+say((-42_i64).odd?)
+
+# Int#popcount
+say(9_u32.popcount)
+say(7_u8.popcount)
+
+# Int#positive?
+say(99_i128.positive?)
+say((-42_i64).positive?)
+
+# Int#round
+say((-5_i8).round)
+say(7_u8.round)
+
+# Int#sign
+say((-5_i8).sign)
+say(7_u8.sign)
+
+# Int#times
+noting do |notes|
+  42_u64.times do |x|
+    break if x == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  7_u8.times do |x|
+    next if x.to_i == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  42_u64.times { |x| notes << "#{x.to_s}" }
+end
+
+# Int#to_f
+say(13_u32.to_f)
+say(9_u32.to_f)
+
+# Int#to_f32
+say(13_i32.to_f32)
+say(13_i16.to_f32)
+
+# Int#to_f64
+say(13_i8.to_f64)
+say(13_i32.to_f64)
+
+# Int#to_i
+say(13_i64.to_i)
+say(13_u64.to_i)
+
+# Int#to_i128
+say(13_u8.to_i128)
+say(13_i8.to_i128)
+
+# Int#to_i128?
+say(13_u128.to_i128?)
+say(13_u16.to_i128?)
+
+# Int#to_i16
+say(13_u32.to_i16)
+say(13_i32.to_i16)
+
+# Int#to_i16?
+say(13_u8.to_i16?)
+say(13_i128.to_i16?)
+
+# Int#to_i32
+say(13_u128.to_i32)
+say(13_i64.to_i32)
+
+# Int#to_i32?
+say(13_i128.to_i32?)
+say(13_i64.to_i32?)
+
+# Int#to_i64
+say(13_u32.to_i64)
+say(13_i128.to_i64)
+
+# Int#to_i64?
+say(13_u8.to_i64?)
+say(13_u64.to_i64?)
+
+# Int#to_i8
+say(13_i16.to_i8)
+say(13_i128.to_i8)
+
+# Int#to_i8?
+say(13_u128.to_i8?)
+say(13_u64.to_i8?)
+
+# Int#to_i?
+say(13_u16.to_i?)
+say(13_u32.to_i?)
+
+# Int#to_s
+say(99_i128.to_s)
+say(7_u8.to_s)
+
+# Int#to_s
+say(9_u32.to_s(base: 16))
+say(99_i128.to_s(16))
+
+# Int#to_u
+say(13_i8.to_u)
+say(13_u64.to_u)
+
+# Int#to_u128
+say(13_u128.to_u128)
+say(13_u64.to_u128)
+
+# Int#to_u128?
+say(13_i32.to_u128?)
+say(13_u128.to_u128?)
+
+# Int#to_u16
+say(13_i16.to_u16)
+say(13_u8.to_u16)
+
+# Int#to_u16?
+say(13_i8.to_u16?)
+say(13_i128.to_u16?)
+
+# Int#to_u32
+say(13_i32.to_u32)
+say(13_i64.to_u32)
+
+# Int#to_u32?
+say(13_i16.to_u32?)
+say(13_u32.to_u32?)
+
+# Int#to_u64
+say(13_i16.to_u64)
+say(13_u32.to_u64)
+
+# Int#to_u64?
+say(13_i8.to_u64?)
+say(13_u128.to_u64?)
+
+# Int#to_u8
+say(13_i16.to_u8)
+say(13_i32.to_u8)
+
+# Int#to_u8?
+say(13_i64.to_u8?)
+say(13_u128.to_u8?)
+
+# Int#to_u?
+say(13_u16.to_u?)
+say(13_u32.to_u?)
+
+# Int#trailing_zeros_count
+say((-5_i8).trailing_zeros_count)
+say((-42_i64).trailing_zeros_count)
+
+# Int#unsafe_shl
+say(13_u8.unsafe_shl(3))
+say(13_i128.unsafe_shl(3))
+
+# Int#zero?
+say(99_i128.zero?)
+say((-5_i8).zero?)
+
+# Int#~
+say(~13_u8)
+say(~13_i32)

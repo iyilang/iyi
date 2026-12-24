@@ -1,0 +1,9 @@
+def name(n : Int32) : String
+  if n > 1
+    "a"
+  else
+    n
+  end
+end
+
+puts name(1)

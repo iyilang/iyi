@@ -4,6 +4,7 @@ import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, IntrinsicAux, GepAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
+import compiler/ir/numbering::{ValueInts}
 import compiler/ir/opt/analysis::{Cfg, DomTree}
 import compiler/ir/opt/effects::{pure?, writes_memory?, opaque?}
 import compiler/ir/opt/cse::{memory_class}
@@ -66,7 +67,7 @@ end
 
 class Licm
   def initialize(@fn : Function, @cfg : Cfg, @dom : DomTree)
-    @places = Hash(Inst, Int32).new
+    @places = ValueInts.new
     @fn.blocks.each_with_index do |block, b|
       block.insts.each { |inst| @places[inst] = b }
     end
@@ -239,14 +240,9 @@ class Licm
   # and suffices to test all operands at a proposed destination.
   def latest_operand_block(inst : Inst) : Int32
     latest = -1
-    inst.args.each do |arg|
-      if arg.is_a?(Inst)
-        if location = @places[arg.as(Inst)]?
-          if latest < 0 || @cfg.rpo_number(location) > @cfg.rpo_number(latest)
-            latest = location
-          end
-        end
-      end
+    inst.each_arg do |arg|
+      location = @places[arg]
+      latest = location if location >= 0 && (latest < 0 || @cfg.rpo_number(location) > @cfg.rpo_number(latest))
     end
     latest
   end
@@ -383,7 +379,7 @@ class Licm
       rebuilt = [] of Inst
       block.insts.each do |inst|
         moved_to[b].each { |moved| rebuilt << moved } if inst == block.terminator
-        rebuilt << inst if @places[inst]? == b
+        rebuilt << inst if @places[inst] == b
       end
       block.insts[0, block.insts.size] = rebuilt
     end

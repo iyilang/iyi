@@ -64,7 +64,7 @@ for phrase in \
   "testing call and block parsing... ok (calls and blocks verified)" \
   "testing control expressions (if, unless, while, until, case, modifiers)... ok (control expressions verified)" \
   "testing declaration parsing... ok (declarations verified)" \
-  "testing real syntax fixtures parsing... ok (2679 nodes across 38 fixtures)" \
+  "testing real syntax fixtures parsing... ok (2680 nodes across 38 fixtures)" \
   "ALL SELFHOST PARSER CHECKS PASSED SUCCESSFULLY!"; do
   if ! grep -qF "$phrase" "$WORK/plain.out"; then
     echo "  MISSING REPORTED CHECK: '$phrase'"
@@ -803,6 +803,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_proc_literals.iyi \
   "$REPO"/bench/fixtures/syntax_proc_pointers.iyi \
   "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
+  "$REPO"/bench/fixtures/syntax_operand_setters_and_handlers.iyi \
   "$REPO"/bench/fixtures/syntax_local_block.iyi \
   "$REPO"/bench/fixtures/syntax_short_block.iyi \
   "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
@@ -1077,9 +1078,9 @@ or_end_proof() {
 or_end_proof "an Or ends where its left side does" \
   'left = Or.new(left, right).at(location).at_end(right)' \
   'left = Or.new(left, right).at(location).at_end(left)'
-or_end_proof "an Or has no end location" \
+or_end_proof "an Or has no start location" \
   'left = Or.new(left, right).at(location).at_end(right)' \
-  'left = Or.new(left, right).at(location)'
+  'left = Or.new(left, right).at_end(right)'
 
 echo
 echo "== 4. Malformed-input and boundary rejection checks"
@@ -2102,7 +2103,7 @@ run_proof "mutation 8: altering enum member value parsing in parse_enum_body_exp
 
 # Mutation 9: break trait implementation target parsing in parse_impl_def
 run_proof "mutation 9: altering trait implementation target parsing in parse_impl_def" \
-  'target = parse_path(false, @token.location)' 'target = parse_path(true, @token.location)'
+  'target = parse_bare_proc_type' 'target = parse_path(true, @token.location)'
 
 # Mutation 10: break adjacent string concatenation across backslash-newline
 run_proof "mutation 10: altering adjacent string concatenation in parse_delimiter" \
@@ -2143,6 +2144,7 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_proc_literals.iyi \
     "$REPO"/bench/fixtures/syntax_proc_pointers.iyi \
     "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
+    "$REPO"/bench/fixtures/syntax_operand_setters_and_handlers.iyi \
     "$REPO"/bench/fixtures/syntax_local_block.iyi \
     "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
     "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
@@ -2266,8 +2268,8 @@ run_proof_in "mutation 27: a comma does not continue a call across the line brea
   $'        next_token_skip_space_or_newline\n        if (@token.keyword == Keyword::END' \
   $'        next_token_skip_space\n        if (@token.keyword == Keyword::END'
 run_proof_in "mutation 28: a control keyword before a colon is refused as a void value" "$PARSER" \
-  'syntax_error("void value expression", @token.location) unless next_comes_colon_space?' \
-  'syntax_error("void value expression", @token.location)'
+  'syntax_error("void value expression", @token.location, @token.value.size) unless next_comes_colon_space?' \
+  'syntax_error("void value expression", @token.location, @token.value.size)'
 run_proof_in "mutation 29: discard the closing call delimiter location" "$PARSER" \
   'CallArgs.new(args, block, block_arg, named_args, false, end_location, true)' \
   'CallArgs.new(args, block, block_arg, named_args, false, nil, true)'
@@ -2576,8 +2578,8 @@ run_proof_in "mutation 73: two heredocs opened on one line are read in reverse" 
   "    heredocs.each_with_index do |heredoc, index|" \
   "    heredocs.reversed.each_with_index do |heredoc, index|"
 run_proof_in "mutation 74: the line break after a heredoc's opener takes the blank lines after it" "$LEXER" \
-  "    return unless @heredocs_waiting == 0" \
-  "    nil"
+  "    return if @count_whitespace || @heredocs_waiting > 0" \
+  "    return if @count_whitespace"
 run_proof_in "mutation 75: an empty heredoc's terminator is read as its text" "$LEXER" \
   "    if @token.type == TokenKind::NEWLINE && delimiter_state.kind == DelimiterKind::HEREDOC && check_heredoc_end(delimiter_state)" \
   "    if false"
@@ -2590,6 +2592,20 @@ run_proof_in "mutation 79: a heredoc opener in macro text queues no body, so its
 run_proof_in "mutation 80: a heredoc in macro text never reaches its terminator" "$LEXER" \
   '        if ds && ds.kind == DelimiterKind::HEREDOC && check_heredoc_end(ds)' \
   '        if false && ds && ds.kind == DelimiterKind::HEREDOC && check_heredoc_end(ds)'
+run_proof_in "mutation 90: a setter call is no operand" "$PARSER" \
+  "        if @token.type == TokenKind::OP_EQ
+          setter = Call.new(res, name)" \
+  "        if false
+          setter = Call.new(res, name)"
+run_proof_in "mutation 91: a suffix rescue loses its value" "$PARSER" \
+  "ExceptionHandler.new(body, rescues, suffix: true)" \
+  "ExceptionHandler.new(body, [] of Rescue, suffix: true)"
+run_proof_in "mutation 92: a wrapping sign before an operand is refused" "$PARSER" \
+  "TokenKind::OP_TILDE, TokenKind::OP_AMP_PLUS, TokenKind::OP_AMP_MINUS" \
+  "TokenKind::OP_TILDE, TokenKind::OP_AMP_PLUS"
+run_proof_in "mutation 93: an index after a dot is refused" "$PARSER" \
+  "        next if @token.type == TokenKind::OP_LSQUARE" \
+  "        next if false"
 prove_mutation "mutation 77: a heredoc inside an interpolation is taken" "$PARSER" \
   '      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation' \
   '      nil' -- refusal_text_hold || status=1

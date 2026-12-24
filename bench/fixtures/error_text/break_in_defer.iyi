@@ -1,0 +1,6 @@
+i = 0
+while i < 2
+  defer break
+  i += 1
+end
+puts i

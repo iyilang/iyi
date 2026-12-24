@@ -1,0 +1,51 @@
+# LLVM's bit intrinsics bound by a lib, at each width.
+@[Unsafe("binds the bit intrinsics of LLVM, which take any value")]
+module main
+import std/int
+
+lib LibBits
+  fun trailing64 = "llvm.cttz.i64"(x : UInt64, never_zero : Bool) : UInt64
+  fun trailing32 = "llvm.cttz.i32"(x : UInt32, never_zero : Bool) : UInt32
+  fun trailing16 = "llvm.cttz.i16"(x : UInt16, never_zero : Bool) : UInt16
+  fun trailing8 = "llvm.cttz.i8"(x : UInt8, never_zero : Bool) : UInt8
+  fun leading64 = "llvm.ctlz.i64"(x : UInt64, never_zero : Bool) : UInt64
+  fun leading32 = "llvm.ctlz.i32"(x : Int32, never_zero : Bool) : Int32
+  fun leading16 = "llvm.ctlz.i16"(x : UInt16, never_zero : Bool) : UInt16
+  fun leading8 = "llvm.ctlz.i8"(x : UInt8, never_zero : Bool) : UInt8
+  fun count64 = "llvm.ctpop.i64"(x : UInt64) : UInt64
+  fun count32 = "llvm.ctpop.i32"(x : Int32) : Int32
+  fun count16 = "llvm.ctpop.i16"(x : UInt16) : UInt16
+  fun count8 = "llvm.ctpop.i8"(x : UInt8) : UInt8
+  fun swap64 = "llvm.bswap.i64"(x : UInt64) : UInt64
+  fun swap32 = "llvm.bswap.i32"(x : UInt32) : UInt32
+  fun swap16 = "llvm.bswap.i16"(x : UInt16) : UInt16
+  fun left64 = "llvm.fshl.i64"(a : UInt64, b : UInt64, by : UInt64) : UInt64
+  fun left32 = "llvm.fshl.i32"(a : UInt32, b : UInt32, by : UInt32) : UInt32
+  fun right32 = "llvm.fshr.i32"(a : UInt32, b : UInt32, by : UInt32) : UInt32
+  fun right8 = "llvm.fshr.i8"(a : UInt8, b : UInt8, by : UInt8) : UInt8
+end
+
+def wide(x : UInt64) : UInt64
+  LibBits.trailing64(x, false) &* 3_u64 ^ LibBits.leading64(x, false) &* 5_u64 ^ LibBits.count64(x) &* 7_u64 ^ LibBits.swap64(x) ^ LibBits.left64(x, ~x, x >> 58)
+end
+
+def narrow(x : UInt32) : UInt32
+  i = x.to_i64.unsafe_to_i32
+  LibBits.trailing32(x, false) &* 3_u32 ^ LibBits.leading32(i, false).to_u32 &* 5_u32 ^ LibBits.count32(i).to_u32 &* 7_u32 ^ LibBits.swap32(x) ^ LibBits.left32(x, ~x, x >> 27) ^ LibBits.right32(x, x &* 3_u32, x >> 27)
+end
+
+[0_u64, 1_u64, 0x8000_0000_0000_0000_u64, 0x0123_4567_89ab_cdef_u64, 0xffff_ffff_ffff_ffff_u64, 0x100_0000_0000_u64].each do |x|
+  puts "#{LibBits.trailing64(x, false)} #{LibBits.leading64(x, false)} #{LibBits.count64(x)} #{LibBits.swap64(x)} #{LibBits.left64(x, 7_u64, 65_u64)}"
+end
+[0_u32, 1_u32, 0x8000_0000_u32, 0x0123_4567_u32, 0xffff_ffff_u32, 0x1_0000_u32].each do |x|
+  puts "#{LibBits.trailing32(x, false)} #{LibBits.leading32(x.to_i64.unsafe_to_i32, false)} #{LibBits.count32(x.to_i64.unsafe_to_i32)} #{LibBits.swap32(x)} #{LibBits.left32(x, 7_u32, 32_u32)} #{LibBits.right32(x, 7_u32, 33_u32)}"
+end
+[0_u16, 1_u16, 0x8000_u16, 0x0123_u16, 0xffff_u16].each { |x| puts "#{LibBits.trailing16(x, false)} #{LibBits.leading16(x, false)} #{LibBits.count16(x)} #{LibBits.swap16(x)}" }
+[0_u8, 1_u8, 0x80_u8, 0x23_u8, 0xff_u8].each { |x| puts "#{LibBits.trailing8(x, false)} #{LibBits.leading8(x, false)} #{LibBits.count8(x)} #{LibBits.right8(x, 0x81_u8, 9_u8)}" }
+seed = 0x9e37_79b9_7f4a_7c15_u64
+sum = 0_u64
+100_000.times do |i|
+  seed = seed &* 6_364_136_223_846_793_005_u64 &+ 1_442_695_040_888_963_407_u64
+  sum = sum &* 31_u64 ^ wide(seed >> (i % 64)) ^ narrow((seed >> 32).to_u32 >> (i % 32)).to_u64
+end
+puts sum

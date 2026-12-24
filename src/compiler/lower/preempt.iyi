@@ -11,6 +11,7 @@ module compiler/lower/preempt
 # cycle (`mark_recursion`) and turns every mark into the check (`run_checks`): the hosted compiler does both around its
 # optimiser, which a debug build does not run, so here they run one after the other.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{Def}
 import compiler/ir/builder::{Builder}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}

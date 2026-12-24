@@ -122,6 +122,8 @@ ALLOWED_LINES: list[tuple[str, str]] = [
     (r"IYI_CRYSTAL_UPSTREAM(?:_SOURCE|_CACHE|_EDITS)?", "settings for the pinned upstream files"),
     (r"the files iyi takes unchanged from Crystal are not in place", "the make refusal for missing upstream files"),
     (r"--crystal", "the compatibility mode's own flag"),
+    (r'startswith\(\("IYI_", "CRYSTAL_"\)\)', "both prefixes of the variables Config.env reads, cleared for the command lines a gate runs"),
+    (r"\(built on Crystal #", "the version line, which names the language first and, for its licence, what the compiler is built on"),
     (r"Crystal library effects are not classified", "stale testing refusal reason for crystal compatibility mode"),
     (r"shared Crystal entrypoint for stale gates|native Crystal launcher", "the Crystal launcher (bin/crystal) a stale gate or spec must start, named as the program it runs"),
     (r"CRYSTAL_CONFIG_LIBRARY_PATH", "the other toolchain's own environment variable, which its launcher sets before running its compiler"),

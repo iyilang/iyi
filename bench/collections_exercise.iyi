@@ -784,6 +784,45 @@ copied["z"] = 26
 assert_true(table["a"] == 1 && !table.has_key?("z") && copied.size == 4, "hash: dup is a table of its own")
 with_default = Hash(String, Int32).new(7)
 assert_int(with_default.dup["missing"], 7, "hash: dup keeps the default")
+assert_int(Hash(String, Int32).new { |made, key| made[key] = key.bytesize }.dup["four"], 4, "hash: dup keeps the default's block")
+# The copy's order is the table's, with and without entries taken out, and neither side sees the other's later writes.
+wide = Hash(Int32, String).new
+100.times { |n| wide[n * 7 % 101] = n.to_s }
+wide_copy = wide.dup
+assert_true(wide_copy.size == 100 && wide_copy.keys == wide.keys && wide_copy.values == wide.values, "hash: dup keeps the pairs and their order")
+200.times { |n| wide_copy[1000 + n] = "new" }
+assert_true(wide_copy.size == 300 && wide_copy.keys.first(100) == wide.keys && wide_copy[1199] == "new" && !wide.has_key?(1000), "hash: a dup grows by itself")
+200.times { |n| wide[2000 + n] = "own" }
+assert_true(wide.size == 300 && wide_copy.size == 300 && !wide_copy.has_key?(2000), "hash: and the table without it")
+holed = {"a" => 1, "b" => 2, "c" => 3, "d" => 4}
+holed.delete("a")
+holed.delete("c")
+holed_copy = holed.dup
+assert_true(holed_copy.keys == ["b", "d"] && holed_copy.size == 2 && holed_copy.first_key == "b" && !holed_copy.has_key?("a") && holed_copy["c"]?.nil?, "hash: dup leaves out what was deleted")
+holed_copy["a"] = 5
+assert_true(holed_copy.keys == ["b", "d", "a"] && holed.keys == ["b", "d"], "hash: and takes it back at the end")
+whole_copy = {"a" => 1, "b" => 2, "c" => 3}
+from_whole = whole_copy.dup
+from_whole.delete("a")
+assert_true(from_whole.keys == ["b", "c"] && from_whole.size == 2 && whole_copy.keys == ["a", "b", "c"] && whole_copy["a"] == 1, "hash: a delete in the dup is the dup's")
+whole_copy.delete("b")
+assert_true(from_whole["b"] == 2 && !whole_copy.has_key?("b"), "hash: and one in the table the table's")
+none_copy = Hash(String, Int32).new.dup
+assert_true(none_copy.empty? && none_copy["a"]?.nil? && none_copy.keys.empty?, "hash: dup of an empty table is empty")
+none_copy["a"] = 1
+assert_str(none_copy.inspect, "{\"a\" => 1}", "hash: and it fills")
+one_copy = {"only" => [1]}.dup
+one_copy["only"] << 2
+assert_true(one_copy.size == 1 && one_copy.first_value == [1, 2] && one_copy.shift == {"only", [1, 2]} && one_copy.empty?, "hash: dup of one pair")
+walked = {1 => "a", 2 => "b", 3 => "c"}
+seen_sizes = [] of Int32
+walked.each do |key, value|
+  during = walked.dup
+  during[key + 10] = value
+  during.delete(key)
+  seen_sizes << during.size
+end
+assert_true(seen_sizes == [3, 3, 3] && walked.keys == [1, 2, 3], "hash: a dup made while the table is walked")
 cleared_default = Hash(String, Int32).new(7)
 cleared_default["a"] = 1
 cleared_default.clear

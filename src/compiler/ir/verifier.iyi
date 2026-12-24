@@ -6,6 +6,7 @@ import compiler/ir/inst::{Op, Inst, Block, CallConv, CallAux, AsmAux, IntrinsicA
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{intrinsic_accepts?, intrinsic_signature, intrinsic_name}
+import compiler/foundation/parallel::{ParallelWork, parallel_threads, run_parallel}
 
 # A rule the module breaks. `kind` names the rule, so a fixture can be refused for exactly that reason.
 pub class IrError
@@ -35,6 +36,25 @@ pub def verify_function(m : Module, f : Function) : Array(IrError)
   Verifier.new(m).run_function(f)
 end
 
+# The IR instructions that pay for a thread of the verifier: a few milliseconds of checking.
+VERIFY_SHARE = 20000_i64
+
+# The functions of a module checked on several threads. A function's rules read the module and write the errors of the
+# verifier that checks them, so each step has a verifier of its own; `errors` holds what each found, nil for a function no
+# thread finished.
+class VerifyWork < ParallelWork
+  getter errors : Array(Array(IrError)?)
+
+  def initialize(@module : Module)
+    @errors = Array(Array(IrError)?).new(@module.functions.size, nil)
+  end
+
+  def run(step : Int32, worker : Int32) : Nil
+    @errors[step] = verify_function(@module, @module.functions[step]) # verify-slot
+    nil
+  end
+end
+
 class Verifier
   def initialize(@module : Module)
     @errors = [] of IrError
@@ -50,9 +70,23 @@ class Verifier
         report("types", "the initialiser of @#{g.name} is #{init.type}, not #{g.value_type}", nil)
       end
     end
-    @module.functions.each do |f|
-      check_visibility(f.name, f.linkage, f.visibility, f)
-      check_function(f) unless f.declaration?
+    functions = @module.functions
+    weight = functions.sum { |f| f.blocks.sum { |block| block.insts.size }.to_i64 }
+    threads = parallel_threads(functions.size, weight, VERIFY_SHARE)
+    ahead : VerifyWork? = nil
+    if threads > 1
+      # The two types a rule asks the table for are made before several threads ask.
+      @types.ptr(0)
+      @types.int1
+      ahead = VerifyWork.new(@module)
+      run_parallel(ahead, functions.size, threads)
+    end
+    functions.each_with_index do |f, at|
+      if found = ahead ? ahead.errors[at] : nil
+        found.each { |error| @errors << error } # verify-order
+      else
+        run_function(f)
+      end
     end
     @errors
   end

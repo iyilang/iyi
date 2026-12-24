@@ -1,6 +1,6 @@
 module compiler/macros/methods
 
-import compiler/foundation/location::{Location}
+import compiler/foundation/location::{Location, MacroTexts}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, Visibility, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, Primitive, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Union, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
@@ -14,7 +14,7 @@ import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/nodes::{MacroNodes}
 import compiler/macros/numbers::{MacroNumbers}
 import compiler/macros/strings::{MacroStrings}
-import compiler/macros/type_facts::{LoadOrder, MacroInstanceVarFact, MacroTypeFacts}
+import compiler/macros/type_facts::{LoadOrder, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
 import std/file::{File}
 import std/text
 import std/file::{File}
@@ -98,7 +98,7 @@ pub class MacroMethods
     if at.filename == site.filename
       return 1 if at.expanded_line > site.expanded_line
       return 0 if at.expanded_line < site.expanded_line
-      return 2 if at.macro_expansion
+      return in_one_text(at, site) if at.macro_expansion
       return at.column_number > site.column_number ? 1 : 0
     end
     if order = @@load_order
@@ -106,6 +106,25 @@ pub class MacroMethods
       return placed unless placed == 2
     end
     library_file?(at.filename) ? 0 : 2
+  end
+
+  # site_order of two places on one line of the source, the one *at* written by an expansion: in the innermost text that
+  # holds both, or the calls whose texts do, the lines tell (a derive's `{% if @type.methods... %}` reads the defs the derive
+  # wrote above it, one another `{% if %}` of it wrote included). Of two texts with none around both nothing is known.
+  def self.in_one_text(at : Location, site : Location) : Int32
+    inside : Location? = site
+    while (place = inside) && place.text_index != 0
+      other : Location? = at
+      while (written = other) && written.text_index != 0
+        if written.text_index == place.text_index
+          return written.line_number > place.line_number ? 1 : 0 unless written.line_number == place.line_number
+          return written.column_number > place.column_number ? 1 : 0
+        end
+        other = MacroTexts.at(written.text_index).site
+      end
+      inside = MacroTexts.at(place.text_index).site
+    end
+    2
   end
 
   # Where a def stands against the site (site_order). A def the compiler made with the type (a class's `allocate`, a
@@ -167,10 +186,11 @@ pub class MacroMethods
     end
   end
 
-  # `flag?(name)` answers from the flag set of the target the macro is expanded
-  # for (see `MacroTargetFlags`), as the hosted `Program#has_flag?` does.
-  def self.has_flag?(flags : Array(String), name : String) : Bool
-    PlatformFlags.has_flag?(flags, name)
+  # What `flag?(name)` is in a macro (hosted interpret_flag?): the value of a flag written `-D name=value`, else whether
+  # it is set.
+  def self.flag_literal(flags : Array(String), name : String) : ASTNode
+    value = PlatformFlags.flag_value(flags, name)
+    value.is_a?(String) ? StringLiteral.new(value) : BoolLiteral.new(value)
   end
 
   def self.node_stringify(node : ASTNode) : String
@@ -389,8 +409,16 @@ pub class MacroMethods
   # that carries the caller's facts of that type.
   def self.meta_macro_var(variable : MacroInstanceVarFact) : MetaMacroVar
     meta = MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value, variable.certain)
-    meta.type_facts = variable.type_facts
+    meta.type_shape = variable.type_shape
     meta
+  end
+
+  # The type node a caller described: its name, its members where it has them, and what it knows of each.
+  def self.member_node(shape : MacroMemberNode) : TypeNode
+    node = TypeNode.new(shape.name, shape.type_args, shape.sized)
+    node.facts = shape.facts
+    node.member_facts = shape.member_facts
+    node
   end
 
   def self.keyed_annotation(carried : Array(Annotation)?, class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
@@ -614,10 +642,11 @@ pub class MacroMethods
       variable = rec.as(MetaMacroVar)
       return MacroId.new(variable.name) if method == "name"
       if method == "type"
+        if shape = variable.type_shape
+          return member_node(shape.call)
+        end
         if name = variable.type_name
-          typed = TypeNode.new(name)
-          typed.facts = variable.type_facts
-          return typed
+          return TypeNode.new(name)
         end
         return NilLiteral.new
       end
@@ -698,10 +727,7 @@ pub class MacroMethods
           if union == true && (members = known.union_members)
             nodes = [] of ASTNode
             members.each do |member|
-              node = TypeNode.new(member.name, member.type_args, member.sized)
-              node.facts = member.facts
-              node.member_facts = member.member_facts
-              nodes << node
+              nodes << member_node(member)
             end
             return ArrayLiteral.new(nodes)
           end
@@ -715,10 +741,7 @@ pub class MacroMethods
         if (known = tn.facts) && (members = known.type_var_members)
           nodes = [] of ASTNode
           members.each do |member|
-            node = TypeNode.new(member.name, member.type_args, member.sized)
-            node.facts = member.facts
-            node.member_facts = member.member_facts
-            nodes << node
+            nodes << member_node(member)
           end
           return node_list(nodes)
         end

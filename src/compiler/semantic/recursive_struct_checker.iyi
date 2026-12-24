@@ -1,5 +1,6 @@
 module compiler/semantic/recursive_struct_checker
 
+import compiler/semantic/error_sites::{raise_at_place}
 import compiler/semantic/top_level::{AliasType, ClassType, FileModule, GenericClassType, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, NamedTupleInstanceType, ProcInstanceType, TupleInstanceType, VirtualType}
@@ -8,7 +9,10 @@ import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceTyp
 # itself, directly or through a union, a tuple, another struct, a virtual struct, a module or a trait, has no size.
 # A recursive alias is held to the same rule, since what it names outside a class is laid out in place.
 pub class RecursiveStructChecker
-  property program : SemanticProgram
+  # The structs the walk is inside of, and how it got there: each step as it is written in the sentence, with the type it is
+  # at (0 for a variable), so a type met twice in a row is one step.
+  @checked : Set(UInt64) = Set(UInt64).new
+  @path : Array(Tuple(UInt64, String)) = [] of Tuple(UInt64, String)
 
   def initialize(@program : SemanticProgram)
     @checked = Set(UInt64).new
@@ -90,6 +94,13 @@ pub class RecursiveStructChecker
     elsif held_in_place?(current)
       check_instance_vars(target, current)
     end
+    nil
+  end
+
+  private def refuse(target : Type) : NoReturn
+    note = target.is_a?(AliasType) ? " (recursive aliases are structs)" : ""
+    named = target.is_a?(GenericClassInstanceType) ? target.as(GenericClassInstanceType).generic_type : target
+    raise_at_place(named.first_location, "recursive struct #{target.to_s} detected#{note}\n\n  #{@path.map { |step| step[1] }.join(" -> ")}\n\nThe struct #{target.to_s} has, either directly or indirectly,\nan instance variable whose type is, eventually, this same\nstruct. This makes it impossible to represent the struct\nin memory, because the size of this instance variable depends\non the size of this struct, which depends on the size of\nthis instance variable, causing an infinite cycle.\n\nYou should probably be using classes here, as classes\ninstance variables are always behind a pointer, which makes\nit possible to always compute a size for them.")
   end
 
   def check_members(target : Type, current : Type, members : Array(Type)) : Nil
@@ -124,6 +135,7 @@ pub class RecursiveStructChecker
       shown = type.devirtualize.to_s
       steps << (name.empty? ? "`#{shown}`" : "`#{name} : #{shown}`")
     end
-    raise("recursive struct #{target.to_s} detected#{note}\n\n  #{steps.join(" -> ")}\n\nThe struct #{target.to_s} has, either directly or indirectly,\nan instance variable whose type is, eventually, this same\nstruct. This makes it impossible to represent the struct\nin memory, because the size of this instance variable depends\non the size of this struct, which depends on the size of\nthis instance variable, causing an infinite cycle.\n\nYou should probably be using classes here, as classes\ninstance variables are always behind a pointer, which makes\nit possible to always compute a size for them.")
+    named = target.is_a?(GenericClassInstanceType) ? target.as(GenericClassInstanceType).generic_type : target
+    raise_at_place(named.first_location, "recursive struct #{target.to_s} detected#{note}\n\n  #{steps.join(" -> ")}\n\nThe struct #{target.to_s} has, either directly or indirectly,\nan instance variable whose type is, eventually, this same\nstruct. This makes it impossible to represent the struct\nin memory, because the size of this instance variable depends\non the size of this struct, which depends on the size of\nthis instance variable, causing an infinite cycle.\n\nYou should probably be using classes here, as classes\ninstance variables are always behind a pointer, which makes\nit possible to always compute a size for them.")
   end
 end

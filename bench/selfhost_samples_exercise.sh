@@ -398,6 +398,30 @@ for c_threads in 'libc_threads libc glibc-linked, its threads glibc'"'"'s' \
   fi
 done
 
+# The C compiler driver's linker writes the names of the objects it is handed in the executable, so a name made anew for
+# each link made each build of one program another file.
+check_libc_link_twice() {
+  local stage="$1" tag="$2" built="$WORK/bin/$2$EXE" turn
+  for turn in 1 2; do
+    rm -f "$built"
+    if ! "$stage" build -o "$(native_path "$built")" "$REPO_NATIVE/bench/fixtures/libc_threads.iyi" > "$WORK/$tag.build" 2>&1 || [ ! -f "$built" ]; then
+      echo "stage one did not build libc_threads: $(first_diagnostic "$WORK/$tag.build")"
+      return 2
+    fi
+    mv "$built" "$WORK/$tag.$turn"
+  done
+  cmp "$WORK/$tag.1" "$WORK/$tag.2" && return 0
+  echo 'decisive: two builds of libc_threads, linked by the C compiler, differ'
+  return 1
+}
+if [ "$HOST_ID" != linux-x86_64 ]; then
+  host_limited 'two builds linked by the C compiler: the libc link exists on x86_64 Linux only'
+elif check_libc_link_twice "$STAGE1" link-twice; then
+  echo '  same: libc_threads built twice, byte for byte'
+else
+  status=1
+fi
+
 # bench/fixtures/tls_inherited_threads.iyi: a subclass's copy of a @[ThreadLocal] class variable, made by a fully typed
 # def before the typer reaches the annotation, is thread-local as its origin is, and a subclass's own redeclaration
 # without the annotation is shared: the hosted build prints the thread-local reading (a started thread sees the copy's
@@ -531,7 +555,7 @@ mutation_regresses() {
   return 2
 }
 if ! prove_mutation 'stage-one refusal of a same sample' "$WORK/mutant/src/compiler/stage1.iyi" \
-  '  CommandExecutor.execute(result, {{ env("IYI_CONFIG_PATH") }})' \
+  '    status = CommandExecutor.execute(result, {{ env("IYI_CONFIG_PATH") }}, {{ env("IYI_CONFIG_LIBRARY_PATH") }})' \
   $'  STDERR.puts "Error: sample gate mutation"\n  1' -- mutation_regresses; then
   status=1
 fi
@@ -618,6 +642,15 @@ mutation_c_threads() {
   [ "$rc" -eq 0 ] && return 0
   return 2
 }
+mutation_libc_link_twice() {
+  local mutant="$WORK/link-twice-stage1$EXE"
+  if ! "$IYI" build -o "$(native_path "$mutant")" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/link-twice-build.log" 2>&1; then
+    echo 'mutant did not compile; this proves nothing'
+    cat "$WORK/link-twice-build.log"
+    return 2
+  fi
+  check_libc_link_twice "$mutant" mutant-link-twice
+}
 # A thread-local class variable's initialised flag declared as a plain global: the started thread finds the flag set
 # by the main thread, skips its own initialiser and reads its zero slot (3d, tls_lazy_threads).
 mutation_tls_flag_shared() {
@@ -649,6 +682,7 @@ if [ "$HOST_ID" != linux-x86_64 ]; then
   host_limited "mutation: the C subset's pthread_create leaves the thread's TLS block zero, not the image: its detector builds an x86_64 Linux program"
   host_limited "mutation: a lib's ldflags are refused at the lowering on x86_64 Linux: its detector builds an x86_64 Linux program"
   host_limited "mutation: ldflags are split at spaces only, not at tabs: its detector builds an x86_64 Linux program"
+  host_limited 'mutation: an object handed to the C compiler is named anew for each link: its detector builds an x86_64 Linux program'
   host_limited "mutation: a quote in ldflags is taken as a character: its detector builds an x86_64 Linux program"
   host_limited "mutation: libm, libc's own, makes a program that calls only the subset link libc: its detector builds an x86_64 Linux program"
   host_limited 'mutation: a thread-local class variable on x86_64 Linux is refused as on other Linux targets: its detector builds an x86_64 Linux program'
@@ -730,6 +764,12 @@ else
     '    if c == 32_u8 || c == 9_u8 || c == 10_u8 # shell-word-separators' \
     '    if c == 32_u8 # shell-word-separators' \
     -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture"; then
+    status=1
+  fi
+  if ! prove_mutation "an object handed to the C compiler is named anew for each link" "$REPO/src/compiler/native/link/libc_link.iyi" \
+    '    path = "#{dir}/iyi-link-#{k}.o" # link-object-name' \
+    '    path = File.tempfile("iyi-link-", ".o")' \
+    -- mutation_libc_link_twice; then
     status=1
   fi
   if ! prove_mutation "a quote in ldflags is taken as a character" "$REPO/src/compiler/native/link/libc_link.iyi" \

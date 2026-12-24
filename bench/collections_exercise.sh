@@ -513,6 +513,20 @@ prove_fails "dup drops the default" dup_default hash.iyi \
   'no such key "missing"' \
   '/^    copy.adopt_default(@default)$/d'
 
+# 21b. A copy that shares an array with the table, one that keeps what was
+# deleted, one without its index, and one that forgets how many it has.
+prove_fails "dup shares the table's values" dup_shares hash.iyi \
+  "hash: transform_values" \
+  '/^  protected def adopt_table/,/^  end$/s/^    @values = .*$/    @values = other.@values/'
+
+prove_fails "dup takes the deleted entries along" dup_gone hash.iyi \
+  "hash: dup leaves out what was deleted" \
+  '/^  def dup : Hash(K, V)$/,/^  end$/s/^    if @gone.address == 0_u64$/    if true/'
+
+prove_fails "dup does not count its entries" dup_count hash.iyi \
+  "hash: reject_in_place of everything empties it" \
+  '/^    @size = @used$/d'
+
 # 22. Equality that reads only the keys, and a hash that counts the order.
 prove_fails "== reads only the keys" keys_only hash.iyi \
   "hash: a different value is unequal" \

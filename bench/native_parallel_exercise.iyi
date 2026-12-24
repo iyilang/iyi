@@ -1,0 +1,261 @@
+# The driver of bench/native_parallel_exercise.sh: the phases that take a module's functions on several threads
+# (compiler/foundation/parallel, native/driver compile_ahead, ir/verifier).
+#
+#   steps COUNT THREADS     every step is run once and no two threads have one worker number; then the same with steps
+#                           that panic, whose panics stay values
+#   late ROUNDS THREADS     ROUNDS phases whose every step collects and writes over what was freed: with more threads than
+#                           the pool has workers most start after the first ones' collections, and the job must still be there
+#   threads COUNT WEIGHT SHARE   the number of threads a phase of that size takes
+#   object IN.ir OUT TIMES  the object of IN.ir, compiled TIMES times: OUT is the first, and the others must be its bytes
+#   paced IN.ir OUT TIMES   the same as a compile that optimizes makes it, whose native phase collects from a thread
+#   verify IN.ir            the rules IN.ir breaks, as the verifier lists them
+#   unwritten IN.ir         verifies the module and compiles its functions ahead, and reads every heap object reachable from
+#                           the module, the symbol table and the target's description before and after: a thread that
+#                           writes to one of them is a race with the threads that read it
+#
+# IYI_COMPILER_THREADS names the threads of the last four.
+@[Unsafe("walks the words of the heap objects under a value, to compare them with a copy of themselves")]
+module native_parallel_exercise
+
+import std/atomic
+import compiler/collector_growth::{CollectorGrowth, pace_from_here}
+import compiler/foundation/parallel::{ParallelWork, parallel_threads, run_parallel}
+import compiler/ir/parser::{parse, IrParseError}
+import compiler/ir/module::{Module}
+import compiler/ir/verifier::{verify}
+import compiler/native/driver::{compile_module, compile_ahead, symbol_table, macho_bytes}
+import compiler/native/function_values::{FunctionValues}
+import compiler/native/targets::{target_desc}
+import compiler/native/target::{TargetDesc}
+import compiler/native/obj/object::{ObjectFile, ObjFormat}
+import compiler/native/obj/elf::{write_object}
+import compiler/native/amd64/win64::{coff_bytes}
+
+def fail(message : String) : Nil
+  STDERR.puts "native_parallel: #{message}"
+  exit(1)
+end
+
+class CountedWork < ParallelWork
+  getter runs : Array(Int32)
+  getter shared : Atomic(Int32)
+
+  # *every*: each step whose number it divides panics, 0 for none.
+  def initialize(count : Int32, @threads : Int32, @every : Int32)
+    @runs = Array(Int32).new(count, 0)
+    @busy = Array(Bool).new(@threads, false)
+    @shared = Atomic(Int32).new(0)
+  end
+
+  def run(step : Int32, worker : Int32) : Nil
+    @shared.add(1) if worker < 0 || worker >= @threads || @busy[worker]
+    @busy[worker] = true
+    @runs[step] = @runs[step] + 1
+    # Long enough for another thread to be inside a step of its own.
+    text = ""
+    20.times { |k| text = text + k.to_s }
+    panics = @every > 0 && step % @every == 0
+    @busy[worker] = false
+    raise "step #{step} panics" if panics && !text.empty?
+    nil
+  end
+
+  def shared_numbers : Int32
+    @shared.get
+  end
+end
+
+def steps(count : Int32, threads : Int32) : Nil
+  work = CountedWork.new(count, threads, 0)
+  run_parallel(work, count, threads)
+  work.runs.each_with_index do |runs, step|
+    fail("step #{step} of #{count} was run #{runs} times on #{threads} threads") unless runs == 1
+  end
+  fail("#{work.shared_numbers} steps met a step of their own worker's number on #{threads} threads") unless work.shared_numbers == 0
+  # More panics than threads: every worker ends, some steps are never taken, and the caller goes on.
+  work = CountedWork.new(count, threads, 2)
+  run_parallel(work, count, threads)
+  work.runs.each_with_index do |runs, step|
+    fail("step #{step} was run #{runs} times among steps that panic") if runs > 1
+  end
+  print "steps ok\n"
+end
+
+# A phase whose steps take the memory of anything the collector does not know to be in use.
+class CollectingWork < ParallelWork
+  getter runs : Array(Int32)
+  getter kept : Array(UInt64)
+
+  def initialize(count : Int32, round : Int32)
+    @runs = Array(Int32).new(count, 0)
+    @kept = Array(UInt64).new(count) { |k| (k * 7919 + round).to_u64 }
+    @lost = Atomic(Int32).new(0)
+  end
+
+  def run(step : Int32, worker : Int32) : Nil
+    collections = 1 + step % 3
+    collections.times do
+      IyiMark.collect
+      # Of the sizes the job, its work and their lists have.
+      48.times { |k| Array(UInt64).new(1 + k % 12, 0x5a5a5a5a5a5a5a5a_u64) }
+    end
+    @lost.add(1) unless @kept[step] % 7919_u64 == @kept[0]
+    @runs[step] = @runs[step] + 1
+    nil
+  end
+
+  def lost : Int32
+    @lost.get
+  end
+end
+
+def late(rounds : Int32, threads : Int32) : Nil
+  rounds.times do |round|
+    count = threads * 2
+    work = CollectingWork.new(count, round)
+    run_parallel(work, count, threads)
+    fail("round #{round}: a step read what is not its phase's") unless work.lost == 0
+    work.runs.each_with_index { |runs, step| fail("round #{round}: step #{step} was run #{runs} times") unless runs == 1 }
+  end
+  print "late ok\n"
+end
+
+# What a compile that optimizes has allocated since its last collection when its native phase begins: more than it may
+# before the next (CollectorGrowth::PACED_LEAST), so that phase's first step collects.
+def owe_collection : Nil
+  CollectorGrowth.optimizing = true
+  pace_from_here
+  (CollectorGrowth::PACED_LEAST // 1048576_u64 + 8_u64).times { Array(UInt8).new(1048576, 1_u8) }
+end
+
+def load(path : String) : Module
+  parsed = parse(File.read(path))
+  fail("#{path}: #{parsed.to_s}") if parsed.is_a?(IrParseError)
+  parsed.as(Module)
+end
+
+def object_of(path : String, paced : Bool) : String
+  mod = load(path)
+  owe_collection if paced
+  result = compile_module(mod, mod.target.darwin?)
+  fail(result.as(String)) if result.is_a?(String)
+  obj = result.as(ObjectFile)
+  if obj.format == ObjFormat::MachO
+    String.new(macho_bytes(obj))
+  elsif obj.format == ObjFormat::Coff
+    String.new(coff_bytes(obj))
+  else
+    String.new(write_object(obj))
+  end
+end
+
+def same_objects(path : String, output : String, times : Int32, paced : Bool) : Nil
+  first = object_of(path, paced)
+  File.write(output, first)
+  (times - 1).times do |k|
+    fail("build #{k + 2} of #{path} is not the first one's bytes") unless object_of(path, paced) == first
+  end
+  print "object ok\n"
+end
+
+# The words of every heap object reachable from the ones added, as they were when they were added.
+class HeapCopy
+  getter words : Int64
+
+  def initialize
+    @bases = [] of UInt64
+    @copies = [] of Array(UInt64)
+    @seen = Hash(UInt64, Bool).new
+    @words = 0_i64
+  end
+
+  def add(address : UInt64) : Nil
+    pending = [address]
+    until pending.empty?
+      base = IyiRoots.base_of(pending.pop)
+      next if base == 0_u64 || @seen.has_key?(base)
+      @seen[base] = true
+      size = (IyiHeap.size_of(base) // 8_u64).to_i32
+      at = Pointer(UInt64).new(base)
+      copy = Array(UInt64).new(size) { |k| (at + k.to_i64).value }
+      @bases << base
+      @copies << copy
+      @words = @words + size.to_i64
+      copy.each { |word| pending << word } unless pointer_free?(base)
+    end
+  end
+
+  # Whether the collector reads no pointer in the object: what is left in the unused end of a string's chunk is none.
+  def pointer_free?(base : UInt64) : Bool
+    arena = IyiHeap.arena_of(base)
+    bits = arena == 0_u64 ? IyiHeap.read64(base - IyiHeap::HEADER) : IyiHeap.read8(IyiHeap.meta(arena, base))
+    bits & IyiHeap::ATOMIC_FLAG != 0_u64
+  end
+
+  # The first object that differs from its copy, as "object N, word K", or nil.
+  def written : String?
+    @bases.each_with_index do |base, n|
+      at = Pointer(UInt64).new(base)
+      @copies[n].each_with_index do |word, k|
+        now = (at + k.to_i64).value
+        return "object #{n}, word #{k}: #{word} became #{now}" unless now == word
+      end
+    end
+    nil
+  end
+end
+
+def unwritten(path : String) : Nil
+  mod = load(path)
+  darwin = mod.target.darwin?
+  desc = target_desc(mod, darwin)
+  fail(desc.as(String)) if desc.is_a?(String)
+  target = desc.as(TargetDesc)
+  syms = symbol_table(mod, ObjectFile.new(target.object_format, mod.target, "iyi-native"))
+  fns = mod.functions.reject { |fn| fn.declaration? }
+  # The lists an instruction makes when they are first read are its function's, which one thread compiles. A constant is
+  # no function's, so its lists are left as they are.
+  fns.each do |fn|
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        inst.args
+        inst.targets
+        inst.cases
+      end
+    end
+  end
+  # A function's values and blocks are numbered by the thread that compiles it (native/function_values, native/lower), and
+  # by their places: numbered here the same way, those writes change nothing, and one in a constant or in another
+  # function's value is seen.
+  fns.each do |fn|
+    FunctionValues.new(fn)
+    fn.blocks.each_with_index { |block, k| block.number = k }
+  end
+  # The verifier makes these two on the caller's thread, before it starts another.
+  mod.types.ptr(0)
+  mod.types.int1
+  IyiMark.growth = 100000_u64
+  before = HeapCopy.new
+  before.add(mod.object_id)
+  before.add(syms.object_id)
+  before.add(target.object_id)
+  fail("the module is not well formed") unless verify(mod).empty?
+  fail("nothing was compiled ahead") unless compile_ahead(mod, fns, syms, darwin, target)
+  if found = before.written
+    fail("a thread wrote to what the threads share: #{found}")
+  end
+  print "unwritten ok: #{before.words} words\n"
+end
+
+args = Program.args
+case args[0]
+when "steps"     then steps(args[1].to_i, args[2].to_i)
+when "threads"   then print "#{parallel_threads(args[1].to_i, args[2].to_i64, args[3].to_i64)}\n"
+when "late"      then late(args[1].to_i, args[2].to_i)
+when "object"    then same_objects(args[1], args[2], args[3].to_i, false)
+when "paced"     then same_objects(args[1], args[2], args[3].to_i, true)
+when "verify"    then verify(load(args[1])).each { |error| print "#{error.to_s}\n" }
+when "unwritten" then unwritten(args[1])
+else
+  fail("unknown command #{args[0]}")
+end

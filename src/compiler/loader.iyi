@@ -670,7 +670,10 @@ pub class Loader
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
     end
     resolve_file(cleaned_root, nil, true)
-    @ahead = nil
+    if ahead = @ahead
+      ahead.forget
+      @ahead = nil
+    end
     @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }
     resolve_finished_hooks
 

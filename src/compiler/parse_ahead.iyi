@@ -125,6 +125,10 @@ pub class AheadPiece
     nil
   end
 
+  def forget : Nil
+    @parser = nil
+  end
+
   # Whether the piece is well-formed UTF-8: its runs of bytes past ASCII are, each alone. It begins and ends with a line.
   def well_formed? : Bool
     text = @file.source
@@ -169,6 +173,7 @@ end
 
 pub class ParseAhead
   @files : Hash(String, AheadFile) = Hash(String, AheadFile).new
+  @pieces : Array(AheadPiece) = [] of AheadPiece
 
   # Whether a parse can be made beside another at all: not with one thread.
   def self.possible? : Bool
@@ -186,7 +191,16 @@ pub class ParseAhead
       pieces.sort_in_place_by { |piece| piece.start - piece.stop }
       run_parallel(ParseWork.new(pieces), pieces.size, threads)
       files.each { |file| @files[file.name] = file }
+      @pieces = pieces
     end
+  end
+
+  # Lets go of every tree, when the loader has all it takes. The threads' stacks still name the pieces, and a tree whose
+  # nodes are typed leads to the whole program: it would be kept until the threads have work again, in the native phase.
+  def forget : Nil
+    @pieces.each { |piece| piece.forget }
+    @files = Hash(String, AheadFile).new
+    nil
   end
 
   # Whether *name*, whose text the loader read as *source*, was parsed here: the text is well-formed then.

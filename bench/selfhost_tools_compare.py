@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
@@ -65,12 +66,12 @@ def left_behind(root):
             data = open(full, "rb").read() if os.path.isfile(full) else b"?"
             if shown in TREE and content(TREE[shown]) == data:
                 continue
-            if data[:4] == b"\x7fELF" or data[:4] == b"\xcf\xfa\xed\xfe" and not shown.endswith(".o") or data[:2] == b"MZ":
+            if shown.endswith((".pdb", ".dwarf")):
+                said = "<debug information>"
+            elif data[:4] == b"\x7fELF" or data[:4] == b"\xcf\xfa\xed\xfe" and not shown.endswith(".o") or data[:2] == b"MZ":
                 said = "<program>"
             elif shown.endswith((".o", ".obj", ".bc", ".ll", ".s")):
                 said = "<object>"
-            elif shown.endswith((".pdb", ".dwarf")):
-                said = "<debug information>"
             else:
                 said = data.decode("utf8", "replace")
             found.append(f"{shown} {said}")
@@ -78,8 +79,9 @@ def left_behind(root):
 
 
 def run_case(index, who, inst, case, options):
-    base = os.path.join(options.work, "w", f"{index}{who}")
-    shutil.rmtree(base, ignore_errors=True)
+    # A name of its own: Windows keeps a directory an earlier run's program was started in a while longer.
+    os.makedirs(os.path.join(options.work, "w"), exist_ok=True)
+    base = tempfile.mkdtemp(prefix=f"{index}{who}-", dir=os.path.join(options.work, "w"))
     root = os.path.join(base, "p")
     tmp = os.path.join(base, "tmp")
     cache = os.path.join(options.work, "cache" + who)

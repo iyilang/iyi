@@ -43,6 +43,7 @@ LEFT = [
     ("build a.cr", "a.cr is no .iyi file"),
     ("check a.cr", "a.cr is no .iyi file"),
     ("vet a.cr", "a.cr is no .iyi file"),
+    ("run --stdin-filename s.cr", "s.cr is no .iyi file"),
     ("build --crystal a.iyi", "--crystal"),
     ("build --emit asm a.iyi", "--emit asm"),
     ("build --ll a.iyi", "--ll"),

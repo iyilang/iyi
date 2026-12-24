@@ -227,6 +227,18 @@ prove_mutation "a macro's arguments are not counted" "$SEMANTIC/main_visitor.iyi
   '    return nil if macros.nil? || macros.empty?' \
   '    return nil' \
   -- told_the_same macro_count || status=1
+prove_mutation "a union's alternatives after the one that takes the argument are not read" "$SEMANTIC/match.iyi" \
+  '          taken[index] = whole' \
+  '          return RestrictResult.matched(piece) unless whole' \
+  -- told_the_same missing_alternative || status=1
+prove_mutation "a name nothing has is read where no argument asks for it" "$SEMANTIC/match.iyi" \
+  '          next unless CallMatch.evaluates_restriction?(ts, scope, owner || scope, alternative, member)' \
+  '' \
+  -- told_the_same accept_unread_name || status=1
+prove_mutation "a default's restriction with a missing name is no error" "$SEMANTIC/main_visitor.iyi" \
+  '        refuse(node, ArgRestriction.unbound_name(restriction, failure))' \
+  '        return val_type' \
+  -- told_the_same missing_default || status=1
 prove_mutation "a class variable's value of the wrong type is told at its declaration" "$SEMANTIC/main_visitor.iyi" \
   '    ErrorSites.at(value, "class variable' \
   '    ErrorSites.at(declared || value, "class variable' \

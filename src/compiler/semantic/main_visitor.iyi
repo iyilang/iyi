@@ -24,7 +24,7 @@ import compiler/semantic/top_level::{FileModule, VoidType}
 import compiler/semantic/top_level::{TypeParameterType}
 import compiler/semantic/top_level::{normalize_path, private_path_macro_error?}
 import compiler/semantic/top_level::{DeclarationOrder}
-import compiler/semantic/normalizer::{NormalizerProgram}
+import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
 import compiler/semantic/instance_vars::{ancestor_holders, check_class_var_ancestors, holder_label, instance_var_holder}
@@ -1015,6 +1015,16 @@ end
 # cannot be typed and goes on, so one unsupported construct costs its own nodes
 # and not the file. A node with no type is never printed as typed, so it never
 # counts as matched.
+# The expansion of a macro that is the statement at *index* of *list*, while it is typed (MainVisitor#accept_expansion).
+class MacroFrame
+  getter list : Expressions
+  getter index : Int32
+  getter expansion : Expressions
+
+  def initialize(@list : Expressions, @index : Int32, @expansion : Expressions)
+  end
+end
+
 pub class MainVisitor < TypeNodeHost
   # The passes a statement list settles its declared locals in before more of them (declared_settle_limit).
   SETTLE_PASSES = 32
@@ -1202,6 +1212,11 @@ pub class MainVisitor < TypeNodeHost
   # look at the statements after it (later_proc_uses).
   @statements : Array(ASTNode)? = nil
   @statement_index : Int32 = 0
+  # The list itself, and the node that is the statement now: a macro call, or the macro call that one expands to.
+  @statement_list : Expressions? = nil
+  @statement_node : ASTNode? = nil
+  # The expansions of statement macros being typed, each with the list and the place its macro stands at.
+  @macro_frames : Array(MacroFrame) = [] of MacroFrame
   # The instantiations whose body typing is in progress, by key (receiver, def
   # name, argument types). A key typed again is a recursive call: it takes the
   # declared return type, or is refused. Shared with a fun body's visitor.
@@ -2297,6 +2312,59 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Types *tree*, what the macro call or inline site *node* expanded to. A macro that is a statement of a list stands for
+  # that statement, and a macro it expands to in turn does too: when the expansion writes a `defer`, it takes the
+  # statement's place with the rest of the list in it, so the `defer` covers what one written there covers
+  # (hosted main_visitor.cr expand_macro, iyi_splice_macro_defers).
+  def accept_expansion(node : ASTNode, tree : ASTNode) : Nil
+    list = @statement_list
+    statement = @statement_node
+    if list.nil? || statement.nil? || statement.object_id != node.object_id
+      tree.accept(self)
+      return nil
+    end
+    unless tree.is_a?(Expressions)
+      @statement_node = tree
+      tree.accept(self)
+      return nil
+    end
+    index = @statement_index
+    if tree.expressions.any? { |exp| exp.is_a?(Defer) }
+      pull_rest(list)
+      tree.expressions.concat(take_rest(list, index))
+      list.expressions[index] = tree
+      tree.expressions = Normalizer.new(@program.normalizer).apply_defers(tree.expressions)
+    end
+    depth = @macro_frames.size
+    @macro_frames << MacroFrame.new(list, index, tree)
+    tree.accept(self)
+    @macro_frames.truncate(0, depth)
+    nil
+  end
+
+  # When *list* is itself a statement macro's expansion, what follows that statement is the rest of *list* too
+  # (hosted main_visitor.cr iyi_pull_rest).
+  def pull_rest(list : Expressions) : Nil
+    frame = @macro_frames.find { |entry| entry.expansion.object_id == list.object_id }
+    return nil if frame.nil?
+    pull_rest(frame.list)
+    list.expressions.concat(take_rest(frame.list, frame.index))
+    frame.list.expressions[frame.index] = list
+    nil
+  end
+
+  # Takes the statements after *index* out of *list*.
+  def take_rest(list : Expressions, index : Int32) : Array(ASTNode)
+    rest = [] of ASTNode
+    i = index + 1
+    while i < list.expressions.size
+      rest << list.expressions[i]
+      i = i + 1
+    end
+    rest.size.times { list.expressions.pop }
+    rest
+  end
+
   # The expansion the declarations pass made of a site written inside a top-level expression (SemanticProgram#nested_site_expansions).
   def nested_expansion(node : ASTNode) : ASTNode?
     @program.nested_site_expansions[node.object_id]?
@@ -2325,7 +2393,7 @@ pub class MainVisitor < TypeNodeHost
       @expansions[node] = expanded
     end
     scan_body_expansion(node, expanded)
-    expanded.accept(self)
+    accept_expansion(node, expanded)
     if et = child_type(expanded)
       set_type(node, et)
     end
@@ -2350,7 +2418,7 @@ pub class MainVisitor < TypeNodeHost
       @expansions[node] = expanded
     end
     scan_body_expansion(node, expanded)
-    expanded.accept(self)
+    accept_expansion(node, expanded)
     if et = child_type(expanded)
       set_type(node, et)
     end
@@ -2381,7 +2449,7 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     scan_body_expansion(node, expanded)
-    expanded.accept(self)
+    accept_expansion(node, expanded)
     if et = child_type(expanded)
       set_type(node, et)
     end
@@ -3448,7 +3516,7 @@ pub class MainVisitor < TypeNodeHost
 
   def expand_macro(node : Call) : Bool
     if exp = node.expanded
-      exp.accept(self)
+      accept_expansion(node, exp)
       if et = child_type(exp)
         set_type(node, et)
       end
@@ -3554,7 +3622,7 @@ pub class MainVisitor < TypeNodeHost
     node.expanded = expanded_ast
     MacroTrace.note(node, a_macro.as(Macro))
     InlineMacroLedger.note_def_expansion(expanded_ast) unless @current_def.nil?
-    expanded_ast.accept(self)
+    accept_expansion(node, expanded_ast)
     if et = child_type(expanded_ast)
       set_type(node, et)
     end
@@ -4757,7 +4825,17 @@ pub class MainVisitor < TypeNodeHost
     end
     names = definition.free_vars || [] of String
     answer = ArgRestriction.restrict_argument(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound)
-    return val_type if answer.error
+    if answer.error && (by_parts = CallMatch.restrict_by_parts(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound, nil))
+      answer = by_parts
+    end
+    if failure = answer.error
+      # A name nothing has fails the call its default is typed for, as an argument's restriction does.
+      return val_type if !failure.starts_with?("undefined constant ") || lookup_default_restriction?(restriction)
+      if CallMatch.evaluates_restriction?(type_node_system(@program), defining.as(ModuleType), @scope || defining, restriction, val_type)
+        refuse(node, ArgRestriction.unbound_name(restriction, failure))
+        return nil
+      end
+    end
     unless answer.type.nil?
       # Hosted binds the def's free variables the default's restriction names (AssignWithRestriction#restrict, main_visitor.cr
       # 968-972): `response : M.class = Nil` makes M Nil in the body, as a call's own argument would.
@@ -4779,6 +4857,9 @@ pub class MainVisitor < TypeNodeHost
         node.value = member.as(Path)
         return allowed_type
       end
+    elsif node.value.is_a?(NumberLiteral)
+      # Hosted casts a number to a type that is none, which leaves it as it is (check_automatic_cast given nil).
+      return val_type
     end
     refuse(node, "can't restrict #{val_type.to_s} to #{restriction}")
     nil
@@ -5873,6 +5954,11 @@ pub class MainVisitor < TypeNodeHost
       number_initializer_symbols(node)
     end
     splice_def_inline_sites(node)
+    # A `defer` an inline site of this list wrote, or a macro in an expression.
+    if node.expressions.any? { |exp| exp.is_a?(Defer) }
+      pull_rest(node)
+      node.expressions = Normalizer.new(@program.normalizer).apply_defers(node.expressions)
+    end
     if node.expressions.empty?
       set_type(node, @program.nil_type)
     else
@@ -5965,6 +6051,8 @@ pub class MainVisitor < TypeNodeHost
             enter_file_scope(exp) if @current_def.nil?
             @statements = node.expressions
             @statement_index = i
+            @statement_list = node
+            @statement_node = exp
             if i == node.expressions.size - 1
               exp.accept(self)
               last_type = child_type(exp)
@@ -5973,6 +6061,8 @@ pub class MainVisitor < TypeNodeHost
               @needs_type_filters = 0
               exp.accept(self)
               @needs_type_filters = saved_ntf
+              # A macro whose `defer` took the rest of the list into its expansion is the last statement now.
+              last_type = child_type(node.expressions[i]) if i == node.expressions.size - 1
             end
             @program.current_imports = outer_imports
             @program.current_import_defs = outer_import_defs
@@ -9607,6 +9697,18 @@ pub class MainVisitor < TypeNodeHost
             i = i + 1
             next
           end
+          if missing_name?(r, d)
+            left = CallMatch.restrict_by_parts(ts, (@program.def_owner(d) || @current_type).as(ModuleType), r, arg_t, rec_type, [] of String, free_bound, nil)
+            if left.nil? || left.type.nil?
+              e_def << di
+              e_key << keys[i]
+              e_actual << arg_t
+              e_expected << WrittenRestriction.new(@program, r.to_s)
+              e_extra << false
+            end
+            i = i + 1
+            next
+          end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
           whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
           # A metaclass hosted holds as its virtual one is not the restriction's, whatever it prints
@@ -9698,6 +9800,13 @@ pub class MainVisitor < TypeNodeHost
       arg_types_strs = args.map { |a| shown_name(type_of(a)) }
       told_overloads(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\n#{overloads_str}", OverloadsHint.new(call_node, name, rec_type, listed, args))
     end
+  end
+
+  # Whether *restriction* of *definition* writes a name nothing has: a call it did not fail is told by what is written.
+  private def missing_name?(restriction : ASTNode, definition : Def) : Bool
+    return false if restriction.is_a?(Path) || restriction.is_a?(Self)
+    found = TypeLookup.new(type_node_system(@program).instances).lookup(@program.def_owner(definition) || @current_type, restriction)
+    found.is_a?(LookupError) && found.message.starts_with?("undefined constant ")
   end
 
   # What a refusal names a restriction by that holds a free variable (hosted compute_expected_type): the type it is with the

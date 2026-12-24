@@ -29,3 +29,41 @@ end
 
 puts render(Name.new("ada"))
 each_one { |x, y| puts y }
+
+# A bound names a trait bare whose implementers answer its associated type.
+trait Held
+  type Elem
+
+  abstract def first : Elem
+end
+
+struct Ints
+  def initialize
+  end
+end
+
+impl Held for Ints
+  type Elem = Int32
+
+  def first : Int32
+    1
+  end
+end
+
+def head(x : T) : String forall T : Held
+  "held"
+end
+
+puts head(Ints.new)
+
+# A declaration written again in its own class may carry an annotation.
+annotation Tag
+end
+
+class Twice
+  @x : Int32 = 1
+  @[Tag]
+  @x : Int32 = 2
+end
+
+Twice.new

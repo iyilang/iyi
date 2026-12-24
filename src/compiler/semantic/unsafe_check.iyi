@@ -578,9 +578,15 @@ pub class UnsafeCheck < Visitor
     @places[file] = places
     earlier = @findings[file]?
     if earlier.nil? || at.line_number < earlier.line || (at.line_number == earlier.line && at.column_number < earlier.column)
-      @findings[file] = UnsafeFinding.new(at.line_number, at.column_number, what, hint)
+      @findings[file] = UnsafeFinding.new(at.line_number, at.column_number, what, hint, at, called_size(node))
     end
     nil
+  end
+
+  # Hosted underlines the name of a call the program wrote, and marks anything else at its first character.
+  private def called_size(node : ASTNode) : Int32
+    place = ErrorSites.place(node)
+    node.is_a?(Call) && place && !place.macro_expansion ? ErrorSites.name_size(node) : 0
   end
 
   # A file's path, absolute, with `/` separators and without `.` or `..` segments. A Windows

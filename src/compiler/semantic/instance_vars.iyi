@@ -2285,8 +2285,8 @@ end
 # through a module it includes (that includer's copy).
 def check_redeclared(program : SemanticProgram, owner : ModuleType, name : String, existing : MetaTypeVar, declared : Type, place : Location?) : Nil
   if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s
-    if (repeated = program.ivar_annotations_recorded(owner, name)) && !repeated.empty?
-      raise_at(repeated[0], "can't annotate #{name} in #{owner.to_s} because it was first defined in #{(existing.owner || owner).to_s}")
+    if (first = existing.owner) && first.object_id != owner.object_id && (repeated = program.ivar_annotations_recorded(owner, name)) && !repeated.empty?
+      raise_at(repeated[0], "can't annotate #{name} in #{owner.to_s} because it was first defined in #{first.to_s}")
     end
     return nil
   end

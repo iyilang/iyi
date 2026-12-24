@@ -380,7 +380,7 @@ src/std/deque.iyi 55
 src/std/derives.iyi 12
 src/std/digest.iyi 267
 src/std/dir.iyi 71
-src/std/dns.iyi 155
+src/std/dns.iyi 156
 src/std/ecdsa.iyi 152
 src/std/eiy.iyi 74
 src/std/eiy/process.iyi 18

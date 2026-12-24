@@ -385,7 +385,7 @@ src/std/digest.iyi 191
 src/std/dir.iyi 59
 src/std/dir.iyi@linux 72
 src/std/dir.iyi@windows 65
-src/std/dns.iyi 150
+src/std/dns.iyi 151
 src/std/ecdsa.iyi 119
 src/std/eiy.iyi 66
 src/std/eiy/process.iyi 1

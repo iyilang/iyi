@@ -843,7 +843,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   if receiver_node = obj
     obj_type = low.analysed.type_of?(receiver_node)
     raise "BUG: dispatched receiver has no type" if obj_type.nil?
-    runtime_type = TypeIndirection.remove_indirection(obj_type.as(Type))
+    # `Box.new(3, v)`: the instance the arguments make of the bare generic (call_receiver?).
+    runtime_type = low.analysed.call_receiver?(node) || TypeIndirection.remove_indirection(obj_type.as(Type))
   elsif context_type = low.current_context.type
     runtime_type = TypeIndirection.remove_indirection(context_type)
   end

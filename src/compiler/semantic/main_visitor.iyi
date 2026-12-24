@@ -13725,21 +13725,21 @@ pub class MainVisitor < TypeNodeHost
     return false if arms.nil?
     matches = arms.as(Array(Match))
     if matches.size > 1
-      if trait_receiver
-        # Distinct owners are receiver dispatch, not overloads of one receiver.
-        seen_owners = Set(String).new
-        matches.each do |match|
-          owner_name = match.owner.full_name
-          if seen_owners.includes?(owner_name)
-            refuse_call(node, "not ported: an argument dispatch on a trait receiver (hosted semantic/call.cr)")
-            return false
-          end
-          seen_owners.add(owner_name)
+      if infer_class_vars && (chosen = infer_constructor_receiver(node, rec_type, matches[0].definition))
+        # `Box.new(3, v)`: the constructors an argument chooses between, all of one instance, dispatch on that instance.
+        one = matches.all? do |match|
+          inferred = @program.generated_new?(match.definition) ? infer_constructor_receiver(node, rec_type, match.definition) : nil
+          !inferred.nil? && inferred.full_name == chosen.full_name
         end
-      end
-      if infer_class_vars && infer_constructor_receiver(node, rec_type, matches[0].definition)
-        refuse_call(node, node.name == "new" ? "not ported: an argument dispatch on a constructor that infers generic type variables" : "not ported: an argument dispatch on a class method that infers generic type variables")
-        return false
+        unless one
+          refuse_call(node, node.name == "new" ? "not ported: an argument dispatch on constructors that infer different type variables" : "not ported: an argument dispatch on a class method that infers generic type variables")
+          return false
+        end
+        @call_receivers[node] = chosen
+        rec_type = chosen
+        arms = receiver_dispatch_arms(node, chosen, false)
+        return false if arms.nil?
+        matches = arms.as(Array(Match))
       end
     end
     if matches.empty? && leaf_call_untyped?(node, rec_type)
@@ -14035,12 +14035,9 @@ pub class MainVisitor < TypeNodeHost
       found = lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars)
       # Hosted method_lookup.cr:516-524: a subtype's incompatible initializer
       # must not inherit a matching constructor from the virtual base.
-      if metaclass && node.name == "new" && found.empty? && subtype.is_a?(ModuleType)
-        initializers = subtype.as(ModuleType).defs["initialize"]?
-        if initializers && !initializers.empty?
-          refuse_uncovered(node, receiver.metaclass, node.name, node.args)
-          return nil
-        end
+      if metaclass && node.name == "new" && found.empty? && !own_initializers(subtype).empty?
+        refuse_call(node, virtual_new_message(node, receiver, subtypes))
+        return nil
       end
       if copies_macro_defs && found.empty?
         found = copy_macro_def_arms(node, lookup_subtype, owner, infer_class_vars, copies, base, base_matches)
@@ -14051,7 +14048,7 @@ pub class MainVisitor < TypeNodeHost
       end
       if !subtype.abstract? && !base_matches.cover_all? && !found.cover_all?
         unless virtual_superclass_covered?(subtype, base, covered)
-          refuse_uncovered(node, virtual_owner, node.name, node.args)
+          refuse_uncovered(node, lookup_subtype, node.name, node.args)
           return nil
         end
       end
@@ -14080,6 +14077,35 @@ pub class MainVisitor < TypeNodeHost
       return nil
     end
     result
+  end
+
+  # The `initialize`s of *type* or, when it writes none, of a module it includes (hosted lookup_defs_with_modules).
+  def own_initializers(type : Type) : Array(Def)
+    declaring = super_declaring(type)
+    return [] of Def if declaring.nil?
+    written = declaring.defs["initialize"]?
+    return written if written && !written.empty?
+    parents = type.is_a?(GenericInstanceType) ? type.as(GenericInstanceType).parents : declaring.parents
+    parents.each do |parent|
+      next if parent.is_a?(NonGenericClassType) || parent.is_a?(GenericClassInstanceType)
+      included = own_initializers(parent)
+      return included unless included.empty?
+    end
+    [] of Def
+  end
+
+  # What hosted says of a `new` on `A+.class` that one of the classes cannot take
+  # (raise_matches_not_found_for_virtual_metaclass_new, call_error.cr 2052-2062).
+  private def virtual_new_message(node : Call, receiver : VirtualType, subtypes : Array(Type)) : String
+    ([receiver.base_type] of Type).concat(subtypes).each do |type|
+      counts = [] of String
+      own_initializers(type).each do |definition|
+        count = definition.args.size.to_s
+        counts << count unless definition.args.size == node.args.size || counts.includes?(count)
+      end
+      return "wrong number of arguments for '#{type.to_s}#initialize' (given #{node.args.size}, expected #{counts.join(", ")})" unless counts.empty?
+    end
+    "undefined method 'new' for #{receiver.metaclass.to_s}"
   end
 
   # The arms of *node* on *subtype* through its parents, each def copied with the
@@ -14993,16 +15019,10 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Whether *inst* is a class instance type a metaclass owner's `super` may walk from (a struct's, an enum's or
-  # a module's metaclass keeps the refusal by name in super_target_def).
+  # Whether *inst* is a type a metaclass owner's `super` may walk from (a module's metaclass keeps the refusal by name in
+  # super_target_def).
   def super_meta_instance?(inst : Type) : Bool
-    return !inst.as(NonGenericClassType).struct? if inst.is_a?(NonGenericClassType)
-    if inst.is_a?(GenericClassInstanceType)
-      generic = inst.as(GenericClassInstanceType).generic_type
-      return generic.is_a?(GenericClassType) && !generic.as(GenericClassType).struct?
-    end
-    return !inst.as(GenericClassType).struct? if inst.is_a?(GenericClassType)
-    false
+    inst.is_a?(NonGenericClassType) || inst.is_a?(GenericClassInstanceType) || inst.is_a?(GenericClassType) || inst.is_a?(EnumType)
   end
 
   def super_target_def(node : Call) : Def?
@@ -15044,7 +15064,7 @@ pub class MainVisitor < TypeNodeHost
     # included (the instance is the scope); a module, or a generic class, walks the scope's ancestors that come after it.
     self_base = scope.is_a?(VirtualType) ? scope.as(VirtualType).base_type : scope
     walk_scope = false
-    if owner.is_a?(NonGenericClassType) || owner.is_a?(GenericClassInstanceType)
+    if owner.is_a?(NonGenericClassType) || owner.is_a?(GenericClassInstanceType) || owner.is_a?(EnumType)
       walk_scope = false
     elsif owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType) || (owner.is_a?(NonGenericModuleType) && !owner.is_a?(SemanticProgram) && !owner.is_a?(FileModule) && !owner.is_a?(LibType))
       walk_scope = true
@@ -15059,7 +15079,7 @@ pub class MainVisitor < TypeNodeHost
     elsif self_base.is_a?(MetaclassType)
       self_ok = super_meta_instance?(self_base.as(MetaclassType).instance_type)
     else
-      self_ok = self_base.is_a?(NonGenericClassType) || self_base.is_a?(GenericClassInstanceType)
+      self_ok = self_base.is_a?(NonGenericClassType) || self_base.is_a?(GenericClassInstanceType) || self_base.is_a?(EnumType)
     end
     unless self_ok
       return refuse_call(node, "not ported: super with the self #{scope.full_name} (hosted call.cr lookup_super_matches: only a class self is ported)")

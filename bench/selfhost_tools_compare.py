@@ -92,7 +92,7 @@ def run_case(index, who, inst, case, options):
         text = re.sub(r"\binst[A-Z]\b", "inst", text)
         # The other toolchain's library, a directory the port has no program for.
         text = text.replace("<INST>/bin/../share/iyi/crystal:", "")
-        text = re.sub(r"iyi-(run|test|check)-[\w.-]+", r"iyi-\1-X", text)
+        text = re.sub(r"iyi-(run|test|check|doctor)-[\w.-]+", r"iyi-\1-X", text)
         text = re.sub(r"\d+(\.\d+)?(ms|s)\b", "Ns", text)
         text = re.sub(r"\d\d:\d\d:\d\d\.\d+", "TIME", text)
         text = re.sub(r'"seconds":[\d.]+', '"seconds":N', text)

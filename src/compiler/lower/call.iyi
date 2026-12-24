@@ -1063,7 +1063,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         unless passed.type.pointer?
           pending_visit_node("an indirectly passed #{params[i].full_name} argument held as a value, not in memory (hosted call.cr: codegen_dispatch)")
         end
-      elsif passed_by_value?(params[i]) && passed.type.pointer? && primitive_name(arm.definition.body) != "pointer_set"
+      elsif passed_by_value?(params[i]) && passed.type.pointer?
         passed = to_rhs(low, passed, params[i])
       end
       arm_values << passed

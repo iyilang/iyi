@@ -24,7 +24,7 @@ def outer(n : Int32) : Int32
       consume(-> { deep })
     }
   end
-  while (tested = 3) == 3
+  while tested = 3
     consume(-> { tested })
   end
   consume(-> { n })

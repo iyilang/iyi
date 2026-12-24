@@ -1209,6 +1209,116 @@ EOF
   step "a panic resolver hook formats frames when installed"
 fi
 
+# ── 12a. a program asks to be told of its panics: `IyiPanic.hook` hears
+#       the message and the site after the report and before the defers,
+#       once for a task that dies; its own panic is printed, does not call
+#       it again, and leaves the defers and the task's message ───────────
+cat > "$work/told.iyi" <<'EOF'
+IyiPanic.hook = ->(panic : IyiPanic::Report) {
+  puts "told #{panic.message} at #{panic.file.ends_with?("told.iyi") ? "told.iyi" : "the library"}:#{panic.line > 0}"
+  raise "the hook broke" if panic.message == "break the hook"
+}
+
+def boom(message : String) : Int32
+  defer puts "defer ran after #{message}"
+  defer begin
+    raise "the defer broke" if message == "break the defer"
+  end
+  raise message if message != ""
+  1
+end
+
+def value_of(message : String) : Nil
+  group do |g|
+    task = g.spawn { boom(message) }
+    answer = task.value
+    puts "caught #{answer.message}" if answer.is_a?(Panicked)
+  end
+end
+
+value_of("one")
+value_of("break the hook")
+value_of("break the defer")
+value_of("two")
+group do |g|
+  task = g.spawn { [1][5] }
+  puts "caught the index" if task.value.is_a?(Panicked)
+end
+defer puts "main's defer ran"
+boom("last")
+EOF
+cat > "$work/told.want" <<'EOF'
+told one at told.iyi:true
+defer ran after one
+caught one
+told break the hook at told.iyi:true
+defer ran after break the hook
+caught break the hook
+told break the defer at told.iyi:true
+defer ran after break the defer
+caught the defer broke
+told two at told.iyi:true
+defer ran after two
+caught two
+told index 5 out of range for 1 elements at the library:true
+caught the index
+told last at told.iyi:true
+defer ran after last
+main's defer ran
+EOF
+told() { # binary -> 0 when the hook heard what it should, when it should
+  set +e
+  "$1" > "$work/told.out" 2> "$work/told.err"
+  code=$?
+  set -e
+  [ "$code" = 1 ] && tr -d '\r' < "$work/told.out" | cmp -s - "$work/told.want" &&
+    [ "$(grep -c '^iyi: panic: the hook broke' "$work/told.err")" = 1 ]
+}
+"$IYI" build -o "$work/told" "$work/told.iyi" > "$work/told.log" 2>&1 ||
+  fail "the program with a panic hook did not build: $(tail -5 "$work/told.log")"
+told "$work/told" || fail "the hook did not hear what it should (exit $code): $(cat "$work/told.out" "$work/told.err")"
+# The proof: a copy that takes the hook's own panic for the task's.
+mkdir -p "$work/untold/iyi"
+cp src/iyi/*.iyi "$work/untold/iyi/"
+awk '/^    told = fiber\.hooking$/ { print "    told = false"; n++; next } { print } END { exit n != 1 }' \
+  src/iyi/concurrency.iyi > "$work/untold/iyi/concurrency.iyi" || fail "the hook's guard is not where the copy takes it out"
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) path="$(cygpath -m "$work/untold");$(cygpath -m "$PWD/src")" ;;
+  *) path="$work/untold:$PWD/src" ;;
+esac
+IYI_PATH="$path" "$IYI" build -o "$work/told_copy" "$work/told.iyi" > "$work/told.log" 2>&1 ||
+  fail "the copy without the hook's guard did not build: $(tail -5 "$work/told.log")"
+! told "$work/told_copy" || fail "a hook's panic taken for the task's was not caught"
+step "a panic hook hears each dying task once, before its defers, and its own panic changes nothing"
+# A panic may come from any thread, so the hook's call reaches every proc
+# of its type: that type is the hook's own, and a program's proc of the
+# same three values writes module state beside a parallel task as it did.
+cat > "$work/unrelated.iyi" <<'EOF'
+module reach
+
+SEEN = [] of String
+
+def note(a : String, b : String, n : Int32) : Nil
+  SEEN << a
+end
+
+def work(n : Int32) : Int32
+  raise "bad" if n > 5
+  n
+end
+
+cb = ->(a : String, b : String, n : Int32) { note(a, b, n) }
+cb.call("a", "b", 1)
+group do |g|
+  t = g.spawn(unit: :new) { work(1) }
+  puts t.value.is_a?(Panicked)
+end
+puts SEEN.size
+EOF
+run "$work/unrelated.iyi"
+[ "$code" = 0 ] || fail "a proc no hook has was taken for one: $out"
+step "a proc of a message, a file and a line is not the hook's"
+
 # ── 12. cast failure and closure-to-C panics call runtime raise funs ───────
 cat > "$work/cast_generic.iyi" <<'EOF'
 class Box(T)

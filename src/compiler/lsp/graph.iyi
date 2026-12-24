@@ -74,14 +74,6 @@ pub abstract class GraphWalk < Visitor
   def owner_of(definition : Def) : ModuleType?
     @typed.prog.def_owner(definition) || ((made_of = definition.origin) ? @typed.prog.def_owner(made_of) : nil)
   end
-
-  # A `new` the compiler made of an `initialize`, whose place it has.
-  def made_new?(definition : Def) : Bool
-    return false unless definition.name == "new"
-    prog = @typed.prog
-    written = definition.origin || definition
-    prog.typing_new?(written) || prog.generated_new?(written) || prog.typing_new?(definition) || prog.generated_new?(definition)
-  end
 end
 
 pub class ReferenceGraph < GraphWalk
@@ -140,7 +132,7 @@ pub class ReferenceGraph < GraphWalk
     return true if place.nil?
     named = node.name_location || place
     if @collecting
-      keep(@declarations, named, node.name.size) if key?(node) && !made_new?(node)
+      keep(@declarations, named, node.name.size) if key?(node) && !@typed.prog.made_new?(node)
     elsif @seeds.includes?(key_of(node, place)) || on_name?(named, node.name.size)
       adopt(node)
     end
@@ -196,7 +188,7 @@ pub class ReferenceGraph < GraphWalk
     @adopted << node if @keys.add(key_of(node, place))
     @names.add(node.name)
     @files.add(SourcePlace.file(place))
-    if made_new?(node)
+    if @typed.prog.made_new?(node)
       @unrenameable = "#{node.name} is made from initialize and has no declaration of its own to rename" if @unrenameable.nil?
     elsif place.macro_text
       @unrenameable = "#{node.name} is written by a macro, and the rename would leave the macro's argument behind" if @unrenameable.nil?

@@ -24,7 +24,7 @@ end
 
 pub class FileAnswers
   # What a client is sent of the workspace's symbols, and how many files are read for them.
-  SYMBOLS = 400
+  SYMBOLS =  400
   FILES   = 2000
 
   @sent : Hash(String, SentColors) = Hash(String, SentColors).new

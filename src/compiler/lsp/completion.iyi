@@ -86,13 +86,13 @@ pub class Completion
       named = text_of(chars, from, start - 2)
       named = named[2, named.bytesize - 2] if named.starts_with?("::")
       return "null" if named.empty?
-      found = members(at, named, from + 1)
+      found = offered(at, ->(typed : TypedProgram) { members(typed, at, named, from + 1) })
     elsif before.ends_with?(".")
       from = Completion.expression_start(chars, start - 1)
       receiver = text_of(chars, from, start - 1)
       return "null" if receiver.empty?
       if receiver.chars.all? { |char| WireText.name_char?(char) || char == '@' }
-        found = methods_of_name(at, receiver, from + 1)
+        found = offered(at, ->(typed : TypedProgram) { methods_of_name(typed, at, receiver, from + 1) })
       else
         # An expression is typed where it is written, in the buffer without the `.` and what follows it.
         lines = at.lines.dup
@@ -101,7 +101,7 @@ pub class Completion
       end
     else
       bare = true
-      found = names_in_scope(at, start + 1)
+      found = offered(at, ->(typed : TypedProgram) { names_in_scope(typed, at, start + 1) })
     end
     kept = [] of Offer
     found.each do |offer|
@@ -204,10 +204,19 @@ pub class Completion
     unit
   end
 
-  private def names_in_scope(at : Pointed, column : Int32) : Array(Offer)
-    found = [] of Offer
+  # What *made* finds in the last program of the buffer while the buffer's own is still to be made, or in that one when it
+  # finds nothing.
+  private def offered(at : Pointed, made : TypedProgram -> Array(Offer)) : Array(Offer)
+    if typed = @programs.ready(at.path, at.text)
+      found = made.call(typed)
+      return found unless found.empty?
+    end
     typed = @programs.answering(at.path, at.text)
-    return found if typed.nil?
+    typed ? made.call(typed) : [] of Offer
+  end
+
+  private def names_in_scope(typed : TypedProgram, at : Pointed, column : Int32) : Array(Offer)
+    found = [] of Offer
     names = scope(typed, at.path, at.line, column)
     names.each do |name, type|
       # The scope keeps a call under its text, which is no name.
@@ -224,9 +233,8 @@ pub class Completion
     unit ? unit.metaclass : nil
   end
 
-  private def methods_of_name(at : Pointed, receiver : String, column : Int32) : Array(Offer)
-    typed = @programs.answering(at.path, at.text)
-    type = typed ? scope(typed, at.path, at.line, column)[receiver]? : nil
+  private def methods_of_name(typed : TypedProgram, at : Pointed, receiver : String, column : Int32) : Array(Offer)
+    type = scope(typed, at.path, at.line, column)[receiver]?
     type ? methods(type, METHOD, false) : [] of Offer
   end
 
@@ -286,10 +294,8 @@ pub class Completion
   end
 
   # What can follow `Name::`: its types and constants. A function cannot.
-  private def members(at : Pointed, written : String, column : Int32) : Array(Offer)
+  private def members(typed : TypedProgram, at : Pointed, written : String, column : Int32) : Array(Offer)
     found = [] of Offer
-    typed = @programs.answering(at.path, at.text)
-    return found if typed.nil?
     owner = named_type(typed, at, scope(typed, at.path, at.line, column), written)
     return found unless owner.is_a?(NamedType)
     owner.types.each do |name, member|
@@ -309,7 +315,7 @@ pub class Completion
     when 11 then 8
     when 10 then 13
     when 23 then 22
-    when 2  then 9
+    when  2 then 9
     else         7
     end
   end
@@ -400,8 +406,15 @@ pub class Completion
     at = Pointed.new(asked, @workspace)
     call = OpenCall.before(at.lines, at.line - 1, at.column - 1)
     return "null" if call.nil?
+    if typed = @programs.ready(at.path, at.text)
+      found = signatures_of(typed, at, call)
+      return found unless found == "null"
+    end
     typed = @programs.answering(at.path, at.text)
-    return "null" if typed.nil?
+    typed ? signatures_of(typed, at, call) : "null"
+  end
+
+  private def signatures_of(typed : TypedProgram, at : Pointed, call : OpenCall) : String
     names = scope(typed, at.path, at.line, at.column)
     defs = [] of Def
     if receiver = call.receiver

@@ -79,6 +79,10 @@ pub class MacroMethods
     @@defaulted_public
   end
 
+  def self.forget_defaulted : Nil
+    @@defaulted_public = Set(UInt64).new
+  end
+
   # The order the program's files are read in (hosted loads a file where its require or import is written), set by the
   # program the macros read the types of.
   @@load_order : LoadOrder? = nil

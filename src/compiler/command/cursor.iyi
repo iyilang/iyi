@@ -251,7 +251,7 @@ pub class ContextTool < CursorTool
     first = definition.location
     last = definition.end_location
     return if first.nil? || last.nil? || first.filename != last.filename || !@cursor.inside?(definition)
-    return if @typed.prog.typing_new?(definition)
+    return if @typed.prog.made_new?(definition)
     @context = Hash(String, Type).new
     if owner.is_a?(GenericInstanceType)
       owner.type_vars.each { |name, type| add(name, type) }

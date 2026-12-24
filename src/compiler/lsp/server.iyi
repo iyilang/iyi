@@ -10,6 +10,7 @@ module compiler/lsp/server
 import compiler/command/analysis::{Analysis}
 import compiler/command/diagnostic::{Diagnostic}
 import compiler/command/driver::{CommandDriver, CompilerOptions}
+import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/suggestions::{Suggestions}
 import compiler/lsp/completion::{Completion}
 import compiler/lsp/edits::{Edits}
@@ -28,6 +29,7 @@ import std/dir::{Dir}
 import std/file::{File}
 import std/json::{Any, JSON}
 import std/process::{Process}
+import std/time::{Span, Time}
 
 pub class LspServer
   @workspace : Workspace = Workspace.new
@@ -45,6 +47,11 @@ pub class LspServer
   @cancelled : Set(String) = Set(String).new
   # The id of the request being answered.
   @answering : String? = nil
+  # The buffers whose verdict is still to be told, by uri: it is made when nothing waits, or for the first question it is
+  # needed for.
+  @owed : Array(String) = [] of String
+  # Since when the client has waited for a verdict.
+  @waited : Span? = nil
   @ended : Bool = false
   @initialized : Bool = false
   @shut_down : Bool = false
@@ -92,14 +99,20 @@ pub class LspServer
 
   private def serve : Int32
     while true
+      drain
       if @inbox.empty?
+        if uri = @owed.first?
+          settle(uri, true)
+          @workspace.forget_lines
+          @programs.forget_stamps
+          next
+        end
         return 0 if @ended
         first = @arrivals.receive
         return 0 unless first.is_a?(Arrival)
         take(first)
+        next
       end
-      drain
-      next if @inbox.empty?
       message = @inbox.shift
       method = text_in(message, "method")
       return @shut_down ? 0 : 1 if method == "exit"
@@ -112,6 +125,8 @@ pub class LspServer
 
   # What has arrived, without waiting for more.
   private def drain : Nil
+    # The reader runs in this unit, and reads when it is given a turn.
+    sleep(0)
     waiting = true
     while waiting
       select
@@ -133,7 +148,7 @@ pub class LspServer
       Wire.send(arrival.text)
       return
     end
-    message = JSON.parse?(arrival.text)
+    message = JSON.parse?(arrival.text) || JSON.parse?(WireText.mended(arrival.text))
     if message.nil?
       Wire.send(Wire.error("null", WireRefusal::PARSE, "parse error: the frame's body is not JSON"))
     elsif message.as_h?.nil?
@@ -181,7 +196,9 @@ pub class LspServer
       Wire.send(Wire.error(id, WireRefusal::NOT_INITIALIZED, "the server is not initialized: `initialize` comes first")) if id
       return
     end
+    @owed.dup.each { |uri| settle(uri, false) } if id && LspServer.needs_verdict?(method)
     WireRefusal.reset
+    CompileStop.watch(id ? -> { cancelled? } : nil)
     @answering = id
     asked = Asked.new(method, params)
     result = ""
@@ -195,7 +212,14 @@ pub class LspServer
       end
       nil
     end
+    stopped = CompileStop.met?
+    CompileStop.watch(nil)
     return if id.nil?
+    if stopped
+      @cancelled.delete(id)
+      Wire.send(Wire.error(id, WireRefusal::CANCELLED, "the client cancelled the request"))
+      return
+    end
     # A verb's answer comes when it is done.
     if ended
       Wire.send(Wire.error(id, WireRefusal.code, ended))
@@ -216,43 +240,38 @@ pub class LspServer
       told = asked.field("textDocument")
       version = told["version"]?
       document = @workspace.open(asked.text("uri", told), asked.text("text", told), (version ? version.as_i64? : nil) || 0_i64)
-      publish(document)
+      owe(document)
     when "textDocument/didChange"
       change(asked)
     when "textDocument/didSave"
       if document = @workspace.documents[asked.uri]?
-        publish(document)
+        owe(document)
       end
     when "textDocument/didClose"
       if document = @workspace.documents[asked.uri]?
         @workspace.close(document.uri)
+        @owed.delete(document.uri)
         @files.close(document.uri)
         @programs.close(document.path) if @workspace.document_at(document.path).nil?
       end
     when "workspace/didChangeWatchedFiles"
       # A buffer whose verdict read a file that changed, or looked for one that is there now, has another.
       @workspace.documents.values.each do |document|
-        publish(document) if @programs.kept(document.path, document.text).nil?
+        owe(document) if @programs.kept(document.path, document.text).nil?
       end
     end
   end
 
-  # The changes of one notification, and those of the ones that arrived behind it for the same buffer: one verdict.
+  private def owe(document : OpenDocument) : Nil
+    @owed << document.uri unless @owed.includes?(document.uri)
+    @waited = Time.monotonic if @waited.nil?
+  end
+
   private def change(asked : Asked) : Nil
     uri = asked.uri
-    document = @workspace.documents[uri]?
-    return if document.nil?
-    version = apply(document, asked.params, document.version + 1_i64)
-    while following = @inbox.first?
-      break unless text_in(following, "method") == "textDocument/didChange"
-      params = following["params"]?
-      told = params ? params["textDocument"]? : nil
-      break unless told && text_in(told, "uri") == uri
-      @inbox.shift
-      version = apply(document, params, version)
-    end
-    document.version = version
-    publish(document)
+    document = @workspace.documents[uri]? || @workspace.open(uri, "", 0_i64)
+    document.version = apply(document, asked.params, document.version + 1_i64)
+    owe(document)
   end
 
   # Makes the changes of *params* in *document*, and answers the version they make it.
@@ -276,12 +295,83 @@ pub class LspServer
               "{\"id\":\"iyi/watched-files\",\"method\":\"workspace/didChangeWatchedFiles\",\"registerOptions\":{\"watchers\":#{Wire.list(patterns)}}}]}}")
   end
 
+  # How long a client that types on is left without a verdict: a compile is not given up after that.
+  PATIENCE = Span.seconds(8_i64)
+  # How long after a compile began a question that does not need it ends it: an editor asks for the colours of a change
+  # right after it.
+  SOON = Span.seconds(1_i64)
+
+  private def superseded?(uri : String) : Bool
+    drain
+    @inbox.any? do |queued|
+      method = text_in(queued, "method")
+      next true if method == "shutdown" || method == "exit"
+      next false unless method == "textDocument/didChange" || method == "textDocument/didClose"
+      params = queued["params"]?
+      told = params ? params["textDocument"]? : nil
+      told ? text_in(told, "uri") == uri : false
+    end
+  end
+
+  # Whether a request that waits is answered off the text, soon after the compile *began*, or from the program *document*
+  # had.
+  private def outrun?(document : OpenDocument, began : Span) : Bool
+    @inbox.any? do |queued|
+      method = text_in(queued, "method") || ""
+      next false if queued["id"]?.nil? || method.empty?
+      next Time.monotonic - began < SOON if LspServer.off_text?(method)
+      LspServer.typed_on?(method) && !@programs.ready(document.path, document.text).nil?
+    end
+  end
+
+  # What a file's text alone answers.
+  def self.off_text?(method : String) : Bool
+    case method
+    when "textDocument/documentSymbol", "textDocument/foldingRange", "textDocument/semanticTokens/full", "textDocument/semanticTokens/full/delta",
+         "textDocument/selectionRange", "textDocument/codeLens", "textDocument/formatting"
+      true
+    else
+      false
+    end
+  end
+
+  # What is asked while a person types.
+  def self.typed_on?(method : String) : Bool
+    method == "textDocument/completion" || method == "textDocument/signatureHelp"
+  end
+
+  def self.needs_verdict?(method : String) : Bool
+    !off_text?(method) && !typed_on?(method) && method != "initialize" && method != "shutdown"
+  end
+
+  private def cancelled? : Bool
+    drain
+    id = @answering
+    id ? @cancelled.includes?(id) : false
+  end
+
   # -- diagnostics -----------------------------------------------------------------------------------------------------
 
-  private def publish(document : OpenDocument) : Nil
-    verdict = @programs.verdict(document.path, document.text)
-    Wire.send(Wire.notice("textDocument/publishDiagnostics",
-      "{\"uri\":#{Wire.quoted(document.uri)},\"version\":#{document.version},\"diagnostics\":#{diagnostics(verdict)}}"))
+  # Tells what a compile of the buffer *uri* says. The compile is given up when the buffer changes meanwhile, and, made while
+  # nothing waited (*idle*), when a question arrives that can be answered without it; it is made again after.
+  private def settle(uri : String, idle : Bool) : Nil
+    document = @workspace.documents[uri]?
+    return if document.nil?
+    began = Time.monotonic
+    waited = @waited || began
+    CompileStop.watch(-> { Time.monotonic - waited < PATIENCE && (superseded?(uri) || (idle && outrun?(document, began))) })
+    ended = ModErrors.caught do
+      verdict = @programs.verdict(document.path, document.text)
+      unless CompileStop.met?
+        @owed.delete(uri)
+        @waited = nil if @owed.empty?
+        Wire.send(Wire.notice("textDocument/publishDiagnostics",
+          "{\"uri\":#{Wire.quoted(document.uri)},\"version\":#{document.version},\"diagnostics\":#{diagnostics(verdict)}}"))
+      end
+      nil
+    end
+    @owed.delete(uri) if ended
+    CompileStop.watch(nil)
   end
 
   private def diagnostics(verdict : Verdict) : String
@@ -318,6 +408,23 @@ pub class LspServer
     "{\"resultId\":\"#{verdict.id}\",\"kind\":\"full\",\"items\":#{diagnostics(verdict)}}"
   end
 
+  # Whether something else waits for its answer.
+  private def others_wait? : Bool
+    @inbox.any? { |queued| text_in(queued, "method") != "workspace/diagnostic" }
+  end
+
+  # Whether the pull *id* ends here, and then says so to the client.
+  private def pull_stopped?(id : String) : Bool
+    if cancelled?
+      @cancelled.delete(id)
+      Wire.send(Wire.error(id, WireRefusal::CANCELLED, "the client cancelled the request"))
+      return true
+    end
+    return false unless others_wait?
+    Wire.send(Wire.error(id, WireRefusal::RETRIGGER, "the server stopped the workspace pull to answer what was waiting", "{\"retriggerRequest\":true}"))
+    true
+  end
+
   # Every file of the workspace, the buffers first, at most 200. The walk stops for a request that waits, and the client
   # asks again: the verdicts made so far are kept.
   private def pull_all(asked : Asked, id : String) : String
@@ -330,17 +437,12 @@ pub class LspServer
       uri = @workspace.uri_of(entry[0])
       verdict = @programs.kept(entry[0], entry[1])
       if verdict.nil?
-        drain
-        if @cancelled.includes?(id)
-          @cancelled.delete(id)
-          Wire.send(Wire.error(id, WireRefusal::CANCELLED, "the client cancelled the request"))
-          return ""
-        end
-        if @inbox.any? { |queued| text_in(queued, "method") != "workspace/diagnostic" }
-          Wire.send(Wire.error(id, WireRefusal::RETRIGGER, "the server stopped the workspace pull to answer what was waiting", "{\"retriggerRequest\":true}"))
-          return ""
-        end
+        return "" if pull_stopped?(id)
+        CompileStop.watch(-> { cancelled? || others_wait? })
         verdict = @programs.verdict(entry[0], entry[1])
+        stopped = CompileStop.met?
+        CompileStop.watch(nil)
+        return "" if stopped && pull_stopped?(id)
       end
       text = "{\"uri\":#{Wire.quoted(uri)},\"version\":null,\"resultId\":\"#{verdict.id}\","
       items << (before[uri]? == verdict.id ? "#{text}\"kind\":\"unchanged\"}" : "#{text}\"kind\":\"full\",\"items\":#{diagnostics(verdict)}}")
@@ -358,6 +460,7 @@ pub class LspServer
       begin_session(asked)
     when "shutdown"
       @shut_down = true
+      @owed = [] of String
       "null"
     when "textDocument/diagnostic"
       pulled(asked)

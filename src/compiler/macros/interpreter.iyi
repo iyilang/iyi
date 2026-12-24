@@ -109,6 +109,7 @@ pub class MacroInterpreter
     return if @@quiet
     ended ? puts(text) : print(text)
   end
+
   # The program whose counter names the `%var`s an expansion makes. Nil: this interpreter counts its own.
   property temp_names : NormalizerProgram? = nil
   # The file the expanding macro was written in: its definition's file, or for

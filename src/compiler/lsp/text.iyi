@@ -6,6 +6,41 @@ module compiler/lsp/text
 import std/json::{Any}
 
 pub class WireText
+  # A frame's body with half of a surrogate pair, `\ud83d` alone, as U+FFFD: an editor's buffer can hold one, and JSON
+  # may write it, but no text can. The two are as wide, so the columns after it stand.
+  def self.mended(body : String) : String
+    return body unless body.includes?("\\u")
+    String.build do |io|
+      from = 0
+      at = 0
+      while at < body.bytesize
+        if body.byte_at(at) != 92_u8
+          at += 1
+          next
+        end
+        unit = escaped_unit(body, at)
+        if unit.nil?
+          at += 2
+        elsif unit < 0xD800 || unit > 0xDFFF
+          at += 6
+        elsif unit <= 0xDBFF && (low = escaped_unit(body, at + 6)) && low >= 0xDC00 && low <= 0xDFFF
+          at += 12
+        else
+          io << body[from, at - from] << "\\ufffd"
+          at += 6
+          from = at
+        end
+      end
+      io << body[from, body.bytesize - from]
+    end
+  end
+
+  # The UTF-16 unit of the `\uXXXX` at *at*, or nil when there is none.
+  private def self.escaped_unit(body : String, at : Int32) : Int32?
+    return nil if at + 6 > body.bytesize || body.byte_at(at) != 92_u8 || body.byte_at(at + 1) != 117_u8
+    body[at + 2, 4].to_i?(16)
+  end
+
   # The bytes of the character that starts with *byte*.
   def self.width(byte : UInt8) : Int32
     return 1 if byte < 0xC0_u8

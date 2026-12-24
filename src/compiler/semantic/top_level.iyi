@@ -4562,6 +4562,10 @@ end
 pub class Deprecated
   @@marks = Hash(String, Annotation).new
 
+  def self.reset : Nil
+    @@marks = Hash(String, Annotation).new
+  end
+
   def self.any? : Bool
     !@@marks.empty?
   end
@@ -5556,6 +5560,13 @@ pub class SemanticProgram < NonGenericModuleType
 
   def typing_new?(definition : Def) : Bool
     @typing_news.includes?(definition.node_id)
+  end
+
+  # Whether *definition* is a `new` the compiler made of an `initialize`, whose place it has, or an instance of one.
+  def made_new?(definition : Def) : Bool
+    return false unless definition.name == "new"
+    written = definition.origin || definition
+    typing_new?(written) || generated_new?(written) || typing_new?(definition) || generated_new?(definition)
   end
 
   def record_generated_initialize(definition : Def) : Nil

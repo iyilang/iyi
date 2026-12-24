@@ -13,7 +13,7 @@ module compiler/compiler
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
-import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, dir_of, normalize_path, finished_scope_node}
+import compiler/semantic/top_level::{Deprecated, LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger, SiteTrees}
 import compiler/semantic/closured_hints::{ClosuredHints}
@@ -242,7 +242,7 @@ pub class Compiler
       @closured_runs += 1
       @late_runs += 1
       # The run before is garbage: collected here, its memory holds the next one instead of standing beside it.
-      forget_typed_program
+      Compiler.forget_typed_program
       clear_dead_stack
       collect_garbage
       # The collection left addresses of its own in the zeroed stack. The frame of compile_once is laid over them, and in a
@@ -394,13 +394,17 @@ pub class Compiler
     made
   end
 
-  # Drops what the process keeps of the last run's typed program by name: the macro type keys, the cover's answers and the
-  # owners' tables hold types, and the closure analysis's tables its defs.
-  def forget_typed_program : Nil
+  # Drops what the process keeps of the last run's typed program by name: the macro type keys, the cover's answers and
+  # the owners' tables hold types, the closure analysis's tables its defs, and the errors' places its nodes. What is
+  # deprecated is kept by place, and what is public by default by address: the next run's are its own.
+  def self.forget_typed_program : Nil
     MacroTypeKeys.reset
     CallCover.reset
     OwnerTables.reset
     ClosuredHints.forget_typed
+    ErrorSites.reset
+    Deprecated.reset
+    MacroMethods.forget_defaulted
     nil
   end
 
@@ -412,7 +416,7 @@ pub class Compiler
     defines = @config.release ? ["release"] : [] of String
     @config.flags.each { |flag| defines << flag }
     flags = MacroTargetFlags.for_triple(triple, defines)
-    forget_typed_program
+    Compiler.forget_typed_program
     CallMarks.reset
     StdHints.search(@loader.iyi_path.entries, @loader.load_prelude)
     CollectorGrowth.optimizing = !tier_passes(@config.opt_tier).empty?
@@ -458,7 +462,7 @@ pub class Compiler
     # while it lived: collect so the budget of what follows (the optimizer, the native phase) is a multiple of what is
     # left.
     note_lowered_heap
-    forget_typed_program
+    Compiler.forget_typed_program
     clear_dead_stack
     tier_passes(@config.opt_tier).empty? ? collect_before_native : collect_garbage
     pace_from_here

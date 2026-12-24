@@ -6,11 +6,13 @@
 
 module compiler/lsp/programs
 
+import compiler/collector_growth::{clear_dead_stack, collect_garbage}
 import compiler/command/analysis::{Analysis}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/command/diagnostic::{Diagnostic}
 import compiler/command/driver::{CompilerOptions}
 import compiler/compiler::{Compiler}
+import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/location::{LocationTable}
 import compiler/foundation/working_dir::{HostNames}
@@ -58,9 +60,9 @@ pub class BufferPrograms
   # The programs held at once, for a question over the workspace asks for one after the other, and the bytes that live from
   # which on none is held beside the one being made. They are given up together, with the tables their places are read
   # through, and after so many compiles, since those tables only grow.
-  PROGRAMS = 8
+  PROGRAMS =             8
   LIVE     = 268435456_u64
-  COMPILES = 32
+  COMPILES =            32
 
   @held : Hash(String, HeldProgram) = Hash(String, HeldProgram).new
   # The program the last answer was asked of.
@@ -90,11 +92,16 @@ pub class BufferPrograms
   private def give_up : Nil
     @compiler = nil
     @compiles += 1
-    return if @compiles < COMPILES && @held.size < PROGRAMS && IyiStat.get(IyiStat::LAST_MARKED) < LIVE
-    @held = Hash(String, HeldProgram).new
-    @compiles = 0
-    LocationTable.reset
-    MacroTrace.reset
+    if @compiles >= COMPILES || @held.size >= PROGRAMS || IyiStat.get(IyiStat::LAST_MARKED) >= LIVE
+      @held = Hash(String, HeldProgram).new
+      @compiles = 0
+      LocationTable.reset
+      MacroTrace.reset
+    end
+    # What the last compile made is garbage now, or held.
+    Compiler.forget_typed_program
+    clear_dead_stack
+    collect_garbage
   end
 
   # A file as it stands: its buffer, or its size and time on the disk; 0 where there is none.
@@ -127,12 +134,13 @@ pub class BufferPrograms
     nil
   end
 
-  # What a compile of *text* as the file *path* says.
+  # What a compile of *text* as the file *path* says; nothing to rely on once the compile was given up (CompileStop).
   def verdict(path : String, text : String) : Verdict
     if known = kept(path, text)
       return known
     end
     made = compile(path, text)
+    return made if CompileStop.met?
     @verdicts[path] = made
     if made.clean? && (document = @workspace.document_at(path))
       document.clean = text if document.text == text
@@ -167,6 +175,16 @@ pub class BufferPrograms
     held = @held[path]?
     return answer(held) if held && laid == good && held.text == good
     exactly(path, laid)
+  end
+
+  # The program held for the last text of a buffer that type-checked, when its lines are the buffer's and what the buffer
+  # itself says is not known yet: what is asked while a person types is not to wait for that.
+  def ready(path : String, text : String) : TypedProgram?
+    document = @workspace.document_at(path)
+    good = document ? document.clean : nil
+    held = @held[path]?
+    return nil if good.nil? || held.nil? || kept(path, text)
+    WireText.rebase(good, text) == held.text ? answer(held) : nil
   end
 
   # The files the program of a buffer read its modules from, by the path each is imported by. A package's module is where
@@ -246,8 +264,7 @@ pub class BufferPrograms
   end
 
   private def compile(path : String, text : String) : Verdict
-    # The same text is compiled again when another file changed, and may not type-check with that.
-    @held.delete(path) if (held = @held[path]?) && held.text != text
+    return Verdict.new(text, [] of Diagnostic, Hash(String, UInt64).new, "0") if CompileStop.met?
     give_up
     MacroTrace.on = true
     given = EntrySource.given(path)

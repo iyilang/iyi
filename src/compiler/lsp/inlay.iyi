@@ -9,7 +9,8 @@ import compiler/lower/program::{TypedProgram}
 import compiler/lsp/graph::{GraphWalk}
 import compiler/lsp/text::{WireText}
 import compiler/lsp/wire::{Wire}
-import compiler/semantic/spawn_notes::{SpawnNote}
+import compiler/semantic/spawn_notes::{SpawnNote, SpawnNotes}
+import compiler/semantic/top_level::{Type}
 import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, Def, NilLiteral, NumberLiteral, StringLiteral, SymbolLiteral, Var}
 
 pub class InlayHint
@@ -49,6 +50,8 @@ pub class InlayHints < GraphWalk
   # The variables of the def being read that have been assigned.
   @assigned : Set(String) = Set(String).new
   @of : UInt64 = 0_u64
+  # The file being read: the variables of its own code are its own.
+  @file : String = ""
 
   # The hints of the lines from *first* to *last* of the cursor's file.
   def initialize(typed : TypedProgram, @cursor : Cursor, @first : Int32, @last : Int32, @spawns : Array(SpawnNote))
@@ -73,15 +76,26 @@ pub class InlayHints < GraphWalk
     target = node.target
     if target.is_a?(Var) && (place = target.location)
       scope = (inside = @within) ? inside.object_id : 0_u64
-      if scope != @of
+      if scope != @of || place.filename != @file
         @of = scope
+        @file = place.filename
         @assigned = Set(String).new
       end
-      if @assigned.add(target.name) && !literal?(node.value) && wanted?(place) && (type = @typed.visitor.type_of?(target) || @typed.visitor.type_of?(node.value))
+      if @assigned.add(target.name) && !literal?(node.value) && wanted?(place) && (type = type_of(target))
         add(place.line_number, place.column_number + target.name.size, ": #{ContextTool.pretty(type)}", InlayHint::TYPE)
       end
     end
     true
+  end
+
+  # The type of a variable, which the target of one nothing reads does not have itself.
+  private def type_of(target : Var) : Type?
+    if type = @typed.visitor.type_of?(target)
+      return type
+    end
+    within = @within
+    variables = within ? @typed.visitor.def_var_unions[within]? : @typed.visitor.vars
+    variables ? variables[target.name]? : nil
   end
 
   # Parentheses are what earns an argument its parameter's name: an operator's or `puts x`'s reads as it is.
@@ -107,7 +121,9 @@ pub class InlayHints < GraphWalk
     notes.each do |note|
       next if note.parallel && notes.any? { |other| !other.parallel && other.location == note.location }
       column = note.location.column_number + 5
-      if note.parallel
+      if note.parallel && !note.unsafe.empty?
+        add(note.location.line_number, column, "in a unit of its own, reaching unsafe code", InlayHint::NOTE, "#{PARALLEL}\n\n#{SpawnNotes.reaches(note.unsafe)}\n\n#{UNIT}")
+      elsif note.parallel
         add(note.location.line_number, column, "in a unit of its own", InlayHint::NOTE, "#{PARALLEL}\n\n#{UNIT}")
       else
         add(note.location.line_number, column, "in its spawner's unit: #{InlayHints.clause(note.reason)}", InlayHint::NOTE, "#{note.reason}\n\n#{UNIT}")

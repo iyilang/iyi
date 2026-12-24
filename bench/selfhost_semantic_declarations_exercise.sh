@@ -411,6 +411,11 @@ measure() {
     # Bare refuses a file that uses the prelude's names: it is analysed with the prelude loaded first.
     note="entry: bare refused it: $(head -n 1 "$WORK/o.err" | tr '\t' ' ')"
     mode=entry
+  elif grep -q '^import ' "$REPO/$2" &&
+    ! IYI_DECLARATION_MODE=bare IYI_DECLARATION_FLAGS="$IYI_DECLARATION_FLAGS" "$PORT" "$abs" > "$WORK/p.txt" 2> "$WORK/p.err"; then
+    # Bare, the oracle reads no imported file and the port reads them all: one of them uses the prelude's names.
+    note="entry: an import needs the prelude: $(head -n 1 "$WORK/p.err" | tr '\t' ' ')"
+    mode=entry
   fi
   if IYI_DECLARATION_MODE="$mode" IYI_DECLARATION_FLAGS="$IYI_DECLARATION_FLAGS" "$ORACLE" "$abs" > "$WORK/o.txt" 2> "$WORK/o.err"; then
     nodes=$(records "$WORK/o.txt" | wc -l | tr -d ' ')

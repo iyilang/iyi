@@ -304,10 +304,14 @@ if [ -z "$PY" ]; then
 elif ! "$PY" - <<PY
 from pathlib import Path
 src = Path("$REPO/src/std/file.iyi").read_text()
-old = '    File.write(p, "") if info?(p).nil?'
+old = '''    if info?(p).nil?
+      failed = write?(p, "")
+      return "cannot write #{p}" unless failed.nil?
+    end'''
 if old not in src:
     raise SystemExit("touch patch site missing")
-Path("$WORK/patched_touch/std/file.iyi").write_text(src.replace(old, '    File.write(p, "")', 1))
+Path("$WORK/patched_touch/std/file.iyi").write_text(src.replace(old, '''    failed = write?(p, "")
+    return "cannot write #{p}" unless failed.nil?''', 1))
 PY
 then
   echo "  the touch patch did not apply"
@@ -317,6 +321,34 @@ elif IYI_PATH="$WORK/patched_touch${PSEP}$REPO/src${PSEP}$REPO/samples/iyi" "$IY
   status=1
 else
   echo "  a truncating touch is caught"
+fi
+
+echo
+echo "== proving a touch? that panics where it should answer false is caught"
+mkdir -p "$WORK/patched_touchq/std"
+if [ -z "$PY" ]; then
+  echo "  no python3 on this machine, so the broken-module proof is unmeasured"
+elif ! "$PY" - <<PY
+from pathlib import Path
+src = Path("$REPO/src/std/file.iyi").read_text()
+old = '''  def self.touch?(path : String | Path, time : Int64 = 0_i64) : Bool
+    touch_failure(path.to_s, time).nil?
+  end'''
+if old not in src:
+    raise SystemExit("touch? patch site missing")
+Path("$WORK/patched_touchq/std/file.iyi").write_text(src.replace(old, '''  def self.touch?(path : String | Path, time : Int64 = 0_i64) : Bool
+    touch(path, time)
+    true
+  end''', 1))
+PY
+then
+  echo "  the touch? patch did not apply"
+  status=1
+elif IYI_PATH="$WORK/patched_touchq${PSEP}$REPO/src${PSEP}$REPO/samples/iyi" "$IYI" run "$REPO/bench/std_file_exercise.iyi" -- "$WORK/sandbox" >"$WORK/mut_touchq.out" 2>&1; then
+  echo "  the exercise PASSED on a touch? that panics where touch does"
+  status=1
+else
+  echo "  a panicking touch? is caught"
 fi
 
 echo
@@ -609,8 +641,10 @@ if [ "$unreadable_measured" -eq 1 ]; then
       # Whether to make the file decided by whether it reads, as `exists?`
       # decided it by opening it to read: a write-only file was emptied.
       exercise_broken "a touch that makes what it cannot read" touch_unread std \
-        '    File.write(p, "") if info?(p).nil?' \
-        '    File.write(p, "") unless File.exists?(p) && File.readable?(p)' \
+        '    if info?(p).nil?
+      failed = write?(p, "")' \
+        '    unless File.exists?(p) && File.readable?(p)
+      failed = write?(p, "")' \
         "touch keeps the content of a file it may not read" ;;
   esac
   if [ "$(uname -s)" = Linux ]; then

@@ -1,0 +1,35 @@
+# Exercises `std/html5_entities`: the full HTML5 table and unescaping with it.
+#
+# Run via:
+#     ./bin/iyi run bench/std_html5_entities_exercise.iyi
+
+module bench/std_html5_entities_exercise
+
+import std/html5_entities::{HTML5Entities}
+
+def assert_true(cond : Bool, msg : String) : Nil
+  raise "ASSERTION FAILED: #{msg}" unless cond
+end
+
+def assert_str(expected : String, actual : String, msg : String) : Nil
+  raise "ASSERTION FAILED: #{msg}\n  expected #{expected.inspect}\n  got      #{actual.inspect}" unless expected == actual
+end
+
+puts "== HTML5 named references"
+assert_true HTML5Entities.named_entity("HilbertSpace") == "\u{210B}", "HilbertSpace from the full HTML5 table"
+assert_true HTML5Entities.named_entity("DifferentialD") == "\u{2146}", "DifferentialD from the full HTML5 table"
+assert_true HTML5Entities.named_entity("ClockwiseContourIntegral") == "\u{2232}", "ClockwiseContourIntegral from the full HTML5 table"
+assert_true HTML5Entities.named_entity("ngE") == "\u{2267}\u{0338}", "a two-code-point HTML5 name keeps both code points"
+assert_true HTML5Entities.named_entity("nge") == "\u{2271}", "HTML5 names are case-sensitive"
+assert_true HTML5Entities.named_entity("nope").nil?, "an unknown HTML5 name is nil"
+assert_str "\u{210B} \u{2146} \u{2232} \u{2267}\u{0338}", HTML5Entities.unescape("&HilbertSpace; &DifferentialD; &ClockwiseContourIntegral; &ngE;"), "CommonMark's HTML5 entities"
+assert_str "\u{00A9}2024 &x \u{00AC}it; \u{00AC}in \u{2209} &ngE \u{2267}\u{0338} &HilbertSpace", HTML5Entities.unescape("&copy2024 &ampx &notit; &notin &notin; &ngE &ngE; &HilbertSpace"), "legacy names without ;, longest match and unknown names kept"
+assert_str "&NonBreakingSpace \u{00A0} \u{00A0} \u{00A0}", HTML5Entities.unescape("&NonBreakingSpace &NonBreakingSpace; &nbsp &nbsp;"), "only the legacy names, not every alias of a legacy code point, go without ;"
+assert_str "<b>''", HTML5Entities.unescape("&lt;b&gt;&#39;&#x27;"), "named, decimal and hex references in HTML5 unescape"
+assert_str "\u{2013}", HTML5Entities.unescape("&#150;"), "numeric Windows-1252 mapping"
+assert_str "&bogus; & \u{FFFD}", HTML5Entities.unescape("&bogus; & &#xD800;"), "unknown names kept, surrogates replaced"
+assert_true HTML5Entities.unescape("&#99999999999999999999;").bytesize == 3, "a long decimal becomes U+FFFD"
+assert_str "&copy; &amp;", HTML5Entities.unescape("&amp;copy; &amp;amp;"), "decoded text is not unescaped again"
+puts "  the 2,125-name table, two-code-point names, legacy names, numeric references and CommonMark example"
+
+puts "\nALL CHECKS PASSED"

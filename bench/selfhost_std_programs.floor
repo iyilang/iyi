@@ -39,6 +39,7 @@ bench/std_fuzz_exercise.iyi	passes
 bench/std_gc_exercise.iyi	passes
 bench/std_hpack_exercise.iyi	passes
 bench/std_hpke_exercise.iyi	passes
+bench/std_html5_entities_exercise.iyi	passes
 bench/std_html_exercise.iyi	passes
 bench/std_http_exercise.iyi	passes
 bench/std_http_proxy_exercise.iyi	passes
@@ -152,6 +153,7 @@ bench/std_fuzz_exercise.iyi@linux-x86_64	passes
 bench/std_gc_exercise.iyi@linux-x86_64	passes
 bench/std_hpack_exercise.iyi@linux-x86_64	passes
 bench/std_hpke_exercise.iyi@linux-x86_64	passes
+bench/std_html5_entities_exercise.iyi@linux-x86_64	passes
 bench/std_html_exercise.iyi@linux-x86_64	passes
 bench/std_http_exercise.iyi@linux-x86_64	passes
 bench/std_http_proxy_exercise.iyi@linux-x86_64	passes
@@ -265,6 +267,7 @@ bench/std_fuzz_exercise.iyi@windows-x86_64	passes
 bench/std_gc_exercise.iyi@windows-x86_64	passes
 bench/std_hpack_exercise.iyi@windows-x86_64	passes
 bench/std_hpke_exercise.iyi@windows-x86_64	passes
+bench/std_html5_entities_exercise.iyi@windows-x86_64	passes
 bench/std_html_exercise.iyi@windows-x86_64	passes
 bench/std_http_exercise.iyi@windows-x86_64	passes
 bench/std_http_proxy_exercise.iyi@windows-x86_64	passes

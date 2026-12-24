@@ -1626,6 +1626,12 @@ pub class MainVisitor < TypeNodeHost
       end
       return false
     end
+    if @inert_depth > 0 && message.starts_with?("not ported: ")
+      # The cleanup drops this code before it is lowered (visit(Expressions) `cut_here`, a decided `if`): hosted types it and
+      # reports what is wrong with it, but what only the port cannot build there is never built.
+      @untyped_reasons[node] = message
+      return false
+    end
     refuse_live(node, message)
   end
 

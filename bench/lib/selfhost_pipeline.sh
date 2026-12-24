@@ -2659,7 +2659,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_bug_mutation_check pipeline_noreturn_operands panic || status=1
   # The loop, tuple and interpolation forms of the same rule (T20Batch): each fixture is built and run as hosted's, and the
   # statements that no other path covers are proved one by one.
-  for noreturn_fixture in pipeline_noreturn_loops pipeline_noreturn_tuples pipeline_noreturn_calls pipeline_noreturn_interp; do
+  for noreturn_fixture in pipeline_noreturn_loops pipeline_noreturn_tuples pipeline_noreturn_calls pipeline_noreturn_interp pipeline_noreturn_cut; do
     if closure_run_check "$WORK/tool$EXE" "$noreturn_fixture" panic; then
       echo "  $noreturn_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$noreturn_fixture.runcheck.typed.out" | cut -c1-160)"
     else
@@ -2688,6 +2688,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a call whose named argument never returns is made" "$REPO/src/compiler/lower/call.iyi" \
     '    return true if named.any? { |arg| low.analysed.type_of?(arg.value).is_a?(NoReturnType) }' '    nil' -- \
     closure_run_bug_mutation_check pipeline_noreturn_calls panic || status=1
+  prove_mutation "what only the port cannot build is refused in code the cleanup drops" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    if @inert_depth > 0 && message.starts_with?("not ported: ")' '    if false' -- \
+    closure_run_refusal_check pipeline_noreturn_cut panic || status=1
 else
   host_limited "selfhost_pipeline: pipeline_noreturn_operands' run check needs a host that runs the programs it builds"
 fi

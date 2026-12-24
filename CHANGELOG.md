@@ -2809,6 +2809,9 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler takes code after a call that never returns.**
+  The `!` of a call and an element of an array or hash literal, given a value
+  such a call would have made, were refused though the code is dropped.
 - **The self-hosted compiler builds a class variable set to a call in a class
   a nested macro site writes.** `{% for n in %w(V) %} class {{n.id}};
   @@cv = make; end {% end %}` inside a class body stopped the compiler when

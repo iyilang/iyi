@@ -1605,8 +1605,13 @@ pub class TypeQueries
 
   # A Void result is Nil (hosted ProcType#instantiate).
   def self.proc_of(program : SemanticProgram, arg_types : Array(Type), return_type : Type) : ProcInstanceType
-    ret = return_type
-    ret = program.nil_type if return_type.is_a?(VoidType)
+    # A simple alias is the type it stands for wherever a type is written (hosted type_lookup.cr:176), so two procs that
+    # differ only by one are one type.
+    ret = program.remove_alias_if_simple(return_type)
+    ret = program.nil_type if ret.is_a?(VoidType)
+    if arg_types.any? { |arg| arg.is_a?(AliasType) }
+      arg_types = arg_types.map { |arg| program.remove_alias_if_simple(arg) }
+    end
     generic = program.types["Proc"].as(GenericClassType)
     key = "#{arg_types.map { |arg| cache_name(arg) }.join(", ")} -> #{cache_name(ret)}"
     if cached = generic.builtin_instances[key]?

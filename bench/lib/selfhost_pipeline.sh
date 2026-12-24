@@ -3683,7 +3683,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_metaclass_proc_union || status=1
   prove_mutation "a proc is stored in a mixed union as its pair" \
     "$REPO/src/compiler/lower/cast.iyi" \
-    '  if value_type.is_a?(ProcInstanceType)
+    '  if value_type.is_a?(ProcInstanceType) || value_type.is_a?(NilableProcType)
     store_aligned(low, value, field)' \
     '  if false
     store_aligned(low, value, field)' -- \

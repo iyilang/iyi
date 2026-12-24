@@ -834,6 +834,10 @@ metaclass_self_port() {
 super_named_port() {
   prelude_port super_named "$REPO/bench/fixtures/compile_super_named" main.iyi
 }
+# A tuple read out of a union that holds a wider one, and a nilable proc put in a union.
+union_tuple_cast_port() {
+  prelude_port union_tuple_cast "$REPO/bench/fixtures/compile_union_tuple_cast" main.iyi
+}
 # A union written as the restriction of a named, splatted or double splatted parameter takes its alternatives alone.
 restriction_kinds_port() {
   prelude_port restriction_kinds "$REPO/bench/fixtures/compile_restriction_kinds" main.iyi
@@ -1564,6 +1568,15 @@ if prelude_shipped super_named "$REPO/bench/fixtures/compile_super_named" main.i
   echo "  compile_super_named: identical stdout ($(tr -d '\r' < "$WORK/out_cr_super_named.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_super_named diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped union_tuple_cast "$REPO/bench/fixtures/compile_union_tuple_cast" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_tuple_cast.txt")" = "$(printf 'text\nTuple(Int32 | String | Nil, Bool | Char)\n{1, true}\nTuple(Int32 | String | Nil, Bool | Char)\n{1, true}\n(Proc(Int32, Int32) | Nil)\ntrue\nnil\ntext\nTuple(Int32 | String | Nil, Bool | Char)\n{1, true}\nTuple(Int32 | String | Nil, Bool | Char)\n{"a", 'c'}\n(Proc(Int32, Int32) | Nil)\nfalse\n5\ntext\nTuple(Int32 | String | Nil, Bool | Char)\n{1, true}\nTuple(Int32 | String | Nil, Bool | Char)\n{"a", 'c'}\n(Proc(Int32, Int32) | Nil)\nfalse\nint 7\ntext\ntrue\nTuple(Int32, Char)\n6\nc\nTuple(Int32 | Int64, Char | String)\n{5, 'c'}\n{5, 'c'}\ntext\ntrue\nTuple(Int32, Char)\n6\nc\nTuple(Int32 | Int64, Char | String)\n{6, "s"}\n{6, "s"}\ntext\ntrue\nTuple(Int32, Char)\n6\nc\nTuple(Int32 | Int64, Char | String)\n{6, "s"}\n2')" ] \
+   && union_tuple_cast_port; then
+  echo "  compile_union_tuple_cast: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_tuple_cast.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_union_tuple_cast diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4212,6 +4225,18 @@ mutate_compiler_source "super with named arguments takes the last overload that 
   $'        found = arms.matches[0]\n        break\n' \
   $'        found = match\n' \
   -- check_port_fn super_named_port
+# A narrower tuple is read through the wider one the union holds.
+mutate_compiler_source "a tuple the union holds as a wider one is read as if it were laid out so" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  $'    held = downcast_from_mixed(low, value, compatible, from_type)\n    return downcast(low, held, to_type, compatible, true)' \
+  '    return downcast_from_mixed(low, value, compatible, from_type)' \
+  -- check_port_fn union_tuple_cast_port
+# A nilable proc in a union carries the id of the proc or of nil.
+mutate_compiler_source "a nilable proc is not put in a union" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  'value_type.is_a?(NilableType) || value_type.is_a?(NilableProcType) ||' \
+  'value_type.is_a?(NilableType) ||' \
+  -- check_port_fn union_tuple_cast_port
 # Each alternative of a written union restricts by itself.
 mutate_compiler_source "a named argument restricted by B | C takes any class under the one both come from" \
   "$REPO/src/compiler/semantic/match.iyi" \

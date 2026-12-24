@@ -1216,6 +1216,8 @@ pub class MainVisitor < TypeNodeHost
   # The list itself, and the node that is the statement now: a macro call, or the macro call that one expands to.
   @statement_list : Expressions? = nil
   @statement_node : ASTNode? = nil
+  # The type whose body each typed class or module declaration writes.
+  getter body_scopes : NodeMap(ModuleType) = NodeMap(ModuleType).new
   # The expansions of statement macros being typed, each with the list and the place its macro stands at.
   @macro_frames : Array(MacroFrame) = [] of MacroFrame
   # The instantiations whose body typing is in progress, by key (receiver, def
@@ -7607,6 +7609,7 @@ pub class MainVisitor < TypeNodeHost
     if t && t.is_a?(ModuleType)
       old_type = @current_type
       @current_type = t.as(ModuleType)
+      @body_scopes[node] = t.as(ModuleType)
       accept_type_body(node.body)
       @current_type = old_type
 
@@ -7642,6 +7645,7 @@ pub class MainVisitor < TypeNodeHost
     if t && t.is_a?(ModuleType)
       old_type = @current_type
       @current_type = t.as(ModuleType)
+      @body_scopes[node] = t.as(ModuleType)
       accept_type_body(node.body)
       @current_type = old_type
 

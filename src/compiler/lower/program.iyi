@@ -63,6 +63,8 @@ pub class TypedProgram
   getter root : ASTNode
   getter prog : SemanticProgram
   getter visitor : MainVisitor
+  # Where the program's spawns run, once settled.
+  property spawns : SpawnAnalysis? = nil
 
   def initialize(@root : ASTNode, @prog : SemanticProgram, @visitor : MainVisitor)
   end
@@ -216,7 +218,7 @@ pub def lower_program(typed : TypedProgram, triple : String, name : String, stub
   m.unwind_tables = unwind
   m.debug_lines = unwind && lines
   typer = LowerTyper.new(m.types, m.layout, iyi_object_layout?(typed.prog))
-  codegen_program(typed.root, typed.visitor, typer, m, stub_defs, stubbed_defs, context_out)
+  codegen_program(typed.root, typed.visitor, typer, m, stub_defs, stubbed_defs, context_out, typed.spawns)
   m
 end
 

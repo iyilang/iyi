@@ -7,6 +7,9 @@
 # fixture tree, and must print the same on both streams, end with the same status and leave the same files. What is not the
 # same yet is a line of bench/selfhost_tools.floor, which only shrinks.
 #
+# Module downloads run under both too (bench/lib/selfhost_mod_cases.py): a proxy that serves what no honest one does, sums
+# that do not match and the patterns that keep a private module from the proxy. All of them are the same.
+#
 # Each mutation proof breaks one answer in the port's source, builds that stage one and asks one case of the table.
 #
 #   bash bench/selfhost_tools_exercise.sh
@@ -58,7 +61,15 @@ echo "== 2. Every command line under both compilers"
 compare --port "$WORK/instP" --floor "$REPO/bench/selfhost_tools.floor" || status=1
 
 echo
-echo "== 3. Mutation proofs"
+echo "== 3. Module downloads under both compilers"
+downloads() {
+  mkdir -p "$WORK/downloads"
+  "$PY" "$REPO/bench/lib/selfhost_mod_cases.py" --hosted "$WORK/instH/bin/iyi" --work "$WORK/downloads" "$@"
+}
+downloads --port "$WORK/instP/bin/iyi" || status=1
+
+echo
+echo "== 4. Mutation proofs"
 # asks NAME...: the cases of those names under a stage one built from the source as it stands; 1 when one differs.
 asks() {
   local names=() one
@@ -69,8 +80,14 @@ asks() {
   fi
   install_iyi "$WORK/instM" "$WORK/mutant" || return 2
   for one in "$@"; do names+=(--only "$one"); done
-  compare --port "$WORK/instM" "${names[@]}"
+  if [ "${ASKED:-lines}" = downloads ]; then
+    downloads --port "$WORK/instM/bin/iyi" "${names[@]}"
+  else
+    compare --port "$WORK/instM" "${names[@]}"
+  fi
 }
+# asks_downloads NAME...: as asks, of the module downloads.
+asks_downloads() { ASKED=downloads asks "$@"; }
 COMMAND="$REPO/src/compiler/command"
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -142,6 +159,32 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a second file is left out" "$REPO/src/compiler/loader.iyi" \
   '    @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }' '    nil' \
   -- asks "check hello.iyi err.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "what unsafe code a spawn reaches is not noted" "$REPO/src/compiler/semantic/spawn_notes.iyi" \
+  '    note_unsafe(std, level == "all") if level != "fallback"' '    nil' \
+  -- asks "check --explain-spawn spawn_raw.iyi" || status=1
+
+MODULES="$REPO/src/compiler/mod"
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a private module's pattern is read as its name" "$MODULES/proxy.iyi" \
+  '        all = File.match?(parts[i], segment)' '        all = File.match?(segment, parts[i])' \
+  -- asks_downloads "private *.test" "private */*/l?b" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "only ASCII letters have a case" "$MODULES/zip.iyi" \
+  '      folded = Unicode.downcase(prefix)' '      folded = prefix.downcase' \
+  -- asks_downloads "names that differ in case, not in ASCII" "a letter's other sign" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a refused download stays in the cache" "$MODULES/modfile.iyi" \
+  '    paths.each { |path| FileUtils.rm_rf(path) }' '    nil' \
+  -- asks_downloads "a symlink" "another module" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an archive's sizes are read as if they fit" "$MODULES/zip.iyi" \
+  'start.to_i64 == central_start.to_i64' 'start.to_i == central_start.to_i' \
+  -- asks_downloads "a directory at 2 GiB" || status=1
 
 echo "  $MUTATIONS_RUN mutations tried"
 echo

@@ -4769,26 +4769,39 @@ pub class SemanticProgram < NonGenericModuleType
   # whose body declares it (hosted MetaTypeVar#iyi_safe_reach, set by iyi_mark_class_var_reach).
   getter class_var_claims : Hash(String, Array(ClassVarClaim)) = Hash(String, Array(ClassVarClaim)).new
 
-  def note_class_var_claim(owner : Type, name : String, reason : String?) : Nil
-    return unless reason
+  # Every reach claim written, in the order the declarations were met (hosted Program#iyi_reach_claims).
+  getter reach_marks : Array(ReachMark) = [] of ReachMark
+
+  def note_class_var_claim(owner : Type, name : String, mark : ReachMark?) : Nil
+    return unless mark
+    mark.owner = owner
+    mark.name = name
+    @reach_marks << mark
     claims = @class_var_claims[name]? || [] of ClassVarClaim
-    claims << ClassVarClaim.new(owner, reason)
+    claims << ClassVarClaim.new(owner, mark.reason)
     @class_var_claims[name] = claims
   end
 
-  # The claim on the class variable *var*, which a type's table holds under *name*.
+  # The claim on the class variable *var*, which a type's table holds under *name*; a subclass's own copy has the claim of
+  # the variable it copies (hosted iyi_inherit_reach_claim).
   def class_var_claim?(name : String, var : MetaTypeVar) : String?
     if claims = @class_var_claims[name]?
-      claims.each do |claim|
-        owner = claim.owner
-        if owner.is_a?(ModuleType)
-          if found = owner.as(ModuleType).class_vars[name]?
-            return claim.reason if found.object_id == var.object_id
-          end
-        end
-      end
+      claims.each { |claim| return claim.reason if claimed_by?(claim.owner, name, var) }
     end
     nil
+  end
+
+  # Whether *var* is the variable *name* of *owner*, or a subclass's copy of it.
+  def claimed_by?(owner : Type, name : String, var : MetaTypeVar) : Bool
+    return false unless owner.is_a?(ModuleType)
+    found = owner.class_vars[name]?
+    return true if found && found.object_id == var.object_id
+    holder = var.owner
+    while holder.is_a?(ClassType)
+      return true if holder.object_id == owner.object_id
+      holder = holder.superclass
+    end
+    false
   end
 
   getter instance_var_initializers : Array(InstanceVarInitializer)
@@ -7710,6 +7723,20 @@ pub class ClassVarClaim
   getter reason : String
 
   def initialize(@owner : Type, @reason : String)
+  end
+end
+
+# One `@[SafeReach("why")]` or `@[UnsafeReach("why")]`: its annotation, where a refusal is told, and the constant or the
+# class variable of *owner* it is on (hosted ReachClaim, reach_proof.cr).
+pub class ReachMark
+  getter annotation : Annotation
+  getter reason : String
+  getter unsafe : Bool
+  property const : Const? = nil
+  property owner : Type? = nil
+  property name : String = ""
+
+  def initialize(@annotation : Annotation, @reason : String, @unsafe : Bool)
   end
 end
 
@@ -11118,8 +11145,8 @@ pub class TopLevelVisitor < Visitor
   # The reason a `@[SafeReach("...")]` or `@[UnsafeReach("...")]` among *annotations* gives (hosted ShareReach.claim), nil
   # without one. *what* names the state in the refusal; a constant, named *constant*, takes one of the two, and a class
   # variable the last one written.
-  def reach_claim(annotations : Array(Annotation), what : String, constant : String? = nil) : String?
-    found : String? = nil
+  def reach_claim(annotations : Array(Annotation), what : String, constant : String? = nil) : ReachMark?
+    found : ReachMark? = nil
     earlier : AnnotationType? = nil
     annotations.each do |ann|
       kind = annotation_type_of?(ann)
@@ -11133,7 +11160,7 @@ pub class TopLevelVisitor < Visitor
         raise_at(ann, "`#{constant}` is marked both @[SafeReach] and @[UnsafeReach]; it takes one: SafeReach when the compiler can prove it, UnsafeReach where it cannot and that is allowed (SPEC.md III.4.4)")
       end
       earlier = kind
-      found = reason.value
+      found = ReachMark.new(ann, reason.value, kind == @program.types["UnsafeReach"]?)
     end
     found
   end
@@ -12066,7 +12093,12 @@ pub class TopLevelVisitor < Visitor
         const.declared_type = written
         @program.record_type_declaration(@current_type, [written] of ASTNode)
       end
-      const.safe_reach = reach_claim(@pending_annotations, "`#{name}`", name)
+      if mark = reach_claim(@pending_annotations, "`#{name}`", name)
+        const.safe_reach = mark.reason
+        mark.const = const
+        mark.name = name
+        @program.reach_marks << mark
+      end
       @program.const_initializers << const
       if loc = node.location
         const.add_location(loc)

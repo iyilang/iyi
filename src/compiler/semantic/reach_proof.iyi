@@ -1,0 +1,2061 @@
+# iyi: `@[SafeReach("why")]` proven, not trusted (SPEC.md III.4.4). The port of the hosted ReachProof
+# (src/compiler/iyi/semantic/reach_proof.cr), run where hosted runs it: once every spawn and boundary of the typed program
+# is checked.
+#
+# The mark lets a parallel unit reach its state, so it is a claim that every thread may reach the state safely. It is
+# accepted when one of three things holds: (a) the state's type is Share; (b) every write to it, and every read that may
+# run once a parallel task can, is behind one lock the compiler can name; (c) every write comes before the first parallel
+# task can start. Anything else refuses the annotation, naming a write that breaks it and where that write may run from.
+#
+# What is a write is decided through std and the prelude too: whether a def may write, or let escape, its receiver or a
+# parameter is a reachability from the bodies that do so directly, through every call that passes the value on. It is read
+# only from where claimed state is, slot by slot (`analyze`). A value derived from the state - read from it by a call whose
+# answer is not Share, held in a local, yielded to a block, answered by a def - is the state. A Share value is never
+# followed. Where a write runs is the other half: each def's contexts are the union of its callers', and a block kept to
+# run later runs anywhere, as a parallel task's does.
+#
+# std's own claims and the prelude's are not walked for: hosted proves each once for its module and stores the answer
+# (reach_module_proof.cr). An instance variable's initializer that is the state keeps a copy of it, which hosted does not
+# count: such a claim is refused here.
+
+module compiler/semantic/reach_proof
+
+import compiler/foundation/errors::{raise}
+import compiler/foundation/location::{Location}
+import compiler/semantic/error_sites::{ErrorSites, raise_at}
+import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/share::{ShareFacts}
+import compiler/semantic/share_reach::{ShareReach}
+import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, cleanup_status, group_type?}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, ReachMark, SemanticProgram, TopLevelVisitor, Type, UnionType, VoidType, normalize_path}
+import compiler/semantic/unsafe_check::{UnsafeCheck}
+import compiler/syntax/ast::{Alias, Annotation, AnnotationDef, Arg, ASTNode, Assign, Block, BoolLiteral, Break, Call, Cast, ClassDef, ClassVar, Def, EnumDef, ExceptionHandler, Expressions, FunDef, If, ImplDef, InstanceVar, LibDef, Macro, ModuleDef, NamedTupleLiteral, Next, NilableCast, Nop, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, Return, TraitDef, TupleLiteral, TypeDeclaration, TypeOf, Var, While, Yield}
+import compiler/syntax/visitor::{Visitor}
+import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PrimitiveType, ProcInstanceType, TupleInstanceType, VirtualMetaclassType}
+
+# One claimed state: what the walk knows it by, how messages spell it, and its claim. *type* is nil for one nothing typed.
+pub class ReachState
+  getter key : UInt64
+  getter label : String
+  getter type : Type?
+  getter mark : ReachMark?
+
+  def initialize(@key : UInt64, @label : String, @type : Type?, @mark : ReachMark?)
+  end
+end
+
+# A lock the compiler can name: the constant or class variable a `Mutex#lock` is called on, or a prelude bracket's class.
+class ReachLock
+  getter key : UInt64
+  getter name : String
+
+  def initialize(@key : UInt64, @name : String)
+  end
+end
+
+enum ReachOriginKind
+  TopLevel
+  Parallel
+  Stored
+  Locked
+  UnnamedLock
+  Initializer
+end
+
+# Why code runs where it does: a top-level statement, the block a parallel task runs, a block kept to run later, a lock's
+# block, a lock the compiler cannot name, an initializer.
+class ReachOrigin
+  getter kind : ReachOriginKind
+  getter text : String
+  getter index : Int32
+  getter lock : ReachLock?
+  getter at : Location?
+
+  def initialize(@kind : ReachOriginKind, @text : String, @index : Int32 = -1, @lock : ReachLock? = nil, @at : Location? = nil)
+  end
+end
+
+# How a value reaches a write: the callable writes it itself (*how*), or hands it to slot *slot* of *callee*, or to that
+# slot of every literal of *proc_type*. An *escape* keeps a copy where the walk cannot follow it.
+class ReachCause
+  getter how : String?
+  getter escape : Bool
+  getter callee : ReachCallable?
+  getter slot : Int32
+  getter proc_type : String?
+
+  def initialize(@how : String? = nil, @escape : Bool = false, @callee : ReachCallable? = nil, @slot : Int32 = 0, @proc_type : String? = nil)
+  end
+end
+
+# One place a body may write a root: what the root is, why, the expression as written and what it does with it.
+class ReachEvent
+  getter root : UInt64
+  getter cause : ReachCause
+  getter node : ASTNode
+  getter suffix : String
+  getter at : Location?
+  getter origin : ReachOrigin?
+
+  def initialize(@root : UInt64, @cause : ReachCause, @node : ASTNode, @suffix : String, @at : Location?, @origin : ReachOrigin?)
+  end
+end
+
+class ReachSite
+  getter callee : ReachCallable
+  getter origin : ReachOrigin?
+  getter stmt : Int32
+
+  def initialize(@callee : ReachCallable, @origin : ReachOrigin?, @stmt : Int32)
+  end
+end
+
+class ReachProcSite
+  getter type : String
+  getter stmt : Int32
+
+  def initialize(@type : String, @stmt : Int32)
+  end
+end
+
+# A claimed state named in a body: a read, for (b).
+class ReachOccurrence
+  getter key : UInt64
+  getter callable : ReachCallable
+  getter origin : ReachOrigin?
+  getter at : Location?
+
+  def initialize(@key : UInt64, @callable : ReachCallable, @origin : ReachOrigin?, @at : Location?)
+  end
+end
+
+# A def, a block or proc literal, the top level, or an initializer: a body and the parameters its slots stand for.
+class ReachCallable
+  getter id : Int32
+  getter body : ASTNode
+  getter params : Array(String)
+  getter label : String
+  getter definition : Def?
+  # The type whose class variables the body names.
+  getter owner : Type?
+  # A literal is scanned for what it writes of its parameters; its body's other facts are its enclosing callable's.
+  getter literal : Bool
+  getter sites : Array(ReachSite) = [] of ReachSite
+  getter proc_sites : Array(ReachProcSite) = [] of ReachProcSite
+  getter events : Array(ReachEvent) = [] of ReachEvent
+  getter out_roots : Set(UInt64) = Set(UInt64).new
+  property starts : Bool = false
+  property direct_start : Bool = false
+  # The contexts it runs in: before the first parallel task, anywhere, behind these locks; and what first made it run
+  # anywhere.
+  property init : Bool = false
+  property free : Bool = false
+  getter locks : Array(ReachLock) = [] of ReachLock
+  property free_caller : ReachCallable? = nil
+  property free_origin : ReachOrigin? = nil
+  # What `prepare` found: each local's roots, and the slots the body may answer; and whether it is being prepared, which a
+  # recursion back into it meets.
+  property vars : Hash(String, Set(UInt64))? = nil
+  property answered : Set(Int32)? = nil
+  property preparing : Bool = false
+  property answers_state : Bool = false
+  property statements : Array(ReachStatement)? = nil
+  property base_origin : ReachOrigin? = nil
+  property names_state : Bool = false
+  property answerer : Bool = false
+  property writes_read : Bool = false
+
+  def initialize(@id : Int32, @body : ASTNode, @params : Array(String), @label : String, @definition : Def?, @owner : Type?, @literal : Bool)
+  end
+
+  def reached? : Bool
+    @init || @free || !@locks.empty?
+  end
+
+  def named : String
+    @definition ? "`#{@label}`" : @label
+  end
+end
+
+# A top-level statement, in the order it runs, and the type whose body it is written in.
+class ReachStatement
+  getter node : ASTNode
+  getter holder : Type?
+
+  def initialize(@node : ASTNode, @holder : Type?)
+  end
+end
+
+class ReachWrite
+  getter event : ReachEvent
+  getter callable : ReachCallable
+  getter free : Bool
+  getter locks : Array(ReachLock)
+  getter escape : Bool
+
+  def initialize(@event : ReachEvent, @callable : ReachCallable, @free : Bool, @locks : Array(ReachLock), @escape : Bool = false)
+  end
+end
+
+# How a slot is written: the callee and slot it is handed to, or no callee when the body writes it itself; and the event.
+class ReachWritten
+  getter callee : ReachCallable?
+  getter slot : Int32
+  getter event : ReachEvent
+
+  def initialize(@callee : ReachCallable?, @slot : Int32, @event : ReachEvent)
+  end
+end
+
+# The context an origin gives.
+class ReachContext
+  getter init : Bool
+  getter free : Bool
+  getter locks : Array(ReachLock)
+
+  def initialize(@init : Bool, @free : Bool, @locks : Array(ReachLock))
+  end
+end
+
+pub class ReachProof
+  # A root is what a value may be, as one word: a slot of the callable (0 its receiver, n its parameter n, -1 what the
+  # block it is given answers), a claimed state by its key, or what a callable answers or yields.
+  KIND_MASK  = 0xC000000000000000_u64
+  SLOT_ROOT  = 0x4000000000000000_u64
+  STATE_ROOT = 0x8000000000000000_u64
+  OUT_ROOT   = 0xC000000000000000_u64
+  NEVER      =             0x7fffffff
+
+  # The C functions that only read the memory they are handed, by the arguments they read (none listed: every argument).
+  # Handing claimed state to any other is a write of it.
+  C_READ_ONLY = {
+    "write" => [1], "pwrite" => [1], "writev" => [1], "send" => [1], "sendto" => [1, 4], "sendmsg" => [1],
+    "memcmp" => [] of Int32, "strlen" => [] of Int32, "strnlen" => [] of Int32, "strcmp" => [] of Int32,
+    "strncmp" => [] of Int32, "memchr" => [] of Int32, "open" => [] of Int32, "openat" => [1], "access" => [] of Int32,
+    "unlink" => [] of Int32, "mkdir" => [] of Int32, "rmdir" => [] of Int32, "rename" => [] of Int32,
+    "chmod" => [] of Int32, "chdir" => [] of Int32, "stat" => [0], "lstat" => [0], "fstatat" => [1],
+    "realpath" => [0], "readlink" => [0], "nanosleep" => [0], "inet_pton" => [1], "inet_ntop" => [1], "bind" => [1],
+    "connect" => [1], "setsockopt" => [3], "getaddrinfo" => [0, 1, 2], "memcpy" => [1], "memmove" => [1],
+  }
+
+  PROOFS = "SafeReach is proven when the state's type is Share (a `Mutex`, an `Atomic`, a `List`, a value nothing writes), when every write - and every read once a parallel task may run - is behind one lock the compiler can name (a `Mutex#lock` on a constant or a class variable), or when every write comes before the first parallel task can start: in its initializer, at module init, or in top-level code before the first spawn (SPEC.md III.4.4)"
+
+  getter visitor : MainVisitor
+  getter program : SemanticProgram
+  @share : ShareFacts
+  @reach : ShareReach
+  @callables : Array(ReachCallable) = [] of ReachCallable
+  @by_def : Hash(UInt64, ReachCallable) = Hash(UInt64, ReachCallable).new
+  @by_node : Hash(UInt64, ReachCallable) = Hash(UInt64, ReachCallable).new
+  @literals : Hash(String, Array(ReachCallable)) = Hash(String, Array(ReachCallable)).new
+  @literal_types : Hash(Int32, String) = Hash(Int32, String).new
+  @owners : Hash(UInt64, Type) = Hash(UInt64, Type).new
+  @queue : Array(ReachCallable) = [] of ReachCallable
+  @share_known : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
+  @deep_known : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
+  @claims : Array(ReachState) = [] of ReachState
+  @tracked : Hash(UInt64, ReachState) = Hash(UInt64, ReachState).new
+  @occurrences : Array(ReachOccurrence) = [] of ReachOccurrence
+  @statement_starts : Array(Bool) = [] of Bool
+  @statement_places : Array(Location?) = [] of Location?
+  # The top-level statements that never run: the compiler's own definition-site probes, read for the defs they call and
+  # never a start.
+  @dead_statements : Set(Int32) = Set(Int32).new
+  @start_before : Array(Int32) = [] of Int32
+  @imported : Hash(String, Set(String)) = Hash(String, Set(String)).new
+  @written : Hash(Int64, ReachWritten) = Hash(Int64, ReachWritten).new
+  @escaped : Hash(Int64, ReachWritten) = Hash(Int64, ReachWritten).new
+  @state_out : Hash(Int32, Set(UInt64)) = Hash(Int32, Set(UInt64)).new
+  @callbacks : Array(FunDef) = [] of FunDef
+  # The constants code reads, by the node of their value.
+  @used_values : Hash(UInt64, Const) = Hash(UInt64, Const).new
+
+  def initialize(@visitor : MainVisitor, @root : ASTNode, @spawns : SpawnAnalysis)
+    @program = @visitor.program
+    @share = ShareFacts.new(@visitor)
+    @reach = ShareReach.new(@visitor, @root)
+    @visitor.typed_instances.each do |instance|
+      if owner = instance.self_type
+        @owners[instance.definition.node_id] = owner
+      end
+    end
+  end
+
+  # Refuses the first claim of the program that nothing proves (hosted ReachProof.run).
+  def self.run(visitor : MainVisitor, root : ASTNode, spawns : SpawnAnalysis) : Nil
+    return if visitor.program.reach_marks.empty?
+    proof = ReachProof.new(visitor, root, spawns)
+    # A constant's claim is read where the constant is declared, a class variable's once the types' variables are typed.
+    marks = visitor.program.reach_marks.reject { |mark| mark.unsafe || proof.std_mark?(mark) }
+    states = [] of ReachState
+    marks.each do |mark|
+      next if mark.const.nil?
+      if state = proof.state_of(mark)
+        states << state
+      end
+    end
+    marks.each do |mark|
+      next unless mark.const.nil?
+      if state = proof.state_of(mark)
+        states << state
+      end
+    end
+    proof.settle(states).each do |state, refusal|
+      if mark = state.mark
+        raise_at mark.annotation, refusal
+      end
+    end
+  end
+
+  # The refusal a claim on each of *states* would meet, by the state's key; one that is not in the answer would be proven
+  # (hosted ReachProof.provable).
+  def self.provable(visitor : MainVisitor, root : ASTNode, spawns : SpawnAnalysis, states : Array(ReachState)) : Hash(UInt64, String)
+    found = Hash(UInt64, String).new
+    return found if states.empty?
+    ReachProof.new(visitor, root, spawns).settle(states).each { |state, refusal| found[state.key] = refusal }
+    found
+  end
+
+  # A claim of std or the prelude: hosted proves each once for its module, for every importer.
+  def std_mark?(mark : ReachMark) : Bool
+    at = mark.annotation.location
+    at ? @reach.std_file?(at.filename) : false
+  end
+
+  def state_of(mark : ReachMark) : ReachState?
+    if const = mark.const
+      return ReachState.new(const.object_id, mark.name, @visitor.type_of?(const.value), mark)
+    end
+    owner = mark.owner
+    return nil unless owner.is_a?(ModuleType)
+    var = owner.class_vars[mark.name]?
+    var ? ReachState.new(var.object_id, mark.name, var.type?, mark) : nil
+  end
+
+  # Each claim nothing proves, with its refusal, in the order claimed.
+  def settle(claims : Array(ReachState)) : Array(Tuple(ReachState, String))
+    refused = [] of Tuple(ReachState, String)
+    claims.each do |claim|
+      type = claim.type
+      # (a), by what the type declares: nothing to walk.
+      next if type.nil? || share?(type)
+      @claims << claim
+      @tracked[claim.key] = claim
+    end
+    return refused if @tracked.empty?
+    walk
+    analyze
+    compute_starts
+    propagate_contexts
+    compute_written
+    # A subclass's copies of a claimed class variable have joined the claims as the walk met them.
+    @claims.each do |claim|
+      refusal = refusal_of(claim)
+      next if refusal.nil?
+      # (a), structurally: a value nothing writes once it is made.
+      type = claim.type
+      next if type && deep_share?(type)
+      refused << {claim, refusal}
+    end
+    refused
+  end
+
+  # --- types --------------------------------------------------------------
+
+  # Whether a value of *type* is not followed: Share by what its type declares, and never by reading its structure.
+  def share?(type : Type) : Bool
+    known = @share_known[type.object_id]?
+    return known unless known.nil?
+    @share_known[type.object_id] = declared_share?(type, 0)
+  end
+
+  # Share read in full, structure included: asked only of a value stored away.
+  def deep_share?(type : Type) : Bool
+    known = @deep_known[type.object_id]?
+    return known unless known.nil?
+    proof = @share.proof(type)
+    @deep_known[type.object_id] = share?(type) || (proof.reason.nil? && proof.uncertain.nil?)
+  end
+
+  private def declared_share?(type : Type, depth : Int32) : Bool
+    return false if depth > 8
+    if type.is_a?(NilType) || type.is_a?(PrimitiveType) || type.is_a?(VoidType) || type.is_a?(NoReturnType) || type.is_a?(EnumType) || type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
+      return true
+    elsif type.is_a?(AliasType)
+      return declared_share?(type.process_value, depth + 1)
+    elsif type.is_a?(TupleInstanceType)
+      return type.tuple_types.all? { |member| declared_share?(member, depth + 1) }
+    elsif type.is_a?(NamedTupleInstanceType)
+      return type.entries.all? { |entry| declared_share?(entry.type, depth + 1) }
+    elsif type.is_a?(UnionType)
+      return type.union_types.all? { |member| declared_share?(member, depth + 1) }
+    elsif type.is_a?(GenericClassInstanceType)
+      generic = type.generic_type
+      return false unless generic.share_trusted
+      return true if generic.share_owns
+      return type.type_vars.values.all? { |argument| declared_share?(argument, depth + 1) }
+    elsif type.is_a?(NonGenericClassType)
+      return type.share_trusted || type.object_id == @program.string_type.object_id || @share.builtin_value?(type)
+    end
+    false
+  end
+
+  # --- callables ----------------------------------------------------------
+
+  # The type a def was typed for, else the one that declares it (hosted Def#owner of a typed def).
+  def owner_of(target : Def) : Type?
+    declared = @program.def_owner(target)
+    # A top-level def and a function of a file's module are no method of the type that calls them.
+    return declared if declared && (declared.is_a?(SemanticProgram) || declared.iyi_unit)
+    @owners[target.node_id]? || declared
+  end
+
+  def callable_for(target : Def) : ReachCallable
+    if known = @by_def[target.node_id]?
+      return known
+    end
+    params = target.args.map { |arg| arg.name }
+    callable = ReachCallable.new(@callables.size, target.body, params, @reach.called(target), target, owner_of(target), false)
+    @by_def[target.node_id] = callable
+    @callables << callable
+    @queue << callable
+    callable
+  end
+
+  def literal_for(node : ASTNode, body : ASTNode, params : Array(String), type : Type?, home : ReachCallable) : Nil
+    return if @by_node.has_key?(node.node_id)
+    callable = ReachCallable.new(@callables.size, body, params, "a block", nil, home.owner, true)
+    @by_node[node.node_id] = callable
+    @callables << callable
+    @queue << callable
+    return if type.nil?
+    key = type.to_s
+    list = @literals[key]? || [] of ReachCallable
+    list << callable
+    @literals[key] = list
+    @literal_types[callable.id] = key
+  end
+
+  def literals_of(type : String) : Array(ReachCallable)
+    @literals[type]? || [] of ReachCallable
+  end
+
+  # Reads a callable's aliases and what it answers, once, before its writes are read and before any caller asks what a call
+  # to it answers.
+  def prepare(callable : ReachCallable) : Nil
+    return if callable.vars || callable.preparing
+    callable.preparing = true
+    ReachBodyScanner.new(self, callable, ReachMode::Collect).prepare
+    callable.preparing = false
+  end
+
+  # The slots a call to *target* may answer, or nil for all of them: a def still being prepared, which only a recursion
+  # meets.
+  def answered(target : Def) : Set(Int32)?
+    callable = callable_for(target)
+    prepare(callable)
+    callable.preparing ? nil : callable.answered
+  end
+
+  # The callable for *target* when a call to it may answer or yield claimed state.
+  def state_answerer(target : Def) : ReachCallable?
+    callable = @by_def[target.node_id]?
+    callable && callable.answers_state ? callable : nil
+  end
+
+  def tracked?(key : UInt64) : Bool
+    @tracked.has_key?(key)
+  end
+
+  # The key of the class variable *name* as *owner*'s body names it, when it is claimed state; a subclass's own copy joins
+  # the claims with the claim of the variable it copies.
+  def class_var_state(owner : Type?, name : String) : UInt64?
+    holder = owner
+    holder = holder.instance_type if holder.is_a?(MetaclassType)
+    holder = holder.devirtualize if holder
+    holder = holder.generic_type if holder.is_a?(GenericClassInstanceType)
+    return nil unless holder.is_a?(ModuleType)
+    var = holder.lookup_class_var?(name)
+    return nil if var.nil? || var.thread_local
+    return var.object_id if tracked?(var.object_id)
+    @claims.each do |claim|
+      mark = claim.mark
+      next unless mark && mark.name == name && (declarer = mark.owner)
+      next unless @program.claimed_by?(declarer, name, var)
+      copy = ReachState.new(var.object_id, name, var.type?, mark)
+      @claims << copy
+      @tracked[copy.key] = copy
+      return copy.key
+    end
+    nil
+  end
+
+  def note_occurrence(occurrence : ReachOccurrence) : Nil
+    @occurrences << occurrence
+  end
+
+  def note_statement_start(index : Int32) : Nil
+    @statement_starts[index] = true if index >= 0 && !@dead_statements.includes?(index)
+  end
+
+  # Whether a call to *target* may start a parallel task: a kernel thread, any of a group's spawns, or a def that keeps its
+  # block for other threads.
+  def parallel_start?(target : Def) : Bool
+    owner = owner_of(target)
+    if target.name == "start" && owner.is_a?(MetaclassType)
+      return true if owner.instance_type.to_s == "IyiThread"
+    elsif target.name.starts_with?("spawn") && group_type?(owner)
+      return true
+    end
+    target.share_annotated
+  end
+
+  # A spawn as a message spells it: the unit its call names, and the def hosted points a plain one it placed in a unit of its
+  # own at. One of another module than the entry's stays at `spawn` while it stands on a claim (hosted ClaimedSpawn).
+  def spelled(node : Call, name : String) : String
+    if (named = node.named_args) && (first = named.first?) && name.starts_with?("spawn")
+      return "spawn(#{first.name}: #{first.value})"
+    end
+    verdict = @spawns.verdicts[node]?
+    if verdict && verdict.target == SpawnTarget::Pooled && (place = node.name_location || node.location)
+      return "spawn_pooled" if TopLevelVisitor.expanded_source(place.filename) == TopLevelVisitor.expanded_source(@program.entry_file)
+    end
+    name.split(':').first
+  end
+
+  # Whether a start is the program's: written outside std and the prelude, whose own threads never run the program's code.
+  def program_site?(at : Location?) : Bool
+    at ? !@reach.std_file?(at.filename) : true
+  end
+
+  def prelude_site?(at : Location?) : Bool
+    at ? File.exists?(File.join(File.dirname(File.expand_path(at.filename)), "prelude.iyi")) : false
+  end
+
+  # The owning type *owner* is, its class method's or its instance's.
+  def owning(owner : Type?) : Type?
+    type = owner
+    type = type.instance_type if type.is_a?(MetaclassType)
+    type = type.generic_type if type.is_a?(GenericClassInstanceType)
+    type && type.share_owns ? type : nil
+  end
+
+  def std_type?(type : Type) : Bool
+    return false unless type.is_a?(ModuleType)
+    places = type.locations
+    place = places ? places.first? : nil
+    place ? @reach.std_file?(place.filename) : false
+  end
+
+  # --- the walk -----------------------------------------------------------
+
+  # Every callable the program may run, read once for its calls, where each runs from and the claimed state it names.
+  private def walk : Nil
+    @visitor.target_consts.values.each { |const| @used_values[const.value.node_id] = const }
+    statements = [] of ReachStatement
+    flatten(@root, nil, statements)
+    statements.each_with_index do |statement, index|
+      node = statement.node
+      @statement_starts << false
+      @statement_places << node.location
+      @dead_statements.add(index) if node.is_a?(If) && node.iyi_definition_probe
+    end
+    main = ReachCallable.new(0, @root, [] of String, "the program's top level", nil, nil, false)
+    main.statements = statements
+    @callables << main
+    graph(main)
+
+    # Class variable initializers run when the variable is first read, wherever that is; an instance variable's, wherever
+    # its object is made. Either may run anywhere.
+    @initializers.each { |found| scan_initializer(found.node, found.text, found.holder) }
+    @visitor.instance_var_initializer_lists.each_value do |entries|
+      entries.each { |entry| scan_initializer(entry.value, "the initializer of `#{entry.owner}`'s `#{entry.name}`", entry.owner) }
+    end
+    # A `fun` with a body is called from outside, on whatever thread calls it.
+    @callbacks.each do |node|
+      if body = node.body
+        scan_initializer(body, "the function `#{node.name}`, which is called from outside the program's code, on any thread", nil)
+      end
+    end
+    at = 0
+    while at < @queue.size
+      graph(@queue[at])
+      at += 1
+    end
+  end
+
+  @initializers : Array(ReachInitializer) = [] of ReachInitializer
+
+  private def graph(callable : ReachCallable) : Nil
+    ReachBodyScanner.new(self, callable, ReachMode::Graph).run
+  end
+
+  private def scan_initializer(node : ASTNode, text : String, holder : Type?) : Nil
+    callable = ReachCallable.new(@callables.size, node, [] of String, text, nil, holder, false)
+    callable.base_origin = ReachOrigin.new(ReachOriginKind::Initializer, "#{text}, which may run anywhere")
+    @callables << callable
+    graph(callable)
+  end
+
+  # The value a constant's declaration runs where it is written: nothing for a constant no code reads.
+  def used_value?(value : ASTNode) : Bool
+    @used_values.has_key?(value.node_id)
+  end
+
+  # The top level as the statements it runs in order: a class body's code among them, and nothing a declaration only
+  # declares. A class variable's declaration is its initializer.
+  private def flatten(node : ASTNode, holder : Type?, into : Array(ReachStatement)) : Nil
+    if expanded = @visitor.expansions[node]?
+      flatten(expanded, holder, into)
+    elsif node.is_a?(Expressions)
+      node.expressions.each { |child| flatten(child, holder, into) }
+    elsif node.is_a?(ClassDef)
+      flatten(node.body, @program.declared_scopes[node.name]? || holder, into)
+    elsif node.is_a?(ModuleDef)
+      flatten(node.body, @program.declared_scopes[node.name]? || holder, into)
+    elsif node.is_a?(TraitDef)
+      flatten(node.body, @program.declared_scopes[node.name]? || holder, into)
+    elsif node.is_a?(ImplDef)
+      flatten(node.body, holder, into)
+    elsif node.is_a?(Call) && (written = node.expanded)
+      flatten(written, holder, into)
+    elsif node.is_a?(FunDef)
+      @callbacks << node if node.body
+    elsif node.is_a?(Def) || node.is_a?(Macro) || node.is_a?(LibDef) || node.is_a?(AnnotationDef) || node.is_a?(Alias) || node.is_a?(Nop) || node.is_a?(EnumDef) || node.is_a?(Annotation)
+      # Declarations.
+    elsif node.is_a?(Assign) && (target = node.target).is_a?(ClassVar)
+      initializer(target.name, node.value, holder)
+    elsif node.is_a?(TypeDeclaration) && (var = node.var).is_a?(ClassVar)
+      if value = node.value
+        initializer(var.name, value, holder)
+      end
+    else
+      into << ReachStatement.new(node, holder)
+    end
+  end
+
+  private def initializer(name : String, value : ASTNode, holder : Type?) : Nil
+    @initializers << ReachInitializer.new(value, "the initializer of `#{name}`", holder)
+  end
+
+  # The writes are read only where claimed state may be: in a callable that names it or calls one that may answer or yield
+  # it, and in each callee such a callable hands the state to.
+  private def analyze : Nil
+    callers = Hash(Int32, Array(ReachCallable)).new
+    holders = [] of ReachCallable
+    @callables.each do |callable|
+      next if callable.literal
+      holders << callable if callable.names_state
+      callable.sites.each { |site| ReachProof.keep(callers, site.callee.id, callable) }
+    end
+    queue = holders.dup
+    queued = Set(Int32).new
+    holders.each { |holder| queued.add(holder.id) }
+    at = 0
+    while at < queue.size
+      callable = queue[at]
+      at += 1
+      queued.delete(callable.id)
+      callable.vars = nil
+      prepare(callable)
+      next unless callable.answers_state && !callable.answerer
+      callable.answerer = true
+      if list = callers[callable.id]?
+        list.each do |caller|
+          unless queued.includes?(caller.id)
+            queued.add(caller.id)
+            queue << caller
+          end
+        end
+      end
+    end
+    @callables.dup.each do |callable|
+      next if callable.literal || callable.names_state
+      holders << callable if callable.sites.any? { |site| site.callee.answerer }
+    end
+    holders.each { |holder| read_writes(holder) }
+
+    # Each callee a holder hands claimed state to, at that slot, and each callee that one hands the slot to in turn.
+    pending = [] of Tuple(ReachCallable, Int32)
+    holders.each do |holder|
+      holder.events.each { |event| demand(event.cause, pending) unless ReachProof.slot?(event.root) }
+    end
+    seen = Set(Int64).new
+    at = 0
+    while at < pending.size
+      callable, slot = pending[at]
+      at += 1
+      key = ReachProof.slot_key(callable.id, slot)
+      next if seen.includes?(key)
+      seen.add(key)
+      read_writes(callable)
+      callable.events.each do |event|
+        demand(event.cause, pending) if ReachProof.slot?(event.root) && ReachProof.slot_of(event.root) == slot
+      end
+    end
+  end
+
+  private def demand(cause : ReachCause, pending : Array(Tuple(ReachCallable, Int32))) : Nil
+    if callee = cause.callee
+      pending << {callee, cause.slot}
+    elsif type = cause.proc_type
+      literals_of(type).each { |literal| pending << {literal, cause.slot} }
+    end
+  end
+
+  private def read_writes(callable : ReachCallable) : Nil
+    return if callable.writes_read
+    callable.writes_read = true
+    prepare(callable)
+    ReachBodyScanner.new(self, callable, ReachMode::Events).run
+  end
+
+  def self.keep(lists : Hash(Int32, Array(ReachCallable)), id : Int32, callable : ReachCallable) : Nil
+    if list = lists[id]?
+      list << callable
+    else
+      lists[id] = [callable]
+    end
+  end
+
+  # --- roots --------------------------------------------------------------
+
+  def self.slot_root(slot : Int32) : UInt64
+    SLOT_ROOT | (slot + 1).to_u64
+  end
+
+  def self.slot?(root : UInt64) : Bool
+    root & KIND_MASK == SLOT_ROOT
+  end
+
+  def self.slot_of(root : UInt64) : Int32
+    (root & ~KIND_MASK).to_i32 - 1
+  end
+
+  def self.slot_key(id : Int32, slot : Int32) : Int64
+    (id.to_i64 << 32) | (slot + 1).to_i64
+  end
+
+  # --- what starts a parallel task ----------------------------------------
+
+  private def compute_starts : Nil
+    callers = Hash(Int32, Array(ReachCallable)).new
+    proc_callers = Hash(String, Array(ReachCallable)).new
+    queue = [] of ReachCallable
+    @callables.each do |callable|
+      callable.sites.each { |site| ReachProof.keep(callers, site.callee.id, callable) }
+      callable.proc_sites.each do |site|
+        list = proc_callers[site.type]? || [] of ReachCallable
+        list << callable
+        proc_callers[site.type] = list
+      end
+      if callable.direct_start
+        callable.starts = true
+        queue << callable
+      end
+    end
+    at = 0
+    while at < queue.size
+      each_caller(queue[at], callers, proc_callers) do |caller|
+        unless caller.starts
+          caller.starts = true
+          queue << caller
+        end
+      end
+      at += 1
+    end
+
+    main = @callables[0]
+    files = @statement_places.map { |place| place ? normalize_path(place.filename) : nil }
+    seen_from = Hash(String, Set(Int32)).new
+    main.sites.each do |site|
+      next if site.stmt < 0 || @dead_statements.includes?(site.stmt) || !site.callee.starts
+      seen = module_starts(files[site.stmt], callers, proc_callers, seen_from)
+      next if seen && !seen.includes?(site.callee.id)
+      @statement_starts[site.stmt] = true
+    end
+    main.proc_sites.each do |site|
+      next if site.stmt < 0 || @dead_statements.includes?(site.stmt)
+      seen = module_starts(files[site.stmt], callers, proc_callers, seen_from)
+      if literals_of(site.type).any? { |literal| literal.starts && (seen.nil? || seen.includes?(literal.id)) }
+        @statement_starts[site.stmt] = true
+      end
+    end
+    settle_starts(files)
+  end
+
+  private def each_caller(callable : ReachCallable, callers : Hash(Int32, Array(ReachCallable)), proc_callers : Hash(String, Array(ReachCallable)), & : ReachCallable -> Nil) : Nil
+    if list = callers[callable.id]?
+      list.each { |caller| yield caller }
+    end
+    if type = @literal_types[callable.id]?
+      if list = proc_callers[type]?
+        list.each { |caller| yield caller }
+      end
+    end
+    nil
+  end
+
+  # Whether *file* is a module this build read, other than the program's own file.
+  private def module_file?(file : String) : Bool
+    file != normalize_path(@program.entry_file) && @program.module_edges.has_key?(file)
+  end
+
+  # The callables that may start a parallel task through code a statement of the module *file* can run: the module's own,
+  # that of the modules it imports at any depth, and std's; nil for a file that sees every start.
+  private def module_starts(file : String?, callers : Hash(Int32, Array(ReachCallable)), proc_callers : Hash(String, Array(ReachCallable)), cache : Hash(String, Set(Int32))) : Set(Int32)?
+    return nil if file.nil? || !module_file?(file)
+    if known = cache[file]?
+      return known
+    end
+    visible = imported_by(file)
+    found = Set(Int32).new
+    queue = [] of ReachCallable
+    @callables.each do |callable|
+      if callable.direct_start && start_seen?(callable, file, visible) && !found.includes?(callable.id)
+        found.add(callable.id)
+        queue << callable
+      end
+    end
+    at = 0
+    while at < queue.size
+      each_caller(queue[at], callers, proc_callers) do |caller|
+        if caller.starts && !found.includes?(caller.id) && start_seen?(caller, file, visible)
+          found.add(caller.id)
+          queue << caller
+        end
+      end
+      at += 1
+    end
+    cache[file] = found
+    found
+  end
+
+  private def start_seen?(callable : ReachCallable, file : String, visible : Set(String)) : Bool
+    definition = callable.definition
+    at = definition ? definition.location || callable.body.location : callable.body.location
+    return true if at.nil?
+    written = normalize_path(at.filename)
+    written == file || visible.includes?(written) || @reach.std_file?(at.filename)
+  end
+
+  # A statement of a module's initialiser runs before those of the modules importing it and after those of the modules it
+  # imports, and in an order among the others each program's imports decide: the start that matters to it is the first at or
+  # before it in its own module or in one it imports.
+  private def settle_starts(files : Array(String?)) : Nil
+    starts = [] of Int32
+    @statement_starts.each_with_index do |starts_here, index|
+      starts << index if starts_here
+      first = NEVER
+      starts.each { |start| first = start if first == NEVER && sees?(files[index], files[start]) }
+      @start_before << first
+    end
+  end
+
+  private def sees?(file : String?, start : String?) : Bool
+    return true if file.nil? || start.nil? || file == start
+    return true unless module_file?(file) && module_file?(start)
+    imported_by(file).includes?(start)
+  end
+
+  # Every file *file* imports, at any depth.
+  private def imported_by(file : String) : Set(String)
+    if known = @imported[file]?
+      return known
+    end
+    found = Set(String).new
+    queue = (@program.module_edges[file]? || [] of String).dup
+    while other = queue.pop?
+      next if found.includes?(other)
+      found.add(other)
+      if more = @program.module_edges[other]?
+        more.each { |next_file| queue << next_file }
+      end
+    end
+    @imported[file] = found
+    found
+  end
+
+  private def before_start?(index : Int32) : Bool
+    (@start_before[index]? || NEVER) == NEVER
+  end
+
+  # --- where each callable runs -------------------------------------------
+
+  private def propagate_contexts : Nil
+    queue = [] of ReachCallable
+    @callables.each do |callable|
+      next if callable.literal
+      callable.sites.each do |site|
+        if origin = site.origin
+          queue << site.callee if merge(site.callee, callable, origin_context(origin), origin)
+        end
+      end
+    end
+    at = 0
+    while at < queue.size
+      callable = queue[at]
+      at += 1
+      callable.sites.each do |site|
+        next if site.origin
+        queue << site.callee if merge(site.callee, callable, ReachContext.new(callable.init, callable.free, callable.locks), nil)
+      end
+    end
+  end
+
+  private def origin_context(origin : ReachOrigin) : ReachContext
+    if origin.kind == ReachOriginKind::TopLevel
+      before = before_start?(origin.index)
+      return ReachContext.new(before, !before, [] of ReachLock)
+    end
+    if origin.kind == ReachOriginKind::Locked && (lock = origin.lock)
+      return ReachContext.new(false, false, [lock])
+    end
+    ReachContext.new(false, true, [] of ReachLock)
+  end
+
+  private def merge(callee : ReachCallable, caller : ReachCallable, context : ReachContext, origin : ReachOrigin?) : Bool
+    changed = false
+    if context.init && !callee.init
+      callee.init = true
+      changed = true
+    end
+    if context.free && !callee.free
+      callee.free = true
+      callee.free_caller = caller
+      callee.free_origin = origin
+      changed = true
+    end
+    context.locks.dup.each do |lock|
+      unless callee.locks.any? { |held| held.key == lock.key }
+        callee.locks << lock
+        changed = true
+      end
+    end
+    changed
+  end
+
+  private def context_of(callable : ReachCallable, origin : ReachOrigin?) : ReachContext
+    return origin_context(origin) if origin
+    return ReachContext.new(callable.init, callable.free, callable.locks) if callable.reached?
+    # A def the walk met but could not place: anywhere.
+    ReachContext.new(false, true, [] of ReachLock)
+  end
+
+  # --- what each callable writes ------------------------------------------
+
+  # (callable, slot) -> how it is written, twice: every write, and only the escapes.
+  private def compute_written : Nil
+    reverse = Hash(Int64, Array(Tuple(ReachCallable, Int32, ReachEvent))).new
+    seeds = [] of Tuple(Int64, ReachEvent)
+    @callables.each do |callable|
+      callable.events.each do |event|
+        next unless ReachProof.slot?(event.root)
+        slot = ReachProof.slot_of(event.root)
+        cause = event.cause
+        if cause.how
+          seeds << {ReachProof.slot_key(callable.id, slot), event}
+        elsif callee = cause.callee
+          handed(reverse, callee, cause.slot, callable, slot, event)
+        elsif type = cause.proc_type
+          literals_of(type).each { |literal| handed(reverse, literal, cause.slot, callable, slot, event) }
+        end
+      end
+    end
+    spread(@written, seeds, reverse, false)
+    spread(@escaped, seeds, reverse, true)
+  end
+
+  private def handed(reverse : Hash(Int64, Array(Tuple(ReachCallable, Int32, ReachEvent))), callee : ReachCallable, to : Int32, caller : ReachCallable, slot : Int32, event : ReachEvent) : Nil
+    key = ReachProof.slot_key(callee.id, to)
+    list = reverse[key]? || [] of Tuple(ReachCallable, Int32, ReachEvent)
+    list << {caller, slot, event}
+    reverse[key] = list
+  end
+
+  private def spread(into : Hash(Int64, ReachWritten), seeds : Array(Tuple(Int64, ReachEvent)), reverse : Hash(Int64, Array(Tuple(ReachCallable, Int32, ReachEvent))), escapes : Bool) : Nil
+    queue = [] of Int64
+    seeds.each do |seed|
+      key = seed[0]
+      next if (escapes && !seed[1].cause.escape) || into.has_key?(key)
+      into[key] = ReachWritten.new(nil, 0, seed[1])
+      queue << key
+    end
+    at = 0
+    while at < queue.size
+      key = queue[at]
+      at += 1
+      next unless list = reverse[key]?
+      callee = @callables[(key >> 32).to_i32]
+      slot = (key & 0xffffffff_i64).to_i32 - 1
+      list.each do |entry|
+        caller_key = ReachProof.slot_key(entry[0].id, entry[1])
+        next if into.has_key?(caller_key)
+        into[caller_key] = ReachWritten.new(callee, slot, entry[2])
+        queue << caller_key
+      end
+    end
+  end
+
+  private def fired?(cause : ReachCause, escapes : Bool) : Bool
+    return !escapes || cause.escape if cause.how
+    map = escapes ? @escaped : @written
+    if callee = cause.callee
+      return map.has_key?(ReachProof.slot_key(callee.id, cause.slot))
+    end
+    if type = cause.proc_type
+      return literals_of(type).any? { |literal| map.has_key?(ReachProof.slot_key(literal.id, cause.slot)) }
+    end
+    false
+  end
+
+  # How a cause writes, for a message: the callees it goes through and what the last one does.
+  private def explain(cause : ReachCause, escapes : Bool) : String
+    if how = cause.how
+      return how
+    end
+    map = escapes ? @escaped : @written
+    callee = cause.callee
+    if callee.nil? && (type = cause.proc_type)
+      callee = literals_of(type).find { |literal| map.has_key?(ReachProof.slot_key(literal.id, cause.slot)) }
+    end
+    path = [] of String
+    slot = cause.slot
+    how = ""
+    16.times do
+      break if callee.nil?
+      entry = map[ReachProof.slot_key(callee.id, slot)]?
+      break if entry.nil?
+      step = "`#{callee.label}`"
+      path << step unless path.last? == step
+      slot = entry.slot
+      callee = entry.callee
+      how = "#{entry.event.cause.how}, in #{text_of(entry.event)}" if callee.nil?
+    end
+    "#{path.join(" → ")} #{how}".strip
+  end
+
+  # The states a callable may answer or yield, through what its callees answer.
+  private def state_out(callable : ReachCallable) : Set(UInt64)
+    if known = @state_out[callable.id]?
+      return known
+    end
+    found = Set(UInt64).new
+    seen = Set(Int32).new
+    stack = [callable]
+    while current = stack.pop?
+      next if seen.includes?(current.id)
+      seen.add(current.id)
+      current.out_roots.each do |root|
+        kind = root & KIND_MASK
+        found.add(root & ~KIND_MASK) if kind == STATE_ROOT
+        stack << @callables[(root & ~KIND_MASK).to_i32] if kind == OUT_ROOT
+      end
+    end
+    @state_out[callable.id] = found
+    found
+  end
+
+  private def state_in?(root : UInt64, key : UInt64) : Bool
+    kind = root & KIND_MASK
+    return root & ~KIND_MASK == key if kind == STATE_ROOT
+    kind == OUT_ROOT && state_out(@callables[(root & ~KIND_MASK).to_i32]).includes?(key)
+  end
+
+  # --- the verdict --------------------------------------------------------
+
+  # Why the claim is refused, or nil when the walk proves it.
+  private def refusal_of(claim : ReachState) : String?
+    writes = [] of ReachWrite
+    @callables.each do |callable|
+      next if callable.literal
+      callable.events.each do |event|
+        next if ReachProof.slot?(event.root) || !state_in?(event.root, claim.key)
+        if fired?(event.cause, true)
+          # A copy kept out of the walk's sight may be written through anywhere, whenever.
+          writes << ReachWrite.new(event, callable, true, [] of ReachLock, true)
+        elsif fired?(event.cause, false)
+          context = context_of(callable, event.origin)
+          writes << ReachWrite.new(event, callable, context.free, context.locks)
+        end
+      end
+    end
+    writes = writes.sorted { |a, b| ReachProof.compare(a.event.at, b.event.at) }
+
+    # (c): every write before the first parallel task.
+    return nil if writes.all? { |write| !write.free && write.locks.empty? }
+    if bad = writes.find { |write| write.free }
+      if bad.escape
+        return refusal(claim, bad, "whatever writes through that copy may do so anywhere, once a parallel task has started")
+      end
+      return refusal(claim, bad, "it may run once a parallel task has started, behind no lock the compiler can name: #{where_free(bad.callable, bad.event.origin)}")
+    end
+
+    # (b): one lock around every later write, and every later read.
+    locks = [] of ReachLock
+    writes.each do |write|
+      write.locks.each { |lock| locks << lock unless locks.any? { |known| known.key == lock.key } }
+    end
+    lock = locks[0]
+    first = writes.find { |write| write.locks.any? { |held| held.key == lock.key } }
+    if locks.size > 1 && first
+      if other = writes.find { |write| write.locks.any? { |held| held.key == locks[1].key } }
+        return refusal(claim, other, "it is behind `#{locks[1].name}`'s lock, and #{text_of(first.event)} at #{show(first.event.at)} writes it behind `#{lock.name}`'s: two locks do not exclude each other")
+      end
+    end
+    reads = @occurrences.select { |read| read.key == claim.key }.sorted { |a, b| ReachProof.compare(a.at, b.at) }
+    reads.each do |read|
+      context = context_of(read.callable, read.origin)
+      stray = context.locks.find { |held| held.key != lock.key }
+      next if !context.free && stray.nil?
+      where = stray && !context.free ? "behind `#{stray.name}`'s lock" : "with no lock: #{where_free(read.callable, read.origin)}"
+      return "@[SafeReach] on `#{claim.label}` is refused: #{first ? text_of(first.event) : ""} at #{show(first ? first.event.at : nil)} writes it behind `#{lock.name}`'s lock, but `#{claim.label}` is read at #{show(read.at)}, #{where}, and a reader beside a locked writer races it. Read it behind `#{lock.name}`'s lock too. #{PROOFS}"
+    end
+    nil
+  end
+
+  private def refusal(claim : ReachState, write : ReachWrite, why : String) : String
+    cause = explain(write.event.cause, write.escape)
+    what = cause.empty? ? "" : " (#{cause})"
+    verb = write.escape ? "keeps a copy of it where the proof cannot follow" : "writes it"
+    "@[SafeReach] on `#{claim.label}` is refused: nothing proves every thread may reach it safely. #{text_of(write.event)} in #{write.callable.named} at #{show(write.event.at)} #{verb}#{what}, and #{why}. #{PROOFS}"
+  end
+
+  # An event's expression as a message spells it: a call that takes a block by its receiver and name, anything else as
+  # written, on one line and cut at 80 characters.
+  private def text_of(event : ReachEvent) : String
+    node = event.node
+    text = ""
+    if node.is_a?(Call) && (node.block || node.block_arg)
+      obj = node.obj
+      text = obj ? "`#{ReachProof.one_line(obj.to_s)[0, 60]}.#{node.name} { ... }`" : "`#{node.name} { ... }`"
+    else
+      plain = ReachProof.one_line(node.to_s)
+      plain = "#{plain[0, 77]}..." if plain.size > 80
+      text = "`#{plain}`"
+    end
+    "#{text}#{event.suffix}"
+  end
+
+  def self.one_line(text : String) : String
+    text.split.join(" ")
+  end
+
+  # Where a callable runs anywhere from: the callers back to the origin.
+  private def where_free(callable : ReachCallable, origin : ReachOrigin?) : String
+    return origin_text(origin) if origin
+    path = [] of String
+    current = callable
+    32.times do
+      path << current.named
+      if found = current.free_origin
+        return "#{origin_text(found)}, which calls #{path.reversed.join(" → ")}"
+      end
+      caller = current.free_caller
+      break if caller.nil?
+      current = caller
+    end
+    "#{path.reversed.join(" → ")} is called from somewhere the proof cannot place"
+  end
+
+  private def origin_text(origin : ReachOrigin) : String
+    if origin.kind == ReachOriginKind::TopLevel
+      start = @start_before[origin.index]? || NEVER
+      return "#{origin.text} at #{show(origin.at)}, after the statement at #{show(@statement_places[start]?)} may start the first parallel task"
+    end
+    origin.at ? "#{origin.text}, at #{show(origin.at)}" : origin.text
+  end
+
+  # A place as the error's own header spells it; what a macro wrote is where the macro was called.
+  private def show(at : Location?) : String
+    return "an unknown place" if at.nil? || at.filename.empty?
+    "#{UnsafeCheck.relative_filename(File.expand_path(at.filename))}:#{at.expanded_line}:#{at.expanded_column}"
+  end
+
+  def self.compare(a : Location?, b : Location?) : Int32
+    return (a.nil? ? 0 : 1) - (b.nil? ? 0 : 1) if a.nil? || b.nil?
+    by_file = a.filename <=> b.filename
+    return by_file unless by_file == 0
+    by_line = a.expanded_line <=> b.expanded_line
+    by_line == 0 ? a.expanded_column <=> b.expanded_column : by_line
+  end
+end
+
+class ReachInitializer
+  getter node : ASTNode
+  getter text : String
+  getter holder : Type?
+
+  def initialize(@node : ASTNode, @text : String, @holder : Type?)
+  end
+end
+
+enum ReachMode
+  # The calls, where each runs from, the starts and the reads of claimed state: every callable once.
+  Graph
+  # What each local may hold and what the body may answer.
+  Collect
+  # The writes, and the state it answers: only the callables `analyze` picks.
+  Events
+end
+
+# The `return`s and `yield`s of a body, not those of a proc literal or a def in it.
+class ReachAnswers < Visitor
+  getter returns : Array(ASTNode?) = [] of ASTNode?
+  getter yields : Array(ASTNode) = [] of ASTNode
+  # What a `break` in it answers, for the loop or the call whose block it leaves.
+  getter breaks : Array(ASTNode?) = [] of ASTNode?
+
+  def initialize(@visitor : MainVisitor)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    expanded = @visitor.expansions[node]?
+    expanded = node.expanded if expanded.nil? && node.is_a?(Call)
+    return true if expanded.nil?
+    expanded.accept(self)
+    false
+  end
+
+  def visit(node : Return) : Bool
+    @returns << node.exp
+    true
+  end
+
+  def visit(node : Break) : Bool
+    @breaks << node.exp
+    true
+  end
+
+  def visit(node : Yield) : Bool
+    node.exps.each { |exp| @yields << exp }
+    true
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    false
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : TypeOf) : Bool
+    false
+  end
+end
+
+# Whether a statement unlocks *name* anywhere in it.
+class ReachUnlocks < Visitor
+  getter found : Bool = false
+
+  def initialize(@name : String)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if node.is_a?(Call) && node.name == "unlock"
+      obj = node.obj
+      @found = true if obj.is_a?(Path) && obj.names.last == @name
+    end
+    !@found
+  end
+
+  def self.any?(node : ASTNode?, name : String) : Bool
+    return false if node.nil?
+    walk = ReachUnlocks.new(name)
+    node.accept(walk)
+    walk.found
+  end
+end
+
+# Reads one callable's body in one of three ways (hosted ReachProof::Scanner). It reads what the cleanup keeps: a node's
+# expansion in its place, the branch a settled condition leaves, and nothing after what does not return.
+class ReachBodyScanner < Visitor
+  # Primitives that write the memory their receiver points at, or free it, or a C struct's field.
+  WRITING_PRIMITIVES = ["pointer_set", "pointer_realloc", "store_atomic", "atomicrmw", "cmpxchg", "struct_or_union_set"]
+
+  @vars : Hash(String, Set(UInt64))
+  @origins : Array(ReachOrigin) = [] of ReachOrigin
+  @changed : Bool = false
+  @stmt : Int32 = -1
+  # The type whose body the statement being read is written in.
+  @holder : Type?
+
+  def initialize(@proof : ReachProof, @callable : ReachCallable, @mode : ReachMode)
+    @empty = Set(UInt64).new
+    @self_only = Set(UInt64).new
+    @self_only.add(ReachProof.slot_root(0))
+    @block_only = Set(UInt64).new
+    @block_only.add(ReachProof.slot_root(-1))
+    @holder = @callable.owner
+    if known = @callable.vars
+      @vars = known
+    else
+      @vars = Hash(String, Set(UInt64)).new
+      @callable.params.each_with_index do |name, index|
+        slot = Set(UInt64).new
+        slot.add(ReachProof.slot_root(index + 1))
+        @vars[name] = slot
+      end
+    end
+  end
+
+  private def visitor : MainVisitor
+    @proof.visitor
+  end
+
+  # The alias table; the slots the body may answer, its value's and every `return`'s; and whether it may answer or yield
+  # claimed state.
+  def prepare : Nil
+    slots = Set(Int32).new
+    if statements = @callable.statements
+      collect_statements(statements)
+      @callable.vars = @vars
+      @callable.answered = slots
+      @callable.answers_state = false
+      return
+    end
+    body = @callable.body
+    8.times do
+      @changed = false
+      defaults
+      body.accept(self)
+      break unless @changed
+    end
+    found = Set(UInt64).new
+    add(found, roots(body))
+    state = false
+    answers = ReachAnswers.new(visitor)
+    body.accept(answers)
+    answers.returns.each { |exp| add(found, roots(exp)) }
+    answers.yields.each { |exp| state = true if roots(exp).any? { |root| !ReachProof.slot?(root) } }
+    found.each do |root|
+      if ReachProof.slot?(root)
+        slots.add(ReachProof.slot_of(root))
+      else
+        state = true
+      end
+    end
+    @callable.vars = @vars
+    @callable.answered = slots
+    @callable.answers_state = state
+  end
+
+  private def collect_statements(statements : Array(ReachStatement)) : Nil
+    8.times do
+      @changed = false
+      statements.each do |statement|
+        @holder = statement.holder
+        statement.node.accept(self)
+      end
+      break unless @changed
+    end
+  end
+
+  # Reads the callable in this scanner's mode, `Graph` or `Events`.
+  def run : Nil
+    if statements = @callable.statements
+      statements.each_with_index do |statement, index|
+        @stmt = index
+        @holder = statement.holder
+        @origins << ReachOrigin.new(ReachOriginKind::TopLevel, "the program's top level", index, nil, statement.node.location)
+        statement.node.accept(self)
+        @origins.pop
+      end
+      return
+    end
+    if origin = @callable.base_origin
+      @origins << origin
+    end
+    defaults
+    body = @callable.body
+    body.accept(self)
+    return unless @mode == ReachMode::Events
+    outward(roots(body)).each { |root| @callable.out_roots.add(root) }
+    # An instance variable's initializer that is the state keeps it in the object.
+    if @callable.base_origin
+      escape(stored(body), "stores it", body, body.location)
+    end
+  end
+
+  # What a parameter is given when the call leaves it out.
+  private def defaults : Nil
+    return unless definition = @callable.definition
+    definition.args.each do |arg|
+      next unless (value = arg.default_value) && visitor.type_of?(value)
+      add_var(arg.name, roots(value)) if @mode == ReachMode::Collect
+      value.accept(self)
+    end
+  end
+
+  private def add(into : Set(UInt64), more : Set(UInt64)) : Nil
+    more.each { |root| into.add(root) }
+  end
+
+  private def add_var(name : String, more : Set(UInt64)) : Nil
+    return if more.empty?
+    held = Set(UInt64).new
+    if known = @vars[name]?
+      add(held, known)
+    end
+    before = held.size
+    add(held, more)
+    return if held.size == before
+    @vars[name] = held
+    @changed = true
+  end
+
+  private def outward(found : Set(UInt64)) : Set(UInt64)
+    kept = Set(UInt64).new
+    found.each { |root| kept.add(root) unless ReachProof.slot?(root) }
+    kept
+  end
+
+  private def origin : ReachOrigin?
+    @origins.last?
+  end
+
+  # --- what a value may be ------------------------------------------------
+
+  # What a value may be: the receiver, a parameter, the block's value, a claimed state or what a callable answering one
+  # answers. The set answered is never changed by its caller.
+  private def roots(node : ASTNode?) : Set(UInt64)
+    return @empty if node.nil?
+    if expanded = visitor.expansions[node]?
+      return roots(expanded)
+    end
+    if (type = visitor.type_of?(node)) && !node.is_a?(PointerOf) && @proof.share?(type)
+      return @empty
+    end
+    if node.is_a?(Var)
+      return node.name == "self" ? @self_only : (@vars[node.name]? || @empty)
+    elsif node.is_a?(InstanceVar)
+      return @self_only
+    elsif node.is_a?(ReadInstanceVar)
+      return roots(node.obj)
+    elsif node.is_a?(ClassVar)
+      return class_var_root(node)
+    elsif node.is_a?(Path)
+      return const_root(node)
+    elsif node.is_a?(Call)
+      expanded = node.expanded
+      return expanded ? roots(expanded) : call_roots(node)
+    elsif node.is_a?(Assign)
+      return roots(node.value)
+    elsif node.is_a?(Expressions)
+      return roots(node.expressions.last?)
+    elsif node.is_a?(If)
+      return union(roots(node.then), roots(node.else))
+    elsif node.is_a?(Cast)
+      return roots(node.obj)
+    elsif node.is_a?(NilableCast)
+      return roots(node.obj)
+    elsif node.is_a?(ExceptionHandler)
+      found = union(roots(node.body), roots(node.else))
+      if rescues = node.rescues
+        rescues.each { |clause| found = union(found, roots(clause.body)) }
+      end
+      return found
+    elsif node.is_a?(PointerOf)
+      return address_roots(node.exp)
+    elsif node.is_a?(TupleLiteral)
+      found = @empty
+      node.elements.each { |element| found = union(found, roots(element)) }
+      return found
+    elsif node.is_a?(NamedTupleLiteral)
+      found = @empty
+      node.entries.each { |entry| found = union(found, roots(entry.value)) }
+      return found
+    elsif node.is_a?(Yield)
+      return @block_only
+    elsif node.is_a?(While)
+      return break_roots(node.body)
+    end
+    @empty
+  end
+
+  # What a loop or a call answers by a `break` in *body*, those of a loop inside it included.
+  private def break_roots(body : ASTNode) : Set(UInt64)
+    answers = ReachAnswers.new(visitor)
+    body.accept(answers)
+    found = @empty
+    answers.breaks.each { |exp| found = union(found, roots(exp)) }
+    found
+  end
+
+  private def union(left : Set(UInt64), right : Set(UInt64)) : Set(UInt64)
+    return left if right.empty?
+    return right if left.empty?
+    both = Set(UInt64).new
+    add(both, left)
+    add(both, right)
+    both
+  end
+
+  private def arguments(node : Call) : Array(ASTNode)
+    if given = visitor.call_arguments[node]?
+      return given
+    end
+    return node.args unless named = node.named_args
+    all = node.args.dup
+    named.each { |argument| all << argument.value }
+    all
+  end
+
+  private def targets_of(node : Call) : Array(Def)
+    found = [] of Def
+    if target = visitor.target_def?(node)
+      found << target
+    end
+    if arms = visitor.dispatch_targets?(node)
+      arms.each { |arm| found << arm.definition unless found.any? { |known| known.node_id == arm.definition.node_id } }
+    end
+    found
+  end
+
+  private def call_roots(node : Call) : Set(UInt64)
+    found = receiver_roots(node)
+    args = arguments(node).map { |arg| roots(arg) }
+    targets = targets_of(node)
+    if targets.empty?
+      args.each { |arg| found = union(found, arg) }
+      return found
+    end
+    receiver = found
+    block = node.block
+    value = block ? roots(block.body) : @empty
+    found = block ? break_roots(block.body) : @empty
+    given = !receiver.empty? || !value.empty? || args.any? { |arg| !arg.empty? }
+    targets.each do |target|
+      if proc_call?(target)
+        # A proc's answer is its literal's, counted where the literal is written; what it was handed it may answer.
+        args.each { |arg| found = union(found, arg) }
+      elsif target.body.is_a?(Primitive)
+        # `self + offset` answers memory its receiver points into.
+        found = union(found, receiver)
+        args.each { |arg| found = union(found, arg) }
+      else
+        if given
+          answered = @proof.answered(target)
+          found = union(found, receiver) if answered.nil? || answered.includes?(0)
+          args.each_with_index do |arg, index|
+            slot = slot_of(target, index, args.size)
+            found = union(found, arg) if answered.nil? || slot.nil? || answered.includes?(slot)
+          end
+          found = union(found, value) if answered.nil? || answered.includes?(-1)
+        end
+        if answerer = @proof.state_answerer(target)
+          found = union(found, one(ReachProof::OUT_ROOT | answerer.id.to_u64))
+        end
+      end
+    end
+    found
+  end
+
+  private def one(root : UInt64) : Set(UInt64)
+    found = Set(UInt64).new
+    found.add(root)
+    found
+  end
+
+  private def const_root(node : Path) : Set(UInt64)
+    const = visitor.target_const?(node)
+    const && @proof.tracked?(const.object_id) ? one(ReachProof::STATE_ROOT | const.object_id) : @empty
+  end
+
+  private def class_var_root(node : ClassVar) : Set(UInt64)
+    key = @proof.class_var_state(@holder, node.name)
+    key ? one(ReachProof::STATE_ROOT | key) : @empty
+  end
+
+  # What `pointerof(exp)` points into: a field of self, a claimed state's cell, or whatever a local holds.
+  private def address_roots(exp : ASTNode) : Set(UInt64)
+    return @self_only if exp.is_a?(InstanceVar)
+    return class_var_root(exp) if exp.is_a?(ClassVar)
+    return const_root(exp) if exp.is_a?(Path)
+    roots(exp)
+  end
+
+  private def receiver_roots(node : Call) : Set(UInt64)
+    if obj = node.obj
+      return roots(obj)
+    end
+    implicit_self?(node) ? @self_only : @empty
+  end
+
+  # A receiverless call to an instance method is a call on self.
+  private def implicit_self?(node : Call) : Bool
+    targets_of(node).any? do |target|
+      owner = @proof.owner_of(target)
+      !owner.nil? && !owner.is_a?(MetaclassType) && !owner.is_a?(VirtualMetaclassType) && !owner.is_a?(SemanticProgram) && !(owner.is_a?(ModuleType) && owner.iyi_unit)
+    end
+  end
+
+  private def proc_call?(target : Def) : Bool
+    body = target.body
+    body.is_a?(Primitive) && body.name == "proc_call"
+  end
+
+  # The parameter call argument *index* binds, counted from 1 (0 is the receiver), through a splat; nil past the end.
+  private def slot_of(target : Def, index : Int32, count : Int32) : Int32?
+    size = target.args.size
+    if splat = target.splat_index
+      in_splat = count - (size - 1)
+      return index + 1 if index < splat
+      return splat + 1 if index < splat + in_splat
+      return index - in_splat + 2
+    end
+    index < size ? index + 1 : nil
+  end
+
+  # --- events -------------------------------------------------------------
+
+  private def event(found : Set(UInt64), cause : ReachCause, node : ASTNode, at : Location?, suffix : String = "") : Nil
+    return unless @mode == ReachMode::Events
+    found.each do |root|
+      next if @callable.literal && !ReachProof.slot?(root)
+      @callable.events << ReachEvent.new(root, cause, node, suffix, at, origin)
+    end
+  end
+
+  private def direct(found : Set(UInt64), how : String, node : ASTNode, at : Location?, suffix : String = "") : Nil
+    event(found, ReachCause.new(how), node, at, suffix) unless found.empty?
+  end
+
+  # An event for a copy kept where the walk cannot follow it.
+  private def escape(found : Set(UInt64), how : String, node : ASTNode, at : Location?, suffix : String = "") : Nil
+    event(found, ReachCause.new(how, true), node, at, suffix) unless found.empty?
+  end
+
+  # What storing *value* keeps: nothing when its type is Share, read in full, since nothing can write through the copy.
+  private def stored(value : ASTNode) : Set(UInt64)
+    found = roots(value)
+    return found if found.empty?
+    type = visitor.type_of?(value)
+    type && @proof.deep_share?(type) ? @empty : found
+  end
+
+  # --- visits -------------------------------------------------------------
+
+  def visit_any(node : ASTNode) : Bool
+    expanded = visitor.expansions[node]?
+    return true if expanded.nil?
+    expanded.accept(self)
+    false
+  end
+
+  private def no_return?(node : ASTNode) : Bool
+    visitor.type_of?(node).is_a?(NoReturnType)
+  end
+
+  def visit(node : Expressions) : Bool
+    exps = node.expressions
+    at = 0
+    while at < exps.size
+      exp = exps[at]
+      at += 1
+      exp.accept(self)
+      return false if exp.is_a?(Return) || exp.is_a?(Next) || exp.is_a?(Break) || no_return?(exp)
+      lock = @mode == ReachMode::Collect ? nil : bracket(exp)
+      next if lock.nil?
+      @origins << ReachOrigin.new(ReachOriginKind::Locked, "behind `#{lock.name}`", -1, lock)
+      while at < exps.size && !ReachUnlocks.any?(exps[at], lock.name)
+        exps[at].accept(self)
+        at += 1
+      end
+      # `begin ... ensure X.unlock end`: the body is still held.
+      if at < exps.size && (handler = exps[at]).is_a?(ExceptionHandler) && handler.rescues.nil? && handler.else.nil? && !ReachUnlocks.any?(handler.body, lock.name)
+        handler.body.accept(self)
+        @origins.pop
+        if cleanup = handler.ensure
+          cleanup.accept(self)
+        end
+        at += 1
+      else
+        @origins.pop
+      end
+    end
+    false
+  end
+
+  # `IyiSchedLock.lock` or `IyiRuntimeLock.lock`, as a statement written in the prelude.
+  private def bracket(node : ASTNode) : ReachLock?
+    return nil unless node.is_a?(Call) && node.name == "lock" && node.args.empty? && node.block.nil?
+    obj = node.obj
+    return nil unless obj.is_a?(Path)
+    name = obj.names.last
+    return nil unless (name == "IyiSchedLock" || name == "IyiRuntimeLock") && @proof.prelude_site?(node.location)
+    type = visitor.type_of?(obj)
+    ReachLock.new(type ? type.object_id : 1_u64, name)
+  end
+
+  def visit(node : If) : Bool
+    if node.iyi_definition_probe
+      node.then.accept(self)
+      return false
+    end
+    node.cond.accept(self)
+    return false if no_return?(node.cond)
+    status = cleanup_status(visitor, node.cond)
+    node.then.accept(self) unless status == -1
+    node.else.accept(self) unless status == 1
+    false
+  end
+
+  def visit(node : Assign) : Bool
+    target = node.target
+    value = node.value
+    if target.is_a?(Path)
+      # A constant declared here: its initializer runs here, as long as it is used at all.
+      value.accept(self) if @proof.used_value?(value)
+      return false
+    end
+    if @mode == ReachMode::Collect
+      add_var(target.name, roots(value)) if target.is_a?(Var)
+    elsif @mode == ReachMode::Events
+      if target.is_a?(InstanceVar)
+        direct(@self_only, "assigns `#{target.name}`", node, node.location)
+      elsif target.is_a?(ClassVar)
+        direct(class_var_root(target), "assigns it", node, node.location)
+      elsif target.is_a?(ReadInstanceVar)
+        direct(roots(target.obj), "assigns `#{target.name}`", node, node.location)
+      end
+      # A value stored where the walk cannot follow it, a field or a class variable.
+      escape(stored(value), "stores it", node, node.location) unless target.is_a?(Var)
+    end
+    value.accept(self)
+    false
+  end
+
+  def visit(node : TypeDeclaration) : Bool
+    var = node.var
+    return false unless value = node.value
+    if var.is_a?(Var)
+      add_var(var.name, roots(value)) if @mode == ReachMode::Collect
+    elsif var.is_a?(ClassVar)
+      direct(class_var_root(var), "assigns it", node, node.location)
+    end
+    value.accept(self)
+    false
+  end
+
+  def visit(node : PointerOf) : Bool
+    direct(address_roots(node.exp), "takes its address with `pointerof`", node, node.location)
+    true
+  end
+
+  private def answers(exp : ASTNode?) : Nil
+    return unless @mode == ReachMode::Events
+    outward(roots(exp)).each { |root| @callable.out_roots.add(root) }
+  end
+
+  def visit(node : Return) : Bool
+    answers(node.exp)
+    true
+  end
+
+  def visit(node : Next) : Bool
+    answers(node.exp)
+    true
+  end
+
+  def visit(node : Yield) : Bool
+    node.exps.each { |exp| answers(exp) }
+    true
+  end
+
+  def visit(node : Path) : Bool
+    if const = visitor.target_const?(node)
+      read(const.object_id, node.location) if @proof.tracked?(const.object_id)
+    end
+    false
+  end
+
+  def visit(node : ClassVar) : Bool
+    if key = @proof.class_var_state(@holder, node.name)
+      read(key, node.location)
+    end
+    false
+  end
+
+  private def read(key : UInt64, at : Location?) : Nil
+    return if @mode != ReachMode::Graph || @callable.literal
+    @callable.names_state = true
+    @proof.note_occurrence(ReachOccurrence.new(key, @callable, origin, at))
+  end
+
+  def visit(node : Call) : Bool
+    if expanded = node.expanded
+      expanded.accept(self)
+      return false
+    end
+    args = arguments(node)
+    # A call with an operand that does not return is never made: what is before it runs.
+    if obj = node.obj
+      if no_return?(obj)
+        obj.accept(self)
+        return false
+      end
+    end
+    if stop = args.index { |arg| no_return?(arg) }
+      if obj = node.obj
+        obj.accept(self)
+      end
+      args.each_with_index { |arg, index| arg.accept(self) if index <= stop }
+      return false
+    end
+
+    targets = targets_of(node)
+    block = node.block
+    if @mode == ReachMode::Collect
+      collect_block(node, block, args, targets) if block
+    elsif @mode == ReachMode::Graph
+      record_sites(node, targets)
+    else
+      record_events(node, args, targets)
+    end
+
+    if obj = node.obj
+      obj.accept(self)
+    end
+    args.each { |arg| arg.accept(self) }
+    visit_block(node, block, targets) if block
+    if forwarded = node.block_arg
+      forwarded.accept(self)
+    end
+    false
+  end
+
+  private def collect_block(node : Call, block : Block, args : Array(ASTNode), targets : Array(Def)) : Nil
+    flow = receiver_roots(node)
+    args.each { |arg| flow = union(flow, roots(arg)) }
+    targets.each do |target|
+      next if target.body.is_a?(Primitive)
+      if answerer = @proof.state_answerer(target)
+        flow = union(flow, one(ReachProof::OUT_ROOT | answerer.id.to_u64))
+      end
+    end
+    block.args.each do |arg|
+      type = visitor.type_of?(arg)
+      add_var(arg.name, flow) unless type && @proof.share?(type)
+    end
+  end
+
+  private def visit_block(node : Call, block : Block, targets : Array(Def)) : Nil
+    literal = block.fun_literal
+    held = @mode == ReachMode::Collect ? nil : origin_of_block(node, block, targets)
+    @origins << held if held
+    if literal.is_a?(ProcLiteral)
+      body = literal.def.body
+      type = visitor.type_of?(literal)
+      if @mode == ReachMode::Graph
+        @proof.literal_for(block, body, literal.def.args.map { |arg| arg.name }, type, @callable)
+      elsif @mode == ReachMode::Events
+        escape_from_literal(body, false, type, node, node.name_location || node.location)
+      end
+      body.accept(self)
+    else
+      block.body.accept(self)
+    end
+    @origins.pop if held
+  end
+
+  # The calls, for where each callee runs and what starts a task.
+  private def record_sites(node : Call, targets : Array(Def)) : Nil
+    at = node.name_location || node.location
+    targets.each do |target|
+      if proc_call?(target)
+        if type = proc_type(node)
+          @callable.proc_sites << ReachProcSite.new(type, @stmt)
+        end
+        next
+      end
+      next if target.body.is_a?(Primitive)
+      callee = @proof.callable_for(target)
+      if @callable.literal
+        @callable.sites << ReachSite.new(callee, nil, -1)
+      else
+        @callable.sites << ReachSite.new(callee, origin, @stmt)
+      end
+      if @proof.parallel_start?(target) && @proof.program_site?(at)
+        @callable.direct_start = true
+        @proof.note_statement_start(@stmt)
+      end
+    end
+  end
+
+  # The type of the proc a proc call calls.
+  private def proc_type(node : Call) : String?
+    type = visitor.call_receiver?(node)
+    if type.nil? && (obj = node.obj)
+      type = visitor.type_of?(obj)
+    end
+    type.is_a?(ProcInstanceType) ? type.to_s : nil
+  end
+
+  # What the call writes of what it is handed, or hands on.
+  private def record_events(node : Call, args : Array(ASTNode), targets : Array(Def)) : Nil
+    receiver = receiver_roots(node)
+    at = node.name_location || node.location
+    if lib_call = visitor.lib_call_target?(node)
+      name = (c_fun = lib_call.lib_fun) ? c_fun.real_name : node.name
+      lib_call.arg_nodes.each_with_index do |arg, index|
+        next if ReachBodyScanner.c_read_only?(name, index)
+        direct(roots(arg), "hands it to the C function `#{name}`", node, at)
+      end
+      return
+    end
+    if targets.empty? && node.name.ends_with?('=') && c_struct?(node.obj)
+      direct(receiver, "writes the memory it points at", node, at)
+      args.each { |arg| escape(stored(arg), "stores it in memory", node, at) }
+      return
+    end
+    targets.each do |target|
+      if proc_call?(target)
+        type = proc_type(node)
+        args.each_with_index do |arg, index|
+          if type
+            event(roots(arg), ReachCause.new(nil, false, nil, index + 1, type), node, at, ", which hands it to a proc")
+          else
+            escape(roots(arg), "hands it to a proc the proof does not follow", node, at)
+          end
+        end
+        next
+      end
+      body = target.body
+      if body.is_a?(Primitive)
+        if WRITING_PRIMITIVES.includes?(body.name)
+          direct(receiver, "writes the memory it points at", node, at)
+          # A value stored escapes as one stored in a field does.
+          args.each { |arg| escape(stored(arg), "stores it in memory", node, at) }
+        end
+        next
+      end
+      callee = @proof.callable_for(target)
+      event(receiver, ReachCause.new(nil, false, callee, 0), node, at) unless receiver.empty?
+      args.each_with_index do |arg, index|
+        found = roots(arg)
+        next if found.empty?
+        if slot = slot_of(target, index, args.size)
+          event(found, ReachCause.new(nil, false, callee, slot), node, at, ", which is handed it")
+        else
+          escape(found, "hands it to a parameter the proof cannot follow", node, at, ", which is handed it")
+        end
+      end
+      # A block whose value the callee writes, through what its `yield` answers.
+      if block = node.block
+        value = roots(block.body)
+        event(value, ReachCause.new(nil, false, callee, -1), node, at, ", whose block answers it") unless value.empty?
+      end
+    end
+  end
+
+  private def c_struct?(obj : ASTNode?) : Bool
+    return false if obj.nil?
+    type = visitor.type_of?(obj)
+    type.is_a?(NonGenericClassType) && type.extern
+  end
+
+  def self.c_read_only?(name : String, index : Int32) : Bool
+    return false unless indexes = ReachProof::C_READ_ONLY[name]?
+    indexes.empty? || indexes.includes?(index)
+  end
+
+  # A block kept to run later, or a proc, that may answer claimed state hands it to whoever calls the proc, which the walk
+  # does not follow: it is counted as stored where the literal runs. A proc literal answers its `return`s too; a block's
+  # leaves the def around it.
+  private def escape_from_literal(body : ASTNode, returns : Bool, type : Type?, node : ASTNode, at : Location?) : Nil
+    return if @mode != ReachMode::Events || @callable.literal
+    if type.is_a?(ProcInstanceType)
+      answer = type.return_type
+      return if answer.is_a?(NilType) || answer.is_a?(VoidType) || @proof.share?(answer) || @proof.deep_share?(answer)
+    end
+    found = outward(roots(body))
+    if returns
+      answers = ReachAnswers.new(visitor)
+      body.accept(answers)
+      answers.returns.each { |exp| add(found, outward(roots(exp))) }
+    end
+    escape(found, "answers it from a proc the proof does not follow", node, at)
+  end
+
+  # The origin a block's body runs under: the block a parallel task runs, a lock's block, a block kept to run later; nil for
+  # one run inline.
+  private def origin_of_block(node : Call, block : Block, targets : Array(Def)) : ReachOrigin?
+    at = node.name_location || node.location
+    if target = targets.first?
+      if @proof.parallel_start?(target)
+        return ReachOrigin.new(ReachOriginKind::Parallel, "the block `#{@proof.spelled(node, target.name)}` runs as a parallel task", -1, nil, at)
+      end
+      owner = @proof.owner_of(target)
+      if owning = @proof.owning(owner)
+        return nil if owner.is_a?(MetaclassType)
+        # Only std's lock names one (SPEC.md III.4.19): a library's owning type gives no promise about what its block stores.
+        if @proof.std_type?(owning) && (lock = lock_of(node.obj))
+          return ReachOrigin.new(ReachOriginKind::Locked, "behind `#{lock.name}`", -1, lock)
+        end
+        return ReachOrigin.new(ReachOriginKind::UnnamedLock, "behind `#{node.obj}`'s lock, which the compiler cannot name (a std `Mutex` on a constant or a class variable it can)", -1, nil, at)
+      end
+    end
+    return nil if block.fun_literal.nil?
+    ReachOrigin.new(ReachOriginKind::Stored, "a block kept to run later", -1, nil, at)
+  end
+
+  private def lock_of(obj : ASTNode?) : ReachLock?
+    if obj.is_a?(Path)
+      const = visitor.target_const?(obj)
+      return const ? ReachLock.new(const.object_id, const.name) : nil
+    end
+    return nil unless obj.is_a?(ClassVar)
+    holder = @holder
+    holder = holder.instance_type if holder.is_a?(MetaclassType)
+    holder = holder.devirtualize if holder
+    holder = holder.generic_type if holder.is_a?(GenericClassInstanceType)
+    return nil unless holder.is_a?(ModuleType)
+    var = holder.lookup_class_var?(obj.name)
+    var ? ReachLock.new(var.object_id, var.name) : nil
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    body = node.def.body
+    if @mode == ReachMode::Collect
+      body.accept(self)
+      return false
+    end
+    type = visitor.type_of?(node)
+    @proof.literal_for(node, body, node.def.args.map { |arg| arg.name }, type, @callable) if @mode == ReachMode::Graph
+    @origins << ReachOrigin.new(ReachOriginKind::Stored, "a proc, which may run whenever it is called", -1, nil, node.location)
+    escape_from_literal(body, true, type, node, node.location)
+    body.accept(self)
+    @origins.pop
+    false
+  end
+
+  def visit(node : TypeOf) : Bool
+    false
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : Macro) : Bool
+    false
+  end
+
+  def visit(node : LibDef) : Bool
+    false
+  end
+
+  def visit(node : AnnotationDef) : Bool
+    false
+  end
+
+  def visit(node : ClassDef) : Bool
+    false
+  end
+
+  def visit(node : ModuleDef) : Bool
+    false
+  end
+end

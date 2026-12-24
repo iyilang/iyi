@@ -590,7 +590,7 @@ pub class Compiler
     casts = group do |g|
       task = g.spawn do
         typed.visitor.refuse_pending_casts
-        settle_spawns(typed, root_filename) if @config.no_codegen || @config.explain_spawn != "none"
+        settle_spawns(typed, root_filename)
       end
       task.value
     end
@@ -727,13 +727,13 @@ pub class Compiler
     nil
   end
 
-  # A build settles where its spawns run as it lowers them; a program that is only analysed, or whose author asked, has
-  # them settled here.
+  # Settles where the program's spawns run and refuses what may not cross into them, for a program that is only analysed as
+  # for one that is built; the lowering reads the answer.
   def settle_spawns(typed : TypedProgram, root_filename : String) : Nil
     return if @config.keep_going
     own = File.expand_path(@loader.project_root || File.dirname(root_filename))
     std = @loader.iyi_path.entries.select { |dir| File.file?(File.join(dir, "iyi", "prelude.iyi")) }.map { |dir| File.expand_path(dir) }
-    SpawnNotes.settle(typed.visitor, typed.root, @config.explain_spawn, own, std, @config.quiet_paths.map { |path| File.expand_path(path) })
+    typed.spawns = SpawnNotes.settle(typed.visitor, typed.root, @config.explain_spawn, own, std, @config.quiet_paths.map { |path| File.expand_path(path) }, @loader.mod_table)
   end
 
   # Writes the refusal as hosted does, while the typed program that names its types is alive: *messages*, one per

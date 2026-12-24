@@ -2705,7 +2705,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped guess_imports "$REPO/bench/fixtures/compile_guess_imports" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1\nPieces::Part')" ] \
    && guess_imports_port; then
   echo "  compile_guess_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_guess_imports.txt" | tr '\n' ' '))"
 else
@@ -6769,6 +6769,11 @@ mutate_compiler_source "a union restriction's free variable the argument did not
   '          deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])' \
   '          deferred = true if false' \
   -- check_port_fn free_nil_default_port
+mutate_compiler_source "a guessed method's return type is looked up with the imports of the call" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      if imports = @program.written_imports(declared)' \
+  '      if false && (imports = @program.written_imports(declared))' \
+  -- check_port_fn guess_imports_port
 mutate_compiler_source "a guess is looked up with the entry's imports" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '    program.current_imports = body.imports
@@ -7331,6 +7336,16 @@ mutate_compiler_source "a modifier before a top-level call is dropped" \
   '      top_level << node # refused where it is typed, unless the call is a macro'"'"'s' \
   '      top_level << node.exp' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_call_modifier_refused.iyi" --prelude
+mutate_compiler_source "an abstract class with no def for a call is a target the call misses" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    next if concrete.abstract? && !abstract_class_answers?(low, node, concrete)' \
+  '    nil' \
+  -- check_port_fn typing_port abstract_class_value
+mutate_compiler_source "a call its own level covers goes on to the parents" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'if covered || (walk == ArmWalk::Modules' \
+  'if (walk == ArmWalk::Modules' \
+  -- check_port_fn typing_port literal_overloads
 mutate_compiler_source "a splat's elements bind a free name by their own types, cast or not" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        if arg_type = (given ? given[index]? : nil) || child_type(arg)' \

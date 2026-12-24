@@ -16,6 +16,7 @@ import compiler/lower/closure::{closure_self_type}
 import compiler/lower/fun::{codegen_fun, def_function_type, def_param_type, safe_mangling}
 import compiler/lower/helpers::{host_filename, load_aligned, note_read, store_aligned, windows_host?}
 import compiler/lower/pending::{refuse_port}
+import compiler/lower/preempt::{hand_over}
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, OffsetOf, ProcLiteral, Self, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
@@ -226,10 +227,11 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
   fn = codegen_fun(low, name, node.def, nil, proc.arg_types, fn_type, ret_ir, proc.return_type, class_owner, closure ? source : nil)
   # Hosted cleanup transforms a proc literal's body as part of the def it is written in (cleanup_transformer.cr:2394,
   # `@current_def` unchanged), so a call there that raises marks that def; its casts mark the literal's own def.
-  note_read(low, name, low.raise_calls[name]? || 2)
+  note_read(low, name, low.raise_calls[name]? || 2) if low.marks
   if proc.return_type.is_a?(NoReturnType)
     fn.attrs << Attribute.new("noreturn", 0_u64, nil, nil)
   end
+  hand_over(low, fn)
   ctx = closure ? source.closure_ptr.as(Value) : low.builder.const_null(low.module.types.ptr(0)).as(Value)
   low.last = make_fun(low, proc_type, fn.as(Value), ctx)
 end

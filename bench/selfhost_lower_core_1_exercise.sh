@@ -835,8 +835,8 @@ elif preempt_check; then
     '  name = name + "$runtime" if runtime_copy' \
     '  name = name + "" if runtime_copy' -- preempt_check || status=1
   prove_mutation "a recursive def's entry is not marked" "$REPO/src/compiler/lower/preempt.iyi" \
-    '    next unless cyclic[pair[1]]' \
-    '    next' -- preempt_check || status=1
+    'found << pair[0] if cyclic[pair[1]] }' \
+    'found << pair[0] if false }' -- preempt_check || status=1
   prove_mutation "an instance variable initialiser drops the answer of the def it runs in" "$REPO/src/compiler/lower/primitives.iyi" \
     '      low.current_context.inherit_preempt(cur)' \
     '      low.current_context.inherit_preempt(nil)' -- preempt_check || status=1

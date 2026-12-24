@@ -36,7 +36,7 @@ import compiler/lower/helpers::{build_string_constant}
 import compiler/lower/symbols::{emit_symbol_table, codegen_symbol}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/ir/module::{Module}
-import compiler/ir/function::{Function, Linkage}
+import compiler/ir/function::{Function, FunctionSink, Linkage}
 import compiler/ir/inst::{Block, CallConv}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
@@ -154,12 +154,13 @@ end
 
 # The hosted `codegen` of a program into `m`: the entry of the unit. `root` is the program's
 # parsed tree, `analysed` the semantic pass that typed it.
-pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyper, m : Module, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil) : Nil
+pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyper, m : Module, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil, sink : FunctionSink? = nil) : Nil
   # Hosted marks the constants code that runs reads once the program is typed (semantic.cr:78); a declaration
   # initialises only those (codegen_path_assign).
   analysed.mark_reached_constants
   OwnerTables.reset
   low = Lowerer.new(m, typer, analysed)
+  low.sink = sink
   if contexts = context_out
     contexts << low
   end
@@ -212,7 +213,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   store_aligned(low, fn.param(1), argv_global)
   initialize_program_constants(low)
   emit_well_known_funs(low)
-  facts = ClosureFacts.new(analysed)
+  facts = low.spawn_analysis.as(SpawnAnalysis).root_facts || ClosureFacts.new(analysed)
   program_frame = facts.analyse_program(root)
   if reason = facts.refusal
     refuse_port(reason)

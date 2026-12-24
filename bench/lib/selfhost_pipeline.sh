@@ -4439,8 +4439,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return virtual_class_var_pointer(low, cvar, virtual.as(Type))' '    nil' -- \
     closure_run_mutation_check pipeline_class_var_virtual || status=1
   prove_mutation "every class a virtual self may be reads the copy of the class above" "$REPO/src/compiler/lower/class_var.iyi" \
-    '    context = LowerContext.new(fn, ft, owner, Hash(String, LowerVar).new)' \
-    '    context = LowerContext.new(fn, ft, base, Hash(String, LowerVar).new)' -- \
+    '    context = LowerContext.new(fn, ft, owner, LowerVars.new)' \
+    '    context = LowerContext.new(fn, ft, base, LowerVars.new)' -- \
     closure_run_mutation_check pipeline_class_var_virtual || status=1
   prove_mutation "a slash after a call's name opens a regex literal" "$REPO/src/compiler/syntax/parser.iyi" \
     '        # `k.v/2` divides; after a space a `/` may open a regex argument.
@@ -6568,9 +6568,9 @@ if [ "$decl_baseline" -eq 1 ]; then
   # `is_a?` with a metaclass restriction filters the value's type by the metaclass (codegen.cr codegen_type_filter);
   # restricted by its instance type instead, Own.class leaves no common descendent with Base+.class and the test is
   # false, both where an `if` folds it (static_is_a) and where it is lowered (codegen_is_a).
-  prove_mutation "an if folds is_a? with a metaclass restriction as its instance type" "$REPO/src/compiler/lower/call.iyi" \
-    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct)' \
-    '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, ct.is_a?(MetaclassType) ? ct.as(MetaclassType).instance_type : ct)' \
+  prove_mutation "an if folds is_a? with a metaclass restriction as its instance type" "$REPO/src/compiler/types/indirection.iyi" \
+    '    filtered = TypeIntersect.common_descendent(program, ot, remove_indirection(tested))' \
+    '    filtered = TypeIntersect.common_descendent(program, ot, tested.is_a?(Compiler::Semantic::TopLevel::MetaclassType) ? tested.as(Compiler::Semantic::TopLevel::MetaclassType).instance_type : tested)' \
     -- decl_mutation lower_metaclass_is_a 117 || status=1
   prove_mutation "is_a? with a metaclass restriction is lowered as its instance type" "$REPO/src/compiler/lower/lower.iyi" \
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, ot, const_t.as(Type))' \

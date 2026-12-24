@@ -44,9 +44,11 @@ import compiler/semantic/std_hints::{StdHints}
 import compiler/foundation/call_marks::{CallMarks}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
-import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_before_native, collect_garbage, first_collection_budget, note_lowered_heap, pace_from_here}
-import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
+import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_before_native, collect_garbage, first_collection_budget, heap_to_stream?, note_lowered_heap, pace_from_here}
+import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
+import compiler/foundation/parallel::{feed_parallel, feed_threads}
+import compiler/native/driver::{NativeStream}
 import compiler/lower/proc::{relative_filename}
 
 import compiler/ir/module::{Module}
@@ -133,6 +135,8 @@ pub class Compiler
   @typed_iyi_funs : Array(String)
   # The diagnostic stubs a --stub-refused build names, written once the module has passed the optimizer.
   @stub_lines : Array(String)?
+  # The functions verified and compiled while the program was lowered (typed_module), for the two phases after it.
+  @streamed : NativeStream? = nil
   # The compilations of this program so far (compile): each one after the first types reads of mutably closured
   # variables the closure analysis recorded (ClosuredHints).
   @closured_runs : Int32 = 1
@@ -419,6 +423,7 @@ pub class Compiler
     @config.flags.each { |flag| defines << flag }
     flags = MacroTargetFlags.for_triple(triple, defines)
     Compiler.forget_typed_program
+    @streamed = nil
     CallMarks.reset
     StdHints.search(@loader.iyi_path.entries, @loader.load_prelude)
     CollectorGrowth.optimizing = !tier_passes(@config.opt_tier).empty?
@@ -462,11 +467,13 @@ pub class Compiler
     # The typed program is garbage now (typed_module's frame is gone, which is why it is not inlined: its locals would
     # be slots of this frame, and the collector reads a dead slot as a live word), and the collector's budget was set
     # while it lived: collect so the budget of what follows (the optimizer, the native phase) is a multiple of what is
-    # left.
+    # left. What follows a module compiled while it was lowered allocates too little to pay for one.
     note_lowered_heap
     Compiler.forget_typed_program
     clear_dead_stack
-    tier_passes(@config.opt_tier).empty? ? collect_before_native : collect_garbage
+    if @streamed.nil?
+      tier_passes(@config.opt_tier).empty? ? collect_before_native : collect_garbage
+    end
     pace_from_here
     optimized = optimize_module(mod)
     return CompileResult.new(@config.output_filename, [] of ModuleInfo) if optimized.nil?
@@ -477,7 +484,8 @@ pub class Compiler
     end
 
     typed_start("native")
-    objects = native_objects(mod, triple)
+    objects = native_objects(mod, triple, @streamed)
+    @streamed = nil
     if objects.is_a?(String)
       return typed_refuse("native", reached, objects.as(String))
     end
@@ -647,9 +655,16 @@ pub class Compiler
     typed_start("lower")
     name = Compiler.module_name_from_path(root_filename)
     lower_context = [] of Lowerer
-    lowered = group do |g|
-      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context, !@emit_ir, @config.debug_lines) }
-      task.value
+    # With no pass to run on the module and no text of it to write, each function is verified and compiled beside the
+    # lowering, as soon as it is lowered, unless the heap is large already.
+    threads = direct? && heap_to_stream? ? feed_threads : 0
+    if threads > 0
+      beside = LowerStream.new(threads)
+      lowered = feed_parallel(beside.feed, threads) { lower_typed(typed, triple, name, stub_defs, stubbed_defs, lower_context, beside) }
+      beside.settle(lower_context[0]) if lowered.is_a?(Module)
+      @streamed = beside.native
+    else
+      lowered = lower_typed(typed, triple, name, stub_defs, stubbed_defs, lower_context, nil)
     end
     if lowered.is_a?(Panicked)
       message = lowered.message
@@ -681,13 +696,27 @@ pub class Compiler
     mod
   end
 
+  # Whether the lowered module goes to the back end as it is: no pass runs on it, and nothing prints it.
+  def direct? : Bool
+    !@emit_ir && tier_passes(@config.opt_tier).empty?
+  end
+
+  # The lowering as a task of its own, whose panic is a value.
+  def lower_typed(typed : TypedProgram, triple : String, name : String, stub_defs : Hash(String, String), stubbed_defs : Hash(String, String), lower_context : Array(Lowerer), stream : LowerStream?) : Module | Panicked
+    group do |g|
+      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context, !@emit_ir, @config.debug_lines, stream, !direct?) }
+      task.value
+    end
+  end
+
   # The IR verifier, then the optimizer's passes, on the module `typed_module` lowered; the phase reached, or nil after a
   # refusal, which `typed_refuse` has recorded. It runs after the typed program is garbage: the optimizer is where the
   # heap grows most, and the typed program (a third of the live set for the compiler's own source) is not read by it.
   def optimize_module(mod : Module) : String?
     reached = "lower"
     typed_start("verify")
-    errors = verify(mod)
+    streamed = @streamed
+    errors = verify(mod, streamed ? streamed.errors : nil)
     unless errors.empty?
       typed_refuse("verify", reached, "the IR verifier refused the module: " + errors[0].to_s)
       return nil

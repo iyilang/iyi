@@ -29,6 +29,15 @@ places the functions in the module's order and gives the jump tables their symbo
 any number of threads, and a refusal is the first in that order. `IYI_COMPILER_THREADS` names the number, 1 for none
 but its own. `bench/native_parallel_exercise.sh` holds this.
 
+A build that runs no optimizer pass and writes no IR, and whose heap is under 1 GiB when its program is typed
+(`CollectorGrowth::STREAM_HEAP`), does not wait for the lowering to end: the lowering, which stays on
+one thread and in its order, hands each function to the threads once nothing more is written in it (`hand_over` in
+`compiler/lower/preempt.iyi`), and they verify and compile it (`NativeStream` in `compiler/native/driver.iyi`). A
+thread reads no table that grows meanwhile: it numbers the symbols it meets itself and makes the types it needs in a
+table of its own. A function whose code depends on what the lowering may still do (it takes the address of a symbol the
+module has only declared, or gets a check when its call cycle is known) is compiled when the module is whole. The `verify`
+and `native` phases then only gather. `bench/native_stream_exercise.sh` holds the output to the one thread's.
+
 `--keep-going` (probe only) switches the body typer to total mode before the bodies phase: a construct it
 cannot type is recorded on its node with its reason, and typing goes on. After the bodies phase the tool prints
 the refusal table below: the body refusals, then the lowering column, one `table:` line per row. Lowering of the

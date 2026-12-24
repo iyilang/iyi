@@ -11,7 +11,6 @@ import compiler/semantic/share::{ShareFacts, ShareProof}
 import compiler/semantic/share_boundary::{ShareBoundary, parallel_boundary, shared_block_boundary, spawn_boundary, thread_boundary, unit_boundary}
 import compiler/semantic/share_reach::{ShareReach}
 import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, VirtualMetaclassType}
-import compiler/types/intersect::{TypeIntersect}
 import compiler/types/indirection::{TypeIndirection}
 
 pub enum SpawnTarget
@@ -55,21 +54,20 @@ def spawn_target?(visitor : MainVisitor, definition : Def, receiver : Type?) : B
 end
 
 pub def spawn_call?(visitor : MainVisitor, call : Call) : Bool
+  definition = visitor.target_def?(call)
+  targets = visitor.dispatch_targets?(call)
+  # The targets' names say no for all but a few calls, without the receiver's type.
+  named = !definition.nil? && spawn_name?(definition.name)
+  named = targets.any? { |target| spawn_name?(target.definition.name) } if targets && !named
+  return false unless named
   receiver = visitor.call_receiver?(call)
   if receiver.nil?
     if obj = call.obj
       receiver = visitor.type_of?(obj)
     end
   end
-  if definition = visitor.target_def?(call)
-    return true if spawn_target?(visitor, definition, receiver)
-  end
-  if targets = visitor.dispatch_targets?(call)
-    targets.each do |target|
-      return true if spawn_target?(visitor, target.definition, receiver || target.receiver)
-    end
-  end
-  false
+  return true if definition && spawn_target?(visitor, definition, receiver)
+  targets ? targets.any? { |target| spawn_target?(visitor, target.definition, receiver || target.receiver) } : false
 end
 
 # Missing call bindings cannot establish either hosted's target or placement.
@@ -151,12 +149,7 @@ def spawn_static_is_a(visitor : MainVisitor, node : IsA) : Bool?
   obj_t = visitor.type_of?(node.obj)
   const_t = visitor.type_of?(node.const)
   return nil if obj_t.nil? || const_t.nil?
-  ot = TypeIndirection.remove_indirection(obj_t.as(Type))
-  ct = TypeIndirection.remove_indirection(const_t.as(Type))
-  filtered = TypeIntersect.common_descendent(visitor.program, ot, ct)
-  return false if filtered.nil?
-  return true if filtered.as(Type).full_name == ot.full_name
-  nil
+  TypeIndirection.decided_test(visitor.program, obj_t.as(Type), const_t.as(Type))
 end
 
 # The truthiness hosted cleanup knows of an expression once it has transformed it (cleanup_transformer.cr:231-274
@@ -345,6 +338,8 @@ pub class SpawnAnalysis
   getter boundary_ordered : Array(SpawnVerdict)
   getter pool_site : String?
   getter pool_proven : Bool
+  # The closures of the program's own code, where a site in it asked for them.
+  property root_facts : ClosureFacts? = nil
   # The first spawn the walk reaches that is not kept as written, whatever proves the pool after it (sidecar only).
   getter first_site : String?
 
@@ -691,6 +686,7 @@ class SpawnSiteCollector < Visitor
         facts.analyse_def(definition, @self_type)
       else
         facts.analyse_program(@root)
+        @analysis.root_facts ||= facts if @root.object_id == @share.root.object_id
       end
       @facts = facts
     end
@@ -958,7 +954,7 @@ class SpawnSiteCollector < Visitor
   private def check_closures_to_c(call : Call) : Nil
     message = "can't send closure to C function"
     unless @visitor.lib_call_target?(call)
-      return nil unless call.name.ends_with?('=') && (receiver = call.obj)
+      return nil unless call.name.ends_with?("=") && (receiver = call.obj)
       holder = @visitor.type_of?(receiver)
       return nil unless holder.is_a?(NonGenericClassType) && holder.as(NonGenericClassType).extern
       message = "can't set closure as C #{holder.type_desc} member"
@@ -1119,6 +1115,7 @@ end
 # through the defs it calls (ShareReach). An answer this port cannot read as hosted does is `uncertain`, and the
 # spawn is refused rather than placed.
 pub class SpawnProofs
+  getter root : ASTNode
   getter share : ShareFacts
   @reach : ShareReach
   @written : Hash(UInt64, String)? = nil

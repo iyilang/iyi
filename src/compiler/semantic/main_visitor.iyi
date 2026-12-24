@@ -15956,8 +15956,6 @@ pub class MainVisitor < TypeNodeHost
     end
     if final = ret
       set_type(def_node, final)
-      # A pass of visit(Expressions) thrown away types the literal again, with the captured locals' wider types.
-      note_settle_type(node)
       set_type(node, TypeQueries.proc_of(@program, arg_types, final))
       record_closure_typing(node, body, @vars, read_mark, refusal_mark)
     else

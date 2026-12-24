@@ -44,7 +44,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/c_proc::{call_raise, proc_function_for_c}
-import compiler/lower/context::{Lowerer, LowerVar}
+import compiler/lower/context::{Lowerer, LowerVar, LowerVars}
 import compiler/lower/fun::{visit_node, visit_node_address}
 import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name, set_debug_place, set_debug_location, describe_internal_function}
 import compiler/lower/helpers::{build_string_constant, host_location_text, lib_number_value, numeric_literal_autocast?, windows_host?}
@@ -2177,7 +2177,7 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
       # Its self is the class that writes it, as typed: `@n : Int32 = (@@next += 1)` of A counts A's in a B too.
       # The context of a class method: the class itself, or a generic instance's metaclass, which is passed.
       owner : Type = type.is_a?(GenericClassInstanceType) ? type.as(GenericClassInstanceType).metaclass : type
-      low.context = LowerContext.new(cur.fun, cur.fun_type, owner, Hash(String, LowerVar).new)
+      low.context = LowerContext.new(cur.fun, cur.fun_type, owner, LowerVars.new)
       low.current_context.inherit_preempt(cur)
       preallocate_locals(low, init.value, [] of String)
       low.needs_value = true

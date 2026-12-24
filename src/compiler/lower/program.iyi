@@ -51,7 +51,9 @@ import compiler/lower/primitives::{primitive_name}
 import compiler/lower/fun::{mangled_name, metaclass_class_owner, next_depth, private_scope_name, safe_mangling, discard_probe_functions}
 import compiler/lower/call::{import_libraries_only?}
 import compiler/native/link/pe_imports::{pe_floor_dlls}
-import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects, libsystem_library?, elf_program?}
+import compiler/foundation/parallel::{ParallelFeed}
+import compiler/lower/preempt::{finish_entries}
+import compiler/native/driver::{NativeStream, native_program?, native_program_targets, native_program_objects, link_native_objects, libsystem_library?, elf_program?}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}
 import compiler/native/link/libc_link::{shell_words}
@@ -208,27 +210,55 @@ pub def iyi_object_layout?(prog : SemanticProgram) : Bool
   prog.iyi_prelude? && !prog.types["IyiRuntimeLock"]?.nil?
 end
 
-# The lowering phase: the program's IR module for the target, with its entry and the rest of the program.
-pub def lower_program(typed : TypedProgram, triple : String, name : String, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil, unwind : Bool = false, lines : Bool = false) : Module
+# The lowering phase: the program's IR module for the target, with its entry and the rest of the program. *stream* makes what
+# takes its functions as they are lowered (native/driver NativeStream). *value_names*: whether anything prints the module.
+pub def lower_program(typed : TypedProgram, triple : String, name : String, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil, unwind : Bool = false, lines : Bool = false, stream : LowerStream? = nil, value_names : Bool = true) : Module
   made = Module.for_target(name, Target.new(triple))
   raise made.as(LayoutError).to_s if made.is_a?(LayoutError)
   m = made.as(Module)
   m.unwind_tables = unwind
   m.debug_lines = unwind && lines
+  m.value_names = value_names
   typer = LowerTyper.new(m.types, m.layout, iyi_object_layout?(typed.prog))
-  codegen_program(typed.root, typed.visitor, typer, m, stub_defs, stubbed_defs, context_out)
+  sink = stream ? stream.open(m) : nil
+  codegen_program(typed.root, typed.visitor, typer, m, stub_defs, stubbed_defs, context_out, sink)
+  sink.finish if sink
   m
+end
+
+# The threads that verify and compile a program's functions while it is lowered (*threads* of them, over *feed*), and their
+# stream once the module is there.
+pub class LowerStream
+  getter feed : ParallelFeed
+  getter threads : Int32
+  getter native : NativeStream? = nil
+
+  def initialize(@threads : Int32)
+    @feed = ParallelFeed.new
+  end
+
+  def open(m : Module) : NativeStream?
+    @native = NativeStream.of(@feed, m, @threads)
+  end
+
+  # Called when the threads are done: the checks written in late (lower/preempt finish_entries) are the last of *low*'s.
+  def settle(low : Lowerer) : Nil
+    if stream = @native
+      stream.settle(finish_entries(low))
+    end
+    nil
+  end
 end
 
 # The native phase: the program's object and the native runtime's, each compiled by the native back end, and on
 # x86_64 Linux the start code's. A refusal is returned by name. The two targets the native back end links are built.
-pub def native_objects(mod : Module, triple : String) : Array(ObjectFile) | String
+pub def native_objects(mod : Module, triple : String, stream : NativeStream? = nil) : Array(ObjectFile) | String
   unless native_program?(mod)
     return "the native backend builds #{native_program_targets}, and #{triple} was asked for"
   end
   runtime = NativeBackend.runtime_module(mod)
   return runtime.as(String) if runtime.is_a?(String)
-  native_program_objects(mod, runtime.as(Module))
+  native_program_objects(mod, runtime.as(Module), stream)
 end
 
 # A new, empty file in *dir* and its path, for the link phase to write and rename into place.

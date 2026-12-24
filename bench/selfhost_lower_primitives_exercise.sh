@@ -105,6 +105,7 @@ expected_status() {
     lowprim_checked_mul_mixed) echo 127 ;;
     lowprim_mul_mixed) echo 10 ;;
     lowprim_mul_mixed_boundary) echo 3 ;;
+    lowprim_ptr_forget) echo 7 ;;
     lowprim_checked_mul_su_narrow_overflow|lowprim_checked_mul_su_neg_overflow|lowprim_checked_mul_su_overflow|lowprim_checked_mul_us_overflow) echo 99 ;;
     lowprim_mul_mixed_negative|lowprim_mul_mixed_positive_overflow|lowprim_mul_mixed_negative_overflow|lowprim_mul_mixed_inner_overflow|lowprim_mul_mixed_wide_overflow) echo 99 ;;
   esac
@@ -399,6 +400,8 @@ prove_mutation "an implicit-self pointer primitive uses a constant instead of se
   "      values << sv.as(LowerVar).pointer" "      values << low.builder.const_zero(sv.as(LowerVar).pointer.type)" -- lower_primitives_check || status=1
 prove_mutation "a reference pointer_set stores the pointer slot" "$REPO/src/compiler/lower/primitives.iyi" \
   "      ref_stored = values[1]" "      ref_stored = values[0]" -- lower_primitives_check || status=1
+prove_mutation "an element that holds no pointer is zeroed when it is taken out" "$REPO/src/compiler/lower/primitives.iyi" \
+  '  return unless has_inner_pointers?(elem)' '  return unless has_inner_pointers?(elem) || true' -- lower_primitives_check || status=1
 prove_mutation "a by-value pointer_set copies the destination" "$REPO/src/compiler/lower/primitives.iyi" \
   '    assign(low, values[0], target, actual, values[1])
     low.last = values[1]

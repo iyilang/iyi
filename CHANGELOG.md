@@ -2971,6 +2971,19 @@
   satisfy (an `Array(Int32)` handed to an `Array(Int32 | String)`
   parameter, a return the declared union admits) still builds.
 
+- **An array and a table let go of what was taken out of them (#439).**
+  `Array#pop`, `shift`, `delete`, `truncate` and `clear`, `Hash#delete` and
+  `shift`, and `Set#delete` changed a size or a flag and left the element
+  where it was. The collector scans that memory whole, so a drained queue
+  or a cache that dropped its oldest entry held all it had ever held: the
+  report's program still had 104 MB after five of its six ways of emptying
+  100 MB, and has none now. The slot is zeroed, by a `Pointer` primitive
+  both compilers answer, which writes nothing where the element's type
+  holds no pointer: an `Array(Int32)` does what it did. `Array#reverse_each`,
+  `rindex`, `bsearch`, `bsearch_index`, `equals?`, `delete_if`, `max_by` and
+  `min_by` do not read an element their own block took out;
+  `Deque#reverse_each` ended in a memory fault there.
+
 - **wasm32's mark queue grows past its second page (#271).** The queue of
   objects still to scan starts with room for 7,936. When it filled it took
   one page and called that 8,192 entries; the second time it took one page
@@ -32973,7 +32986,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,405-line library and nothing else. Every other
+  written against iyi's own 37,429-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

@@ -723,6 +723,7 @@ bench/fixtures/lowprim_proc_call.iyi
 bench/fixtures/lowprim_ptr.iyi
 bench/fixtures/lowprim_ptr_bool.iyi
 bench/fixtures/lowprim_ptr_diff.iyi
+bench/fixtures/lowprim_ptr_forget.iyi
 bench/fixtures/lowprim_ptr_ref.iyi
 bench/fixtures/lowprim_ptr_store_struct.iyi
 bench/fixtures/lowprim_ptr_struct.iyi

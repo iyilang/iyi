@@ -1215,7 +1215,8 @@ alias_overload_trait_parent_port() {
 }
 # A free variable only a nil argument's union restriction writes stays unbound, and no lookup of it is made.
 free_nil_default_port() {
-  prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi
+  prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
+    && refusal_port free_metaclass "$REPO/bench/fixtures/compile_free_nil_default" metaclass_refused.iyi prelude
 }
 # A block handed to a lock that writes a class type (`Driver.class`) is walked as hosted's cleanup walks it: its Share boundary is settled.
 share_metaclass_port() {
@@ -2019,7 +2020,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped class_bodies "$REPO/bench/fixtures/compile_class_bodies" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_class_bodies.txt")" = "$(printf 'All\n1\n0\nred\nblueish\n2\nredblueish!\n0\n2\nxX\nxX')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_bodies.txt")" = "$(printf 'All\n1\n0\nred\nblueish\n2\nredblueish!\n0\n2\nxX\nxX\nInt64\nBuffer')" ] \
    && class_bodies_port; then
   echo "  compile_class_bodies: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_bodies.txt" | tr '\n' ' '))"
 else
@@ -2383,6 +2384,7 @@ fi
 rm -f "$WORK/why"
 if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt")" = "$(printf 'nil\nnil\nnil\nArray(Int32)\nArray(String)\nnil 2\nnil 1\nArray(Bool) 2\nnil 0\nnil\nnil\nHash(String, Int32)\nArray(Float64)\n1\n1\n4\n2\n["1", "2"]')" ] \
+   && refusal_shipped free_metaclass "$REPO/bench/fixtures/compile_free_nil_default" metaclass_refused.iyi prelude \
    && free_nil_default_port; then
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
 else

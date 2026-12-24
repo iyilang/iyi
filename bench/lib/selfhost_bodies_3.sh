@@ -1203,8 +1203,8 @@ body_prove prove_mutation "a splatted variable of an unbound generic is written 
 
   # A union of a value tested against the generic writes it' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
 body_prove prove_mutation "an underscore is refused as a type argument" "$MAIN_VISITOR" \
-  '    return refuse(node, "can'"'"'t use underscore as generic type argument") if @in_type_args > 0' \
-  '    return false if @in_type_args > 0' -- typecheck_at_expected bodies_type_arg_underscore.iyi || status=1
+  '@in_type_args > 0 ? "can'"'"'t use underscore as generic type argument" : ' \
+  '' -- typecheck_at_expected bodies_type_arg_underscore.iyi || status=1
 body_prove prove_mutation "a quoted name is a key of a NamedTuple type" "$REPO/src/compiler/syntax/parser.iyi" \
   '    if named_tuple_start? || string_literal_start?
       named_args = parse_named_type_args(TokenKind::OP_RPAREN)' \

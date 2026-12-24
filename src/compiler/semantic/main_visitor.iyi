@@ -18,7 +18,7 @@ import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro,
 import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeDefType, UnionType, UnresolvedType, WrittenRestriction}
 import compiler/semantic/top_level::{InstanceVarInitializer, TypeDefType}
-import compiler/semantic/top_level::{NoReturnType, symbol_enum_target}
+import compiler/semantic/top_level::{NoReturnType, symbol_enum_target, underscore}
 import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{FileModule, VoidType}
 import compiler/semantic/top_level::{TypeParameterType}
@@ -3462,11 +3462,9 @@ pub class MainVisitor < TypeNodeHost
     true
   end
 
-  # Hosted main_visitor.cr 2196-2202: `_` written as a type argument.
+  # Hosted main_visitor.cr 2196-2202: `_` written as a type argument, or read.
   def visit(node : Underscore) : Bool
-    return refuse(node, "can't use underscore as generic type argument") if @in_type_args > 0
-    untyped(node, "unsupported node: #{node_class_name(node)}")
-    true
+    refuse(node, @in_type_args > 0 ? "can't use underscore as generic type argument" : "can't read from _")
   end
 
   def expand_macro(node : Call) : Bool
@@ -4792,15 +4790,16 @@ pub class MainVisitor < TypeNodeHost
     allowed = lookup_default_restriction?(restriction)
     if allowed
       allowed_type = @program.remove_alias(allowed.as(Type))
-      autocast = autocast_number_literal(node.value, allowed_type)
-      if autocast.is_a?(String)
-        refuse(node.value, autocast)
-        return nil
+      if cast = autocast_number_literal(node.value, allowed_type)
+        return set_type(node.value, cast)
       end
-      return set_type(node.value, autocast) if autocast.is_a?(Type)
       if member = symbol_enum_member_path(node.value, allowed_type)
         node.value = member.as(Path)
         return allowed_type
+      end
+      if node.value.is_a?(SymbolLiteral) && allowed_type.is_a?(EnumType)
+        refuse(node, "can't autocast #{node.value} to #{allowed_type.to_s}: no matching enum member")
+        return nil
       end
     end
     refuse(node, "can't restrict #{val_type.to_s} to #{restriction}")
@@ -4866,12 +4865,9 @@ pub class MainVisitor < TypeNodeHost
       assign.value = member.as(Path)
       return declared
     end
-    autocast = autocast_number_literal(value, declared)
-    if autocast.is_a?(String)
-      refuse(value, autocast)
-      return nil
+    if cast = autocast_number_literal(value, declared)
+      return set_type(value, cast)
     end
-    return set_type(value, autocast) if autocast.is_a?(Type)
     val_type
   end
 
@@ -5014,10 +5010,6 @@ pub class MainVisitor < TypeNodeHost
     return nil if cast.nil?
     written = cast.as(Type)
     return written if written.is_a?(NoReturnType)
-    if refusal = symbol_enum_autocast_refusal(value, written, frozen)
-      refuse(value, refusal)
-      return nil
-    end
     if written.is_a?(ProcInstanceType) && frozen.is_a?(ProcInstanceType) &&
        TypeIntersect.compatible_proc?(written.as(ProcInstanceType), frozen.as(ProcInstanceType))
       declared.assigned = frozen
@@ -5035,13 +5027,6 @@ pub class MainVisitor < TypeNodeHost
     declared.assigned = merged
     declared.site = target if declared.site.nil?
     written
-  end
-
-  # Hosted check_automatic_cast also turns a symbol literal into the member of a written enum type
-  # (`c : Color = :red`); the port does not, and says so rather than refuse with the mismatch text hosted never gives.
-  def symbol_enum_autocast_refusal(value : ASTNode, written : Type, frozen : Type) : String?
-    return nil unless value.is_a?(SymbolLiteral) && has_enum_type?(frozen) && !written.subtype_of?(frozen)
-    "a symbol literal written to a local of type #{frozen.full_name} is autocast to its enum member by hosted check_automatic_cast, not ported"
   end
 
   def storage_owner(name : String) : LocalStorage?
@@ -5081,22 +5066,11 @@ pub class MainVisitor < TypeNodeHost
 
   # The hosted check_automatic_cast (main_visitor.cr 1171-1181) of a declaration's value: a number literal that is
   # not of the declared type takes the declared integer or float type it is representable in (`@@u : UInt8 = 200`),
-  # or the one such member of a declared union. Nil when nothing casts; the refusal text when several union members
-  # could (hosted keeps the first in its own union order, not ported).
-  def autocast_number_literal(value : ASTNode, declared : Type) : Type | String | Nil
+  # or the first such member of a declared union, in the union's order. Nil when nothing casts.
+  def autocast_number_literal(value : ASTNode, declared : Type) : Type?
     return nil unless value.is_a?(NumberLiteral)
-    literal = value.as(NumberLiteral)
     members = declared.is_a?(UnionType) ? declared.as(UnionType).union_types : [declared]
-    found : Type? = nil
-    members.each do |member|
-      numeric = NumericAutocast.integer_bits(member) > 0 || member.full_name == "Float32" || member.full_name == "Float64"
-      next unless numeric && NumericAutocast.value_fits?(literal, member)
-      if first = found
-        return "the number literal #{literal.value} fits both #{first.full_name} and #{member.full_name} of #{declared.full_name} (hosted check_automatic_cast keeps the first in its union order, not ported)"
-      end
-      found = member
-    end
-    found
+    members.find { |member| NumericAutocast.numeric?(member) && NumericAutocast.value_fits?(value.as(NumberLiteral), member) }
   end
 
   # Hosted main_visitor.cr:198-212: main code in a generic type's body does not find the type's own type parameters
@@ -5243,13 +5217,17 @@ pub class MainVisitor < TypeNodeHost
         if bare.is_a?(GenericClassType)
           return refuse(node, "can't declare variable of generic non-instantiated type #{bare.to_s}")
         end
-        kind = "a variable"
-        kind = "a class variable" if node.var.is_a?(ClassVar)
-        kind = "a constant" if node.var.is_a?(Path)
-        kind = "an instance variable" if node.var.is_a?(InstanceVar)
-        return refuse(node, "can't use #{bare.to_s} as the type of #{kind} yet, use a more specific type")
+        return refuse(node, "can't use #{bare.to_s} as the type of #{declared_kind(node.var)} yet, use a more specific type")
       end
     end
+    # Hosted check_declare_var_type (semantic_visitor.cr 2405-2417): nor can a root type (`Object`, `Int`, `Class`).
+    named = TypeQueries.instance_type(decl_type)
+    named = @program.types["Object"] if named.full_name == "Class"
+    unless node.declared_type.is_a?(Metaclass) || TypeLookup.new(type_node_system(@program).instances).can_be_stored?(named)
+      return refuse(node, "can't use #{named.to_s} as the type of #{declared_kind(node.var)} yet, use a more specific type")
+    end
+    # A class's metaclass written as a local's type holds its subclasses' (`x : Base.class` is Base+.class).
+    decl_type = TypeQueries.virtual_type(decl_type) if node.var.is_a?(Var) && decl_type.is_a?(MetaclassType)
     # A bare generic as a union member of a declared type (`u : Greet | Nil`) refuses the same way in
     # every variable kind; a bare generic in a parameter's union stays allowed, as hosted's does.
     if node.declared_type.is_a?(Union)
@@ -5308,11 +5286,8 @@ pub class MainVisitor < TypeNodeHost
       end
       val_type = vt.as(Type)
       unless val_type.subtype_of?(decl_type)
-        autocast = autocast_number_literal(val, decl_type)
-        if autocast.is_a?(String)
-          return refuse(node, autocast)
-        elsif autocast.is_a?(Type)
-          val_type = set_type(val, autocast)
+        if cast = autocast_number_literal(val, decl_type)
+          val_type = set_type(val, cast)
         elsif node.var.is_a?(Var) && (member = symbol_enum_member_path(val, decl_type))
           # Hosted check_automatic_cast: the symbol is the member it names (main_visitor.cr 1182-1193).
           node.value = member.as(Path)
@@ -5328,9 +5303,6 @@ pub class MainVisitor < TypeNodeHost
       class_var_union = node.var.is_a?(ClassVar) && decl_type.is_a?(UnionType) &&
                         TypeRestrictions.matches_restriction?(@program, val_type, decl_type)
       unless val_type.subtype_of?(decl_type) || proc_compatible || class_var_union
-        if !node.var.is_a?(Var) && (refusal = symbol_enum_autocast_refusal(val, val_type, decl_type))
-          return refuse(val, "a symbol literal initializer of a variable of type #{decl_type.full_name} is autocast to its enum member by hosted check_automatic_cast, not ported")
-        end
         if node.var.is_a?(InstanceVar)
           target_scope = @scope || @current_type
           target_type = if target_scope.is_a?(MetaclassType)
@@ -5340,9 +5312,6 @@ pub class MainVisitor < TypeNodeHost
                         end
           seen = target_type.is_a?(GenericClassInstanceType) ? val_type.full_name : @program.type_merge(decl_type, val_type).full_name
           return refuse(node, "instance variable '#{node.var.as(InstanceVar).name}' of #{target_type.to_s} must be #{decl_type.to_s}, not #{seen}")
-        end
-        if node.var.is_a?(Var) && (refusal = symbol_enum_autocast_refusal(val, val_type, decl_type))
-          return refuse(val, refusal)
         end
         # Hosted type_assign: the fresh MetaVar's type is the value's (bindings.cr raise_frozen_type).
         return refuse(node.var, "type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}") if node.var.is_a?(Var)
@@ -9618,6 +9587,11 @@ pub class MainVisitor < TypeNodeHost
             next
           end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
+          # `self` in a generic module's def is told as the instance the receiver includes.
+          writer = @program.def_owner(d)
+          if r.is_a?(Self) && (writer.is_a?(GenericModuleType) || writer.is_a?(GenericTraitType)) && (instance = ArgRestriction.ancestor_instance(rec_type, writer, Set(UInt64).new))
+            exp_t = instance
+          end
           whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
           # A metaclass hosted holds as its virtual one is not the restriction's, whatever it prints
           # (TypeQueries.virtualizing_metaclass?).
@@ -9702,12 +9676,30 @@ pub class MainVisitor < TypeNodeHost
         hint.argument = keyed_argument(call_node, args, found_key)
         hint.actual = e_actual[e_key.index { |key| key == found_key }.as(Int32)]
         hint.expected = expected_list
-        told_overloads(call_node, "expected argument #{found_key} to '#{method_disp}' to be #{expected_types_str}, not #{actual_type_str}\n\n#{overloads_str}", hint)
+        argument = hint.argument
+        enums = expected_list.select { |type| type.is_a?(EnumType) }
+        if argument.is_a?(SymbolLiteral) && enums.size == 1
+          reason = "to match a member of enum #{enums[0].to_s}.\n\n#{enum_member_hint(argument.as(SymbolLiteral).value, enums[0].as(EnumType))}"
+        else
+          reason = "to be #{expected_types_str}, not #{actual_type_str}"
+        end
+        told_overloads(call_node, "expected argument #{found_key} to '#{method_disp}' #{reason}\n\n#{overloads_str}", hint)
       end
     else
       arg_types_strs = args.map { |a| shown_name(type_of(a)) }
       told_overloads(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\n#{overloads_str}", OverloadsHint.new(call_node, name, rec_type, listed, args))
     end
+  end
+
+  # The member of *enum_type* a symbol that names none is near to, or the members when they are few (hosted
+  # raise_argument_type_mismatch, call_error.cr 707-716).
+  private def enum_member_hint(name : String, enum_type : EnumType) : String
+    options = enum_type.members.keys.map { |member| underscore(member) }
+    if near = Levenshtein.find(underscore(name), options)
+      return "Did you mean :#{near}?"
+    end
+    return "" if options.size > 10
+    "Options are: #{CallError.to_sentence(options.map { |option| ":#{option}" }, " and ")}"
   end
 
   # What a refusal names a restriction by that holds a free variable (hosted compute_expected_type): the type it is with the

@@ -394,8 +394,8 @@ prove_mutation "a comparison of two integer constants is an instruction, not hos
   $'    b = right.aux_int\n    return nil if bits > 0\n    if bits < 64\n      padding = 64 - bits' -- lowglob_check || status=1
 # A number literal without a suffix takes the declared type it fits (`@@b : UInt8 = 200`, hosted check_automatic_cast).
 prove_mutation "a declared class variable's unsuffixed literal keeps Int32" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        elsif autocast.is_a?(Type)\n          val_type = set_type(val, autocast)' \
-  $'        elsif autocast.is_a?(Type) && false\n          val_type = set_type(val, autocast)' \
+  $'        if cast = autocast_number_literal(val, decl_type)\n          val_type = set_type(val, cast)' \
+  $'        if false && (cast = autocast_number_literal(val, decl_type))\n          val_type = set_type(val, cast)' \
   -- lowglob_check lowglob_cvar_unsigned_compare "^class variable '@@b' of [A-Za-z]+ must be UInt8, not Int32$" src/compiler/semantic/main_visitor.iyi || status=1
 # A class method with no declared return type is guessed from its body in hosted (C's `@@z = Cnt.five`): the class
 # variable is declared, not refused as one no guess reads.
@@ -435,8 +435,8 @@ prove_mutation "an integer literal retyped to Float64 lowers as an integer const
   -- lowglob_check lowglob_cvar_widened_literal '^a ConstInt needs an integer type, not double$' src/compiler/ir/builder.iyi || status=1
 # An assignment after the declaration casts a literal too (hosted type_assign): `@@u = 201` to UInt8, `@kv = 3` to Float64.
 prove_mutation "an assignment's literal keeps Int32 against a declared variable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "    return set_type(value, autocast) if autocast.is_a?(Type)" \
-  "    return set_type(value, autocast) if autocast.is_a?(Type) && false" \
+  "    if cast = autocast_number_literal(value, declared)" \
+  "    if false && (cast = autocast_number_literal(value, declared))" \
   -- lowglob_check lowglob_cvar_widened_literal "^(class variable '@@u' of [A-Za-z]+ must be UInt8, not Int32|instance variable '@kv' of K must be Float64, not Int32)$" src/compiler/semantic/main_visitor.iyi || status=1
 # A subclass reads and writes its own copy of an inherited class variable (lowglob_cvar_subclass_copy, and the lazy copy
 # in lowglob_cvar_lazy_inherited).

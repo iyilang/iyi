@@ -5376,8 +5376,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_free_bound_splat || status=1
   prove_mutation "a number literal a default's restriction does not take keeps its own type" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      return set_type(node.value, autocast) if autocast.is_a?(Type)' \
-    '      return val_type if autocast.is_a?(Type)' -- \
+    '        return set_type(node.value, cast)' \
+    '        return val_type' -- \
     closure_run_mutation_check pipeline_default_restricted_literal || status=1
   prove_mutation "a default's assignment does not carry its parameter's restriction" \
     "$REPO/src/compiler/semantic/default_arguments.iyi" \

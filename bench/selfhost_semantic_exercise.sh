@@ -2174,8 +2174,8 @@ prove_mutation "a number literal written to a declared local keeps its own type"
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a number literal declared to a float type keeps its own type" "$SEM_MAIN" \
-  "        autocast = autocast_number_literal(val, decl_type)" \
-  "        autocast = nil" \
+  "        if cast = autocast_number_literal(val, decl_type)" \
+  "        if false && (cast = autocast_number_literal(val, decl_type))" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -3612,23 +3612,23 @@ pub class EnumType < ModuleType
   end
 end
 
-# The constants a fold of an enum member's written value reads (hosted `interpret_enum_value`,
-# semantic_visitor.cr:2423, whose path lookup is the enum): an earlier member, or a constant of an
-# enclosing namespace. A path that names no constant is hosted's "invalid constant value".
-class EnumPaths
-  def initialize(@program : SemanticProgram, @scope : EnumType)
+# The constants a fold of a value written in *scope* reads (hosted MathInterpreter's `path_lookup`): for an enum member
+# (`interpret_enum_value`, semantic_visitor.cr:2423) an earlier member or a constant of an enclosing namespace, for the
+# size of a StaticArray the constants its scope sees. A path that names no constant is hosted's "invalid constant value".
+pub class ScopePaths
+  def initialize(@program : SemanticProgram, @scope : ModuleType)
   end
 
   def program : SemanticProgram
     @program
   end
 
-  def scope : EnumType
+  def scope : ModuleType
     @scope
   end
 end
 
-impl MathPaths for EnumPaths
+impl MathPaths for ScopePaths
   def path_value(path : Path) : ASTNode | MathError
     target = program.lookup_type_path?(path, scope)
     # Hosted `interpret(Path)` (math_interpreter.cr:171-178) looks the path up with `lookup_type_var`, which raises
@@ -11239,7 +11239,7 @@ pub class TopLevelVisitor < Visitor
     not_macros = Set(UInt64).new
     expand_value_macros(value, not_macros)
     @current_type = old_type
-    folded = MathInterpreter.new(enum_base_kind(enum_type.base_type), EnumPaths.new(@program, enum_type), not_macros).interpret(value)
+    folded = MathInterpreter.new(enum_base_kind(enum_type.base_type), ScopePaths.new(@program, enum_type), not_macros).interpret(value)
     if folded.is_a?(MathError)
       error = folded.as(MathError)
       refuse_port(error.message) if error.refused

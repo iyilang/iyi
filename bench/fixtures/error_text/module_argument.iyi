@@ -1,0 +1,7 @@
+module module_argument
+
+def double(count : Int32) : Int32
+  count * 2
+end
+
+puts double("2")

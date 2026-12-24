@@ -8,7 +8,7 @@
 #    line, the caret under it, the sentence, its hints and what follows) is equal, and both refuse. The programs named
 #    accept_* are ones a rule must not catch: both compilers build them.
 #    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: each lacks the first of hosted's
-#    frames (the call that types a def's own return type or parameter, and a macro's `raise`). One that became equal fails the
+#    frames (the call that types a parameter, a `getter` and a macro's `raise`). One that became equal fails the
 #    gate until it leaves the list.
 # 2. Each kind of rule and of text, taken out of the port, is caught by section 1's check.
 #
@@ -31,7 +31,7 @@ exec 9>&1
 status=0
 JOBS="${ERROR_TEXT_JOBS:-4}"
 FIXTURES="$REPO/bench/fixtures/error_text"
-TRACE_OPEN=" answers_other_type macro_raise undefined_constant "
+TRACE_OPEN=" field_type_near macro_raise undefined_constant "
 SEMANTIC="$REPO/src/compiler/semantic"
 
 case "$HOST_ID" in
@@ -160,6 +160,34 @@ prove_mutation "an answer's trace is not told" "$SEMANTIC/error_report.iyi" \
   '      return OwnerTrace.new(@visitor, hint.as(AnswerHint).answered, @root).of_answer(hint.as(AnswerHint).definition)' \
   '      return nil' \
   -- told_the_same trace || status=1
+prove_mutation "a module's def is told as an instance's" "$SEMANTIC/main_visitor.iyi" \
+  '      return format_method_display_name(owner.metaclass, name) if owner && owner.iyi_unit' \
+  '      return format_method_display_name(owner, name) if owner && owner.iyi_unit' \
+  -- told_the_same unit || status=1
+prove_mutation "a bound asks no more than the types a type records" "$SEMANTIC/main_visitor.iyi" \
+  '    type.implements?(trait_type) || type.macro_implements?(trait_type) != false' \
+  '    type.implements?(trait_type)' \
+  -- told_the_same met || status=1
+prove_mutation "a missing name is told at each call of its def" "$SEMANTIC/main_visitor.iyi" \
+  '      if (collect = @probe_collect) && collect.live && collect.told_name?(type)' \
+  '      if (collect = @probe_collect) && collect.live && false' \
+  -- told_the_same told || status=1
+prove_mutation "what an impl assigns is its module's variable" "$SEMANTIC/instance_vars.iyi" \
+  $'  def visit(node : ImplDef) : Bool\n    false' \
+  $'  def visit(node : ImplDef) : Bool\n    true' \
+  -- told_the_same impl || status=1
+prove_mutation "a written generic takes any number of arguments" "$SEMANTIC/top_level.iyi" \
+  '    return nil if wanted == written.type_vars.size' \
+  '    return nil if wanted >= 0' \
+  -- told_the_same arguments || status=1
+prove_mutation "a module no import reaches is named" "$SEMANTIC/top_level.iyi" \
+  '    if walled && !@total_mode && !@private_paths_unresolved && (message' \
+  '    if false && walled && !@total_mode && !@private_paths_unresolved && (message' \
+  -- told_the_same wall || status=1
+prove_mutation "a missing module names no near one" "$REPO/src/compiler/loader.iyi" \
+  '    similar.nil? ? "" : "\nDid you mean `#{similar}`?"' \
+  '    ""' \
+  -- told_the_same near || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

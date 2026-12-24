@@ -1,0 +1,20 @@
+module shop/stock
+
+pub struct Item
+  getter name : String
+  getter count : Int32
+
+  def initialize(@name : String, @count : Int32)
+  end
+end
+
+struct Shelf
+end
+
+pub def in_stock(item : Item, wanted : Int32) : Bool
+  item.count >= wanted
+end
+
+pub def label(name : String) : String
+  "<#{name}>"
+end

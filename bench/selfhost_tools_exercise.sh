@@ -3,7 +3,7 @@
 #
 # bench/selfhost_command_exercise.sh compares how the two read a command line; this one runs it. Every subcommand and
 # flag of `iyi help`, with right and wrong uses, in a project and outside one, with standard input, the IYI_* variables
-# and package requirements from a local mirror (bench/selfhost_tools_cases.py), runs under both in a fresh copy of one
+# and package requirements from a local mirror (bench/lib/selfhost_tools_cases.py), runs under both in a fresh copy of one
 # fixture tree, and must print the same on both streams, end with the same status and leave the same files. What is not the
 # same yet is a line of bench/selfhost_tools.floor, which only shrinks.
 #

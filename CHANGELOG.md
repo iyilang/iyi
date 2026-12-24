@@ -2702,6 +2702,12 @@
 
 ### Fixed
 
+- **The self-hosted compiler answers what a macro asks of an instance
+  variable's type.** `ivar.type.union_types`, `type_vars`, `has_method?`,
+  `name(generic_args: false)` and `instance_vars`, and `instance_vars` of a
+  type the macro names (`Point.instance_vars`, `@type.superclass`,
+  `@type.instance`), were refused by name.
+
 - **The self-hosted compiler tests a module's value against a generic class
   with subclasses.** `x.is_a?(Shelf)`, `x` a module that `Shelf(T)`
   includes and `Capped(T) < Shelf(T)`, ended the compiler. `Pick(Animal.class)`,

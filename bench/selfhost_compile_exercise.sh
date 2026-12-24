@@ -838,6 +838,10 @@ union_free_port() {
 module_generic_port() {
   prelude_port module_generic "$REPO/bench/fixtures/compile_module_generic" main.iyi
 }
+# A macro reads the type of an instance variable as any type: its members, arguments, methods and variables.
+field_unions_port() {
+  prelude_port field_unions "$REPO/bench/fixtures/compile_field_unions" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1628,6 +1632,15 @@ if prelude_shipped module_generic "$REPO/bench/fixtures/compile_module_generic" 
   echo "  compile_module_generic: identical stdout ($(tr -d '\r' < "$WORK/out_cr_module_generic.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_module_generic diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped field_unions "$REPO/bench/fixtures/compile_field_unions" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_field_unions.txt")" = "$(printf 'name: String\nString\nport: Int32\nInt32\nhost: Nil, String\nString\nlist: Array(String)\nArray(String)\npair: Int32, String, Nil\nInt32\nShape / Nil false\nNil / Dot true\nNil / Proc(Int32, Int32) true\nTuple(Int32, String) / Nil false\n["z", "at", "lists"]\n["x", "y", "z"]\n["x", "y"]\nz false 0 Int32 false\nat false 0 Point false\nlists true 2 Hash true')" ] \
+   && field_unions_port; then
+  echo "  compile_field_unions: identical stdout ($(tr -d '\r' < "$WORK/out_cr_field_unions.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_field_unions diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4347,6 +4360,12 @@ mutate_compiler_source "a class as a type argument is not written for an abstrac
   '    held = type.instance_type if type.is_a?(VirtualMetaclassType) || type.is_a?(MetaclassType)' \
   '    held = nil' \
   -- check_port_fn module_generic_port
+# Hosted's `ivar.type` is the TypeNode of the variable's type.
+mutate_compiler_source "a field's type is a name alone to a macro" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  '      fact.type_shape = -> : MacroMemberNode { member_shape(held, true) }' \
+  '      fact.type_shape = nil' \
+  -- check_port_fn field_unions_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

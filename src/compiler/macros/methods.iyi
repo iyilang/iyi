@@ -14,7 +14,7 @@ import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/nodes::{MacroNodes}
 import compiler/macros/numbers::{MacroNumbers}
 import compiler/macros/strings::{MacroStrings}
-import compiler/macros/type_facts::{LoadOrder, MacroInstanceVarFact, MacroTypeFacts}
+import compiler/macros/type_facts::{LoadOrder, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
 import std/file::{File}
 import std/text
 import std/file::{File}
@@ -389,8 +389,16 @@ pub class MacroMethods
   # that carries the caller's facts of that type.
   def self.meta_macro_var(variable : MacroInstanceVarFact) : MetaMacroVar
     meta = MetaMacroVar.new(variable.name, variable.type_name, variable.annotations, variable.default_value, variable.certain)
-    meta.type_facts = variable.type_facts
+    meta.type_shape = variable.type_shape
     meta
+  end
+
+  # The type node a caller described: its name, its members where it has them, and what it knows of each.
+  def self.member_node(shape : MacroMemberNode) : TypeNode
+    node = TypeNode.new(shape.name, shape.type_args, shape.sized)
+    node.facts = shape.facts
+    node.member_facts = shape.member_facts
+    node
   end
 
   def self.keyed_annotation(carried : Array(Annotation)?, class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
@@ -614,10 +622,11 @@ pub class MacroMethods
       variable = rec.as(MetaMacroVar)
       return MacroId.new(variable.name) if method == "name"
       if method == "type"
+        if shape = variable.type_shape
+          return member_node(shape.call)
+        end
         if name = variable.type_name
-          typed = TypeNode.new(name)
-          typed.facts = variable.type_facts
-          return typed
+          return TypeNode.new(name)
         end
         return NilLiteral.new
       end
@@ -698,10 +707,7 @@ pub class MacroMethods
           if union == true && (members = known.union_members)
             nodes = [] of ASTNode
             members.each do |member|
-              node = TypeNode.new(member.name, member.type_args, member.sized)
-              node.facts = member.facts
-              node.member_facts = member.member_facts
-              nodes << node
+              nodes << member_node(member)
             end
             return ArrayLiteral.new(nodes)
           end
@@ -715,10 +721,7 @@ pub class MacroMethods
         if (known = tn.facts) && (members = known.type_var_members)
           nodes = [] of ASTNode
           members.each do |member|
-            node = TypeNode.new(member.name, member.type_args, member.sized)
-            node.facts = member.facts
-            node.member_facts = member.member_facts
-            nodes << node
+            nodes << member_node(member)
           end
           return node_list(nodes)
         end

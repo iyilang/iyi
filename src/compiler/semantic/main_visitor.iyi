@@ -10,7 +10,7 @@ import compiler/macros/engine::{MacroEngine}
 import std/levenshtein
 import std/digest
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
-import compiler/macros/type_facts::{MacroTypeFacts}
+import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeDefType, UnionType, UnresolvedType}
@@ -1421,6 +1421,7 @@ pub class MainVisitor < TypeNodeHost
       check_class_var_ancestors(dc.owner, dc.name, dc.owner.class_vars[dc.name], true)
     end
     @literal_expander = LiteralExpander.new(@program.normalizer)
+    @program.macro_fields = ->(type : Type) : Proc(Array(MacroInstanceVarFact))? { MacroBindings.fields_lookup(type) }
     # The generated `new` methods are completed before any body is typed: the
     # declarations pass has recorded the expansions, and this consumes them. It returns
     # at once when the program's shape has not changed since its last run.

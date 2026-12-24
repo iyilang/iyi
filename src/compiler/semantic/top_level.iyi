@@ -4568,6 +4568,27 @@ pub class PortWarnings
   end
 end
 
+# The defs declared `@[MustUse]`, by where they are declared: a call of one whose value nothing takes is warned about
+# (DeprecationCheck).
+pub class MustUse
+  @@marks = Set(String).new
+
+  def self.any? : Bool
+    !@@marks.empty?
+  end
+
+  def self.declare(node : ASTNode) : Nil
+    if place = node.location
+      @@marks.add(place.to_s)
+    end
+  end
+
+  def self.of?(node : ASTNode) : Bool
+    place = node.location
+    place ? @@marks.includes?(place.to_s) : false
+  end
+end
+
 # iyi: the declarations written after `@[Deprecated("...")]`, by the place each is written: an instance of a def or a generic
 # class is made from a declaration and keeps its place.
 pub class Deprecated
@@ -8027,9 +8048,11 @@ pub class TopLevelVisitor < Visitor
   def note_deprecation(node : ASTNode) : Nil
     return if node.is_a?(Annotation) || node.is_a?(Expressions) || node.is_a?(VisibilityModifier) || node.is_a?(Call)
     @pending_annotations.each do |written|
-      next unless written.path.names.last == "Deprecated"
+      name = written.path.names.last
+      next unless name == "Deprecated" || name == "MustUse"
       kind = annotation_type_of?(written)
-      Deprecated.declare(node, written) if kind && kind.object_id == @program.types["Deprecated"].object_id
+      next unless kind && kind.object_id == @program.types[name].object_id
+      name == "MustUse" ? MustUse.declare(node) : Deprecated.declare(node, written)
     end
     nil
   end
@@ -10888,6 +10911,9 @@ pub class TopLevelVisitor < Visitor
       @pending_flags = true
     end
     check_message_annotation(node)
+    if node.path.names.last == "MustUse" && annotation_type_of?(node) == @program.types["MustUse"]?
+      raise_at(node, "MustUse takes no arguments") unless node.args.empty? && (node.named_args || [] of NamedArgument).empty?
+    end
     @pending_annotations << node
     false
   end

@@ -74,6 +74,15 @@ pub def int_row_again(row : Array(Int32), room : Int32, n : Int32) : Array(Int32
   row
 end
 
+# The words of *from* in the place of those of *into*, as many.
+pub def copy_words(into : Array(UInt64), from : Array(UInt64)) : Nil
+  k = 0
+  while k < into.size
+    into[k] = from[k]
+    k = k + 1
+  end
+end
+
 pub def long_row(n : Int32) : Array(Int64)
   Array(Int64).unsafe_build(n)
 end

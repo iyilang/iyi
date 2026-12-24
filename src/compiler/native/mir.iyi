@@ -292,8 +292,9 @@ pub class MInst
     @cond = 0
     @scale = 0
     @imm = 0_i64
-    @defs = [] of Operand
-    @uses = [] of Operand
+    # The room most instructions need: a list that begins empty takes room for four at its first operand.
+    @defs = Array(Operand).new(1)
+    @uses = Array(Operand).new(2)
     @clobbers = RegList.new
     @sym = -1
     @reloc = nil

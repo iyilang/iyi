@@ -21,6 +21,14 @@ pub def local_value?(v : Value) : Bool
   v.as(Inst).op.value > Op::FunctionAddr.value && !v.as(Inst).aux.is_a?(AsmAux)
 end
 
+# The passes that make a use table of their own (DefUse.spare).
+pub enum SparePlace
+  CfgSimplify
+  Mem2Reg
+  Sroa
+  IfConv
+end
+
 # The uses of every value of a function, in rows indexed by the numbers of ir/numbering.iyi.
 #
 # An operand has an entry: the operands of one instruction take a run of entries in their order, so an entry is found
@@ -56,7 +64,7 @@ pub class DefUse
   @base : Int32
   @last_order : Int32
 
-  def initialize(fn : Function)
+  def initialize
     @base = 0
     @last_order = 0
     @rows = [] of Int32
@@ -64,7 +72,29 @@ pub class DefUse
     @links = [] of Int32
     @links_room = 0
     @users = [] of Inst
-    make(fn)
+  end
+
+  def self.new(fn : Function) : DefUse
+    made = DefUse.new
+    made.make(fn)
+    made
+  end
+
+  @@spares : Array(DefUse) = [] of DefUse
+
+  # A table a pass makes for itself after an edit of its own, over the rows of the last one made at *place*: a number of the
+  # pass's, which has one such table at a time. It is the pass's until it asks for the next.
+  def self.spare(place : SparePlace, fn : Function) : DefUse
+    while @@spares.size <= place.value
+      @@spares << DefUse.new
+    end
+    made = @@spares[place.value]
+    made.make(fn)
+    made
+  end
+
+  def self.drop_spares : Nil
+    @@spares = [] of DefUse
   end
 
   # The table of the function as it is now, in the place of what this one held.
@@ -773,6 +803,7 @@ pub class KeptTables
   def self.finish : Nil
     forget
     @@uses = nil
+    DefUse.drop_spares
   end
 
   def self.forget : Nil

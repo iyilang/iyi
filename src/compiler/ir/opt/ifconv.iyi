@@ -8,7 +8,7 @@ import compiler/ir/function::{Function}
 import compiler/ir/types::{IrType}
 import compiler/ir/module::{Module}
 import compiler/ir/rows::{refill}
-import compiler/ir/opt/analysis::{Cfg, DefUse}
+import compiler/ir/opt/analysis::{Cfg, DefUse, SparePlace}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/fold::{canonical, int_value, unsigned_value}
 
@@ -35,7 +35,7 @@ pub def run_ifconv(mod : Module, fn : Function) : Bool
       break if candidate
     end
     break unless candidate
-    du = DefUse.new(fn)
+    du = DefUse.spare(SparePlace::IfConv, fn)
     cfg = Cfg.new(fn)
     converted = false
     fn.blocks.each do |head|
@@ -113,7 +113,7 @@ def convert_choices(fn : Function) : Bool
   loop do
     found = fn.blocks.select { |head| choice?(head) }
     break if found.empty?
-    du = DefUse.new(fn)
+    du = DefUse.spare(SparePlace::IfConv, fn)
     gone = Hash(Block, Bool).new
     found.each do |head|
       branch = head.terminator
@@ -178,7 +178,7 @@ def convert_wraps(fn : Function) : Bool
     next unless phi.args[at] == sum && (sum.args[0] == x || sum.args[1] == x) && signed_same?(test.args[0], x) # wrap-same-index
     uses = du
     if uses.nil?
-      uses = DefUse.new(fn)
+      uses = DefUse.spare(SparePlace::IfConv, fn)
       du = uses
     end
     next unless uses.use_count(sum) == 1
@@ -294,7 +294,7 @@ def join_range_tests(fn : Function) : Bool
       test = new_inst(Op::ICmp, first.args[0].type, [above, constant_of(x.type, high &- low)], IntPredicate::ULE.value.to_i64)
       uses = du
       if uses.nil?
-        uses = DefUse.new(fn)
+        uses = DefUse.spare(SparePlace::IfConv, fn)
         du = uses
       end
       head.insts.insert(head.insts.size - 1, inside.insts[0]) if uses.use_count(inside.insts[0]) > 1 # range-asked-again

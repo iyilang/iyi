@@ -47,7 +47,7 @@ module compiler/native/regalloc_linear
 # No hash table decides anything.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role, RegFile, RegList}
-import compiler/ir/rows::{bool_row, bit_row, word_row, int_row, long_row, list_row, add_to, low_bit}
+import compiler/ir/rows::{add_to, bit_row, bool_row, copy_words, cut, int_row, list_row, long_row, low_bit, word_row}
 import compiler/native/target::{isa_aarch64, isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, reads_frame?, regs_of, register_name}
 
 def member?(list : Array(Int32), x : Int32) : Bool
@@ -1489,9 +1489,10 @@ class LinearScan
     across = bit_row(@vcount)
     @cross_cost = long_row(@vcount)
     @asm_cross = bool_row(@vcount)
+    live = bit_row(@vcount)
     b = 0
     while b < @fn.blocks.size
-      live = @live_out[b].dup
+      copy_words(live, @live_out[b])
       insts = @fn.blocks[b].insts
       unwind = unwind_live(b)
       i = insts.size - 1
@@ -1789,6 +1790,7 @@ class LinearScan
     n = @vcount
     @seg_head = int_row(n, -1)
     open_end = int_row(n, -1)
+    live = bit_row(n)
     b = @fn.blocks.size - 1
     while b >= 0
       insts = @fn.blocks[b].insts
@@ -1796,7 +1798,7 @@ class LinearScan
         b = b - 1
         next
       end
-      live = @live_out[b].dup
+      copy_words(live, @live_out[b])
       last = @block_last[b]
       each_bit(live) { |v| open_end[v] = last }
       unwind = unwind_live(b)
@@ -2780,10 +2782,11 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
     src_head[cand_src[k]] = k
     k = k + 1
   end
+  live = word_row(words)
   b = 0
   while b < fn.blocks.size
     insts = fn.blocks[b].insts
-    live = scan.live_out[b].dup
+    copy_words(live, scan.live_out[b])
     i = insts.size - 1
     unwind = scan.unwind_live(b)
     while i >= 0
@@ -2868,8 +2871,9 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
   graph_changed = false
   fn.blocks.each do |block|
     falls_before = falls_through?(fn.isa, block.insts)
-    acc = Array(MInst).new(block.insts.size)
-    block.insts.each do |inst|
+    insts = block.insts
+    kept = 0
+    insts.each do |inst|
       inst.uses.each_with_index do |op, j|
         next unless op.kind == OperandKind::Virtual && rename[op.reg] >= 0
         inst.uses[j] = Operand.new(OperandKind::Virtual, rename[op.reg])
@@ -2888,10 +2892,12 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
           slot_regs << v
         end
       end
-      acc << inst unless identity
+      next if identity
+      insts[kept] = inst
+      kept = kept + 1
     end
-    graph_changed = true if falls_through?(fn.isa, acc) != falls_before
-    block.insts = acc
+    cut(insts, kept)
+    graph_changed = true if falls_through?(fn.isa, insts) != falls_before
   end
   # The scan adopts the successors it built before the rewrite. They stay right unless a dropped copy changed where a
   # block falls through; then the scan solves again on the rewritten function.

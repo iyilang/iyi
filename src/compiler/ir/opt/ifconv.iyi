@@ -256,6 +256,7 @@ end
 
 # `lo <= x` and then `x <= hi`, each with the same other way out, is one test: `x - lo` is at most `hi - lo`, unsigned.
 def join_range_tests(fn : Function) : Bool
+  du = nil.as(DefUse?)
   gone = Hash(Block, Bool).new
   fn.blocks.each do |head|
     next if gone.has_key?(head)
@@ -283,6 +284,12 @@ def join_range_tests(fn : Function) : Bool
       x = from[0]
       above = low == 0_i64 ? x : new_inst(Op::Add, x.type, [x, constant_of(x.type, 0_i64 &- low)])
       test = new_inst(Op::ICmp, first.args[0].type, [above, constant_of(x.type, high &- low)], IntPredicate::ULE.value.to_i64)
+      uses = du
+      if uses.nil?
+        uses = DefUse.new(fn)
+        du = uses
+      end
+      head.insts.insert(head.insts.size - 1, inside.insts[0]) if uses.use_count(inside.insts[0]) > 1 # range-asked-again
       head.insts.insert(head.insts.size - 1, above.as(Inst)) unless above == x
       head.insts.insert(head.insts.size - 1, test)
       into.insts.each do |phi|

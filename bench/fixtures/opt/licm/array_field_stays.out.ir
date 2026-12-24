@@ -42,18 +42,26 @@ done:
 
 define internal i32 @untouched_in_header(ptr %a, ptr %b, i32 %n) {
 entry:
-  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %b, i32 0, i32 0
-  br label %head
+  %0 = icmp slt i32 0, %n
+  br i1 %0, label %licm.enter, label %licm.never
 head:
-  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %i = phi i32 [ 0, label %licm.enter ], [ %next, label %body ]
   %more = icmp slt i32 %i, %n
-  br i1 %more, label %body, label %done
+  br i1 %more, label %body, label %licm.ended
 body:
-  %size = load i32, ptr %size_ptr, align 4
   %next = add i32 %i, %size
   br label %head
 done:
-  ret i32 %i
+  %1 = phi i32 [ %i, label %licm.ended ], [ 0, label %licm.never ]
+  ret i32 %1
+licm.enter:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %b, i32 0, i32 0
+  %size = load i32, ptr %size_ptr, align 4
+  br label %head
+licm.never:
+  br label %done
+licm.ended:
+  br label %done
 }
 
 define internal i32 @unclassed_store(ptr %a, ptr %raw, i32 %n) {

@@ -5,27 +5,37 @@ target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:
 %"Array(Int32)" = type { i32, i32, ptr }
 define internal i32 @array_field_hoist(ptr %a, ptr %b, i32 %n) {
 entry:
-  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
-  %size = load i32, ptr %size_ptr, align 4
-  %buf_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
-  %buf = load ptr, ptr %buf_ptr, align 8
-  %other_size_ptr = getelementptr inbounds %"Array(Int32)", ptr %b, i32 0, i32 0
-  br label %head
+  %0 = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %1 = load i32, ptr %0, align 4
+  %2 = icmp slt i32 0, %1
+  br i1 %2, label %licm.enter, label %licm.never
 head:
-  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
-  %sum = phi i32 [ 0, label %entry ], [ %total, label %body ]
+  %i = phi i32 [ 0, label %licm.enter ], [ %next, label %body ]
+  %sum = phi i32 [ 0, label %licm.enter ], [ %total, label %body ]
   %more = icmp slt i32 %i, %size
-  br i1 %more, label %body, label %done
+  br i1 %more, label %body, label %licm.ended
 body:
   %slot = getelementptr inbounds i32, ptr %buf, i32 %i
   %element = load i32, ptr %slot, align 4
   store i32 %sum, ptr %slot, align 4
-  %other_size = load i32, ptr %other_size_ptr, align 4
   %t1 = add i32 %sum, %element
   %total = add i32 %t1, %other_size
   %next = add i32 %i, 1
   br label %head
 done:
-  ret i32 %sum
+  %3 = phi i32 [ %sum, label %licm.ended ], [ 0, label %licm.never ]
+  ret i32 %3
+licm.enter:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size = load i32, ptr %size_ptr, align 4
+  %buf_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
+  %buf = load ptr, ptr %buf_ptr, align 8
+  %other_size_ptr = getelementptr inbounds %"Array(Int32)", ptr %b, i32 0, i32 0
+  %other_size = load i32, ptr %other_size_ptr, align 4
+  br label %head
+licm.never:
+  br label %done
+licm.ended:
+  br label %done
 }
 

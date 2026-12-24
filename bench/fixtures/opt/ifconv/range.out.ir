@@ -60,3 +60,16 @@ out:
   ret i8 %r
 }
 
+define external i1 @asked_again(i64 %x) {
+entry:
+  %low = icmp slt i64 %x, 0
+  %high = icmp sgt i64 %x, 255
+  %0 = icmp ule i64 %x, 255
+  br i1 %0, label %in, label %out
+in:
+  %either = or i1 %low, %high
+  ret i1 %either
+out:
+  ret i1 true
+}
+

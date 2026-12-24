@@ -27,18 +27,26 @@ done:
 
 define internal i32 @never_entered(ptr %a) {
 entry:
-  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
-  br label %head
+  %0 = icmp slt i32 100, 100
+  br i1 %0, label %licm.enter, label %licm.never
 head:
-  %i = phi i32 [ 100, label %entry ], [ %next, label %body ]
+  %i = phi i32 [ 100, label %licm.enter ], [ %next, label %body ]
   %more = icmp slt i32 %i, 100
-  br i1 %more, label %body, label %done
+  br i1 %more, label %body, label %licm.ended
 body:
-  %size = load i32, ptr %size_ptr, align 4
   %next = add i32 %i, %size
   br label %head
 done:
-  ret i32 %i
+  %1 = phi i32 [ %i, label %licm.ended ], [ 100, label %licm.never ]
+  ret i32 %1
+licm.enter:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size = load i32, ptr %size_ptr, align 4
+  br label %head
+licm.never:
+  br label %done
+licm.ended:
+  br label %done
 }
 
 define internal i32 @after_a_call(ptr %a) {

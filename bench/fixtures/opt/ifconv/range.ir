@@ -68,3 +68,18 @@ out:
   %r = phi i8 [ %d, label %other ], [ %u, label %in ]
   ret i8 %r
 }
+
+; The second compare is read again where both have passed: it outlives the block it was made in.
+define external i1 @asked_again(i64 %x) {
+entry:
+  %low = icmp slt i64 %x, 0
+  br i1 %low, label %out, label %more
+more:
+  %high = icmp sgt i64 %x, 255
+  br i1 %high, label %out, label %in
+in:
+  %either = or i1 %low, %high
+  ret i1 %either
+out:
+  ret i1 true
+}

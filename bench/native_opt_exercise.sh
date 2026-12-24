@@ -446,6 +446,8 @@ fixture_check licm guard_keep keep
 fixture_check licm float_constants changed
 fixture_check thread run changed
 fixture_check thread run_keep keep
+fixture_check thread run_twice changed
+fixture_check thread run_after_copy changed
 fixture_check simplify words changed
 fixture_check simplify small_forms changed
 fixture_check sroa aggregate_phi changed
@@ -1585,6 +1587,11 @@ prove_mutation 'RG8: a compare that failed says what one that held does' src/com
   '  order = 3_i64 - order if sense                                                                # range-sense' \
   -- mutation_check RG8 ifconv range || fail 'RG8 was not caught'
 mutation_result RG8
+prove_mutation 'RG11: the second compare goes though another block reads it' src/compiler/ir/opt/ifconv.iyi \
+  '      head.insts.insert(head.insts.size - 1, inside.insts[0]) if uses.use_count(inside.insts[0]) > 1 # range-asked-again' \
+  '      nil # range-asked-again' \
+  -- mutation_check RG11 ifconv range || fail 'RG11 was not caught'
+mutation_result RG11
 prove_mutation 'RG9: work on the way out is passed over' src/compiler/ir/opt/ifconv.iyi \
   'way.terminated? && empty_arm?(way, from) ?' \
   'way.terminated? && way.terminator.op == Op::Br ?' \
@@ -2149,7 +2156,7 @@ mutation_result SS4
 prove_mutation 'SS5: the source of a copy is not read' src/compiler/ir/opt/stack_share.iyi \
   '      note(b, at, address, k == 0, size, source) #' \
   '      note(b, at, address, true, size, source) #' \
-  -- mutation_check SS5 stack-share one_instruction_keep || fail 'SS5 was not caught'
+  -- mutation_check SS5 stack-share one_instruction || fail 'SS5 was not caught'
 mutation_result SS5
 prove_mutation 'SS6: the slot keeps the alignment of its first alloca' src/compiler/ir/opt/stack_share.iyi \
   '        aligns[group] = @slots[slot].align if aligns[group] < @slots[slot].align # stack-share-align' \
@@ -3092,7 +3099,7 @@ mutation_result PR5
 prove_mutation 'SS11: a copy of a part of a slot makes the two one' src/compiler/ir/opt/stack_share.iyi \
   '    return -1 unless to.offset == 0_i64 && from.offset == 0_i64 && size == @slots[to.slots[0]].size && size <= @slots[from.slots[0]].size # stack-share-twin' \
   '    return -1 unless to.offset == 0_i64 && from.offset == 0_i64 && (size.nil? || size > 0_i64) && size <= @slots[from.slots[0]].size # stack-share-twin' \
-  -- mutation_check SS11 stack-share one_instruction_keep || fail 'SS11 was not caught'
+  -- mutation_check SS11 stack-share one_instruction || fail 'SS11 was not caught'
 mutation_result SS11
 prove_mutation 'SS12: the source of a copy is written while the copy is read' src/compiler/ir/opt/stack_share.iyi \
   '          parted = access.source >= 0 && !set?(row, access.source) # stack-share-twin-kept' \
@@ -3114,6 +3121,16 @@ prove_mutation 'TH11: a loop'\''s head is copied out of its loop' src/compiler/i
   '    nil if join.preds.any? { |p| @dom.dominates?(at, place(p)) } # thread-run-loop' \
   -- mutation_check TH11 thread run_keep || fail 'TH11 was not caught'
 mutation_result TH11
+prove_mutation 'TH12: the way into a copied run answers for what lies behind the other side' src/compiler/ir/opt/thread.iyi \
+  '      @copied[copy] = block # thread-run-copies' \
+  '      @copied[copy] = block if n == run.size - 1 # thread-run-copies' \
+  -- mutation_check TH12 thread run_twice || fail 'TH12 was not caught'
+mutation_result TH12
+prove_mutation 'TH13: a phi that lost a way keeps the use it had there' src/compiler/ir/opt/thread.iyi \
+  '      phi.args.each_with_index { |_, n| @du.remove(phi, n) } # thread-uses-kept' \
+  '      nil # thread-uses-kept' \
+  -- mutation_check TH13 thread run_after_copy || fail 'TH13 was not caught'
+mutation_result TH13
 # The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
 # and the programs print other bytes.
 optimized_mutation_check() {

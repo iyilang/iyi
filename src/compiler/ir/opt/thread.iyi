@@ -5,6 +5,7 @@ import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, Block}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
+import compiler/ir/numbering::{ValueMap}
 import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse}
 
 # A test whose answer the way to it already gave: `if c; a; else; b; end; x; if c; ...`. The block that holds the second test
@@ -56,7 +57,8 @@ class Threading
     @gone = Hash(Block, Bool).new
     @behind = Hash(Block, Int32).new
     @copied = Hash(Block, Block).new
-    @owners = Hash(Inst, Block).new
+    @owners = ValueMap(Block).new
+    @owned = false
     @last_values = Hash(Value, Value).new
   end
 
@@ -93,15 +95,40 @@ class Threading
       ways << way
     end
     block.preds.dup.each_with_index { |pred, k| copy_onto(block, pred, branch.targets[ways[k] ? 0 : 1]) }
-    branch.targets.each do |to|
-      to.insts.each do |phi|
-        break unless phi.op == Op::Phi
-        k = phi.targets.index(block).as(Int32)
-        phi.targets.delete_at(k)
-        phi.args.delete_at(k)
-      end
-      to.preds.delete(block)
+    branch.targets.each { |to| drop_way(to, block) }
+    drop(block)
+  end
+
+  # The block no longer leads to `to`.
+  def drop_way(to : Block, block : Block) : Nil
+    to.preds.delete(block)
+    to.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      k = phi.targets.index(block)
+      next if k.nil?
+      phi.args.each_with_index { |_, n| @du.remove(phi, n) } # thread-uses-kept
+      phi.targets.delete_at(k)
+      phi.args.delete_at(k)
+      phi.args.each_with_index { |_, n| @du.add(phi, n) }
     end
+  end
+
+  # A copy of the block leads to `to` too: its phis take what the block brought, as the copy has it.
+  def add_way(to : Block, block : Block, copy : Block, values : Hash(Value, Value)) : Nil
+    to.preds << copy
+    to.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      k = phi.targets.index(block)
+      next if k.nil?
+      value = phi.args[k]
+      phi.args << (values[value]? || value) # thread-run-way-value
+      phi.targets << copy
+      @du.add(phi, phi.args.size - 1)
+    end
+  end
+
+  def drop(block : Block) : Nil
+    block.insts.each { |inst| inst.args.each_with_index { |_, n| @du.remove(inst, n) } }
     @gone[block] = true
   end
 
@@ -193,7 +220,8 @@ class Threading
       ways << (way ? 0 : 1)
     end
     return false unless ways.includes?(0) && ways.includes?(1)
-    if @owners.empty?
+    unless @owned
+      @owned = true
       @fn.blocks.each { |b| b.insts.each { |inst| @owners[inst] = b } }
     end
     # What reads a value of the run outside it stands behind one of the two sides.
@@ -202,7 +230,7 @@ class Threading
     run.each do |b|
       b.insts.each do |made|
         @du.uses(made).each do |use|
-          owner = @owners[use.user]
+          owner = @owners[use.user]?.as(Block)
           next if run.includes?(owner)
           next if use.user.op == Op::Phi && run.includes?(use.user.targets[use.index]) # its copies bring their own
           from = use.user.op == Op::Phi ? use.user.targets[use.index] : owner
@@ -241,21 +269,8 @@ class Threading
       end
     end
     run.each do |b|
-      b.terminator.targets.each do |t|
-        next if run.includes?(t)
-        t.preds.delete(b)
-        t.insts.each do |phi|
-          break unless phi.op == Op::Phi
-          k = phi.targets.index(b)
-          next if k.nil?
-          phi.args.each_with_index { |_, n| @du.remove(phi, n) }
-          phi.targets.delete_at(k)
-          phi.args.delete_at(k)
-          phi.args.each_with_index { |_, n| @du.add(phi, n) }
-        end
-      end
-      b.insts.each { |inst| inst.args.each_with_index { |_, n| @du.remove(inst, n) } }
-      @gone[b] = true
+      b.terminator.targets.each { |t| drop_way(t, b) unless run.includes?(t) }
+      drop(b)
     end
     true
   end
@@ -268,7 +283,7 @@ class Threading
     run.each_with_index do |block, n|
       copy = @fn.append_basic_block("thread")
       @behind[copy] = place(pred)
-      @copied[copy] = block if n == run.size - 1
+      @copied[copy] = block # thread-run-copies
       block.insts.each do |inst|
         break if inst == block.terminator
         if inst.op == Op::Phi
@@ -289,19 +304,7 @@ class Threading
       jump = Inst.new(op, term.type, args, 0_i64, nil, leads, [] of Int64, "")
       jump.loc = term.loc
       push(copy, jump)
-      leads.each do |t|
-        next if run.includes?(t)
-        t.preds << copy
-        t.insts.each do |phi|
-          break unless phi.op == Op::Phi
-          k = phi.targets.index(block)
-          next if k.nil?
-          value = phi.args[k]
-          phi.args << (values[value]? || value) # thread-run-way-value
-          phi.targets << copy
-          @du.add(phi, phi.args.size - 1)
-        end
-      end
+      leads.each { |t| add_way(t, block, copy, values) unless run.includes?(t) }
       from = copy
       last = copy
     end
@@ -329,18 +332,10 @@ class Threading
       same = Inst.new(inst.op, inst.type, inst.args.map { |arg| values[arg]? || arg }, inst.aux_int, inst.aux, [] of Block, [] of Int64, "")
       same.loc = inst.loc
       values[inst] = same
-      copy.insts << same
+      push(copy, same)
     end
-    copy.insts << Inst.new(Op::Br, block.terminator.type, [] of Value, 0_i64, nil, [to] of Block, [] of Int64, "")
-    to.insts.each do |phi|
-      break unless phi.op == Op::Phi
-      from = phi.targets.index(block)
-      next if from.nil?
-      value = phi.args[from]
-      phi.args << (values[value]? || value)
-      phi.targets << copy
-    end
-    to.preds << copy
+    push(copy, Inst.new(Op::Br, block.terminator.type, [] of Value, 0_i64, nil, [to] of Block, [] of Int64, ""))
+    add_way(to, block, copy, values)
     copy.preds << pred
     pred.terminator.targets.each_with_index { |t, k| pred.terminator.targets[k] = copy if t == block }
   end

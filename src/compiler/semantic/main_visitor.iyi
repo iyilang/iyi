@@ -3146,7 +3146,7 @@ pub class MainVisitor < TypeNodeHost
   # by-name cases are not ported here; a primitive with no return type is
   # recorded untyped with its name.
   def visit(node : Primitive) : Bool
-    if node.name == "tuple_indexer_known_index" && !node.tuple_range
+    if node.name == "tuple_indexer_known_index"
       if sc = @scope
         instance : Type = sc
         meta = false
@@ -3156,6 +3156,11 @@ pub class MainVisitor < TypeNodeHost
         end
         if instance.is_a?(TupleInstanceType)
           members = instance.as(TupleInstanceType).tuple_types
+          if node.tuple_range
+            result = tuple_type_of(@program, members[node.tuple_index, node.tuple_last - node.tuple_index + 1])
+            set_type(node, meta ? type_node_metaclass(result).as(Type) : result)
+            return false
+          end
           if node.tuple_index >= 0 && node.tuple_index < members.size
             result = members[node.tuple_index]
             set_type(node, meta ? type_node_metaclass(result).as(Type) : result)

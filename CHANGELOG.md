@@ -2957,6 +2957,10 @@
   name.** `x.fdiv(other: 2.5)` was refused with "a primitive called with
   named arguments".
 
+- **The self-hosted compiler takes a range as a tuple's index.** `pair[0..1]`
+  and `t[-2..]` were refused with "primitive tuple_indexer_known_index
+  without a declared return type".
+
 - **The self-hosted compiler indexes a value that is a tuple or something
   else.** `v[0]`, where `v` is `{Int32, String} | Array(Int32)` or a named
   tuple beside a hash, was refused with "a dispatched primitive def [] on

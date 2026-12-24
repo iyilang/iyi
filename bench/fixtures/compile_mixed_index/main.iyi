@@ -1,4 +1,5 @@
-# `v[0]` where `v` is a tuple or something else that is indexed: an array, a string, a hash beside a named tuple.
+# A tuple indexed by a range, and `v[0]` where `v` is a tuple or something else that is indexed: an array, a string, a hash
+# beside a named tuple.
 struct Point
   getter x : Int32
 
@@ -36,3 +37,6 @@ wide.each do |row|
   point = row[0]
   puts point.is_a?(Point) ? point.x : point
 end
+
+full = {1, "a", 2.5, Point.new(9)}
+puts full[0..1], full[1..2], full[...2], full[-3..-2], full[4..], typeof(full[2..]), full[3..][0].x

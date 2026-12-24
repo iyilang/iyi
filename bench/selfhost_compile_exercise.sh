@@ -2107,7 +2107,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped mixed_index "$REPO/bench/fixtures/compile_mixed_index" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_mixed_index.txt")" = "$(printf '5\nInt32\ns\n(Char | String)\nh\nlarge\n6\n[5, 6]\n5\n7\nInt32\ntuple\n(Char | String)\nn\n3\nx\n{7, "x"}\n7\n1\nx\n2\n3\n1\n2')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_mixed_index.txt")" = "$(printf '5\nInt32\ns\n(Char | String)\nh\nlarge\n6\n[5, 6]\n5\n7\nInt32\ntuple\n(Char | String)\nn\n3\nx\n{7, "x"}\n7\n1\nx\n2\n3\n1\n2\n{1, "a"}\n{"a", 2.5}\n{1, "a"}\n{"a", 2.5}\n{}\nTuple(Float64, Point)\n9')" ] \
    && mixed_index_port; then
   echo "  compile_mixed_index: identical stdout ($(tr -d '\r' < "$WORK/out_cr_mixed_index.txt" | tr '\n' ' '))"
 else
@@ -5071,6 +5071,14 @@ mutate_compiler_source "a dispatched tuple index reads the first member" \
   '  first = primitive.tuple_index
 ' \
   '  first = 0
+' \
+  -- check_port_fn mixed_index_port
+# A range names several members, a tuple of its own.
+mutate_compiler_source "a tuple indexed by a range has its first member's type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if node.tuple_range
+' \
+  '          if false
 ' \
   -- check_port_fn mixed_index_port
 # Hosted call.cr 1308-1326 unpacks a lone tuple input.

@@ -346,7 +346,8 @@ pub class ErrorReport
         frame.inner = ErrorFrame.new("do you maybe have a typo in this '#{near.name}' method?", ErrorSites.place(near), ErrorSites.name_size(near))
       end
       # What a def's restriction names is read as the call is matched: hosted tells it inside that call.
-      frame = calling(frame, node, node.as(Call).name, node.as(Call).args) if site.hint.is_a?(UndefinedConstantHint) && node.is_a?(Call)
+      about = site.about || node
+      frame = calling(frame, node, node.as(Call).name, node.as(Call).args) if node.is_a?(Call) && refusal.reason.starts_with?("undefined constant ") && about.object_id != node.object_id
       frame = ErrorReport.in_macro(frame, site, node)
     else
       frame = ErrorFrame.new(refusal.reason, ErrorSites.place(node), ErrorSites.name_size(node))

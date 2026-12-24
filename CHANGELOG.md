@@ -32,7 +32,7 @@
   spawn it kept in its spawner's unit and refuses a spawn or a Share
   boundary `build` refuses, a source that is not UTF-8 is refused, and a
   relative path under a stale `PWD` names a file of the directory the
-  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 579 command
+  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 580 command
   lines under both compilers in one fixture tree and compares streams,
   status and files; 65 are not the same yet, each a line of
   `bench/selfhost_tools.floor`, and fourteen broken copies are caught.
@@ -80,7 +80,7 @@
   arguments, a module the file did not import, a type that holds itself. It
   builds what it refused: a tuple where a trait is asked, a variable an
   `impl` assigns, an abstract class method at the top level. Of 1,000
-  programs made wrong by one mistake a person makes, 995 are told byte for byte
+  programs made wrong by one mistake a person makes, 997 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
   the programs of `bench/fixtures/error_text` and catches
   twenty-three broken copies.

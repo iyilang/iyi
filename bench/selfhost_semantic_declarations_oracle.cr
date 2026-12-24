@@ -94,14 +94,16 @@ end
 # are dumped by `dump_type`, whether or not this type is the entry's.
 def dump_type_header(t : Iyi::Type, full_name : String, io : IO, indent : String, entry : String?)
   kind = case t
-         when Iyi::EnumType                         then "enum"
-         when Iyi::TraitType, Iyi::GenericTraitType then "trait"
-         when Iyi::ClassType                        then t.struct? ? "struct" : "class"
-         when Iyi::LibType                          then "lib"
-         when Iyi::ModuleType                       then "module"
-         when Iyi::AliasType                        then "alias"
-         when Iyi::Const                            then "constant"
-         else                                            "type"
+         when Iyi::EnumType          then "enum"
+         when Iyi::TraitType         then "trait"
+         when Iyi::GenericTraitType  then "generic trait"
+         when Iyi::ClassType         then t.struct? ? "struct" : "class"
+         when Iyi::LibType           then "lib"
+         when Iyi::GenericModuleType then "generic module"
+         when Iyi::ModuleType        then "module"
+         when Iyi::AliasType         then "alias"
+         when Iyi::Const             then "constant"
+         else                             "type"
          end
   io << indent << "Type: " << full_name << " (" << kind << ")\n"
   vis_str = (t.is_a?(Iyi::NamedType) && t.private?) ? "private" : "public"

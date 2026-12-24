@@ -481,8 +481,10 @@ prove_mutation "an is_a? in a folded if's dead branch folds too" "$SP" \
         unless @visitor.type_of?(is_a.obj) && @visitor.type_of?(is_a.const)' -- check_site_mutation fold_dead_class_var pooled m-fold-cvar "$cleanup" || exit 1
 prove_mutation 'a nil condition folds to its then branch' "$SP" \
   '  type.is_a?(NilType) ? -1 : 0' '  type.is_a?(NilType) ? 1 : 0' -- check_site_mutation fold_nil 'unproven:conditionally retained' m-fold-nil "$cleanup" || exit 1
-prove_mutation 'a local named only in a typeof is a capture' "$SP" \
-  '      next if capture.typeof_only' '      nil' -- check_site_mutation typeof_only as-written m-typeof "$cleanup" || exit 1
+prove_mutation 'a local named only in a typeof is closed over' "$REPO/src/compiler/semantic/closures.iyi" \
+  '        return binding if @in_typeof' '        nil' -- check_site_mutation typeof_only as-written m-typeof "$cleanup" || exit 1
+prove_mutation 'what a typeof names is not met in a block that closes over another local' "$SP" \
+  '      node.as(TypeOf).expressions.each { |exp| walk(exp) }' '      nil' -- check_site_mutation typeof_beside pooled m-typeof-beside "$cleanup" || exit 1
 prove_mutation "a tuple literal's elements are not walked" "$SP" \
   '      elements = node.as(TupleLiteral).elements' '      elements = [] of ASTNode' -- check_site_mutation tuple_capture pooled m-tuple "$cleanup" || exit 1
 prove_mutation 'the keyword self written in a plain spawn block captures self' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
@@ -858,7 +860,7 @@ prove_mutation 'a spawn that reads a local in the block of an untyped call in a 
     walk(body)' '    @as_written += 1 if inlined
     nil' -- check_site_mutation untyped_block pooled m-untyped-block-site "$cleanup" || exit 1
 prove_mutation 'a name read in a block nobody typed is no closured read' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '        return unless binding.captured || @as_written > 0' '        return unless binding.captured' -- \
+  '        return unless binding.captured || (@as_written > 0 && @typeof_depth == 0)' '        return unless binding.captured' -- \
   check_boundary_mutation m-inlined-read untyped_parent_block || exit 1
 prove_mutation 'a parameter of a block nobody typed does not shadow the enclosing local of its name' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    return if @shadowed.includes?(node.name)' '    nil' -- \

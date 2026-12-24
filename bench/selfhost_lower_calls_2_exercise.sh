@@ -48,7 +48,14 @@ prove_mutation "a class method through the bare generic name names its scope wit
 prove_mutation "TypeNode#name(generic_args: false) keeps the generic arguments" "$REPO/src/compiler/macros/methods.iyi" \
   '              return MacroId.new(bare)' '              return MacroId.new(name)' -- lower_calls_check || status=1
 prove_mutation "a lib call omits the unreachable after NoReturn" "$REPO/src/compiler/lower/call.iyi" \
-  "    low.builder.unreachable" "    low.last = llvm_nil(low)" -- lower_calls_check || status=1
+  "    low.builder.unreachable
+    low.last = llvm_nil(low)
+  elsif ret.is_a?(NilType)
+    low.last = llvm_nil(low)
+  else" "    low.last = llvm_nil(low)
+  elsif ret.is_a?(NilType)
+    low.last = llvm_nil(low)
+  else" -- lower_calls_check || status=1
 prove_mutation "the return after a terminated block is not skipped" "$REPO/src/compiler/lower/fun.iyi" \
   "  return if block_ended?(low)" "  low.last = low.last" -- lower_calls_check || status=1
 prove_mutation "a def's unwind table is async on aarch64" "$REPO/src/compiler/lower/fun.iyi" \

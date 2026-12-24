@@ -618,7 +618,7 @@ class RuleFunction(code.Function):
         elif roll < .85:
             w = rng.choice([8, 16, 32, 64, 128])
             x = self.value(f"i{w}")
-            k = str(rng.randrange(w)) if rng.random() < .5 else self.make(f"and i{w} {self.value(f'i{w}', 0)}, {w - 1}")
+            k = str(rng.randrange(w)) if rng.random() < .5 else self.make(f"and i{w} {self.value(f'i{w}', 0)}, {rng.choice([w - 1, w - 1, w - 1, w // 2 - 1, 3])}")
             if rng.random() < .5:
                 v = self.make(f"and i{w} {self.make(f'{rng.choice(['lshr', 'ashr'])} i{w} {x}, {k}')}, 1")
             else:
@@ -639,7 +639,9 @@ class RuleFunction(code.Function):
                 self.keep("i1", test)
         else:
             w = rng.choice([8, 16, 32, 64])
-            v = self.make(f"{rng.choice(['udiv', 'urem', 'lshr'])} i{w} {self.integer(w, 1)}, {rng.choice([1, 2, 3, 5, 7])}")
+            large = rng.choice([1 << (w - 1), (1 << (w - 1)) + 9, (1 << w) - 3])  # with the top bit: negative for a signed operation
+            v = self.make(f"{rng.choice(['udiv', 'urem', 'urem', 'sdiv', 'srem'])} i{w} {self.integer(w, 1)}, {rng.choice([1, 2, 3, 5, 7, large - (1 << w), large - (1 << w)])}")
+            self.keep(f"i{w}", v)
             self.keep("i1", self.make(f"icmp {rng.choice(ORDERS)} i{w} {v}, {rng.choice([0, 1, 2, 5, 7, 15, 42, 51, 85, 127])}"))
 
     def own_halves(self):
@@ -677,6 +679,12 @@ class RuleFunction(code.Function):
                 self.keep(f"i{n}", self.make(f"load i{n}, ptr {at}, align 1"))
         if rng.random() < .3:
             self.keep("i64", i)
+        if rng.random() < .3:  # a place that is kept, and used from there
+            kept = self.own_slot("[1 x i64]")
+            self.emit(f"store ptr {rng.choice([p, q])}, ptr {kept}, align 8")
+            if rng.random() < .5:
+                self.assign()
+            self.keep("i16", self.make(f"load i16, ptr {self.make(f'load ptr, ptr {kept}, align 8')}, align 1"))
 
     def widened_loads(self):
         """A narrow load, widened, compared with a wide value, a number or nothing."""
@@ -947,8 +955,10 @@ class RuleFunction(code.Function):
             v = self.make(f"{rng.choice(['add', 'add', 'sub'])} i{n} " + ", ".join([v, wide] if rng.random() < .7 else [wide, v]))
             if rng.random() < .2:
                 self.keep(f"i{n}", wide)
-            if rng.random() < .15:
-                v = self.make(f"add i{n} {v}, {self.make(f'add i{n} {wide}, {wide}')}")
+            if rng.random() < .3:
+                u = self.make(f"icmp {rng.choice(['ult', 'uge'])} i64 {self.integer(64, 0)}, {self.integer(64, 0)}")
+                one = self.make(f"zext i1 {u} to i{n}")
+                v = self.make(f"add i{n} {v}, {self.make(f'add i{n} {one}, {one}')}")
         self.keep(f"i{n}", v)
 
     def allocate(self):

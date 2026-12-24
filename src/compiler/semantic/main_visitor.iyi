@@ -2541,7 +2541,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)
+      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse_expansion(node, reason)
@@ -2566,7 +2566,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)
+      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse_expansion(node, reason)
@@ -2591,7 +2591,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)
+      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse_expansion(node, reason)
@@ -2617,7 +2617,7 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : MacroVerbatim) : Bool
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse_expansion(node, reason)
@@ -3786,7 +3786,7 @@ pub class MainVisitor < TypeNodeHost
     if owner = @current_def
       in_derive_def = owner.from_derive
     end
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, macro_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)
     if expanded_ast.is_a?(MacroFailure)
       refuse(node, expanded_ast.message)
       return true
@@ -6018,8 +6018,16 @@ pub class MainVisitor < TypeNodeHost
     @program.macro_path_lookup(@current_type)
   end
 
-  # What `@def` names in a macro of the body being typed: the def as written (hosted `@untyped_def`, `Def#origin`), not
-  # the typed instance, which a call's defaults, splats and named arguments have rewritten.
+  # What `@def` names in a macro of the body being typed (hosted `@untyped_def`): in a proc or a captured block of a def the
+  # proc's own def, `->` with its parameters, as hosted types each with a visitor of its own (visit(ProcLiteral)). One
+  # written outside a def was expanded by the declarations pass, where there is none.
+  def macro_current_def : Def?
+    return @literal_def if @literal_def && @literal_enclosing
+    written_current_def
+  end
+
+  # The def being typed as written (`Def#origin`), not the typed instance, which a call's defaults, splats and named
+  # arguments have rewritten.
   def written_current_def : Def?
     if current = @current_def
       return current.origin || current
@@ -6098,7 +6106,7 @@ pub class MainVisitor < TypeNodeHost
   def splice_def_inline_sites(node : Expressions) : Nil
     return nil if @current_def.nil?
     return nil unless node.expressions.any? { |exp| inline_site?(exp) }
-    node.expressions = splice_inline_sites(node.expressions, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, nil, nil, @current_def, written_current_def)
+    node.expressions = splice_inline_sites(node.expressions, def_inline_scope_name, def_inline_file, false, @program.normalizer, def_inline_locals, def_inline_bindings, def_inline_facts, true, nil, nil, @current_def, macro_current_def)
     nil
   end
 

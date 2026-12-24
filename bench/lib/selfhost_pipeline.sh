@@ -9487,8 +9487,8 @@ prove_mutation "a macro expanded by the body typer reads no path" "$REPO/src/com
 # A def body's sites, its constants' value sites included, are spliced without a lookup: one that names a path fails
 # there and stays, and the body typer's visit expands it with the lookup this mutation removes.
 prove_mutation_all "a site the body typer expands reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)' \
-  'def_inline_bindings, def_inline_facts, nil, @current_def, written_current_def)' -- type_path_mutation_check || status=1
+  'def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)' \
+  'def_inline_bindings, def_inline_facts, nil, @current_def, macro_current_def)' -- type_path_mutation_check || status=1
 
 # A file that is one macro site (pipeline_macro_lone_if, pipeline_macro_lone_for) is wrapped so the declarations pass
 # splices it in place. Unwrapped, the `if` branch's text is sorted as runtime code ("BUG: node has no type") and the

@@ -75,10 +75,10 @@ if [ "$HERE" = linux ]; then
     'argument_attributes_safe?(inst, index, candidate, offsets) # mutation S9-call: change to true' \
     'argument_attributes_safe?(inst, index, candidate, offsets) || true # mutation S9-call: change to true' \
     -- changes_a_function ir_opt heap linux || fail 'a kept object in the frame is not seen'
-  prove_mutation 'escape: a round of a loop writes over the object of the round before' src/compiler/ir/opt/escape.iyi \
-    '              safe = false if cyclic_phi[inst] # mutation S9-loop: change false to true' \
-    '              safe = true if cyclic_phi[inst] # mutation S9-loop: change false to true' \
-    -- changes_a_function ir_opt heap linux || fail 'two objects in one frame slot are not seen'
+  prove_mutation 'escape: a round of a loop finds the fields of the round before' src/compiler/ir/opt/escape.iyi \
+    '    zero_site = site # mutation S9-zero: change site to entry_anchor' \
+    '    zero_site = entry_anchor # mutation S9-zero: change site to entry_anchor' \
+    -- changes_a_function ir_opt heap linux || fail 'an object that is not cleared is not seen'
   prove_mutation 'barrier: a stored reference is taken for a constant' src/compiler/ir/opt/barrier.iyi \
     '        return false unless constant_nonpointer?(store.args[0]) # mutation S9B1: only pointer-free stored values' \
     '        nil # mutation S9B1: only pointer-free stored values' \

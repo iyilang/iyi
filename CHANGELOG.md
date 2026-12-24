@@ -3200,6 +3200,11 @@
   runs the same as hosted (exit 68); the lower-core gate catches each of the
   six receiver kinds going back to the copy.
 
+- **`std/png` refuses a gAMA value past 2^31 - 1 (#440).** The value was
+  converted to an `Int32` unchecked, so a file whose gAMA holds 2147483648
+  or more ended the program with "arithmetic overflow". `Png.decode` now
+  answers a `PngError`, as it does for the other malformed chunks.
+
 - **`std/http` bounds what comes beside an answer, and reads a length
   exactly (PR 294).** A client read any number of interim (1xx) answers,
   trailer lines and bytes after a coded body's stream had ended, so a

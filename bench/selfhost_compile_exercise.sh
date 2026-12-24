@@ -616,9 +616,9 @@ prelude_shipped() {
   [ "$rc" -eq 0 ]
 }
 prelude_port() {
-  local tag=$1 cwd=$2 entry=$3 run_rc=0
+  local tag=$1 cwd=$2 entry=$3 tier=${4:-} run_rc=0
   rm -f "$WORK/iyi_$tag$EXE"
-  (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || {
+  (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET" --prelude $tier) > "$WORK/iyi_$tag.log" 2>&1 || {
     printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
     return 1
   }
@@ -1172,6 +1172,15 @@ inherited_new_program_port() {
 # A lib names its types with aliases and typedefs: an alias is the type it names in a fun's types, and a typedef'd pointer's methods are the pointer's.
 lib_alias_port() {
   prelude_port lib_alias "$REPO/bench/fixtures/compile_lib_alias" main.iyi
+}
+# The arguments past a lib fun's declared ones go to C widened (a float to a double, a small integer to an `int`), at both tiers.
+lib_varargs_port() {
+  prelude_port lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi \
+    && prelude_port lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi --release
+}
+# A Float32 literal is the single nearest its decimal, rounded once.
+float32_literal_port() {
+  prelude_port float32_literal "$REPO/bench/fixtures/compile_float32_literal" main.iyi
 }
 # `T.class` and `T.type_vars` of the type a def's free variable names.
 macro_type_class_port() {
@@ -2561,6 +2570,26 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if [ "$HOST_OS" = windows ]; then
+  host_limited "selfhost_compile: compile_lib_varargs calls snprintf, which the native linker's import table does not list"
+elif prelude_shipped lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt")" = "$(printf '1.500\n-2.250\n-3\n200\n-300\n60000\n-70000\n4000000000\n-5000000000\n1\n0\nx\n200\n0\n-1 0.5 255 1.5 -2 2.5 65535 3.5 1')" ] \
+   && lib_varargs_port; then
+  echo "  compile_lib_varargs: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a variadic argument diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped float32_literal "$REPO/bench/fixtures/compile_float32_literal" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_float32_literal.txt" | head -8 | tr '\n' ' ')" = '1.0000001 1.0000001 -1.0000001 1.0000001 16777218.0 halfway, a little above it, a little below it 1.0 1.0000001 ' ] \
+   && float32_literal_port; then
+  echo "  compile_float32_literal: identical stdout ($(tr -d '\r' < "$WORK/out_cr_float32_literal.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a Float32 literal diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped block_input_virtual "$REPO/bench/fixtures/compile_block_input_virtual" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_block_input_virtual.txt")" = "$(printf 'rows\n4\nempty\nderived\nrows\nrows\ndone\nderived')" ] \
    && block_input_virtual_port; then
@@ -2837,7 +2866,6 @@ refusal_parity "a trait with an associated type named bare is no union member of
 refusal_parity "a trait with an associated type named bare is no union member of a variable's type" bench/fixtures/compile_trait_union_refused.iyi --prelude=empty
 refusal_parity "a trait with an associated type named bare is no element type of an array literal" bench/fixtures/compile_trait_array_refused.iyi --prelude=empty
 refusal_parity "a captured block whose type its call needs, ending in a call nothing answers" bench/fixtures/compile_untyped_block_refused.iyi
-refusal_parity "a call in a captured block that a loop types again" bench/fixtures/compile_closure_refused_again.iyi
 # 8d. A union holding a type that cannot be stored (Object, Reference, Value, a generic with no arguments) is refused where
 # it is written: an alias, a local's declared type, an instance variable's, a return type, a nilable.
 refusal_parity "an alias of a union holding Object" bench/fixtures/compile_union_object_alias_refused.iyi --prelude=empty
@@ -3427,8 +3455,11 @@ check_refusal() {
     compile_trait_nilable_ivar_refused.iyi | compile_trait_union_refused.iyi | compile_trait_array_refused.iyi)
       expected="can't use Coll in unions yet, use a more specific type"
       ;;
+    compile_packed_refused.iyi)
+      expected="not ported: the layout of LibPacked::Row, which is marked @[Packed]"
+      ;;
     compile_closure_refused_again.iyi)
-      expected="undefined method 'size' for Int32"
+      expected="undefined method 'size' for Int32 (compile-time type is (Int32 | String))"
       ;;
     compile_untyped_block_refused.iyi)
       expected="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says"
@@ -3598,6 +3629,8 @@ clean_must_pass "a variable no guess gives a type, in an included generic module
 clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 clean_must_pass "a module's exported def that does not say what it returns is refused" check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
 clean_must_pass "a parallel unit that reaches a set every thread would share is refused" check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
+clean_must_pass "a struct marked @[Packed] is refused by name" check_refusal "$REPO/bench/fixtures/compile_packed_refused.iyi" --prelude
+clean_must_pass "a call in a captured block that a loop types again is refused" check_refusal "$REPO/bench/fixtures/compile_closure_refused_again.iyi" --prelude
 clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
 clean_must_pass "a free variable the body names and nothing binds is refused" check_refusal "$REPO/bench/fixtures/compile_forall_unbound_refused.iyi"
 clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
@@ -5469,7 +5502,13 @@ mutate_compiler_source "a closure refused in a pass thrown away is taken as it w
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'    return false if made.refused\n' \
   '' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_closure_refused_again.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_closure_refused_again.iyi" --prelude
+# A layout the port does not have is refused, not made as another struct's.
+mutate_compiler_source "a struct marked @[Packed] is laid out as any other" \
+  "$REPO/src/compiler/lower/typer.iyi" \
+  '    raise "not ported: the layout of #{type.full_name}, which is marked @[Packed]" if TypeQueries.packed?(type)' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_packed_refused.iyi" --prelude
 # A closure in a closure.
 mutate_compiler_source "a proc literal in a proc literal keeps the types of its first typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -6067,6 +6106,18 @@ mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
   '        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)' \
   '        rec_type = rec_type.remove_typedef if false && rec_type.is_a?(TypeDefType)' \
   -- check_port_fn lib_alias_port
+# An argument past a lib fun's declared ones is widened as C's `...` takes it.
+[ "$HOST_OS" = windows ] || mutate_compiler_source "a variadic argument goes to C as narrow as it is" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '            values << (fixed ? v.as(Value) : variadic_value(low, v.as(Value), pt))' \
+  '            values << v.as(Value)' \
+  -- check_port_fn lib_varargs_port
+# A Float32 literal is read as a single, not as a double rounded once more.
+mutate_compiler_source "a Float32 literal is rounded to a double first" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
+  '  if ir.float32? && value != 0.0' \
+  '  if false && ir.float32? && value != 0.0' \
+  -- check_port_fn float32_literal_port
 # The traits an impl gave a type are its parents at the impl's arguments.
 mutate_compiler_source "a trait an impl gave a type is a generic parent not ported" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

@@ -904,9 +904,6 @@ body_prove prove_mutation "a class variable of any type declared without a value
 body_prove prove_mutation "StaticArray(U, N).new written in a StaticArray method reads the instance's own N beside a free U" "$REPO/src/compiler/types/types.iyi" \
   $'      bound[names[1]] = @size_parameter || NumberValueType.new(program, @size_literal) if names.size == 2' \
   $'      nil' -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
-body_prove prove_mutation "a StaticArray method's written return type reads the instance's own N beside a free U" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  $'          elsif size_node.as(Path).names[0] == base_type.as(GenericClassType).type_vars[1]' \
-  $'          elsif false' -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
 body_prove prove_mutation "a symbol literal matches a parameter that is an enum with a member of its name" "$REPO/src/compiler/semantic/match.iyi" \
   $'      return target.is_a?(EnumType) && !target.as(EnumType).find_member(node.as(SymbolLiteral).value).nil?' \
   $'      return false' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1

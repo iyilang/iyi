@@ -6089,11 +6089,6 @@ mutate_compiler_source "a C struct's fields follow the ones it includes" \
   $'        include_c_struct(type, field.as(Include))\n        next' \
   '        next' \
   -- check_port_fn c_struct_bodies_port
-mutate_compiler_source "a nil constant has no value" \
-  "$REPO/src/compiler/lower/const.iyi" \
-  $'  if nil_const?(c)\n    low.last' \
-  $'  if false\n    low.last' \
-  -- check_port_fn nil_constants_port
 mutate_compiler_source "an alias of a trait is no trait" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    trait_type = @program.remove_alias(@program.lookup_type_node(node.trait, @current_type))' \

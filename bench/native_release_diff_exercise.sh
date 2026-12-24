@@ -292,12 +292,6 @@ mutation 'peephole: the borrow of a sum with a complement is read as its carry' 
 mutation 'peephole: the complement of a carry is added as the carry' "$PEEP" \
   '          m.cond = bit.cond # carried-bit-sense' \
   '          m.cond = 2 # carried-bit-sense' release address_forms
-mutation 'peephole: a stored constant loses what the address added' "$PEEP" \
-  'imm = (packed ? store_imm_disp(user.imm) : user.imm) + lea.imm' \
-  'imm = packed ? store_imm_disp(user.imm) : user.imm + lea.imm' release address_forms
-mutation 'peephole: a stored constant loses its own distance from the address' "$PEEP" \
-  'imm = (packed ? store_imm_disp(user.imm) : user.imm) + lea.imm' \
-  'imm = (packed ? 0_i64 : user.imm) + lea.imm' release address_forms
 mutation 'encoder: an update in memory is always a sum' "$ENCODE" \
   'put(alu_imm_mem(inst.cond, inst.size, mem_base(reg(inst.uses[0])' \
   'put(alu_imm_mem(0, inst.size, mem_base(reg(inst.uses[0])' release address_forms
@@ -313,8 +307,6 @@ mutation 'licm: a load of an array field leaves a loop that may not run, out of 
 FRAME=src/compiler/native/frame.iyi
 # Shrink-wrapping: a callee-saved register is saved in the block that dominates every write of it, once, and restored
 # only on the returns that block dominates. Every mutant of a rule makes a callee or a caller lose a register.
-mutation 'frame: a save is placed in a loop, so it runs again over a register the function has written' "$FRAME" \
-  '      ok = !on_a_cycle?(succs, where) # shrink-wrap-once' '      ok = true # shrink-wrap-once' default,release shrink_wrap caller_save gc_loop
 mutation 'frame: a save is placed where a return can be reached without it' "$FRAME" \
   '          ok = false unless dominates?(idom, where, r) || !after[r] # shrink-wrap-returns' '          nil # shrink-wrap-returns' default,release shrink_wrap caller_save gc_loop
 mutation 'frame: a return that the save does not dominate restores the register' "$FRAME" \

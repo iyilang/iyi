@@ -1110,6 +1110,25 @@ if ! check_mask_width "$DRV"; then
   fail "mask width fixture"
 fi
 
+# A constant stored through an address, and a register whose first write is in a loop: functions built by hand, since whether a
+# program leaves either to these passes changes with every rule before them.
+check_placed() {
+  local ignored=$1 exe="$WORK/placed-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/placed.iyi")" >"$WORK/placed.log" 2>&1; then
+    cat "$WORK/placed.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "1:32:-7:2 1:32:-7:1 1 0" ]; then
+    echo "addresses and saves: got $line, expected 1:32:-7:2 1:32:-7:1 1 0"
+    return 1
+  fi
+  echo "peephole: a stored constant keeps both distances; frame: a save is not placed in a loop"
+}
+if ! check_placed "$DRV"; then
+  fail "stored constant and save placement fixture"
+fi
+
 # The fall-through edge keeps v live through carry. The selector ends every block it emits for a reachable IR block
 # with a terminator, so no IR fixture reaches the edge. This hand-built MIR does: carry falls into use, which reads v.
 # Without the edge, w takes v's register inside carry.
@@ -2307,6 +2326,18 @@ prove_mutation "peephole: a slot whose address is taken is updated in place past
   src/compiler/native/amd64/peephole.iyi check_memory_update \
   '!(spilled[slot.reg] || memory_free?(' \
   '!(true || memory_free?('
+prove_mutation "peephole: a stored constant loses what the address added" \
+  src/compiler/native/amd64/peephole.iyi check_placed \
+  'imm = (packed ? store_imm_disp(user.imm) : user.imm) + lea.imm' \
+  'imm = packed ? store_imm_disp(user.imm) : user.imm + lea.imm'
+prove_mutation "peephole: a stored constant loses its own distance from the address" \
+  src/compiler/native/amd64/peephole.iyi check_placed \
+  'imm = (packed ? store_imm_disp(user.imm) : user.imm) + lea.imm' \
+  'imm = (packed ? 0_i64 : user.imm) + lea.imm'
+prove_mutation "frame: a save is placed in a loop, so it runs again over a register the function has written" \
+  src/compiler/native/frame.iyi check_placed \
+  '      ok = !on_a_cycle?(succs, where) # shrink-wrap-once' \
+  '      ok = true # shrink-wrap-once'
 prove_mutation "encoder: a mask with bit 7 is asked of the low byte, whose sign it is" \
   src/compiler/native/amd64/encode.iyi check_mask_width \
   '  if rm < 4 && imm >= 0 && imm <= 127' \

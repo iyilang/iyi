@@ -154,7 +154,8 @@ main() {
     rm -rf "$prefix/share/iyi" "$prefix/share/licenses/iyi"
   fi
 
-  tar -xzf "$tmp/$asset" -C "$prefix"
+  # -o: the files are the installing user's, which root would otherwise not make them.
+  tar -xzof "$tmp/$asset" -C "$prefix"
 
   # And what this install owns, for the next one to remove. Paths as the
   # archive names them, `./` stripped, so they read as prefix-relative.

@@ -1381,7 +1381,8 @@
   declarations, an `if` merges the variables its branches write and no
   others, a struct's places, a type's LLVM form and whether a def yields are
   found once, the register allocator's tables are made at their size, and the
-  first collection waits for 96 MiB. A program linked with libc is the same
+  collector waits for 96 MiB at first and then for six times what it kept, up
+  to 800 MiB. A program linked with libc is the same
   bytes at every build. `bench/native_parallel_exercise.sh` compares the
   objects of 1, 2, 8 and 24 threads for three targets, reads every shared
   object before and after for a thread's write, collects in every step of a

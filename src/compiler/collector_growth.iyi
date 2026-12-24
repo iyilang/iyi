@@ -16,6 +16,13 @@ pub class CollectorGrowth
   # collected seven times for a heap that peaks at 125 MB, each collection a fixed price of stopping and sweeping.
   SMALL_LIVE = 33554432_u64
 
+  # The growth of a compile that runs no optimizer pass, and the budget past which it falls (growth_for). Against 800 under
+  # 32 MB live and 200 above (tneko, 2 cores, clock held down by its heat): an iyi-web hello took 10.2 s and not 11.6 and
+  # peaks at 1,154 MB, where a flat 800 took as long at 1,819 MB and hosted peaks at 1,426. std/json's exercise peaks at 305
+  # MB, under hosted's 344, where 800 passes it. The compiler's own source: 68 to 70 s of processor time for 76 to 79.
+  GROWTH =       600_u64
+  BUDGET = 838860800_u64
+
   # The heap (what the last collection kept plus what was allocated since) below which a collection the compile asks for
   # is not worth its price: hello reaches the native phase with 15 MB kept and 87 MB allocated since, and the collection
   # there costs 6% of the compile's instructions (and the marker threads' time) for a native phase that allocates under
@@ -95,9 +102,16 @@ pub class CollectorGrowth
     wanted > PACED_LEAST ? wanted : PACED_LEAST
   end
 
-  # The growth of a live set: 800 for a small one, 200 for a larger, and for a compile over LARGE_HEAP what the ceiling
-  # leaves it, at least 50 (a collection per half a live set allocated, below which the marking is most of the work).
+  # The growth of a live set. In a compile that runs no optimizer pass: 600, less where the budget would pass BUDGET, down
+  # to 200 (from 400 MB live). In one that does: 800 for a small set and 200 for a larger. And in one over LARGE_HEAP what
+  # the ceiling leaves it, at least 50 (a collection per half a live set allocated, below which the marking is most of the
+  # work).
   def self.growth_for(live : UInt64, large : Bool) : UInt64
+    unless large || optimizing?
+      return GROWTH if live <= BUDGET // GROWTH * 100_u64
+      fits = BUDGET // (live // 100_u64)
+      return fits > 200_u64 ? fits : 200_u64
+    end
     return 800_u64 if live < SMALL_LIVE
     return 200_u64 unless large
     room = live < CEILING ? CEILING - live : 0_u64

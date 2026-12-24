@@ -206,6 +206,12 @@ class Iyi::Command
     when "tool".starts_with?(command)
       options.shift
       tool
+    when command == "clean" && Command.program_name == "iyi"
+      options.shift
+      clean
+    when command == "doctor" && Command.program_name == "iyi"
+      options.shift
+      doctor
     when command == "clear_cache"
       options.shift
       clear_cache

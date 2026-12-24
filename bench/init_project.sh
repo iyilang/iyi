@@ -75,6 +75,24 @@ printf 'puts Program.args[0]\n' > project/src/main.iyi
 say "run . prefers src/main.iyi and forwards arguments" "$([ $? -eq 0 ] && grep -qx 'from src' src.txt; echo $?)"
 (cd project && "$IYI" build . -o custom && ./custom "from src") > built.txt 2>&1
 say "build . prefers src/main.iyi and respects -o" "$([ $? -eq 0 ] && grep -qx 'from src' built.txt; echo $?)"
+(
+  export IYI_CACHE_DIR="$WORK/cache"
+  cd app || exit 1
+  "$IYI" build hello.iyi -o demo && "$IYI" build hello.iyi -o changed || exit 1
+  suffix=""
+  if [ -f demo.exe ]; then suffix=".exe"; fi
+  printf 'replacement\n' > "changed$suffix"
+  "$IYI" clean --dry-run | grep -q demo && [ -f "demo$suffix" ] || exit 1
+  (cd .. && "$IYI" clean) && [ -f "demo$suffix" ] || exit 1
+  "$IYI" clean && [ ! -f "demo$suffix" ] && [ -f hello.iyi ] &&
+    grep -qx replacement "changed$suffix" && "$IYI" clean
+)
+say "clean only removes unchanged local executables and supports a dry run" $?
+
+"$IYI" doctor > doctor.txt 2>&1
+say "doctor verifies a native build" "$([ $? -eq 0 ] && grep -q 'Native build: OK' doctor.txt; echo $?)"
+IYI_PATH="$WORK/missing" "$IYI" doctor > doctor.txt 2>&1
+say "doctor names a missing prelude" "$([ $? -ne 0 ] && grep -q IYI_PATH doctor.txt; echo $?)"
 
 # A consumer's `import` of the package reads that file: the root module is
 # what `import example.com/me/hello` means.

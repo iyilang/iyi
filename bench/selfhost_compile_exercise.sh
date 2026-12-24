@@ -6630,6 +6630,11 @@ mutate_compiler_source "a proc a fun takes keeps the function pointer as a pair"
   $'    param = proc_from_c(low, arg_type, param) if external && arg_type.is_a?(ProcInstanceType)\n' \
   '' \
   -- check_port_fn c_procs_port
+mutate_compiler_source "a literal in a fun does not find the fun's parameter" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  $'  node.args.each_with_index { |arg, i| low.analysed.set_type(arg, rec.arg_types[i]) }\n' \
+  '' \
+  -- check_port_fn c_procs_port
 mutate_compiler_source "a proc field of a C struct is read as a pair" \
   "$REPO/src/compiler/lower/instance_var.iyi" \
   $'  if TypeQueries.extern?(owner) && ivar_t.is_a?(ProcInstanceType)\n    return proc_from_c(' \

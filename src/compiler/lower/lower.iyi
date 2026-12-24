@@ -313,6 +313,8 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
   body = node.body
   raise "BUG: fun #{name} has no body (hosted visit(FunDef))" if body.nil?
   target = Def.new(node.name, node.args, body.as(ASTNode)).at(node.location)
+  # Only the record holds the types of a fun's parameters; the closure analysis binds those whose node has one.
+  node.args.each_with_index { |arg, i| low.analysed.set_type(arg, rec.arg_types[i]) }
   # A fun is the hosted External: it never checks for preemption, and its location says whether it is the runtime's.
   fn = codegen_fun(low, name, target, nil, rec.arg_types, fun_def_type(low, rec, ret), fun_result_type(low, ret), ret, nil, nil, false, true)
   # Hosted fun.cr:842-855 propagates External annotations to the IR function.

@@ -2837,7 +2837,6 @@ refusal_parity "a trait with an associated type named bare is no union member of
 refusal_parity "a trait with an associated type named bare is no union member of a variable's type" bench/fixtures/compile_trait_union_refused.iyi --prelude=empty
 refusal_parity "a trait with an associated type named bare is no element type of an array literal" bench/fixtures/compile_trait_array_refused.iyi --prelude=empty
 refusal_parity "a captured block whose type its call needs, ending in a call nothing answers" bench/fixtures/compile_untyped_block_refused.iyi
-refusal_parity "a call in a captured block that a loop types again" bench/fixtures/compile_closure_refused_again.iyi
 # 8d. A union holding a type that cannot be stored (Object, Reference, Value, a generic with no arguments) is refused where
 # it is written: an alias, a local's declared type, an instance variable's, a return type, a nilable.
 refusal_parity "an alias of a union holding Object" bench/fixtures/compile_union_object_alias_refused.iyi --prelude=empty
@@ -3428,7 +3427,7 @@ check_refusal() {
       expected="can't use Coll in unions yet, use a more specific type"
       ;;
     compile_closure_refused_again.iyi)
-      expected="undefined method 'size' for Int32"
+      expected="undefined method 'size' for Int32 (compile-time type is (Int32 | String))"
       ;;
     compile_untyped_block_refused.iyi)
       expected="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says"
@@ -3598,6 +3597,7 @@ clean_must_pass "a variable no guess gives a type, in an included generic module
 clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 clean_must_pass "a module's exported def that does not say what it returns is refused" check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
 clean_must_pass "a parallel unit that reaches a set every thread would share is refused" check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
+clean_must_pass "a call in a captured block that a loop types again is refused" check_refusal "$REPO/bench/fixtures/compile_closure_refused_again.iyi" --prelude
 clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
 clean_must_pass "a free variable the body names and nothing binds is refused" check_refusal "$REPO/bench/fixtures/compile_forall_unbound_refused.iyi"
 clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
@@ -5469,7 +5469,7 @@ mutate_compiler_source "a closure refused in a pass thrown away is taken as it w
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'    return false if made.refused\n' \
   '' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_closure_refused_again.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_closure_refused_again.iyi" --prelude
 # A closure in a closure.
 mutate_compiler_source "a proc literal in a proc literal keeps the types of its first typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

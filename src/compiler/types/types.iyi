@@ -841,7 +841,7 @@ pub class TupleInstanceType < GenericClassInstanceType
   end
 
   def type_desc : String
-    "struct"
+    "tuple"
   end
 
   def struct? : Bool
@@ -939,7 +939,7 @@ pub class NamedTupleInstanceType < GenericClassInstanceType
   end
 
   def type_desc : String
-    "struct"
+    "tuple"
   end
 
   def struct? : Bool

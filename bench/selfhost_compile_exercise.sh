@@ -1197,6 +1197,11 @@ macro_collections_port() {
 macro_strings_port() {
   prelude_port macro_strings "$REPO/bench/fixtures/compile_macro_strings" main.iyi
 }
+# Packed C structs, and one that includes another.
+c_layouts_port() {
+  prelude_port c_layouts "$REPO/bench/fixtures/compile_c_layouts" main.iyi \
+    && prelude_port c_layouts "$REPO/bench/fixtures/compile_c_layouts" main.iyi --release
+}
 macro_node_fields_port() {
   prelude_port macro_node_fields "$REPO/bench/fixtures/compile_macro_node_fields" main.iyi
 }
@@ -2556,6 +2561,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped c_layouts "$REPO/bench/fixtures/compile_c_layouts" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_c_layouts.txt" | head -24 | tr '\n' ' ')" = '22 32 26 1 1 254 3 4 -2 4 3 -2 0 4 UInt16 10 1 9 3 3 5 6 7 16 ' ] \
+   && c_layouts_port; then
+  echo "  compile_c_layouts: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_layouts.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a C struct's layout diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped free_union_virtual "$REPO/bench/fixtures/compile_free_union_virtual" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_free_union_virtual.txt")" = "$(printf 'rows\ntrue\nrows\nempty\nderived\nderived\nNil\ntrue\ntrue\nderived')" ] \
    && free_union_virtual_port; then
@@ -3302,6 +3316,15 @@ check_refusal() {
     compile_export_untyped_refused.iyi)
       expected="\`total\` is exported and does not say what it returns"
       ;;
+    compile_extern_positional_refused.iyi)
+      expected="Extern annotation can't have positional arguments, only named arguments: 'union'"
+      ;;
+    compile_extern_unknown_refused.iyi)
+      expected="unknown Extern named argument, valid arguments are: 'union'"
+      ;;
+    compile_extern_union_refused.iyi)
+      expected="Extern 'union' annotation must be a boolean, not NumberLiteral"
+      ;;
     compile_toplevel_self_refused.iyi)
       expected="there's no self in this scope"
       ;;
@@ -3468,8 +3491,8 @@ check_refusal() {
     compile_trait_nilable_ivar_refused.iyi | compile_trait_union_refused.iyi | compile_trait_array_refused.iyi)
       expected="can't use Coll in unions yet, use a more specific type"
       ;;
-    compile_packed_refused.iyi)
-      expected="not ported: the layout of LibPacked::Row, which is marked @[Packed]"
+    compile_own_fun_nil_refused.iyi)
+      expected="expected argument #1 to 'own_length' to be Pointer(UInt8), not Nil"
       ;;
     compile_closure_refused_again.iyi)
       expected="undefined method 'size' for Int32 (compile-time type is (Int32 | String))"
@@ -3642,12 +3665,14 @@ clean_must_pass "a variable no guess gives a type, in an included generic module
 clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 clean_must_pass "a module's exported def that does not say what it returns is refused" check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
 clean_must_pass "a parallel unit that reaches a set every thread would share is refused" check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
-clean_must_pass "a struct marked @[Packed] is refused by name" check_refusal "$REPO/bench/fixtures/compile_packed_refused.iyi" --prelude
 clean_must_pass "a call in a captured block that a loop types again is refused" check_refusal "$REPO/bench/fixtures/compile_closure_refused_again.iyi" --prelude
 clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
 clean_must_pass "a free variable the body names and nothing binds is refused" check_refusal "$REPO/bench/fixtures/compile_forall_unbound_refused.iyi"
 clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
 clean_must_pass "a parameter whose default is nil gives its variable the type Nil" check_refusal "$REPO/bench/fixtures/compile_ivar_nil_default_refused.iyi"
+clean_must_pass "a positional argument of @[Extern] is refused" check_refusal "$REPO/bench/fixtures/compile_extern_positional_refused.iyi" --prelude
+clean_must_pass "an unknown argument of @[Extern] is refused" check_refusal "$REPO/bench/fixtures/compile_extern_unknown_refused.iyi" --prelude
+clean_must_pass "a union argument of @[Extern] that is no boolean is refused" check_refusal "$REPO/bench/fixtures/compile_extern_union_refused.iyi" --prelude
 clean_must_pass "enum reopen refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen.iyi"
 clean_must_pass "enum reopen by a macro refusal" check_refusal "$REPO/bench/fixtures/compile_enum_reopen_macro.iyi"
 clean_must_pass "enum reopen with another base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_base.iyi"
@@ -5516,12 +5541,6 @@ mutate_compiler_source "a closure refused in a pass thrown away is taken as it w
   $'    return false if made.refused\n' \
   '' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_closure_refused_again.iyi" --prelude
-# A layout the port does not have is refused, not made as another struct's.
-mutate_compiler_source "a struct marked @[Packed] is laid out as any other" \
-  "$REPO/src/compiler/lower/typer.iyi" \
-  '    raise "not ported: the layout of #{type.full_name}, which is marked @[Packed]" if TypeQueries.packed?(type)' \
-  '' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_packed_refused.iyi" --prelude
 # A closure in a closure.
 mutate_compiler_source "a proc literal in a proc literal keeps the types of its first typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -6087,6 +6106,31 @@ mutate_compiler_source "a free variable's type node reads no relatives" \
   '    MacroTypeLinks.add(owner, result.facts.as(MacroTypeFacts))' \
   '    nil' \
   -- check_port_fn macro_type_class_port
+mutate_compiler_source "a packed struct has space between its fields" \
+  "$REPO/src/compiler/lower/typer.iyi" \
+  '    @table.set_body(named, fields, TypeQueries.packed?(type))' \
+  '    @table.set_body(named, fields, false)' \
+  -- check_port_fn c_layouts_port
+mutate_compiler_source "include in a C struct brings no fields" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'        include_c_struct(type, field.as(Include))\n' \
+  '' \
+  -- check_port_fn c_layouts_port
+mutate_compiler_source "@[Extern] takes a positional argument" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'        raise_at(ann, "Extern annotation can\'t have positional arguments, only named arguments: \'union\'") unless ann.args.empty?\n' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_extern_positional_refused.iyi" --prelude
+mutate_compiler_source "@[Extern] takes any name" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'            raise_at(arg, "unknown Extern named argument, valid arguments are: \'union\'") unless arg.name == "union"\n' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_extern_unknown_refused.iyi" --prelude
+mutate_compiler_source "@[Extern(union: 5)] is a union" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'            unless value.is_a?(BoolLiteral)\n              raise_at(value, "Extern' \
+  $'            if false\n              raise_at(value, "Extern' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_extern_union_refused.iyi" --prelude
 mutate_compiler_source "a free variable's type node has no type arguments" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \
   '    if members = type_var_nodes(owner)' \

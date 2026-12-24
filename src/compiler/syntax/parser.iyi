@@ -5390,6 +5390,9 @@ pub class Parser < Lexer
   end
 
   def check_macro_expression_end : Nil
+    if @token.type == TokenKind::OP_COMMA
+      raise_syntax_error("expecting token ',', not '}'\n\nIf you are nesting tuples or hashes you must write them like this:\n\n    { {x, y}, {z, w} } # Note the space after the first curly brace\n\nbecause {{...}} is parsed as a macro expression.")
+    end
     check(TokenKind::OP_RCURLY)
     next_token
     check(TokenKind::OP_RCURLY)

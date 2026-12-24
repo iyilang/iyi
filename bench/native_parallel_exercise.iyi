@@ -3,18 +3,22 @@
 #
 #   steps COUNT THREADS     every step is run once and no two threads have one worker number; then the same with steps
 #                           that panic, whose panics stay values
+#   late ROUNDS THREADS     ROUNDS phases whose every step collects and writes over what was freed: with more threads than
+#                           the pool has workers most start after the first ones' collections, and the job must still be there
 #   threads COUNT WEIGHT SHARE   the number of threads a phase of that size takes
 #   object IN.ir OUT TIMES  the object of IN.ir, compiled TIMES times: OUT is the first, and the others must be its bytes
+#   paced IN.ir OUT TIMES   the same as a compile that optimizes makes it, whose native phase collects from a thread
 #   verify IN.ir            the rules IN.ir breaks, as the verifier lists them
 #   unwritten IN.ir         verifies the module and compiles its functions ahead, and reads every heap object reachable from
 #                           the module, the symbol table and the target's description before and after: a thread that
 #                           writes to one of them is a race with the threads that read it
 #
-# IYI_COMPILER_THREADS names the threads of the last three.
+# IYI_COMPILER_THREADS names the threads of the last four.
 @[Unsafe("walks the words of the heap objects under a value, to compare them with a copy of themselves")]
 module native_parallel_exercise
 
 import std/atomic
+import compiler/collector_growth::{CollectorGrowth, pace_from_here}
 import compiler/foundation/parallel::{ParallelWork, parallel_threads, run_parallel}
 import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/module::{Module}
@@ -77,14 +81,62 @@ def steps(count : Int32, threads : Int32) : Nil
   print "steps ok\n"
 end
 
+# A phase whose steps take the memory of anything the collector does not know to be in use.
+class CollectingWork < ParallelWork
+  getter runs : Array(Int32)
+  getter kept : Array(UInt64)
+
+  def initialize(count : Int32, round : Int32)
+    @runs = Array(Int32).new(count, 0)
+    @kept = Array(UInt64).new(count) { |k| (k * 7919 + round).to_u64 }
+    @lost = Atomic(Int32).new(0)
+  end
+
+  def run(step : Int32, worker : Int32) : Nil
+    collections = 1 + step % 3
+    collections.times do
+      IyiMark.collect
+      # Of the sizes the job, its work and their lists have.
+      48.times { |k| Array(UInt64).new(1 + k % 12, 0x5a5a5a5a5a5a5a5a_u64) }
+    end
+    @lost.add(1) unless @kept[step] % 7919_u64 == @kept[0]
+    @runs[step] = @runs[step] + 1
+    nil
+  end
+
+  def lost : Int32
+    @lost.get
+  end
+end
+
+def late(rounds : Int32, threads : Int32) : Nil
+  rounds.times do |round|
+    count = threads * 2
+    work = CollectingWork.new(count, round)
+    run_parallel(work, count, threads)
+    fail("round #{round}: a step read what is not its phase's") unless work.lost == 0
+    work.runs.each_with_index { |runs, step| fail("round #{round}: step #{step} was run #{runs} times") unless runs == 1 }
+  end
+  print "late ok\n"
+end
+
+# What a compile that optimizes has allocated since its last collection when its native phase begins: more than it may
+# before the next (CollectorGrowth::PACED_LEAST), so that phase's first step collects.
+def owe_collection : Nil
+  CollectorGrowth.optimizing = true
+  pace_from_here
+  (CollectorGrowth::PACED_LEAST // 1048576_u64 + 8_u64).times { Array(UInt8).new(1048576, 1_u8) }
+end
+
 def load(path : String) : Module
   parsed = parse(File.read(path))
   fail("#{path}: #{parsed.to_s}") if parsed.is_a?(IrParseError)
   parsed.as(Module)
 end
 
-def object_of(path : String) : String
+def object_of(path : String, paced : Bool) : String
   mod = load(path)
+  owe_collection if paced
   result = compile_module(mod, mod.target.darwin?)
   fail(result.as(String)) if result.is_a?(String)
   obj = result.as(ObjectFile)
@@ -97,11 +149,11 @@ def object_of(path : String) : String
   end
 end
 
-def same_objects(path : String, output : String, times : Int32) : Nil
-  first = object_of(path)
+def same_objects(path : String, output : String, times : Int32, paced : Bool) : Nil
+  first = object_of(path, paced)
   File.write(output, first)
   (times - 1).times do |k|
-    fail("build #{k + 2} of #{path} is not the first one's bytes") unless object_of(path) == first
+    fail("build #{k + 2} of #{path} is not the first one's bytes") unless object_of(path, paced) == first
   end
   print "object ok\n"
 end
@@ -199,7 +251,9 @@ args = Program.args
 case args[0]
 when "steps"     then steps(args[1].to_i, args[2].to_i)
 when "threads"   then print "#{parallel_threads(args[1].to_i, args[2].to_i64, args[3].to_i64)}\n"
-when "object"    then same_objects(args[1], args[2], args[3].to_i)
+when "late"      then late(args[1].to_i, args[2].to_i)
+when "object"    then same_objects(args[1], args[2], args[3].to_i, false)
+when "paced"     then same_objects(args[1], args[2], args[3].to_i, true)
 when "verify"    then verify(load(args[1])).each { |error| print "#{error.to_s}\n" }
 when "unwritten" then unwritten(args[1])
 else

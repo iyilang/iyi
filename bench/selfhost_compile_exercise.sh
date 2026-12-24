@@ -6296,8 +6296,8 @@ mutate_compiler_source "a number an atomic instruction takes keeps its own width
   -- check_port_fn storage_places_port
 mutate_compiler_source "a folded constant has no address" \
   "$REPO/src/compiler/lower/const.iyi" \
-  $'  if folded.nil?\n' \
-  $'  if true\n' \
+  '  folded = literal_value(low, c)' \
+  '  folded = nil.as(Value?)' \
   -- check_port_fn storage_places_port
 mutate_compiler_source "a pointer to an object's variable is one to a copy" \
   "$REPO/src/compiler/lower/lower.iyi" \

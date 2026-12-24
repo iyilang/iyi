@@ -140,8 +140,8 @@ pub class CommandExecutor
   end
 
   # Ends a command line this compiler does not do. Nothing of standard input has been read by then: iyi-hosted gets all of it.
-  private def self.refuse(reason : String | LeftToHosted) : Int32
-    reason.is_a?(LeftToHosted) ? HostedCompiler.take_over(reason) : fail(reason)
+  private def self.refuse(reason : String | LeftToHosted, output : String? = nil) : Int32
+    reason.is_a?(LeftToHosted) ? HostedCompiler.take_over(reason, output) : fail(reason)
   end
 
   def self.test(result : CommandResult, config_path : String?) : Int32
@@ -255,7 +255,7 @@ pub class CommandExecutor
 
   def self.build(opts : CompilerOptions, config_path : String? = nil, config_library : String? = nil) : Int32
     if reason = unsupported(opts)
-      return refuse(reason)
+      return refuse(reason, opts.output_filename)
     end
     read_stdin(opts)
     output = opts.output_filename.as(String)
@@ -303,7 +303,7 @@ pub class CommandExecutor
     # again so creating a workspace changes the next build's verdict.
     if reason = unsupported(opts)
       BuildInputs.current = nil
-      return refuse(reason)
+      return refuse(reason, opts.output_filename)
     end
     result = compile(opts, output, config_path)
     BuildInputs.current = nil
@@ -359,7 +359,7 @@ pub class CommandExecutor
 
   def self.run(opts : CompilerOptions, config_path : String? = nil) : Int32
     if reason = unsupported(opts)
-      return refuse(reason)
+      return refuse(reason, opts.specified_output ? opts.output_filename : nil)
     end
     read_stdin(opts)
     if opts.specified_output || opts.no_codegen

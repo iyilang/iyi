@@ -128,6 +128,13 @@ def main():
         shown = "[" + ", ".join(f'"{word}"' for word in asked) + "]"
         seen = checks.iyi_with(asked, stdin=b"in put")
         checks.check(f"handed: {line}", seen == (7, f'asked {shown}\nread "in put"\n', "told\n"), seen)
+    if WINDOWS:
+        # Microsoft's linker does not write over a program database it did not make.
+        database = os.path.join(checks.project, "b.pdb")
+        with open(database, "w") as out:
+            out.write("the port's")
+        checks.iyi_with(["build", "--link-flags", "/DEBUG", "-o", "b.exe", "a.iyi"])
+        checks.check("a program database is out of the way", not os.path.exists(database), database)
     typed = ["run", "--sandbox", "a.iyi", "--", "a b", "", 'q"uote', "it's", "tail\\", "\u00e9", "*.iyi"]
     seen = checks.iyi_with(typed)
     said = 'asked ["run", "--sandbox", "a.iyi", "--", "a b", "", "q\\"uote", "it\'s", "tail\\\\", "\u00e9", "*.iyi"]\nread ""\n'

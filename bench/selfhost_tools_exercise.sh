@@ -334,7 +334,7 @@ prove_mutation "the port gives a line to itself" "$COMMAND/front.iyi" \
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "standard input is read before a line is handed over" "$COMMAND/execute.iyi" \
-  $'    if reason = unsupported(opts)\n      return refuse(reason)\n    end\n    read_stdin(opts)\n    if opts.specified_output' $'    read_stdin(opts)\n    if reason = unsupported(opts)\n      return refuse(reason)\n    end\n    if opts.specified_output' \
+  $'    if reason = unsupported(opts)\n      return refuse(reason, opts.specified_output ? opts.output_filename : nil)\n    end\n    read_stdin(opts)\n    if opts.specified_output' $'    read_stdin(opts)\n    if reason = unsupported(opts)\n      return refuse(reason, opts.specified_output ? opts.output_filename : nil)\n    end\n    if opts.specified_output' \
   -- asks_handover "handed: run --stdin-filename s.cr" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

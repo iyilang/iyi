@@ -5,6 +5,7 @@ module compiler/command/hosted
 
 import compiler/command/driver::{CommandDriver}
 import compiler/command/front::{CommandFront}
+import compiler/native/link/link::{pdb_name_of}
 import std/file::{File}
 import std/process::{Process, ProcessError, ProcessResult}
 
@@ -28,13 +29,17 @@ pub class HostedCompiler
   ASKED = "IYI_HOSTED_ASKED"
 
   # Goes on as iyi-hosted with this program's arguments and streams, and does not return: its status, or the signal it ends
-  # by, is this program's. Without one that can be used, says so and answers 1.
-  def self.take_over(left : LeftToHosted) : Int32
+  # by, is this program's. Without one that can be used, says so and answers 1. *output* is the program the line writes.
+  def self.take_over(left : LeftToHosted, output : String? = nil) : Int32
     directory = CommandFront.exec_path || "."
     path = File.join(directory, HostedCompiler.name(Process.executable))
     version = CommandDriver::IYI_VERSION
     found = File.file?(path) ? unfit(path, version) : nil
     if File.file?(path) && found.nil?
+      {% if flag?(:win32) %}
+        # Microsoft's linker opens the program database that is there to write into it, and refuses one it did not make.
+        File.delete?(pdb_name_of(output)) if output
+      {% end %}
       failed = Process.exec(path, Program.args)
       found = "does not start (#{failed.message})"
     end

@@ -252,6 +252,8 @@ pub class ErrorReport
       if (overloads = site.hint) && overloads.is_a?(OverloadsHint) && (near = misspelled_initialize(overloads.as(OverloadsHint)))
         frame.inner = ErrorFrame.new("do you maybe have a typo in this '#{near.name}' method?", ErrorSites.place(near), ErrorSites.name_size(near))
       end
+      # What a def's restriction names is read as the call is matched: hosted tells it inside that call.
+      frame = calling(frame, node, node.as(Call).name, node.as(Call).args) if site.hint.is_a?(UndefinedConstantHint) && node.is_a?(Call)
     else
       frame = ErrorFrame.new(refusal.reason, ErrorSites.place(node), ErrorSites.name_size(node))
     end
@@ -266,13 +268,18 @@ pub class ErrorReport
       site_node = met.site
       # Hosted leaves out the `initialize` a generated `new` calls.
       unless site_node.is_a?(Call) && site_node.as(Call).name == "initialize" && !site_node.as(Call).obj.nil?
-        outer = ErrorFrame.new("instantiating '#{signature(met)}'", ErrorSites.place(site_node), ErrorSites.name_size(site_node))
-        outer.inner = frame
-        frame = outer
+        frame = calling(frame, site_node, met.definition.name, met.arguments)
       end
       call = met.outer
     end
     frame
+  end
+
+  # *told* inside the call *site* of the def *name*.
+  private def calling(told : ErrorFrame, site : ASTNode, name : String, given : Array(ASTNode)) : ErrorFrame
+    outer = ErrorFrame.new("instantiating '#{signature(site, name, given)}'", ErrorSites.place(site), ErrorSites.name_size(site))
+    outer.inner = told
+    outer
   end
 
   # Where the type the sentence is about comes from (hosted find_owner_trace): the receiver of an undefined method, the
@@ -299,15 +306,13 @@ pub class ErrorReport
   end
 
   # Hosted Call#signature: the call's receiver and name, and the types of its arguments.
-  private def signature(met : CallFrame) : String
-    site = met.site
+  private def signature(site : ASTNode, name : String, given : Array(ASTNode)) : String
     arguments = [] of String
-    met.arguments.each do |argument|
+    given.each do |argument|
       if type = @visitor.type_of?(argument)
         arguments << type.to_s
       end
     end
-    name = met.definition.name
     if site.is_a?(Call)
       call = site.as(Call)
       name = call.name

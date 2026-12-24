@@ -1203,8 +1203,8 @@ body_prove prove_mutation "a NamedTuple restriction is read name by name" "$REPO
   ' || ArgRestriction.writes_named_tuple?(written.as(ASTNode)))' \
   ')' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "a free variable written in a NamedTuple restriction is bound from the argument" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts)' \
-  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope)' \
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts, scope)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
   '          return true if first_free || second_free' \
   '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
@@ -1259,11 +1259,11 @@ body_prove prove_mutation "a union written in parentheses offers the literal to 
   '        CallMatch.union_alternatives(alternative.as(Union), into)' \
   '        into << alternative' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a union written in parentheses beside a free name holds its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts) }' \
+  '      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts, scope) }' \
   '      return false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "an abstract type written beside a free name takes its subtypes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        return member.subtype_of?(root.as(Type))' \
-  '        return false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+  '    member.subtype_of?(allowed) || !ts.restrict(member, allowed).nil?' \
+  '    false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal cast to one alternative of a union is recorded as a cast" "$REPO/src/compiler/semantic/match.iyi" \
   '    made.cast = true if union_cast' \
   '    made.cast = true if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1

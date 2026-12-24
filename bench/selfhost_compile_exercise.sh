@@ -616,9 +616,9 @@ prelude_shipped() {
   [ "$rc" -eq 0 ]
 }
 prelude_port() {
-  local tag=$1 cwd=$2 entry=$3 run_rc=0
+  local tag=$1 cwd=$2 entry=$3 tier=${4:-} run_rc=0
   rm -f "$WORK/iyi_$tag$EXE"
-  (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_$tag.log" 2>&1 || {
+  (cd "$cwd" && "$COMPILE" "$entry" -o "$WORK_NATIVE/iyi_$tag$EXE" --target "$PORT_TARGET" --prelude $tier) > "$WORK/iyi_$tag.log" 2>&1 || {
     printf '%s\n' "$tag is refused: $(port_message "$WORK/iyi_$tag.log")" > "$WORK/why"
     return 1
   }
@@ -1044,6 +1044,26 @@ block_closures_port() {
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
 }
+# A `defer` a macro writes covers the rest of the scope the macro stands in, at both tiers.
+macro_defer_port() {
+  prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi && prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi --release
+}
+# `sizeof`, `alignof` and `is_a?` of a kind of node in macro code.
+macro_type_layout_port() {
+  prelude_port macro_type_layout "$REPO/bench/fixtures/compile_macro_type_layout" main.iyi
+}
+# A macro parameter with an external name.
+macro_external_names_port() {
+  prelude_port macro_external_names "$REPO/bench/fixtures/compile_macro_external_names" main.iyi
+}
+# An annotation before a trait, an impl or a module belongs to the type.
+impl_annotations_port() {
+  prelude_port impl_annotations "$REPO/bench/fixtures/compile_impl_annotations" main.iyi
+}
+# `it` in an arm of a case is that case's subject, not the subject of the case around it.
+case_it_port() {
+  prelude_port case_it "$REPO/bench/fixtures/compile_case_it" main.iyi && prelude_port case_it "$REPO/bench/fixtures/compile_case_it" main.iyi --release
+}
 # An overload that takes some members of a union reads the free variable its match bound.
 union_members_free_port() {
   prelude_port union_members_free "$REPO/bench/fixtures/compile_union_members_free" main.iyi
@@ -1173,6 +1193,24 @@ inherited_new_program_port() {
 lib_alias_port() {
   prelude_port lib_alias "$REPO/bench/fixtures/compile_lib_alias" main.iyi
 }
+# The arguments past a lib fun's declared ones go to C widened (a float to a double, a small integer to an `int`), at both tiers.
+lib_varargs_port() {
+  prelude_port lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi \
+    && prelude_port lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi --release
+}
+# A Float32 literal is the single nearest its decimal, rounded once.
+float32_literal_port() {
+  prelude_port float32_literal "$REPO/bench/fixtures/compile_float32_literal" main.iyi
+}
+# A splatted type parameter of a generic class or module is the tuple of the arguments it takes.
+class_splat_port() {
+  prelude_port class_splat "$REPO/bench/fixtures/compile_class_splat" main.iyi
+}
+# A number written through a pointer, or used as its offset, count or address, at the width the pointer needs, at both tiers.
+pointer_numbers_port() {
+  prelude_port pointer_numbers "$REPO/bench/fixtures/compile_pointer_numbers" main.iyi \
+    && prelude_port pointer_numbers "$REPO/bench/fixtures/compile_pointer_numbers" main.iyi --release
+}
 # `T.class` and `T.type_vars` of the type a def's free variable names.
 macro_type_class_port() {
   prelude_port macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi
@@ -1213,7 +1251,8 @@ alias_overload_trait_parent_port() {
 }
 # A free variable only a nil argument's union restriction writes stays unbound, and no lookup of it is made.
 free_nil_default_port() {
-  prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi
+  prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
+    && refusal_port free_metaclass "$REPO/bench/fixtures/compile_free_nil_default" metaclass_refused.iyi prelude
 }
 # A block handed to a lock that writes a class type (`Driver.class`) is walked as hosted's cleanup walks it: its Share boundary is settled.
 share_metaclass_port() {
@@ -1926,6 +1965,51 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_defer.txt")" = "$(printf 'call\ncall, end\ncall, left\nlate site, opened\nlate site, end\nlate site, left\nif, end\nif, left\n1\nfor, end\nfor 2, left\nfor 1, left\nfor 0, left\nopened\nnested, middle\ntwo, between\nnested, end\ntwo, second\ntwo, first\nonly, left\nnested, left\n2\nreturned, left\nreturned, end\nreturned, left\nearly\nlate\nround 1, left\nround 2\nround 2, left\nround 3, left\n3\n1\ns1\nwidened, left\ns1\nblock 1\nblock 1, left\nblock 2, left\nblock 3\nblock 3, left\nbranch\nbranch, end\nbranch, left\nafter the branch\nafter the branch\nvalue, left\n6\nvalue, left\nprogram branch, end\nprogram branch, left\nprogram, end\npanics, left\n1\npanics, left\ntrue\nprogram site, left\nprogram, left')" ] \
+   && macro_defer_port; then
+  echo "  compile_macro_defer: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_defer.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_defer diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_type_layout "$REPO/bench/fixtures/compile_macro_type_layout" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_type_layout.txt")" = "$(printf '64 bits\n1\n4\n2\n4\n8\n16\n8\n8\n8\n8\n1\n16\n16\n32\n32\n16\n16\n8\n4\n8\n32\n4\n5\n4\n2\n8\n16\n1\n16\n32\n32\n16\n1\nbinary\nbinary\nunary\nunary\nliteral\nliteral\nnode\nnode')" ] \
+   && macro_type_layout_port; then
+  echo "  compile_macro_type_layout: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_type_layout.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_type_layout diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_external_names "$REPO/bench/fixtures/compile_macro_external_names" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_external_names.txt")" = "$(printf '20\n6\n9\n3\nby,first')" ] \
+   && macro_external_names_port; then
+  echo "  compile_macro_external_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_external_names.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_external_names diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped impl_annotations "$REPO/bench/fixtures/compile_impl_annotations" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_impl_annotations.txt")" = "$(printf '4\n6\n7\nNamed name untagged\nNamed size 5\nItem first untagged')" ] \
+   && impl_annotations_port; then
+  echo "  compile_impl_annotations: identical stdout ($(tr -d '\r' < "$WORK/out_cr_impl_annotations.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_impl_annotations diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped case_it "$REPO/bench/fixtures/compile_case_it" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_case_it.txt")" = "$(printf 'inner 3\nouter 2\ninner 6\nouter 2\ninner nil\nouter 2\nouter 1 11\nouter 2 2\n100\n3\ntrue\n3\nnil\n7\n8\n21\n1\nfour\n4\n4\nmore 3\nthree 3\nless 1')" ] \
+   && case_it_port; then
+  echo "  compile_case_it: identical stdout ($(tr -d '\r' < "$WORK/out_cr_case_it.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_case_it diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_loop_captures.txt")" = "$(printf 'Array(Int32)\nblock String s2\nloop (Int32 | String | Nil) s3\nloop (Int32 | String | Nil) s3\nloop (Int32 | String | Nil) s3\ncondition (Int32 | String) s2\ncondition (Int32 | String) 1\nliteral String s2\nliteral String s3\nouter (Int32 | String | Nil) 1\nouter (Int32 | String | Nil) s2\nouter (Int32 | String | Nil) s3\n-1\n0\n2\n4\n0\n4\n4\nsunk String f\nsunk String f\n2\ncleanup s2\n2\ncleanup s3\n2\n1\n3\nfed (Int32 | String | Nil) s2\nfed (Int32 | String | Nil) s2\n0\n215')" ] \
    && loop_captures_port; then
@@ -2017,7 +2101,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped class_bodies "$REPO/bench/fixtures/compile_class_bodies" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_class_bodies.txt")" = "$(printf 'All\n1\n0\nred\nblueish\n2\nredblueish!\n0\n2\nxX\nxX')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_bodies.txt")" = "$(printf 'All\n1\n0\nred\nblueish\n2\nredblueish!\n0\n2\nxX\nxX\nInt64\nBuffer')" ] \
    && class_bodies_port; then
   echo "  compile_class_bodies: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_bodies.txt" | tr '\n' ' '))"
 else
@@ -2381,6 +2465,7 @@ fi
 rm -f "$WORK/why"
 if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt")" = "$(printf 'nil\nnil\nnil\nArray(Int32)\nArray(String)\nnil 2\nnil 1\nArray(Bool) 2\nnil 0\nnil\nnil\nHash(String, Int32)\nArray(Float64)\n1\n1\n4\n2\n["1", "2"]')" ] \
+   && refusal_shipped free_metaclass "$REPO/bench/fixtures/compile_free_nil_default" metaclass_refused.iyi prelude \
    && free_nil_default_port; then
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
 else
@@ -2565,6 +2650,44 @@ if prelude_shipped lib_alias "$REPO/bench/fixtures/compile_lib_alias" main.iyi \
   echo "  compile_lib_alias: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_alias.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a lib's alias or typedef diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if [ "$HOST_OS" = windows ]; then
+  host_limited "selfhost_compile: compile_lib_varargs calls snprintf, which the native linker's import table does not list"
+elif prelude_shipped lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt")" = "$(printf '1.500\n-2.250\n-3\n200\n-300\n60000\n-70000\n4000000000\n-5000000000\n1\n0\nx\n200\n0\n-1 0.5 255 1.5 -2 2.5 65535 3.5 1')" ] \
+   && lib_varargs_port; then
+  echo "  compile_lib_varargs: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a variadic argument diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_splat "$REPO/bench/fixtures/compile_class_splat" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_splat.txt" | head -5 | tr '\n' ' ')" = 'Tuple(Int32, Char) Tuple(Int32) Tuple(Int32, Char) Array(Tuple(Int32, Char)) 2 ' ] \
+   && class_splat_port; then
+  echo "  compile_class_splat: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_splat.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a splatted type parameter of a generic type diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped pointer_numbers "$REPO/bench/fixtures/compile_pointer_numbers" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_numbers.txt" | tr '\n' ' ')" = '5 7 -3 1 65535 3.0 2.0 9 8 9 200 6 65000 16 5 Int64 ' ] \
+   && pointer_numbers_port; then
+  echo "  compile_pointer_numbers: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_numbers.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a number a pointer's instruction takes diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped float32_literal "$REPO/bench/fixtures/compile_float32_literal" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_float32_literal.txt" | head -8 | tr '\n' ' ')" = '1.0000001 1.0000001 -1.0000001 1.0000001 16777218.0 halfway, a little above it, a little below it 1.0 1.0000001 ' ] \
+   && float32_literal_port; then
+  echo "  compile_float32_literal: identical stdout ($(tr -d '\r' < "$WORK/out_cr_float32_literal.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a Float32 literal diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3467,6 +3590,9 @@ check_refusal() {
     compile_trait_nilable_ivar_refused.iyi | compile_trait_union_refused.iyi | compile_trait_array_refused.iyi)
       expected="can't use Coll in unions yet, use a more specific type"
       ;;
+    compile_packed_refused.iyi)
+      expected="not ported: the layout of LibPacked::Row, which is marked @[Packed]"
+      ;;
     compile_closure_refused_again.iyi)
       expected="undefined method 'size' for Int32 (compile-time type is (Int32 | String))"
       ;;
@@ -3638,6 +3764,7 @@ clean_must_pass "a variable no guess gives a type, in an included generic module
 clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 clean_must_pass "a module's exported def that does not say what it returns is refused" check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
 clean_must_pass "a parallel unit that reaches a set every thread would share is refused" check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
+clean_must_pass "a struct marked @[Packed] is refused by name" check_refusal "$REPO/bench/fixtures/compile_packed_refused.iyi" --prelude
 clean_must_pass "a call in a captured block that a loop types again is refused" check_refusal "$REPO/bench/fixtures/compile_closure_refused_again.iyi" --prelude
 clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
 clean_must_pass "a free variable the body names and nothing binds is refused" check_refusal "$REPO/bench/fixtures/compile_forall_unbound_refused.iyi"
@@ -3707,8 +3834,8 @@ mutate_compiler_source "an alias of a StaticArray sized by a constant past an In
 
 mutate_compiler_source "an undefined constant in a restriction is the def's own failure" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '(CallMatch.private_path_message?(message) || message.starts_with?("undefined constant "))' \
-  'CallMatch.private_path_message?(message)' \
+  '    if missing || CallMatch.private_path_message?(message)' \
+  '    if CallMatch.private_path_message?(message)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_undefined_refused.iyi"
 mutate_compiler_source "typeof in a restriction is the def's own failure" \
   "$REPO/src/compiler/semantic/match.iyi" \
@@ -3717,8 +3844,8 @@ mutate_compiler_source "typeof in a restriction is the def's own failure" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_restriction_typeof_refused.iyi"
 mutate_compiler_source "every restriction that does not resolve is hosted's error for the call" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '    if (CallMatch.private_path_message?(message) || message.starts_with?("undefined constant ")) && CallMatch.evaluates_restriction?(ts, defining, owner, written, arg_type)' \
-  '    if (CallMatch.private_path_message?(message) || message.starts_with?("undefined constant "))' \
+  '      return MatchAttempt.hard(message) if CallMatch.evaluates_restriction?(ts, defining, owner, written, arg_type)' \
+  '      return MatchAttempt.hard(message)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_restriction_undefined_soft.iyi" "$WORK/out_cr_compile_restriction_undefined_soft.txt"
 
 # A written union is resolved with its members checked: a member that cannot be stored refuses it (hosted lookup(Union)
@@ -5516,6 +5643,12 @@ mutate_compiler_source "a closure refused in a pass thrown away is taken as it w
   $'    return false if made.refused\n' \
   '' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_closure_refused_again.iyi" --prelude
+# A layout the port does not have is refused, not made as another struct's.
+mutate_compiler_source "a struct marked @[Packed] is laid out as any other" \
+  "$REPO/src/compiler/lower/typer.iyi" \
+  '    raise "not ported: the layout of #{type.full_name}, which is marked @[Packed]" if TypeQueries.packed?(type)' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_packed_refused.iyi" --prelude
 # A closure in a closure.
 mutate_compiler_source "a proc literal in a proc literal keeps the types of its first typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5576,6 +5709,61 @@ mutate_compiler_source "a proc literal written in a loop is in that loop" \
   '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))' \
   '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while))' \
   -- check_port_fn loop_captures_port
+mutate_compiler_source "a defer a macro writes is lowered over its expansion alone" \
+  "$REPO/src/compiler/semantic/normalizer.iyi" \
+  '    exps = apply_defers(exps) unless expansion_top?(node)' \
+  '    exps = apply_defers(exps)' \
+  -- check_port_fn macro_defer_port
+mutate_compiler_source "a macro's expansion that writes a defer does not take the rest of the list" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      tree.expressions.concat(take_rest(list, index))' \
+  '      take_rest(list, index)' \
+  -- check_port_fn macro_defer_port
+mutate_compiler_source "a defer of a macro a macro calls covers the outer expansion alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      pull_rest(list)\n      tree.expressions' \
+  '      tree.expressions' \
+  -- check_port_fn macro_defer_port
+mutate_compiler_source "a defer of an inline site in an expansion covers that expansion alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      pull_rest(node)\n      node.expressions =' \
+  '      node.expressions =' \
+  -- check_port_fn macro_defer_port
+mutate_compiler_source "a kind of node above a node's own class has no nodes" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    when "BinaryOp"        then class_of?("BinaryOp And Or", class_name)' \
+  '    when "BinaryOp"        then false' \
+  -- check_port_fn macro_type_layout_port
+mutate_compiler_source "a union in macro code is laid out without its tag" \
+  "$REPO/src/compiler/macros/type_facts.iyi" \
+  '    MacroLayout.new(align + padded(size, align), align)' \
+  '    MacroLayout.new(padded(size, align), align)' \
+  -- check_port_fn macro_type_layout_port
+mutate_compiler_source "a macro's named argument is matched to a parameter's own name" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        a_macro.args.each { |ma| name = ma.name if ma.external_name == named_arg.name }' \
+  '        a_macro.args.each { |ma| name = ma.name if ma.name == named_arg.name }' \
+  -- check_port_fn macro_external_names_port
+mutate_compiler_source "an annotation before an impl stays for the first method in it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'  def visit(node : ImplDef) : Bool\n    annotations = take_annotations' \
+  $'  def visit(node : ImplDef) : Bool\n    annotations = [] of Annotation' \
+  -- check_port_fn impl_annotations_port
+mutate_compiler_source "a case in an arm reads the outer case's subject as its own" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  '    return super if cond.nil? || cond.is_a?(TupleLiteral)' \
+  '    return super' \
+  -- check_port_fn case_it_port
+mutate_compiler_source "a block's own parameter named it is the subject" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  '    node.args.each { |arg| arg.transform(self) }' \
+  '    nil' \
+  -- check_port_fn case_it_port
+mutate_compiler_source "a proc's own parameter named it is the subject" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  $'    return node if node.args.any? { |arg| arg.name == "it" }\n    super' \
+  '    super' \
+  -- check_port_fn case_it_port
 # The match's own binding, in the call and in each arm of a dispatch.
 mutate_compiler_source "an overload that takes some members of a union binds its free variable again from those" \
   "$REPO/src/compiler/semantic/match.iyi" \
@@ -6108,6 +6296,35 @@ mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
   '        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)' \
   '        rec_type = rec_type.remove_typedef if false && rec_type.is_a?(TypeDefType)' \
   -- check_port_fn lib_alias_port
+# An argument past a lib fun's declared ones is widened as C's `...` takes it.
+[ "$HOST_OS" = windows ] || mutate_compiler_source "a variadic argument goes to C as narrow as it is" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '            values << (fixed ? v.as(Value) : variadic_value(low, v.as(Value), pt))' \
+  '            values << v.as(Value)' \
+  -- check_port_fn lib_varargs_port
+# `T` of `class Pack(*T)` is the tuple of the arguments it takes, not the first of them.
+mutate_compiler_source "a splatted type parameter names its first argument" \
+  "$REPO/src/compiler/types/instances.iyi" \
+  '        bound[name] = own ? type_args[at] : tuple_of(type_args[at, taken])' \
+  '        bound[name] = type_args[at]' \
+  -- check_port_fn class_splat_port
+# A number a pointer's instruction takes is passed at its parameter's type.
+mutate_compiler_source "a number a pointer's instruction takes keeps its own width" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    if param && param != arg_type && primitive_kind(param) != "" && primitive_kind(arg_type) != ""' \
+  '    if false && param && param != arg_type && primitive_kind(param) != "" && primitive_kind(arg_type) != ""' \
+  -- check_port_fn pointer_numbers_port
+mutate_compiler_source "a narrow offset is taken with its top bit as a sign" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  when "pointer_add"' \
+  '  when "pointer_plus"' \
+  -- check_port_fn pointer_numbers_port
+# A Float32 literal is read as a single, not as a double rounded once more.
+mutate_compiler_source "a Float32 literal is rounded to a double first" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
+  '  if ir.float32? && value != 0.0' \
+  '  if false && ir.float32? && value != 0.0' \
+  -- check_port_fn float32_literal_port
 # The traits an impl gave a type are its parents at the impl's arguments.
 mutate_compiler_source "a trait an impl gave a type is a generic parent not ported" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

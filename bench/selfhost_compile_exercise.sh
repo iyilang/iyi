@@ -1331,8 +1331,8 @@ free_union_virtual_port() {
 # fixture a page of them: constants with a written type, restrictions met part by part, procs whose result is dropped, the
 # overloads a literal or an argument chooses, the block parameters an alias or a splat types, a variable a proc widens, numbers as
 # type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
-# the parent's overload a `super` runs, and the names a required file imports.
-TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports"
+# the parent's overload a `super` runs, the names a required file imports, and casts where some of an argument's types are met.
+TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -3266,6 +3266,7 @@ refusal_parity "a free variable only the return type names" bench/fixtures/compi
 refusal_parity "a block's parameter written _" bench/fixtures/compile_block_underscore_refused.iyi
 refusal_parity "too many type arguments in a restriction" bench/fixtures/compile_argument_count_refused.iyi
 refusal_parity "a name only a file a module requires imported" bench/fixtures/compile_required_import_refused.iyi
+refusal_parity "a super of an initialize the superclass's module writes" bench/fixtures/compile_super_initialize_refused.iyi
 refusal_parity "an instance variable assigned a parameter the initialize assigned" bench/fixtures/compile_param_reassigned_refused.iyi
 refusal_parity "a new on a class value whose subclass a module gives its initialize" bench/fixtures/compile_module_initialize_refused.iyi
 refusal_parity "a variable of a root type" bench/fixtures/compile_root_variable_refused.iyi
@@ -3767,6 +3768,9 @@ check_refusal() {
     compile_argument_count_refused.iyi)
       expected="wrong number of type vars for Box(T) (given 2, expected 1)"
       ;;
+    compile_super_initialize_refused.iyi)
+      expected="expected argument #1 to 'Shelf#initialize' to be String, not Int32"
+      ;;
     compile_required_import_refused.iyi)
       expected="\`CompileRequiredImportRefused::Inventory\` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with \`pub import\` (SPEC.md R-1)"
       ;;
@@ -4139,6 +4143,7 @@ clean_must_pass "self in a generic class's instance variable value refusal" chec
 clean_must_pass "a block's parameter written _ refusal" check_refusal "$REPO/bench/fixtures/compile_block_underscore_refused.iyi" --prelude
 clean_must_pass "a free variable only the return type names refusal" check_refusal "$REPO/bench/fixtures/compile_unbound_return_refused.iyi" --prelude
 clean_must_pass "too many type arguments in a restriction refusal" check_refusal "$REPO/bench/fixtures/compile_argument_count_refused.iyi" --prelude
+clean_must_pass "a super of an initialize the superclass's module writes refusal" check_refusal "$REPO/bench/fixtures/compile_super_initialize_refused.iyi" --prelude
 clean_must_pass "a name only a file a module requires imported refusal" check_refusal "$REPO/bench/fixtures/compile_required_import_refused.iyi" --prelude
 clean_must_pass "a new on a class value whose subclass a module gives its initialize refusal" check_refusal "$REPO/bench/fixtures/compile_module_initialize_refused.iyi" --prelude
 clean_must_pass "a variable of a root type refusal" check_refusal "$REPO/bench/fixtures/compile_root_variable_refused.iyi" --prelude
@@ -4840,7 +4845,7 @@ mutate_compiler_source "a require that finds no file says module" \
         if true' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_require_missing_refused.iyi"
 mutate_compiler_source "an ambiguous implicit cast of a value that is no literal names 0" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "$REPO/src/compiler/semantic/match.iyi" \
   'node.is_a?(SymbolLiteral) ? node.to_s : type.to_s' \
   'node.is_a?(SymbolLiteral) ? node.to_s : "0"' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ambiguous_value_refused.iyi"
@@ -5291,7 +5296,7 @@ mutate_compiler_source "an alias is read with the imports of the file that asks 
 # A receiverless call the receiver's own defs do not take asks the imports next (two lookups: the arms and the pinned one).
 mutate_compiler_source "a receiverless call that the receiver's defs do not take is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if call_node.obj.nil? && scope_fallback && !levels.empty?' \
+  '      if found.empty? && call_node.obj.nil? && scope_fallback && !levels.empty?' \
   '      if false && call_node.obj.nil? && scope_fallback && !levels.empty?' \
   -- check_port_fn scope_fallthrough_port
 mutate_compiler_source "an imported function called in a method of a virtual receiver is found once for each subtype" \
@@ -5907,10 +5912,10 @@ mutate_compiler_source "the class of a virtual metaclass has no type" \
   '    if false ||' \
   -- check_port_fn metaclass_self_port
 # Named arguments that two overloads of the parent take choose the first that covers them.
-mutate_compiler_source "super with named arguments takes the last overload that accepts them" \
+mutate_compiler_source "super with named arguments takes no overload" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        found = arms.matches[0]\n        break\n' \
-  $'        found = match\n' \
+  $'    if arms.cover_all?\n      if arms.matches.size > 1\n        @super_arms' \
+  $'    if arms.cover_all? && node.named_args.nil?\n      if arms.matches.size > 1\n        @super_arms' \
   -- check_port_fn super_named_port
 # A narrower tuple is read through the wider one the union holds.
 mutate_compiler_source "a tuple the union holds as a wider one is read as if it were laid out so" \
@@ -6529,8 +6534,8 @@ mutate_compiler_source "HashLiteral#[]= replaces an equal key" \
   -- check_port_fn macro_hash_assign_port
 mutate_compiler_source "a number named in a call of super keeps its own width" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        break if found = signature_match(node, scope, definition, true)' \
-  '        break if found = signature_match(node, scope, definition)' \
+  'name, node.args, node, walk, false, false)' \
+  'name, node.args, node, walk, false, false, false)' \
   -- check_port_fn named_overloads_port
 mutate_compiler_source "a subclass is looked up with a number as wide as its parameter" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7413,11 +7418,31 @@ mutate_compiler_source "overloads are compared without counting their type argum
   '    if name.is_a?(Path) && (base = path_type(name, owner)) && (message = owner.program.wrong_argument_count?(written, base))' \
   '    if false && name.is_a?(Path) && (base = path_type(name, owner)) && (message = owner.program.wrong_argument_count?(written, base))' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_argument_count_refused.iyi" --prelude
-mutate_compiler_source "a super that dispatches on no argument takes the overloads as they are written" \
+mutate_compiler_source "a super drops what the overload it runs makes of its arguments" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if name != "initialize" || candidates.any?' \
-  '      if false && candidates.any?' \
+  $'        take_match(node, arms.matches[0])\n      end\n      return arms.matches[0].definition' \
+  $'        nil\n      end\n      return arms.matches[0].definition' \
   -- check_port_fn typing_port super_order
+mutate_compiler_source "a super looks for an initialize in the superclass's modules" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents' \
+  '    walk = name == "initialize" ? ArmWalk::Modules : ArmWalk::Parents' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_super_initialize_refused.iyi" --prelude
+mutate_compiler_source "defs that take some of an argument's types keep a call from casting its numbers" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      return found if found.error || found.cover_all? || (!converting && !found.empty?)\n      # Hosted call.cr' \
+  $'      return found if found.error || !found.empty?\n      # Hosted call.cr' \
+  -- check_port_fn typing_port partial_casts
+mutate_compiler_source "a call that splats a value is asked for an ambiguous cast" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    signature.splatted = @written_arg_counts.has_key?(call_node.object_id)' \
+  '' \
+  -- check_port_fn typing_port partial_casts
+mutate_compiler_source "the forwarding call of a default value must run what a subclass overrides" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  return if node.expansion && node.obj.nil?' \
+  '' \
+  -- check_port_fn typing_port partial_casts
 mutate_compiler_source "a class method a generic's instance hands down takes no default value" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if owner.is_a?(MetaclassType) && lookup_owner.is_a?(GenericClassInstanceType)' \

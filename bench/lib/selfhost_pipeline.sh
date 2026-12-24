@@ -5084,8 +5084,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_splat_once || status=1
   prove_mutation "a super's named arguments take the overloads of the nearest ancestor only" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'      # The nearest ancestor\'s overload may take one member of an argument\'s union only: a farther one takes the rest.\n' \
-    $'      break if found\n' -- \
+    $'    if arms.cover_all?\n      if arms.matches.size > 1\n        @super_arms' \
+    $'    if !arms.matches.empty?\n      if false\n        @super_arms' -- \
     closure_run_mutation_check pipeline_named_super || status=1
   prove_mutation "a super in a def expanded for named arguments reads the expansion's name" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5287,8 +5287,8 @@ prove_mutation "a double splat counts as no written argument for the missing one
   refuses_with_mutation_check pipeline_named_dsplat_covers "no overload matches 'f' with types , b: Int32" || status=1
 prove_mutation "an empty double splat forwarded by super takes the pinned path, past the needs-one rule" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    if node.named_args || @double_splat_calls.includes?(node.object_id)\n      return super_named_target(node, scope.as(Type), candidates, lookup_in)' \
-  $'    if node.named_args\n      return super_named_target(node, scope.as(Type), candidates, lookup_in)' -- \
+  $'    if node.named_args || @double_splat_calls.includes?(node.object_id)\n      if candidates.empty?' \
+  $'    if node.named_args\n      if candidates.empty?' -- \
   refuses_with_mutation_check pipeline_super_dsplat_empty "no overload matches 'P#m' with type" || status=1
 prove_mutation "an empty double splat forwarded by super into a positional-only parent takes the no-overload sentence" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

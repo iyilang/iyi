@@ -40,6 +40,27 @@ module Iyi
       @path = File.join(dir, "up-to-date-#{::Crystal::Digest::MD5.hexdigest(@output)}.json")
     end
 
+    def self.cleanable_output(path : String) : String?
+      record = JSON.parse(File.read(path))
+      return unless record["format"].as_i == FORMAT && record["cwd"].as_s == Dir.current
+
+      outputs = record["outputs"].as_a.map(&.as_s)
+      record["files"].as_a.each do |entry|
+        fields = entry.as_a
+        output = fields[0].as_s
+        next unless outputs.includes?(BuildInputs.comparable(output))
+        next unless File.basename(path) == "up-to-date-#{::Crystal::Digest::MD5.hexdigest(output)}.json"
+        next unless File.file?(output) && !File.symlink?(output)
+        relative = ::Path[File.realpath(output)].relative_to?(File.realpath(Dir.current))
+        next unless relative && relative.parts.first? != ".."
+        stamp = BuildInputs.stamp(output)
+        return output if stamp.size == fields[2].as_i64 && stamp.mtime == fields[3].as_i64
+      end
+      nil
+    rescue KeyError | TypeCastError | IndexError | JSON::Error | IO::Error | ArgumentError
+      nil
+    end
+
     # What the compiler is, so that a rebuilt compiler, an upgrade, or the
     # daemon's binary in place of this one does not reuse an output another
     # compiler wrote. The binary's own size and time, since two builds of one

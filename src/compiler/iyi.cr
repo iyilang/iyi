@@ -52,6 +52,8 @@ module Iyi
         daemon                   hold the prelude analysed between builds
         env                      print environment information
         clear_cache              clear the compiler cache
+        clean                    remove unchanged executables built in this directory
+        doctor                   check the prelude, cache and native toolchain
         tool                     formatter and editor tools, Crystal's
         version                  print the version
         help                     print this text
@@ -76,7 +78,7 @@ module Iyi
   # artifacts it writes and the file it arrived in cannot disagree.
   VERSION = Iyi::Config.iyi_version
 
-  DELEGATED = %w(init get build run mod env clear_cache tool daemon test doc lsp vet check fix bind migrate mcp)
+  DELEGATED = %w(init get build run mod env clear_cache clean doctor tool daemon test doc lsp vet check fix bind migrate mcp)
 
   # The ones that belong to Crystal and are still in the binary underneath.
   # Named rather than swallowed, because "unknown command" would be a lie.

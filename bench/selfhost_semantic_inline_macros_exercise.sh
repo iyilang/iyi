@@ -579,8 +579,8 @@ prove_mutation_all "virtual instance variable types lose their marker" "$MUT_SEM
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "macro elsif prints as if" "$REPO/src/compiler/syntax/ast.iyi" \
-  '      sb << (first ? "{% if " : "{% elsif ")' \
-  '      sb << "{% if "' \
+  'first ? "{% if " : "{% elsif ")' \
+  '"{% if ")' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -32,10 +32,10 @@
   spawn it kept in its spawner's unit and refuses a spawn or a Share
   boundary `build` refuses, a source that is not UTF-8 is refused, and a
   relative path under a stale `PWD` names a file of the directory the
-  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 580 command
+  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 606 command
   lines under both compilers in one fixture tree and compares streams,
-  status and files; 65 are not the same yet, each a line of
-  `bench/selfhost_tools.floor`, and fourteen broken copies are caught.
+  status and files; 47 are not the same yet, each a line of
+  `bench/selfhost_tools.floor`, and nineteen broken copies are caught.
 
 - **The self-hosted compiler writes and reads a module's artifact, and
   answers what is asked of one.** `--emit-iyimod` in a build that generates

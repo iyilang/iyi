@@ -170,10 +170,12 @@ reads_alone() {
 # refuses_stale: an artifact of a module whose source changed.
 refuses_stale() {
   mutant || return 2
-  rm -rf "$WORK/moved"
-  cp -R "$WORK/whole" "$WORK/moved"
-  echo "# changed" >>"$WORK/moved/app/shapes.iyi"
-  (cd "$WORK/moved" && ! "$WORK/mutant" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/hosted" app/main.iyi) >/dev/null 2>&1
+  local shapes="$WORK/whole/app/shapes.iyi" refused=0
+  cp "$shapes" "$WORK/shapes"
+  echo "# changed" >>"$shapes"
+  (cd "$WORK/whole" && ! "$WORK/mutant" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/hosted" app/main.iyi) >/dev/null 2>&1 || refused=1
+  cp "$WORK/shapes" "$shapes"
+  return $refused
 }
 SOURCE="$REPO/src/compiler"
 prove() {
@@ -182,7 +184,7 @@ prove() {
 }
 
 prove "a block's body stays behind" "$SOURCE/artifact/travel.iyi" \
-  '    return true if item.block_arg || DeclarationOrder.block_arity(item)' '    return true if item.block_arg' \
+  '    return true if item.block_arg || DeclarationOrder.block_arity(item)' '    nil' \
   -- writes_alike
 prove "a body that asks an open set stays behind" "$SOURCE/artifact/travel.iyi" \
   '      if facts.open_dispatch' '      if false' \

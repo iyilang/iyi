@@ -652,7 +652,7 @@ run_mutation "v66 module doc written" "$IYIMOD" \
   'sections << {69_u16, artifact.doc} unless artifact.doc.empty?' 'sections << {69_u16, artifact.doc} unless true' \
   -- check_doc_format
 run_mutation "v66 module doc read" "$IYIMOD" \
-  'when 69_u16 then doc = payload' 'when 69_u16 then doc = ""' \
+  'when  69_u16 then doc = payload' 'when  69_u16 then doc = ""' \
   -- check_doc_format
 MUTATIONS_RUN=$((MUTATIONS_RUN + 2))
 

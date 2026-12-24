@@ -6,7 +6,8 @@
 
 module compiler/tools/mod
 
-import compiler/artifact/iyimod::{IyiMod, Artifact}
+import compiler/artifact/declarations::{Declarations}
+import compiler/artifact/iyimod::{IyiMod}
 
 module ModTool
   def self.run : Nil
@@ -28,7 +29,7 @@ module ModTool
     when "dump"
       print IyiMod.dump_to_s(art)
     when "declarations"
-      print IyiMod.declarations_to_s(art)
+      print Declarations.text(art)
     when "json"
       puts IyiMod.to_json(art)
     else

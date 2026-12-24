@@ -43,7 +43,6 @@ MUTANTS = {
     "word-run-routine": ('fn.name == "memcpy"', "true"),
     "wrap-meets": ("next unless other == join || (empty_arm?(other, head) && other.terminator.targets[0] == join)", "nil"),
     "wrap-one-phi": ("next if join.insts.size > 1 && join.insts[1].op == Op::Phi", "nil"),
-    "word-run-routine": "a copy of eight words at most, outside memcpy, reads all of them before it writes one, as the run did",
     "wrap-no-flags": ("plain = new_inst(Op::Add, sum.type, [sum.args[0], sum.args[1]] of Value)", "plain = new_inst(Op::Add, sum.type, [sum.args[0], sum.args[1]] of Value, sum.aux_int)"),
     "choice-meets": ("return nil unless branch.targets.all? { |arm| arm == join || (empty_arm?(arm, head) && arm.terminator.targets[0] == join) }", "nil"),
     "choice-inverted": ("[] of Value, 1_i64)", "[] of Value, 0_i64)"),
@@ -63,7 +62,6 @@ MUTANTS = {
     "cast-back-width": ("whole = inst.op == Op::BitCast || (from.type.int? ? from.type.bits : inst.type.bits) == @mod.layout.pointer_size(0) * 8", "whole = true"),
     "simplify-left-uses": ("KeptTables.forget if @made", "nil"),
     "slot-phi-way": ("add_incoming(parts[m], from)", "add_incoming(parts[0], from)"),
-    "memory-update-width": "the selector does no 64-bit value's work in 32 bits: the memory_update fixture alone",
     "narrow-align": ("while leaf.offset % known != 0_i64", "while false"),
     "thread-run-way-value": ("values[value]? || value", "value"),
     "thread-run-copied": (" || inst.op == Op::Alloca", ""),
@@ -85,6 +83,8 @@ MUTANTS = {
 }
 
 ALIKE = {
+    "memory-update-width": "the selector does no 64-bit value's work in 32 bits: the memory_update fixture alone",
+    "word-run-routine": "a copy of eight words at most, outside memcpy, reads all of them before it writes one, as the run did",
     "choice-known": "cost: a choice of two values is right as a select too",
     "choice-expected": "cost: the select is right, a likely way is only the cheaper one",
     "inline-settled-argument": "cost: which calls are worth taking in",

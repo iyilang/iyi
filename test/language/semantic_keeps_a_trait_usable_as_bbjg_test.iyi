@@ -1,0 +1,32 @@
+module test/language/semantic_keeps_a_trait_usable_as_bbjg_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Show
+    trait Showable
+      abstract def show : Int32
+    end
+
+    struct Foo
+    end
+
+    impl Showable for Foo
+      def show : Int32
+        1
+      end
+    end
+
+    def self.render(x : Showable) : Int32
+      x.show
+    end
+  end
+end
+
+test "keeps a trait usable as a type restriction" do
+  assert_eq "Int32", static_type(begin
+    App::Show.render(App::Show::Foo.new)
+  end)
+end

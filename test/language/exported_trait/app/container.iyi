@@ -1,0 +1,24 @@
+module app/container
+
+pub trait Container
+  type Elem
+
+  abstract def first : Elem
+
+  def again : Elem
+    first
+  end
+end
+
+pub struct Nums
+  def initialize
+  end
+end
+
+impl Container for Nums
+  type Elem = Int32
+
+  def first : Int32
+    1
+  end
+end

@@ -5018,7 +5018,7 @@ mutate_compiler_source "an exported def may leave its result out" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if @current_type.iyi_unit && node.visibility == Visibility::Public' \
   '    if false && @current_type.iyi_unit' \
-  -- check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
 # Hosted DefInstanceKey holds a captured block's type, not the block.
 mutate_compiler_source "a def that calls itself with another block is typed anew each time" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5091,7 +5091,7 @@ mutate_compiler_source "a parallel unit reaches module state unasked" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    @share.reach_refusal(step.proc_def.as(Def), boundary, call)' \
   '    proof' \
-  -- check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
 # Hosted leaves state a claim covers to the claim's own proof.
 mutate_compiler_source "a claim on the state a parallel unit reaches is not read" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \

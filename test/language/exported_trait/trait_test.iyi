@@ -1,0 +1,7 @@
+module test/language/exported_trait/trait_test
+
+import app/container::{Container, Nums}
+
+test "leaves the methods of an exported type alone" do
+  assert_eq 1, Nums.new.again
+end

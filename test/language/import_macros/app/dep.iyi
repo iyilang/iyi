@@ -1,0 +1,7 @@
+module app/dep
+
+pub macro declare(name)
+  def {{name.id}} : Int32
+    1
+  end
+end

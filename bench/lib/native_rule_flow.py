@@ -24,6 +24,10 @@ ENTRY = """@asked = internal global i64 0, align 8
 @area = internal global %P { i32 3, [2 x i64] [ i64 5, i64 9 ] }, align 8
 declare external void @refill(ptr, i64)
 declare external void @fail(i64)
+declare external i1 @narrow1(i1, i64)
+declare external i8 @narrow8(i8, i64)
+declare external i16 @narrow16(i16, i64)
+declare external i32 @narrow32(i32, i64)
 declare external ptr @take(i64, i1, i64, i64)
 declare external void @kept(ptr, i64, ptr)
 define external ptr @__iyi_new(i64 %size, i64 %type, i64 %flags) {
@@ -92,7 +96,7 @@ def copy_text(number):
 
 ONCE = "  %n = load i64, ptr @asked, align 8\n  %n1 = add i64 %n, %size\n  store i64 %n1, ptr @asked, align 8\n"
 TWICE = "  %over = getelementptr inbounds i8, ptr %at, i64 -16\n  call void (ptr, i64, ptr) @kept(ptr %over, i64 8, ptr %at)\n"
-OUTSIDE = code.OUTSIDE + [("list", 1), ("refill", 0), ("take", 0), ("kept", 0), ("fail", 0)]
+OUTSIDE = code.OUTSIDE + [("list", 1), ("refill", 0), ("take", 0), ("kept", 0), ("fail", 0)] + [(f"narrow{n}", 0) for n in (1, 8, 16, 32)]
 KINDS = ["i8", "i16", "i32", "i64", "i128"]
 INTS = [8, 16, 32, 64]
 ORDERS = ["ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge"]
@@ -738,6 +742,17 @@ class RuleFunction(code.Function):
             self.jump(end)
         self.start(end)
 
+    def narrow_calls(self):
+        """A call that takes and gives back a narrow number, with anything in the rest of its register."""
+        rng, n = self.rng, self.rng.choice([1, 8, 16, 32])
+        v = self.make(f"call i{n} (i{n}, i64) @narrow{n}(i{n} {self.truth() if n == 1 else self.integer(n, 1)}, i64 {self.integer(64, 0)})")
+        if n > 1 and rng.random() < .5:
+            self.keep("i1", self.make(f"icmp {rng.choice(ORDERS + ['eq', 'ne'])} i{n} {v}, {rng.choice(['0', '1', self.integer(n, 0)])}"))
+        if rng.random() < .6:
+            self.keep("i64", self.make(f"{rng.choice(['sext', 'zext'])} i{n} {v} to i64"))
+        else:
+            self.keep(f"i{n}", v)
+
     def neutral(self):
         """A checked operation with 0 or 1, whose result and flag are read or not, and compares of what cannot be."""
         rng, n = self.rng, self.rng.choice([8, 16, 32, 64])
@@ -844,7 +859,7 @@ class RuleFunction(code.Function):
             self.start(bad)
             self.raising(wide, sum64)
             self.start(on)
-        if rng.random() < .3:
+        def leave_early():
             quit, on = self.label(), self.label()
             self.emit(f"br i1 {rng.choice([self.truth(), self.make(f'icmp eq i32 {i}, {rng.randint(0, 5)}')])}, label %{quit}, label %{on}")
             self.start(quit)
@@ -853,6 +868,9 @@ class RuleFunction(code.Function):
             else:
                 self.jump(last)
             self.start(on)
+        early = rng.choice([1, 2, 2, 0, 0, 0])  # a way out of its own before the element is read, or behind it
+        if early == 1:
+            leave_early()
         count = self.make(f"load i32, ptr {field(0)}, align 4")
         fits, out = self.label(), self.label()
         self.emit(f"br i1 {self.make(f'icmp ult i32 {i}, {count}')}, label %{fits}, label %{out}")
@@ -862,6 +880,8 @@ class RuleFunction(code.Function):
         buffer = self.make(f"load ptr, ptr {field(2)}, align 8")
         at = self.make(f"getelementptr inbounds i32, ptr {buffer}, i64 {wide}")
         v = self.make(f"load i32, ptr {at}, align 4")
+        if early == 2:
+            leave_early()
         roll = rng.random()
         if roll < .35:
             self.emit(f"store i32 {self.make(f'add i32 {v}, {rng.randint(1, 9)}')}, ptr {at}, align 4")
@@ -1034,7 +1054,7 @@ class RuleFunction(code.Function):
     def own_calls(self):
         """The function's own functions, each called with one constant everywhere, or with two."""
         rng = self.rng
-        for name, params, fixed in self.own:
+        for name, params, fixed, gives in self.own:
             for _ in range(rng.randint(1, 3)):
                 given = []
                 for (kind, _), one in zip(params, fixed):
@@ -1047,8 +1067,8 @@ class RuleFunction(code.Function):
                     else:
                         v = rng.choice([self.constant(kind), self.value(kind)])
                     given.append(f"{kind} {v}")
-                v = self.make(f"call i64 ({', '.join(kind for kind, _ in params)}) @{name}({', '.join(given)})")
-                self.keep("i64", v)
+                v = self.make(f"call {gives} ({', '.join(kind for kind, _ in params)}) @{name}({', '.join(given)})")
+                self.keep(gives, v)
                 if rng.random() < .3:
                     self.assign()
         if self.copier:  # it writes to its own copy of the global
@@ -1066,7 +1086,7 @@ class RuleFunction(code.Function):
             for kind, _ in params:
                 one = {"i1": rng.choice(["true", "false"]), "double": rng.choice(["1.5", "-0.0"]), "ptr": rng.choice(["@one", "@two"])}.get(kind)
                 fixed.append((one or self.constant(kind)) if rng.random() < .75 else None)
-            self.own.append((f"o{self.seed}_{k}", params, fixed))
+            self.own.append((f"o{self.seed}_{k}", params, fixed, rng.choice(["i64", "i64", "i64", "i1", "i8", "i16", "i32", "i128"])))
         super().build()
 
     def statement(self, depth):
@@ -1078,7 +1098,7 @@ class RuleFunction(code.Function):
         rng.choice([self.choices, self.choices, self.compare_choice, self.wraps, self.ranges, self.tags, self.tags, self.again, self.again, self.words,
                     self.words, self.slot_phis, self.structs, self.narrow, self.narrow, self.neutral, self.floats, self.list_loop, self.list_loop, self.runs,
                     self.updates, self.updates, self.carried, self.allocate, self.allocate, self.flag_loop, self.word_loop, self.wraps, self.twins, self.recurring, self.recurring,
-                    self.own_halves, self.addresses, self.widened_loads, self.moves, self.turns_back])()
+                    self.own_halves, self.narrow_calls, self.addresses, self.widened_loads, self.moves, self.turns_back])()
 
     def finish(self):
         self.own_calls()
@@ -1087,9 +1107,9 @@ class RuleFunction(code.Function):
         text = super().text()
         if self.copier:
             text += COPIER.replace("NAME", f"c{self.seed}")
-        return text + "".join(self.helper_text(name, params) for name, params, _ in self.own)
+        return text + "".join(self.helper_text(name, params, kind) for name, params, _, kind in self.own)
 
-    def helper_text(self, name, params):
+    def helper_text(self, name, params, result):
         """What a function of its own does with its parameters: every bit of each counts, some decide a way."""
         rng, lines, n = self.rng, [], 0
 
@@ -1098,6 +1118,13 @@ class RuleFunction(code.Function):
             n += 1
             lines.append(f"  %w{n} = {text}")
             return f"%w{n}"
+
+        def answer(v):
+            if result == "i128":
+                v = make(f"mul i128 {make(f'sext i64 {v} to i128')}, 1000000000000000003")
+            elif result != "i64":
+                v = make(f"trunc i64 {v} to {result}")
+            lines.append(f"  ret {result} {v}")
         total = "17"
         for kind, p in params:
             if kind == "i1":
@@ -1118,11 +1145,11 @@ class RuleFunction(code.Function):
             kind, p = rng.choice(numbers)
             test = make(f"icmp {rng.choice(ORDERS + ['eq', 'ne'])} {kind} {p}, {self.constant(kind)}")
             lines += [f"  br i1 {test}, label %yes, label %no", "yes:"]
-            lines.append(f"  ret i64 {make(f'xor i64 {total}, 85')}")
+            answer(make(f"xor i64 {total}, 85"))
             lines.append("no:")
-        lines.append(f"  ret i64 {total}")
+        answer(total)
         how = " noinline" if rng.random() < .5 else ""
-        return f"define internal i64 @{name}({', '.join(f'{kind} {p}' for kind, p in params)}){how} {{\nentry:\n" + "\n".join(lines) + "\n}\n"
+        return f"define internal {result} @{name}({', '.join(f'{kind} {p}' for kind, p in params)}){how} {{\nentry:\n" + "\n".join(lines) + "\n}\n"
 
 
 COPIER = """define internal i64 @NAME(byval(%P) ptr %p, i64 %x) noinline {
@@ -1160,6 +1187,9 @@ struct { int32_t size, room; int32_t *at; } list = { 0, 8, elements };
 void ABI refill(void *which, int64_t n) { (void)which; list.size = (int32_t)((uint64_t)n % 7); for (int k = 0; k < 8; k++) elements[k] = (int32_t)(n * (k + 3)); LEVEL; SPOIL; }
 void ABI poke(""", 1)
     made["helpers"] = made["helpers"].replace("void ABI poke(", """static uint64_t arena[1 << 16], used;
+/* A narrow number's register holds anything above it, both ways. */
+#define NARROW(n) uint64_t ABI narrow##n(uint64_t v, uint64_t by) { v = (v & (((uint64_t)1 << n) - 1)) * 0x9e3779b97f4a7c15u + by; LEVEL; SPOIL; return v; }
+NARROW(1) NARROW(8) NARROW(16) NARROW(32)
 void ABI fail(int64_t code) { failed = (uint64_t)code * 977 + 1; longjmp(back, 1); }
 /* An i1 is one bit of its register, and the rest of it anything. */
 void *ABI take(int64_t size, uint8_t clear, int64_t bits, int64_t type) {

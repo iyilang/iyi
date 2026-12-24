@@ -691,9 +691,9 @@ prove_mutation "a forwarded initialize loses its definition location" "$REPO/src
 # Hosted Type#restrict(Union): each alternative of a union restriction restricts the argument by itself. Looked up
 # as one type, `UnionSelMod | UnionSelUnres` is UnionSelTy+ again and takes UnionSelOther away from its own overload
 # (lowcall_union_restriction_overload exits 111 where hosted exits 112).
-prove_mutation "a union restriction restricts the argument per alternative" "$REPO/src/compiler/semantic/match.iyi" \
-  '    if written.is_a?(Union)' \
-  '    if false' -- lower_calls_check || status=1
+prove_mutation "a union restriction restricts the argument per alternative" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    if union.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg,' \
+  $'    if false\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg,' -- lower_calls_check || status=1
 # Hosted resolves an alias of a union merged: `AliasRedefAB` is AliasRedefTy+, as strict as AliasRedefC both ways
 # (VirtualType#restriction_of?), so the later def replaces the earlier. Placed only by the declaration pass, before
 # the alias resolves merged, both stay and AliasRedefC keeps its own overload (lowcall_alias_union_redefine exits

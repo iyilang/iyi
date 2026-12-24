@@ -1,0 +1,8 @@
+module test/language/char_printing_test
+
+test "prints, inspects and interpolates the character" do
+  s = "hello"
+  assert_eq "e", s[1].to_s
+  assert_eq "'e'", s[1].inspect
+  assert_eq "xoy", "x#{s[4]}y"
+end

@@ -1,0 +1,41 @@
+module test/language/defer_propagation_test
+
+struct SyntaxFailure
+end
+
+impl Error for SyntaxFailure
+  def message : String
+    "broken"
+  end
+end
+
+def read(path : String) : String | SyntaxFailure
+  return SyntaxFailure.new if path == "bad"
+  "  ok  "
+end
+
+class Closer
+  getter seen : Array(Int32)
+
+  def initialize(@seen : Array(Int32))
+  end
+
+  def close : Nil
+    @seen << 1
+  end
+end
+
+def go(path : String, f : Closer) : Int32 | SyntaxFailure
+  defer f.close
+  read(path)!
+  7
+end
+
+test "still propagates after the `defer` body has been parsed" do
+  seen = [] of Int32
+  f = Closer.new(seen)
+  assert_eq true, go("bad", f).is_a?(SyntaxFailure)
+  assert_eq [1], seen
+  assert_eq 7, go("good", f)
+  assert_eq [1, 1], seen
+end

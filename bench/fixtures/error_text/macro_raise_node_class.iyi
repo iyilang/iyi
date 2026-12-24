@@ -1,0 +1,7 @@
+macro want(kind)
+  {% kind.raise "no such" %}
+end
+
+class A
+  want Foo
+end

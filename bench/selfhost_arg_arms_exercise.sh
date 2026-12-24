@@ -133,11 +133,11 @@ check_arms_impl() {
   printf '%s\n' 'arms=1 cover=true' 'Bare.class#pick:Int32' > "$WORK/expected"
   cmp -s "$WORK/named-tail" "$WORK/expected" || return 1
   arm_probe sem_arms_named_order pick parents signature > "$WORK/named-order" || return $?
-  printf '%s\n' 'arms=2 cover=true' 'main#pick:' 'signature=pick(, value : String)' 'main#pick:' 'signature=pick(, value : Object)' > "$WORK/expected"
+  printf '%s\n' 'arms=2 cover=true' 'main#pick:' 'signature=pick(*, value : String)' 'main#pick:' 'signature=pick(*, value : Object)' > "$WORK/expected"
   cmp -s "$WORK/named-order" "$WORK/expected" || return 1
   oracle_result sem_arms_named_order "$WORK/named-order-oracle" accept string || return $?
   arm_probe sem_arms_named_forward named_choose parents signature > "$WORK/named-forward" || return $?
-  printf '%s\n' 'arms=1 cover=true' 'main#named_choose:' 'signature=named_choose(, value : NamedValue)' > "$WORK/expected"
+  printf '%s\n' 'arms=1 cover=true' 'main#named_choose:' 'signature=named_choose(*, value : NamedValue)' > "$WORK/expected"
   cmp -s "$WORK/named-forward" "$WORK/expected" || return 1
   oracle_result sem_arms_named_forward "$WORK/named-forward-oracle" accept broad || return $?
   arm_probe sem_arms_named_free identity parents binding > "$WORK/named-free" || return $?

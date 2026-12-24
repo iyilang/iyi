@@ -91,6 +91,8 @@ pub class Refusal
   property source : Refusal? = nil
   # The calls whose defs' bodies were being typed, innermost first.
   property call_frame : CallFrame? = nil
+  # A definition probe met it, not the program's own code.
+  property probe : Bool = false
 
   def initialize(@reason : String, @file : String?, @line : Int32, @column : Int32, @def_name : String?, @node : ASTNode)
   end
@@ -1079,8 +1081,8 @@ pub class MainVisitor < TypeNodeHost
   # `self` went into a call, or the variables the self-calls it made read, before the instance variables it assigns after
   # that; the first assignment of such a variable makes it nilable (check_initialize_assign). A block body starts both
   # afresh, as hosted types it with a visitor of its own.
-  @init_found_self : ASTNode? = nil
-  @init_used_ivars : Array(String)? = nil
+  @init_found_self : Array(ASTNode)? = nil
+  @init_used_ivars : Hash(String, Array(ASTNode))? = nil
   # The variables the body being typed assigned anywhere (hosted `@meta_vars` of the initialize).
   @init_assigned_any : Array(String) = [] of String
   # How many blocks the body being typed is written in (hosted `@block_nest`), and how many `typeof`s it is inside.
@@ -1821,6 +1823,7 @@ pub class MainVisitor < TypeNodeHost
     ErrorSites.keep(reason)
     refusal = Refusal.new(reason, file, line, column, def_name, node)
     refusal.call_frame = @call_frame
+    refusal.probe = (collect = @probe_collect) ? collect.live : false
     @refusals << refusal
     @speculation.taint = @speculation.taint + 1
     nil
@@ -3871,7 +3874,7 @@ pub class MainVisitor < TypeNodeHost
     used = @init_used_ivars
     all.each do |name, ivar|
       next if own && own.has_key?(name)
-      if used && used.includes?(name)
+      if used && used.has_key?(name)
         refuse_ivar_nil(node, name, ivar, scope_type, used_before_initialized(name), [node] of ASTNode)
       else
         @vars[name] = ivar.type
@@ -3887,23 +3890,22 @@ pub class MainVisitor < TypeNodeHost
     obj = node.obj
     if obj.nil? || (obj.is_a?(Var) && obj.as(Var).name == "self")
       return nil if node.name == "class" && node.args.empty?
-      collector = InitReadCollector.new(self, @vars)
+      collector = InitReadCollector.new(self, @vars, @current_def)
       node.accept(collector)
-      if collector.found_self
-        @init_found_self = node
+      if met = collector.found_self
+        @init_found_self ||= met
       elsif !collector.ivars.empty?
-        used = @init_used_ivars
-        if used.nil?
-          used = [] of String
-          @init_used_ivars = used
+        if used = @init_used_ivars
+          collector.ivars.each { |name, nodes| used[name] = nodes }
+        else
+          @init_used_ivars = collector.ivars
         end
-        collector.ivars.each { |name| used << name unless used.includes?(name) }
       end
     else
       unless @init_found_self
         node.args.each do |arg|
           if arg.is_a?(Var) && arg.as(Var).name == "self"
-            @init_found_self = node
+            @init_found_self = [node] of ASTNode
             return nil
           end
         end
@@ -3985,9 +3987,9 @@ pub class MainVisitor < TypeNodeHost
       used = @init_used_ivars
       met_self = created ? nil : @init_found_self
       if met_self
-        refuse_ivar_nil(node, name, ivar, scope_type, "'self' was used before initializing instance variable '#{name}', rendering it nilable", [met_self] of ASTNode)
-      elsif used && used.includes?(name)
-        refuse_ivar_nil(node, name, ivar, scope_type, used_before_initialized(name), [node] of ASTNode)
+        refuse_ivar_nil(node, name, ivar, scope_type, "'self' was used before initializing instance variable '#{name}', rendering it nilable", met_self)
+      elsif used && (read = used[name]?)
+        refuse_ivar_nil(node, name, ivar, scope_type, used_before_initialized(name), read)
       elsif @init_block_depth > 0
         refuse_ivar_nil(node, name, ivar, scope_type, used_before_initialized(name))
       end
@@ -4451,7 +4453,7 @@ pub class MainVisitor < TypeNodeHost
     if !@init_found_self
       value = node.value
       if value.is_a?(Var) && value.as(Var).name == "self" && initialize_scope?
-        @init_found_self = value
+        @init_found_self = [value] of ASTNode
       end
     end
     result
@@ -5201,7 +5203,8 @@ pub class MainVisitor < TypeNodeHost
     # refused in type_method_body_in_file, where the def is first typed.
     if node.declared_type.is_a?(Path) && (node.var.is_a?(Var) || node.var.is_a?(ClassVar) || node.var.is_a?(InstanceVar) || node.var.is_a?(Path))
       bare : Type? = nil
-      if decl_type.is_a?(GenericClassType) || decl_type.is_a?(GenericModuleType) || decl_type.is_a?(GenericTraitType)
+      # An instance variable's trait was refused where it is declared (instance_vars.iyi).
+      if decl_type.is_a?(GenericClassType) || decl_type.is_a?(GenericModuleType) || (decl_type.is_a?(GenericTraitType) && !node.var.is_a?(InstanceVar))
         bare = decl_type
       elsif decl_type.is_a?(GenericModuleInstanceType) && TypeQueries.unbound?(decl_type)
         bare = decl_type.as(GenericModuleInstanceType).generic_type
@@ -9783,8 +9786,11 @@ pub class MainVisitor < TypeNodeHost
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance, TypeQueries.instance_type(receiver))
       result = found.as(Type) unless found.is_a?(LookupError)
     end
-    # In the def, whose trait's associated type is what the receiver's impl answers.
-    result = lookup_def_return(node, receiver, definition) if result.nil?
+    if result.nil?
+      # In a trait's def an associated type is what the receiver's impl answers.
+      trait_def = (owner = @program.def_owner(definition)) ? owner.trait? : false
+      result = trait_def ? lookup_def_return(node, receiver, definition) : lookup_under(node, receiver)
+    end
     @current_type = old_type
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
@@ -9798,6 +9804,8 @@ pub class MainVisitor < TypeNodeHost
     return nil if receiver && !receiver.is_a?(Path)
     macros = macros_of_call(call_node, name, owner)
     return nil if macros.nil? || macros.empty?
+    # One that takes these arguments is not reached from here: the call names nothing.
+    return nil if macros.any? { |definition| @program.macro_matches_call?(definition, call_node) }
     named = [] of String
     if written = call_node.named_args
       written.each { |argument| named << argument.name }
@@ -16839,30 +16847,34 @@ end
 # Hosted InstanceVarsCollector (main_visitor.cr): what a self-call of an `initialize` reads before the variables it has
 # assigned (an instance variable the flow does not hold yet), and whether it passes `self` on, through the calls it makes
 # to the defs of the type itself.
+# Each is kept with the def, the calls and the read that lead to it, as a full trace names them.
 class InitReadCollector < Visitor
-  getter ivars : Array(String)
-  getter found_self : Bool
+  getter ivars : Hash(String, Array(ASTNode))
+  getter found_self : Array(ASTNode)?
+  @calls : Array(ASTNode)
   @visitor : MainVisitor
   @vars : LocalTable
   @in_super : Int32
   @visited : Array(UInt64)
 
-  def initialize(@visitor : MainVisitor, @vars : LocalTable)
-    @ivars = [] of String
-    @found_self = false
+  def initialize(@visitor : MainVisitor, @vars : LocalTable, definition : Def?)
+    @ivars = Hash(String, Array(ASTNode)).new
+    @found_self = nil
+    @calls = [] of ASTNode
+    @calls << definition if definition
     @in_super = 0
     @visited = [] of UInt64
   end
 
   def visit(node : InstanceVar) : Bool
     unless @vars.has_key?(node.name)
-      @ivars << node.name unless @ivars.includes?(node.name)
+      @ivars[node.name] = @calls + [node] of ASTNode unless @ivars.has_key?(node.name)
     end
     false
   end
 
   def visit(node : Var) : Bool
-    @found_self = true if @in_super == 0 && node.name == "self"
+    @found_self = @calls + [node] of ASTNode if @in_super == 0 && node.name == "self"
     false
   end
 
@@ -16887,7 +16899,9 @@ class InitReadCollector < Visitor
       next if obj.nil? && node.name == "super"
       next if @visited.includes?(target.object_id)
       @visited << target.object_id
+      @calls << node
       target.body.accept(self)
+      @calls.pop
     end
     if obj.nil? && node.name == "super"
       @in_super += 1

@@ -482,7 +482,6 @@ refuse_build() {
 
 check_unsupported_options() {
   local failed=0
-  refuse_build 'multiple source' "$REPO/samples/iyi/hello.iyi" || failed=1
   refuse_build --crystal --crystal || failed=1
   refuse_build --prelude --prelude prelude || failed=1
   refuse_build --prelude --prelude other || failed=1

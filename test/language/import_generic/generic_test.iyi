@@ -1,0 +1,12 @@
+module test/language/import_generic/generic_test
+
+import lib/holder::{Holder}
+import lib/badge::{Badge}
+
+test "lets a generic be instantiated with a type its own file never named" do
+  kept = ""
+  Holder(Badge).new(Badge.new("kept")).each do |badge|
+    kept = badge.name
+  end
+  assert_eq "kept", kept
+end

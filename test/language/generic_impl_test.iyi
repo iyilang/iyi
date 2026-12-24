@@ -1,0 +1,21 @@
+module test/language/generic_impl_test
+
+trait Show
+  abstract def show : Int32
+end
+
+struct Box(T)
+  def initialize(@value : T)
+  end
+end
+
+impl Show for Box(T) forall T
+  def show : Int32
+    7
+  end
+end
+
+test "parses a generic impl" do
+  assert_eq 7, Box(Int32).new(1).show
+  assert_eq 7, Box(String).new("x").show
+end

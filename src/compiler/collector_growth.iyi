@@ -19,7 +19,7 @@ pub class CollectorGrowth
   # The growth of a compile that runs no optimizer pass, and the budget past which it falls (growth_for). Against 800 under
   # 32 MB live and 200 above (tneko, 2 cores, clock held down by its heat): an iyi-web hello took 10.2 s and not 11.6 and
   # peaks at 1,154 MB, where a flat 800 took as long at 1,819 MB and hosted peaks at 1,426. std/json's exercise peaks at 305
-  # MB, under hosted's 344, where 800 passes it. The compiler's own source: 68 to 70 s of processor time for 76 to 79.
+  # MB, under hosted's 344, where 800 passes it. The compiler's own source takes the time and the 3.5 GB it took.
   GROWTH =       600_u64
   BUDGET = 838860800_u64
 
@@ -191,11 +191,12 @@ pub def pace_collector(task : Bool = false) : Nil
   {% end %}
 end
 
-# Called where the front end of a compile that optimizes takes up a def to type or to lower. The growth of a small live
-# set (800) was set when the phase began, and a program that grows past SMALL_LIVE within the phase would get eight times
-# its live set as the next budget: its growth and the budget it was given come down to the larger live set's.
+# Called where the front end takes up a def to type or to lower. The growth of a small live set was set when the phase
+# began, and a program that grows within the phase would get that many times its larger live set as the next budget: its
+# growth and the budget it was given come down to the larger live set's. Without it the compiler's own source, 891 MB live
+# in its lowering, was given 5.3 GB.
 pub def settle_growth : Nil
-  return if !CollectorGrowth.optimizing? || CollectorGrowth.asked
+  return if CollectorGrowth.asked
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     live = IyiStat.get(IyiStat::LAST_MARKED)
     return if live < CollectorGrowth::SMALL_LIVE

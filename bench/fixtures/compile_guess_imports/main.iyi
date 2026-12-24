@@ -1,0 +1,8 @@
+import inventory::{Item}
+import labels::{Label}
+
+def aside : Int32
+  1
+end
+
+puts Label.new(Item.new).show, aside

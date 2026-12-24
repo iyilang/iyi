@@ -173,12 +173,16 @@ module BenchSelfhostIyimodExercise
     assert(dump_str.includes?("\ndoc           3 line(s)\n"), "dump counts the module doc's lines")
 
     decls_str = IyiMod.declarations_to_s(art)
-    assert(decls_str.includes?("module calc/lexer"), "declarations contains module header")
-    assert(decls_str.includes?("pub def scan(source : String) : Array(Token) | BadCharacter"), "declarations contains pub def")
+    expected_decls = "module calc/lexer\n\nextend self\n\npub def scan(source : String) : Array(Token) | BadCharacter\nend\n\npub struct Token\n  @kind : String\nend\n"
+    assert(decls_str == expected_decls, "declarations text matches exactly with no doubled pub")
+    assert(!decls_str.includes?("pub pub"), "declarations has no doubled pub")
 
     surface_str = IyiMod.surface_to_s(art)
-    assert(surface_str.includes?("pub def scan(source : String)"), "surface contains signature")
-    assert(surface_str.starts_with?("module calc/lexer\n# Scans.\n#\n# Twice.\n\npub "), "surface opens with the module doc")
+    expected_surface = "module calc/lexer\n# Scans.\n#\n# Twice.\n\npub def scan(source : String) : Array(Token) | BadCharacter\n\npub struct Token\nend\n"
+    assert(surface_str == expected_surface, "surface text matches exactly with no doubled pub")
+    assert(!surface_str.includes?("pub pub"), "surface has no doubled pub")
+    assert(IyiMod.surface_to_s(art, false) == "module calc/lexer\n\npub def scan(source : String) : Array(Token) | BadCharacter\n\npub struct Token\nend\n", "surface without docs has no module doc")
+    assert(IyiMod.surface_to_s(art, true, true) == "module calc/lexer\n# Scans.\n\npub def scan(source : String) : Array(Token) | BadCharacter\n\npub struct Token\nend\n", "summary surface has the module doc's first paragraph")
     assert(IyiMod.surface_to_s(art, false).starts_with?("module calc/lexer\n\npub "), "surface without docs has no module doc")
     assert(IyiMod.surface_to_s(art, true, true).starts_with?("module calc/lexer\n# Scans.\n\npub "), "summary surface has the module doc's first paragraph")
 

@@ -1305,4 +1305,20 @@ m_server.close
 raise "port_migrate: 20 reads all ran on one worker" if m_readers.size < 2
 puts "port_migrate: ok"
 
+# 15. Two listeners with reuse_port: true share one port on Linux and
+# macOS/BSD. Windows has no SO_REUSEPORT, so the shell gate drives that
+# refusal instead: a panic has no next line to assert on here.
+{% if flag?(:linux) || flag?(:darwin) %}
+  rp_first = IyiSocket.listen("127.0.0.1", 0, 128, true)
+  rp_port = rp_first.local_port
+  rp_second = IyiSocket.listen("127.0.0.1", rp_port, 128, reuse_port: true)
+  raise "reuse_port: the second listener is on #{rp_second.local_port}, not #{rp_port}" unless rp_second.local_port == rp_port
+  rp_short = IyiSocket.listen(0, 128, reuse_port: true)
+  raise "reuse_port: the port overload answered #{rp_short.local_port}" unless rp_short.local_port > 0
+  rp_short.close
+  rp_second.close
+  rp_first.close
+  puts "reuse_port: ok"
+{% end %}
+
 puts "socket_exercise: all checks passed"

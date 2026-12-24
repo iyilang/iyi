@@ -21,8 +21,9 @@
 # * `File.info`, `File.info?`: size, kind, permissions, times, owner;
 #   `File.file?`, `File.directory?`, `File.symlink?`, `File.readable?`
 #   and the other questions;
-# * `File.open?`, `File.read?`, `File.write?`: the prelude's `open`,
-#   `read` and `write` answering an `IOError` value;
+# * `File.open?`, `File.read?`, `File.write?`, `File.delete?`: the
+#   prelude's `open`, `read`, `write` and `delete` answering an `IOError`
+#   value;
 # * `File.rename`, `File.link`, `File.symlink`, `File.readlink`,
 #   `File.real_path`, `File.chmod`, `File.chown`, `File.truncate`,
 #   `File.touch`: change the file system;
@@ -109,6 +110,10 @@ import std/path::{Path}
     fun arc4random_buf(buffer : Void*, count : UInt64) : Void
     fun lseek(fd : Int32, offset : Int64, whence : Int32) : Int64
     fun flock(fd : Int32, operation : Int32) : Int32
+    {% unless flag?(:aarch64) %}
+      # An Intel Mac has no scheduler for `sleep` to park on (`flock_wait`).
+      fun usleep(microseconds : UInt32) : Int32
+    {% end %}
     fun renamex_np(from : UInt8*, to : UInt8*, flags : UInt32) : Int32
     fun fsync(fd : Int32) : Int32
     # Where this thread's errno is, as std/udp binds it.
@@ -717,6 +722,25 @@ class ::File
     refused = io.write?(contents)
     closing = io.close?
     refused.nil? ? closing : refused
+  end
+
+  # `delete`, with a removal the system refuses - nothing there, a
+  # directory, a directory this user may not write - answered rather than
+  # raised. A read-only file is removed, on Windows too, as `delete`
+  # removes it.
+  #
+  #
+  # ```iyi
+  # import std/file::{File, IOError}
+  #
+  # gone = File.delete?("/no/such/iyi-doc/file")
+  # gone.is_a?(IOError) && gone.not_found? # => true
+  # ```
+  def self.delete?(path : String | Path) : Nil | Std::File::IOError
+    p = path.to_s
+    result = __iyi_unlink(c_path(p))
+    return Std::File::IOError.last("delete", p, result) if result < 0_i64
+    nil
   end
 
   # What kind of thing a path names, as `File.info` reports it. `Unknown`
@@ -1403,7 +1427,27 @@ class ::File
   # ```
   @[Effect(:file_write, :touch)]
   def self.touch(path : String | Path, time : Int64 = 0_i64) : Nil
-    p = path.to_s
+    failure = touch_failure(path.to_s, time)
+    raise failure.to_s unless failure.nil?
+  end
+
+  # Touches *path* as `touch` does, answering true when it succeeded and
+  # false when it was refused: a *time* Windows cannot hold, a path that
+  # cannot be opened or converted, a file that cannot be created, or times
+  # the system will not set.
+  @[Effect(:file_write, :touch)]
+  def self.touch?(path : String | Path, time : Int64 = 0_i64) : Bool
+    touch_failure(path.to_s, time).nil?
+  end
+
+  # The work of `touch` and `touch?`: nil when *p* was touched, or the
+  # message `touch` raises and `touch?` answers false for.
+  @[Effect(:file_write, :touch)]
+  private def self.touch_failure(p : String, time : Int64) : String?
+    {% if !flag?(:linux) && !flag?(:darwin) && !flag?(:win32) %}
+      return "Cannot touch #{p}: this target has no filesystem"
+    {% end %}
+    return "path contains a NUL byte" unless p.byte_index("\u0000").nil?
     {% if flag?(:win32) %}
       # A FILETIME counts 100-nanosecond ticks from 1601 up to 2^63, the
       # year 30828, and a tick count of 0 is "leave the time as it is".
@@ -1411,18 +1455,19 @@ class ::File
       # `touch(path, 1_000_000_000_000)` panicked "arithmetic overflow",
       # after the file was made. Refused first, and by name.
       if time < -11644473599_i64 || time > 910692730085_i64
-        raise "Cannot touch #{p}: #{time} is not a second a Windows file time holds, " \
-              "which runs from -11644473599 (1601) to 910692730085 (30828)"
+        return "Cannot touch #{p}: #{time} is not a second a Windows file time holds, " \
+               "which runs from -11644473599 (1601) to 910692730085 (30828)"
       end
     {% end %}
     # Made only when `info?` finds nothing there. `exists?` opened the
     # file to read, so a file this user may write but not read was
     # "missing", and the write that made it emptied it.
-    File.write(p, "") if info?(p).nil?
+    if info?(p).nil?
+      failed = write?(p, "")
+      return "cannot write #{p}" unless failed.nil?
+    end
     {% if flag?(:linux) %}
-      if Std::File::LibC.utimensat(sys_path(p), time) != 0
-        raise "Cannot touch #{p}"
-      end
+      return "Cannot touch #{p}" if Std::File::LibC.utimensat(sys_path(p), time) != 0
     {% elsif flag?(:darwin) %}
       times = Pointer(Void).new(0_u64)
       if time != 0_i64
@@ -1433,9 +1478,7 @@ class ::File
         tv[3] = 0_i64
         times = tv.as(Void*)
       end
-      if Std::File::LibC.utimes(sys_path(p), times) != 0
-        raise "Cannot touch #{p}"
-      end
+      return "Cannot touch #{p}" if Std::File::LibC.utimes(sys_path(p), times) != 0
     {% elsif flag?(:win32) %}
       # FILE_WRITE_ATTRIBUTES (0x100) is the whole of what SetFileTime asks
       # for, and FILE_FLAG_BACKUP_SEMANTICS (0x2000000) is what opens a
@@ -1443,13 +1486,9 @@ class ::File
       # pair: a FILETIME is 100-nanosecond ticks from 1601-01-01, and *time* 0
       # is the clock, which the kernel reads out in those ticks already.
       wpath = __iyi_wide_path(sys_path(p))
-      if wpath.address == 0_u64
-        raise "Cannot touch #{p}: the path is not valid UTF-8"
-      end
+      return "Cannot touch #{p}: the path is not valid UTF-8" if wpath.address == 0_u64
       handle = Std::File::LibKernel32.CreateFileW(wpath, 0x100, 0x7, Pointer(Void).new(0_u64), 3, 0x2000000, Pointer(Void).new(0_u64))
-      if handle.address == 0xFFFFFFFFFFFFFFFF_u64
-        raise "Cannot touch #{p}: #{win_error}"
-      end
+      return "Cannot touch #{p}: #{win_error}" if handle.address == 0xFFFFFFFFFFFFFFFF_u64
       ticks = uninitialized Int64
       if time == 0_i64
         Std::File::LibKernel32.GetSystemTimeAsFileTime(pointerof(ticks))
@@ -1458,17 +1497,9 @@ class ::File
       end
       written = Std::File::LibKernel32.SetFileTime(handle, Pointer(Int64).new(0_u64), pointerof(ticks), pointerof(ticks))
       Std::File::LibKernel32.CloseHandle(handle)
-      if written == 0
-        raise "Cannot touch #{p}: #{win_error}"
-      end
+      return "Cannot touch #{p}: #{win_error}" if written == 0
     {% end %}
-  end
-
-  # Touches *path* as `touch` does and answers true. It does not answer
-  # false today: where `touch` panics, this panics too.
-  def self.touch?(path : String | Path, time : Int64 = 0_i64) : Bool
-    touch(path, time)
-    true
+    nil
   end
 
   {% if flag?(:win32) %}
@@ -2676,20 +2707,15 @@ class ::File
     true
   end
 
-  # The file is deleted after the block if it is still there: the block
-  # may have renamed it into place - write to a temporary name, then
-  # rename, is what the name is for - and `delete` of a path that is gone
-  # panicked after the block had done its work.
-
   # Makes a file as `tempfile` does, calls the block with its path, and
   # deletes the file afterwards if it is still there, so the block may
-  # rename it into place.
-  #
-  # Today the file is already gone when the block runs: the path it is
-  # given names nothing, though it is still a fresh, unpredictable name.
+  # rename it into place - write to a temporary name, then rename, is what
+  # the name is for. The file exists while the block runs.
   def self.tempfile(prefix : String = "tmp", suffix : String = "", &block : String -> Nil) : Nil
     p = tempfile(prefix, suffix)
-    defer File.delete(p) if File.exists?(p)
+    defer begin
+      File.delete(p) if File.exists?(p)
+    end
     yield p
   end
 end
@@ -2865,8 +2891,15 @@ class ::IyiIO
     delay = 1
     while true
       return nil if flock_try(exclusive)
-      slept = ::sleep(delay)
-      return slept if slept.is_a?(Cancelled)
+      {% if flag?(:darwin) && !flag?(:aarch64) %}
+        # No concurrency runtime here (SPEC.md III.4.8), so no `sleep`: the
+        # program is one thread with no other task to run and none to
+        # cancel it, and it waits whole.
+        Std::File::LibC.usleep(delay.to_u32 * 1000_u32)
+      {% else %}
+        slept = ::sleep(delay)
+        return slept if slept.is_a?(Cancelled)
+      {% end %}
       delay = delay * 2 if delay < 64
     end
   end
@@ -2939,9 +2972,10 @@ end
 # What the system answered when it refused a file: the operation, the
 # path, and the platform's number for why - errno on Linux and darwin,
 # `GetLastError` on Windows - which `reason` puts in words. `File.open?`,
-# `File.read?`, `File.write?` and a `FileIO`'s `write?`, `flush?` and
-# `close?` answer one where `File.open`, `File.read`, `File.write` and the
-# stream's `write`, `flush` and `close` panic. Its `message` is what the
+# `File.read?`, `File.write?`, `File.delete?` and a `FileIO`'s `write?`,
+# `flush?` and `close?` answer one where `File.open`, `File.read`,
+# `File.write`, `File.delete` and the stream's `write`, `flush` and
+# `close` panic. Its `message` is what the
 # file's own panic says, and why: `cannot open /srv/up/a: no such file or
 # directory`.
 #
@@ -2955,7 +2989,7 @@ end
 # refused.reason     # => "no such file or directory"
 # ```
 pub struct IOError
-  # "open", "read" or "write": what was asked of the system.
+  # "open", "read", "write" or "delete": what was asked of the system.
   getter operation : String
   # The path the operation was asked of.
   getter path : String

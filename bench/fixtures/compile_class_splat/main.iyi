@@ -1,6 +1,7 @@
 # A splatted type parameter of a generic type names the tuple of the arguments the others leave: `T` of `class Pack(*T)` is
 # `Tuple(Int32, Char)` in `Pack(Int32, Char)`, wherever the body names it: a value, a splatted parameter's restriction
-# (`*items : *T`), an array's element, a macro.
+# (`*items : *T`), a proc's inputs (`Proc(*T, Int32)`), an array's element, a macro. A `new` without written arguments binds
+# it to the types it is given.
 class Pack(*T)
   def named
     T
@@ -16,6 +17,10 @@ class Pack(*T)
 
   def echo(*items : *T)
     items
+  end
+
+  def call(work : Proc(*T, Int32), *items : *T)
+    work.call(*items)
   end
 
   def size
@@ -60,8 +65,9 @@ pack = Pack(Int32, Char).new
 puts pack.named, Pack(Int32).new.named, Pack(Int32, Char).made
 puts typeof(pack.held), pack.size, pack.class
 puts pack.echo(1, 'a')
+puts Pack(Int32, Int32).new.call(->(a : Int32, b : Int32) { a - b }, 7, 2)
 puts Middle(Int32, Char, Bool, String).new.all, Middle(Int32, String).new.all
 puts Middle(Int32, {Int8, Int8}, String).new.all, Middle(Int32, {Int8, Int8}, String)
 puts Kid.new.named, User.new.mixed
-puts Given(Int32, Char).new(1, 'a').named
+puts Given(Int32, Char).new(1, 'a').named, Given.new(1_i64, "x").named
 puts exact(pack)

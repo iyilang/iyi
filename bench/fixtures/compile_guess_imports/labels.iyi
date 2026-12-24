@@ -1,0 +1,15 @@
+module labels
+
+import inventory::{Item}
+import pieces::{Part}
+
+# The type of @part is what Item#part answers: a Part, which this file imports and main.iyi does not.
+pub class Label
+  def initialize(@item : Item)
+    @part = @item.part
+  end
+
+  def show : String
+    @part.class.to_s
+  end
+end

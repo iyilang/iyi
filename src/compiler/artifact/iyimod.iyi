@@ -2380,7 +2380,7 @@ pub class IyiMod
     end
 
     res = res + indent
-    res = res + "pub " if exported
+    res = res + "pub " if exported && signature.visibility.empty?
     res = res + render_signature(signature) + "\n"
     return res if signature.required
 
@@ -3198,7 +3198,10 @@ pub class IyiMod
           j = j + 1
         end
       end
-      res = res + "pub " + render_signature(sig) + "\n"
+      if sig.visibility.empty?
+        res = res + "pub "
+      end
+      res = res + render_signature(sig) + "\n"
       i = i + 1
     end
 

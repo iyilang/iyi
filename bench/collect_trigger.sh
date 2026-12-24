@@ -205,7 +205,7 @@ case "$(uname -s)" in
     code=$?
     if [ "$code" -ne 0 ] || ! grep -q "all trigger checks passed" "$WORK/trigger-256.out"; then
       echo "  under ulimit -n 256 the exercise exited $code:"
-      tail -5 "$WORK/trigger-256.out" | sed 's/^/  /'
+      sed 's/^/  /' "$WORK/trigger-256.out"
       status=1
     else
       grep "threads:" "$WORK/trigger-256.out"

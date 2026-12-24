@@ -11,6 +11,8 @@ import std/text
 # Inputs observed during a build. A record is useful only when every observation
 # still has the same value after compilation and again at the next invocation.
 pub class BuildInputs
+  RECORD = "up-to-date-"
+
   @@current : BuildInputs? = nil
   @compiler : String?
   @output : String
@@ -29,7 +31,27 @@ pub class BuildInputs
     @compiler = BuildInputs.compiler_stamp
     @cacheable = !@compiler.nil?
     @identity = BuildInputs.identity(output, @compiler || "")
-    @record = File.join(cache_root, "up-to-date-#{SHA256.hexdigest(File.expand_path(output))}")
+    @record = File.join(cache_root, "#{RECORD}#{SHA256.hexdigest(File.expand_path(output))}")
+  end
+
+  # Whether *name* is a record's, and not its lock's or a staged copy's.
+  def self.record_name?(name : String) : Bool
+    name.starts_with?(RECORD) && name.bytesize == RECORD.bytesize + 64 && !name.includes?(".")
+  end
+
+  # The executable the record at *path* describes, when it was built from this directory, is stored under it and reads as
+  # the build left it; nil otherwise (hosted UpToDate.cleanable_output).
+  def self.cleanable_output(path : String) : String?
+    text = File.read?(path)
+    return nil unless text.is_a?(String)
+    lines = text.lines
+    return nil if lines.size < 4 || lines[lines.size - 1] != "end" || lines[1] != "w #{hex(Dir.current)}" # cleaned-from-here
+    parts = lines[lines.size - 2].split(' ')
+    return nil unless parts.size == 3 && parts[0] == "o"
+    output = unhex(parts[1])
+    return nil if output.nil? || !File.file?(output) || File.symlink?(output)
+    return nil unless File.real_path(output).starts_with?(File.join(File.real_path(Dir.current), "")) # cleaned-under-here
+    file_stamp(output) == unhex(parts[2]) ? output : nil                                              # cleaned-unchanged
   end
 
   # Read only bounded, little-endian executable metadata. A malformed,
@@ -168,7 +190,22 @@ pub class BuildInputs
     @cacheable = false
   end
 
+  # The paths a compile reads or looks for, while a caller asks for them with an empty set (`iyi lsp`, whose buffers are no
+  # program to record).
+  @@met : Set(String)? = nil
+
+  def self.met : Set(String)?
+    @@met
+  end
+
+  def self.met=(paths : Set(String)?) : Nil
+    @@met = paths
+  end
+
   def self.observe(path : String) : Nil
+    if met = @@met
+      met.add(path)
+    end
     if inputs = @@current
       inputs.observe(path)
     end
@@ -318,9 +355,9 @@ pub class BuildInputs
     text = File.read?(@record)
     return false unless text.is_a?(String)
     lines = text.as(String).lines
-    return false if lines.size < 3 || lines[0] != @identity || lines[lines.size - 1] != "end"
+    return false if lines.size < 4 || lines[0] != @identity || lines[lines.size - 1] != "end"
     output_seen = false
-    lines[1, lines.size - 2].each do |line|
+    lines[2, lines.size - 3].each do |line|
       parts = line.split(' ')
       return false unless parts.size == 3
       path = BuildInputs.unhex(parts[1])
@@ -347,7 +384,7 @@ pub class BuildInputs
     return unless output_stamp && output_stamp.starts_with?("file:") && output_stamp.ends_with?(":" + digest)
     @files.each { |path, stamp| return unless BuildInputs.file_stamp(path) == stamp }
     @directories.each { |path, stamp| return unless BuildInputs.directory_stamp(path) == stamp }
-    text = @identity + "\n"
+    text = "#{@identity}\nw #{BuildInputs.hex(Dir.current)}\n"
     @files.each { |path, stamp| text = text + "f #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n" }
     @directories.each { |path, stamp| text = text + "d #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n" }
     text = text + "o #{BuildInputs.hex(@output)} #{BuildInputs.hex(output_stamp)}\nend\n"

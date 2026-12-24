@@ -300,7 +300,7 @@ prove_mutation "an MSVC target's nested rethrow is a call, not an invoke into th
   '    low.builder.invoke(throw.fn_type, throw, args, out_block, outer)' '    low.builder.call(throw.fn_type, throw, args)' -- cross_core_check lowcross_defer_nested || status=1
 prove_mutation "an MSVC target's nested catchswitch unwinds to the caller" "$REPO/src/compiler/lower/ensure.iyi" \
   '[catch_body] of Block, low.rescue_block)' '[catch_body] of Block, nil)' -- cross_core_check lowcross_defer_nested || status=1
-prove_mutation "an MSVC target's overflow raise in a handler body is a call, not an invoke" "$REPO/src/compiler/lower/primitives.iyi" \
+prove_mutation "an MSVC target's overflow raise in a handler body is a call, not an invoke" "$REPO/src/compiler/lower/c_proc.iyi" \
   'call_or_invoke(low, function_aux(raise_fn), raise_fn, args, true)' 'call_or_invoke(low, function_aux(raise_fn), raise_fn, args, false)' -- cross_core_check lowcross_defer_overflow || status=1
 prove_mutation "an MSVC target's 128-bit conversion takes an exponent of 127 past the range" "$REPO/src/compiler/lower/primitives.iyi" \
   'past = b.icmp(IntPredicate::SGE, exponent, b.const_int(rep, 128_i64))' 'past = b.icmp(IntPredicate::SGE, exponent, b.const_int(rep, 127_i64))' -- cross_core_check lowprim_float_to_int_checked || status=1

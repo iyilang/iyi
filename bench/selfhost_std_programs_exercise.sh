@@ -167,6 +167,16 @@ def first_line(log, fallback):
     return line or fallback
 
 
+# A refusal is its `Error:` line: the line about --error-trace and the place, which hosted's form writes above it, do not count.
+def build_diagnostic(log, fallback):
+    with log.open('rb') as f:
+        for raw in f:
+            line = normalize(raw)
+            if line.startswith('Error: '):
+                return line
+    return first_line(log, fallback)
+
+
 def runtime_diagnostic(log, fallback):
     with log.open('rb') as f:
         for raw in f:
@@ -232,7 +242,7 @@ def execute(compiler, source, tag, original=None):
     rc, problem = run_command([compiler, 'build', *flags, '-o', binary, source], repo, env, build_log, build_seconds)
     if rc != 0 or not binary.is_file():
         fallback = 'build ' + (problem or ('exited %s without an executable' % rc))
-        return 'refused', first_line(build_log, fallback)
+        return 'refused', build_diagnostic(build_log, fallback)
     args, note = arguments(original or source, run_dir, env)
     rc, problem = run_command([binary, *args], run_dir, env, run_log, run_seconds)
     if rc != 0:

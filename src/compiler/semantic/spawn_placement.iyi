@@ -1,6 +1,6 @@
 module compiler/semantic/spawn_placement
 
-import compiler/syntax/ast::{ASTNode, PointerOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, ExceptionHandler, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, Metaclass, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, PointerOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, ExceptionHandler, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, Metaclass, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ProcPointer, ReadInstanceVar, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type}
@@ -966,6 +966,14 @@ class SpawnSiteCollector < Visitor
   private def check_closure(arg : ASTNode, message : String) : Nil
     if arg.is_a?(Expressions)
       arg.as(Expressions).expressions.each { |exp| check_closure(exp, message) }
+    elsif arg.is_a?(ProcPointer)
+      # `->work.run` holds `work`: hosted names the variable the pointer is written on.
+      held = arg.as(ProcPointer).obj
+      raise_at(arg, "#{message} (closured vars: #{held})") if held.is_a?(Var)
+      raise_at(arg, "#{message} (closured vars: self)") if held.is_a?(InstanceVar)
+      if expanded = @visitor.expansions[arg]?
+        check_closure(expanded, message)
+      end
     elsif arg.is_a?(Call)
       # A call that answers its captured block as it is.
       block = arg.as(Call).block

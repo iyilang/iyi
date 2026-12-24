@@ -74,7 +74,7 @@ fi
 
 echo
 echo "== every semantic_version section reported"
-for phrase in "== parse" "== refuse" "== order" "== prerelease identifiers"; do
+for phrase in "== parse" "== refuse" "== order" "== prerelease identifiers" "== ranges"; do
   if ! grep -q "$phrase" "$WORK/semantic_version-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1

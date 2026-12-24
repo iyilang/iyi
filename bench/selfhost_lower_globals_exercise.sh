@@ -474,8 +474,8 @@ prove_mutation "an aggregate class variable is loaded instead of read by address
   "  low.last = to_lhs(low, class_var_pointer(low, cvar), cvar.type)" \
   "  low.last = load_aligned(low, cvar_ir_type(low, cvar), class_var_pointer(low, cvar))" -- lowglob_check || status=1
 prove_mutation "a by-value constant is loaded instead of read by address" "$REPO/src/compiler/lower/const.iyi" \
-  "      low.last = to_lhs(low, g.as(Global), low.analysed.type_of?(c.value).as(Type))" \
-  "      low.last = load_aligned(low, ir, g.as(Global))" -- lowglob_check \
+  "    low.last = to_lhs(low, address, low.analysed.type_of?(c.value).as(Type))" \
+  "    low.last = load_aligned(low, ir, address)" -- lowglob_check \
   lowglob_const_large_struct '^lower: visit\(an indirectly passed Large argument held as a value' || status=1
 prove_mutation "a constant passed indirectly is refused" "$REPO/src/compiler/lower/const.iyi" \
   "  if !passed_by_value?(t)
@@ -520,7 +520,7 @@ prove_mutation "the initialiser is not called at the assignment" "$REPO/src/comp
 prove_mutation "a constant with a constant value is stored at run time, not folded" "$REPO/src/compiler/lower/const.iyi" \
   "  if val.is_a?(Inst) && (val.as(Inst).op == Op::ConstInt || val.as(Inst).op == Op::ConstFloat)" "  if false" -- lowglob_check || status=1
 prove_mutation "a read of an initialised constant is not a load" "$REPO/src/compiler/lower/const.iyi" \
-  "  low.last = load_aligned(low, ir, g.as(Global))" "  low.last = llvm_nil(low)" -- lowglob_check || status=1
+  "    low.last = load_aligned(low, ir, address)" "    low.last = llvm_nil(low)" -- lowglob_check || status=1
 prove_mutation "the constant initialiser has the C convention, not iyi" "$REPO/src/compiler/lower/const.iyi" \
   "  fn.call_convention = CallConv::Iyi" "  fn.call_convention = CallConv::C" -- lowglob_check || status=1
 prove_mutation "a class variable read is not a load of its global" "$REPO/src/compiler/lower/class_var.iyi" \
@@ -547,7 +547,7 @@ prove_mutation "a union global's value area is a GEP instruction, not a constant
 # lowglob_const_unreached prints "RF" and exits 152, lowglob_const_unreached_proc prints "L" and exits 76. Each mutant
 # initialises a constant that no code that runs reads.
 prove_mutation "a used constant nothing that runs reads is initialised at its declaration" "$REPO/src/compiler/lower/const.iyi" \
-  "  if c.used? && low.analysed.program.const_reached?(c)" "  if c.used?" -- lowglob_check || status=1
+  "  if !nil_const?(c) && c.used? && low.analysed.program.const_reached?(c)" "  if !nil_const?(c) && c.used?" -- lowglob_check || status=1
 prove_mutation "a definition probe's call counts as code that runs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   "    return if @reach_probing && @reach_owner == 0_u64
     @program.note_reach_call(@reach_owner, call)" "    @program.note_reach_call(@reach_owner, call)" -- lowglob_check || status=1
@@ -665,7 +665,7 @@ else
 fi
 prove_mutation "pointerof of a class variable is refused" "$REPO/src/compiler/lower/lower.iyi" \
   "    if exp.is_a?(ClassVar)" \
-  "    if false" -- lowglob_check lowglob_cvar_pointer '^lower: visit\(pointerof of a ClassVar \(hosted codegen\.cr: visit\(PointerOf\), only a local variable is ported\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  "    if false" -- lowglob_check lowglob_cvar_pointer '^lower: visit\(pointerof of a ClassVar \(hosted codegen\.cr: visit\(PointerOf\)\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "a float class-variable literal is not stored" "$REPO/src/compiler/lower/const.iyi" \
   "    return float_constant(low, low.typer.llvm_type(typ), text)" \
   "    return nil" -- lowglob_check lowglob_cvar_float '^lower: class variable @@f has a literal initialiser that is not an integer, Bool or Char \(hosted class_var\.cr: initialize_class_var\)$' || status=1

@@ -492,10 +492,20 @@ pub class GenericClassInstanceType < GenericInstanceType
     included_modules.each do |inc|
       return true if inc.subtype_of?(other)
     end
-    if sc = @superclass
+    if sc = parent_class
       return sc.subtype_of?(other)
     end
     false
+  end
+
+  # The class among this instance's parents, which hosted reads from the generic type (GenericInstanceType#parents). Tuple,
+  # NamedTuple, Proc, Pointer and StaticArray are declared under Value, though the superclass of their instances is
+  # Struct: `{1, 2}` is no Struct.
+  def parent_class : Type?
+    sc = @superclass
+    generic = @generic_type
+    return @program.value_type if generic.is_a?(ClassType) && sc == @program.struct_type && generic.superclass == @program.value_type
+    sc
   end
 
   def implements?(other : Type) : Bool
@@ -841,7 +851,7 @@ pub class TupleInstanceType < GenericClassInstanceType
   end
 
   def type_desc : String
-    "struct"
+    "tuple"
   end
 
   def struct? : Bool
@@ -939,7 +949,7 @@ pub class NamedTupleInstanceType < GenericClassInstanceType
   end
 
   def type_desc : String
-    "struct"
+    "tuple"
   end
 
   def struct? : Bool

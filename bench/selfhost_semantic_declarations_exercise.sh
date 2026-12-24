@@ -411,6 +411,11 @@ measure() {
     # Bare refuses a file that uses the prelude's names: it is analysed with the prelude loaded first.
     note="entry: bare refused it: $(head -n 1 "$WORK/o.err" | tr '\t' ' ')"
     mode=entry
+  elif grep -q '^import ' "$REPO/$2" &&
+    ! IYI_DECLARATION_MODE=bare IYI_DECLARATION_FLAGS="$IYI_DECLARATION_FLAGS" "$PORT" "$abs" > "$WORK/p.txt" 2> "$WORK/p.err"; then
+    # Bare, the oracle reads no imported file and the port reads them all: one of them uses the prelude's names.
+    note="entry: an import needs the prelude: $(head -n 1 "$WORK/p.err" | tr '\t' ' ')"
+    mode=entry
   fi
   if IYI_DECLARATION_MODE="$mode" IYI_DECLARATION_FLAGS="$IYI_DECLARATION_FLAGS" "$ORACLE" "$abs" > "$WORK/o.txt" 2> "$WORK/o.err"; then
     nodes=$(records "$WORK/o.txt" | wc -l | tr -d ' ')
@@ -1030,13 +1035,6 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "lib fun drops its varargs flag" "$MUT_SEM" \
   "record = LibFun.new(node.name, real, arg_names, node.varargs, node.return_type)" \
   "record = LibFun.new(node.name, real, arg_names, false, node.return_type)" \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "guessed instance variables lose their defining file's imports" "$MUT_IVARS" \
-  '    program.current_imports = body.imports
-    owner = owner_guesses_for(owners, body.type)' \
-  '    program.current_imports = saved_imports
-    owner = owner_guesses_for(owners, body.type)' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The restrictions augmenter reads each body under its own imports and puts the program's back. No fixture tells that

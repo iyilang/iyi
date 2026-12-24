@@ -1,5 +1,5 @@
 # `B | C` as a restriction takes a B or a C, not the class both come from, whatever kind of parameter writes it; and a literal
-# becomes the alternative it fits.
+# becomes the alternative it fits. A tuple and a proc are values, and no `Struct`.
 class Shape
 end
 
@@ -57,8 +57,26 @@ def keyed(**x : UInt8 | String) : String
   "#{x} #{typeof(x)}"
 end
 
+struct Plain
+end
+
+def kind(x : Struct) : String
+  "struct"
+end
+
+def kind(x : Value) : String
+  "value"
+end
+
 puts named(x: Square.new), named(x: Circle.new), named(x: Circle.new.as(Shape)), named(x: Line.new.as(Line | Int32))
 puts splat(Square.new), splat(Circle.new, Line.new), splat(Circle.new, Square.new), splat(Line.new.as(Line | Int32))
 puts double(a: Square.new), double(a: Circle.new, b: Line.new), double(a: Circle.new, b: Square.new)
 puts width(x: 1), width(1), tone(x: :high), tone(:high)
 puts widths(1, "a"), keyed(a: 1, b: "a")
+puts kind({1, 2}), kind({a: 1}), kind(-> { 1 }), kind(1..2), kind(Plain.new), kind(1)
+[{1}, Plain.new, -> { 1 }].each do |x|
+  puts x.is_a?(Struct), (case x
+  when Struct then "struct"
+  else             "other"
+  end)
+end

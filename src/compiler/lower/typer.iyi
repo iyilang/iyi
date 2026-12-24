@@ -517,7 +517,6 @@ pub class LowerTyper
       @table.set_body(named, c_union_fields(type), false)
       return named
     end
-    raise "not ported: the layout of #{type.full_name}, which is marked @[Packed]" if TypeQueries.packed?(type)
     id_in_front = !type.struct? && !@iyi_layout
     fields = [] of IrType
     if id_in_front
@@ -531,7 +530,7 @@ pub class LowerTyper
       raise "BUG: instance variable #{ivar_name} of #{type.full_name} has no type yet (declarations slice)" if var_type.nil?
       fields << (TypeQueries.extern?(type) ? llvm_embedded_c_type(var_type.as(Type), wants_size) : llvm_embedded_type(var_type.as(Type), wants_size))
     end
-    @table.set_body(named, fields, false)
+    @table.set_body(named, fields, TypeQueries.packed?(type))
     named
   end
 

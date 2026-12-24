@@ -152,6 +152,7 @@ selfhost_lower_group_output_exercise 4220
 selfhost_lower_primitives_exercise 4216
 selfhost_lower_types_exercise 6367
 selfhost_lowering_census_exercise 4215
+selfhost_lsp_exercise 4270
 selfhost_macros_exercise 7257
 selfhost_native_process_exercise 4271
 selfhost_normalizer_exercise 7274

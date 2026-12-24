@@ -15,6 +15,24 @@
 
 ### Added
 
+- **The self-hosted compiler runs `iyi lsp`.** Diagnostics as they are
+  typed and on request, for a file and for the workspace, formatting,
+  hover, definition, type definition, implementation, references,
+  highlight, rename, completion with imports, signature help, quick fixes,
+  organizing imports, symbols, folding, selection, semantic tokens, inlay
+  hints, links, lenses and the call and type hierarchies answer as
+  hosted's do. It is one process: a compile no one waits for any more is
+  given up when the next change arrives, and a question after a verdict is
+  answered from the program the verdict was made of, in milliseconds.
+  `bench/selfhost_lsp_exercise.sh` asks both servers every request at
+  every name of a small workspace, 4,100 questions, and types a session
+  into each; what the two answer differently is a line of
+  `bench/selfhost_lsp.floor`. `iyi tool implementations`, `context` and
+  `expand` answer inside an `if`, a `case` and a file's own code below a
+  `module` header, where they found nothing, `iyi check` of a file of the
+  prelude reads its own methods, and `--explain-spawn` names the unsafe
+  modules a spawn reaches.
+
 - **The self-hosted compiler answers the command line as hosted does.**
   `iyi help` and every verb's help, the version line, `init`, `env`,
   `clear_cache`, `check` (with `--affected`), `vet`, `fix`, `get`, `mod
@@ -32,10 +50,10 @@
   spawn it kept in its spawner's unit and refuses a spawn or a Share
   boundary `build` refuses, a source that is not UTF-8 is refused, and a
   relative path under a stale `PWD` names a file of the directory the
-  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 580 command
+  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 632 command
   lines under both compilers in one fixture tree and compares streams,
   status and files; 65 are not the same yet, each a line of
-  `bench/selfhost_tools.floor`, and fourteen broken copies are caught.
+  `bench/selfhost_tools.floor`, and twenty-three broken copies are caught.
 
 - **The self-hosted compiler runs `iyi tool format`, and formats every file
   as hosted does.** Its formatter is the hosted one method for method, over
@@ -158,6 +176,24 @@
   with hosted and with the port at the default tier, `-O0` and `--release`
   and compares stdout, the first stderr line and the status, with its
   broken copies.
+- **`IyiPanic.hook`: a program is told of its own panics (#382, #394, @Tuntii).** A proc
+  set once, before any task starts, and called with a panic's message,
+  file and line on the task that panicked, after the report is printed
+  and before the task's defers, so a program can record a crash without a
+  second process reading its error stream. It is called once for each
+  task that dies and cannot resume one. A panic inside it is printed,
+  does not call it again, and changes neither the unwind nor the message
+  `Panicked` carries. On every target; a stack overflow, which unwinds
+  nothing, is not told. `bench/panics.sh` holds what it hears and when,
+  and proves a copy that takes the hook's own panic for the task's is
+  caught.
+- **`File.delete?` answers what the system refuses (#383, #396, @Tuntii).** `File.delete`
+  panics on a directory, a permission or a read-only file system, and had
+  no `?` form beside it as `read`, `write` and `open` have. `delete?`
+  takes a `String` or a `Path` and answers nil, or an `IOError` with the
+  path and the system's number. A read-only file is removed on Windows
+  too, as `delete` removes it. `bench/std_file_exercise.sh` proves that
+  copies which drop the refusal or panic on it are caught.
 
 - **The self-hosted compiler's own collector takes its growth from `IYI_GC_GROWTH`.**
   Growth is what the compiler may allocate before its next collection, in
@@ -184,6 +220,42 @@
   back, the tool's IR and stage one's executable are the same with the
   variable set, the refusals, and a mutation proof that a setter which
   checks the value and never hands it to the collector is caught.
+
+- **`iyi mod graph` and `iyi mod why MODULE` explain the selected module
+  graph** (#380, @MrSpy00; SPEC.md III.7). `graph` prints every requirement
+  edge the resolver read: root edges without a version, dependency edges at
+  the exact version whose manifest wrote them, including a version MVS
+  outbids. `why` names the highest minimum selected for a module and every
+  requirement that asks for it, each with a path from the root. Neither
+  writes `iyi.mod` or `iyi.sum`. The self-hosted compiler answers both;
+  `bench/packages_get.sh` holds them.
+
+- **`iyi build .`, `iyi run .` and `iyi run --sandbox .` find the project's
+  entry file** (#385, @xRookieFight): `src/main.iyi`, then `main.iyi`, then
+  the root module `iyi.mod` names. A directory with none of them is refused
+  by name. The self-hosted compiler does the same for `build` and `run`.
+
+- **`iyi clean` and `iyi doctor`** (#387, @xRookieFight). `clean` removes the
+  executables `iyi build` wrote from this directory, as long as they are
+  stored under it and unchanged since; `--dry-run` lists them. `doctor`
+  checks the prelude and the cache, then builds a program. The self-hosted
+  compiler has both.
+
+- **`@[MustUse]` on a def warns where its result is dropped** (#386,
+  @xRookieFight): `import std/annotations::{MustUse}`, and a call whose value
+  nothing reads is told by name; `--error-on-warnings` makes it the exit
+  code. The self-hosted compiler warns at the same places.
+
+- **`getter?` and `property?` in the prelude** (#373, @MrSpy00; #327): the
+  reader is `name?`, the variable `@name`.
+
+- **The library, from contributors.** `std/html5_entities` holds the full
+  HTML5 table, 2,125 names, beside `std/html`'s 253 (#379, @MrSpy00).
+  `SemanticVersion#satisfies?` answers whether a version fits a range such
+  as `^1.2` or `>=1.0, <2` (#388, @xRookieFight). `UUID.parse?`,
+  `UUID.valid?`, `UUID.v5`, `UUID#timestamp` and comparison (#389,
+  @xRookieFight). `IyiSocket.listen` takes `reuse_port` (#377, @MrSpy00;
+  #352).
 
 - **The self-hosted compiler builds, as the hosted one does, programs it
   refused or built differently** (sdogruyol). The loader takes a program
@@ -1341,6 +1413,28 @@
   it holds runs in parallel as on hosted. Fixture: `shareboundary_cases`.
 
 ### Changed
+
+- **Answers that changed in the library** (@MrSpy00). `Float#infinite?` is
+  true or false; it was 1, -1 or nil (#374; #333). `Symbol#inspect` is
+  `:name` without `std/symbol` imported; it was `"name"`, so a printed Hash
+  or Set of symbols reads differently (#365; #334). `sorted`, `sorted_by` and
+  their in-place forms put a NaN after every number (#375; #335). An XML
+  document whose declaration names no encoding reports `UTF-8`; it reported
+  an empty string (#370; #345). `URI::Params.new` refuses keys and values of
+  different lengths instead of dropping the rest (#362).
+
+- **Two strings are compared in 8-byte words to the end** (#421, Jason
+  Waldrip): `==` on equal strings shorter than 16 bytes runs 44% fewer
+  instructions in a `--release` program on Linux x86_64.
+
+- **`std/http` reads and writes through the `Bytes` overloads** (#378,
+  @MrSpy00), so a socket wrapper overrides those and needs no `@[Unsafe]`
+  mark. A wrapper that overrides the `Pointer` overloads only is no longer
+  called by it.
+
+- **`iyi lsp` replaces its worker between analyses while an editor restores
+  many tabs** (#315, Jason Waldrip), instead of after the last: opening 25
+  files at once took it to 1.76 GB.
 
 - **A server's fiber stacks stop growing with the time it runs.** A task may
   start on one worker and end on another, and each worker kept every stack
@@ -2830,6 +2924,29 @@
 
 ### Fixed
 
+- **`ZipReader#extract` refuses a path through a symbolic link** (#357,
+  @canermastan). A link already on disk could carry an entry outside the
+  target directory; `std/tar` refused it already.
+
+- **Fixes in the library** (@MrSpy00).
+  - A `DnsError` prints its message, not its type's name (#359).
+  - `Base64.decode?` says "1 data character" (#360).
+  - `OcspResponse.parse` names the status it read when it is outside 0 to 6
+    (#361).
+  - `Iterator#reduce?` keeps folding after a nil (#363).
+  - `File.tempfile` with a block deletes the file after the block, not
+    before it (#364).
+  - `NamedTuple#clone` copies the arrays and hashes it holds (#366; #337).
+  - `File.touch?` answers false where `touch` refuses instead of panicking
+    (#367; #339).
+  - A UDP receive on a socket with no address is refused on Linux and macOS
+    as on Windows; it waited for ever (#368; #342).
+  - The setters of an XML node keep its name, prefix, parent and children in
+    step (#369; #344).
+  - `StaticArray[...]` builds in a module not marked `@[Unsafe]` (#376;
+    #338).
+  - A function's signature in a `.iyimod` report has one `pub` (#372; #349).
+
 - **The self-hosted compiler places what a generated `new` does where the
   `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
   needs `@[Unsafe]` was refused at the parameter, a generic made over a
@@ -3101,6 +3218,8 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler builds a block in unreachable code that reads
+  a variable a closure writes.** It refused it with `undefined constant T`.
 - **The self-hosted compiler no longer runs `[f(raise "x")]` in a `case`
   arm with another panic than the program's.** It refuses the literal by
   name there, as it does everywhere else.
@@ -3277,6 +3396,58 @@
   runs the tool over refusals, refuses the C `exit` in `src/compiler`, and runs
   a stress program (a fifth thread collecting back to back) whose control, the
   C `exit`, hangs 88 runs in 1,500.
+- **Windows: a thread whose registers cannot be read for a moment no longer
+  ends the program in a memory fault (#397, #423, @Tuntii; cause and
+  retry found by @deAYS).** `GetThreadContext` can refuse
+  a live, suspended thread (`ERROR_GEN_FAILURE`) and answer when asked
+  again. The stop took the refusal for a stack pointer of 0, so the
+  collector scanned up from address 0 and died reading past the shared page
+  at `0x7FFE0000`. It asks again now, and a thread whose registers never
+  come, or one that has ended, ends the program with "a stopped thread's
+  registers could not be read". Reported with the cause and the retry by
+  @deAYS, whose program that draws with Direct2D crashed in 2 of 400 runs
+  and in 0 of 1,000 with it. `bench/windows_exercise.sh` refuses each stop
+  103 times, and its copy that answers 0 again dies.
+- **Windows: an arena's tables are committed with its slabs, not whole
+  (#390, #393, @Tuntii).** An arena committed four bytes for every chunk its 16 MiB could
+  hold when it was mapped - 4 MiB for the 16-byte class - because the mark
+  reads the entry of any word that lands in an arena, and Windows charges a
+  committed page whether it is touched or not. An arena is one thread's and
+  one class's, so the charge grew with threads times classes and not with
+  what the program kept. The entries and colour bytes are committed with
+  the slab they stand behind now (`IyiHeap.commit_tables`), and the mark
+  and the write barrier refuse a word past them by a word of the arena's
+  header (`OFF_TABLE_END`) that they read from a line they had already
+  read. Measured on Windows 10 x86_64, 16 cores, release: sixteen threads
+  with 36 MB live, private bytes 534 MB to 182; two threads with 1 MB
+  live, 93 MB to 34; a program before its first allocation, 28 MB to 17.
+  `bench/parallel_mark.iyi`'s mark reads the same before and after (21.5
+  and 20.8 ms alone, 8.0 and 7.8 with helpers, medians of ten).
+  `bench/windows_exercise.sh` counts what stands committed ahead of each
+  arena's grid, by `VirtualQuery`: 14 to 16 KB an arena, where the whole
+  tables read 598 to 696 KB, on sixteen cores and on four alike, and the
+  bar is 64 KB. The same program hands the mark and the write barrier
+  words that land past an arena's tables, and a copy of the prelude
+  without either bound dies of a memory fault there. A partition's arena
+  (`-Dheap_partitions`) keeps its tables whole. Linux and macOS charge
+  nothing for an untouched page and compile the code they did.
+- **`std/file` builds for an Intel Mac (#381, #395, @Tuntii).** `x86_64-apple-darwin` has
+  no concurrency runtime and so no `sleep`, which the wait of
+  `flock_exclusive` and `flock_shared` named, and every program that
+  imported `std/file` was refused with "undefined method 'sleep'". The
+  wait there is `usleep`: the program is one thread, with no other task
+  to run and none to cancel it. `bench/std_file_exercise.sh`
+  cross-compiles a program that opens and locks a file for that target.
+- **A fault that a DLL handles itself no longer ends a Windows program
+  (#406).**
+  The runtime's fault handler is asked before any frame, and it took every
+  access violation for the program's own: `IsBadReadPtr`, which reads a bad
+  address under its own `__except` and answers 1, ended the program with
+  "died of a memory fault". A fault in a DLL now goes to the frames first
+  and is named when none takes it. In a task it is still named at once,
+  handled or not, because a task's stack has no frame that asks Windows'
+  last filter. `bench/panics.sh` checks both, with the old handler as the
+  proof.
 - **The idle trim no longer hands back pages under a live object.**
   A pool idle for a second has its warm pages handed back
   (`IyiMark.trim_idle`), each warm run but the page a chunk reaches into
@@ -33393,7 +33564,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,491-line library and nothing else. Every other
+  written against iyi's own 37,705-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

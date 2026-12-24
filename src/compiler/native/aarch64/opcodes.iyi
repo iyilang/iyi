@@ -114,6 +114,12 @@ pub def aarch64_op(v : Int32) : MOp
   return MOp::Stp if v == MOp::Stp.value.to_i32
   return MOp::AddsImm if v == MOp::AddsImm.value.to_i32
   return MOp::SubsImm if v == MOp::SubsImm.value.to_i32
+  return MOp::RorImm if v == MOp::RorImm.value.to_i32
+  return MOp::AndShift if v == MOp::AndShift.value.to_i32
+  return MOp::OrrShift if v == MOp::OrrShift.value.to_i32
+  return MOp::EorShift if v == MOp::EorShift.value.to_i32
+  return MOp::AddShift if v == MOp::AddShift.value.to_i32
+  return MOp::SubShift if v == MOp::SubShift.value.to_i32
   raise "aarch64: opcode #{v} is not an MOp member"
 end
 

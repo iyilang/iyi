@@ -822,6 +822,10 @@ cast_failure_port() {
 union_free_var_port() {
   prelude_port union_free_var "$REPO/bench/fixtures/compile_union_free_var" main.iyi
 }
+# `self` as the answer of a class method called on a class only the run knows, and the class of a class.
+metaclass_self_port() {
+  prelude_port metaclass_self "$REPO/bench/fixtures/compile_metaclass_self" main.iyi
+}
 # `super` with named arguments that several overloads take.
 super_named_port() {
   prelude_port super_named "$REPO/bench/fixtures/compile_super_named" main.iyi
@@ -1529,6 +1533,15 @@ if prelude_shipped union_free_var "$REPO/bench/fixtures/compile_union_free_var" 
   echo "  compile_union_free_var: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_free_var.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_union_free_var diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped metaclass_self "$REPO/bench/fixtures/compile_metaclass_self" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_metaclass_self.txt")" = "$(printf '3\nShape\nShape\nshape Shape\n5\nClass\nClass\nClass\n9\nSquare\nShape\nsquare, shape Square\n13\nClass\nClass\nClass\n9\nTile\nShape\nsquare, shape Tile\n13\nClass\nClass\nClass\na shape'\''s\nClass\na square'\''s\nClass\na square'\''s\nClass\nother\nClass\nother\nClass\nClass')" ] \
+   && metaclass_self_port; then
+  echo "  compile_metaclass_self: identical stdout ($(tr -d '\r' < "$WORK/out_cr_metaclass_self.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_metaclass_self diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4156,6 +4169,18 @@ mutate_compiler_source "T | Array(T) given an array takes nothing" \
   '          return false if conflict && !met && !(single' \
   '          return false if conflict && !met && !(false' \
   -- check_port_fn union_free_var_port
+# `self` of a virtual metaclass is its instance.
+mutate_compiler_source "self answered by a class method called on any class of a hierarchy is the class" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        return o.as(VirtualMetaclassType).instance_type if o.is_a?(VirtualMetaclassType)\n' \
+  '' \
+  -- check_port_fn metaclass_self_port
+# The class of a class only the run knows is Class.
+mutate_compiler_source "the class of a virtual metaclass has no type" \
+  "$REPO/src/compiler/types/unification.iyi" \
+  '    if type.is_a?(VirtualMetaclassType) ||' \
+  '    if false ||' \
+  -- check_port_fn metaclass_self_port
 # Named arguments that two overloads of the parent take choose the first that covers them.
 mutate_compiler_source "super with named arguments takes the last overload that accepts them" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

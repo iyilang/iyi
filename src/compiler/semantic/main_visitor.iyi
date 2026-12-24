@@ -1944,6 +1944,7 @@ pub class MainVisitor < TypeNodeHost
     if node.is_a?(Self)
       if o = owner
         return o.as(MetaclassType).instance_type if o.is_a?(MetaclassType)
+        return o.as(VirtualMetaclassType).instance_type if o.is_a?(VirtualMetaclassType)
         return o.as(Type) unless o.is_a?(SemanticProgram)
       end
     end

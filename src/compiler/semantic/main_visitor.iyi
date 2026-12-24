@@ -1390,8 +1390,8 @@ pub class MainVisitor < TypeNodeHost
   # in declared order and the declared return type. The lowering reads them.
   property fun_arg_types_by_node : NodeMap(Array(Type)) = NodeMap(Array(Type)).new
   property matched_call_args : NodeMap(Array(Type)) = NodeMap(Array(Type)).new
-  # The free names a call's match bound in a retry order of its own (Match#rotated_bound).
-  property rotated_free_bound : NodeMap(Hash(String, Type)) = NodeMap(Hash(String, Type)).new
+  # The free names a call's match bound as the types it matched would not (Match#kept_bound).
+  property kept_free_bound : NodeMap(Hash(String, Type)) = NodeMap(Hash(String, Type)).new
   property fun_return_types_by_node : NodeMap(Type) = NodeMap(Type).new
 
   def record_fun_signature(node : FunDef, arg_types : Array(Type), return_type : Type?) : Nil
@@ -10372,8 +10372,8 @@ pub class MainVisitor < TypeNodeHost
       call_arg_types << call_arg_type.as(Type) unless call_arg_type.nil?
     end
     if call_arg_types.size == args.size
-      rotated = call_node ? @rotated_free_bound[call_node]? : nil
-      if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
+      kept = call_node ? @kept_free_bound[call_node]? : nil
+      if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         @def_free_types[target_def] = free_types unless free_types.empty?
       end
       written_union_names = Set(String).new
@@ -13321,12 +13321,7 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     original_def = matches[0].definition
-    @matched_call_args[node] = match_bound_types(matches[0])
-    if rotated = matches[0].rotated_bound
-      @rotated_free_bound[node] = rotated
-    else
-      @rotated_free_bound.delete(node)
-    end
+    take_match(node, matches[0])
     if infer_class_vars
       if receiver = infer_constructor_receiver(node, rec_type, original_def)
         @call_receivers[node] = receiver
@@ -13849,6 +13844,21 @@ pub class MainVisitor < TypeNodeHost
     @speculation.recursive_frames.any? { |frame| frame.cyclic && frame.estimate.nil? && frame.definition.object_id == definition.object_id }
   end
 
+  # Records what *match* gives the parameters of *node*'s target, for the typing of its body, and returns their types.
+  def take_match(node : Call, match : Match) : Array(Type)
+    keep_free_bound(node, match)
+    @matched_call_args[node] = match_bound_types(match)
+  end
+
+  # Records the free names *match* bound, when the types it matched alone would bind others.
+  def keep_free_bound(node : Call, match : Match) : Nil
+    if kept = match.kept_bound
+      @kept_free_bound[node] = kept
+    else
+      @kept_free_bound.delete(node)
+    end
+  end
+
   # One arm of a dispatched call: the arm's def instantiated and typed for its owner, and the
   # arguments the call expanded to. Each arm sees the same written nodes; expansion only adds
   # magic values, which each arm takes from its own def (so one that expands differently from an
@@ -13865,8 +13875,7 @@ pub class MainVisitor < TypeNodeHost
     if node.super?
       ut = @scope.as(Type)
     end
-    bound_types = match_bound_types(arm)
-    @matched_call_args[node] = bound_types
+    bound_types = take_match(node, arm)
     union_instance_owner : Type = ut
     if node.obj.nil?
       if declared_owner = @program.def_owner(target_def)
@@ -14437,7 +14446,7 @@ pub class MainVisitor < TypeNodeHost
     target_def = previous
     match = signature_match(node, scope, previous)
     if match
-      @matched_call_args[node] = match_bound_types(match)
+      take_match(node, match)
     elsif node.named_args || @double_splat_calls.includes?(node.object_id)
       # An empty double-splat expansion leaves `named_args` nil; the signature match above already refused the
       # restricted-double-splat shape, so it must not fall through to the pinned lookup.
@@ -14730,7 +14739,7 @@ pub class MainVisitor < TypeNodeHost
       end
       return refuse_call(node, super_no_match_message(node, candidates, lookup_in))
     end
-    @matched_call_args[node] = match_bound_types(found.as(Match))
+    take_match(node, found.as(Match))
     found.as(Match).definition
   end
 

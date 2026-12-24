@@ -5443,7 +5443,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a retry that binds the free names in another order reads the names it bound in the def's body" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      rotated = call_node ? @rotated_free_bound[call_node]? : nil' '      rotated = nil' -- \
+    '      kept = call_node ? @kept_free_bound[call_node]? : nil' '      kept = nil' -- \
     closure_run_refusal_check pipeline_free_widen_retry || status=1
   prove_mutation "a call is retried in another order though no argument was cast" \
     "$REPO/src/compiler/semantic/match.iyi" \

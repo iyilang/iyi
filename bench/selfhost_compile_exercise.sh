@@ -917,6 +917,10 @@ dead_ends_port() {
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
 }
+# An overload that takes some members of a union reads the free variable its match bound.
+union_members_free_port() {
+  prelude_port union_members_free "$REPO/bench/fixtures/compile_union_members_free" main.iyi
+}
 # Code the typing took for dead and the program reaches panics with the shipped compiler's words, once in each task.
 untyped_reached_port() {
   prelude_port untyped_reached "$REPO/bench/fixtures/compile_untyped_reached" main.iyi || return 1
@@ -1747,6 +1751,15 @@ if prelude_shipped loop_captures "$REPO/bench/fixtures/compile_loop_captures" ma
   echo "  compile_loop_captures: identical stdout ($(tr -d '\r' < "$WORK/out_cr_loop_captures.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_loop_captures diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped union_members_free "$REPO/bench/fixtures/compile_union_members_free" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_members_free.txt")" = "$(printf 'no element (Array(Int32) | String)\n-1\n0 (Array(Int32) | String) (Array(Int32) | String)\none (Array(Int32) | String) (Array(Int32) | String)\nbase rest (Array(Int32) | String)\nInt32 of Array(Int32)\n2\n1 (Array(Int32) | String) (Array(Int32) | String)\none (Array(Int32) | String) (Array(Int32) | String)\nbase Int32 Array(Int32)\nInt32 of (Array(Int32) | Int32)\nInt32 of Array(Int32)\nno element (Array(Char) | Hash(Int32, Int32))\n1 Int32 Hash(String, Int32)\none Char Pr(Char)\nInt32 of Array(Int32)\n[1, 1]')" ] \
+   && union_members_free_port; then
+  echo "  compile_union_members_free: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_members_free.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_union_members_free diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4761,6 +4774,12 @@ mutate_compiler_source "a proc literal written in a loop is in that loop" \
   '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))' \
   '    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while))' \
   -- check_port_fn loop_captures_port
+# The match's own binding, in the call and in each arm of a dispatch.
+mutate_compiler_source "an overload that takes some members of a union binds its free variable again from those" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  $'    made.kept_bound = bound if narrowed\n' \
+  '' \
+  -- check_port_fn union_members_free_port
 # `pointerof(@@x)` reads the variable: the declaration's call or the flag sets its first value.
 mutate_compiler_source "every pointer to a class variable makes its first value again" \
   "$REPO/src/compiler/lower/class_var.iyi" \

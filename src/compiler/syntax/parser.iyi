@@ -372,6 +372,23 @@ pub class Parser < Lexer
     check_depth(Expressions.from(nodes))
   end
 
+  # The members of an enum, as a macro in its body writes them.
+  def parse_enum_body : ASTNode
+    next_token_skip_statement_end
+    members = parse_enum_body_expressions
+    check(TokenKind::EOF)
+    check_depth(Expressions.from(members))
+  end
+
+  # The fields of a C struct or union, as a macro in its body writes them.
+  def parse_c_struct_body : ASTNode
+    @inside_c_struct = true
+    next_token_skip_statement_end
+    fields = parse_c_struct_or_union_body_expressions
+    check(TokenKind::EOF)
+    check_depth(Expressions.from(fields))
+  end
+
   def parse_expressions : ASTNode
     preserve_stop_on_do { parse_expressions_internal }
   end
@@ -7060,7 +7077,7 @@ pub class Parser < Lexer
       next_token_skip_space_or_newline
       st = [] of ASTNode
       while true
-        st << parse_path(false, @token.location)
+        st << parse_generic(false, @token.location)
         skip_space
         if @token.type == TokenKind::OP_COMMA
           next_token_skip_space_or_newline

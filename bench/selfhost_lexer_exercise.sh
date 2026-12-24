@@ -664,8 +664,8 @@ prove_mutation "a literal in another base loses the digits past one carried" \
 
 prove_mutation "a literal of 20 digits that fits a UInt64 is refused" \
   "$REPO/src/compiler/syntax/lexer.iyi" \
-  $'      if fits_in_u64?(num_str)\n        NumberKind::U64' \
-  $'      if false\n        NumberKind::U64' \
+  $'      if fits_in_u64?(num_str)\n        warn_large_literal' \
+  $'      if false\n        warn_large_literal' \
   -- check_number_range_fixture || status=1
 
 echo

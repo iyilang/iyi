@@ -116,6 +116,13 @@ pub class InlineMacroLedger
   end
 end
 
+# How the text an inline site writes is read: as code, as the members of an enum, or as the fields of a C struct.
+pub enum MacroBody
+  Code
+  EnumMembers
+  CStructFields
+end
+
 # The tree the loader read one inline macro site's expansion into, with what it was read from.
 class SiteTree
   getter text : String
@@ -208,7 +215,9 @@ end
 # `def_nest = 1` for its `current_def`), so the value of an instance or class variable assignment it
 # writes reads the def's locals, and normalized in that def (macros.cr:197 `current_def:`), so a bare
 # `super` or `previous_def` it writes passes the def's parameters on.
-pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, in_def : Def? = nil, macro_def : Def? = nil) : ASTNode?
+#
+# `body` is what the site stands in when it writes no ordinary code (hosted ParseMode).
+pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, in_def : Def? = nil, macro_def : Def? = nil, body : MacroBody = MacroBody::Code) : ASTNode?
   engine = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags)
   engine.adopt(normalizer)
   engine.site_in_def = !in_def.nil?
@@ -236,7 +245,7 @@ pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : Stri
   InlineMacroLedger.record(InlineMacroSite.new(filename, kind, line, column, nil))
   text = report.output
   return nil if text.bytesize == 0
-  expanded = parse_site_expansion(text, report.marks, site, filename, in_lib, normalizer, locals, in_def, line, scope_name != "<Program>")
+  expanded = parse_site_expansion(text, report.marks, site, filename, in_lib, normalizer, locals, in_def, line, scope_name != "<Program>", body)
   InlineMacroLedger.note_def_expansion(expanded) unless in_def.nil?
   expanded
 end
@@ -274,7 +283,7 @@ pub def probe_inline_macro(site : ASTNode, scope_name : String, filename : Strin
   parse_site_expansion(report.output, report.marks, site, filename, false, normalizer, locals, in_def, first.line, scope_name != "<Program>")
 end
 
-def parse_site_expansion(text : String, marks : Array(LocMark), site : ASTNode, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String), in_def : Def?, line : Int32, in_type : Bool) : ASTNode
+def parse_site_expansion(text : String, marks : Array(LocMark), site : ASTNode, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String), in_def : Def?, line : Int32, in_type : Bool, body : MacroBody = MacroBody::Code) : ASTNode
   # Hosted's VirtualFile is expanded at the site, so the expansion's names resolve with the site file's imports: a
   # top-level site (no def, so *filename* is "") parses its expansion under the site's own file, or a block it writes
   # (`g.spawn do Signal.wait(...) end` inside `{% unless flag?(:win32) %}`) is typed with no imports at all.
@@ -283,7 +292,7 @@ def parse_site_expansion(text : String, marks : Array(LocMark), site : ASTNode, 
     # A site written after a pragma is in the file the pragma names (the expansion's imports are the file read's: Location#import_file).
     parse_file = at.filename if parse_file.empty? || at.pragma_file
   end
-  parse_site_text(text, parse_file, site, line, in_lib, normalizer, locals, in_def, marks, in_type)
+  parse_site_text(text, parse_file, site, line, in_lib, normalizer, locals, in_def, marks, in_type, body)
 end
 
 # The nodes an expansion's text reads back as, parsed in *parse_file* knowing *locals* and normalized: the tail every
@@ -291,9 +300,9 @@ end
 #
 # Hosted parses the expansion as a VirtualFile whose expanded_location is the site: a proc literal it writes is
 # named after the site's line (lower/proc.iyi proc_literal_name).
-def parse_site_text(text : String, parse_file : String, site : ASTNode, line : Int32, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String), in_def : Def?, marks : Array(LocMark), in_type : Bool) : ASTNode
-  parsed = in_lib || in_def ? nil : SiteTrees.take?(site, text, parse_file, locals, marks, in_type)
-  parsed = parse_expansion(text, parse_file, site, line, in_lib, locals, in_def, marks, in_type) if parsed.nil?
+def parse_site_text(text : String, parse_file : String, site : ASTNode, line : Int32, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String), in_def : Def?, marks : Array(LocMark), in_type : Bool, body : MacroBody = MacroBody::Code) : ASTNode
+  parsed = in_lib || in_def || !body.code? ? nil : SiteTrees.take?(site, text, parse_file, locals, marks, in_type)
+  parsed = parse_expansion(text, parse_file, site, line, in_lib, locals, in_def, marks, in_type, body) if parsed.nil?
   site_origin = MacroEngine.file_of(site.location)
   parsed.accept(MacroOrigin.new(site_origin.empty? ? parse_file : site_origin))
   normalizing = Normalizer.new(normalizer)
@@ -302,7 +311,7 @@ def parse_site_text(text : String, parse_file : String, site : ASTNode, line : I
   normalizing.normalize(parsed)
 end
 
-def parse_expansion(text : String, parse_file : String, site : ASTNode, line : Int32, in_lib : Bool, locals : Array(String), in_def : Def?, marks : Array(LocMark), in_type : Bool) : ASTNode
+def parse_expansion(text : String, parse_file : String, site : ASTNode, line : Int32, in_lib : Bool, locals : Array(String), in_def : Def?, marks : Array(LocMark), in_type : Bool, body : MacroBody) : ASTNode
   scopes = [Set(String).new] of Set(String)
   locals.each { |name| scopes[0].add(name) }
   parser = Parser.new(text, parse_file, nil, scopes)
@@ -325,6 +334,8 @@ def parse_expansion(text : String, parse_file : String, site : ASTNode, line : I
   parser.macro_text = MacroTexts.add("macro_#{site.object_id}", text, site.location, site.location)
   parser.location_marks = marks if LocMark.moves?(marks)
   parser.line_origins = LocMark.line_origins(text, marks)
+  return parser.parse_enum_body if body.enum_members?
+  return parser.parse_c_struct_body if body.c_struct_fields?
   in_lib ? parser.parse_lib_body : parser.parse
 end
 

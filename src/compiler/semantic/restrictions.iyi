@@ -220,12 +220,26 @@ pub class ArgRestriction
     return nil if owner.nil?
     declared = TypeQueries.instance_type(scope)
     return nil unless declared.is_a?(GenericClassType) || declared.is_a?(GenericModuleType)
+    if declared.is_a?(GenericModuleType) && (extended = ArgRestriction.extended_instance(owner.as(Type), declared))
+      return extended
+    end
     receiver = TypeQueries.instance_type(owner.as(Type)).devirtualize
     return nil if receiver.is_a?(GenericClassType) || receiver.is_a?(GenericModuleType)
     if receiver.is_a?(GenericInstanceType)
       return nil if receiver.as(GenericInstanceType).generic_type == declared
     end
     ArgRestriction.ancestor_instance(receiver, declared, Set(UInt64).new)
+  end
+
+  # The instance of the generic module *generic* that the class whose metaclass is *owner* extends (`extend Maker(Int32)`),
+  # its own or one above it, with the arguments of a generic class's instance put in. Nil when *owner* is no metaclass.
+  def self.extended_instance(owner : Type, generic : Type) : GenericInstanceType?
+    meta = owner.devirtualize
+    return nil unless meta.is_a?(MetaclassType)
+    found = ArgRestriction.ancestor_instance(meta, generic, Set(UInt64).new)
+    holder = meta.as(MetaclassType).instance_type.devirtualize
+    return found if found.nil? || !holder.is_a?(GenericInstanceType)
+    TypeQueries.replace_type_parameters(found, holder.as(GenericInstanceType).type_vars).as?(GenericInstanceType)
   end
 
   # The instance of *generic* among *type* and its ancestors, a generic instance's parents read at its arguments.

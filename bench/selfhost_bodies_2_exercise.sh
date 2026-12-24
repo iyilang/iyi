@@ -333,7 +333,7 @@ macro_bindings_at_floor() {
   [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "a macro site in a def body does not see the receiver's type parameters" "$MAIN_VISITOR" \
-  "    MacroBindings.of(@scope, free, written)" \
+  "    MacroBindings.of(defining_body_instance(@scope) || @scope, free, written)" \
   "    MacroBindings.of(nil, free, written)" -- macro_bindings_at_floor || status=1
 body_prove prove_mutation_all "a macro site in a def body does not see the def's free variables" "$MAIN_VISITOR" \
   "@def_free_types[target_def] = free_types unless free_types.empty?" \

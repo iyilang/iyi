@@ -1056,9 +1056,53 @@ loop_captures_port() {
 macro_defer_port() {
   prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi && prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi --release
 }
+# What a macro in an enum's body writes are members.
+enum_macro_members_port() {
+  prelude_port enum_macro_members "$REPO/bench/fixtures/compile_enum_macro_members" main.iyi
+}
+# A generic module a class extends, and a module the program extends.
+extend_generic_port() {
+  prelude_port extend_generic "$REPO/bench/fixtures/compile_extend_generic" main.iyi
+}
+# A trait that requires another at a type, or at its own parameter.
+generic_supertraits_port() {
+  prelude_port generic_supertraits "$REPO/bench/fixtures/compile_generic_supertraits" main.iyi
+}
+# A C struct that includes another, and one whose fields a macro writes.
+c_struct_bodies_port() {
+  prelude_port c_struct_bodies "$REPO/bench/fixtures/compile_c_struct_bodies" main.iyi
+}
+# A constant that is nil.
+nil_constants_port() {
+  prelude_port nil_constants "$REPO/bench/fixtures/compile_nil_constants" main.iyi
+}
+# A module and a trait reopened through an alias.
+alias_reopened_port() {
+  prelude_port alias_reopened "$REPO/bench/fixtures/compile_alias_reopened" main.iyi
+}
+# A type's ancestors and annotations, a node's place and an argument written {{ }}, in macro code.
+macro_type_facts_port() {
+  prelude_port macro_type_facts "$REPO/bench/fixtures/compile_macro_type_facts" main.iyi
+}
+# A constant declared with a type.
+typed_constants_port() {
+  prelude_port typed_constants "$REPO/bench/fixtures/compile_typed_constants" main.iyi
+}
+# Declarations and calls a macro is given and writes again.
+macro_rewritten_port() {
+  prelude_port macro_rewritten "$REPO/bench/fixtures/compile_macro_rewritten" main.iyi
+}
 # A call a macro is given and does not write.
 macro_argument_dropped_port() {
   prelude_port macro_argument_dropped "$REPO/bench/fixtures/compile_macro_argument_dropped" main.iyi
+}
+# Macro code that names the parameters of a generic module, trait or superclass.
+macro_parameters_port() {
+  prelude_port macro_parameters "$REPO/bench/fixtures/compile_macro_parameters" main.iyi
+}
+# A type's body that is one macro site, under a type with hooks.
+hooked_macro_bodies_port() {
+  prelude_port hooked_macro_bodies "$REPO/bench/fixtures/compile_hooked_macro_bodies" main.iyi
 }
 # `sizeof`, `alignof` and `is_a?` of a kind of node in macro code.
 macro_type_layout_port() {
@@ -2008,12 +2052,111 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped enum_macro_members "$REPO/bench/fixtures/compile_enum_macro_members" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_enum_macro_members.txt")" = "$(printf '2\n11\n12\n21\ntrue\nfalse\nWhite\n8\n13\nRead | Write')" ] \
+   && enum_macro_members_port; then
+  echo "  compile_enum_macro_members: identical stdout ($(tr -d '\r' < "$WORK/out_cr_enum_macro_members.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_enum_macro_members diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped extend_generic "$REPO/bench/fixtures/compile_extend_generic" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_extend_generic.txt")" = "$(printf '[3]\n4\nInt32\n[4]\n4\n[5]\n1\nString\nhello c!\nhello a!hello b!')" ] \
+   && extend_generic_port; then
+  echo "  compile_extend_generic: identical stdout ($(tr -d '\r' < "$WORK/out_cr_extend_generic.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_extend_generic diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped generic_supertraits "$REPO/bench/fixtures/compile_generic_supertraits" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_supertraits.txt")" = "$(printf '42\ntext!\ntrue')" ] \
+   && generic_supertraits_port; then
+  echo "  compile_generic_supertraits: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_supertraits.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_supertraits diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped c_struct_bodies "$REPO/bench/fixtures/compile_c_struct_bodies" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_c_struct_bodies.txt")" = "$(printf '7\nInt16\n0\n12\n4\n10\n1069547520\n4')" ] \
+   && c_struct_bodies_port; then
+  echo "  compile_c_struct_bodies: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_struct_bodies.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_c_struct_bodies diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped nil_constants "$REPO/bench/fixtures/compile_nil_constants" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_nil_constants.txt")" = "$(printf 'true\ntrue\ntrue\n3\ntrue\ntrue')" ] \
+   && nil_constants_port; then
+  echo "  compile_nil_constants: identical stdout ($(tr -d '\r' < "$WORK/out_cr_nil_constants.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_nil_constants diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_reopened "$REPO/bench/fixtures/compile_alias_reopened" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_reopened.txt")" = "$(printf '1\n2\n6\ntrue')" ] \
+   && alias_reopened_port; then
+  echo "  compile_alias_reopened: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_reopened.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_alias_reopened diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_type_facts "$REPO/bench/fixtures/compile_macro_type_facts" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_type_facts.txt")" = "$(printf 'Shared Base Reference Object\n3\n[1, 2]\n0\n[Int32]\n[K, V]\n7\nNumberLiteral 5\nTypeNode Item\nNumberLiteral 5\nPath Item\n52\n52\n53\n53\n1\n-1\n1\n[Int32, Tuple(Char, Bool)]\n(Array(Int32) | Nil)')" ] \
+   && macro_type_facts_port; then
+  echo "  compile_macro_type_facts: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_type_facts.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_type_facts diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped typed_constants "$REPO/bench/fixtures/compile_typed_constants" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_typed_constants.txt")" = "$(printf 'Int64\n1.0\n11\n["a", "b"]\nInt32\n2\ntrue\n9\n200\nUInt8\nInt16\n4')" ] \
+   && typed_constants_port; then
+  echo "  compile_typed_constants: identical stdout ($(tr -d '\r' < "$WORK/out_cr_typed_constants.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_typed_constants diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_rewritten "$REPO/bench/fixtures/compile_macro_rewritten" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_rewritten.txt")" = "$(printf '3\nbox\n1\n2\nNamedTuple(z: Int32)\n3\nsmall\n2\n3\nbig\n6\n7\n6\n[2, 1]\n3\n1..5\n[1, 2]\n12\n12\ndo\n  {%% if true %%}\n    1\n  {%% end %%}\n  {{ 3 }}\n  {%%\n    x = 1\n    y = 2\n  %%}\n  {%% unless false %%}5{%% else %%}6{%% end %%}\nend\ndo\n  puts({ {1, 2} => 3 }, {\n    one: 1,\n\n    two: 2,\n  })\n\n  1\n\n\n  def f(x : Int32 = 1, @[Tag] to y : Int32 = 2) : Nil forall T\n  end\nend')" ] \
+   && macro_rewritten_port; then
+  echo "  compile_macro_rewritten: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_rewritten.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_rewritten diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped macro_argument_dropped "$REPO/bench/fixtures/compile_macro_argument_dropped" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_macro_argument_dropped.txt")" = "$(printf 'Item.count\nItem.new(4)\nnone\nItem.count\n3')" ] \
    && macro_argument_dropped_port; then
   echo "  compile_macro_argument_dropped: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_argument_dropped.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_argument_dropped diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_parameters "$REPO/bench/fixtures/compile_macro_parameters" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_parameters.txt")" = "$(printf 'Point\n2\nPoint\nUInt8\nArray(Int32)\nChar\n["Int32Int32", "Int32Int32"]\nBoolBool\nInt32\nString\n3')" ] \
+   && macro_parameters_port; then
+  echo "  compile_macro_parameters: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_parameters.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_parameters diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped hooked_macro_bodies "$REPO/bench/fixtures/compile_hooked_macro_bodies" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_hooked_macro_bodies.txt")" = "$(printf 'Made\na\nb\n3\n[]\n5\n1\n2')" ] \
+   && hooked_macro_bodies_port; then
+  echo "  compile_hooked_macro_bodies: identical stdout ($(tr -d '\r' < "$WORK/out_cr_hooked_macro_bodies.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_hooked_macro_bodies diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5790,11 +5933,81 @@ mutate_compiler_source "a defer of an inline site in an expansion covers that ex
   $'      pull_rest(node)\n      node.expressions =' \
   '      node.expressions =' \
   -- check_port_fn macro_defer_port
+mutate_compiler_source "a macro in an enum writes code" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '@program.macro_path_lookup(holder), body: body)' \
+  '@program.macro_path_lookup(holder))' \
+  -- check_port_fn enum_macro_members_port
+mutate_compiler_source "a class method of an extended generic module reads no parameter" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          match_owner = extended if extended' \
+  '          nil' \
+  -- check_port_fn extend_generic_port
+mutate_compiler_source "a module the program extends gives it no functions" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    meta = @current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass' \
+  '    meta = @current_type.metaclass' \
+  -- check_port_fn extend_generic_port
+mutate_compiler_source "a supertrait's parameter stays the trait's own" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      answer || arg\n' \
+  $'      arg\n' \
+  -- check_port_fn generic_supertraits_port
+mutate_compiler_source "a C struct's fields follow the ones it includes" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'        include_c_struct(type, field)\n        next' \
+  '        next' \
+  -- check_port_fn c_struct_bodies_port
+mutate_compiler_source "a nil constant has no value" \
+  "$REPO/src/compiler/lower/const.iyi" \
+  $'  return llvm_nil(low) if const.value.is_a?(NilLiteral)\n' \
+  '' \
+  -- check_port_fn nil_constants_port
+mutate_compiler_source "an alias of a trait is no trait" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    trait_type = @program.remove_alias(@program.lookup_type_node(node.trait, @current_type))' \
+  '    trait_type = @program.lookup_type_node(node.trait, @current_type)' \
+  -- check_port_fn alias_reopened_port
+mutate_compiler_source "a macro's argument written {{ }} is handed over unread" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    elsif node.is_a?(MacroExpression) && node.output' \
+  '    elsif false && node.is_a?(MacroExpression) && node.output' \
+  -- check_port_fn macro_type_facts_port
+mutate_compiler_source "a constant's written type is not read" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        inner.hold_const_to_declared(c)\n' \
+  '' \
+  -- check_port_fn typed_constants_port
+mutate_compiler_source "a def's forall is not written" \
+  "$REPO/src/compiler/syntax/ast.iyi" \
+  $'      sb << " forall " << free_vars.join(", ")\n' \
+  $'      nil\n' \
+  -- check_port_fn macro_rewritten_port
+mutate_compiler_source "a {% unless %} is written as an if" \
+  "$REPO/src/compiler/syntax/ast.iyi" \
+  $'      if current.is_unless\n' \
+  $'      if false\n' \
+  -- check_port_fn macro_rewritten_port
 mutate_compiler_source "an argument a macro does not write is taken for a typed one" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return false unless (answered = type_of?(node)) && answered.nil_type?' \
   '    return false unless (answered = child_type(node)) && answered.nil_type?' \
   -- check_port_fn macro_argument_dropped_port
+mutate_compiler_source "a def of a generic module reads the parameters of its receiver" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    MacroBindings.of(defining_body_instance(@scope) || @scope, free, written)' \
+  '    MacroBindings.of(@scope, free, written)' \
+  -- check_port_fn macro_parameters_port
+mutate_compiler_source "a macro called in a generic type knows no parameters" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'inside_type: call_in_type, bindings: bindings)' \
+  'inside_type: call_in_type)' \
+  -- check_port_fn macro_parameters_port
+mutate_compiler_source "a body that is one macro site loses what a hook writes" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    entry.body = lone_site ? Expressions.new(before + body.as(Expressions).expressions + after) : wrapped' \
+  '    entry.body = wrapped' \
+  -- check_port_fn hooked_macro_bodies_port
 mutate_compiler_source "a kind of node above a node's own class has no nodes" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '    when "BinaryOp"        then class_of?("BinaryOp And Or", class_name)' \
@@ -6262,12 +6475,8 @@ mutate_compiler_source "a macro reads whether a written path is global" \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro variable is followed by its expressions" \
   "$REPO/src/compiler/syntax/parser.iyi" \
-  '        if advance_to_lcurly?
-          macro_var_exps = parse_macro_var_exps
-' \
-  '        if false && advance_to_lcurly?
-          macro_var_exps = parse_macro_var_exps
-' \
+  $'        if advance_to_lcurly?\n          # Hosted looks past' \
+  $'        if false && advance_to_lcurly?\n          # Hosted looks past' \
   -- check_port_fn macro_var_exps_port
 mutate_compiler_source "a global path reads the old package spelling" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -6485,8 +6694,8 @@ mutate_compiler_source "a reopened method keeps its earlier definition" \
 TOP_LEVEL_SRC="$REPO/src/compiler/semantic/top_level.iyi"
 mutate_compiler_source "a declaration in a block, a branch or a value is accepted" \
   "$TOP_LEVEL_SRC" \
-  $'    if @in_expression > 0\n      if what = TopLevelVisitor.declaration_name(node)' \
-  $'    if false\n      if what = TopLevelVisitor.declaration_name(node)' \
+  '      raise_at(node, what) if what && !typed_constant' \
+  '      nil' \
   -- check_dynamic_declarations
 mutate_compiler_source "a macro's expansion is read inside the call that wrote it" \
   "$TOP_LEVEL_SRC" \
@@ -6727,8 +6936,8 @@ mutate_compiler_source "an enum already declared takes a new member" \
 # A macro that writes members is a reopening's refusal too, and a reopening's base type is the enum's own.
 mutate_compiler_source "an enum already declared takes the members a macro writes" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          if piece.is_a?(Path) || (piece.is_a?(Assign) && piece.as(Assign).target.is_a?(Path))' \
-  '          if false' \
+  '        raise("can'"'"'t reopen enum and add more constants to it") if existed' \
+  '        raise("can'"'"'t reopen enum and add more constants to it") if false' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_reopen_macro.iyi"
 mutate_compiler_source "an enum reopened takes another base type" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

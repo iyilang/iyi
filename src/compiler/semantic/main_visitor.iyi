@@ -2079,6 +2079,8 @@ pub class MainVisitor < TypeNodeHost
     if cd = @current_def
       if defining = @program.def_owner(cd)
         if defining.is_a?(GenericModuleType)
+          extended = ArgRestriction.extended_instance(owner.as(Type), defining)
+          return extended.as(GenericModuleInstanceType) if extended.is_a?(GenericModuleInstanceType)
           return included_module_instance(owner.as(Type), defining, Set(UInt64).new)
         end
       end
@@ -3761,6 +3763,13 @@ pub class MainVisitor < TypeNodeHost
     refuse(node, "read before assignment to local variable '#{node.name}'")
   end
 
+  # Why a def of *type* has no instance variables (hosted Type#lookup_instance_var, types.cr:803-815); nil when it has.
+  private def holds_no_ivars?(type : Type?) : String?
+    return "can't use instance variables inside enums (at enum #{type})" if type.is_a?(EnumType)
+    return nil unless type.is_a?(NonGenericClassType) && type.struct? && type.instance_vars.empty? && !type.macro_class?
+    "can't use instance variables inside primitive types (at #{type})"
+  end
+
   def visit(node : InstanceVar) : Bool
     if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
       return refuse(node, "can't use instance variables at the top level")
@@ -3779,6 +3788,9 @@ pub class MainVisitor < TypeNodeHost
     # A def written at the top level has no instance variables of its own (hosted lookup_instance_var: no scope).
     if target_type.is_a?(SemanticProgram)
       return refuse(node, "can't use instance variables at the top level")
+    end
+    if message = holds_no_ivars?(target_type)
+      return refuse(node, message)
     end
     if target_type.is_a?(ModuleType)
       if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
@@ -4715,6 +4727,9 @@ pub class MainVisitor < TypeNodeHost
       if target_type.is_a?(SemanticProgram)
         return refuse(node, "can't use instance variables at the top level")
       end
+      if message = holds_no_ivars?(target_type)
+        return refuse(ivar_node, message)
+      end
       if target_type.is_a?(ModuleType)
         mod_type = target_type.as(ModuleType)
         # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
@@ -5256,6 +5271,11 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : TypeDeclaration) : Bool
     statements = @statements
     statement_index = @statement_index
+    # A constant declared in a def assigns none (hosted visit(TypeDeclaration)).
+    if @current_def && node.var.is_a?(Path)
+      set_type(node, @program.nil_type)
+      return false
+    end
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
     type_node_system(@program)
@@ -9222,6 +9242,9 @@ pub class MainVisitor < TypeNodeHost
         if owner.is_a?(MetaclassType)
           instance = owner.as(MetaclassType).instance_type
           match_owner = instance if instance.is_a?(GenericInstanceType)
+          # A class method of a generic module the class extends reads the module's own parameters.
+          extended = defining.is_a?(GenericModuleType) ? ArgRestriction.extended_instance(owner, defining) : nil
+          match_owner = extended if extended
         end
         attempt = CallMatch.attempt(type_node_system(@program), signature, definition, match_owner, defining, true, @self_restrictions[definition.node_id]?)
         @current_type = old_type

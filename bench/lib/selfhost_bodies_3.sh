@@ -1122,8 +1122,8 @@ body_prove prove_mutation "a block's statements are written one level deeper" "$
   node.to_s(sb)
   sb.indent = sb.indent + 1' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "a parenthesized sequence is written one statement per line" "$REPO/src/compiler/syntax/ast.iyi" \
-  '        sb.newline unless paren && i == @expressions.size - 1' \
-  '        sb << "; " unless paren && i == @expressions.size - 1' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+  '        sb.newline unless (paren || ends_no_line) && i == @expressions.size - 1' \
+  '        sb << "; " unless (paren || ends_no_line) && i == @expressions.size - 1' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "a proc literal is written with its return type" "$REPO/src/compiler/syntax/ast.iyi" \
   '    if rt = @def.return_type
       sb << " : "

@@ -8215,7 +8215,7 @@ if [ "$um_refusals" -eq 1 ]; then
     '    same_fun_type?(fun_return(program), other.fun_return(program), program)' '    true' \
     -- user_main_mutation refusal pipeline_fun_real_name || status=1
   prove_mutation "a fun is written with its real name where that is its name" "$REPO/src/compiler/syntax/ast.iyi" \
-    '      sb << " = " << rn unless rn == @name' '      sb << " = " << rn' \
+    '      sb << " = " << quote_for_named_argument(rn) unless rn == @name' '      sb << " = " << quote_for_named_argument(rn)' \
     -- user_main_mutation refusal pipeline_user_main_signature || status=1
   prove_mutation "the refusal names the earlier fun's file as written, not expanded" "$TOP_LEVEL_SRC" \
     '        where = "#{TopLevelVisitor.host_spelling(TopLevelVisitor.expanded_source(loc.filename))}:' '        where = "#{loc.filename}:' \

@@ -1250,8 +1250,8 @@ prove_mutation "a positional ldflags argument of a link annotation is refused" "
   -- check_link_annotations_diverge src/compiler/semantic/top_level.iyi "^wrong number of link arguments \(given 2, expected 1\.\.4\)\$" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a lib records only its first link annotation" "$MUT_SEM" \
-  "      if ann.path.names.last == \"Link\"" \
-  "      if ann.path.names.last == \"Link\" && lib_type.link_annotations.empty?" \
+  "          lib_type.link_annotations << link" \
+  "          lib_type.link_annotations << link if lib_type.link_annotations.empty?" \
   -- check_link_annotations_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an unresolvable written type raises once the type system is installed, even in total mode" "$MUT_TS" \
@@ -1373,19 +1373,14 @@ prove_mutation "only the last annotation is read for a primitive" "$MUT_SEM" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 if [ "$flag_bad" -eq 0 ]; then
   prove_mutation "an enum body's macro condition ignores the build's defines" "$MUT_SEM" \
-    '      return flags.includes?(name)' \
-    '      return !flags.includes?(name)' \
+    '@file || "", false, @program.normalizer, @program.top_level_locals, nil, holder.macro_name_facts' \
+    '@file || "", false, NormalizerProgram.new, @program.top_level_locals, nil, holder.macro_name_facts' \
     -- check_define_flags_diverge || status=1
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 else
   echo "  NOT RUN: the define fixture does not agree with the oracle"
   status=1
 fi
-prove_mutation "enum host flags select the wrong platform branch" "$MUT_SEM" \
-  '    MacroTargetFlags.for_triple(MacroTargetFlags.compile_time_triple, [] of String).includes?(name)' \
-  '    !MacroTargetFlags.for_triple(MacroTargetFlags.compile_time_triple, [] of String).includes?(name)' \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "enum value loses its base integer result" "$MUT_SEM" \
   '    program.record_primitive_return_type(value_def, @base_type)' \
   '    program.record_primitive_return_type(value_def, self)' \

@@ -1,0 +1,33 @@
+# A C struct that includes another has its fields first, and a macro in the body of one writes fields.
+@[Unsafe("reads C structs")]
+module main
+
+lib LibShapes
+  struct Header
+    tag : UInt8
+    size : Int32
+  end
+
+  struct Shape
+    include Header
+    {% for name in %w(width height) %}
+      {{ name.id }} : Int16
+    {% end %}
+  end
+
+  union Either
+    {% if true %}
+      whole : Int32
+      part : Float32
+    {% end %}
+  end
+end
+
+shape = LibShapes::Shape.new
+shape.size = 7
+shape.height = 9_i16
+puts shape.size, shape.height, shape.tag
+puts sizeof(LibShapes::Shape), offsetof(LibShapes::Shape, @size), offsetof(LibShapes::Shape, @height)
+either = LibShapes::Either.new
+either.part = 1.5_f32
+puts either.whole, sizeof(LibShapes::Either)

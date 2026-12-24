@@ -436,7 +436,7 @@ prove_mutation 'a site names no def for @def' "$REPO/src/compiler/semantic/inlin
   if f = report.failure
     return f' -- check_site_mutation names_args 'unproven:holds macro code' m-site-def || exit 1
 prove_mutation 'a macro call names no def for @def' "$REPO/src/compiler/macros/engine.iyi" \
-  '    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def)' '    rep = report(a_macro, call, path_lookup, scope_name, facts)' -- check_site_mutation names_call_args 'unproven:holds macro code' m-call-def || exit 1
+  '    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def, bindings)' '    rep = report(a_macro, call, path_lookup, scope_name, facts, nil, bindings)' -- check_site_mutation names_call_args 'unproven:holds macro code' m-call-def || exit 1
 prove_mutation "an Arg's name is its inside spelling" "$REPO/src/compiler/macros/nodes.iyi" \
   '      when "name"          then MacroId.new(node.external_name)' '      when "name"          then MacroId.new(node.name)' -- check_site_mutation ext_arg_name pooled m-arg-name || exit 1
 prove_mutation "an Arg's internal_name is its outside spelling" "$REPO/src/compiler/macros/nodes.iyi" \

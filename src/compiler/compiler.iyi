@@ -10,6 +10,7 @@
 
 module compiler/compiler
 
+import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
@@ -930,6 +931,7 @@ pub class Compiler
     prog.normalizer.host_flags = loader.macro_engine.host_flags_now
     host_flags = prog.normalizer.host_flags
     resolved.each do |mod_info|
+      CompileStop.check
       ast = prog.normalizer.normalize(mod_info.ast)
       # A file that is one inline macro site parses to that site alone. The declarations pass splices a site in
       # place only among an Expressions' children, so wrap it: the unit's tree then holds the expansion the pass

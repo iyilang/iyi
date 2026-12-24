@@ -1,5 +1,6 @@
 module compiler/semantic/top_level
 
+import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText}
 import compiler/foundation/location::{Location}
@@ -8700,6 +8701,7 @@ pub class TopLevelVisitor < Visitor
     if @program.loaded_files.includes?(file)
       return @program.loaded_units[file]?
     end
+    CompileStop.check
     @program.loaded_files.add(file)
     if here = @file
       @program.load_order.loaded(file, here.as(String), at, nth)

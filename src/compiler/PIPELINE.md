@@ -235,10 +235,10 @@ can show it.
 ```text
 table: hello defs-reached=980 defs-typed-clean=980 root-refusals=0 refusal-sites=0
 table: hello defs-lowered-clean=801 defs-probed=801 lowering-refusal-sites=0
-table: parse defs-reached=5885 defs-typed-clean=5885 root-refusals=0 refusal-sites=0
-table: parse defs-lowered-clean=5075 defs-probed=5075 lowering-refusal-sites=0
-table: compile_native defs-reached=57981 defs-typed-clean=57981 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=52457 defs-probed=52485 lowering-refusal-sites=29
+table: parse defs-reached=5886 defs-typed-clean=5886 root-refusals=0 refusal-sites=0
+table: parse defs-lowered-clean=5077 defs-probed=5077 lowering-refusal-sites=0
+table: compile_native defs-reached=58116 defs-typed-clean=58116 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=52583 defs-probed=52611 lowering-refusal-sites=29
 table: compile_native lowering 29 owner=unassigned reason=not ported: variable 'first_unrecognised' is captured by a proc literal or captured block and assigned again; hosted types every read of it as (String | Nil), the port typed one as Nil (hosted check_mutably_closured) example=Compiler::Command::Driver::CommandDriver#run
 table: compile_native origin 5 owner=unassigned reason=*Compiler::Command::Driver::CommandDriver#create_compiler:no_codegen:cursor_command<String, Bool, Bool>:Compiler::Command::Driver::CompilerOptions | not ported: variable 'first_unrecognised' is captured by a proc literal or captured block and assigned again; hosted types every read of it as (String | Nil), the port typed one as Nil (hosted check_mutably_closured) example=Compiler::Command::Driver::CommandDriver#tool
 table: compile_native origin 4 owner=unassigned reason=*Compiler::Command::Driver::CommandDriver#create_compiler<String>:Compiler::Command::Driver::CompilerOptions | not ported: variable 'first_unrecognised' is captured by a proc literal or captured block and assigned again; hosted types every read of it as (String | Nil), the port typed one as Nil (hosted check_mutably_closured) example=Compiler::Command::Driver::CommandDriver#run

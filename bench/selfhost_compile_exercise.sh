@@ -1285,8 +1285,10 @@ free_union_virtual_port() {
 }
 # What the typing rules of main_visitor.cr, call.cr, restrictions.cr and type_guess_visitor.cr say of ordinary programs, each
 # fixture a page of them: constants with a written type, restrictions met part by part, procs whose result is dropped, the
-# overloads a literal or an argument chooses, and the block parameters an alias or a splat types.
-TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation"
+# overloads a literal or an argument chooses, the block parameters an alias or a splat types, a variable a proc widens, numbers as
+# type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
+# the parent's overload a `super` runs, and the names a required file imports.
+TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -3116,6 +3118,11 @@ refusal_parity "enum with an alias of a namespaced Int32 as its base type" bench
 # and another class for the `self` of a generic module's def.
 refusal_parity "a proc of a subclass's result" bench/fixtures/compile_proc_covariant_refused.iyi
 refusal_parity "a visibility modifier before a call that is no macro's" bench/fixtures/compile_call_modifier_refused.iyi
+refusal_parity "self in a generic class's instance variable value" bench/fixtures/compile_generic_self_refused.iyi
+refusal_parity "a free variable only the return type names" bench/fixtures/compile_unbound_return_refused.iyi
+refusal_parity "a block's parameter written _" bench/fixtures/compile_block_underscore_refused.iyi
+refusal_parity "too many type arguments in a restriction" bench/fixtures/compile_argument_count_refused.iyi
+refusal_parity "a name only a file a module requires imported" bench/fixtures/compile_required_import_refused.iyi
 refusal_parity "an instance variable assigned a parameter the initialize assigned" bench/fixtures/compile_param_reassigned_refused.iyi
 refusal_parity "a new on a class value whose subclass a module gives its initialize" bench/fixtures/compile_module_initialize_refused.iyi
 refusal_parity "a variable of a root type" bench/fixtures/compile_root_variable_refused.iyi
@@ -3605,6 +3612,21 @@ check_refusal() {
     compile_call_modifier_refused.iyi)
       expected="can't apply visibility modifier"
       ;;
+    compile_generic_self_refused.iyi)
+      expected="there's no self in this scope"
+      ;;
+    compile_unbound_return_refused.iyi)
+      expected="undefined constant V"
+      ;;
+    compile_block_underscore_refused.iyi)
+      expected="can't use underscore as generic type argument"
+      ;;
+    compile_argument_count_refused.iyi)
+      expected="wrong number of type vars for Box(T) (given 2, expected 1)"
+      ;;
+    compile_required_import_refused.iyi)
+      expected="\`CompileRequiredImportRefused::Inventory\` is not imported here — it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with \`pub import\` (SPEC.md R-1)"
+      ;;
     compile_root_variable_refused.iyi)
       expected="can't use Object as the type of a variable yet, use a more specific type"
       ;;
@@ -3970,6 +3992,11 @@ clean_must_pass "enum with an alias of a String as its base type refusal" check_
 clean_must_pass "enum with an alias of a namespaced Int32 as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
 clean_must_pass "a visibility modifier before a call refusal" check_refusal "$REPO/bench/fixtures/compile_call_modifier_refused.iyi" --prelude
 clean_must_pass "a proc of a subclass's result refusal" check_refusal "$REPO/bench/fixtures/compile_proc_covariant_refused.iyi" --prelude
+clean_must_pass "self in a generic class's instance variable value refusal" check_refusal "$REPO/bench/fixtures/compile_generic_self_refused.iyi" --prelude
+clean_must_pass "a block's parameter written _ refusal" check_refusal "$REPO/bench/fixtures/compile_block_underscore_refused.iyi" --prelude
+clean_must_pass "a free variable only the return type names refusal" check_refusal "$REPO/bench/fixtures/compile_unbound_return_refused.iyi" --prelude
+clean_must_pass "too many type arguments in a restriction refusal" check_refusal "$REPO/bench/fixtures/compile_argument_count_refused.iyi" --prelude
+clean_must_pass "a name only a file a module requires imported refusal" check_refusal "$REPO/bench/fixtures/compile_required_import_refused.iyi" --prelude
 clean_must_pass "a new on a class value whose subclass a module gives its initialize refusal" check_refusal "$REPO/bench/fixtures/compile_module_initialize_refused.iyi" --prelude
 clean_must_pass "a variable of a root type refusal" check_refusal "$REPO/bench/fixtures/compile_root_variable_refused.iyi" --prelude
 clean_must_pass "a splat's member of another number type refusal" check_refusal "$REPO/bench/fixtures/compile_splat_literal_refused.iyi" --prelude
@@ -7117,6 +7144,93 @@ mutate_compiler_source "a proc implements only a proc type of its own result" \
     end
     false && @return_type.is_a?(NoReturnType) &&' \
   -- check_port_fn typing_port proc_results
+mutate_compiler_source "a variable a def read before it was given a wider proc keeps its type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    widen_field(var) if !var.read && !ClosuredHints.active.fields.empty?' \
+  '    widen_field(var) if false' \
+  -- check_port_fn typing_port widened_fields
+mutate_compiler_source "a constant as a type argument is the type of its value" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '    number = lookup.number_argument(visitor.current_type, arg) unless visitor.child_type(arg).is_a?(NumberValueType)' \
+  '    number = arg.is_a?(NumberLiteral) ? arg : nil' \
+  -- check_port_fn typing_port number_arguments
+mutate_compiler_source "every number among an instance's arguments is met by any other" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    number == found.as(Type) ? RestrictResult.matched(number) : RestrictResult.no_match' \
+  '    RestrictResult.matched(number)' \
+  -- check_port_fn typing_port number_arguments
+mutate_compiler_source "an arrow with a _ in it takes no proc" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      arrow = found.is_a?(LookupError) ? alternative.as?(ProcNotation) : nil' \
+  '      arrow = false ? alternative.as?(ProcNotation) : nil' \
+  -- check_port_fn typing_port arrow_restrictions
+mutate_compiler_source "a written proc reads no free variable" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return ArgRestriction.lookup_proc_bound(ts, scope, node, owner, self_type, bound)' \
+  '      return ArgRestriction.lookup_bound(ts, scope, node, owner, self_type)' \
+  -- check_port_fn typing_port arrow_restrictions
+mutate_compiler_source "a prelude function a lib took the place of is still iyi's" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '        @typed_iyi_funs << global.real_name unless node.body.nil? || global.dead' \
+  '        @typed_iyi_funs << global.real_name unless node.body.nil?' \
+  -- check_port_fn typing_port lib_over_prelude
+mutate_compiler_source "a fun that returns Void must end in one" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        f.resolved_return = declared.is_a?(VoidType) ? nil_type : declared' \
+  '        f.resolved_return = declared' \
+  -- check_port_fn typing_port lib_over_prelude
+mutate_compiler_source "named tuples compared through an alias are each other's restriction whatever their entries" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          return false if at.nil? || !implements?(a.args[i], b.args[at])' \
+  '          return false if at.nil?' \
+  -- check_port_fn typing_port alias_order
+mutate_compiler_source "a generic class types its variables' values inside itself" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' || (@generic_initializer && @current_def.nil?)' \
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_generic_self_refused.iyi" --prelude
+mutate_compiler_source "a def whose return type names an unbound variable is no overload for the call" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '            if (output = definition.return_type) && FreeBindings.mentions?(output, [free_names[j]])' \
+  '            if false && (output = definition.return_type) && FreeBindings.mentions?(output, [free_names[j]])' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_unbound_return_refused.iyi" --prelude
+mutate_compiler_source "a block's parameter written _ takes any value" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            if input.is_a?(Underscore)
+              refuse(blk,' \
+  '            if false
+              refuse(blk,' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_block_underscore_refused.iyi" --prelude
+mutate_compiler_source "overloads are compared without counting their type arguments" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if name.is_a?(Path) && (base = path_type(name, owner)) && (message = owner.program.wrong_argument_count?(written, base))' \
+  '    if false && name.is_a?(Path) && (base = path_type(name, owner)) && (message = owner.program.wrong_argument_count?(written, base))' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_argument_count_refused.iyi" --prelude
+mutate_compiler_source "a super that dispatches on no argument takes the overloads as they are written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if name != "initialize" || candidates.any?' \
+  '      if false && candidates.any?' \
+  -- check_port_fn typing_port super_order
+mutate_compiler_source "a declared class variable forgets the members its reads were given" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      widen_field(mv) if mv.read' \
+  '' \
+  -- check_port_fn typing_port proc_results
+mutate_compiler_source "a required file's imports are its own names" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      found = imported_type_in(headerless_imports, name) || found' \
+  '' \
+  -- check_port_fn typing_port required_imports
+mutate_compiler_source "a required file's imports are not reached by the file that requires it" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    Compiler.share_required_edges(prog, resolved)' \
+  '' \
+  -- check_port_fn typing_port required_imports
+mutate_compiler_source "a name another file imported is every file's" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return nil if shared.nil? || shared.object_id != found.object_id' \
+  '      return nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_required_import_refused.iyi" --prelude
 mutate_compiler_source "the elements of a restricted splat bind no free variable" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '          if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \

@@ -3743,7 +3743,7 @@ pub class MainVisitor < TypeNodeHost
   # The sentence on a variable of *owner* that no declaration and no guess types, placed at the variable *node* reads or
   # assigns.
   def untyped_variable(node : ASTNode, kind : String, name : String, owner : Type) : String
-    ErrorSites.at(node, "can't infer the type of #{kind} '#{name}' of #{owner.to_s}", VariableTypeHint.new(kind, name, owner), name.size)
+    ErrorSites.at(node, "can't infer the type of #{kind} '#{name}' of #{owner.to_s}", VariableTypeHint.new(kind, name, owner), kind == "class variable" ? -1 : name.size)
   end
 
   # The refusal hosted gives when an instance variable that is not nilable is bound to Nil (bindings.cr, a frozen type).

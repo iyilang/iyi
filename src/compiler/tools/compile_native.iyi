@@ -245,7 +245,8 @@ module CompileNative
       refusal = compiler.refusal
       unless refusal.nil?
         if text = compiler.error_text
-          STDERR.puts text
+          STDERR.print text
+          STDERR.puts
           exit(1)
         end
         fail(refusal.as(String))

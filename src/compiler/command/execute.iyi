@@ -294,7 +294,9 @@ pub class CommandExecutor
     compiler.compile(opts.filenames[0])
     if refusal = compiler.refusal
       if text = compiler.error_text
-        STDERR.puts text
+        # A text that ends with an empty line keeps it.
+        STDERR.print text
+        STDERR.puts
         return 1
       end
       return fail(refusal)

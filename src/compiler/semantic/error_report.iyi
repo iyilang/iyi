@@ -343,10 +343,13 @@ pub class ErrorReport
     message
   end
 
-  # Hosted lookup_similar_instance_var_name: the nearest variable the type has.
+  # Hosted lookup_similar_instance_var_name and lookup_similar_class_variable_name: the nearest variable the type has.
   private def similar_variable(hint : VariableTypeHint) : String?
-    return nil unless hint.kind == "instance variable"
     owner = hint.owner.devirtualize
+    if hint.kind == "class variable"
+      return owner.is_a?(ModuleType) ? Levenshtein.find(hint.name, owner.as(ModuleType).class_vars.keys) : nil
+    end
+    return nil unless hint.kind == "instance variable"
     known = owner.is_a?(ModuleType) ? owner.as(ModuleType).all_instance_vars : owner.all_instance_vars?
     known.nil? ? nil : Levenshtein.find(hint.name, known.keys.reject { |name| name == hint.name })
   end

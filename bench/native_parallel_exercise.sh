@@ -9,8 +9,8 @@
 #    8 and 24 threads, and 30 times in a row at 8.
 # 5. The first refusal in the module's order is the one told, and the verifier lists its errors in that order, at any
 #    number of threads.
-# 6. No thread writes to an object the module, the symbol table or the target's description reaches, and no class
-#    variable is in the code the threads run: with 2, that nothing is shared and written.
+# 6. No thread writes to an object the module, the symbol table or the target's description reaches. A class variable the
+#    threads reach is the compiler's to refuse (proved in 7): with 2, that nothing is shared and written.
 # 7. Mutation proofs.
 #
 #   bench/native_parallel_exercise.sh
@@ -192,8 +192,6 @@ unwritten_check() {
   done
 }
 unwritten_check "$DRV" || fail "a shared object was written"
-class_variables=$(grep -rnE '^[[:space:]]*[^#"]*@@[a-z]' src/compiler/native src/compiler/ir --include='*.iyi' | grep -v 'src/compiler/ir/opt/' || true)
-[ -z "$class_variables" ] || fail "a class variable in the code the threads run: $class_variables"
 
 echo "== 7. mutation proofs"
 MUTANT="$WORK/mutant$EXE"
@@ -212,6 +210,16 @@ proof "a function with jump tables is encoded before the tables have symbols" "$
   'if made.is_a?(MFunction) && made.jump_tables.empty? # tables-need-symbols' 'if made.is_a?(MFunction)' -- mutant_check object_check "$MUTANT" 1
 proof "the threads share the module's own layout and keep in it what they find" "$DRIVER" \
   '{ @mod.layout.fresh } # a-layout-a-thread' '{ @mod.layout }' -- mutant_check unwritten_check "$MUTANT"
+# The compiler refuses a program whose threads reach a class variable that is not safe to share, so no gate looks for one.
+class_variable_refused() {
+  build_driver "$MUTANT" && return 0
+  grep -q 'reaches `@@met : Array(Int32)` (not Share) through' "$MUTANT.log" && return 1
+  cat "$MUTANT.log"
+  return 2
+}
+proof "the threads keep what they met in a class variable" "$DRIVER" \
+  $'  def run(step : Int32, worker : Int32) : Nil\n    pace_collector' \
+  $'  @@met = [] of Int32\n\n  def run(step : Int32, worker : Int32) : Nil\n    @@met << step\n    pace_collector' -- class_variable_refused
 proof "the next step is read and written in two moves" "$PARALLEL" \
   '    @next.add(1)' $'    step = @next.get\n    @next.set(step + 1)\n    step' -- mutant_check steps_check "$MUTANT"
 proof "the last step is left out" "$PARALLEL" \

@@ -2325,6 +2325,8 @@ abstract class Iyi::SemanticVisitor < Iyi::Visitor
 
   def validate_annotation(annotation_type, ann)
     case annotation_type
+    when @program.must_use_annotation
+      ann.raise "MustUse takes no arguments" unless ann.args.empty? && ann.named_args.nil?
     when @program.deprecated_annotation
       # Check whether a DeprecatedAnnotation can be built.
       # There is no need to store it, but enforcing

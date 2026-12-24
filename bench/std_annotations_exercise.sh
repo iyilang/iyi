@@ -164,6 +164,8 @@ refuses() { # refuses <label> <name> <phrase> <code_snippet> [<@[Unsafe] mark, f
   printf '  %s: refused with "%s"\n' "$label" "$phrase"
 }
 
+refuses "MustUse arguments" bad_use "MustUse takes no arguments" \
+  $'import std/annotations::{MustUse}\n@[MustUse(1)]\ndef answer : Int32\n  42\nend'
 refuses "non-string Deprecated message" bad_dep "first argument must be a String" \
   $'@[Deprecated(123)]\ndef bad_dep\nend'
 refuses "non-string Experimental message" bad_exp "first argument must be a String" \
@@ -209,6 +211,30 @@ elif ! grep -q "Warning: Deprecated" "$WORK/dep_warn.build.log"; then
   status=1
 else
   echo "  calling a @[Deprecated] method warns"
+fi
+
+printf '%s\n' \
+  'module required_result' \
+  'import std/annotations::{MustUse}' \
+  '@[MustUse]' \
+  'def answer : Int32' \
+  '  42' \
+  'end' \
+  'def forward : Int32' \
+  '  answer' \
+  'end' \
+  'value = answer' \
+  'puts value + forward' \
+  'puts answer' > "$WORK/required_result.iyi"
+if ! "$IYI" check --error-on-warnings "$WORK/required_result.iyi"; then
+  echo "  using or returning a required result should not warn"
+  status=1
+fi
+printf 'answer\nputs 1\nanswer\n' >> "$WORK/required_result.iyi"
+if "$IYI" check --error-on-warnings "$WORK/required_result.iyi" > "$WORK/required.log" 2>&1 ||
+   [ "$(grep -c 'Warning: Return value of .*answer must be used' "$WORK/required.log")" -ne 2 ]; then
+  cat "$WORK/required.log"
+  status=1
 fi
 
 echo

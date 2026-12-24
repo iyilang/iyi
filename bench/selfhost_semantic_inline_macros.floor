@@ -136,7 +136,7 @@ src/compiler/ir/opt/switch.iyi 28
 src/compiler/ir/parser.iyi 140
 src/compiler/ir/printer.iyi 50
 src/compiler/ir/types.iyi 85
-src/compiler/ir/values.iyi 36
+src/compiler/ir/values.iyi 37
 src/compiler/ir/verifier.iyi 60
 src/compiler/llvm.iyi 0
 src/compiler/llvm/builder.iyi 0
@@ -152,7 +152,7 @@ src/compiler/loader.iyi 223
 src/compiler/lower/abi/aarch64.iyi 4
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 15
-src/compiler/lower/call.iyi 96
+src/compiler/lower/call.iyi 97
 src/compiler/lower/cast.iyi 54
 # file shrank: the file holds 32 declarations and every one agrees; this row was 36 while the file held more
 src/compiler/lower/class_var.iyi 40
@@ -168,7 +168,7 @@ src/compiler/lower/globals.iyi 55
 # file shrank: the file holds 5 declarations and every one agrees; this row was 6 while the file held more
 src/compiler/lower/headed.iyi 5
 # file shrank: the file holds 53 declarations and every one agrees; this row was 54 while the file held more
-src/compiler/lower/helpers.iyi 60
+src/compiler/lower/helpers.iyi 62
 src/compiler/lower/instance_var.iyi 21
 src/compiler/lower/layouts.iyi 19
 src/compiler/lower/locals.iyi 14
@@ -179,7 +179,7 @@ src/compiler/lower/pending.iyi 4
 src/compiler/lower/phi.iyi 18
 src/compiler/lower/preempt.iyi 49
 # file shrank: the file holds 94 declarations and every one agrees; this row was 95 while the file held more
-src/compiler/lower/primitives.iyi 105
+src/compiler/lower/primitives.iyi 106
 # file shrank: the file holds 15 declarations and every one agrees; this row was 16 while the file held more
 src/compiler/lower/proc.iyi 15
 src/compiler/lower/program.iyi 56
@@ -195,7 +195,7 @@ src/compiler/macros/collections.iyi 17
 src/compiler/macros/confinement.iyi 29
 src/compiler/macros/coverage.iyi 19
 src/compiler/macros/engine.iyi 62
-src/compiler/macros/interpreter.iyi 156
+src/compiler/macros/interpreter.iyi 161
 src/compiler/macros/interpreter.iyi@windows 148
 src/compiler/macros/macro_parser.iyi 31
 # file shrank: the file holds 50 declarations and every one agrees; this row was 54 while the file held more
@@ -208,7 +208,7 @@ src/compiler/macros/strings.iyi 31
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
 src/compiler/macros/trace.iyi 7
-src/compiler/macros/type_facts.iyi 101
+src/compiler/macros/type_facts.iyi 120
 src/compiler/mod/cache.iyi 12
 src/compiler/mod/fetcher.iyi 32
 src/compiler/mod/installer.iyi 16
@@ -313,22 +313,22 @@ src/compiler/semantic/instance_vars.iyi 201
 src/compiler/semantic/late_instances.iyi 27
 src/compiler/semantic/lib_call.iyi 44
 src/compiler/semantic/lib_checks.iyi 10
-src/compiler/semantic/literal_expander.iyi 74
+src/compiler/semantic/literal_expander.iyi 82
 src/compiler/semantic/local_table.iyi 30
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 32
 src/compiler/semantic/main_visitor.iyi 1231
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
-src/compiler/semantic/match.iyi 112
+src/compiler/semantic/match.iyi 113
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
 src/compiler/semantic/math_interpreter.iyi 64
 src/compiler/semantic/method_lookup.iyi 35
 # file shrank: the file holds 18 declarations and every one agrees; this row was 20 while the file held more
 src/compiler/semantic/new.iyi 18
-src/compiler/semantic/normalizer.iyi 75
+src/compiler/semantic/normalizer.iyi 78
 src/compiler/semantic/owner_trace.iyi 39
 src/compiler/semantic/recursive_struct_checker.iyi 15
-src/compiler/semantic/restrictions.iyi 67
+src/compiler/semantic/restrictions.iyi 71
 # file shrank: the file holds 51 declarations and every one agrees; this row was 61 while the file held more
 src/compiler/semantic/share.iyi 54
 src/compiler/semantic/share_boundary.iyi 22
@@ -381,7 +381,7 @@ src/compiler/types.iyi 1
 src/compiler/types/filtering.iyi 7
 src/compiler/types/filters.iyi 14
 src/compiler/types/indirection.iyi 9
-src/compiler/types/instances.iyi 15
+src/compiler/types/instances.iyi 16
 src/compiler/types/intersect.iyi 21
 src/compiler/types/lookup.iyi 46
 src/compiler/types/merge.iyi 24

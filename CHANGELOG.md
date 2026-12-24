@@ -2702,6 +2702,12 @@
 
 ### Fixed
 
+- **The self-hosted compiler types a def that keeps its block once when it
+  calls itself with other blocks.** `def step(n, &rest : Int32 -> Bool)`
+  that calls `step(n - 1) { ... }` in its body was refused with
+  "instantiation depth exceeded", and a backtracking matcher written that
+  way kept the compiler busy without an end.
+
 - **The self-hosted compiler takes a tuple apart for a block whose def
   answers what the block does.** `pairs.map { |k, v| v }` on an array of
   tuples was refused with "read before assignment to local variable 'v'",

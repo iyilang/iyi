@@ -826,6 +826,10 @@ abstract_generic_port() {
 block_tuple_port() {
   prelude_port block_tuple "$REPO/bench/fixtures/compile_block_tuple" main.iyi
 }
+# A def that keeps its block and calls itself with another one is one typed def.
+block_recursion_port() {
+  prelude_port block_recursion "$REPO/bench/fixtures/compile_block_recursion" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1589,6 +1593,15 @@ if prelude_shipped block_tuple "$REPO/bench/fixtures/compile_block_tuple" main.i
   echo "  compile_block_tuple: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_tuple.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_tuple diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_recursion "$REPO/bench/fixtures/compile_block_recursion" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_recursion.txt")" = "$(printf 'true\n2\ntrue\n50')" ] \
+   && block_recursion_port; then
+  echo "  compile_block_recursion: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_recursion.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_recursion diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4284,6 +4297,12 @@ mutate_compiler_source "a tuple reaches the first of a block's parameters whole"
   '    if inputs.size == 1 && blk.args.size > 1 && (lone = inputs[0]).is_a?(TupleInstanceType)' \
   '    if false && (lone = inputs[0]).is_a?(TupleInstanceType)' \
   -- check_port_fn block_tuple_port
+# Hosted DefInstanceKey holds a captured block's type, not the block.
+mutate_compiler_source "a def that calls itself with another block is typed anew each time" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      literal_type = (literal = blk.fun_literal) && target_def.uses_block_arg? ? child_type(literal) : nil' \
+  '      literal_type : Type? = nil' \
+  -- check_port_fn block_recursion_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

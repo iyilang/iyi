@@ -9206,7 +9206,14 @@ pub class MainVisitor < TypeNodeHost
     end
     key = key + "|redefines=#{redefined}" if redefined > 0
     if blk = block
-      key = key + block_key(target_def, blk, call_node)
+      # A captured block is typed by now, and its def reads nothing of it but the proc it becomes: a def that calls
+      # itself with another block of that type is the one being typed (hosted DefInstanceKey's block type).
+      literal_type = (literal = blk.fun_literal) && target_def.uses_block_arg? ? child_type(literal) : nil
+      if literal_type.is_a?(ProcInstanceType)
+        key = key + proc_key(literal_type)
+      else
+        key = key + block_key(target_def, blk, call_node)
+      end
     end
     key
   end
@@ -9272,16 +9279,7 @@ pub class MainVisitor < TypeNodeHost
           if literal = block.fun_literal
             if literal.node_id == forwarded.node_id
               if proc_type = child_type(forwarded)
-                if proc_type.is_a?(ProcInstanceType)
-                  parts = [] of String
-                  proc_type.as(ProcInstanceType).arg_types.each do |arg_type|
-                    text = arg_type.full_name
-                    parts << "#{text.bytesize}:#{text}"
-                  end
-                  text = proc_type.as(ProcInstanceType).return_type.full_name
-                  parts << "#{text.bytesize}:#{text}"
-                  return "&proc(" + parts.join(",") + ")"
-                end
+                return proc_key(proc_type) if proc_type.is_a?(ProcInstanceType)
               end
             end
           end
@@ -9292,6 +9290,17 @@ pub class MainVisitor < TypeNodeHost
       return "&#{block.node_id}@#{captured.generation}" if captured.generation > 0
     end
     "&#{block.node_id}"
+  end
+
+  def proc_key(type : ProcInstanceType) : String
+    parts = [] of String
+    type.arg_types.each do |arg_type|
+      text = arg_type.full_name
+      parts << "#{text.bytesize}:#{text}"
+    end
+    text = type.return_type.full_name
+    parts << "#{text.bytesize}:#{text}"
+    "&proc(" + parts.join(",") + ")"
   end
 
   def refresh_captured_block(block : Block?) : Nil

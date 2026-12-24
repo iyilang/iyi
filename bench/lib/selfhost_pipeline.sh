@@ -3564,7 +3564,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a hinted variable of a def typed for several argument lists takes one union for all of them" \
     "$REPO/src/compiler/semantic/closured_hints.iyi" \
     '    name = instance ? "#{group}|#{instance.object_id}" : group' '    name = group' -- \
-    closure_run_refusal_check pipeline_closure_defer_shared || status=1
+    closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
 else
   host_limited "selfhost_pipeline: the run checks of pipeline_closure_defer_shared need a host that runs the programs it builds"
 fi
@@ -4556,7 +4556,7 @@ prove_mutation "an unrestricted double splat assigned to an instance variable is
   '    if (double = node.double_splat) && (written = double.restriction)
 ' \
   '    if double = node.double_splat
-      written = double.restriction || Path.new("Nil")
+      written = double.restriction || DoubleSplat.new(Path.new("Nil"))
 ' -- \
   ivar_guess_refusals "pipeline_ivar_double_splat_refused:can't infer the type of instance variable '@opts' of K" || status=1
 prove_mutation "an instance variable written only in a loop of its initialize takes no Nil" "$REPO/src/compiler/semantic/main_visitor.iyi" \

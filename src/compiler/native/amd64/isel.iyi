@@ -40,7 +40,7 @@ import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
-import compiler/native/target::{TargetDesc, TlsForm, isa_amd64}
+import compiler/native/target::{TargetDesc, TlsForm, isa_amd64, undecided_routine}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
 import compiler/native/amd64/opcodes::{XOp, amd64_reg_name, store_imm_operand}
 import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g}
@@ -167,7 +167,7 @@ class X64Isel
   getter max_outgoing : Int64
   getter plan : EhPlan? # the function's exception funclets (amd64/win64_eh.iyi), when it has any
   property cur : MBlock
-  property cur_ir_name : String
+  property cur_ir : Block
   property cur_loc : DebugLoc? # the source place of the IR instruction being selected; its calls carry it
 
   def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @desc : TargetDesc, @layout : DataLayout)
@@ -197,7 +197,7 @@ class X64Isel
     @failure = nil
     @max_outgoing = 0_i64
     @cur = MBlock.new(0, "")
-    @cur_ir_name = ""
+    @cur_ir = @fn.blocks[0]
     @cur_loc = nil
     @sret_vreg = -1
     @iyi_result_vreg = -1
@@ -816,13 +816,13 @@ class X64Isel
       end
     end
     @cur = @mf.blocks[0]
-    @cur_ir_name = @fn.blocks[0].name
+    @cur_ir = @fn.blocks[0]
     plan_folds
     lower_params
     @fn.blocks.each_with_index do |b, at|
       next unless reachable[at]
       @cur = @mf.blocks[at]
-      @cur_ir_name = b.name
+      @cur_ir = b
       b.insts.each do |i|
         next if i.op == Op::Phi || is_const_op?(i.op)
         next if @deferred.has_key?(i)
@@ -1280,7 +1280,7 @@ class X64Isel
         k = k - 1
       end
       unless call
-        fail("an invoke in %#{@cur_ir_name} calls no function: only a call can unwind into a funclet") unless failed?
+        fail("an invoke in %#{@cur_ir.name} calls no function: only a call can unwind into a funclet") unless failed?
         return
       end
       call.eh_state = plan.invoke_state[i] # eh-invoke-state
@@ -2773,7 +2773,7 @@ class X64Isel
   # The MIR block a branch from `pred` to IR block `target` lands in. When the target has phi nodes the copies
   # go into the current block (an unconditional branch) or into a fresh edge block (a conditional branch, so a
   # copy never runs on the path that does not take the edge).
-  def edge_block(pred : String, target : Block, split : Bool) : Int32
+  def edge_block(pred : Block, target : Block, split : Bool) : Int32
     phis = phis_of(target)
     dest = @block_index[target]
     return dest if phis.empty?
@@ -2793,17 +2793,17 @@ class X64Isel
 
   # Every incoming value is copied to a fresh register before any phi is written, so a phi that reads another
   # phi of the same block reads its old value.
-  def copy_phis(pred : String, phis : Array(Inst)) : Nil
+  def copy_phis(pred : Block, phis : Array(Inst)) : Nil
     incoming = [] of Array(Int32)
     phis.each do |p|
       found = -1
       k = 0
       while k < p.targets.size
-        found = k if p.targets[k].name == pred
+        found = k if p.targets[k] == pred
         k = k + 1
       end
       if found < 0
-        fail("phi #{p.name} has no incoming value from #{pred}")
+        fail("phi #{p.name} has no incoming value from #{pred.name}")
         return
       end
       incoming << copy_all(materialize(p.args[found]))
@@ -2825,7 +2825,7 @@ class X64Isel
   end
 
   def emit_edge_branch(target : Block) : Nil
-    dest = edge_block(@cur_ir_name, target, false)
+    dest = edge_block(@cur_ir, target, false)
     emit(branch(dest))
   end
 
@@ -2834,8 +2834,8 @@ class X64Isel
       emit_edge_branch(i.targets[0]) # both ways lead to one block: no test
       return
     end
-    t_dest = edge_block(@cur_ir_name, i.targets[0], true)
-    f_dest = edge_block(@cur_ir_name, i.targets[1], true)
+    t_dest = edge_block(@cur_ir, i.targets[0], true)
+    f_dest = edge_block(@cur_ir, i.targets[1], true)
     cc = fused_condition(i.args[0])
     if cc >= 0
       branch_if(cc, t_dest)
@@ -3331,7 +3331,7 @@ class X64Isel
     end
     k = 0
     while k < i.cases.size
-      dest = edge_block(@cur_ir_name, i.targets[k + 1], true)
+      dest = edge_block(@cur_ir, i.targets[k + 1], true)
       compare_const(v, keys[k])
       branch_if(cc_e, dest)
       k = k + 1
@@ -3356,10 +3356,10 @@ class X64Isel
     dests = [] of Int32
     k = 0
     while k < keys.size
-      dests << edge_block(@cur_ir_name, i.targets[k + 1], true)
+      dests << edge_block(@cur_ir, i.targets[k + 1], true)
       k = k + 1
     end
-    fallback = edge_block(@cur_ir_name, i.targets[0], true)
+    fallback = edge_block(@cur_ir, i.targets[0], true)
     switch_tree_node(v, keys, order, dests, fallback, 0, order.size - 1)
   end
 
@@ -3395,7 +3395,7 @@ class X64Isel
   #   jmp  [base + index * 8]
   def lower_jump_table(i : Inst, plan : SwitchTable, keys : Array(Int64)) : Nil
     v = first_leaf(i.args[0])
-    default_dest = edge_block(@cur_ir_name, i.targets[0], true)
+    default_dest = edge_block(@cur_ir, i.targets[0], true)
     entries = [] of Int32
     filled = [] of Bool
     k = 0
@@ -3409,7 +3409,7 @@ class X64Isel
       slot = (keys[k] - plan.low).to_i32
       unless filled[slot]
         filled[slot] = true
-        entries[slot] = edge_block(@cur_ir_name, i.targets[k + 1], true)
+        entries[slot] = edge_block(@cur_ir, i.targets[k + 1], true)
       end
       k = k + 1
     end
@@ -3579,7 +3579,7 @@ class X64Isel
       return @mf
     end
     @cur = @mf.blocks[0]
-    @cur_ir_name = @fn.blocks[0].name
+    @cur_ir = @fn.blocks[0]
     @fn.blocks[0].insts.each do |i|
       next if i.op == Op::Unreachable || i.op == Op::Ret
       unless asm_call?(i)
@@ -4219,6 +4219,8 @@ class X64Isel
   # The memory routines can contain intrinsics themselves. Keep their bodies on the native helpers to avoid cycles.
   def memory_target(name : String, fallback : String) : String
     return fallback if @fn.name == "memcpy" || @fn.name == "memmove" || @fn.name == "memset"
+    undecided = undecided_routine(name)
+    return undecided if @syms.has_key?(undecided) # the-module-may-define-it-yet
     if target = @module_ref.function?(name)
       return name unless target.declaration?
     end

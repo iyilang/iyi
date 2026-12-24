@@ -40,7 +40,7 @@ import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, unique_global_name, describe_function, set_debug_location}
 import compiler/lower/instance_var::{self_by_pointer?}
 import compiler/lower/typer::{passed_by_value?}
-import compiler/lower/preempt::{preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
+import compiler/lower/preempt::{hand_over, preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/rendering::{TypeRenderer, symbol_text}
 import compiler/semantic/top_level::{GenericClassType, GenericModuleType, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type, VoidType}
@@ -365,6 +365,7 @@ def lower_target_def(low : Lowerer, target : Def, self_type : Type?, arg_types :
   if ret.is_a?(NoReturnType)
     fn.attrs << Attribute.new("noreturn", 0_u64, nil, nil)
   end
+  hand_over(low, fn)
   fn
 end
 
@@ -513,7 +514,7 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   describe_function(low, fn, target.name, target.location)
   set_debug_location(low, target)
   # Hosted fun.cr:489-492: a function that checks at its back-edges, for the recursion pass (preempt.iyi
-  # `mark_recursion`). Asking for the slow half names the word, as the hosted call does here.
+  # `recursive_functions`). Asking for the slow half names the word, as the hosted call does here.
   if low.current_context.iyi_preempt && !preempt_fun(low).nil?
     low.preempt_funs << fn.name
   end

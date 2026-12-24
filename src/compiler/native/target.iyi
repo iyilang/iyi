@@ -336,3 +336,14 @@ pub def invert_branch(isa : Int32, inst : MInst) : Bool
   end
   false
 end
+
+# The memory routine *name* of the C library where the symbol table has this entry: the module's own if it defines one, else
+# the native helper, which is known only once the module is whole (native/driver StreamSymbols).
+pub def undecided_routine(name : String) : String
+  case name
+  when "memcpy"  then "memcpy or __iyi_native_memcpy"
+  when "memmove" then "memmove or __iyi_native_memmove"
+  else
+    "memset or __iyi_native_memset"
+  end
+end

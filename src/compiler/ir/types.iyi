@@ -94,6 +94,11 @@ pub class IrType
     @opaque
   end
 
+  # Whether *other*, which another table may have made (TypeTable#aside), is this type.
+  def alike?(other : IrType) : Bool
+    self == other || @key == other.key
+  end
+
   # Gives a named struct its body, once. TypeTable#set_body is the usual route to this.
   def define_body(fields : Array(IrType), packed : Bool) : Nil
     @fields = fields
@@ -251,6 +256,24 @@ pub class TypeTable
     @single = nil.as(IrType?)
     @double = nil.as(IrType?)
     @pointer = nil.as(IrType?)
+  end
+
+  # A table for a thread that reads the module while its own table still grows: it answers with this one's types of no
+  # parts, and makes its own of the others, which are the same as this table's when their keys are.
+  def aside : TypeTable
+    made = TypeTable.new
+    made.adopt([void, pointer, float(32), float(64), int1, int8, int16, int32, int64, int128])
+    made
+  end
+
+  protected def adopt(types : Array(IrType)) : Nil
+    types.each do |type|
+      @interned[type.key] = type
+      @integers[type.bits] = type if type.int?
+    end
+    @void = types[0]
+    @pointer = types[1]
+    nil
   end
 
   def void : IrType

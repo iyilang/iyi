@@ -10,7 +10,7 @@ def filled(n : Int32) : Int32
   when 1 then [foo(raise "x1"), puts("after")].size
   when 2 then [puts("ahead"), 2, foo(1 + foo(raise "x2"))].size
   when 3 then [foo(raise "x3")] of Bool
-              0
+  0
   when 4 then {1 => puts("ahead"), 2 => foo(raise "x4")}.size
   when 5 then {foo(raise "x5") => 1, 2 => 3}.size
   else        n

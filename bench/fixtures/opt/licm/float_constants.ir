@@ -1,0 +1,43 @@
+; iyi-ir 1
+source_filename = "licm-float_constants"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; A constant of a loop without calls is made once ahead of the outer loop; one in a loop with a call stays where it is.
+define external double @twice(double %x, i32 %n) {
+entry:
+  br label %outer
+outer:
+  %s = phi double [ 0.0, label %entry ], [ %t, label %after ]
+  %k = phi i32 [ 0, label %entry ], [ %l, label %after ]
+  br label %inner
+inner:
+  %t = phi double [ %s, label %outer ], [ %v, label %inner ]
+  %i = phi i32 [ 0, label %outer ], [ %j, label %inner ]
+  %u = fmul double %x, 0.75
+  %v = fadd double %t, %u
+  %j = add nsw i32 %i, 1
+  %more = icmp slt i32 %j, %n
+  br i1 %more, label %inner, label %after
+after:
+  %l = add nsw i32 %k, 1
+  %again = icmp slt i32 %l, 5
+  br i1 %again, label %outer, label %done
+done:
+  ret double %t
+}
+
+define external double @calls(double %x, i32 %n) {
+entry:
+  br label %loop
+loop:
+  %t = phi double [ %x, label %entry ], [ %v, label %loop ]
+  %i = phi i32 [ 0, label %entry ], [ %j, label %loop ]
+  %u = call double (double) @given(double %t)
+  %v = fmul double %u, 0.75
+  %j = add nsw i32 %i, 1
+  %more = icmp slt i32 %j, %n
+  br i1 %more, label %loop, label %done
+done:
+  ret double %v
+}
+declare external double @given(double)

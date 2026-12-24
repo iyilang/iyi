@@ -2625,18 +2625,18 @@ pub class Lexer
       when '\0'
         raise_syntax_error("Unexpected EOF on heredoc identifier")
       when '\''
+        end_here = current_pos
         if has_single_quote
           found_closing_single_quote = true
-          end_here = current_pos
           char = next_char
           if char == '\0'
             raise_syntax_error("Unexpected EOF on heredoc identifier")
           end
-          break
         end
+        break
       else
-        if Lexer.ident_part?(char)
-          # valid identifier char
+        if Lexer.ident_part?(char) || has_single_quote
+          # part of the name; a quoted one runs to its closing quote (`<<-'END OF TEXT'`)
         else
           end_here = current_pos
           break

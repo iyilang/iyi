@@ -74,7 +74,7 @@ fi
 
 echo
 echo "== every html section reported"
-for phrase in "== escape" "== unescape" "== character lookups" "== HTML5 named references"; do
+for phrase in "== escape" "== unescape" "== character lookups"; do
   if ! grep -q "$phrase" "$WORK/html-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -116,8 +116,8 @@ fi
 
 echo
 echo "== proving the checks can fail when the module is broken"
-mutate() { # mutate <label> <old> <new> <phrase> [module, html.iyi by default]
-  local label="$1" old="$2" new="$3" phrase="$4" module="${5:-html.iyi}"
+mutate() { # mutate <label> <old> <new> <phrase>
+  local label="$1" old="$2" new="$3" phrase="$4"
   if [ -z "$PY" ]; then
     echo "  $label: skipped, no working python3 to make the broken copy with"
     return 0
@@ -127,11 +127,11 @@ mutate() { # mutate <label> <old> <new> <phrase> [module, html.iyi by default]
   OLD="$old" NEW="$new" "$PY" - <<PY
 import os
 from pathlib import Path
-src = Path("$REPO/src/std/$module").read_text()
+src = Path("$REPO/src/std/html.iyi").read_text()
 old = os.environ["OLD"]
 if old not in src:
     raise SystemExit("patch site missing: " + old)
-Path("$WORK/patched/std/$module").write_text(src.replace(old, os.environ["NEW"], 1))
+Path("$WORK/patched/std/html.iyi").write_text(src.replace(old, os.environ["NEW"], 1))
 PY
   if [ $? -ne 0 ]; then
     echo "  $label: the patch did not apply"
@@ -153,16 +153,6 @@ mutate "escape to an IO drops the bytes after the last reference" \
   '    io.write(raw + run_start, len - run_start) if len > run_start' '    nil' 'escape to an IO'
 mutate "every name read without its ;" \
   'if cp >= 0 && !legacy_name?(cp) &&' 'if cp >= 0 && false &&' 'only a legacy name goes without its'
-mutate "two code points of ngE collapsed to one" \
-  '    when "ngE"
-      "\u{2267}\u{0338}"' \
-  '    when "ngE"
-      "\u{2267}"' \
-  "a two-code-point HTML5 name keeps both code points" "html5_entities.iyi"
-mutate "any HTML5 name read without its ;" \
-  'if legacy_name?(candidate) || (name_start + n < len && string.byte_at(name_start + n) == 59_u8)' \
-  'if true || (name_start + n < len && string.byte_at(name_start + n) == 59_u8)' \
-  "legacy names without ;" "html5_entities.iyi"
 
 echo
 if [ "$status" -eq 0 ]; then

@@ -1195,12 +1195,12 @@ body_prove prove_mutation "a splatted variable of an unbound generic is written 
     "#{base_full_name}(#{printed.join(", ")})"
   end
 
-  # Hosted names the built-in generics by what they are' \
+  # A union of a value tested against the generic writes it' \
   '    printed = @type_vars
     "#{base_full_name}(#{printed.join(", ")})"
   end
 
-  # Hosted names the built-in generics by what they are' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
+  # A union of a value tested against the generic writes it' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
 body_prove prove_mutation "an underscore is refused as a type argument" "$MAIN_VISITOR" \
   '    return refuse(node, "can'"'"'t use underscore as generic type argument") if @in_type_args > 0' \
   '    return false if @in_type_args > 0' -- typecheck_at_expected bodies_type_arg_underscore.iyi || status=1

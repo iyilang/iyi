@@ -1959,10 +1959,6 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
           if arg_type && pi.restriction.is_a?(Path) && bare_generic_trait?(arg_type)
             raise_at pi.restriction, "can't use #{arg_type.to_s} as the type of an instance variable yet, use a more specific type"
           end
-          # Hosted check_can_be_stored of an initialize parameter's restriction.
-          if arg_type && pi.virtual && !pi.explicit && !TypeLookup.new(type_node_system(program).instances).can_be_stored?(arg_type)
-            raise_at pi.restriction, "can't use #{arg_type.to_s} as the type of instance variable '#{pi.name}' of #{og.owner.to_s}, use a more specific type"
-          end
           if supervar = inherited
             check_redeclared(program, og.owner, pi.name, supervar, arg_type, pi.location)
             next

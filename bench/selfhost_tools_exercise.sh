@@ -156,7 +156,7 @@ prove_mutation "what a facade hands on is not in the pack" "$COMMAND/context.iyi
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a new requirement breaks nothing" "$COMMAND/release.iyi" \
   'breaking = !@gone.empty? || !@asked.empty?' 'breaking = !@gone.empty?' \
-  -- asks "what the next release has to be" || status=1
+  -- asks "a release that asks more of an implementer" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "get counts nothing new" "$COMMAND/impact.iyi" \

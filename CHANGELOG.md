@@ -51,7 +51,7 @@
   spawn it kept in its spawner's unit and refuses a spawn or a Share
   boundary `build` refuses, a source that is not UTF-8 is refused, and a
   relative path under a stale `PWD` names a file of the directory the
-  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 614 command
+  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 615 command
   lines under both compilers in one fixture tree and compares streams,
   status and files; 36 are not the same yet, each a line of
   `bench/selfhost_tools.floor`, and twenty-three broken copies are caught.
@@ -3117,6 +3117,11 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler no longer runs `[f(raise "x")]` in a `case`
+  arm with another panic than the program's.** It refuses the literal by
+  name there, as it does everywhere else.
+- **The self-hosted compiler reports an error in a captured block a loop
+  types again.** It ended in an internal message.
 - **The self-hosted compiler types a closure in a yielded block with every
   type its variables have there.** After `last = 2`, a proc or a
   `g.spawn { }` made in `2.times { seen = last; ...; last = "w" }` read

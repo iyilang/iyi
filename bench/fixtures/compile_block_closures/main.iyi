@@ -66,8 +66,28 @@ def itself : Nil
   end
 end
 
+# A list that settles a declared local types the closures in it again, and with them the locals of their own.
+def settled(k : Int32) : Nil
+  wide : Int32 | String = 1
+  show = -> do
+    own = k > 0 ? 1 : nil
+    own = "x" if k > 1
+    "#{typeof(own)} #{own}"
+  end
+  puts show.call
+  puts held {
+    own = k > 0 ? 1 : nil
+    own = "x" if k > 1
+    "#{typeof(own)} #{own}"
+  }
+  wide = "s"
+  puts wide
+end
+
 literal
 captured
 nested
 spawned
 itself
+settled(1)
+settled(2)

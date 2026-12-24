@@ -145,11 +145,10 @@ echo 'PASS: literal --force define invalidated'
 rebuilt normal-after-define
 skipped normal-after-define-stable
 mkdir mods
-if build; then echo 'FAIL: workspace mods accepted'; exit 1; fi
-grep -q 'workspace mods are not in the self-hosted compiler yet' "$WORK/build.log" || { cat "$WORK/build.log"; exit 1; }
-echo 'PASS: workspace mods refused'
+rebuilt workspace-made
+skipped workspace-made-stable
 rmdir mods
-skipped workspace-restored
+rebuilt workspace-gone
 cat > race.iyi <<'EOF'
 fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
   {% if flag?(:race_a) %} 1 {% else %} 2 {% end %}

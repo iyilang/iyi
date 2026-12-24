@@ -1125,8 +1125,15 @@ class RuleFunction(code.Function):
                 self.keep(f"i{n}", m)
 
     def wide_updates(self):
-        """A narrow place read, changed as a wider number and written back, narrow again or wide over its neighbours."""
+        """A narrow place read, changed as a wider number and written back, narrow again or wide over its neighbours; or a wide one
+        of which the low half is changed and the rest cleared."""
         rng, n = self.rng, self.rng.choice([8, 16, 32])
+        if rng.random() < .4:
+            at = self.address(64)
+            low = self.make(f"trunc i64 {self.make(f'load i64, ptr {at}, align 1')} to i32")
+            low = self.make(f"{rng.choice(['add', 'sub', 'xor', 'or', 'and'])} i32 {low}, {rng.choice(['1', '-1', '4096', self.integer(32, 0)])}")
+            self.emit(f"store i64 {self.make(f'zext i32 {low} to i64')}, ptr {at}, align 1")
+            return
         w = rng.choice([w for w in (16, 32, 64) if w > n])
         at = self.address(w)
         v = self.make(f"{rng.choice(['zext', 'sext'])} i{n} {self.make(f'load i{n}, ptr {at}, align 1')} to i{w}")

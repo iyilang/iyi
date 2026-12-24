@@ -482,8 +482,10 @@ pub class CapturedTyping
   property generation : Int32
   # The hints' epoch it was typed in (ClosuredHints#epoch).
   getter epoch : Int32 = ClosuredHints.active.epoch
+  # Whether something in its body was refused: a pass thrown away takes its refusals along, so the next has to make them again.
+  getter refused : Bool
 
-  def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32)
+  def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32, @refused : Bool)
   end
 end
 
@@ -1221,7 +1223,7 @@ pub class MainVisitor < TypeNodeHost
   property refusal_stream : IyiIO? = nil
   property speculation : SpeculationLedger
   # The writes the passes of visit(Expressions) being typed made (SettleUndo), and how many such lists are typing.
-  # Shared with a fun body's visitor, so a discarded pass takes back what a proc literal's body wrote.
+  # A proc literal's body keeps its own: a discarded pass takes the literal's type back, and the next types it anew.
   property settle_undo : Array(SettleUndo)
   property settle_depth : Int32
   # How many of those lists belong to the def body being typed (an instance's body starts at none).
@@ -6194,7 +6196,6 @@ pub class MainVisitor < TypeNodeHost
     inner.current_type = @program
     inner.scope = nil
     inner.total = false
-    inner.settle_undo = [] of SettleUndo
     inner.settle_depth = 0
     inner.own_settle_depth = 0
     inner.typing_stack = [] of String
@@ -10114,6 +10115,7 @@ pub class MainVisitor < TypeNodeHost
   # Whether the body of a proc literal or a captured block would be typed now as it was: with the same types of the locals
   # it names. Its reads count for this pass then.
   def closure_typing_holds?(made : CapturedTyping) : Bool
+    return false if made.refused
     return false unless made.epoch == ClosuredHints.active.epoch
     return false if made.names.any? { |name| made.entry[name]? != @vars[name]? }
     return false unless ClosuredHints.active.reads_current?(made.reads)
@@ -10121,8 +10123,9 @@ pub class MainVisitor < TypeNodeHost
     true
   end
 
-  # Records the locals the closure body *body* names, as they are in *scope*, and the reads typed since *read_mark*.
-  def record_closure_typing(node : ASTNode, body : ASTNode, scope : LocalTable, read_mark : Int32) : Nil
+  # Records the locals the closure body *body* names, as they are in *scope*, the reads typed since *read_mark* and whether
+  # anything was refused since *refusal_mark*.
+  def record_closure_typing(node : ASTNode, body : ASTNode, scope : LocalTable, read_mark : Int32, refusal_mark : Int32) : Nil
     return unless typed_in_passes?
     walk = BlockNames.new(self)
     body.accept(walk)
@@ -10134,7 +10137,8 @@ pub class MainVisitor < TypeNodeHost
     end
     previous = @speculation.captured[node]?
     generation = previous ? previous.generation : 0
-    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, ClosuredHints.active.reads_since(read_mark), generation)
+    reads = ClosuredHints.active.reads_since(read_mark)
+    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, reads, generation, @refusals.size > refusal_mark)
     nil
   end
 
@@ -11344,6 +11348,7 @@ pub class MainVisitor < TypeNodeHost
                 @init_used_ivars = nil
                 @init_block_depth = @init_block_depth + 1
                 captured_read_mark = ClosuredHints.active.read_log.size
+                captured_refusals = @refusals.size
                 closured_params(literal_def, literal_def.args)
                 accept_settled_body(block_body)
                 @init_block_depth = @init_block_depth - 1
@@ -11378,7 +11383,7 @@ pub class MainVisitor < TypeNodeHost
                 @handler_inside_ensure = saved_proc_handler_inside_ensure
                 @handler_inside_defer = saved_proc_handler_inside_defer
                 @vars = saved_vars
-                record_closure_typing(blk, block_body, saved_vars, captured_read_mark)
+                record_closure_typing(blk, block_body, saved_vars, captured_read_mark, captured_refusals)
                 @current_type = saved_type
                 @program.current_imports = saved_imports
                 @program.current_import_defs = saved_import_defs
@@ -14138,9 +14143,10 @@ pub class MainVisitor < TypeNodeHost
   # `new` and the owner is no metaclass): "small code comments without giving compile errors". The call keeps no type,
   # what reads it stays untyped, and the code never runs, since no instance of the type exists; lowering traps there
   # as it does for any call with an untyped operand (cleanup_transformer.cr untyped_expression).
-  # Hosted's words for a block whose type its call needs and nothing gives (call.cr 1472-1481).
-  UNTYPED_BLOCK    = "can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says"
   LEAF_CALL_REASON = "the receiver is an abstract type no concrete class descends from, so the call has no type"
+
+  # Hosted's words for a block whose type its call needs and nothing gives (call.cr 1472-1481).
+  UNTYPED_BLOCK = "can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says"
 
   def leaf_call_untyped?(node : Call, rec_type : Type) : Bool
     return false if node.name == "new" || rec_type.is_a?(UnionType) || TypeQueries.metaclass?(rec_type)
@@ -14968,7 +14974,7 @@ pub class MainVisitor < TypeNodeHost
     names.each do |text|
       plain = true
       text.each_char do |ch|
-        plain = false unless ch.alphanumeric? || ch == '_' || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' ' || ch == '|'
+        plain = false unless ch.alphanumeric? || ch == '_' || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' ' || ch == '|' || ch == '.'
       end
       next unless plain
       # Written as the type of a declaration, which reads a union and a named tuple's keys as types.
@@ -15497,15 +15503,12 @@ pub class MainVisitor < TypeNodeHost
   # arguments have, or an argument dispatch over them (`@super_arms`), as for any call.
   def super_named_target(node : Call, scope : Type, candidates : Array(Def), lookup_in : Type) : Def?
     found : Match? = nil
-    found_owner : ModuleType? = nil
     candidates.each do |definition|
       next unless CallMatch.yields?(definition) == !node.block.nil?
       match = signature_match(node, scope, definition)
       next if match.nil?
-      # The nearest ancestor with a def that accepts the call answers it.
+      # The nearest ancestor's overload may take one member of an argument's union only: a farther one takes the rest.
       if found
-        this_owner = @program.def_owner(definition)
-        break if this_owner.nil? || found_owner.nil? || this_owner.object_id != found_owner.object_id
         arms = lookup_call_arms(lookup_in, scope, definition.name, node.args, node, ArmWalk::Parents)
         unless arms.cover_all?
           refuse_uncovered(node, lookup_in, definition.name, node.args)
@@ -15519,7 +15522,6 @@ pub class MainVisitor < TypeNodeHost
         break
       end
       found = match
-      found_owner = @program.def_owner(definition)
     end
     if found.nil?
       if candidates.empty?
@@ -15891,6 +15893,7 @@ pub class MainVisitor < TypeNodeHost
       return false if made.nil? || closure_typing_holds?(made)
     end
     read_mark = ClosuredHints.active.read_log.size
+    refusal_mark = @refusals.size
     def_node = node.def
     ClosuredHints.note_closure(@current_def)
     fun_vars = @vars.dup
@@ -15976,7 +15979,7 @@ pub class MainVisitor < TypeNodeHost
       # A pass of visit(Expressions) thrown away types the literal again, with the captured locals' wider types.
       note_settle_type(node)
       set_type(node, TypeQueries.proc_of(@program, arg_types, final))
-      record_closure_typing(node, body, @vars, read_mark)
+      record_closure_typing(node, body, @vars, read_mark, refusal_mark)
     else
       return refuse(node, "the body of the Proc literal was not typed")
     end
@@ -16275,7 +16278,6 @@ pub class MainVisitor < TypeNodeHost
     inner.call_receivers = @call_receivers
     inner.total = @total
     inner.probe_collect = @probe_collect
-    inner.settle_undo = @settle_undo
     inner.settle_depth = @settle_depth
     inner.own_settle_depth = @own_settle_depth
     # A closure in the closure is typed again with it (typed_in_passes?).

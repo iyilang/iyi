@@ -1,0 +1,157 @@
+# A `defer` a macro writes covers the rest of the scope the macro stands in, as the same line written there does: a macro
+# call, an `{% if %}`, a `{% for %}`, a macro a macro calls, in a def, a block, a loop and the program itself, left by its
+# end, a `return`, a `break`, a `next` and a panic.
+macro cleanup(text)
+  defer puts {{ text }}
+end
+
+macro outer_cleanup(text)
+  puts "opened"
+  cleanup {{ text }}
+end
+
+macro two
+  defer puts "two, first"
+  puts "two, between"
+  defer puts "two, second"
+end
+
+macro only(text)
+  cleanup {{ text }}
+end
+
+macro late_site
+  puts "late site, opened"
+  {% verbatim do %}
+    {% if true %}
+      defer puts "late site, left"
+    {% end %}
+  {% end %}
+end
+
+def by_call : Nil
+  puts "call"
+  cleanup "call, left"
+  puts "call, end"
+end
+
+def by_if : Int32
+  {% if true %}
+    defer puts "if, left"
+  {% end %}
+  puts "if, end"
+  1
+end
+
+def by_for : Nil
+  {% for i in 0..2 %}
+    defer puts "for {{ i }}, left"
+  {% end %}
+  puts "for, end"
+end
+
+def nested : Int32
+  outer_cleanup "nested, left"
+  puts "nested, middle"
+  only "only, left"
+  two
+  puts "nested, end"
+  2
+end
+
+def returned(early : Bool) : String
+  cleanup "returned, left"
+  return "early" if early
+  puts "returned, end"
+  "late"
+end
+
+def looped : Int32
+  i = 0
+  while i < 4
+    i += 1
+    cleanup "round #{i}, left"
+    next if i == 1
+    break if i == 3
+    puts "round #{i}"
+  end
+  i
+end
+
+def widened : Nil
+  x = 1
+  while x.is_a?(Int32)
+    cleanup "widened, left"
+    y = x
+    x = "s#{y}"
+    puts y, x
+  end
+  puts x
+end
+
+def blocks : Nil
+  [1, 2, 3].each do |i|
+    cleanup "block #{i}, left"
+    next if i == 2
+    puts "block #{i}"
+  end
+end
+
+def in_branch(yes : Bool) : Nil
+  if yes
+    puts "branch"
+    cleanup "branch, left"
+    puts "branch, end"
+  end
+  puts "after the branch"
+end
+
+def panics(k : Int32) : Int32
+  cleanup "panics, left"
+  raise "no #{k}" if k > 1
+  k
+end
+
+def by_late_site : Nil
+  late_site
+  puts "late site, end"
+end
+
+def value : Int32
+  n = 5
+  cleanup "value, left"
+  n += 1
+  n
+end
+
+by_call
+by_late_site
+puts by_if
+by_for
+puts nested
+puts returned(true), returned(false)
+puts looped
+widened
+blocks
+in_branch(true)
+in_branch(false)
+puts value
+
+if value == 6
+  {% if true %}
+    defer puts "program branch, left"
+  {% end %}
+  puts "program branch, end"
+end
+
+cleanup "program, left"
+{% if true %}
+  defer puts "program site, left"
+{% end %}
+puts "program, end"
+puts panics(1)
+answer = group do |g|
+  task = g.spawn { panics(2) }
+  task.value
+end
+puts answer.is_a?(Error)

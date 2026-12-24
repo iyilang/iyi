@@ -298,6 +298,7 @@ def parse_site_text(text : String, parse_file : String, site : ASTNode, line : I
   parsed.accept(MacroOrigin.new(site_origin.empty? ? parse_file : site_origin))
   normalizing = Normalizer.new(normalizer)
   normalizing.current_def = in_def
+  normalizing.macro_expansion = parsed
   normalizing.normalize(parsed)
 end
 

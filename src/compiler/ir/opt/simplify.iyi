@@ -8,7 +8,7 @@ import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
 import compiler/ir/numbering::{Numbering, ValueSet, ValueMap}
-import compiler/ir/opt/analysis::{DefUse, local_value?}
+import compiler/ir/opt/analysis::{DefUse, local_value?, KeptTables}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_overflow, value_bound, unsigned_value}
@@ -154,7 +154,7 @@ end
 class Simplifier
   def initialize(@mod : Module, @fn : Function)
     @builder = Builder.new(@mod)
-    @du = DefUse.new(@fn)
+    @du = KeptTables.uses(@fn)
     @work = Array(Inst).new(Numbering.value_count)
     @queued = ValueSet.new
     @removed = ValueSet.new
@@ -162,6 +162,8 @@ class Simplifier
     @branches = ValueMap(Inst).new
     @pointer_derived = ValueSet.new
     @changed = false
+    # Whether an instruction was made: its uses are counted though it goes nowhere when nothing takes it.
+    @made = false
     @edges_changed = false
     seed_pointer_derivations
   end
@@ -436,6 +438,7 @@ class Simplifier
   end
 
   def insert_before(anchor : Inst, inst : Inst) : Nil
+    @made = true
     list = @before[anchor]?
     unless list
       list = [] of Inst
@@ -834,7 +837,10 @@ class Simplifier
       @queued.delete(inst)
       simplify(inst)
     end
-    return false unless @changed
+    unless @changed
+      KeptTables.forget if @made # simplify-left-uses
+      return false
+    end
     @fn.blocks.each do |block|
       touched = false
       block.insts.each { |inst| touched = true if @removed.includes?(inst) || @before.has_key?(inst) }
@@ -867,6 +873,7 @@ pub def run_simplify(mod : Module, fn : Function) : Bool
     pass = Simplifier.new(mod, fn)
     changed = true if pass.run
     break unless pass.edges_changed?
+    KeptTables.forget
   end
   changed
 end

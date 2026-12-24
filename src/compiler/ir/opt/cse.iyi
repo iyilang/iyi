@@ -12,7 +12,7 @@ import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/numbering::{Numbering, ValueSet, ValueMap, ValueInts}
-import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse}
+import compiler/ir/opt/analysis::{Cfg, DefUse, KeptTables}
 import compiler/ir/opt/edit::{Editor}
 import compiler/ir/opt/effects::{opaque?, pure?, reads_memory?, writes_memory?, has_side_effects?}
 import compiler/ir/opt/fold::{canonical, int_value}
@@ -515,9 +515,9 @@ end
 
 class Cse
   def initialize(@mod : Module, @fn : Function, @contained : Bool)
-    @cfg = Cfg.new(@fn)
-    @dom = DomTree.new(@cfg)
-    @du = DefUse.new(@fn)
+    @cfg = KeptTables.cfg(@fn)
+    @dom = KeptTables.dom(@fn)
+    @du = KeptTables.uses(@fn)
     @editor = Editor.new(@fn, @du)
     @numbers = ValueInts.new
     @next_number = 1

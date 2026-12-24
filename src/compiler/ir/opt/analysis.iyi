@@ -171,6 +171,24 @@ pub class DefUse
     result
   end
 
+  # Whether the table is the one that would be made of the function now.
+  def same?(fn : Function) : Bool
+    fresh = DefUse.new(fn)
+    listed?(fn, fresh) && fresh.listed?(fn, self)
+  end
+
+  def listed?(fn : Function, other : DefUse) : Bool
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        mine = uses(inst)
+        theirs = other.uses(inst)
+        return false if mine.size != theirs.size
+        mine.each_with_index { |use, k| return false if use.user != theirs[k].user || use.index != theirs[k].index }
+      end
+    end
+    fn.params.all? { |param| use_count(param) == other.use_count(param) }
+  end
+
   def use_count(v : Value) : Int32
     at = place?(v)
     at < 0 ? 0 : @counts[at]
@@ -344,6 +362,12 @@ pub struct BlockIds
     @list[@start + index]
   end
 
+  def to_a : Array(Int32)
+    list = [] of Int32
+    each { |id| list << id }
+    list
+  end
+
   def each(& : Int32 -> Nil) : Nil
     k = @start
     stop = @start + @size
@@ -448,6 +472,17 @@ pub class Cfg
 
   def preds(i : Int32) : BlockIds
     BlockIds.new(@pred_list, @pred_start[i], @pred_start[i + 1] - @pred_start[i])
+  end
+
+  # Whether the other graph has the same blocks and edges, in the same order.
+  def same?(other : Cfg) : Bool
+    return false if size != other.size
+    k = 0
+    while k < size
+      return false if block(k) != other.block(k) || succs(k).to_a != other.succs(k).to_a || preds(k).to_a != other.preds(k).to_a
+      k = k + 1
+    end
+    true
   end
 
   def rpo : Array(Int32)
@@ -609,5 +644,72 @@ pub class DomTree
       end
       b = b + 1
     end
+  end
+end
+
+# The tables of the function the pipeline is at, kept from one pass to the next while no pass changes it: a pass that changes
+# nothing leaves them right, and most passes change nothing. A pass asks for them where it begins, before an edit of its own;
+# after one it makes its own. One function's at a time, by the one thread the optimizer is.
+pub class KeptTables
+  @@fn : Function? = nil
+  @@base : Int32 = 0
+  @@cfg : Cfg? = nil
+  @@dom : DomTree? = nil
+  @@uses : DefUse? = nil
+  # Every table is made again and compared (IYI_VERIFY_PASSES).
+  @@check : Bool = false
+
+  def self.start(check : Bool) : Nil
+    forget
+    @@check = check
+  end
+
+  def self.forget : Nil
+    @@fn = nil
+    @@cfg = nil
+    @@dom = nil
+    @@uses = nil
+  end
+
+  # The numbers the tables are read by are the function's while its range is the last one.
+  private def self.at(fn : Function) : Nil
+    Numbering.enter(fn)
+    return if @@fn == fn && @@base == Numbering.value_base # kept-range
+    forget
+    @@fn = fn
+    @@base = Numbering.value_base
+  end
+
+  def self.cfg(fn : Function) : Cfg
+    at(fn)
+    kept = @@cfg
+    if kept
+      raise "BUG: the control flow of @#{fn.name} changed unsaid" if @@check && !kept.same?(Cfg.new(fn))
+      return kept
+    end
+    made = Cfg.new(fn)
+    @@cfg = made
+    made
+  end
+
+  def self.dom(fn : Function) : DomTree
+    graph = cfg(fn)
+    kept = @@dom
+    return kept if kept
+    made = DomTree.new(graph)
+    @@dom = made
+    made
+  end
+
+  def self.uses(fn : Function) : DefUse
+    at(fn)
+    kept = @@uses
+    if kept
+      raise "BUG: the uses of @#{fn.name} changed unsaid" if @@check && !kept.same?(fn)
+      return kept
+    end
+    made = DefUse.new(fn)
+    @@uses = made
+    made
   end
 end

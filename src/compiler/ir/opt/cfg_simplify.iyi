@@ -5,7 +5,7 @@ import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{BlockSet, ValueMap}
-import compiler/ir/opt/analysis::{Cfg, DefUse, DomTree, Use}
+import compiler/ir/opt/analysis::{Cfg, DefUse, DomTree, Use, KeptTables}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/opt/fold::{int_value, icmp_holds?}
@@ -31,7 +31,10 @@ end
 
 pub def remove_unreachable(fn : Function) : Bool
   fn.relink
-  cfg = Cfg.new(fn)
+  drop_unreachable(fn, Cfg.new(fn))
+end
+
+def drop_unreachable(fn : Function, cfg : Cfg) : Bool
   return false if cfg.rpo.size == cfg.size
   kept = Array(Block).new(cfg.rpo.size)
   k = 0
@@ -776,7 +779,8 @@ end
 
 pub def run_cfg_simplify(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
-  changed = remove_unreachable(fn)
+  fn.relink
+  changed = drop_unreachable(fn, KeptTables.cfg(fn))
   while true
     collapsed = collapse_same_targets(mod, fn)
     remove_unreachable(fn) if collapsed # the arms the test no longer reaches

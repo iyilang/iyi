@@ -24,7 +24,7 @@ import compiler/ir/inst::{Op, Inst, Block, GepAux, MemAux, IntrinsicAux, Orderin
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
-import compiler/ir/opt/analysis::{Cfg}
+import compiler/ir/opt/analysis::{Cfg, KeptTables}
 import compiler/ir/opt/effects::{returns_twice_call?}
 import compiler/ir/opt/escape::{SizeTable, size_value, gep_index}
 
@@ -115,7 +115,7 @@ class StackShare
 
   def run : Bool
     return false unless collect
-    cfg = Cfg.new(@fn)
+    cfg = KeptTables.cfg(@fn)
     return false if cfg.rpo.size != cfg.size # an unreachable block's uses are not in the order below
     follow_addresses(cfg)
     cfg.size.times do |b|

@@ -7,7 +7,7 @@ import compiler/ir/inst::{Op, Inst, Block, IntPredicate, IntrinsicAux, GepAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{ValueInts}
-import compiler/ir/opt/analysis::{Cfg, DomTree}
+import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
 import compiler/ir/opt/effects::{pure?, writes_memory?, opaque?}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/opt/cse::{memory_class}
@@ -762,7 +762,7 @@ end
 
 pub def run_licm(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || fn.blocks.size < 2
-  cfg = Cfg.new(fn)
+  cfg = KeptTables.cfg(fn)
   retreating = false
   cfg.rpo.each do |tail|
     cfg.succs(tail).each do |head|
@@ -774,7 +774,7 @@ pub def run_licm(mod : Module, fn : Function) : Bool
     break if retreating
   end
   return false unless retreating
-  dom = DomTree.new(cfg)
+  dom = KeptTables.dom(fn)
   return false if irreducible?(cfg, dom)
   changed = false
   rounds = 0

@@ -6,7 +6,7 @@ import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
-import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse}
+import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
 import compiler/ir/opt/edit::{Editor, new_inst}
 import compiler/ir/opt/fold::{int_value}
 
@@ -206,7 +206,7 @@ end
 class Prover
   # `divide`: a division by a constant whose operand has a known range becomes a product and a shift (Quotient).
   def initialize(@mod : Module, @fn : Function, @cfg : Cfg, @dom : DomTree, @divide : Bool = false)
-    @du = DefUse.new(@fn)
+    @du = KeptTables.uses(@fn)
     @builder = Builder.new(@mod)
     @ranges = Hash(Value, Interval).new
     @facts = Hash(Value, Array(Fact)).new
@@ -1404,8 +1404,8 @@ pub def run_prove(mod : Module, fn : Function, divide : Bool = false) : Bool
     end
   end
   return false unless interesting
-  cfg = Cfg.new(fn)
-  dom = DomTree.new(cfg)
+  cfg = KeptTables.cfg(fn)
+  dom = KeptTables.dom(fn)
   return false if irreducible?(cfg, dom)
   Prover.new(mod, fn, cfg, dom, divide).run
 end

@@ -6,7 +6,7 @@ import compiler/ir/inst::{Op, Inst, Block}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{ValueMap}
-import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse}
+import compiler/ir/opt/analysis::{KeptTables}
 
 # A test whose answer the way to it already gave: `if c; a; else; b; end; x; if c; ...`. The block that holds the second test
 # goes once behind each way in, and each copy goes on to the side its way knows. What the block does besides is little, or the
@@ -51,9 +51,9 @@ end
 class Threading
   def initialize(@fn : Function, @tests : Hash(Value, Array(Block)))
     @fn.relink
-    @cfg = Cfg.new(@fn)
-    @dom = DomTree.new(@cfg)
-    @du = DefUse.new(@fn)
+    @cfg = KeptTables.cfg(@fn)
+    @dom = KeptTables.dom(@fn)
+    @du = KeptTables.uses(@fn)
     @gone = Hash(Block, Bool).new
     @behind = Hash(Block, Int32).new
     @copied = Hash(Block, Block).new

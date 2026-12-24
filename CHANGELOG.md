@@ -2793,6 +2793,10 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler builds a class variable set to a call in a class
+  a nested macro site writes.** `{% for n in %w(V) %} class {{n.id}};
+  @@cv = make; end {% end %}` inside a class body stopped the compiler when
+  `make`'s type was known before the body was typed.
 - **The self-hosted compiler builds a constant whose value is an operator
   on floats or calls.** `RATE = 1.0 / 3.0`, `AREA = 4.0 * Math::PI ** 2`
   and `N = size + 1` were refused as possible compile-time values.

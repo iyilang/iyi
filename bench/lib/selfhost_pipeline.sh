@@ -9693,6 +9693,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      scope = lookup_type_def_path(prefix, base)\n      scope = remove_alias_if_simple(scope.as(Type)) if scope\n    end\n    return nil unless scope.is_a?(ModuleType)' \
     $'      scope = nil\n    end\n    return nil unless scope.is_a?(ModuleType)' -- \
     closure_run_refusal_check pipeline_decl_path_macro_site || status=1
+  prove_mutation "a class variable of a class a nested macro site writes keeps the value of the site's first expansion" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '            own.initializer = node.value if kept.object_id != node.value.object_id' \
+    '            own.initializer = kept if kept.object_id != node.value.object_id' -- \
+    decl_path_crash_mutation_check pipeline_decl_path_macro_site 'BUG: the analysed program has no type for the call to make' || status=1
   prove_mutation "the wrapper the compiler makes of an enum under a prefix names a type where it is typed" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    if path.names.size == 1 && path.names[0].includes?("::")' \
     '    if false && path.names.size == 1 && path.names[0].includes?("::")' -- \

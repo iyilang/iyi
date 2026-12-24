@@ -13,7 +13,7 @@ import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram,
 import compiler/syntax/ast::{ASTNode, Assign, Block, Call, Def, Expressions, FunDef, If, IsA, Macro, MacroExpression, MacroFor, MacroIf, Path, Var}
 import compiler/syntax/transformer::{Transformer}
 import compiler/syntax/visitor::{Visitor}
-import compiler/types/types::{GenericInstanceType, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, VirtualType}
 import compiler/macros/trace::{MacroTrace}
 import std/file::{File}
 import std/json::{JSON}
@@ -268,7 +268,7 @@ pub class ContextTool < CursorTool
       owner.type_vars.each { |name, type| add(name, type) }
     end
     add("self", owner) if owner
-    if owner.is_a?(ModuleType)
+    if owner.is_a?(ModuleType) || owner.is_a?(GenericClassInstanceType)
       owner.instance_vars.each { |name, ivar| add(name, ivar.var_type) }
     end
     @inside_def = true

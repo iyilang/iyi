@@ -81,14 +81,15 @@ pub class InlayHints < GraphWalk
         @file = place.filename
         @assigned = Set(String).new
       end
-      if @assigned.add(target.name) && !literal?(node.value) && wanted?(place) && (type = type_of(target))
+      if @assigned.add(target.name) && !literal?(node.value) && wanted?(place) && (type = type_of(target) || @typed.visitor.type_of?(node.value))
         add(place.line_number, place.column_number + target.name.size, ": #{ContextTool.pretty(type)}", InlayHint::TYPE)
       end
     end
     true
   end
 
-  # The type of a variable, which the target of one nothing reads does not have itself.
+  # The type of a variable, which the target of one nothing reads does not have itself; nil for one of a proc literal, which
+  # has its value's.
   private def type_of(target : Var) : Type?
     if type = @typed.visitor.type_of?(target)
       return type
@@ -109,7 +110,7 @@ pub class InlayHints < GraphWalk
       place = arg.location
       next if place.nil? || !literal?(arg) || !wanted?(place)
       name = parameters[index].external_name
-      add(place.line_number, place.column_number, "#{name}:", InlayHint::PARAMETER) unless name.empty? || name.starts_with?('_')
+      add(place.line_number, place.column_number, "#{name}:", InlayHint::PARAMETER) unless name.empty? || name.starts_with?('_') || name.starts_with?('$')
     end
     true
   end

@@ -1,0 +1,93 @@
+# A literal a def takes only as another number type looks at the defs of the class, then at its parents', as a call with no
+# literal does, and the first that takes the whole call is the target (hosted lookup_matches_without_parents).
+class Base
+  def go(x : Int64) : String
+    "base Int64"
+  end
+
+  def go(x : String) : String
+    "base String"
+  end
+end
+
+class Kid < Base
+  def go(x : Int64, y : Int32) : String
+    "kid two"
+  end
+
+  def go(x : UInt8) : String
+    "kid UInt8"
+  end
+end
+
+kid = Kid.new
+puts kid.go(1), kid.go(1, 2), kid.go("a")
+
+held : Int8 | Int64 = 5
+puts typeof(held)
+
+# The constructors an argument chooses between build the one instance the others infer.
+class Cell(T)
+  def initialize(@value : T, how : Int32)
+    puts "number"
+  end
+
+  def initialize(@value : T, how : String)
+    puts "text"
+  end
+
+  def value : T
+    @value
+  end
+end
+
+how = 1 > 0 ? 1 : "a"
+puts Cell.new(3, how).value, typeof(Cell.new("k", how))
+
+# A trait's overloads are chosen by the argument for each class that implements it.
+trait Meter
+  abstract def read(x : Int32) : String
+  abstract def read(x : String) : String
+end
+
+class Gas; end
+
+impl Meter for Gas
+  def read(x : Int32) : String
+    "gas number"
+  end
+
+  def read(x : String) : String
+    "gas text"
+  end
+end
+
+class Heat; end
+
+impl Meter for Heat
+  def read(x : Int32) : String
+    "heat number"
+  end
+
+  def read(x : String) : String
+    "heat text"
+  end
+end
+
+def reading(meter : Meter, x : Int32 | String) : String
+  meter.read(x)
+end
+
+puts reading(Gas.new, 1), reading(Heat.new, "a")
+
+# `super` in an enum's method is the Enum's.
+enum Level
+  Low
+  High
+
+  def to_s : String
+    "<" + super + ">"
+  end
+end
+
+puts Level::High.to_s

@@ -4873,8 +4873,8 @@ mutate_compiler_source "a leading .. is dropped from a normalised path" \
 # A directory named like a candidate is no file (compile_require_dirname prints xZ).
 mutate_compiler_source "a directory named like a candidate is a file" \
   "$LOADER_SRC" \
-  '      return cleaned if File.exists?(cleaned) && !Dir.exists?(cleaned)' \
-  '      return cleaned if File.exists?(cleaned)' \
+  '      return cleaned if EntrySource.file?(cleaned)' \
+  '      return cleaned if EntrySource.exists?(cleaned)' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_require_dirname.iyi" "$WORK/out_cr_compile_require_dirname.txt"
 
 # A macro's expansion in a type is read with type_nest set, as hosted reads it (inline_macros.iyi expand_inline_macro), so a
@@ -6082,7 +6082,7 @@ mutate_compiler_source "a run that reached the end does not say what instances i
 if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
   mutate_compiler_source "a typing stands in memory beside the one that follows it" \
     "$REPO/src/compiler/compiler.iyi" \
-    '      forget_typed_program
+    '      Compiler.forget_typed_program
       clear_dead_stack
       collect_garbage
       # The collection left addresses of its own in the zeroed stack. The frame of compile_once is laid over them, and in a

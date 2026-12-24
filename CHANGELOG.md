@@ -15,6 +15,24 @@
 
 ### Added
 
+- **The self-hosted compiler runs `iyi lsp`.** Diagnostics as they are
+  typed and on request, for a file and for the workspace, formatting,
+  hover, definition, type definition, implementation, references,
+  highlight, rename, completion with imports, signature help, quick fixes,
+  organizing imports, symbols, folding, selection, semantic tokens, inlay
+  hints, links, lenses and the call and type hierarchies answer as
+  hosted's do. It is one process: a compile no one waits for any more is
+  given up when the next change arrives, and a question after a verdict is
+  answered from the program the verdict was made of, in milliseconds.
+  `bench/selfhost_lsp_exercise.sh` asks both servers every request at
+  every name of a small workspace, 4,100 questions, and types a session
+  into each; what the two answer differently is a line of
+  `bench/selfhost_lsp.floor`. `iyi tool implementations`, `context` and
+  `expand` answer inside an `if`, a `case` and a file's own code below a
+  `module` header, where they found nothing, `iyi check` of a file of the
+  prelude reads its own methods, and `--explain-spawn` names the unsafe
+  modules a spawn reaches.
+
 - **The self-hosted compiler answers the command line as hosted does.**
   `iyi help` and every verb's help, the version line, `init`, `env`,
   `clear_cache`, `check` (with `--affected`), `vet`, `fix`, `get`, `mod

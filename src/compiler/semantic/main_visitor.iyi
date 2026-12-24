@@ -1,6 +1,7 @@
 module compiler/semantic/main_visitor
 
 import compiler/collector_growth::{settle_growth}
+import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
@@ -10692,6 +10693,7 @@ pub class MainVisitor < TypeNodeHost
   # return-type mismatch.
   # `cache_key` (see def_instance_key) caches the finished instance; nil caches nothing.
   def type_method_body(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode? = nil, cache_key : String? = nil, call_node : Call? = nil, retyping : Bool = false) : Type?
+    CompileStop.poll
     settle_growth
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs

@@ -97,6 +97,19 @@ pub class MacroInterpreter
   property in_derive : Bool = false
   # The call of the macro being expanded, what `@caller` holds.
   @call : Call? = nil
+  # Whether what a macro's `puts` writes is dropped: a language server's standard output is its client's.
+  @@quiet : Bool = false
+
+  def self.quiet=(value : Bool) : Nil
+    @@quiet = value
+  end
+
+  # What a macro prints as it is expanded, *ended* as a line.
+  def self.say(text : String, ended : Bool) : Nil
+    return if @@quiet
+    ended ? puts(text) : print(text)
+  end
+
   # The program whose counter names the `%var`s an expansion makes. Nil: this interpreter counts its own.
   property temp_names : NormalizerProgram? = nil
   # The file the expanding macro was written in: its definition's file, or for
@@ -1131,7 +1144,7 @@ pub class MacroInterpreter
         fail_at(node, "debug with formatting is not ported: write debug(format: false)")
         return Nop.new
       end
-      puts @str.to_s
+      MacroInterpreter.say(@str.to_s, true)
       return Nop.new
     end
     if name == "puts" || name == "print"
@@ -1139,11 +1152,7 @@ pub class MacroInterpreter
       node.args.each do |arg|
         v = evaluate(arg)
         text = v.is_a?(StringLiteral) ? v.as(StringLiteral).value : MacroMethods.node_stringify(v)
-        if name == "puts"
-          puts text
-        else
-          print text
-        end
+        MacroInterpreter.say(text, name == "puts")
       end
       return Nop.new
     end

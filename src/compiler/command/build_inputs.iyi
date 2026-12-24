@@ -190,7 +190,22 @@ pub class BuildInputs
     @cacheable = false
   end
 
+  # The paths a compile reads or looks for, while a caller asks for them with an empty set (`iyi lsp`, whose buffers are no
+  # program to record).
+  @@met : Set(String)? = nil
+
+  def self.met : Set(String)?
+    @@met
+  end
+
+  def self.met=(paths : Set(String)?) : Nil
+    @@met = paths
+  end
+
   def self.observe(path : String) : Nil
+    if met = @@met
+      met.add(path)
+    end
     if inputs = @@current
       inputs.observe(path)
     end

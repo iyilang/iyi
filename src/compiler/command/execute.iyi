@@ -21,6 +21,7 @@ import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{IyiPath}
+import compiler/lsp/server::{LspServer}
 import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/semantic/top_level::{PortWarnings}
 import compiler/macros/runner::{macro_cache_root}
@@ -58,6 +59,8 @@ pub class CommandExecutor
       return DoctorCommand.run(config_path)
     when "fix"
       return FixCommand.new(config_path, options["json"]? == "true").run((options["target"]? || "").split('\n'))
+    when "lsp"
+      return LspServer.run(config_path)
     when "get"
       ModReach.roots = Analysis.search_path(config_path).entries
       return ModCommands.guarded("get: ") { GetCommand.new(options).run }

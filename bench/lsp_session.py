@@ -3662,8 +3662,9 @@ def main():
                "contentChanges": [{"text": app_text + f"# burst {n}\n"
                                    if n < 5 else app_text}]}, False)
              for n in range(6)]
-    burst.append(("textDocument/documentSymbol",
-                  {"textDocument": {"uri": app_uri}}, True))
+    # The hover waits for the verdict; an outline need not.
+    burst.append(("textDocument/hover",
+                  {"textDocument": {"uri": app_uri}, "position": {"line": 0, "character": 0}}, True))
     probe = c.write_batch(burst)[0]
     published = 0
     last = None

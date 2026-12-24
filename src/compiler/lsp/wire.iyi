@@ -1,0 +1,180 @@
+# JSON-RPC over the standard streams (hosted lsp/server.cr, "Transport"): the frames, the refusals and the shapes every
+# answer is made of.
+
+module compiler/lsp/wire
+
+import compiler/foundation/errors::{raise}
+import compiler/lsp/text::{WireText}
+import std/json::{Any, JSON}
+
+# Something for the loop: a frame of the client's, the end of its stream, or an answer made beside the loop.
+pub struct Arrival
+  FRAME  = 0
+  END    = 1
+  ANSWER = 2
+
+  getter kind : Int32
+  getter text : String
+
+  def initialize(@kind : Int32, @text : String)
+  end
+end
+
+# Why a request is not answered: the code its refusal carries, beside the sentence the request ends with.
+pub class WireRefusal
+  PARSE           = -32700
+  INVALID_REQUEST = -32600
+  UNKNOWN_METHOD  = -32601
+  BAD_PARAMS      = -32602
+  INTERNAL        = -32603
+  NOT_INITIALIZED = -32002
+  CANCELLED       = -32800
+  RETRIGGER       = -32802
+  REFUSED         = -32803
+
+  @@code : Int32 = INTERNAL
+
+  def self.code : Int32
+    @@code
+  end
+
+  # A request that ends without naming a refusal is the server's own mistake.
+  def self.reset : Nil
+    @@code = INTERNAL
+  end
+
+  # The request's params are not what the method takes.
+  def self.params(message : String) : NoReturn
+    @@code = BAD_PARAMS
+    raise(message)
+  end
+
+  # The request is understood and not carried out.
+  def self.refuse(message : String) : NoReturn
+    @@code = REFUSED
+    raise(message)
+  end
+end
+
+pub class Wire
+  # The longest frame read.
+  LIMIT = 67108864
+
+  # The body of the next frame of *io*, or nil at the end of the stream. A line that is no header is passed over.
+  def self.read(io : IO) : String?
+    length : Int32? = nil
+    while line = io.read_line(chomp: true)
+      break if line.empty? && length
+      if line.starts_with?("Content-Length:")
+        length = line[15, line.bytesize - 15].strip.to_i?
+      end
+    end
+    return nil if length.nil? || length < 0 || length > LIMIT
+    body = io.read_bytes(length)
+    body.bytesize == length ? body : nil
+  end
+
+  # Written by the loop alone, and at once: two writers would put a header inside a body.
+  def self.send(body : String) : Nil
+    STDOUT.write("Content-Length: #{body.bytesize}\r\n\r\n#{body}")
+  end
+
+  def self.answer(id : String, result : String) : String
+    "{\"jsonrpc\":\"2.0\",\"id\":#{id},\"result\":#{result}}"
+  end
+
+  # *data* is JSON.
+  def self.error(id : String, code : Int32, message : String, data : String? = nil) : String
+    "{\"jsonrpc\":\"2.0\",\"id\":#{id},\"error\":{\"code\":#{code},\"message\":#{JSON.to_json(message)}#{data ? ",\"data\":#{data}" : ""}}}"
+  end
+
+  def self.notice(method : String, params : String) : String
+    "{\"jsonrpc\":\"2.0\",\"method\":\"#{method}\",\"params\":#{params}}"
+  end
+
+  def self.quoted(text : String) : String
+    JSON.to_json(text)
+  end
+
+  def self.list(items : Array(String)) : String
+    "[#{items.join(",")}]"
+  end
+
+  # The object of an edit of several files; nothing in it is nobody's.
+  def self.changes(files : Hash(String, Array(String))) : String
+    parts = [] of String
+    files.each { |uri, edits| parts << "#{quoted(uri)}:#{list(edits)}" }
+    "{\"changes\":{#{parts.join(",")}}}"
+  end
+
+  def self.place(line : Int32, character : Int32) : String
+    "{\"line\":#{line},\"character\":#{character}}"
+  end
+
+  def self.range(line : Int32, from : Int32, last : Int32, to : Int32) : String
+    "{\"start\":#{place(line, from)},\"end\":#{place(last, to)}}"
+  end
+
+  # *size* characters of *text*, line *line* of the compiler's, from *column*.
+  def self.span(text : String, line : Int32, column : Int32, size : Int32) : String
+    from = WireText.character_of(text, column)
+    range(line - 1, from, line - 1, size > 0 ? WireText.character_of(text, column + size) : from)
+  end
+
+  def self.edit(range : String, text : String) : String
+    "{\"range\":#{range},\"newText\":#{quoted(text)}}"
+  end
+end
+
+# A request's params, read by the shape its method takes.
+pub class Asked
+  # Past every line and character of a text the server reads.
+  FARTHEST = 1073741824
+
+  getter method : String
+  getter params : Any?
+
+  def initialize(@method : String, @params : Any?)
+  end
+
+  # The value *name* holds in *of*, or in the params themselves.
+  def field(name : String, of : Any? = nil) : Any
+    held = of || @params
+    WireRefusal.params("the request carries no params, and #{@method} takes some") if held.nil?
+    unless held.as_h?
+      WireRefusal.params("the request's params are not the shape #{@method} takes: `#{name}` is asked of #{held.kind == "array" ? "an" : "a"} #{held.kind}")
+    end
+    found = held[name]?
+    WireRefusal.params("the request is missing \"#{name}\"") if found.nil?
+    found
+  end
+
+  def text(name : String, of : Any? = nil) : String
+    found = field(name, of)
+    said = found.as_s?
+    WireRefusal.params("the request's params are not the shape #{@method} takes: `#{name}` is not a string") if said.nil?
+    said
+  end
+
+  # A value that may be left out.
+  def option(name : String) : Any?
+    held = @params
+    held ? held[name]? : nil
+  end
+
+  def uri : String
+    text("uri", field("textDocument"))
+  end
+
+  # The place asked about: a line from 0 and units into it.
+  def position(at : Any? = nil) : Tuple(Int32, Int32)
+    place = at || field("position")
+    {index(field("line", place)), index(field("character", place))}
+  end
+
+  private def index(value : Any) : Int32
+    number = value.as_i64?
+    WireRefusal.params("a position's line and character are integers from 0, not #{value.to_json}") if number.nil? || number < 0_i64
+    number > FARTHEST.to_i64 ? FARTHEST : number.to_i32
+  end
+end

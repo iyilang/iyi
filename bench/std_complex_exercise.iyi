@@ -64,6 +64,12 @@ puts "  a quotient and an inverse at either end of the range, and a number's as 
 
 puts "\n== sign"
 assert_str "1.0 + 0.0i", Complex.new(1.0 / 0.0, 1.0).sign.to_s, "an infinite part's sign is its axis"
+assert_str "-1.0 + 0.0i", Complex.new(-1.0 / 0.0, 1.0).sign.to_s, "a negative infinite part keeps its axis"
+assert_str "0.0 + 1.0i", Complex.new(0.0, 1.0 / 0.0).sign.to_s, "an infinite imaginary part"
+assert_str "0.0 - 1.0i", Complex.new(0.0, -1.0 / 0.0).sign.to_s, "a negative infinite imaginary part"
+assert_str "-0.0 + 1.0i", Complex.new(-0.0, 1.0 / 0.0).sign.to_s, "an infinite imaginary part keeps the real zero's sign"
+assert_str "0.7071067811865476 + 0.7071067811865476i", Complex.new(1.0 / 0.0, 1.0 / 0.0).sign.to_s, "both parts infinite"
+assert_str "-0.7071067811865476 + 0.7071067811865476i", Complex.new(-1.0 / 0.0, 1.0 / 0.0).sign.to_s, "a negative real infinite part with an infinite imaginary part"
 assert_str "0.7071067811865476 + 0.7071067811865475i", Complex.new(1.5e308, 1.5e308).sign.to_s, "a sign whose abs overflows"
 assert_str "0.7071067811865476 + 0.7071067811865475i", Complex.new(5.0e-324, 5.0e-324).sign.to_s, "a sign of subnormal parts"
 puts "  the sign has magnitude 1 for infinite, huge and subnormal parts"

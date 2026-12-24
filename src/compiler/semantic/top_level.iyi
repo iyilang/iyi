@@ -9658,6 +9658,24 @@ pub class TopLevelVisitor < Visitor
     written
   end
 
+  # Hosted IyiMod.check_types_written (iyimod.cr:2909-2981), asked of a def a module exports: it says what each parameter
+  # and its result are. A def a macro wrote has no line its author could annotate.
+  def types_unwritten(written : Def) : String?
+    if location = written.location
+      return nil if location.macro_expansion
+    end
+    untyped = [] of String
+    written.args.each_with_index do |arg, index|
+      next if arg.restriction || (arg.name.empty? && index == written.splat_index)
+      untyped << "`#{arg.name}`"
+    end
+    unless untyped.empty?
+      return "`#{written.name}` is exported and does not say what #{untyped.join(", ")} #{untyped.size == 1 ? "is" : "are"}\n\nR-2 asks an exported signature for full types, so that a module reading it from a `.iyimod` infers nothing. Nothing here can be recovered from the body, because the body is what stays behind.\n\nAnnotate the parameter, or leave the def unexported."
+    end
+    return nil if written.return_type || written.name == "initialize" || written.name.ends_with?('=')
+    "`#{written.name}` is exported and does not say what it returns\n\nR-2 asks an exported signature for full types. A consumer types a call to this from the return type alone, since the body stays in this module: without one it infers `Nil`, and the symbol it then asks the linker for is not the symbol this module emitted.\n\nAnnotate the return type, or leave the def unexported."
+  end
+
   # Hosted IyiMod.signature (iyimod.cr:2768-2776) asked of each method an impl writes
   # (top_level_visitor.cr:857-861), and check_block_annotated (2845-2858) there: a public
   # method that takes a block says what the block is.
@@ -11745,6 +11763,12 @@ pub class TopLevelVisitor < Visitor
     if replaced = node.previous
       if message = override_refusal("method", "#{TopLevelVisitor.hosted_type_name(target_type)}##{node.name}", node.location, replaced.location)
         return refuse_impl(message)
+      end
+    end
+
+    if @current_type.iyi_unit && node.visibility == Visibility::Public
+      if message = types_unwritten(node)
+        raise_at(node, message)
       end
     end
 

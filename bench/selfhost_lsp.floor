@@ -10,12 +10,8 @@ rename app.iyi:16:17
 signatureHelp app.iyi:22:6
 signatureHelp app.iyi:23:6
 signatureHelp app.iyi:24:*
-# In a `def`'s own parentheses there is no call. Hosted shows the `initialize` of another class.
-signatureHelp geo/shape.iyi:19:*
+# In the parentheses of a `def` hosted shows the `initialize` of another class.
 signatureHelp geo/shape.iyi:37:*
 # The variable a `case` binds is typed with the nil it has above it.
 completion app.iyi:33:3
 completion app.iyi:34:8
-# On the name of an enum's member, hosted offers its predicate.
-completion geo/shape.iyi:52:3
-completion geo/shape.iyi:53:3

@@ -23,6 +23,7 @@ import queue
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+FIXTURES = os.path.join(HERE, "fixtures", "lsp")
 # Requests at a place, and what they take beside it.
 PLACED = ["hover", "definition", "typeDefinition", "implementation", "documentHighlight", "references", "prepareRename",
           "rename", "completion", "signatureHelp", "prepareCallHierarchy", "prepareTypeHierarchy", "selectionRange"]
@@ -334,7 +335,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--hosted", required=True)
     parser.add_argument("--port", required=True)
-    parser.add_argument("--files", default=os.path.join(HERE, "fixtures", "lsp"))
+    parser.add_argument("--files", default=FIXTURES)
     parser.add_argument("--only", action="append", help="the files of the workspace to sweep")
     parser.add_argument("--request", action="append", help="the requests to sweep with")
     parser.add_argument("--texts", nargs="+", help="ask what needs no compile of these files, and nothing else")
@@ -379,8 +380,12 @@ def main():
         print("  port  ", json.dumps(other, ensure_ascii=False)[:1500])
     if fresh:
         print(f"\n{len(fresh)} answers differ that {os.path.basename(chosen.floor)} does not name")
-        return 1
-    return 0
+    stale = []
+    if chosen.files == FIXTURES and not (chosen.only or chosen.request or chosen.texts or chosen.no_sweep or chosen.no_sessions):
+        stale = [line for line in known if not any(fnmatch.fnmatchcase(f"{entry[0]} {entry[1]}", line) for entry in report.differences)]
+    for line in stale:
+        print(f"the floor names what is the same: {line}")
+    return 1 if fresh or stale else 0
 
 
 if __name__ == "__main__":

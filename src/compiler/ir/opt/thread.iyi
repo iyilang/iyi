@@ -67,6 +67,13 @@ class Threading
     @behind[block]? || @cfg.index(block)
   end
 
+  # Whether every way to a block leads through `side`. Of a copy it is only known that it stands behind the block it is entered
+  # from, and so does all else that block leads to: nothing but the copy itself is behind it for sure.
+  def behind?(side : Block, block : Block) : Bool
+    return side == block if @copied.has_key?(side) # thread-behind-a-copy
+    @dom.dominates?(place(side), place(block))
+  end
+
   # A block taken out of the function leaves what dominates what among the others as it was: its copies stand where it stood.
   def run : Bool
     @tests.each do |cond, blocks|
@@ -225,7 +232,7 @@ class Threading
       @fn.blocks.each { |b| b.insts.each { |inst| @owners[inst] = b } }
     end
     # What reads a value of the run outside it stands behind one of the two sides.
-    sides = branch.targets.map { |t| place(t) }
+    sides = branch.targets
     readers = [] of {Inst, Int32, Inst, Int32}
     run.each do |b|
       b.insts.each do |made|
@@ -234,7 +241,7 @@ class Threading
           next if run.includes?(owner)
           next if use.user.op == Op::Phi && run.includes?(use.user.targets[use.index]) # its copies bring their own
           from = use.user.op == Op::Phi ? use.user.targets[use.index] : owner
-          side = @dom.dominates?(sides[0], place(from)) ? 0 : (@dom.dominates?(sides[1], place(from)) ? 1 : -1)
+          side = behind?(sides[0], from) ? 0 : (behind?(sides[1], from) ? 1 : -1)
           return false if side < 0 # thread-run-readers
           readers << {use.user, use.index, made, side}
         end

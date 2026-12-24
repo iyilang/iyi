@@ -96,3 +96,20 @@ join:
   ret i1 %1
 }
 
+define external i32 @choice_of_choice(i32 %a, i32 %b) {
+entry:
+  br label %first
+second:
+  %0 = select i1 %1, i32 65, i32 97
+  br label %end
+end:
+  ret i32 %0
+first:
+  %f = icmp slt i32 %a, 10
+  %g = icmp ugt i32 %b, 3
+  %1 = or i1 %f, %g
+  br label %met
+met:
+  br label %second
+}
+

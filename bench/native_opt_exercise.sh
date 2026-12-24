@@ -449,6 +449,7 @@ fixture_check thread run changed
 fixture_check thread run_keep keep
 fixture_check thread run_twice changed
 fixture_check thread run_after_copy changed
+fixture_check thread run_behind_copy changed
 fixture_check simplify words changed
 fixture_check simplify small_forms changed
 fixture_check sroa aggregate_phi changed
@@ -2415,6 +2416,11 @@ prove_mutation 'CH7: a known truth value is taken on the other side' src/compile
   '  if constant == known # flag-side' \
   -- mutation_check CH7 ifconv choice || fail 'CH7 was not caught'
 mutation_result CH7
+prove_mutation 'CH8: a choice made of a later one keeps what is gone' src/compiler/ir/opt/ifconv.iyi \
+  '      head.insts.each_with_index { |inst, k| inst.args.each_index { |n| du.add(inst, n) } if k >= made } # choice-of-choice' \
+  '      nil # choice-of-choice' \
+  -- mutation_check CH8 ifconv choice || fail 'CH8 was not caught'
+mutation_result CH8
 prove_mutation 'CH8: a known false is a known true' src/compiler/ir/opt/ifconv.iyi \
   'new_inst(known ? Op::Or : Op::And,' \
   'new_inst(known ? Op::And : Op::Or,' \
@@ -3142,6 +3148,11 @@ prove_mutation 'TH13: a phi that lost a way keeps the use it had there' src/comp
   '      nil # thread-uses-kept' \
   -- mutation_check TH13 thread run_after_copy || fail 'TH13 was not caught'
 mutation_result TH13
+prove_mutation 'TH14: all behind the block a copied side is entered from is behind the side' src/compiler/ir/opt/thread.iyi \
+  '    return side == block if @copied.has_key?(side) # thread-behind-a-copy' \
+  '    nil # thread-behind-a-copy' \
+  -- mutation_check TH14 thread run_behind_copy || fail 'TH14 was not caught'
+mutation_result TH14
 # The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
 # and the programs print other bytes.
 optimized_mutation_check() {

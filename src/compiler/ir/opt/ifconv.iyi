@@ -121,6 +121,7 @@ def convert_choices(fn : Function) : Bool
       yes = phi.args[incoming(phi, branch.targets[0], join, head)]
       no = phi.args[incoming(phi, branch.targets[1], join, head)]
       head.insts.pop
+      made = head.insts.size
       value = if phi.type.bits == 1
                 choose_flag(head, branch.args[0], yes, no)
               elsif constant?(yes) && constant?(no)
@@ -131,7 +132,13 @@ def convert_choices(fn : Function) : Bool
                 least
               end
       head.insts << new_inst(Op::Br, branch.type, [] of Value, 0_i64, nil, [join] of Block)
-      du.uses(phi).each { |use| use.user.args[use.index] = value }
+      # What was made here may read a choice made after this one: the blocks need not stand in the order the program goes.
+      head.insts.each_with_index { |inst, k| inst.args.each_index { |n| du.add(inst, n) } if k >= made } # choice-of-choice
+      du.uses(phi).each do |use|
+        du.remove(use.user, use.index)
+        use.user.args[use.index] = value
+        du.add(use.user, use.index)
+      end
       join.insts.shift
       branch.targets.each { |arm| gone[arm] = true if arm != join }
     end

@@ -128,3 +128,27 @@ join:
   %out = phi i1 [ %small, label %yes ], [ true, label %no ]
   ret i1 %out
 }
+
+; A choice reads one made in a block that stands behind it.
+define external i32 @choice_of_choice(i32 %a, i32 %b) {
+entry:
+  br label %first
+second:
+  br i1 %p, label %low, label %high
+low:
+  br label %end
+high:
+  br label %end
+end:
+  %r = phi i32 [ 65, label %low ], [ 97, label %high ]
+  ret i32 %r
+first:
+  %f = icmp slt i32 %a, 10
+  %g = icmp ugt i32 %b, 3
+  br i1 %f, label %asked, label %met
+asked:
+  br label %met
+met:
+  %p = phi i1 [ true, label %asked ], [ %g, label %first ]
+  br label %second
+}

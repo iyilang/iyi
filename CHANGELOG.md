@@ -1371,6 +1371,23 @@
   object before and after for a thread's write, and catches eleven broken
   copies.
 
+- **A variable a block keeps and assigns again no longer has the
+  self-hosted compiler type the whole program twice** (train 21).
+  `found = nil; hooks.on { |value| found = value }` gives every read of
+  `found` the union of what it holds, which is known only once the block is
+  typed. That was found at the end, and the program was compiled again from
+  source; a chain of such variables took a third time. The def or the
+  top-level code it is in is now typed again by itself.
+  `bench/fixtures/compile_closed_over` is typed once and prints what
+  hosted's build prints.
+
+- **The self-hosted compiler's typer copies the locals of a branch when the
+  branch writes one** (train 21), not at every `if`.
+
+- **A name that starts with a capital letter of any script is a constant in
+  the self-hosted compiler, as in hosted** (train 21). `Ünder` was read as a
+  local variable: only the letters A to Z started a constant.
+
 - **The self-hosted compiler spends less time collecting and building its
   tables** (train 19). The first collection comes after 48 MiB, not 4 MiB, the
   collection before the native phase is skipped when the heap is small, and a

@@ -31,6 +31,7 @@ import compiler/ir/values::{Value, Param}
 import compiler/ir/module::{Module}
 import compiler/platform/target::{Target}
 import compiler/lower/cast::{assign, clear_value_holes, copy_value, store_indirect_value, to_rhs, upcast}
+import compiler/lower/c_proc::{proc_from_c, proc_function_for_c}
 import compiler/lower/context::{BodyVisit, Lowerer, LowerContext, LowerSavedState, LowerVar}
 import compiler/lower/locals::{preallocate_locals}
 import compiler/lower/closure::{allocate_closure, closure_self_type, setup_closure_vars}
@@ -44,7 +45,7 @@ import compiler/lower/preempt::{preempt_fun, preempt_on?, preemptible?, runtime_
 import compiler/types/merge::{TypeMerge}
 import compiler/types/rendering::{TypeRenderer, symbol_text}
 import compiler/semantic/top_level::{GenericClassType, GenericModuleType, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type, VoidType}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, PointerInstanceType, VirtualMetaclassType, VirtualType, TypeQueries}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, PointerInstanceType, ProcInstanceType, VirtualMetaclassType, VirtualType, TypeQueries}
 
 # The expanded name of a private top-level def's file (SemanticProgram#private_def_scope), nil for any other def.
 pub def private_scope_name(program : SemanticProgram, definition : Def) : String?
@@ -551,7 +552,9 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   while i < target.args.size
     arg = target.args[i]
     arg_type = arg_types[i]
-    param = fn.param(i + first)
+    param = fn.param(i + first).as(Value)
+    # A proc a `fun` takes arrives as a function pointer (hosted create_local_copy_of_arg, fun.cr:1037-1051).
+    param = proc_from_c(low, arg_type, param) if external && arg_type.is_a?(ProcInstanceType)
     create_local_copy_of_arg(low, arg.name, arg_type, param, assigned.includes?(arg.name))
     i += 1
   end
@@ -666,7 +669,12 @@ pub def codegen_fun_return(low : Lowerer, ret_ir : IrType, body : ASTNode) : Nil
   end
   # The port's upcast may already return an SSA aggregate rather than its storage.
   converted = to_rhs(low, converted, return_type.as(Type)) if converted.type.pointer?
-  low.builder.ret(converted)
+  low.builder.ret(c_result(low, converted, ret_ir))
+end
+
+# A proc a `fun` returns leaves it as its function pointer (hosted codegen_return, fun.cr:616-622).
+pub def c_result(low : Lowerer, value : Value, ret_ir : IrType) : Value
+  ret_ir.pointer? && value.type.key == low.typer.proc_struct.key ? proc_function_for_c(low, value) : value
 end
 
 # Hosted codegen_return (codegen.cr:1238-1240): a result passed indirectly is copied into the caller's slot,

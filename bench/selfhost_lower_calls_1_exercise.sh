@@ -1128,10 +1128,10 @@ uncovered_mutation_check() {
 }
 if uncovered_check "$WORK/port$EXE"; then
   prove_mutation "uncovered argument combinations are accepted" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     trace_arg_dispatch(receiver, node.name, node.args, node, found, nil)
     unless found.cover_all?' \
-    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     trace_arg_dispatch(receiver, node.name, node.args, node, found, nil)
     unless true' -- uncovered_mutation_check || status=1
 else
@@ -1426,7 +1426,7 @@ else
   status=1
 fi
 prove_mutation "a lib fun is imported from no library" "$REPO/src/compiler/lower/call.iyi" \
-  "    made.import_library = import_from" "    made.import_library = nil" -- link_import_check || status=1
+  "  made.import_library = import_from" "  made.import_library = nil" -- link_import_check || status=1
 prove_mutation "a function's linkage is external" "$REPO/src/compiler/lower/fun.iyi" \
   "fn.linkage = Linkage::Internal" "fn.linkage = Linkage::External" -- lower_calls_check || status=1
 prove_mutation "a mangled argument list has no separator" "$REPO/src/compiler/lower/fun.iyi" \

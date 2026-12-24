@@ -275,8 +275,8 @@ prove_mutation 'module-only walk does not search the superclass' "$REPO/src/comp
   '      return Matches.new(matches, covered, nil, considered) if covered || (walk == ArmWalk::Modules && matches.size > level_start)' \
   '      return Matches.new(matches, covered, nil, considered) if covered' -- check_arms || status=1
 prove_mutation 'unmatched numeric calls receive an autocast pass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    unless autocast && (NumericAutocast.any?(cast_nodes, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))' \
-  '    unless autocast && false' -- check_arms || status=1
+  '    converting = autocast && (NumericAutocast.any?(cast_nodes, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))' \
+  '    converting = false' -- check_arms || status=1
 prove_mutation 'unresolved restrictions are reported only when no arm matches' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return Matches.new(matches, false, first_error) if matches.empty? && first_error' \
   '    return Matches.new(matches, false, first_error) if first_error' -- check_arms || status=1
@@ -284,8 +284,8 @@ prove_mutation 'autocast compares every viable overload' "$REPO/src/compiler/sem
   '            return Matches.new(matches, true) unless casting' \
   '            return Matches.new(matches, true)' -- check_arms || status=1
 prove_mutation 'multiple union arms with the same numeric cast are not ambiguous' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if error = arm_cast_ambiguity(considered, args, named_nodes)' \
-  '      if error = arm_cast_ambiguity(considered, args, named_nodes) || "ambiguity"' -- check_arms || status=1
+  '        if error = arm_cast_ambiguity(considered, args, named_nodes)' \
+  '        if error = arm_cast_ambiguity(considered, args, named_nodes) || "ambiguity"' -- check_arms || status=1
 prove_mutation 'widened calls preserve coverage of every union member' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    Matches.new(matches, !matches.empty? && arm_levels_cover(signature, matches, args, call_node), nil, considered)' \
   '    Matches.new(matches, true, nil, considered)' -- check_arms || status=1

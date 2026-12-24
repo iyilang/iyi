@@ -204,6 +204,8 @@ pub class CallMatch
     return nil unless owner.is_a?(MetaclassType)
     instance = owner.as(MetaclassType).instance_type
     return nil unless instance.is_a?(GenericClassType)
+    # A splatted parameter binds as it does for a def's own free variables (FreeBindings.of_def): `*args : *T` binds T to the
+    # tuple of what it takes, `*args : T` to each of them in turn, a bare `*args` nothing.
     instance.as(GenericClassType)
   end
 

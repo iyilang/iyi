@@ -57,7 +57,7 @@ import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathValu
 import compiler/semantic/method_lookup::{ArmWalk, Matches, MethodLookup}
 import compiler/semantic/cover::{CallCover}
 import compiler/semantic/call::{CallRecalculation}
-import compiler/semantic/call_error::{CallError}
+import compiler/semantic/call_error::{CallError, CallFailure}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, UndefinedMethodHint, VariableTypeHint}
 import compiler/semantic/error_sites::{CallFrame, ErrorSites}
 import compiler/semantic/new::{define_new_methods, expand_new_default_arguments}
@@ -1066,6 +1066,12 @@ pub class MainVisitor < TypeNodeHost
   # The calls whose lookup hosted never repeated for a type made after them, which an arm of the call on a virtual owner covers
   # (generic_notice_missed): the lowering leaves their dispatch as typed.
   property missed_notice_calls : Set(UInt64) = Set(UInt64).new
+  # The dispatched calls whose arms were found without converting a number argument (receiver_dispatch_arms).
+  property unconverted_calls : Set(UInt64) = Set(UInt64).new
+  # Set while a call's receivers are looked up a second time, with the literals (receiver_dispatch_arms).
+  @literal_pass : Bool = false
+  # Every match that pass made, of all the receivers.
+  @literal_matches : Array(Match) = [] of Match
   property current_def : Def?
   # The def being typed was instantiated by a call named `new` (hosted
   # `parent_visitor.call.try(&.name) == "new"`); `super` into a `def new` is not.
@@ -1310,6 +1316,8 @@ pub class MainVisitor < TypeNodeHost
   # The record of each call on a lib (see visit_lib_call): the fun, the result type and the
   # arguments the lowering passes.
   property lib_call_targets : NodeMap(LibCallTarget) = NodeMap(LibCallTarget).new
+  # The call of a lib's fun that types a pointer to it (`->LibC.free`, hosted ProcPointer#call): it is never made.
+  property proc_pointer_calls : NodeMap(Call) = NodeMap(Call).new
   # The expanded tree of each literal the hosted pass keeps (node.expanded).
   # Lowering reads this map the same way it reads lib_call_targets. The typed
   # dump prints nothing from it.
@@ -2205,6 +2213,7 @@ pub class MainVisitor < TypeNodeHost
     if old = mod_type.class_vars[name]?
       mv.thread_local = old.thread_local
       mv.read = old.read
+      mv.uninitialized = old.uninitialized
     end
     mod_type.class_vars[name] = mv
     nil
@@ -5107,8 +5116,7 @@ pub class MainVisitor < TypeNodeHost
     return nil if cast.nil?
     written = cast.as(Type)
     return written if written.is_a?(NoReturnType)
-    if written.is_a?(ProcInstanceType) && frozen.is_a?(ProcInstanceType) &&
-       TypeIntersect.compatible_proc?(written.as(ProcInstanceType), frozen.as(ProcInstanceType))
+    if proc_contract?(written, frozen)
       declared.assigned = frozen
       declared.site = target if declared.site.nil?
       return frozen
@@ -5402,8 +5410,7 @@ pub class MainVisitor < TypeNodeHost
           val_type = enum_type
         end
       end
-      proc_compatible = val_type.is_a?(ProcInstanceType) && decl_type.is_a?(ProcInstanceType) &&
-                        TypeIntersect.compatible_proc?(val_type.as(ProcInstanceType), decl_type.as(ProcInstanceType))
+      proc_compatible = proc_contract?(val_type, decl_type)
       class_var_union = node.var.is_a?(ClassVar) && decl_type.is_a?(UnionType) &&
                         TypeRestrictions.matches_restriction?(@program, val_type, decl_type)
       unless val_type.subtype_of?(decl_type) || proc_compatible || class_var_union
@@ -5768,6 +5775,8 @@ pub class MainVisitor < TypeNodeHost
         @program.current_import_defs = saved_import_defs
         if c_type = child_type(c.value)
           set_type(node, c_type)
+          # Hosted cleanup_transformer.cr:502: a read constant whose value never comes.
+          cleanup_refuse(@program.const_targets[c.initializer_id]? || node, "constant #{c.to_s} has illegal type NoReturn") if c_type.is_a?(NoReturnType)
         end
       end
       if read_type = type_of?(node)
@@ -7592,7 +7601,7 @@ pub class MainVisitor < TypeNodeHost
 
       cls = t.as(ModuleType)
       cls.class_vars.each_value do |cvar|
-        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{cls.full_name} #{cvar.name}")) && !cvar.type.nilable?
+        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{cls.full_name} #{cvar.name}")) && !cvar.uninitialized && !cvar.type.nilable?
           return refuse(node, unset_class_var(node, cvar, cls))
         end
       end
@@ -7627,7 +7636,7 @@ pub class MainVisitor < TypeNodeHost
 
       mod = t.as(ModuleType)
       mod.class_vars.each_value do |cvar|
-        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{mod.full_name} #{cvar.name}")) && !cvar.type.nilable?
+        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{mod.full_name} #{cvar.name}")) && !cvar.uninitialized && !cvar.type.nilable?
           return refuse(node, unset_class_var(node, cvar, mod))
         end
       end
@@ -8984,13 +8993,24 @@ pub class MainVisitor < TypeNodeHost
     # A file's private defs come before the program's; the program's are asked when none of those matches, and with
     # none of the name, the private lookup's answer stands (hosted then finds nothing more).
     private_level = scope_fallback ? file_private_level(lookup_in, levels, name, call_node) : nil
+    named_nodes = [] of ASTNode
+    named_arg_types = [] of Type
+    if named = call_node.named_args
+      named.each do |arg|
+        named_nodes << (@double_splat_entries.includes?(arg.object_id) ? DoubleSplat.new(arg.value) : arg.value)
+        named_arg_types << type_of(arg.value)
+      end
+    end
+    cast_nodes = castable_arguments(args)
+    converting = autocast && (NumericAutocast.any?(cast_nodes, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))
+    literal_pass = converting && @literal_pass && !call_node.obj.nil?
     found = Matches.new([] of Match, false)
-    if file_level = private_level
+    if !literal_pass && (file_level = private_level)
       found = lookup_arm_levels([file_level.as(Type)] of Type, @program, name, args, call_node, walk, signature)
       return found if found.error || !found.empty?
     end
     program_asked = private_level.nil? || !levels.empty?
-    if program_asked
+    if program_asked && !literal_pass
       found = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
       return found if found.error || !found.empty?
       # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the class,
@@ -9004,18 +9024,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
     end
-    named_nodes = [] of ASTNode
-    named_arg_types = [] of Type
-    if named = call_node.named_args
-      named.each do |arg|
-        named_nodes << (@double_splat_entries.includes?(arg.object_id) ? DoubleSplat.new(arg.value) : arg.value)
-        named_arg_types << type_of(arg.value)
-      end
-    end
-    cast_nodes = castable_arguments(args)
-    unless autocast && (NumericAutocast.any?(cast_nodes, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))
-      return found
-    end
+    return found unless converting
     signature.autocast_nodes = cast_nodes
     signature.named_autocast_nodes = named_nodes
     widened = Matches.new([] of Match, false)
@@ -9029,9 +9038,13 @@ pub class MainVisitor < TypeNodeHost
     signature.named_autocast_nodes = nil
     # Hosted asks a call with a splat for no ambiguity (call.cr lookup_matches_with_splat).
     splatted = cast_nodes.object_id != args.object_id || @double_splat_calls.includes?(call_node.object_id)
-    if !splatted && widened.error.nil? && (considered = widened.considered) && considered.size > 1
-      if error = arm_cast_ambiguity(considered, args, named_nodes)
-        return Matches.new([] of Match, false, error)
+    if !splatted && widened.error.nil? && (considered = widened.considered)
+      if literal_pass
+        considered.each { |match| @literal_matches << match }
+      elsif considered.size > 1
+        if error = arm_cast_ambiguity(considered, args, named_nodes)
+          return Matches.new([] of Match, false, error)
+        end
       end
     end
     widened
@@ -12443,6 +12456,8 @@ pub class MainVisitor < TypeNodeHost
   # the call as a lib call, which is what the lowering emits for an External: a C call.
   def visit_global_fun_call(node : Call, lib_fun : LibFun) : Bool
     args = [] of LibCallArgument
+    # Hosted check_not_lib_out_args (lib.cr 235-238).
+    node.args.each { |arg| return refuse(arg, "out can only be used with lib funs") if arg.is_a?(Out) }
     node.args.each do |arg|
       args << LibCallArgument.new(arg, type_of?(arg), nil)
     end
@@ -12451,8 +12466,35 @@ pub class MainVisitor < TypeNodeHost
         args << LibCallArgument.new(na.value, type_of?(na.value), na.name, na)
       end
     end
-    target = LibCall.recalculate_fun(lib_fun, node.name, @program, type_node_system(@program), args)
+    target = LibCall.recalculate_fun(lib_fun, node.name, @program, type_node_system(@program), args, true)
+    return false if target.error.nil? && !target.untyped_args && !own_fun_matches?(node, lib_fun)
     record_lib_call(node, target)
+  end
+
+  # Whether a call of a program's own `fun` gives it the types it takes, as any def's: a number converts as an overload's
+  # does, and nothing converts as C's (no nil for a pointer, no `to_unsafe`).
+  def own_fun_matches?(node : Call, lib_fun : LibFun) : Bool
+    header = lib_fun.node
+    return true if header.nil?
+    definition = Def.new(lib_fun.name, header.args, Nop.new).at(header)
+    ts = type_node_system(@program)
+    types = node.args.map { |arg| type_of(arg) }
+    named_types : Array(NamedArgumentType)? = nil
+    named_nodes : Array(ASTNode)? = nil
+    if named = node.named_args
+      named_types = named.map { |entry| NamedArgumentType.new(entry.name, type_of(entry.value)) }
+      named_nodes = named.map { |entry| entry.value.as(ASTNode) }
+    end
+    signature = CallSignature.new(lib_fun.name, types, named_types, false)
+    signature.autocast_nodes = node.args
+    signature.named_autocast_nodes = named_nodes
+    return true unless CallMatch.attempt(ts, signature, definition, @program, @program).match.nil?
+    message = CallFailure.first_line(@program, ts, lib_fun.name, types, [definition], true)
+    hint = OverloadsHint.new(node, lib_fun.name, @program, [definition], node.args)
+    named_place = "expected argument "
+    hint.argument = keyed_argument(node, node.args, message[named_place.size, message.size - named_place.size].split(' ')[0]) if message.starts_with?(named_place)
+    told_overloads(node, message, hint)
+    false
   end
 
   # The fun the program declares at its top level under *name*, or nil.
@@ -12686,25 +12728,28 @@ pub class MainVisitor < TypeNodeHost
     node.obj.accept(self)
     ot = child_type(node.obj)
     return false if ot.nil?
-    owner : Type = ot.as(Type)
-    owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
-    if message = no_instance_vars?(owner)
-      return refuse(node, message)
-    end
-    if owner.is_a?(ModuleType)
-      if ivar = owner.as(ModuleType).lookup_instance_var?(node.name)
-        set_type(node, ivar.read_type)
-        return false
+    # A union's variable is each member's, their types merged (hosted ReadInstanceVar#update, bindings.cr).
+    owners = ot.is_a?(UnionType) ? ot.as(UnionType).union_types : [ot.as(Type)]
+    merged : Type? = nil
+    owners.each do |owner|
+      owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
+      if message = no_instance_vars?(owner)
+        return refuse(node, message)
       end
-    end
-    if owner.is_a?(GenericClassInstanceType)
-      if ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)
-        set_type(node, ivar.read_type)
-        return false
+      ivar : MetaTypeVar? = nil
+      if owner.is_a?(ModuleType)
+        ivar = owner.as(ModuleType).lookup_instance_var?(node.name)
+      elsif owner.is_a?(GenericClassInstanceType)
+        ivar = owner.as(GenericClassInstanceType).lookup_instance_var?(node.name)
       end
+      if ivar.nil?
+        # Hosted undefined_instance_variable (exception.cr 398-413), the same sentence an instance variable read in a def gets.
+        return refuse(node, untyped_variable(node, "instance variable", node.name, owner))
+      end
+      merged = merged.nil? ? ivar.read_type : @program.type_merge(merged, ivar.read_type)
     end
-    # Hosted undefined_instance_variable (exception.cr 398-413), the same sentence an instance variable read in a def gets.
-    refuse(node, untyped_variable(node, "instance variable", node.name, owner))
+    set_type(node, merged.as(Type))
+    false
   end
 
   # Hosted codegen expands an omitted magic default at the call, not at the def.
@@ -12868,12 +12913,12 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     ordered = [] of Type
-    generic.as(GenericClassType).type_vars.each do |name|
+    generic.as(GenericClassType).type_vars.each_with_index do |name, i|
       arg_type = bound.as(Hash(String, Type))[name]?
       return nil if arg_type.nil?
-      # The variable of a splatted parameter stands for the tuple of its types (`class Set(*T)`, `new(*items : *T)`).
-      if generic.as(GenericClassType).splat_index == ordered.size && arg_type.is_a?(TupleInstanceType) && generic.as(GenericClassType).full_name != "Tuple"
-        ordered.concat(arg_type.as(TupleInstanceType).tuple_types)
+      if i == generic.as(GenericClassType).splat_index && arg_type.is_a?(TupleInstanceType)
+        # `*x : *T` binds the splatted parameter to the tuple of what it takes, and the instance is written with its members.
+        arg_type.as(TupleInstanceType).tuple_types.each { |member| ordered << member }
       else
         ordered << arg_type.as(Type)
       end
@@ -14165,16 +14210,16 @@ pub class MainVisitor < TypeNodeHost
   # owned by the subtype, so `@type` expands for that subtype (hosted
   # method_lookup.cr 526-569). The copies are added to the subtypes after the
   # walk, so a later lookup, virtual or concrete, finds them as its own defs.
-  def virtual_dispatch_arms(node : Call, receiver : VirtualType, infer_class_vars : Bool, metaclass : Bool = false) : Array(Match)?
+  def virtual_dispatch_arms(node : Call, receiver : VirtualType, infer_class_vars : Bool, metaclass : Bool, first_pass : Bool) : Array(Match)?
     base = receiver.base_type
     lookup_base = metaclass ? (type_node_metaclass(base) || base) : base
     virtual_owner : Type = metaclass ? receiver.metaclass : receiver
-    base_matches = lookup_call_arms(lookup_base, virtual_owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    base_matches = lookup_call_arms(lookup_base, virtual_owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     trace_arg_dispatch(base, node.name, node.args, node, base_matches, nil)
     subtypes = TypeQueries.all_subclasses(base)
     if subtypes.empty?
       unless base_matches.cover_all?
-        refuse_uncovered(node, virtual_owner, node.name, node.args)
+        refuse_uncovered(node, virtual_owner, node.name, node.args) unless first_pass
         return nil
       end
       return base_matches.matches
@@ -14182,7 +14227,7 @@ pub class MainVisitor < TypeNodeHost
     if !base.abstract? && !base_matches.cover_all?
       # Hosted VirtualTypeLookup#lookup_matches (method_lookup.cr:497-499) answers this failure with the base type's
       # lookup as the owner, so a virtual metaclass's error names the base type's metaclass (`for User.class`).
-      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)
+      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args) unless first_pass
       return nil
     end
     covered = Hash(String, Bool).new
@@ -14203,23 +14248,23 @@ pub class MainVisitor < TypeNodeHost
         owner = type_node_metaclass(owner) || owner
         lookup_subtype = type_node_metaclass(subtype) || subtype
       end
-      found = lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars)
+      found = lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, true, !first_pass)
       # Hosted method_lookup.cr:516-524: a subtype's incompatible initializer
       # must not inherit a matching constructor from the virtual base.
       if metaclass && node.name == "new" && found.empty? && !own_initializers(subtype).empty?
-        refuse_call(node, virtual_new_message(node, receiver, subtypes))
+        refuse_call(node, virtual_new_message(node, receiver, subtypes)) unless first_pass
         return nil
       end
       if copies_macro_defs && found.empty?
-        found = copy_macro_def_arms(node, lookup_subtype, owner, infer_class_vars, copies, base, base_matches)
+        found = copy_macro_def_arms(node, lookup_subtype, owner, infer_class_vars, copies, base, base_matches, first_pass)
         if message = found.error
-          refuse_call(node, message)
+          refuse_call(node, message) unless first_pass
           return nil
         end
       end
       if !subtype.abstract? && !base_matches.cover_all? && !found.cover_all?
         unless virtual_superclass_covered?(subtype, base, covered)
-          refuse_uncovered(node, lookup_subtype, node.name, node.args)
+          refuse_uncovered(node, lookup_subtype, node.name, node.args) unless first_pass
           return nil
         end
       end
@@ -14244,7 +14289,7 @@ pub class MainVisitor < TypeNodeHost
     end
     base_matches.matches.each { |match| result << match }
     if result.empty?
-      refuse_uncovered(node, receiver, node.name, node.args)
+      refuse_uncovered(node, receiver, node.name, node.args) unless first_pass
       return nil
     end
     result
@@ -14285,11 +14330,11 @@ pub class MainVisitor < TypeNodeHost
   # copy goes onto its generic type, where the instance's lookup finds it. During
   # that lookup `self` in a restriction of a base macro def names *base*, not the
   # subtype (hosted method_lookup.cr:534-541, 566).
-  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def}), base : Type, base_matches : Matches) : Matches
+  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
     base_matches.matches.each do |match|
       @self_restrictions[match.definition.node_id] = base if match.definition.macro_def
     end
-    full = lookup_call_arms(subtype, owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    full = lookup_call_arms(subtype, owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     base_matches.matches.each { |match| @self_restrictions.delete(match.definition.node_id) }
     return full if full.error
     change_owner = subtype
@@ -14327,12 +14372,48 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Hosted looks the whole call up without converting a number (Call#lookup_matches), and once more with the literals when
+  # some receiver has no def for it. So a subclass's `def m(x : Int64)` does not take the 1 of `base.m(1)` while the base
+  # has a `def m(x : Int32)`.
   def receiver_dispatch_arms(node : Call, receiver : Type, infer_class_vars : Bool) : Array(Match)?
+    if converts_numbers?(node) && (arms = receiver_pass_arms(node, receiver, infer_class_vars, true))
+      @unconverted_calls.add(node.object_id)
+      return arms
+    end
+    @unconverted_calls.delete(node.object_id)
+    outer = @literal_pass
+    @literal_pass = receiver.is_a?(UnionType) || receiver.is_a?(VirtualType) || receiver.is_a?(VirtualMetaclassType)
+    recorded = @literal_matches
+    @literal_matches = [] of Match
+    arms = receiver_pass_arms(node, receiver, infer_class_vars, false)
+    # A number the defs of all the receivers take as different types is ambiguous (hosted check_restriction_exception).
+    if arms && (message = arm_cast_ambiguity(@literal_matches, node.args, (node.named_args || [] of NamedArgument).map { |arg| arg.value }))
+      refuse_call(node, message)
+      arms = nil
+    end
+    @literal_pass = outer
+    @literal_matches = recorded
+    arms
+  end
+
+  def converts_numbers?(node : Call) : Bool
+    return true if node.args.any? { |arg| converted_number?(arg) }
+    named = node.named_args
+    !named.nil? && named.any? { |arg| converted_number?(arg.value) }
+  end
+
+  def converted_number?(arg : ASTNode) : Bool
+    type = child_type(arg)
+    !type.nil? && NumericAutocast.supports?(arg, type)
+  end
+
+  # The arms of one of the two passes, nil when a receiver has none; the first pass refuses nothing.
+  def receiver_pass_arms(node : Call, receiver : Type, infer_class_vars : Bool, first_pass : Bool) : Array(Match)?
     if receiver.is_a?(VirtualType)
-      return virtual_dispatch_arms(node, receiver.as(VirtualType), infer_class_vars)
+      return virtual_dispatch_arms(node, receiver.as(VirtualType), infer_class_vars, false, first_pass)
     end
     if receiver.is_a?(VirtualMetaclassType)
-      return virtual_dispatch_arms(node, receiver.as(VirtualMetaclassType).instance_type, infer_class_vars, true)
+      return virtual_dispatch_arms(node, receiver.as(VirtualMetaclassType).instance_type, infer_class_vars, true, first_pass)
     end
     if receiver.is_a?(UnionType)
       result = [] of Match
@@ -14344,7 +14425,7 @@ pub class MainVisitor < TypeNodeHost
           next if includers.object_id == member.object_id
           member = includers
         end
-        arms = receiver_dispatch_arms(node, member, infer_class_vars)
+        arms = receiver_pass_arms(node, member, infer_class_vars, first_pass)
         return nil if arms.nil?
         arms.as(Array(Match)).each { |arm| result << arm }
       end
@@ -14352,11 +14433,12 @@ pub class MainVisitor < TypeNodeHost
     end
     if receiver.is_a?(GenericClassType)
       expanded = TypeIndirection.remove_indirection(receiver)
-      return receiver_dispatch_arms(node, expanded, infer_class_vars) unless expanded.object_id == receiver.object_id
+      return receiver_pass_arms(node, expanded, infer_class_vars, first_pass) unless expanded.object_id == receiver.object_id
     end
-    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     trace_arg_dispatch(receiver, node.name, node.args, node, found, nil)
     unless found.cover_all?
+      return nil if first_pass
       if message = found.error
         refuse_call(node, message)
       else
@@ -15090,6 +15172,7 @@ pub class MainVisitor < TypeNodeHost
     scope = @scope || @program
     target_def = previous
     match = signature_match(node, scope, previous)
+    match = signature_match(node, scope, previous, true) if match.nil? && node.named_args
     if match
       take_match(node, match)
     elsif node.named_args || @double_splat_calls.includes?(node.object_id)
@@ -15112,8 +15195,9 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted lookup_previous_def_matches and lookup_super_matches (call.cr:1066-1141): the call's signature, named arguments included, matched
-  # against the previous def alone, with that def's free variables. Nil when it does not match.
-  def signature_match(node : Call, scope : Type, previous : Def) : Match?
+  # against the previous def alone, with that def's free variables. *autocast* is hosted's second pass, where a number takes
+  # a wider parameter's type. Nil when it does not match.
+  def signature_match(node : Call, scope : Type, previous : Def, autocast : Bool = false) : Match?
     arg_types = [] of Type
     node.args.each do |arg|
       found = child_type(arg)
@@ -15131,6 +15215,12 @@ pub class MainVisitor < TypeNodeHost
       named_types = collected
     end
     signature = CallSignature.new(previous.name, arg_types, named_types, !node.block.nil?)
+    if autocast
+      signature.autocast_nodes = node.args
+      if named = node.named_args
+        signature.named_autocast_nodes = named.map { |arg| arg.value }
+      end
+    end
     defining = @program.def_owner(previous) || @program
     match_owner = scope
     if scope.is_a?(MetaclassType)
@@ -15367,6 +15457,12 @@ pub class MainVisitor < TypeNodeHost
         break
       end
       found = match
+    end
+    if found.nil?
+      candidates.each do |definition|
+        next unless CallMatch.yields?(definition) == !node.block.nil?
+        break if found = signature_match(node, scope, definition, true)
+      end
     end
     if found.nil?
       if candidates.empty?
@@ -15861,9 +15957,9 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # A proc pointer, typed as the hosted MainVisitor#visit(ProcPointer) decides (main_visitor.cr 1462-1499): a
-  # receiver-less pointer, one on a variable, whose value a temporary holds, and one on a path that is not a lib are
-  # expanded into a proc literal that calls the target, and the pointer takes the expansion's type. One that names a
-  # macro is refused. Refused by name, not ported: a lib function (main_visitor.cr 1501-1547) and any other receiver.
+  # receiver-less pointer, a pointer on a variable (kept in a temporary the closure holds) and a pointer on a path that
+  # is not a lib are expanded into a proc literal that calls the target, and the pointer takes the expansion's type. A
+  # lib's fun is pointed to itself. One that names a macro is refused. Refused by name, not ported: any other receiver.
   def visit(node : ProcPointer) : Bool
     obj = node.obj
     if obj
@@ -15879,7 +15975,7 @@ pub class MainVisitor < TypeNodeHost
       owner = child_type(obj)
       return false if owner.nil?
       if owner.is_a?(LibType)
-        return refuse(node, "a proc pointer to a lib function is not ported yet: #{node.name}")
+        return lib_fun_pointer(node, owner.as(LibType))
       end
       return proc_pointer_expansion(node)
     end
@@ -15899,6 +15995,35 @@ pub class MainVisitor < TypeNodeHost
     return nil if macros.nil? || macros.none? { |definition| @program.macro_matches_call?(definition, call) }
     where = receiver ? " for #{receiver.to_s}" : ""
     "undefined method '#{node.name}'#{where}\n\n'#{node.name}' exists as a macro, but macros can't be used in proc pointers"
+  end
+
+  # `->LibC.free` (hosted main_visitor.cr 1513-1586): a pointer to the C function, typed as a call with an argument of
+  # each parameter's type. With types written it is a proc literal that makes the call, as hosted does where a written
+  # type is not the parameter's.
+  def lib_fun_pointer(node : ProcPointer, owner : LibType) : Bool
+    lib_fun = owner.lookup_fun(node.name)
+    if lib_fun.nil? || lib_fun.external_var
+      return refuse(node, "undefined fun '#{node.name}' for #{owner.to_s}")
+    end
+    unless node.args.empty?
+      if !lib_fun.varargs? && node.args.size != lib_fun.args.size
+        return refuse(node, "wrong number of arguments for '#{owner.to_s}##{node.name}' (given #{node.args.size}, expected #{lib_fun.args.size})")
+      end
+      return proc_pointer_expansion(node)
+    end
+    args = [] of ASTNode
+    lib_fun.arg_types.each_with_index do |type, i|
+      var = Var.new("arg#{i}").at(node)
+      set_type(var, type)
+      args << var
+    end
+    call = Call.new(node.obj, node.name, args).at(node)
+    visit_lib_call(call, owner)
+    result = child_type(call)
+    return false if result.nil?
+    @proc_pointer_calls[node] = call
+    set_type(node, type_node_system(@program).instances.proc_of(lib_fun.arg_types, result))
+    false
   end
 
   # The expansion of a proc pointer (literal_expander.cr 1225-1251), visited in place of the pointer, which takes
@@ -15958,13 +16083,11 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     return pointerof_local(node, exp) if exp.is_a?(Var)
-    unless exp.is_a?(ReadInstanceVar)
-      # Hosted visit(PointerOf) (main_visitor.cr 3133-3146): an expression that is no variable, constant or lib variable is
-      # visited, then refused. A `pointerof(obj.@x)` is the one valid form left, which is not ported.
-      exp.accept(self)
-      return refuse(exp, "can't take address of #{exp.to_s} because it's a #{node_class_name(exp)}. `pointerof` expects a variable or constant.")
-    end
-    refuse(node, "pointerof of #{exp.to_s} is not ported yet: only a local variable is")
+    return pointerof_variable(node, exp) if exp.is_a?(ReadInstanceVar)
+    # Hosted visit(PointerOf) (main_visitor.cr 3133-3146): an expression that is no variable, constant or lib variable is
+    # visited, then refused.
+    exp.accept(self)
+    refuse(exp, "can't take address of #{exp.to_s} because it's a #{node_class_name(exp)}. `pointerof` expects a variable or constant.")
   end
 
   # `pointerof(x)` of a local: hosted types it by the variable's MetaVar (main_visitor.cr pointerof_var), every value the
@@ -16007,7 +16130,7 @@ pub class MainVisitor < TypeNodeHost
     "pointerof:#{typed ? typed.object_id : 0_u64}:#{name}"
   end
 
-  # `pointerof(@x)` and `pointerof(@@x)`: a pointer to the variable's type, as the
+  # `pointerof(@x)`, `pointerof(@@x)` and `pointerof(obj.@x)`: a pointer to the variable's type, as the
   # hosted pass binds it (main_visitor.cr 3108-3114). The `iyi_written` mark is the
   # lowering's and is not set here.
   def pointerof_variable(node : PointerOf, exp : ASTNode) : Bool
@@ -16053,6 +16176,12 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : UninitializedVar) : Bool
     var = node.var
     return visit_uninitialized_ivar(node, var.as(InstanceVar)) if var.is_a?(InstanceVar)
+    if var.is_a?(ClassVar)
+      # `@@slot = uninitialized T` (hosted main_visitor.cr 569-574): the declarations pass has the type, and nothing is stored.
+      var.accept(self)
+      set_type(node, @program.nil_type)
+      return false
+    end
     return visit_uninitialized_var(self, node) unless var.is_a?(Var)
     # Hosted visit(UninitializedVar) of a local (main_visitor.cr 490-524): the MetaVar takes the written type as
     # its freeze_type, and one that already has another type refuses. Typed again (a loop's next pass), it is the
@@ -16131,6 +16260,7 @@ pub class MainVisitor < TypeNodeHost
     inner.call_arguments = @call_arguments
     inner.block_owners = @block_owners
     inner.lib_call_targets = @lib_call_targets
+    inner.proc_pointer_calls = @proc_pointer_calls
     inner.expansions = @expansions
     inner.target_consts = @target_consts
     inner.enum_member_paths = @enum_member_paths

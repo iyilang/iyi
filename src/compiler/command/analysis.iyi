@@ -1,0 +1,121 @@
+# The compiler a command line asks for, and the program it analyses: what `build` and `run` compile, what `check` stops
+# after typing, and the typed or declared program `tool` and `doc` read.
+
+module compiler/command/analysis
+
+import compiler/command/json_report::{JsonReport}
+import compiler/command/driver::{CompilerOptions}
+import compiler/collector_growth::{set_collector_growth}
+import compiler/compiler::{Compiler, CompilerConfig}
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/error_text::{ErrorText}
+import compiler/foundation/stage_clock::{StageClock}
+import compiler/ir/opt/pipeline::{OptTier}
+import compiler/loader::{Loader, IyiPath}
+import compiler/mod/cache::{ModCache}
+import compiler/mod/modfile::{ModErrors}
+import compiler/lower/program::{TypedProgram}
+import compiler/macros/runner::{MacroRunBuild}
+import compiler/semantic/top_level::{PortWarnings}
+import std/file
+import std/process::{Process}
+
+pub class Analysis
+  # The target the native backend builds on this host, which is the host's own: a program is built to be run here.
+  def self.host_target : String
+    {% if flag?(:linux) && flag?(:x86_64) %}
+      "x86_64-unknown-linux-gnu"
+    {% elsif flag?(:win32) && flag?(:x86_64) %}
+      "x86_64-pc-windows-msvc"
+    {% else %}
+      "aarch64-apple-darwin"
+    {% end %}
+  end
+
+  # Where a library file is looked for: IYI_PATH, else the path baked into this compiler, beside its executable.
+  def self.search_path(config_path : String?) : IyiPath
+    executable = Process.executable
+    IyiPath.new(nil, executable ? File.dirname(File.real_path(executable)) : nil, config_path)
+  end
+
+  # The compiler for *opts*, or why there is none. *config_path* is the search path baked into this compiler.
+  def self.compiler(opts : CompilerOptions, output : String, config_path : String?, top_level_only : Bool = false) : Compiler | String
+    IyiWorkers.count = opts.n_threads
+    if refusal = set_collector_growth
+      return refusal
+    end
+    # A cache directory the author named and that cannot be one ends the compile, whether this one would write there or not.
+    if refusal = ModErrors.caught { ModCache.dir }
+      return refusal
+    end
+    executable = Process.executable
+    return "cannot resolve the compiler executable's path for the prelude" unless executable
+    loader = Loader.new(search_path(config_path))
+    loader.load_prelude = opts.prelude == "iyi/prelude"
+    loader.more_entries = opts.filenames[1, opts.filenames.size - 1] if opts.filenames.size > 1
+    config = CompilerConfig.new(output, host_target)
+    config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"
+    # The hosted compiler's rule: `-O 3` in a single module, whichever flags asked for them (`--release` asks for both).
+    config.release = opts.optimization_mode == "3" && opts.single_module
+    # What hosted adds to the program's flags for the other switches (compiler.cr new_program).
+    config.flags = opts.flags.dup
+    config.flags << "debug" unless opts.debug == "none"
+    config.flags << "static" if opts.static_link
+    config.debug_lines = opts.debug != "none"
+    # A refusal is told as the hosted compiler tells it: the place, the line and the sentence.
+    config.tell_errors = true
+    config.error_trace = opts.error_trace
+    config.color = opts.color && ErrorText.colored?
+    config.no_codegen = opts.no_codegen
+    config.top_level_only = top_level_only
+    config.explain_spawn = opts.explain_spawn
+    config.quiet_paths = opts.exclude_warnings.empty? ? ["lib"] : opts.exclude_warnings
+    # A macro's `run` builds the program it names by asking this command to `build` it, with the same -D flags.
+    config.macro_run = MacroRunBuild.cli(executable, opts.flags)
+    Compiler.new(config, loader)
+  end
+
+  # Compiles the first file of *opts*, and says on standard error why when it is refused.
+  def self.compile(compiler : Compiler, opts : CompilerOptions) : Bool
+    StageClock.watch(opts.stats, opts.progress)
+    PortWarnings.watch(opts.warnings_level == "none", opts.exclude_warnings.empty? ? ["lib"] : opts.exclude_warnings)
+    compiler.compile(opts.filenames[0])
+    refusal = compiler.refusal
+    return true if refusal.nil?
+    if opts.output_format == "json"
+      frames = [] of String
+      compiler.error_frames.each { |error| frames.concat(JsonReport.frames(error)) }
+      frames << JsonReport.message(refusal) if frames.empty?
+      STDERR.puts JsonReport.array(frames)
+    else
+      # Hosted ends the text with a line's end of its own, whatever the text ends with.
+      STDERR.print "#{compiler.error_text || "Error: #{refusal}"}\n"
+    end
+    false
+  end
+
+  # The prelude alone, declared and not typed, for a question about what it holds; nil when it is not found or does not
+  # compile. The working directory's packages are not read: the prelude imports none.
+  def self.prelude(config_path : String?) : TypedProgram?
+    opts = CompilerOptions.new
+    opts.prelude = "iyi/prelude"
+    opts.no_codegen = true
+    made = compiler(opts, "doc", config_path, true)
+    return nil if made.is_a?(String)
+    EntrySource.give("doc.iyi", "")
+    made.loader.modules_read = true
+    made.compile("doc.iyi")
+    made.analysed
+  end
+
+  # What *name* is when the prelude declares it, as hosted says it (Type#type_desc without its `generic`), or nil.
+  def self.prelude_type_kind(name : String, config_path : String?) : String?
+    if typed = prelude(config_path)
+      if type = typed.prog.types[name]?
+        kind = type.type_desc
+        return kind.starts_with?("generic ") ? kind[8, kind.bytesize - 8] : kind
+      end
+    end
+    nil
+  end
+end

@@ -5323,7 +5323,7 @@ pub class Parser < Lexer
     end
 
     result_if = if is_unless
-                  MacroIf.new(cond, else_ast, then_ast)
+                  MacroIf.new(cond, else_ast, then_ast, true)
                 else
                   MacroIf.new(cond, then_ast, else_ast)
                 end
@@ -5626,7 +5626,7 @@ pub class Parser < Lexer
     exps = parse_expressions
     @in_macro_expression = false
 
-    MacroExpression.new(exps, output: false).at(location)
+    MacroExpression.new(exps, output: false).at(location).at_end(token_end_location)
   end
 
   def parse_macro_if(start_location : Location, macro_state : MacroState, check_end : Bool = true, is_unless : Bool = false) : ASTNode
@@ -5650,7 +5650,7 @@ pub class Parser < Lexer
       check(TokenKind::OP_PERCENT_RCURLY)
 
       exps = Expressions.concat(node, exps)
-      return MacroExpression.new(exps, output: false).at(location)
+      return MacroExpression.new(exps, output: false).at(location).at_end(token_end_location)
     end
 
     check(TokenKind::OP_PERCENT_RCURLY)
@@ -5697,7 +5697,7 @@ pub class Parser < Lexer
     end
 
     if is_unless
-      MacroIf.new(cond, a_else, a_then).at(location)
+      MacroIf.new(cond, a_else, a_then, true).at(location)
     else
       MacroIf.new(cond, a_then, a_else).at(location)
     end

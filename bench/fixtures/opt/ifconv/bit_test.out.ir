@@ -6,13 +6,11 @@ define external i64 @bit_test(i64 %x, i64 %word, i64 %mask) {
 entry:
   %bit = and i64 %word, %mask
   %c = icmp ne i64 %bit, 0
-  %0 = freeze i1 %c
-  %1 = select i1 %0, i64 1, i64 0
-  %pair = intrinsic llvm.sadd.with.overflow.i64(i64 %x, i64 %1)
+  %0 = zext i1 %c to i64
+  %pair = intrinsic llvm.sadd.with.overflow.i64(i64 %x, i64 %0)
   %sum = extractvalue { i64, i1 } %pair, 0
   %flag = extractvalue { i64, i1 } %pair, 1
-  %2 = select i1 %0, i1 %flag, i1 false
-  %hint = intrinsic llvm.expect.i1(i1 %2, i1 false)
+  %hint = intrinsic llvm.expect.i1(i1 %flag, i1 false)
   br i1 %hint, label %overflow, label %normal
 normal:
   br label %join
@@ -21,3 +19,4 @@ join:
 overflow:
   ret i64 -1
 }
+

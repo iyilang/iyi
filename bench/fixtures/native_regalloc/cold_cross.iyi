@@ -9,7 +9,8 @@ import compiler/native/regalloc_linear::{allocate_linear}
 # A value that lives across a call only a conditional branch reaches is kept in a caller-saved register and saved around
 # that call: the function saves no callee-saved register. The same call made in every run of the function takes one.
 # `shape` 0: the call is in a block a branch can jump over; 1: the call is in the entry block; 2: the call is in a loop
-# that the branch skips.
+# that the branch skips, which counts as half a run of the function, so it takes a callee-saved register only where saving
+# that costs one access and not two (aarch64 saves two registers at a time); 3: the call is in a loop every run enters.
 # Prints the callee-saved registers the function saves and whether a value was stored before the call.
 def crossing(amd64 : Bool, shape : Int32) : String
   fn = MFunction.new("cold")
@@ -42,10 +43,10 @@ def crossing(amd64 : Bool, shape : Int32) : String
   if shape == 1
     entry.insts << call
   else
-    entry.insts << skip
+    entry.insts << skip if shape != 3
     middle.insts << call
   end
-  if shape == 2
+  if shape >= 2
     back = MInst.new(branch)
     back.target = 1
     middle.insts << back
@@ -54,6 +55,7 @@ def crossing(amd64 : Bool, shape : Int32) : String
   read.imm = 1_i64
   read.uses << Operand.new(OperandKind::Virtual, v)
   last.insts << read
+  last.insts << MInst.new(amd64 ? XOp::Ret.value.to_i32 : MOp::Ret.value.to_i32)
   allocate_linear(fn)
   saved = false
   fn.blocks.each do |block|
@@ -64,4 +66,4 @@ def crossing(amd64 : Bool, shape : Int32) : String
   "#{fn.frame.callee_saved.size} #{saved ? "saved" : "none"}"
 end
 
-puts "aarch64 #{crossing(false, 0)} #{crossing(false, 1)} #{crossing(false, 2)} amd64 #{crossing(true, 0)} #{crossing(true, 1)} #{crossing(true, 2)}"
+puts "aarch64 #{crossing(false, 0)} #{crossing(false, 1)} #{crossing(false, 2)} #{crossing(false, 3)} amd64 #{crossing(true, 0)} #{crossing(true, 1)} #{crossing(true, 2)} #{crossing(true, 3)}"

@@ -946,7 +946,7 @@ check_fixture() {
   cmp -s "$WORK/m.$base.out" "$WORK/$base.hosted.out" && [ "$status" = "$expected" ]
 }
 check_arith() { check_fixture "$1" arith; }
-check_recursion() { check_fixture "$1" control; }
+check_callee_saved() { check_fixture "$1" callee_saved; }
 check_iyiagg() { check_fixture "$1" iyiagg; }
 check_byval() { check_fixture "$1" byval; }
 check_rmw() { check_fixture "$1" rmw; }
@@ -1127,6 +1127,14 @@ prove_mutation "frame: callee-saved registers are not saved in the prologue" \
   '    if wrap[i] == 0' \
   '    if false' \
   check_saved_register
+prove_mutation "frame: a pair of callee-saved registers is not saved in the prologue" \
+  src/compiler/native/frame.iyi \
+  '        if pair
+          acc << pair
+          i = i + 2' \
+  '        if pair
+          i = i + 2' \
+  check_callee_saved
 prove_mutation "frame: the stack probe is dropped" \
   src/compiler/native/frame.iyi \
   '    acc << new_inst(fn.isa, Role::Probe)' \
@@ -1287,15 +1295,15 @@ else
   fail "the proof helper accepted a mutation that changes nothing"
 fi
 if [ "$HOST_ID" = darwin-arm64 ]; then
-  expected_checked=40
+  expected_checked=41
   expected_limited=0
 else
   expected_checked=14
-  expected_limited=26
+  expected_limited=27
 fi
 printf 'mutations: %s total, %s checked, %s caught, %s host-limited\n' \
   "$mutation_total" "$mutation_checked" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 40 ] || fail "the mutation inventory is not 40"
+[ "$mutation_total" -eq 41 ] || fail "the mutation inventory is not 41"
 [ "$mutation_checked" -eq "$expected_checked" ] || fail "the expected mutations were not all checked"
 [ "$mutation_caught" -eq "$expected_checked" ] || fail "not every checked mutation was caught"
 [ "$mutation_limited" -eq "$expected_limited" ] || fail "the host-limited mutation inventory is incomplete"

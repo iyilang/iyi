@@ -36,6 +36,18 @@ def wc(paths) -> int:
     return sum(len(p.read_text().splitlines()) for p in paths)
 
 
+def upstream_missing() -> int:
+    """How many sources under src/ that crystal-upstream.lock lists are not in this tree.
+
+    git does not track them: `scripts/crystal-upstream.sh ensure`, which make
+    runs, puts them there. In a worktree nobody has built, `bang_names` counted
+    17 names against 50, and the check said README had drifted.
+    """
+    rows = (REPO / "crystal-upstream.lock").read_text().splitlines()
+    paths = [row.split("\t", 1)[1] for row in rows if "\tsrc/" in row and row.endswith(".cr")]
+    return sum(not (REPO / path).is_file() for path in paths)
+
+
 def bang_names() -> int:
     """Distinct method names ending in `!` in Crystal's standard library.
 
@@ -525,6 +537,13 @@ def version_pins() -> list[str]:
 
 def main() -> int:
     show_all = "--list" in sys.argv
+    if missing := upstream_missing():
+        print(
+            f"doc_numbers: {missing} files of src/ that crystal-upstream.lock lists are not in this "
+            f"tree, so what is measured here is not the library. Run: sh scripts/crystal-upstream.sh ensure",
+            file=sys.stderr,
+        )
+        return 2
     truth = measured()
     # The site reads these rather than transcribing them, so the page and this
     # gate agree by construction: one measurement function, two consumers. A

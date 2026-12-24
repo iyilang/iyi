@@ -153,11 +153,16 @@ def unwind(elf):
 
 
 def cfa_rows(frame, cies, fde, machine):
-    """(offset, rule) changes of the CFA along an FDE."""
+    """(offset, rule) changes of the CFA along an FDE, and of the place x86_64's rbp is saved at."""
     start, size, cie_at, p, end, _ = fde
     code, data_align, ra, enc, cie_p, cie_end = cies[cie_at]
     names = {7: "rsp", 6: "rbp", 31: "sp", 29: "x29"}
-    state = {"reg": None, "off": 0}
+    state = {"reg": None, "off": 0, "rbp": None}
+
+    def rule():
+        place = "" if state["rbp"] is None else " rbp@cfa%+d" % state["rbp"]
+        return "%s+%d%s" % (names.get(state["reg"], "r%d" % state["reg"]), state["off"], place)
+
     saved = []
     rows = []
     loc = 0
@@ -172,7 +177,12 @@ def cfa_rows(frame, cies, fde, machine):
                 loc += (op & 0x3F) * code
                 continue
             if high == 0x80:
-                _, at = uleb(frame, at)
+                factored, at = uleb(frame, at)
+                if ra == 16 and op & 0x3F == 6:
+                    state["rbp"] = factored * data_align
+                if not record:
+                    continue
+                rows.append((loc, rule()))
                 continue
             if high == 0xC0:
                 continue
@@ -206,18 +216,18 @@ def cfa_rows(frame, cies, fde, machine):
             else:
                 fail("a CFA instruction this reader does not know: 0x%x" % op)
             if record:
-                rows.append((loc, "%s+%d" % (names.get(state["reg"], "r%d" % state["reg"]), state["off"])))
+                rows.append((loc, rule()))
         return at
 
     run(cie_p, cie_end, False)
-    rows.append((0, "%s+%d" % (names.get(state["reg"], "r%d" % state["reg"]), state["off"])))
+    rows.append((0, rule()))
     run(p, end, True)
     merged = []
-    for off, rule in rows:
+    for off, text in rows:
         if merged and merged[-1][0] == off:
-            merged[-1] = (off, rule)
-        elif not merged or merged[-1][1] != rule:
-            merged.append((off, rule))
+            merged[-1] = (off, text)
+        elif not merged or merged[-1][1] != text:
+            merged.append((off, text))
     return merged
 
 
@@ -400,4 +410,5 @@ def main():
                 print("  +%d %s:%d:%d" % (addr - value, path, line, column))
 
 
-main()
+if __name__ == "__main__":
+    main()

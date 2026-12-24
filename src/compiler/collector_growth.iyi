@@ -53,7 +53,7 @@ pub class CollectorGrowth
   # What a compile may allocate between two collections once its program is lowered: a percentage of what the last one kept,
   # and this much at the least. hello and samples/iyi/collections.iyi built with --release peak at 175 and 193 MB with it,
   # under what the hosted compiler takes for them, and at 350 and 362 with 256 MiB, for 11% and 5% fewer instructions.
-  PACED_GROWTH =       150_u64
+  PACED_GROWTH =       130_u64
   PACED_LEAST  = 100663296_u64
 
   # The heap `note_lowered_heap` found, 0 before.
@@ -94,9 +94,12 @@ pub class CollectorGrowth
     @@paced = value
   end
 
-  # What may be allocated before the next collection of a paced compile whose last one kept *live*.
+  # What may be allocated before the next collection of a paced compile whose last one kept *live*. The heap may come again to
+  # what it was when the program was lowered, whatever is left of it: that much memory the compile has had already, and the native
+  # phase gives a function up for each one it writes, so that a budget which shrank with them collected nine times where four do.
   def self.paced_for(live : UInt64) : UInt64
     wanted = live // 100_u64 * PACED_GROWTH
+    wanted = @@heap - live if @@heap > live && @@heap - live > wanted
     wanted > PACED_LEAST ? wanted : PACED_LEAST
   end
 

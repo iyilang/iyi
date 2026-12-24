@@ -71,7 +71,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -163,7 +163,7 @@ RA=src/compiler/native/regalloc_linear.iyi
 mutation 'isel: a compare with the constant on the left keeps its condition' "$ISEL" \
   '  return cc_g if cc == cc_l' '  return cc_l if cc == cc_l' default isel_edges
 mutation 'isel: an unsigned narrow compare keeps its constant wider than the type' "$ISEL" \
-  '          c = c & ((1_i64 << w) - 1_i64)' '          c = c & 4294967295_i64' default isel_edges
+  '        c = c & ((1_i64 << w) - 1_i64)' '        c = c & 4294967295_i64' default isel_edges
 mutation 'isel: a multiply by 3 is an lea of the wrong scale' "$ISEL" \
   '      m.size = c == 3_i64 ? 16 : (c == 5_i64 ? 32 : 64)' '      m.size = c == 3_i64 ? 32 : (c == 5_i64 ? 32 : 64)' default isel_edges
 mutation 'isel: every narrow add, subtract and multiply is taken as one that cannot wrap' "$ISEL" \
@@ -177,28 +177,139 @@ mutation 'peephole: a test after an add is dropped, though an add leaves the ove
   '      logical = pop == XOp::And ||' '      logical = pop == XOp::Add || pop == XOp::And ||' release isel_edges
 mutation 'peephole: a test after a subtract is dropped' "$PEEP" \
   '      logical = pop == XOp::And ||' '      logical = pop == XOp::Sub || pop == XOp::And ||' release isel_edges
+mutation 'peephole: a test is dropped behind a sum though other flags were set since' "$PEEP" \
+  'insts[from].asm.nil? && !writes_flags?(amd64_op(insts[from].opcode)) &&' 'insts[from].asm.nil? && amd64_op(insts[from].opcode) != XOp::Test && (writes_of(insts[from]) & bit_of(test.uses[0].reg)) == 0_u64 &&' release flag_tests
+mutation 'peephole: a sum answers whether it is less or greater' "$PEEP" \
+  'producer.size == test.size && zero_flag_only?(insts, k) # sum-sets-zero' 'producer.size == test.size # sum-sets-zero' release flag_tests isel_edges
+mutation 'peephole: a mask that is read again is only a test' "$PEEP" \
+  '(after[k] & bit_of(insts[k].defs[0].reg)) == 0_u64 && flags_wanted?(insts, k) # bit-test-dead' 'flags_wanted?(insts, k) # bit-test-dead' release flag_tests
 SYSV_REACH=1 mutation 'peephole: a copy is read through its source after a call has clobbered the source' "$PEEP" \
   '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' '      nil' release caller_save isel_edges
 mutation 'peephole: a register a copy was made of is not forgotten when it is written, because it is not in the involved set' "$PEEP" \
   '  return involved if (involved & (1_u64 << reg)) == 0_u64 # forget-uninvolved' \
   '  return involved if (involved & (1_u64 << reg)) != 0_u64 # forget-uninvolved' release caller_save isel_edges
 mutation 'peephole: a result move is folded into its producer while the producer'"'"'s register is read later' "$PEEP" \
-  '        if (live_after[k + 1] & bit_of(a)) == 0_u64' '        if true' release caller_save isel_edges
+  '          if (live_after[j] & bit_of(a)) == 0_u64' '          if true' release caller_save isel_edges
 X86_PRESSURE=1 mutation 'regalloc: the values a call crosses in caller-saved registers are not saved' "$RA" \
   '  scan.insert_call_saves
 ' '  nil
 ' release caller_save gc_loop cold_cross
 X86_PRESSURE=1 mutation 'regalloc: a copy between two spilled values of different slots is dropped' "$RA" \
   'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' 'true # copy-same-slot' release spill_rotate coalesce_spill memory_ops
+mutation 'isel: a call does not name the registers of its arguments' "$ISEL" \
+  '    pending_reg.each { |r| extra << r unless extra.includes?(r) } # call-reads' \
+  '    nil # call-reads' release operand_forms
+mutation 'isel: a return does not name the registers of its values' "$ISEL" \
+  '    returned.each { |reg| r.uses << phys(reg) } # return-reads' \
+  '    nil # return-reads' release operand_forms
+mutation 'isel: a compare with a constant reads the low byte of an i32' "$ISEL" \
+  '      bits = w == 8 || w == 32 ? w : 64 # narrow-compare-width' \
+  '      bits = w == 8 || w == 32 ? 8 : 64 # narrow-compare-width' release operand_forms
+mutation 'isel: two values extended from different types compare at the width of the first' "$ISEL" \
+  '    return 64 unless t == rhs.as(Inst).args[0].type # compare-extended-width' \
+  '    nil # compare-extended-width' release operand_forms
+mutation 'isel: a bit test asks for the other value of the bit' "$ISEL" \
+  '      return ordinal == 0_i64 ? cc_ae : cc_b # bit-test-carry' \
+  '      return ordinal == 0_i64 ? cc_b : cc_ae # bit-test-carry' release operand_forms
+mutation 'isel: a bit test drops any mask of its count' "$ISEL" \
+  'int_const(inner.as(Inst).args[1]) == t.bits.to_i64 - 1_i64 && inner.type.bits >= 32 # bit-test-count' \
+  '!int_const(inner.as(Inst).args[1]).nil? && inner.type.bits >= 32 # bit-test-count' release operand_forms
+mutation 'encoder: a bit test takes the bit from the count' "$ENCODE" \
+  '      put(bt_rr(width(inst), reg(inst.uses[1]), reg(inst.uses[0]))) # bit-test-operands' \
+  '      put(bt_rr(width(inst), reg(inst.uses[0]), reg(inst.uses[1]))) # bit-test-operands' release operand_forms
+mutation 'isel: a select takes the other value' "$ISEL" \
+  '      chosen = cmov_cc(yes[k], no[k], cc)' \
+  '      chosen = cmov_cc(no[k], yes[k], cc)' release operand_forms
+mutation 'isel: a truncation is taken as in range' "$ISEL" \
+  '      bind_result(i, [not_negative?(i) ? src : canon(src, t)]) # trunc-in-range' \
+  '      bind_result(i, [src]) # trunc-in-range' release operand_forms
+mutation 'isel: a zero extension of a value that may be negative keeps its sign' "$ISEL" \
+  '    elsif op == Op::ZExt && src_type.bits > 1 && not_negative?(i.args[0])' \
+  '    elsif op == Op::ZExt && src_type.bits > 1' release operand_forms
+mutation 'isel: a remainder by a divisor over half the range is taken as canonical' "$ISEL" \
+  '(remainder ? divisor <= 1_u64.unsafe_shl(bits - 1) : divisor >= 2_u64) # division-canonical' \
+  '(remainder ? true : divisor >= 2_u64) # division-canonical' release operand_forms
+mutation 'isel: a mask with its sign set is taken to read the low half only' "$ISEL" \
+  '      !c.nil? && c.as(Int64) >= 0_i64 && user.args[0] == arg # low-half-mask' \
+  '      !c.nil? && user.args[0] == arg # low-half-mask' release operand_forms
+mutation 'isel: a test against zero is taken to read the low half only' "$ISEL" \
+  '      !zero # low-half-compare: a compare with zero is a test of the whole register' \
+  '      true # low-half-compare: a compare with zero is a test of the whole register' release operand_forms
+mutation 'isel: the value of a checked i32 operation is never extended' "$ISEL" \
+  '      return true if user.aux_int == 0_i64 && @whole_reads.has_key?(user) # low-half-checked' \
+  '      nil # low-half-checked' release operand_forms
+mutation 'isel: an i32 result is never extended' "$ISEL" \
+  '    t.bits == 32 && !@whole_reads.has_key?(i) ? v : canon(v, t) # low-half-result' \
+  '    t.bits == 32 ? v : canon(v, t) # low-half-result' release operand_forms
+mutation 'peephole: a load folds into its first reader though it has another' "$PEEP" \
+  '          folded = (after[j] & bit_of(r)) == 0_u64 ? memory_form(load, lop, user, uop, r, zero_flag_only?(insts, j)) : nil # memory-operand-dead' \
+  '          folded = memory_form(load, lop, user, uop, r, zero_flag_only?(insts, j)) # memory-operand-dead' release operand_forms
+mutation 'peephole: a load moves down past a store' "$PEEP" \
+  '  when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::MovImm, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::LeaIdx, XOp::LeaSym,
+       XOp::Add,' \
+  '  when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::MovImm, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::LeaIdx, XOp::LeaSym,
+       XOp::Store, XOp::Add,' release operand_forms
+mutation 'peephole: a load moves down past a write of its address' "$PEEP" \
+  '        break unless memory_free?(uop, user) && (writes & (bases | bit_of(r))) == 0_u64 # memory-operand-between' \
+  '        break unless memory_free?(uop, user) # memory-operand-between' release operand_forms
+mutation 'peephole: the sign of a value loaded without one is read from memory' "$PEEP" \
+  ' && (load.signed || load.size == 64 || zero_only) # memory-test-sign' \
+  ' # memory-test-sign' release operand_forms
+mutation 'peephole: a 64-bit compare reads its memory at the width of a narrower load' "$PEEP" \
+  '    return nil unless !load.fp && user.size == load.size && user.uses.size == 2 && user.uses[0].reg != user.uses[1].reg # memory-compare-width' \
+  '    return nil unless !load.fp && user.uses.size == 2 && user.uses[0].reg != user.uses[1].reg # memory-compare-width' release operand_forms
+mutation 'encoder: a compare with memory on the left has it on the right' "$ENCODE" \
+  '    elsif inst.signed
+      put(with_mem(alu(7,' \
+  '    elsif false
+      put(with_mem(alu(7,' release operand_forms
+mutation 'peephole: a sum whose overflow is asked for becomes an address' "$PEEP" \
+  ' && !flags_wanted?(insts, k + 1) # sum-flags-unread' \
+  ' # sum-flags-unread' release operand_forms
+mutation 'peephole: an address is read through parts that have changed' "$PEEP" \
+  '      return -1 if changed || through_address(lea, lop, inst).nil? # address-parts-kept' \
+  '      return -1 if through_address(lea, lop, inst).nil? # address-parts-kept' release address_forms
+mutation 'peephole: an index scaled for one width reads another' "$PEEP" \
+  '  m.scale = lea.size // 8 if indexed && user.size != lea.size # address-scale' \
+  '  nil # address-scale' release address_forms
+mutation 'peephole: an address that is itself stored is not made' "$PEEP" \
+  '    return nil unless use.kind == OperandKind::Physical && (use.reg == r) == (n == at) # address-stored' \
+  '    return nil unless use.kind == OperandKind::Physical && (use.reg == r || n != at) # address-stored' release address_forms
+mutation 'peephole: the marks of the first address folded are lost with the second' "$PEEP" \
+  'gone = bool_row(insts.size) if gone.nil?
+      last = last_through' \
+  'gone = bool_row(insts.size)
+      last = last_through' release address_forms
+mutation 'peephole: a value updated in memory is not there for its other reader' "$PEEP" \
+  '      if (after[k + 2] & bit_of(insts[k].defs[0].reg)) == 0_u64 # memory-update-dead' \
+  '      if true # memory-update-dead' release address_forms
+mutation 'peephole: a sum for one place in memory is made in another' "$PEEP" \
+  '  return nil unless (size == 32 || size == 64) && load.size == size && load.imm == store.imm # memory-update-place' \
+  '  return nil unless (size == 32 || size == 64) && load.size == size # memory-update-place' release address_forms
+mutation 'peephole: a carry is added without the register its other reader asks for' "$PEEP" \
+  '        if (after[k] & bit_of(r)) == 0_u64 && (bit.cond == 2 || !carry_wanted?(insts, k)) # carried-bit-dead' \
+  '        if true && (bit.cond == 2 || !carry_wanted?(insts, k)) # carried-bit-dead' release address_forms
+mutation 'peephole: the borrow of a sum with a complement is read as its carry' "$PEEP" \
+  '(bit.cond == 2 || !carry_wanted?(insts, k)) # carried-bit-dead' \
+  'true # carried-bit-dead' release address_forms
+mutation 'peephole: the complement of a carry is added as the carry' "$PEEP" \
+  '          m.cond = bit.cond # carried-bit-sense' \
+  '          m.cond = 2 # carried-bit-sense' release address_forms
+mutation 'encoder: an update in memory is always a sum' "$ENCODE" \
+  'put(alu_imm_mem(inst.cond, inst.size, mem_base(reg(inst.uses[0])' \
+  'put(alu_imm_mem(0, inst.size, mem_base(reg(inst.uses[0])' release address_forms
+NOT_WINDOWS="a Windows program reaches a thread-local through its index and %gs" mutation 'encoder: a thread-local is compared at its offset from nothing' "$ENCODE" \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)
+        else' \
+  'mem_abs_sym(0, RelocKind::X86TpOff32, inst.sym, inst.imm)
+        else' release gc_loop
 mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
-  '      break unless (@writes[loop_id] & blocked) == 0 && header_touches?(loop_id, gep) # licm-load-guard' \
+  '      break unless (@writes[loop_id] & blocked) == 0 && (entry_way(loop_id).includes?(at) || (field && entry_touches?(loop_id, inst.args[0].as(Inst))) || object_load?(inst, at, loop_id)) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias
 
 FRAME=src/compiler/native/frame.iyi
 # Shrink-wrapping: a callee-saved register is saved in the block that dominates every write of it, once, and restored
 # only on the returns that block dominates. Every mutant of a rule makes a callee or a caller lose a register.
-mutation 'frame: a save is placed in a loop, so it runs again over a register the function has written' "$FRAME" \
-  '      ok = !on_a_cycle?(succs, where) # shrink-wrap-once' '      ok = true # shrink-wrap-once' default,release shrink_wrap caller_save gc_loop
 mutation 'frame: a save is placed where a return can be reached without it' "$FRAME" \
   '          ok = false unless dominates?(idom, where, r) || !after[r] # shrink-wrap-returns' '          nil # shrink-wrap-returns' default,release shrink_wrap caller_save gc_loop
 mutation 'frame: a return that the save does not dominate restores the register' "$FRAME" \
@@ -308,7 +419,7 @@ NOT_WINDOWS="a Windows program reaches a thread-local through its index and %gs"
 # framealu-begin
 # A spilled value that is the second operand of an add, subtract, and, or, xor or compare is read by the instruction from its
 # slot, when nothing reads the register it passed through; the digit is the operation's own.
-X86_PRESSURE=1 mutation 'peephole: a slot read by a subtract is read by an add' "$PEEP" \
+X86_PRESSURE=1 mutation 'peephole: a slot read by a subtract is read by an add' src/compiler/native/amd64/opcodes.iyi \
   '  when XOp::Sub then 5
   when XOp::Xor then 6' \
   '  when XOp::Sub then 0
@@ -327,6 +438,13 @@ mutation 'idiom: the size of a copy of words is the count of them, in bytes' src
 mutation 'idiom: a copy whose destination lies inside the source is made by the call' src/compiler/ir/opt/idiom.iyi \
   '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \
   '@builder.icmp(IntPredicate::NE, gap, @builder.const_int(i64, 0_i64)) # idiom-apart' release idiom_overlap
+# A copy of narrow elements between addresses of no word moves words from the start and the last eight bytes from the end.
+mutation 'idiom: an unaligned copy is one word and the last one' src/compiler/ir/opt/idiom.iyi \
+  '@builder.icmp(IntPredicate::ULT, following, last), words, tail) # idiom-words-left' \
+  '@builder.icmp(IntPredicate::UGT, following, last), words, tail) # idiom-words-left' release idiom_overlap
+mutation 'idiom: an unaligned copy leaves out its last bytes' src/compiler/ir/opt/idiom.iyi \
+  '    copy_word(tail, dest, source, last) # idiom-tail' \
+  '    nil # idiom-tail' release idiom_overlap
 # References are copied with the collector's barrier, which keeps their loop a loop: a round of gc_idiom that lost the barrier
 # loses the payload it moved under a mark.
 NOT_WINDOWS="the mark has reached the payloads before the mutant moves them there (0 of 400 rounds)" mutation 'barrier: every barrier is taken for one of a stack address, so a copied reference is not shaded' src/compiler/ir/opt/barrier.iyi \
@@ -388,15 +506,21 @@ mutation 'isel: an indexed float store is written as an integer store' "$ISEL" \
 # frame-begin
 # A value spilled to a slot is updated and compared in the slot itself, by the operation's own digit, and only when nothing reads
 # the register it passed through.
-X86_PRESSURE=1 mutation 'peephole: a slot updated in place by an add is updated by a subtract' "$PEEP" \
+X86_PRESSURE=1 mutation 'peephole: a slot updated in place by an add is updated by a subtract' src/compiler/native/amd64/opcodes.iyi \
   'when XOp::AddImm then 0 # frame-add-digit' \
   'when XOp::AddImm then 5 # frame-add-digit' default,release coalesce_spill addr_fold
 X86_PRESSURE=1 mutation 'peephole: a slot compared with a constant is subtracted from' "$PEEP" \
   'm.cond = 7 # frame-cmp-digit' \
   'm.cond = 5 # frame-cmp-digit' default,release coalesce_spill addr_fold
 X86_PRESSURE=1 NOT_WINDOWS="these programs reach it only with the System V register set" mutation 'peephole: a slot is updated in place though its register is read after' "$PEEP" \
-  ' && (live_after[k + 2] & bit_of(r)) == 0_u64 # frame-rmw-dead' \
-  ' # frame-rmw-dead' default,release coalesce_spill addr_fold
+  '  return nil if n < 0 || (live_after[n] & bit_of(r)) != 0_u64 # frame-rmw-dead' \
+  '  return nil if n < 0 # frame-rmw-dead' default,release coalesce_spill addr_fold
+X86_PRESSURE=1 mutation 'encoder: a slot updated by a register is compared with it' "$ENCODE" \
+  'put(with_mem(alu(inst.cond, 64, reg(inst.uses[0]), 0), slot_mem(inst.uses[1])))' \
+  'put(with_mem(alu(7, 64, reg(inst.uses[0]), 0), slot_mem(inst.uses[1])))' default,release coalesce_spill addr_fold address_forms pressure_frame
+X86_PRESSURE=1 mutation 'peephole: a result goes to its place over a value read before the move' "$PEEP" \
+  '  touch < 0 || touch >= j # result-move-between' \
+  '  true # result-move-between' default,release coalesce_spill addr_fold address_forms pressure_frame
 # frame-end
 
 # spill-begin
@@ -419,6 +543,8 @@ X86_PRESSURE=1 mutation 'regalloc: a store to a spill slot is dropped though the
   'pending[slot] = -1 if slot >= 0 && slot <= top' \
   'nil' default,release coalesce_spill
 # spill-end
+mutation 'regalloc: how often a block runs is not held to a number that can be added up' "$RA" \
+  '      while d > 0 && factor < most_frequent # deep-loops-saturate' '      while d > 0 && factor < limit # deep-loops-saturate' release deep_loops
 
 echo "mutations run: $MUTATIONS_RUN ($HOST_ID)"
 if [ "$failures" -eq 0 ]; then

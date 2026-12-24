@@ -5,16 +5,16 @@ import compiler/ir/inst::{Inst, terminator_op?}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{Numbering, ValueSet}
+import compiler/ir/rows::{cut}
+import compiler/ir/opt/analysis::{local_value?}
 import compiler/ir/opt/effects::{has_side_effects?}
 
 pub def run_dce(mod : Module, fn : Function) : Bool
   Numbering.enter(fn)
-  placed = ValueSet.new
   live = ValueSet.new
   work = [] of Inst
   fn.blocks.each do |block|
     block.insts.each do |inst|
-      placed.add(inst)
       if terminator_op?(inst.op) || has_side_effects?(inst)
         live.add(inst)
         work << inst
@@ -27,7 +27,7 @@ pub def run_dce(mod : Module, fn : Function) : Bool
     inst.each_arg do |value|
       if value.is_a?(Inst)
         dependency = value.as(Inst)
-        work << dependency if placed.includes?(dependency) && live.add?(dependency)
+        work << dependency if local_value?(dependency) && live.add?(dependency)
       end
     end
   end
@@ -44,9 +44,7 @@ pub def run_dce(mod : Module, fn : Function) : Bool
       end
     end
     changed = true if kept < insts.size
-    while insts.size > kept
-      insts.pop
-    end
+    cut(insts, kept)
   end
   changed
 end

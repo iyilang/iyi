@@ -160,7 +160,6 @@ pub class MacroRunner
   @built : Hash(String, String)
   @kept : Hash(String, MacroRunKept)
   @pending : Hash(String, Array(MacroRunResult))
-  @sited : Hash(String, Array(MacroRunResult))
   @loading : Bool
   @count : Int32
 
@@ -168,7 +167,6 @@ pub class MacroRunner
     @built = Hash(String, String).new
     @kept = Hash(String, MacroRunKept).new
     @pending = Hash(String, Array(MacroRunResult)).new
-    @sited = Hash(String, Array(MacroRunResult)).new
     @loading = false
     @count = 0
   end
@@ -365,28 +363,9 @@ pub class MacroRunner
   # *file* started with *args*: the result kept for these arguments when everything it declared it read still reads the
   # same, else a fresh run (hosted `reused_or_run`). A program that declared nothing may depend on anything, so its
   # output is never reused; one that failed is run again, so its error is reported where each call is.
-  # `index` counts the runs of this program and arguments an evaluation of one site has made: a site evaluated again by a
-  # later pass answers each of its runs from the earlier pass's, in order, and one evaluation that runs it three times
-  # (a loop) still runs it three times. The loader's runs wait in `@pending` for the semantic pass and are not a site's.
-  def run(file : String, args : Array(String), site : String = "", index : Int32 = 0) : MacroRunResult | MacroRunProblem
+  # The loader's runs wait in `@pending` for the semantic pass.
+  def run(file : String, args : Array(String)) : MacroRunResult | MacroRunProblem
     key = MacroRunner.key_of(file, args)
-    if site.empty? || @loading
-      return run_unsited(file, args, key)
-    end
-    sited = site + "#" + key
-    list = @sited[sited]?
-    if list.nil?
-      list = [] of MacroRunResult
-      @sited[sited] = list
-    end
-    known = list.as(Array(MacroRunResult))
-    return known[index] if index < known.size
-    made = run_unsited(file, args, key)
-    known << made.as(MacroRunResult) if made.is_a?(MacroRunResult)
-    made
-  end
-
-  def run_unsited(file : String, args : Array(String), key : String) : MacroRunResult | MacroRunProblem
     if kept = @kept[key]?
       if MacroRunner.unchanged?(kept)
         return kept.result

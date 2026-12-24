@@ -1,0 +1,129 @@
+; iyi-ir 1
+source_filename = "idiom-word-run-keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external void @seen(i64)
+; None of these is a run of words: a volatile load, words that change places, a gap, a word read twice, a call between, one word.
+define external ptr @memcpy(ptr %destination, ptr %source, i64 %count) {
+entry:
+  %d0 = ptrtoint ptr %destination to i64
+  %s0 = ptrtoint ptr %source to i64
+  br label %volatile
+volatile:
+  %volatile.sa0 = add i64 %s0, 0
+  %volatile.sp0 = inttoptr i64 %volatile.sa0 to ptr
+  %volatile.v0 = volatile load i64, ptr %volatile.sp0, align 8
+  %volatile.sa1 = add i64 %s0, 8
+  %volatile.sp1 = inttoptr i64 %volatile.sa1 to ptr
+  %volatile.v1 = volatile load i64, ptr %volatile.sp1, align 8
+  %volatile.da0 = add i64 %d0, 0
+  %volatile.dp0 = inttoptr i64 %volatile.da0 to ptr
+  store i64 %volatile.v0, ptr %volatile.dp0, align 8
+  %volatile.da1 = add i64 %d0, 8
+  %volatile.dp1 = inttoptr i64 %volatile.da1 to ptr
+  store i64 %volatile.v1, ptr %volatile.dp1, align 8
+  br label %swapped
+swapped:
+  %swapped.sa0 = add i64 %s0, 16
+  %swapped.sp0 = inttoptr i64 %swapped.sa0 to ptr
+  %swapped.v0 = load i64, ptr %swapped.sp0, align 8
+  %swapped.sa1 = add i64 %s0, 24
+  %swapped.sp1 = inttoptr i64 %swapped.sa1 to ptr
+  %swapped.v1 = load i64, ptr %swapped.sp1, align 8
+  %swapped.da0 = add i64 %d0, 16
+  %swapped.dp0 = inttoptr i64 %swapped.da0 to ptr
+  store i64 %swapped.v1, ptr %swapped.dp0, align 8
+  %swapped.da1 = add i64 %d0, 24
+  %swapped.dp1 = inttoptr i64 %swapped.da1 to ptr
+  store i64 %swapped.v0, ptr %swapped.dp1, align 8
+  br label %gap
+gap:
+  %gap.sa0 = add i64 %s0, 32
+  %gap.sp0 = inttoptr i64 %gap.sa0 to ptr
+  %gap.v0 = load i64, ptr %gap.sp0, align 8
+  %gap.sa1 = add i64 %s0, 48
+  %gap.sp1 = inttoptr i64 %gap.sa1 to ptr
+  %gap.v1 = load i64, ptr %gap.sp1, align 8
+  %gap.da0 = add i64 %d0, 32
+  %gap.dp0 = inttoptr i64 %gap.da0 to ptr
+  store i64 %gap.v0, ptr %gap.dp0, align 8
+  %gap.da1 = add i64 %d0, 40
+  %gap.dp1 = inttoptr i64 %gap.da1 to ptr
+  store i64 %gap.v1, ptr %gap.dp1, align 8
+  br label %gap2
+gap2:
+  %gap2.sa0 = add i64 %s0, 32
+  %gap2.sp0 = inttoptr i64 %gap2.sa0 to ptr
+  %gap2.v0 = load i64, ptr %gap2.sp0, align 8
+  %gap2.sa1 = add i64 %s0, 40
+  %gap2.sp1 = inttoptr i64 %gap2.sa1 to ptr
+  %gap2.v1 = load i64, ptr %gap2.sp1, align 8
+  %gap2.da0 = add i64 %d0, 32
+  %gap2.dp0 = inttoptr i64 %gap2.da0 to ptr
+  store i64 %gap2.v0, ptr %gap2.dp0, align 8
+  %gap2.da1 = add i64 %d0, 48
+  %gap2.dp1 = inttoptr i64 %gap2.da1 to ptr
+  store i64 %gap2.v1, ptr %gap2.dp1, align 8
+  br label %twice
+twice:
+  %twice.sa0 = add i64 %s0, 64
+  %twice.sp0 = inttoptr i64 %twice.sa0 to ptr
+  %twice.v0 = load i64, ptr %twice.sp0, align 8
+  %twice.sa1 = add i64 %s0, 72
+  %twice.sp1 = inttoptr i64 %twice.sa1 to ptr
+  %twice.v1 = load i64, ptr %twice.sp1, align 8
+  %twice.da0 = add i64 %d0, 64
+  %twice.dp0 = inttoptr i64 %twice.da0 to ptr
+  store i64 %twice.v0, ptr %twice.dp0, align 8
+  %twice.da1 = add i64 %d0, 72
+  %twice.dp1 = inttoptr i64 %twice.da1 to ptr
+  store i64 %twice.v1, ptr %twice.dp1, align 8
+  br label %between
+between:
+  %between.sa0 = add i64 %s0, 80
+  %between.sp0 = inttoptr i64 %between.sa0 to ptr
+  %between.v0 = load i64, ptr %between.sp0, align 8
+  %between.sa1 = add i64 %s0, 88
+  %between.sp1 = inttoptr i64 %between.sa1 to ptr
+  %between.v1 = load i64, ptr %between.sp1, align 8
+  call void (i64) @seen(i64 1)
+  %between.da0 = add i64 %d0, 80
+  %between.dp0 = inttoptr i64 %between.da0 to ptr
+  store i64 %between.v0, ptr %between.dp0, align 8
+  %between.da1 = add i64 %d0, 88
+  %between.dp1 = inttoptr i64 %between.da1 to ptr
+  store i64 %between.v1, ptr %between.dp1, align 8
+  br label %single
+single:
+  %single.sa0 = add i64 %s0, 96
+  %single.sp0 = inttoptr i64 %single.sa0 to ptr
+  %single.v0 = load i64, ptr %single.sp0, align 8
+  %single.da0 = add i64 %d0, 96
+  %single.dp0 = inttoptr i64 %single.da0 to ptr
+  store i64 %single.v0, ptr %single.dp0, align 8
+  br label %done
+done:
+  call void (i64) @seen(i64 %twice.v1)
+  ret ptr %destination
+}
+; Another function's words may be read again, and may have been stored a moment ago.
+define external void @not_memcpy(i64 %d0, i64 %s0) {
+entry:
+  br label %body
+body:
+  %body.sa0 = add i64 %s0, 0
+  %body.sp0 = inttoptr i64 %body.sa0 to ptr
+  %body.v0 = load i64, ptr %body.sp0, align 8
+  %body.sa1 = add i64 %s0, 8
+  %body.sp1 = inttoptr i64 %body.sa1 to ptr
+  %body.v1 = load i64, ptr %body.sp1, align 8
+  %body.da0 = add i64 %d0, 0
+  %body.dp0 = inttoptr i64 %body.da0 to ptr
+  store i64 %body.v0, ptr %body.dp0, align 8
+  %body.da1 = add i64 %d0, 8
+  %body.dp1 = inttoptr i64 %body.da1 to ptr
+  store i64 %body.v1, ptr %body.dp1, align 8
+  br label %out
+out:
+  ret void
+}

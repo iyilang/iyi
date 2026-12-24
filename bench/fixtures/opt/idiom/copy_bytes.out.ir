@@ -31,9 +31,32 @@ idiom.check:
   %6 = sub i64 0, %5
   %7 = sub i64 %4, %1
   %8 = icmp ule i64 %7, %6
-  br i1 %8, label %idiom, label %while
+  %9 = ptrtoint ptr %dst to i64
+  %10 = ptrtoint ptr %src to i64
+  %11 = or i64 %9, %10
+  %12 = and i64 %11, 7
+  %13 = icmp eq i64 %12, 0
+  br i1 %8, label %idiom.way, label %while
 idiom:
   intrinsic llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %1, i1 false)
+  br label %fail
+idiom.way:
+  %14 = sub i64 %1, 8
+  br i1 %13, label %idiom, label %idiom.words
+idiom.words:
+  %15 = phi i64 [ 0, label %idiom.way ], [ %19, label %idiom.words ]
+  %16 = getelementptr i8, ptr %src, i64 %15
+  %17 = getelementptr i8, ptr %dst, i64 %15
+  %18 = load i64, ptr %16, align 1
+  store i64 %18, ptr %17, align 1
+  %19 = add i64 %15, 8
+  %20 = icmp ult i64 %19, %14
+  br i1 %20, label %idiom.words, label %idiom.tail
+idiom.tail:
+  %21 = getelementptr i8, ptr %src, i64 %14
+  %22 = getelementptr i8, ptr %dst, i64 %14
+  %23 = load i64, ptr %21, align 1
+  store i64 %23, ptr %22, align 1
   br label %fail
 }
 

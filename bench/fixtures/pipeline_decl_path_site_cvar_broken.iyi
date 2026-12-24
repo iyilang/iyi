@@ -1,5 +1,5 @@
 # The class variable has no initializer and is not nilable: hosted refuses it in a class an inline macro site declares
-# (the declaration is read where the site is expanded again; pipeline_decl_path_macro_site).
+# (pipeline_decl_path_macro_site).
 class Sub
   {% for n in %w(A) %}
     class {{n.id}}

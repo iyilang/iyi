@@ -119,8 +119,10 @@ puts loads
 # A cached value from one block cannot be assumed present on another edge.
 reset = MFunction.new("reset")
 entry = MBlock.new(0, "entry")
-body = MBlock.new(1, "body")
+between = MBlock.new(1, "between")
+body = MBlock.new(2, "body")
 reset.blocks << entry
+reset.blocks << between
 reset.blocks << body
 v = reset.new_vreg(RegClass::Gpr)
 reset.vreg_home << -1
@@ -128,6 +130,15 @@ reset.vreg_slot << reset.frame.add_slot(8_i64, 8)
 defn = MInst.new(MOp::MovImm.value.to_i32)
 defn.defs << Operand.new(OperandKind::Virtual, v)
 entry.insts << defn
+over = MInst.new(MOp::Bcond.value.to_i32)
+over.target = 2
+entry.insts << over
+clobber = MInst.new(MOp::MovImm.value.to_i32)
+clobber.defs << Operand.new(OperandKind::Physical, 9)
+between.insts << clobber
+use = MInst.new(MOp::CmpImm.value.to_i32)
+use.uses << Operand.new(OperandKind::Virtual, v)
+between.insts << use
 use = MInst.new(MOp::CmpImm.value.to_i32)
 use.uses << Operand.new(OperandKind::Virtual, v)
 body.insts << use

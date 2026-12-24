@@ -1,0 +1,53 @@
+; iyi-ir 1
+source_filename = "idiom-word-run"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; The library's memcpy moves a few words a turn, each through a value of its own.
+define external ptr @memcpy(ptr %destination, ptr %source, i64 %count) {
+entry:
+  %d0 = ptrtoint ptr %destination to i64
+  %s0 = ptrtoint ptr %source to i64
+  br label %four
+four:
+  %four.sa0 = add i64 %s0, 0
+  %four.sp0 = inttoptr i64 %four.sa0 to ptr
+  %four.v0 = load i64, ptr %four.sp0, align 8
+  %four.sa1 = add i64 %s0, 8
+  %four.sp1 = inttoptr i64 %four.sa1 to ptr
+  %four.v1 = load i64, ptr %four.sp1, align 8
+  %four.sa2 = add i64 %s0, 16
+  %four.sp2 = inttoptr i64 %four.sa2 to ptr
+  %four.v2 = load i64, ptr %four.sp2, align 8
+  %four.sa3 = add i64 %s0, 24
+  %four.sp3 = inttoptr i64 %four.sa3 to ptr
+  %four.v3 = load i64, ptr %four.sp3, align 8
+  %four.da0 = add i64 %d0, 0
+  %four.dp0 = inttoptr i64 %four.da0 to ptr
+  store i64 %four.v0, ptr %four.dp0, align 8
+  %four.da1 = add i64 %d0, 8
+  %four.dp1 = inttoptr i64 %four.da1 to ptr
+  store i64 %four.v1, ptr %four.dp1, align 8
+  %four.da2 = add i64 %d0, 16
+  %four.dp2 = inttoptr i64 %four.da2 to ptr
+  store i64 %four.v2, ptr %four.dp2, align 8
+  %four.da3 = add i64 %d0, 24
+  %four.dp3 = inttoptr i64 %four.da3 to ptr
+  store i64 %four.v3, ptr %four.dp3, align 8
+  br label %two
+two:
+  %two.sa0 = add i64 %s0, 32
+  %two.sp0 = inttoptr i64 %two.sa0 to ptr
+  %two.v0 = load i64, ptr %two.sp0, align 8
+  %two.sa1 = add i64 %s0, 40
+  %two.sp1 = inttoptr i64 %two.sa1 to ptr
+  %two.v1 = load i64, ptr %two.sp1, align 8
+  %two.da0 = add i64 %d0, 32
+  %two.dp0 = inttoptr i64 %two.da0 to ptr
+  store i64 %two.v0, ptr %two.dp0, align 8
+  %two.da1 = add i64 %d0, 40
+  %two.dp1 = inttoptr i64 %two.da1 to ptr
+  store i64 %two.v1, ptr %two.dp1, align 8
+  br label %done
+done:
+  ret ptr %destination
+}

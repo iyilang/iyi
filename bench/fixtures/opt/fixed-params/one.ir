@@ -1,0 +1,29 @@
+; iyi-ir 1
+source_filename = "fixed-params-one"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Every call passes 4, its own call hands it on, and a second function learns its constant from the first.
+define internal i32 @four(i32 %k, i32 %x) {
+entry:
+  %small = icmp slt i32 %x, %k
+  br i1 %small, label %less, label %more
+less:
+  %a = call i32 (i32) @deeper(i32 %k)
+  ret i32 %a
+more:
+  %y = sub i32 %x, %k
+  %b = call i32 (i32, i32) @four(i32 %k, i32 %y)
+  ret i32 %b
+}
+define internal i32 @deeper(i32 %k) {
+entry:
+  %r = mul i32 %k, 3
+  ret i32 %r
+}
+define external i32 @start(i32 %x) {
+entry:
+  %a = call i32 (i32, i32) @four(i32 4, i32 %x)
+  %b = call i32 (i32, i32) @four(i32 4, i32 9)
+  %r = add i32 %a, %b
+  ret i32 %r
+}

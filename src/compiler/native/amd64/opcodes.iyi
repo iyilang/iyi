@@ -20,7 +20,7 @@ module compiler/native/amd64/opcodes
 # leave the flags alone; the encoder never writes a zero as `xor`. So a compare may be separated from the Setcc,
 # Cmov or Jcc that reads it by copies, by constants and by the allocator's spill moves, and by nothing else.
 
-import compiler/native/mir::{MInst, Role}
+import compiler/native/mir::{MInst, OperandKind, Role}
 import compiler/native/amd64/regs::{cc_invert}
 
 pub enum XOp
@@ -216,9 +216,32 @@ pub enum XOp
   # [uses[0] + disp] <- value; size bits (8, 16, 32 or 64: a sign-extended 32-bit value). imm holds the displacement in
   # its upper half and the value in its lower half, each a signed 32-bit number (see store_imm_operand)
   StoreImm
+  # The same with uses[1] * (size / 8) added to the address
+  StoreImmIdx
   # [frame slot uses[0]] <- [frame slot] op imm, with a 64-bit read-modify-write or compare: cond is the operation's digit
   # (add 0, or 1, and 4, sub 5, xor 6, cmp 7), imm a signed 32-bit value
   FrameAluImm
+  # [frame slot uses[1]] <- [frame slot] op uses[0], 64 bits: cond is the operation's digit
+  FrameUpdate
+  # An operation with one operand in memory. size is the memory's width; fp: defs[0] <- uses[0] op [m], cond the opcode byte
+  # of the scalar operation; else cond is the ALU digit: defs[0] <- uses[0] op [m], or the compare (7) of uses[0] with [m],
+  # of [m] with uses[0] when signed is set, and of [m] with zero when signed is set and there is no register operand. The
+  # memory is [base + imm], [base + index * (size / 8) + imm] or [sym + imm], its registers the last operands.
+  OpMem
+  OpMemIdx
+  OpMemSym
+  # The same with the memory at the thread pointer's offset of sym, plus imm.
+  OpMemTpOff
+  # tied: dst <- dst + imm + carry (cond 2), or dst - imm - carry (cond 3); imm a signed 32-bit value
+  CarryImm
+  # [uses[0] + disp] <- [uses[0] + disp] op value, size bits (32 or 64): cond is the ALU digit, imm holds both as for StoreImm
+  MemAluImm
+  # [uses[1] + imm] <- [uses[1] + imm] op uses[0], size bits (32 or 64): cond is the ALU digit
+  MemAlu
+  # carry flag <- bit uses[1] (modulo size, 32 or 64) of uses[0]; the zero flag is left as it was
+  Bt
+  # flags <- uses[0] and imm, the result kept nowhere; size 32 or 64
+  TestImm
   # dst <- dst op [frame slot] (cond is the ALU digit; defs[0] the register, uses[0] it again, uses[1] the FrameSlot), or
   # flags <- uses[0] - [frame slot] for the compare (digit 7, no defs); size 32 or 64
   FrameAlu
@@ -337,4 +360,42 @@ end
 
 pub def store_imm_value(imm : Int64) : Int64
   (imm << 32) >> 32
+end
+
+# The ALU digit of a two-register operation that can read its second operand from memory, or -1.
+pub def register_alu_digit(op : XOp) : Int32
+  case op
+  when XOp::Add then 0
+  when XOp::Or  then 1
+  when XOp::And then 4
+  when XOp::Sub then 5
+  when XOp::Xor then 6
+  when XOp::Cmp then 7
+  else
+    -1
+  end
+end
+
+# The digit of the ALU form that does the same as an immediate operation on a register, or -1.
+pub def frame_alu_digit(op : XOp) : Int32
+  case op
+  when XOp::AddImm then 0 # frame-add-digit
+  when XOp::OrImm  then 1
+  when XOp::AndImm then 4
+  when XOp::SubImm then 5
+  when XOp::XorImm then 6
+  else
+    -1
+  end
+end
+
+# Whether the instruction can take the value from the frame itself, so that a register that already holds it saves nothing:
+# the second operand of an operation or a compare, and the one operand of either with an immediate.
+pub def amd64_reads_frame?(inst : MInst, v : Int32) : Bool
+  return false if inst.fp || inst.size < 32 || inst.uses.empty? || !inst.asm.nil?
+  op = amd64_op(inst.opcode)
+  last = inst.uses[-1]
+  return false unless last.kind == OperandKind::Virtual && last.reg == v
+  return inst.uses.size == 2 && !(inst.uses[0].kind == OperandKind::Virtual && inst.uses[0].reg == v) if register_alu_digit(op) >= 0
+  inst.uses.size == 1 && (op == XOp::CmpImm || frame_alu_digit(op) >= 0)
 end

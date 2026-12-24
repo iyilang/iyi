@@ -1,0 +1,84 @@
+module reload_carried
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, Role}
+import compiler/native/target::{is_role?, isa_amd64}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{rewrite_spills}
+
+# A spilled value in a scratch register goes on into a block entered from that one alone.
+def spilled(blocks : Int32, amd64 : Bool) : MFunction
+  fn = MFunction.new("carried")
+  if amd64
+    fn.isa = isa_amd64
+    fn.regs = x86_64_target(false).regs
+  end
+  blocks.times { |k| fn.blocks << MBlock.new(k, "b#{k}") }
+  fn.new_vreg(RegClass::Gpr)
+  fn.vreg_home << -1
+  fn.vreg_slot << fn.frame.add_slot(8_i64, 8)
+  fn
+end
+
+def virtual(v : Int32) : Operand
+  Operand.new(OperandKind::Virtual, v)
+end
+
+def add(fn : MFunction, block : Int32, op : Int32) : MInst
+  inst = MInst.new(op)
+  fn.blocks[block].insts << inst
+  inst
+end
+
+def loads(fn : MFunction, block : Int32) : Int32
+  fn.blocks[block].insts.count { |inst| is_role?(fn.isa, inst, Role::SlotLoad) }
+end
+
+# Defined in the first block, read in the second.
+fn = spilled(2, false)
+add(fn, 0, MOp::MovImm.value.to_i32).defs << virtual(0)
+add(fn, 1, MOp::CmpImm.value.to_i32).uses << virtual(0)
+rewrite_spills(fn)
+carried = loads(fn, 1)
+
+# Read between a branch and the jump behind it: only the jump's way has the load.
+fn = spilled(3, false)
+add(fn, 0, MOp::Bcond.value.to_i32).target = 2
+add(fn, 0, MOp::CmpImm.value.to_i32).uses << virtual(0)
+add(fn, 0, MOp::B.value.to_i32).target = 1
+add(fn, 1, MOp::CmpImm.value.to_i32).uses << virtual(0)
+add(fn, 1, MOp::Ret.value.to_i32)
+add(fn, 2, MOp::CmpImm.value.to_i32).uses << virtual(0)
+rewrite_spills(fn)
+behind = loads(fn, 2)
+
+# An x86_64 compare takes the value from the frame: a register that still holds it is no better than the memory.
+fn = spilled(2, true)
+other = fn.new_vreg(RegClass::Gpr)
+fn.vreg_home << 3
+fn.vreg_slot << -1
+load = add(fn, 0, XOp::Load.value.to_i32)
+load.defs << virtual(other)
+load.uses << virtual(0)
+compare = add(fn, 1, XOp::Cmp.value.to_i32)
+compare.size = 64
+compare.uses << virtual(other)
+compare.uses << virtual(0)
+rewrite_spills(fn)
+framed = loads(fn, 1)
+
+# A copy between two values that share a slot moves nothing, but the register that held the first no longer does.
+fn = spilled(1, false)
+source = fn.new_vreg(RegClass::Gpr)
+fn.vreg_home << -1
+fn.vreg_slot << fn.vreg_slot[0]
+add(fn, 0, MOp::CmpImm.value.to_i32).uses << virtual(0)
+add(fn, 0, MOp::MovImm.value.to_i32).defs << virtual(source)
+copy = add(fn, 0, MOp::Mov.value.to_i32)
+copy.size = 64
+copy.defs << virtual(0)
+copy.uses << virtual(source)
+last = add(fn, 0, MOp::CmpImm.value.to_i32)
+last.uses << virtual(0)
+rewrite_spills(fn)
+puts "#{carried} #{behind} #{framed} #{loads(fn, 0)}"

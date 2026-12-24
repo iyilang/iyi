@@ -1,0 +1,16 @@
+; iyi-ir 1
+source_filename = "extended_pair"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i1 @widened(i32 %a, i32 %b) {
+entry:
+  %x = sext i32 %a to i64
+  %y = sext i32 %b to i64
+  %c = icmp slt i64 %x, %y
+  br i1 %c, label %less, label %other
+less:
+  ret i1 true
+other:
+  ret i1 true
+}
+

@@ -24,6 +24,14 @@ def round_up(n : Int64, to : Int64) : Int64
   ((n + to - 1_i64) // to) * to
 end
 
+# The frame of a function without a record: at entry the return address alone lies above a boundary of the stack's
+# alignment, so the frame is that much short of a multiple of it, wherever something needs the alignment: a call, or a slot
+# aligned to more than a word.
+def recordless_size(fn : MFunction, bytes : Int64, stack_align : Int64) : Int64
+  aligned = fn.frame.slots.any? { |slot| slot[1] > 8 } || fn.blocks.any? { |block| block.insts.any? { |inst| inst.call } }
+  aligned ? round_up(bytes + 8_i64, stack_align) - 8_i64 : round_up(bytes, 8_i64) # recordless-alignment
+end
+
 # Stack-argument loads use the frame pointer. Inline assembly and physical
 # callee-saved or stack-register operands also retain the established frame.
 def frameless_leaf?(fn : MFunction) : Bool
@@ -78,6 +86,7 @@ pub def lay_out(fn : MFunction, stack_align : Int64) : Nil
     offset = offset + slot[0]
   end
   f.frame_size = round_up(offset, stack_align)
+  f.frame_size = recordless_size(fn, offset, stack_align) if fn.no_frame_record
   return if frameless_leaf?(fn)
   # Where each save goes: block 0 (the prologue), or the one block that dominates every write of the register and
   # every return that follows it.
@@ -236,7 +245,10 @@ def shrink_wrap_plan(fn : MFunction) : Array(Int32)
     next if k != 0 && idom[k] < 0
     block.insts.each { |inst| returns << k if is_role?(fn.isa, inst, Role::Return) }
   end
+  at_entry = fn.no_frame_record ? regs_of(fn).callee_gprs.to_a[-1] : -1
   f.callee_saved.each_with_index do |reg, slot|
+    # The unwind table says where rbp was saved, for every address behind the save: it is one place, the prologue.
+    next if reg == at_entry # rbp-saved-at-entry
     where = -1
     fn.blocks.each_with_index do |block, k|
       next if k != 0 && idom[k] < 0
@@ -295,8 +307,8 @@ end
 def prologue_insts(fn : MFunction, wrap : Array(Int32)) : Array(MInst)
   f = fn.frame
   acc = [] of MInst
-  acc << new_inst(fn.isa, Role::PushRecord)
-  acc << new_inst(fn.isa, Role::SetFramePointer) unless fn.omit_frame_pointer
+  acc << new_inst(fn.isa, Role::PushRecord) unless fn.no_frame_record
+  acc << new_inst(fn.isa, Role::SetFramePointer) unless fn.omit_frame_pointer || fn.no_frame_record
   remaining = f.frame_size
   while remaining >= 4096_i64
     sp_adjust(fn.isa, acc, -4096_i64)
@@ -384,7 +396,7 @@ def insert_epilogues(fn : MFunction, block : MBlock, index : Int32, wrap : Array
       if f.frame_size > 0_i64
         sp_adjust(fn.isa, acc, f.frame_size)
       end
-      acc << new_inst(fn.isa, Role::PopRecord)
+      acc << new_inst(fn.isa, Role::PopRecord) unless fn.no_frame_record
     end
     acc << inst
   end

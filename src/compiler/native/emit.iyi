@@ -14,7 +14,7 @@ import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
-import compiler/native/rows::{slice_of}
+import compiler/ir/rows::{slice_of}
 import compiler/native/obj/object::{ObjectFile, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind, FrameEvent, FrameOp}
 import std/slice::{Slice, Bytes}
 

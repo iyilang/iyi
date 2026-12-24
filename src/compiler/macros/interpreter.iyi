@@ -131,9 +131,6 @@ pub class MacroInterpreter
   # The file shown for the macro's place (a generated expansion's is the file that called): what a `run` looks its program up
   # beside, as hosted's `@location.original_filename`. `macro_file` is the file that wrote the macro, which judges its package.
   property location_file : String = ""
-  # The place of the inline site being expanded, when its programs run once for the site ("" otherwise).
-  property run_site : String = ""
-  @run_counts = Hash(String, Int32).new
   @path_lookup : Proc(Path, ASTNode?)?
   property host_flags : Array(String)? = nil
 
@@ -1295,10 +1292,7 @@ pub class MacroInterpreter
       return Nop.new if halted?
       i = i + 1
     end
-    count_key = MacroRunner.key_of(path, run_args)
-    index = @run_counts[count_key]? || 0
-    @run_counts[count_key] = index + 1
-    ran = runner.run(path, run_args, @run_site, index)
+    ran = runner.run(path, run_args)
     runner.observe(path, ran)
     if ran.is_a?(MacroRunProblem)
       fail_at(node, ran.as(MacroRunProblem).message)

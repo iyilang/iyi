@@ -4,6 +4,7 @@ import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, AsmAux}
 import compiler/ir/function::{Function}
 import compiler/ir/numbering::{Numbering, ValueInts, BlockInts}
+import compiler/ir/rows::{cut, int_row, int_row_again}
 
 pub struct Use
   getter user : Inst
@@ -16,44 +17,88 @@ end
 pub def local_value?(v : Value) : Bool
   return true if v.is_a?(Param)
   return false unless v.is_a?(Inst)
-  return false if v.as(Inst).aux.is_a?(AsmAux)
-  case v.as(Inst).op
-  when Op::ConstInt, Op::ConstFloat, Op::ConstNull, Op::ConstUndef, Op::ConstPoison, Op::ConstZero, Op::ConstAggregate, Op::ConstBytes, Op::ConstExpr, Op::GlobalAddr, Op::FunctionAddr
-    false
-  else
-    true
-  end
+  # The constants and the addresses of globals and functions are the first of the operations.
+  v.as(Inst).op.value > Op::FunctionAddr.value && !v.as(Inst).aux.is_a?(AsmAux)
+end
+
+# The passes that make a use table of their own (DefUse.spare).
+pub enum SparePlace
+  CfgSimplify
+  Mem2Reg
+  Sroa
+  IfConv
 end
 
 # The uses of every value of a function, in rows indexed by the numbers of ir/numbering.iyi.
 #
 # An operand has an entry: the operands of one instruction take a run of entries in their order, so an entry is found
-# from the instruction and the index. The entries of a value's uses are a chain through `@next` and `@previous`, in the
-# order they were added; a chain an edit put out of program order is sorted when it is next asked for.
+# from the instruction and the index. The entries of a value's uses are a chain, in the order they were added; a chain an
+# edit put out of program order is sorted when it is next asked for.
+#
+# A table is made for a function several times a compile, so it is two rows of numbers and one of instructions, its making
+# reads each operand once, and the rows of a table nobody holds any more are taken for the next one (`make`).
 pub class DefUse
-  # An entry no chain holds.
-  FREE = -2
+  # What an entry's links are over what is kept of them, so that a zero says that no chain holds the entry (FREE).
+  FREE  = -2
+  SHIFT =  2
 
-  def initialize(fn : Function)
+  # What the row of a value holds, by its place in it, zero where it has none: the first and the last entry of its chain
+  # plus 1, how many there are, whether they are out of order, and for an instruction its place in the program plus 1, its
+  # first entry and the entries of its run.
+  HEAD     = 0
+  TAIL     = 1
+  COUNT    = 2
+  UNSORTED = 3
+  ORDER    = 4
+  FIRST    = 5
+  ROOM     = 6
+  WIDTH    = 7
+
+  @rows : Array(Int32)
+  # By entry: the instruction, and in two numbers the next and the previous entry of the chain, -1 for none, each plus SHIFT.
+  @users : Array(Inst)
+  @links : Array(Int32)
+  # How many numbers the two rows were made for.
+  @rows_room : Int32
+  @links_room : Int32
+  @base : Int32
+  @last_order : Int32
+
+  def initialize
     @base = 0
-    # By value: the first and the last entry of its chain, -1 for none, how many there are, and whether they are out of order.
-    @heads = [] of Int32
-    @tails = [] of Int32
-    @counts = [] of Int32
-    @unsorted = [] of Bool
-    # By instruction: its place in the program, -1 before it has one, its first entry, and the entries of its run.
-    @order = [] of Int32
-    @first = [] of Int32
-    @room = [] of Int32
-    # By entry.
+    @last_order = 0
+    @rows = [] of Int32
+    @rows_room = 0
+    @links = [] of Int32
+    @links_room = 0
     @users = [] of Inst
-    @next = [] of Int32
-    @previous = [] of Int32
-    @next_order = 0
-    rebuild(fn)
   end
 
-  private def rebuild(fn : Function) : Nil
+  def self.new(fn : Function) : DefUse
+    made = DefUse.new
+    made.make(fn)
+    made
+  end
+
+  @@spares : Array(DefUse) = [] of DefUse
+
+  # A table a pass makes for itself after an edit of its own, over the rows of the last one made at *place*: a number of the
+  # pass's, which has one such table at a time. It is the pass's until it asks for the next.
+  def self.spare(place : SparePlace, fn : Function) : DefUse
+    while @@spares.size <= place.value
+      @@spares << DefUse.new
+    end
+    made = @@spares[place.value]
+    made.make(fn)
+    made
+  end
+
+  def self.drop_spares : Nil
+    @@spares = [] of DefUse
+  end
+
+  # The table of the function as it is now, in the place of what this one held.
+  def make(fn : Function) : Nil
     Numbering.enter(fn)
     @base = Numbering.value_base
     operands = 0
@@ -66,89 +111,119 @@ pub class DefUse
       end
     end
     values = Numbering.value_count
-    values = values + (values >> 3) + 8
-    @heads = Array(Int32).new(values, -1)
-    @tails = Array(Int32).new(values, -1)
-    @counts = Array(Int32).new(values, 0)
-    @unsorted = Array(Bool).new(values, false)
-    @order = Array(Int32).new(values, -1)
-    @first = Array(Int32).new(values, 0)
-    @room = Array(Int32).new(values, 0)
-    @users = Array(Inst).new(operands)
-    @next = Array(Int32).new(operands)
-    @previous = Array(Int32).new(operands)
-    @next_order = 0
-    fn.blocks.each do |b|
-      b.insts.each do |i|
-        @order[place(i)] = @next_order
-        @next_order = @next_order + 1
-      end
+    size = (values + (values >> 3) + 8) * WIDTH
+    @rows = int_row_again(@rows, @rows_room, size)
+    @rows_room = size if size > @rows_room
+    @links = int_row_again(@links, @links_room, operands * 2)
+    if operands * 2 > @links_room
+      @links_room = operands * 2
+      @users = Array(Inst).new(operands)
+    else
+      cut(@users, 0)
     end
+    fill(fn)
+  end
+
+  private def fill(fn : Function) : Nil
+    rows = @rows
+    users = @users
+    links = @links
+    order = 0
     fn.blocks.each do |b|
       b.insts.each do |i|
-        if args = i.stored_args
-          k = 0
-          while k < args.size
-            add(i, k)
-            k = k + 1
+        order = order + 1
+        at = (i.number - @base) * WIDTH
+        rows[at + ORDER] = order
+        args = i.stored_args
+        next if args.nil?
+        rows[at + FIRST] = users.size
+        rows[at + ROOM] = args.size
+        args.each do |value|
+          entry = users.size
+          users << i
+          next unless local_value?(value)
+          row = place(value)
+          last = rows[row + TAIL] - 1
+          if last < 0
+            rows[row + HEAD] = entry + 1
+          else
+            links[last * 2] = entry + SHIFT
           end
+          links[entry * 2] = SHIFT - 1
+          links[entry * 2 + 1] = last + SHIFT
+          rows[row + TAIL] = entry + 1
+          rows[row + COUNT] = rows[row + COUNT] + 1
         end
       end
     end
+    @last_order = order
   end
 
-  # The row of a value, made when the value came after the table.
+  # Where the row of a value begins, made when the value came after the table.
   private def place(value : Value) : Int32
-    at = Numbering.place(value, @base)
-    while at >= @heads.size
-      @heads << -1
-      @tails << -1
-      @counts << 0
-      @unsorted << false
-      @order << -1
-      @first << 0
-      @room << 0
+    at = Numbering.place(value, @base) * WIDTH
+    while at >= @rows.size
+      @rows << 0
+    end
+    while @rows.size % WIDTH != 0
+      @rows << 0
     end
     at
   end
 
-  # The row of a value, -1 when it has none.
+  # Where the row of a value begins, -1 when it has none.
   private def place?(value : Value) : Int32
-    at = value.number - @base
-    at < @heads.size ? at : -1
+    at = (value.number - @base) * WIDTH
+    at < @rows.size ? at : -1
+  end
+
+  private def next_of(entry : Int32) : Int32
+    @links[entry * 2] - SHIFT
+  end
+
+  private def set_next(entry : Int32, following : Int32) : Nil
+    @links[entry * 2] = following + SHIFT
+  end
+
+  private def set_previous(entry : Int32, preceding : Int32) : Nil
+    @links[entry * 2 + 1] = preceding + SHIFT
+  end
+
+  private def previous_of(entry : Int32) : Int32
+    @links[entry * 2 + 1] - SHIFT
   end
 
   # The operand index of an entry.
   private def index_of(entry : Int32) : Int32
-    entry - @first[@users[entry].number - @base]
+    entry - @rows[(@users[entry].number - @base) * WIDTH + FIRST]
   end
 
   # Whether entry `a` comes after entry `b` in the program.
   private def after?(a : Int32, b : Int32) : Bool
-    first = @users[a].number - @base
-    second = @users[b].number - @base
+    first = (@users[a].number - @base) * WIDTH
+    second = (@users[b].number - @base) * WIDTH
     return a > b if first == second
-    @order[first] > @order[second]
+    @rows[first + ORDER] > @rows[second + ORDER]
   end
 
   private def sort_uses(at : Int32) : Nil
-    entries = Array(Int32).new(@counts[at])
-    entry = @heads[at]
+    entries = Array(Int32).new(@rows[at + COUNT])
+    entry = @rows[at + HEAD] - 1
     while entry >= 0
       entries << entry
-      entry = @next[entry]
+      entry = next_of(entry)
     end
     entries.sort_in_place { |a, b| a == b ? 0 : (after?(a, b) ? 1 : -1) }
     previous = -1
     entries.each do |e|
-      @previous[e] = previous
-      @next[previous] = e if previous >= 0
+      set_previous(e, previous)
+      set_next(previous, e) if previous >= 0
       previous = e
     end
-    @next[previous] = -1
-    @heads[at] = entries[0]
-    @tails[at] = previous
-    @unsorted[at] = false
+    set_next(previous, -1)
+    @rows[at + HEAD] = entries[0] + 1
+    @rows[at + TAIL] = previous + 1
+    @rows[at + UNSORTED] = 0
     nil
   end
 
@@ -156,8 +231,8 @@ pub class DefUse
   private def sorted_head(v : Value) : Int32
     at = place?(v)
     return -1 if at < 0
-    sort_uses(at) if @unsorted[at] && @counts[at] > 0
-    @heads[at]
+    sort_uses(at) if @rows[at + UNSORTED] != 0 && @rows[at + COUNT] > 0
+    @rows[at + HEAD] - 1
   end
 
   # The uses in program order, as a list of the caller's: an edit does not change it.
@@ -166,14 +241,32 @@ pub class DefUse
     entry = sorted_head(v)
     while entry >= 0
       result << Use.new(@users[entry], index_of(entry))
-      entry = @next[entry]
+      entry = next_of(entry)
     end
     result
   end
 
+  # Whether the table is the one that would be made of the function now.
+  def same?(fn : Function) : Bool
+    fresh = DefUse.new(fn)
+    listed?(fn, fresh) && fresh.listed?(fn, self)
+  end
+
+  def listed?(fn : Function, other : DefUse) : Bool
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        mine = uses(inst)
+        theirs = other.uses(inst)
+        return false if mine.size != theirs.size
+        mine.each_with_index { |use, k| return false if use.user != theirs[k].user || use.index != theirs[k].index }
+      end
+    end
+    fn.params.all? { |param| use_count(param) == other.use_count(param) }
+  end
+
   def use_count(v : Value) : Int32
     at = place?(v)
-    at < 0 ? 0 : @counts[at]
+    at < 0 ? 0 : @rows[at + COUNT]
   end
 
   # The instructions that use a value, each once, in program order. The block may not edit.
@@ -184,7 +277,7 @@ pub class DefUse
       user = @users[entry]
       yield user unless user == last
       last = user
-      entry = @next[entry]
+      entry = next_of(entry)
     end
   end
 
@@ -196,38 +289,36 @@ pub class DefUse
 
   # Moves the entries of an instruction to a new run that has room for `wanted` operands; chains keep their order.
   private def widen(at : Int32, user : Inst, wanted : Int32) : Nil
-    old = @first[at]
-    had = @room[at]
+    old = @rows[at + FIRST]
+    had = @rows[at + ROOM]
     room = had * 2 > wanted ? had * 2 : wanted
     start = @users.size
     k = 0
     while k < room
       @users << user
-      if k < had && @next[old + k] != FREE
-        following = @next[old + k]
-        preceding = @previous[old + k]
+      if k < had && next_of(old + k) != FREE
+        following = next_of(old + k)
+        preceding = previous_of(old + k)
         value = place(user.args[k])
-        @next << following
-        @previous << preceding
+        @links << following + SHIFT << preceding + SHIFT
         if following >= 0
-          @previous[following] = start + k
+          set_previous(following, start + k)
         else
-          @tails[value] = start + k
+          @rows[value + TAIL] = start + k + 1
         end
         if preceding >= 0
-          @next[preceding] = start + k
+          set_next(preceding, start + k)
         else
-          @heads[value] = start + k
+          @rows[value + HEAD] = start + k + 1
         end
-        @next[old + k] = FREE
+        set_next(old + k, FREE)
       else
-        @next << FREE
-        @previous << -1
+        @links << 0 << 0
       end
       k = k + 1
     end
-    @first[at] = start
-    @room[at] = room
+    @rows[at + FIRST] = start
+    @rows[at + ROOM] = room
     nil
   end
 
@@ -235,28 +326,28 @@ pub class DefUse
     value = user.args[index]
     return unless local_value?(value)
     at = place(user)
-    if index >= @room[at]
-      wanted = @room[at] == 0 ? user.args.size : index + 1
+    if index >= @rows[at + ROOM]
+      wanted = @rows[at + ROOM] == 0 ? user.args.size : index + 1
       widen(at, user, wanted)
     end
-    entry = @first[at] + index
-    raise "BUG: operand use already registered" if @next[entry] != FREE
-    if @order[at] < 0
-      @order[at] = @next_order
-      @next_order = @next_order + 1
+    entry = @rows[at + FIRST] + index
+    raise "BUG: operand use already registered" if next_of(entry) != FREE
+    if @rows[at + ORDER] == 0
+      @last_order = @last_order + 1
+      @rows[at + ORDER] = @last_order
     end
     row = place(value)
-    last = @tails[row]
+    last = @rows[row + TAIL] - 1
     if last < 0
-      @heads[row] = entry
+      @rows[row + HEAD] = entry + 1
     else
-      @next[last] = entry
-      @unsorted[row] = true if after?(last, entry)
+      set_next(last, entry)
+      @rows[row + UNSORTED] = 1 if after?(last, entry)
     end
-    @previous[entry] = last
-    @next[entry] = -1
-    @tails[row] = entry
-    @counts[row] = @counts[row] + 1
+    set_next(entry, -1)
+    set_previous(entry, last)
+    @rows[row + TAIL] = entry + 1
+    @rows[row + COUNT] = @rows[row + COUNT] + 1
     nil
   end
 
@@ -264,25 +355,25 @@ pub class DefUse
     value = user.args[index]
     return unless local_value?(value)
     at = place?(user)
-    return if at < 0 || index >= @room[at]
-    entry = @first[at] + index
-    following = @next[entry]
+    return if at < 0 || index >= @rows[at + ROOM]
+    entry = @rows[at + FIRST] + index
+    following = next_of(entry)
     return if following == FREE
     row = place(value)
-    preceding = @previous[entry]
+    preceding = previous_of(entry)
     if following >= 0
-      @previous[following] = preceding
+      set_previous(following, preceding)
     else
-      @tails[row] = preceding
+      @rows[row + TAIL] = preceding + 1
     end
     if preceding >= 0
-      @next[preceding] = following
+      set_next(preceding, following)
     else
-      @heads[row] = following
+      @rows[row + HEAD] = following + 1
     end
-    @next[entry] = FREE
-    @counts[row] = @counts[row] - 1
-    @unsorted[row] = false if @counts[row] == 0
+    set_next(entry, FREE)
+    @rows[row + COUNT] = @rows[row + COUNT] - 1
+    @rows[row + UNSORTED] = 0 if @rows[row + COUNT] == 0
     nil
   end
 end
@@ -344,6 +435,12 @@ pub struct BlockIds
     @list[@start + index]
   end
 
+  def to_a : Array(Int32)
+    list = [] of Int32
+    each { |id| list << id }
+    list
+  end
+
   def each(& : Int32 -> Nil) : Nil
     k = @start
     stop = @start + @size
@@ -356,76 +453,101 @@ end
 
 pub class Cfg
   getter fn : Function
+  @blocks : Array(Block)
+  @rows : Array(Int32)
+  @edges : Array(Int32)
+  @rpo : Array(Int32)
+  @preds_at : Int32
+  @places_at : Int32
 
+  # One row holds where the successors and the predecessors of each block begin in the list of edges, one more of each than
+  # there are blocks, and each block's place in reverse post-order plus 1, zero where nothing reaches it.
   def initialize(@fn : Function)
     Numbering.enter(@fn)
     @blocks = @fn.blocks.dup
     @ids = BlockInts.new
     count = @blocks.size
-    # The successors of block i are @succ_list[@succ_start[i]...@succ_start[i + 1]], and so the predecessors.
-    @succ_start = Array(Int32).new(count + 1)
-    @succ_list = Array(Int32).new(count + count // 2)
-    @pred_start = Array(Int32).new(count + 1)
-    @pred_list = Array(Int32).new(count + count // 2)
-    @rpo = [] of Int32
-    @rpo_numbers = Array(Int32).new(count, -1)
+    @preds_at = count + 1
+    @places_at = 2 * count + 2
+    @rows = int_row(3 * count + 2, 0)
+    @edges = Array(Int32).new(3 * count)
+    @rpo = int_row(count, 0)
     k = 0
     while k < count
       @ids[@blocks[k]] = k
       k = k + 1
     end
-    # The last block that listed each block as a successor: a branch may name one target twice.
-    listed = Array(Int32).new(count, -1)
+    list_edges(count)
+    order_blocks(count) if count > 0
+  end
+
+  private def list_edges(count : Int32) : Nil
     bi = 0
     while bi < count
       b = @blocks[bi]
-      @succ_start << @succ_list.size
-      @pred_start << @pred_list.size
+      start = @edges.size
+      @rows[bi] = start
       if b.terminated? && (targets = b.terminator.stored_targets)
         targets.each do |target|
           si = index(target)
-          if listed[si] != bi
-            listed[si] = bi
-            @succ_list << si
+          # A branch may name one target twice; it is one successor.
+          k = start
+          while k < @edges.size && @edges[k] != si
+            k = k + 1
           end
+          @edges << si if k == @edges.size
         end
       end
-      b.preds.each { |pred| @pred_list << index(pred) }
       bi = bi + 1
     end
-    @succ_start << @succ_list.size
-    @pred_start << @pred_list.size
-    unless @blocks.empty?
-      seen = Array(Bool).new(count, false)
-      nodes = [0] of Int32
-      next_edge = [@succ_start[0]] of Int32
-      postorder = Array(Int32).new(count)
-      seen[0] = true
-      while !nodes.empty?
-        top = nodes.size - 1
-        current = nodes[top]
-        edge = next_edge[top]
-        if edge < @succ_start[current + 1]
-          next_edge[top] = edge + 1
-          successor = @succ_list[edge]
-          unless seen[successor]
-            seen[successor] = true
-            nodes << successor
-            next_edge << @succ_start[successor]
-          end
-        else
-          postorder << current
-          nodes.pop
-          next_edge.pop
+    @rows[count] = @edges.size
+    bi = 0
+    while bi < count
+      @rows[@preds_at + bi] = @edges.size
+      @blocks[bi].preds.each { |pred| @edges << index(pred) }
+      bi = bi + 1
+    end
+    @rows[@preds_at + count] = @edges.size
+    nil
+  end
+
+  private def order_blocks(count : Int32) : Nil
+    # The way from the entry to the block at hand, and the next edge of each on it.
+    way = int_row(2 * count, 0)
+    way[1] = @rows[0]
+    @rows[@places_at] = 1
+    depth = 1
+    free = count
+    while depth > 0
+      top = 2 * depth - 2
+      current = way[top]
+      edge = way[top + 1]
+      if edge < @rows[current + 1]
+        way[top + 1] = edge + 1
+        successor = @edges[edge]
+        if @rows[@places_at + successor] == 0
+          @rows[@places_at + successor] = 1
+          way[2 * depth] = successor
+          way[2 * depth + 1] = @rows[successor]
+          depth = depth + 1
         end
-      end
-      @rpo = postorder.reversed
-      r = 0
-      while r < @rpo.size
-        @rpo_numbers[@rpo[r]] = r
-        r = r + 1
+      else
+        free = free - 1
+        @rpo[free] = current
+        depth = depth - 1
       end
     end
+    r = 0
+    while r < count - free
+      b = @rpo[free + r]
+      @rpo[r] = b
+      @rows[@places_at + b] = r + 1
+      r = r + 1
+    end
+    while @rpo.size > r
+      @rpo.pop
+    end
+    nil
   end
 
   def size : Int32
@@ -443,11 +565,23 @@ pub class Cfg
   end
 
   def succs(i : Int32) : BlockIds
-    BlockIds.new(@succ_list, @succ_start[i], @succ_start[i + 1] - @succ_start[i])
+    BlockIds.new(@edges, @rows[i], @rows[i + 1] - @rows[i])
   end
 
   def preds(i : Int32) : BlockIds
-    BlockIds.new(@pred_list, @pred_start[i], @pred_start[i + 1] - @pred_start[i])
+    at = @preds_at + i
+    BlockIds.new(@edges, @rows[at], @rows[at + 1] - @rows[at])
+  end
+
+  # Whether the other graph has the same blocks and edges, in the same order.
+  def same?(other : Cfg) : Bool
+    return false if size != other.size
+    k = 0
+    while k < size
+      return false if block(k) != other.block(k) || succs(k).to_a != other.succs(k).to_a || preds(k).to_a != other.preds(k).to_a
+      k = k + 1
+    end
+    true
   end
 
   def rpo : Array(Int32)
@@ -455,88 +589,116 @@ pub class Cfg
   end
 
   def rpo_number(i : Int32) : Int32
-    @rpo_numbers[i]
+    @rows[@places_at + i] - 1
   end
 
   def reachable?(i : Int32) : Bool
-    @rpo_numbers[i] >= 0
+    @rows[@places_at + i] != 0
   end
 end
 
 pub class DomTree
+  @rows : Array(Int32)
+  @frontiers : Array(Array(Int32))?
+  @starts_at : Int32
+  @children_at : Int32
+  @enter_at : Int32
+  @leave_at : Int32
+
+  # One row holds each block's immediate dominator plus 1, zero where nothing reaches it; where its children begin, one more
+  # of those than there are blocks; the children; and the times a walk of the tree enters and leaves each block.
   def initialize(@cfg : Cfg)
     count = @cfg.size
-    @idom = Array(Int32).new(count, -1)
-    # The children of block i are @child_list[@child_start[i]...@child_start[i + 1]].
-    @child_start = Array(Int32).new(count + 1, 0)
-    @child_list = [] of Int32
+    @starts_at = count
+    @children_at = 2 * count + 1
+    @enter_at = 3 * count + 1
+    @leave_at = 4 * count + 1
+    @rows = int_row(5 * count + 1, 0)
     @preorder = Array(Int32).new(count)
-    @tin = Array(Int32).new(count, -1)
-    @tout = Array(Int32).new(count, -1)
-    @frontiers = [] of Array(Int32)
-    return if @cfg.rpo.empty?
-    @idom[0] = 0
+    @frontiers = nil
+    unless @cfg.rpo.empty?
+      find_dominators
+      list_children(count)
+      walk
+    end
+  end
+
+  private def find_dominators : Nil
+    rpo = @cfg.rpo
+    @rows[0] = 1
     changed = true
     while changed
       changed = false
       r = 1
-      while r < @cfg.rpo.size
-        b = @cfg.rpo[r]
+      while r < rpo.size
+        b = rpo[r]
         next_idom = -1
         @cfg.preds(b).each do |pred|
-          next if @idom[pred] < 0
+          next if @rows[pred] == 0
           next_idom = next_idom < 0 ? pred : intersect(pred, next_idom)
         end
-        if next_idom >= 0 && @idom[b] != next_idom
-          @idom[b] = next_idom
+        if next_idom >= 0 && @rows[b] != next_idom + 1
+          @rows[b] = next_idom + 1
           changed = true
         end
         r = r + 1
       end
     end
-    # Count each block's children, then put them in place in reverse post-order.
+  end
+
+  # Counts each block's children, then puts them in place in reverse post-order.
+  private def list_children(count : Int32) : Nil
+    rpo = @cfg.rpo
     r = 1
-    while r < @cfg.rpo.size
-      parent = @idom[@cfg.rpo[r]]
-      @child_start[parent + 1] = @child_start[parent + 1] + 1
+    while r < rpo.size
+      at = @starts_at + @rows[rpo[r]]
+      @rows[at] = @rows[at] + 1
       r = r + 1
     end
+    at = @children_at
     k = 0
-    while k < count
-      @child_start[k + 1] = @child_start[k + 1] + @child_start[k]
+    while k <= count
+      at = at + @rows[@starts_at + k]
+      @rows[@starts_at + k] = at
       k = k + 1
     end
-    @child_list = Array(Int32).new(@child_start[count], 0)
-    filled = @child_start.dup
+    start_children(count)
     r = 1
-    while r < @cfg.rpo.size
-      b = @cfg.rpo[r]
-      parent = @idom[b]
-      @child_list[filled[parent]] = b
-      filled[parent] = filled[parent] + 1
+    while r < rpo.size
+      b = rpo[r]
+      next_at = @leave_at + @rows[b] - 1
+      @rows[@rows[next_at]] = b
+      @rows[next_at] = @rows[next_at] + 1
       r = r + 1
     end
-    nodes = [0] of Int32
-    next_child = [@child_start[0]] of Int32
+    start_children(count)
+  end
+
+  # Until a block is left, its place for that holds the next child of it.
+  private def start_children(count : Int32) : Nil
+    k = 0
+    while k < count
+      @rows[@leave_at + k] = @rows[@starts_at + k]
+      k = k + 1
+    end
+  end
+
+  private def walk : Nil
     @preorder << 0
-    @tin[0] = 0
     clock = 1
-    while !nodes.empty?
-      top = nodes.size - 1
-      b = nodes[top]
-      at = next_child[top]
-      if at < @child_start[b + 1]
-        child = @child_list[at]
-        next_child[top] = at + 1
-        @tin[child] = clock
+    b = 0
+    while true
+      at = @rows[@leave_at + b]
+      if at < @rows[@starts_at + b + 1]
+        @rows[@leave_at + b] = at + 1
+        b = @rows[at]
+        @rows[@enter_at + b] = clock
         clock = clock + 1
-        @preorder << child
-        nodes << child
-        next_child << @child_start[child]
+        @preorder << b
       else
-        @tout[b] = clock
-        nodes.pop
-        next_child.pop
+        @rows[@leave_at + b] = clock
+        break if b == 0
+        b = @rows[b] - 1
       end
     end
   end
@@ -546,22 +708,22 @@ pub class DomTree
     b = second
     while a != b
       while @cfg.rpo_number(a) > @cfg.rpo_number(b)
-        a = @idom[a] # mutation M4: advance the first finger
+        a = @rows[a] - 1 # mutation M4: advance the first finger
       end
       while @cfg.rpo_number(b) > @cfg.rpo_number(a)
-        b = @idom[b]
+        b = @rows[b] - 1
       end
     end
     a
   end
 
   def idom(i : Int32) : Int32
-    i == 0 ? -1 : @idom[i]
+    i == 0 ? -1 : @rows[i] - 1
   end
 
   def dominates?(a : Int32, b : Int32) : Bool
     return false unless @cfg.reachable?(a) && @cfg.reachable?(b)
-    @tin[a] <= @tin[b] && @tout[b] <= @tout[a]
+    @rows[@enter_at + a] <= @rows[@enter_at + b] && @rows[@leave_at + b] <= @rows[@leave_at + a]
   end
 
   def strictly_dominates?(a : Int32, b : Int32) : Bool
@@ -569,7 +731,8 @@ pub class DomTree
   end
 
   def children(i : Int32) : BlockIds
-    BlockIds.new(@child_list, @child_start[i], @child_start[i + 1] - @child_start[i])
+    at = @rows[@starts_at + i]
+    BlockIds.new(@rows, at, @rows[@starts_at + i + 1] - at)
   end
 
   def preorder : Array(Int32)
@@ -577,37 +740,123 @@ pub class DomTree
   end
 
   def frontier(i : Int32) : Array(Int32)
-    compute_frontiers if @frontiers.empty?
-    @frontiers[i]
+    rows = @frontiers
+    if rows.nil?
+      rows = compute_frontiers
+      @frontiers = rows
+    end
+    rows[i]
   end
 
-  private def compute_frontiers : Nil
+  private def compute_frontiers : Array(Array(Int32))
     # Every block shares one empty list until its frontier gets a block.
     none = [] of Int32
-    @frontiers = Array(Array(Int32)).new(@cfg.size, none)
+    rows = Array(Array(Int32)).new(@cfg.size, none)
     b = 0
     while b < @cfg.size
       if @cfg.reachable?(b)
         reachable_preds = 0
         @cfg.preds(b).each { |p| reachable_preds = reachable_preds + 1 if @cfg.reachable?(p) }
         if reachable_preds >= 2
-          stop = @idom[b]
+          stop = @rows[b] - 1
           @cfg.preds(b).each do |p|
             next unless @cfg.reachable?(p)
             runner = p
             while runner != stop
-              row = @frontiers[runner]
+              row = rows[runner]
               if row.empty?
-                @frontiers[runner] = [b]
+                rows[runner] = [b]
               elsif row.last != b
                 row << b
               end
-              runner = @idom[runner]
+              runner = @rows[runner] - 1
             end
           end
         end
       end
       b = b + 1
     end
+    rows
+  end
+end
+
+# The tables of the function the pipeline is at, kept from one pass to the next while no pass changes it: a pass that changes
+# nothing leaves them right, and most passes change nothing. A pass asks for them where it begins, before an edit of its own;
+# after one it makes its own. One function's at a time, by the one thread the optimizer is.
+pub class KeptTables
+  @@fn : Function? = nil
+  @@base : Int32 = 0
+  @@cfg : Cfg? = nil
+  @@dom : DomTree? = nil
+  # Stays when it no longer holds, for its rows: a pass asks for the uses where it begins and keeps them until it ends.
+  @@uses : DefUse? = nil
+  @@uses_hold : Bool = false
+  # Every table is made again and compared (IYI_VERIFY_PASSES).
+  @@check : Bool = false
+
+  def self.start(check : Bool) : Nil
+    finish
+    @@check = check
+  end
+
+  # Nothing is kept past the passes.
+  def self.finish : Nil
+    forget
+    @@uses = nil
+    DefUse.drop_spares
+  end
+
+  def self.forget : Nil
+    @@fn = nil
+    @@cfg = nil
+    @@dom = nil
+    @@uses_hold = false
+  end
+
+  # The numbers the tables are read by are the function's while its range is the last one.
+  private def self.at(fn : Function) : Nil
+    Numbering.enter(fn)
+    return if @@fn == fn && @@base == Numbering.value_base # kept-range
+    forget
+    @@fn = fn
+    @@base = Numbering.value_base
+  end
+
+  def self.cfg(fn : Function) : Cfg
+    at(fn)
+    kept = @@cfg
+    if kept
+      raise "BUG: the control flow of @#{fn.name} changed unsaid" if @@check && !kept.same?(Cfg.new(fn))
+      return kept
+    end
+    made = Cfg.new(fn)
+    @@cfg = made
+    made
+  end
+
+  def self.dom(fn : Function) : DomTree
+    graph = cfg(fn)
+    kept = @@dom
+    return kept if kept
+    made = DomTree.new(graph)
+    @@dom = made
+    made
+  end
+
+  def self.uses(fn : Function) : DefUse
+    at(fn)
+    kept = @@uses
+    if kept && @@uses_hold
+      raise "BUG: the uses of @#{fn.name} changed unsaid" if @@check && !kept.same?(fn)
+      return kept
+    end
+    @@uses_hold = true
+    if kept
+      kept.make(fn)
+      return kept
+    end
+    made = DefUse.new(fn)
+    @@uses = made
+    made
   end
 end

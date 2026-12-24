@@ -5,6 +5,7 @@ import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, InstAux, Block, terminator_op?}
 import compiler/ir/function::{Function}
 import compiler/ir/numbering::{ValueSet, ValueMap, BlockSet, BlockMap}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{DefUse}
 
 pub class Editor
@@ -168,11 +169,11 @@ pub class Editor
         if order = @terminator_order[b]?
           order.each { |t| emit_tree(t, rebuilt) }
         end
-        b.insts[0, b.insts.size] = rebuilt
+        refill(b.insts, rebuilt)
       end
       kept << b
     end
-    @fn.blocks[0, @fn.blocks.size] = kept
+    refill(@fn.blocks, kept)
     @fn.relink
     @fn.blocks.each do |b|
       b.insts.each { |i| i.keep_incoming(b.preds) if i.op == Op::Phi }

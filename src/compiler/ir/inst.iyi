@@ -3,6 +3,7 @@ module compiler/ir/inst
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, SymbolTable}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{cut}
 
 pub enum Op
   # constants and module-level references (constants are never placed in a block)
@@ -604,9 +605,7 @@ pub class Block
 
   # The list keeps its room: the predecessors are linked again after every pass that moves an edge.
   def clear_preds : Nil
-    while !@preds.empty?
-      @preds.pop
-    end
+    cut(@preds, 0)
   end
 
   def add_pred(block : Block) : Nil

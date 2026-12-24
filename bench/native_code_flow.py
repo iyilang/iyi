@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""native_code_flow.py WORK OPT CG LLC FIRST LAST [--passes P] [--jobs N] [--batch N] [--keep] [--known FILE] [--write]
+"""native_code_flow.py WORK OPT CG LLC FIRST LAST [--passes P] [--jobs N] [--batch N] [--keep] [--known FILE] [--write] [--kind heap] [--target win64|darwin]
 
 Random functions through the optimizer, the instruction selector and the register allocator together, against LLVM without
 optimization. A seed is one function of nested branches and loops, or a graph of blocks that only goes forward, over variables of i8, i16, i32, i64 and double in its frame:
@@ -14,6 +14,12 @@ block. Exits 1 when a function differs, and prints its seed.
 
 With --known the other side is FILE, which holds what LLVM's build printed, and LLC is not run: a host needs no LLVM. The file
 names the text it was made from; --write makes it.
+
+With --kind heap the functions allocate too, and the runtime beside them is native_heap_flow.py's. With --kind rule they are made of
+the code the optimizer's and the back end's rules look for (native_rule_flow.py).
+
+With --target win64 the back end writes x86_64 Windows code, which native_win64_loader.c runs on Linux: the calls between C and the
+functions are Windows', and the registers that convention keeps are checked. --target darwin is for a Mac with arm64 and --known.
 """
 import collections
 import concurrent.futures
@@ -26,11 +32,20 @@ import sys
 import threading
 from pathlib import Path
 
+TARGETS = {
+    "linux": """target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+""",
+    "win64": """target triple = "x86_64-pc-windows-msvc"
+target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+""",
+    "darwin": """target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+""",
+}
 HEADER = """; iyi-ir 1
 source_filename = "code"
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-declare external i64 @mix(i64, i64)
+""" + TARGETS["linux"] + """declare external i64 @mix(i64, i64)
 declare external double @mixd(double, i64)
 declare external void @poke(ptr, i64)
 """
@@ -46,26 +61,59 @@ C = r"""
 #include <unistd.h>
 #include <sys/time.h>
 #include <stdlib.h>
+#if defined(__aarch64__)
+#define SPOIL __asm__ volatile("mov x1,#-3; mov x2,x1; mov x3,x1; mov x4,x1; mov x5,x1; mov x6,x1; mov x7,x1; mov x8,x1; mov x9,x1; mov x10,x1; mov x11,x1; mov x12,x1; mov x13,x1; mov x14,x1; mov x15,x1; mov x16,x1; mov x17,x1;" \
+  "fmov d0,x1; fmov d1,x1; fmov d2,x1; fmov d3,x1; fmov d4,x1; fmov d5,x1; fmov d6,x1; fmov d7,x1; fmov d16,x1; fmov d17,x1; fmov d18,x1; fmov d19,x1; fmov d20,x1; fmov d21,x1; fmov d22,x1; fmov d23,x1;" \
+  "fmov d24,x1; fmov d25,x1; fmov d26,x1; fmov d27,x1; fmov d28,x1; fmov d29,x1; fmov d30,x1; fmov d31,x1" \
+  ::: "x1","x2","x3","x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17","v0","v1","v2","v3","v4","v5","v6","v7","v16","v17","v18","v19","v20","v21","v22","v23","v24","v25","v26","v27","v28","v29","v30","v31","cc","memory")
+#else
 #define SPOIL __asm__ volatile("mov $-3,%%rcx; mov %%rcx,%%rdx; mov %%rcx,%%rsi; mov %%rcx,%%rdi; mov %%rcx,%%r8; mov %%rcx,%%r9; mov %%rcx,%%r10; mov %%rcx,%%r11;" \
   "movq %%rcx,%%xmm0; movq %%rcx,%%xmm1; movq %%rcx,%%xmm2; movq %%rcx,%%xmm3; movq %%rcx,%%xmm4; movq %%rcx,%%xmm5; movq %%rcx,%%xmm6; movq %%rcx,%%xmm7; movq %%rcx,%%xmm8;" \
   "movq %%rcx,%%xmm9; movq %%rcx,%%xmm10; movq %%rcx,%%xmm11; movq %%rcx,%%xmm12; movq %%rcx,%%xmm13; movq %%rcx,%%xmm14; movq %%rcx,%%xmm15" \
   ::: "rcx","rdx","rsi","rdi","r8","r9","r10","r11","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15","cc","memory")
+#endif
+/* A function is entered with the stack at a multiple of 16, the return address and the frame pointer pushed. */
+#define LEVEL ((uintptr_t)__builtin_frame_address(0) & 15 ? abort() : (void)0)
+#ifdef WIN64ABI
+#define ABI __attribute__((ms_abi))
+#else
+#define ABI
+#endif
 #ifdef HELPERS
-int64_t mix(int64_t a, int64_t b) { uint64_t r = ((uint64_t)a ^ 0x9e3779b97f4a7c15u) * 0xff51afd7ed558ccdu + ((uint64_t)b << 7 | (uint64_t)b >> 57); SPOIL; return (int64_t)r; }
-double mixd(double a, int64_t b) { double r = a * 0.25 + (double)(b & 1023); double volatile kept = r; SPOIL; return kept; }
+int64_t ABI mix(int64_t a, int64_t b) { uint64_t r = ((uint64_t)a ^ 0x9e3779b97f4a7c15u) * 0xff51afd7ed558ccdu + ((uint64_t)b << 7 | (uint64_t)b >> 57); LEVEL; SPOIL; return (int64_t)r; }
+double ABI mixd(double a, int64_t b) { double r = a * 0.25 + (double)(b & 1023); double volatile kept = r; LEVEL; SPOIL; return kept; }
 /* What the port calls for a long copy or fill. A copy's ranges are apart by contract. */
-void __iyi_native_memcpy(uint8_t *to, const uint8_t *from, uint64_t n) { if (to < from + n && from < to + n) abort(); for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = from[k]; SPOIL; }
-void __iyi_native_memset(uint8_t *to, int64_t v, uint64_t n) { for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = (uint8_t)v; SPOIL; }
-void poke(uint8_t *m, int64_t at) { m[at & 511] ^= 0x5a; m[(at * 7) & 511] += 3; SPOIL; }
+void ABI __iyi_native_memcpy(uint8_t *to, const uint8_t *from, uint64_t n) { if (to < from + n && from < to + n) abort(); for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = from[k]; LEVEL; SPOIL; }
+void ABI __iyi_native_memmove(uint8_t *to, const uint8_t *from, uint64_t n) { memmove(to, from, n); LEVEL; SPOIL; }
+void ABI __iyi_native_memset(uint8_t *to, int64_t v, uint64_t n) { for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = (uint8_t)v; LEVEL; SPOIL; }
+void ABI poke(uint8_t *m, int64_t at) { m[at & 511] ^= 0x5a; m[(at * 7) & 511] += 3; LEVEL; SPOIL; }
+#else
+#ifdef WIN64ABI
+typedef int64_t (*fn)(void);
+extern fn table[];
+extern char const object_path[];
+void load_program(char const *path);
+int64_t win64_checked(fn f, int64_t a, int64_t b, int32_t c, int32_t d, double g, uint8_t *m, void (*wrong)(char const *));
+static void wrong(char const *what);
+#define RUN(f, a, b, c, d, g, m) win64_checked(f, a, b, c, d, g, m, wrong)
 #else
 typedef int64_t (*fn)(int64_t, int64_t, int32_t, int32_t, double, uint8_t *);
-extern fn const table[]; extern int const count, first;
+extern fn const table[];
+#define RUN(f, a, b, c, d, g, m) f(a, b, c, d, g, m)
+#endif
+extern int const count_of, first;
 static int at; static void died(int s) { printf("%d signal %d\n", first + at, s); fflush(stdout); _exit(3); }
+#ifdef WIN64ABI
+static void wrong(char const *what) { printf("%d %s\n", first + at, what); fflush(stdout); _exit(3); }
+#endif
 int main(int argc, char **argv) {
   static uint8_t block[1024] __attribute__((aligned(16)));
   int only = argc > 1 ? atoi(argv[1]) - first : -1;
   signal(SIGSEGV, died); signal(SIGILL, died); signal(SIGFPE, died); signal(SIGVTALRM, died); signal(SIGBUS, died); signal(SIGTRAP, died); signal(SIGABRT, died);
-  for (at = 0; at < count; at++) {
+#ifdef WIN64ABI
+  load_program(object_path);
+#endif
+  for (at = 0; at < count_of; at++) {
     if (only >= 0 && only != at) continue;
     uint64_t h = 1469598103934665603u, x = 88172645463325252u + first + at;
     setitimer(ITIMER_VIRTUAL, &(struct itimerval){{0, 0}, {20, 0}}, 0); /* of its own time: a busy host is no fault */
@@ -75,7 +123,7 @@ int main(int argc, char **argv) {
       int64_t a = NEXT, b = NEXT; int32_t c = NEXT, d = NEXT; double g = (double)(int32_t)NEXT / 8;
       if (turn % 3 == 1) { a = a % 24 - 4; b = b % 12; c = c % 30; d = d % 9 - 2; g = (double)(d * 3); }
       if (turn == 5) { a = INT64_MAX; b = INT64_MIN; c = INT32_MAX; d = INT32_MIN; }
-      uint64_t r = table[at](a, b, c, d, g, block + 256);
+      uint64_t r = RUN(table[at], a, b, c, d, g, block + 256);
       h = (h ^ r) * 1099511628211u;
       for (int k = 0; k < 1024; k += 8) { uint64_t v; memcpy(&v, block + k, 8); h = (h ^ v) * 1099511628211u; }
     }
@@ -87,8 +135,15 @@ int main(int argc, char **argv) {
 """
 
 
+SHUFFLED = 100000
+
+
 class Function:
     """One function: its text, and whether it calls another generated one."""
+
+    # Whether the blocks behind the first may stand in any order, as a front end may lay them. The seeds before SHUFFLED are held to
+    # files of known answers, whose texts have the blocks in the order the program goes.
+    shuffle = False
 
     def __init__(self, seed, callees):
         self.rng, self.seed, self.callees = random.Random(seed), seed, callees
@@ -147,8 +202,13 @@ class Function:
             count = str(rng.randrange(n)) if rng.random() < .6 else self.make(f"and {kind} {self.integer(n, depth - 1)}, {n - 1}")
             return self.make(f"{rng.choice(['shl', 'lshr', 'ashr'])} {kind} {self.integer(n, depth - 1)}, {count}")
         if roll < .68:
-            by = str(rng.choice([2, 3, 4, 5, 7, 8, 10, 16, 64, 100])) if rng.random() < .7 else self.make(f"or {kind} {self.make(f'and {kind} {self.integer(n, depth - 1)}, 63')}, 1")
-            return self.make(f"{rng.choice(['udiv', 'urem', 'sdiv', 'srem'])} {kind} {self.integer(n, depth - 1)}, {by}")
+            by = str(rng.choice([2, 3, 4, 5, 7, 8, 10, 16, 64, 100] + [6, 9, 11, 25, 60, 641, 1000, 3600, 139968, 1000000007, 2147483647] * (n >= 32))) if rng.random() < .7 else self.make(f"or {kind} {self.make(f'and {kind} {self.integer(n, depth - 1)}, 63')}, 1")
+            x = self.integer(n, depth - 1)
+            if rng.random() < .4:  # a value of a known range, whose quotient takes no more than a product
+                x = self.make(f"and {kind} {x}, {rng.choice([1, 15, 255, 1000, 65535, 2147483647, 4294967295, 8589934591]) & ((1 << (n - 1)) - 1)}")
+                if rng.random() < .4:
+                    x = self.make(f"sub {kind} {x}, {rng.choice([1, 100, 127])}")
+            return self.make(f"{rng.choice(['udiv', 'urem', 'sdiv', 'srem'])} {kind} {x}, {by}")
         if roll < .78:
             other = rng.choice([m for m in INTS if m != n])
             v = self.integer(other, depth - 1)
@@ -232,7 +292,7 @@ class Function:
         elif roll < .50:
             self.checked()
         elif roll < .54:
-            self.count_bit() if rng.random() < .7 else self.local_array()
+            rng.choice([self.count_bit, self.count_bit, self.count_bit, self.count_bit, self.local_array, self.local_array, self.twins, self.recurrence, self.recurrence])()
         elif roll < .58:
             self.block_operation()
         elif roll < .64 and depth < 3:
@@ -376,6 +436,96 @@ class Function:
             self.start(no)
         self.jump(end)
         self.start(end)
+
+    def recurrence(self):
+        """A value each turn makes anew from itself, `x = (x * a + b) % m`, and an index of the block made of it."""
+        rng, n = self.rng, self.rng.choice([32, 32, 64])
+        kind, x, i = f"i{n}", self.own_slot(f"i{n}"), self.own_slot("i32")
+        by, times, plus = rng.choice([7, 100, 1009, 139968, 1 << 12]), rng.choice([1, 3, 3877, 65537, -5]), rng.choice([0, 1, 29573, -40])
+        head, inner, end = self.label(), self.label(), self.label()
+        self.emit(f"store {kind} {rng.choice(['0', '42', '-3', self.make(f'and {kind} {self.variable(kind)}, 63')])}, ptr {x}, align {n // 8}")
+        self.emit(f"store i32 0, ptr {i}, align 4")
+        self.jump(head)
+        self.start(head)
+        at = self.make(f"load i32, ptr {i}, align 4")
+        self.emit(f"br i1 {self.make(f'icmp slt i32 {at}, {rng.randint(2, 9)}')}, label %{inner}, label %{end}")
+        self.start(inner)
+        v = self.make(f"load {kind}, ptr {x}, align {n // 8}")
+        for op, name, other in (("mul", "smul", times), ("add", "sadd", plus)):
+            if rng.random() < .3:
+                v = self.make(f"{op} {kind} {v}, {other}")
+                continue
+            pair = self.make(f"intrinsic llvm.{name}.with.overflow.{kind}({kind} {v}, {kind} {other})")
+            v, over = self.make(f"extractvalue {{ {kind}, i1 }} {pair}, 0"), self.make(f"extractvalue {{ {kind}, i1 }} {pair}, 1")
+            bad, fine = self.label(), self.label()
+            self.emit(f"br i1 {over}, label %{bad}, label %{fine}")
+            self.start(bad)
+            self.emit("ret i64 -11")
+            self.start(fine)
+        v = self.make(f"{rng.choice(['srem', 'srem', 'srem', 'urem'])} {kind} {v}, {by}")
+        self.emit(f"store {kind} {v}, ptr {x}, align {n // 8}")
+        low, small, bad, fine = self.make(f"icmp sge {kind} {v}, 0"), self.make(f"icmp slt {kind} {v}, {by}"), self.label(), self.label()
+        self.emit(f"br i1 {self.make(f'and i1 {low}, {small}')}, label %{fine}, label %{bad}")
+        self.start(bad)
+        self.assign()
+        self.emit("ret i64 -12")
+        self.start(fine)
+        index = self.make(f"and {kind} {self.make(f'udiv {kind} {v}, {rng.choice([1, 3, 10])}')}, {BLOCK - 8}")
+        place = self.make(f"getelementptr inbounds i8, ptr %m, i64 {self.make(f'zext i32 {index} to i64') if n == 32 else index}")
+        self.emit(f"store i32 {self.make(f'add i32 {self.make(f'load i32, ptr {place}, align 1')}, {at}')}, ptr {place}, align 1")
+        self.emit(f"store i32 {self.make(f'add nsw i32 {at}, 1')}, ptr {i}, align 4")
+        self.jump(head)
+        self.start(end)
+        self.emit(f"store {kind} {self.make(f'load {kind}, ptr {x}, align {n // 8}')}, ptr {self.slot(kind)}, align {n // 8}")
+
+    def twins(self):
+        """One array of the frame copied over another, one of the two written behind that or not, and an element of each read by an
+        index that counts from the end when it is below zero."""
+        rng, count = self.rng, self.rng.choice([3, 4, 24, 48])
+        kind = f"[{count} x i32]"
+        first, second = self.own_slot(kind), self.own_slot(kind)
+        if rng.random() < .5:
+            self.emit(f"intrinsic llvm.memset.p0.i64(ptr {first}, i8 {rng.choice([0, 1])}, i64 {4 * count}, i1 false)")
+        else:
+            self.emit(f"intrinsic llvm.memcpy.p0.p0.i64(ptr {first}, ptr %m, i64 {4 * count}, i1 false)")
+        size = 4 * count if rng.random() < .8 else 4 * rng.randint(1, count)
+        if size < 4 * count or rng.random() < .3:
+            self.emit(f"intrinsic llvm.memcpy.p0.p0.i64(ptr {second}, ptr {self.make(f'getelementptr inbounds i8, ptr %m, i64 64')}, i64 {4 * count}, i1 false)")
+        for one in [first] * rng.randint(0, 2):
+            self.emit(f"store i32 {self.integer(32, 1)}, ptr {self.element(one, count)}, align 4")
+        self.emit(f"intrinsic llvm.{rng.choice(['memcpy', 'memmove'])}.p0.p0.i64(ptr {second}, ptr {first}, i64 {size}, i1 false)")
+        for one in rng.sample([first, second], rng.randint(0, 2)):
+            self.emit(f"store i32 {self.integer(32, 1)}, ptr {self.element(one, count)}, align 4")
+        for one in rng.choice([[second], [second, second], [first, second]]):
+            v = self.make(f"load i32, ptr {self.element(one, count)}, align 4")
+            slot = self.slot("i32")
+            self.emit(f"store i32 {self.make(f'xor i32 {self.make(f'load i32, ptr {slot}, align 4')}, {v}')}, ptr {slot}, align 4")
+
+    def element(self, array, count):
+        """The address of an element of a frame array, the index checked as the library checks one."""
+        rng = self.rng
+        x = self.make(f"srem i32 {self.variable('i32')}, {count}") if rng.random() < .7 else str(rng.randrange(-count, count))
+        wide = self.make(f"sext i32 {x} to i64")
+        kept = self.own_slot("i64")
+        self.emit(f"store i64 {wide}, ptr {kept}, align 8")
+        below, on, out, fits, bad, fine = [self.label() for _ in range(6)]
+        self.emit(f"br i1 {self.make(f'icmp slt i64 {wide}, 0')}, label %{below}, label %{on}")
+        self.start(below)
+        self.emit(f"store i64 {self.make(f'add nsw i64 {wide}, {count}')}, ptr {kept}, align 8")
+        self.jump(on)
+        self.start(on)
+        at = self.make(f"load i64, ptr {kept}, align 8")
+        self.emit(f"br i1 {self.make(f'icmp ule i64 {at}, {count - 1}')}, label %{fits}, label %{out}")
+        self.start(out)
+        self.emit("ret i64 -13")
+        self.start(fits)
+        narrow = self.make(f"trunc i64 {at} to i32")
+        again = self.make(f"sext i32 {narrow} to i64")
+        self.emit(f"br i1 {self.make(f'icmp ne i64 {at}, {again}')}, label %{bad}, label %{fine}")
+        self.start(bad)
+        self.emit("ret i64 -14")
+        self.start(fine)
+        return self.make(f"getelementptr inbounds i32, ptr {self.make(f'getelementptr inbounds [{count} x i32], ptr {array}, i32 0, i32 0')}, i64 {again}")
 
     def leave_loop(self):
         on = self.label()
@@ -525,6 +675,9 @@ class Function:
         self.start("no")
         self.emit(f"ret i64 {self.make(f'sub i64 {y}, {x}')}")
 
+    def finish(self):
+        """What a kind of function adds before its result is made."""
+
     def build(self):
         self.allocas, self.flags = [], []
         rng = self.rng
@@ -549,6 +702,7 @@ class Function:
             self.graph()
         while self.budget > 0:
             self.statement(0)
+        self.finish()
         total = self.variable("i64")
         for name, kind in self.slots:
             v = self.make(f"load {kind}, ptr {name}, align {bits(kind) // 8}")
@@ -563,12 +717,21 @@ class Function:
         frame = [f"  {name} = alloca {kind}, align {bits(kind) // 8}" for name, kind in self.slots + self.allocas]
         frame += [f"  {name} = alloca i1, align 1" for name in self.flags]
         head = f"define external i64 @f{self.seed}(i64 %a, i64 %b, i32 %c, i32 %d, double %g, ptr %m) {{\nentry:\n"
-        return head + "\n".join(frame + self.lines) + "\n}\n"
+        lines = self.lines
+        if self.seed >= SHUFFLED or self.shuffle:
+            starts = [0] + [k for k, line in enumerate(lines) if line.endswith(":")] + [len(lines)]
+            blocks = [lines[a:b] for a, b in zip(starts, starts[1:])]
+            if self.rng.random() < .5:
+                rest = blocks[1:]
+                self.rng.shuffle(rest)
+                blocks[1:] = rest
+            lines = [line for block in blocks for line in block]
+        return head + "\n".join(frame + lines) + "\n}\n"
 
 
 def bits(kind):
     """The width of a value of this type, or of an array's element."""
-    return 64 if kind == "double" else 8 if kind == "i1" else int(kind.rstrip("]").rsplit("i", 1)[1])
+    return 64 if kind == "double" or kind[0] == "%" else 8 if kind == "i1" else int(kind.rstrip("]").rsplit("i", 1)[1])
 
 
 def module(first, last):
@@ -581,6 +744,19 @@ def module(first, last):
     return HEADER + "\n" + "\n".join(parts)
 
 
+# What a function may name outside its module, and whether it is a global.
+OUTSIDE = [(name, 0) for name in ("mix", "mixd", "poke", "__iyi_native_memcpy", "__iyi_native_memmove", "__iyi_native_memset")]
+
+
+def for_target(text, target):
+    return text.replace(TARGETS["linux"], TARGETS[target])
+
+
+def sources():
+    """The C files of the program: the runner, and the functions the generated ones call."""
+    return {"main": C, "helpers": "#define HELPERS\n" + C}
+
+
 def llvm_text(text):
     """The same module as LLVM reads it: an intrinsic is a declared function there."""
     declared = {}
@@ -591,15 +767,28 @@ def llvm_text(text):
             kind = name.rsplit(".", 1)[1]
             declared[name] = f"declare {{ {kind}, i1 }} @{name}({kind}, {kind})"
             result = f"{{ {kind}, i1 }}"
+        elif "memmove" in name:
+            declared[name] = f"declare void @{name}(ptr, ptr, i64, i1)"
+            result = "void"
         elif "expect" in name:
             declared[name] = f"declare i1 @{name}(i1, i1)"
             result = "i1"
+        elif "trap" in name:
+            declared[name] = f"declare void @{name}()"
+            result = "void"
         else:
             declared[name] = f"declare void @{name}({'ptr, ptr' if 'memcpy' in name else 'ptr, i8'}, i64, i1)"
             result = "void"
         return f"{found[1]}call {result} @{name}({arguments})"
 
     body = re.sub(r"(?m)^(  (?:%\S+ = )?)intrinsic (\S+?)\((.*)\)$", call, text)
+    body = re.sub(r"(?m)^(  \S+ = phi .*)$", lambda found: found[1].replace("label ", ""), body)
+    if "threadlocaladdr" in body:
+        body = re.sub(r"threadlocaladdr ptr (\S+)", r"call ptr @llvm.threadlocal.address.p0(ptr \1)", body)
+        declared["threadlocal"] = "declare ptr @llvm.threadlocal.address.p0(ptr)"
+    body = body.replace("@memcpy(", "@word_copy(")  # llc's own calls of memcpy would land in it
+    body = re.sub(r"(byval\(\S+\)) ptr", r"ptr \1", body)
+    body = body.replace(" iyicc ", " ").replace("volatile load", "load volatile").replace("call i64 (ptr) asm", "call i64 asm")
     return body.replace("declare external", "declare").replace("define external", "define") + "\n" + "\n".join(declared.values()) + "\n"
 
 
@@ -611,12 +800,18 @@ def batch(options, first, last):
     """The seeds of one batch that differ, each with what was seen."""
     work = options["work"] / f"b{first}"
     work.mkdir(parents=True, exist_ok=True)
-    text = module(first, last)
-    (work / "m.ir").write_text(text)
+    kind = options["maker"]
+    text = kind.module(first, last)
+    (work / "m.ir").write_text(kind.for_target(text, options["target"]))
     (work / "m.ll").write_text(llvm_text(text))
+    if options["target"] == "win64":
+        rows = "\n".join(f'  {{"{name}", {"&" * data}{name}, {data}}},' for name, data in kind.OUTSIDE)
+        externs = "\n".join(f"extern char {name}[];" if data else f"void {name}(void);" for name, data in kind.OUTSIDE)
+        (work / "table.c").write_text(f"#include <stdint.h>\n{externs}\ntypedef int64_t (*fn)(void);\nfn table[{last - first}];\nint const count_of = {last - first}, first = {first};\n"
+                                      f"char const object_path[] = \"{work / 'port.o'}\";\nstruct outside {{ char const *name; void *at; int data; }};\nstruct outside const outsides[] = {{\n{rows}\n  {{0, 0, 0}} }};\n")
     entries = ", ".join(f"f{s}" for s in range(first, last))
     externs = "\n".join(f"extern int64_t f{s}(int64_t, int64_t, int32_t, int32_t, double, uint8_t *);" for s in range(first, last))
-    (work / "table.c").write_text(f"#include <stdint.h>\ntypedef int64_t (*fn)(int64_t, int64_t, int32_t, int32_t, double, uint8_t *);\n{externs}\nfn const table[] = {{{entries}}};\nint const count = {last - first}, first = {first};\n")
+    (work / ("llvm_table.c" if options["target"] == "win64" else "table.c")).write_text(f"#include <stdint.h>\ntypedef int64_t (*fn)(int64_t, int64_t, int32_t, int32_t, double, uint8_t *);\n{externs}\nfn const table[] = {{{entries}}};\nint const count_of = {last - first}, first = {first};\n")
     seen, sides, steps, known = {}, ["port"], [], options["known"].get(first)
     mark = f"{first} {last} {hashlib.sha256(text.encode()).hexdigest()[:16]}"
     if known is None:
@@ -642,7 +837,10 @@ def batch(options, first, last):
         if made.returncode:
             return [(first, f"seeds {first} to {last - 1}: {name}: {(made.stderr + made.stdout).strip()[:300]}")]
     for side in sides:
-        made = run(["cc", work / f"{side}.o", work / "table.c", options["work"] / "main.o", options["work"] / "helpers.o", "-o", work / side])
+        foreign = side == "port" and options["target"] == "win64"
+        table = "llvm_table.c" if side == "llvm" and options["target"] == "win64" else "table.c"
+        parts = [work / table, *(options["work"] / f"{name}{'-win64' * foreign}.o" for name in ("main", "helpers"))]
+        made = run(["cc", *(["-no-pie", options["work"] / "loader.o"] if foreign else [work / f"{side}.o"]), *parts, "-o", work / side])
         if made.returncode:
             return [(first, f"seeds {first} to {last - 1}: link {side}: {made.stderr.strip()[:300]}")]
         lines = {}
@@ -668,7 +866,7 @@ def batch(options, first, last):
 
 
 def main():
-    arguments, options = [], {"passes": "release", "jobs": "2", "batch": "200", "keep": False, "write": False, "known": None}
+    arguments, options = [], {"passes": "release", "jobs": "2", "batch": "200", "keep": False, "write": False, "known": None, "kind": "code", "target": "linux"}
     rest = iter(sys.argv[1:])
     for word in rest:
         if word in ("--keep", "--write"):
@@ -681,9 +879,19 @@ def main():
     options["opt"], options["cg"], options["llc"] = arguments[1:4]
     first, last, size = int(arguments[4]), int(arguments[5]), int(options["batch"])
     options["work"].mkdir(parents=True, exist_ok=True)
-    (options["work"] / "main.c").write_text(C)
-    for name, flags in (("main", []), ("helpers", ["-DHELPERS"])):
-        subprocess.run(["cc", "-O1", *flags, "-c", options["work"] / "main.c", "-o", options["work"] / f"{name}.o"], check=True)
+    options["maker"] = sys.modules[__name__]
+    if options["kind"] != "code":
+        sys.path.insert(0, str(Path(__file__).with_name("lib")))
+        import native_heap_flow
+        import native_rule_flow
+        options["maker"] = {"heap": native_heap_flow, "rule": native_rule_flow}[options["kind"]]
+    for name, source in options["maker"].sources().items():
+        (options["work"] / f"{name}.c").write_text(source)
+        subprocess.run(["cc", "-O1", "-ffp-contract=off", "-c", options["work"] / f"{name}.c", "-o", options["work"] / f"{name}.o"], check=True)
+        if options["target"] == "win64":
+            subprocess.run(["cc", "-O1", "-ffp-contract=off", "-no-pie", "-fno-pie", "-DWIN64ABI", "-c", options["work"] / f"{name}.c", "-o", options["work"] / f"{name}-win64.o"], check=True)
+    if options["target"] == "win64":
+        subprocess.run(["cc", "-O1", "-ffp-contract=off", "-no-pie", "-fno-pie", "-c", Path(__file__).with_name("native_win64_loader.c"), "-o", options["work"] / "loader.o"], check=True)
     options["lock"], options["rewritten"], options["written"] = threading.Lock(), collections.Counter(), {}
     path, options["known"] = options["known"], {}
     if path and not options["write"]:
@@ -700,7 +908,7 @@ def main():
         Path(path).write_bytes(("\n\n".join("\n".join(rows) for _, rows in sorted(options["written"].items())) + "\n").encode())
     if options["rewritten"]:
         print("functions rewritten: " + ", ".join(f"{name} {count}" for name, count in options["rewritten"].items()), flush=True)
-    print(f"code flow: {options['passes'] or 'no passes'}: {last - first} functions, {wrong} wrong", flush=True)
+    print(f"{options['kind']} flow: {options['passes'] or 'no passes'}: {last - first} functions, {wrong} wrong", flush=True)
     return 1 if wrong else 0
 
 

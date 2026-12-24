@@ -1,0 +1,59 @@
+module callee_saved
+
+def leaf(n : Int32) : Int32
+  if n < 1
+    n
+  else
+    leaf(n - 1) + 1
+  end
+end
+
+def inner(n : Int32, step : Int32) : Int32
+  acc = 0
+  i = 0
+  while i < n
+    acc = acc + leaf(i) * step
+    i = i + 1
+  end
+  acc
+end
+
+def outer(n : Int32, step : Int32) : Int32
+  acc = 0
+  i = 0
+  while i < n
+    acc = acc + inner(i, step) + step
+    i = i + 1
+  end
+  acc
+end
+
+def pair(n : Int32) : Int32
+  i = 0
+  while i < n
+    i = i + 1 + leaf(0)
+  end
+  i
+end
+
+def callers(n : Int32) : Int32
+  acc = 0
+  i = 0
+  while i < n
+    acc = acc + pair(i)
+    i = i + 1
+  end
+  acc
+end
+
+def twice(n : Int32) : Int32
+  acc = 0
+  i = 0
+  while i < n
+    acc = acc + callers(i)
+    i = i + 1
+  end
+  acc
+end
+
+puts "#{outer(12, 3)} #{twice(9)}"

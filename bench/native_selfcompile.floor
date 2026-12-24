@@ -64,6 +64,7 @@ src/compiler/ir/opt/dce.iyi verify
 src/compiler/ir/opt/deadfn.iyi verify
 src/compiler/ir/opt/edit.iyi verify
 src/compiler/ir/opt/effects.iyi verify
+src/compiler/ir/opt/entry.iyi verify
 src/compiler/ir/opt/escape.iyi verify
 src/compiler/ir/opt/fold.iyi verify
 src/compiler/ir/opt/idiom.iyi verify
@@ -78,8 +79,10 @@ src/compiler/ir/opt/simplify.iyi verify
 src/compiler/ir/opt/sroa.iyi verify
 src/compiler/ir/opt/stack_share.iyi verify
 src/compiler/ir/opt/switch.iyi verify
+src/compiler/ir/opt/thread.iyi verify
 src/compiler/ir/parser.iyi verify
 src/compiler/ir/printer.iyi verify
+src/compiler/ir/rows.iyi verify
 src/compiler/ir/types.iyi verify
 src/compiler/ir/values.iyi verify
 src/compiler/ir/verifier.iyi verify

@@ -4,11 +4,12 @@ import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
-import compiler/ir/numbering::{BlockSet}
-import compiler/ir/opt/analysis::{Cfg, DefUse, Use}
+import compiler/ir/numbering::{BlockSet, ValueMap}
+import compiler/ir/rows::{cut, refill}
+import compiler/ir/opt/analysis::{Cfg, DefUse, SparePlace, DomTree, Use, KeptTables}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/intrinsics::{IntrinsicId}
-import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/fold::{int_value, icmp_holds?}
 
 # A predecessor list is maintained while a batch of block edits is in flight. It names no block twice, before and
 # after, so one walk is enough: a block with K predecessors that each merge into their own predecessor is rewritten K
@@ -23,15 +24,16 @@ def replace_predecessor(block : Block, old : Block, replacement : Block) : Nil
     preds[kept] = pred
     kept = kept + 1
   end
-  while preds.size > kept
-    preds.pop
-  end
+  cut(preds, kept)
   preds << replacement unless present
 end
 
 pub def remove_unreachable(fn : Function) : Bool
   fn.relink
-  cfg = Cfg.new(fn)
+  drop_unreachable(fn, Cfg.new(fn))
+end
+
+def drop_unreachable(fn : Function, cfg : Cfg) : Bool
   return false if cfg.rpo.size == cfg.size
   kept = Array(Block).new(cfg.rpo.size)
   k = 0
@@ -39,7 +41,7 @@ pub def remove_unreachable(fn : Function) : Bool
     kept << fn.blocks[k] if cfg.reachable?(k)
     k = k + 1
   end
-  fn.blocks[0, fn.blocks.size] = kept
+  refill(fn.blocks, kept)
   fn.relink
   fn.blocks.each do |block|
     block.insts.each do |inst|
@@ -77,6 +79,18 @@ def collapse_same_targets(mod : Module, fn : Function) : Bool
   changed
 end
 
+# Whether the block is entered from one other alone, which goes nowhere else: only behind such a block is there one to merge.
+def ends_way?(fn : Function, block : Block) : Bool
+  return false if block.preds.size != 1 || block == fn.blocks[0]
+  pred = block.preds[0]
+  pred != block && pred.terminator.op == Op::Br
+end
+
+# Whether the block does nothing but branch, the one kind that is taken out of a way.
+def empty_hop?(fn : Function, block : Block) : Bool
+  block.insts.size == 1 && block.insts[0].op == Op::Br && block != fn.blocks[0]
+end
+
 class BlockMerger
   def initialize(@fn : Function)
     # Most blocks do not begin with a single-predecessor phi. Constructing a
@@ -88,7 +102,7 @@ class BlockMerger
       next if pred == block || !pred.terminated?
       term = pred.terminator
       next unless term.op == Op::Br && term.targets[0] == block
-      @du = DefUse.new(@fn)
+      @du = DefUse.spare(SparePlace::CfgSimplify, @fn)
       break
     end
     @removed = BlockSet.new
@@ -170,7 +184,7 @@ class BlockMerger
     return false unless @changed
     kept = [] of Block
     @fn.blocks.each { |block| kept << block unless @removed.includes?(block) }
-    @fn.blocks[0, @fn.blocks.size] = kept
+    refill(@fn.blocks, kept)
     @fn.relink
     true
   end
@@ -235,8 +249,8 @@ class EmptyBlockForwarder
         end
         k = k + 1
       end
-      phi.args[0, phi.args.size] = values
-      phi.targets[0, phi.targets.size] = targets
+      refill(phi.args, values)
+      refill(phi.targets, targets)
     end
     preds.each do |pred|
       targets = pred.terminator.targets
@@ -249,7 +263,7 @@ class EmptyBlockForwarder
     new_preds = [] of Block
     succ.preds.each { |pred| new_preds << pred unless pred == block }
     preds.each { |pred| new_preds << pred unless new_preds.includes?(pred) }
-    succ.preds[0, succ.preds.size] = new_preds
+    refill(succ.preds, new_preds)
     @removed.add(block)
     @changed = true
     preds.each { |pred| enqueue(pred) }
@@ -268,7 +282,7 @@ class EmptyBlockForwarder
     return false unless @changed
     kept = [] of Block
     @fn.blocks.each { |block| kept << block unless @removed.includes?(block) }
-    @fn.blocks[0, @fn.blocks.size] = kept
+    refill(@fn.blocks, kept)
     @fn.relink
     true
   end
@@ -409,7 +423,7 @@ class BoolPhiThreader
   def use_table : DefUse
     du = @du
     return du if du
-    fresh = DefUse.new(@fn)
+    fresh = DefUse.spare(SparePlace::CfgSimplify, @fn)
     @du = fresh
     fresh
   end
@@ -602,8 +616,8 @@ class BoolPhiThreader
       end
       j = j + 1
     end
-    p.args[0, p.args.size] = values
-    p.targets[0, p.targets.size] = blocks
+    refill(p.args, values)
+    refill(p.targets, blocks)
     j = 0
     while j < p.args.size
       du.add(p, j)
@@ -611,7 +625,7 @@ class BoolPhiThreader
     end
     kept = [] of Block
     block.preds.each { |pred| kept << pred unless gone.includes?(pred) }
-    block.preds[0, block.preds.size] = kept
+    refill(block.preds, kept)
   end
 end
 
@@ -620,15 +634,171 @@ def thread_bool_phis(fn : Function) : Bool
   BoolPhiThreader.new(fn).run
 end
 
+# A test of a tag that some ways in give as a constant: `tag = phi [85, some], [0, none]; value = phi ...; if tag != 0`. The block
+# holds phis, that test and nothing else, and each side is entered from it alone. A way whose tag is known goes to its side at once,
+# and the side takes the phis over, with what that way brought. The union a method returned is then never put together.
+class TagThreader
+  def initialize(@fn : Function)
+    @du = nil.as(DefUse?)
+    @dom = nil.as(DomTree?)
+    @cfg = nil.as(Cfg?)
+    @owners = nil.as(ValueMap(Block)?)
+  end
+
+  # The compare of a phi of the block with a constant that its branch asks for, and whether the branch asks for the opposite; nil
+  # when the block holds anything else.
+  def tag_test(block : Block) : {Inst, Bool}?
+    return nil unless block.terminated? && block.insts.size >= 3 && block.insts[0].op == Op::Phi
+    term = block.terminator
+    return nil unless term.op == Op::CondBr && term.targets[0] != term.targets[1] && term.loop_mark == 0
+    current = term.args[0]
+    opposite = false
+    i = block.insts.size - 2
+    while i > 0 && current == block.insts[i] && bool_wrapper?(block.insts[i])
+      opposite = !opposite if block.insts[i].op == Op::Xor
+      current = bool_operand(block.insts[i])
+      i = i - 1
+    end
+    test = block.insts[i]
+    return nil unless i > 0 && current == test && test.op == Op::ICmp && block.insts[i - 1].op == Op::Phi
+    tag = test.args[0]
+    return nil unless tag.is_a?(Inst) && tag.as(Inst).op == Op::Phi && !int_value(test.args[1]).nil?
+    k = 0
+    while k < i
+      return {test, opposite} if block.insts[k] == tag
+      k = k + 1
+    end
+    nil
+  end
+
+  def run : Bool
+    changed = false
+    @fn.blocks.each do |block|
+      found = tag_test(block)
+      next if found.nil?
+      changed = true if thread(block, found[0], found[1])
+    end
+    remove_unreachable(@fn) if changed
+    changed
+  end
+
+  # As the graph was before the first edge moved. A moved edge only leaves a test out of a way, so what dominated a place still does,
+  # but for the test itself, of which nothing is asked again.
+  def dominated?(block : Block, by : Block) : Bool
+    cfg = @cfg
+    dom = @dom
+    if cfg.nil? || dom.nil?
+      cfg = Cfg.new(@fn)
+      dom = DomTree.new(cfg)
+      @cfg = cfg
+      @dom = dom
+    end
+    at = cfg.index(block)
+    cfg.reachable?(at) && dom.dominates?(cfg.index(by), at)
+  end
+
+  def thread(block : Block, test : Inst, opposite : Bool) : Bool
+    tag = test.args[0].as(Inst)
+    sides = block.terminator.targets
+    return false if sides.any? { |side| side == block || side.preds.size != 1 } # tag-one-way-in
+    ways = [] of Int32
+    k = 0
+    while k < tag.args.size
+      from = tag.targets[k]
+      value = int_value(tag.args[k])
+      side = -1
+      if !value.nil? && from != block && from.terminated? && from.terminator.op == Op::Br
+        holds = icmp_holds?(test.aux_int, tag.type.bits, value.as(Int64), int_value(test.args[1]).as(Int64))
+        side = holds.as(Bool) == opposite ? 1 : 0 unless holds.nil?
+      end
+      ways << side
+      k = k + 1
+    end
+    # The head of a loop stays: the passes that prove a counter's range and move a loop's work out know a loop by the test at its head.
+    return false if ways.all? { |side| side < 0 } || tag.targets.any? { |from| dominated?(from, block) } # tag-loop
+    du = @du
+    owners = @owners
+    if du.nil? || owners.nil?
+      du = DefUse.spare(SparePlace::CfgSimplify, @fn)
+      @du = du
+      owners = ValueMap(Block).new
+      @owners = owners
+      @fn.blocks.each { |other| other.insts.each { |inst| owners[inst] = other } }
+    end
+    phis = [] of Inst
+    block.insts.each do |inst|
+      break unless inst.op == Op::Phi
+      phis << inst
+    end
+    # What reads a value of the block outside it stands behind one of the two sides.
+    readers = [] of {Use, Int32, Int32}
+    p = 0
+    while p < block.insts.size - 1
+      made = block.insts[p]
+      du.uses(made).each do |use|
+        user = use.user
+        home = owners[user]?.as(Block)
+        place = user.op == Op::Phi ? user.targets[use.index] : home
+        next if home == block && user.op != Op::Phi
+        return false if p >= phis.size || place == block
+        side = dominated?(place, sides[0]) ? 0 : (dominated?(place, sides[1]) ? 1 : -1)
+        return false if side < 0 # tag-behind-a-side
+        readers << {use, p, side}
+      end
+      p = p + 1
+    end
+    2.times do |s|
+      side = sides[s]
+      next unless ways.includes?(s)
+      taken = phis.map { |phi| new_inst(Op::Phi, phi.type, [phi.as(Value)] of Value, 0_i64, nil, [block] of Block) }
+      k = 0
+      while k < ways.size
+        if ways[k] == s
+          from = tag.targets[k]
+          from.terminator.targets[0] = side
+          side.preds << from
+          block.preds.delete(from)
+          n = 0
+          while n < phis.size
+            taken[n].add_incoming(phis[n].args[phis[n].targets.index(from).as(Int32)], from) # tag-way-value
+            n = n + 1
+          end
+        end
+        k = k + 1
+      end
+      readers.each do |reader|
+        next unless reader[2] == s
+        user = reader[0].user
+        du.remove(user, reader[0].index)
+        user.args[reader[0].index] = taken[reader[1]]
+        du.add(user, reader[0].index)
+      end
+      taken.each do |phi|
+        owners[phi] = side
+        phi.args.each_with_index { |_, n| du.add(phi, n) }
+      end
+      side.insts[0, 0] = taken
+    end
+    phis.each do |phi|
+      phi.args.each_with_index { |_, n| du.remove(phi, n) }
+      phi.keep_incoming(block.preds)
+      phi.args.each_with_index { |_, n| du.add(phi, n) }
+    end
+    true
+  end
+end
+
 pub def run_cfg_simplify(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
-  changed = remove_unreachable(fn)
+  fn.relink
+  changed = drop_unreachable(fn, KeptTables.cfg(fn))
   while true
     collapsed = collapse_same_targets(mod, fn)
     remove_unreachable(fn) if collapsed # the arms the test no longer reaches
-    merged = BlockMerger.new(fn).run
-    forwarded = EmptyBlockForwarder.new(fn).run
+    merged = fn.blocks.any? { |block| ends_way?(fn, block) } && BlockMerger.new(fn).run
+    forwarded = fn.blocks.any? { |block| empty_hop?(fn, block) } && EmptyBlockForwarder.new(fn).run
     threaded = thread_bool_phis(fn)
+    threaded = true if TagThreader.new(fn).run
     break unless collapsed || merged || forwarded || threaded
     changed = true
   end

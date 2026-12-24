@@ -341,7 +341,7 @@ src/iyi/io.iyi 63
 # CI's Windows host (x86-64) measures 63 of 75 (run 46961029221).
 src/iyi/io.iyi@windows 63
 src/iyi/macros.iyi 5
-src/iyi/number.iyi 40
+src/iyi/number.iyi 41
 src/iyi/object.iyi 30
 src/iyi/prelude.iyi 143
 src/iyi/primitives.iyi 45

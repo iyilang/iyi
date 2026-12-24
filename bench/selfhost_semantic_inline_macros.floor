@@ -340,7 +340,7 @@ src/iyi/heap_verify.iyi@linux 87
 src/iyi/io.iyi 46
 src/iyi/io.iyi@windows 49
 src/iyi/macros.iyi 1
-src/iyi/number.iyi 50
+src/iyi/number.iyi 51
 src/iyi/object.iyi 26
 src/iyi/prelude.iyi 757
 src/iyi/prelude.iyi@darwin 770

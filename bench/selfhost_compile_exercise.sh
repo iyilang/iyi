@@ -1266,6 +1266,10 @@ free_nil_default_port() {
   prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
     && refusal_port free_metaclass "$REPO/bench/fixtures/compile_free_nil_default" metaclass_refused.iyi prelude
 }
+# A variable guessed from what a parameter's method answers: the answer's type is looked up with the imports of the class's file.
+guess_imports_port() {
+  prelude_port guess_imports "$REPO/bench/fixtures/compile_guess_imports" main.iyi
+}
 # A block handed to a lock that writes a class type (`Driver.class`) is walked as hosted's cleanup walks it: its Share boundary is settled.
 share_metaclass_port() {
   prelude_port share_metaclass "$REPO/bench/fixtures/compile_share_metaclass" main.iyi
@@ -2509,6 +2513,15 @@ if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_defau
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a nil argument of a union restriction with a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped guess_imports "$REPO/bench/fixtures/compile_guess_imports" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1')" ] \
+   && guess_imports_port; then
+  echo "  compile_guess_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_guess_imports.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a variable guessed from a parameter's method diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6297,6 +6310,13 @@ mutate_compiler_source "a union restriction's free variable the argument did not
   '          deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])' \
   '          deferred = true if false' \
   -- check_port_fn free_nil_default_port
+mutate_compiler_source "a guess is looked up with the entry's imports" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '    program.current_imports = body.imports
+    owner = owner_guesses_for(owners, body.type)' \
+  '    program.current_imports = saved_imports
+    owner = owner_guesses_for(owners, body.type)' \
+  -- check_port_fn guess_imports_port
 mutate_compiler_source "a named argument's free variable restriction is looked up bound" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \

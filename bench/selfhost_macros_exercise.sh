@@ -90,7 +90,7 @@ cd "$REPO"
 
 echo "== 1. Building and running the macro engine exercise"
 "$IYI" build -o "$WORK_NATIVE/exercise$EXE" "$REPO_NATIVE/bench/selfhost_macros_exercise.iyi"
-"$WORK/exercise$EXE" > "$WORK/plain.out" 2>&1
+"$WORK/exercise$EXE" > "$WORK/plain.out" 2>&1 || status=1
 cat "$WORK/plain.out"
 if ! grep -qF "ALL SELFHOST MACRO CHECKS PASSED SUCCESSFULLY!" "$WORK/plain.out"; then
   echo "  EXERCISE FAILED"

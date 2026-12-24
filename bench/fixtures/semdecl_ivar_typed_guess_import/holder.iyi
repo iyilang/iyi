@@ -5,10 +5,3 @@ pub class Holder
     @items = [] of Item
   end
 end
-
-# What a variable of a parameter's type answers: the parameter's written type is looked up with this file's imports too.
-pub class Label
-  def initialize(@item : Item)
-    @code = @item.code
-  end
-end

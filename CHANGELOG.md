@@ -3310,6 +3310,15 @@
   wait there is `usleep`: the program is one thread, with no other task
   to run and none to cancel it. `bench/std_file_exercise.sh`
   cross-compiles a program that opens and locks a file for that target.
+- **A fault that a DLL handles itself no longer ends a Windows program.**
+  The runtime's fault handler is asked before any frame, and it took every
+  access violation for the program's own: `IsBadReadPtr`, which reads a bad
+  address under its own `__except` and answers 1, ended the program with
+  "died of a memory fault". A fault in a DLL now goes to the frames first
+  and is named when none takes it. In a task it is still named at once,
+  handled or not, because a task's stack has no frame that asks Windows'
+  last filter. `bench/panics.sh` checks both, with the old handler as the
+  proof.
 
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,
@@ -33401,6 +33410,7 @@ the same flags.
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
   written against iyi's own 37,625-line library and nothing else. Every other
+  written against iyi's own 37,427-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

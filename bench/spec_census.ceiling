@@ -42,7 +42,7 @@ spec/compiler/macro/iyi_package_security_spec.cr	13
 spec/compiler/macro/macro_expander_spec.cr	1
 spec/compiler/macro/macro_methods_spec.cr	17
 spec/compiler/mod_proxy_spec.cr	10
-spec/compiler/mod_spec.cr	14
+spec/compiler/mod_spec.cr	15
 spec/compiler/mod_sum_spec.cr	19
 spec/compiler/mod_sumdb_spec.cr	13
 spec/compiler/mod_zip_spec.cr	2

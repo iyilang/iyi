@@ -31,8 +31,8 @@
 # panics ends the task as it would anywhere else.
 #
 # Wall clock only: there is no CPU time (user, system) and no count of
-# bytes allocated per call. `Benchmark::Time` and `Benchmark::Span` name
-# std/time's types.
+# bytes allocated per call (std/budget counts a block's allocations).
+# `Benchmark::Time` and `Benchmark::Span` name std/time's types.
 module std/benchmark
 
 # Wall clock only. The other library also prints the CPU time a block took

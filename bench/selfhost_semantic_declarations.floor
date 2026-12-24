@@ -42,9 +42,9 @@ src/compiler/codegen/codegen.iyi 258
 src/compiler/collector_growth.iyi 28
 src/compiler/command/build_inputs.iyi 42
 src/compiler/command/daemon.iyi 79
-src/compiler/command/driver.iyi 218
+src/compiler/command/driver.iyi 221
 src/compiler/command/execute.iyi 15
-src/compiler/command/test_runner.iyi 19
+src/compiler/command/test_runner.iyi 24
 # file shrank: the file holds 80 declarations and every one agrees; this row was 84 while the file held more
 src/compiler/compiler.iyi 80
 src/compiler/exception_handlers.iyi 13
@@ -323,7 +323,7 @@ src/iyi/array.iyi 108
 src/iyi/atomic.iyi 11
 src/iyi/chaos.iyi 79
 src/iyi/chaos_points.iyi 7
-src/iyi/concurrency.iyi 610
+src/iyi/concurrency.iyi 611
 # Windows takes the `{% if flag?(:win32) %}` arm of IyiSchedulerState that declares
 # `@deadline_timer` and `stdin_waiter`: two more instance variables, both agreeing.
 # CI's Windows host (x86-64) measures 612 of 612 (run 46081444018).
@@ -361,6 +361,7 @@ src/std/benchmark.iyi 66
 src/std/big.iyi 344
 src/std/bit_array.iyi 50
 src/std/bool.iyi 10
+src/std/budget.iyi 8
 src/std/box.iyi 9
 src/std/bzip2.iyi 140
 src/std/capsule.iyi 75
@@ -439,6 +440,7 @@ src/std/path.iyi 74
 src/std/png.iyi 130
 src/std/process.iyi 118
 src/std/process.iyi@windows 120
+src/std/property.iyi 42
 src/std/qpack.iyi 0
 src/std/quic.iyi 0
 src/std/random.iyi 72

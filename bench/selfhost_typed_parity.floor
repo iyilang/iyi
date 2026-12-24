@@ -41,11 +41,11 @@ src/compiler/codegen/codegen.iyi 291
 src/compiler/collector_growth.iyi 34
 src/compiler/command/build_inputs.iyi 45
 src/compiler/command/daemon.iyi 87
-src/compiler/command/driver.iyi 292
-src/compiler/command/execute.iyi 43
-src/compiler/command/test_runner.iyi 32
+src/compiler/command/driver.iyi 297
 # t20-refuse deleted the retries probe by probe: of the 149 matches 14 were in the deleted lines and 3 in lines written anew,
 # which match as written now; 10 are new. The 8 of 150 nodes that do not match are `@x : T` declarations, as the 11 of 160 were
+src/compiler/command/execute.iyi 43
+src/compiler/command/test_runner.iyi 35
 src/compiler/compiler.iyi 142
 src/compiler/exception_handlers.iyi 24
 src/compiler/foundation/enums.iyi 9
@@ -362,6 +362,7 @@ src/std/benchmark.iyi 74
 src/std/big.iyi 393
 src/std/bit_array.iyi 56
 src/std/bool.iyi 12
+src/std/budget.iyi 8
 src/std/box.iyi 9
 src/std/bzip2.iyi 104
 src/std/capsule.iyi 88
@@ -435,6 +436,7 @@ src/std/password.iyi 57
 src/std/path.iyi 89
 src/std/png.iyi 117
 src/std/process.iyi 99
+src/std/property.iyi 40
 src/std/qpack.iyi 77
 src/std/quic.iyi 341
 src/std/random.iyi 79

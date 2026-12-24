@@ -34,6 +34,8 @@ pub class CallSignature
   property autocast_nodes : Array(ASTNode)?
   property named_autocast_nodes : Array(ASTNode)? = nil
   property infer_class_vars : Bool = false
+  # Whether the call splats a value: hosted asks such a call for no ambiguous cast (call.cr lookup_matches_with_splat).
+  property splatted : Bool = false
 end
 
 # One def that accepts a call: the hosted Match. *arg_types* are the positional
@@ -322,7 +324,7 @@ pub class CallMatch
         if found = retried.match
           # A literal that two alternatives of a union take, or a bound variable and a written type, is the hosted
           # ambiguous call once the order that matched is the one that counts.
-          if text = cast.as(FreeCast).ambiguity
+          if !signature.splatted && (text = cast.as(FreeCast).ambiguity)
             return MatchAttempt.refused(text)
           end
           found.kept_bound = cast.as(FreeCast).bound
@@ -398,6 +400,7 @@ pub class CallMatch
     cast = CallSignature.new(signature.name, types, named_types, signature.block)
     cast.autocast_nodes = nodes
     cast.named_autocast_nodes = signature.named_autocast_nodes
+    cast.splatted = signature.splatted
     cast.infer_class_vars = signature.infer_class_vars
     FreeCast.new(cast, ambiguous.empty? ? nil : ambiguous[0], changed ? nil : bound)
   end
@@ -457,7 +460,7 @@ pub class CallMatch
       return type if fits
       return nil if partial.empty?
       if partial.size > 1 && ambiguous.empty?
-        ambiguous << ErrorSites.looked_up node.as(ASTNode), NumericAutocast.ambiguity(node.as(ASTNode).to_s, partial.map { |member| member.full_name })
+        ambiguous << ErrorSites.looked_up node.as(ASTNode), NumericAutocast.ambiguity(node.as(ASTNode), type, partial.map { |member| member.full_name })
       end
       return partial[0]
     end
@@ -541,6 +544,7 @@ pub class CallMatch
     copy = CallSignature.new(signature.name, plain, named, signature.block)
     copy.autocast_nodes = signature.autocast_nodes
     copy.named_autocast_nodes = signature.named_autocast_nodes
+    copy.splatted = signature.splatted
     copy.infer_class_vars = signature.infer_class_vars
     copy
   end
@@ -1027,13 +1031,20 @@ pub class CallMatch
           end
           deferred = true unless FreeNameFinder.mentioned_in?(definition, free_names[j])
           deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])
-          return MatchAttempt.failed("undefined constant #{free_names[j]}") unless deferred
+          unless deferred
+            message = "undefined constant #{free_names[j]}"
+            # One only the return type names fails the call that got this far, whatever another overload takes.
+            if (output = definition.return_type) && FreeBindings.mentions?(output, [free_names[j]])
+              return MatchAttempt.hard(ErrorSites.looked_up(output, message))
+            end
+            return MatchAttempt.failed(message)
+          end
         end
         j += 1
       end
     end
 
-    if text = ambiguity
+    if !signature.splatted && (text = ambiguity)
       return MatchAttempt.refused(text)
     end
     made = Match.new(definition, matched, owner, defining, exact, named_matched, declared, bound)
@@ -1385,7 +1396,10 @@ pub class NumericAutocast
     partial
   end
 
-  def self.ambiguity(value : String, names : Array(String)) : String
+  # *names* are the types that take the argument *node*, a *type*: hosted names a literal as it is written, and another
+  # value by its type.
+  def self.ambiguity(node : ASTNode, type : Type, names : Array(String)) : String
+    value = node.is_a?(NumberLiteral) || node.is_a?(SymbolLiteral) ? node.to_s : type.to_s
     "ambiguous call, implicit cast of #{value} matches all of #{names.join(", ")}"
   end
 end
@@ -1405,6 +1419,6 @@ pub class LiteralCast
     partial = NumericAutocast.union_partials(node, type, allowed)
     return LiteralCast.new(nil) if partial.empty?
     return LiteralCast.new(partial[0]) if partial.size == 1
-    LiteralCast.new(allowed, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial))))
+    LiteralCast.new(allowed, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node, type, CallMatch.in_written_order(written, partial))))
   end
 end

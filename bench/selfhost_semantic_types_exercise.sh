@@ -266,7 +266,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 RESTRICT_MUTATION_FILE="$REPO/src/compiler/types/to_restriction.iyi"
 prove_mutation "proc returning Nil keeps its Nil output in the restriction" "$RESTRICT_MUTATION_FILE" \
-  "    if !type.return_type.is_a?(NilType)" \
+  "    if @exact || !type.return_type.is_a?(NilType)" \
   "    if true" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

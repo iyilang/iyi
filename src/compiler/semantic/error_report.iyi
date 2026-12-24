@@ -17,7 +17,7 @@ import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?, underscore}
 import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
-import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, TypeQueries, VirtualType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
 
 # What is told below the sentence on a constant nothing has. It asks the declarations alone, so a program refused before its
@@ -532,7 +532,7 @@ pub class ErrorReport
         found << reach
       end
     end
-    if wanted = expected.find { |type| type.is_a?(TraitType) }
+    if wanted = expected.find { |type| type.is_a?(TraitType) || type.is_a?(GenericTraitInstanceType) }
       plain = actual.devirtualize
       if plain.is_a?(UnionType)
         found << union_lacks_trait(plain.as(UnionType), wanted, argument)

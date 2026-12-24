@@ -190,8 +190,8 @@ body_prove prove_mutation "a static array return annotation is typed as the bare
   "hook.resolve_node?(node, current_type)" \
   "hook.resolve_node?(g.name, current_type)" -- type_lookup_at_expected || status=1
 body_prove prove_mutation "a static array prints its element's virtual type" "$REPO/src/compiler/types/types.iyi" \
-  '"StaticArray(#{@element_type.devirtualize.arg_full_name}, #{@size_literal.to_s})"' \
-  '"StaticArray(#{@element_type.full_name}, #{@size_literal.to_s})"' -- static_array_return_at_floor || status=1
+  '"StaticArray(#{@element_type.devirtualize.arg_full_name}, #{size_text})"' \
+  '"StaticArray(#{@element_type.full_name}, #{size_text})"' -- static_array_return_at_floor || status=1
 bare_splat_bounds() {
   if ! "$IYI" build -o "$WORK_NATIVE/bare_splat_bounds$EXE" "$REPO_NATIVE/bench/selfhost_bare_splat_arity_probe.iyi" > "$WORK/bare_splat_build.log" 2>&1; then
     body_build_failed "$WORK/bare_splat_build.log"
@@ -965,8 +965,8 @@ body_prove prove_mutation "super with a block looks for an ancestor def that yie
   '        return true if CallMatch.yields?(definition) == block' \
   '        return true unless CallMatch.yields?(definition)' -- typecheck_at_expected bodies_previous_def_literals.iyi || status=1
 body_prove prove_mutation "a super whose union argument the parent's overloads do not all answer is refused" "$MAIN_VISITOR" \
-  '      unless arms.cover_all?' \
-  '      unless true' -- typecheck_at_expected bodies_super_dispatch_uncovered.iyi || status=1
+  $'    if arms.cover_all?\n      if arms.matches.size > 1\n        @super_arms' \
+  $'    if !arms.matches.empty?\n      if arms.matches.size > 1\n        @super_arms' -- typecheck_at_expected bodies_super_dispatch_uncovered.iyi || status=1
 body_prove prove_mutation "super in a class method walks the metaclass parents" "$MAIN_VISITOR" \
   '    elsif owner.is_a?(MetaclassType) && super_meta_instance?(owner.as(MetaclassType).instance_type)' \
   '    elsif false' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
@@ -1283,7 +1283,7 @@ body_prove prove_mutation "a literal that two alternatives of a retried union ta
   '      if partial.size > 1 && ambiguous.empty?' \
   '      if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous.iyi || status=1
 body_prove prove_mutation "a literal that two written alternatives of a union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
-  '    LiteralCast.new(allowed, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial))))' \
+  '    LiteralCast.new(allowed, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node, type, CallMatch.in_written_order(written, partial))))' \
   '    LiteralCast.new(nil)' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
 body_prove prove_mutation "a union that writes only bound variables binds nothing, so a literal that two of its alternatives take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }' \

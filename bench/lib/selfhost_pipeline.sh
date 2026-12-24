@@ -4642,8 +4642,8 @@ prove_mutation "a guessed instance variable with a class-body initializer has no
   '    og.owner.instance_vars[name] = MetaTypeVar.new(name, type, nil, guess.location)' -- \
   builds_mutation_check pipeline_ivar_initializer_accepted "must be Int32, not Nil" || status=1
 prove_mutation "a generic's instance takes no initializer of the variable it copies" "$REPO/src/compiler/types/types.iyi" \
-  'mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)' \
-  'mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars))' -- \
+  'mv = MetaTypeVar.new(name, TypeQueries.declared_type(source_type, @type_vars), source.initializer)' \
+  'mv = MetaTypeVar.new(name, TypeQueries.declared_type(source_type, @type_vars))' -- \
   builds_mutation_check pipeline_ivar_initializer_accepted "must be Int32, not Nil" || status=1
 # A previous_def in an initialize assigns the instance variables.
 if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_ivar_previous_def_accepted.hosted$EXE" \
@@ -5084,8 +5084,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_splat_once || status=1
   prove_mutation "a super's named arguments take the overloads of the nearest ancestor only" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'      # The nearest ancestor\'s overload may take one member of an argument\'s union only: a farther one takes the rest.\n' \
-    $'      break if found\n' -- \
+    $'    if arms.cover_all?\n      if arms.matches.size > 1\n        @super_arms' \
+    $'    if !arms.matches.empty?\n      if false\n        @super_arms' -- \
     closure_run_mutation_check pipeline_named_super || status=1
   prove_mutation "a super in a def expanded for named arguments reads the expansion's name" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5195,12 +5195,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      return i if definition.args[i].external_name == name' '      return i if definition.args[i].name == name' -- \
     builds_mutation_check pipeline_std_tail "no overload matches 'span'" || status=1
   prove_mutation "N inside StaticArray's methods is its size" \
-    "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      if generic_vars.size == 2 && node.names[0] == generic_vars[1]' '      if false' -- \
+    "$REPO/src/compiler/types/types.iyi" \
+    '      bound[names[1]] = @size_parameter || NumberValueType.new(program, @size_literal) if names.size == 2' '      nil' -- \
     builds_mutation_check pipeline_std_tail "not N" || status=1
   prove_mutation "T inside StaticArray's methods is its element type" \
     "$REPO/src/compiler/types/types.iyi" \
-    '      bound[generic.as(GenericClassType).type_vars[0]] = @element_type' '      nil' -- \
+    '      bound[names[0]] = @element_type' '      nil' -- \
     builds_mutation_check pipeline_std_tail "T, not Int32" || status=1
   prove_mutation "a StaticArray restriction matches its size" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -5287,8 +5287,8 @@ prove_mutation "a double splat counts as no written argument for the missing one
   refuses_with_mutation_check pipeline_named_dsplat_covers "no overload matches 'f' with types , b: Int32" || status=1
 prove_mutation "an empty double splat forwarded by super takes the pinned path, past the needs-one rule" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    if node.named_args || @double_splat_calls.includes?(node.object_id)\n      return super_named_target(node, scope.as(Type), candidates, lookup_in)' \
-  $'    if node.named_args\n      return super_named_target(node, scope.as(Type), candidates, lookup_in)' -- \
+  $'    if node.named_args || @double_splat_calls.includes?(node.object_id)\n      if candidates.empty?' \
+  $'    if node.named_args\n      if candidates.empty?' -- \
   refuses_with_mutation_check pipeline_super_dsplat_empty "no overload matches 'P#m' with type" || status=1
 prove_mutation "an empty double splat forwarded by super into a positional-only parent takes the no-overload sentence" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -6983,8 +6983,8 @@ prove_mutation "a pointer type's nesting is not checked where it is made" "$REPO
   $'    inst = PointerInstanceType.new(program, element_type)' -- \
   refuses_with_mutation_check pipeline_nest_lookup_ivar_pointer_refused "generic type too nested" || status=1
 prove_mutation "a static array type's nesting is not checked where it is made" "$REPO/src/compiler/types/types.iyi" \
-  $'    inst = StaticArrayInstanceType.new(program, element_type, size, written)\n    refuse_too_nested(inst)' \
-  $'    inst = StaticArrayInstanceType.new(program, element_type, size, written)' -- \
+  $'    inst = StaticArrayInstanceType.new(program, element_type, size, written, parameter)\n    refuse_too_nested(inst)' \
+  $'    inst = StaticArrayInstanceType.new(program, element_type, size, written, parameter)' -- \
   refuses_with_mutation_check pipeline_nest_lookup_ivar_static_array_refused "generic type too nested" || status=1
 # Hosted's two other bounds on an expansion that never ends (Call#raise_if_block_too_nested, check_recursive_splat_call).
 prove_mutation "the nesting of a def's bodies typed for a block is not bounded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7423,22 +7423,22 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     -- prelude_mutation pipeline_generic_class_method_partial || status=1
   # A free variable written at a StaticArray's size is bound to the number of the argument's size.
   prove_mutation "a free StaticArray size is bound to another number" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '        bound[name] = NumberValueType.new(inst.program, static.size_int)' '        bound[name] = NumberValueType.new(inst.program, static.size_int + 1_i64)' \
+    '        bound[name] = NumberValueType.new(inst.program, static.size_literal)' '        bound[name] = NumberValueType.new(inst.program, NumberLiteral.new((static.size_int + 1_i64).to_s))' \
     -- prelude_mutation pipeline_static_array_free_size || status=1
   prove_mutation "a free StaticArray size read in the body is another number" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '                size_literal = NumberLiteral.new(bound.as(NumberValueType).value.to_s).at(node)' '                size_literal = NumberLiteral.new((bound.as(NumberValueType).value + 1_i64).to_s).at(node)' \
+    '    literal = number.literal.clone_without_location.at(node).as(NumberLiteral)' '    literal = NumberLiteral.new((number.static_size + 1_i64).to_s).at(node).as(NumberLiteral)' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a StaticArray written in the body with a free size has another size" "$REPO/src/compiler/semantic/type_nodes.iyi" \
-    '      counted = StaticSize.new(free_size.as(Int64), NumberLiteral.new(free_size.as(Int64).to_s))' '      counted = StaticSize.new(free_size.as(Int64) + 1_i64, NumberLiteral.new((free_size.as(Int64) + 1_i64).to_s))' \
+    '      StaticSize.new(named.static_size, named.literal)' '      StaticSize.new(named.static_size + 1_i64, NumberLiteral.new((named.static_size + 1_i64).to_s))' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a StaticArray return type with a free size has another size" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    'size = number.as(NumberValueType).value if number.is_a?(NumberValueType)' 'size = number.as(NumberValueType).value + 1_i64 if number.is_a?(NumberValueType)' \
+    'size = number.literal if number.is_a?(NumberValueType)' 'size = NumberLiteral.new((number.static_size + 1_i64).to_s) if number.is_a?(NumberValueType)' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "a macro reads a free StaticArray size as a type, not a number" "$REPO/src/compiler/macros/interpreter.iyi" \
     '    return NumberLiteral.new(binding.printed) if binding.kind == "number"' '    return NumberLiteral.new(binding.printed) if false && binding.kind == "number"' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "two parameters writing one free size take arrays of any sizes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).value == static.size_int' '            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).value != static.size_int' \
+    '            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).literal == static.size_literal' '            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).literal != static.size_literal' \
     -- prelude_mutation pipeline_static_array_free_size_same || status=1
   # The nesting of instantiations the port refuses is bounded at 1024, above hosted's stack (near 900 defs); at 512
   # the chain of 600 is refused with "instantiation depth exceeded".

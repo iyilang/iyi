@@ -1791,6 +1791,17 @@ pub class DeclarationOrder
   # Hosted restrictions.cr:569-570 asks `owner.lookup_path`, which does not answer a
   # generic owner's own type variable (path_lookup.cr:247-254, GenericType#lookup_path_item):
   # `T` in `class Box(T)`, or an associated type in a trait, is no path there.
+  # A generic compared with another type is looked up (hosted `owner.lookup_type?`), which refuses another number of arguments
+  # than it takes, here or in an argument.
+  def self.refuse_argument_count(written : ASTNode, owner : ModuleType) : Nil
+    return unless written.is_a?(Generic)
+    name = written.name
+    if name.is_a?(Path) && (base = path_type(name, owner)) && (message = owner.program.wrong_argument_count?(written, base))
+      raise_at(written, message)
+    end
+    written.type_vars.each { |argument| refuse_argument_count(argument, owner) }
+  end
+
   def self.path_type(path : Path, owner : ModuleType) : Type?
     found = path_lookup(path, owner)
     return nil if found.nil?
@@ -1913,8 +1924,13 @@ pub class DeclarationOrder
           raise "the generic restriction #{generic.to_s} compared through an alias names its generic with a non-path, which is not ported yet"
         end
         return false unless first_name.as(Path) == second_name.as(Path)
+        # Hosted Generic#restriction_of?(Generic): named arguments are part of the type written, so the two types are compared;
+        # one that writes a free variable names none.
         if generic.named_args || other.named_args
-          raise "the NamedTuple restriction #{generic.to_s} compared through an alias (hosted restrictions.cr Generic#restriction_of? NamedTuple case) is not ported yet"
+          first_type = resolver.node(generic, owner, nil, true, false)
+          second_type = resolver.node(other, owner, nil, true, false)
+          return true if first_type.nil? || second_type.nil?
+          return resolver.compare(first_type, second_type)
         end
         i = 0
         while i < generic.type_vars.size
@@ -2019,6 +2035,7 @@ pub class DeclarationOrder
       end
       if second.is_a?(Generic)
         return false if first_free
+        refuse_argument_count(second, owner)
         # Hosted Path#restriction_of?(Generic) (restrictions.cr 587-604) compares against `owner.lookup_type?(other)`,
         # which a generic written with the other def's free variables (`Named(T) forall T`) does not resolve: `Kid` is
         # then no restriction of it, and the defs keep their written order.
@@ -2087,6 +2104,7 @@ pub class DeclarationOrder
         other = second.as(Path)
         other_free = free_flag(other, second_vars)
         unless other_free
+          refuse_argument_count(generic, owner)
           base_node = generic.name
           if base_node.is_a?(Path)
             base = path_type(base_node.as(Path), owner)
@@ -2332,9 +2350,7 @@ pub class RestrictionResolver
     if node.is_a?(Generic)
       generic = node.as(Generic)
       if named = generic.named_args
-        unless named.empty?
-          raise "the NamedTuple restriction #{generic.to_s} compared through an alias (hosted type_lookup.cr NamedTuple lookup) is not ported yet"
-        end
+        return named_tuple(generic, named, scope, subst, roots, written) unless named.empty?
       end
       base = node(generic.name, scope, subst, roots, false, written)
       return nil if base.nil?
@@ -2392,9 +2408,26 @@ pub class RestrictionResolver
     end
     return ResolvedRestriction.literal(node.as(NumberLiteral)) if node.is_a?(NumberLiteral) && in_args
     if node.is_a?(Self)
-      raise "Self in a restriction compared through an alias (hosted type_lookup.cr Self lookup) is not ported yet"
+      # Hosted lookup(Self): the type the def is in, which a generic's is no argument of another.
+      own : Type = scope
+      own = own.instance_type if own.is_a?(MetaclassType)
+      return nil if own.is_a?(SemanticProgram) || (in_args && RestrictionResolver.generic_type?(own))
+      return ResolvedRestriction.plain(own)
     end
     nil
+  end
+
+  # `NamedTuple(a: Int32, b: String)`: an instance whose name holds the entries' names, in the order written.
+  private def named_tuple(generic : Generic, named : Array(NamedArgument), scope : ModuleType, subst : Hash(String, ResolvedRestriction)?, roots : Bool, written : ASTNode) : ResolvedRestriction?
+    base = node(generic.name, scope, subst, roots, false, written)
+    return nil if base.nil? || !base.plain?
+    args = [] of ResolvedRestriction
+    named.each do |entry|
+      member = node(entry.value, scope, subst, roots, true, written)
+      return nil if member.nil?
+      args << virtualize(member)
+    end
+    ResolvedRestriction.new(ResolvedRestriction::Kind::Instance, base.base, args, nil, named.map(&.name).join(","))
   end
 
   # The arguments of *generic* for *generic_type*, each virtual as hosted type_lookup.cr:356-377
@@ -2410,8 +2443,10 @@ pub class RestrictionResolver
         next
       end
       if arg.is_a?(Splat)
-        return nil if node(arg.as(Splat).exp, scope, subst, roots, true, written).nil?
-        raise "a splat argument in the restriction #{generic.to_s} compared through an alias (hosted type_lookup.cr splat lookup) is not ported yet"
+        spliced = node(arg.as(Splat).exp, scope, subst, roots, true, written)
+        return nil unless spliced && spliced.instance? && spliced.base == @program.tuple_type
+        spliced.args.each { |member| args << member }
+        next
       end
       resolved = node(arg, scope, subst, roots, true, written)
       return nil if resolved.nil?
@@ -2506,7 +2541,7 @@ pub class RestrictionResolver
       return a.base.object_id == b.base.object_id
     end
     if a.instance?
-      return false unless a.base == b.base && a.args.size == b.args.size
+      return false unless a.base == b.base && a.args.size == b.args.size && a.name == b.name
       i = 0
       while i < a.args.size
         return false unless same?(a.args[i], b.args[i])
@@ -2608,7 +2643,7 @@ pub class RestrictionResolver
       return false unless b.instance?
       return parents(a).any? { |parent| restriction_of?(parent, b) } unless a.base == b.base
       # TupleInstanceType#restriction_of? (restrictions.cr:1341-1346).
-      return implements?(a, b) if a.base == @program.tuple_type
+      return implements?(a, b) if a.base == @program.tuple_type || a.base.full_name == "NamedTuple"
       # A ProcInstanceType holds T, a tuple of its inputs, and R, its output (types.cr:2775-2790): with as
       # many inputs, the loop below holds each input and the output to implements?, as hosted holds T and R.
       return false if a.base == @program.proc_type && a.args.size != b.args.size
@@ -2664,6 +2699,17 @@ pub class RestrictionResolver
         while i < a.args.size
           return false unless implements?(a.args[i], b.args[i])
           i += 1
+        end
+        return true
+      end
+      if a.base.full_name == "NamedTuple"
+        # NamedTupleInstanceType#implements?: the same names in any order, each entry's type the other's.
+        names = a.name.split(",")
+        others = b.name.split(",")
+        return false unless names.size == others.size
+        names.each_with_index do |name, i|
+          at = others.index(name)
+          return false if at.nil? || !implements?(a.args[i], b.args[at])
         end
         return true
       end
@@ -5270,6 +5316,8 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted keeps the imports of every file with no `module` header in the program's own scope (`using_modules?` of the
   # program), whichever of them wrote them: the names those files imported so far, same shape as current_imports.
   getter headerless_imports : Hash(String, Type) = Hash(String, Type).new
+  # The defs those files import by name.
+  getter headerless_import_defs : Hash(String, Array(Def)) = Hash(String, Array(Def)).new
   # While a lookup for the not-reopening check stands in the program, the table imported_type? reads in place of the
   # current file's (nil otherwise).
   property reopen_imports : Hash(String, Type)? = nil
@@ -6004,7 +6052,8 @@ pub class SemanticProgram < NonGenericModuleType
         i += 1
       end
       if declared = f.resolved_return
-        f.resolved_return = remove_alias_if_simple(declared)
+        declared = remove_alias_if_simple(declared)
+        f.resolved_return = declared.is_a?(VoidType) ? nil_type : declared
       end
     end
     # Hosted checks a fun redefined under its real name as it declares the funs' types (TypeDeclarationVisitor).
@@ -6114,6 +6163,34 @@ pub class SemanticProgram < NonGenericModuleType
     end
     @current_imports = saved
     nil
+  end
+
+  # A parameter's type is a guess of the variable it assigns, and hosted guesses nothing from a type it does not find: the
+  # call of `new` tells it. What else assigns the variable gives its type.
+  def guesses_nothing?(pi : PendingIvar) : Bool
+    pi.virtual && !pi.explicit && names_nothing?(pi.restriction, pi.owner)
+  end
+
+  # Whether a written type names one *scope* does not have, in itself or in an argument or member of it.
+  private def names_nothing?(written : ASTNode, scope : ModuleType) : Bool
+    case written
+    when Path
+      saved_private = @private_paths_unresolved
+      @private_paths_unresolved = true
+      found = lookup_type_path?(written, scope)
+      @private_paths_unresolved = saved_private
+      found.nil?
+    when Generic
+      return true if names_nothing?(written.name, scope)
+      if (base = lookup_type_node?(written.name, scope)) && (message = wrong_argument_count?(written, remove_alias(base)))
+        raise_at(written, message)
+      end
+      written.type_vars.any? { |arg| names_nothing?(arg, scope) }
+    when Union
+      written.types.any? { |member| names_nothing?(member, scope) }
+    else
+      false
+    end
   end
 
   # The type an instance variable's written type gives it. With a type system installed, an explicit
@@ -7074,6 +7151,8 @@ pub class SemanticProgram < NonGenericModuleType
         return hook.instantiate_type(proc_type, members)
       end
       proc_type
+    elsif node.is_a?(Underscore)
+      raise_at(node, "can't use underscore as generic type argument")
     else
       raise_at(node, node.is_a?(TypeOf) ? "can't use 'typeof' here" : "expected type, got #{node.to_s}")
     end
@@ -7255,6 +7334,16 @@ pub class SemanticProgram < NonGenericModuleType
     imported_type_in(@reopen_imports || @current_imports, name)
   end
 
+  # The type *name* is by the imports of *scope*, the program or a unit module. The files without a `module` header share
+  # the program's scope, and the names each imports with it.
+  def imported_in_scope?(scope : ModuleType, name : String) : Type?
+    found = imported_type?(name)
+    if scope.is_a?(SemanticProgram) && (found.nil? || @ambiguous_type_imports > 0)
+      found = imported_type_in(headerless_imports, name) || found
+    end
+    found
+  end
+
   # The first name of a global path, `::Base`, as hosted looks it up from the program (Type#lookup_path with the
   # location dropped for a global path): the program's own types, shell or not, then the names the files without a
   # `module` header import, which hosted keeps in the program's scope (`using_modules?`). The imports of a file with a
@@ -7391,7 +7480,11 @@ pub class SemanticProgram < NonGenericModuleType
     return nil unless iyi_prelude
     location = path.location
     return nil if location.nil? || path.iyi_synthetic
-    return nil if path.names.size == 1 && !(found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit)
+    if path.names.size == 1 && !(found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit)
+      # A name alone is the file's own, unless another file without a `module` header imported it.
+      shared = headerless_imports[path.names[0]]?
+      return nil if shared.nil? || shared.object_id != found.object_id
+    end
     unit = unit_around(found)
     return nil if unit.nil?
     if (vars = scope.generic_type_vars) && vars.includes?(path.names[0])
@@ -7581,7 +7674,7 @@ pub class SemanticProgram < NonGenericModuleType
       end
       if found.nil? && hosts && imports_open
         imports_open = false
-        found = imported_type?(first_name)
+        found = imported_in_scope?(scope, first_name)
       end
       if found
         # iyi: a sibling unit module found by walking out loses to the program's type of the same name
@@ -8221,6 +8314,7 @@ pub class TopLevelVisitor < Visitor
         else
           @program.current_imports = saved
         end
+        next if @program.guesses_nothing?(pi)
         arg_type = @program.declared_ivar_type(pi.restriction, pi.owner, pi.virtual)
         mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer)
         mv.owner = pi.owner
@@ -8901,14 +8995,21 @@ pub class TopLevelVisitor < Visitor
   end
 
   def add_imported_defs(name : String, defs : Array(Def)) : Nil
-    body = body_import_tables
-    table = body ? body.defs : @program.current_import_defs
-    if first = table[name]?
-      if first.first.object_id != defs.first.object_id && !table.has_key?("#{name}:ambiguous")
-        table["#{name}:ambiguous"] = defs
-      end
-    else
+    if body = body_import_tables
+      return keep_imported_defs(body.defs, name, defs)
+    end
+    if @file_headerless && @current_type.is_a?(SemanticProgram)
+      keep_imported_defs(@program.headerless_import_defs, name, defs)
+    end
+    keep_imported_defs(@program.current_import_defs, name, defs)
+  end
+
+  private def keep_imported_defs(table : Hash(String, Array(Def)), name : String, defs : Array(Def)) : Nil
+    first = table[name]?
+    if first.nil?
       table[name] = defs
+    elsif first.first.object_id != defs.first.object_id && !table.has_key?("#{name}:ambiguous")
+      table["#{name}:ambiguous"] = defs
     end
     nil
   end

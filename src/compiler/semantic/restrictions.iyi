@@ -159,6 +159,7 @@ pub class ArgRestriction
           args = [] of Type
           generic_node.type_vars.each do |arg_node|
             arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner, self_type)
+            arg = TypeLookup.new(ts.instances).type_argument(arg_node, arg) if arg.is_a?(Type)
             return arg if arg.is_a?(LookupError)
             args << arg.as(Type)
           end
@@ -298,15 +299,15 @@ pub class ArgRestriction
   end
 
   # A proc restriction read under *owner*: TypeLookup#lookup_proc (hosted
-  # type_lookup.cr 394-441) with each input and the output read by lookup_bound,
-  # so the receiver's type arguments bind the names they write.
-  def self.lookup_proc_bound(ts : TypeSystem, scope : ModuleType, node : ProcNotation, owner : Type?, self_type : Type?) : Type | LookupError
+  # type_lookup.cr 394-441) with each input and the output read by lookup_free,
+  # so the receiver's type arguments and the free variables in *bound* give the names they write.
+  def self.lookup_proc_bound(ts : TypeSystem, scope : ModuleType, node : ProcNotation, owner : Type?, self_type : Type?, bound : Hash(String, Type) = {} of String => Type) : Type | LookupError
     shapes = TypeLookup.new(ts.instances)
     inputs = [] of Type
     if written = node.inputs
       written.each do |input|
         if input.is_a?(Splat)
-          spliced = ArgRestriction.lookup_bound(ts, scope, input.as(Splat).exp, owner, self_type)
+          spliced = ArgRestriction.lookup_free(ts, scope, input.as(Splat).exp, owner, bound, self_type)
           return spliced if spliced.is_a?(LookupError)
           tuple = spliced.as(Type)
           unless tuple.is_a?(TupleInstanceType)
@@ -315,7 +316,7 @@ pub class ArgRestriction
           tuple.as(TupleInstanceType).tuple_types.each { |member| inputs << member }
           next
         end
-        found = ArgRestriction.lookup_bound(ts, scope, input, owner, self_type)
+        found = ArgRestriction.lookup_free(ts, scope, input, owner, bound, self_type)
         return found if found.is_a?(LookupError)
         arg_type = found.as(Type)
         unless shapes.can_be_stored?(arg_type)
@@ -326,7 +327,7 @@ pub class ArgRestriction
     end
     ret : Type = ts.program.nil_type
     if output = node.output
-      found = ArgRestriction.lookup_bound(ts, scope, output, owner, self_type)
+      found = ArgRestriction.lookup_free(ts, scope, output, owner, bound, self_type)
       return found if found.is_a?(LookupError)
       ret_type = found.as(Type)
       unless shapes.can_be_stored?(ret_type)
@@ -468,16 +469,16 @@ pub class ArgRestriction
       names = path.names
       if names.size == 1
         found = bound[names[0]]?
-        if found.is_a?(NumberValueType)
-          return LookupError.new("not ported: a free variable bound to the size of a StaticArray written outside a StaticArray's size")
-        end
         return found.as(Type) if found
       elsif !path.global
         if head = bound[names[0]]?
-          return LookupError.new("not ported: a member of the size of a StaticArray") if head.is_a?(NumberValueType)
+          return LookupError.new("not ported: a member of a number") if head.is_a?(NumberValueType)
           return ArgRestriction.lookup_under_free(head, path)
         end
       end
+    end
+    if node.is_a?(ProcNotation)
+      return ArgRestriction.lookup_proc_bound(ts, scope, node, owner, self_type, bound)
     end
     if node.is_a?(Metaclass)
       # `M.class` with M bound: the metaclass of the type M is bound to.
@@ -494,15 +495,15 @@ pub class ArgRestriction
         # A size written as a free variable the match bound to a number (`StaticArray(U, M)`).
         size_node = generic_node.type_vars[1]
         if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global
-          size : Int64? = nil
+          size : NumberLiteral? = nil
           if number = bound[size_node.as(Path).names[0]]?
-            size = number.as(NumberValueType).value if number.is_a?(NumberValueType)
+            size = number.literal if number.is_a?(NumberValueType)
           elsif size_node.as(Path).names[0] == base_type.as(GenericClassType).type_vars[1]
             # StaticArray's own N, written beside a free variable the match bound (`map(&block : T -> U) : StaticArray(U, N)
             # forall U`): the size of the instance the def runs on (static_array_in, which has no free variables).
             receiver = ArgRestriction.defining_instance(scope, owner) || owner
             if receiver.is_a?(StaticArrayInstanceType) && receiver.as(StaticArrayInstanceType).generic_type.object_id == base_type.object_id
-              size = receiver.as(StaticArrayInstanceType).size_int
+              size = receiver.as(StaticArrayInstanceType).size_literal
             end
           end
           if found_size = size
@@ -511,7 +512,7 @@ pub class ArgRestriction
             unless TypeLookup.new(ts.instances).can_be_stored?(element.as(Type))
               return LookupError.new("can't use #{element.as(Type).full_name} as a generic type argument yet, use a more specific type")
             end
-            return ts.static_array_of(TypeQueries.virtual_type(element.as(Type)), found_size)
+            return TypeQueries.static_array_sized(ts.program, TypeQueries.virtual_type(element.as(Type)), NumberValueType.new(ts.program, found_size))
           end
         end
       end
@@ -519,6 +520,7 @@ pub class ArgRestriction
         args = [] of Type
         generic_node.type_vars.each do |arg_node|
           arg = ArgRestriction.lookup_free(ts, scope, arg_node, owner, bound, self_type)
+          arg = TypeLookup.new(ts.instances).type_argument(arg_node, arg) if arg.is_a?(Type)
           return arg if arg.is_a?(LookupError)
           # A generic's argument is held as its virtual type, as the lookup of the same text outside a generic def holds it.
           args << TypeQueries.virtual_type(arg.as(Type))
@@ -572,6 +574,7 @@ pub class ArgRestriction
     end
     # `NamedTuple(name: _)`: `_` takes any type (hosted Type#restrict(Underscore)).
     return RestrictResult.matched(arg_type) if node.is_a?(Underscore)
+    return ArgRestriction.restrict_number(ts, scope, node, arg_type, owner, free, bound, self_type) if arg_type.is_a?(NumberValueType)
     if arg_type.is_a?(UnionMetaclassType)
       return ArgRestriction.restrict_union_metaclass(ts, scope, node, arg_type.as(UnionMetaclassType), owner, free, bound, self_type)
     end
@@ -641,7 +644,21 @@ pub class ArgRestriction
     RestrictResult.matched(restricted.as(Type))
   end
 
-  # A proc or a tuple whose written type names no type of its own, a generic with no type arguments in it (`f : Box -> Int32`,
+  # A number among an instance's arguments (`Ring(Int32, 4)`) against what is written for it: a free variable is bound to it,
+  # and another number, a constant's or a bound variable's too, takes it when it is the same literal.
+  def self.restrict_number(ts : TypeSystem, scope : ModuleType, node : ASTNode, number : NumberValueType, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult
+    if node.is_a?(Path) && node.names.size == 1 && FreeBindings.free?(node.names[0], free)
+      prior = bound[node.names[0]]?
+      bound[node.names[0]] = number if prior.nil?
+      return prior.nil? || number == prior ? RestrictResult.matched(number) : RestrictResult.no_match
+    end
+    found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
+    found = TypeLookup.new(ts.instances).type_argument(node, found) if found.is_a?(Type)
+    return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
+    number == found.as(Type) ? RestrictResult.matched(number) : RestrictResult.no_match
+  end
+
+  # A proc or a tuple whose written type names no type of its own, a generic with no type arguments in it (`f : Proc(Box, Int32)`,
   # `{Box, Int32}`): hosted restricts each part by what is written for it. nil when the parts do not all match.
   def self.restrict_parts(ts : TypeSystem, scope : ModuleType, node : ASTNode, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult?
     parts : Array(ASTNode)? = nil
@@ -654,9 +671,7 @@ pub class ArgRestriction
       holder = "Tuple"
     end
     return nil if types.nil?
-    if holder == "Proc" && node.is_a?(ProcNotation) && (output = node.as(ProcNotation).output)
-      parts = (node.as(ProcNotation).inputs || [] of ASTNode) + [output]
-    elsif node.is_a?(Generic) && node.as(Generic).named_args.nil? && node.as(Generic).name.to_s == holder
+    if node.is_a?(Generic) && node.as(Generic).named_args.nil? && node.as(Generic).name.to_s == holder
       parts = node.as(Generic).type_vars
     end
     return nil if parts.nil? || parts.size != types.size || parts.any? { |part| part.is_a?(Splat) }
@@ -890,13 +905,19 @@ pub class ArgRestriction
     pieces = [] of Type
     node.types.each do |alternative|
       found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)
-      return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError)
-      allowed = ArgRestriction.unwrap_alias(ts, found.as(Type))
+      # An arrow whose parts name no type of their own (`Int32 -> _`, `Box -> Int32`) takes a proc part by part.
+      arrow = found.is_a?(LookupError) ? alternative.as?(ProcNotation) : nil
+      return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError) && arrow.nil?
+      allowed = found.is_a?(Type) ? ArgRestriction.unwrap_alias(ts, found) : nil
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
-      ArgRestriction.refuse_constant(alternative, allowed.as(Type))
+      ArgRestriction.refuse_constant(alternative, allowed) if allowed
       members.each_with_index do |member, index|
         next if taken[index]
-        attempt = ArgRestriction.restrict_named(ts, scope, alternative, member, allowed.as(Type), owner, free, bound, self_type)
+        attempt = if arrow
+                    ArgRestriction.restrict_proc(ts, scope, arrow, member, owner, free, bound, self_type)
+                  else
+                    ArgRestriction.restrict_named(ts, scope, alternative, member, allowed.as(Type), owner, free, bound, self_type)
+                  end
         return attempt if attempt.error
         if restricted = attempt.type
           pieces << restricted
@@ -1035,9 +1056,9 @@ pub class ArgRestriction
           # Hosted binds the free variable to the size's number; a second write of it must name the same number.
           name = size_node.as(Path).names[0]
           if prior = bound[name]?
-            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).value == static.size_int
+            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).literal == static.size_literal
           else
-            bound[name] = NumberValueType.new(ts.program, static.size_int)
+            bound[name] = NumberValueType.new(ts.program, static.size_literal)
           end
           return RestrictResult.matched(inst)
         end
@@ -1311,6 +1332,7 @@ pub class FreeBindings
         existing = bound[names[0]]?
         if existing
           return true if existing.as(Type).full_name == arg_type.full_name
+          return existing == arg_type if existing.is_a?(NumberValueType) || arg_type.is_a?(NumberValueType)
           # Hosted restricts the argument by the type the name is bound to (ArgRestriction.bind_free_name); a caller
           # without a type system keeps the same-type rule.
           return !ts.nil? && !ArgRestriction.restrict_to_bound(ts.as(TypeSystem), arg_type, existing.as(Type)).nil?
@@ -1435,9 +1457,9 @@ pub class FreeBindings
       if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global && FreeBindings.free?(size_node.as(Path).names[0], free)
         name = size_node.as(Path).names[0]
         if prior = bound[name]?
-          return prior.is_a?(NumberValueType) && prior.as(NumberValueType).value == static.size_int
+          return prior.is_a?(NumberValueType) && prior.as(NumberValueType).literal == static.size_literal
         end
-        bound[name] = NumberValueType.new(inst.program, static.size_int)
+        bound[name] = NumberValueType.new(inst.program, static.size_literal)
       end
       return true
     end

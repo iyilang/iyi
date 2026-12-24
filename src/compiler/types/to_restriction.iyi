@@ -2,7 +2,7 @@ module compiler/types/to_restriction
 
 import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Splat, Underscore, Union}
 import compiler/semantic/top_level::{bare_generic_trait?, AliasType, EnumType, MetaclassType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionType, VoidType}
-import compiler/types/types::{BoolType, CharType, FloatType, GenericInstanceType, IntegerType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, SymbolType, TupleInstanceType, TypeParameter, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{BoolType, CharType, FloatType, GenericInstanceType, IntegerType, NamedTupleInstanceType, NumberValueType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, SymbolType, TupleInstanceType, TypeParameter, TypeSplat, VirtualMetaclassType, VirtualType}
 
 # Turns a type into the restriction AST that names it, from the context of
 # *from_type*: the port of type_to_restriction.cr. A fully public type is written
@@ -18,7 +18,8 @@ import compiler/types/types::{BoolType, CharType, FloatType, GenericInstanceType
 pub class TypeToRestriction
   getter from_type : Type
 
-  def initialize(@from_type : Type)
+  # *exact*: a proc that returns Nil is written so, for a type that is looked up again (`_` names none).
+  def initialize(@from_type : Type, @exact : Bool = false)
   end
 
   def convert(type : Type) : ASTNode?
@@ -44,6 +45,9 @@ pub class TypeToRestriction
     end
     if type.is_a?(TypeParameterType)
       return Path.new(type.name)
+    end
+    if type.is_a?(NumberValueType)
+      return type.literal.clone_without_location.as(ASTNode)
     end
     if type.is_a?(TypeParameter)
       return Path.new(type.as(TypeParameter).param_name)
@@ -120,7 +124,7 @@ pub class TypeToRestriction
       inputs << argument(arg_type)
     end
     output : ASTNode = Underscore.new
-    if !type.return_type.is_a?(NilType)
+    if @exact || !type.return_type.is_a?(NilType)
       output = argument(type.return_type)
     end
     ProcNotation.new(inputs, output)
@@ -131,7 +135,8 @@ pub class TypeToRestriction
   end
 
   def convert_static_array(type : StaticArrayInstanceType) : ASTNode
-    Generic.new(Path.global("StaticArray"), [argument(type.element_type), type.size_literal.clone_without_location.as(ASTNode)] of ASTNode)
+    size = type.size_parameter || NumberValueType.new(type.program, type.size_literal)
+    Generic.new(Path.global("StaticArray"), [argument(type.element_type), argument(size)] of ASTNode)
   end
 
   # A generic instance, class or module: its generic type's path, with each type

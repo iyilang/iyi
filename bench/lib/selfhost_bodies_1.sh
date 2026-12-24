@@ -901,8 +901,8 @@ body_prove prove_mutation "a class variable of type Nil is the empty Nil struct"
 body_prove prove_mutation "a class variable of any type declared without a value is zero, as hosted's get_global_var makes it" "$REPO/src/compiler/lower/class_var.iyi" \
   $'  if !nilable_reference_type?(cvar.type)\n    return nilable_proc_global(low, cvar, name, cvar_ir_type(low, cvar), st)\n  end' \
   $'  if !nilable_reference_type?(cvar.type)\n    refuse_port("lower: class variable #{cvar.name} is declared without an initialiser and is not a nilable reference, proc or union: its zero value is not ported yet (hosted class_var.cr: declare_class_var)")\n  end' -- dead_untyped_literals_at_expected bodies_cvar_nil_zero || status=1
-body_prove prove_mutation "StaticArray(U, N).new written in a StaticArray method reads the instance's own N beside a free U" "$MAIN_VISITOR" \
-  $'      return own.as(StaticArrayInstanceType).size_int if vars.size == 2 && name == vars[1]' \
+body_prove prove_mutation "StaticArray(U, N).new written in a StaticArray method reads the instance's own N beside a free U" "$REPO/src/compiler/types/types.iyi" \
+  $'      bound[names[1]] = @size_parameter || NumberValueType.new(program, @size_literal) if names.size == 2' \
   $'      nil' -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
 body_prove prove_mutation "a StaticArray method's written return type reads the instance's own N beside a free U" "$REPO/src/compiler/semantic/restrictions.iyi" \
   $'          elsif size_node.as(Path).names[0] == base_type.as(GenericClassType).type_vars[1]' \

@@ -1,0 +1,5 @@
+# The names a file required by a module imports are that module's to use, and not this file's (SPEC.md R-1).
+import compile_required_import_refused/holder::{first}
+
+puts first
+puts Item.new.code

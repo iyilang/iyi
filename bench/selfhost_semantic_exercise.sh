@@ -1399,7 +1399,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "instance variable lookup returns nil instead of inferred type" "$SEM_MAIN" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
-        set_type(node, ivar.read_type)" \
+        set_type(node, field_read(ivar))" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
         set_type(node, @program.nil_type)" \
@@ -2148,14 +2148,14 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # type is written (sem_err_static_array_big, _big_suffix, _fraction; the constant's, _big_const), even for an alias
 # nothing uses. sem_expr_static_array_sizes holds the sizes it takes, up to the largest Int32.
 prove_mutation "a StaticArray of a size past an Int32 is accepted" "$REPO/src/compiler/types/lookup.iyi" \
-  "      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?" \
-  "      nil" \
+  "    return size_not_integer(number) unless number.value.to_i?" \
+  "    nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a StaticArray sized by a big constant is accepted" "$REPO/src/compiler/types/lookup.iyi" \
-  "          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?" \
-  "          nil" \
+  "    return size_not_integer(number) unless number.value.to_i?" \
+  "    nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

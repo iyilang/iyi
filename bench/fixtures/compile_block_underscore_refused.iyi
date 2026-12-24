@@ -1,0 +1,6 @@
+# `_` names no type a block's parameter may have: only what the block answers is left open by it.
+def pass(& : _ -> _)
+  yield 1
+end
+
+puts pass { |x| x }

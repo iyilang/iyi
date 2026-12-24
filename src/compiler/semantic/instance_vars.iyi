@@ -922,7 +922,12 @@ class GuessVisitor < Visitor
       found = ArgRestriction.lookup_bound(type_node_system(@program), root, node, instance)
       return found.is_a?(LookupError) ? nil : found.as(Type)
     end
-    @program.lookup_type_node?(node, root)
+    # A private type of another gives no guess (hosted lookup_type? does not raise), as one nothing has gives none.
+    saved_private = @program.private_paths_unresolved
+    @program.private_paths_unresolved = true
+    found = @program.lookup_type_node?(node, root)
+    @program.private_paths_unresolved = saved_private
+    found
   end
 
   # The type of the elements that have a guess, merged; a splat's elements are the values of an `each`, which has none.
@@ -1849,6 +1854,13 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   # hook would otherwise reject a bare file's unavailable generic arguments.
   previous = {} of String => MetaTypeVar
   saved_imports = program.current_imports
+  known = program.pending_ivars.reject do |pi|
+    program.current_imports = pi.imports || saved_imports
+    program.guesses_nothing?(pi)
+  end
+  program.current_imports = saved_imports
+  program.pending_ivars.clear
+  known.each { |pi| program.pending_ivars << pi }
   if program.merge_hook.nil?
     program.pending_ivars.each do |pi|
       if pi.restriction.is_a?(Generic) && !pi.owner.instance_vars[pi.name]?

@@ -346,7 +346,8 @@ pub class LocMark
 
   # Hosted Macros#line_origins_of: the line of an expansion's *source* at each ORIGIN mark is the line its text was
   # written on, and each line after it the next, until the next mark. nil when no mark is one.
-  def self.line_origins(source : String, marks : Array(LocMark)) : Hash(Int32, Int32)?
+  # Each line's number is its place in the list: 0 for a line no mark names.
+  def self.line_origins(source : String, marks : Array(LocMark)) : Array(Int32)?
     positions = [] of Int32
     lines = [] of Int32
     marks.each do |mark|
@@ -362,7 +363,7 @@ pub class LocMark
       starts << at + 1 if source.byte_at(at) == 10_u8
       at = at + 1
     end
-    origins = {} of Int32 => Int32
+    origins = Array(Int32).new(starts.size + 1, 0)
     first = LocMark.lines_started_by(starts, positions[0], 0)
     positions.each_with_index do |position, index|
       last = starts.size

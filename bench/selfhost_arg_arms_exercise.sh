@@ -211,7 +211,7 @@ else
   host_limited "argument arms: codesign verification requires Darwin"
 fi
 if ! IYI_ARGDISPATCH_TRACE=1 "$WORK/compiler$EXE" "$REPO_NATIVE/bench/fixtures/sem_arms_nil_eq.iyi" \
-  -o "$WORK_NATIVE/nil.ir" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/nil.log" 2>&1 ||
+  -o "$WORK_NATIVE/nil.ir" --pipeline typed --prelude --probe-phase --emit ir -O0 > "$WORK/nil.log" 2>&1 ||
    [ ! -s "$WORK/nil.ir" ] || ! grep -Fxq '[phase] verify: pass' "$WORK/nil.log" ||
    ! grep -Fq 'targets=String#==(String);Reference#==(String);Object#==((String | Nil))' "$WORK/nil.log"; then
   echo "FAIL: nil dispatch did not produce verified IR with the expected targets"
@@ -233,7 +233,7 @@ else
 fi
 path_rc=0
 IYI_ARGDISPATCH_TRACE=1 "$WORK/compiler$EXE" "$REPO_NATIVE/bench/fixtures/sem_arms_path_join.iyi" \
-  -o "$WORK_NATIVE/path.ir" --pipeline typed --prelude --probe-phase --keep-going --emit ir > "$WORK/path.log" 2>&1 || path_rc=$?
+  -o "$WORK_NATIVE/path.ir" --pipeline typed --prelude --probe-phase --keep-going --emit ir -O0 > "$WORK/path.log" 2>&1 || path_rc=$?
 if ! grep -Fxq '[phase] bodies: pass' "$WORK/path.log" ||
    ! grep -Fq 'targets=Std::Path::Path#join(String);Std::Path::Path#join(Std::Path::Path)' "$WORK/path.log"; then
   echo "FAIL: path dispatch did not reach the expected typed targets (status $path_rc)"

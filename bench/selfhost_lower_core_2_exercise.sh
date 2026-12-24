@@ -1618,7 +1618,7 @@ lowtail_one() {
       lowtail_fences "$WORK/lowtail.$n.hosted.ll" > "$w.hosted.fences"
       [ "$(wc -l < "$w.hosted.fences")" -ge 4 ] || { echo "INVALID: hosted's module of $n has fewer than four fences"; return 2; }
     fi
-    "$tool" "$fixture" -o "$WORK_NATIVE/lowtail.$n.port.ir" --pipeline typed --prelude --emit ir --target "$LOWTAIL_TARGET" > "$w.port-ir.log" 2>&1 || { cat "$w.port-ir.log"; return 2; }
+    "$tool" "$fixture" -o "$WORK_NATIVE/lowtail.$n.port.ir" --pipeline typed --prelude --emit ir -O0 --target "$LOWTAIL_TARGET" > "$w.port-ir.log" 2>&1 || { cat "$w.port-ir.log"; return 2; }
     lowtail_fences "$WORK/lowtail.$n.port.ir" > "$w.port.fences"
     if ! cmp -s "$w.hosted.fences" "$w.port.fences"; then
       echo "decisive: $n: hosted's fences $(tr '\n' ';' < "$w.hosted.fences") but the port's $(tr '\n' ';' < "$w.port.fences")"

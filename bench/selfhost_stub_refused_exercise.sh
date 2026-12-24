@@ -21,14 +21,14 @@ check_stub() {
     echo 'INVALID: stub compiler did not build'; cat "$WORK/build.log"; return 2
   fi
   if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/stage1$EXE"; then return 2; fi
-  "$WORK/stage1$EXE" "$FIXTURE" -o "$WORK_NATIVE/strict" --pipeline typed --emit ir >"$WORK/strict.out" 2>"$WORK/strict.err" || rc=$?
+  "$WORK/stage1$EXE" "$FIXTURE" -o "$WORK_NATIVE/strict" --pipeline typed --emit ir -O0 >"$WORK/strict.out" 2>"$WORK/strict.err" || rc=$?
   if [ "$rc" -ne 1 ] || [ -s "$WORK/strict.out" ] || [ -e "$WORK/strict" ] ||
      ! grep -Fxq "iyi-compile-native: lower: $REFUSAL" "$WORK/strict.err" ||
      ! grep -Eq '^  in .*StubExercise#refused' "$WORK/strict.err"; then
     echo "INVALID: strict compilation did not refuse StubExercise#refused (exit $rc, output exists: $([ -e "$WORK/strict" ] && echo yes || echo no))"
     cat "$WORK/strict.out" "$WORK/strict.err"; return 2
   fi
-  if ! "$WORK/stage1$EXE" "$FIXTURE" -o "$WORK_NATIVE/model.ir" --pipeline typed --stub-refused --emit ir >"$WORK/stub.log" 2>&1 ||
+  if ! "$WORK/stage1$EXE" "$FIXTURE" -o "$WORK_NATIVE/model.ir" --pipeline typed --stub-refused --emit ir -O0 >"$WORK/stub.log" 2>&1 ||
      ! grep -q 'DIAGNOSTIC BUILD' "$WORK/stub.log" ||
      ! grep -F 'StubExercise#refused' "$WORK/model.ir.stubs" | grep -Fq "$REFUSAL"; then
     echo 'INVALID: diagnostic IR or stub sidecar missing'; cat "$WORK/stub.log"; return 2

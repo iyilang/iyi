@@ -409,7 +409,7 @@ pointer_call_want="can't take address of LibC.getpid because it's a Call. \`poin
 pointer_call_hs=0
 "$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/pointer-call-host$EXE" "$REPO_NATIVE/bench/fixtures/pointerof_call_refused.iyi" > "$WORK/pointer-call-host.log" 2>&1 || pointer_call_hs=$?
 if [ "$pointer_call_hs" -eq 1 ] && grep -qxF "Error: $pointer_call_want" "$WORK/pointer-call-host.log" &&
-   ! "$WORK/compile_native$EXE" "$REPO_NATIVE/bench/fixtures/pointerof_call_refused.iyi" -o "$WORK_NATIVE/pointer-call.ir" --emit ir > "$WORK/pointer-call.out" 2>&1 &&
+   ! "$WORK/compile_native$EXE" "$REPO_NATIVE/bench/fixtures/pointerof_call_refused.iyi" -o "$WORK_NATIVE/pointer-call.ir" --emit ir -O0 > "$WORK/pointer-call.out" 2>&1 &&
    grep -qxF "iyi-compile-native: bodies: $pointer_call_want" "$WORK/pointer-call.out"; then
   echo "  pointerof of a library function call: refused by hosted and by the port with the same sentence"
 else
@@ -464,7 +464,7 @@ main_ret_one() {
   if [ ! -s "$w.hosted.ll" ]; then
     IYI_PATH="$REPO_NATIVE/src" "$IYI" build --cross-compile --target "$MAIN_RET_TARGET" --single-module --emit llvm-ir --no-debug -o "$WORK_NATIVE/main-ret.$n.hosted.o" "$fixture" > "$w.hosted.log" 2>&1 || { cat "$w.hosted.log"; return 2; }
   fi
-  IYI_PATH="$REPO_NATIVE/src" "$WORK/main-ret-cn$EXE" "$fixture" -o "$WORK_NATIVE/main-ret.$n.port.ir" --pipeline typed --prelude --emit ir --target "$MAIN_RET_TARGET" > "$w.port.log" 2>&1 || { cat "$w.port.log"; return 2; }
+  IYI_PATH="$REPO_NATIVE/src" "$WORK/main-ret-cn$EXE" "$fixture" -o "$WORK_NATIVE/main-ret.$n.port.ir" --pipeline typed --prelude --emit ir -O0 --target "$MAIN_RET_TARGET" > "$w.port.log" 2>&1 || { cat "$w.port.log"; return 2; }
   main_ret_type "$w.hosted.ll" > "$w.hosted.types"
   main_ret_type "$w.port.ir" > "$w.port.types"
   # Hosted: one define and one call of the same type, an aggregate for a wide root and void otherwise; a hosted module
@@ -873,7 +873,7 @@ tls_prelude_check() {
   "$IYI" build --cross-compile --target "$t" --prelude empty --single-module --emit llvm-ir --no-debug \
     -o "$WORK_NATIVE/tlsp/hosted.o" "$f" > "$WORK/tlsp/hosted.log" 2>&1 || { cat "$WORK/tlsp/hosted.log"; return 2; }
   "$IYI" build -o "$WORK_NATIVE/tlsp-cn$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/tlsp/cn.log" 2>&1 || { cat "$WORK/tlsp/cn.log"; return 2; }
-  if ! "$WORK/tlsp-cn$EXE" "$f" -o "$WORK_NATIVE/tlsp/port.ll" --pipeline typed --emit ir --target "$t" > "$WORK/tlsp/port.log" 2>&1; then
+  if ! "$WORK/tlsp-cn$EXE" "$f" -o "$WORK_NATIVE/tlsp/port.ll" --pipeline typed --emit ir -O0 --target "$t" > "$WORK/tlsp/port.log" 2>&1; then
     echo "decisive: the port did not lower: $(awk 'NR==1' "$WORK/tlsp/port.log")"
     return 1
   fi
@@ -953,7 +953,7 @@ group_check() {
   for t in $PREEMPT_TARGETS; do
     for f in $GROUP_FIXTURES; do
       if ! IYI_PATH="$(group_path "$f")" "$WORK/group-cn$EXE" "$(group_file "$f")" -o "$WORK_NATIVE/grp-$t/$f.ir" \
-          --pipeline typed --prelude --emit ir --target "$t" > "$WORK/grp-$t/$f.port.log" 2>&1; then
+          --pipeline typed --prelude --emit ir -O0 --target "$t" > "$WORK/grp-$t/$f.port.log" 2>&1; then
         echo "decisive: $f $t: the port did not lower: $(awk 'NR==1' "$WORK/grp-$t/$f.port.log")"
         return 1
       fi

@@ -3759,7 +3759,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
     rm -f "$WORK/metaclass_arm.ll"
     "$1" "$REPO_NATIVE/bench/fixtures/pipeline_metaclass_proc_union.iyi" -o "$WORK_NATIVE/metaclass_arm.ll" \
-      ${target[@]+"${target[@]}"} --pipeline typed --prelude --emit ir > "$WORK/metaclass_arm.log" 2>&1 || return 2
+      ${target[@]+"${target[@]}"} --pipeline typed --prelude --emit ir -O0 > "$WORK/metaclass_arm.log" 2>&1 || return 2
     metaclass_arm_defs "$WORK/metaclass_arm.ll" > "$WORK/metaclass_arm.port.defs"
     cmp -s "$WORK/metaclass_arm.port.defs" "$WORK/metaclass_arm.hosted.defs" && return 0
     echo "decisive: pipeline_metaclass_proc_union defines$(tr -s ' \n' ' ' < "$WORK/metaclass_arm.port.defs" | cut -c1-200)"
@@ -3824,7 +3824,7 @@ PY
     [ "$CAN_RUN_ELF" -eq 1 ] && target=(--target "$OWN_TARGET")
     rm -f "$WORK/type_names.ll"
     "$1" "$REPO_NATIVE/bench/fixtures/pipeline_type_names.iyi" -o "$WORK_NATIVE/type_names.ll" \
-      ${target[@]+"${target[@]}"} --pipeline typed --prelude --emit ir > "$WORK/type_names.log" 2>&1 || return 2
+      ${target[@]+"${target[@]}"} --pipeline typed --prelude --emit ir -O0 > "$WORK/type_names.log" 2>&1 || return 2
     type_names_symbols "$WORK/type_names.ll" > "$WORK/type_names.port.names"
     cmp -s "$WORK/type_names.port.names" "$WORK/type_names.hosted.names" && return 0
     echo "decisive: pipeline_type_names names$(diff "$WORK/type_names.hosted.names" "$WORK/type_names.port.names" | grep '^>' | head -2 | tr '\n' ' ' | cut -c1-200)"
@@ -6258,7 +6258,7 @@ private_expand_names() {
 private_expand_run() {
   rm -f "$WORK/$2.expand.ll"
   "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/$2.expand.ll" \
-    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --emit ir > "$WORK/$2.expand.log" 2>&1 || return 2
+    ${DECL_TARGET[@]+"${DECL_TARGET[@]}"} --pipeline typed --prelude --emit ir -O0 > "$WORK/$2.expand.log" 2>&1 || return 2
   private_expand_names "$WORK/$2.expand.ll" > "$WORK/$2.expand.port.names"
   cmp -s "$WORK/$2.expand.port.names" "$WORK/$2.expand.hosted.names" && return 0
   echo "decisive: $2 defines $(tr '\n' ' ' < "$WORK/$2.expand.port.names")"
@@ -8808,11 +8808,11 @@ prove_mutation "the headline reports a pass instead of a refusal" "$REPO/bench/l
 entry_check() {
   build_tool "$TOOL_SRC" "$WORK/entry_tool" || return 2
   rm -f "$WORK/entry_exit.ll" "$WORK/entry_fm.ll"
-  if ! gate_run "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/entry_exit.ll" --pipeline typed --emit ir >"$WORK/entry_exit.log" 2>&1; then
+  if ! gate_run "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_exit.iyi" -o "$WORK_NATIVE/entry_exit.ll" --pipeline typed --emit ir -O0 >"$WORK/entry_exit.log" 2>&1; then
     echo "  INVALID: entry exit IR did not compile" >&2; cat "$WORK/entry_exit.log" >&2; return 2
   fi
   local rc=0
-  gate_run "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_fun_main.iyi" -o "$WORK_NATIVE/entry_fm.ll" --pipeline typed --emit ir >"$WORK/entry_fm.log" 2>"$WORK/entry_fm.err" || rc=$?
+  gate_run "$WORK/entry_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_fun_main.iyi" -o "$WORK_NATIVE/entry_fm.ll" --pipeline typed --emit ir -O0 >"$WORK/entry_fm.log" 2>"$WORK/entry_fm.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "${_PM_ARMED:-0}" = 1 ] && [ ! -e "$WORK/entry_fm.ll" ] &&
        expected_refusal "$rc" "$WORK/entry_fm.err" src/compiler/ir/module.iyi '^a function or global named main already exists$'; then
@@ -8878,10 +8878,10 @@ fi
 layout_check() {
   build_tool "$TOOL_SRC" "$WORK/layout_tool" || return 2
   rm -f "$WORK/layout_box.ll" "$WORK/layout_str.ll"
-  if ! gate_run "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_class_new.iyi" -o "$WORK_NATIVE/layout_box.ll" --pipeline typed --emit ir >"$WORK/layout_box.log" 2>&1; then
+  if ! gate_run "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_class_new.iyi" -o "$WORK_NATIVE/layout_box.ll" --pipeline typed --emit ir -O0 >"$WORK/layout_box.log" 2>&1; then
     echo "  INVALID: class layout IR did not compile" >&2; cat "$WORK/layout_box.log" >&2; return 2
   fi
-  if ! gate_run "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_string_fields.iyi" -o "$WORK_NATIVE/layout_str.ll" --pipeline typed --emit ir >"$WORK/layout_str.log" 2>&1; then
+  if ! gate_run "$WORK/layout_tool$EXE" "$REPO_NATIVE/bench/fixtures/lower_string_fields.iyi" -o "$WORK_NATIVE/layout_str.ll" --pipeline typed --emit ir -O0 >"$WORK/layout_str.log" 2>&1; then
     echo "  INVALID: string layout IR did not compile" >&2; cat "$WORK/layout_str.log" >&2; return 2
   fi
   [ -f "$WORK/layout_box.ll" ] && [ -f "$WORK/layout_str.ll" ] || { echo "  INVALID: layout IR was not written" >&2; return 2; }
@@ -9415,7 +9415,7 @@ declared_chain_time_check() {
   for fixture in pipeline_declared_chain sem_expr_declared_chain; do
     rc=0
     timeout -k 5 "$DECLARED_CHAIN_SECONDS" "$1" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" \
-      -o "$WORK_NATIVE/declared_chain.ll" --pipeline typed --emit ir > "$WORK/declared_chain.log" 2>&1 || rc=$?
+      -o "$WORK_NATIVE/declared_chain.ll" --pipeline typed --emit ir -O0 > "$WORK/declared_chain.log" 2>&1 || rc=$?
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
       echo "decisive: $fixture.iyi: not typed within ${DECLARED_CHAIN_SECONDS}s"
       return 1

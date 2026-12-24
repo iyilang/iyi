@@ -40,7 +40,7 @@ build_compiler() {
 }
 emit_fixture_ir() {
   local fixture="$1" output="$2"
-  if ! "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$(native_path "$output")" --pipeline typed --prelude --emit ir > "$WORK/emit.log" 2>&1; then
+  if ! "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$(native_path "$output")" --pipeline typed --prelude --emit ir -O0 > "$WORK/emit.log" 2>&1; then
     echo "INVALID: $fixture did not emit typed IR"
     cat "$WORK/emit.log"
     return 2
@@ -106,7 +106,7 @@ check_specific_refusal() {
     cat "$WORK/build.log"
     return 2
   fi
-  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.refusal.ir" --pipeline typed --prelude --emit ir > "$WORK/$fixture.refusal.out" 2>"$WORK/$fixture.refusal.err" || result=$?
+  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.refusal.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/$fixture.refusal.out" 2>"$WORK/$fixture.refusal.err" || result=$?
   if [ "$result" -eq 0 ]; then return 0; fi
   if expected_refusal "$result" "$WORK/$fixture.refusal.err" "$site" "$message"; then
     echo "decisive: $fixture: $(refusal_note "$result" "$WORK/$fixture.refusal.err")"
@@ -124,7 +124,7 @@ check_later_refusal() {
     cat "$WORK/build.log"
     return 2
   fi
-  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.later.ir" --pipeline typed --prelude --emit ir > "$WORK/$fixture.later.out" 2>"$WORK/$fixture.later.err" || result=$?
+  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.later.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/$fixture.later.out" 2>"$WORK/$fixture.later.err" || result=$?
   if [ "$result" -eq 0 ]; then return 0; fi
   if expected_refusal "$result" "$WORK/$fixture.later.err" src/compiler/lower/pending.iyi "$message"; then
     echo "decisive: $fixture: $(refusal_note "$result" "$WORK/$fixture.later.err")"
@@ -167,7 +167,7 @@ check_refusal() {
   local fixture="$1" message="$2" result phase=lower
   case "$fixture" in noreturn_dead_instance_refuse|union_dispatch_invalid_refuse|closure_yield_in_proc_refuse|closure_yield_in_defer_refuse|closure_break_captured_refuse) phase=bodies ;; esac
   rm -f "$WORK/refused"
-  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/refused" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/refused.log" 2>&1
+  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/refused" --pipeline typed --prelude --probe-phase --emit ir -O0 > "$WORK/refused.log" 2>&1
   result=$?
   if [ "$result" -eq 1 ] && [ ! -e "$WORK/refused" ] && grep -Fxq "$phase: fail: $message" "$WORK/refused.log"; then
     if [ "$fixture" = noreturn_dead_instance_refuse ] && ! tr '\\' '/' < "$WORK/refused.log" | grep -Eq 'bodies: refused at .*noreturn_dead_instance_refuse\.iyi:3:[0-9]+'; then
@@ -694,7 +694,7 @@ check_never_operand() {
     cat "$WORK/build.log"
     return 2
   fi
-  if ! "$WORK/stage1$EXE" "$WORK_NATIVE/never-operand.iyi" -o "$WORK_NATIVE/never-operand.ir" --pipeline typed --prelude --emit ir > "$WORK/never-emit.out" 2>"$WORK/never-emit.err"; then
+  if ! "$WORK/stage1$EXE" "$WORK_NATIVE/never-operand.iyi" -o "$WORK_NATIVE/never-operand.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/never-emit.out" 2>"$WORK/never-emit.err"; then
     echo 'INVALID: never-made-call fixture did not emit IR'
     cat "$WORK/never-emit.out" "$WORK/never-emit.err"
     return 2

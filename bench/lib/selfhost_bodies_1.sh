@@ -384,7 +384,7 @@ emitted_names_at_expected() {
   rm -f "$WORK/${base}_hosted.ll" "$WORK/$base.port.ll"
   ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/${base}_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$base.err" 2>&1 || { cat "$WORK/$base.err" >&9; return 2; }
   # A mutant may leave a block untyped, and the port then refuses the fixture (the hosted compiler built it).
-  if ! "$WORK/emitted_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$base.port.ll" --pipeline typed --prelude --emit ir > "$WORK/$base.err" 2>&1; then
+  if ! "$WORK/emitted_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$base.port.ll" --pipeline typed --prelude --emit ir -O0 > "$WORK/$base.err" 2>&1; then
     echo "decisive: the port refused $base: $(grep -m1 -E 'Error|panic|refused' "$WORK/$base.err")"
     return 1
   fi
@@ -464,7 +464,7 @@ dead_first_callee_at_expected() {
     # host's executable); a program hosted rejects must be refused by the port with hosted's message. Hosted names
     # its IR after `-o` without the extension, so the outputs are `<name>_hosted.ll` and `<name>_port.ll`.
     if ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/${name}_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/$name.hosted.err" 2>&1; then
-      if ! "$WORK/dead_first_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/${name}_port.ll" --pipeline typed --prelude --emit ir > "$WORK/$name.port.err" 2>&1; then
+      if ! "$WORK/dead_first_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/${name}_port.ll" --pipeline typed --prelude --emit ir -O0 > "$WORK/$name.port.err" 2>&1; then
         echo "decisive: the port refused $name: $(grep -m1 -E 'Error|panic|refused' "$WORK/$name.port.err")"
         return 1
       fi
@@ -513,7 +513,7 @@ dead_block_at_expected() {
   local fixture="$REPO/bench/fixtures/bodies_dead_block.iyi" side
   rm -f "$WORK/dead_block_hosted.ll" "$WORK/dead_block_port.ll"
   ( cd "$WORK" && "$IYI" build --no-debug --emit llvm-ir -o "$WORK_NATIVE/dead_block_hosted$EXE" "$(native_path "$fixture")" ) > "$WORK/dead_block.hosted.err" 2>&1 || { echo "INVALID PROOF: hosted rejected the dead-block fixture" >&9; cat "$WORK/dead_block.hosted.err" >&9; return 2; }
-  if ! "$WORK/dead_block_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_block_port.ll" --pipeline typed --prelude --emit ir > "$WORK/dead_block.port.err" 2>&1; then
+  if ! "$WORK/dead_block_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_block_port.ll" --pipeline typed --prelude --emit ir -O0 > "$WORK/dead_block.port.err" 2>&1; then
     echo "decisive: the port refused the dead-block fixture: $(grep -m1 -E 'Error|BUG|panic|refused|undefined' "$WORK/dead_block.port.err")"
     return 1
   fi
@@ -749,7 +749,7 @@ dead_typed_literals_at_expected() {
     cat "$WORK/dead_typed.hosted.err" "$WORK/dead_typed.hosted.out" >&9
     return 2
   fi
-  if ! "$WORK/dead_typed_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_typed_port.ll" --pipeline typed --prelude --emit ir > "$WORK/dead_typed.port.err" 2>&1; then
+  if ! "$WORK/dead_typed_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/dead_typed_port.ll" --pipeline typed --prelude --emit ir -O0 > "$WORK/dead_typed.port.err" 2>&1; then
     echo "decisive: the port refused the dead-typed-literals fixture: $(grep -m1 -E 'Error|BUG|panic|refused|undefined' "$WORK/dead_typed.port.err")"
     return 1
   fi
@@ -790,7 +790,7 @@ strict_typing_at_expected() {
   fi
   local rc=0 expected_message="${1:-}" expected_site="${2:-}"
   rm -f "$WORK/strict_native.ll"
-  "$WORK/strict_mutant$EXE" "$(native_path "$strict_fixture")" -o "$WORK_NATIVE/strict_native.ll" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/strict_mut.log" 2>"$WORK/strict_mut.err" || rc=$?
+  "$WORK/strict_mutant$EXE" "$(native_path "$strict_fixture")" -o "$WORK_NATIVE/strict_native.ll" --pipeline typed --prelude --probe-phase --emit ir -O0 > "$WORK/strict_mut.log" 2>"$WORK/strict_mut.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     if [ "${_PM_ARMED:-0}" = 1 ] && [ ! -e "$WORK/strict_native.ll" ] &&
        grep -Eq "$expected_site" "$WORK/strict_mut.log" &&

@@ -203,14 +203,30 @@ prove_mutation "a restriction's associated type is looked up outside its def" "$
   '    result = lookup_under(node, receiver) if result.nil?' \
   -- told_the_same assoc_argument || status=1
 prove_mutation "a macro's raise in a def is told at the macro's call" "$SEMANTIC/error_report.iyi" \
-  '      site = met.site
-      call = met.outer
-    end
-    site' \
-  '      call = met.outer
-    end
-    site' \
+  '      sites << met.site
+      call = met.outer' \
+  '      call = met.outer' \
   -- told_the_same macro_raise_def || status=1
+prove_mutation "a macro's raise of an argument is told at the macro's call alone" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          ErrorSites.macro_raised(receiver, said, true) if ErrorTelling.on?' \
+  '          ErrorSites.macro_raised(receiver, said) if ErrorTelling.on?' \
+  -- told_the_same macro_raise_node || status=1
+prove_mutation "a macro method's error is told in the macro alone" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          ErrorSites.at(read, message, MacroTextHint.new(node))' \
+  '          ErrorSites.at(node, message, MacroTextHint.new(node))' \
+  -- told_the_same macro_method || status=1
+prove_mutation "a type parameter nothing introduces is any missing name" "$SEMANTIC/match.iyi" \
+  '    message = ArgRestriction.unbound_name(written, message) if written' \
+  '    nil' \
+  -- told_the_same forall_wanted || status=1
+prove_mutation "an error in a module is not told inside its import" "$REPO/src/compiler/compiler.iyi" \
+  '    i = loading.size - 1
+    while i >= 0
+      frames = frames.map do |frame|' \
+  '    i = -1
+    while i >= 0
+      frames = frames.map do |frame|' \
+  -- told_the_same import_impl || status=1
 prove_mutation "a macro's arguments are not counted" "$SEMANTIC/main_visitor.iyi" \
   '    return nil if macros.nil? || macros.empty?' \
   '    return nil' \

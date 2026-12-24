@@ -1,0 +1,7 @@
+macro m(x)
+  {{ x.map(&.foo) }}
+end
+
+class A
+  m [1]
+end

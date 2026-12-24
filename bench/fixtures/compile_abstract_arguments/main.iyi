@@ -80,3 +80,16 @@ c = Board.new
 c.view(1, 2.5) { |d| puts d.plain; puts d.plain({1, 2}), d.plain({1.5, 2.5}) }
 c.view(1, 2.5, {3, 4}) { |d| nil }
 c.view(1, 2.5, view: {3.5, 4}) { |d| 5 }
+
+# Hosted types neither until a call does: their written types are no type of a value.
+def never_called(x : Number?) : Int32
+  x.nothing_has_this
+end
+
+def never_called_pair(x : {Number, Int32}) : Int32
+  x.nothing_has_this
+end
+
+def never_called_named(x : {a: Number, b: Int32}) : Int32
+  x.nothing_has_this
+end

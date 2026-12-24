@@ -1,0 +1,124 @@
+# An `if` whose one branch ends in code the type tests left unreachable, and whose other is unreachable itself, ends the flow:
+# what follows it is typed and never runs.
+def around(ok : Bool) : Nil
+  c = 3
+  if !c.is_a?(String)
+    return unless c.is_a?(String)
+  end
+  puts "not here #{typeof(c)}"
+end
+
+def before(ok : Bool) : Nil
+  c = 3
+  if !c.is_a?(String)
+    puts "before"
+    return unless c.is_a?(String)
+    puts "not here"
+  end
+  puts "not here #{c}"
+end
+
+def three(ok : Bool) : Int32
+  c = 'c'
+  unless c.is_a?(String)
+    if !c.is_a?(Int32)
+      return 1 if c.is_a?(Char)
+    end
+    return c.size
+  end
+  c.size + 1
+end
+
+# A loop, a block and a call that end their own flow do not end the caller's.
+def looped(n : Int32) : Int32
+  c = 3
+  while n > 0
+    return n unless c.is_a?(String)
+  end
+  c + 10
+end
+
+def stop(c) : Nil
+  return unless c.is_a?(String)
+end
+
+def called(n : Int32) : Int32
+  c = 3
+  if n > 0
+    stop(c)
+  else
+    stop("s")
+  end
+  c + 20
+end
+
+def blocked(n : Int32) : Int32
+  c = 3
+  n.times { |i| return i + 30 unless c.is_a?(String) }
+  c + 40
+end
+
+def cased(ok : Bool) : Int32
+  c = 3
+  case c
+  when Int32
+    unless c.is_a?(String)
+      return 1 unless c.is_a?(String)
+    end
+  end
+  c.size
+end
+
+def deep(ok : Bool, k : Int32) : Int32
+  c = 'c'
+  if ok
+    if k > 1
+      return 9 if c.is_a?(Char)
+    elsif k > 0
+      puts "zero"
+      return 10 if c.is_a?(Char)
+    else
+      return 11
+    end
+  else
+    raise "no" unless ok
+  end
+  c.ord
+end
+
+def half(ok : Bool) : String
+  c = 'c'
+  if ok
+    return "left" unless c.is_a?(Int32)
+  end
+  "stays #{c} #{typeof(c)}"
+end
+
+def inside(n : Int32) : String
+  c = 'c'
+  n.times do |i|
+    if i > 0
+      next unless c.is_a?(Int32)
+    else
+      break unless c.is_a?(Int32)
+    end
+    puts c.size
+  end
+  while n > 0
+    n -= 1
+    if n > 1
+      next unless c.is_a?(Int32)
+    else
+      break unless c.is_a?(Int32)
+    end
+    puts c.size
+  end
+  "out #{c} #{n}"
+end
+
+around(true)
+before(true)
+puts three(true), looped(0), looped(1), called(0), called(1), blocked(0), blocked(1)
+puts cased(true), deep(true, 2), deep(true, 1), deep(true, 0)
+puts half(true), half(false), inside(3), inside(0)
+puts typeof(cased(true)), typeof(half(true))

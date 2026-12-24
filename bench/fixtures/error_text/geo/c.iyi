@@ -1,0 +1,5 @@
+module geo/c
+
+pub def shout : Int32
+  1 +
+end

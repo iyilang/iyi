@@ -185,7 +185,7 @@ struct ::Symbol
 
   # Writes `quote_for_named_argument(string)` to *io*.
   def self.quote_for_named_argument(io : IyiIO, string : String) : ::Nil
-    io << quote_for_named_argument(string)
+    io.print(quote_for_named_argument(string))
   end
 
   # Only

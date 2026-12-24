@@ -1,0 +1,28 @@
+module test/language/initialize_return_test
+
+class Box
+  @value : Int32
+  @name : String
+
+  def initialize(early : Bool)
+    @value = 1
+    @name = "named"
+    return if early
+    @value = 2
+  end
+
+  def value : Int32
+    @value
+  end
+
+  def name : String
+    @name
+  end
+end
+
+test "keeps a `return` in initialize once every field is assigned" do
+  box = Box.new(true)
+  assert_eq 1, box.value
+  assert_eq "named", box.name
+  assert_eq 2, Box.new(false).value
+end

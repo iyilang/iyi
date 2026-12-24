@@ -1,0 +1,24 @@
+module test/language/file_roundtrip_test
+
+import std/file
+import std/dir::{Dir}
+
+def cleanup_file_roundtrip(path : String, directory : String) : Nil
+  File.delete(path) if File.exists?(path)
+  Dir.delete(directory)
+end
+
+test "round-trips and deletes a file and answers exists?" do
+  directory = File.tempfile("iyi_file_roundtrip")
+  File.delete(directory)
+  Dir.mkdir(directory, 0o700)
+  path = File.join(directory, "t.txt")
+  missing = File.join(directory, "missing.txt")
+  defer cleanup_file_roundtrip(path, directory)
+  File.write(path, "hello")
+  assert_eq "hello", File.read(path)
+  assert_eq true, File.exists?(path)
+  assert_eq false, File.exists?(missing)
+  File.delete(path)
+  assert_eq false, File.exists?(path)
+end

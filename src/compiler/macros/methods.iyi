@@ -1,6 +1,6 @@
 module compiler/macros/methods
 
-import compiler/foundation/location::{Location}
+import compiler/foundation/location::{Location, MacroTexts}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, Visibility, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, Primitive, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Union, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
@@ -107,7 +107,7 @@ pub class MacroMethods
     if at.filename == site.filename
       return 1 if at.expanded_line > site.expanded_line
       return 0 if at.expanded_line < site.expanded_line
-      return 2 if at.macro_expansion
+      return in_one_text(at, site) if at.macro_expansion
       return at.column_number > site.column_number ? 1 : 0
     end
     if order = @@load_order
@@ -115,6 +115,25 @@ pub class MacroMethods
       return placed unless placed == 2
     end
     library_file?(at.filename) ? 0 : 2
+  end
+
+  # site_order of two places on one line of the source, the one *at* written by an expansion: in the innermost text that
+  # holds both, or the calls whose texts do, the lines tell (a derive's `{% if @type.methods... %}` reads the defs the derive
+  # wrote above it, one another `{% if %}` of it wrote included). Of two texts with none around both nothing is known.
+  def self.in_one_text(at : Location, site : Location) : Int32
+    inside : Location? = site
+    while (place = inside) && place.text_index != 0
+      other : Location? = at
+      while (written = other) && written.text_index != 0
+        if written.text_index == place.text_index
+          return written.line_number > place.line_number ? 1 : 0 unless written.line_number == place.line_number
+          return written.column_number > place.column_number ? 1 : 0
+        end
+        other = MacroTexts.at(written.text_index).site
+      end
+      inside = MacroTexts.at(place.text_index).site
+    end
+    2
   end
 
   # Where a def stands against the site (site_order). A def the compiler made with the type (a class's `allocate`, a

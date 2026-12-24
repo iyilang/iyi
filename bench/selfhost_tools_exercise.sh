@@ -3,7 +3,7 @@
 #
 # bench/selfhost_command_exercise.sh compares how the two read a command line; this one runs it. Every subcommand and
 # flag of `iyi help`, with right and wrong uses, in a project and outside one, with standard input, the IYI_* variables
-# and package requirements from a local mirror (bench/selfhost_tools_cases.py), runs under both in a fresh copy of one
+# and package requirements from a local mirror (bench/lib/selfhost_tools_cases.py), runs under both in a fresh copy of one
 # fixture tree, and must print the same on both streams, end with the same status and leave the same files. What is not the
 # same yet is a line of bench/selfhost_tools.floor, which only shrinks.
 #
@@ -101,7 +101,7 @@ prove_mutation "a class is measured without its variables" "$COMMAND/hierarchy.i
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "check --affected checks every module" "$COMMAND/affected_check.iyi" \
   '    everyone = !@manifests.empty? || !@unimported.empty?' '    everyone = true' \
-  -- asks "check --affected lib.iyi [cwd app]" || status=1
+  -- asks "check --affected app.iyi [cwd app]" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an unknown command ends as a success" "$COMMAND/front.iyi" \

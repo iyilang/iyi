@@ -1,0 +1,17 @@
+# `typeof` of a call that never returns is a class value named NoReturn.
+def stop(x : Int32)
+  if x > 5
+    raise "no"
+  else
+    exit 3
+  end
+end
+
+puts typeof(raise "a"), typeof(exit), typeof(stop(1))
+puts typeof(stop(1), 3), [typeof(stop(1))].size
+kind = typeof(raise "b")
+puts kind, kind == Int32, kind == typeof(exit), kind.inspect
+sizes = {"a" => 1}
+puts typeof(sizes.dig("a", 1))
+answer = sizes["a"] == 1 ? 7 : stop(2)
+puts typeof(answer), answer

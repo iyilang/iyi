@@ -126,6 +126,6 @@ prove_mutation 'same-type ivar stores bypass their barrier' "$REPO/src/compiler/
   '  assign(low, ptr, ivar_t, value_type, value)' \
   '  store_aligned(low, value, ptr)' -- check_barriers || status=1
 prove_mutation 'same-type pointer stores bypass their barrier' "$REPO/src/compiler/lower/primitives.iyi" \
-  '      assign(low, values[0], target, actual, ref_stored)' \
-  '      store_aligned(low, ref_stored, values[0])' -- check_barriers || status=1
+  '    assign(low, values[0], target, actual, values[1])' \
+  '    passed_by_value?(elem) ? assign(low, values[0], target, actual, values[1]) : store_aligned(low, values[1], values[0])' -- check_barriers || status=1
 exit "$status"

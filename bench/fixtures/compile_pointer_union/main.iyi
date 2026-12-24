@@ -1,0 +1,148 @@
+# `value`, `value=` and the arithmetic of a union of pointers: each arm is the primitive of its own pointer.
+@[Unsafe("reads and writes through pointers")]
+import std/static_array
+
+struct S
+  property a : Int32
+  property b : Int8 = 1_i8
+
+  def initialize(@a : Int32)
+  end
+
+  def bump(k : Int32) : Nil
+    @a &+= k
+  end
+end
+
+struct Wide
+  property n : StaticArray(Int64, 24)
+
+  def initialize(first : Int64)
+    @n = StaticArray(Int64, 24).new(first)
+  end
+end
+
+class Node
+  property name = "node"
+end
+
+class A
+  property n = 1
+end
+
+class B < A
+end
+
+def pick(k : Int32, a, b, c)
+  k == 0 ? a : k == 1 ? b : c
+end
+
+i = 5
+s = "str"
+node = Node.new
+other = Node.new
+other.name = "other"
+3.times do |k|
+  p = pick(k, pointerof(i), pointerof(s), pointerof(node))
+  v = p.value
+  puts typeof(v), v.is_a?(Node) ? v.name : v
+  case p
+  when Pointer(Int32)  then p.value = 9
+  when Pointer(String) then p.value = "changed"
+  else                      p.value = other
+  end
+end
+puts i, s, node.name
+
+st = S.new(3)
+h = {1 => S.new(4)}
+ar = StaticArray(S, 2).new(S.new(8))
+3.times do |k|
+  p = pick(k, pointerof(st), pointerof(h), pointerof(ar))
+  x = p.value
+  if x.is_a?(S)
+    x.bump(1)
+    puts "copy #{x.a}"
+  elsif x.is_a?(Hash(Int32, S))
+    x[1].bump(5)
+    puts "hash #{x[1].a}"
+  else
+    puts "array #{x[1].a}"
+  end
+end
+puts st.a, h[1].a, ar[0].a
+
+one = Wide.new(7_i64)
+two = Wide.new(8_i64)
+small = 1_i64
+2.times do |k|
+  p = k == 0 ? pointerof(one) : pointerof(small)
+  q = p.value
+  puts q.is_a?(Wide) ? q.n[23] : q
+  p.value = two if p.is_a?(Pointer(Wide))
+end
+puts one.n[0], two.n[0]
+
+row = Pointer(Int32).malloc(3_u64)
+text = Pointer(String).malloc(2_u64)
+3.times { |n| row[n] = n * 10 }
+2.times { |n| text[n] = "t#{n}" }
+2.times do |k|
+  p = k == 0 ? row : text
+  q = p + 1_i64
+  puts q.value, typeof(q), q.address == p.address, (q + -1_i64).address == p.address
+end
+
+def k_of(k : Int32) : Int32
+  k
+end
+
+# A value narrower than the pointer's own type is widened as it is written.
+def widened : Nil
+  i = 5
+  w = Pointer(Int32 | String).malloc(1_u64)
+  z = Pointer(Int32?).malloc(1_u64)
+  2.times do |k|
+    p = k == 0 ? pointerof(i) : w
+    p.value = k + 40
+    puts p.value
+  end
+  2.times do |k|
+    p = k == 0 ? pointerof(i) : z
+    p.value = k + 50
+  end
+  puts i, w.value, z.value
+  w.value = k_of(7)
+  puts w.value
+  w.value = "seven"
+  puts w.value
+  s = S.new(1)
+  t = Pointer(S?).malloc(1_u64)
+  2.times do |k|
+    p = k == 0 ? pointerof(s) : t
+    p.value = S.new(k + 60)
+    if v = p.value
+      puts v.a
+    end
+  end
+  puts s.a, t.value.nil?
+  wide = Wide.new(3_i64)
+  held = Pointer(Wide?).malloc(1_u64)
+  2.times do |k|
+    p = k == 0 ? pointerof(wide) : held
+    p.value = Wide.new(k.to_i64 + 70_i64)
+  end
+  puts wide.n[23]
+  if v = held.value
+    puts v.n[23]
+  end
+  a = Pointer(A?).malloc(1_u64)
+  b = Pointer(A | String).malloc(1_u64)
+  2.times do |k|
+    p = k == 0 ? a : b
+    p.value = B.new
+  end
+  puts a.value.class, b.value.class
+end
+
+widened

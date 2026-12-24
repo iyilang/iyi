@@ -468,6 +468,11 @@ check_unsupported_verb() {
     { show_failure "missing source did not print build usage"; return 1; }
 }
 
+# Whether *file* is the one sentence that leaves *what* to iyi-hosted, which is not beside stage one here.
+left_to_hosted() {
+  [ "$(wc -l <"$2")" -eq 1 ] && grep -Fq "Error: this compiler does not $1; iyi-hosted, the one built on Crystal, does, and " "$2"
+}
+
 refuse_build() {
   local named="$1"
   shift
@@ -496,10 +501,9 @@ check_unsupported_options() {
     flag_file="$WORK/out/$flag"
     rm -f "$WORK/out/refused" "$WORK/out/refused.o" "$flag_file"
     invoke_stage1 build -o "$WORK/out/refused" "--$flag" "$flag_file" "$REPO/samples/iyi/hello.iyi"
-    printf 'Error: --%s is not in the self-hosted compiler yet\n' "$flag" >"$WORK/stale.expected"
     if [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] &&
        [ ! -e "$WORK/out/refused" ] && [ ! -e "$WORK/out/refused.o" ] && [ ! -e "$flag_file" ] &&
-       cmp -s "$WORK/stale.expected" "$WORK/stderr"; then
+       left_to_hosted "take --$flag" "$WORK/stderr"; then
       echo "  --$flag refused without creating output"
     else
       show_failure "--$flag did not refuse exactly or created output (exit $RC)"
@@ -1083,24 +1087,20 @@ check_test_refusal() {
   shift
   run_stage_at "$WORK/tests" "$WORK/tmp" test "$@" runs/r_plain_test.iyi >"$WORK/port.out" 2>"$WORK/port.err"
   rc=$?
-  printf 'Error: the self-hosted compiler does not run `test %s` yet\n' "$token" >"$WORK/refusal.expected"
-  [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && cmp -s "$WORK/refusal.expected" "$WORK/port.err" && empty_tmp ||
+  [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && left_to_hosted "take \`test $token\`" "$WORK/port.err" && empty_tmp ||
     { echo "decisive: refusal for $token differed"; cat "$WORK/port.err"; return 1; }
 }
 
-check_test_receipts_refusal() { check_test_refusal --cached --cached; }
+check_test_receipts_refusal() { check_test_refusal --import-index --import-index ns=file; }
 
 check_test_refusals() {
   check_test_receipts_refusal &&
-  check_test_refusal --explain --explain &&
-  check_test_refusal --import-index --import-index ns=file &&
   check_test_refusal --export-index --export-index ns=file || return 1
   local action rc
   for action in --list-imports --clear-imports; do
     run_stage_at "$WORK/tests" "$WORK/tmp" test "$action" >"$WORK/port.out" 2>"$WORK/port.err"
     rc=$?
-    printf 'Error: the self-hosted compiler does not run `test %s` yet\n' "$action" >"$WORK/refusal.expected"
-    [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && cmp -s "$WORK/refusal.expected" "$WORK/port.err" && empty_tmp || return 1
+    [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && left_to_hosted "take \`test $action\`" "$WORK/port.err" && empty_tmp || return 1
   done
 }
 
@@ -1201,7 +1201,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
     else
       case_run "test reports a test that exits with an abnormal status" check_test_windows_exits
     fi
-    case_run "test refuses what reads or writes a receipt" check_test_refusals
+    case_run "test leaves the receipts of other machines to iyi-hosted" check_test_refusals
     case_run "the options of the environment" check_options_variable
     if check_define_flag; then
       touch "$WORK/base/define.ok"
@@ -1520,7 +1520,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
     '    timeout = 60.0' '    timeout = 1.0' \
     -- check_test_mutant hung "$WORK/tests" hung/h_test.iyi
   prove_test_mutation "test receipts refusal omitted" "$DRIVER" \
-    '      if option.in?("--cached", "--explain"' '      if option.in?("--not-cached", "--explain"' \
+    '      if option.in?("--import-index",' '      if option.in?("--not-an-index",' \
     -- check_refusal_mutant
   third=dups/../dups/d_test.iyi
   [ "$HOST_OS" = windows ] || third=dups/alias.iyi

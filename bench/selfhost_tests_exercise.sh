@@ -110,9 +110,9 @@ echo "  built .build/iyi-stage1-tests$EXE"
 
 echo '== 4. Port identity'
 rc=0
-run_port test --cached test/ > "$WORK/refusal.out" 2>&1 || rc=$?
+run_port test --list-imports > "$WORK/refusal.out" 2>&1 || rc=$?
 cat "$WORK/refusal.out"
-[ "$rc" -eq 1 ] && grep -Fq 'the self-hosted compiler does not run `test --cached` yet' "$WORK/refusal.out" || fail 'stage-one identity'
+[ "$rc" -eq 1 ] && grep -Fq 'this compiler does not take `test --list-imports`' "$WORK/refusal.out" || fail 'stage-one identity'
 
 echo '== 5. Port run'
 if ! run_port test test/ > "$WORK/port.out" 2> "$WORK/port.err"; then

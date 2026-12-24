@@ -50,7 +50,7 @@ import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression, reads_untyped_local?}
+import compiler/lower/call::{codegen_call_node, codegen_pointerof_read_instance_var, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression, reads_untyped_local?}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
@@ -67,7 +67,7 @@ import compiler/lower/cast::{aggregate_field, aggregate_pointer, assign, clear_v
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
 import compiler/semantic/top_level::{LibType, VoidType}
-import compiler/lower/const::{clean_fun_consts, codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type, unsettle_fun_consts}
+import compiler/lower/const::{clean_fun_consts, codegen_path, codegen_path_assign, codegen_pointerof_const, initialize_program_constants, path_const, literal_of_type, unsettle_fun_consts}
 import compiler/lower/class_var::{class_body_enter, class_body_leave, module_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
 import compiler/lower/instance_var::{instance_var_type, read_instance_var, self_argument}
 import compiler/lower/instance_var::{codegen_instance_var_read, codegen_pointerof_instance_var, store_instance_var}
@@ -1105,7 +1105,15 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
         end
       end
     end
-    pending_visit_node("pointerof of a #{node_class_name(exp)} (hosted codegen.cr: visit(PointerOf), only a local variable is ported)")
+    if exp.is_a?(ReadInstanceVar)
+      codegen_pointerof_read_instance_var(low, exp.as(ReadInstanceVar))
+      return
+    end
+    if exp.is_a?(Path)
+      codegen_pointerof_const(low, exp.as(Path))
+      return
+    end
+    pending_visit_node("pointerof of a #{node_class_name(exp)} (hosted codegen.cr: visit(PointerOf))")
   end
   if node.is_a?(Primitive) && !node.as(Primitive).extra.nil?
     # A primitive with an `extra` stands for it (hosted cleanup_transformer.cr:2759-2765): the def's body is that node.
@@ -1348,6 +1356,8 @@ pub def codegen_class_var_store(low : Lowerer, node : Assign) : Nil
   low.needs_value = true
   codegen_node(low, node.value)
   low.needs_value = wants
+  # `@@count = raise "none"`: the value never comes, and nothing is stored.
+  return if block_ended?(low)
   value = low.last
   raise "BUG: the assigned value left no value (hosted codegen.cr: codegen_assign)" if value.nil?
   value_type = low.analysed.type_of?(node.value)
@@ -1454,6 +1464,7 @@ pub def codegen_instance_var_assign(low : Lowerer, node : Assign, address : Bool
     low.needs_value = true
     codegen_part(low, address, node.value)
     low.needs_value = wants
+    return if block_ended?(low)
     value = low.last
   end
   raise "BUG: the assigned value left no value (hosted codegen.cr: codegen_assign)" if value.nil?

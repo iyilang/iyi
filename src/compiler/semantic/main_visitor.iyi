@@ -2159,6 +2159,7 @@ pub class MainVisitor < TypeNodeHost
   def replace_class_var(mod_type : ModuleType, name : String, mv : MetaTypeVar) : Nil
     if old = mod_type.class_vars[name]?
       mv.thread_local = old.thread_local
+      mv.uninitialized = old.uninitialized
     end
     mod_type.class_vars[name] = mv
     nil
@@ -5668,6 +5669,8 @@ pub class MainVisitor < TypeNodeHost
         @program.current_import_defs = saved_import_defs
         if c_type = child_type(c.value)
           set_type(node, c_type)
+          # Hosted cleanup_transformer.cr:502: a read constant whose value never comes.
+          cleanup_refuse(@program.const_targets[c.initializer_id]? || node, "constant #{c.to_s} has illegal type NoReturn") if c_type.is_a?(NoReturnType)
         end
       end
       if read_type = type_of?(node)
@@ -7452,7 +7455,7 @@ pub class MainVisitor < TypeNodeHost
 
       cls = t.as(ModuleType)
       cls.class_vars.each_value do |cvar|
-        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{cls.full_name} #{cvar.name}")) && !cvar.type.nilable?
+        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{cls.full_name} #{cvar.name}")) && !cvar.uninitialized && !cvar.type.nilable?
           return refuse(node, unset_class_var(node, cvar, cls))
         end
       end
@@ -7487,7 +7490,7 @@ pub class MainVisitor < TypeNodeHost
 
       mod = t.as(ModuleType)
       mod.class_vars.each_value do |cvar|
-        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{mod.full_name} #{cvar.name}")) && !cvar.type.nilable?
+        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{mod.full_name} #{cvar.name}")) && !cvar.uninitialized && !cvar.type.nilable?
           return refuse(node, unset_class_var(node, cvar, mod))
         end
       end
@@ -15693,13 +15696,11 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     return pointerof_local(node, exp) if exp.is_a?(Var)
-    unless exp.is_a?(ReadInstanceVar)
-      # Hosted visit(PointerOf) (main_visitor.cr 3133-3146): an expression that is no variable, constant or lib variable is
-      # visited, then refused. A `pointerof(obj.@x)` is the one valid form left, which is not ported.
-      exp.accept(self)
-      return refuse(exp, "can't take address of #{exp.to_s} because it's a #{node_class_name(exp)}. `pointerof` expects a variable or constant.")
-    end
-    refuse(node, "pointerof of #{exp.to_s} is not ported yet: only a local variable is")
+    return pointerof_variable(node, exp) if exp.is_a?(ReadInstanceVar)
+    # Hosted visit(PointerOf) (main_visitor.cr 3133-3146): an expression that is no variable, constant or lib variable is
+    # visited, then refused.
+    exp.accept(self)
+    refuse(exp, "can't take address of #{exp.to_s} because it's a #{node_class_name(exp)}. `pointerof` expects a variable or constant.")
   end
 
   # `pointerof(x)` of a local: hosted types it by the variable's MetaVar (main_visitor.cr pointerof_var), every value the
@@ -15742,7 +15743,7 @@ pub class MainVisitor < TypeNodeHost
     "pointerof:#{typed ? typed.object_id : 0_u64}:#{name}"
   end
 
-  # `pointerof(@x)` and `pointerof(@@x)`: a pointer to the variable's type, as the
+  # `pointerof(@x)`, `pointerof(@@x)` and `pointerof(obj.@x)`: a pointer to the variable's type, as the
   # hosted pass binds it (main_visitor.cr 3108-3114). The `iyi_written` mark is the
   # lowering's and is not set here.
   def pointerof_variable(node : PointerOf, exp : ASTNode) : Bool
@@ -15788,6 +15789,12 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : UninitializedVar) : Bool
     var = node.var
     return visit_uninitialized_ivar(node, var.as(InstanceVar)) if var.is_a?(InstanceVar)
+    if var.is_a?(ClassVar)
+      # `@@slot = uninitialized T` (hosted main_visitor.cr 569-574): the declarations pass has the type, and nothing is stored.
+      var.accept(self)
+      set_type(node, @program.nil_type)
+      return false
+    end
     return visit_uninitialized_var(self, node) unless var.is_a?(Var)
     # Hosted visit(UninitializedVar) of a local (main_visitor.cr 490-524): the MetaVar takes the written type as
     # its freeze_type, and one that already has another type refuses. Typed again (a loop's next pass), it is the

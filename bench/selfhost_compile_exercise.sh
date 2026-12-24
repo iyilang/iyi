@@ -1213,6 +1213,11 @@ union_storage_port() {
 macro_numbers_port() {
   prelude_port macro_numbers "$REPO/bench/fixtures/compile_macro_numbers" main.iyi
 }
+# The address of a constant and of another object's variable, a value that never comes, an uninitialized class variable.
+storage_places_port() {
+  prelude_port storage_places "$REPO/bench/fixtures/compile_storage_places" main.iyi \
+    && prelude_port storage_places "$REPO/bench/fixtures/compile_storage_places" main.iyi --release
+}
 settled_returns_port() {
   prelude_port settled_returns "$REPO/bench/fixtures/compile_settled_returns" main.iyi
 }
@@ -2539,6 +2544,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped storage_places "$REPO/bench/fixtures/compile_storage_places" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_storage_places.txt" | head -13 | tr '\n' ' ')" = '5 2.5 2 5 true Nil 9 8 6 1 4 2 16 ' ] \
+   && storage_places_port; then
+  echo "  compile_storage_places: identical stdout ($(tr -d '\r' < "$WORK/out_cr_storage_places.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a constant's or a variable's storage diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped error_contract_virtual "$REPO/bench/fixtures/compile_error_contract_virtual" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_error_contract_virtual.txt")" = "$(printf 'Sub\nUnable')" ] \
    && error_contract_virtual_port; then
@@ -3324,6 +3338,9 @@ check_refusal() {
     compile_forall_unbound_refused.iyi)
       expected="undefined constant T"
       ;;
+    compile_const_noreturn_refused.iyi)
+      expected="constant CompileConstNoreturnRefused::LIMIT has illegal type NoReturn"
+      ;;
     compile_unit_reach_refused.iyi)
       expected='reaches `DROPPED : Set(String)` (not Share) through `Gate#answer` → `DROPPED.includes?`'
       ;;
@@ -3709,6 +3726,7 @@ clean_must_pass "a cast to Object gives no type to an instance variable" check_r
 clean_must_pass "a cast to a union with Object is refused" check_refusal "$REPO/bench/fixtures/compile_ivar_cast_union_refused.iyi"
 clean_must_pass "an array of Object gives no type to an instance variable" check_refusal "$REPO/bench/fixtures/compile_ivar_array_of_object_refused.iyi"
 clean_must_pass "an element of a typed tuple gives no guess" check_refusal "$REPO/bench/fixtures/compile_ivar_tuple_index_refused.iyi"
+clean_must_pass "a constant whose value never comes is refused" check_refusal "$REPO/bench/fixtures/compile_const_noreturn_refused.iyi" --prelude
 clean_must_pass "a call on a constant gives no guess" check_refusal "$REPO/bench/fixtures/compile_ivar_constant_call_refused.iyi"
 clean_must_pass "an assignment's value is its target's guess" check_refusal "$REPO/bench/fixtures/compile_cvar_opassign_refused.iyi"
 clean_must_pass "a typed class variable's value is read for nothing" check_refusal "$REPO/bench/fixtures/compile_cvar_typed_value_refused.iyi"
@@ -5922,6 +5940,31 @@ mutate_compiler_source "a macro reads the metaclass of a union" \
 ' \
   '' \
   -- check_port_fn union_class_macro_port
+mutate_compiler_source "a value that never comes is stored" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  $'  # `@@count = raise "none"`: the value never comes, and nothing is stored.\n  return if block_ended?(low)\n' \
+  '' \
+  -- check_port_fn storage_places_port
+mutate_compiler_source "a folded constant has no address" \
+  "$REPO/src/compiler/lower/const.iyi" \
+  $'  if folded.nil?\n' \
+  $'  if true\n' \
+  -- check_port_fn storage_places_port
+mutate_compiler_source "a pointer to an object's variable is one to a copy" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  $'    if exp.is_a?(ReadInstanceVar)\n      codegen_pointerof' \
+  $'    if false\n      codegen_pointerof' \
+  -- check_port_fn storage_places_port
+mutate_compiler_source "an uninitialized class variable needs an initializer" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'          declared.uninitialized = true\n' \
+  '' \
+  -- check_port_fn storage_places_port
+mutate_compiler_source "a read constant whose value never comes is lowered" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $' if c_type.is_a?(NoReturnType)\n        end\n' \
+  $' if false\n        end\n' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_const_noreturn_refused.iyi" --prelude
 mutate_compiler_source "T.class of a T bound to a union" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    elsif bound_type.is_a?(UnionType)

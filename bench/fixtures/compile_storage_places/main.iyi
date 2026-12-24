@@ -1,0 +1,63 @@
+# The address of a constant and of another object's instance variable, a class variable that starts uninitialized, a nil
+# constant, a value that never comes, and a number literal a primitive takes at its parameter's type.
+@[Unsafe("takes addresses")]
+module compile_storage_places
+
+LIMIT = 5
+RATIO = 2.5
+WORDS = ["a", "b"]
+NONE  = nil
+
+class Cell
+  @value = 5
+  @@total : Int32 = 1
+  @@slot = uninitialized Int32
+
+  def value : Int32
+    @value
+  end
+
+  def self.slot=(@@slot : Int32)
+  end
+
+  def self.slot : Int32
+    @@slot
+  end
+
+  def stop : Nil
+    @value = raise "stopped"
+  end
+
+  def self.halt : Nil
+    @@total = raise "halted"
+  end
+end
+
+struct Flat
+  @value = 3
+
+  def value : Int32
+    @value
+  end
+end
+
+puts pointerof(LIMIT).value, pointerof(RATIO).value, pointerof(WORDS).value.size, LIMIT
+puts NONE.nil?, typeof(NONE)
+cell = Cell.new
+pointerof(cell.@value).value = 9
+puts cell.value
+flat = Flat.new
+pointerof(flat.@value).value = 8
+puts flat.value
+Cell.slot = 6
+puts Cell.slot
+
+many = Pointer(Int32).malloc(3)
+many.value = 1
+(many + 2).value = 4
+many = many.realloc(8)
+(many + 7).value = 2
+puts many.value, (many + 2).value, (many + 7).value, Pointer(Int32).new(16).address
+
+Cell.halt if WORDS.size > 2
+cell.stop if WORDS.size > 3

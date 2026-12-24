@@ -676,6 +676,9 @@ pub class MetaTypeVar
   property owner : Type? = nil
   # iyi: a class variable declared `@[ThreadLocal]` (hosted MetaTypeVar#thread_local?).
   property thread_local : Bool = false
+  # iyi: a class variable declared `@@slot = uninitialized T`, which needs no initializer (hosted
+  # MetaTypeVar#uninitialized?).
+  property uninitialized : Bool = false
 
   def initialize(@name : String, @var_type : Type? = nil, @initializer : ASTNode? = nil, @location : Location? = nil)
   end
@@ -5666,6 +5669,7 @@ pub class SemanticProgram < NonGenericModuleType
       mv = MetaTypeVar.new(dc.name, resolved, dc.initializer, dc.location)
       mv.owner = dc.owner
       mv.thread_local = dc.thread_local
+      mv.uninitialized = dc.uninitialized
       dc.owner.class_vars[dc.name] = mv
       declared = DeclaredIvar.new(dc.owner, dc.name, dc.restriction, dc.initializer, true, dc.imports)
       @declared_cvars << declared
@@ -7698,6 +7702,7 @@ pub class DeferredClassVar
   getter initializer : ASTNode?
   getter imports : Hash(String, Type)
   getter thread_local : Bool
+  property uninitialized : Bool = false
   getter location : Location?
 
   def initialize(@owner : ModuleType, @name : String, @restriction : ASTNode, @initializer : ASTNode?, @imports : Hash(String, Type), @thread_local : Bool, @location : Location? = nil)
@@ -13112,8 +13117,19 @@ pub class TopLevelVisitor < Visitor
   # body is a declaration hosted's TypeDeclarationVisitor reads in its source-order walk (visit(UninitializedVar)).
   def visit(node : UninitializedVar) : Bool
     declare_local(node.var)
-    if (node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)) && !@current_type.is_a?(SemanticProgram)
-      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
+    unless @current_type.is_a?(SemanticProgram)
+      if node.var.is_a?(ClassVar)
+        # Hosted declare_class_var (type_declaration_visitor.cr 275-292): a declaration of the variable's type.
+        visit(TypeDeclaration.new(node.var, node.declared_type).at(node))
+        if declared = @current_type.class_vars[node.var.as(ClassVar).name]?
+          declared.uninitialized = true
+        end
+        @program.deferred_cvars.each do |deferred|
+          deferred.uninitialized = true if deferred.name == node.var.as(ClassVar).name && deferred.owner.object_id == @current_type.object_id
+        end
+        return false
+      end
+      @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode) if node.var.is_a?(InstanceVar)
     end
     true
   end

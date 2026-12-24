@@ -220,16 +220,40 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def, trait_cla
   values = [recv] of Value
   arg_types = [] of Type
   node.args.each do |arg_node|
-    arg_type = low.analysed.type_of?(arg_node)
-    raise "BUG: the analysed program has no type for a primitive argument (hosted call.cr: prepare_call_args)" if arg_type.nil?
-    arg_types << arg_type.as(Type)
+    found = low.analysed.type_of?(arg_node)
+    raise "BUG: the analysed program has no type for a primitive argument (hosted call.cr: prepare_call_args)" if found.nil?
+    arg_type = found.as(Type)
     visit_node(low, arg_node)
-    value = low.last
-    raise "BUG: a primitive argument left no value (hosted call.cr: prepare_call_args)" if value.nil?
-    values << value.as(Value)
+    left = low.last
+    raise "BUG: a primitive argument left no value (hosted call.cr: prepare_call_args)" if left.nil?
+    value = left.as(Value)
+    # Hosted prepare_call_args: a number is passed at the parameter's type.
+    param = primitive_param(low, name.as(String), arg_types)
+    if param && param != arg_type && primitive_kind(param) != "" && primitive_kind(arg_type) != ""
+      value = numeric_literal_autocast?(arg_node, arg_type, param) ? lib_number_value(low, arg_node.as(NumberLiteral), param) : downcast(low, value, param, arg_type, true)
+      arg_type = param.as(Type)
+    end
+    arg_types << arg_type
+    values << value
   end
   low.needs_value = wants
   lower_primitive_with_values(low, node, target, name.as(String), recv, t1, values, arg_types)
+end
+
+# The type of the parameter after the ones that took *given*, for the primitives whose numbers may be written narrower: the
+# words of a `UInt64x2`, and what an atomic instruction stores or compares, the element of its pointer. Nil for any other.
+def primitive_param(low : Lowerer, name : String, given : Array(Type)) : Type?
+  at = given.size
+  case name
+  when "uint64x2_new", "uint64x2_splat"
+    low.analysed.program.types["UInt64"]
+  when "store_atomic"
+    at == 1 ? pointer_element_of(given[0]) : nil
+  when "cmpxchg"
+    at == 1 || at == 2 ? pointer_element_of(given[0]) : nil
+  when "atomicrmw"
+    at == 2 ? pointer_element_of(given[1]) : nil
+  end
 end
 
 # Lower a primitive from the already evaluated operands of a dispatch arm.

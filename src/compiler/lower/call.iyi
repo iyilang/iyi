@@ -70,8 +70,8 @@ import compiler/lower/proc::{make_fun}
 import compiler/lower/typer::{passed_by_value?, primitive_bytes, primitive_kind}
 import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
-import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
-import compiler/syntax/ast::{ReadInstanceVar, ArrayLiteral, Assign, If, NamedArgument, NamedTupleLiteral, Not, StringInterpolation, TupleLiteral}
+import compiler/lower/instance_var::{codegen_pointerof_instance_var, instance_var_pointer, self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
+import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, If, NamedArgument, NamedTupleLiteral, Not, StringInterpolation, TupleLiteral}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
 import compiler/lower/primitives::{proc_function_for_c, primitive_name, lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
@@ -2472,6 +2472,21 @@ pub def visit_address(low : Lowerer, node : ASTNode) : Nil
   low.address_node = node.object_id
   visit_node(low, node)
   low.address_node = prev_address
+end
+
+# `pointerof(obj.@x)`: the field's address in the object, or in the storage of a struct (hosted visit(PointerOf),
+# codegen.cr:1048-1050).
+pub def codegen_pointerof_read_instance_var(low : Lowerer, read : ReadInstanceVar) : Nil
+  owner_opt = low.analysed.type_of?(read.obj)
+  raise "BUG: an instance variable receiver has no analysed type" if owner_opt.nil?
+  owner = TypeIndirection.remove_indirection(owner_opt.as(Type))
+  owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)
+  if owner.is_a?(UnionType)
+    pending_visit_node("pointerof an instance variable of a union (hosted instance_var_ptr has no case for one)")
+  end
+  pointer = struct_address(low, read.obj, owner)
+  return if block_ended?(low)
+  low.last = instance_var_pointer(low, owner, read.name, pointer)
 end
 
 # `obj.@x.call`: the owner is evaluated as hosted `end_visit(ReadInstanceVar)` evaluates it, as its address when it

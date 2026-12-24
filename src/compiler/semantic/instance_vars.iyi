@@ -1229,7 +1229,12 @@ class GuessVisitor < Visitor
     matches.matches.each do |match|
       declared = match.definition.return_type
       next if declared.nil?
+      saved = @program.current_imports
+      if imports = @program.written_imports(declared)
+        @program.current_imports = imports
+      end
       resolved = ArgRestriction.lookup_free(ts, match.defining, declared.as(ASTNode), match.owner, match.bound)
+      @program.current_imports = saved
       next if resolved.is_a?(LookupError)
       if type = storable(resolved.as(Type))
         returned << type

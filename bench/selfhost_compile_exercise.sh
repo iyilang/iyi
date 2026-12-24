@@ -2562,7 +2562,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped guess_imports "$REPO/bench/fixtures/compile_guess_imports" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1\nPieces::Part')" ] \
    && guess_imports_port; then
   echo "  compile_guess_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_guess_imports.txt" | tr '\n' ' '))"
 else
@@ -6565,6 +6565,11 @@ mutate_compiler_source "a union restriction's free variable the argument did not
   '          deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])' \
   '          deferred = true if false' \
   -- check_port_fn free_nil_default_port
+mutate_compiler_source "a guessed method's return type is looked up with the imports of the call" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      if imports = @program.written_imports(declared)' \
+  '      if false && (imports = @program.written_imports(declared))' \
+  -- check_port_fn guess_imports_port
 mutate_compiler_source "a guess is looked up with the entry's imports" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '    program.current_imports = body.imports

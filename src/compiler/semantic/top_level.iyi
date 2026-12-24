@@ -4971,6 +4971,9 @@ pub class SemanticProgram < NonGenericModuleType
   # The body typing reads them: a def's body is typed long after its file was declared, and the
   # names it may write are its own file's (the hosted pass keeps a scope per file).
   getter file_imports : Hash(String, Hash(String, Type)) = Hash(String, Hash(String, Type)).new
+  # How many times a visit gave a file its import tables: one asked before the count moved is asked again
+  # (MainVisitor#enter_file_scope).
+  property import_tables_made : Int32 = 0
   # The imports a macro's expansion reads, for code a `run` program printed under a location pragma of its own (iyi-web's
   # templates): hosted types the expansion in the scope of its caller, whose modules are kept on the program, merged across the
   # files. The tables of the file that holds the macro first, then every other file's.
@@ -7772,6 +7775,7 @@ pub class TopLevelVisitor < Visitor
     @pending_ivars = [] of PendingIvar
     @pending_annotations = [] of Annotation
     if file = @file
+      @program.import_tables_made += 1
       @program.file_imports[file] = @program.current_imports
       @program.file_import_defs[file] = @program.current_import_defs
       @program.file_import_macros[file] = @import_macros
@@ -8009,6 +8013,7 @@ pub class TopLevelVisitor < Visitor
   def visit(node : ImportDecl) : Bool
     written = node.path.join("/")
     if loc = node.location
+      @program.import_tables_made += 1
       @program.file_imports[loc.filename] = @program.current_imports
       @program.file_import_defs[loc.filename] = @program.current_import_defs
       @program.file_import_macros[loc.filename] = @import_macros
@@ -8386,6 +8391,7 @@ pub class TopLevelVisitor < Visitor
     # it read is declared (the hosted pass resolves them after all top-level declarations).
     inner.exp_nest = 1
     @program.current_import_defs = Hash(String, Array(Def)).new
+    @program.import_tables_made += 1
     @program.file_imports[file] = @program.current_imports
     @program.file_import_defs[file] = @program.current_import_defs
     nodes.accept(inner)
@@ -12814,6 +12820,7 @@ end
 # (`../main.iyi` is not `main.iyi`), and an absolute one stops at its root; the loader's file names and these keys
 # then agree, whichever directory the entry is in.
 pub def normalize_path(path : String) : String
+  return path if normal_path?(path)
   parts = [] of String
   absolute = path.starts_with?("/")
   path.split("/").each do |seg|
@@ -12829,6 +12836,23 @@ pub def normalize_path(path : String) : String
   end
   joined = parts.join("/")
   path.starts_with?("/") ? "/#{joined}" : joined
+end
+
+# Whether no segment of a path is empty, `.` or `..`: nearly every path asked about, the loader's own.
+def normal_path?(path : String) : Bool
+  size = path.bytesize
+  first = size > 0 && path.byte_at(0) == 47_u8 ? 1 : 0 # '/'
+  at = first
+  while at <= size
+    if at == size || path.byte_at(at) == 47_u8
+      length = at - first
+      return false if length == 0
+      return false if path.byte_at(first) == 46_u8 && (length == 1 || (length == 2 && path.byte_at(first + 1) == 46_u8)) # '.'
+      first = at + 1
+    end
+    at = at + 1
+  end
+  true
 end
 
 # The directory a file lives in.

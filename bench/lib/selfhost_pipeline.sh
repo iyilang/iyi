@@ -2283,7 +2283,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a block typed at a yield stands in the callee's handler" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    @handler_vars = [] of Hash(String, Type)\n    @handler_writes = [] of Set(String)\n    @handler_inside_ensure = false\n    @handler_inside_defer = false\n' '' -- \
+    $'    @handler_vars = [] of LocalTable\n    @handler_writes = [] of Set(String)\n    @handler_inside_ensure = false\n    @handler_inside_defer = false\n' '' -- \
     closure_run_refusal_check pipeline_yield_handler_scope || status=1
   prove_mutation "a captured block checks its entry types when reused" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -2659,7 +2659,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_bug_mutation_check pipeline_noreturn_operands panic || status=1
   # The loop, tuple and interpolation forms of the same rule (T20Batch): each fixture is built and run as hosted's, and the
   # statements that no other path covers are proved one by one.
-  for noreturn_fixture in pipeline_noreturn_loops pipeline_noreturn_tuples pipeline_noreturn_calls pipeline_noreturn_interp pipeline_noreturn_cut; do
+  for noreturn_fixture in pipeline_noreturn_loops pipeline_noreturn_tuples pipeline_noreturn_calls pipeline_noreturn_interp pipeline_noreturn_cut pipeline_noreturn_literals; do
     if closure_run_check "$WORK/tool$EXE" "$noreturn_fixture" panic; then
       echo "  $noreturn_fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$noreturn_fixture.runcheck.typed.out" | cut -c1-160)"
     else
@@ -2698,11 +2698,11 @@ else
   host_limited "selfhost_pipeline: pipeline_noreturn_operands' run check needs a host that runs the programs it builds"
 fi
 
-# An array or hash literal element that is a call with an argument that never returns (T20Batch; hosted cleanup_transformer.cr
-# transform(Expressions), transform(Assign)): hosted leaves the stores of the literal untyped, so the statement holding it
-# panics with "can't execute ..." before the elements written ahead of it run. The port would run those and raise the
-# argument's own panic, so it refuses both literals by name (18 programs of the NoReturn battery printed the wrong panic).
-# Each mutation drops one refusal: that literal builds.
+# An array or hash literal whose every element is a call with an argument that never returns (T20Batch; hosted
+# cleanup_transformer.cr transform(Expressions), transform(Assign)): hosted leaves the literal untyped, so the statement holding
+# it panics with "can't execute ...". The port would raise the argument's own panic, so it refuses both literals by name (18
+# programs of the NoReturn battery printed the wrong panic). Each mutation drops one refusal: that literal builds. A literal
+# another element or its `of` gives a type runs (pipeline_noreturn_literals, above): the last mutation refuses it.
 NORETURN_LITERAL_REFUSAL="that is a call with a NoReturn argument"
 for literal_fixture in pipeline_noreturn_literal_array pipeline_noreturn_literal_hash; do
   if gate_run "$IYI" build -o "$WORK_NATIVE/$literal_fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$literal_fixture.iyi" > "$WORK/$literal_fixture.hosted" 2>&1; then
@@ -2725,6 +2725,12 @@ prove_mutation "a hash literal entry that is a call with a NoReturn argument is 
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    refuse_noreturn_entry(node, "a hash literal entry")' '    nil' -- \
   refuses_with_mutation_check pipeline_noreturn_literal_hash "$NORETURN_LITERAL_REFUSAL" || status=1
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  prove_mutation "a literal another element gives its type is refused for one call with a NoReturn argument" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    return if made.is_a?(GenericClassInstanceType) && made.as(GenericClassInstanceType).type_args.none? { |arg| arg.is_a?(NoReturnType) }' '    nil' -- \
+    closure_run_refusal_check pipeline_noreturn_literals panic || status=1
+fi
 
 # An interpolation is String whatever its parts, so an element that is one is no such call (pipeline_noreturn_interp, above).
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
@@ -3675,8 +3681,7 @@ else
 fi
 prove_mutation "a declaration a macro's write widened is settled from when the program is typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      found = j if scan.unforeseen || scan.declared.any? { |name| written.includes?(name) }' \
-  '      found = j if scan.declared.any? { |name| written.includes?(name) }' -- \
+  '      settles = scan.unforeseen' '      settles = false' -- \
   builds_mutation_check pipeline_declared_macro_write "$DECLARED_MACRO_UNSEEN" || status=1
 prove_mutation "a declaration a write met only while typing widens is noted for the next typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -6428,7 +6433,7 @@ esac
 case " $private_expand_ok " in *" pipeline_private_default_file "*)
   prove_mutation "two files' private defs of one parameter list share one typing key" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      key = key + "|file=#{file_scope.name}"' '      key = key + "|file"' -- \
+    '      key << "|file=" << file_scope.name' '      key << "|file"' -- \
     private_expand_mutation pipeline_private_default_file || status=1
   ;;
 esac

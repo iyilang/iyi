@@ -123,6 +123,7 @@ pub class ShareReach
   @defer_types : Array(Type)
   @parent : Hash(UInt64, Def?)
   @std_dirs : Hash(String, Bool)
+  @std_files : Hash(String, Bool)
   @indexed : Bool = false
   # The constants some body names other than as the receiver of a read: what a claim on them cannot be proven for.
   @escaped : Set(UInt64)
@@ -141,6 +142,7 @@ pub class ShareReach
     @defer_types = [] of Type
     @parent = Hash(UInt64, Def?).new
     @std_dirs = Hash(String, Bool).new
+    @std_files = Hash(String, Bool).new
     @escaped = Set(UInt64).new
     @readers = Hash(UInt64, Array(Def)).new
   end
@@ -447,13 +449,14 @@ pub class ShareReach
 
   # Hosted ShareReach#std_at?: a file in a directory, or under one, that holds `iyi/prelude.iyi`.
   def std_file?(file : String) : Bool
-    std_dir?(File.dirname(File.expand_path(file)))
+    known = @std_files[file]?
+    return known unless known.nil?
+    @std_files[file] = std_dir?(File.dirname(File.expand_path(file)))
   end
 
   def std_dir?(dir : String) : Bool
-    if known = @std_dirs[dir]?
-      return known
-    end
+    known = @std_dirs[dir]?
+    return known unless known.nil?
     parent = File.dirname(dir)
     answer = File.exists?(File.join(dir, "iyi", "prelude.iyi")) || (parent != dir && std_dir?(parent))
     @std_dirs[dir] = answer

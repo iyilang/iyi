@@ -401,9 +401,8 @@ pub def def_raises?(low : Lowerer, target : Def) : Bool
 end
 
 pub def body_casts?(low : Lowerer, body : ASTNode) : Bool
-  if known = low.body_casts[body.object_id]?
-    return known
-  end
+  known = low.body_casts[body.object_id]?
+  return known unless known.nil?
   scan = CastScan.new(low.analysed)
   body.accept(scan)
   low.body_casts[body.object_id] = scan.found

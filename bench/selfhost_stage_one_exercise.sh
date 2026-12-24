@@ -256,7 +256,7 @@ probe_stage1() {
   # unknown command is refused with exit 1
   run_stage1 definitely_not_a_command > "$out" 2>&1
   [ "$?" -eq 1 ] || ok=0
-  grep -q "unknown command: definitely_not_a_command" "$out" || ok=0
+  grep -qx "iyi: unknown command or missing file: definitely_not_a_command" <(tr -d '\r' < "$out") || ok=0
   if [ "$ok" -eq 1 ]; then
     echo "dispatch"
   else

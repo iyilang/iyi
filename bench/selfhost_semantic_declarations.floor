@@ -42,10 +42,10 @@ src/compiler/codegen/codegen.iyi 258
 src/compiler/collector_growth.iyi 28
 src/compiler/command/build_inputs.iyi 42
 src/compiler/command/daemon.iyi 79
-src/compiler/command/driver.iyi 218
+src/compiler/command/driver.iyi 221
 src/compiler/command/execute.iyi 15
-src/compiler/command/test_runner.iyi 19
 # file shrank: the file holds 80 declarations and every one agrees; this row was 84 while the file held more
+src/compiler/command/test_runner.iyi 23
 src/compiler/compiler.iyi 80
 src/compiler/exception_handlers.iyi 13
 src/compiler/foundation/enums.iyi 12

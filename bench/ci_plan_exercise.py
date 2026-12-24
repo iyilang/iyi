@@ -469,7 +469,8 @@ def fast_port_violations(jobs, bench, sources, make_text=None):
     if make_text is not None:
         # The hosted compiler's prerequisites determine which source tree it reads.
         declarations = {
-            "SOURCES": [(":=", "$(shell find src -name '*.cr') src/VERSION src/IYI_VERSION")],
+            "SOURCES": [(":=", "$(shell find src -name '*.cr') src/VERSION src/IYI_VERSION "
+                               "$(wildcard src/compiler/command/guide/*.md)")],
             "SPEC_SOURCES": [(":=", "$(shell find spec -name '*.cr')")],
             "DEPS": [("=", "$(LLVM_EXT_OBJ)"), ("=", "")],
         }

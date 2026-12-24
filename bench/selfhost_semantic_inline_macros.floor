@@ -44,7 +44,7 @@ src/compiler/command/build_inputs.iyi 33
 src/compiler/command/daemon.iyi 133
 src/compiler/command/daemon.iyi@darwin 141
 src/compiler/command/daemon.iyi@windows 96
-src/compiler/command/driver.iyi 263
+src/compiler/command/driver.iyi 266
 src/compiler/command/execute.iyi 15
 src/compiler/command/test_runner.iyi 24
 # file shrank: the file holds 84 declarations and every one agrees; this row was 85 while the file held more

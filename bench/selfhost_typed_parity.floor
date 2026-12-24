@@ -41,7 +41,7 @@ src/compiler/codegen/codegen.iyi 291
 src/compiler/collector_growth.iyi 34
 src/compiler/command/build_inputs.iyi 45
 src/compiler/command/daemon.iyi 87
-src/compiler/command/driver.iyi 292
+src/compiler/command/driver.iyi 297
 src/compiler/command/execute.iyi 43
 src/compiler/command/test_runner.iyi 32
 # t20-refuse deleted the retries probe by probe: of the 149 matches 14 were in the deleted lines and 3 in lines written anew,

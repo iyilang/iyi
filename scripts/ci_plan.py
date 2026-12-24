@@ -259,6 +259,9 @@ def full_set_passed(sha, token, repository, bookkeeping):
 
 
 def is_doc(path):
+    # The guide's pages are compiled into both compilers, so a change to one is a change to the source.
+    if path.startswith("src/compiler/command/guide/"):
+        return False
     return path.endswith(".md") or path.startswith(("doc/", "editors/"))
 
 

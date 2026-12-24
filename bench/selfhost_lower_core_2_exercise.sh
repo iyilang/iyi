@@ -201,12 +201,12 @@ if struct_receiver_check; then
     "          keep = self_by_pointer?(st) && ((address && !wider) || low.typer.passed_indirectly?(st))" "          keep = false" -- struct_receiver_check || status=1
   prove_mutation "the struct owner of an obj.@x receiver is read as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "  pointer = struct_address(low, read.obj, owner)
-  return pointer if" "  wants = low.needs_value
+  return pointer if block_ended?(low)" "  wants = low.needs_value
   low.needs_value = true
   visit_node(low, read.obj)
   low.needs_value = wants
   pointer = self_argument(low, read.obj, low.last.as(Value), owner)
-  return pointer if" -- struct_receiver_check || status=1
+  return pointer if block_ended?(low)" -- struct_receiver_check || status=1
   prove_mutation "a struct receiver of a call dispatched on its argument is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "      receiver = struct_address(low, receiver_node, runtime_type)" \
     "      receiver = self_argument(low, receiver_node, lower_receiver(low, node), runtime_type)" -- struct_receiver_check || status=1
@@ -328,7 +328,9 @@ prove_mutation "an MSVC target's call to a def that raises is a call, not an inv
 prove_mutation "an MSVC target's call to a fun that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
   'invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real)' 'false' -- cross_core_check lowens_invoke || status=1
 prove_mutation "a call to a target that raises does not mark its caller" "$REPO/src/compiler/lower/helpers.iyi" \
-  '  return if mark == 0' '  return' -- cross_core_check lowcross_defer_invoke || status=1
+  '  return if mark == 0 || !low.marks
+  record_step(' '  return
+  record_step(' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "a cast does not mark its def" "$REPO/src/compiler/lower/helpers.iyi" \
   'low.marks && (target.raises || body_casts?(low, target.body))' 'low.marks && target.raises' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "a call in a proc literal does not mark the def it is written in" "$REPO/src/compiler/lower/proc.iyi" \

@@ -1680,7 +1680,7 @@ ivarinit_flow_at_expected() {
     "super_read:instance variable '@id' of Base must be Int32, not Nil" \
     "super_call_read:instance variable '@id' of Base must be Int32, not Nil" \
     "while_true_break:instance variable '@a' of W must be Int32, not Nil" \
-    "return_order:\`return\` can't leave \`initialize\` before @a, @b are assigned" \
+    "return_order:\`return\` can't leave \`initialize\` before @b, @a are assigned" \
     "struct_conditional:instance variable '@left' of Pair must be Int32, not Nil" \
     "generic_conditional:instance variable '@value' of Box(Int32) must be Int32, not Nil" \
     "return_early:\`return\` can't leave \`initialize\` before @count is assigned"; do

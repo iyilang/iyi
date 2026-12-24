@@ -5785,9 +5785,8 @@ mutate_compiler_source "a parallel unit reaches module state unasked" \
 # Hosted leaves state a claim covers to the claim's own proof.
 mutate_compiler_source "a claim on the state a parallel unit reaches is not read" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      next if named.claim
-' \
-  '' \
+  $'      next if named.claim\n      why =' \
+  '      why =' \
   -- check_port_fn unit_reach_port
 # A guess is the type an alias stands for.
 mutate_compiler_source "an instance variable made through an alias has the alias for its type" \

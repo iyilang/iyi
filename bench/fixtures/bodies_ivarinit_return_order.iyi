@@ -1,6 +1,14 @@
-# The variables a `return` leaves unset are listed in the order hosted declares them: @a is guessed from the first
-# assignment, @b from the parameter assigned after it.
+# The variables a `return` leaves unset are listed in the order hosted declares them: @b, which a module of the class
+# assigns, before @a, the class's own.
+module Named
+  def rename(s : String)
+    @b = s
+  end
+end
+
 class W
+  include Named
+
   def initialize(x : Int32, s : String, flag : Bool)
     if flag
       @a = x

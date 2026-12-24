@@ -7,6 +7,7 @@ import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/numbering::{ValueInts}
 import compiler/ir/builder::{Builder}
+import compiler/ir/opt/analysis::{KeptTables}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/fold::{int_value, canonical}
 import compiler/ir/opt/cfg_simplify::{remove_unreachable, run_cfg_simplify}
@@ -367,6 +368,8 @@ pub def run_switch(mod : Module, fn : Function) : Bool
     remove_unreachable(fn)
     changed = true
   end
-  run_cfg_simplify(mod, fn) if changed
-  changed
+  return false unless changed
+  KeptTables.forget
+  run_cfg_simplify(mod, fn)
+  true
 end

@@ -29,7 +29,7 @@ def signed_value(bits : Int32, value : Int64) : Int64
   value.unsafe_shl(padding).unsafe_shr(padding)
 end
 
-def unsigned_value(bits : Int32, value : Int64) : UInt64
+pub def unsigned_value(bits : Int32, value : Int64) : UInt64
   result = value.unsafe_to_u64
   result &= 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - bits) if bits < 64
   result
@@ -170,27 +170,32 @@ pub def fold_icmp(b : Builder, predicate : Int64, lhs : Value, rhs : Value) : Va
   return nil unless a
   c = int_value(rhs)
   return nil unless c
-  bits = lhs.type.bits
+  result = icmp_holds?(predicate, lhs.type.bits, a, c)
+  return nil if result.nil?
+  b.const_int(b.types.int1, result.as(Bool) ? 1_i64 : 0_i64)
+end
+
+# Whether an integer compare of two constants of `bits` bits holds. nil for a predicate that is none.
+pub def icmp_holds?(predicate : Int64, bits : Int32, a : Int64, c : Int64) : Bool?
   au = unsigned_value(bits, a)
   cu = unsigned_value(bits, c)
-  result = if predicate == IntPredicate::EQ.value.to_i64
-             au == cu
-           elsif predicate == IntPredicate::NE.value.to_i64
-             au != cu
-           elsif predicate == IntPredicate::ULT.value.to_i64
-             au < cu
-           elsif predicate == IntPredicate::ULE.value.to_i64
-             au <= cu
-           elsif predicate == IntPredicate::UGT.value.to_i64
-             au > cu
-           elsif predicate == IntPredicate::UGE.value.to_i64
-             au >= cu
-           elsif predicate == IntPredicate::SLT.value.to_i64 || predicate == IntPredicate::SLE.value.to_i64 || predicate == IntPredicate::SGT.value.to_i64 || predicate == IntPredicate::SGE.value.to_i64
-             signed_compare(predicate, signed_value(bits, a), signed_value(bits, c))
-           else
-             return nil
-           end
-  b.const_int(b.types.int1, result ? 1_i64 : 0_i64)
+  if predicate == IntPredicate::EQ.value.to_i64
+    au == cu
+  elsif predicate == IntPredicate::NE.value.to_i64
+    au != cu
+  elsif predicate == IntPredicate::ULT.value.to_i64
+    au < cu
+  elsif predicate == IntPredicate::ULE.value.to_i64
+    au <= cu
+  elsif predicate == IntPredicate::UGT.value.to_i64
+    au > cu
+  elsif predicate == IntPredicate::UGE.value.to_i64
+    au >= cu
+  elsif predicate == IntPredicate::SLT.value.to_i64 || predicate == IntPredicate::SLE.value.to_i64 || predicate == IntPredicate::SGT.value.to_i64 || predicate == IntPredicate::SGE.value.to_i64
+    signed_compare(predicate, signed_value(bits, a), signed_value(bits, c))
+  else
+    nil
+  end
 end
 
 # A comparison of an unknown integer with a constant that no value passes or every value passes: x < 0 and x >= 0
@@ -272,4 +277,75 @@ pub def fold_cast(b : Builder, op : Op, value : Value, dest : IrType) : Value?
              return nil
            end
   b.const_int(dest, canonical(dest.bits, result))
+end
+
+# How far value_bound follows operands: a chain of masks, shifts and casts is short, and each step is asked again by the
+# next compare.
+BOUND_DEPTH = 6
+
+# The greatest value `v` can have as an unsigned integer of its width, as far as the instructions that make it say: a constant,
+# a mask, a logical shift right, a division or remainder by a constant, an extension, a truncation that drops nothing, the
+# larger arm of a select, a sum that stays in the width. nil when nothing is known.
+pub def value_bound(v : Value, depth : Int32 = 0) : UInt64?
+  return nil unless v.is_a?(Inst) && v.type.int? && v.type.bits <= 64 && depth <= BOUND_DEPTH
+  inst = v.as(Inst)
+  bits = v.type.bits
+  all = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - bits)
+  case inst.op
+  when Op::ConstInt
+    unsigned_value(bits, inst.aux_int)
+  when Op::And
+    a = value_bound(inst.args[0], depth + 1)
+    b = value_bound(inst.args[1], depth + 1)
+    return b if a.nil?
+    return a if b.nil?
+    a.as(UInt64) < b.as(UInt64) ? a : b
+  when Op::LShr
+    k = int_value(inst.args[1])
+    return nil if k.nil? || k.as(Int64) < 0_i64 || k.as(Int64) >= bits.to_i64
+    a = value_bound(inst.args[0], depth + 1)
+    return nil if a.nil? && k.as(Int64) == 0_i64
+    (a.nil? ? all : a.as(UInt64)).unsafe_shr(k.as(Int64).to_i32) # lshr-bound
+  when Op::UDiv, Op::URem
+    c = int_value(inst.args[1])
+    return nil if c.nil?
+    divisor = unsigned_value(bits, c.as(Int64))
+    return nil if divisor == 0_u64
+    return divisor &- 1_u64 if inst.op == Op::URem # urem-bound
+    a = value_bound(inst.args[0], depth + 1)
+    (a.nil? ? all : a.as(UInt64)).unsafe_div(divisor)
+  when Op::ZExt
+    from = inst.args[0].type
+    return nil unless from.int? && from.bits < bits
+    a = value_bound(inst.args[0], depth + 1)
+    a.nil? ? 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - from.bits) : a
+  when Op::SExt
+    from = inst.args[0].type
+    return nil unless from.int? && from.bits < bits
+    a = value_bound(inst.args[0], depth + 1)
+    return nil if a.nil? || a.as(UInt64).unsafe_shr(from.bits - 1) != 0_u64 # sext-bound: the sign is clear
+    a
+  when Op::Trunc
+    a = value_bound(inst.args[0], depth + 1)
+    a.nil? || a.as(UInt64) > all ? nil : a
+  when Op::Select
+    a = value_bound(inst.args[1], depth + 1)
+    b = value_bound(inst.args[2], depth + 1)
+    return nil if a.nil? || b.nil?
+    a.as(UInt64) > b.as(UInt64) ? a : b
+  when Op::Add
+    a = value_bound(inst.args[0], depth + 1)
+    return nil if a.nil?
+    b = value_bound(inst.args[1], depth + 1)
+    return nil if b.nil? || a.as(UInt64) > all &- b.as(UInt64) # add-bound: the sum does not wrap
+    a.as(UInt64) &+ b.as(UInt64)
+  else
+    nil
+  end
+end
+
+# Whether `v` is not negative as a signed integer of its width.
+pub def not_negative?(v : Value) : Bool
+  limit = value_bound(v)
+  !limit.nil? && limit.as(UInt64).unsafe_shr(v.type.bits - 1) == 0_u64
 end

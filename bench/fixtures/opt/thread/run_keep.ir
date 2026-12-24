@@ -1,0 +1,58 @@
+; iyi-ir 1
+source_filename = "thread-run_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The sum is read where both sides meet again.
+define external i32 @read_behind(ptr %p, i1 %in) {
+entry:
+  br i1 %in, label %plain, label %wraps
+plain:
+  br label %join
+wraps:
+  br label %join
+join:
+  %x = phi i32 [ 4, label %plain ], [ 5, label %wraps ]
+  %s = intrinsic llvm.sadd.with.overflow.i32(i32 %x, i32 1)
+  %y = extractvalue { i32, i1 } %s, 0
+  %o = extractvalue { i32, i1 } %s, 1
+  br i1 %o, label %bad, label %fine
+fine:
+  br i1 %in, label %back, label %back_wrapped
+back:
+  store i32 1, ptr %p, align 4
+  br label %end
+back_wrapped:
+  store i32 2, ptr %p, align 4
+  br label %end
+end:
+  ret i32 %y
+bad:
+  unreachable
+}
+
+; The head of a loop, whose flag each way in knows: the loop keeps its head.
+define external i32 @head_of_loop(i1 %c, i32 %n, ptr %p) {
+entry:
+  br i1 %c, label %a, label %b
+a:
+  store i32 1, ptr %p, align 4
+  br label %head
+b:
+  store i32 2, ptr %p, align 4
+  br label %head
+head:
+  %i = phi i32 [ 0, label %a ], [ 5, label %b ], [ %j, label %body ]
+  %v = load i32, ptr %p, align 4
+  %odd = trunc i32 %v to i1
+  br i1 %odd, label %asks, label %end
+asks:
+  br i1 %c, label %body, label %out
+body:
+  %j = add i32 %i, %v
+  %more = icmp slt i32 %j, %n
+  br i1 %more, label %head, label %end
+out:
+  ret i32 %i
+end:
+  ret i32 7
+}

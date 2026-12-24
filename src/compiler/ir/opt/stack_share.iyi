@@ -14,6 +14,9 @@ module compiler/ir/opt/stack_share
 # it before anything reads it) and where an earlier access can have run (forward: before the first one its contents
 # are undefined). A write to one alloca while another is live makes the two interfere. Allocas that do not interfere
 # are put in one slot, the largest first, so a slot never grows.
+#
+# A copy of all of one alloca into another leaves both with the same contents, so it is no write that parts them: only a later
+# write to one while the other is live does. Two such allocas go in one slot before any others do, and the copy goes away.
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
@@ -21,7 +24,8 @@ import compiler/ir/inst::{Op, Inst, Block, GepAux, MemAux, IntrinsicAux, Orderin
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
-import compiler/ir/opt/analysis::{Cfg}
+import compiler/ir/rows::{refill}
+import compiler/ir/opt/analysis::{Cfg, KeptTables}
 import compiler/ir/opt/effects::{returns_twice_call?}
 import compiler/ir/opt/escape::{SizeTable, size_value, gep_index}
 
@@ -51,15 +55,17 @@ class SlotAddress
   end
 end
 
-# One instruction's use of a slot: the bytes [low, high) it reads or writes, or low -1 when they are not known.
+# One instruction's use of a slot: the bytes [low, high) it reads or writes, or low -1 when they are not known. `source` is the slot
+# whose front a write copies over all of this one, or -1.
 struct SlotAccess
   getter at : Int32
   getter slot : Int32
   getter write : Bool
   getter low : Int64
   getter high : Int64
+  getter source : Int32
 
-  def initialize(@at : Int32, @slot : Int32, @write : Bool, @low : Int64, @high : Int64)
+  def initialize(@at : Int32, @slot : Int32, @write : Bool, @low : Int64, @high : Int64, @source : Int32)
   end
 end
 
@@ -105,11 +111,12 @@ class StackShare
     @addresses = Hash(Value, SlotAddress).new
     @accesses = [] of Array(SlotAccess)
     @rivals = [] of Array(UInt64)
+    @twins = [] of {Int32, Int32}
   end
 
   def run : Bool
     return false unless collect
-    cfg = Cfg.new(@fn)
+    cfg = KeptTables.cfg(@fn)
     return false if cfg.rpo.size != cfg.size # an unreachable block's uses are not in the order below
     follow_addresses(cfg)
     cfg.size.times do |b|
@@ -172,13 +179,13 @@ class StackShare
     end
   end
 
-  private def note(b : Int32, at : Int32, address : SlotAddress, write : Bool, bytes : Int64?) : Nil
+  private def note(b : Int32, at : Int32, address : SlotAddress, write : Bool, bytes : Int64?, source : Int32 = -1) : Nil
     low = address.offset
     address.slots.each do |slot|
       if low < 0_i64 || bytes.nil? || bytes > @slots[slot].size - low
-        @accesses[b] << SlotAccess.new(at, slot, write, -1_i64, -1_i64)
+        @accesses[b] << SlotAccess.new(at, slot, write, -1_i64, -1_i64, -1)
       else
-        @accesses[b] << SlotAccess.new(at, slot, write, low, low + bytes)
+        @accesses[b] << SlotAccess.new(at, slot, write, low, low + bytes, source)
       end
     end
   end
@@ -239,11 +246,20 @@ class StackShare
       true
     when IntrinsicId::Memcpy, IntrinsicId::Memmove
       return false unless k < 2
-      note(b, at, address, k == 0, size) # the source after the destination: backward, it is live at the write
+      source = k == 0 ? copied_from(address, @addresses[inst.args[1]]?, size) : -1
+      @twins << {address.slots[0], source} if source >= 0
+      note(b, at, address, k == 0, size, source) # the source after the destination: backward, it is live at the write
       true
     else
       false
     end
+  end
+
+  # The slot a copy of `size` bytes fills all of `to` from the front of, or -1.
+  private def copied_from(to : SlotAddress, from : SlotAddress?, size : Int64?) : Int32
+    return -1 if from.nil? || size.nil? || to.slots.size != 1 || from.slots.size != 1 || to.slots[0] == from.slots[0]
+    return -1 unless to.offset == 0_i64 && from.offset == 0_i64 && size == @slots[to.slots[0]].size && size <= @slots[from.slots[0]].size # stack-share-twin
+    from.slots[0]
   end
 
   # The byte offset a getelementptr adds, or -1 when an index is not constant or it leaves the front of the slot.
@@ -372,11 +388,13 @@ class StackShare
         end
         if access.write
           row = @rivals[access.slot]
+          parted = access.source >= 0 && !set?(row, access.source) # stack-share-twin-kept
           w = 0
           while w < words
             row[w] = row[w] | (live[w] & seen[w])
             w = w + 1
           end
+          drop(row, access.source) if parted
           drop(live, access.slot) if whole
         else
           put(live, access.slot)
@@ -424,7 +442,7 @@ class StackShare
     moved = Hash(Value, Value).new
     aligns = [] of Int64
     order.each do |slot|
-      group = 0
+      group = twin_group(slot, leaders, members, crowds)
       while group < leaders.size
         break unless set?(crowds[group], slot) || meets?(@rivals[slot], members[group]) # stack-share-rivals
         group = group + 1
@@ -450,6 +468,18 @@ class StackShare
     true
   end
 
+  # The group a copy of all of this slot is to or from, when it is in one whose members it does not interfere with; the first otherwise.
+  private def twin_group(slot : Int32, leaders : Array(Int32), members : Array(Array(UInt64)), crowds : Array(Array(UInt64))) : Int32
+    @twins.each do |pair|
+      other = pair[0] == slot ? pair[1] : (pair[1] == slot ? pair[0] : -1)
+      next if other < 0
+      members.each_with_index do |member, group|
+        return group if set?(member, other) && !set?(crowds[group], slot) && !meets?(@rivals[slot], member)
+      end
+    end
+    0
+  end
+
   private def meets?(a : Array(UInt64), b : Array(UInt64)) : Bool
     w = 0
     while w < a.size
@@ -473,7 +503,7 @@ class StackShare
       if b == 0
         body = front
         block.insts.each { |inst| body << inst unless kept.has_key?(inst) || moved.has_key?(inst) }
-        block.insts[0, block.insts.size] = body
+        refill(block.insts, body)
       end
       block.insts.each do |inst|
         k = 0
@@ -483,8 +513,18 @@ class StackShare
           k = k + 1
         end
       end
+      if block.insts.any? { |inst| copy_onto_itself?(inst) }
+        left = block.insts.reject { |inst| copy_onto_itself?(inst) }
+        refill(block.insts, left)
+      end
     end
   end
+end
+
+def copy_onto_itself?(inst : Inst) : Bool
+  return false unless inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && inst.args.size == 4 && inst.args[0] == inst.args[1]
+  id = inst.aux.as(IntrinsicAux).id
+  (id == IntrinsicId::Memcpy || id == IntrinsicId::Memmove) && gep_index(inst.args[3]) == 0_i64
 end
 
 pub def run_stack_share(mod : Module, fn : Function) : Bool

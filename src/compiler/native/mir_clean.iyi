@@ -1,7 +1,7 @@
 module compiler/native/mir_clean
 
 import compiler/native/mir::{MFunction, MInst, OperandKind, Role}
-import compiler/native/rows::{bool_row, int_row}
+import compiler/ir/rows::{bool_row, int_row}
 import compiler/native/target::{is_role?, invert_branch, block_branch?, table_branch?}
 import std/env::{ENV}
 
@@ -140,11 +140,24 @@ def branch_targets(fn : MFunction) : Array(Bool)
   named
 end
 
+# A branch to a block that holds one jump goes where that jump goes. One to the next block falls into it.
+def thread_jumps(fn : MFunction) : Nil
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next unless block_branch?(fn.isa, inst) && inst.target >= 0 && inst.target != block.index + 1
+      over = fn.blocks[inst.target]
+      next unless over.insts.size == 1 && is_role?(fn.isa, over.insts[0], Role::Branch) && over.funclet == block.funclet && over.eh_succs.empty? && over.insts[0].target != block.index
+      inst.target = over.insts[0].target # thread-jump
+    end
+  end
+end
+
 # The next block is already adjacent after frame layout, so its unconditional branch is redundant. A conditional
 # branch over a block that holds one jump, to the block after it, goes to that jump's destination under the opposite
 # condition: the jump block is then empty and the code falls through it.
 pub def elide_fallthrough(fn : MFunction) : Int32
   return 0 unless mir_clean_enabled?
+  thread_jumps(fn) if fn.eh.nil?
   removed = 0
   b = 0
   while b + 1 < fn.blocks.size
@@ -184,6 +197,24 @@ pub def elide_fallthrough(fn : MFunction) : Int32
           over.insts.pop
           removed = removed + 1
         end
+      end
+    end
+    b = b + 1
+  end
+  # A jump over blocks that have become empty falls through them.
+  b = 0
+  while b + 2 < fn.blocks.size
+    block = fn.blocks[b]
+    n = block.insts.size
+    if n > 0 && is_role?(fn.isa, block.insts[n - 1], Role::Branch)
+      t = block.insts[n - 1].target
+      next_block = b + 1
+      while next_block < t && fn.blocks[next_block].insts.empty?
+        next_block = next_block + 1
+      end
+      if t > b && next_block == t # jump-over-empty
+        block.insts.pop
+        removed = removed + 1
       end
     end
     b = b + 1

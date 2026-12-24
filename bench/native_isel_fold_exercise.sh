@@ -282,7 +282,7 @@ expect("leaf", "plain_leaf", [op("Ret")], [op("StpFpLr"), op("MovFp"), op("LdpFp
 expect("leaf", "slot_leaf", [op("StpFpLr"), op("LdrFrame"), op("StrFrame"), op("LdpFpLr")])
 expect("leaf", "stack_arg", [op("StpFpLr"), r"Ldr/64 .*x29", op("LdpFpLr")])
 expect("leaf", "asm_leaf", [op("StpFpLr"), op("InlineAsm"), op("LdpFpLr")])
-expect("leaf", "saved_leaf", [op("StpFpLr"), op("SpStore"), op("SpLoad"), op("LdpFpLr")])
+expect("leaf", "saved_leaf", [op("StpFpLr"), op("Stp"), op("Ldp"), op("LdpFpLr")])
 expect("leaf", "nonleaf", [op("StpFpLr"), op("Bl"), op("LdpFpLr")])
 # Darwin's `__iyi_main` and initializers keep hosted's frame: the record is saved and x29 is not pointed at it (std/debug's
 # backtrace has no `__iyi_program` and no `__iyi_main` under an initializer).

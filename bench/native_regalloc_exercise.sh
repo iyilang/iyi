@@ -772,7 +772,7 @@ if not text.startswith("function pick\n"):
     print("invalid MIR for coalescing")
     sys.exit(2)
 identity = re.search(r"^  (?:Mov|FMov)/64f? (x\d+|d\d+), \1$", text, re.M)
-shared = re.search(r"^  AddImm/64 (x\d+), \1 #imm=1$", text, re.M)
+shared = re.search(r"^  AddImm/64 (x\d+), \1 #imm=5$", text, re.M)
 then = re.search(r"^block 1 then\n(.*?)(?=^block )", text, re.M | re.S)
 join = re.search(r"^block 3 join\n(.*)", text, re.M | re.S)
 if then is None or join is None:
@@ -799,8 +799,8 @@ check_copy_hint() {
     echo "copy hint fixture could not run"
     return 2
   fi
-  if [ "$line" != 4 ]; then
-    echo "copy preference did not coalesce the links the rounds of coalescing leave: $line instructions remain, 4 expected"
+  if [ "$line" != 11 ]; then
+    echo "copy preference did not coalesce the links the rounds of coalescing leave: $line instructions remain, 11 expected"
     return 1
   fi
   echo "copy preference: the links left after the rounds of coalescing share their source's register"
@@ -938,6 +938,27 @@ else
   cat "$WORK/scratch_free.pristine.log"
 fi
 
+# A 16-byte value has a register ahead of every other one, and a slot and accesses of 16 bytes where it has none.
+check_wide_spill() {
+  local ignored=$1 exe="$WORK/wide-spill-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/wide_spill.iyi")" >"$WORK/wide-spill.log" 2>&1; then
+    cat "$WORK/wide-spill.log"
+    return 2
+  fi
+  line="$(IYI_NATIVE_REGALLOC=linear "$exe" 2>&1) | $(IYI_NATIVE_REGALLOC=pin "$exe" 2>&1)"
+  if [ "$line" != "homes 3 slots 0 narrow 0 whole 0; homes 3 slots 0 narrow 0 whole 0 | homes 0 slots 48 narrow 0 whole 4; homes 0 slots 48 narrow 0 whole 4" ]; then
+    echo "a 16-byte value was spilled for a narrower one, or half of one was: $line"
+    return 1
+  fi
+  echo "16-byte values: a register before every other value, and slots and accesses of 16 bytes without one"
+}
+if ! check_wide_spill "$DRV" >"$WORK/wide_spill.pristine.log" 2>&1; then
+  cat "$WORK/wide_spill.pristine.log"
+  fail "wide spill fixture"
+else
+  cat "$WORK/wide_spill.pristine.log"
+fi
+
 # A store of a register to a spill slot is no store when the register was loaded from the slot or stored to it and neither
 # has changed since.
 check_spill_store_redundant() {
@@ -947,7 +968,7 @@ check_spill_store_redundant() {
     return 2
   fi
   line=$("$exe" 2>&1)
-  if [ "$line" != "aarch64 0 1 1 1 1 2 0 1 1 amd64 0 1 1 1 1 2 0 1 1" ]; then
+  if [ "$line" != "aarch64 0 1 1 1 1 2 0 1 1 0 1 amd64 0 1 1 1 1 2 0 1 1 0 1" ]; then
     echo "a spill store was dropped that stores something new, or one that stores what the slot holds was kept: $line"
     return 1
   fi
@@ -961,7 +982,8 @@ else
 fi
 
 # A value that lives across a call only a branch can skip is kept in a caller-saved register and saved around the call, so
-# the function saves no callee-saved register; across a call every run makes, or one in a loop, it takes a callee-saved one.
+# the function saves no callee-saved register; across a call every run makes, or one in a loop every run enters, it takes a
+# callee-saved one. A loop a branch skips takes one where saving that is the cheaper of the two.
 check_cold_cross() {
   local ignored=$1 exe="$WORK/cold-cross-$RANDOM$EXE" line
   if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cold_cross.iyi")" >"$WORK/cold-cross.log" 2>&1; then
@@ -969,7 +991,7 @@ check_cold_cross() {
     return 2
   fi
   line=$("$exe" 2>&1)
-  if [ "$line" != "aarch64 0 saved 1 none 1 none amd64 0 saved 1 none 1 none" ]; then
+  if [ "$line" != "aarch64 0 saved 1 none 1 none 1 none amd64 0 saved 1 none 0 saved 1 none" ]; then
     echo "a call behind a branch did not leave the callee-saved registers alone, or a call every run makes did not use one: $line"
     return 1
   fi
@@ -980,6 +1002,32 @@ if ! check_cold_cross "$DRV" >"$WORK/cold_cross.pristine.log" 2>&1; then
   fail "cold crossing fixture"
 else
   cat "$WORK/cold_cross.pristine.log"
+fi
+
+# Random functions, allocated and walked: every read finds in its register the write its value holds.
+check_allocation_walk() {
+  local ignored=$1 exe="$WORK/allocation-walk-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/allocation_walk.iyi")" >"$WORK/allocation-walk.log" 2>&1; then
+    cat "$WORK/allocation-walk.log"
+    return 2
+  fi
+  if ! line=$("$exe" 2>&1); then
+    printf '%s\n' "$line" | head -n 3
+    echo "the allocation of a random function did not finish"
+    return 1
+  fi
+  printf '%s\n' "$line" | head -n 4
+  case "$line" in
+    "reads 6303338 wrong 0"*) echo "allocation walk: 2003 random functions keep every value, on aarch64 and amd64" ;;
+    *" wrong 0"*) echo "the walk is not the one this gate knows"; return 2 ;;
+    *) return 1 ;;
+  esac
+}
+if ! check_allocation_walk "$DRV" >"$WORK/allocation_walk.pristine.log" 2>&1; then
+  cat "$WORK/allocation_walk.pristine.log"
+  fail "allocation walk fixture"
+else
+  cat "$WORK/allocation_walk.pristine.log"
 fi
 
 # A copy between two spilled values moves nothing when they share a slot and is a load and a store when they do not.
@@ -1024,6 +1072,62 @@ if ! check_peephole_call_clobber "$DRV" >"$WORK/peephole_call_clobber.pristine.l
   fail "peephole call clobber fixture"
 else
   cat "$WORK/peephole_call_clobber.pristine.log"
+fi
+
+# An update of a value in memory by one instruction is as wide as the memory, or nothing asks for more than its low half, and
+# nothing else touches the value meanwhile.
+check_memory_update() {
+  local ignored=$1 exe="$WORK/memory-update-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/memory_update.iyi")" >"$WORK/memory-update.log" 2>&1; then
+    cat "$WORK/memory-update.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != $'4 2 4 2\n1 1 1 3 3' ]; then
+    echo "updates in memory: got $line, expected 4 2 4 2 and 1 1 1 3 3"
+    return 1
+  fi
+  echo "peephole: an update in memory does what the instructions it stands for did"
+}
+if ! check_memory_update "$DRV"; then
+  fail "memory update fixture"
+fi
+
+# `test $mask, r` is as short as the mask allows, and no shorter: its sign flag is the wide value's.
+check_mask_width() {
+  local ignored=$1 exe="$WORK/mask-width-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/mask_width.iyi")" >"$WORK/mask-width.log" 2>&1; then
+    cat "$WORK/mask-width.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "1 1 4 4 4 4w 4w 4w" ]; then
+    echo "masks: got $line, expected 1 1 4 4 4 4w 4w 4w"
+    return 1
+  fi
+  echo "encoder: a mask is tested at the narrowest width that keeps its flags"
+}
+if ! check_mask_width "$DRV"; then
+  fail "mask width fixture"
+fi
+
+# A constant stored through an address, and a register whose first write is in a loop: functions built by hand, since whether a
+# program leaves either to these passes changes with every rule before them.
+check_placed() {
+  local ignored=$1 exe="$WORK/placed-$RANDOM$EXE" line
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/placed.iyi")" >"$WORK/placed.log" 2>&1; then
+    cat "$WORK/placed.log"
+    return 2
+  fi
+  line=$("$exe" 2>&1)
+  if [ "$line" != "1:32:-7:2 1:32:-7:1 1 0" ]; then
+    echo "addresses and saves: got $line, expected 1:32:-7:2 1:32:-7:1 1 0"
+    return 1
+  fi
+  echo "peephole: a stored constant keeps both distances; frame: a save is not placed in a loop"
+}
+if ! check_placed "$DRV"; then
+  fail "stored constant and save placement fixture"
 fi
 
 # The fall-through edge keeps v live through carry. The selector ends every block it emits for a reachable IR block
@@ -1369,6 +1473,22 @@ print("spill weights: hot and inner-loop values stay in registers")
 PY
 }
 
+check_reload_carried() {
+  local ignored=$1 exe="$WORK/reload-carried-$RANDOM$EXE" values
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/reload_carried.iyi")" >"$WORK/reload-carried.log" 2>&1; then
+    cat "$WORK/reload-carried.log"
+    return 2
+  fi
+  if ! values=$("$exe"); then
+    echo "carried reload fixture could not run"
+    return 2
+  fi
+  if [ "$values" != '0 1 1 2' ]; then
+    echo "carried reloads: got $values, expected 0 1 1 2"
+    return 1
+  fi
+}
+
 check_reload_reuse() {
   local ignored=$1 exe="$WORK/reload-reuse-$RANDOM$EXE" values
   if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/reload_reuse.iyi")" >"$WORK/reload-reuse.log" 2>&1; then
@@ -1386,7 +1506,7 @@ try:
 except ValueError:
     print("invalid reload reuse fixture output")
     sys.exit(2)
-if (gpr_loads, fpr_loads, copies_loads, reset_loads, asm_loads) != (3, 3, 2, 1, 4) or defined != used:
+if (gpr_loads, fpr_loads, copies_loads, reset_loads, asm_loads) != (2, 2, 2, 1, 4) or defined != used:
     print("reload reuse or invalidation is incorrect")
     sys.exit(1)
 print("reload reuse: GPR and FPR caches respect redefinitions and clobbers")
@@ -1850,6 +1970,26 @@ prove_mutation "floating load: flag typed memory values as possible pointers" \
   src/compiler/native/target.iyi check_typed_float_load \
   '    return true if op == MOp::Ldr || op == MOp::LdrFrame # typed-fpr-load' \
   '    return false if op == MOp::Ldr || op == MOp::LdrFrame # typed-fpr-load'
+prove_mutation "reload carried: no block takes what the one before it holds" \
+  src/compiler/native/regalloc_linear.iyi check_reload_carried \
+  'from[b] >= 0 && from[b] < b ? held[from[b]].dup : int_row(64, -1), scratch, fp_scratch) # reload-carried' \
+  'int_row(64, -1), scratch, fp_scratch) # reload-carried'
+prove_mutation "reload carried: a value read behind the first branch is held on that branch's way too" \
+  src/compiler/native/regalloc_linear.iyi check_reload_carried \
+  '    cache.each_with_index { |v, r| cache[r] = -1 if out[r] != v } # reload-every-way' \
+  '    cache.each_with_index { |v, r| cache[r] = v if out[r] != v } # reload-every-way'
+prove_mutation "reload carried: a register is kept for a value the reader takes from the frame" \
+  src/compiler/native/regalloc_linear.iyi check_reload_carried \
+  'if reader && reads_frame?(fn.isa, reader, v) # reload-frame-operand' \
+  'if reader && false # reload-frame-operand'
+prove_mutation "reload carried: a block entered from two takes what the last of them holds" \
+  src/compiler/native/regalloc_linear.iyi check_reload_reuse \
+  'entered[s] == 1 ? b : -1 # reload-sole-way' \
+  'b # reload-sole-way'
+prove_mutation "reload carried: a register keeps the old value of a copy that shares its source's slot" \
+  src/compiler/native/regalloc_linear.iyi check_reload_carried \
+  '          cache.each_with_index { |v, r| cache[r] = -1 if v == d.reg } if same_slot && d.reg != s.reg # shared-slot-forgets' \
+  '          nil # shared-slot-forgets'
 prove_mutation "reload reuse: retain GPR scratch across inline asm" \
   src/compiler/native/regalloc_linear.iyi check_reload_reuse \
   '      gprs.each { |r| cache[r] = -1 } # asm-clears-scratch-cache' \
@@ -1870,18 +2010,6 @@ prove_mutation "spill: a definition that nothing reads keeps its spill store" \
   src/compiler/native/regalloc_linear.iyi check_dead_spills \
   '  drop_dead_spill_stores(fn)' \
   '  nil'
-prove_mutation "reload reuse: retain scratch cache across blocks" \
-  src/compiler/native/regalloc_linear.iyi check_reload_reuse \
-  '  fn.blocks.each do |block|
-    rewrite_block(fn, block)' \
-  '  cache = int_row(64, -1)
-  fn.blocks.each do |block|
-    rewrite_block(fn, block, cache)' \
-  'def rewrite_block(fn : MFunction, block : MBlock) : Nil' \
-  'def rewrite_block(fn : MFunction, block : MBlock, cache : Array(Int32)) : Nil' \
-  '  cache = int_row(64, -1)
-  gprs = first_of(scratch_gprs, fn.spill_count)' \
-  '  gprs = first_of(scratch_gprs, fn.spill_count)'
 prove_mutation "floating-point frame: remove one matched d9 save and restore" \
   src/compiler/native/frame.iyi check_fpr_frame \
   '  offset = round_up(f.outgoing_bytes, 8_i64)' \
@@ -1938,10 +2066,10 @@ prove_mutation "reload reuse: discard unrelated cached values after a redefiniti
   src/compiler/native/regalloc_linear.iyi check_reload_reuse \
   '          cache[r] = -1 if r != reg && cache[r] == v' \
   '          cache[r] = -1 if r != reg'
-prove_mutation "spill weights: evict by furthest end instead of weight" \
+prove_mutation "spill weights: the values take registers in the order they were made" \
   src/compiler/native/regalloc_linear.iyi check_spill_weights \
-  '      cheaper = @weights[a] < @weights[iv] || (@weights[a] == @weights[iv] && @ends[a] > @ends[iv])' \
-  '      cheaper = @ends[a] > @ends[iv]'
+  '        keys[v] = density(v)' \
+  '        keys[v] = 0_i64'
 prove_mutation "spill weights: discard nesting depth" \
   src/compiler/native/regalloc_linear.iyi check_spill_weights \
   '    depth[v] = (owner[v] >= 0 ? depth[owner[v]] : 0) + (header[v] ? 1 : 0)' \
@@ -1950,18 +2078,67 @@ prove_mutation "spill weights: mistake irreducible edges for natural backedges" 
   src/compiler/native/regalloc_linear.iyi check_spill_weights \
   '      if dfs_ancestor?(number, last, s, b) && dfs_ancestor?(dom[0], dom[1], s, b)' \
   '      if dfs_ancestor?(number, last, s, b)'
+prove_mutation "assignment: a register is given to two values that are live together" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '      return false if span_taken?(row, @seg_lo[k], @seg_hi[k])' \
+  '      nil'
+prove_mutation "eviction: a value takes a register an instruction wants for itself meanwhile" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '      next unless free_in?(@fixed[reg], v) # evict-fixed' \
+  '      nil # evict-fixed'
+prove_mutation "eviction: a holder of the register that lives at the same time stays in it" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '      @homes[u] = -1
+      @saver[u] = false' \
+  '      @saver[u] = false'
+prove_mutation "loop reload: a value the loop writes is read from the register loaded ahead of it" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '    return false if @writers[v].any? { |b| inside?(b, h) } # loop-value-unwritten' \
+  '    nil # loop-value-unwritten'
+prove_mutation "loop reload: a register another value has in part of the loop is taken all through it" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '      return p + 1 if (word >> 63) != 0_u64 # loop-register-free' \
+  '      return s if (word >> 63) != 0_u64 # loop-register-free'
+prove_mutation "loop reload: a register another value has at the end of a block is taken" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '        return limit if spans[k + 1] == @scan.block_last[b] && (from > spans[k + 1] || from > first_branch(b)) # loop-register-at-end' \
+  '        nil # loop-register-at-end'
+prove_mutation "loop reload: the value is loaded again after the first branch of a block" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '(from > spans[k + 1] || from > first_branch(b)) # loop-register-at-end' \
+  'from > spans[k + 1] # loop-register-at-end'
+prove_mutation "loop reload: a register another value has at the end of a block without a branch is taken" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '(from > spans[k + 1] || from > first_branch(b)) # loop-register-at-end' \
+  'from > first_branch(b) # loop-register-at-end'
+prove_mutation "loop reload: the value is not loaded again after a call" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '        next unless @block_at[c] == b && c >= i && member?(instruction(c).clobbers, r) # loop-reload-after-call' \
+  '        next unless false # loop-reload-after-call'
+prove_mutation "loop reload: the value is not loaded again after another had its register" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  'if from > spans[k] && from <= spans[k + 1] # loop-reload-after-use' \
+  'if false # loop-reload-after-use'
+prove_mutation "loop reload: the block ahead of the loop may go elsewhere" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '      if found >= 0 || @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone' \
+  '      if found >= 0 # loop-entry-alone'
+prove_mutation "loop reload: the load is in one of the blocks that enter the loop" \
+  src/compiler/native/regalloc_linear.iyi check_allocation_walk \
+  '      if found >= 0 || @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone' \
+  '      if @scan.succs[b].size != 1 || !leaves_at_end?(b) # loop-entry-alone'
 prove_mutation "linear: liveness drops the fall-through successor" \
   src/compiler/native/regalloc_linear.iyi check_fallthrough_liveness \
   '  if falls && b + 1 < fn.blocks.size' \
   '  if false && falls && b + 1 < fn.blocks.size'
 prove_mutation "intervals: a value live into a block laid out before its definition starts at the block's end" \
   src/compiler/native/regalloc_linear.iyi check_live_row_bits \
-  '        extend_row(@live_in[b], @block_first[b])' \
+  '        close_segment(v, first, open_end[v])' \
   '        nil'
 prove_mutation "intervals: the row walk drops bit 63 of every word" \
   src/compiler/native/regalloc_linear.iyi check_live_row_bits \
-  '      bits = row[w]' \
-  '      bits = row[w] & 9223372036854775807_u64'
+  '      word = row[w]' \
+  '      word = row[w] & 9223372036854775807_u64'
 prove_mutation "linear slots: keep uses live through every definition (more spills than the table allows)" \
   src/compiler/native/regalloc_linear.iyi check_slot_mutant \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \
@@ -2006,8 +2183,8 @@ prove_mutation "floating-point frame: omit callee-saved FPR restores" \
         i = i + 1'
 prove_mutation "coalescing: ignore virtual-register copy hints" \
   src/compiler/native/regalloc_linear.iyi check_copy_hint \
-  '    preferred = @homes[other] if other >= 0 && @homes[other] >= 0' \
-  '    preferred = -1 if other >= 0 && @homes[other] >= 0'
+  '      reg = @hint_is_reg[k] ? @hint_to[k] : @homes[@hint_to[k]]' \
+  '      reg = @hint_is_reg[k] ? @hint_to[k] : -1'
 prove_mutation "coalescing: merge a general value with a floating-point one" \
   src/compiler/native/regalloc_linear.iyi check_copy_class \
   '      next unless fn.vreg_classes[d] == fn.vreg_classes[s] # a copy within one register file, floating-point ones too' \
@@ -2041,6 +2218,26 @@ prove_mutation "redundant spill stores: a load of another slot keeps the registe
   src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
   '          forget_registers(holders, held, bit) if (known & bit) != 0_u64
 ' ''
+prove_mutation "16-byte values: a spill slot of 8 bytes" \
+  src/compiler/native/regalloc_linear.iyi check_wide_spill \
+  '  fn.vreg_wide[v] ? 16_i64 : 8_i64 # wide-spill-slot' \
+  '  8_i64 # wide-spill-slot'
+prove_mutation "16-byte values: a spill moves the low half" \
+  src/compiler/native/regalloc_linear.iyi check_wide_spill \
+  '  m.size = fn.vreg_wide[v] ? 128 : 64 # wide-spill-access' \
+  '  m.size = 64 # wide-spill-access'
+prove_mutation "16-byte values: placed among the others by their weight" \
+  src/compiler/native/regalloc_linear.iyi check_wide_spill \
+  '    return 9223372036854775807_i64 if @fn.vreg_wide[v]' \
+  '    nil'
+prove_mutation "redundant spill stores: a copy of a register does not hold its slots" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  '          held.each { |s| holders[s] = holders[s] | bit if (holders[s] & from) != 0_u64 } # copy-holds-slot' \
+  '          nil # copy-holds-slot'
+prove_mutation "redundant spill stores: a register that takes a copy holds its old slots too" \
+  src/compiler/native/regalloc_linear.iyi check_spill_store_redundant \
+  '          forget_registers(holders, held, bit) if (known & bit) != 0_u64                  # copy-forgets-slots' \
+  '          nil # copy-forgets-slots'
 prove_mutation "scratch registers: a function that spills nothing never gets them" \
   src/compiler/native/regalloc_linear.iyi check_scratch_free \
   '  if fn.isa == isa_amd64 && !names_scratch?(fn)' \
@@ -2059,8 +2256,8 @@ prove_mutation "cold crossing: a block a branch guards runs as often as the bloc
   '        cold[s] = cold[b] if cold[b] < cold[s]'
 prove_mutation "cold crossing: a value takes a caller-saved register across calls that run as often as the function" \
   src/compiler/native/regalloc_linear.iyi check_cold_cross \
-  '@cross_cost[iv] < entry_frequency # cheap-caller-save' \
-  '@cross_cost[iv] < 64_i64 * entry_frequency # cheap-caller-save'
+  '      if reg < 0 && saves < @weights[iv] && saves < fresh # cheap-caller-save' \
+  '      if reg < 0 && savable # cheap-caller-save'
 prove_mutation "spill stores: a load of the slot between the two stores does not keep the first" \
   src/compiler/native/regalloc_linear.iyi check_spill_store_overwritten \
   '        pending[slot] = -1 if slot >= 0 && slot <= top' \
@@ -2081,11 +2278,11 @@ prove_mutation "spill stores: the store of a value that has a register is droppe
           if pending[slot] >= 0'
 prove_mutation "spill slots: a value takes the slot of one that still lives" \
   src/compiler/native/regalloc_linear.iyi check_spill_share \
-  '      while !alone && @ends[ending[done]] < @starts[iv] # spill-share-disjoint' \
-  '      while !alone && @starts[ending[done]] < @starts[iv] # spill-share-disjoint'
+  '      while !alone && ends[ending[done]] > starts[iv] # spill-share-disjoint' \
+  '      while !alone && starts[ending[done]] > starts[iv] # spill-share-disjoint'
 prove_mutation "spill slots: no value takes a slot given back" \
   src/compiler/native/regalloc_linear.iyi check_spill_share \
-  '      while !alone && @ends[ending[done]] < @starts[iv] # spill-share-disjoint' \
+  '      while !alone && ends[ending[done]] > starts[iv] # spill-share-disjoint' \
   '      while false # spill-share-disjoint'
 prove_mutation "spill slots: values share across unwind edges" \
   src/compiler/native/regalloc_linear.iyi check_spill_share \
@@ -2103,6 +2300,42 @@ prove_mutation "peephole: a copy is read through its source after a call has clo
   src/compiler/native/amd64/peephole.iyi check_peephole_call_clobber \
   '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' \
   '      nil'
+prove_mutation "peephole: a 64-bit value in memory is updated by an operation on its low half" \
+  src/compiler/native/amd64/peephole.iyi check_memory_update \
+  '(size == 64 || flags_wanted?(insts, k + 1)) # memory-update-width' \
+  'flags_wanted?(insts, k + 1) # memory-update-width'
+prove_mutation "peephole: the overflow of a 32-bit update answers for a 64-bit sum" \
+  src/compiler/native/amd64/peephole.iyi check_memory_update \
+  '(size == 64 || flags_wanted?(insts, k + 1)) # memory-update-width' \
+  'size == 64 # memory-update-width'
+prove_mutation "peephole: a slot is updated in place past another use of the slot" \
+  src/compiler/native/amd64/peephole.iyi check_memory_update \
+  '    return nil if i != j && (insts[i].uses.any? { |u| u.kind == OperandKind::FrameSlot && u.reg == slot.reg } || !(spilled[slot.reg] || memory_free?(amd64_op(insts[i].opcode), insts[i]))) # frame-rmw-between' \
+  '    nil # frame-rmw-between'
+prove_mutation "peephole: a slot whose address is taken is updated in place past a store" \
+  src/compiler/native/amd64/peephole.iyi check_memory_update \
+  '!(spilled[slot.reg] || memory_free?(' \
+  '!(true || memory_free?('
+prove_mutation "peephole: a stored constant loses what the address added" \
+  src/compiler/native/amd64/peephole.iyi check_placed \
+  'imm = (packed ? store_imm_disp(user.imm) : user.imm) + lea.imm' \
+  'imm = packed ? store_imm_disp(user.imm) : user.imm + lea.imm'
+prove_mutation "peephole: a stored constant loses its own distance from the address" \
+  src/compiler/native/amd64/peephole.iyi check_placed \
+  'imm = (packed ? store_imm_disp(user.imm) : user.imm) + lea.imm' \
+  'imm = (packed ? 0_i64 : user.imm) + lea.imm'
+prove_mutation "frame: a save is placed in a loop, so it runs again over a register the function has written" \
+  src/compiler/native/frame.iyi check_placed \
+  '      ok = !on_a_cycle?(succs, where) # shrink-wrap-once' \
+  '      ok = true # shrink-wrap-once'
+prove_mutation "encoder: a mask with bit 7 is asked of the low byte, whose sign it is" \
+  src/compiler/native/amd64/encode.iyi check_mask_width \
+  '  if rm < 4 && imm >= 0 && imm <= 127' \
+  '  if rm < 4 && imm >= 0 && imm <= 255'
+prove_mutation "encoder: a mask with bit 31 is asked of the low half, whose sign it is" \
+  src/compiler/native/amd64/encode.iyi check_mask_width \
+  '  size = 32 if size == 64 && imm >= 0' \
+  '  size = 32 if size == 64'
 prove_mutation "coalescing: keep uses live through every definition" \
   src/compiler/native/regalloc_linear.iyi check_coalescing \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \
@@ -2115,12 +2348,9 @@ prove_mutation "coalescing: retain identity copies" \
     acc << inst'
 prove_mutation "copy merge: keep the identity copies it rewrote" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \
-  '      acc << inst unless identity
-    end
-    graph_changed' \
-  '      acc << inst
-    end
-    graph_changed'
+  '      next if identity
+      insts[kept] = inst' \
+  '      insts[kept] = inst'
 prove_mutation "exclusive store: the status register may be the value's or the address's register" \
   src/compiler/native/regalloc_linear.iyi check_exclusive_status \
   '        use_end = distinct_inputs_and_defs?(@fn.isa, inst) ? pos + 1 : pos' \
@@ -2128,24 +2358,26 @@ prove_mutation "exclusive store: the status register may be the value's or the a
 if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_mutation "linear: a register is given to an interval that overlaps an active one" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '      return reg unless held?(reg) || reserved?(reg, @starts[iv], @ends[iv])' \
-    '      return reg unless reserved?(reg, @starts[iv], @ends[iv])'
+    '      return false if span_taken?(row, @seg_lo[k], @seg_hi[k])' \
+    '      return false if @seg_hi[k] < 0 && span_taken?(row, @seg_lo[k], @seg_hi[k])'
   prove_mutation "rewrite: a spilled operand is read without its reload" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '          reloads << reload_inst(fn, v, reg)' \
     '        # the reload is dropped'
   prove_mutation "linear: a value that crosses a call may take a caller-saved register" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '      return @callee_pool' \
-    '      return @caller_pool + @callee_pool'
+    '    callee = fp ? @callee_fpr_pool : @callee_pool' \
+    '    callee = fp ? @callee_fpr_pool : @caller_pool + @callee_pool'
   prove_mutation "floating-point call: assign a caller-saved register across the call" \
     src/compiler/native/regalloc_linear.iyi check_fpr_output \
-    '        return @callee_fpr_pool' \
-    '        return @fpr_pool'
+    '    callee = fp ? @callee_fpr_pool : @callee_pool' \
+    '    callee = fp ? fp_allocatable_pool(regs_of(@fn)) : @callee_pool'
   prove_mutation "collector: a floating-point value across a call may take an fp register, and the assertion is off" \
     src/compiler/native/regalloc_linear.iyi check_pointer_output \
-    '        return [] of Int32 if @pointer[iv]' \
-    '        return @fpr_pool if @pointer[iv]' \
+    '    callee = fp ? @callee_fpr_pool : @callee_pool' \
+    '    callee = fp ? fp_allocatable_pool(regs_of(@fn)) : @callee_pool' \
+    '      return if fp ? @pointer[iv] : @fn.vreg_rematerializable[iv]' \
+    '      return if !fp && @fn.vreg_rematerializable[iv]' \
     '        if fp && @crossing[v] && @pointer[v]' \
     '        if false && fp && @crossing[v] && @pointer[v]'
 else
@@ -2156,12 +2388,12 @@ else
 fi
 prove_mutation "collector: a floating-point value across a call may take an fp register; the assertion catches it" \
   src/compiler/native/regalloc_linear.iyi check_pointer_collector \
-  '        return [] of Int32 if @pointer[iv]' \
-  '        return @callee_fpr_pool if @pointer[iv]'
+  '      return if fp ? @pointer[iv] : @fn.vreg_rematerializable[iv]' \
+  '      return if !fp && @fn.vreg_rematerializable[iv]'
 prove_mutation "collector: a flagged value may take a floating-point register across a call; the assertion catches it" \
   src/compiler/native/regalloc_linear.iyi check_pointer_flag_collector \
-  '        return [] of Int32 if @pointer[iv]' \
-  '        return @callee_fpr_pool if @pointer[iv]'
+  '      return if fp ? @pointer[iv] : @fn.vreg_rematerializable[iv]' \
+  '      return if !fp && @fn.vreg_rematerializable[iv]'
 prove_mutation "rewrite: the definition of a rematerializable constant with a register home is dropped" \
   src/compiler/native/regalloc_linear.iyi check_remat_home \
   '      if fn.vreg_home[v] < 0 && fn.vreg_rematerializable[v]' \
@@ -2181,7 +2413,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     '        if i > 0 && (inst.call || !inst.asm.nil?) # collector-boundary'
   prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '      live = @live_out[b].dup
+    '      copy_words(live, @live_out[b])
       insts = @fn.blocks[b].insts
       unwind = unwind_live(b)' \
     '      live = bit_row(@vcount)
@@ -2189,11 +2421,11 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
       unwind = unwind_live(b)'
   prove_mutation "intervals: a value live out of a block ends before the block does" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '        extend_row(@live_out[b], @block_last[b])' \
-    '        nil'
+    '      each_bit(live) { |v| open_end[v] = last }' \
+    '      each_bit(live) { |v| open_end[v] = @block_first[b] }'
   prove_mutation "intervals: a value live into a block laid out before its definition starts at the block's end (runtime)" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '        extend_row(@live_in[b], @block_first[b])' \
+    '        close_segment(v, first, open_end[v])' \
     '        nil'
   prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" \
     src/compiler/native/frame.iyi check_linear_outputs \
@@ -2220,7 +2452,7 @@ prove_mutation "spill scratch: one register fewer than the largest instruction n
   '  largest - 1 # spill-scratch-count'
 prove_mutation "crossing: a value live into a block with a boundary counts as crossing it" \
   src/compiler/native/regalloc_linear.iyi check_dead_call_crossing \
-  $'      live = @live_out[b].dup\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)' \
+  $'      copy_words(live, @live_out[b])\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)' \
   $'      live = Array(UInt64).new(@live_out[b].size) { |w| @live_out[b][w] | @live_in[b][w] }\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)'
 prove_mutation "copy renaming: a source redefined while the destination is live does not block the merge" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \

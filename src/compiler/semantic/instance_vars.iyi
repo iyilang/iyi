@@ -451,18 +451,6 @@ class GuessVisitor < Visitor
       @initialize_info = info
     end
 
-    # `def initialize(@a = 1)`: the parameter with no written type stands for `@a = a` first in the body (a written type
-    # declares the variable already: PendingIvar).
-    unless @class_method
-      node.args.each do |arg|
-        next unless arg.name.starts_with?("@") && !arg.name.starts_with?("@@")
-        next unless arg.restriction.nil?
-        target = InstanceVar.new(arg.name)
-        target.location = arg.location
-        assign_instance_var(target, Var.new(arg.name))
-      end
-    end
-
     node.body.accept(self)
 
     @found_self = saved_found_self
@@ -1643,12 +1631,8 @@ def compute_all_nonnil(program : SemanticProgram, owners : OwnerTable, pending_b
     end
     og.declared_names.clear
     declared.each { |name| og.declared_names << name }
-    # What hosted holds as written declarations (`@x : T` in a body): not the ones the port makes of an initialize
-    # parameter (`@x : T` or `@v = param`), which hosted guesses and records among the assignments of the initialize, where
-    # `self` having been used leaves them out.
     (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
       og.declared_names << pi.name unless og.declared_names.includes?(pi.name)
-      next if pi.virtual && !pi.explicit
       declared << pi.name unless declared.includes?(pi.name)
     end
     compute_nonnil(owners, og, declared)
@@ -1762,11 +1746,7 @@ def collect_module_candidates(type : ModuleType, owners : OwnerTable, pending_by
     seen << holder.object_id
     module_type = holder.as(ModuleType)
     (pending_by_owner[module_type.full_name]? || [] of PendingIvar).each do |pi|
-      if pi.explicit || !pi.virtual
-        written << pi.name unless written.includes?(pi.name)
-      elsif !candidates.has_key?(pi.name)
-        candidates[pi.name] = nil
-      end
+      written << pi.name unless written.includes?(pi.name)
     end
     if module_guesses = owner_for(owners, module_type)
       # A generic module declares its guesses itself (declare_guessed) and the class reads that declaration, whose type
@@ -1862,13 +1842,6 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   # hook would otherwise reject a bare file's unavailable generic arguments.
   previous = {} of String => MetaTypeVar
   saved_imports = program.current_imports
-  known = program.pending_ivars.reject do |pi|
-    program.current_imports = pi.imports || saved_imports
-    program.guesses_nothing?(pi)
-  end
-  program.current_imports = saved_imports
-  program.pending_ivars.clear
-  known.each { |pi| program.pending_ivars << pi }
   if program.merge_hook.nil?
     program.pending_ivars.each do |pi|
       if pi.restriction.is_a?(Generic) && !pi.owner.instance_vars[pi.name]?
@@ -2023,26 +1996,6 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
             check_redeclared(program, og.owner, pi.name, supervar, arg_type, pi.location)
             next
           end
-          # Hosted guesses a variable an initialize parameter assigns (`@a = a` with `a : T`, `initialize(@a : T)`) as it
-          # guesses every other assignment of it: the variable's type is the merge of every assignment of the class, what
-          # each initialize passes among them (type_guess_visitor add_instance_var_type_info, Type.merge!), which the guess
-          # pass collected.
-          if arg_type && pi.virtual && !pi.explicit
-            # A parameter written with a bare generic (`b : Box`) is no guess (check_can_be_stored): what else assigns the
-            # variable is all there is to guess from (declare_guessed).
-            if arg_type.is_a?(GenericClassType) || arg_type.is_a?(GenericModuleType)
-              og.declared_names.delete(pi.name)
-              next
-            end
-            if guess = og.guesses[pi.name]?
-              arg_type = program.type_merge(arg_type, guess.type)
-            end
-          end
-          # Hosted guesses an initialize parameter's variable with the initializers that assign it (add_to_initialize_info):
-          # one no initialize assigns before `self` goes out is Nil as well.
-          if arg_type && pi.virtual && !pi.explicit && nilable_ivar?(og, pi.name) && !arg_type.nilable?
-            arg_type = program.nilable_type(arg_type)
-          end
           mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer, pi.location)
           mv.owner = pi.owner
           pi.owner.instance_vars[pi.name] = mv
@@ -2072,12 +2025,9 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   owners.each do |og|
     order = [] of String
     (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
-      order << pi.name if (pi.explicit || !pi.virtual) && !order.includes?(pi.name)
-    end
-    og.order.each { |name| order << name unless order.includes?(name) }
-    (pending_by_owner[og.owner.full_name]? || [] of PendingIvar).each do |pi|
       order << pi.name unless order.includes?(pi.name)
     end
+    og.order.each { |name| order << name unless order.includes?(name) }
     program.hosted_ivar_order[og.owner.full_name] = order
   end
   check_class_var_conflicts(program, owners)
@@ -2484,12 +2434,6 @@ class RestrictionsAugmenter < Visitor
       args[arg.name] = arg
     end
     @args_hash = args
-    # `def initialize(@a)`: the parameter stands for `@a = a` as the first statement of the body.
-    node.args.each do |arg|
-      next unless arg.restriction.nil?
-      next unless arg.name.starts_with?("@")
-      augment_ivar(arg.name, arg, node)
-    end
     node.body.accept(self)
     @args_hash = nil
     @def = nil

@@ -1,0 +1,81 @@
+# An alias of a union in a proc's type is the union, in an argument and in the result, whichever side writes the alias: a
+# variable, a constant, a parameter, a return type, a block kept as a proc.
+class Callable
+end
+
+alias Val = Int32 | String | Callable | Nil
+alias Work = Val, Int32 -> Val
+alias Id = Int32
+
+class Native < Callable
+  getter work : Array(Val) -> Val
+  @kept : (Val -> Val)?
+  @@last : Val -> Int32 | String | Callable | Nil = ->(x : Val) : Val { x }
+
+  def initialize(@work)
+  end
+
+  def self.taking(&work : Array(Val) -> Val) : Native
+    new(work)
+  end
+
+  def self.last(x : Val) : Val
+    @@last.call(x)
+  end
+
+  def self.last=(@@last)
+  end
+
+  def keep(&b : Val -> Val) : self
+    @kept = b
+    self
+  end
+
+  def call(list : Array(Val)) : Val
+    found = @work.call(list)
+    kept = @kept
+    kept ? kept.call(found) : found
+  end
+end
+
+FIRST : Array(Val) -> Val = ->(list : Array(Int32 | String | Callable | Nil)) : (Int32 | String | Callable | Nil) { list[0] }
+SAME : (Int32 | String | Callable | Nil) -> Int32 | String | Callable | Nil = ->(x : Val) : Val { x }
+
+def show(x : Val) : String
+  x.is_a?(Callable) ? "callable" : x.nil? ? "nil" : x.to_s
+end
+
+def written(f : Val -> Val) : String
+  show(f.call("written"))
+end
+
+def spelled(f : Int32 | String | Callable | Nil -> Int32 | String | Callable | Nil) : String
+  show(f.call("spelled"))
+end
+
+def add(n : Int32) : Id -> Id
+  ->(x : Int32) { x + n }
+end
+
+def chosen(f : Id -> Id) : String
+  "id"
+end
+
+def chosen(f : Val -> Val) : String
+  "val"
+end
+
+list = [1, "a", nil, Callable.new] of Val
+native = Native.new(FIRST)
+puts show(native.call(list)), show(Native.new(->(l : Array(Val)) : Val { l[1] }).call(list))
+puts show(Native.taking { |l| l[3] }.keep { |x| x }.call(list))
+puts show(Native.last(2)), typeof(native.work) == typeof(FIRST)
+Native.last = SAME
+puts show(Native.last("last"))
+same = ->(x : Int32 | String | Callable | Nil) : (Int32 | String | Callable | Nil) { x }
+puts written(SAME), written(same), spelled(SAME), spelled(same)
+puts add(2).call(3), chosen(add(1)), chosen(same)
+work : Work = ->(x : Val, i : Int32) : Val { i > 0 ? x : nil }
+works = [work]
+works << ->(x : Int32 | String | Callable | Nil, i : Id) : Val { i }
+puts works.map { |w| show(w.call("w", 0)) }.join(" ")

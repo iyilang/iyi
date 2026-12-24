@@ -1,0 +1,24 @@
+; iyi-ir 1
+source_filename = "one_instruction"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define internal i64 @one_instruction(i64 %x) {
+entry:
+  %a = alloca [2 x i64], align 8
+  %b = alloca [2 x i64], align 8
+  store i64 %x, ptr %a, align 8
+  intrinsic llvm.memcpy.p0.p0.i64(align(8) ptr %b, align(8) ptr %a, i64 16, i1 false)
+  %v = load i64, ptr %b, align 8
+  ret i64 %v
+}
+define internal void @copied_out(i64 %x, ptr %out, ptr %other) {
+entry:
+  %a = alloca i64, align 8
+  %b = alloca i64, align 8
+  store i64 %x, ptr %a, align 8
+  store i64 1, ptr %b, align 8
+  %v = load i64, ptr %b, align 8
+  store i64 %v, ptr %other, align 8
+  intrinsic llvm.memcpy.p0.p0.i64(align(8) ptr %out, align(8) ptr %a, i64 8, i1 false)
+  ret void
+}

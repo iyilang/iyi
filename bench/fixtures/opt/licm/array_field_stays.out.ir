@@ -40,12 +40,14 @@ done:
   ret i32 %i
 }
 
-define internal i32 @untouched_in_header(ptr %a, ptr %b, i32 %n) {
+define internal i32 @untouched_in_header(ptr %a, ptr %b, i32 %n, i1 %some) {
 entry:
+  br i1 %some, label %before, label %done
+before:
   %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %b, i32 0, i32 0
   br label %head
 head:
-  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %i = phi i32 [ 0, label %before ], [ %next, label %body ]
   %more = icmp slt i32 %i, %n
   br i1 %more, label %body, label %done
 body:
@@ -53,7 +55,8 @@ body:
   %next = add i32 %i, %size
   br label %head
 done:
-  ret i32 %i
+  %r = phi i32 [ 0, label %entry ], [ %i, label %head ]
+  ret i32 %r
 }
 
 define internal i32 @unclassed_store(ptr %a, ptr %raw, i32 %n) {

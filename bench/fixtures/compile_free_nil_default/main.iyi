@@ -29,6 +29,11 @@ class Statement
     xs.each { |x| r << by.call(x) }
     r
   end
+
+  # A named tuple by name: each entry binds its own.
+  def paired(pair : NamedTuple(left: A, right: B)) forall A, B
+    "#{A} #{B}"
+  end
 end
 
 s = Statement.new
@@ -50,3 +55,4 @@ puts s.sized(args: nil) { |n| n + 1 }
 puts s.sized([1, 2, 3]) { |n| n + 1 }
 puts s.sized_with([1, 2])
 puts s.mapped([1, 2], by: ->(x : Int32) { x.to_s }).inspect
+puts s.paired(pair: {left: 1, right: 'r'})

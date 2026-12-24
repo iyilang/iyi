@@ -4,7 +4,7 @@
 
 usage: native_release_diff.py WORK HOSTED TOOL REPO --target TRIPLE [--exe .exe] [--tiers a,b,c] [--jobs N] [--list FILE] [--report FILE] PROGRAM...
 A program the hosted compiler refuses, or that does not finish or does not repeat its own output when run twice, is
-set aside and counted. A program the port refuses is counted and listed: a refusal is legal, a difference is not.
+set aside and counted. A program the port refuses is counted and listed: a refusal is legal, a difference is not, and neither is a panic.
 Exit 0 when nothing differs, 1 when any build's output or status differs from the hosted program's."""
 import concurrent.futures
 import hashlib
@@ -67,6 +67,10 @@ def process(task):
             continue
         if built.returncode != 0 or not os.path.exists(exe):
             text = built.stdout.decode("utf-8", "replace").strip().splitlines()
+            # A tool that stops in the middle has refused nothing: it says no to a program in a sentence of its own.
+            if text and text[-1].startswith("iyi: panic: "):
+                rows.append(("differs", program, f"[{tier}] {text[-1][:200]}"))
+                continue
             rows.append(("port-refuses", program, f"[{tier}] " + (text[-1][:200] if text else "no output")))
             continue
         got = run(exe, 20)

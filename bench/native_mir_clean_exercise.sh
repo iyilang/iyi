@@ -85,7 +85,7 @@ echo "== 1b. exercise the MIR pass contracts"
 cat >"$WORK/mir_contract.iyi" <<'IYI'
 module mir_contract
 
-import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, AsmBody}
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, AsmBody, JumpTable}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
 import compiler/native/aarch64/regs::{cond_ne, cond_eq}
 import std/env::{ENV}
@@ -235,8 +235,9 @@ def branch_cases(enabled : Bool) : Nil
   require_contract(cond.cond == (enabled ? cond_eq : cond_ne), "skip condition")
   require_contract(blocks[1].insts.size == (enabled ? 0 : 1), "skip jump block")
 
-  # Another branch names the jump block: it stays a jump.
+  # A jump table names the jump block: it stays a jump, and the branch around it stays.
   fn = MFunction.new("skip_named")
+  fn.jump_tables << JumpTable.new(0_i64, [1])
   blocks = [] of MBlock
   k = 0
   while k < 4
@@ -252,12 +253,39 @@ def branch_cases(enabled : Bool) : Nil
   jump.target = 3
   blocks[1].insts << jump
   blocks[2].insts << ins(MOp::Mov)
-  back = ins(MOp::B)
-  back.target = 1
-  blocks[3].insts << back
+  table = ins(MOp::BrTable)
+  table.table = 0
+  blocks[3].insts << table
   removed = elide_fallthrough(fn)
   require_contract(removed == 0, "skip_named count")
   require_contract(cond.target == 2 && cond.cond == cond_ne && blocks[1].insts.size == 1, "skip_named changed")
+
+  # A branch to a block that holds one jump goes where the jump goes; one to a block that does more does not.
+  fn = MFunction.new("thread")
+  blocks = [] of MBlock
+  k = 0
+  while k < 5
+    blocks << MBlock.new(k, "b#{k}")
+    k = k + 1
+  end
+  blocks.each { |blk| fn.blocks << blk }
+  near = ins(MOp::Bcond)
+  near.target = 2
+  busy = ins(MOp::Bcond)
+  busy.target = 3
+  blocks[0].insts << near
+  blocks[0].insts << busy
+  blocks[1].insts << ins(MOp::Mov)
+  jump = ins(MOp::B)
+  jump.target = 4
+  blocks[2].insts << jump
+  blocks[3].insts << ins(MOp::Mov)
+  jump = ins(MOp::B)
+  jump.target = 1
+  blocks[3].insts << jump
+  elide_fallthrough(fn)
+  require_contract(near.target == (enabled ? 4 : 2), "thread target")
+  require_contract(busy.target == 3, "thread past work")
 
   # The branch does not go to the block after the jump block: it is left alone.
   fn = MFunction.new("skip_far")
@@ -1061,25 +1089,18 @@ prove_clean_mutation "skip: a conditional is retargeted whatever block it names"
   src/compiler/native/mir_clean.iyi \
   'tail.target == block.index + 2 # skip-jump-block' \
   'tail.target >= block.index + 2 # skip-jump-block' contract
+prove_clean_mutation "thread: a branch to a jump stops at it" \
+  src/compiler/native/mir_clean.iyi \
+  '      inst.target = over.insts[0].target # thread-jump' \
+  '      nil # thread-jump' contract
+prove_clean_mutation "thread: a branch goes past a block that does more than jump" \
+  src/compiler/native/mir_clean.iyi \
+  '      next unless over.insts.size == 1 && is_role?(fn.isa, over.insts[0], Role::Branch) && over.funclet' \
+  '      next unless over.insts.size > 0 && is_role?(fn.isa, over.insts[-1], Role::Branch) && over.funclet' contract
 prove_clean_mutation "skip: the jump block keeps its jump" \
   src/compiler/native/mir_clean.iyi \
   '          over.insts.pop
-          removed = removed + 1
-        end
-      end
-    end
-    b = b + 1
-  end
-  removed
-end' \
-  '          removed = removed + 1
-        end
-      end
-    end
-    b = b + 1
-  end
-  removed
-end' contract
+' '' contract
 prove_clean_mutation "branch: drop an unconditional branch regardless of its target" \
   src/compiler/native/mir_clean.iyi \
   '        if tail.target == block.index + 1 # fallthrough-branch' \

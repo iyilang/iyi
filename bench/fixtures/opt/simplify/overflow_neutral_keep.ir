@@ -1,0 +1,52 @@
+; iyi-ir 1
+source_filename = "simplify-overflow_neutral_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Nothing less x is x's opposite, and a product with nothing or a sum with one is not x.
+define external i32 @sub_left(i32 %x) {
+entry:
+  %p = intrinsic llvm.ssub.with.overflow.i32(i32 0, i32 %x)
+  %v = extractvalue { i32, i1 } %p, 0
+  %o = extractvalue { i32, i1 } %p, 1
+  br i1 %o, label %over, label %fine
+over:
+  ret i32 -1
+fine:
+  ret i32 %v
+}
+
+define external i32 @sub_left_unsigned(i32 %x) {
+entry:
+  %p = intrinsic llvm.usub.with.overflow.i32(i32 0, i32 %x)
+  %v = extractvalue { i32, i1 } %p, 0
+  %o = extractvalue { i32, i1 } %p, 1
+  br i1 %o, label %over, label %fine
+over:
+  ret i32 -1
+fine:
+  ret i32 %v
+}
+
+define external i32 @add_one(i32 %x) {
+entry:
+  %p = intrinsic llvm.sadd.with.overflow.i32(i32 %x, i32 1)
+  %v = extractvalue { i32, i1 } %p, 0
+  %o = extractvalue { i32, i1 } %p, 1
+  br i1 %o, label %over, label %fine
+over:
+  ret i32 -1
+fine:
+  ret i32 %v
+}
+
+define external i32 @mul_two(i32 %x) {
+entry:
+  %p = intrinsic llvm.smul.with.overflow.i32(i32 %x, i32 2)
+  %v = extractvalue { i32, i1 } %p, 0
+  %o = extractvalue { i32, i1 } %p, 1
+  br i1 %o, label %over, label %fine
+over:
+  ret i32 -1
+fine:
+  ret i32 %v
+}

@@ -1,0 +1,31 @@
+; iyi-ir 1
+source_filename = "ifconv-wrap_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The test is of another value.
+define external i32 @another(i32 %i, i32 %j, i32 %n) {
+entry:
+  %low = icmp slt i32 %j, 0
+  br i1 %low, label %from_end, label %join
+from_end:
+  %y = add i32 %i, %n
+  br label %join
+join:
+  %at = phi i32 [ %i, label %entry ], [ %y, label %from_end ]
+  ret i32 %at
+}
+
+; Two values are chosen.
+define external i32 @two(i32 %i, i32 %n) {
+entry:
+  %low = icmp slt i32 %i, 0
+  br i1 %low, label %from_end, label %join
+from_end:
+  %y = add i32 %i, %n
+  br label %join
+join:
+  %at = phi i32 [ %i, label %entry ], [ %y, label %from_end ]
+  %other = phi i32 [ 1, label %entry ], [ 2, label %from_end ]
+  %r = add i32 %at, %other
+  ret i32 %r
+}

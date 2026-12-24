@@ -1338,7 +1338,7 @@ free_union_virtual_port() {
 # overloads a literal or an argument chooses, the block parameters an alias or a splat types, a variable a proc widens, numbers as
 # type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
 # the parent's overload a `super` runs, the names a required file imports, and casts where some of an argument's types are met.
-TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts"
+TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -1843,13 +1843,13 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-# Hosted cannot build the thread-local on Windows (the function that finds it takes an address of its caller's: "Module
+# Hosted cannot build the thread-local on Windows and macOS (the function that finds it takes an address of its caller's: "Module
 # validation failed: Referring to an instruction in another function!"), so there the port is held to the lines alone.
 CLASS_VAR_VIRTUAL="$(printf '%s' "8 2 11|8 2 11|8 2 11|9 3 21|9|8|8|100|100|100|100" | tr '|' '\n')"
 class_var_virtual_shipped() {
-  if [ "$HOST_OS" = windows ]; then
+  if [ "$HOST_OS" != linux ]; then
     printf '%s\n' "$CLASS_VAR_VIRTUAL" > "$WORK/out_cr_class_var_virtual.txt"
-    host_limited "selfhost_compile: hosted does not build compile_class_var_virtual on Windows"
+    host_limited "selfhost_compile: hosted does not build compile_class_var_virtual on Windows and macOS"
     return 0
   fi
   prelude_shipped class_var_virtual "$REPO/bench/fixtures/compile_class_var_virtual" main.iyi
@@ -2703,7 +2703,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt")" = "$(printf 'nil\nnil\nnil\nArray(Int32)\nArray(String)\nnil 2\nnil 1\nArray(Bool) 2\nnil 0\nnil\nnil\nHash(String, Int32)\nArray(Float64)\n1\n1\n4\n2\n["1", "2"]')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt")" = "$(printf 'nil\nnil\nnil\nArray(Int32)\nArray(String)\nnil 2\nnil 1\nArray(Bool) 2\nnil 0\nnil\nnil\nHash(String, Int32)\nArray(Float64)\n1\n1\n4\n2\n["1", "2"]\nInt32 Char')" ] \
    && refusal_shipped free_metaclass "$REPO/bench/fixtures/compile_free_nil_default" metaclass_refused.iyi prelude \
    && free_nil_default_port; then
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
@@ -4922,18 +4922,18 @@ mutate_compiler_source "an integer literal past a free variable's type is a retr
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_range_refused.iyi"
 mutate_compiler_source "a call on a virtual type is named by the virtual type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return type.as(VirtualType).base_type' \
-  '      return type' \
+  '    return type.as(VirtualType).base_type if type.is_a?(VirtualType)' \
+  '    nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_concrete_refused.iyi"
 mutate_compiler_source "a call on the virtual type of an abstract class is named by the base" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          refuse_uncovered(node, lookup_subtype, node.name, node.args) unless first_pass' \
   '          refuse_uncovered(node, receiver, node.name, node.args) unless first_pass' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_abstract_refused.iyi"
-mutate_compiler_source "a class method on a virtual type is named by the virtual metaclass" \
+mutate_compiler_source "a class method on a virtual type is named by the class, not its metaclass" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return inner.as(ModuleType).metaclass if inner.is_a?(ModuleType)' \
-  $'      return type if inner.is_a?(ModuleType)' \
+  '        lookup_subtype = type_node_metaclass(subtype) || subtype' \
+  '        lookup_subtype = subtype' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_meta_refused.iyi"
 mutate_compiler_source "a method called on a value of a typedef is told about the type it names" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7438,6 +7438,16 @@ mutate_compiler_source "a super drops what the overload it runs makes of its arg
   $'        take_match(node, arms.matches[0])\n      end\n      return arms.matches[0].definition' \
   $'        nil\n      end\n      return arms.matches[0].definition' \
   -- check_port_fn typing_port super_order
+mutate_compiler_source "a proc type that names an alias is another type than one that names what it stands for" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    ret = program.remove_alias_if_simple(return_type)' \
+  '    ret = return_type' \
+  -- check_port_fn typing_port alias_procs
+mutate_compiler_source "an alias stays in the arguments of a proc type" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      arg_types = arg_types.map { |arg| program.remove_alias_if_simple(arg) }' \
+  '' \
+  -- check_port_fn typing_port alias_procs
 mutate_compiler_source "a super looks for an initialize in the superclass's modules" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents' \

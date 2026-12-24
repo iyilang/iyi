@@ -1,0 +1,73 @@
+module placed
+
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind}
+import compiler/native/target::{isa_amd64}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/regs::{rax, rbx, rcx, rdx}
+import compiler/native/amd64/opcodes::{XOp, store_imm_operand, store_imm_disp, store_imm_value}
+import compiler/native/amd64/peephole::{peephole_function}
+import compiler/native/frame::{lay_out}
+
+# Two things a program shows only while the allocator happens to leave them: a constant stored through an address, and a register
+# whose first write is in a loop.
+def physical(reg : Int32) : Operand
+  Operand.new(OperandKind::Physical, reg)
+end
+
+def jump(op : XOp, target : Int32) : MInst
+  inst = MInst.new(op.value.to_i32)
+  inst.target = target
+  inst
+end
+
+# `lea 24(rbx, rcx, 8), rax` or `lea 24(rbx), rax`, then `mov $-7, 8(rax)`: the distance and the constant of the store that is left,
+# and the number of registers it reads.
+def stored(indexed : Bool) : String
+  fn = MFunction.new("store")
+  fn.isa = isa_amd64
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  lea = MInst.new((indexed ? XOp::LeaIdx : XOp::Lea).value.to_i32)
+  lea.size = 64
+  lea.imm = 24_i64
+  lea.sym = -1
+  lea.defs << physical(rax)
+  lea.uses << physical(rbx)
+  lea.uses << physical(rcx) if indexed
+  store = MInst.new(XOp::StoreImm.value.to_i32)
+  store.size = 64
+  store.imm = store_imm_operand(8_i64, -7_i64)
+  store.uses << physical(rax)
+  block.insts << lea
+  block.insts << store
+  block.insts << MInst.new(XOp::Ret.value.to_i32)
+  peephole_function(fn)
+  left = block.insts[0]
+  "#{block.insts.size - 1}:#{store_imm_disp(left.imm)}:#{store_imm_value(left.imm)}:#{left.uses.size}"
+end
+
+# The block that saves rbx: block 1 writes it on one of two ways out, once, or in a loop of its own.
+def saved_in(loops : Bool) : Int32
+  fn = MFunction.new("save")
+  fn.isa = isa_amd64
+  fn.regs = x86_64_target(false).regs
+  4.times { |k| fn.blocks << MBlock.new(k, "b#{k}") }
+  fn.blocks[0].insts << jump(XOp::Jcc, 3)
+  fn.blocks[0].insts << jump(XOp::Jmp, 1)
+  write = MInst.new(XOp::Load.value.to_i32)
+  write.size = 64
+  write.defs << physical(rbx)
+  write.uses << physical(rdx)
+  fn.blocks[1].insts << write
+  fn.blocks[1].insts << jump(XOp::Jcc, 1) if loops
+  fn.blocks[1].insts << jump(XOp::Jmp, 2)
+  fn.blocks[2].insts << MInst.new(XOp::Ret.value.to_i32)
+  fn.blocks[3].insts << MInst.new(XOp::Ret.value.to_i32)
+  lay_out(fn, 16_i64)
+  fn.blocks.each_with_index do |block, k|
+    block.insts.each { |inst| return k if inst.opcode == XOp::SpStore.value.to_i32 }
+  end
+  -1
+end
+
+puts "#{stored(true)} #{stored(false)} #{saved_in(false)} #{saved_in(true)}"

@@ -15,16 +15,16 @@ export IYI_PATH="$(native_path "$REPO/src")"
 unset IYI_NATIVE_REGALLOC IYI_NATIVE_PEEPHOLE IYI_NATIVE_LIVENESS IYI_NATIVE_MIR_CLEAN IYI_VERIFY_PASSES IYI_TIME_PASSES
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/native-flow.XXXXXX") || exit 1
 trap 'rm -rf "$WORK"' EXIT
-KNOWN="$REPO/bench/fixtures/native_flow/known.txt"
+KNOWN="$REPO/bench/fixtures/native_flow"
 FUNCTIONS=2001
 failed=0
 fail() { echo "FAIL: $*"; failed=1; }
 
 build_tool() { ./bin/iyi build -o "$(native_path "$2")" "$(native_path "src/compiler/tools/$1.iyi")" >"$WORK/build.log" 2>&1; }
 flow() { "$PY" bench/native_opt_flow.py "$(native_path "$1")" "$2" 0 4000; }
-code_flow() {
-  "$PY" bench/native_code_flow.py "$WORK/code" "$1" "$2" none 1 "$FUNCTIONS" --known "$KNOWN" --passes "$3" --jobs 2
-}
+code_flow() { "$PY" bench/native_code_flow.py "$WORK/code" "$1" "$2" none 1 "$FUNCTIONS" --known "$KNOWN/known.txt" --passes "$3" --jobs 2; }
+# The code the rules of the passes and of the back end look for, at every width (bench/lib/native_rule_flow.py).
+rule_flow() { "$PY" bench/native_code_flow.py "$WORK/rule" "$1" "$2" none 1 "$FUNCTIONS" --kind rule --known "$KNOWN/rule.txt" --passes "$3" --jobs 2; }
 # The second check is written for Python 3.12, which every Linux host of the gates has.
 runs_code() { [ "$HOST_OS" = linux ] && [ "$HOST_ARCH" = x86_64 ]; }
 
@@ -34,7 +34,7 @@ for tool in ir_opt native_cg; do
 done
 
 echo '== 2. control flow, interpreted before and after the passes'
-for passes in cfg-simplify simplify,cse,prove,simplify release; do
+for passes in cfg-simplify simplify,cse,prove,simplify thread ifconv release; do
   flow "$WORK/ir_opt$EXE" "$passes" || fail "$passes changes what a function does"
 done
 
@@ -42,6 +42,7 @@ echo "== 3. machine code against LLVM's"
 if runs_code; then
   for passes in release cfg-simplify,mem2reg,simplify,dce,cfg-simplify ''; do
     code_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "machine code differs (passes: ${passes:-none})"
+    rule_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the rules' code differs (passes: ${passes:-none})"
   done
 else
   host_limited 'the machine code is x86_64 Linux code'
@@ -54,9 +55,9 @@ changes_a_function() {
   if [ "$check" = flow ]; then
     flow "$WORK/mutant$EXE" release >"$WORK/mutant.log" 2>&1 || rc=$?
   elif [ "$tool" = ir_opt ]; then
-    code_flow "$WORK/mutant" "$WORK/native_cg" release >"$WORK/mutant.log" 2>&1 || rc=$?
+    "${check}_flow" "$WORK/mutant" "$WORK/native_cg" release >"$WORK/mutant.log" 2>&1 || rc=$?
   else
-    code_flow "$WORK/ir_opt" "$WORK/mutant" release >"$WORK/mutant.log" 2>&1 || rc=$?
+    "${check}_flow" "$WORK/ir_opt" "$WORK/mutant" release >"$WORK/mutant.log" 2>&1 || rc=$?
   fi
   tail -n 2 "$WORK/mutant.log" | cut -c1-300
   [ "$rc" -ne 1 ] || grep -Eq '^seed [0-9]+: ' "$WORK/mutant.log" || return 2
@@ -70,17 +71,23 @@ prove_mutation 'control flow: a way in whose answer is known goes on to the othe
   -- changes_a_function ir_opt flow || fail 'the control flow check sees nothing'
 if runs_code; then
   prove_mutation 'optimizer: a checked step is made whatever the bit says' src/compiler/ir/opt/ifconv.iyi \
-    '  calc.args[1] = selected' \
-    '  calc.args[1] = k' \
+    '  calc.args[1] = step # mutation ifconv-unconditional' \
+    '  calc.args[1] = k # mutation ifconv-unconditional' \
     -- changes_a_function ir_opt code || fail 'the machine code check does not see the optimizer'
   prove_mutation 'allocator: a scratch register keeps its value across a call' src/compiler/native/regalloc_linear.iyi \
     '      cache[reg] = -1 if reg >= 0 && reg < 64 # call-clobber-invalidates-reload' \
     '      nil # call-clobber-invalidates-reload' \
     -- changes_a_function native_cg code || fail 'the machine code check does not see the allocator'
   prove_mutation 'peephole: a result goes to its place though its register is read later' src/compiler/native/amd64/peephole.iyi \
-    '        if (live_after[k + 1] & bit_of(a)) == 0_u64' \
-    '        if true' \
+    '          if (live_after[j] & bit_of(a)) == 0_u64' \
+    '          if true' \
     -- changes_a_function native_cg code || fail 'the machine code check does not see the peephole'
+  prove_mutation 'optimizer: a constant of two words is passed as its low one' src/compiler/ir/opt/deadfn.iyi \
+    ' && value.type.bits <= 64) # fixed-params-one-word' ') # fixed-params-one-word' \
+    -- changes_a_function ir_opt rule || fail "the rules' code does not see a parameter"
+  prove_mutation 'selector: a compare with a constant reads the low byte of an i32' src/compiler/native/amd64/isel.iyi \
+    'bits = w == 8 || w == 32 ? w : 64 # narrow-compare-width' 'bits = w == 8 || w == 32 ? 8 : 64 # narrow-compare-width' \
+    -- changes_a_function native_cg rule || fail "the rules' code does not see a width"
 else
   host_limited 'the proofs of the machine code check need Linux x86_64'
 fi

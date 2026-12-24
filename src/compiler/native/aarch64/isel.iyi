@@ -2204,6 +2204,8 @@ class Isel
       bind_result(i, [canon(sext64(src, src_type), t)])
     elsif op == Op::PtrToInt
       bind_result(i, [canon(src, t)])
+    elsif op == Op::IntToPtr && src_type.bits < 64
+      bind_result(i, [zext(src, src_type)])
     elsif op == Op::BitCast && src_type.float? && t.int?
       bind_result(i, [canon(move_bits_to_gp(src, src_type.bits), t)])
     elsif op == Op::BitCast && src_type.int? && t.float?

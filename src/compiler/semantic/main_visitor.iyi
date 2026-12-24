@@ -13962,7 +13962,9 @@ pub class MainVisitor < TypeNodeHost
       subtype = subtypes[i]
       i += 1
       next if subtype.is_a?(GenericClassType) || TypeQueries.unbound?(subtype)
-      next if subtype.abstract? && TypeQueries.subclasses(subtype).empty?
+      # An abstract class nothing inherits has no instance; the class itself is a value of the metaclass.
+      next if !metaclass && subtype.abstract? && TypeQueries.subclasses(subtype).empty?
+      next if metaclass && node.name == "new" && subtype.is_a?(GenericClassInstanceType) && subtype.abstract?
       owner : Type = TypeQueries.virtual_type(subtype)
       lookup_subtype : Type = subtype
       if metaclass

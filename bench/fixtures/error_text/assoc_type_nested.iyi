@@ -1,0 +1,20 @@
+trait Container
+  type Elem
+
+  abstract def first : Elem
+end
+
+struct Names
+end
+
+impl Container for Names
+  type Elem = String
+
+  struct Inner
+    type Nested = Int32
+  end
+
+  def first : String
+    "ada"
+  end
+end

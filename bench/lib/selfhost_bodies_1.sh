@@ -977,7 +977,7 @@ body_prove prove_mutation "an instance variable written in a def at the top leve
   '      if false
         return refuse(node, "can'"'"'t use instance variables at the top level")' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a class variable written in a def at the top level is refused where it is assigned" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    raise "can'"'"'t use class variables at the top level" if target.is_a?(ClassVar)' \
+  '    raise_at target, "can'"'"'t use class variables at the top level" if target.is_a?(ClassVar)' \
   '    nil if target.is_a?(ClassVar)' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a proc literal a narrowed-out block writes still refuses what its body refused" "$MAIN_VISITOR" \
   "    inner.surface_dead_refusals(0) if @dead_depth > 0" \
@@ -997,7 +997,7 @@ body_prove prove_mutation "a local untyped on both paths of an if stays untyped 
   "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
         nil" -- dead_untyped_literals_at_expected || status=1
 body_prove prove_mutation "a local untyped past an if whose then branch returns stays untyped" "$MAIN_VISITOR" \
-  "        merged_untyped[name] = reason unless keys.includes?(name)" \
+  "        merged_untyped[name] = reason unless then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name)" \
   "        nil" -- dead_untyped_literals_at_expected || status=1
 # The block a narrowed-out branch passes stays narrowed out while its live callee yields it: typed live, its proc
 # literals (`->{ t }`) would read the narrowed-out `t` as never assigned. (sem_bodies_narrowed_block_capture's `other`
@@ -1734,8 +1734,8 @@ body_prove prove_mutation "a variable assigned on some paths only is not refused
   "      next
       ivar = scope_type.lookup_instance_var?(name)" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "a variable assigned in a block is not refused" "$MAIN_VISITOR" \
-  "|| @init_block_depth > 0" \
-  "|| false" -- ivarinit_at_expected || status=1
+  "elsif @init_block_depth > 0" \
+  "elsif false" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "a variable read by a self call before it is assigned is not refused" "$MAIN_VISITOR" \
   "      elsif !collector.ivars.empty?" \
   "      elsif false" -- ivarinit_at_expected || status=1
@@ -1758,9 +1758,9 @@ body_prove prove_mutation "super does not set the variables of the ancestors" "$
   end" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "a variable read before super assigns it is not refused" "$MAIN_VISITOR" \
   "      if used && used.includes?(name)
-        refuse_ivar_nil(node, name, ivar, scope_type)" \
+        refuse_ivar_nil(node, name, ivar, scope_type, used_before_initialized(name), [node] of ASTNode)" \
   "      if false
-        refuse_ivar_nil(node, name, ivar, scope_type)" -- ivarinit_at_expected || status=1
+        refuse_ivar_nil(node, name, ivar, scope_type, used_before_initialized(name), [node] of ASTNode)" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "a return before the variables are assigned is not refused" "$MAIN_VISITOR" \
   "    check_initialize_return(node) if initialize_scope?" \
   "    nil" -- ivarinit_at_expected || status=1
@@ -1790,8 +1790,8 @@ body_prove prove_mutation "a variable assigned on every path is refused" "$MAIN_
   "    note_rebind(name)
     handler_assign(name, ivar.type)" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "a bare generic field type is not refused" "$MAIN_VISITOR" \
-  " || node.var.is_a?(InstanceVar))" \
-  ")" -- bare_ivar_at_expected || status=1
+  " || node.var.is_a?(InstanceVar) || node.var.is_a?(Path))" \
+  " || node.var.is_a?(Path))" -- bare_ivar_at_expected || status=1
 body_prove prove_mutation "a bare generic initialize argument is not refused" "$MAIN_VISITOR" \
   "      if restriction_node = param.restriction" \
   "      if false && (restriction_node = param.restriction)" -- bare_ivar_at_expected || status=1

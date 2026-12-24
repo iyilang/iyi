@@ -33,6 +33,7 @@ module compiler/lower/primitives
 # The lowering of the receiver and the arguments is the hosted prepare_call_args order:
 # the receiver first, then each argument, each requested as a value.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, NumberLiteral, Path, Primitive, RangeLiteral, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{IntPredicate, RealPredicate, Attribute, Inst, Op, CallAux, CallConv, Ordering, Block}
@@ -55,7 +56,7 @@ import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, 
 import compiler/lower/helpers::{store_aligned, load_aligned}
 import compiler/lower/symbols::{codegen_symbol_to_s}
 import compiler/lower/typer::{passed_by_value?}
-import compiler/lower/headed::{headed?, headed_candidate?}
+import compiler/lower/headed::{headed_types, headed_with_census?, headed_candidate?}
 import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/types/indirection::{TypeIndirection}
@@ -2280,13 +2281,14 @@ end
 # so a virtual type made after the first `new` is the byte the load reads.
 pub def define_headed_bytes(low : Lowerer) : Nil
   return unless iyi_gc_arena?(low)
+  census = headed_types(low.analysed.program, low.type_ids)
   low.type_ids.numbered_types.each do |type|
-    set_headed_initializer(low, type) if headed_candidate?(type)
+    set_headed_initializer(low, type, census) if headed_candidate?(type)
   end
 end
 
-def set_headed_initializer(low : Lowerer, t : Type) : Nil
-  answer = headed?(t, low.analysed.program, low.type_ids)
+def set_headed_initializer(low : Lowerer, t : Type, census : Hash(UInt64, Bool)) : Nil
+  answer = headed_with_census?(t, low.type_ids, census)
   global = headed_global(low, t)
   global.initializer = low.builder.const_int(low.module.types.int8, answer ? 1_i64 : 0_i64)
 end

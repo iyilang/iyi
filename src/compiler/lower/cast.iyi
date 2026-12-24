@@ -25,6 +25,7 @@ module compiler/lower/cast
 # alignment, nil into a virtual slot, indirectly passed values or tuple elements, and conversions
 # not covered below.
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{Attribute, Block, CallConv, Inst, IntPredicate, Op}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -839,7 +840,9 @@ pub def downcast_distinct(low : Lowerer, value : Value, to_type : Type, from_typ
   if to_type.is_a?(NilType)
     return llvm_nil(low)
   end
-  if from_type.is_a?(NilableProcType) && to_type.is_a?(ProcInstanceType)
+  # Hosted downcast_distinct(_, ProcInstanceType, NilableProcType | ProcInstanceType) (cast.cr:354, 469): the same pair
+  # (`Proc(Int32, Nil)` takes a proc of any result).
+  if to_type.is_a?(ProcInstanceType) && (from_type.is_a?(NilableProcType) || from_type.is_a?(ProcInstanceType))
     return value
   end
   # Hosted downcast_distinct(_, _, MetaclassType | GenericClassInstanceMetaclassType | GenericModuleInstanceMetaclassType |

@@ -1,0 +1,3 @@
+import std/nothere
+
+puts 1

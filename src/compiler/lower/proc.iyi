@@ -5,6 +5,7 @@ module compiler/lower/proc
 # proc literal reaches the outer literal's context as its parent (hosted
 # codegen_fun's closure_parent_context, fun.cr:508-517).
 
+import compiler/foundation/errors::{raise}
 import compiler/foundation/location::{Location}
 import compiler/ir/types::{IrType}
 import compiler/ir/inst::{Attribute}

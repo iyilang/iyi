@@ -1,5 +1,6 @@
 module compiler/syntax/ast
 
+import compiler/foundation/errors::{raise}
 import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/location::{Location, LocMark}
 import compiler/foundation/enums
@@ -116,7 +117,7 @@ pub class StringBuilder
   end
 
   def to_s : String
-    @parts.join("")
+    String.build(@size) { |text| @parts.each { |part| text << part } }
   end
 
   def empty? : Bool
@@ -130,27 +131,47 @@ end
 # let the collector free a node nothing else referred to (a discarded clone), and the next node allocated at that
 # address then found the dead node's entry: a type or a target that belonged to another node, and at a point that
 # depended on when the collector ran, so two runs of one compiler on one program could differ.
+#
+# Every pass asks several maps about every node, and most answers are that the node is not there: the node keeps a bit
+# for each map it was put in (maps past the 64th share one), and one without the map's bit is not looked for.
 pub class NodeMap(V)
-  @store : Hash(UInt64, V)
-  @nodes : Hash(UInt64, ASTNode)
+  # The entries in the order they were put in; one taken out leaves nil until the map grows.
+  @nodes : Array(ASTNode?)
+  @values : Array(V)
+  # An open-addressed table of positions in the entries, at most half full, its size a power of two; -1 is a free place.
+  @index : Array(Int32)
+  @size : Int32 = 0
+  @bit : UInt64
 
   def initialize
-    @store = Hash(UInt64, V).new
-    @nodes = Hash(UInt64, ASTNode).new
+    @nodes = [] of ASTNode?
+    @values = [] of V
+    @index = [] of Int32
+    @bit = ASTNode.next_map_bit
   end
 
   def []=(node : ASTNode, value : V) : V
-    @nodes[node.node_id] = node
-    @store[node.node_id] = value
+    at = entry_of(node)
+    if at >= 0
+      @values[at] = value
+      return value
+    end
+    grow if (@nodes.size + 1) * 2 > @index.size
+    place(node, @nodes.size)
+    @nodes << node
+    @values << value
+    @size = @size + 1
+    node.maps = node.maps | @bit
     value
   end
 
   def []?(node : ASTNode) : V?
-    @store[node.node_id]?
+    at = entry_of(node)
+    at < 0 ? nil : @values[at]
   end
 
   def [](node : ASTNode) : V
-    if val = @store[node.node_id]?
+    if val = self[node]?
       val
     else
       raise "Key not found in NodeMap"
@@ -158,29 +179,84 @@ pub class NodeMap(V)
   end
 
   def has_key?(node : ASTNode) : Bool
-    @store.has_key?(node.node_id)
+    entry_of(node) >= 0
   end
 
   def delete(node : ASTNode) : V?
-    @nodes.delete(node.node_id)
-    @store.delete(node.node_id)
+    at = entry_of(node)
+    return nil if at < 0
+    @nodes[at] = nil
+    @size = @size - 1
+    @values[at]
   end
 
   def values : Array(V)
-    @store.values
+    kept = Array(V).new(@size)
+    @nodes.each_with_index { |node, at| kept << @values[at] unless node.nil? }
+    kept
   end
 
   def size : Int32
-    @store.size
+    @size
   end
 
   def empty? : Bool
-    @store.empty?
+    @size == 0
   end
 
   def clear : Nil
-    @store = Hash(UInt64, V).new
-    @nodes = Hash(UInt64, ASTNode).new
+    @nodes = [] of ASTNode?
+    @values = [] of V
+    @index = [] of Int32
+    @size = 0
+  end
+
+  # The position of *node*'s entry, or -1.
+  private def entry_of(node : ASTNode) : Int32
+    return -1 if (node.maps & @bit) == 0_u64 || @index.empty?
+    mask = @index.size - 1
+    slot = first_slot(node, mask)
+    while (at = @index[slot]) >= 0
+      found = @nodes[at]
+      return at if found && found.object_id == node.object_id
+      slot = (slot + 1) & mask
+    end
+    -1
+  end
+
+  private def first_slot(node : ASTNode, mask : Int32) : Int32
+    # The heap hands nodes out side by side: the multiplier spreads the address over the high half.
+    ((node.object_id.unsafe_shr(4_u64) &* 0x9E3779B97F4A7C15_u64).unsafe_shr(33_u64) & mask.to_u64).to_i32
+  end
+
+  private def place(node : ASTNode, at : Int32) : Nil
+    mask = @index.size - 1
+    slot = first_slot(node, mask)
+    while @index[slot] >= 0
+      slot = (slot + 1) & mask
+    end
+    @index[slot] = at
+  end
+
+  # Room for one entry more and as many again, with the entries taken out left behind.
+  private def grow : Nil
+    if @size < @nodes.size
+      nodes = Array(ASTNode?).new(@size + 1)
+      values = Array(V).new(@size + 1)
+      @nodes.each_with_index do |node, at|
+        next if node.nil?
+        nodes << node
+        values << @values[at]
+      end
+      @nodes = nodes
+      @values = values
+    end
+    room = 8
+    while room < (@size + 1) * 4
+      room = room * 2
+    end
+    @index = Array(Int32).new(room, -1)
+    @nodes.each_with_index { |node, at| place(node, at) if node }
   end
 end
 
@@ -189,6 +265,16 @@ pub abstract class ASTNode
   property end_location : Location?
   property doc : String?
   property visibility : Visibility?
+  # A bit for each NodeMap the node was put in.
+  property maps : UInt64 = 0_u64
+
+  @@maps_made : Int32 = 0
+
+  def self.next_map_bit : UInt64
+    bit = 1_u64 << (@@maps_made & 63)
+    @@maps_made = @@maps_made &+ 1
+    bit
+  end
 
   def at(@location : Location?) : self
     self
@@ -3781,6 +3867,8 @@ pub class Arg < ASTNode
   # same from outside and compares differently from inside, which is exactly
   # what `==` below did: ivar on one side, getter on the other.
   property external_name : String
+  # The annotations written on the parameter, which only the formatter reads.
+  property parsed_annotations : Array(Annotation)? = nil
 
   def initialize(@name : String, @default_value : ASTNode? = nil, @restriction : ASTNode? = nil, external_name : String? = nil)
     @external_name = external_name || @name
@@ -4032,6 +4120,21 @@ pub class ProcPointer < ASTNode
   end
 end
 
+# The names of the defs that read their block parameter (Def#uses_block_arg), so a block passed to them becomes a proc. A
+# call is resolved only as it is typed: before that, one of these names is what tells that its block may be captured.
+pub class CapturingDefs
+  @@names = Set(String).new
+
+  def self.add(name : String) : Nil
+    @@names.add(name)
+    nil
+  end
+
+  def self.includes?(name : String) : Bool
+    @@names.includes?(name)
+  end
+end
+
 pub class Def < ASTNode
   property name : String
   property args : Array(Arg)
@@ -4051,6 +4154,14 @@ pub class Def < ASTNode
   property calls_previous_def : Bool = false
   property uses_block_arg : Bool = false
   property macro_yields : Bool = false
+  # The body CallMatch.yields? walked last and what it found there. A clone does not carry them.
+  property yields_walked : ASTNode? = nil
+  property yields_found : Bool = false
+  # The body holds a `yield`, written or in macro text (hosted block_arity on a def without a block parameter).
+  property yields : Bool = false
+  # The bounds of `forall T : Greet` and of `where Elem : Cmp`, as written.
+  property free_var_bounds : Hash(String, ASTNode)? = nil
+  property where_bounds : Hash(String, ASTNode)? = nil
   property no_inline : Bool = false
   property always_inline : Bool = false
   # `@[Share]` on a def that keeps a block (hosted `iyi_share_block?`): the block it keeps may run on other threads.
@@ -4072,6 +4183,10 @@ pub class Def < ASTNode
   # is the derive's code as well, and `run` is not available to it. A clone keeps it.
   property from_derive : Bool = false
   # The def this one replaced, and the def that replaced this one.
+  # The bounds a `forall` gives this def's own type parameters, and those a `where` gives an associated type of the trait
+  # it is written in (SPEC.md II.6, II.7). A clone keeps them: no pass rewrites a bound.
+  property free_var_bounds : Hash(String, ASTNode)? = nil
+  property where_bounds : Hash(String, ASTNode)? = nil
   # Hosted `Def#previous` is a DefWithMetadata; the port keeps the def itself.
   property previous : Def? = nil
   property next : Def? = nil
@@ -4115,6 +4230,8 @@ pub class Def < ASTNode
   def iyi_defer? : Bool
     @iyi_defer
   end
+
+  property name_location : Location? = nil
 
   def initialize(
     @name : String = "",
@@ -4161,6 +4278,9 @@ pub class Def < ASTNode
     d.calls_previous_def = @calls_previous_def
     d.uses_block_arg = @uses_block_arg
     d.macro_yields = @macro_yields
+    d.yields = @yields
+    d.free_var_bounds = @free_var_bounds
+    d.where_bounds = @where_bounds
     d.no_inline = @no_inline
     d.always_inline = @always_inline
     d.share_annotated = @share_annotated
@@ -4175,6 +4295,9 @@ pub class Def < ASTNode
     d.iyi_defer = @iyi_defer
     d.unsafe_contract = @unsafe_contract
     d.annotations = @annotations
+    d.free_var_bounds = @free_var_bounds
+    d.where_bounds = @where_bounds
+    d.name_location = @name_location
     d
   end
 
@@ -4271,6 +4394,7 @@ pub class ClassDef < ASTNode
   property abstract : Bool
   property struct : Bool
   property splat_index : Int32?
+  property name_location : Location? = nil
 
   def initialize(
     @name : Path = Path.new(""),
@@ -4285,7 +4409,7 @@ pub class ClassDef < ASTNode
   end
 
   def clone_without_location : self
-    ClassDef.new(
+    copy = ClassDef.new(
       @name.clone.as(Path),
       @body.clone,
       clone_node(@superclass),
@@ -4294,6 +4418,8 @@ pub class ClassDef < ASTNode
       @struct,
       @splat_index
     )
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -4364,6 +4490,7 @@ pub class ModuleDef < ASTNode
   # file. It is not in the source: the formatter writes no keyword and looks
   # for no `end`.
   property iyi_unit : Bool = false
+  property name_location : Location? = nil
 
   def initialize(
     @name : Path = Path.new(""),
@@ -4382,6 +4509,7 @@ pub class ModuleDef < ASTNode
       @splat_index
     )
     copy.iyi_unit = @iyi_unit
+    copy.name_location = @name_location
     copy
   end
 
@@ -4439,6 +4567,7 @@ pub class TraitDef < ASTNode
   property type_vars : Array(String)?
   property assoc_types : Array(String)?
   property supertraits : Array(ASTNode)?
+  property name_location : Location? = nil
 
   def initialize(
     @name : Path = Path.new(""),
@@ -4452,13 +4581,15 @@ pub class TraitDef < ASTNode
 
   def clone_without_location : self
     cloned_supertraits = clone_opt_nodes(@supertraits)
-    TraitDef.new(
+    copy = TraitDef.new(
       @name.clone.as(Path),
       @body.clone,
       clone_opt_strings(@type_vars),
       clone_opt_strings(@assoc_types),
       cloned_supertraits
     )
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -4514,6 +4645,7 @@ pub class ImplDef < ASTNode
   property assoc_types : Array(AssocTypeDecl)?
   # Hosted ast.cr:2508: the bound written after a `forall` name, `forall T : Show`.
   property type_var_bounds : Hash(String, ASTNode)? = nil
+  property name_location : Location? = nil
 
   def initialize(
     @trait : Path = Path.new(""),
@@ -4547,6 +4679,7 @@ pub class ImplDef < ASTNode
       bounds.each { |name, bound| cloned_bounds[name] = bound.clone }
       copy.type_var_bounds = cloned_bounds
     end
+    copy.name_location = @name_location
     copy
   end
 
@@ -4607,12 +4740,18 @@ end
 pub class AssocTypeDecl < ASTNode
   property name : String
   property value : ASTNode?
+  property name_location : Location? = nil
+  # Whether it is written directly in a trait's or an impl's body, the only place it means something.
+  property in_type_body : Bool = false
 
   def initialize(@name : String, @value : ASTNode? = nil)
   end
 
   def clone_without_location : self
-    AssocTypeDecl.new(@name, clone_node(@value))
+    copy = AssocTypeDecl.new(@name, clone_node(@value))
+    copy.name_location = @name_location
+    copy.in_type_body = @in_type_body
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -4980,13 +5119,16 @@ end
 pub class LibDef < ASTNode
   property name : Path
   property body : ASTNode
+  property name_location : Location? = nil
 
   def initialize(@name : Path = Path.new(""), body : ASTNode? = nil)
     @body = body || Nop.new
   end
 
   def clone_without_location : self
-    LibDef.new(@name.clone.as(Path), @body.clone)
+    copy = LibDef.new(@name.clone.as(Path), @body.clone)
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -5118,12 +5260,15 @@ end
 pub class TypeDef < ASTNode
   property name : String
   property type_spec : ASTNode
+  property name_location : Location? = nil
 
   def initialize(@name : String, @type_spec : ASTNode)
   end
 
   def clone_without_location : self
-    TypeDef.new(@name, @type_spec.clone)
+    copy = TypeDef.new(@name, @type_spec.clone)
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -5474,12 +5619,15 @@ end
 
 pub class AnnotationDef < ASTNode
   property name : Path
+  property name_location : Location? = nil
 
   def initialize(@name : Path)
   end
 
   def clone_without_location : self
-    AnnotationDef.new(@name.clone.as(Path))
+    copy = AnnotationDef.new(@name.clone.as(Path))
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil

@@ -3,9 +3,10 @@ module compiler/semantic/spawn_placement
 import compiler/syntax/ast::{ASTNode, PointerOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, ExceptionHandler, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, Metaclass, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
-import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type}
+import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/closures::{ClosureBinding, ClosureFacts, ClosureFrame}
+import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/share::{ShareFacts, ShareProof}
 import compiler/semantic/share_boundary::{ShareBoundary, parallel_boundary, shared_block_boundary, spawn_boundary, thread_boundary, unit_boundary}
 import compiler/semantic/share_reach::{ShareReach}
@@ -429,6 +430,25 @@ pub class SpawnAnalysis
   end
 end
 
+# The variables of the enclosing code a proc literal's body reads, each time it does (hosted ClosuredVarsCollector).
+class ClosuredNames < Visitor
+  getter found : Array(String) = [] of String
+
+  def initialize(@frame : ClosureFrame)
+  end
+
+  def visit(node : Var) : Bool
+    name = node.name
+    @found << name if name != "self" && @frame.local?(name).nil? && !@frame.resolve?(name).nil?
+    false
+  end
+
+  def visit(node : InstanceVar) : Bool
+    @found << node.name
+    false
+  end
+end
+
 # Collect sites from typed bodies, not just the bodies reachable from the
 # entry point. The reach walk below decides which verdicts affect lowering.
 class SpawnSiteCollector < Visitor
@@ -470,6 +490,7 @@ class SpawnSiteCollector < Visitor
   end
 
   def visit(node : Call) : Bool
+    check_closures_to_c(node)
     @inner_refusals << nil
     unless @analysis.verdicts.has_key?(node)
       if spawn_call?(@visitor, node)
@@ -721,7 +742,9 @@ class SpawnSiteCollector < Visitor
     if settled = step.proof
       return settled
     end
-    @share.serial_reason(step.walk.as(SpawnWitnessWalk), step.proc_def.as(Def), @in_def, call, boundary, false)
+    proof = @share.serial_reason(step.walk.as(SpawnWitnessWalk), step.proc_def.as(Def), @in_def, call, boundary, false)
+    return proof if proof.reason || proof.uncertain
+    @share.reach_refusal(step.proc_def.as(Def), boundary, call)
   end
 
   # The same for the block an owning type runs behind its lock: what it names and captures must be Share.
@@ -914,6 +937,45 @@ class SpawnSiteCollector < Visitor
     shared_block_boundary(called, alone)
   end
 
+  # Hosted check_args_are_not_closure (cleanup_transformer.cr 2306-2360): C takes a function's address alone, so a proc
+  # that needs a context is no argument of a lib fun and no value of a C struct's field.
+  private def check_closures_to_c(call : Call) : Nil
+    message = "can't send closure to C function"
+    unless @visitor.lib_call_target?(call)
+      return nil unless call.name.ends_with?('=') && (receiver = call.obj)
+      holder = @visitor.type_of?(receiver)
+      return nil unless holder.is_a?(NonGenericClassType) && holder.as(NonGenericClassType).extern
+      message = "can't set closure as C #{holder.type_desc} member"
+    end
+    call.args.each { |arg| check_closure(arg, message) }
+    nil
+  end
+
+  private def check_closure(arg : ASTNode, message : String) : Nil
+    if arg.is_a?(Expressions)
+      arg.as(Expressions).expressions.each { |exp| check_closure(exp, message) }
+    elsif arg.is_a?(Call)
+      # A call that answers its captured block as it is.
+      block = arg.as(Call).block
+      return nil if block.nil?
+      literal = block.fun_literal
+      return nil if literal.nil?
+      target = @visitor.target_def?(arg.as(Call))
+      return nil if target.nil? || (captured = target.block_arg).nil?
+      body = target.body
+      body = body.as(Expressions).expressions[0] if body.is_a?(Expressions) && body.as(Expressions).expressions.size == 1
+      check_closure(literal, message) if body.is_a?(Var) && body.as(Var).name == captured.name
+    elsif arg.is_a?(ProcLiteral)
+      frame = closure_facts.frame?(arg.as(ProcLiteral).def)
+      return nil if frame.nil? || !frame.closure
+      names = ClosuredNames.new(frame)
+      arg.as(ProcLiteral).def.body.accept(names)
+      shown = names.found.empty? ? "self" : names.found.join(", ")
+      raise_at(arg, "#{message} (closured vars: #{shown})")
+    end
+    nil
+  end
+
   # Hosted check_share_boundary (cleanup_transformer.cr:873) for a call that is no spawn: what its block, and the
   # arguments it hands to other threads, may name. A call that crosses no boundary is no site.
   def check_boundary(call : Call) : Nil
@@ -1030,7 +1092,7 @@ pub class SpawnProofs
   end
 
   # *boundary* is the boundary the block crosses (hosted ShareBoundary); a plain spawn's is `spawn_boundary`, whose reach
-  # of module state is a verdict (*with_reach*), where at any other boundary it is only a warning.
+  # of module state is a verdict (*with_reach*); at any other boundary it is a refusal (reach_refusal).
   def serial_reason(walk : SpawnWitnessWalk, proc_def : Def, in_def : Def?, start : Call, boundary : ShareBoundary, with_reach : Bool) : ShareProof
     subject = boundary.subject
     # check_thread_constants_share (cleanup_transformer.cr:1836).
@@ -1099,7 +1161,7 @@ pub class SpawnProofs
         return uncertain(why)
       end
     end
-    # ShareReach#reach (cleanup_transformer.cr:1490-1509): a verdict for a plain spawn, only a warning anywhere else.
+    # ShareReach#reach (cleanup_transformer.cr:1490-1509): a verdict for a plain spawn.
     return ShareProof.new(nil, nil) unless with_reach
     unsure = [] of String
     found = @reach.reach(proc_def, unsure)
@@ -1122,6 +1184,27 @@ pub class SpawnProofs
       end
     end
     return uncertain(unsure.first) unless unsure.empty?
+    ShareProof.new(nil, nil)
+  end
+
+  # Hosted check_share_reach (cleanup_transformer.cr:1957): a block that runs on another thread reaches no module state
+  # that is not Share through the defs it calls. State a claim covers is left to the claim, which hosted proves or refuses
+  # where it is written (ReachProof, not ported); so is what this port's walk cannot tell.
+  def reach_refusal(proc_def : Def, boundary : ShareBoundary, call : Call) : ShareProof
+    @reach.reach(proc_def, [] of String).each do |item|
+      named = item.named
+      next if named.claim
+      why = @share.proof(named.type).reason
+      next if why.nil?
+      path = item.path.map { |step| "`#{@reach.called(step)}`" }
+      path << "`#{named.use}`"
+      where = named.constant ? "the constant" : "the class variable"
+      place = "a block"
+      if at = call.location
+        place = "#{File.basename(at.filename)}:#{at.macro_expansion ? at.site_line : at.line_number}"
+      end
+      return ShareProof.new("#{boundary.subject} (#{place}) reaches `#{named.label} : #{named.type}` (not Share) through #{path.join(" → ")}: #{why}. A parallel unit may not reach module state that is not Share (SPEC.md III.4.5). Keep the value behind a `Mutex` (std/mutex), or, when every thread may reach it safely - every write is before the first parallel task starts, or behind one `Mutex#lock` on a constant or a class variable - say why on #{where}: `@[SafeReach(\"...\")]`, which the compiler proves", nil)
+    end
     ShareProof.new(nil, nil)
   end
 

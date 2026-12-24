@@ -1,0 +1,9 @@
+class Reg
+  @@open : Hash(String) = {} of String => Int32
+
+  def self.put : Nil
+    @@open["a"] = 1
+  end
+end
+
+Reg.put

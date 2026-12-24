@@ -3,9 +3,10 @@
 # object the marker has not reached into one it has finished, its old slots are filled with nil, and the buffers of integers
 # beside it are copied and cleared at the same moment. The loops over integers are memcpy and memset; the loop over references is
 # not, because each store in it has the collector's barrier, and without that every payload here is freed under the holder.
-# A round counts when its move fell under a mark with the payloads still white. The program ends after twenty of them, or after
-# 400 rounds where the marker has always reached the payloads before the move (seen on Windows: 0 of 400 for one build, 20 of 20
-# for another), so the count is not printed.
+# A round counts when its move fell under a mark with the payloads still white. The program ends after twenty of them, after 400
+# rounds, or after 100 where none counted: on Windows the marker reaches the payloads before the move every time, with hosted's
+# build too, and 400 rounds take 53 s of CPU there, too much for the gate's 20 s on a runner of four cores. So the count is not
+# printed.
 import std/int
 
 class Payload
@@ -203,7 +204,7 @@ end
 
 counted = 0
 round = 0
-while counted < 20 && round < 400
+while counted < 20 && round < 400 && (counted > 0 || round < 100)
   IyiMark.auto = false
   IyiMark.settle
   seed = round.to_i64 &* 1000003_i64 &+ 17_i64

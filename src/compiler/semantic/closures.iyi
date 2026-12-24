@@ -6,7 +6,7 @@ import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram,
 import compiler/types/types::{ProcInstanceType}
 import compiler/types/merge::{TypeMerge}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/closured_hints::{ClosuredHints}
+import compiler/semantic/closured_hints::{ClosureAnalysis, ClosuredHints}
 
 pub enum FrameKind
   Program
@@ -965,6 +965,13 @@ pub class ClosureFacts
     frame
   end
 
+  # The frame a def is lowered with: the one of its analysis, or an empty one where the typing saw that nothing in the def
+  # closes over a variable.
+  def lowered_def(def_node : Def, self_type : Type?) : ClosureFrame
+    return add_frame(FrameKind::Def, def_node, nil) if ClosuredHints.closeless?(def_node) # closeless-def
+    analyse_def(def_node, self_type)
+  end
+
   def analyse_program(root : ASTNode) : ClosureFrame
     if frame = @frames[root]?
       return frame
@@ -1054,5 +1061,21 @@ pub class ClosureFacts
       end
     end
     lines.sorted.uniq
+  end
+end
+
+# The closure analysis of one body as soon as it is typed (ClosuredHints.adopt_in_place).
+pub class ClosureProbe < ClosureAnalysis
+  def initialize(@visitor : MainVisitor)
+  end
+
+  def walk(def_node : Def?, self_type : Type?, root : ASTNode) : Nil
+    facts = ClosureFacts.new(@visitor)
+    if d = def_node
+      facts.analyse_def(d, self_type)
+    else
+      facts.analyse_program(root)
+    end
+    nil
   end
 end

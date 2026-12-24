@@ -1,0 +1,37 @@
+# A capital or title-case letter of any script starts a constant; any other letter outside ASCII starts a name.
+class Ünder
+  getter ağırlık : Int32
+
+  def initialize(@ağırlık : Int32)
+  end
+
+  def Ünder.çift(ağırlık : Int32) : Ünder
+    Ünder.new(ağırlık * 2)
+  end
+end
+
+module Дом
+  Ключ = 7
+
+  enum Ήλιος
+    Άσπρο
+    ǅep
+  end
+
+  def self.ключ : Int32
+    Ключ
+  end
+end
+
+ÇOK = [1, 2, 3]
+Ⱥb  = 10
+ßtraße = 4
+ªo = 5
+日本 = 6
+
+puts Ünder.çift(4).ağırlık
+puts Дом::Ключ + Дом.ключ
+puts Дом::Ήλιος::ǅep
+puts Дом::Ήλιος::Άσπρο.value
+puts ÇOK.size + Ⱥb + ßtraße + ªo + 日本
+puts Ünder.new(1).is_a?(Ünder)

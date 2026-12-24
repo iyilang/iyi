@@ -3,12 +3,14 @@ module compiler/semantic/match
 import compiler/syntax/ast::{ASTNode, Arg, Call, Def, DoubleSplat, Generic, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, NilLiteral, NumberLiteral, Path, ProcNotation, Splat, SymbolLiteral, Union, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
+import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter}
 import compiler/semantic/top_level::{AliasType, EnumType, GenericClassType, MetaclassType, ModuleType, NonGenericModuleType, NoReturnType, SemanticProgram, Type, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/semantic/restrictions::{ArgRestriction, FreeBindings, RestrictResult}
+import compiler/types/intersect::{TypeIntersect}
 import compiler/types/type_system::{TypeSystem}
 import compiler/types/lookup::{LookupError, TypeLookup}
-import compiler/types/types::{GenericInstanceType, NamedArgumentType, TupleInstanceType, VirtualMetaclassType}
+import compiler/types/types::{GenericInstanceType, NamedArgumentType, ProcInstanceType, TupleInstanceType, VirtualMetaclassType}
 
 # The name, argument types, named arguments and block of a call: the hosted
 # CallSignature (record in method_lookup.cr). It lives here, not in
@@ -82,8 +84,10 @@ pub class MatchAttempt
     MatchAttempt.new(nil, message, true)
   end
 
+  NONE = MatchAttempt.new(nil, nil)
+
   def self.none : MatchAttempt
-    MatchAttempt.new(nil, nil)
+    NONE
   end
 
   def self.failed(message : String) : MatchAttempt
@@ -282,10 +286,17 @@ pub class CallMatch
     node.is_a?(Union) && node.as(Union).types.any? { |member| writes_metaclass?(member) }
   end
 
+  # The body is walked once: every candidate of every call is asked.
   def self.yields?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
+    body = definition.body
+    if walked = definition.yields_walked
+      return definition.yields_found if walked.object_id == body.object_id
+    end
     finder = YieldFinder.new
-    definition.body.accept(finder)
+    body.accept(finder)
+    definition.yields_walked = body
+    definition.yields_found = finder.found
     finder.found
   end
 
@@ -420,7 +431,7 @@ pub class CallMatch
     # whether the argument fits is the alternatives' to say (hosted restricts the literal by each in turn).
     names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }
     trial = bound.dup
-    if names_left && FreeBindings.bind(restriction, type, free, trial, ts)
+    if names_left && FreeBindings.bind(restriction, type, free, trial, ts, defining)
       trial.each { |name, bound_type| bound[name] = bound_type }
       return type
     end
@@ -449,7 +460,7 @@ pub class CallMatch
       return type if fits
       return nil if partial.empty?
       if partial.size > 1 && ambiguous.empty?
-        ambiguous << NumericAutocast.ambiguity(node.as(ASTNode).to_s, partial.map { |member| member.full_name })
+        ambiguous << ErrorSites.looked_up node.as(ASTNode), NumericAutocast.ambiguity(node.as(ASTNode).to_s, partial.map { |member| member.full_name })
       end
       return partial[0]
     end
@@ -462,7 +473,7 @@ pub class CallMatch
     if written.is_a?(Union)
       return ArgRestriction.restrict_alternatives(ts, scope, written.as(Union), type, owner, bound)
     end
-    restricted = ts.restrict(type, allowed)
+    restricted = ArgRestriction.restrict_by_written(ts, written, type, allowed)
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
   end
@@ -493,6 +504,12 @@ pub class CallMatch
       end
     end
   end
+
+  # The lists of an attempt that has nothing to put in them: nearly every call names no argument and nearly every def has
+  # no splat and no free name. Nothing is ever added to these.
+  NO_NAMES = [] of String
+  NO_TYPES = [] of Type
+  NO_NAMED = [] of NamedArgumentType
 
   def self.aliased_type(ts : TypeSystem, type : Type) : Type
     found = ArgRestriction.unwrap_alias(ts, type)
@@ -533,10 +550,7 @@ pub class CallMatch
   end
 
   def self.attempt_in_order(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil, preset : Hash(String, Type)? = nil) : MatchAttempt
-    free_names = [] of String
-    if definition.free_vars
-      free_names = definition.free_vars.as(Array(String))
-    end
+    free_names = definition.free_vars || NO_NAMES
     bound = Hash(String, Type).new
     count = definition.args.size
     splat = definition.splat_index
@@ -566,7 +580,7 @@ pub class CallMatch
     if splat && splat_restriction && !splat_restriction.is_a?(Splat) && given - prefix == 0
       return MatchAttempt.none
     end
-    splat_types = [] of Type
+    splat_types = splat ? [] of Type : NO_TYPES
     if splat
       si = prefix
       while si < given
@@ -608,7 +622,7 @@ pub class CallMatch
             if restriction = definition.args[index].restriction
               unbound.clear
               match_free.each { |name| unbound << name unless bound.has_key?(name) }
-              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)
+              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining)
             end
           elsif dsplat
             if dsplat_collects
@@ -616,7 +630,7 @@ pub class CallMatch
             elsif restriction = dsplat_restriction
               unbound.clear
               match_free.each { |name| unbound << name unless bound.has_key?(name) }
-              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)
+              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining)
             end
           end
           named_i += 1
@@ -625,7 +639,7 @@ pub class CallMatch
       if dsplat_collects
         unbound.clear
         match_free.each { |name| unbound << name unless bound.has_key?(name) }
-        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts)
+        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts, defining)
       end
     end
 
@@ -643,7 +657,7 @@ pub class CallMatch
     exact = !aliased
     # The free names the restrictions of the arguments before this one bound (hosted's has_unbound_free_var? is false
     # for them), for the union restriction that writes two names that are still unbound.
-    opened = [] of String
+    opened = match_free.empty? ? NO_NAMES : [] of String
     ambiguity : String? = nil
     union_cast = false
     narrowed = false
@@ -682,7 +696,7 @@ pub class CallMatch
         end
         return MatchAttempt.none if answered.nil?
         matched << answered.as(Type)
-        if answered.as(Type) != arg_type
+        unless CallMatch.covers?(arg_type, answered.as(Type))
           exact = false
           narrowed = true if arg_type.is_a?(UnionType) && written.is_a?(Union)
         end
@@ -692,6 +706,16 @@ pub class CallMatch
         next
       end
       restriction = ArgRestriction.of_bound(ts, defining, arg, owner, bound, self_type)
+      if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, written, arg_type, owner, match_free, bound, self_type))
+        return MatchAttempt.none if by_parts.type.nil?
+        taken = by_parts.type.as(Type)
+        matched << taken
+        declared << taken
+        exact = false unless CallMatch.covers?(arg_type, taken)
+        mandatory[i] = true
+        i += 1
+        next
+      end
       if restriction.error
         return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, written, arg_type)
       end
@@ -729,7 +753,7 @@ pub class CallMatch
         end
         return MatchAttempt.none if restricted.nil?
         matched << restricted.as(Type)
-        exact = false if restricted.as(Type) != arg_type
+        exact = false unless CallMatch.covers?(arg_type, restricted.as(Type))
       end
       mandatory[i] = true
       if allowed.nil?
@@ -789,7 +813,7 @@ pub class CallMatch
             return MatchAttempt.none if restricted.nil?
             # An element the restriction narrows is no exact match (hosted Matches#matches_exactly? compares every
             # argument type, a splatted one too), so the call is covered only by the arms that take the rest.
-            exact = false if restricted.as(Type) != element
+            exact = false unless CallMatch.covers?(element, restricted.as(Type))
             element = restricted.as(Type)
           end
         end
@@ -798,9 +822,9 @@ pub class CallMatch
       end
     end
 
-    named_matched = [] of NamedArgumentType
     named_list = signature.named_args
-    dsplat_entries = [] of NamedArgumentType
+    named_matched = named_list ? [] of NamedArgumentType : NO_NAMED
+    dsplat_entries = dsplat ? [] of NamedArgumentType : NO_NAMED
     found_unmatched = false
     if named_list
       named_i = 0
@@ -841,7 +865,7 @@ pub class CallMatch
               end
               return MatchAttempt.none if restricted.nil?
               value = restricted.as(Type)
-              exact = false if value != named_arg.type
+              exact = false unless CallMatch.covers?(named_arg.type, value)
             end
           end
           found_unmatched = true
@@ -862,7 +886,7 @@ pub class CallMatch
             return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, union_written.as(ASTNode), named_arg.type)
           end
           return MatchAttempt.none if answer.type.nil?
-          exact = false if answer.type.as(Type) != named_arg.type
+          exact = false unless CallMatch.covers?(named_arg.type, answer.type.as(Type))
           named_matched << NamedArgumentType.new(named_arg.name, answer.type.as(Type))
           named_i += 1
           next
@@ -877,12 +901,19 @@ pub class CallMatch
             return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, written_param, named_arg.type)
           end
           return MatchAttempt.none if answer.type.nil?
-          exact = false if answer.type.as(Type) != named_arg.type
+          exact = false unless CallMatch.covers?(named_arg.type, answer.type.as(Type))
           named_matched << NamedArgumentType.new(named_arg.name, answer.type.as(Type))
           named_i += 1
           next
         end
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
+        if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, definition.args[index].restriction, named_arg.type, owner, match_free, bound, self_type))
+          return MatchAttempt.none if by_parts.type.nil?
+          exact = false unless CallMatch.covers?(named_arg.type, by_parts.type.as(Type))
+          named_matched << NamedArgumentType.new(named_arg.name, by_parts.type.as(Type))
+          named_i += 1
+          next
+        end
         if restriction.error
           return CallMatch.restriction_failure(ts, defining, owner, restriction.error.to_s, definition.args[index].restriction, named_arg.type)
         end
@@ -915,7 +946,7 @@ pub class CallMatch
           return MatchAttempt.none if restricted.nil?
           value = restricted.as(Type)
         end
-        exact = false if value != named_arg.type
+        exact = false unless CallMatch.covers?(named_arg.type, value)
         named_matched << NamedArgumentType.new(named_arg.name, value)
         named_i += 1
       end
@@ -973,7 +1004,7 @@ pub class CallMatch
           defaulted_unbound = [] of String
           free_names.each { |name| defaulted_unbound << name if bound[name]?.nil? && FreeBindings.mentions?(default_restriction, [name]) }
           unless defaulted_unbound.empty?
-            FreeBindings.bind(default_restriction, ts.program.nil_type, defaulted_unbound, bound) if default_node.is_a?(NilLiteral)
+            FreeBindings.bind(default_restriction, ts.program.nil_type, defaulted_unbound, bound, ts, defining) if default_node.is_a?(NilLiteral)
             defaulted_unbound.each { |name| defaulted_free << name }
           end
         end
@@ -1032,6 +1063,25 @@ pub class CallMatch
     made.cast = true if union_cast
     made.kept_bound = bound if narrowed
     MatchAttempt.matched(made)
+  end
+
+  # *type* restricted by what *written* writes, part by part, for a restriction that makes no type of its own: hosted reads
+  # `{Number, Int32}`, which no value has as its type, by its members, and `{Number, Int32}?` by its alternatives. Nil for
+  # one that has another reason not to resolve.
+  def self.restrict_by_parts(ts : TypeSystem, scope : ModuleType, written : ASTNode?, type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult?
+    made = if written.is_a?(Union)
+             ArgRestriction.restrict_union(ts, scope, written, type, owner, free, bound, self_type)
+           elsif written.is_a?(Generic)
+             ArgRestriction.restrict_argument(ts, scope, written, type, owner, free, bound, self_type)
+           end
+    made.nil? || made.error ? nil : made
+  end
+
+  # Whether a parameter that restricted an argument to *taken* takes all of it (hosted matches_exactly? asks
+  # compatible_with?): the argument's own type, or for a proc one whose result the parameter drops.
+  def self.covers?(argument : Type, taken : Type) : Bool
+    return true if argument == taken
+    argument.is_a?(ProcInstanceType) && taken.is_a?(ProcInstanceType) && TypeIntersect.compatible_proc?(argument, taken)
   end
 
   # The failure of a restriction that does not resolve for an argument of type *arg_type*. A path to a private or
@@ -1345,6 +1395,6 @@ pub class LiteralCast
     partial = NumericAutocast.union_partials(node, type, allowed)
     return LiteralCast.new(nil) if partial.empty?
     return LiteralCast.new(partial[0], true) if partial.size == 1
-    LiteralCast.new(allowed, false, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial)))
+    LiteralCast.new(allowed, false, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial))))
   end
 end

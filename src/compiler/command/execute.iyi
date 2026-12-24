@@ -2,9 +2,12 @@ module compiler/command/execute
 
 import compiler/command/driver::{CommandDriver, CommandResult, CompilerOptions}
 import compiler/command/test_runner::{TestRunner}
+import compiler/command/format::{FormatCommand}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{set_collector_growth}
+import compiler/foundation/error_text::{ErrorText}
+import compiler/foundation/errors::{ErrorTelling}
 import compiler/loader::{Loader, IyiPath}
 import compiler/semantic/top_level::{PortWarnings}
 import compiler/ir/opt/pipeline::{OptTier}
@@ -32,6 +35,7 @@ pub class CommandExecutor
   def self.execute(result : CommandResult, config_path : String? = nil) : Int32
     command = result.selected_command
     return test(result) if command == "test"
+    return FormatCommand.run(result) if command == "tool format"
     if command == "run" && result.subcommand_options.has_key?("sandbox")
       return fail("the self-hosted compiler does not run `run --sandbox` yet")
     end
@@ -278,12 +282,23 @@ pub class CommandExecutor
     # The hosted compiler's rule: `-O 3` in a single module, whichever flags asked for them (`--release` asks for both).
     config.release = opts.optimization_mode == "3" && opts.single_module
     config.flags = opts.flags
+    # A refusal is told as the hosted compiler tells it: the place, the line and the sentence.
+    config.tell_errors = true
+    config.error_trace = opts.error_trace
+    config.color = opts.color && ErrorText.colored?
+    ErrorTelling.on = true
     # A macro's `run` builds the program it names by asking this command to `build` it, with the same -D flags.
     config.macro_run = MacroRunBuild.cli(executable, opts.flags)
     compiler = Compiler.new(config, loader)
     previous = File.info?(output)
     compiler.compile(opts.filenames[0])
     if refusal = compiler.refusal
+      if text = compiler.error_text
+        # A text that ends with an empty line keeps it.
+        STDERR.print text
+        STDERR.puts
+        return 1
+      end
       return fail(refusal)
     end
     made = File.info?(output)

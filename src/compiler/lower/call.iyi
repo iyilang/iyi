@@ -44,6 +44,7 @@ module compiler/lower/call
 # The AST node is named `Compiler::Syntax::Ast::Call` because this module is itself
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar, Def, Expressions, FunDef, Generic, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/foundation/location::{Location}
@@ -1576,7 +1577,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
     end
   end
   def_facts = ClosureFacts.new(low.analysed)
-  def_closure = def_facts.analyse_def(def_node, self_type)
+  def_closure = def_facts.lowered_def(def_node, self_type)
   if reason = def_facts.refusal
     refuse_port(reason)
   end

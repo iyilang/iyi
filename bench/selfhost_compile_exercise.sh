@@ -5114,7 +5114,7 @@ mutate_compiler_source "a claim on the state a parallel unit reaches is not read
 # A guess is the type an alias stands for.
 mutate_compiler_source "an instance variable made through an alias has the alias for its type" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    found = @program.remove_alias(found) if found.is_a?(AliasType)
+  '    found = @program.remove_alias_if_simple(found)
 ' \
   '' \
   -- check_port_fn alias_uses_port
@@ -5726,11 +5726,6 @@ mutate_compiler_source "a late instance over a metaclass is not made first" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   "ch == '|' || ch == '.'" \
   "ch == '|'" -- check_port_fn generic_class_union_port
-mutate_compiler_source "a class variable guess keeps the alias a literal writes" \
-  "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '    found = @program.remove_alias_if_simple(found)
-' \
-  '' -- check_port_fn classvar_alias_literal_port
 mutate_compiler_source "a class variable guessed from a literal of a recursive alias loses the alias" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '    found = @program.remove_alias_if_simple(found)' \

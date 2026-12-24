@@ -4217,7 +4217,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_union_metaclass_restrict "no overload matches 'Pointer((Int32 | String).class)#[]='" || status=1
   prove_mutation "a union's metaclass argument is restricted as a plain metaclass" \
     "$REPO/src/compiler/semantic/match.iyi" \
-    ' || arg_type.is_a?(UnionMetaclassType) || ArgRestriction.writes_named_tuple?(' ' || ArgRestriction.writes_named_tuple?(' -- \
+    'match_free) || arg_type.is_a?(UnionMetaclassType))' 'match_free))' -- \
     builds_mutation_check pipeline_union_metaclass_restrict "against the restriction Object.class is not ported" || status=1
   prove_mutation "a written metaclass takes a union's metaclass as any other" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \

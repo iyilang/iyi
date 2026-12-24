@@ -1086,8 +1086,8 @@ pub class MainVisitor < TypeNodeHost
   @new_generic : GenericClassType? = nil
   # Set for a run that collects the probes that do not type (compile): each probe is typed in total mode and the run goes on.
   property probe_collect : ProbeCollect? = nil
-  # The nodes (by object id) a missing name left without a type that an earlier probe was told of.
-  @told_untyped : Set(UInt64) = Set(UInt64).new
+  # The probe being typed met a missing name an earlier probe was told of (ProbeCollect#told_name?).
+  @told_name_met : Bool = false
 
   # Whether a definition probe is being typed in total mode: a refusal there is kept, not raised.
   def probe_live? : Bool
@@ -1524,9 +1524,10 @@ pub class MainVisitor < TypeNodeHost
     if type.is_a?(UnresolvedType)
       reason = "undefined constant #{type.name}"
       if (collect = @probe_collect) && collect.live && collect.told_name?(type)
+        @told_name_met = true
         @untyped_reasons[node] = reason
-        @told_untyped.add(node.object_id)
       else
+        @told_name_met = false
         untyped(node, reason)
       end
       return type
@@ -1636,19 +1637,12 @@ pub class MainVisitor < TypeNodeHost
   # branch records nothing: what it cannot type is not a refusal.
   def untyped(node : ASTNode, reason : String) : Bool
     @untyped_reasons[node] = reason
+    # What has no type since a name an earlier probe was told of has none is told no more.
+    return false if @told_name_met
     if @dead_depth == 0
       record_refusal(node, reason)
       note_probe_refusal unless reason == LEAF_CALL_REASON
     end
-    false
-  end
-
-  # The call *node* has no type since its argument *arg* has none; nothing more is told when that is a missing name an earlier
-  # probe was told.
-  private def untyped_argument(node : ASTNode, arg : ASTNode) : Bool
-    return untyped(node, "an argument was not typed: #{arg}") unless @told_untyped.includes?(arg.object_id)
-    @untyped_reasons[node] = "an argument was not typed: #{arg}"
-    @told_untyped.add(node.object_id)
     false
   end
 
@@ -6004,6 +5998,7 @@ pub class MainVisitor < TypeNodeHost
       @in_definition_probe = true
       @reach_probing = true
       enter_frame(nil)
+      @told_name_met = false
       LateInstances.begin_root
       if live = collect
         live.begin_probe(i)
@@ -7289,12 +7284,23 @@ pub class MainVisitor < TypeNodeHost
   # Refuses what the block of the call being typed answers a `yield` of its def with: hosted tells it at the call, whose
   # own frame the refusal is not in.
   private def refuse_yielding_call(node : ASTNode, message : String) : Bool
-    frame = @call_frame
+    typing = @call_frame
+    # A `yield` written in a block is typed inside the calls that yield to the block: its def's own call is further out.
+    frame = typing
+    while frame && !same_written_def?(frame.definition)
+      frame = frame.outer
+    end
+    frame = typing if frame.nil?
     return refuse(node, message) if frame.nil?
     enter_frame(frame.outer)
     result = refuse(frame.site, message)
-    enter_frame(frame)
+    enter_frame(typing)
     result
+  end
+
+  private def same_written_def?(definition : Def) : Bool
+    current = @current_def
+    !current.nil? && current.object_id == definition.object_id
   end
 
   # Hosted gather_yield_block_arg_types against the def's own `&block : A, B -> C`: a yield gives as many values as the block
@@ -9294,6 +9300,8 @@ pub class MainVisitor < TypeNodeHost
             next
           end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
+          # A trait's associated type is what the receiver's impl answers.
+          exp_t = lookup_def_return(r, rec_type, d) if exp_t.is_a?(TypeParameterType)
           whole = r.is_a?(Union) ? union_takes_whole?(r.as(Union), arg_t, rec_type, d) : true
           # A metaclass hosted holds as its virtual one is not the restriction's, whatever it prints
           # (TypeQueries.virtualizing_metaclass?).
@@ -13491,7 +13499,7 @@ pub class MainVisitor < TypeNodeHost
           @type_filters = nil
           return false
         end
-        return untyped_argument(node, block_arg)
+        return untyped(node, "an argument was not typed: #{block_arg}")
       end
       unless block_type.is_a?(ProcInstanceType)
         @needs_type_filters = saved_call_ntf
@@ -13592,11 +13600,11 @@ pub class MainVisitor < TypeNodeHost
     # untyped there, and reports nothing.
     if @total || @dead_depth > 0
       node.args.each do |arg|
-        return untyped_argument(node, arg) if child_type(arg).nil?
+        return untyped(node, "an argument was not typed: #{arg}") if child_type(arg).nil?
       end
       if named = node.named_args
         named.each do |arg|
-          return untyped_argument(node, arg.value) if child_type(arg.value).nil?
+          return untyped(node, "an argument was not typed: #{arg.value}") if child_type(arg.value).nil?
         end
       end
     end

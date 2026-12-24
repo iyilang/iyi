@@ -402,6 +402,7 @@ src/iyi/concurrency.iyi 621
 # `@deadline_timer` and `stdin_waiter`: two more instance variables, both agreeing.
 # CI's Windows host (x86-64) measures 623 of 623 (Tuntii/iyi run 51010633848).
 src/iyi/concurrency.iyi@windows 623
+# A Windows host (x86-64) measures 614 of 614 (tssh, 5df79f79e4).
 src/iyi/enum.iyi 16
 src/iyi/file.iyi 9
 src/iyi/float.iyi 74

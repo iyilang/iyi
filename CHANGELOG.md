@@ -488,7 +488,8 @@
   compiler and with stage one on every host and requires each test's
   output to be the same under both. Four examples of
   `iyi_case_equality_spec.cr` stay in `spec/`, because stage one refuses
-  them (#309, jwaldrip).
+  them (#309, jwaldrip). Ninety-four more followed, most of them parser
+  examples and those of traits and their impls (#403, jwaldrip).
 
 - **The self-hosted compiler runs its optimizer when a build asks for it.**
   The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`
@@ -3513,7 +3514,8 @@
   Linux x86-64 (8 vCPUs); after, none. `bench/sweep_exercise.sh` runs it
   and proves it fails against a prelude that leaves the bits. darwin's
   16 KB pages have the same arithmetic in 28,672, 40,960 and 57,344
-  bytes; the program asks for those classes there and was not run there.
+  bytes; the program asks for those classes there and was not run there
+  (#392, Tuntii).
 
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,

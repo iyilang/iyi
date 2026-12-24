@@ -391,7 +391,6 @@ src/iyi/io.iyi 73
 # The Windows {% if flag?(:win32) %} arm in IyiIO#initialize introduces a local
 # `handle`: the port then types IyiIO#handle as Int64 where the oracle records Nil.
 # CI's Windows host (x86-64) measures 63 of 75 (run 46961029221).
-src/iyi/io.iyi@windows 63
 src/iyi/macros.iyi 7
 src/iyi/number.iyi 40
 src/iyi/object.iyi 33
@@ -440,7 +439,6 @@ src/std/errno.iyi 5
 src/std/file.iyi 187
 # Linux takes the `{% else %}` arm of the platform block at the top of the file, which holds
 # more than the Darwin arm. CI's Linux host (x86-64) matches 181 of 191 (run 46435058220).
-src/std/file.iyi@linux 187
 src/std/file_utils.iyi 40
 src/std/fileserver.iyi 23
 src/std/float.iyi 22
@@ -512,7 +510,7 @@ src/std/string_scanner.iyi 56
 # file shrank: the file holds 17 nodes and every one matches; this row was 19 while the file held more
 src/std/symbol.iyi 19
 src/std/system.iyi 11
-src/std/system_roots.iyi 50
+src/std/system_roots.iyi 54
 src/std/system_roots.iyi@linux 55
 src/std/tar.iyi 156
 src/std/term.iyi 34

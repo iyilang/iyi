@@ -165,11 +165,17 @@ pub class ShareReach
   # the shortest path; what the block names in its own text is left out. *uncertain* receives the
   # first fact the walk could not read as hosted does.
   def reach(block_def : Def, uncertain : Array(String)) : Array(ReachFound)
+    found = [] of ReachFound
+    each_reached(block_def, uncertain) { |named, from| found << ReachFound.new(named, path_to(from)) }
+    found
+  end
+
+  # The same one at a time, with the def that names it: `path_to` answers how the walk came there until the next walk.
+  private def each_reached(block_def : Def, uncertain : Array(String), & : ReachNamed, Def ->) : Nil
     index
     start = facts_of(block_def)
     seen = Set(UInt64).new
     start.named.each { |named| seen.add(named.key) }
-    found = [] of ReachFound
     @parent.clear
     queue = [] of Def
     if why = start.uncertain
@@ -184,15 +190,9 @@ pub class ShareReach
       if why = facts.uncertain
         uncertain << why
       end
-      facts.named.each do |named|
-        unless seen.includes?(named.key)
-          seen.add(named.key)
-          found << ReachFound.new(named, path_to(a_def))
-        end
-      end
+      facts.named.each { |named| yield named, a_def if seen.add(named.key) }
       enqueue(facts, a_def, queue)
     end
-    found
   end
 
   # The methods of an Array or a Hash of plain values that answer a plain value, text or a flag, never the collection
@@ -509,10 +509,20 @@ pub class ShareReach
     recorded = Set(String).new
     asked = share.from
     share.from = file
+    # What each state is, once: the functions of a module reach much the same ones.
+    known = Hash(UInt64, String?).new
     (defs_by_file[file]? || [] of Def).each do |item|
       key = reach_key(item)
-      facts_of(item).named.each { |named| add_record(records, recorded, key, named, [] of Def, share) }
-      reach(item, [] of String).each { |found| add_record(records, recorded, key, found.named, found.path, share) }
+      facts_of(item).named.each do |named|
+        if why = unsafe_state(named, share, known)
+          add_record(records, recorded, key, named, [] of Def, why)
+        end
+      end
+      each_reached(item, [] of String) do |named, from|
+        if why = unsafe_state(named, share, known)
+          add_record(records, recorded, key, named, path_to(from), why)
+        end
+      end
     end
     share.from = asked
     # In one order whatever order the defs were typed in: the interface hash is over them.
@@ -554,14 +564,22 @@ pub class ShareReach
     "#{owner}##{item.name.split(':').first}"
   end
 
-  private def add_record(records : Array(ReachRecord), recorded : Set(String), key : String, named : ReachNamed, path : Array(Def), share : ShareFacts) : Nil
+  # Why the state *named* is not safe for every thread, nil when it is.
+  private def unsafe_state(named : ReachNamed, share : ShareFacts, known : Hash(UInt64, String?)) : String?
+    return known[named.key] if known.has_key?(named.key)
+    why : String? = nil
     # Proven here is not proven for every importer: what another module can name may be written there (hosted robust?).
-    return if named.claim && (named.proven || (!named.exported && read_only_claim?(named)))
-    why = share.witness(named.type)
-    return if why.nil?
-    if named.claim
-      why = "#{why}; its @[SafeReach] is proven for the program that wrote this artifact and not for every program importing the module: it is written outside the module's initialiser, named outside the module, or answered by a function"
+    unless named.claim && (named.proven || (!named.exported && read_only_claim?(named)))
+      why = share.witness(named.type)
+      if why && named.claim
+        why = "#{why}; its @[SafeReach] is proven for the program that wrote this artifact and not for every program importing the module: it is written outside the module's initialiser, named outside the module, or answered by a function"
+      end
     end
+    known[named.key] = why
+    why
+  end
+
+  private def add_record(records : Array(ReachRecord), recorded : Set(String), key : String, named : ReachNamed, path : Array(Def), why : String) : Nil
     place = named.declared
     home = place ? @visitor.program.module_paths[TopLevelVisitor.expanded_source(place.filename)]? || "" : ""
     return unless recorded.add("#{key}\n#{home}\n#{named.label}")

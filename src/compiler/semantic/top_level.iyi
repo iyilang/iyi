@@ -3037,10 +3037,6 @@ pub class AnnotationType < NamedType
     "annotation"
   end
 
-  def type_desc : String
-    "annotation"
-  end
-
   def macro_answerable? : Bool
     false
   end
@@ -13575,8 +13571,14 @@ pub def dump_lib_fun(f : LibFun, io : String::Builder, indent : String) : Nil
 end
 
 pub def dump_type(t : Type, io : String::Builder, indent : String, entry : String? = nil, expansions : Bool = false) : Nil
-  # iyi: the kind a dump prints follows the class, as the hosted dump does (a MetaclassType is a ClassType there).
-  kind = t.is_a?(ClassType) ? (t.as(ClassType).struct? ? "struct" : "class") : t.type_desc
+  # iyi: the kind a dump prints follows the class, as the hosted dump does (a MetaclassType is a ClassType there, and an
+  # annotation has no kind of its own).
+  kind = t.type_desc
+  if t.is_a?(ClassType)
+    kind = t.as(ClassType).struct? ? "struct" : "class"
+  elsif t.is_a?(AnnotationType)
+    kind = "type"
+  end
   io << indent << "Type: " << t.full_name << " (" << kind << ")\n"
   vis_str = t.private? ? "private" : "public"
   io << indent << "  visibility: " << vis_str << "\n"

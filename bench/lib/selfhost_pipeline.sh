@@ -7348,7 +7348,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      fact.type_shape = nil' \
     -- prelude_mutation pipeline_macro_type_instance_vars || status=1
   prove_mutation "the type of an instance variable is printed virtual" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    'var_type ? var_type.devirtualize.to_s : nil' 'var_type ? var_type.to_s : nil' \
+    '               MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)' \
+    '               MacroFreeBinding.new(name, type.to_s, "type", [] of String, splat)' \
     -- prelude_mutation pipeline_macro_type_instance_vars || status=1
   prove_mutation "a virtual type is a class for class?" "$TOP_LEVEL" \
     '    if type.virtual?

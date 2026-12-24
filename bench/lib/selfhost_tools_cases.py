@@ -412,3 +412,182 @@ X
 """
 EMIT = "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods work/main.iyi"
 r("mod", ["$", MOVES], EMIT, ["$", "sed -i 's/struct Tally/class Tally/; s/getter/property/' work/tally.iyi"], EMIT, ["$", "sed -i 's/class Tally/struct Tally/; s/property/getter/' work/tally.iyi"], EMIT, ["$", "rm -r mods"], name="a spawn that changed sides since the artifact was written")
+
+# A program as an object, for this host's linker and another one's.
+r("build flags", "build --cross-compile --link-flags -lm crash.iyi", ["$", "cc crash.o -o linked -lm -rdynamic && ./linked; echo $?"], ["$", "rm linked"], name="an object of a program is linked by the host's linker")
+r("build flags", "build --emit obj -o adir/prog args.iyi", ["$", "cc adir/prog.o -o linked -rdynamic && echo in | ./linked a; echo $?; echo in | ./adir/prog a; echo $?"], ["$", "rm linked"], name="an object beside the program")
+r("build flags", *[f"build --cross-compile --target {t} hello.iyi" for t in ("x86_64-pc-windows-msvc", "x86_64-linux-gnu", "arm64-apple-macosx14.0", "zz")], "build --cross-compile --target x86_64-pc-windows-msvc --no-debug --link-flags /VERBOSE -o w hello.iyi",
+  "build --cross-compile --static -o b.o hello.iyi", "build --cross-compile --release hello.iyi", "build --cross-compile --no-codegen hello.iyi", "build --mattr +avx2,-bmi --emit obj --no-codegen hello.iyi", name="objects of other targets")
+g("build flags", "build --target aarch64-unknown-linux-gnu --no-codegen flag.iyi", "check --prelude nope hello.iyi")
+
+MACROS = r"""cat > macros.iyi <<'X'
+macro pick(kind, *rest)
+  {% if kind == "a" %}
+    puts "a"
+  {% elsif kind == "b" %}
+    puts "b"
+  {% else %}
+    puts {{ kind }}
+  {% end %}
+  {% for word, at in rest %}
+    puts {{ at }}, {{ word }}
+  {% end %}
+end
+
+macro one_line(flag)
+  {% if flag %}puts "yes"{% else %}puts "no"{% end %}
+  {{ flag ? 1 : 2 }}
+  {% shown = flag && 3 %}
+  {% other = flag || 4 %}
+  puts {{ shown }}, {{ other }}
+  {% puts "x" if false %}
+end
+
+macro lists
+  {% names = ["x", "y"].map { |name| name.upcase } %}
+  {% for name in names %}
+    puts {{ name }}
+  {% end %}
+  {% for name in [] of Nil %}
+    puts "never"
+  {% end %}
+  {% unless names.empty? %}
+    puts {{ names.size }}
+  {% end %}
+  {% pairs = {"a" => 1, "b" => 2} if false %}
+end
+
+macro never
+  puts "never"
+end
+
+{% if flag?(:nowhere) %}
+  puts "nowhere"
+{% else %}
+  puts "here"
+{% end %}
+
+class Holder
+  {% for name in %w(first second) %}
+    def {{ name.id }} : String
+      {{ name }}
+    end
+  {% end %}
+end
+
+pick("a")
+pick("b", 1, 2)
+pick("c")
+one_line(true)
+one_line(false)
+lists
+puts Holder.new.first
+X
+cat > stops.iyi <<'X'
+macro stops(x)
+  {% if x == 1 %}
+    {% raise "no" %}
+  {% end %}
+  puts {{ x }}
+end
+
+stops(2)
+X
+"""
+r("tool", ["$", MACROS], "tool macro_code_coverage macros.iyi", "tool macro_code_coverage -i macros.iyi stops.iyi", "tool macro_code_coverage -e macros.iyi macros.iyi", "tool macro_code_coverage hello.iyi", "run macros.iyi", name="how often the lines of macros ran")
+
+# What an agent asks, a line a message.
+ASKED = r"""{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+
+{"jsonrpc":"2.0","id":"p","method":"ping"}
+{"jsonrpc":"2.0","id":2,"method":"tools/list"}
+[{"jsonrpc":"2.0","id":2,"method":"ping"}]
+42
+{"id":3}
+{"jsonrpc":"2.0","id":4,"method":"nope"}
+{"jsonrpc":"2.0","method":"nope"}
+{not json
+{"id":5,"method":"tools/call","params":[1]}
+{"id":6,"method":"tools/call","params":{"name":"check","arguments":7}}
+{"id":7,"method":"tools/call","params":{}}
+{"id":8,"method":"tools/call","params":{"name":"lint"}}
+{"id":9,"method":"tools/call","params":{"name":"check"}}
+{"id":10,"method":"tools/call","params":{"name":"check","arguments":{"file":"hello.iyi"}}}
+{"id":11,"method":"tools/call","params":{"name":"check","arguments":{"file":"err.iyi"}}}
+{"id":12,"method":"tools/call","params":{"name":"check","arguments":{"file":"gone.iyi"}}}
+{"id":13,"method":"tools/call","params":{"name":"fix","arguments":{"file":"typo.iyi"}}}
+{"id":14,"method":"tools/call","params":{"name":"context","arguments":{"file":"app/app.iyi"}}}
+{"id":15,"method":"tools/call","params":{"name":"test","arguments":{"path":"tests","run":"zz"}}}
+{"id":16,"method":"tools/call","params":{"name":"test","arguments":{"path":"app","affected":["app/lib.iyi"]}}}
+{"id":17,"method":"tools/call","params":{"name":"doc","arguments":{"target":"Int32"}}}
+{"id":18,"method":"tools/call","params":{"name":"doc","arguments":{"target":"Nonesuch"}}}
+{"id":19,"method":"tools/call","params":{"name":"doc"}}
+{"id":20,"method":"shutdown"}
+{"id":21,"method":"ping"}
+"""
+r("mcp", ["$", "cat > asked <<'X'\n" + ASKED + "X\n"], ["$", "iyi mcp < asked"], ["$", "head -2 asked | iyi mcp"], ["$", "iyi mcp </dev/null"], name="the verbs as tools over a stream")
+
+# An error in a def that several others call, in a loop and by way of others, is told once and where it is.
+AGAIN = r"""cat > again.iyi <<'X'
+class Source
+  @base : Int64 = 0_i64
+  @step : Int32 = 1
+
+  def move : Bool
+    @base += @step
+    true
+  end
+
+  def one : Int32
+    n = 0
+    while n < 3
+      n += 1 if move
+    end
+    n
+  end
+
+  def two : Int32
+    n = 0
+    while n < 3
+      n += 1 if move
+    end
+    n
+  end
+end
+
+class Reader
+  def initialize(@source : Source)
+  end
+
+  def opened(at : Int64, by : Int32) : Int32
+    late = at + by
+    n = 0
+    while n < 3
+      n += @source.one
+      n += @source.two
+    end
+    n
+  end
+
+  def first : Int32
+    n = 0
+    while n < 3
+      n += @source.one
+    end
+    n
+  end
+
+  def second : Int32
+    n = 0
+    while n < 3
+      n += @source.two
+    end
+    n
+  end
+end
+
+puts 1
+X
+"""
+r("check", ["$", AGAIN], "check again.iyi", "check --error-trace again.iyi", "check -f json again.iyi", name="an error several defs run into")

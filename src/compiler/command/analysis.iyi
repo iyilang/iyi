@@ -17,6 +17,7 @@ import compiler/mod/cache::{ModCache}
 import compiler/mod/modfile::{ModErrors}
 import compiler/lower/program::{TypedProgram}
 import compiler/macros/runner::{MacroRunBuild}
+import compiler/platform/target::{Target}
 import compiler/semantic/top_level::{PortWarnings}
 import compiler/syntax/parser::{Parser}
 import std/file
@@ -32,6 +33,12 @@ pub class Analysis
     {% else %}
       "aarch64-apple-darwin"
     {% end %}
+  end
+
+  # The target *opts* builds for, in the spelling the program's flags and an artifact have; nil for what is no target.
+  def self.target(opts : CompilerOptions) : Target?
+    asked = opts.target_triple
+    asked ? Target.parse?(asked) : Target.new(host_target)
   end
 
   # Where a library file is looked for: IYI_PATH, else the path baked into this compiler, beside its executable.
@@ -55,8 +62,19 @@ pub class Analysis
     return "cannot resolve the compiler executable's path for the prelude" unless executable
     loader = Loader.new(search_path(config_path))
     loader.load_prelude = opts.prelude == "iyi/prelude"
+    loader.missing_prelude = opts.prelude unless loader.load_prelude || opts.prelude == "empty"
     loader.more_entries = opts.filenames[1, opts.filenames.size - 1] if opts.filenames.size > 1
-    config = CompilerConfig.new(output, host_target)
+    target = target(opts)
+    return "Invalid target triple: #{opts.target_triple}" if target.nil?
+    config = CompilerConfig.new(output, target.to_s)
+    config.links = !opts.cross_compile
+    config.link_flags = opts.link_flags
+    config.static_link = opts.static_link
+    if opts.cross_compile
+      config.object_filename = output
+    elsif opts.emit_targets.includes?("obj")
+      config.object_filename = emitted_object(opts, target)
+    end
     config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"
     # The hosted compiler's rule: `-O 3` in a single module, whichever flags asked for them (`--release` asks for both).
     config.release = opts.optimization_mode == "3" && opts.single_module
@@ -80,6 +98,13 @@ pub class Analysis
     # A macro's `run` builds the program it names by asking this command to `build` it, with the same -D flags.
     config.macro_run = MacroRunBuild.cli(executable, opts.flags)
     Compiler.new(config, loader)
+  end
+
+  # Where `--emit obj` writes: beside the program, and for a `run` under the source's name in the working directory.
+  private def self.emitted_object(opts : CompilerOptions, target : Target) : String
+    program = opts.output_filename.as(String)
+    extension = File.extname(program)
+    program[0, program.size - extension.size] + target.object_extension
   end
 
   # Where a project keeps the artifacts of modules it has no source for.

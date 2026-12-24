@@ -104,9 +104,10 @@ pub def shell_words(text : String) : Array(String) | String
 end
 
 # Links `objects` with libc by the host's C compiler driver and answers the executable's bytes, or the reason the
-# link failed. `link_args` follow `-rdynamic` in hosted's order: each used lib's ldflags, then `-l` its library.
+# link failed. `flags`, the command line's own, come before `-rdynamic` and `link_args` after it, in hosted's order: each
+# used lib's ldflags, then `-l` its library.
 # `why` names what made the program need libc, for a refusal to say.
-pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), why : String) : LinkedImage | String
+pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), why : String, flags : Array(String)) : LinkedImage | String
   linker = libc_linker
   return "#{why}, so it links libc with $CC, which is refused: #{linker.as(String)}" if linker.is_a?(String)
   words = linker.as(Array(String))
@@ -127,6 +128,7 @@ pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), w
   paths.each { |path| args << path }
   args << "-o"
   args << output
+  flags.each { |flag| args << flag }
   args << "-rdynamic"
   link_args.each { |arg| args << arg }
   # The C driver can load linker scripts, plugins and tools not visible in

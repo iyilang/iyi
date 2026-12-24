@@ -9,12 +9,12 @@
 # t.first              # => 1
 # t.last               # => 3.0
 # t.reverse            # => {3.0, "two", 1}
-# t + {:x}             # => {1, "two", 3.0, x}
+# t + {:x}             # => {1, "two", 3.0, :x}
 # t.map { |v| v.to_s } # => {"1", "two", "3.0"}
 # t.to_a               # => [1, "two", 3.0]
 #
 # n = {name: "Alice", age: 30}
-# n.keys                        # => {name, age}
+# n.keys                        # => {:name, :age}
 # n == {age: 30, name: "Alice"} # => true
 # n.to_s                        # => "{name: \"Alice\", age: 30}"
 # ```
@@ -366,7 +366,7 @@ struct ::NamedTuple
   # ```iyi
   # import std/tuple
   #
-  # {b: 1, a: 2}.keys # => {b, a}
+  # {b: 1, a: 2}.keys # => {:b, :a}
   # ```
   def keys
     {% begin %}

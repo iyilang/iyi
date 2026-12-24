@@ -803,6 +803,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_proc_literals.iyi \
   "$REPO"/bench/fixtures/syntax_proc_pointers.iyi \
   "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
+  "$REPO"/bench/fixtures/syntax_operand_setters_and_handlers.iyi \
   "$REPO"/bench/fixtures/syntax_local_block.iyi \
   "$REPO"/bench/fixtures/syntax_short_block.iyi \
   "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
@@ -2143,6 +2144,7 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_proc_literals.iyi \
     "$REPO"/bench/fixtures/syntax_proc_pointers.iyi \
     "$REPO"/bench/fixtures/syntax_scope_locals.iyi \
+    "$REPO"/bench/fixtures/syntax_operand_setters_and_handlers.iyi \
     "$REPO"/bench/fixtures/syntax_local_block.iyi \
     "$REPO"/bench/fixtures/syntax_index_tuples_and_keyword_names.iyi \
     "$REPO"/bench/fixtures/syntax_type_list_then_call.iyi \
@@ -2590,6 +2592,17 @@ run_proof_in "mutation 79: a heredoc opener in macro text queues no body, so its
 run_proof_in "mutation 80: a heredoc in macro text never reaches its terminator" "$LEXER" \
   '        if ds && ds.kind == DelimiterKind::HEREDOC && check_heredoc_end(ds)' \
   '        if false && ds && ds.kind == DelimiterKind::HEREDOC && check_heredoc_end(ds)'
+run_proof_in "mutation 90: a setter call is no operand" "$PARSER" \
+  "        if @token.type == TokenKind::OP_EQ
+          setter = Call.new(res, name)" \
+  "        if false
+          setter = Call.new(res, name)"
+run_proof_in "mutation 91: a suffix rescue loses its value" "$PARSER" \
+  "ExceptionHandler.new(body, rescues, suffix: true)" \
+  "ExceptionHandler.new(body, [] of Rescue, suffix: true)"
+run_proof_in "mutation 92: a wrapping sign before an operand is refused" "$PARSER" \
+  "TokenKind::OP_TILDE, TokenKind::OP_AMP_PLUS, TokenKind::OP_AMP_MINUS" \
+  "TokenKind::OP_TILDE, TokenKind::OP_AMP_PLUS"
 prove_mutation "mutation 77: a heredoc inside an interpolation is taken" "$PARSER" \
   '      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation' \
   '      nil' -- refusal_text_hold || status=1

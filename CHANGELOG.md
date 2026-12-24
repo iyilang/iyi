@@ -2702,6 +2702,11 @@
 
 ### Fixed
 
+- **The self-hosted compiler refuses an exported def without its types.**
+  `pub def total(numbers : Array(Int32))` in a module file compiled; hosted
+  asks for the return type, and for each parameter's, where the def is
+  written.
+
 - **The self-hosted compiler accepts a def whose parameter is written with
   a type no variable holds.** `def attr(value : Number | String | Nil)` with
   a return type was refused with "can't use Number in unions yet" though the

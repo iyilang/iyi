@@ -830,6 +830,10 @@ block_tuple_port() {
 block_recursion_port() {
   prelude_port block_recursion "$REPO/bench/fixtures/compile_block_recursion" main.iyi
 }
+# `Proc(Int32, Nil)` takes a proc of any result, `Int32 -> Nil` only its own.
+proc_result_port() {
+  prelude_port proc_result "$REPO/bench/fixtures/compile_proc_result" main.iyi
+}
 # A type written beside a free variable is the one its def's file names.
 union_free_port() {
   prelude_port union_free "$REPO/bench/fixtures/compile_union_free" main.iyi
@@ -845,10 +849,6 @@ field_unions_port() {
 # A splat in a yield gives the tuple's members, and a block's splat parameter takes what the others leave.
 block_splat_port() {
   prelude_port block_splat "$REPO/bench/fixtures/compile_block_splat" main.iyi
-}
-# `Proc(Int32, Nil)` takes a proc of any result, `Int32 -> Nil` only its own.
-proc_result_port() {
-  prelude_port proc_result "$REPO/bench/fixtures/compile_proc_result" main.iyi
 }
 # A parameter may be written with a type no value is stored as, inside a union, a tuple, a splat or a proc.
 abstract_arguments_port() {
@@ -1629,6 +1629,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped proc_result "$REPO/bench/fixtures/compile_proc_result" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_proc_result.txt")" = "$(printf 'dog\ndog\ndog\nproc\nnumber\nint 2\nnil\nresult 2\nno result\n[2, 3, 7, 5, 1, -1, 3, 9]')" ] \
+   && proc_result_port; then
+  echo "  compile_proc_result: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_result.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_proc_result diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped union_free "$REPO/bench/fixtures/compile_union_free" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_union_free.txt")" = "$(printf '[1]\nnot a number: bad\nrefused\n(Int32 | String)\nArray(Int32 | Shop::Errors::Bad | Shop::Errors::Refused | String)\n(Char | Int32)\n(String | Nil)\nInt32\n(Int32 | String)')" ] \
    && union_free_port; then
@@ -1662,15 +1671,6 @@ if prelude_shipped block_splat "$REPO/bench/fixtures/compile_block_splat" main.i
   echo "  compile_block_splat: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_splat.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_splat diverged: $(cat "$WORK/why" 2>/dev/null)"
-  status=1
-fi
-rm -f "$WORK/why"
-if prelude_shipped proc_result "$REPO/bench/fixtures/compile_proc_result" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_proc_result.txt")" = "$(printf 'dog\ndog\ndog\nproc\nnumber\nint 2\nnil\nresult 2\nno result\n[2, 3, 7, 5, 1, -1, 3, 9]')" ] \
-   && proc_result_port; then
-  echo "  compile_proc_result: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_result.txt" | tr '\n' ' '))"
-else
-  echo "  FAIL: compile_proc_result diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2629,6 +2629,9 @@ check_refusal() {
     compile_forall_unbound_refused.iyi)
       expected="undefined constant T"
       ;;
+    compile_export_untyped_refused.iyi)
+      expected="\`total\` is exported and does not say what it returns"
+      ;;
     compile_toplevel_self_refused.iyi)
       expected="there's no self in this scope"
       ;;
@@ -2956,6 +2959,7 @@ clean_must_pass "ensure refusal" check_refusal "$REPO/bench/fixtures/cg_raise.iy
 clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_raise_norescue.iyi"
 clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
 clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
+clean_must_pass "a module's exported def that does not say what it returns is refused" check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
 clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
 clean_must_pass "a free variable the body names and nothing binds is refused" check_refusal "$REPO/bench/fixtures/compile_forall_unbound_refused.iyi"
 clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
@@ -4375,12 +4379,30 @@ mutate_compiler_source "a tuple reaches the first of a block's parameters whole"
   '    if inputs.size == 1 && blk.args.size > 1 && (lone = inputs[0]).is_a?(TupleInstanceType)' \
   '    if false && (lone = inputs[0]).is_a?(TupleInstanceType)' \
   -- check_port_fn block_tuple_port
+# Hosted IyiMod.check_types_written is asked of each def a module exports.
+mutate_compiler_source "an exported def may leave its result out" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if @current_type.iyi_unit && node.visibility == Visibility::Public' \
+  '    if false && @current_type.iyi_unit' \
+  -- check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
 # Hosted DefInstanceKey holds a captured block's type, not the block.
 mutate_compiler_source "a def that calls itself with another block is typed anew each time" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      literal_type = (literal = blk.fun_literal) && target_def.uses_block_arg? ? child_type(literal) : nil' \
   '      literal_type : Type? = nil' \
   -- check_port_fn block_recursion_port
+# Hosted method_lookup.cr 455: the argument is compatible with what the parameter took.
+mutate_compiler_source "a proc whose result a parameter drops is no whole match" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    argument.is_a?(ProcInstanceType) && taken.is_a?(ProcInstanceType) && TypeIntersect.compatible_proc?(argument, taken)' \
+  '    false' \
+  -- check_port_fn proc_result_port
+# Hosted ProcInstanceType#restrict(ProcNotation) compares the result too.
+mutate_compiler_source "a proc written with an arrow takes a proc of another result" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    unless written.is_a?(ProcNotation) && written.output &&' \
+  '    unless false && written.is_a?(ProcNotation) && written.output &&' \
+  -- check_port_fn proc_result_port
 # Hosted looks an alternative up where the def is written.
 mutate_compiler_source "a type beside a free variable is looked up from the program" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -4411,18 +4433,6 @@ mutate_compiler_source "a block's splat parameter takes the first value" \
   '    assign(low, aggregate_field(low, type, tuple, i), member, types[splat_index + i], values[splat_index + i])' \
   '    assign(low, aggregate_field(low, type, tuple, i), member, types[i], values[i])' \
   -- check_port_fn block_splat_port
-# Hosted method_lookup.cr 455: the argument is compatible with what the parameter took.
-mutate_compiler_source "a proc whose result a parameter drops is no whole match" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '    argument.is_a?(ProcInstanceType) && taken.is_a?(ProcInstanceType) && TypeIntersect.compatible_proc?(argument, taken)' \
-  '    false' \
-  -- check_port_fn proc_result_port
-# Hosted ProcInstanceType#restrict(ProcNotation) compares the result too.
-mutate_compiler_source "a proc written with an arrow takes a proc of another result" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    unless written.is_a?(ProcNotation) && written.output &&' \
-  '    unless false && written.is_a?(ProcNotation) && written.output &&' \
-  -- check_port_fn proc_result_port
 # Hosted's lookup raises there, and the definition is left to its calls.
 mutate_compiler_source "a def whose parameter holds Number is typed on its own" \
   "$REPO/src/compiler/semantic/definition_typing.iyi" \

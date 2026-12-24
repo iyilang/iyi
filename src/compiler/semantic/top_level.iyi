@@ -4202,9 +4202,13 @@ pub class MacroTypeLinks
     members = union.union_types
     if members.size == 2 && members[1].nil_type?
       other = members[0]
-      # Whether a generic instance is a reference is its generic's to say, which this module does not hold.
-      return node if other.generic_base
-      members = [members[1], other] if other.is_a?(NonGenericClassType) && !other.struct?
+      if generic = other.is_a?(GenericClassType) ? other : other.generic_base
+        # An instance of a generic with subclasses is a hierarchy to hosted, and a generic module's holds its includers.
+        return node unless generic.is_a?(GenericClassType) && generic.as(GenericClassType).subclasses.empty?
+        members = [members[1], other] unless generic.struct?
+      elsif other.is_a?(NonGenericClassType) && !other.struct?
+        members = [members[1], other]
+      end
     end
     facts.union_members = members.map do |member|
       shape = node(member, scope)
@@ -4226,6 +4230,7 @@ pub class MacroTypeLinks
 
   def self.add(type : Type, facts : MacroTypeFacts, scope : ModuleType? = nil) : MacroTypeFacts
     unless type.macro_links?
+      facts.abstract = false if type.is_a?(UnionType)
       # A union has no relatives a macro reads, but a metaclass: `T.class.has_method?(:from_db_row)` for `T = Int32?`.
       facts.metaclass_of = -> : ASTNode? { metaclass_node(type, scope) } if type.macro_instance_metaclass
       return facts
@@ -7160,6 +7165,11 @@ pub class SemanticProgram < NonGenericModuleType
   # constant reads as its value and a type as its TypeNode, so `{% if A::Inn %}` is true for a declared type.
   def macro_path_lookup(scope : ModuleType) : Proc(Path, ASTNode?)
     ->(path : Path) : ASTNode? do
+      if written = path.written_type
+        found = lookup_type_node?(written, scope)
+        return nil if found.nil?
+        return found.is_a?(UnionType) ? MacroTypeLinks.written_union(found.as(UnionType), scope) : MacroTypeLinks.node(found, scope)
+      end
       found = lookup_type_path?(path, scope, false)
       if found.is_a?(AliasType)
         # `import std/annotations::{Deprecated}` names the annotation through an alias, which hosted's lookup

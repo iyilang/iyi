@@ -363,23 +363,23 @@ class String
     matched == wanted.bytesize
   end
 
-  # Without `Char#whitespace?`'s characters at either end, decoded: it read
-  # bytes, and `"b\u00A0".strip` kept the space the other library takes.
+  # `Char#whitespace?`'s characters off both ends, decoded: not by bytes alone.
   def strip : String
     first = space_end
     byte_slice(first, space_start(first) - first)
   end
 
   # Where the whitespace in front ends, and where the run behind starts no
-  # nearer the front than *floor*; `std/text`'s `lstrip`, `rstrip` and
-  # `blank?` ask them too. A whitespace character is three bytes at most.
+  # nearer the front than *floor* (`std/text` asks too); a space is 1-3 bytes.
   private def space_end : Int32
+    return 0 if @bytesize > 0 && (lead = to_unsafe[0]) > 32_u8 && lead < 127_u8
     each_point { |point, at| return at unless point.unsafe_chr.whitespace? }
     @bytesize
   end
 
   private def space_start(floor : Int32) : Int32
     last = @bytesize
+    return last if last > floor && (tail = to_unsafe[last - 1]) > 32_u8 && tail < 127_u8
     while last > floor
       start = last - 1
       while start > floor && last - start < 3 && (to_unsafe[start] & 0xC0) == 0x80

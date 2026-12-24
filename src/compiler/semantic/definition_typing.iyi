@@ -4,7 +4,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Call, Def, Expressions, Generic, If, Metaclass, NamedArgument, Nop, NumberLiteral, Path, ProcNotation, Self, Splat, TypeDeclaration, Union, Var}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{Type, NamedType, ModuleType, SemanticProgram, NonGenericModuleType, NonGenericClassType, EnumType, MetaclassType, TraitType, GenericTraitType, GenericClassType, GenericModuleType, UnionType, NoReturnType, VoidType, TopLevelVisitor, normalize_path}
+import compiler/semantic/top_level::{Type, NamedType, ModuleType, SemanticProgram, NonGenericModuleType, NonGenericClassType, EnumType, MetaclassType, TraitType, GenericTraitType, GenericClassType, GenericModuleType, UnionType, NoReturnType, VoidType, TopLevelVisitor, bare_generic_trait?, normalize_path}
 import compiler/semantic/match::{CallMatch}
 import compiler/types/types::{GenericClassInstanceType, TypeQueries, VirtualType}
 import compiler/types/rendering::{TypeRenderer}
@@ -300,6 +300,42 @@ class DefinitionProbeRunner
   # Hosted `owner.lookup_type?(written)` (definition_typing.cr:478-480): nil for a name it does not resolve,
   # and for a path to a private or unexported item, so such a def is not probed.
   def resolve(scope : ModuleType, written : ASTNode) : Type?
+    return nil if holds_unstorable?(scope, written)
+    resolve_written(scope, written)
+  end
+
+  # Whether *written* gives a type no variable holds (a generic with no arguments, `Object`) to a union, a proc type or a
+  # built-in generic: hosted's lookup raises there and the definition is left to its callers. Another generic takes it.
+  def holds_unstorable?(scope : ModuleType, written : ASTNode) : Bool
+    if written.is_a?(Union)
+      return written.as(Union).types.any? { |member| unstorable?(scope, member) }
+    elsif written.is_a?(ProcNotation)
+      notation = written.as(ProcNotation)
+      if inputs = notation.inputs
+        return true if inputs.any? { |input| unstorable?(scope, input) }
+      end
+      output = notation.output
+      return !output.nil? && unstorable?(scope, output)
+    elsif written.is_a?(Metaclass)
+      return holds_unstorable?(scope, written.as(Metaclass).name)
+    elsif written.is_a?(Generic)
+      generic = written.as(Generic)
+      base = resolve_written(scope, generic.name)
+      builtin = base.is_a?(GenericClassType) && ["Pointer", "StaticArray", "Tuple", "Proc", "Union"].includes?(base.full_name)
+      return generic.type_vars.any? { |arg| builtin ? unstorable?(scope, arg) : holds_unstorable?(scope, arg) }
+    end
+    false
+  end
+
+  private def unstorable?(scope : ModuleType, written : ASTNode) : Bool
+    return false if written.is_a?(NumberLiteral)
+    return unstorable?(scope, written.as(Splat).exp) if written.is_a?(Splat)
+    return true if holds_unstorable?(scope, written)
+    type = resolve_written(scope, written)
+    !type.nil? && (!storable?(type) || bare_generic_trait?(type))
+  end
+
+  private def resolve_written(scope : ModuleType, written : ASTNode) : Type?
     saved = @program.current_imports
     if location = written.location
       @program.current_imports = @program.file_imports[location.import_file]? || Hash(String, Type).new

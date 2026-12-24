@@ -1319,7 +1319,7 @@ prove_mutation "type-body macro paths ignore the enclosing type's constants" "$M
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a raise in a taken type-body macro branch is dropped" "$REPO/src/compiler/macros/interpreter.iyi" \
-  "fail_at(node, raise_message(node.args))" \
+  "fail_at(node, raise_message(node.args), noted: false)" \
   "nil" -- check_type_const_mutation raise || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

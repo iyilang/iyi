@@ -25,6 +25,7 @@ module compiler/lower/block
 #
 # The AST `Block` is written in full: inside this module the name `Block` means the module.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Splat, Yield}
 import compiler/ir/values::{Value}
 import compiler/ir/types::{IrType}

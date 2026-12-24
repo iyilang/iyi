@@ -1,0 +1,7 @@
+module shop/front
+
+import shop/stock
+
+pub def sign : String
+  Shop::Stock.label("open")
+end

@@ -1162,8 +1162,8 @@ if free_dispatch_check; then
     '    dkey = def_instance_key(target_def, union_instance_owner, node)
     dkey = "#{node.node_id}|dispatch(#{node.args.map { |arg| child_type(arg).as(Type).full_name }.join(",")})" if dkey' -- free_dispatch_check identity || status=1
   prove_mutation "dispatch arms share the first arm's argument bindings" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    bound_types = match_bound_types(arm)' \
-    '    bound_types = @matched_call_args[node]? || match_bound_types(arm)' -- free_dispatch_check binding || status=1
+    '    bound_types = take_match(node, arm)' \
+    '    bound_types = @matched_call_args[node]? || take_match(node, arm)' -- free_dispatch_check binding || status=1
 else
   echo "  FAIL: free-variable dispatch baseline differs from the hosted module"
   status=1

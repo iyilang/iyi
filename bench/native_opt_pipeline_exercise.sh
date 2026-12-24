@@ -65,7 +65,7 @@ STAGE1="$WORK/bin/iyi"
 FIX="$REPO/bench/fixtures/native_opt_pipeline"
 COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
 TOOL_SRC="$REPO/src/compiler/tools/compile_native.iyi"
-EXECUTE_SRC="$REPO/src/compiler/command/execute.iyi"
+EXECUTE_SRC="$REPO/src/compiler/command/analysis.iyi"
 GROWTH_SRC="$REPO/src/compiler/collector_growth.iyi"
 GROWTH_RULE="it is the collector's growth while the compiler runs, a whole percentage from 1 to 100000 (200 when unset)"
 PLAIN_PHASES='parse declarations bodies lower verify'
@@ -559,10 +559,10 @@ prove_mutation 'the tool runs the release tier with no flag' "$TOOL_SRC" \
   $'    opt_tier = OptTier::None\n    i = 3' \
   $'    opt_tier = OptTier::Release\n    i = 3' -- check_plain_ir_optimized || fail 'mutation: the tool runs the release tier with no flag'
 prove_mutation 'the command gives --release no tier' "$EXECUTE_SRC" \
-  '    config.opt_tier = OptTier::Release if opts.optimization_mode == "3"' \
-  '    config.opt_tier = OptTier::None if opts.optimization_mode == "3"' -- check_release_exe_plain || fail 'mutation: the command gives --release no tier'
+  '    config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"' \
+  '    config.opt_tier = OptTier::None unless opts.optimization_mode == "0"' -- check_release_exe_plain || fail 'mutation: the command gives --release no tier'
 prove_mutation 'the command runs the release tier with no flag' "$EXECUTE_SRC" \
-  '    config.opt_tier = OptTier::Release if opts.optimization_mode == "3"' \
+  '    config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"' \
   '    config.opt_tier = OptTier::Release' -- check_plain_exe_optimized || fail 'mutation: the command runs the release tier with no flag'
 prove_mutation 'a configuration that names no tier gets the release tier' "$COMPILER_SRC" \
   '    @opt_tier : OptTier = OptTier::None,' \

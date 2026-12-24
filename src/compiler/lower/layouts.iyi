@@ -12,6 +12,7 @@ module compiler/lower/layouts
 # never field sizes added up by hand. The type id is not in the row: the hosted id is
 # numbered differently (NEEDS.md row 16), so the row carries everything else.
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/types::{IrType}
 import compiler/semantic/top_level::{Type, NilType, NonGenericClassType, AliasType, TypeDefType, UnionType, ClassType, MetaTypeVar, MetaclassType, LibType}
 import compiler/types/types::{PointerInstanceType, ProcInstanceType, NilableProcType, StaticArrayInstanceType, TupleInstanceType, NamedTupleInstanceType, GenericClassInstanceType, VirtualType, VirtualMetaclassType, TypeQueries}

@@ -15,6 +15,28 @@
 
 ### Added
 
+- **The self-hosted compiler answers the command line as hosted does.**
+  `iyi help` and every verb's help, the version line, `init`, `env`,
+  `clear_cache`, `check` (with `--affected`), `vet`, `fix`, `get`, `mod
+  tidy`, `mod reach`, `mod verify`, `mod download`, `iyi-foo` extensions
+  on `PATH` and `tool` `flags`, `types`, `hierarchy`, `dependencies`,
+  `implementations`, `context`, `expand` and `unreachable` run in it, with
+  hosted's text and exit status. `build`, `run` and `test` take several
+  source files, `IYI_OPTS`, `-D x=y`, every `-O` level (each above 0 is
+  the one release tier), `--debug`, `--mcpu`, `--no-codegen`,
+  `--stdin-filename`, `-f json` with each error's edit, `--stats`,
+  `--progress`, `--time`, `--explain-spawn` and the warning options;
+  `test` takes `--json`, `--timeout`, `--affected`, `-v`, `-p`, `--shard`,
+  `--fresh` and `--chaos`. A use of what is `@[Deprecated]` and an
+  `@[Unsafe]` mark nothing needs are warned about, `iyi check` notes a
+  spawn it kept in its spawner's unit and refuses a spawn or a Share
+  boundary `build` refuses, a source that is not UTF-8 is refused, and a
+  relative path under a stale `PWD` names a file of the directory the
+  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 579 command
+  lines under both compilers in one fixture tree and compares streams,
+  status and files; 65 are not the same yet, each a line of
+  `bench/selfhost_tools.floor`, and fourteen broken copies are caught.
+
 - **The self-hosted compiler runs `iyi tool format`, and formats every file
   as hosted does.** Its formatter is the hosted one method for method, over
   the compiler's own parser: `asm`, typed, splat and nested block parameters,
@@ -47,6 +69,21 @@
   it. `bench/native_backtrace_exercise.sh` builds each program both ways on
   Linux x86_64 and compares the panics frame for frame, reads the written
   tables back, and catches eleven broken copies.
+
+- **The self-hosted compiler tells a wrong program as hosted does.** An error
+  names its file, line and column, shows the line with a caret under the word
+  it is about, and says below the sentence what hosted says there: the
+  nearest name, the module that has it, the overloads. `--error-trace` shows
+  the calls that led to it. Several definitions that do not type are told
+  together, each once. It refuses what it took before: a stray `break`, a
+  bound the argument does not meet, a declared type with the wrong number of
+  arguments, a module the file did not import, a type that holds itself. It
+  builds what it refused: a tuple where a trait is asked, a variable an
+  `impl` assigns, an abstract class method at the top level. Of 1,000
+  programs made wrong by one mistake a person makes, 995 are told byte for byte
+  as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
+  the programs of `bench/fixtures/error_text` and catches nineteen broken
+  copies.
 
 - **The self-hosted compiler resolves `iyi.mod` dependencies.** Packages,
   minimal version selection, `iyi.sum`, `replace`, the major-version check,
@@ -2773,6 +2810,70 @@
 
 ### Fixed
 
+- **The self-hosted compiler places what a generated `new` does where the
+  `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
+  needs `@[Unsafe]` was refused at the parameter, a generic made over a
+  `Pointer` was not refused, and `UInt64x2.new(1_u64)` counted arguments
+  where hosted finds no method.
+
+- **A derive macro in the self-hosted compiler can ask for the defs it
+  wrote itself.** `{% unless @type.methods.any? { |m| m.name == "link" }
+  %}` further down in the same derive was refused, or the def it guards
+  was left out.
+
+- **The self-hosted compiler writes a macro's block body back as code that
+  parses.** `got = x == 0 ? [] of Int32 : load(x)!` in a block a macro
+  places with `{{ block.body }}` was refused with "unexpected token:
+  =". `case`, `select`, `nil?` and operands over several lines print as
+  the hosted compiler prints them.
+- **A macro in the self-hosted compiler can ask a parameter's type
+  whether it is nilable.** `a.restriction.resolve.nilable?` with `name :
+  String?` or `tags : Array(String)` was refused with "macro method
+  'TypeNode#nilable?' is not ported".
+
+- **The self-hosted compiler keeps the names of a destructured block
+  parameter inside the block.** `rows.each_with_index { |(a, b), i| ... }`
+  beside a variable `a` wrote the row's value into that variable, or was
+  refused when the types differed; the block has an `a` of its own.
+
+- **The self-hosted compiler takes a tuple apart for a block kept as a
+  proc.** `Iterator.of(pairs).map { |k, v| ... }` and any block given to a
+  `&block : {A, B} -> C` parameter were refused with "read before assignment
+  to local variable", and a splat parameter of one was not ported.
+
+- **The self-hosted compiler gives `typeof` of what never returns.**
+  `typeof(raise "...")`, and of a method that ends every path in `raise` or
+  `exit`, was refused with "NoReturn doesn't have a metaclass".
+
+- **The self-hosted compiler keeps the arguments of `&.abs` apart where a
+  block takes several.** `xs.sort(&.abs)` in a file with another `&.` call
+  before it gave the proc two arguments of one name: refused by the
+  verifier where their types differ from what the body reads.
+
+- **The self-hosted compiler builds a lib that binds LLVM's bit
+  intrinsics.** `fun trailing = "llvm.cttz.i64"(...)`, and `ctlz`,
+  `ctpop`, `bswap`, `fshl` and `fshr` of 8 to 64 bits, were refused with
+  "intrinsic cttz is not lowered for x86_64 yet".
+
+- **The self-hosted compiler lets an `initialize` call a def whose default
+  reads `self`.** `@tabs = default_tabs`, with `def default_tabs(cols :
+  Int32 = self.cols)`, was refused with "instance variable '@tabs' must be
+  Slice(Bool), not Nil".
+
+- **The self-hosted compiler takes an instance variable's type through an
+  alias.** `@storage = Bytes.new(1024)`, `Bytes` being `Slice(UInt8)`, gave
+  the variable the alias for its type, and reading `@storage.size` was
+  refused; `@data = Bytes.of(text)` could not be inferred. A default
+  `values : Array(DBValue) = [] of DBValue` was refused with "can't
+  restrict" when the alias holds arrays of itself.
+
+- **The self-hosted compiler refuses a parallel unit that reaches state
+  other threads change.** A handler of `Server.serve` on several workers,
+  or a `spawn(unit: :new)`, that calls a def reading a `Set` or `Hash`
+  constant or class variable compiled and raced; hosted refuses it, with
+  the way the block reaches the state. A state with a `@[SafeReach]` claim
+  is reached as before.
+
 - **The self-hosted compiler builds a table of procs that use blocks.**
   `OPS = {"sum" => ->(list : Array(Int32)) : Int32 { ... list.each { |x|
   ... } ... }}`, a constant or class variable whose first value holds a
@@ -2787,8 +2888,9 @@
 - **The self-hosted compiler accepts a def whose parameter is written with
   a type no variable holds.** `def attr(value : Number | String | Nil)` with
   a return type was refused with "can't use Number in unions yet" though the
-  calls give it `Int32` and `Float64`; `{Number, Int32}`, `Number*` and
-  `Hash(String, Int | String)` were as well.
+  calls give it `Int32` and `Float64`; `{Number, Int32}`,
+  `Tuple(Number, Number)? = nil`, `Number*` and `Hash(String, Int | String)`
+  were as well.
 
 - **The self-hosted compiler passes a proc of any result where
   `Proc(Int32, Nil)` is asked for.** `->(n : Int32) { list << n }` was
@@ -2824,6 +2926,16 @@
   that calls `step(n - 1) { ... }` in its body was refused with
   "instantiation depth exceeded", and a backtracking matcher written that
   way kept the compiler busy without an end.
+
+- **The self-hosted compiler lets a proc give a block's parameter another
+  type.** `list.each { |a| change = -> { a = [1]; a } ... }` was refused with
+  "hosted types every read of it as ...", as was a block that reads a
+  variable whose name a block in it uses for a parameter of another type.
+
+- **The self-hosted compiler no longer gives a variable the type of a block
+  parameter of its name after `next`.** `rows.each { |row| row.map { |k, a|
+  next 0 if k == "x"; ... } }` with an `a` around it was refused where that
+  `a` was read next ("downcast ... not ported"), or its `typeof` was wrong.
 
 - **The self-hosted compiler takes a tuple apart for a block whose def
   answers what the block does.** `pairs.map { |k, v| v }` on an array of
@@ -2939,6 +3051,24 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler types a closure in a yielded block with every
+  type its variables have there.** After `last = 2`, a proc or a
+  `g.spawn { }` made in `2.times { seen = last; ...; last = "w" }` read
+  `seen` as an Int32 in the second round and printed a garbage number.
+- **The self-hosted compiler builds a closure over a variable that a block
+  in a loop declares.** `while true; read do |line|; found = ...; defer
+  found.close; end; end` was refused, as if the loop assigned `found`
+  again; `tools/iyi-fetch` is such a program.
+- **The self-hosted compiler knows an overload's free variable when it takes
+  part of a union.** `x : T | Array(T)`, given `Array(Int32) | String`,
+  takes the array with `T` as `Int32`; `T` was `Array(Int32)` in the body.
+- **The self-hosted compiler calls `value`, `value=`, `+` and `address` on a
+  union of pointers.** Each was refused.
+- **The self-hosted compiler's programs no longer die after a method, a loop
+  or a block that a type test ends early.** A call on an abstract class
+  written after one ended in `can't execute` when the first concrete class
+  is an instance of a generic made further down. An `if` around a `return`
+  that no type passes is no longer refused.
 - **The self-hosted compiler takes code after a call that never returns.**
   The `!` of a call and an element of an array or hash literal, given a value
   such a call would have made, were refused though the code is dropped.

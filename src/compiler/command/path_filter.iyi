@@ -1,0 +1,56 @@
+# Which files a tool speaks of (hosted unreachable.cr match_path?, dependencies.cr filter?): the patterns the command
+# line gives and the search path, whose libraries are nobody's to report on.
+
+module compiler/command/path_filter
+
+import compiler/foundation/working_dir::{hosted_current_dir}
+import std/file::{File}
+import std/path::{Path}
+
+pub class PathFilter
+  @includes : Array(String)
+  @excludes : Array(String)
+  @libraries : Array(String)
+
+  # *libraries* are directories, as the loader has them; the two lists are the command line's patterns.
+  def initialize(includes : Array(String), excludes : Array(String), libraries : Array(String))
+    @includes = PathFilter.expanded(includes)
+    @excludes = PathFilter.expanded(excludes)
+    @libraries = PathFilter.expanded(libraries)
+  end
+
+  def self.expanded(paths : Array(String)) : Array(String)
+    here = hosted_current_dir
+    paths.map { |path| Path.new(File.expand_path(path, here)).to_posix.to_s }
+  end
+
+  # Whether a definition of *filename* is the program's own to report.
+  def own?(filename : String) : Bool
+    paths = PathFilter.parents_and_self(filename)
+    return true if matches?(@includes, paths)
+    !matches?(@libraries, paths) && !matches?(@excludes, paths)
+  end
+
+  def excluded?(filename : String) : Bool
+    !own?(filename)
+  end
+
+  def self.parents_and_self(filename : String) : Array(String)
+    path = Path.new(File.expand_path(filename, hosted_current_dir)).to_posix
+    paths = path.parents.map { |parent| parent.to_s }
+    paths << path.to_s
+    paths
+  end
+
+  private def matches?(patterns : Array(String), paths : Array(String)) : Bool
+    patterns.any? { |pattern| paths.any? { |path| path == pattern || File.match?(path, pattern) } }
+  end
+
+  # *filename* as a report names it, from the working directory. With *posix* its separators are `/` on every system.
+  def self.shown(filename : String, posix : Bool = false) : String
+    here = hosted_current_dir
+    path = Path.new(File.expand_path(filename, here))
+    path = path.relative_to?(here) || path
+    posix ? path.to_posix.to_s : path.to_s
+  end
+end

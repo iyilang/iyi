@@ -1,0 +1,3 @@
+import shop/stok::{Item}
+
+puts Item.new("pen", 2).count

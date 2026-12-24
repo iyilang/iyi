@@ -1,0 +1,10 @@
+macro add(name, by)
+  {{name}} + {{by}}
+    .zork
+end
+
+def f(n : Int32) : Int32
+  add(n, 3)
+end
+
+puts f(1)

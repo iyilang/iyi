@@ -1,0 +1,16 @@
+module shop
+
+import shop/coins::{Purse}
+
+pub class Drawer
+  getter name : String
+  getter coins : Purse
+
+  def initialize(@name : String)
+    @coins = Purse.new([5, 10])
+  end
+end
+
+pub def open(name : String) : ::Shop::Drawer
+  ::Shop::Drawer.new(name)
+end

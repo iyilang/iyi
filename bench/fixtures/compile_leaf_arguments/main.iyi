@@ -1,6 +1,7 @@
 # An argument that holds a call on an abstract type no concrete class descends from, below an array, a tuple, an assignment,
 # a branch or an `or_panic`, has no type, and the call that takes it is untyped too, silently, as hosted leaves it. So is
-# the call a captured block is forwarded to when the block's value is such a call.
+# the call a captured block is forwarded to when the block's value is such a call, and a call given such a call as its
+# block (`open(&m.factory)`).
 class Failure
   getter message : String = ""
 end
@@ -17,6 +18,7 @@ end
 abstract class Maker
   abstract def build(n : Int32) : Holder | Failure
   abstract def make(n : Int32) : Holder
+  abstract def factory : (-> Holder | Failure)
 end
 
 class Pool
@@ -63,6 +65,7 @@ end
 def forwarded(m : Maker?) : String
   return "none" if m.nil?
   Pool.open { m.build(4) }
+  Pool.open(&m.factory)
   "pooled"
 end
 

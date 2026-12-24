@@ -1,0 +1,205 @@
+# Calls of the standard library: netip. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/netip::{IP, Prefix}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# IP#<=>
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8) <=> IP.v4(192_u8, 168_u8, 0_u8, 1_u8))
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8) <=> IP.v4(10_u8, 1_u8, 2_u8, 3_u8))
+
+# IP#==
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8) == IP.v4(192_u8, 168_u8, 0_u8, 1_u8))
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8) == IP.v4(10_u8, 1_u8, 2_u8, 3_u8))
+
+# IP#bit_length
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).bit_length)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).bit_length)
+
+# IP#bytes
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).bytes)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).bytes)
+
+# IP#exploded
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).exploded)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).exploded)
+
+# IP#from_bytes
+
+# IP#global?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).global?)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).global?)
+
+# IP#inspect
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).inspect)
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).inspect)
+
+# IP#ipv4_mapped
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).ipv4_mapped)
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).ipv4_mapped)
+
+# IP#ipv6_mapped
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).ipv6_mapped)
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).ipv6_mapped)
+
+# IP#link_local?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).link_local?)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).link_local?)
+
+# IP#loopback?
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).loopback?)
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).loopback?)
+
+# IP#multicast?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).multicast?)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).multicast?)
+
+# IP#next
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).next)
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).next)
+
+# IP#parse
+say(IP.parse(text: "::1"))
+say(IP.parse("bad"))
+
+# IP#parse_v4
+say(IP.parse_v4(text: "::1"))
+say(IP.parse_v4("bad"))
+
+# IP#parse_v6
+say(IP.parse_v6(text: "::1"))
+say(IP.parse_v6("bad"))
+
+# IP#prefix
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(length: 8))
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).prefix(8))
+
+# IP#prev
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prev)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).prev)
+
+# IP#private?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).private?)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).private?)
+
+# IP#reserved?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).reserved?)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).reserved?)
+
+# IP#reverse_pointer
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).reverse_pointer)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).reverse_pointer)
+
+# IP#site_local?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).site_local?)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).site_local?)
+
+# IP#to_s
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).to_s)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).to_s)
+
+# IP#to_u128
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).to_u128)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).to_u128)
+
+# IP#unmap
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).unmap)
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).unmap)
+
+# IP#unspecified?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).unspecified?)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).unspecified?)
+
+# IP#v4
+say(IP.v4(value: 3_u32))
+say(IP.v4(1_u32))
+
+# IP#v4
+say(IP.v4(a: 65_u8, b: 65_u8, c: 65_u8, d: 65_u8))
+say(IP.v4(200_u8, 200_u8, 200_u8, 200_u8))
+
+# IP#v4?
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).v4?)
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).v4?)
+
+# IP#v6
+say(IP.v6(value: 3_u128))
+say(IP.v6(1_u128))
+
+# IP#v6?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).v6?)
+say(IP.v4(192_u8, 168_u8, 0_u8, 1_u8).v6?)
+
+# IP#with_zone
+
+# Prefix#<=>
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24) <=> IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24))
+
+# Prefix#==
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24) == IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24))
+
+# Prefix#bit_length
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).bit_length)
+
+# Prefix#contains?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).contains?(IP.v4(192_u8, 168_u8, 0_u8, 1_u8)))
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).contains?(other: IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24)))
+
+# Prefix#first
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).first)
+
+# Prefix#hostmask
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).hostmask)
+
+# Prefix#inspect
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).inspect)
+
+# Prefix#last
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).last)
+
+# Prefix#masked
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).masked)
+
+# Prefix#netmask
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).netmask)
+
+# Prefix#overlaps?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).overlaps?(other: IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24)))
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).overlaps?(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24)))
+
+# Prefix#parse
+say(Prefix.parse("10.0.0.0/8", mask: false))
+say(Prefix.parse("10.0.0.0/8", true))
+
+# Prefix#subnet
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).subnet(new_length: 26, index: 3_u128))
+
+# Prefix#subnet_of?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).subnet_of?(other: IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24)))
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).subnet_of?(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24)))
+
+# Prefix#subnets
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).subnets(new_length: 26))
+
+# Prefix#supernet
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).supernet)
+
+# Prefix#supernet
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).supernet(20))
+
+# Prefix#to_s
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).to_s)
+
+# Prefix#v4?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).v4?)
+
+# Prefix#v6?
+say(IP.v4(10_u8, 1_u8, 2_u8, 3_u8).prefix(24).v6?)

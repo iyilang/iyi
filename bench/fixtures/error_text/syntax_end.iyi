@@ -1,0 +1,4 @@
+def f : Int32
+  if true
+    1
+end

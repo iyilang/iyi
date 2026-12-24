@@ -127,6 +127,7 @@ selfhost_daemon_exercise 6367
 selfhost_default_values_exercise 4275
 selfhost_diagnostic_total_exercise 2008
 selfhost_enum_primitive_exercise 7269
+selfhost_error_text_exercise 5000
 selfhost_external_address_exercise 7267
 selfhost_fixed_point_exercise 5540
 selfhost_formatter_exercise 774
@@ -180,6 +181,7 @@ selfhost_std_programs_exercise 4406
 selfhost_streaming_refusals_exercise 4215
 selfhost_stub_refused_exercise 4215
 selfhost_tests_exercise 4270
+selfhost_tools_exercise 4270
 selfhost_tuple_scalar_exercise 7260
 selfhost_typed_bodies_exercise 7264
 selfhost_typed_parity_exercise 9225

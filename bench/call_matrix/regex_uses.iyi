@@ -1,0 +1,161 @@
+# Calls of the standard library: regex uses. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/regex::{Regex}
+import std/text
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+def use_0
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = (case text
+  when re; "yes"
+  else     "no"
+  end)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_0
+
+def use_1
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = text.gsub(re, "Q")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_1
+
+def use_2
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = text.gsub(re) { |m| m.size.to_s }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_2
+
+def use_3
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = (m = re.match(text)) ? m.to_a : nil
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_3
+
+def use_4
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = (m = re.match(text)) ? m.captures : nil
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_4
+
+def use_5
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = text.match(re)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_5
+
+def use_6
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = re.match?(text)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_6
+
+def use_7
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = text.matches?(re)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_7
+
+def use_8
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = re =~ text
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_8
+
+def use_9
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = re.replace(text, "\\2=\\1")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_9
+
+def use_10
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = re.replace(text) { |m| m.upcase }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_10
+
+def use_11
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = text.scan(re)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_11
+
+def use_12
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = re.scan(text)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_12
+
+def use_13
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = re.split(text)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_13
+
+def use_14
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = text.sub(re, "Q")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_14
+
+def use_15
+  re = Regex.new("(\\w+)=(\\d+)")
+  text = "a=1 bb=22 c=x"
+  r = text =~ re
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_15

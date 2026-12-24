@@ -63,3 +63,20 @@ end
 
 puts pair({1.5, 2}), every(1, 2.5, 3_u8), table({"a" => 1, "b" => "x"} of String => Int32 | String)
 puts boxed(Box.new(4)), boxed(Box.new("s")), boxed(nil), flag(3), flag(Side::Right)
+
+class Board
+  def view(x : Number, y : Number, view : Tuple(Number, Number)? = nil, & : Board -> _) : self
+    puts x, y, view
+    yield self
+    self
+  end
+
+  def plain(view : {Number, Number} | Nil = nil) : String
+    view.nil? ? "none" : (view[0] + view[1]).to_s
+  end
+end
+
+c = Board.new
+c.view(1, 2.5) { |d| puts d.plain; puts d.plain({1, 2}), d.plain({1.5, 2.5}) }
+c.view(1, 2.5, {3, 4}) { |d| nil }
+c.view(1, 2.5, view: {3.5, 4}) { |d| 5 }

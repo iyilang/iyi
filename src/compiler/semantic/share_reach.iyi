@@ -808,7 +808,7 @@ class ReachScanner < Visitor
       @reach.note_literal(proc_def, visitor.type_of?(literal), @home, @bound)
       inside(names, true) { proc_def.body.accept(self) }
     else
-      inside(names, false) { node.body.accept(self) }
+      inside(names + node.unpacked_names, false) { node.body.accept(self) }
     end
     false
   end

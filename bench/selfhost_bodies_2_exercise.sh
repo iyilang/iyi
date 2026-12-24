@@ -133,7 +133,8 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
     else
       # Hosted prepare_call (main_visitor.cr:1680): \`@scope || current_type.metaclass\`, so a constant's
       # initializer (typed with no scope in its owner) calls the owner's class methods (\`A = blocks([...])\`).
-      rec_type = @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
+      # \`::shout\` is the program's, whatever the scope has.
+      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
     end
     if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
       @needs_type_filters = saved_call_ntf
@@ -199,7 +200,8 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
     else
       # Hosted prepare_call (main_visitor.cr:1680): \`@scope || current_type.metaclass\`, so a constant's
       # initializer (typed with no scope in its owner) calls the owner's class methods (\`A = blocks([...])\`).
-      rec_type = @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
+      # \`::shout\` is the program's, whatever the scope has.
+      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
     end
     if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
       @needs_type_filters = saved_call_ntf

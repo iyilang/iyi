@@ -2707,6 +2707,13 @@
   beside a variable `a` wrote the row's value into that variable, or was
   refused when the types differed; the block has an `a` of its own.
 
+- **The self-hosted compiler takes a tuple apart for a block whose def
+  answers what the block does.** `pairs.map { |k, v| v }` on an array of
+  tuples was refused with "read before assignment to local variable 'v'",
+  and `{ |k, v| k }` with "expected block to return Tuple(...)": the block
+  of a def with `& : T -> U` is typed before the def's body, and there the
+  first parameter took the whole tuple.
+
 - **The self-hosted compiler computes the numbers of macro code as hosted
   does.** `{{ 7 / 2 }}` is `3.5` (it was `3`), `{{ 1.5 + 2 }}` is `3.5`
   (`2.0`), `{{ 1.5 > 1.2 }}` is true, `{{ 1 == 1_i64 }}` is false and an

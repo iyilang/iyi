@@ -670,7 +670,7 @@ class GuessVisitor < Visitor
 
     # An explicit declaration of the owner wins over any guess (hosted reads the value for the assignments in it, not for a guess).
     return nil if @og.owner.instance_vars[name]?
-    return nil if @program.pending_ivars.any? { |pi| pi.explicit && pi.name == name && pi.owner == @og.owner }
+    return nil if @program.explicit_ivar_pending?(@og.owner, name)
 
     @cant_use = nil
     type = guess_type(value)
@@ -2019,7 +2019,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
   end
   check_class_var_conflicts(program, owners)
   augment_restrictions(program)
-  program.pending_ivars.clear
+  program.clear_pending_ivars
   nil
 end
 

@@ -8918,14 +8918,15 @@ pub class MainVisitor < TypeNodeHost
       file = @program.file_module?(call_node.location)
     end
     mix = CallMemo.mix(lookup_in, owner, name, flags, asked)
-    if kept = @call_memo.find(@program.shape_epoch, mix, lookup_in, owner, name, flags, asked, scope, imports, file)
+    if kept = @call_memo.find(@program.shape_epoch, @program.type_clock, mix, lookup_in, owner, name, flags, asked, scope, imports, file)
       return kept
     end
     arg_types = asked.dup
+    clock = @program.type_clock
     answer = look_up_arms(lookup_in, owner, name, args, arg_types, nil, call_node, walk, infer_class_vars, scope_fallback, autocast)
     if answer.settled
       answer.matches[0].shared = true
-      @call_memo.keep(@program.shape_epoch, mix, lookup_in, owner, name, flags, arg_types, scope, imports, file, answer)
+      @call_memo.keep(@program.shape_epoch, clock, mix, lookup_in, owner, name, flags, arg_types, scope, imports, file, answer)
     end
     answer
   end
@@ -13476,6 +13477,8 @@ pub class MainVisitor < TypeNodeHost
   # iyi's prelude (SemanticProgram#integer_rule).
   def integer_rule?(node : Call) : Bool
     return false if node.obj.nil? || node.args.size != 1 || node.named_args || node.block || node.block_arg
+    # Every name but an operator begins with a letter, a `_` or a `[`.
+    return false if node.name.empty? || node.name.byte_at(0) >= 65_u8 && node.name.byte_at(0) != 94_u8 && node.name.byte_at(0) != 124_u8
     case node.name
     when "+", "-", "*", "/", "//", "%", "**", "&+", "&-", "&*", "&", "|", "^"
       return false unless @program.integer_rule

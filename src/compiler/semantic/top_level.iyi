@@ -97,6 +97,9 @@ module TypeNameEpoch
 end
 
 pub abstract class Type < NodeType
+  # What CallMemo.steady? answered for the type: 0 when it was not asked yet, 1 for yes, 2 for no.
+  property steadiness : Int32 = 0
+
   property program : SemanticProgram
   getter namespace : ModuleType?
   getter name : String
@@ -4742,6 +4745,34 @@ pub class SemanticProgram < NonGenericModuleType
   # The explicit instance variables the top-level passes declared, for `resolve_declared_types`.
   getter declared_ivars : Array(DeclaredIvar)
   getter pending_ivars : Array(PendingIvar) = [] of PendingIvar
+  # The types whose pending variables are declared by hand, by the variable's name, read from the first
+  # @explicit_ivars_read of the pending ones.
+  @explicit_ivars : Hash(String, Array(ModuleType)) = Hash(String, Array(ModuleType)).new
+  @explicit_ivars_read : Int32 = 0
+
+  # Whether *owner* itself declares the pending variable *name* (`@x : T`): every assignment of a variable asks.
+  def explicit_ivar_pending?(owner : ModuleType, name : String) : Bool
+    while @explicit_ivars_read < @pending_ivars.size
+      pending = @pending_ivars[@explicit_ivars_read]
+      @explicit_ivars_read += 1
+      next unless pending.explicit
+      if owners = @explicit_ivars[pending.name]?
+        owners << pending.owner
+      else
+        @explicit_ivars[pending.name] = [pending.owner]
+      end
+    end
+    owners = @explicit_ivars[name]?
+    owners ? owners.any? { |declared| declared == owner } : false
+  end
+
+  def clear_pending_ivars : Nil
+    @pending_ivars.clear
+    @explicit_ivars = Hash(String, Array(ModuleType)).new
+    @explicit_ivars_read = 0
+    nil
+  end
+
   getter declared_cvars : Array(DeclaredIvar)
   getter deferred_cvars : Array(DeferredClassVar) = [] of DeferredClassVar
   # The written types hosted's TypeDeclarationVisitor reads, in source order, for `resolve_declared_types`.

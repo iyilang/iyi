@@ -4194,6 +4194,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/types/types.iyi" \
     'generic_instance_type.generic_type.as(ModuleType).metaclass.defs' 'Hash(String, Array(Def)).new' -- \
     builds_mutation_check pipeline_module_metaclass "undefined method 'hello' for Mo(Int32).class" || status=1
+  prove_mutation "the match of a call on a generic module's metaclass is remembered past the instances that include the module" \
+    "$REPO/src/compiler/semantic/call_memo.iyi" \
+    '      if (asked.clock < 0 || asked.clock == clock) && asked.answers?' '      if asked.answers?' -- \
+    closure_run_mutation_check pipeline_module_metaclass || status=1
   prove_mutation "a downcast from a metaclass is refused" \
     "$REPO/src/compiler/lower/cast.iyi" \
     'if from_type.is_a?(MetaclassType) || from_type.is_a?(VirtualMetaclassType)' 'if false' -- \

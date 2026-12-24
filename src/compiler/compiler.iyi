@@ -963,7 +963,8 @@ pub class Compiler
     # name a required file declares is not there above its require (`has_constant?`), and a class above the require
     # is there for the file to subclass. A unit no require or import the visitor reads reaches is declared after.
     units = [] of ModuleInfo
-    Loader.initialiser_order(resolved, release).each do |mod_info|
+    order = Loader.initialiser_order(resolved, release)
+    order.each do |mod_info|
       if mod_info.filename.ends_with?("/iyi/prelude.iyi")
         units << mod_info
         # Hosted require_file (semantic_visitor.cr:1815): the prelude entry's directory.
@@ -971,7 +972,7 @@ pub class Compiler
       end
     end
     units << entry
-    Loader.initialiser_order(resolved, release).each do |mod_info|
+    order.each do |mod_info|
       units << mod_info unless mod_info.filename.ends_with?("/iyi/prelude.iyi") || mod_info.filename == entry.filename
     end
     # The files a `macro finished` hook is the first to load are declared last, as the hook reads them.

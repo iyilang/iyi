@@ -9,7 +9,7 @@ import std/process::{Process}
 import std/time::{Time}
 
 pub class CommandFront
-  DELEGATED = ["init", "get", "build", "run", "mod", "env", "clear_cache", "tool", "daemon", "test", "doc", "lsp", "vet", "check", "fix", "bind", "migrate", "mcp"]
+  DELEGATED = ["init", "get", "build", "run", "mod", "env", "clear_cache", "clean", "doctor", "tool", "daemon", "test", "doc", "lsp", "vet", "check", "fix", "bind", "migrate", "mcp"]
 
   # The ones that belong to Crystal, named rather than answered with "unknown command".
   CRYSTAL_ONLY = ["spec", "eval"]
@@ -51,6 +51,8 @@ pub class CommandFront
         daemon                   hold the prelude analysed between builds
         env                      print environment information
         clear_cache              clear the compiler cache
+        clean                    remove unchanged executables built in this directory
+        doctor                   check the prelude, cache and native toolchain
         tool                     formatter and editor tools, Crystal's
         version                  print the version
         help                     print this text

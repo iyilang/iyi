@@ -1,6 +1,7 @@
 module compiler/command/driver
 
 import compiler/command/json_report::{JsonReport}
+import compiler/mod/modfile::{ModErrors, ModFile}
 import compiler/platform/cpu_names::{CpuNames}
 import std/option_parser::{OptionParser}
 import compiler/platform/target::{Target}
@@ -593,7 +594,7 @@ pub class CommandDriver
 
   def self.run_sandbox_usage : String
     <<-USAGE
-    Usage: #{CommandDriver.program_name} run --sandbox <file> [-- args]
+    Usage: #{CommandDriver.program_name} run --sandbox <file | .> [-- args]
 
     Compile <file> for wasm32-wasi and run it under wasmtime with
     nothing preopened: no filesystem, no network, no environment.
@@ -1061,6 +1062,14 @@ pub class CommandDriver
       @selected_command = "tool"
       @options.shift
       tool
+    when command == "clean" && CommandDriver.program_name == "iyi"
+      @selected_command = "clean"
+      @options.shift
+      clean
+    when command == "doctor" && CommandDriver.program_name == "iyi"
+      @selected_command = "doctor"
+      @options.shift
+      doctor
     when command == "clear_cache"
       @selected_command = "clear_cache"
       @options.shift
@@ -1204,6 +1213,10 @@ pub class CommandDriver
     unless file
       abort "run --sandbox: which file?", Exit::USAGE_ERROR
       return
+    end
+    if file == "." && CommandDriver.program_name == "iyi"
+      file = project_entry("run")
+      return if file.nil?
     end
     unless File.file?(file)
       abort "run --sandbox: file '#{file}' does not exist", Exit::USAGE_ERROR
@@ -2154,6 +2167,50 @@ pub class CommandDriver
     end
   end
 
+  # clean.cr: the words are read in order, so a help after a word it does not know is not reached.
+  private def clean : Nil
+    @options.each do |option|
+      if option == "-h" || option == "--help"
+        puts "Usage: iyi clean [--dry-run]"
+        puts "Remove unchanged executables recorded by iyi build from this directory and stored under it."
+        puts "Use --dry-run to list them. Missing cache records leave executables in place."
+        return exit(0)
+      elsif option == "--dry-run"
+        @subcommand_options["dry_run"] = "true"
+      else
+        return abort("clean: unexpected argument #{option}", Exit::USAGE_ERROR)
+      end
+    end
+  end
+
+  # doctor.cr: a help or nothing.
+  private def doctor : Nil
+    if @options.size == 1 && (@options[0] == "--help" || @options[0] == "-h")
+      puts "Usage: iyi doctor"
+      puts "Check the prelude and cache, then compile and link a temporary program."
+      return exit(0)
+    end
+    abort "doctor takes no arguments", Exit::USAGE_ERROR unless @options.empty?
+  end
+
+  # command.cr project_entry: the file `.` stands for, or nil after the refusal is written.
+  private def project_entry(command : String) : String?
+    ["src/main.iyi", "main.iyi"].each { |entry| return entry if File.file?(entry) }
+    if File.file?(ModFile::FILE_NAME)
+      name : String? = nil
+      refusal = ModErrors.caught do
+        name = ModFile.package_name(ModFile.parse(File.read(ModFile::FILE_NAME), ModFile::FILE_NAME).path)
+      end
+      if refusal
+        abort "#{command}: #{refusal}", Exit::USAGE_ERROR
+        return nil
+      end
+      return "#{name}.iyi" if name && File.file?("#{name}.iyi")
+    end
+    abort "#{command}: no entry file found in this directory. Create src/main.iyi or pass a file to `iyi #{command}`.", Exit::USAGE_ERROR
+    nil
+  end
+
   private def clear_cache : Nil
     return if @exit_code
     verbose = false
@@ -2760,7 +2817,9 @@ pub class CommandDriver
     output_format = allowed_formats[0]
 
     parser = OptionParser.new
-    parser.banner = "Usage: #{CommandDriver.program_name} #{command} [options] [programfile] [--] [arguments]\n\nOptions:"
+    accepts_project = CommandDriver.program_name == "iyi" && (run || command == "build")
+    entry = accepts_project ? "<programfile | .>" : "[programfile]"
+    parser.banner = "Usage: #{CommandDriver.program_name} #{command} [options] #{entry} [--] [arguments]\n\nOptions:"
 
     current = ""
     unrecognised = [] of String
@@ -3079,6 +3138,12 @@ pub class CommandDriver
       end
       arguments = combined_args
       filenames = [filenames[0]]
+    end
+
+    if accepts_project && !has_stdin_filename && filenames.size == 1 && filenames[0] == "."
+      project = project_entry(command)
+      return opts if project.nil?
+      filenames[0] = project
     end
 
     opts.filenames = filenames

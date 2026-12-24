@@ -4589,15 +4589,18 @@ pub class PortWarnings
     nil
   end
 
-  def self.add(location : Location, size : Int32, message : String, edit : ErrorEdit? = nil) : Nil
+  # A place is told of one thing once, unless its caller counts them itself (*once* false).
+  def self.add(location : Location, size : Int32, message : String, edit : ErrorEdit? = nil, once : Bool = true) : Nil
     return if @@silent
     unless @@excluded.empty?
       written = File.expand_path(location.filename)
       return if @@excluded.any? { |path| written.starts_with?(path) }
     end
-    key = "#{location}:#{message}"
-    return if @@seen.includes?(key)
-    @@seen.add(key)
+    if once
+      key = "#{location}:#{message}"
+      return if @@seen.includes?(key)
+      @@seen.add(key)
+    end
     frame = ErrorFrame.new(message, location, size)
     frame.edit = edit
     @@frames << frame
@@ -4613,6 +4616,27 @@ pub class PortWarnings
     return nil if @@frames.empty?
     teller = ErrorText.new(color, false)
     "#{@@frames.map { |frame| teller.warning(frame) + "\n" }.join("\n")}\nA total of #{@@frames.size} warnings were found."
+  end
+end
+
+# The defs declared `@[MustUse]`, by where they are declared: a call of one whose value nothing takes is warned about
+# (DeprecationCheck).
+pub class MustUse
+  @@marks = Set(String).new
+
+  def self.any? : Bool
+    !@@marks.empty?
+  end
+
+  def self.declare(node : ASTNode) : Nil
+    if place = node.location
+      @@marks.add(place.to_s)
+    end
+  end
+
+  def self.of?(node : ASTNode) : Bool
+    place = node.location
+    place ? @@marks.includes?(place.to_s) : false
   end
 end
 
@@ -6294,7 +6318,7 @@ pub class SemanticProgram < NonGenericModuleType
     union_t = GenericClassType.new(self, self, "Union", ["T"], 0, val)
     union_t.struct = true
     @types["Union"] = union_t
-    ["AlwaysInline", "Effect", "CallConvention", "Extern", "Flags", "Link", "Naked", "NoInline", "Packed", "Primitive", "Raises", "ReturnsTwice", "ThreadLocal", "Deprecated", "Experimental", "TargetFeature", "Share", "NoPreempt", "SafeReach", "UnsafeReach", "Unsafe"].each do |aname|
+    ["AlwaysInline", "Effect", "CallConvention", "Extern", "Flags", "Link", "Naked", "NoInline", "Packed", "Primitive", "Raises", "ReturnsTwice", "ThreadLocal", "Deprecated", "MustUse", "Experimental", "TargetFeature", "Share", "NoPreempt", "SafeReach", "UnsafeReach", "Unsafe"].each do |aname|
       @types[aname] = AnnotationType.new(self, self, aname)
     end
     error_trait = TraitType.new(self, self, "Error")
@@ -8075,9 +8099,11 @@ pub class TopLevelVisitor < Visitor
   def note_deprecation(node : ASTNode) : Nil
     return if node.is_a?(Annotation) || node.is_a?(Expressions) || node.is_a?(VisibilityModifier) || node.is_a?(Call)
     @pending_annotations.each do |written|
-      next unless written.path.names.last == "Deprecated"
+      name = written.path.names.last
+      next unless name == "Deprecated" || name == "MustUse"
       kind = annotation_type_of?(written)
-      Deprecated.declare(node, written) if kind && kind.object_id == @program.types["Deprecated"].object_id
+      next unless kind && kind.object_id == @program.types[name].object_id
+      name == "MustUse" ? MustUse.declare(node) : Deprecated.declare(node, written)
     end
     nil
   end
@@ -10961,6 +10987,9 @@ pub class TopLevelVisitor < Visitor
       @pending_flags = true
     end
     check_message_annotation(node)
+    if node.path.names.last == "MustUse" && annotation_type_of?(node) == @program.types["MustUse"]?
+      raise_at(node, "MustUse takes no arguments") unless node.args.empty? && (node.named_args || [] of NamedArgument).empty?
+    end
     @pending_annotations << node
     false
   end

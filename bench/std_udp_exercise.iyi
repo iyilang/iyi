@@ -51,6 +51,22 @@ assert_int 0, client.local_port, "an unbound client's port is 0"
 # And its address the any-address: Windows refuses the call, and this
 # panicked "cannot get local address" where the port answered 0.
 assert_str "0.0.0.0", client.local_address, "an unbound client's address is the any-address"
+# A blocking receive refuses an unbound socket by name on every platform:
+# POSIX used to park the task forever where Windows raised WSAEINVAL.
+unbound_client = UdpSocket.client
+unbound_panicked = false
+unbound_said = ""
+group do |g|
+  waited = g.spawn do
+    unbound_client.receive_from
+  end
+  outcome = waited.value
+  unbound_panicked = outcome.is_a?(Panicked)
+  unbound_said = outcome.message if outcome.is_a?(Panicked)
+end
+unbound_client.close
+assert_true unbound_panicked, "a parked receive on an unbound socket panics"
+assert_str "cannot receive from UDP socket: it has no address yet - bind it, or send from it first", unbound_said, "the unbound receive says what to do"
 sent = client.send_to("ping loopback", "127.0.0.1", server_port)
 assert_int 13, sent, "sent byte count"
 

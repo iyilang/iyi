@@ -29,6 +29,12 @@ class Iyi::Command
     when "reach"
       options.shift
       mod_reach
+    when "graph"
+      options.shift
+      mod_graph
+    when "why"
+      options.shift
+      mod_why
     when "release"
       options.shift
       mod_release
@@ -53,6 +59,13 @@ class Iyi::Command
         reach                    say what every module the build selects
                                  touches outside the language: std modules,
                                  File, C libraries and functions
+        graph                    list every requirement edge in the build's
+                                 module graph: what requires what, and at
+                                 which minimum
+        why MODULE               say why a module is in the build: the highest
+                                 minimum MVS selects and every requirement
+                                 that asks for it, each with a path from the
+                                 root manifest
         release [VERSION]        say what the next release of this package has
                                  to be called, from what its exported surface
                                  did since the last tag; exit 1 when VERSION

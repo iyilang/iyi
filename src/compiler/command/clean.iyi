@@ -1,0 +1,29 @@
+# `iyi clean`, ported from src/compiler/iyi/command/clean.cr: removes the executables `iyi build` recorded from this
+# directory, stored under it and unchanged since.
+
+module compiler/command/clean
+
+import compiler/command/build_inputs::{BuildInputs}
+import compiler/command/mod_commands::{ModCommands}
+import compiler/mod/cache::{ModCache}
+import std/dir::{Dir}
+import std/file::{File}
+
+pub class CleanCommand
+  def self.run(dry_run : Bool) : Int32
+    cache = ModCache.dir
+    Dir.children(cache).sorted.each do |name|
+      next unless BuildInputs.record_name?(name)
+      record = File.join(cache, name)
+      next if File.symlink?(record)
+      output = BuildInputs.cleanable_output(record)
+      next if output.nil?
+      if !dry_run && (failed = File.delete?(output))
+        STDERR.puts "Error: clean: #{failed.message}"
+        return 1
+      end
+      STDOUT.puts "#{dry_run ? "Would remove" : "Removed"} #{ModCommands.shown(output)}"
+    end
+    0
+  end
+end

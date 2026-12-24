@@ -4,6 +4,8 @@ import compiler/command/driver::{CommandDriver, CommandResult, CompilerOptions, 
 import compiler/command/test_runner::{TestOptions, TestRunner}
 import compiler/command/format::{FormatCommand}
 import compiler/command/build_inputs::{BuildInputs}
+import compiler/command/clean::{CleanCommand}
+import compiler/command/doctor::{DoctorCommand}
 import compiler/command/affected_check::{AffectedCheck}
 import compiler/command/analysis::{Analysis}
 import compiler/command/environment::{EnvironmentCommand}
@@ -50,6 +52,10 @@ pub class CommandExecutor
       return EnvironmentCommand.env(names ? names.split('\n') : [] of String, config_path, config_library)
     when "clear_cache"
       return EnvironmentCommand.clear_cache(options["verbose"]? == "true")
+    when "clean"
+      return CleanCommand.run(options["dry_run"]? == "true")
+    when "doctor"
+      return DoctorCommand.run(config_path)
     when "fix"
       return FixCommand.new(config_path, options["json"]? == "true").run((options["target"]? || "").split('\n'))
     when "get"

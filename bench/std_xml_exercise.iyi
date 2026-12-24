@@ -75,6 +75,18 @@ doc = Std::Xml.parse(source)
 assert_equal("1.0", doc.version, "version")
 assert_equal("UTF-8", doc.encoding, "encoding")
 assert_true(doc.standalone == true, "standalone")
+
+# #345: encoding defaults to UTF-8 wherever none was declared, parsed or
+# built: a document with no declaration and one whose declaration omits
+# encoding both read and write the same default as Document.new.
+bare = Std::Xml.parse("<a/>")
+assert_equal("1.0", bare.version, "version is 1.0 without a declaration")
+assert_equal("UTF-8", bare.encoding, "a document without a declaration reads UTF-8")
+assert_equal("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<a/>\n", bare.to_xml, "and writes the UTF-8 declaration")
+plain_decl = Std::Xml.parse("<?xml version=\"1.0\" standalone=\"yes\"?><a/>")
+assert_equal("UTF-8", plain_decl.encoding, "a declaration without an encoding attribute reads UTF-8")
+assert_equal("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<a/>\n", plain_decl.to_xml, "and writes the UTF-8 declaration with standalone")
+assert_equal("UTF-8", Document.new.encoding, "Document.new defaults to UTF-8")
 assert_true(doc.children.size == 3, "three top-level nodes, DOCTYPE not kept")
 assert_true(doc.children[0].node_type == NodeType::Comment, "first top-level node is the comment")
 assert_equal(" menu, with accents ", doc.children[0].content, "comment text")
@@ -166,6 +178,48 @@ dropped = edited.children[1]
 edited.text = "new <&>"
 assert_equal("<a>new &lt;&amp;&gt;</a>", edited.to_xml, "text= replaces an element's children with one text node")
 assert_true(edited.children.size == 1 && dropped.parent.nil?, "the old children are let go")
+
+# The setters keep the name parts and the tree links in step (#344).
+renamed = Node.new_element("p:old")
+renamed.name = "d:new"
+assert_equal("d:new", renamed.name, "name= sets the name")
+assert_equal("d", renamed.prefix, "name= recomputes prefix")
+assert_equal("new", renamed.local_name, "name= recomputes local_name")
+renamed.prefix = "q"
+assert_equal("q:new", renamed.name, "prefix= recomputes name")
+renamed.local_name = "leaf"
+assert_equal("q:leaf", renamed.name, "local_name= recomputes name")
+renamed.prefix = ""
+assert_equal("leaf", renamed.name, "empty prefix leaves the local name")
+renamed.name = "plain"
+assert_true(renamed.prefix.empty? && renamed.local_name == "plain", "name= with no colon clears the prefix")
+ns_rename = Std::Xml.parse("<a xmlns:p=\"urn:p\"><b/></a>").root
+ns_rename.name = "p:a"
+assert_equal("urn:p", ns_rename.namespace_uri, "a renamed prefix resolves through namespace")
+assert_panics("a prefix cannot contain a colon") { renamed.prefix = "a:b" }
+tree_parent = Node.new_element("parent")
+tree_a = Node.new_element("a")
+tree_b = Node.new_element("b")
+tree_parent.children = [tree_a, tree_b]
+assert_true(tree_a.parent == tree_parent && tree_b.parent == tree_parent, "children= sets each child's parent")
+assert_true(tree_parent.children.size == 2, "children= keeps the list")
+tree_parent.children = [tree_b]
+assert_true(tree_a.parent.nil?, "children= detaches a dropped child")
+assert_true(tree_b.parent == tree_parent && tree_parent.children.size == 1, "children= keeps the retained child")
+tree_a.parent = tree_parent
+assert_true(tree_a.parent == tree_parent && tree_parent.children.size == 2, "parent= appends the node to its new parent")
+tree_b.parent = tree_a
+assert_true(tree_b.parent == tree_a && tree_a.children.size == 1 && tree_parent.children.size == 1, "parent= moves a node from its old parent")
+tree_b.parent = nil
+assert_true(tree_b.parent.nil? && tree_a.children.empty?, "parent= nil detaches the node")
+tree_parent.add_child(tree_b)
+assert_true(tree_b.parent == tree_parent && tree_parent.children.size == 2, "add_child still links after the setters")
+assert_panics("a node cannot be added under itself or one of its own descendants") { tree_parent.children = [tree_parent] }
+assert_panics("a document cannot be the child of a node") { tree_parent.children = [Document.new] }
+assert_panics("a node cannot appear twice in children") { tree_parent.children = [tree_a, tree_a] }
+assert_panics("a node cannot be added under itself or one of its own descendants") { tree_parent.parent = tree_b }
+puts "  the setters keep name parts and tree links in step"
+
 fresh = Node.new_element("a")
 fresh.text = "hello"
 assert_equal("hello", fresh.text, "text= on an empty element")

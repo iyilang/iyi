@@ -1,4 +1,5 @@
-# Overloads told apart by the names a call must write, a splatted call of a proc, and named numbers given to `super`.
+# Overloads told apart by the names a call must write, a splatted call of a proc, named numbers
+# given to `super`, and a number given to a class that several can stand for.
 def grow(*, by : Int32) : Int32
   by + 100
 end
@@ -62,3 +63,48 @@ class Wider < Wide
 end
 
 puts Wider.new.upd(4), Wider.mk(5, b: 7)
+
+# A subclass's wider parameter takes no number that the class's own def takes as it is.
+class Meter
+  def read(x : Int32) : String
+    "meter 32"
+  end
+
+  def fill(x : Int64) : String
+    "meter fill"
+  end
+end
+
+class Gauge < Meter
+  def read(x : Int64) : String
+    "gauge 64"
+  end
+
+  def fill(x : Int64) : String
+    "gauge fill"
+  end
+end
+
+class Dial
+  def read(x : Int64) : String
+    "dial 64"
+  end
+end
+
+meters = [Meter.new, Gauge.new]
+puts meters[1].read(1), meters[1].fill(1), Gauge.new.read(1)
+[Meter.new, Gauge.new, Dial.new].each { |x| puts x.read(1) }
+
+# One receiver takes the number only as wider, so each is asked with the literal and answers with its first def that fits.
+class Sensor
+  def read(x : Int64) : String
+    "sensor 64"
+  end
+
+  def read(x : Int32) : String
+    "sensor 32"
+  end
+end
+
+[Dial.new, Sensor.new].each { |x| puts x.read(1) }
+puts Sensor.new.read(1)

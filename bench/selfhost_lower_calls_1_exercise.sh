@@ -1128,10 +1128,10 @@ uncovered_mutation_check() {
 }
 if uncovered_check "$WORK/port$EXE"; then
   prove_mutation "uncovered argument combinations are accepted" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     trace_arg_dispatch(receiver, node.name, node.args, node, found, nil)
     unless found.cover_all?' \
-    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+    '    found = lookup_call_arms(receiver, receiver, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     trace_arg_dispatch(receiver, node.name, node.args, node, found, nil)
     unless true' -- uncovered_mutation_check || status=1
 else

@@ -6681,7 +6681,7 @@ if [ "$decl_baseline" -eq 1 ]; then
       return RestrictResult.no_match' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a union receiver's generic class is looked up as itself, not over its including types in its place" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      return receiver_dispatch_arms(node, expanded, infer_class_vars) unless expanded.object_id == receiver.object_id' \
+    '      return receiver_pass_arms(node, expanded, infer_class_vars, first_pass) unless expanded.object_id == receiver.object_id' \
     '      nil' \
     -- decl_mutation lower_generic_module_virtual_call 66 || status=1
   prove_mutation "a generic restriction with a free variable is not met through a type's parents" "$REPO/src/compiler/semantic/restrictions.iyi" \

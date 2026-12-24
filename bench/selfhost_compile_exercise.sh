@@ -2586,7 +2586,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped named_overloads "$REPO/bench/fixtures/compile_named_overloads" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_named_overloads.txt" | head -10 | tr '\n' ' ')" = '101 1001 12 second 5 30 number text 4 9.0 635 ' ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_named_overloads.txt" | tr '\n' ' ')" = '101 1001 12 second 5 30 number text 4 9.0 635 meter 32 gauge fill meter 32 meter 32 gauge 64 dial 64 dial 64 sensor 64 sensor 32 ' ] \
    && named_overloads_port; then
   echo "  compile_named_overloads: identical stdout ($(tr -d '\r' < "$WORK/out_cr_named_overloads.txt" | tr '\n' ' '))"
 else
@@ -3622,6 +3622,9 @@ check_refusal() {
     compile_own_fun_nil_refused.iyi)
       expected="expected argument #1 to 'own_length' to be Pointer(UInt8), not Nil"
       ;;
+    compile_ambiguous_dispatch_refused.iyi)
+      expected="ambiguous call, implicit cast of 2_u8 matches all of Int64, Int32"
+      ;;
     compile_own_fun_out_refused.iyi)
       expected="out can only be used with lib funs"
       ;;
@@ -3801,6 +3804,7 @@ clean_must_pass "a module's exported def that does not say what it returns is re
 clean_must_pass "a parallel unit that reaches a set every thread would share is refused" check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
 clean_must_pass "a call in a captured block that a loop types again is refused" check_refusal "$REPO/bench/fixtures/compile_closure_refused_again.iyi" --prelude
 clean_must_pass "nil is no pointer for a program's own fun" check_refusal "$REPO/bench/fixtures/compile_own_fun_nil_refused.iyi" --prelude
+clean_must_pass "a number two defs of a dispatched call take is refused" check_refusal "$REPO/bench/fixtures/compile_ambiguous_dispatch_refused.iyi" --prelude
 clean_must_pass "out is refused for a program's own fun" check_refusal "$REPO/bench/fixtures/compile_own_fun_out_refused.iyi" --prelude
 clean_must_pass "a pointer to a method is not sent to C" check_refusal "$REPO/bench/fixtures/compile_proc_pointer_c_refused.iyi" --prelude
 clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
@@ -4512,8 +4516,8 @@ mutate_compiler_source "a require that finds no file says module" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_require_missing_refused.iyi"
 mutate_compiler_source "an ambiguous implicit cast of a value that is no literal names 0" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '(args[i].is_a?(SymbolLiteral) ? args[i].to_s : type_of(args[i]).to_s)' \
-  '(args[i].is_a?(SymbolLiteral) ? args[i].to_s : "0")' \
+  '        value = args[i].is_a?(NumberLiteral) || args[i].is_a?(SymbolLiteral) ? args[i].to_s : type_of(args[i]).to_s' \
+  '        value = args[i].is_a?(NumberLiteral) || args[i].is_a?(SymbolLiteral) ? args[i].to_s : "0"' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ambiguous_value_refused.iyi"
 
 mutate_compiler_source "a class is a module for include" \
@@ -6063,6 +6067,22 @@ mutate_compiler_source "a number named in a call of super keeps its own width" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        break if found = signature_match(node, scope, definition, true)' \
   '        break if found = signature_match(node, scope, definition)' \
+  -- check_port_fn named_overloads_port
+mutate_compiler_source "a subclass is looked up with a number as wide as its parameter" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if converts_numbers?(node) && (arms = receiver_pass_arms(node, receiver, infer_class_vars, true))' \
+  '    if node.args.empty? && (arms = receiver_pass_arms(node, receiver, infer_class_vars, true))' \
+  -- check_port_fn named_overloads_port
+mutate_compiler_source "a number the receivers of a call take as different types is not ambiguous" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      refuse_call(node, message)
+      arms = nil' \
+  '      message = nil' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ambiguous_dispatch_refused.iyi" --prelude
+mutate_compiler_source "a receiver is asked with the literal only when it has no def for the number" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    literal_pass = converting && @literal_pass && !call_node.obj.nil?' \
+  '    literal_pass = false' \
   -- check_port_fn named_overloads_port
 mutate_compiler_source "a splatted call of a proc is not ported" \
   "$REPO/src/compiler/lower/call.iyi" \

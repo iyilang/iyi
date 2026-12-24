@@ -3032,8 +3032,8 @@ prove_mutation 'TG3: each side reads what the first way in brought' src/compiler
   -- mutation_check TG3 cfg-simplify tags || fail 'TG3 was not caught'
 mutation_result TG3
 prove_mutation 'FP1: the last call'\''s constant is every call'\''s' src/compiler/ir/opt/deadfn.iyi \
-  '            elsif !passed_constant?(value) || !(before.nil? || same_constant?(before, value)) # fixed-params-one' \
-  '            elsif !passed_constant?(value) || before == value # fixed-params-one' \
+  '        elsif !passed_constant?(value) || !(before.nil? || same_constant?(before, value)) # fixed-params-one' \
+  '        elsif !passed_constant?(value) || before == value # fixed-params-one' \
   -- mutation_check FP1 fixed-params keep || fail 'FP1 was not caught'
 mutation_result FP1
 prove_mutation 'FP2: a function whose address is taken has its calls alone' src/compiler/ir/opt/deadfn.iyi \

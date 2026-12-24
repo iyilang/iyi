@@ -468,8 +468,8 @@ prove_mutation "an aggregate initializer stores the old global instead of its re
   '      global.initializer = low.builder.const_zero(ir)'$'\n''      value_type = low.analysed.type_of?(node).as(Type)'$'\n''      assign(low, global, cvar.type, value_type, val)' \
   '      global.initializer = low.builder.const_zero(ir)'$'\n''      value_type = low.analysed.type_of?(node).as(Type)'$'\n''      assign(low, global, cvar.type, value_type, global)' -- lowglob_check || status=1
 prove_mutation "a class variable initializer loses its declaring scope" "$REPO/src/compiler/lower/class_var.iyi" \
-  '  context = LowerContext.new(fn, fun_type, owner, Hash(String, LowerVar).new)' \
-  '  context = LowerContext.new(fn, fun_type, nil, Hash(String, LowerVar).new)' -- lowglob_check || status=1
+  '  context = LowerContext.new(fn, fun_type, owner, LowerVars.new)' \
+  '  context = LowerContext.new(fn, fun_type, nil, LowerVars.new)' -- lowglob_check || status=1
 prove_mutation "an aggregate class variable is loaded instead of read by address" "$REPO/src/compiler/lower/class_var.iyi" \
   "  low.last = to_lhs(low, class_var_pointer(low, cvar), cvar.type)" \
   "  low.last = load_aligned(low, cvar_ir_type(low, cvar), class_var_pointer(low, cvar))" -- lowglob_check || status=1

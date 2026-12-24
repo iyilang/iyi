@@ -91,6 +91,26 @@ pub class TypeIndirection
     nil
   end
 
+  # Whether the types decide the test of a value of type *object* against *tested* (hosted transform_is_a_or_responds_to,
+  # cleanup_transformer.cr:2566-2596): true when the value's type is what the test narrows it to, false when nothing of it
+  # is, nil when the value decides (a union, or a virtual type with other subclasses).
+  def self.decided_test(program : SemanticProgram, object : Type, tested : Type) : Bool?
+    answers = program.type_tests(object)
+    if known = answers[tested.object_id]?
+      return known < 0 ? nil : known == 1
+    end
+    ot = remove_indirection(object)
+    filtered = TypeIntersect.common_descendent(program, ot, remove_indirection(tested))
+    decided : Bool? = nil
+    if filtered.nil?
+      decided = false
+    elsif filtered.as(Type).full_name == ot.full_name
+      decided = true
+    end
+    answers[tested.object_id] = decided.nil? ? -1 : (decided ? 1 : 0)
+    decided
+  end
+
   # A call through a trait or a plain module dispatches over the types that include it (hosted call.cr
   # lookup_matches_in(NonGenericModuleType) walks `including_types`), so such a receiver is looked up as the
   # union of its includers. The program, a file's module and a lib are namespaces, not values.

@@ -97,9 +97,11 @@ pub def runtime_def?(low : Lowerer, d : Def) : Bool
   loc = d.location
   return false if loc.nil?
   file = loc.filename
+  known = low.runtime_files[file.object_id]?
+  return known unless known.nil?
   prefix = dir.as(String) + "/"
-  return false unless file.starts_with?(prefix)
-  runtime_file?(file[prefix.size, file.size - prefix.size])
+  runtime = file.starts_with?(prefix) && runtime_file?(file[prefix.size, file.size - prefix.size])
+  low.runtime_files[file.object_id] = runtime
 end
 
 def runtime_file?(name : String) : Bool

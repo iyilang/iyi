@@ -79,14 +79,30 @@ end
 # A place as the debug tables spell it: the file as hosted names it (see host_location_text), the line and column of
 # the hosted `expanded_location` - a node a macro's expansion wrote is at the outermost site that expanded it.
 pub def debug_loc_of(low : Lowerer, loc : Location) : DebugLoc
-  files = loc.pragma_file ? low.debug_pragma_files : low.debug_files
-  index = files[loc.filename]?
-  if index.nil?
-    named = loc.pragma_file ? loc.filename : (HostNames.recorded(loc.filename) || host_filename(loc.filename, windows_host?))
-    index = low.module.file_index(named)
-    files[loc.filename] = index.as(Int32)
+  file = debug_file_of(low, loc)
+  line = loc.expanded_line
+  column = loc.expanded_column
+  if here = low.builder.debug_loc
+    return here if here.file == file && here.line == line && here.column == column
   end
-  DebugLoc.new(index.as(Int32), loc.expanded_line, loc.expanded_column)
+  DebugLoc.new(file, line, column)
+end
+
+def debug_file_of(low : Lowerer, loc : Location) : Int32
+  name = loc.filename
+  return low.debug_last_index if !loc.pragma_file && low.debug_last_file.object_id == name.object_id
+  files = loc.pragma_file ? low.debug_pragma_files : low.debug_files
+  index = files[name]?
+  if index.nil?
+    named = loc.pragma_file ? name : (HostNames.recorded(name) || host_filename(name, windows_host?))
+    index = low.module.file_index(named)
+    files[name] = index.as(Int32)
+  end
+  unless loc.pragma_file
+    low.debug_last_file = name
+    low.debug_last_index = index.as(Int32)
+  end
+  index.as(Int32)
 end
 
 # The hosted `set_current_debug_location(node)`: what is emitted from here on carries `node`'s place in the debug
@@ -180,6 +196,11 @@ end
 # The first `count` characters of `text`. The hosted `name[0..18]` (codegen.cr:3463) counts characters, so a byte cut
 # could split one.
 pub def first_chars(text : String, count : Int32) : String
+  ascii = 0
+  while ascii < count && ascii < text.bytesize && text.byte_at(ascii) < 128_u8
+    ascii += 1
+  end
+  return text[0, ascii] if ascii == count || ascii == text.bytesize
   String.build do |io|
     seen = 0
     text.each_char do |c|
@@ -271,7 +292,7 @@ end
 
 # The `CallAux` of a call to a function: its type and calling convention (Builder#call).
 pub def function_aux(fn : Function) : CallAux
-  CallAux.new(fn.fn_type, fn.call_convention)
+  fn.call_aux
 end
 
 # Whether a call to a target whose raise mark is *mark* (`fun_raises`) is invoked: only inside an MSVC handler's body,
@@ -311,6 +332,7 @@ end
 # The end of the body of *name*: a call to it already invoked inside an MSVC handler's body (invoke_target?) holds
 # only when the body met a target that raises; otherwise hosted's answer depends on its cleanup's order, refused.
 pub def settle_pending_invokes(low : Lowerer, name : String) : Nil
+  return unless low.marks
   what = low.pending_invokes.delete(name)
   return if what.nil? || low.raise_calls[name]? == 1
   refuse_unsettled_call(what, "a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
@@ -327,7 +349,7 @@ end
 # goes to the function being lowered: an inlined block or yielding body belongs to it, as the block and the yielding
 # def's own mark do in the hosted cleanup. Inside a block's inline the mark is a step of the walk too (MarkRecord).
 pub def note_raises(low : Lowerer, mark : Int32) : Nil
-  return if mark == 0
+  return if mark == 0 || !low.marks
   record_step(low, MarkEvent.new(MarkStep::Note, "", mark))
   mark_caller(low, mark)
 end
@@ -335,13 +357,14 @@ end
 # A call reads the mark of the function *name*, *mark* (cleanup_transformer.cr:782-784): the mark of a function lowered
 # inside a block's inline is replayed in the cleanup's order (MarkRecord).
 pub def note_read(low : Lowerer, name : String, mark : Int32) : Nil
+  return unless low.marks
   record_step(low, MarkEvent.new(MarkStep::Read, name, mark))
   mark_caller(low, mark)
 end
 
 # The function being lowered takes *mark*.
 pub def mark_caller(low : Lowerer, mark : Int32) : Nil
-  return if mark == 0
+  return if mark == 0 || !low.marks
   name = low.current_context.fun.name
   low.raise_calls[name] = raise_union(low.raise_calls[name]? || 0, mark)
 end
@@ -397,7 +420,7 @@ end
 # A def's own raise mark: `@[Raises]`, or a cast in its body (hosted main_visitor.cr:2345-2350 marks the def being
 # typed at each `as` and `as?`, the ones in its blocks too; a proc literal's are its own def's).
 pub def def_raises?(low : Lowerer, target : Def) : Bool
-  target.raises || body_casts?(low, target.body)
+  low.marks && (target.raises || body_casts?(low, target.body))
 end
 
 pub def body_casts?(low : Lowerer, body : ASTNode) : Bool
@@ -416,6 +439,7 @@ end
 # marks of the calls it met before, a walk this lowering follows by lowering each body where the cleanup transforms
 # it. Whether such a call is invoked reads the callee's final mark instead (invoke_target?).
 pub def fun_raises(low : Lowerer, target : Def, name : String) : Int32
+  return 0 unless low.marks
   return 1 if def_raises?(low, target)
   return 2 if low.stub_defs[name]?
   if low.emitting[name]?
@@ -503,6 +527,7 @@ end
 # The mark the calls in a folded constant's value give the def current where the hosted cleanup cleans it
 # (cleanup_transformer.cr:594-596, 782-784): `1 + 2` raises through `Int32#+`, `1 &+ 2` marks nothing.
 pub def value_calls_mark(low : Lowerer, value : ASTNode) : Int32
+  return 0 unless low.marks
   scan = CallScan.new(low.analysed)
   value.accept(scan)
   mark = 0

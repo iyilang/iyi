@@ -328,7 +328,7 @@ prove_mutation "an MSVC target's call to a fun that raises is a call, not an inv
 prove_mutation "a call to a target that raises does not mark its caller" "$REPO/src/compiler/lower/helpers.iyi" \
   '  return if mark == 0' '  return' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "a cast does not mark its def" "$REPO/src/compiler/lower/helpers.iyi" \
-  '  target.raises || body_casts?(low, target.body)' '  target.raises' -- cross_core_check lowcross_defer_invoke || status=1
+  'low.marks && (target.raises || body_casts?(low, target.body))' 'low.marks && target.raises' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "a call in a proc literal does not mark the def it is written in" "$REPO/src/compiler/lower/proc.iyi" \
   '  note_read(low, name, low.raise_calls[name]? || 2)' '  nil' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "an MSVC target's proc call in a handler body is a call, not an invoke" "$REPO/src/compiler/lower/primitives.iyi" \

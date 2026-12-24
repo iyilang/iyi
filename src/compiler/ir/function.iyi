@@ -2,7 +2,7 @@ module compiler/ir/function
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param, SymbolTable}
-import compiler/ir/inst::{Attribute, Block, CallConv, Inst, Op, unwind_only_op}
+import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst, Op, unwind_only_op}
 
 pub enum Linkage
   External
@@ -58,7 +58,7 @@ pub class Function < Value
   # The optimizer passes known to change nothing in the function as it stands, a bit each (ir/opt/pipeline.iyi).
   property settled : UInt64
 
-  def initialize(name : String, @fn_type : IrType, ptr_type : IrType, @cc : CallConv = CallConv::Iyi)
+  def initialize(name : String, @fn_type : IrType, ptr_type : IrType, @cc : CallConv = CallConv::Iyi, value_names : Bool = true)
     super(ptr_type, name)
     @linkage = Linkage::External
     @attrs = [] of Attribute
@@ -75,7 +75,16 @@ pub class Function < Value
     @blocks = [] of Block
     @released = false
     @settled = 0_u64
-    @symbols = SymbolTable.new
+    @symbols = SymbolTable.new(value_names)
+    @call_aux = nil.as(CallAux?)
+  end
+
+  # What a call of the function that says nothing more has beside its operands: one object for all of them.
+  def call_aux : CallAux
+    if (known = @call_aux) && known.cc == @cc
+      return known
+    end
+    @call_aux = CallAux.new(@fn_type, @cc)
   end
 
   # Gives up the body when its code is written, so that a collection in a long native phase finds only what is still to
@@ -247,6 +256,11 @@ pub class Function < Value
   def name_param(param : Param, name : String) : Nil
     param.name = @symbols.claim(name)
   end
+end
+
+# What a lowering hands its functions to, each once nothing more is written in it, while it goes on with the others.
+pub abstract class FunctionSink
+  abstract def take(fn : Function) : Nil
 end
 
 # A global: its address (`type`) is a pointer; its contents have `value_type`.

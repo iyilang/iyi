@@ -30,7 +30,7 @@ import compiler/syntax/ast::{ASTNode, Splat, Yield}
 import compiler/ir/values::{Value}
 import compiler/ir/types::{IrType}
 import compiler/lower/cast::{aggregate_field, aggregate_pointer, assign, to_lhs, union_temp, upcast}
-import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerContext, LowerVar}
+import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerContext, LowerVar, LowerVars}
 import compiler/lower/fun::{block_ended?, visit_node, visit_node_address}
 import compiler/lower/helpers::{enter_block_marks, llvm_nil}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
@@ -89,7 +89,7 @@ end
 # function's alloca block, and the variable in the table. A NoReturn variable has no alloca and no entry (hosted
 # `# No alloca for NoReturn`; its reads and the yields that would assign it are unreachable). A void variable has
 # none in the hosted code either, and is refused here until a caller needs it.
-pub def alloca_local(low : Lowerer, vars : Hash(String, LowerVar), name : String, t : Type) : Nil
+pub def alloca_local(low : Lowerer, vars : LowerVars, name : String, t : Type) : Nil
   if t.is_a?(NoReturnType)
     return
   end

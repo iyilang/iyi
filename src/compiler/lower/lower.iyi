@@ -212,7 +212,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   store_aligned(low, fn.param(1), argv_global)
   initialize_program_constants(low)
   emit_well_known_funs(low)
-  facts = ClosureFacts.new(analysed)
+  facts = low.spawn_analysis.as(SpawnAnalysis).root_facts || ClosureFacts.new(analysed)
   program_frame = facts.analyse_program(root)
   if reason = facts.refusal
     refuse_port(reason)

@@ -25,20 +25,27 @@ end
 pub class ShareFacts
   @mutations : Hash(UInt64, Hash(String, String))
   @unexpanded : Hash(UInt64, String)
+  # The types proven Share, by address and held, so that none of them gives its address to another.
+  @proven : Hash(UInt64, Type)
   # The file of the code asking, when a field whose type another module declares is to be said with that module.
   property from : String? = nil
 
   def initialize(@visitor : MainVisitor)
     @mutations = Hash(UInt64, Hash(String, String)).new
     @unexpanded = Hash(UInt64, String).new
+    @proven = Hash(UInt64, Type).new
   end
 
   # Hosted Iyi::Share.reason, with what this subset could not read: the witness, or nil with the first
   # type whose answer is not exact (macro code that did not expand on the type alone, a type kind
   # without a rule here).
+  # A type proven Share is asked about at every spawn that reaches a value of it: that answer is kept. A reason's words
+  # depend on the file that asks.
   def proof(type : Type) : ShareProof
+    return ShareProof.new(nil, nil) if @proven.has_key?(type.object_id)
     walk = ShareWitness.new(self)
     reason = walk.witness(type)
+    @proven[type.object_id] = type if reason.nil? && walk.uncertain.nil?
     ShareProof.new(reason, reason ? nil : walk.uncertain)
   end
 

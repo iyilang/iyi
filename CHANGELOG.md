@@ -1371,6 +1371,13 @@
   callee-saved registers where they are first written; a peephole after
   allocation forwards copies and drops dead writes and tests.
 
+- **`Hash#dup` copies the table's arrays** (train 21). It put every pair into
+  a new table and hashed each key again; a table nothing was deleted from is
+  now copied as it stands, in the same order. The copy, its default, what is
+  deleted or added on either side afterwards and a copy made while the table
+  is walked are checked in `bench/collections_exercise.sh`, with three broken
+  copies caught.
+
 - **The self-hosted compiler spends less time collecting and building its
   tables** (train 19). The first collection comes after 48 MiB, not 4 MiB, the
   collection before the native phase is skipped when the heap is small, and a
@@ -33082,7 +33089,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,405-line library and nothing else. Every other
+  written against iyi's own 37,433-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

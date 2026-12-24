@@ -1342,6 +1342,18 @@
 
 ### Changed
 
+- **A server's fiber stacks stop growing with the time it runs.** A task may
+  start on one worker and end on another, and each worker kept every stack
+  given back on it, so a worker with none mapped new ones while others filled
+  up. A thread now keeps 16 and hands the rest to the process, where a thread
+  with none looks before it maps one: the stacks mapped stay within the most
+  tasks started and not finished at once plus 16 a worker. An iyi-web server
+  under 32 connections for 14.5 minutes, on 20 cores, held 349 stacks where it
+  had 20,621, and 186 MB where it had 329. A stack handed over stays mapped
+  until the program ends, also when the thread that handed it over ends.
+  `bench/stack_pool.iyi`, in `bench/concurrency_exercise.sh`, holds the bound
+  and catches five broken copies.
+
 - **A program the self-hosted compiler builds uses less stack.** Values that
   are never needed at the same time share a place in the frame: spilled
   registers in every build, and the temporaries of unions and structs with
@@ -33367,7 +33379,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,465-line library and nothing else. Every other
+  written against iyi's own 37,491-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

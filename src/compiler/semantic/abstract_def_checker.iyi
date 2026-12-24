@@ -29,7 +29,7 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{ClassType, GenericClassType, GenericModuleType, MetaclassType, ImplScope, ModuleType, NamedType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeHook, TypeParameterType, UnionType}
 import compiler/semantic/top_level::{hosted_module?}
 import compiler/semantic/type_nodes::{type_node_system}
-import compiler/types/types::{GenericInstanceType, NamedTupleInstanceType, ProcInstanceType, TupleInstanceType, VirtualType}
+import compiler/types/types::{GenericInstanceType, NamedTupleInstanceType, ProcInstanceType, TupleInstanceType, VirtualMetaclassType, VirtualType}
 
 pub def check_abstract_defs(program : SemanticProgram) : Nil
   type_node_system(program)
@@ -438,6 +438,13 @@ pub class AbstractDefChecker
   def type_node(type : Type) : ASTNode?
     # An argument that is a class with subclasses is bound as its virtual type.
     return type_node(type.as(VirtualType).base_type) if type.is_a?(VirtualType)
+    # A class as an argument (`Pick(Animal.class)`), virtual when it has subclasses.
+    held : Type? = nil
+    held = type.instance_type if type.is_a?(VirtualMetaclassType) || type.is_a?(MetaclassType)
+    if instance = held
+      inner = type_node(instance)
+      return inner.nil? ? nil : Metaclass.new(inner.as(ASTNode))
+    end
     if type.is_a?(UnionType)
       members = [] of ASTNode
       type.as(UnionType).union_types.each do |member|
@@ -490,8 +497,7 @@ pub class AbstractDefChecker
       # A parameter of the generic subtype, written as the subtype writes it.
       return Path.new([type.name])
     end
-    return nil unless type.is_a?(ModuleType) && !type.is_a?(MetaclassType)
-    return nil unless type.as(ModuleType).generic_type_vars.nil?
+    return nil unless type.is_a?(ModuleType) && type.as(ModuleType).generic_type_vars.nil?
     Path.new(type.base_full_name.split("::"), true)
   end
 

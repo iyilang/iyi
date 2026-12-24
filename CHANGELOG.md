@@ -2702,6 +2702,12 @@
 
 ### Fixed
 
+- **The self-hosted compiler tests a module's value against a generic class
+  with subclasses.** `x.is_a?(Shelf)`, `x` a module that `Shelf(T)`
+  includes and `Capped(T) < Shelf(T)`, ended the compiler. `Pick(Animal.class)`,
+  a class as the argument of a generic with an abstract def, was refused, as
+  was `Rule(Array(Int32).class)`.
+
 - **The self-hosted compiler leaves a free variable only what the types
   beside it do not take, also when an import names them.** A def with
   `value : T | Bad`, `Bad` brought in by the def's own file, bound `T` to

@@ -834,6 +834,10 @@ block_recursion_port() {
 union_free_port() {
   prelude_port union_free "$REPO/bench/fixtures/compile_union_free" main.iyi
 }
+# A module's includers, generic ones with subclasses included, and classes as a generic's argument.
+module_generic_port() {
+  prelude_port module_generic "$REPO/bench/fixtures/compile_module_generic" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1615,6 +1619,15 @@ if prelude_shipped union_free "$REPO/bench/fixtures/compile_union_free" main.iyi
   echo "  compile_union_free: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_free.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_union_free diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped module_generic "$REPO/bench/fixtures/compile_module_generic" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_module_generic.txt")" = "$(printf '[true, false, true, true, true]\n[true, false, false, false, true]\n[false, false, false, true, false]\n[false, false, true, true, false]\n["capped 1", "other", "shelf 2", "shelf 0", "capped 0"]\n3\ncat\nanimal\nstone\n0')" ] \
+   && module_generic_port; then
+  echo "  compile_module_generic: identical stdout ($(tr -d '\r' < "$WORK/out_cr_module_generic.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_module_generic diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4322,6 +4335,18 @@ mutate_compiler_source "a type beside a free variable is looked up from the prog
   '    named = ts.program.lookup_written_type?(alternative, scope || ts.program)' \
   '    named = alternative.is_a?(Path) ? ts.program.types[alternative.names[0]]? : nil' \
   -- check_port_fn union_free_port
+# Hosted NonGenericModuleType#add_including_type leaves it out.
+mutate_compiler_source "an unbound instance is an includer of its module" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      elsif !TypeQueries.unbound?(self)' \
+  '      else' \
+  -- check_port_fn module_generic_port
+# The parameter's binding is compared as it is written.
+mutate_compiler_source "a class as a type argument is not written for an abstract def's check" \
+  "$REPO/src/compiler/semantic/abstract_def_checker.iyi" \
+  '    held = type.instance_type if type.is_a?(VirtualMetaclassType) || type.is_a?(MetaclassType)' \
+  '    held = nil' \
+  -- check_port_fn module_generic_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

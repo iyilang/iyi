@@ -6626,6 +6626,9 @@ pub class SemanticProgram < NonGenericModuleType
         base.as(TypeParameterType).metaclass
       elsif base.is_a?(UnionType)
         base.as(UnionType).metaclass
+      elsif hook = @merge_hook
+        # A generic instance's (`Array(Int32).class`) is the type system's to make.
+        hook.resolve_node(node, current_type)
       else
         raise("#{base.full_name} doesn't have a metaclass")
       end

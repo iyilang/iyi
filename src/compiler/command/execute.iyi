@@ -112,7 +112,7 @@ pub class CommandExecutor
       return run(opts, config_path) if command == "run"
       return check(opts, config_path) if command == "check"
       if ToolCommands.runs?(command)
-        left = crystal(opts)
+        left = other_language(opts)
         return left ? HostedCompiler.take_over(left) : ToolCommands.run(command, opts, config_path)
       end
     end
@@ -198,7 +198,7 @@ pub class CommandExecutor
     if reason = host_refusal
       return reason
     end
-    if left = crystal(opts)
+    if left = other_language(opts)
       return left
     end
     target = Analysis.target(opts)
@@ -215,7 +215,7 @@ pub class CommandExecutor
   end
 
   # What of *opts* is Crystal's: its library, or a source in its language.
-  def self.crystal(opts : CompilerOptions) : LeftToHosted?
+  def self.other_language(opts : CompilerOptions) : LeftToHosted?
     return LeftToHosted.new("build with Crystal's library (--crystal)") if opts.compatibility_prelude
     if source = opts.filenames.find { |file| !file.ends_with?(".iyi") }
       return LeftToHosted.new("build Crystal sources, and #{source} is no .iyi file")

@@ -1971,11 +1971,21 @@ pub class MainVisitor < TypeNodeHost
   # raises here (the trunk's lookup raises on an unresolved name): the caller records
   # the refusal on its node. Generic receivers bind their type parameters as lookup_under does.
   def lookup_declared?(node : ASTNode, owner : Type?) : Type?
-    if @current_def.nil?
+    if body_def.nil?
       if bindings = @initializer_type_vars
         found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, owner, bindings)
         return found.as(Type) unless found.is_a?(LookupError)
       end
+    end
+    # A name is a free variable of the def first (hosted lookup_type with free_vars), as lookup_under reads it.
+    free = body_free_types
+    if instance = current_trait_instance(owner)
+      found = lookup_in_defining_instance(node, instance, free, owner)
+      return found.as(Type) unless found.is_a?(LookupError)
+    end
+    if bound = free
+      found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, current_module_instance(owner) || inherited_body_instance(owner) || owner, bound)
+      return found.as(Type) unless found.is_a?(LookupError)
     end
     if instance = current_module_instance(owner)
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)
@@ -2056,7 +2066,7 @@ pub class MainVisitor < TypeNodeHost
   # class typed for a receiver that inherits it reads the class's type parameters in the receiver's instance of it
   # (`T` is Int32 in Cell(T)'s def for `class Fixed < Cell(Int32)`). Nil when the receiver is that class's instance.
   def inherited_body_instance(owner : Type?) : GenericInstanceType?
-    if cd = @current_def
+    if cd = body_def
       if defining = @program.def_owner(cd)
         return ArgRestriction.defining_instance(defining, owner)
       end
@@ -2092,7 +2102,7 @@ pub class MainVisitor < TypeNodeHost
 
   def current_trait_instance(owner : Type?) : GenericTraitInstanceType?
     return nil if owner.nil?
-    if cd = @current_def
+    if cd = body_def
       if defining = @program.def_owner(cd)
         if defining.is_a?(GenericTraitType)
           return trait_instance(owner.as(Type), defining, Set(String).new)
@@ -2110,7 +2120,7 @@ pub class MainVisitor < TypeNodeHost
   # root is a TraitSupertraits only then. Nil when there is no such answer.
   def supertrait_answers(owner : Type?) : Hash(String, Type)?
     return nil if owner.nil?
-    cd = @current_def
+    cd = body_def
     return nil if cd.nil?
     defining = @program.def_owner(cd.as(Def))
     return nil unless defining.is_a?(TraitType)
@@ -2174,7 +2184,7 @@ pub class MainVisitor < TypeNodeHost
 
   def current_module_instance(owner : Type?) : GenericModuleInstanceType?
     return nil if owner.nil?
-    if cd = @current_def
+    if cd = body_def
       if defining = @program.def_owner(cd)
         if defining.is_a?(GenericModuleType)
           extended = ArgRestriction.extended_instance(owner.as(Type), defining)
@@ -2214,7 +2224,7 @@ pub class MainVisitor < TypeNodeHost
         return o.as(Type) unless o.is_a?(SemanticProgram)
       end
     end
-    if @current_def.nil?
+    if body_def.nil?
       if bindings = @initializer_type_vars
         found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, owner, bindings)
         return found.as(Type) unless found.is_a?(LookupError)
@@ -2224,10 +2234,7 @@ pub class MainVisitor < TypeNodeHost
     # otherwise looked up from the root, which is the instance of the trait or module
     # that defines the method. One signature can need both: `(& : Elem -> U) : Tuple(Elem, U)
     # forall U` in a trait reads Elem from the impl's answer and U from the call.
-    free : Hash(String, Type)? = nil
-    if cd = (@current_def || @literal_enclosing)
-      free = @def_free_types[cd]?
-    end
+    free = body_free_types
     if instance = current_trait_instance(owner)
       found = lookup_in_defining_instance(node, instance, free, owner)
       return found.as(Type) unless found.is_a?(LookupError)
@@ -3926,7 +3933,7 @@ pub class MainVisitor < TypeNodeHost
     end
     target_scope = @scope || @current_type
     # Hosted lookup_instance_var (types.cr:803-815): a class method's scope is a metaclass, which holds none.
-    if target_scope.is_a?(MetaclassType) && (cd = @current_def) && !cd.receiver.nil?
+    if target_scope.is_a?(MetaclassType) && (cd = body_def) && !cd.receiver.nil?
       return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")
     end
     target_type = if target_scope.is_a?(MetaclassType)
@@ -5185,6 +5192,20 @@ pub class MainVisitor < TypeNodeHost
     @literal_def ? @literal_enclosing : @current_def
   end
 
+  # The def whose type parameters a written type reads: the one being typed, or the one whose signature is
+  # (lookup_def_return), and in a proc literal, typed by a visitor of its own, the def the literal is written in.
+  def body_def : Def?
+    @current_def || @literal_enclosing
+  end
+
+  # What the call bound the free variables of that def to; nil for a def with none.
+  def body_free_types : Hash(String, Type)?
+    if cd = body_def
+      return @def_free_types[cd]?
+    end
+    nil
+  end
+
   def merge_nil_if_read(name : String) : Nil
     @nil_candidates.add(name)
     nil
@@ -5320,7 +5341,7 @@ pub class MainVisitor < TypeNodeHost
   # (`struct Range(B, E); getter begin : B; end` with no getter macro: "undefined constant B", before the call is
   # looked up). The first such name a declared type writes, unless a type outside the generic answers it.
   def unbound_type_parameter?(node : ASTNode) : Path?
-    return nil unless @current_def.nil? && @scope.nil?
+    return nil unless body_def.nil? && @scope.nil?
     generic = @current_type
     outer = generic.namespace || @program
     if generic.is_a?(GenericClassType)
@@ -5761,7 +5782,7 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : Path) : Bool
     # The member a symbol literal was cast to is typed already (symbol_enum_member_path): there is no name to look up.
     return false if @enum_member_paths.includes?(node.object_id)
-    if @current_def.nil? && !node.global && node.names.size == 1
+    if body_def.nil? && !node.global && node.names.size == 1
       if bindings = @initializer_type_vars
         if bound = bindings[node.names.first]?
           return type_var_read(node, bound, true)
@@ -5769,21 +5790,19 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     if !node.global
-      if cd = (@current_def || @literal_enclosing)
-        if free = @def_free_types[cd]?
-          if bound = free[node.names.first]?
-            if bound.is_a?(NumberValueType) && node.names.size > 1
-              return refuse(node, "not ported: a member of the number #{node.names.first} binds")
-            end
-            # Hosted type_lookup.cr:158-164: the rest of a path that begins with a free
-            # variable (`O::Elem`) is looked up in the type the variable is bound to.
-            if node.names.size > 1
-              member = ArgRestriction.lookup_under_free(bound, node)
-              return refuse(node, member.as(LookupError).message) if member.is_a?(LookupError)
-              bound = member.as(Type)
-            end
-            return type_var_read(node, bound, false)
+      if free = body_free_types
+        if bound = free[node.names.first]?
+          if bound.is_a?(NumberValueType) && node.names.size > 1
+            return refuse(node, "not ported: a member of the number #{node.names.first} binds")
           end
+          # Hosted type_lookup.cr:158-164: the rest of a path that begins with a free
+          # variable (`O::Elem`) is looked up in the type the variable is bound to.
+          if node.names.size > 1
+            member = ArgRestriction.lookup_under_free(bound, node)
+            return refuse(node, member.as(LookupError).message) if member.is_a?(LookupError)
+            bound = member.as(Type)
+          end
+          return type_var_read(node, bound, false)
         end
       end
     end
@@ -6071,13 +6090,13 @@ pub class MainVisitor < TypeNodeHost
   # a block's body sees its writer's, not the yielding def's.
   def def_inline_bindings : Array(MacroFreeBinding)
     free = Hash(String, Type).new
-    if cd = (@current_def || @literal_enclosing)
+    if cd = body_def
       if bound = @def_free_types[cd]?
         free = bound
       end
     end
     written = Set(String).new
-    if cd = @current_def
+    if cd = body_def
       if names = @def_written_unions[cd]?
         written = names
       end
@@ -6091,7 +6110,7 @@ pub class MainVisitor < TypeNodeHost
     if found = current_module_instance(owner) || inherited_body_instance(owner)
       return found
     end
-    cd = @current_def
+    cd = body_def
     defining = cd ? @program.def_owner(cd) : nil
     defining.is_a?(GenericTraitType) ? trait_instance(owner, defining, Set(String).new) : nil
   end

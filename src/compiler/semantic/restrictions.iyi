@@ -124,6 +124,10 @@ pub class ArgRestriction
       keep_self = true
       self_type = owner if self_type.nil?
     end
+    # A class method's receiver is the metaclass of the instance whose parameters it reads.
+    if binding.is_a?(MetaclassType) && binding.as(MetaclassType).instance_type.is_a?(GenericInstanceType)
+      binding = binding.as(MetaclassType).instance_type
+    end
     if binding.is_a?(GenericInstanceType)
       instance = binding.as(GenericInstanceType)
       if node.is_a?(Self)
@@ -141,8 +145,8 @@ pub class ArgRestriction
         base = TypeLookup.new(ts.instances).lookup(scope, generic_node.name)
         return base if base.is_a?(LookupError)
         base_type = base.as(Type)
-        if base_type.is_a?(GenericClassType)
-          if sized = ArgRestriction.static_array_in(ts, scope, generic_node, base_type.as(GenericClassType), instance, owner, self_type)
+        if base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)
+          if base_type.is_a?(GenericClassType) && (sized = ArgRestriction.static_array_in(ts, scope, generic_node, base_type.as(GenericClassType), instance, owner, self_type))
             return sized
           end
           if base_type.full_name == "NamedTuple"
@@ -163,8 +167,8 @@ pub class ArgRestriction
             return arg if arg.is_a?(LookupError)
             args << arg.as(Type)
           end
-          generic = base_type.as(GenericClassType)
-          if generic.reference_storage && !generic.reference_storage_argument?(args[0])
+          generic = base_type.as?(GenericClassType)
+          if generic && generic.reference_storage && !generic.reference_storage_argument?(args[0])
             return LookupError.new(generic.reference_storage_refusal(args[0]))
           end
           return TypeLookup.new(ts.instances).instantiate(base_type, args)
@@ -516,7 +520,18 @@ pub class ArgRestriction
           end
         end
       end
-      if base_type.is_a?(GenericClassType)
+      if base_type.is_a?(GenericClassType) && base_type.full_name == "NamedTuple"
+        entries = [] of NamedArgumentType
+        if named = generic_node.named_args
+          named.each do |entry|
+            member = ArgRestriction.lookup_free(ts, scope, entry.value, owner, bound, self_type)
+            return member if member.is_a?(LookupError)
+            entries << NamedArgumentType.new(entry.name, TypeQueries.virtual_type(member.as(Type)))
+          end
+        end
+        return ts.named_tuple_of(entries)
+      end
+      if base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)
         args = [] of Type
         generic_node.type_vars.each do |arg_node|
           arg = ArgRestriction.lookup_free(ts, scope, arg_node, owner, bound, self_type)
@@ -525,8 +540,8 @@ pub class ArgRestriction
           # A generic's argument is held as its virtual type, as the lookup of the same text outside a generic def holds it.
           args << TypeQueries.virtual_type(arg.as(Type))
         end
-        generic = base_type.as(GenericClassType)
-        if generic.reference_storage && !generic.reference_storage_argument?(args[0])
+        generic = base_type.as?(GenericClassType)
+        if generic && generic.reference_storage && !generic.reference_storage_argument?(args[0])
           return LookupError.new(generic.reference_storage_refusal(args[0]))
         end
         return TypeLookup.new(ts.instances).instantiate(base_type, args)

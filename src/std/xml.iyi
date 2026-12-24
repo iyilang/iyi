@@ -1250,7 +1250,7 @@ end
 #
 # doc = parse(%(<?xml version="1.0" standalone="yes"?><a/>))
 # doc.version    # => "1.0"
-# doc.encoding   # => ""
+# doc.encoding   # => "UTF-8"
 # doc.standalone # => true
 # doc.root.name  # => "a"
 #
@@ -1261,10 +1261,10 @@ end
 pub class Document < Node
   # The declaration's version, `"1.0"` when there was no declaration.
   property version : String
-  # The declaration's encoding as written; "" when a parsed document did
-  # not declare one, in which case `to_xml` writes none. A document
-  # declared `US-ASCII` (or `ascii`) is written with references for every
-  # character past U+007F.
+  # The declaration's encoding, `"UTF-8"` when none was declared (or the
+  # declaration is absent); an empty string leaves the encoding attribute
+  # out of `to_xml`. A document declared `US-ASCII` (or `ascii`) is written
+  # with references for every character past U+007F.
   property encoding : String
   # The declaration's standalone, `yes` as true and `no` as false; nil
   # when not given, and then not written.
@@ -1663,7 +1663,6 @@ pub class Parser
     start_line = @line
     start_col = @col
     consume("<?xml")
-    doc.encoding = ""
     stage = 0 # 1 after version, 2 after encoding, 3 after standalone
     while @pos < @len
       had_space = skip_whitespace

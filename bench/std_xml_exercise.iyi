@@ -75,6 +75,18 @@ doc = Std::Xml.parse(source)
 assert_equal("1.0", doc.version, "version")
 assert_equal("UTF-8", doc.encoding, "encoding")
 assert_true(doc.standalone == true, "standalone")
+
+# #345: encoding defaults to UTF-8 wherever none was declared, parsed or
+# built: a document with no declaration and one whose declaration omits
+# encoding both read and write the same default as Document.new.
+bare = Std::Xml.parse("<a/>")
+assert_equal("1.0", bare.version, "version is 1.0 without a declaration")
+assert_equal("UTF-8", bare.encoding, "a document without a declaration reads UTF-8")
+assert_equal("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<a/>\n", bare.to_xml, "and writes the UTF-8 declaration")
+plain_decl = Std::Xml.parse("<?xml version=\"1.0\" standalone=\"yes\"?><a/>")
+assert_equal("UTF-8", plain_decl.encoding, "a declaration without an encoding attribute reads UTF-8")
+assert_equal("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<a/>\n", plain_decl.to_xml, "and writes the UTF-8 declaration with standalone")
+assert_equal("UTF-8", Document.new.encoding, "Document.new defaults to UTF-8")
 assert_true(doc.children.size == 3, "three top-level nodes, DOCTYPE not kept")
 assert_true(doc.children[0].node_type == NodeType::Comment, "first top-level node is the comment")
 assert_equal(" menu, with accents ", doc.children[0].content, "comment text")

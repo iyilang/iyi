@@ -2787,6 +2787,16 @@
 
 ### Fixed
 
+- **The self-hosted compiler writes a macro's block body back as code that
+  parses.** `got = x == 0 ? [] of Int32 : load(x)!` in a block a macro
+  places with `{{ block.body }}` was refused with "unexpected token:
+  =". `case`, `select`, `nil?` and operands over several lines print as
+  the hosted compiler prints them.
+- **A macro in the self-hosted compiler can ask a parameter's type
+  whether it is nilable.** `a.restriction.resolve.nilable?` with `name :
+  String?` or `tags : Array(String)` was refused with "macro method
+  'TypeNode#nilable?' is not ported".
+
 - **The self-hosted compiler builds a lib that binds LLVM's bit
   intrinsics.** `fun trailing = "llvm.cttz.i64"(...)`, and `ctlz`,
   `ctpop`, `bswap`, `fshl` and `fshr` of 8 to 64 bits, were refused with

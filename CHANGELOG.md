@@ -1399,8 +1399,8 @@
   first collection waits for 96 MiB. A program linked with libc is the same
   bytes at every build. `bench/native_parallel_exercise.sh` compares the
   objects of 1, 2, 8 and 24 threads for three targets, reads every shared
-  object before and after for a thread's write, and catches eleven broken
-  copies.
+  object before and after for a thread's write, collects in every step of a
+  phase whose threads start late, and catches fourteen broken copies.
 
 - **A variable a block keeps and assigns again no longer has the
   self-hosted compiler type the whole program twice** (train 21).
@@ -2805,6 +2805,16 @@
   block takes several.** `xs.sort(&.abs)` in a file with another `&.` call
   before it gave the proc two arguments of one name: refused by the
   verifier where their types differ from what the body reads.
+- **The self-hosted compiler builds a lib that binds LLVM's bit
+  intrinsics.** `fun trailing = "llvm.cttz.i64"(...)`, and `ctlz`,
+  `ctpop`, `bswap`, `fshl` and `fshr` of 8 to 64 bits, were refused with
+  "intrinsic cttz is not lowered for x86_64 yet".
+
+- **The self-hosted compiler lets an `initialize` call a def whose default
+  reads `self`.** `@tabs = default_tabs`, with `def default_tabs(cols :
+  Int32 = self.cols)`, was refused with "instance variable '@tabs' must be
+  Slice(Bool), not Nil".
+
 - **The self-hosted compiler takes an instance variable's type through an
   alias.** `@storage = Bytes.new(1024)`, `Bytes` being `Slice(UInt8)`, gave
   the variable the alias for its type, and reading `@storage.size` was

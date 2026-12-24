@@ -49,7 +49,7 @@ import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar,
 import compiler/types/intersect::{TypeIntersect}
 import compiler/foundation/location::{Location}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
-import compiler/ir/inst::{CallAux, CallConv, Inst, IntPredicate}
+import compiler/ir/inst::{CallAux, CallConv, Inst, IntPredicate, Op}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
@@ -2104,7 +2104,84 @@ def codegen_lib_intrinsic(low : Lowerer, lib_fun : LibFun, params : Array(IrType
     wanted = "#{signature[0]} (#{signature[1].map { |t| t.to_s }.join(", ")})"
     refuse_port("lower: the lib fun #{lib_fun.name} declares the LLVM intrinsic #{real} as #{declared}, and the intrinsic is #{wanted} (ir/intrinsics.iyi intrinsic_signature)")
   end
-  low.builder.intrinsic(match.id, match.overload, values)
+  bits_intrinsic(low, match.id, values) || low.builder.intrinsic(match.id, match.overload, values)
+end
+
+# A bit intrinsic of 64 bits or less as shifts and masks, which every backend has: no backend lowers these themselves, and
+# nothing in the prelude or std names one. Nil for any other intrinsic, and for a 128-bit one.
+def bits_intrinsic(low : Lowerer, id : IntrinsicId, args : Array(Value)) : Inst?
+  return nil unless id == IntrinsicId::Ctpop || id == IntrinsicId::Ctlz || id == IntrinsicId::Cttz || id == IntrinsicId::Bswap || id == IntrinsicId::Fshl || id == IntrinsicId::Fshr
+  b = low.builder
+  type = args[0].type
+  width = type.bits
+  return nil unless type.int? && (width == 8 || width == 16 || width == 32 || width == 64)
+  x = args[0]
+  # *byte* in every byte of the type.
+  every = ->(byte : Int64) : Inst { b.const_int(type, repeated_byte(byte, width)) }
+  count = ->(n : Int32) : Inst { b.const_int(type, n) }
+  case id
+  when IntrinsicId::Cttz
+    # The zeros below the lowest set bit, all of them for 0.
+    bit_count(low, b.binop(Op::And, b.binop(Op::Xor, x, every.call(255_i64)), b.sub(x, count.call(1))), every, count)
+  when IntrinsicId::Ctlz
+    shift = 1
+    while shift < width
+      x = b.binop(Op::Or, x, b.lshr(x, count.call(shift)))
+      shift = shift * 2
+    end
+    bit_count(low, b.binop(Op::Xor, x, every.call(255_i64)), every, count)
+  when IntrinsicId::Ctpop then bit_count(low, x, every, count)
+  when IntrinsicId::Bswap
+    # The halves change places, then the halves of each.
+    half = width // 2
+    while half >= 8
+      mask = b.const_int(type, repeated_mask(half, width))
+      x = b.binop(Op::Or, b.shl(b.binop(Op::And, x, mask), count.call(half)), b.binop(Op::And, b.lshr(x, count.call(half)), mask))
+      half = half // 2
+    end
+    x.as(Inst)
+  else
+    # The pair shifted by the third operand modulo the width; the other half goes one bit first, so that no shift is by the
+    # whole width.
+    left = id == IntrinsicId::Fshl
+    by = b.binop(Op::And, args[2], count.call(width - 1))
+    rest = b.binop(Op::Xor, by, count.call(width - 1))
+    high = left ? b.shl(x, by) : b.shl(b.shl(x, count.call(1)), rest)
+    low_half = left ? b.lshr(b.lshr(args[1], count.call(1)), rest) : b.lshr(args[1], by)
+    b.binop(Op::Or, high, low_half)
+  end
+end
+
+# How many bits of *x* are set: counted in pairs, in fours and in bytes, the bytes added by a multiplication.
+def bit_count(low : Lowerer, x : Value, every : ::Proc(Int64, Inst), count : ::Proc(Int32, Inst)) : Inst
+  b = low.builder
+  x = b.sub(x, b.binop(Op::And, b.lshr(x, count.call(1)), every.call(0x55_i64)))
+  x = b.add(b.binop(Op::And, x, every.call(0x33_i64)), b.binop(Op::And, b.lshr(x, count.call(2)), every.call(0x33_i64)))
+  x = b.binop(Op::And, b.add(x, b.lshr(x, count.call(4))), every.call(0x0f_i64))
+  width = x.type.bits
+  width == 8 ? x : b.lshr(b.mul(x, every.call(1_i64)), count.call(width - 8))
+end
+
+# *byte* in each byte of a *width*-bit constant.
+def repeated_byte(byte : Int64, width : Int32) : Int64
+  value = 0_i64
+  at = 0
+  while at < width
+    value = value | (byte << at)
+    at = at + 8
+  end
+  value
+end
+
+# *half* set bits, *half* clear ones and so on, from the lowest, in a *width*-bit constant.
+def repeated_mask(half : Int32, width : Int32) : Int64
+  value = 0_i64
+  at = 0
+  while at < width
+    value = value | (1_i64 << at) if (at // half) % 2 == 0
+    at = at + 1
+  end
+  value
 end
 
 # The position of argument *i* in one of the lib call record's index lists (`out_index`, `literal_index`), or -1.

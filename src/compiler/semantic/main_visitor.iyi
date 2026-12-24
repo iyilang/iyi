@@ -16799,8 +16799,10 @@ class InitReadCollector < Visitor
     false
   end
 
+  # Hosted's walk does not enter the default of a parameter with a type (AssignWithRestriction has no accept_children):
+  # `def tabs(cols : Int32 = self.cols)` called in an `initialize` hands no `self` out.
   def visit(node : Assign) : Bool
-    node.value.accept(self)
+    node.value.accept(self) if node.restriction.nil?
     false
   end
 

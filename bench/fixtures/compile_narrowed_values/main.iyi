@@ -36,13 +36,10 @@ def blocks(no : Bool) : Nil
   puts typeof(c), c
 end
 
-def hashes(v : Int32) : Nil
-  a = yes && v.is_a?(String) ? {1 => v}[2]? : 2_i64
-  puts typeof(a), a
-  b = yes && v.is_a?(String) ? {v => 1} : 3_i64
-  puts typeof(b), b
-  puts({1 => v}.size) if yes && v.is_a?(String)
-end
-
 blocks(false)
-hashes(4)
+v = 4
+d = yes && v.is_a?(String) ? {1 => v}[2]? : 2_i64
+puts typeof(d), d
+e = yes && v.is_a?(String) ? {v => 1} : 3_i64
+puts typeof(e), e
+puts({1 => v}.size) if yes && v.is_a?(String)

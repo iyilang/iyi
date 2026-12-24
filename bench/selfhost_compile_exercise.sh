@@ -1338,8 +1338,9 @@ free_union_virtual_port() {
 # overloads a literal or an argument chooses, the block parameters an alias or a splat types, a variable a proc widens, numbers as
 # type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
 # the parent's overload a `super` runs, the names a required file imports, casts where some of an argument's types are met, blocks and hashes of a variable a test
-# leaves no type, a number a trait takes, what a macro reads of a union, and the procs of a def nobody calls.
-TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs"
+# leaves no type, a number a trait takes, what a macro reads of a union, the procs of a def nobody calls, and what
+# `@def` names in a proc.
+TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -3291,6 +3292,8 @@ refusal_parity "a visibility modifier before a call that is no macro's" bench/fi
 refusal_parity "self in a generic class's instance variable value" bench/fixtures/compile_generic_self_refused.iyi
 refusal_parity "a free variable only the return type names" bench/fixtures/compile_unbound_return_refused.iyi
 refusal_parity "a block's parameter written _" bench/fixtures/compile_block_underscore_refused.iyi
+refusal_parity "an instance variable assigned itself in a proc" bench/fixtures/compile_proc_self_assign_refused.iyi
+refusal_parity "an instance variable declared in a proc" bench/fixtures/compile_proc_declares_refused.iyi
 refusal_parity "too many type arguments in a restriction" bench/fixtures/compile_argument_count_refused.iyi
 refusal_parity "a name only a file a module requires imported" bench/fixtures/compile_required_import_refused.iyi
 refusal_parity "a super of an initialize the superclass's module writes" bench/fixtures/compile_super_initialize_refused.iyi
@@ -3792,6 +3795,12 @@ check_refusal() {
     compile_block_underscore_refused.iyi)
       expected="can't use underscore as generic type argument"
       ;;
+    compile_proc_self_assign_refused.iyi)
+      expected="expression has no effect"
+      ;;
+    compile_proc_declares_refused.iyi)
+      expected="declaring the type of an instance variable must be done at the class level"
+      ;;
     compile_argument_count_refused.iyi)
       expected="wrong number of type vars for Box(T) (given 2, expected 1)"
       ;;
@@ -4168,6 +4177,8 @@ clean_must_pass "a visibility modifier before a call refusal" check_refusal "$RE
 clean_must_pass "a proc of a subclass's result refusal" check_refusal "$REPO/bench/fixtures/compile_proc_covariant_refused.iyi" --prelude
 clean_must_pass "self in a generic class's instance variable value refusal" check_refusal "$REPO/bench/fixtures/compile_generic_self_refused.iyi" --prelude
 clean_must_pass "a block's parameter written _ refusal" check_refusal "$REPO/bench/fixtures/compile_block_underscore_refused.iyi" --prelude
+clean_must_pass "an instance variable assigned itself in a proc refusal" check_refusal "$REPO/bench/fixtures/compile_proc_self_assign_refused.iyi" --prelude
+clean_must_pass "an instance variable declared in a proc refusal" check_refusal "$REPO/bench/fixtures/compile_proc_declares_refused.iyi" --prelude
 clean_must_pass "a free variable only the return type names refusal" check_refusal "$REPO/bench/fixtures/compile_unbound_return_refused.iyi" --prelude
 clean_must_pass "too many type arguments in a restriction refusal" check_refusal "$REPO/bench/fixtures/compile_argument_count_refused.iyi" --prelude
 clean_must_pass "a super of an initialize the superclass's module writes refusal" check_refusal "$REPO/bench/fixtures/compile_super_initialize_refused.iyi" --prelude
@@ -7494,6 +7505,21 @@ mutate_compiler_source "what a proc of a def nobody calls calls is live" \
   '    enter_instance(typing_def, target_def)' \
   '    enter_instance(old_def, target_def)' \
   -- check_port_fn typing_port uncalled_procs
+mutate_compiler_source "@def in a proc is the def around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return @literal_def if @literal_def && @literal_enclosing' \
+  '' \
+  -- check_port_fn typing_port proc_def
+mutate_compiler_source "an instance variable assigned itself in a proc is no assignment without effect" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && typing_def.nil?' \
+  '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_proc_self_assign_refused.iyi" --prelude
+mutate_compiler_source "an instance variable is declared in a proc" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if typing_def && node.var.is_a?(InstanceVar)' \
+  '    if @current_def && node.var.is_a?(InstanceVar)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_proc_declares_refused.iyi" --prelude
 mutate_compiler_source "a super looks for an initialize in the superclass's modules" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents' \

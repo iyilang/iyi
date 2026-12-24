@@ -814,8 +814,8 @@ else
     status=1
   fi
   if ! prove_mutation 'a StaticArray sized by a constant is refused' "$REPO/src/compiler/types/lookup.iyi" \
-    '    number = number_argument(scope, size_node)' \
-    '    number = size_node.as?(NumberLiteral)' \
+    $'    return value if value.is_a?(NumberLiteral)\n    folded' \
+    $'    return LookupError.new("a constant size of StaticArray is not ported yet")\n    folded' \
     -- mutation_refuses_hello 'Error: a constant size of StaticArray is not ported yet'; then
     status=1
   fi

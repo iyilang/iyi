@@ -169,6 +169,13 @@
   nothing, is not told. `bench/panics.sh` holds what it hears and when,
   and proves a copy that takes the hook's own panic for the task's is
   caught.
+- **`File.delete?` answers what the system refuses (#383).** `File.delete`
+  panics on a directory, a permission or a read-only file system, and had
+  no `?` form beside it as `read`, `write` and `open` have. `delete?`
+  takes a `String` or a `Path` and answers nil, or an `IOError` with the
+  path and the system's number. A read-only file is removed on Windows
+  too, as `delete` removes it. `bench/std_file_exercise.sh` proves that
+  copies which drop the refusal or panic on it are caught.
 
 - **The self-hosted compiler's own collector takes its growth from `IYI_GC_GROWTH`.**
   Growth is what the compiler may allocate before its next collection, in

@@ -12230,7 +12230,7 @@ pub class TopLevelVisitor < Visitor
       if loc = node.location
         file = loc.filename
       end
-      expanded = expand_hook_body(a_macro.body, node, file, scope.macro_scope_name, @program.normalizer, @program.top_level_locals, scope.macro_name_facts, lookup, node.is_a?(Macro))
+      expanded = expand_hook_body(a_macro, node, file, scope.macro_scope_name, @program.normalizer, @program.top_level_locals, scope.macro_name_facts, lookup, node.is_a?(Macro))
     end
     if expanded.is_a?(MacroFailure)
       failure = expanded.as(MacroFailure)

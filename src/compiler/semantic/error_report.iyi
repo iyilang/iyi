@@ -238,11 +238,15 @@ pub class ErrorReport
     outer
   end
 
+  HOOKS = ["inherited", "included", "extended", "finished", "method_added"]
+
   # *told* inside the macro calls whose expansions hold its place, for what hosted reads after it expanded them.
   def self.in_expansions(told : ErrorFrame) : ErrorFrame
     frame = told
     place = told.location
     while place && (text = place.macro_text || place.pasted_by) && (site = text.site)
+      # Hosted reads what a hook wrote where the hook is run, inside no expansion of a call.
+      return frame if HOOKS.includes?(text.name)
       outer = ErrorFrame.new("expanding macro", site, text.name.starts_with?("macro_") ? 0 : text.name.size)
       outer.inner = frame
       frame = outer

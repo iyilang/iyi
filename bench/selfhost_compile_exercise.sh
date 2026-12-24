@@ -822,6 +822,10 @@ recursive_block_port() {
 abstract_generic_port() {
   prelude_port abstract_generic "$REPO/bench/fixtures/compile_abstract_generic" main.iyi
 }
+# A block with several parameters takes a tuple apart, also where the def's free variable is what the block answers.
+block_tuple_port() {
+  prelude_port block_tuple "$REPO/bench/fixtures/compile_block_tuple" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1576,6 +1580,15 @@ if prelude_shipped abstract_generic "$REPO/bench/fixtures/compile_abstract_gener
   echo "  compile_abstract_generic: identical stdout ($(tr -d '\r' < "$WORK/out_cr_abstract_generic.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_abstract_generic diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_tuple "$REPO/bench/fixtures/compile_block_tuple" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_tuple.txt")" = "$(printf '['\''a'\'', '\''b'\'', '\''c'\'']\n[1, 3, 2]\n["1a", "3b", "2c"]\na3b2c\n3\n['\''a'\'', '\''b'\'', '\''c'\'']\n[nil, '\''b'\'', '\''c'\'']\nArray(Char | Int32)\n['\''a'\'', '\''b'\'', '\''c'\'']\n1a 3b 2c nil\n[{2, '\''c'\''}]\n[{3, '\''b'\''}, {2, '\''c'\''}]\ntrue\n2\n{3, '\''b'\''}\n33\n[{3, '\''b'\''}, {2, '\''c'\''}, {1, '\''a'\''}]\n{1, '\''a'\''}\n["true [\\"a1\\", \\"b3\\"]", "false [\\"c2\\"]"]\n{'\''a'\'' => [1, 1], '\''b'\'' => [3, 3], '\''c'\'' => [2, 2]}\n01 13 22 \n[0, 3, 4]\n["x", "yy"]\n[27, 62]\n[-1, -2]\n["a3", "b7"]\na{1, 2} b{3, 4} {"b" => {3, 4}}\n["a{1, 2}", "b{3, 4}"]\na=2 b=6 c=4\n6\n1 two true\ntwotwo\ntwotwo\n3\n5\n[1, 0, 6]\n6')" ] \
+   && block_tuple_port; then
+  echo "  compile_block_tuple: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_tuple.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_tuple diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4265,6 +4278,12 @@ mutate_compiler_source "a captured block's output of a generic with subclasses i
   '                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, rec_type, target_def))' \
   '                      resolved_output = lookup_def_return(output, rec_type, target_def)' \
   -- check_port_fn recursive_block_port
+# Hosted call.cr 1308-1326 unpacks a lone tuple input.
+mutate_compiler_source "a tuple reaches the first of a block's parameters whole" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if inputs.size == 1 && blk.args.size > 1 && (lone = inputs[0]).is_a?(TupleInstanceType)' \
+  '    if false && (lone = inputs[0]).is_a?(TupleInstanceType)' \
+  -- check_port_fn block_tuple_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

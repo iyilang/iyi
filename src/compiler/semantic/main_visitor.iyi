@@ -11519,9 +11519,25 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Hosted call.cr 1276-1326: what a block's parameters take of its *inputs*: a splat parameter the inputs the others
+  # leave, as one tuple; and a lone tuple unpacks across several parameters, none a splat (`pairs.map { |k, v| v }`).
+  def block_parameter_types(blk : Block, inputs : Array(Type)) : Array(Type)
+    if splat_index = blk.splat_index
+      packed_size = inputs.size - (blk.args.size - 1)
+      return inputs if packed_size < 0
+      packed = inputs[splat_index, packed_size]
+      return inputs[0, splat_index] + [tuple_type_of(@program, packed)] + inputs[splat_index + packed_size, inputs.size - splat_index - packed_size]
+    end
+    if inputs.size == 1 && blk.args.size > 1 && (lone = inputs[0]).is_a?(TupleInstanceType)
+      return lone.as(TupleInstanceType).tuple_types
+    end
+    inputs
+  end
+
   # Type the block in its writer's environment with isolated body scratch state.
   # Each yield types it again, joining parameter types with earlier typings.
-  def type_block_before_body(blk : Block, input_types : Array(Type), writer_type : ModuleType) : Type?
+  def type_block_before_body(blk : Block, inputs : Array(Type), writer_type : ModuleType) : Type?
+    input_types = block_parameter_types(blk, inputs)
     # Only inside another call (a call's own scratch typing and its yield reach a nested block twice), and where the
     # typing reads nothing a recursive def being inferred holds. A pass visit(Expressions) throws away takes the table
     # with it (discard_loop_pass).

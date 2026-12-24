@@ -2,6 +2,8 @@ module compiler/command/test_runner
 
 import compiler/command/driver::{CommandDriver}
 import compiler/command/imports::{SourceImports}
+import compiler/command/receipts::{TestReceipts, TestRecord}
+import compiler/macros/runner::{macro_cache_root}
 import compiler/mod/installer::{Installer}
 import compiler/mod/sum::{Sum}
 import std/process::{Process, ChildProcess, ProcessError, ProcessStatus, Redirect}
@@ -30,6 +32,11 @@ pub class TestOptions
   # The first seed and the number of runs of `--chaos`; no runs without it.
   property chaos_seed : UInt64 = 0_u64
   property chaos_runs : Int32 = 0
+  # `--cached` answers with a test's receipt while it holds and writes one for a test that passed; `--fresh` only writes.
+  property cached : Bool = false
+  property fresh : Bool = false
+  # Says of each test why it ran or did not.
+  property explain : Bool = false
 end
 
 # One named case a test reported (`test "name" { }`): `ok`, `skip` with why, or `fail` with the message.
@@ -52,6 +59,9 @@ class TestVerdict
   property seconds : Float64 = 0.0
   property seed : UInt64? = nil
   property run : Int32 = 0
+  # Whether a receipt answered, and why none did.
+  property cached : Bool = false
+  property reason : String? = nil
 
   def initialize(@file : String, @status : String, @output : String, @cases : Array(TestCase))
   end
@@ -75,8 +85,12 @@ pub class TestRunner
   @manifests : Array(String) = [] of String
   @unimported : Array(String) = [] of String
   @skipped : Int32 = 0
+  @receipts : TestReceipts? = nil
 
   def initialize(@options : TestOptions)
+    if root = @options.cached || @options.fresh ? macro_cache_root : nil
+      @receipts = TestReceipts.new(root, @options.timeout)
+    end
     workers = Program.env("IYI_WORKERS")
     @workers = workers && !workers.strip.empty? ? workers : "1"
   end
@@ -124,7 +138,7 @@ pub class TestRunner
             at = index
             index = index + 1
             started = __iyi_monotonic_ns
-            answer = run_one(executable, files[at])
+            answer = answered(executable, files[at])
             answer.seconds = (__iyi_monotonic_ns - started).to_f64 / 1000000000.0 if answer.is_a?(TestVerdict)
             answers[at] = answer
           end
@@ -175,7 +189,39 @@ pub class TestRunner
     kept
   end
 
+  # One test's verdict: its receipt's, or that of a run.
+  private def answered(executable : String, file : String) : TestVerdict | ProcessError
+    receipts = @receipts
+    return run_one(executable, file, nil) if receipts.nil?
+    stale = @options.cached ? receipts.stale(file) : "fresh run"
+    if stale.nil?
+      verdict = TestVerdict.new(file, "pass", "", [] of TestCase)
+      verdict.cached = true
+      return verdict
+    end
+    kept = File.tempfile("iyi-test-record", ".txt")
+    defer File.delete(kept)
+    verdict = run_one(executable, file, kept)
+    return verdict if verdict.is_a?(ProcessError)
+    if verdict.status == "does not build"
+      receipts.drop(file)
+      verdict.reason = verdict.status
+      return verdict
+    end
+    record = TestRecord.read(kept)
+    verdict.status == "pass" ? receipts.keep(file, record) : receipts.drop(file)
+    verdict.reason = record.reason || stale
+    verdict
+  end
+
   private def print_report(verdicts : Array(TestVerdict), failed : Int32, unmatched : String?) : Nil
+    if @options.explain
+      verdicts.each do |verdict|
+        reason = verdict.reason
+        told = verdict.cached ? "hit from local (inputs unchanged)" : reason == verdict.status ? reason : "miss: #{reason}"
+        STDOUT.puts "#{verdict.file}: #{told}"
+      end
+    end
     verdicts.each do |verdict|
       next if verdict.status == "pass" && !@options.verbose
       seed = verdict.seed
@@ -211,12 +257,15 @@ pub class TestRunner
       chaos += ", IYI_WORKERS=#{@workers}" if @workers != "1"
     end
     suffix = failed == 0 ? "" : " \u{2014} a failing test prints above"
-    STDOUT.puts "#{verdicts.size - failed} passed, #{failed} failed#{skipped}#{chaos}#{suffix}"
+    cached = verdicts.count { |verdict| verdict.cached }
+    receipts = cached == 0 ? "" : " (#{cached} from receipts)"
+    STDOUT.puts "#{verdicts.size - failed} passed#{receipts}, #{failed} failed#{skipped}#{chaos}#{suffix}"
   end
 
   private def json_report(verdicts : Array(TestVerdict), failed : Int32, unmatched : String?) : String
     tests = verdicts.map { |verdict| json_test(verdict) }
     text = "{\"tests\":[#{tests.join(",")}],\"passed\":#{verdicts.size - failed},\"failed\":#{failed},\"skipped\":#{@skipped}"
+    text += ",\"cached\":#{verdicts.count { |verdict| verdict.cached }}" if @receipts
     if @options.chaos_runs > 0
       text += ",\"chaos\":{\"first_seed\":#{@options.chaos_seed},\"runs\":#{@options.chaos_runs},\"workers\":#{JSON.to_json(@workers)}}"
     end
@@ -238,6 +287,12 @@ pub class TestRunner
       text += ",\"chaos_seed\":#{seed},\"chaos_run\":#{verdict.run}"
     end
     text += ",\"output\":#{JSON.to_json(verdict.output)}" unless verdict.output.empty?
+    if @receipts
+      text += ",\"cached\":#{verdict.cached}"
+      if reason = verdict.reason
+        text += ",\"reason\":#{JSON.to_json(reason)}"
+      end
+    end
     unless verdict.cases.empty?
       cases = verdict.cases.map do |reported|
         status = case reported.verdict
@@ -265,8 +320,9 @@ pub class TestRunner
     {% end %}
   end
 
-  # One test, built and run: once, or with `--chaos` once for each seed until one fails.
-  def run_one(executable : String, file : String) : TestVerdict | ProcessError
+  # One test, built and run: once, or with `--chaos` once for each seed until one fails. *record* is where the build says
+  # what it read, for a receipt.
+  def run_one(executable : String, file : String, record : String?) : TestVerdict | ProcessError
     suffix = ""
     {% if flag?(:win32) %}
       suffix = ".exe"
@@ -279,7 +335,9 @@ pub class TestRunner
 
     arguments = ["build", file, "-o", binary] + @options.build_flags
     arguments << "-Diyi_chaos" if @options.chaos_runs > 0
-    built = Process.spawn(executable, arguments, input: Redirect::Null, output: Redirect::Pipe, error: Redirect::Output, env: {"IYI_DISABLE_BUILD_RECORD" => "1"})
+    building = {"IYI_DISABLE_BUILD_RECORD" => "1"}
+    building[TestRecord::VARIABLE] = record if record
+    built = Process.spawn(executable, arguments, input: Redirect::Null, output: Redirect::Pipe, error: Redirect::Output, env: building)
     return built if built.is_a?(ProcessError)
     build = TestRunner.capture(built, nil)
     unless build.status.success?

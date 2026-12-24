@@ -140,13 +140,13 @@ pub class Installer
   # *selection*'s checkout, verified: its manifest and tree are checked against iyi.sum and the checksum database before a
   # fetched tree enters the cache, and before anything reads it.
   def self.checkout(checks : SumChecker, selection : Selection) : String
-    # A checkout is fetched, and hashed against iyi.sum as a whole tree: a build that depends on one has inputs no
-    # observation of the files it imports covers.
-    BuildInputs.cannot
-    Fetcher.checkout(selection.path, selection.version) do |dir|
+    target = Fetcher.checkout(selection.path, selection.version) do |dir|
       checks.manifest(selection, Installer.read(File.join(dir, MANIFEST)))
       checks.tree(selection, dir)
     end
+    # Hashed against iyi.sum as a whole: a record of the build holds all of it, not only the files it imports.
+    BuildInputs.observe_tree(target)
+    target
   end
 
   # What *root*'s graph selects, and nothing else.

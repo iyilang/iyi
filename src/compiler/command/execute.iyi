@@ -18,6 +18,7 @@ import compiler/command/init::{InitCommand}
 import compiler/command/json_report::{JsonReport}
 import compiler/command/mcp::{McpServer}
 import compiler/command/mod_commands::{ModCommands}
+import compiler/command/receipts::{TestRecord}
 import compiler/command/release::{ReleaseCommand}
 import compiler/command/source_tools::{FlagsTool}
 import compiler/command/tool_commands::{ToolCommands}
@@ -27,6 +28,7 @@ import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{IyiPath}
+import compiler/lower/run_effects::{RunEffects}
 import compiler/lsp/server::{LspServer}
 import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/foundation/port_warnings::{PortWarnings}
@@ -151,11 +153,11 @@ pub class CommandExecutor
     end
     return fail("cannot resolve the compiler executable's path to build the tests") unless Process.executable
     options = result.subcommand_options
-    if options["json"]? == "true" && (options.has_key?("shard") || options["fresh"]? == "true")
-      # Hosted's report of such a run is the receipts' own.
-      return fail("the self-hosted compiler does not run `test --json` with --shard or --fresh yet")
-    end
     asked = TestOptions.new
+    asked.explain = options["explain"]? == "true"
+    # As hosted: asked why a test ran, it says it of a run that need not have.
+    asked.cached = options["cached"]? == "true" || (asked.explain && options["fresh"]? != "true")
+    asked.fresh = options["fresh"]? == "true"
     if shard = options["shard"]?
       dealt = shard.split('/', 2)
       asked.shard = dealt[0].to_i? || 0
@@ -257,10 +259,16 @@ pub class CommandExecutor
     end
     read_stdin(opts)
     output = opts.output_filename.as(String)
+    if path = Program.env(TestRecord::VARIABLE)
+      return build_test(opts, output, config_path, path)
+    end
     # A record describes a program built from files: there is none for a source read from standard input or for an
     # analysis alone.
     # Nor for one that writes artifacts or an object too, which the record says nothing of, or an object alone.
     if opts.no_codegen || opts.stdin_filename || opts.emit_iyimod || opts.cross_compile || !opts.emit_targets.empty? || Program.env("IYI_DISABLE_BUILD_RECORD") == "1"
+      if off = unchecked(opts)
+        check_note(opts, "off: #{off}")
+      end
       return compile(opts, output, config_path, config_library)
     end
     cache_root = macro_cache_root
@@ -276,12 +284,19 @@ pub class CommandExecutor
     defer handle.close
     return fail("build record lock cancelled") if handle.flock_exclusive.is_a?(Cancelled)
     defer handle.flock_unlock
+    stale : String? = "--force"
     unless opts.force
-      if inputs.up_to_date?
-        puts "#{output} is up to date"
-        return 0
-      end
+      StageClock.watch(opts.stats, opts.progress)
+      StageClock.start("Up-to-date check")
+      stale = inputs.stale_reason
+      StageClock.finish
     end
+    if stale.nil?
+      check_note(opts, "none of the #{inputs.checked} files, listings and environment values it was built from changed")
+      puts "#{output} is up to date"
+      return 0
+    end
+    check_note(opts, "rebuilding: #{stale}")
     return fail("cannot invalidate build record") unless inputs.forget
     BuildInputs.current = inputs
     # Eligibility probes run before the recorder is installed. Record them
@@ -292,7 +307,35 @@ pub class CommandExecutor
     end
     result = compile(opts, output, config_path)
     BuildInputs.current = nil
-    inputs.record(output) if result == 0 && !opts.force
+    if result == 0
+      kept = inputs.record(output)
+      check_note(opts, "the next build compiles: #{kept}") if kept
+    end
+    result
+  end
+
+  # Why no record is kept of a build that writes a program, or nil.
+  private def self.unchecked(opts : CompilerOptions) : String?
+    return nil if opts.no_codegen
+    return "the source came from standard input" if opts.stdin_filename
+    return "a cross-compile prints its link command rather than linking" if opts.cross_compile
+    return "--emit-iyimod writes files this check does not follow" if opts.emit_iyimod
+    opts.emit_targets.empty? ? nil : "--emit writes files this check does not follow"
+  end
+
+  # What the up-to-date check decided and why, for `--stats` and `--verbose`.
+  private def self.check_note(opts : CompilerOptions, text : String) : Nil
+    puts "Up-to-date check: #{text}" if opts.stats || opts.verbose
+  end
+
+  # The build of a test whose pass may be kept: beside the program, what it read and what a run of it can be told.
+  private def self.build_test(opts : CompilerOptions, output : String, config_path : String?, path : String) : Int32
+    inputs = BuildInputs.new(output, File.dirname(path))
+    BuildInputs.current = inputs
+    RunEffects.ask
+    result = compile(opts, output, config_path)
+    BuildInputs.current = nil
+    TestRecord.write(path, inputs, RunEffects.found) if result == 0
     result
   end
 

@@ -15,6 +15,30 @@
 
 ### Added
 
+- **The self-hosted compiler hands what it does not do to the hosted one
+  beside it.** A file named `iyi-hosted` in its directory gets the same
+  command line for `bind`, `tool bind`, `migrate`, `daemon`, `run
+  --sandbox`, Crystal sources and `--crystal`, LLVM's output, targets
+  without a native back end and the receipts of other machines. The
+  streams, the exit status and a signal are that program's. It has to be of
+  the same version; where there is none, one sentence says what is needed
+  and where to put it.
+
+- **`iyi test --cached` in the self-hosted compiler.** A test that passed
+  is not built or run again while everything its build read, the compiler,
+  the environment and the timeout are as they were: 0.01 s where the run
+  takes 0.5. A test that asks the clock, a file, the network or anything
+  else no record holds is run each time, and `--explain` says what it asks
+  and where. The compiler reads that off the calls of the program, by the
+  `@[Effect]` marks of the runtime library. `--fresh` writes receipts and
+  reads none, and `--json` says of each test whether a receipt answered.
+
+- **The self-hosted compiler says why it builds again.** `iyi build
+  --stats` and `--verbose` name the file that changed. Asking for more
+  output, or a `--force` before, no longer makes the next build compile,
+  and a program with templates (`std/eiy`) or packages is up to date when
+  nothing changed, where it was built each time.
+
 - **The self-hosted compiler builds for the other two targets from any of
   the three hosts, and writes objects.** `iyi build --target
   x86_64-pc-windows-msvc hello.iyi` on Linux writes the program Windows
@@ -62,10 +86,11 @@
   spawn it kept in its spawner's unit and refuses a spawn or a Share
   boundary `build` refuses, a source that is not UTF-8 is refused, and a
   relative path under a stale `PWD` names a file of the directory the
-  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 668 command
+  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 681 command
   lines under both compilers in one fixture tree and compares streams,
-  status and files; 36 are not the same yet, each a line of
-  `bench/selfhost_tools.floor`, and thirty-two broken copies are caught.
+  status and files; 34 are not the same, 21 of them left to the hosted
+  compiler, each a line of
+  `bench/selfhost_tools.floor`, and fifty-four broken copies are caught.
 
 - **The self-hosted compiler writes and reads a module's artifact, and
   answers what is asked of one.** `--emit-iyimod` in a build that generates

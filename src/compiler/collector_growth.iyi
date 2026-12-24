@@ -4,14 +4,14 @@ module compiler/collector_growth
 #
 # Growth is what a program may allocate before its next collection, in hundredths of what survived the last one
 # (`IyiMark.growth` in the prelude; 200 when nothing sets it, a heap three times the live set at its peak; the compile
-# itself uses 800 while the live set is small, see adapt_collector_growth). A compile
+# itself sets it by the live set, see CollectorGrowth.growth_for). A compile
 # keeps most of what it allocates, so a larger growth buys fewer collections with memory; src/compiler/PIPELINE.md
 # has the measured trade. The command (`iyi build`, `iyi run`) and the tool (tools/compile_native.iyi) read the
 # variable before they compile. Nothing else does: a program the compiler builds keeps the runtime's default, and
 # what the compiler writes does not depend on the setting. bench/native_opt_pipeline_exercise.sh holds this.
 
 # Whether the environment named a growth: the compile then keeps it all the way, as it always has.
-class CollectorGrowth
+pub class CollectorGrowth
   # The live set below which a collection is not worth saving memory for: a small program (hello keeps 12 to 27 MB) was
   # collected seven times for a heap that peaks at 125 MB, each collection a fixed price of stopping and sweeping.
   SMALL_LIVE = 33554432_u64
@@ -28,6 +28,74 @@ class CollectorGrowth
   # it starts there mark everything and free nothing.
   FIRST_BUDGET = 50331648_u64
 
+  # The heap (what the last mark kept and what was allocated since) at the end of the lowering from which a compile is
+  # paced under CEILING. The compiler's own source comes to more; a web application to 0.6 GB, and it is not to pay for
+  # the memory of a compile many times its size.
+  LARGE_HEAP = 2147483648_u64
+
+  # What the heap of a compile over LARGE_HEAP may come to, in bytes: a collection's budget is a third of the room the live
+  # set leaves under it, since the resident heap passes the live set and the budget by the warm arenas and the chunks not
+  # yet swept. The compiler's own source, built with --release, keeps 0.8 to 1.3 GB live from its lowering on; the peak
+  # was 7.2 GB at a flat growth of 200, 4.4 at 100 and 3.2 at 50, each step paid in the marker's work.
+  CEILING = 5368709120_u64
+
+  # The least a compile may allocate between two collections in its optimizer: twice the heap it had when the typed program
+  # was dropped (HELD_GROWTH, in percent), and this much for a small program. The optimizer runs after the drop, and a
+  # budget that is a percentage of what is left would mark the module, which stays, two or three times as often as when
+  # the typed program was live.
+  OPTIMIZER_BUDGET = 268435456_u64
+  HELD_GROWTH      =       200_u64
+
+  # The heap `note_lowered_heap` found, 0 before.
+  @@heap : UInt64 = 0_u64
+  # The budget `hold_collection_budget` keeps, 0 for none.
+  @@held : UInt64 = 0_u64
+
+  def self.heap : UInt64
+    @@heap
+  end
+
+  def self.heap=(value : UInt64) : Nil
+    @@heap = value
+  end
+
+  def self.large? : Bool
+    @@heap >= LARGE_HEAP
+  end
+
+  def self.held : UInt64
+    @@held
+  end
+
+  def self.held=(value : UInt64) : Nil
+    @@held = value
+  end
+
+  # The budget held for a compile whose heap came to *heap*, 0 for one that is paced instead.
+  def self.held_for(heap : UInt64) : UInt64
+    return 0_u64 if heap >= LARGE_HEAP
+    wanted = heap // 100_u64 * HELD_GROWTH
+    wanted > OPTIMIZER_BUDGET ? wanted : OPTIMIZER_BUDGET
+  end
+
+  # The growth of a live set: 800 for a small one, 200 for a larger, and for a compile over LARGE_HEAP what the ceiling
+  # leaves it, at least 50 (a collection per half a live set allocated, below which the marking is most of the work).
+  def self.growth_for(live : UInt64, large : Bool) : UInt64
+    return 800_u64 if live < SMALL_LIVE
+    return 200_u64 unless large
+    room = live < CEILING ? CEILING - live : 0_u64
+    percent = room * 100_u64 // (live * 3_u64)
+    return 50_u64 if percent < 50_u64
+    percent > 200_u64 ? 200_u64 : percent
+  end
+
+  @@ticks : UInt64 = 0_u64
+
+  def self.tick : Bool
+    @@ticks = @@ticks + 1_u64
+    @@ticks & 255_u64 == 0_u64
+  end
+
   @@asked : Bool = false
 
   def self.asked : Bool
@@ -39,13 +107,39 @@ class CollectorGrowth
   end
 end
 
-# At the start of each phase, without a growth from the environment: a live set under SMALL_LIVE grows 800 before the
-# next collection, a larger one 200, as the compile always did. The budget is read when a collection ends, so a live
-# set that passes the line is collected under the old rate once more.
+# At the start of each phase and from `pace_collector`, without a growth from the environment: the growth
+# `CollectorGrowth.growth_for` gives the live set the last mark found (LAST_MARKED: the count of a mark that is running
+# would read as a small program's). The budget is read when a collection ends, so a live set that passes a line is
+# collected under the old rate once more.
 pub def adapt_collector_growth : Nil
   return if CollectorGrowth.asked
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
-    IyiMark.growth = IyiMark.bytes_marked < CollectorGrowth::SMALL_LIVE ? 800_u64 : 200_u64
+    IyiMark.growth = CollectorGrowth.growth_for(IyiStat.get(IyiStat::LAST_MARKED), CollectorGrowth.large?)
+  {% end %}
+end
+
+# Called when the program is lowered, before its typed form is dropped: how large a compile this is.
+pub def note_lowered_heap : Nil
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    CollectorGrowth.heap = IyiStat.get(IyiStat::LAST_MARKED) + IyiMark.allocated_since
+  {% end %}
+end
+
+# Called when the optimizer starts: from here on the compile has the budget `CollectorGrowth.held_for` gives it, at the
+# least.
+pub def hold_collection_budget : Nil
+  return if CollectorGrowth.asked
+  CollectorGrowth.held = CollectorGrowth.held_for(CollectorGrowth.heap)
+end
+
+# Called where the compile finishes a function (optimized or encoded). It gives a budget under the held one back its size,
+# and in a large compile every 256th call sets the growth again, the live set having moved since the phase began.
+pub def pace_collector : Nil
+  return if CollectorGrowth.asked
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    held = CollectorGrowth.held
+    IyiStat.set(IyiStat::BUDGET, held) if IyiStat.get(IyiStat::BUDGET) < held
+    adapt_collector_growth if CollectorGrowth.large? && CollectorGrowth.tick
   {% end %}
 end
 

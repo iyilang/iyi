@@ -462,8 +462,20 @@ def leave_declaration(m : Module, fragment : String) : Nil
   m.define_function(kept, fn_type)
 end
 
+# Puts a `next` outside any loop first in the body of *name*: no source holds one, so the lowering refuses the def at
+# every probe, whatever it comes to port. (A constant it refuses is refused only where it is read first.)
+def refuse_always(analysis : Analysis, name : String) : Nil
+  analysis.visitor.typed_instances.each do |row|
+    next unless row.definition.name == name
+    row.definition.body.as(Expressions).expressions.unshift(Next.new)
+    return
+  end
+  raise "no typed instance of #{name}"
+end
+
 def run_probe_reuse(fixture : String) : Nil
   analysis = analyse(File.read(fixture), fixture)
+  refuse_always(analysis, "callee")
   m = ir_module("aarch64-apple-darwin27.0.0")
   typer = LowerTyper.new(m.types, m.layout, false)
   first = probe_message(analysis, typer, m, "first")

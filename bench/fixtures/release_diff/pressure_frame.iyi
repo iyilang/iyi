@@ -1,0 +1,588 @@
+# Many values of mixed widths live across a loop and a call: some are spilled, and a spilled one is read as the operand
+# of a 32- or 64-bit add, subtract, and, or, xor or compare. Every value reaches the answer, so a low dword read as the
+# whole (or the other way) shows.
+import std/int
+@[NoInline]
+def noise(x : Int64) : Int64
+  y = x ^ 0x5555555555555555_i64
+  y = y &* 31_i64 &+ 7_i64
+  y ^ (y >> 3)
+end
+
+def pr0(a : Int64, b : UInt32, c : Int32, d : UInt64) : Int64
+  q0 = (((c).unsafe_to_u64 &* 7883_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i32
+  q1 = (((b).unsafe_to_u64 &* 9581_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i32
+  q2 = (((d).unsafe_to_u64 &* 4769_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i32
+  q3 = (((a).unsafe_to_u64 &* 931_u64) ^ 0x80000000_u64).unsafe_to_i32
+  q4 = (((b).unsafe_to_u64 &* 16625_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u32
+  q5 = (((d).unsafe_to_u64 &* 10865_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u32
+  q6 = (((c).unsafe_to_u64 &* 2859_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u32
+  q7 = (((c).unsafe_to_u64 &* 6719_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u32
+  q8 = (((b).unsafe_to_u64 &* 2655_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i64
+  q9 = (((b).unsafe_to_u64 &* 19509_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i64
+  q10 = (((a).unsafe_to_u64 &* 6951_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i64
+  q11 = (((c).unsafe_to_u64 &* 3113_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u64
+  q12 = (((d).unsafe_to_u64 &* 17631_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u64
+  q13 = (((a).unsafe_to_u64 &* 14575_u64) ^ 0x80000000_u64).unsafe_to_u64
+  q14 = (((a).unsafe_to_u64 &* 17359_u64) ^ 0x80000000_u64).unsafe_to_u64
+  q15 = (((a).unsafe_to_u64 &* 19089_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u64
+  q16 = (((b).unsafe_to_u64 &* 18767_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i16
+  q17 = (((d).unsafe_to_u64 &* 4535_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i16
+  q18 = (((d).unsafe_to_u64 &* 1153_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i16
+  q19 = (((a).unsafe_to_u64 &* 1295_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i16
+  q20 = (((c).unsafe_to_u64 &* 3865_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i16
+  q21 = (((d).unsafe_to_u64 &* 15453_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u8
+  q22 = (((a).unsafe_to_u64 &* 9775_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u8
+  q23 = (((a).unsafe_to_u64 &* 15911_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u8
+  q24 = (((c).unsafe_to_u64 &* 18863_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u8
+  q25 = (((a).unsafe_to_u64 &* 4801_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i8
+  q26 = (((a).unsafe_to_u64 &* 7863_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i8
+  q27 = (((a).unsafe_to_u64 &* 3719_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i8
+  acc = 0_i64
+  i = 0
+  while i < 9
+    q11 = q12 | q12
+    q4 = q5 ^ q5
+    q0 = q1 < q3 ? q1 : q3
+    q15 = q13 &- q15
+    q15 = q14 | q13
+    q9 = q8 == q8 ? q9 &+ 1_i64 : q8
+    q0 = q0 &+ q1
+    q0 = q1 < q0 ? q1 : q0
+    q4 = q7 == q6 ? q4 &+ 1_u32 : q6
+    q15 = q14 < q12 ? q14 : q12
+    q26 = q26 &* q25
+    q8 = q9 == q9 ? q8 &+ 1_i64 : q9
+    q24 = q24 < q23 ? q24 : q23
+    q23 = q21 &- q23
+    q5 = q6 & q4
+    q27 = q27 &+ q27
+    acc = acc &* 31_i64 &+ noise(acc &+ i.to_i64)
+    q0 = q0 ^ q1
+    q25 = q25 ^ q27
+    q3 = q3 ^ q0
+    q2 = q2 | q3
+    q21 = q21 & q21
+    q22 = q22 & q24
+    q27 = q27 & q25
+    q0 = q0 & q0
+    q25 = q25 ^ q25
+    q27 = q27 &- q26
+    q16 = q16 &+ q16
+    q19 = q19 &+ q20
+    i += 1
+  end
+  acc = acc &* 31_i64 &+ q0.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q1.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q2.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q3.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q4.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q5.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q6.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q7.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q8
+  acc = acc &* 31_i64 &+ q9
+  acc = acc &* 31_i64 &+ q10
+  acc = acc &* 31_i64 &+ q11.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q12.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q13.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q14.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q15.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q16.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q17.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q18.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q19.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q20.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q21.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q22.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q23.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q24.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q25.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q26.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q27.unsafe_to_i64
+  acc
+end
+
+def pr1(a : Int64, b : UInt32, c : Int32, d : UInt64) : Int64
+  q0 = (((d).unsafe_to_u64 &* 17745_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i32
+  q1 = (((c).unsafe_to_u64 &* 15363_u64) ^ 0x80000000_u64).unsafe_to_i32
+  q2 = (((b).unsafe_to_u64 &* 15927_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i32
+  q3 = (((d).unsafe_to_u64 &* 18245_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u32
+  q4 = (((b).unsafe_to_u64 &* 3161_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u32
+  q5 = (((b).unsafe_to_u64 &* 10839_u64) ^ 0x80000000_u64).unsafe_to_u32
+  q6 = (((c).unsafe_to_u64 &* 6271_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u32
+  q7 = (((c).unsafe_to_u64 &* 8333_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u32
+  q8 = (((b).unsafe_to_u64 &* 11299_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i64
+  q9 = (((b).unsafe_to_u64 &* 17265_u64) ^ 0x80000000_u64).unsafe_to_i64
+  q10 = (((d).unsafe_to_u64 &* 9913_u64) ^ 0x80000000_u64).unsafe_to_i64
+  q11 = (((d).unsafe_to_u64 &* 3083_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i64
+  q12 = (((a).unsafe_to_u64 &* 9481_u64) ^ 0x80000000_u64).unsafe_to_u64
+  q13 = (((b).unsafe_to_u64 &* 9697_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u64
+  q14 = (((d).unsafe_to_u64 &* 17083_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u64
+  q15 = (((d).unsafe_to_u64 &* 3351_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u64
+  q16 = (((d).unsafe_to_u64 &* 15493_u64) ^ 0x80000000_u64).unsafe_to_i16
+  q17 = (((d).unsafe_to_u64 &* 5557_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i16
+  q18 = (((d).unsafe_to_u64 &* 18163_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i16
+  q19 = (((d).unsafe_to_u64 &* 795_u64) ^ 0x80000000_u64).unsafe_to_i16
+  q20 = (((c).unsafe_to_u64 &* 14375_u64) ^ 0x80000000_u64).unsafe_to_i16
+  q21 = (((d).unsafe_to_u64 &* 18889_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u8
+  q22 = (((a).unsafe_to_u64 &* 10835_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u8
+  q23 = (((c).unsafe_to_u64 &* 19589_u64) ^ 0x80000000_u64).unsafe_to_u8
+  q24 = (((a).unsafe_to_u64 &* 11677_u64) ^ 0x80000000_u64).unsafe_to_u8
+  q25 = (((b).unsafe_to_u64 &* 14609_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u8
+  q26 = (((b).unsafe_to_u64 &* 1571_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i8
+  q27 = (((d).unsafe_to_u64 &* 11257_u64) ^ 0x80000000_u64).unsafe_to_i8
+  q28 = (((c).unsafe_to_u64 &* 8389_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i8
+  q29 = (((b).unsafe_to_u64 &* 10789_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i8
+  q30 = (((d).unsafe_to_u64 &* 15507_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i8
+  acc = 0_i64
+  i = 0
+  while i < 7
+    q19 = q17 &+ q17
+    q12 = q15 &- q12
+    q0 = q2 == q1 ? q0 &+ 1_i32 : q1
+    q14 = q15 & q12
+    q18 = q20 &+ q17
+    q25 = q22 & q22
+    q10 = q10 &- q8
+    q17 = q18 == q19 ? q17 &+ 1_i16 : q19
+    q3 = q7 == q6 ? q3 &+ 1_u32 : q6
+    q24 = q24 == q25 ? q24 &+ 1_u8 : q25
+    q1 = q0 == q0 ? q1 &+ 1_i32 : q0
+    acc = acc &* 31_i64 &+ noise(acc &+ i.to_i64)
+    q10 = q10 ^ q10
+    q14 = q14 &- q14
+    q26 = q26 &+ q26
+    q17 = q17 &+ q20
+    q12 = q12 & q13
+    q7 = q7 &- q6
+    q10 = q10 &+ q9
+    i += 1
+  end
+  acc = acc &* 31_i64 &+ q0.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q1.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q2.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q3.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q4.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q5.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q6.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q7.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q8
+  acc = acc &* 31_i64 &+ q9
+  acc = acc &* 31_i64 &+ q10
+  acc = acc &* 31_i64 &+ q11
+  acc = acc &* 31_i64 &+ q12.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q13.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q14.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q15.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q16.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q17.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q18.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q19.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q20.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q21.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q22.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q23.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q24.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q25.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q26.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q27.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q28.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q29.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q30.unsafe_to_i64
+  acc
+end
+
+def pr2(a : Int64, b : UInt32, c : Int32, d : UInt64) : Int64
+  q0 = (((c).unsafe_to_u64 &* 19485_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i32
+  q1 = (((d).unsafe_to_u64 &* 13107_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i32
+  q2 = (((d).unsafe_to_u64 &* 4973_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i32
+  q3 = (((b).unsafe_to_u64 &* 1177_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i32
+  q4 = (((a).unsafe_to_u64 &* 527_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i32
+  q5 = (((d).unsafe_to_u64 &* 18355_u64) ^ 0x80000000_u64).unsafe_to_u32
+  q6 = (((d).unsafe_to_u64 &* 9171_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u32
+  q7 = (((d).unsafe_to_u64 &* 15355_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u32
+  q8 = (((a).unsafe_to_u64 &* 12039_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u32
+  q9 = (((b).unsafe_to_u64 &* 5345_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i64
+  q10 = (((c).unsafe_to_u64 &* 3759_u64) ^ 0x80000000_u64).unsafe_to_i64
+  q11 = (((c).unsafe_to_u64 &* 505_u64) ^ 0x80000000_u64).unsafe_to_i64
+  q12 = (((b).unsafe_to_u64 &* 8831_u64) ^ 0x80000000_u64).unsafe_to_i64
+  q13 = (((b).unsafe_to_u64 &* 8307_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u64
+  q14 = (((c).unsafe_to_u64 &* 219_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u64
+  q15 = (((d).unsafe_to_u64 &* 1063_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u64
+  q16 = (((a).unsafe_to_u64 &* 12661_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u64
+  q17 = (((d).unsafe_to_u64 &* 4047_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i16
+  q18 = (((c).unsafe_to_u64 &* 11133_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i16
+  q19 = (((c).unsafe_to_u64 &* 19457_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i16
+  q20 = (((b).unsafe_to_u64 &* 12921_u64) ^ 0x80000000_u64).unsafe_to_u8
+  q21 = (((a).unsafe_to_u64 &* 849_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u8
+  q22 = (((a).unsafe_to_u64 &* 4507_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u8
+  q23 = (((c).unsafe_to_u64 &* 3597_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u8
+  q24 = (((c).unsafe_to_u64 &* 7869_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i8
+  q25 = (((b).unsafe_to_u64 &* 2821_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i8
+  q26 = (((c).unsafe_to_u64 &* 14151_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i8
+  q27 = (((d).unsafe_to_u64 &* 13025_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i8
+  acc = 0_i64
+  i = 0
+  while i < 3
+    q5 = q6 < q8 ? q6 : q8
+    q0 = q4 &* q1
+    q19 = q19 ^ q19
+    q7 = q8 &- q6
+    q17 = q17 < q17 ? q17 : q17
+    q26 = q27 ^ q26
+    q17 = q19 &+ q18
+    q16 = q16 | q16
+    q9 = q9 | q10
+    q4 = q4 | q0
+    q26 = q24 < q27 ? q24 : q27
+    q8 = q7 &+ q5
+    q12 = q11 | q11
+    acc = acc &* 31_i64 &+ noise(acc &+ i.to_i64)
+    q11 = q11 &+ q11
+    q5 = q5 | q8
+    q13 = q13 & q15
+    q24 = q24 ^ q27
+    i += 1
+  end
+  acc = acc &* 31_i64 &+ q0.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q1.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q2.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q3.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q4.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q5.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q6.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q7.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q8.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q9
+  acc = acc &* 31_i64 &+ q10
+  acc = acc &* 31_i64 &+ q11
+  acc = acc &* 31_i64 &+ q12
+  acc = acc &* 31_i64 &+ q13.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q14.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q15.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q16.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q17.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q18.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q19.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q20.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q21.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q22.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q23.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q24.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q25.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q26.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q27.unsafe_to_i64
+  acc
+end
+
+def pr3(a : Int64, b : UInt32, c : Int32, d : UInt64) : Int64
+  q0 = (((b).unsafe_to_u64 &* 431_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i32
+  q1 = (((d).unsafe_to_u64 &* 1115_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i32
+  q2 = (((d).unsafe_to_u64 &* 12257_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i32
+  q3 = (((c).unsafe_to_u64 &* 1393_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u32
+  q4 = (((a).unsafe_to_u64 &* 12539_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u32
+  q5 = (((c).unsafe_to_u64 &* 8175_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u32
+  q6 = (((d).unsafe_to_u64 &* 15085_u64) ^ 0x80000000_u64).unsafe_to_u32
+  q7 = (((c).unsafe_to_u64 &* 16949_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u32
+  q8 = (((a).unsafe_to_u64 &* 18921_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i64
+  q9 = (((d).unsafe_to_u64 &* 6241_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i64
+  q10 = (((a).unsafe_to_u64 &* 3531_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i64
+  q11 = (((a).unsafe_to_u64 &* 9655_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i64
+  q12 = (((b).unsafe_to_u64 &* 11195_u64) ^ 0x80000000_u64).unsafe_to_i64
+  q13 = (((b).unsafe_to_u64 &* 17953_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u64
+  q14 = (((b).unsafe_to_u64 &* 4281_u64) ^ 0x80000000_u64).unsafe_to_u64
+  q15 = (((c).unsafe_to_u64 &* 19867_u64) ^ 0x80000000_u64).unsafe_to_u64
+  q16 = (((a).unsafe_to_u64 &* 13719_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u64
+  q17 = (((d).unsafe_to_u64 &* 13213_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i16
+  q18 = (((b).unsafe_to_u64 &* 19167_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i16
+  q19 = (((a).unsafe_to_u64 &* 4427_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i16
+  q20 = (((b).unsafe_to_u64 &* 4243_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u8
+  q21 = (((d).unsafe_to_u64 &* 5091_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u8
+  q22 = (((a).unsafe_to_u64 &* 6377_u64) ^ 0x80000000_u64).unsafe_to_u8
+  q23 = (((b).unsafe_to_u64 &* 671_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u8
+  q24 = (((a).unsafe_to_u64 &* 15477_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u8
+  q25 = (((d).unsafe_to_u64 &* 3621_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i8
+  q26 = (((a).unsafe_to_u64 &* 5249_u64) ^ 0x80000000_u64).unsafe_to_i8
+  q27 = (((d).unsafe_to_u64 &* 545_u64) ^ 0x80000000_u64).unsafe_to_i8
+  q28 = (((a).unsafe_to_u64 &* 18663_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i8
+  q29 = (((b).unsafe_to_u64 &* 3957_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i8
+  acc = 0_i64
+  i = 0
+  while i < 5
+    q2 = q1 & q0
+    q3 = q3 &* q6
+    q17 = q18 < q18 ? q18 : q18
+    q15 = q15 == q13 ? q15 &+ 1_u64 : q13
+    q13 = q14 | q13
+    q0 = q0 == q1 ? q0 &+ 1_i32 : q1
+    q13 = q16 & q14
+    q11 = q12 &* q11
+    q2 = q0 ^ q2
+    q4 = q4 == q7 ? q4 &+ 1_u32 : q7
+    q19 = q17 &- q19
+    q5 = q4 &* q4
+    q18 = q17 &+ q18
+    q15 = q15 &- q14
+    acc = acc &* 31_i64 &+ noise(acc &+ i.to_i64)
+    q3 = q3 & q5
+    q26 = q26 &+ q27
+    q10 = q10 &+ q8
+    q17 = q17 &- q17
+    q18 = q18 &+ q17
+    q28 = q28 & q26
+    q22 = q22 &+ q21
+    q11 = q11 ^ q8
+    q14 = q14 & q13
+    q13 = q13 & q14
+    q1 = q1 & q0
+    q12 = q12 ^ q10
+    i += 1
+  end
+  acc = acc &* 31_i64 &+ q0.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q1.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q2.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q3.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q4.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q5.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q6.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q7.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q8
+  acc = acc &* 31_i64 &+ q9
+  acc = acc &* 31_i64 &+ q10
+  acc = acc &* 31_i64 &+ q11
+  acc = acc &* 31_i64 &+ q12
+  acc = acc &* 31_i64 &+ q13.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q14.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q15.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q16.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q17.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q18.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q19.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q20.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q21.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q22.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q23.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q24.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q25.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q26.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q27.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q28.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q29.unsafe_to_i64
+  acc
+end
+
+def pr4(a : Int64, b : UInt32, c : Int32, d : UInt64) : Int64
+  q0 = (((d).unsafe_to_u64 &* 16169_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i32
+  q1 = (((d).unsafe_to_u64 &* 14315_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i32
+  q2 = (((d).unsafe_to_u64 &* 4129_u64) ^ 0x80000000_u64).unsafe_to_i32
+  q3 = (((d).unsafe_to_u64 &* 7575_u64) ^ 0x80000000_u64).unsafe_to_u32
+  q4 = (((c).unsafe_to_u64 &* 5723_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u32
+  q5 = (((d).unsafe_to_u64 &* 19603_u64) ^ 0x80000000_u64).unsafe_to_u32
+  q6 = (((a).unsafe_to_u64 &* 9417_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u32
+  q7 = (((d).unsafe_to_u64 &* 19481_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u32
+  q8 = (((d).unsafe_to_u64 &* 15643_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i64
+  q9 = (((b).unsafe_to_u64 &* 5867_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i64
+  q10 = (((b).unsafe_to_u64 &* 10931_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i64
+  q11 = (((d).unsafe_to_u64 &* 12713_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u64
+  q12 = (((c).unsafe_to_u64 &* 11969_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u64
+  q13 = (((b).unsafe_to_u64 &* 14765_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u64
+  q14 = (((a).unsafe_to_u64 &* 437_u64) ^ 0x80000000_u64).unsafe_to_i16
+  q15 = (((d).unsafe_to_u64 &* 8467_u64) ^ 0x80000000_u64).unsafe_to_i16
+  q16 = (((c).unsafe_to_u64 &* 16277_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i16
+  q17 = (((d).unsafe_to_u64 &* 1819_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i16
+  q18 = (((d).unsafe_to_u64 &* 3263_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_u8
+  q19 = (((d).unsafe_to_u64 &* 7757_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u8
+  q20 = (((b).unsafe_to_u64 &* 9199_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u8
+  q21 = (((b).unsafe_to_u64 &* 13667_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i8
+  q22 = (((a).unsafe_to_u64 &* 319_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i8
+  q23 = (((b).unsafe_to_u64 &* 11415_u64) ^ 0x80000000_u64).unsafe_to_i8
+  q24 = (((a).unsafe_to_u64 &* 11601_u64) ^ 0x80000000_u64).unsafe_to_i8
+  acc = 0_i64
+  i = 0
+  while i < 9
+    q13 = q11 &* q13
+    q19 = q18 == q19 ? q19 &+ 1_u8 : q19
+    q1 = q1 | q0
+    q16 = q14 &- q16
+    q3 = q7 & q3
+    q2 = q2 == q2 ? q2 &+ 1_i32 : q2
+    q13 = q13 | q13
+    q12 = q12 | q11
+    q12 = q13 | q11
+    q5 = q4 ^ q3
+    q7 = q6 &* q3
+    q13 = q12 < q11 ? q12 : q11
+    q18 = q20 | q20
+    q16 = q14 &+ q16
+    q19 = q18 ^ q18
+    q17 = q15 ^ q15
+    q2 = q0 &+ q0
+    q20 = q19 < q19 ? q19 : q19
+    q9 = q8 &+ q10
+    q4 = q3 &* q6
+    q22 = q22 &+ q22
+    q15 = q15 &+ q15
+    q8 = q10 & q9
+    acc = acc &* 31_i64 &+ noise(acc &+ i.to_i64)
+    q9 = q9 &+ q10
+    q24 = q24 | q23
+    q0 = q0 & q1
+    q1 = q1 ^ q0
+    q12 = q12 & q12
+    q2 = q2 &+ q2
+    q20 = q20 | q20
+    q2 = q2 &+ q1
+    q11 = q11 &+ q11
+    q22 = q22 | q24
+    q18 = q18 &- q18
+    q11 = q11 &+ q11
+    i += 1
+  end
+  acc = acc &* 31_i64 &+ q0.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q1.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q2.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q3.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q4.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q5.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q6.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q7.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q8
+  acc = acc &* 31_i64 &+ q9
+  acc = acc &* 31_i64 &+ q10
+  acc = acc &* 31_i64 &+ q11.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q12.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q13.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q14.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q15.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q16.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q17.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q18.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q19.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q20.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q21.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q22.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q23.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q24.unsafe_to_i64
+  acc
+end
+
+def pr5(a : Int64, b : UInt32, c : Int32, d : UInt64) : Int64
+  q0 = (((b).unsafe_to_u64 &* 12329_u64) ^ 0x80000000_u64).unsafe_to_i32
+  q1 = (((d).unsafe_to_u64 &* 19813_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i32
+  q2 = (((a).unsafe_to_u64 &* 3051_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i32
+  q3 = (((b).unsafe_to_u64 &* 11061_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i32
+  q4 = (((c).unsafe_to_u64 &* 16617_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u32
+  q5 = (((b).unsafe_to_u64 &* 2867_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u32
+  q6 = (((b).unsafe_to_u64 &* 5895_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u32
+  q7 = (((d).unsafe_to_u64 &* 8945_u64) ^ 0x80000000_u64).unsafe_to_u32
+  q8 = (((d).unsafe_to_u64 &* 1667_u64) ^ 0x80000000_u64).unsafe_to_u32
+  q9 = (((a).unsafe_to_u64 &* 2717_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i64
+  q10 = (((b).unsafe_to_u64 &* 16495_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i64
+  q11 = (((b).unsafe_to_u64 &* 8867_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i64
+  q12 = (((c).unsafe_to_u64 &* 17801_u64) ^ 0x80000000_u64).unsafe_to_i64
+  q13 = (((d).unsafe_to_u64 &* 13149_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i64
+  q14 = (((d).unsafe_to_u64 &* 9097_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u64
+  q15 = (((d).unsafe_to_u64 &* 2515_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u64
+  q16 = (((b).unsafe_to_u64 &* 8695_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u64
+  q17 = (((c).unsafe_to_u64 &* 12173_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u64
+  q18 = (((c).unsafe_to_u64 &* 10437_u64) ^ 0x80000000_u64).unsafe_to_i16
+  q19 = (((d).unsafe_to_u64 &* 14667_u64) ^ 0xFEDCBA9876543210_u64).unsafe_to_i16
+  q20 = (((a).unsafe_to_u64 &* 19979_u64) ^ 0x80000000_u64).unsafe_to_i16
+  q21 = (((b).unsafe_to_u64 &* 19517_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_i16
+  q22 = (((d).unsafe_to_u64 &* 101_u64) ^ 0x80000000_u64).unsafe_to_i16
+  q23 = (((c).unsafe_to_u64 &* 1055_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_u8
+  q24 = (((d).unsafe_to_u64 &* 1965_u64) ^ 0xFFFFFFFF00000001_u64).unsafe_to_u8
+  q25 = (((a).unsafe_to_u64 &* 3947_u64) ^ 0x80000000_u64).unsafe_to_u8
+  q26 = (((c).unsafe_to_u64 &* 12205_u64) ^ 0x80000000_u64).unsafe_to_u8
+  q27 = (((c).unsafe_to_u64 &* 5701_u64) ^ 0x80000000_u64).unsafe_to_i8
+  q28 = (((a).unsafe_to_u64 &* 17769_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i8
+  q29 = (((a).unsafe_to_u64 &* 11753_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i8
+  q30 = (((b).unsafe_to_u64 &* 12147_u64) ^ 0x0123456789ABCDEF_u64).unsafe_to_i8
+  acc = 0_i64
+  i = 0
+  while i < 5
+    q7 = q8 ^ q4
+    q25 = q25 &* q26
+    q26 = q23 ^ q23
+    q22 = q18 | q22
+    q11 = q11 == q9 ? q11 &+ 1_i64 : q9
+    q24 = q24 == q23 ? q24 &+ 1_u8 : q23
+    q24 = q26 &- q26
+    q22 = q20 | q18
+    q8 = q7 &+ q4
+    q20 = q22 | q22
+    q17 = q14 | q15
+    q10 = q10 ^ q12
+    q23 = q24 < q24 ? q24 : q24
+    q28 = q28 &- q28
+    acc = acc &* 31_i64 &+ noise(acc &+ i.to_i64)
+    q16 = q16 | q16
+    q26 = q26 ^ q25
+    q21 = q21 ^ q20
+    q17 = q17 &- q15
+    q22 = q22 ^ q18
+    q11 = q11 & q13
+    q4 = q4 &- q4
+    q6 = q6 ^ q7
+    q4 = q4 & q4
+    i += 1
+  end
+  acc = acc &* 31_i64 &+ q0.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q1.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q2.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q3.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q4.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q5.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q6.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q7.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q8.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q9
+  acc = acc &* 31_i64 &+ q10
+  acc = acc &* 31_i64 &+ q11
+  acc = acc &* 31_i64 &+ q12
+  acc = acc &* 31_i64 &+ q13
+  acc = acc &* 31_i64 &+ q14.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q15.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q16.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q17.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q18.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q19.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q20.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q21.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q22.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q23.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q24.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q25.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q26.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q27.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q28.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q29.unsafe_to_i64
+  acc = acc &* 31_i64 &+ q30.unsafe_to_i64
+  acc
+end
+
+puts "pr0 #{pr0(0x123456789ABCDEF0_i64, 4000000000_u32, -5, 0xFEDCBA9876543210_u64)}"
+puts "pr0 #{pr0(-1_i64, 0_u32, 2147483647, 1_u64)}"
+puts "pr0 #{pr0(0_i64, 4294967295_u32, -2147483648, 18446744073709551615_u64)}"
+puts "pr0 #{pr0(9223372036854775807_i64, 65535_u32, 255, 9223372036854775808_u64)}"
+puts "pr1 #{pr1(0x123456789ABCDEF0_i64, 4000000000_u32, -5, 0xFEDCBA9876543210_u64)}"
+puts "pr1 #{pr1(-1_i64, 0_u32, 2147483647, 1_u64)}"
+puts "pr1 #{pr1(0_i64, 4294967295_u32, -2147483648, 18446744073709551615_u64)}"
+puts "pr1 #{pr1(9223372036854775807_i64, 65535_u32, 255, 9223372036854775808_u64)}"
+puts "pr2 #{pr2(0x123456789ABCDEF0_i64, 4000000000_u32, -5, 0xFEDCBA9876543210_u64)}"
+puts "pr2 #{pr2(-1_i64, 0_u32, 2147483647, 1_u64)}"
+puts "pr2 #{pr2(0_i64, 4294967295_u32, -2147483648, 18446744073709551615_u64)}"
+puts "pr2 #{pr2(9223372036854775807_i64, 65535_u32, 255, 9223372036854775808_u64)}"
+puts "pr3 #{pr3(0x123456789ABCDEF0_i64, 4000000000_u32, -5, 0xFEDCBA9876543210_u64)}"
+puts "pr3 #{pr3(-1_i64, 0_u32, 2147483647, 1_u64)}"
+puts "pr3 #{pr3(0_i64, 4294967295_u32, -2147483648, 18446744073709551615_u64)}"
+puts "pr3 #{pr3(9223372036854775807_i64, 65535_u32, 255, 9223372036854775808_u64)}"
+puts "pr4 #{pr4(0x123456789ABCDEF0_i64, 4000000000_u32, -5, 0xFEDCBA9876543210_u64)}"
+puts "pr4 #{pr4(-1_i64, 0_u32, 2147483647, 1_u64)}"
+puts "pr4 #{pr4(0_i64, 4294967295_u32, -2147483648, 18446744073709551615_u64)}"
+puts "pr4 #{pr4(9223372036854775807_i64, 65535_u32, 255, 9223372036854775808_u64)}"
+puts "pr5 #{pr5(0x123456789ABCDEF0_i64, 4000000000_u32, -5, 0xFEDCBA9876543210_u64)}"
+puts "pr5 #{pr5(-1_i64, 0_u32, 2147483647, 1_u64)}"
+puts "pr5 #{pr5(0_i64, 4294967295_u32, -2147483648, 18446744073709551615_u64)}"
+puts "pr5 #{pr5(9223372036854775807_i64, 65535_u32, 255, 9223372036854775808_u64)}"

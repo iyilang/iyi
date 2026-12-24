@@ -2,7 +2,7 @@ module compiler/macros/methods
 
 import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
-import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, Visibility, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, Primitive, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Unless, Until, Var, While, StringBuilder}
+import compiler/syntax/ast::{ASTNode, Annotation, Arg, ArrayLiteral, Assign, Block, Visibility, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, Generic, Global, HashLiteral, If, ImplicitObj, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Yield, Not, NumberLiteral, OpAssign, Or, Path, Primitive, RangeLiteral, RegexLiteral, RegexOptions, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Union, Unless, Until, Var, While, StringBuilder}
 import compiler/syntax/token::{NumberKind}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
@@ -10,6 +10,7 @@ import compiler/platform/flags::{PlatformFlags}
 import compiler/macros/ast::{MacroId, MetaMacroVar, TypeNode}
 import compiler/macros/answers::{MacroAnswers}
 import compiler/macros/confinement::{MacroConfinement}
+import compiler/macros/numbers::{MacroNumbers}
 import compiler/macros/type_facts::{LoadOrder, MacroInstanceVarFact, MacroTypeFacts}
 import std/file::{File}
 import std/text
@@ -180,6 +181,9 @@ pub class MacroMethods
       node.as(CharLiteral).value.to_s
     elsif node.is_a?(Var)
       node.as(Var).name
+    elsif node.is_a?(TypeNode) && node.as(TypeNode).name == "<Program>"
+      # Hosted TypeNode#to_macro_id is `type.devirtualize.to_s`, which spells the program `main` (`to_s(io)`, what `stringify` prints, spells it `<Program>`).
+      "main"
     else
       sb = StringBuilder.new
       node.to_s(sb)
@@ -325,7 +329,7 @@ pub class MacroMethods
     elsif a.is_a?(StringLiteral) && b.is_a?(StringLiteral)
       a.as(StringLiteral).value == b.as(StringLiteral).value
     elsif a.is_a?(NumberLiteral) && b.is_a?(NumberLiteral)
-      a.as(NumberLiteral).value == b.as(NumberLiteral).value
+      a.as(NumberLiteral) == b.as(NumberLiteral)
     elsif a.is_a?(BoolLiteral) && b.is_a?(BoolLiteral)
       a.as(BoolLiteral).value == b.as(BoolLiteral).value
     elsif a.is_a?(NilLiteral) && b.is_a?(NilLiteral)
@@ -870,6 +874,22 @@ pub class MacroMethods
         end
         return nil
       end
+      # Hosted TypeNode#type_vars (methods.cr:2416, 2602-2632): the type arguments of a generic instance as type nodes,
+      # `[] of ::NoReturn` for a type with none.
+      if method == "type_vars"
+        return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+        if (known = tn.facts) && (members = known.type_var_members)
+          nodes = [] of ASTNode
+          members.each do |member|
+            node = TypeNode.new(member.name, member.type_args, member.sized)
+            node.facts = member.facts
+            node.member_facts = member.member_facts
+            nodes << node
+          end
+          return node_list(nodes)
+        end
+        return nil
+      end
       # Hosted TypeNode#annotation (methods.cr:2453-2456, fetch_annotation 3907-3921): the last annotation of
       # the argument's annotation type the type carries, nil when it carries none. An argument that is not
       # an annotation type the caller keyed is left unanswered, so the site is refused by name.
@@ -992,6 +1012,8 @@ pub class MacroMethods
           end
         end
         name = rec.as(TypeNode).name
+        # The program is `<Program>` printed to an IO and `main` as a name (Program#to_s, and the name its type carries).
+        name = "main" if name == "<Program>"
         unless generic_args
           if known = tn.facts
             if bare = known.bare_name
@@ -1040,6 +1062,25 @@ pub class MacroMethods
           tn.to_s(shown)
           refuse("undefined method '[]' for TypeNode of type #{shown.to_s} (must be a tuple or named tuple type)")
           return nil
+        end
+        # Hosted TypeNode#[] on a named tuple (methods.cr:2486-2501): the entry named by a symbol or an identifier is its type;
+        # any other key, and a name that is no entry, is nil.
+        if tn.name.starts_with?("NamedTuple(")
+          return NilLiteral.new unless args.size == 1
+          written = args[0]
+          key : String? = nil
+          key = written.as(SymbolLiteral).value if written.is_a?(SymbolLiteral)
+          key = written.as(MacroId).value if written.is_a?(MacroId)
+          return NilLiteral.new if key.nil?
+          tn.type_args.each_with_index do |entry, i|
+            separator = entry.index(":")
+            return refuse("TypeNode#[] on #{tn.name}: the port reads no key printed as #{entry}") if separator.nil? || entry.starts_with?("\"")
+            next unless entry[0, separator.as(Int32)] == key.as(String)
+            member = TypeNode.new(entry[separator.as(Int32) + 1, entry.bytesize - separator.as(Int32) - 1].lstrip)
+            member.facts = tn.member_facts[i]?
+            return member
+          end
+          return NilLiteral.new
         end
         if args.size == 1 && args[0].is_a?(NumberLiteral)
           idx = eval_int(args[0]).to_i32
@@ -1186,32 +1227,12 @@ pub class MacroMethods
     end
 
     if rec.is_a?(NumberLiteral)
-      num = rec.as(NumberLiteral)
-      val = eval_int(num)
-      other_val = args.size > 0 ? eval_int(args[0]) : 0_i64
-      case method
-      when "+"
-        return NumberLiteral.new((val + other_val).to_s, num.kind)
-      when "-"
-        return NumberLiteral.new((val - other_val).to_s, num.kind)
-      when "*"
-        return NumberLiteral.new((val * other_val).to_s, num.kind)
-      when "/"
-        res = other_val != 0_i64 ? (val // other_val) : 0_i64
-        return NumberLiteral.new(res.to_s, num.kind)
-      when "%"
-        res = other_val != 0_i64 ? (val % other_val) : 0_i64
-        return NumberLiteral.new(res.to_s, num.kind)
-      when "<"
-        return BoolLiteral.new(val < other_val)
-      when "<="
-        return BoolLiteral.new(val <= other_val)
-      when ">"
-        return BoolLiteral.new(val > other_val)
-      when ">="
-        return BoolLiteral.new(val >= other_val)
-      end
-      return nil
+      number = rec.as(NumberLiteral)
+      arity = MacroNumbers.arity(method)
+      return nil if arity.nil? || !plain_args?("NumberLiteral", method, args, named_args, block, arity[0], arity[1])
+      other = args.empty? ? nil : args[0]
+      answer = MacroNumbers.interpret(number, method, other, node_text(number), other ? node_text(other) : "")
+      return answer.is_a?(String) ? refuse(answer) : answer
     end
 
     if rec.is_a?(HashLiteral)
@@ -1238,6 +1259,21 @@ pub class MacroMethods
           end
           return NilLiteral.new
         end
+      when "[]="
+        # Hosted HashLiteral#[]= (methods.cr:1360-1370): the entry of an equal key is replaced, else one is added to the
+        # literal itself, which is what a macro variable holding it sees; the value is answered.
+        return nil unless plain_args?("HashLiteral", method, args, named_args, block, 2, 2)
+        entry = HashLiteral::Entry.new(args[0], args[1])
+        i = 0
+        while i < hash.entries.size
+          if ast_equal?(hash.entries[i].key, args[0])
+            hash.entries[i] = entry
+            return args[1]
+          end
+          i = i + 1
+        end
+        hash.entries << entry
+        return args[1]
       end
       return nil
     end
@@ -1407,6 +1443,26 @@ pub class MacroMethods
           end
           return NilLiteral.new
         end
+      when "[]="
+        # Hosted NamedTupleLiteral#[]= (methods.cr:1521-1538): the key is a symbol, an identifier or a string; the
+        # entry of that key is replaced, else one is added to the literal itself; the value is answered.
+        return nil unless plain_args?("NamedTupleLiteral", method, args, named_args, block, 2, 2)
+        key_node = args[0]
+        unless key_node.is_a?(SymbolLiteral) || key_node.is_a?(MacroId) || key_node.is_a?(StringLiteral)
+          return refuse("expected 'NamedTupleLiteral#[]=' first argument to be a SymbolLiteral or MacroId, not #{node_class_name(key_node)}")
+        end
+        k = to_macro_id(key_node)
+        entry = NamedTupleLiteral::Entry.new(k, args[1])
+        i = 0
+        while i < nt.entries.size
+          if nt.entries[i].key == k
+            nt.entries[i] = entry
+            return args[1]
+          end
+          i = i + 1
+        end
+        nt.entries << entry
+        return args[1]
       when "has_key?"
         if args.size == 1
           k = to_macro_id(args[0])
@@ -1422,6 +1478,63 @@ pub class MacroMethods
         else
           return BoolLiteral.new(false)
         end
+      end
+      return nil
+    end
+
+    # Hosted methods.cr Path#interpret, Generic#interpret and Union#interpret: what a type written in a macro's argument says
+    # about itself (`resolve` is the interpreter's, which holds the program's lookup).
+    if rec.is_a?(Path)
+      path_node = rec.as(Path)
+      case method
+      when "names"
+        return nil unless plain_args?("Path", method, args, named_args, block, 0, 0)
+        names = [] of ASTNode
+        path_node.names.each { |name| names << MacroId.new(name) }
+        return ArrayLiteral.new(names)
+      when "global?"
+        return nil unless plain_args?("Path", method, args, named_args, block, 0, 0)
+        return BoolLiteral.new(path_node.global)
+      when "types"
+        return nil unless plain_args?("Path", method, args, named_args, block, 0, 0)
+        return ArrayLiteral.new([rec] of ASTNode)
+      end
+      return nil
+    end
+
+    if rec.is_a?(Generic)
+      generic_node = rec.as(Generic)
+      case method
+      when "name"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        return generic_node.name
+      when "type_vars"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        vars = [] of ASTNode
+        generic_node.type_vars.each { |var| vars << var }
+        return ArrayLiteral.new(vars)
+      when "named_args"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        if written = generic_node.named_args
+          entries = [] of NamedTupleLiteral::Entry
+          written.each { |arg| entries << NamedTupleLiteral::Entry.new(arg.name, arg.value) }
+          return NamedTupleLiteral.new(entries)
+        end
+        return NilLiteral.new
+      when "types"
+        return nil unless plain_args?("Generic", method, args, named_args, block, 0, 0)
+        return ArrayLiteral.new([rec] of ASTNode)
+      end
+      return nil
+    end
+
+    if rec.is_a?(Union)
+      case method
+      when "types"
+        return nil unless plain_args?("Union", method, args, named_args, block, 0, 0)
+        members = [] of ASTNode
+        rec.as(Union).types.each { |member| members << member }
+        return ArrayLiteral.new(members)
       end
       return nil
     end

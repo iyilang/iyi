@@ -1,16 +1,12 @@
-# A proc literal whose parameter is a struct above 128 bytes, which the port's lowering refuses by name in the def that holds
-# it (hosted builds it). The refusal table attributes it to the def being emitted (pipeline_inner), not to the def that called it.
-struct PipelineBig
-  def initialize(@a : Int64, @b : Int64, @c : Int64, @d : Int64, @e : Int64, @f : Int64, @g : Int64, @h : Int64, @i : Int64, @j : Int64, @k : Int64, @l : Int64, @m : Int64, @n : Int64, @o : Int64, @p : Int64, @q : Int64)
-  end
-
-  def a
-    @a
-  end
+# An LLVM intrinsic bound with variadic arguments, which no intrinsic takes: the port's lowering refuses the call by name in the
+# def that holds it (hosted fails on it). The refusal table attributes it to the def being emitted (pipeline_inner), not to the
+# def that called it.
+lib LibPipelineIntrinsic
+  fun trap = "llvm.trap"(x : Int32, ...)
 end
 
 def pipeline_inner
-  pr = ->(b : PipelineBig) { b.a }
+  LibPipelineIntrinsic.trap(1, 2)
   1
 end
 

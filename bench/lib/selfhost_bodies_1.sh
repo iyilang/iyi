@@ -807,7 +807,7 @@ strict_typing_at_expected() {
 strict_fixture="$REPO/bench/fixtures/sem_bodies_virtual_metaclass.iyi"
 body_prove prove_mutation "virtual metaclass calls dispatch to concrete metaclasses" "$MAIN_VISITOR" \
   "    if receiver.is_a?(VirtualMetaclassType)" \
-  "    if false" -- strict_typing_at_expected "^undefined method 'new' for VirtualCopy\.class \(compile-time type is VirtualCopy\+\.class\)$" \
+  "    if false" -- strict_typing_at_expected "^no overload matches 'VirtualCopy\.new'$" \
   '^bodies: refused at .*sem_bodies_virtual_metaclass\.iyi:3:5 in VirtualCopy\+#dup$' || status=1
 body_prove prove_mutation "an untyped unreachable tail does not erase returns" "$MAIN_VISITOR" \
   "      last_type = @program.no_return_type if dead_here && last_type.nil?" \
@@ -941,10 +941,10 @@ body_prove prove_mutation "an instance of a generic made with a class named like
   $'    type.full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
 body_prove prove_mutation "replacing a type parameter by a class of the same name is a replacement, not no change" "$REPO/src/compiler/types/types.iyi" \
   $'      return inst if replaced.object_id == element.object_id' \
-  $'      return inst if replaced == element' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+  $'      return inst if replaced.full_name == element.full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
 body_prove prove_mutation "a list of type arguments replaced by classes named like the parameters is a replacement" "$REPO/src/compiler/types/types.iyi" \
   $'      return false unless a[i].object_id == b[i].object_id' \
-  $'      return false unless a[i] == b[i]' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+  $'      return false unless a[i].full_name == b[i].full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
 body_prove prove_mutation "a module member of a union receiver is looked up over its includers" "$MAIN_VISITOR" \
   $'        if TypeIndirection.includer_dispatch?(member)\n          includers = TypeIndirection.includers_value_type(member)' \
   $'        if false && TypeIndirection.includer_dispatch?(member)\n          includers = TypeIndirection.includers_value_type(member)' -- dead_untyped_literals_at_expected bodies_module_union || status=1
@@ -1159,7 +1159,7 @@ body_prove prove_mutation "a narrowed-out block a callee yields from its own blo
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \
-  "    false" -- strict_typing_at_expected "^undefined method 'new' for BodiesDigestReachHelper::DigestBase\.class \(compile-time type is BodiesDigestReachHelper::DigestBase\+\.class\)$" \
+  "    false" -- strict_typing_at_expected "^no overload matches 'BodiesDigestReachHelper::ConcreteDigest\.new'$" \
   '^bodies: refused at .*bodies_digest_reach_helper\.iyi:8:12 in BodiesDigestReachHelper::DigestBase\+#dup$' || status=1
 # A union restriction of one hierarchy's classes resolves to a virtual type, whose name (with its +) the hosted
 # definition probe cannot parse: hosted leaves the def to its callers. Probed with the virtual value, which the union
@@ -1471,7 +1471,7 @@ prove_mutation "a Ty+ argument a union restriction takes in part is no argument-
   '          whole = true' -- call_refusal_mutant_at_expected \
   bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
 prove_mutation "an argument-type mismatch names the argument's virtual type" "$MAIN_VISITOR" \
-  '      actual_type_str = e_actual[e_key.index { |key| key == found_key }.as(Int32)].devirtualize.to_s' \
+  '      actual_type_str = shown_name(e_actual[e_key.index { |key| key == found_key }.as(Int32)].devirtualize)' \
   '      actual_type_str = e_actual[e_key.index { |key| key == found_key }.as(Int32)].full_name' -- call_refusal_mutant_at_expected \
   bodies_call_partial_union "$CALL_PARTIAL_LINE" || status=1
 prove_mutation "several expected types are joined with or alone" "$MAIN_VISITOR" \

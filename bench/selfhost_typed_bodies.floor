@@ -127,7 +127,7 @@ sem_bodies_unit_scope_inferred.iyi	bare	10	10	2	2
 # Reshaped to the emptied-branch local (CALLS_PARITY item 9): entry 15/17, body 12/32 measured —
 # the port refuses the compute bodies (untyped `fresh`), hosted types them. Tracked as a known
 # loud gap in src/compiler/lower/NEEDS.md ("Typed-bodies body mode"); not a silent fall.
-sem_bodies_untyped_call_argument.iyi	prelude	17	15	32	12
+sem_bodies_untyped_call_argument.iyi	prelude	24	24	46	46
 sem_bodies_virtual_late_subclass.iyi	prelude	78	78	141	56
 sem_bodies_virtual_lookup.iyi	bare	27	27	21	21
 sem_bodies_virtual_metaclass.iyi	prelude	11	11	10	10

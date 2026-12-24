@@ -103,6 +103,8 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).
         rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
+        # A lib's \`type H = Void*\` delegates its defs and parents to the type it names (hosted TypeDefType).
+        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf
           @type_filters = nil
@@ -167,6 +169,8 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).
         rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
+        # A lib's \`type H = Void*\` delegates its defs and parents to the type it names (hosted TypeDefType).
+        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf
           @type_filters = nil
@@ -284,7 +288,7 @@ body_prove prove_mutation "written ensure is refused under the prelude" "$MAIN_V
 # The return targets its instantiated def (hosted main_visitor.cr 2096).
 ensure_targets_check() {
   "$IYI" build -o "$WORK_NATIVE/ensure_targets$EXE" "$REPO_NATIVE/bench/selfhost_ensure_targets.iyi" > "$WORK/ensure_targets_build.log" 2>&1 || { body_build_failed "$WORK/ensure_targets_build.log"; return 2; }
-  body_assertion_probe 'selfhost_ensure_targets\.iyi:(17|99|114|130|131)' \
+  body_assertion_probe 'selfhost_ensure_targets\.iyi:(17|99|114|128|132|133)' \
     'return targets a different def|return targets: .*|jump targets: .*|captured block target: .*|captured next targets another def' "$WORK/ensure_targets$EXE"
 }
 echo "== 4d. Return target identity"
@@ -327,8 +331,8 @@ macro_bindings_at_floor() {
   [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "a macro site in a def body does not see the receiver's type parameters" "$MAIN_VISITOR" \
-  "    MacroBindings.of(@scope, free)" \
-  "    MacroBindings.of(nil, free)" -- macro_bindings_at_floor || status=1
+  "    MacroBindings.of(@scope, free, written)" \
+  "    MacroBindings.of(nil, free, written)" -- macro_bindings_at_floor || status=1
 body_prove prove_mutation_all "a macro site in a def body does not see the def's free variables" "$MAIN_VISITOR" \
   "@def_free_types[target_def] = free_types unless free_types.empty?" \
   "        nil" -- macro_bindings_at_floor || status=1
@@ -435,10 +439,10 @@ free_types_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "a callee's free types are unavailable to body and return lookup" "$MAIN_VISITOR" \
-  "    if cd = @current_def
+  "    if cd = (@current_def || @literal_enclosing)
       free = @def_free_types[cd]?
     end" \
-  "    if cd = @current_def
+  "    if cd = (@current_def || @literal_enclosing)
       free = nil
     end" -- free_types_at_floor || status=1
 block_free_output_at_floor() {

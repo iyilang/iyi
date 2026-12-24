@@ -1,9 +1,10 @@
 module compiler/types/lookup
 
+import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NumberLiteral, Path, ProcNotation, Self, Splat, TypeOf, Underscore, Union}
 import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeParameterType}
 import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported}
-import compiler/types/types::{NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
+import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/instances::{TypeInstances}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/unification::{TypeUnification}
@@ -131,9 +132,10 @@ pub class TypeLookup
     curr : Type? = nil
     if path.global
       root = program
-      curr = program.lookup_global_first(path.names[0], scope)
+      curr = program.lookup_global_first(path.names[0], scope, true, path)
     else
-      curr = find_first(root, path.names[0])
+      curr = find_first(root, path.names[0], path.location)
+      curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?
     end
     i = 1
     while i < path.names.size
@@ -159,13 +161,22 @@ pub class TypeLookup
   # types, (the scope itself only) its own name, its ancestors, and the names its imports supply. A file's imports live
   # in the scope that wrote them, the program or the unit module the file's header made, so the first of those the
   # walk reaches answers for them (path_lookup.cr:118-176).
-  def find_first(root : ModuleType, name : String) : Type?
+  def find_first(root : ModuleType, name : String, location : Location? = nil) : Type?
     scope : ModuleType? = root
     own = true
     imports_open = true
+    walled : Type? = nil
     while scope
       hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit
-      found = find_item(scope, name, own)
+      # A type of a unit module the file that wrote the path does not reach is no name in scope: the walk goes on outward,
+      # and the walled type is the answer only when nothing else is found (hosted path_lookup.cr `iyi_walled_unit?`).
+      found = scope.lookup_type(name)
+      if found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type))
+        walled = found
+        found = find_item_beyond_own(scope, name, own)
+      elsif found.nil?
+        found = find_item_beyond_own(scope, name, own)
+      end
       if found
         found = program.imported_over_shell(found, name) if own || (hosts && imports_open)
       elsif hosts && imports_open
@@ -179,7 +190,8 @@ pub class TypeLookup
       own = false
       scope = scope.namespace
     end
-    nil
+    return nil if walled.nil?
+    program.headerless_import_past_wall(name) || walled
   end
 
   # One item of *scope*: its own types, then (for the first item) its own name,
@@ -189,6 +201,11 @@ pub class TypeLookup
     if found = scope.lookup_type(name)
       return found
     end
+    find_item_beyond_own(scope, name, lookup_self)
+  end
+
+  # `find_item` past the scope's own types: its own name, then its parents.
+  def find_item_beyond_own(scope : ModuleType, name : String, lookup_self : Bool) : Type?
     if lookup_self && !scope.is_a?(SemanticProgram) && scope.name == name
       return scope
     end
@@ -248,14 +265,28 @@ pub class TypeLookup
     if known = alias_type.aliased_type
       return known
     end
+    resolved = alias_value(alias_type)
+    return resolved if resolved.is_a?(LookupError)
+    alias_type.aliased_type = resolved.as(Type)
+    resolved.as(Type)
+  end
+
+  # What an alias value names, looked up from the alias's scope with the imports of the file that wrote it (hosted
+  # types.cr:3209-3214 reads the path in the alias's own scope): `Bytes` of `alias V = String | Bytes | Array(V)`
+  # is the one the file imported, wherever the alias is met from (the instance `Array(V)` of a recursive alias,
+  # which stays an alias, is restricted from inside Array's own scope).
+  def alias_value(alias_type : AliasType) : Type | LookupError
     scope : ModuleType = program
     if ns = alias_type.namespace
       scope = ns
     end
+    saved = program.current_imports
+    if imports = program.written_imports(alias_type.value)
+      program.current_imports = imports
+    end
     resolved = lookup(scope, alias_type.value)
-    return resolved if resolved.is_a?(LookupError)
-    alias_type.aliased_type = resolved.as(Type)
-    resolved.as(Type)
+    program.current_imports = saved
+    resolved
   end
 
   # ---- unions, metaclasses, procs, self ----
@@ -280,7 +311,15 @@ pub class TypeLookup
     base = lookup(scope, node.name)
     return base if base.is_a?(LookupError)
     base_type = base.as(Type)
-    meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(base_type))
+    meta : Type? = nil
+    if base_type.is_a?(GenericClassInstanceType)
+      # Hosted GenericClassInstanceType#metaclass: `Array(Int32).class` written as a restriction.
+      meta = base_type.as(GenericClassInstanceType).metaclass
+    elsif base_type.is_a?(GenericModuleInstanceType)
+      meta = base_type.as(GenericModuleInstanceType).metaclass
+    else
+      meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(base_type))
+    end
     if meta.nil?
       return LookupError.new("#{base_type.full_name} doesn't have a metaclass")
     end

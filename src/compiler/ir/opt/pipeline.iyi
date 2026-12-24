@@ -13,12 +13,16 @@ import compiler/ir/opt/sroa::{run_sroa}
 import compiler/ir/opt/deadfn::{run_deadfn}
 import compiler/ir/opt/cse::{run_cse, marking_contained?}
 import compiler/ir/opt/prove::{run_prove}
+import compiler/ir/opt/ifconv::{run_ifconv}
 import compiler/ir/opt/licm::{run_licm}
 import compiler/ir/opt/switch::{run_switch}
+import compiler/ir/opt/idiom::{run_idiom}
 import compiler/ir/opt/layout::{run_layout}
+import compiler/ir/opt/stack_share::{run_stack_share}
 import compiler/ir/opt/escape::{run_escape, EscapeInfo, partitioned_heap?}
 import compiler/ir/opt/barrier::{run_barrier, run_stack_barrier, run_barrier_checked, run_stack_barrier_checked}
 import std/time::{Time}
+import compiler/collector_growth::{pace_collector}
 
 pub enum PassId
   CfgSimplify
@@ -30,12 +34,15 @@ pub enum PassId
   DeadFn
   Cse
   Prove
+  IfConv
   Licm
   Layout
   Escape
   Barrier
   BarrierStack
   Switch
+  StackShare
+  Idiom
 end
 
 pub enum OptTier
@@ -67,12 +74,15 @@ pub def pass_name(id : PassId) : String
   when PassId::DeadFn       then "deadfn"
   when PassId::Cse          then "cse"
   when PassId::Prove        then "prove"
+  when PassId::IfConv       then "ifconv"
   when PassId::Licm         then "licm"
   when PassId::Layout       then "layout"
   when PassId::Escape       then "escape"
   when PassId::Barrier      then "barrier"
   when PassId::BarrierStack then "barrier-stack"
   when PassId::Switch       then "switch"
+  when PassId::StackShare   then "stack-share"
+  when PassId::Idiom        then "idiom"
   else
     raise "BUG: unknown IR pass"
   end
@@ -89,12 +99,15 @@ pub def pass_named(name : String) : PassId?
   when "deadfn"        then PassId::DeadFn
   when "cse"           then PassId::Cse
   when "prove"         then PassId::Prove
+  when "ifconv"        then PassId::IfConv
   when "licm"          then PassId::Licm
   when "layout"        then PassId::Layout
   when "escape"        then PassId::Escape
   when "barrier"       then PassId::Barrier
   when "barrier-stack" then PassId::BarrierStack
   when "switch"        then PassId::Switch
+  when "stack-share"   then PassId::StackShare
+  when "idiom"         then PassId::Idiom
   else
     nil
   end
@@ -108,8 +121,8 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
-            PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch,
-            PassId::Licm, PassId::Cse, PassId::Barrier, PassId::Layout, PassId::DeadFn]
+            PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom,
+            PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Barrier, PassId::Layout, PassId::StackShare, PassId::DeadFn]
   end
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
 end
@@ -129,12 +142,15 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::DeadFn       then run_deadfn(mod)
   when PassId::Cse          then run_cse(mod, fn, marking_contained?(mod))
   when PassId::Prove        then run_prove(mod, fn)
+  when PassId::IfConv       then run_ifconv(mod, fn)
   when PassId::Licm         then run_licm(mod, fn)
   when PassId::Layout       then run_layout(mod, fn)
   when PassId::Escape       then run_escape(mod, fn)
   when PassId::Barrier      then run_barrier(mod, fn)
   when PassId::BarrierStack then run_stack_barrier(mod, fn)
   when PassId::Switch       then run_switch(mod, fn)
+  when PassId::StackShare   then run_stack_share(mod, fn)
+  when PassId::Idiom        then run_idiom(mod, fn)
   else
     raise "BUG: unknown IR pass"
   end
@@ -242,9 +258,11 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
     f = 0
     while f < functions.size
       fn = functions[f]
+      pace_collector
       unless fn.declaration?
         k = begin_at
         gate_changed = false
+        barrier_changed = false
         group_changed = false
         start_used = 0
         start_size = 0
@@ -253,7 +271,8 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
           start_size = instruction_count(fn)
         end
         while k < end_at
-          break if k > begin_at && selective_escape && !gate_changed
+          # The barrier pass runs after every escape pass; the cleanup after it runs when either rewrote the function.
+          break if k > begin_at + 1 && selective_escape && !gate_changed && !barrier_changed # barrier-gate
           if clock = timings
             started = Time.monotonic
             changed = run_scheduled_pass(mod, fn, passes[k], graph, budget, escape, partitioned, contained)
@@ -263,6 +282,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
           end
           group_changed = true if changed
           gate_changed = changed if k == begin_at && selective_escape
+          barrier_changed = changed if k == begin_at + 1 && selective_escape
           if changed && options.verify_each
             errors = verify_function(mod, fn)
             unless errors.empty?

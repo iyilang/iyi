@@ -283,11 +283,9 @@ else
 fi
 prove_mutation "an aggregate dispatch result uses a value phi" "$REPO/src/compiler/lower/call.iyi" \
   '  phi_type = passed_by_value?(ret) ? low.module.types.ptr(0) : low.typer.llvm_type(ret) if phi_wants' '  phi_type = low.typer.llvm_type(ret) if phi_wants' -- lower_calls_check || status=1
-prove_mutation "a typed block declaration is refused" "$REPO/src/compiler/lower/call.iyi" \
-  '  block.body.accept(collector)' '  block.body.accept(collector)
-  if collector.declared
-    pending_visit_node("typed block declaration")
-  end' -- lower_calls_check '^lower: visit\(typed block declaration\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+prove_mutation "a typed block declaration is refused" "$REPO/src/compiler/lower/locals.iyi" \
+  '      declaration = node.as(TypeDeclaration)' '      declaration = node.as(TypeDeclaration)
+      refuse_port("lower: visit(typed block declaration) (hosted codegen.cr) is not ported yet") if @typed' -- lower_calls_check '^lower: visit\(typed block declaration\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "primitive dispatch loses its receiver" "$REPO/src/compiler/lower/call.iyi" \
   '      prim_values = [self_value.as(Value)] of Value' '      prim_values = [] of Value' -- lower_calls_check '^lower: visit\(binary primitive with 0 arguments \(hosted codegen_primitive_binary\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_primitive || status=1
 prove_mutation "enum dispatch receivers are refused" "$REPO/src/compiler/lower/call.iyi" \

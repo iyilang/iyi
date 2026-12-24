@@ -43,12 +43,7 @@ pub class ModProxy
   IDLE_TIMEOUT_MS =    30_000
   DEADLINE_MS     = 1_800_000
 
-  @@helper_path : String? = nil
   @@fetches = 0
-
-  def self.helper_path=(path : String?) : Nil
-    @@helper_path = path
-  end
 
   def self.sources : Array(ProxySource)
     text = Program.env("IYI_PROXY") || "direct"
@@ -91,11 +86,47 @@ pub class ModProxy
       next if segments.size > parts.size
       all = true
       segments.each_with_index do |segment, i|
-        all = false unless File.match?(segment, parts[i])
+        next unless all
+        if why = ModProxy.malformed_glob(segment, parts[i])
+          mod_fail("invalid private module pattern: #{why}")
+        end
+        all = File.match?(parts[i], segment)
       end
       return true if all
     end
     false
+  end
+
+  # Why *pattern* is no glob, when matching *name* comes to the place that says so: a set nothing closes, or a `\` with
+  # nothing after it. A pattern that is quietly no match would make a private module public.
+  def self.malformed_glob(pattern : String, name : String) : String?
+    size = pattern.bytesize
+    at = 0
+    while at < size
+      c = pattern.byte_at(at)
+      why : String? = nil
+      stop = at + 1
+      if c == 92_u8
+        why = "Empty escape character" if at + 1 >= size
+        stop = at + 2
+      elsif c == 91_u8
+        stop += 1 if stop < size && pattern.byte_at(stop) == 94_u8
+        first = true
+        while stop < size && (first || pattern.byte_at(stop) != 93_u8)
+          stop += pattern.byte_at(stop) == 92_u8 ? 2 : 1
+          first = false
+        end
+        why = "unterminated character set" if stop == size
+        why = "Invalid pattern" if stop > size
+        stop += 1
+      end
+      if why
+        # Only a name the pattern before it matches, with a character left, comes to it.
+        return File.match?(name, pattern[0, at] + "?*") ? why : nil
+      end
+      at = stop
+    end
+    nil
   end
 
   # An empty IYI_NOPROXY or IYI_NOSUMDB is unset, as GONOPROXY and GONOSUMDB are: it falls back to IYI_PRIVATE instead of
@@ -135,20 +166,23 @@ pub class ModProxy
 
   # The bytes at *url*: a `file:` URL is read directly, an `https:` one through the `iyi-fetch` helper beside the compiler.
   def self.fetch(url : String, limit : Int64) : String | ProxyFailure
-    scheme_end = url.index("://")
-    scheme = scheme_end ? url[0, scheme_end] : ""
-    rest = scheme_end ? url[scheme_end + 3, url.bytesize - scheme_end - 3] : ""
+    scheme_end = url.index(":")
+    scheme = scheme_end ? url[0, scheme_end].downcase : ""
+    rest = scheme_end ? url[scheme_end + 1, url.bytesize - scheme_end - 1] : ""
+    named = rest.starts_with?("//")
+    rest = rest[2, rest.bytesize - 2] if named
     unless (scheme == "https" || scheme == "file") && !url.includes?("#") && !url.includes?("?")
       return ProxyFailure.new("unsupported URL #{url.inspect}; use https or file")
     end
-    slash = rest.index('/')
+    slash = named ? rest.index('/') : 0
     authority = slash ? rest[0, slash] : rest
     if authority.includes?("@")
       return ProxyFailure.new("unsupported URL #{url.inspect}; use https or file")
     end
     if scheme == "file"
-      unless authority.empty? || authority == "localhost"
-        return ProxyFailure.new("unsupported file host #{authority}")
+      host = authority.split(':').first
+      unless host.empty? || host == "localhost"
+        return ProxyFailure.new("unsupported file host #{host}")
       end
       path = ModProxy.decode(slash ? rest[slash, rest.bytesize - slash] : "")
       {% if flag?(:win32) %}
@@ -164,14 +198,18 @@ pub class ModProxy
 
     executable = Process.executable
     name = {% if flag?(:win32) %} "iyi-fetch.exe" {% else %} "iyi-fetch" {% end %}
-    helper = @@helper_path || (executable ? File.join(File.dirname(executable), name) : nil)
+    helper = executable ? File.join(File.dirname(executable), name) : nil
     unless helper && File.file?(helper) && File.executable?(helper)
       mod_fail("iyi-fetch fetches https:// module proxies and is not at #{helper || "(unknown)"}, beside the compiler. Reinstall iyi (its package carries it), build it in a checkout with make iyi-fetch, or set IYI_PROXY=direct to fetch with git.")
     end
     helper_path = helper.as(String)
-    @@fetches += 1
-    directory = File.join(ModCache.dir, "iyi-fetch#{Process.pid}-#{@@fetches}")
-    Dir.mkdir_p(directory)
+    directory = ""
+    while directory.empty? || File.exists?(directory)
+      @@fetches += 1
+      directory = File.join(ModCache.dir, "iyi-fetch#{Process.pid}-#{@@fetches}")
+    end
+    # Made here and by no other, and the user's alone: what the helper writes there is believed.
+    Dir.mkdir(directory, 0o700)
     path = File.join(directory, "download")
     args = ["--contract", "1", "--output", path, "--max-bytes", limit.to_s,
             "--idle-timeout-ms", IDLE_TIMEOUT_MS.to_s, "--deadline-ms", DEADLINE_MS.to_s,

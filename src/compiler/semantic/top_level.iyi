@@ -4884,26 +4884,41 @@ pub class SemanticProgram < NonGenericModuleType
   # whose body declares it (hosted MetaTypeVar#iyi_safe_reach, set by iyi_mark_class_var_reach).
   getter class_var_claims : Hash(String, Array(ClassVarClaim)) = Hash(String, Array(ClassVarClaim)).new
 
-  def note_class_var_claim(owner : Type, name : String, claim : ReachClaim?) : Nil
-    return unless claim
+  # The state whose claim holds in every program that imports its module, by identity (hosted Program#iyi_reach_robust).
+  getter reach_robust : Set(UInt64) = Set(UInt64).new
+  # Every reach claim written, in the order the declarations were met (hosted Program#iyi_reach_claims).
+  getter reach_marks : Array(ReachMark) = [] of ReachMark
+
+  def note_class_var_claim(owner : Type, name : String, mark : ReachMark?) : Nil
+    return unless mark
+    mark.owner = owner
+    mark.name = name
+    @reach_marks << mark
     claims = @class_var_claims[name]? || [] of ClassVarClaim
-    claims << ClassVarClaim.new(owner, claim)
+    claims << ClassVarClaim.new(owner, mark.claim)
     @class_var_claims[name] = claims
   end
 
-  # The claim on the class variable *var*, which a type's table holds under *name*.
+  # The claim on the class variable *var*, which a type's table holds under *name*; a subclass's own copy has the claim of
+  # the variable it copies (hosted iyi_inherit_reach_claim).
   def class_var_claim?(name : String, var : MetaTypeVar) : ReachClaim?
     if claims = @class_var_claims[name]?
-      claims.each do |claim|
-        owner = claim.owner
-        if owner.is_a?(ModuleType)
-          if found = owner.as(ModuleType).class_vars[name]?
-            return claim.claim if found.object_id == var.object_id
-          end
-        end
-      end
+      claims.each { |claim| return claim.claim if claimed_by?(claim.owner, name, var) }
     end
     nil
+  end
+
+  # Whether *var* is the variable *name* of *owner*, or a subclass's copy of it.
+  def claimed_by?(owner : Type, name : String, var : MetaTypeVar) : Bool
+    return false unless owner.is_a?(ModuleType)
+    found = owner.class_vars[name]?
+    return true if found && found.object_id == var.object_id
+    holder = var.owner
+    while holder.is_a?(ClassType)
+      return true if holder.object_id == owner.object_id
+      holder = holder.superclass
+    end
+    false
   end
 
   getter instance_var_initializers : Array(InstanceVarInitializer)
@@ -5261,6 +5276,16 @@ pub class SemanticProgram < NonGenericModuleType
   # The lowercase names the importing file imports (`import a/b::{refuse_port}`), as
   # the defs they name. Swapped per file like current_imports.
   property current_import_defs : Hash(String, Array(Def))
+  # What the imports in types' bodies bring, by the type.
+  getter body_imports : Hash(UInt64, BodyImports) = Hash(UInt64, BodyImports).new
+
+  # The type an import in the body of *scope* brings as *name*.
+  def body_imported_type?(scope : Type, name : String) : Type?
+    return nil if @body_imports.empty?
+    table = @body_imports[scope.object_id]?
+    table ? imported_type_in(table.types, name) : nil
+  end
+
   # iyi: each file's two import tables, by the file name its nodes carry (`import` records them).
   # The body typing reads them: a def's body is typed long after its file was declared, and the
   # names it may write are its own file's (the hosted pass keeps a scope per file).
@@ -6531,7 +6556,7 @@ pub class SemanticProgram < NonGenericModuleType
         end
       end
     end
-    nil
+    body_imported_type?(type, name)
   end
 
   # Whether the names this file imports are in reach of a prefix looked up from *base*: hosted keeps a file's
@@ -6697,6 +6722,9 @@ pub class SemanticProgram < NonGenericModuleType
         end
         return match
       end
+    end
+    if found = body_imported_type?(scope, name)
+      return found
     end
     imports ? imported_type?(name) : nil
   end
@@ -7757,6 +7785,13 @@ pub class TypeBody
   end
 end
 
+# The names an `import a/b::{x}` in a type's body brings, which are that type's: its own body, the types inside it and those
+# under it find them, and nobody else (hosted UsingDecl on the type's own scope). Same shapes as a file's two tables.
+pub class BodyImports
+  getter types : Hash(String, Type) = Hash(String, Type).new
+  getter defs : Hash(String, Array(Def)) = Hash(String, Array(Def)).new
+end
+
 # A generic subclass declared before the type system is installed resolves its
 # superclass arguments once the declaration pass has installed that system.
 pub class PendingGenericSuperclass
@@ -7853,6 +7888,24 @@ pub class ClassVarClaim
   getter claim : ReachClaim
 
   def initialize(@owner : Type, @claim : ReachClaim)
+  end
+end
+
+# One `@[SafeReach("why")]` or `@[UnsafeReach("why")]`: its annotation, where a refusal is told, and the constant or the
+# class variable of *owner* it is on (hosted ReachClaim, reach_proof.cr).
+pub class ReachMark
+  getter annotation : Annotation
+  getter reason : String
+  getter unsafe : Bool
+  property const : Const? = nil
+  property owner : Type? = nil
+  property name : String = ""
+
+  def initialize(@annotation : Annotation, @reason : String, @unsafe : Bool)
+  end
+
+  def claim : ReachClaim
+    @unsafe ? ReachClaim::Trusted : ReachClaim::Safe
   end
 end
 
@@ -8828,37 +8881,48 @@ pub class TopLevelVisitor < Visitor
   # first other module that also supplies it is recorded under `name:ambiguous`, a key no
   # written name can collide with, so the per-file tables carry the clash to the lookup.
   def add_imported_type(name : String, found : Type) : Nil
-    if @file_headerless && @current_type.is_a?(SemanticProgram)
-      shared = @program.headerless_imports
-      if shared_first = shared[name]?
-        if shared_first != found && !shared.has_key?("#{name}:ambiguous")
-          @program.ambiguous_type_imports = @program.ambiguous_type_imports + 1
-          shared["#{name}:ambiguous"] = found
-        end
-      else
-        shared[name] = found
-      end
+    if body = body_import_tables
+      return keep_imported_type(body.types, name, found)
     end
-    if first = @program.current_imports[name]?
-      if first != found && !@program.current_imports.has_key?("#{name}:ambiguous")
-        @program.ambiguous_type_imports = @program.ambiguous_type_imports + 1
-        @program.current_imports["#{name}:ambiguous"] = found
+    if @file_headerless && @current_type.is_a?(SemanticProgram)
+      keep_imported_type(@program.headerless_imports, name, found)
+    end
+    keep_imported_type(@program.current_imports, name, found)
+  end
+
+  private def keep_imported_type(table : Hash(String, Type), name : String, found : Type) : Nil
+    first = table[name]?
+    if first.nil?
+      table[name] = found
+    elsif first != found && !table.has_key?("#{name}:ambiguous")
+      @program.ambiguous_type_imports = @program.ambiguous_type_imports + 1
+      table["#{name}:ambiguous"] = found
+    end
+  end
+
+  def add_imported_defs(name : String, defs : Array(Def)) : Nil
+    body = body_import_tables
+    table = body ? body.defs : @program.current_import_defs
+    if first = table[name]?
+      if first.first.object_id != defs.first.object_id && !table.has_key?("#{name}:ambiguous")
+        table["#{name}:ambiguous"] = defs
       end
     else
-      @program.current_imports[name] = found
+      table[name] = defs
     end
     nil
   end
 
-  def add_imported_defs(name : String, defs : Array(Def)) : Nil
-    if first = @program.current_import_defs[name]?
-      if first.first.object_id != defs.first.object_id && !@program.current_import_defs.has_key?("#{name}:ambiguous")
-        @program.current_import_defs["#{name}:ambiguous"] = defs
-      end
-    else
-      @program.current_import_defs[name] = defs
+  # The tables of the type whose body an import stands in; nil at a file's top level, whose names are the file's.
+  private def body_import_tables : BodyImports?
+    type = @current_type
+    return nil if type.is_a?(SemanticProgram) || type.iyi_unit
+    tables = @program.body_imports[type.object_id]?
+    if tables.nil?
+      tables = BodyImports.new
+      @program.body_imports[type.object_id] = tables
     end
-    nil
+    tables
   end
 
   # What the loader found for an `import` of *written* written in *file* (hosted resolves an import where it is visited, and a
@@ -11309,11 +11373,11 @@ pub class TopLevelVisitor < Visitor
     nil
   end
 
-  # The reason a `@[SafeReach("...")]` or `@[UnsafeReach("...")]` among *annotations* gives (hosted ShareReach.claim), nil
-  # without one, as the claim it makes. *what* names the state in the refusal; a constant, named *constant*, takes one of the two, and a class
+  # The claim a `@[SafeReach("...")]` or `@[UnsafeReach("...")]` among *annotations* makes (hosted ShareReach.claim), nil
+  # without one. *what* names the state in the refusal; a constant, named *constant*, takes one of the two, and a class
   # variable the last one written.
-  def reach_claim(annotations : Array(Annotation), what : String, constant : String? = nil) : ReachClaim?
-    found : ReachClaim? = nil
+  def reach_claim(annotations : Array(Annotation), what : String, constant : String? = nil) : ReachMark?
+    found : ReachMark? = nil
     earlier : AnnotationType? = nil
     annotations.each do |ann|
       kind = annotation_type_of?(ann)
@@ -11327,7 +11391,7 @@ pub class TopLevelVisitor < Visitor
         raise_at(ann, "`#{constant}` is marked both @[SafeReach] and @[UnsafeReach]; it takes one: SafeReach when the compiler can prove it, UnsafeReach where it cannot and that is allowed (SPEC.md III.4.4)")
       end
       earlier = kind
-      found = kind == @program.types["UnsafeReach"]? ? ReachClaim::Trusted : ReachClaim::Safe
+      found = ReachMark.new(ann, reason.value, kind == @program.types["UnsafeReach"]?)
     end
     found
   end
@@ -12081,7 +12145,8 @@ pub class TopLevelVisitor < Visitor
 
     if rec = node.receiver
       if rec.is_a?(Var) && rec.as(Var).name == "self"
-        target_type = @current_type.metaclass
+        # Hosted Program#metaclass is the program: `def self.go` at the top level is `def go`.
+        target_type = @current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass
       else
         raise_at(rec, "def receiver can only be a Type or self") if rec.is_a?(Var)
         rec_type = @program.lookup_type_node(rec, @current_type)
@@ -12269,7 +12334,12 @@ pub class TopLevelVisitor < Visitor
 
     const = Const.new(@program, scope, name, value)
     const.declared_type = declared_type
-    const.reach_claim = reach_claim(annotations, "`#{name}`", name)
+    if mark = reach_claim(annotations, "`#{name}`", name)
+      const.reach_claim = mark.claim
+      mark.const = const
+      mark.name = name
+      @program.reach_marks << mark
+    end
     @program.const_initializers << const
     if loc = node.location
       const.add_location(loc)
@@ -12435,7 +12505,7 @@ pub class TopLevelVisitor < Visitor
       if loc = node.location
         file = loc.filename
       end
-      expanded = expand_hook_body(a_macro.body, node, file, scope.macro_scope_name, @program.normalizer, @program.top_level_locals, scope.macro_name_facts, lookup, node.is_a?(Macro))
+      expanded = expand_hook_body(a_macro, node, file, scope.macro_scope_name, @program.normalizer, @program.top_level_locals, scope.macro_name_facts, lookup, node.is_a?(Macro))
     end
     if expanded.is_a?(MacroFailure)
       failure = expanded.as(MacroFailure)

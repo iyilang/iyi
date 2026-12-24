@@ -3,6 +3,7 @@ module compiler/mod/zip
 import std/file
 import std/dir::{Dir}
 import std/text
+import std/unicode::{Unicode}
 import compiler/mod/modfile::{mod_fail}
 
 # The module archive is a ZIP of stored files, rooted at path@version; it never contains links, devices or paths outside
@@ -76,7 +77,7 @@ pub class ModZip
     false
   end
 
-  def self.check_name(relative : String, keys : Array(String), values : Array(String)) : Nil
+  def self.check_name(relative : String, seen : Hash(String, String)) : Nil
     parts = relative.split('/')
     bad = relative.empty? || relative.includes?("\\") || relative.includes?(":") || relative.includes?("\0") ||
           relative.includes?("\n") || relative.includes?("\r")
@@ -88,24 +89,22 @@ pub class ModZip
     parts.each do |part|
       mod_fail("zip: name Windows cannot hold #{relative.inspect}") if ModZip.windows_unsafe?(part)
     end
-    # Record every prefix, so A/x and a/y cannot coexist on case-folding filesystems. A file cannot also be a parent of
-    # another file.
+    # Record every prefix, so A/x and a/y cannot coexist on case-folding filesystems, whose case is every alphabet's. A
+    # file cannot also be a parent of another file.
     prefix = ""
     parts.each_with_index do |part, i|
       prefix = i == 0 ? part : "#{prefix}/#{part}"
-      folded = prefix.downcase
+      folded = Unicode.downcase(prefix)
       last = i == parts.size - 1
       marker = last ? "f:" : "d:"
       other = last ? "d:" : "f:"
-      mod_fail("zip: path collision #{relative.inspect}") if keys.includes?(other + folded)
-      at = keys.index(marker + folded)
-      if at
-        if values[at] != prefix || last
+      mod_fail("zip: path collision #{relative.inspect}") if seen.has_key?(other + folded)
+      if earlier = seen[marker + folded]?
+        if earlier != prefix || last
           mod_fail("zip: duplicate or case-colliding path #{relative.inspect}")
         end
       else
-        keys << marker + folded
-        values << prefix
+        seen[marker + folded] = prefix
       end
     end
   end
@@ -176,8 +175,7 @@ pub class ModZip
     crcs = [] of UInt32
     sizes = [] of UInt32
     offsets = [] of UInt32
-    keys = [] of String
-    values = [] of String
+    seen = Hash(String, String).new
     total = 0_i64
     prefix = "#{path}@#{version}/"
     Dir.mkdir(target)
@@ -207,7 +205,7 @@ pub class ModZip
       name = reader.string(name_size.to_i)
       mod_fail("zip: invalid entry name") unless ModZip.valid_utf8?(name) && name.starts_with?(prefix)
       relative = name[prefix.bytesize, name.bytesize - prefix.bytesize]
-      ModZip.check_name(relative, keys, values)
+      ModZip.check_name(relative, seen)
       reader.skip(extra_size.to_i)
       total += size.to_i64
       mod_fail("zip: module exceeds size limit") if total > LIMIT || (relative == "iyi.mod" && size.to_i64 > MOD_LIMIT)
@@ -263,7 +261,7 @@ pub class ModZip
     start = reader.u32
     comment = reader.u16
     unless disk == 0_u16 && start_disk == 0_u16 && disk_count.to_i == names.size && count.to_i == names.size &&
-           size.to_i == central_size && start.to_i == central_start && reader.pos + comment.to_i == data.bytesize
+           size.to_i64 == central_size.to_i64 && start.to_i64 == central_start.to_i64 && reader.pos + comment.to_i == data.bytesize
       mod_fail("zip: invalid end record")
     end
   end
@@ -302,11 +300,10 @@ pub class ZipWriter
   end
 
   def archive(root : String, prefix : String, names : Array(String), output : String) : Nil
-    keys = [] of String
-    values = [] of String
+    seen = Hash(String, String).new
     total = 0_i64
     names.each do |relative|
-      ModZip.check_name(relative, keys, values)
+      ModZip.check_name(relative, seen)
       name = prefix + relative
       mod_fail("zip: filename too long") if name.bytesize > 65535
       data = File.read(File.join(root, relative))

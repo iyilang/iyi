@@ -1,0 +1,4 @@
+import std/unit::{Unit}
+
+kept = Unit.new(pinned: true) { 1 }
+puts 1

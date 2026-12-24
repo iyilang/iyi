@@ -233,7 +233,7 @@ pub class TypeLookup
         end
       end
     end
-    nil
+    program.body_imported_type?(scope, name)
   end
 
   # A sibling unit module found by walking out through a namespace loses to the program's type of the same name

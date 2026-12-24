@@ -1,0 +1,12 @@
+# A read that runs the default block the initializer wrote writes the table.
+@[SafeReach("built in its initializer and only read")]
+FILLED = Hash(String, Int32).new { |table, key| table[key] = 1 }
+
+def filled : Int32
+  FILLED["a"]
+end
+
+group do |g|
+  g.spawn { filled }
+  nil
+end

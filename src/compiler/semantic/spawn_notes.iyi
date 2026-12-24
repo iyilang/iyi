@@ -8,12 +8,15 @@ module compiler/semantic/spawn_notes
 
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/location::{Location}
+import compiler/foundation/error_text::{ErrorEdit}
+import compiler/foundation/errors::{raise}
 import compiler/loader::{IyiPath}
 import compiler/lower/proc::{relative_filename}
 import compiler/semantic/error_sites::{ErrorSites, raise_at, raise_at_place}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{MetaclassType, SemanticProgram, Type}
-import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, SpawnVerdict}
+import compiler/semantic/reach_proof::{ReachProof, ReachState}
+import compiler/semantic/spawn_placement::{ReachedState, SpawnAnalysis, SpawnTarget, SpawnVerdict}
+import compiler/semantic/top_level::{MetaclassType, SemanticProgram, Type, normalize_path}
 import compiler/syntax/ast::{AnnotationDef, ASTNode, Block, Call, Def, If, Macro, ProcLiteral, TypeOf}
 import compiler/syntax/visitor::{Visitor}
 import compiler/types/rendering::{TypeRenderer}
@@ -47,17 +50,34 @@ pub class SpawnSite
   end
 end
 
+# One piece of module state parallel blocks reach: the first block's refusal, and every block that reaches it, by its place
+# (hosted ShareReachRefusal).
+class ReachRefusal
+  getter state : ReachedState
+  getter place : Location?
+  getter blocks : Set(String) = Set(String).new
+
+  def initialize(@state : ReachedState, @place : Location?)
+  end
+end
+
 pub class SpawnNotes < Visitor
   @@notes : Array(SpawnNote) = [] of SpawnNote
 
   @visited : Set(UInt64) = Set(UInt64).new
   @met : Array(Call) = [] of Call
   @places : Array(Location) = [] of Location
+  # The module state that is not Share parallel blocks reach, in the order met (hosted @share_reach_gathered).
+  @gathered : Array(ReachRefusal) = [] of ReachRefusal
   @owners : Array(String) = [] of String
   @current : Def? = nil
   @@sites : Array(SpawnSite) = [] of SpawnSite
 
-  def initialize(@visitor : MainVisitor, @analysis : SpawnAnalysis)
+  # What `iyi fix` writes above a state no write reaches once a parallel task may start.
+  SAFE_REACH_FIX = "@[SafeReach(\"set before the first parallel task starts, then only read\")]"
+
+  # *packages* are the checkouts the manifest's modules are read from, `{module path, directory}`.
+  def initialize(@visitor : MainVisitor, @analysis : SpawnAnalysis, @root : ASTNode, @packages : Array(Tuple(String, String)))
   end
 
   def self.all : Array(SpawnNote)
@@ -69,18 +89,24 @@ pub class SpawnNotes < Visitor
     @@sites
   end
 
-  # Refuses the first spawn or Share boundary hosted refuses, and keeps the notes *level* asks for: `none`, `fallback`,
+  # Refuses the first spawn or Share boundary hosted refuses, then the module state parallel blocks reach that is not Share,
+  # then a reach claim nothing proves; answers the analysis of the program's spawns, for the lowering; and keeps the notes
+  # *level* asks for: `none`, `fallback`,
   # `program` or `all`. *own* is the directory the program's own files are under, *std* the library's, and *excluded* the
   # paths whose warnings are not shown.
-  def self.settle(visitor : MainVisitor, root : ASTNode, level : String, own : String, std : Array(String), excluded : Array(String)) : Nil
+  def self.settle(visitor : MainVisitor, root : ASTNode, level : String, own : String, std : Array(String), excluded : Array(String), packages : Array(Tuple(String, String))) : SpawnAnalysis
     @@notes = [] of SpawnNote
-    walk = SpawnNotes.new(visitor, SpawnAnalysis.analyse(visitor, root))
+    analysis = SpawnAnalysis.analyse(visitor, root)
+    walk = SpawnNotes.new(visitor, analysis, root, packages)
     root.accept(walk)
     visitor.instance_var_initializer_lists.each_value do |entries|
       entries.each { |entry| entry.value.accept(walk) }
     end
+    walk.refuse_reached
+    ReachProof.run(visitor, root, analysis)
     @@sites = walk.sites
     walk.report(level, own, std, excluded) unless level == "none"
+    analysis
   end
 
   # Refuses *call* as hosted does: about what its block names, the option its placement was written with, the call, or the
@@ -140,19 +166,14 @@ pub class SpawnNotes < Visitor
     false
   end
 
+  # Hosted checks a call once what it holds is checked, and before the defs it reaches (cleanup_transformer.cr transform).
   def end_visit(node : Call) : Nil
     return if node.expanded
-    if target = @visitor.target_def?(node)
-      reach(target)
-    end
-    if arms = @visitor.dispatch_targets?(node)
-      arms.each { |arm| reach(arm.definition) }
-    end
     if boundary = @analysis.boundaries[node]?
-      SpawnNotes.refuse(node, boundary) if boundary.target == SpawnTarget::Refused
+      settle(node, boundary) if boundary.target == SpawnTarget::Refused
     end
     if verdict = @analysis.verdicts[node]?
-      SpawnNotes.refuse(node, verdict) if verdict.target == SpawnTarget::Refused
+      settle(node, verdict) if verdict.target == SpawnTarget::Refused
       # A spawn a macro wrote is where the macro was called.
       place = node.name_location || node.location
       while place && (text = place.macro_text)
@@ -164,7 +185,97 @@ pub class SpawnNotes < Visitor
         @owners << owner_label
       end
     end
+    if target = @visitor.target_def?(node)
+      reach(target)
+    end
+    if arms = @visitor.dispatch_targets?(node)
+      arms.each { |arm| reach(arm.definition) }
+    end
     nil
+  end
+
+  # Module state a block reaches is gathered from every block, each piece at the first block that reaches it; anything else
+  # is refused where it is met.
+  private def settle(call : Call, verdict : SpawnVerdict) : Nil
+    pieces = verdict.reached
+    SpawnNotes.refuse(call, verdict) if pieces.nil?
+    block = call.block
+    place = block ? block.location : call.location
+    pieces.each do |piece|
+      known = @gathered.find { |refusal| refusal.state.named.key == piece.named.key }
+      if known.nil?
+        known = ReachRefusal.new(piece, place)
+        @gathered << known
+      end
+      known.blocks.add(place.to_s)
+    end
+    nil
+  end
+
+  # Refuses the state gathered, as one error at the state's declaration with the others listed after it, so `iyi fix` can
+  # make the one edit that is safe there: a claim that would be proven (hosted report_share_reach).
+  def refuse_reached : Nil
+    return if @gathered.empty?
+    states = @gathered.map { |refusal| ReachState.new(refusal.state.named.key, refusal.state.named.label, refusal.state.named.type, nil) }
+    verdicts = ReachProof.provable(@visitor, @root, @analysis, states)
+    fixable = @gathered.find { |refusal| !verdicts.has_key?(refusal.state.named.key) && !fix_edit(refusal).nil? }
+    chosen = fixable || @gathered[0]
+    named = chosen.state.named
+    others = chosen.blocks.size - 1
+    count = others == 0 ? "" : others == 1 ? ", as does 1 other parallel block" : ", as do #{others} other parallel blocks"
+    message = "#{chosen.state.head}#{count}#{owned_tail(chosen)}"
+    refusal = verdicts[named.key]?
+    edit = refusal ? nil : fix_edit(chosen)
+    if refusal
+      message += ". A claim here would not be proven, so `iyi fix` leaves it to a hand: #{refusal}"
+    elsif edit
+      message += ". Nothing writes it once a parallel task may start, so a claim is proven: `iyi fix` adds `#{SAFE_REACH_FIX}`"
+    else
+      message += ". Nothing writes it once a parallel task may start, so a claim is proven: write `#{SAFE_REACH_FIX}` on its declaration"
+    end
+    rest = @gathered.reject { |other| other.state.named.key == named.key }
+    unless rest.empty?
+      listed = rest.map do |other|
+        label = "`#{other.state.named.label} : #{other.state.named.type}`"
+        !verdicts.has_key?(other.state.named.key) && fix_edit(other) ? "#{label} (`iyi fix` claims it)" : label
+      end
+      message += ". #{rest.size} more #{rest.size == 1 ? "piece" : "pieces"} of module state #{rest.size == 1 ? "is" : "are"} reached by parallel units the same way: #{listed.join(", ")}"
+    end
+    raise ErrorSites.at_place(edit ? named.declared || chosen.place : chosen.place, message, 0, nil, edit)
+  end
+
+  # A package's state is changed in the package, which the program cannot do: the refusal says whose it is and where.
+  private def owned_tail(refusal : ReachRefusal) : String
+    tail = refusal.state.tail
+    named = refusal.state.named
+    return tail unless at = named.declared
+    file = normalize_path(File.expand_path(at.filename))
+    @packages.each do |row|
+      root = normalize_path(File.expand_path(row[1])) + "/"
+      next if row[0].starts_with?("@") || !file.starts_with?(root)
+      where = named.constant ? " at #{file[root.bytesize, file.bytesize - root.bytesize]}:#{at.line_number}" : ""
+      cut = tail.index("(SPEC.md III.4.5). ")
+      return tail if cut.nil?
+      cut += "(SPEC.md III.4.5). ".bytesize
+      return "#{tail[0, cut]}`#{named.label}` is the package #{row[0]}'s#{where}, so the change goes there. #{tail[cut, tail.bytesize - cut]}"
+    end
+    tail
+  end
+
+  # Where the claim goes and what is written: above the line that declares the state, by replacing that line's first
+  # character with the claim, a line break, the line's indentation and that character. Nil for a declaration in no source
+  # file the program has.
+  private def fix_edit(refusal : ReachRefusal) : ErrorEdit?
+    at = refusal.state.named.declared
+    return nil if at.nil? || at.macro_expansion
+    text = File.read?(at.filename)
+    return nil unless text.is_a?(String)
+    line = text.split('\n')[at.line_number - 1]?
+    return nil if line.nil?
+    stripped = line.lstrip
+    return nil if stripped.empty?
+    indent = line.bytesize - stripped.bytesize
+    ErrorEdit.new(at.line_number, indent + 1, 1, "#{SAFE_REACH_FIX}\n#{line[0, indent]}#{stripped[0]}")
   end
 
   private def reach(target : Def) : Nil
@@ -229,7 +340,9 @@ pub class SpawnNotes < Visitor
       end
       asked = verdict.placement != "spawn"
       next if level == "fallback" && (asked || verdict.target == SpawnTarget::Pooled || !under?(file, own))
-      key = "#{place} #{verdict.target} #{verdict.reason}"
+      # What stays is said with each reason once, and a macro's text holds all its spawns at one place.
+      kept = verdict.target == SpawnTarget::AsWritten && !verdict.placement.starts_with?("spawn(in: ")
+      key = kept ? "#{place} #{verdict.reason}" : place.to_s
       next if seen.includes?(key)
       seen.add(key)
       note = SpawnNote.new(Location.new(file, place.line_number, place.column_number), sentence(call, verdict), !asked, verdict.target == SpawnTarget::Pooled, reason(call, verdict))

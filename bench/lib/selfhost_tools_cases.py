@@ -26,6 +26,10 @@ TREE = {
  "keeps.iyi": '@[Unsafe("a pointer")]\nmodule keeps\n\npub struct Keeps(T)\n  @n : Int32 = 1\n\n  def take(x : T) : Int32\n    @n\n  end\nend\n',
  "kept.iyi": '@[Unsafe("a pointer")]\nmodule kept\nimport keeps::{Keeps}\n\nputs Keeps(Pointer(Int32)).new.take(Pointer(Int32).malloc(1))\n',
  "old_class.iyi": 'module old_class\n\n@[Deprecated("use New")]\nclass Older\n  def n : Int32\n    1\n  end\nend\n\nputs Older.new.n\n',
+ "spawn_macro.iyi": '{% if true %}\n  x = [1]\n  group do |g|\n    g.spawn do\n      x << 2\n    end\n    g.spawn { puts 1 }\n    g.spawn(unit: :new) { puts 2 }\n  end\n{% end %}\n',
+ "spawn_old.iyi": 'group do |g|\n  g.spawn_parallel { puts 1 }\n  g.spawn(serial: true) { puts 2 }\nend\n',
+ "raw_part.iyi": '@[Unsafe("an address")]\nmodule raw_part\n\npub def first : Int32\n  p = Pointer(Int32).malloc(1)\n  p.value\nend\n',
+ "spawn_raw.iyi": 'module spawn_raw\nimport raw_part::{first}\n\ngroup do |g|\n  g.spawn { puts first }\n  g.spawn(unit: :same) { puts first }\nend\n',
  "marked.iyi": '@[Unsafe("no need")]\nmodule marked\n\ndef one : Int32\n  1\nend\n\nputs one\n',
  "latin.iyi": "LATIN1",
  "empty.iyi": '',
@@ -162,8 +166,8 @@ m("damaged cache", "iyi get example.com/me/liba@v0.1.0", "echo x >> ../cache/mod
 g("check", "check spawns.iyi", "check --explain-spawn spawns.iyi", "check --explain-spawn-std spawns.iyi", "check spawn_new.iyi", "check old.iyi", "check -f json old.iyi", "check -f json --explain-spawn spawns.iyi", "check --exclude-warnings adir old.iyi")
 g("build flags", "build --explain-spawn spawns.iyi", "build spawn_new.iyi")
 g("check", "check raw.iyi", "check -f json raw.iyi", "check marked.iyi", "check -f json marked.iyi", "check using.iyi", "check -f json using.iyi", "check -f json chars.iyi", "check latin.iyi", "run latin.iyi")
-g("check", "check spawn_line.iyi", "check held.iyi", "check -f json held.iyi", "check kept.iyi", "check old_class.iyi", "check vector.iyi")
-g("fix", "fix using.iyi", "fix chars.iyi", "fix --json chars.iyi", "fix raw.iyi", "fix marked.iyi", "fix --json marked.iyi", "fix spawn_new.iyi", "fix latin.iyi", "fix app", "fix old.iyi", "fix --json app/app.iyi", ["fix", ""])
+g("check", "check spawn_line.iyi", "check held.iyi", "check -f json held.iyi", "check kept.iyi", "check old_class.iyi", "check vector.iyi", "check --explain-spawn spawn_raw.iyi", "check -f json spawn_old.iyi", "check --explain-spawn spawn_macro.iyi")
+g("fix", "fix using.iyi", "fix chars.iyi", "fix --json chars.iyi", "fix raw.iyi", "fix marked.iyi", "fix --json marked.iyi", "fix spawn_new.iyi", "fix spawn_old.iyi", "fix latin.iyi", "fix app", "fix old.iyi", "fix --json app/app.iyi", ["fix", ""])
 
 # What a caller can use of a module, and what a release changed of it.
 g("doc", "doc prelude", "doc IO", "doc Hash::Entry", "doc std/bit_array", "doc std/nope", "doc app/lib.iyi extra", "doc err.iyi", "doc latin.iyi", "doc --json app", "doc --json app app", "doc --json adir")

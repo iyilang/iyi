@@ -15,7 +15,7 @@ import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, underscore}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?, underscore}
 import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, TypeQueries, VirtualType}
 import std/levenshtein
@@ -238,11 +238,15 @@ pub class ErrorReport
     outer
   end
 
+  HOOKS = ["inherited", "included", "extended", "finished", "method_added"]
+
   # *told* inside the macro calls whose expansions hold its place, for what hosted reads after it expanded them.
   def self.in_expansions(told : ErrorFrame) : ErrorFrame
     frame = told
     place = told.location
     while place && (text = place.macro_text || place.pasted_by) && (site = text.site)
+      # Hosted reads what a hook wrote where the hook is run, inside no expansion of a call.
+      return frame if HOOKS.includes?(text.name)
       outer = ErrorFrame.new("expanding macro", site, text.name.starts_with?("macro_") ? 0 : text.name.size)
       outer.inner = frame
       frame = outer
@@ -336,6 +340,7 @@ pub class ErrorReport
     node = refusal.node
     if site = ErrorSites.exactly(refusal.reason)
       frame = ErrorFrame.new(told(refusal.reason, site.hint), site.location, site.size)
+      frame.edit = site.edit
       if (cause = site.hint) && cause.is_a?(NilReasonHint)
         reason = cause.as(NilReasonHint)
         nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), met.is_a?(Call) || ErrorSites.name_location(met) ? ErrorSites.name_size(met) : -1) }
@@ -690,8 +695,9 @@ pub class ErrorReport
     exporting = [] of ModuleType
     hiding = [] of ModuleType
     @constants.units.each do |unit|
-      next unless unit.defs.has_key?(name)
-      if unit.exported_names.includes?(name)
+      defs = unit.defs[name]?
+      next if defs.nil?
+      if defs.any? { |item| !iyi_unexported?(unit, item.visibility) }
         exporting << unit
       else
         hiding << unit

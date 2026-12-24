@@ -104,10 +104,13 @@ pub class SumDB
 
   # The digits of *text*, as a number: nil unless it is a canonical decimal (no sign, no leading zero but `0` itself).
   def self.decimal(text : String) : Int64?
-    return nil if text.empty?
-    text.each_char { |c| return nil unless c.ascii_number? }
-    return nil if text.bytesize > 1 && text.byte_at(0) == 48_u8
-    text.to_i64?
+    SumDB.canonical_digits?(text) ? text.to_i64? : nil
+  end
+
+  def self.canonical_digits?(text : String) : Bool
+    return false if text.empty?
+    text.each_char { |c| return false unless c.ascii_number? }
+    text.bytesize == 1 || text.byte_at(0) != 48_u8
   end
 
   def self.hex?(text : String) : Bool
@@ -608,9 +611,7 @@ pub class Checkpoint
     end
     size = SumDB.decimal(lines[1])
     if size.nil?
-      all = !lines[1].empty?
-      lines[1].each_char { |c| all = false unless c.ascii_number? }
-      return SumDBError.new("sumdb: checkpoint size out of range") if all && (lines[1] == "0" || lines[1].byte_at(0) != 48_u8)
+      return SumDBError.new("sumdb: checkpoint size out of range") if SumDB.canonical_digits?(lines[1])
       return SumDBError.new("sumdb: invalid checkpoint size")
     end
     root = SumDB.decode_base64(lines[2])
@@ -729,10 +730,20 @@ pub class SumDBCache
     end
     # A unique same-directory temporary file prevents clobbering an existing path and keeps rename on the same filesystem.
     staging = File.join(directory, "sumdb-checkpoint-#{Process.pid}-#{SumDBCache.next_stage}.tmp")
-    written = File.write?(staging, note)
-    return SumDBError.new(written.message) if written.is_a?(Std::File::IOError)
-    File.chmod(staging, 0o600)
+    opened = File.open?(staging, "w", perm: 0o600)
+    return SumDBError.new(opened.message) if opened.is_a?(Std::File::IOError)
+    file = opened.as(Std::File::FileIO)
+    # On the disk before it has the name, and the name after it: a crash leaves the older checkpoint, never an empty one.
+    failed = file.write?(note) || file.fsync?
+    closed = file.close?
+    if refused = failed || closed
+      File.delete(staging)
+      return SumDBError.new(refused.message)
+    end
     File.rename(staging, @path)
+    if refused = File.fsync_directory?(directory)
+      return SumDBError.new(refused.message)
+    end
     incoming
   end
 
@@ -757,6 +768,7 @@ pub class SumDBClient
     split = first.as(Int32)
     id = SumDB.decimal(response[0, split])
     if id.nil?
+      return SumDBError.new("sumdb: lookup record ID out of range") if SumDB.canonical_digits?(response[0, split])
       return SumDBError.new("sumdb: malformed lookup record ID")
     end
     remainder = response[split + 1, response.bytesize - split - 1]

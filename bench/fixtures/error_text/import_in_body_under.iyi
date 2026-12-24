@@ -1,0 +1,11 @@
+class Shed
+  import parts/tools::{hammer}
+end
+
+class Barn < Shed
+  def use : Int32
+    hammer
+  end
+end
+
+puts Barn.new.use

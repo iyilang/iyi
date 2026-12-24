@@ -1,0 +1,9 @@
+# A write in a class body after the initializer is no part of it.
+class Ticker
+  @@count = 0
+  3.times { @@count += 1 }
+
+  group do |g|
+    g.spawn(unit: :new) { puts @@count }
+  end
+end

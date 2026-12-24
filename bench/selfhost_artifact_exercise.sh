@@ -203,6 +203,9 @@ prove "what a function reaches is no part of the interface" "$SOURCE/artifact/iy
       iface_buf' '    if (reaches = artifact.reaches) && reaches.size > 100000
       iface_buf' \
   -- writes_alike
+prove "a claim proven for this program holds for every importer" "$SOURCE/semantic/reach_proof.iyi" \
+  '        @robust.add(claim.key) if holds_everywhere?(claim)' '        @robust.add(claim.key)' \
+  -- writes_alike
 prove "a comment is lost" "$SOURCE/syntax/lexer.iyi" \
   '      @token.doc = line_doc' '      @token.doc = nil' \
   -- writes_alike

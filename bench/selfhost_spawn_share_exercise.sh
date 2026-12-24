@@ -16,8 +16,6 @@ branch="$REPO/bench/fixtures/spawnshare_dead_branch.iyi"
 process="$REPO/bench/fixtures/spawnshare_process.iyi"
 names="$REPO/bench/fixtures/spawnshare_names.iyi"
 reach="$REPO/bench/fixtures/spawnshare_reach.iyi"
-argv="$REPO/bench/fixtures/spawnshare_argv.iyi"
-claim_readers="$REPO/bench/fixtures/spawnshare_claim_readers.iyi"
 cleanup="$REPO/bench/fixtures/spawnshare_cleanup.iyi"
 
 run_monitored() {
@@ -174,41 +172,6 @@ reach_is "$WORK/branch.refusals" live_else || exit 1
 check_fixture "$reach" "$reach" reach || exit 1
 check_fixture "$cleanup" "$cleanup" cleanup || exit 1
 
-# Hosted refuses the argv fixture at compile (a claim on a constant spelled
-# ARGV_UNSAFE), so only the native sidecar is read: each `# native: P` row is P.
-check_native_rows() {
-  "$PY" - "$(native_path "$1")" "$(native_path "$2")" <<'PY'
-import pathlib, re, sys
-source, refusals = map(pathlib.Path, sys.argv[1:])
-wanted = {i: m.group(1) for i, line in enumerate(source.read_text().splitlines(), 1)
-          if (m := re.search(r'# native: (pooled|as-written|unproven)', line))}
-if not wanted:
-    raise SystemExit(f'FAIL {source.name}: no native sites')
-found = {}
-for line in refusals.read_text().splitlines():
-    cols = line.split('\t')
-    if len(cols) < 5 or cols[0] != 'spawn':
-        continue
-    match = re.match(r'^(.*):(\d+):(\d+)$', cols[1])
-    if match and pathlib.Path(match.group(1)).name == source.name:
-        found.setdefault(int(match.group(2)), []).append(cols[2])
-for number, placement in wanted.items():
-    if not found.get(number) or any(item != placement for item in found[number]):
-        raise SystemExit(f'FAIL {source.name}:{number}: native {found.get(number)!r}, expected {placement}')
-    print(f'{source.name}:{number}: native={placement}')
-PY
-}
-native_probe "$WORK/compiler$EXE" "$argv" "$WORK/argv" > "$WORK/argv.native" 2>&1
-if [ ! -f "$WORK/argv.refusals" ]; then
-  echo 'FAIL: native probe did not finish its sidecar (argv)'; tail -n 30 "$WORK/argv.native"; exit 1
-fi
-check_native_rows "$argv" "$WORK/argv.refusals" || exit 1
-native_probe "$WORK/compiler$EXE" "$claim_readers" "$WORK/claim_readers" > "$WORK/claim_readers.native" 2>&1
-if [ ! -f "$WORK/claim_readers.refusals" ]; then
-  echo 'FAIL: native probe did not finish its sidecar (claim_readers)'; tail -n 30 "$WORK/claim_readers.native"; exit 1
-fi
-check_native_rows "$claim_readers" "$WORK/claim_readers.refusals" || exit 1
-
 # A broken compiler build or interrupted probe is invalid, not a caught mutant.
 # The check returns nonzero only after the mutant compiled and the exact Assign
 # site's placement changed from the already-checked as-written to pooled.
@@ -298,52 +261,12 @@ prove_mutation 'a receiverless call of a self method captures nothing' "$REPO/sr
   '    capture_self if receiverless_self?(node)' '    nil' -- check_site_mutation receiverless_self pooled m-self || exit 1
 prove_mutation 'the reach walk follows no call' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      @calls << target if @defs.add(target.node_id)' '      @defs.add(target.node_id)' -- check_site_mutation reached_constant pooled m-calls || exit 1
-prove_mutation 'a user @[SafeReach] is trusted unproven' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      next if named.claim && (named.proven || @reach.read_only_claim?(named))' \
-  '      next if named.claim' -- check_site_mutation claim_nested pooled m-claim || exit 1
-# What the port proves of a claim itself: an Array or a Hash of plain values every mention of which is the receiver of a read
-# that runs the prelude's code alone.
-prove_mutation 'no claim is proven by its reads' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      next if named.claim && (named.proven || @reach.read_only_claim?(named))' \
-  '      next if named.claim && named.proven' -- check_site_mutation safe_reach unproven:ReachProof m-ro-none || exit 1
-prove_mutation 'a claim on an array of arrays is proven' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '    return false unless instance.type_args.all? { |arg| PLAIN_VALUES.includes?(arg.full_name) }
-' \
-  '' -- check_site_mutation claim_nested pooled m-ro-plain || exit 1
-prove_mutation 'a claim on a set is proven' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '    return false unless instance.full_name.starts_with?("Array(") || instance.full_name.starts_with?("Hash(")
-' \
-  '' -- check_site_mutation claim_set pooled m-ro-kind || exit 1
-prove_mutation 'a claim on a hash is not proven' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  'starts_with?("Array(") || instance.full_name.starts_with?("Hash(")' \
-  'starts_with?("Array(")' -- check_site_mutation claim_table unproven:ReachProof m-ro-hash || exit 1
-prove_mutation 'the claimed array held in a local is only read' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '    return false if @escaped.includes?(named.key)
-' \
-  '' -- check_site_mutation claim_local pooled m-ro-escaped || exit 1
-prove_mutation 'a mention of the claimed array is never an escape' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '      @escapes.add(constant.object_id) unless @approved.includes?(node.node_id)
-' \
-  '' -- check_site_mutation claim_local pooled m-ro-mention || exit 1
-prove_mutation 'a call that answers the claimed array is a read' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '"none?", "count"' \
-  '"none?", "each", "count"' -- check_site_mutation claim_each pooled m-ro-each || exit 1
-prove_mutation 'a primitive the compiler made is taken for one the program wrote' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '      next if a_def.location.nil? && a_def.body.is_a?(Primitive)
-' \
-  '' -- check_site_mutation claim_table unproven:ReachProof m-ro-primitive || exit 1
-prove_mutation 'a read the program wrote is taken by its name' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '      return false unless prelude_at?(a_def)
-' \
-  '' -- check_site_mutation reopened_reader pooled m-ro-prelude "$claim_readers" || exit 1
-prove_mutation 'a hash read that runs its default block is a read' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '      return false unless facts.procs.empty?
-' \
-  '' -- check_site_mutation default_block pooled m-ro-procs "$claim_readers" || exit 1
-prove_mutation 'a std @[SafeReach] is refused' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      next if named.claim && (named.proven || @reach.read_only_claim?(named))' '      next if false && named.claim' -- check_site_mutation std_claim unproven m-std-claim || exit 1
-# A claim that reaches an array of plain numbers it was not written on would stand by its reads: the spawn hosted keeps would
-# run in parallel.
+# A claim is the proof's to hold or to refuse (ReachProof, bench/selfhost_error_text_exercise.sh): the state it covers keeps
+# no spawn in its spawner's unit.
+prove_mutation 'claimed state keeps a spawn in its unit' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      next if named.claim
+      proof = @share.proof(named.type)' '      proof = @share.proof(named.type)' -- check_site_mutation safe_reach as-written m-claim || exit 1
+# A claim that covers state it was not written on: the spawn hosted keeps would run in parallel.
 prove_mutation 'a claim outlives the declaration it precedes' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)' \
   '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign)' -- check_site_mutation stale_claim pooled m-stale || exit 1
@@ -351,7 +274,7 @@ prove_mutation 'a claim outlives the declaration it precedes' "$REPO/src/compile
 # as any statement does, so the mutant keeps the claim past the declaration and the nodes inside it.
 prove_mutation 'a class variable claim outlives the declaration it precedes' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)' \
-  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign) || @exp_nest > 0' -- check_site_mutation class_var_claim unproven m-stale-cvar || exit 1
+  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign) || @exp_nest > 0' -- check_site_mutation class_var_claim pooled m-stale-cvar || exit 1
 prove_mutation 'a claim outlives a statement that is not a declaration' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Call) && node.as(Call).expanded' \
   '    return if node.is_a?(Call) || @exp_nest > 0' -- check_site_mutation claim_dropped pooled m-claim-call || exit 1
@@ -359,12 +282,8 @@ prove_mutation 'a claim is dropped by a call a macro expanded' "$REPO/src/compil
   '    return if node.is_a?(Call) && node.as(Call).expanded' '    nil' -- check_site_mutation claim_macro_call as-written m-claim-expanded || exit 1
 prove_mutation 'a claim is dropped by macro code' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(MacroExpression) || node.is_a?(MacroIf) || node.is_a?(MacroFor)' '    nil' -- check_site_mutation claim_macro_if as-written m-claim-macro || exit 1
-prove_mutation "the program's ARGV_UNSAFE claim is refused" "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '        proven = key == argv.object_id' '        proven = false' -- check_site_mutation argv_claim unproven m-argv || exit 1
-prove_mutation 'a constant spelled ARGV_UNSAFE is trusted' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '        proven = key == argv.object_id' '        proven = label == "ARGV_UNSAFE"' -- check_site_mutation user_argv pooled m-argv-name "$argv" || exit 1
 prove_mutation 'a class variable written in a class body reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      if root_written(node.name)' '      if false && root_written(node.name)' -- check_site_mutation class_body_write pooled m-root || exit 1
+  '        found[write.var.object_id] = "at line #{write.line}" unless found.has_key?(write.var.object_id)' '        nil' -- check_site_mutation class_body_write pooled m-root || exit 1
 prove_mutation 'a splat handing on a proc is read as no hand' "$REPO/src/compiler/semantic/share_reach.iyi" \
   "          unsure(\"a splat at #{arg.location} hands on a proc, which hosted's cleaned call matches to a parameter\") if type.to_s.includes?(\"Proc(\")" \
   '          nil' -- check_site_mutation splat_proc pooled m-splat || exit 1
@@ -376,8 +295,6 @@ prove_mutation 'a proc handed to a C function reaches nothing' "$REPO/src/compil
           end' -- check_site_mutation lib_pass pooled m-lib-pass || exit 1
 prove_mutation 'a class variable an is_a? folds away is a kept name' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        return if var_like?(is_a.obj) && !spawn_static_is_a(@visitor, is_a).nil?' '        nil' -- check_site_mutation tentative_class_var as-written m-tentative || exit 1
-prove_mutation 'a claim on state the port cannot read is read as unclaimed' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      if named.claim && (proof.reason || proof.uncertain)' '      if named.claim && proof.reason' -- check_site_mutation claim_uncertain 'unproven:holds macro code' m-claim-unsure || exit 1
 prove_mutation 'what self cannot be read for is read as Share' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      if why = proof.uncertain
         return uncertain(why)

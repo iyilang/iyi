@@ -1,0 +1,71 @@
+module app/claims
+
+# Holds everywhere: filled by the module itself, only read, answered by nobody.
+@[SafeReach("filled here")]
+CODES = [1]
+CODES << 2
+
+# A function writes it: another program may call it from a parallel task.
+@[SafeReach("filled first")]
+NAMES = ["a"]
+
+# Exported.
+@[SafeReach("only read")]
+pub SHOWN = [1]
+
+# Answered by a function.
+@[SafeReach("only read")]
+LENT = [1]
+
+# Answered as a value nothing can write.
+@[SafeReach("only read")]
+TEXTS = ["a"]
+
+@[SafeReach("a number")]
+PLAIN = 5
+
+class Reg
+  @[SafeReach("only read")]
+  @@all : Array(Int32) = [1]
+
+  def self.size : Int32
+    @@all.size
+  end
+end
+
+pub def codes : Int32
+  CODES.size
+end
+
+pub def name(x : String) : Nil
+  NAMES << x
+  nil
+end
+
+pub def names : Int32
+  NAMES.size
+end
+
+pub def shown : Int32
+  SHOWN.size
+end
+
+pub def lent : Array(Int32)
+  LENT
+end
+
+pub def lent_size : Int32
+  LENT.size
+end
+
+pub def text : String
+  TEXTS[0]
+end
+
+pub def plain : Int32
+  PLAIN
+end
+
+pub def reg : Int32
+  Reg.size
+end

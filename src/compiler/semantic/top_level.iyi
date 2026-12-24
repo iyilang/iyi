@@ -6983,7 +6983,6 @@ pub class SemanticProgram < NonGenericModuleType
         if (refusing = @merge_hook) && (message = refusing.union_member_refusal(t.as(Type)))
           raise_at(subnode, message)
         end
-        raise_at(subnode, "can't use #{t.to_s} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)
         if hook = @merge_hook
           plain = recursive_alias_now?(t) ? t : remove_alias?(t)
           return nil if plain.nil?
@@ -9260,26 +9259,6 @@ pub class TopLevelVisitor < Visitor
   def visit(node : AssocTypeDecl) : Bool
     return false if node.in_type_body
     raise_at(node, "an associated type can only be declared directly in a trait or an impl body")
-  end
-
-  # R-2: an exported signature has full types (hosted IyiMod.check_types_written).
-  private def check_types_written(node : Def) : Nil
-    place = node.location
-    return nil if place && place.macro_expansion
-    untyped = [] of String
-    node.args.each_with_index do |arg, index|
-      next if arg.restriction || (arg.name.empty? && index == node.splat_index)
-      untyped << "`#{arg.name}`"
-    end
-    unless untyped.empty?
-      raise_at(node, "`#{node.name}` is exported and does not say what #{untyped.join(", ")} #{untyped.size == 1 ? "is" : "are"}\n\n" \
-                     "R-2 asks an exported signature for full types, so that a module reading it from a `.iyimod` infers nothing. Nothing here can be recovered from the body, because the body is what stays behind.\n\n" \
-                     "Annotate the parameter, or leave the def unexported.")
-    end
-    return nil if node.return_type || node.name == "initialize" || node.name.ends_with?('=')
-    raise_at(node, "`#{node.name}` is exported and does not say what it returns\n\n" \
-                   "R-2 asks an exported signature for full types. A consumer types a call to this from the return type alone, since the body stays in this module: without one it infers `Nil`, and the symbol it then asks the linker for is not the symbol this module emitted.\n\n" \
-                   "Annotate the return type, or leave the def unexported.")
   end
 
   private def check_class_var_annotations(annotations : Array(Annotation)) : Nil
@@ -11729,7 +11708,6 @@ pub class TopLevelVisitor < Visitor
     if node.name == "initialize" && target_type.is_a?(EnumType)
       raise_at(node, "enums can't define an `initialize` method, try using `def self.new`")
     end
-    check_types_written(node) if node.visibility == Visibility::Public && @current_type.iyi_unit
     @program.top_level_def_bodies << TypeBody.new(@program, node, @program.current_imports) if @current_type.is_a?(SemanticProgram)
 
     if iyi_unexported?(@current_type, node.visibility)
@@ -11790,7 +11768,7 @@ pub class TopLevelVisitor < Visitor
 
     if @current_type.iyi_unit && node.visibility == Visibility::Public
       if message = types_unwritten(node)
-        raise(message)
+        raise_at(node, message)
       end
     end
 

@@ -2988,7 +2988,7 @@ check_compile_rc() {
 }
 
 # check_compile_rc for compile_trait_generic_ok: the mutants of the lookups that read `Coll(Int32)` refuse the fixture
-# ("Coll is not a generic type, it's a trait"), which is the difference the proof looks for.
+# ("Coll is not a generic type, it's a generic trait"), which is the difference the proof looks for.
 check_trait_generic_ok() {
   local build_rc=0 mut_rc=0
   rm -f "$WORK/mut_bin$EXE"
@@ -2998,7 +2998,7 @@ check_trait_generic_ok() {
   fi
   port_compile "$WORK_NATIVE/mut_bin$EXE" "$(native_path "$1")" > "$WORK/mut_compile.log" 2>&1 || build_rc=$?
   if [ "$build_rc" -ne 0 ]; then
-    if [ "$build_rc" -eq 1 ] && [ "${_PM_ARMED:-0}" = 1 ] && [ "$(port_message "$WORK/mut_compile.log")" = "Coll is not a generic type, it's a trait" ]; then
+    if [ "$build_rc" -eq 1 ] && [ "${_PM_ARMED:-0}" = 1 ] && [ "$(port_message "$WORK/mut_compile.log")" = "Coll is not a generic type, it's a generic trait" ]; then
       set_why "the fixture is refused: $(port_message "$WORK/mut_compile.log")"
       return 1
     fi
@@ -6145,15 +6145,10 @@ mutate_compiler_source "a trait with an associated type named bare is an instanc
   $'          if arg_type && pi.restriction.is_a?(Path) && bare_generic_trait?(arg_type)' \
   $'          if false' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_ivar_refused.iyi"
-mutate_compiler_source "a bare trait with an associated type is a member of a union a quiet lookup reads" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'        raise_at(subnode, "can\'t use #{t.to_s} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)\n' \
-  $'' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_union_refused.iyi"
-mutate_compiler_source "a bare trait with an associated type is a member of a union a body's type node writes" \
-  "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  $'    unless lookup.can_be_stored?(stored) && !(member_node.is_a?(Path) && bare_generic_trait?(stored))' \
-  $'    unless lookup.can_be_stored?(stored)' \
+mutate_compiler_source "a bare trait with an associated type is stored, in a union and in an array" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  $'    if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)\n      return false' \
+  $'    if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)\n      return false' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_array_refused.iyi"
 mutate_compiler_source "a trait with associated types written with its arguments is no generic type, in the type nodes" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

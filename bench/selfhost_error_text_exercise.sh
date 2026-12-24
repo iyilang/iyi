@@ -132,6 +132,11 @@ else
   echo "  FAIL: the port tells a program otherwise"
   status=1
 fi
+# A broken copy is caught by a text that differs: with one that differs already the proofs would prove nothing.
+if [ "$status" -ne 0 ]; then
+  echo "SOME SELFHOST ERROR TEXT CHECKS FAILED (no broken copy was tried)"
+  exit 1
+fi
 
 echo
 echo "== 2. A rule or a text taken out of the port is caught"
@@ -144,8 +149,8 @@ prove_mutation "a stray break is taken" "$SEMANTIC/main_visitor.iyi" \
   '      return false' \
   -- told_the_same break || status=1
 prove_mutation "an exported def need not say its types" "$SEMANTIC/top_level.iyi" \
-  '    check_types_written(node) if node.visibility' \
-  '    check_types_written(node) if false && node.visibility' \
+  '    if @current_type.iyi_unit && node.visibility == Visibility::Public' \
+  '    if false && @current_type.iyi_unit' \
   -- told_the_same exported || status=1
 prove_mutation "a type parameter's bound is not checked" "$SEMANTIC/main_visitor.iyi" \
   '    check_bounds(call_node || site || target_def, rec_type, target_def) if target_def.free_var_bounds' \

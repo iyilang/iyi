@@ -75,7 +75,7 @@ pub class ErrorTelling
   end
 
   def self.forget_loading : Nil
-    @@loading.clear
+    @@loading = [] of Tuple(String, Location?)
     nil
   end
 

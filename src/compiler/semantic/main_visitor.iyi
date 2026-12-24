@@ -5198,7 +5198,8 @@ pub class MainVisitor < TypeNodeHost
     # refused in type_method_body_in_file, where the def is first typed.
     if node.declared_type.is_a?(Path) && (node.var.is_a?(Var) || node.var.is_a?(ClassVar) || node.var.is_a?(InstanceVar) || node.var.is_a?(Path))
       bare : Type? = nil
-      if decl_type.is_a?(GenericClassType) || decl_type.is_a?(GenericModuleType) || decl_type.is_a?(GenericTraitType)
+      # An instance variable's trait was refused where it is declared (instance_vars.iyi).
+      if decl_type.is_a?(GenericClassType) || decl_type.is_a?(GenericModuleType) || (decl_type.is_a?(GenericTraitType) && !node.var.is_a?(InstanceVar))
         bare = decl_type
       elsif decl_type.is_a?(GenericModuleInstanceType) && TypeQueries.unbound?(decl_type)
         bare = decl_type.as(GenericModuleInstanceType).generic_type

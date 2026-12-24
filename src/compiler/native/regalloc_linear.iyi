@@ -990,6 +990,12 @@ def spill_weight_limit : Int64
   1152921504606846976_i64
 end
 
+# The most a block's frequency is told as: eleven loops deep. The allocator adds the frequencies of a value's accesses up, a sum
+# with no more terms than the function has instructions, which has to stay a number.
+def most_frequent : Int64
+  2199023255552_i64
+end
+
 # How often the entry block runs, in the unit of the block frequencies: a loop level multiplies a block's by 8, and a
 # guarded block (block_coldness) divides it by 4 per level, down to 1.
 def entry_frequency : Int64
@@ -1246,7 +1252,7 @@ class LinearScan
     while b < @fn.blocks.size
       factor = entry_frequency
       d = depths[b]
-      while d > 0 && factor < limit
+      while d > 0 && factor < most_frequent # deep-loops-saturate
         factor = factor * 8_i64
         d = d - 1
       end

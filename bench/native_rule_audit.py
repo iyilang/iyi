@@ -57,6 +57,7 @@ MUTANTS = {
     "compare-of-choice": ("return made.args[0] if holds.as(Bool)", "return made.args[0] unless holds.as(Bool)"),
     "trunc-of-extension": ("new_inst(side.as(Inst).op, ", "new_inst(Op::ZExt, "),
     "bit-test-alone": ("@du.use_count(test) == 1 && ", ""),
+    "deep-loops-saturate": ("factor < most_frequent", "factor < limit"),
     "neutral-overflow": ("if b == neutral", "if b == 0_i64"),
     "gep-zero": (" && zero_indices?(inst)", ""),
     "cast-back-width": ("whole = inst.op == Op::BitCast || (from.type.int? ? from.type.bits : inst.type.bits) == @mod.layout.pointer_size(0) * 8", "whole = true"),

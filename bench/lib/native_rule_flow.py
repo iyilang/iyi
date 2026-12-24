@@ -127,7 +127,7 @@ ORDERS = ["ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge"]
 
 
 class RuleFunction(code.Function):
-    own, copier, shuffle, widened = (), False, True, frozenset()
+    own, copier, shuffle, widened, nested = (), False, True, frozenset(), False
 
     def constant(self, kind):
         if kind != "i128":
@@ -358,6 +358,36 @@ class RuleFunction(code.Function):
             self.start(bad)
             self.raising()
         self.start(end)
+
+    def nest(self):
+        """More loops one in another than anybody writes, of a turn or two each, with values from outside read in the innermost."""
+        rng, depth = self.rng, self.rng.randint(8, 24)
+        outside = [self.integer(32, 1) for _ in range(rng.randint(1, 4))]
+        open_loops = []
+        for level in range(depth):
+            before = self.here()
+            head, inner, latch, end = [self.label() for _ in range(4)]
+            self.jump(head)
+            self.start(head)
+            i, i2 = self.fresh(), f"%n{self.seed}.{self.names}"
+            self.emit(f"{i} = phi i32 [ 0, label %{before} ], [ {i2}, label %{latch} ]")
+            self.emit(f"br i1 {self.make(f'icmp slt i32 {i}, {2 if rng.random() < .15 else 1}')}, label %{inner}, label %{end}")
+            self.start(inner)
+            if rng.random() < .1:
+                self.keep("i32", self.make(f"add i32 {i}, {rng.choice(outside)}"))
+            open_loops.append((head, latch, end, i, i2))
+        for v in outside:
+            self.keep("i32", self.make(f"xor i32 {v}, {rng.choice([o[3] for o in open_loops])}"))
+        if rng.random() < .3:
+            self.emit("call void (ptr, i64) @poke(ptr %m, i64 4)")
+        for head, latch, end, i, i2 in reversed(open_loops):
+            self.jump(latch)
+            self.start(latch)
+            self.emit(f"{i2} = add nsw i32 {i}, 1")
+            self.jump(head)
+            self.start(end)
+            if rng.random() < .1:
+                self.keep("i32", rng.choice(outside))
 
     def compare_choice(self):
         """A compare of a widened truth value, or of a select, with a number."""
@@ -1302,6 +1332,10 @@ class RuleFunction(code.Function):
         rng = self.rng
         if depth > 2 or rng.random() < .25:
             super().statement(depth)
+            return
+        if depth == 0 and self.seed % 16 == 7 and not self.nested:
+            self.nested = True
+            self.nest()
             return
         self.budget -= 3
         rng.choice([self.choices, self.choices, self.compare_choice, self.wraps, self.ranges, self.tags, self.tags, self.again, self.again, self.words,

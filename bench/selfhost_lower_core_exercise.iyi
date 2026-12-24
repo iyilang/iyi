@@ -21,6 +21,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/semantic/top_level::{SemanticProgram, TopLevelVisitor, normalize_path}
 import compiler/semantic/main_visitor::{MainVisitor, TypedInstance}
 import compiler/semantic/definition_typing::{append_definition_probes}
+import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
 import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -84,8 +85,10 @@ def analyse(source : String, filename : String, triple : String? = nil, prelude 
   root.accept(tl)
   tl.finish
   prog.resolve_declared_types
-  mv = MainVisitor.new(prog)
   stand_in_primitive_types(root, prog)
+  # The guessed variables are declared before a body is typed, as every other driver does (bench/lib/lower_gate).
+  declare_guessed_instance_vars(prog)
+  mv = MainVisitor.new(prog)
   prog.user_files = files
   append_definition_probes(prog, root, files)
   root.accept(mv)
@@ -505,8 +508,9 @@ def run_probe_required(runtime : String, entry : String, oracle : String, names 
   entry_root.accept(tl)
   tl.finish
   prog.resolve_declared_types
-  mv = MainVisitor.new(prog)
   stand_in_primitive_types(entry_root, prog)
+  declare_guessed_instance_vars(prog)
+  mv = MainVisitor.new(prog)
   required_root.accept(mv)
   entry_root.accept(mv)
   RecursiveStructChecker.new(prog).run

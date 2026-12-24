@@ -40,6 +40,7 @@ run : Proc(Int32, Nil) = pick(0)
 run.call(1)
 run = pick(1)
 run.call(2)
+puts typeof(run)
 
 # A number named in a call of `super` is as wide as the parameter.
 class Wide

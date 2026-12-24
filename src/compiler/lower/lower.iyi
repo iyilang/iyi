@@ -1381,8 +1381,6 @@ pub def codegen_class_var_store(low : Lowerer, node : Assign) : Nil
   low.needs_value = true
   codegen_node(low, node.value)
   low.needs_value = wants
-  # `@@count = raise "none"`: the value never comes, and nothing is stored.
-  return if block_ended?(low)
   value = low.last
   raise "BUG: the assigned value left no value (hosted codegen.cr: codegen_assign)" if value.nil?
   value_type = low.analysed.type_of?(node.value)

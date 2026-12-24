@@ -454,9 +454,9 @@ check_run_path() {
 }
 
 check_unsupported_verb() {
-  invoke_stage1 lsp
-  [ "$RC" -eq 1 ] && grep -Fq '`lsp`' "$WORK/stderr" ||
-    { show_failure "lsp did not refuse by name"; return 1; }
+  invoke_stage1 migrate "$REPO/samples/iyi"
+  [ "$RC" -eq 1 ] && grep -Fq '`migrate`' "$WORK/stderr" ||
+    { show_failure "migrate did not refuse by name"; return 1; }
   invoke_stage1 run --sandbox "$REPO/samples/iyi/hello.iyi"
   [ "$RC" -eq 1 ] && grep -Fq 'run --sandbox' "$WORK/stderr" ||
     { show_failure "run --sandbox did not refuse by name"; return 1; }

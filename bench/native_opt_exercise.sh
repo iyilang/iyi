@@ -2428,11 +2428,11 @@ prove_mutation 'CH8: a choice made of a later one keeps what is gone' src/compil
   '      nil # choice-of-choice' \
   -- mutation_check CH8 ifconv choice || fail 'CH8 was not caught'
 mutation_result CH8
-prove_mutation 'CH8: a known false is a known true' src/compiler/ir/opt/ifconv.iyi \
+prove_mutation 'CH10: a known false is a known true' src/compiler/ir/opt/ifconv.iyi \
   'new_inst(known ? Op::Or : Op::And,' \
   'new_inst(known ? Op::And : Op::Or,' \
-  -- mutation_check CH8 ifconv choice || fail 'CH8 was not caught'
-mutation_result CH8
+  -- mutation_check CH10 ifconv choice || fail 'CH10 was not caught'
+mutation_result CH10
 prove_mutation 'CH9: a truth value of any making is taken' src/compiler/ir/opt/ifconv.iyi \
   'known == 1 && phi.args.any? { |arg| flag?(arg) })' \
   'known == 1)' \

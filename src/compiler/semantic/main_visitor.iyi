@@ -2321,6 +2321,10 @@ pub class MainVisitor < TypeNodeHost
         @literal_expander.root = nil
       end
       carry_late_macro_calls(node, tree)
+      if node.is_a?(MultiAssign) && tree.is_a?(Expressions)
+        # Hosted places each assignment it writes at the multiple assignment.
+        tree.as(Expressions).expressions.each { |written| written.at(node) if written.location.nil? }
+      end
       @expansions[node] = tree
     end
     tree.accept(self)
@@ -13271,14 +13275,13 @@ pub class MainVisitor < TypeNodeHost
     if where && where.macro_expansion
       return refuse(node, "not ported: a call a macro wrote, with an annotation as its argument: hosted names its place as a macro expansion's, and the program panics where it is reached")
     end
-    place = where.nil? ? "" : (where.pragma_file ? where.to_s : "#{HostNames.of(where.filename)}:#{where.line_number}:#{where.column_number}")
+    place = where.nil? ? "" : HostNames.place(where)
     # Hosted names the argument as the call holds it: a named argument with its name.
     untyped = @expansions[operand]
     if named = node.named_args
       named.each { |arg| untyped = NamedArgument.new(arg.name, untyped) if arg.value.object_id == operand.object_id }
     end
-    message = "can't execute `#{shown}` at #{place}: `#{untyped}` has no type"
-    raiser = Call.global("raise", StringLiteral.new(message))
+    raiser = Call.global("raise", StringLiteral.new("can't execute `#{shown}` at #{place}: `#{untyped}` has no type"))
     raiser.at(node)
     @expansions[node] = raiser
     raiser.accept(self)
@@ -13286,6 +13289,20 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, et)
     end
     false
+  end
+
+  # The typed `raise` hosted's cleanup puts in place of *node*, an expression with no type that lowering reached
+  # (untyped_expression); *missing* is the operand it blames, nil for none. Nil in a program without a `raise`.
+  # *place* is where it was written.
+  def untyped_raise(node : ASTNode, missing : ASTNode?, place : ASTNode) : Call?
+    return nil unless @program.defs["raise"]?
+    where = node.location || place.location
+    message = "can't execute `#{node}` at #{where.nil? ? "" : HostNames.place(where)}"
+    message = "#{message}: `#{missing}` has no type" if missing
+    raiser = Call.global("raise", StringLiteral.new(message))
+    raiser.at(node.location ? node : place)
+    raiser.accept(self)
+    type_of?(raiser).nil? ? nil : raiser
   end
 
   # Hosted types the call with the scope as owner and codegen passes the yield's scope value as its self (codegen/

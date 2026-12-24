@@ -174,7 +174,7 @@ pub class LiteralExpander < Transformer
   def transform(node : StringInterpolation) : ASTNode
     pieces = combine_contiguous_string_literals(node.expressions)
     node.expressions = pieces
-    call = Call.new(Path.global(["String"] of String), "interpolation", pieces)
+    call = Call.new(Path.global(["String"] of String), "interpolation", pieces).at(node)
     call.transform(self)
   end
 

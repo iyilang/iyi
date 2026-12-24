@@ -49,7 +49,7 @@ import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address}
+import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression, reads_untyped_local?}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
@@ -581,6 +581,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     pending_visit_node("an unexpanded #{node_class_name(node)} after body typing")
     return
   end
+  if (node.is_a?(TupleLiteral) || node.is_a?(NamedTupleLiteral) || node.is_a?(ArrayLiteral) || node.is_a?(Assign)) && reads_untyped_local?(low, node)
+    lower_untyped_expression(low, node)
+    return
+  end
   if node.is_a?(TupleLiteral)
     codegen_tuple(low, node.as(TupleLiteral))
     return
@@ -613,6 +617,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     end
     # The literal expander's typed result is the node the hosted cleanup lowers.
     if expanded = low.analysed.expansions[node]?
+      if reads_untyped_local?(low, expanded)
+        lower_untyped_expression(low, expanded, node)
+        return
+      end
       codegen_node(low, expanded)
       return
     end
@@ -1224,12 +1232,12 @@ pub def codegen_char(low : Lowerer, node : CharLiteral) : Nil
   low.last = low.builder.const_int(low.typer.llvm_type(t.as(Type)), node.value.ord.to_i64)
 end
 
-# The hosted visit(Var) treats an untyped read and a NoReturn slot as unreachable.
+# The hosted visit(Var) treats an untyped read and a NoReturn slot as unreachable. An untyped read is of a branch the
+# typing found never taken; `x.nil? && (x = 1)` is such a condition and can hold, so here the read panics.
 pub def codegen_var(low : Lowerer, node : Var) : Nil
   read_type = low.analysed.type_of?(node)
   if read_type.nil?
-    low.builder.unreachable
-    low.last = nil
+    lower_untyped_expression(low, node)
     return
   end
   var = low.current_context.vars[node.name]?
@@ -1578,6 +1586,8 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   union_join = false
   if wants
     merged = low.analysed.type_of?(node)
+    # Both branches end in a panic (lower_untyped_expression).
+    merged = low.analysed.program.nil_type if merged.nil? && reads_untyped_local?(low, node)
     raise "BUG: the analysed program has no type for a branch (hosted codegen.cr: visit(If))" if merged.nil?
     merged_t = merged.as(Type)
     union_join = joins_by_pointer?(merged_t.as(Type))
@@ -2151,6 +2161,8 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
   # `b.s.as(SC).bump` changes the field.
   cast_address = low.address_node == node.object_id
   obj_t = low.analysed.type_of?(node.obj)
+  # The operand is a panic (lower_untyped_expression).
+  return codegen_node(low, node.obj) if obj_t.nil? && reads_untyped_local?(low, node.obj)
   raise "BUG: Cast operand has no analysed type (hosted codegen.cr: visit(Cast))" if obj_t.nil?
   obj_type = TypeIndirection.remove_indirection(obj_t.as(Type))
   val_opt = eval_cast_operand(low, node.obj, obj_type, cast_address)
@@ -2221,6 +2233,8 @@ end
 # runtime type-checked downcast into a Phi returning `T | Nil`.
 pub def codegen_nilable_cast(low : Lowerer, node : NilableCast) : Nil
   obj_t = low.analysed.type_of?(node.obj)
+  # The operand is a panic (lower_untyped_expression).
+  return codegen_node(low, node.obj) if obj_t.nil? && reads_untyped_local?(low, node.obj)
   raise "BUG: NilableCast operand has no analysed type (hosted codegen.cr: visit(NilableCast))" if obj_t.nil?
   obj_type = TypeIndirection.remove_indirection(obj_t.as(Type))
   val_opt = eval_cast_operand(low, node.obj, obj_type)

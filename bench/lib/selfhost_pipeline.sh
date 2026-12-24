@@ -2917,8 +2917,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     status=1
   fi
   prove_mutation "an annotation written as a call's argument has no raise" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    message = "can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no type"' \
-    '    message = "can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no value"' -- \
+    '"can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no type"))' \
+    '"can'"'"'t execute `#{shown}` at #{place}: `#{untyped}` has no value"))' -- \
     closure_run_mutation_check pipeline_macro_ann_value panic || status=1
 else
   host_limited "selfhost_pipeline: the annotation as an argument run checks need a host that runs the programs they build"

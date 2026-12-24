@@ -856,6 +856,15 @@ late_narrowing_port() {
   printf 'tagged Marked(Char)\nplain Cell(Char)\nplain Ring\ntagged Round\ntagged Spot\nplain Nil\nmarked Marked(Bool)\ncell\nspot\nmark Marked(Char)\nbare Cell(Char)\nbare Int32\n' > "$WORK/out_cr_late_narrowing.txt"
   prelude_port late_narrowing "$REPO/bench/fixtures/compile_late_narrowing" main.iyi
 }
+# Code the typing took for dead and the program reaches panics with the shipped compiler's words, once in each task.
+untyped_reached_port() {
+  prelude_port untyped_reached "$REPO/bench/fixtures/compile_untyped_reached" main.iyi || return 1
+  "$WORK/iyi_untyped_reached$EXE" > /dev/null 2> "$WORK/iyi_untyped_reached.err"
+  grep -o "can't execute .*" "$WORK/iyi_untyped_reached.err" | tr -d '\r' > "$WORK/iyi_untyped_reached.said"
+  cmp -s "$WORK/iyi_untyped_reached.said" "$WORK/cr_untyped_reached.said" && return 0
+  printf '%s\n' "the port's panics say: $(tr '\n' ' ' < "$WORK/iyi_untyped_reached.said")" > "$WORK/why"
+  return 1
+}
 # A pointer to a class variable points at the value the program left there: its first value is made once. The shipped compiler
 # makes it again at a `pointerof`, so the port is held to the written answer.
 class_var_pointer_port() {
@@ -1621,6 +1630,17 @@ if late_narrowing_port; then
   echo "  compile_late_narrowing: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_late_narrowing.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_late_narrowing: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped untyped_reached "$REPO/bench/fixtures/compile_untyped_reached" main.iyi; then
+  "$WORK/cr_untyped_reached$EXE" > /dev/null 2> "$WORK/cr_untyped_reached.err" || true
+fi
+grep -o "can't execute .*" "$WORK/cr_untyped_reached.err" 2>/dev/null | tr -d '\r' > "$WORK/cr_untyped_reached.said" || true
+if [ "$(wc -l < "$WORK/cr_untyped_reached.said" | tr -d ' ')" = 6 ] && untyped_reached_port; then
+  echo "  compile_untyped_reached: six panics with the shipped build's words ($(head -1 "$WORK/cr_untyped_reached.said"))"
+else
+  echo "  FAIL: compile_untyped_reached: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4215,6 +4235,18 @@ mutate_compiler_source "a call on a module in a union keeps the includers its fi
   $'    return type.as(UnionType).union_types.any? { |member| includer_dispatch?(member) } if type.is_a?(UnionType)\n' \
   '' \
   -- check_port_fn module_union_late_port
+# An expression with no type that the program reaches says so.
+mutate_compiler_source "a call the typing found dead traps without a word" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  if raiser = low.analysed.untyped_raise(node, missing, place || node)' \
+  '  if (raiser = low.analysed.untyped_raise(node, missing, place || node)) && false' \
+  -- check_port_fn untyped_reached_port
+# What is evaluated before the operand with no type is evaluated.
+mutate_compiler_source "a call with an operand that is itself a raise names that operand and runs nothing before it" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  if untyped.nil? && values.any?' \
+  '  if false && values.any?' \
+  -- check_port_fn untyped_reached_port
 # The free variable an earlier alternative of the union bound stays bound to it.
 mutate_compiler_source "Array(T) | T given an array takes nothing" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \

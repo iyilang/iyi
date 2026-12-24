@@ -40,7 +40,8 @@ pub class ArgRestriction
   # is what `self` names instead of the receiver (hosted MatchContext#self_restriction_type).
   def self.of(ts : TypeSystem, scope : ModuleType, arg : Arg, owner : Type? = nil, self_type : Type? = nil) : ArgRestriction
     node = arg.restriction
-    return ArgRestriction.none if node.nil?
+    # `x : _` takes any argument (hosted Type#restrict(Underscore)), as a parameter without a type does.
+    return ArgRestriction.none if node.nil? || node.is_a?(Underscore)
     found = ArgRestriction.lookup_bound(ts, scope, node.as(ASTNode), owner, self_type)
     if found.is_a?(LookupError)
       return ArgRestriction.failed(found.as(LookupError).message)
@@ -338,7 +339,8 @@ pub class ArgRestriction
   def self.of_bound(ts : TypeSystem, scope : ModuleType, arg : Arg, owner : Type?, bound : Hash(String, Type), self_type : Type? = nil) : ArgRestriction
     return ArgRestriction.of(ts, scope, arg, owner, self_type) if bound.size == 0
     node = arg.restriction
-    return ArgRestriction.none if node.nil?
+    # `x : _` takes any argument (hosted Type#restrict(Underscore)), as a parameter without a type does.
+    return ArgRestriction.none if node.nil? || node.is_a?(Underscore)
     found = ArgRestriction.lookup_free(ts, scope, node.as(ASTNode), owner, bound, self_type)
     if found.is_a?(LookupError)
       return ArgRestriction.failed(found.as(LookupError).message)

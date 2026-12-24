@@ -1061,6 +1061,8 @@ pub abstract class ModuleType < NamedType
       return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)
     end
     return false unless a.args.size == b.args.size
+    # Named parameters a call must write decide the overload by their names (restrictions.cr:460-474).
+    return false unless required_named(a.args, a.splat_index) == required_named(b.args, b.splat_index)
     i = 0
     while i < a.args.size
       return false unless restrictions_match?(a.args[i].restriction, b.args[i].restriction, a.free_vars, b.free_vars)
@@ -1160,22 +1162,18 @@ pub abstract class ModuleType < NamedType
   # and the same required named parameters after a splat that is not last (none when there is no such splat).
   def macro_overrides?(a : Macro, b : Macro) : Bool
     return false if a.args.size != b.args.size || a.splat_index != b.splat_index || a.double_splat.nil? != b.double_splat.nil?
-    a_named = macro_required_named(a)
-    b_named = macro_required_named(b)
-    return true if a_named.nil? && b_named.nil?
-    return false if a_named.nil? || b_named.nil?
-    a_named == b_named
+    required_named(a.args, a.splat_index) == required_named(b.args, b.splat_index)
   end
 
-  # Hosted Macro#required_named_arguments (restrictions.cr:549-555): the external names of the parameters after a splat
-  # that is not the last one and that have no default value, sorted; nil with no such splat.
-  def macro_required_named(a_macro : Macro) : Array(String)?
-    return nil unless splat = a_macro.splat_index
-    return nil if splat == a_macro.args.size - 1
+  # Hosted required_named_arguments of a def and a macro (restrictions.cr:510-516, 549-555): the external names of the
+  # parameters after a splat that is not the last one and that have no default value, sorted; nil with no such splat.
+  def required_named(args : Array(Arg), splat : Int32?) : Array(String)?
+    return nil if splat.nil?
+    return nil if splat == args.size - 1
     names = [] of String
     i = splat + 1
-    while i < a_macro.args.size
-      names << a_macro.args[i].external_name if a_macro.args[i].default_value.nil?
+    while i < args.size
+      names << args[i].external_name if args[i].default_value.nil?
       i += 1
     end
     names.sorted
@@ -2005,7 +2003,8 @@ pub class DeclarationOrder
         generic_name = second.as(Generic).name
         return false if first_type.nil? || !generic_name.is_a?(Path)
         base = path_type(generic_name.as(Path), owner)
-        return false if base.nil? || first_type.as(Type) == base.as(Type)
+        # A generic written alone (`Sub` against `Base(Int32)`) is no restriction of an instance (GenericClassType#restriction_of?).
+        return false if base.nil? || first_type.is_a?(GenericClassType) || first_type.is_a?(GenericModuleType) || first_type.is_a?(GenericTraitType)
         return first_type.as(Type).subtype_of?(base.as(Type))
       end
       return false
@@ -2068,6 +2067,11 @@ pub class DeclarationOrder
           if base_node.is_a?(Path)
             base = path_type(base_node.as(Path), owner)
             other_type = path_type(other, owner)
+            # An instance of a class is a restriction of its own generic alone (GenericClassInstanceType#restriction_of?):
+            # `Sub(Int32)` keeps its place after a `Base` written before it. `Sub(T)` names no instance and goes first.
+            if base.is_a?(GenericClassType) && other_type.is_a?(GenericClassType) && !writes_free?(generic, first_vars)
+              return base == other_type
+            end
             if base && other_type && (base.is_a?(GenericClassType) || base.is_a?(GenericModuleType) || base.is_a?(GenericTraitType))
               return base.as(Type).subtype_of?(other_type.as(Type))
             end

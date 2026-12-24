@@ -1017,6 +1017,10 @@ union_tuple_cast_port() {
 generic_members_port() {
   prelude_port generic_members "$REPO/bench/fixtures/compile_generic_members" main.iyi
 }
+# Which of two overloads that both take the argument runs.
+overload_order_port() {
+  prelude_port overload_order "$REPO/bench/fixtures/compile_overload_order" main.iyi
+}
 # A union written as the restriction of a named, splatted or double splatted parameter takes its alternatives alone.
 restriction_kinds_port() {
   prelude_port restriction_kinds "$REPO/bench/fixtures/compile_restriction_kinds" main.iyi
@@ -1922,6 +1926,15 @@ if prelude_shipped generic_members "$REPO/bench/fixtures/compile_generic_members
   echo "  compile_generic_members: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_members.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_generic_members diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped overload_order "$REPO/bench/fixtures/compile_overload_order" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_overload_order.txt")" = "$(printf 'any 1 2\nany a b\nunderscore\nunderscore\n{1, 3} NamedTuple(b: String)\nbase\nbase\nbase\nsub\nsub of Int32\nby 2\nat 1')" ] \
+   && overload_order_port; then
+  echo "  compile_overload_order: identical stdout ($(tr -d '\r' < "$WORK/out_cr_overload_order.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_overload_order diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5567,6 +5580,26 @@ mutate_compiler_source "an alias of a generic takes only its own instance" \
     return restricted unless restricted.nil?' \
   '    return ts.restrict(arg, allowed)' \
   -- check_port_fn generic_members_port
+mutate_compiler_source "a parameter written _ takes nothing" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return ArgRestriction.none if node.nil? || node.is_a?(Underscore)' \
+  '    return ArgRestriction.none if node.nil?' \
+  -- check_port_fn overload_order_port
+mutate_compiler_source "a generic written alone goes before an instance of its superclass" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        return false if base.nil? || first_type.is_a?(GenericClassType) || first_type.is_a?(GenericModuleType) || first_type.is_a?(GenericTraitType)' \
+  '        return false if base.nil? || first_type == base' \
+  -- check_port_fn overload_order_port
+mutate_compiler_source "an instance goes before its generic's superclass" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '              return base == other_type' \
+  '              return base.subtype_of?(other_type)' \
+  -- check_port_fn overload_order_port
+mutate_compiler_source "a def replaces one whose named parameters have other names" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    return false unless required_named(a.args, a.splat_index) == required_named(b.args, b.splat_index)\n    i = 0' \
+  '    i = 0' \
+  -- check_port_fn overload_order_port
 # Each alternative of a written union restricts by itself.
 mutate_compiler_source "a named argument restricted by B | C takes any class under the one both come from" \
   "$REPO/src/compiler/semantic/match.iyi" \

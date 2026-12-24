@@ -540,7 +540,7 @@ pub def visit_nilable_cast(visitor : TypeNodeHost, node : NilableCast) : Bool
   object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, false)
   # Hosted: a type no variable is held as (Int, Struct, a generic without arguments) that the object is never of leaves nil.
-  if filtered.nil? && !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type)
+  if filtered.nil? && (bare_generic_trait?(to_type) || !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type))
     visitor.set_type(node, visitor.program.nil_type)
     return false
   end
@@ -593,7 +593,7 @@ def cast_is_upcast(visitor : TypeNodeHost, object_type : Type?, filtered : Type?
   if filtered.as(Type) != object_type.as(Type)
     return false
   end
-  if target.is_a?(GenericClassType)
+  if target.is_a?(GenericClassType) || bare_generic_trait?(target)
     return false
   end
   TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(target)

@@ -2728,6 +2728,13 @@
   loop or a block after its branch narrowed it out has the type it was given
   there. A failed cast names the type as it is written.
 
+- **The self-hosted compiler asks a class's subclasses for a trait.**
+  `x.is_a?(Drawn)`, `when Drawn` and `x.as?(Drawn)` were false for every value
+  of a class that does not implement `Drawn` itself, though a subclass of it
+  does. The bare name of a trait with an associated type or a parameter
+  matched none of its implementers, and a value of a trait beside one of an
+  implementer made the type `(Drawn | S)` where hosted's is `Drawn`.
+
 - **The self-hosted compiler orders overloads by the names their file
   imports.** Beside an overload whose parameter is an alias of a union, a
   parameter whose type the file imports was looked up with another file's

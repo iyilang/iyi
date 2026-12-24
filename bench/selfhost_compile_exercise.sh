@@ -777,6 +777,10 @@ pointer_of_union_port() {
 is_a_union_port() {
   prelude_port is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi
 }
+# A trait asked of a value whose class does not implement it: the classes below that do answer it.
+trait_below_port() {
+  prelude_port trait_below "$REPO/bench/fixtures/compile_trait_below" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -1430,6 +1434,15 @@ if [ "$(grep -o 'Cast from .* failed' "$WORK/cr_cast_failure.err")" = "Cast from
   echo "  compile_cast_failure: identical message (Cast from Line to Round failed)"
 else
   echo "  FAIL: compile_cast_failure: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped trait_below "$REPO/bench/fixtures/compile_trait_below" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_trait_below.txt")" = "$(printf 'drawn [ok] true false false\nsized 11 true true true true\nplain hi false false false\nsized 11 true true true true\n3\n[ok] <vol> - <w>\n<vol>\n11\ntrue\n<vol>\n11\n[0, 3]\n3\nArray(Drawn)\nDrawn\n[ok].\n[false, true]\n[0, 8]\n["dry", "pulled 8"]\ntrue\ntrue\n[true, false]\nNil\nno source\n')" ] \
+   && trait_below_port; then
+  echo "  compile_trait_below: identical stdout ($(tr -d '\r' < "$WORK/out_cr_trait_below.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_trait_below diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3989,6 +4002,24 @@ mutate_compiler_source "a pointer to a local assigned another type later is not 
   '        @@found.pointers[key] = true unless left.subtype_of?(read.type)' \
   '        @@found.pointers[key] = true if false' \
   -- check_port_fn pointer_of_union_port
+# A trait is a module: a test for it looks at the subclasses that implement it.
+mutate_compiler_source "is_a? of a trait only a subclass implements is false" \
+  "$REPO/src/compiler/types/intersect.iyi" \
+  '    if module_like?(t2) || t2.is_a?(GenericModuleType) || t2.is_a?(GenericTraitType)' \
+  '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleType)' \
+  -- check_port_fn trait_below_port
+# It is the common ancestor of a value of it and one of a class that implements it.
+mutate_compiler_source "a trait's value and an implementer's make a union, not the trait" \
+  "$REPO/src/compiler/types/merge.iyi" \
+  '    TypeQueries.module_like?(t) || t.is_a?(GenericClassType)' \
+  '    t.is_a?(NonGenericModuleType) || t.is_a?(GenericClassType)' \
+  -- check_port_fn trait_below_port
+# A type that implements an instance of a trait implements the trait.
+mutate_compiler_source "a class that answers a trait's associated type is not that trait" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    @generic_type.as(TraitType).subtype_of?(target)' \
+  '    false' \
+  -- check_port_fn trait_below_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
@@ -4004,7 +4035,7 @@ mutate_compiler_source "is_a? of a Union(B, C) tests for the class they share" \
 # Hosted NilableCast#update types it Nil.
 mutate_compiler_source "x.as?(Int) of a value that is never an Int is an Int or nil" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  '  if filtered.nil? && !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type)' \
+  '  if filtered.nil? && (bare_generic_trait?(to_type) || !TypeLookup.new(type_node_system(visitor.program).instances).can_be_stored?(to_type))' \
   '  if false' \
   -- check_port_fn is_a_union_port
 # Hosted UnionType#virtual_type.

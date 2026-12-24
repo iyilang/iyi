@@ -704,6 +704,17 @@ pub class GenericTraitInstanceType < GenericInstanceType
     nil
   end
 
+  # As GenericModuleInstanceType#subtype_of?: a class that implements `Tr(Int32)`, or a trait with an associated type,
+  # is a value of the bare `Tr` and of what Tr requires.
+  def subtype_of?(other : Type) : Bool
+    return true if super
+    target = other.devirtualize
+    parents.each do |parent|
+      return true if parent.subtype_of?(target)
+    end
+    @generic_type.as(TraitType).subtype_of?(target)
+  end
+
   def trait? : Bool
     true
   end
@@ -1330,6 +1341,11 @@ pub class TypeQueries
   # The generic instance metaclasses derive from MetaclassType here.
   def self.metaclass?(type : Type) : Bool
     type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
+  end
+
+  # Hosted NonGenericModuleType | GenericModuleInstanceType, which a trait and a generic trait's instance are too.
+  def self.module_like?(type : Type) : Bool
+    type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType) || (type.is_a?(TraitType) && !type.is_a?(GenericTraitType))
   end
 
   # A metaclass hosted passes as self (codegen/types.cr passed_as_self?): its generic instance class's, generic

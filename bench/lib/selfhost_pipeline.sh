@@ -6479,8 +6479,8 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      return true if parent.subtype_of?(target)' '      next if parent.subtype_of?(target)' \
     -- decl_mutation lower_generic_module_is_a 33 || status=1
   prove_mutation "a virtual type narrowed by an uninstantiated generic module meets none of its subclasses" "$REPO/src/compiler/types/intersect.iyi" \
-    '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleInstanceType) || t2.is_a?(GenericModuleType)' \
-    '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleInstanceType)' \
+    '    if module_like?(t2) || t2.is_a?(GenericModuleType) || t2.is_a?(GenericTraitType)' \
+    '    if module_like?(t2) || t2.is_a?(GenericTraitType)' \
     -- decl_mutation lower_generic_module_is_a 33 || status=1
   # A Base+ narrowed by a module a generic class includes holds Gb itself; a call looks each member up on its own (hosted
   # call.cr lookup_matches_in(UnionType), Gb over its including types in Gb's place, Hb(Int8) alone too), and a later

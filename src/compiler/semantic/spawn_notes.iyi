@@ -16,7 +16,7 @@ import compiler/semantic/error_sites::{ErrorSites, raise_at, raise_at_place}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/reach_proof::{ReachProof, ReachState}
 import compiler/semantic/spawn_placement::{ReachedState, SpawnAnalysis, SpawnTarget, SpawnVerdict}
-import compiler/semantic/top_level::{MetaclassType, SemanticProgram, Type, normalize_path}
+import compiler/semantic/top_level::{MetaclassType, SemanticProgram, TopLevelVisitor, Type}
 import compiler/syntax/ast::{AnnotationDef, ASTNode, Block, Call, Def, If, Macro, ProcLiteral, TypeOf}
 import compiler/syntax/visitor::{Visitor}
 import compiler/types/rendering::{TypeRenderer}
@@ -249,9 +249,9 @@ pub class SpawnNotes < Visitor
     tail = refusal.state.tail
     named = refusal.state.named
     return tail unless at = named.declared
-    file = normalize_path(File.expand_path(at.filename))
+    file = TopLevelVisitor.posix_spelling(File.expand_path(at.filename))
     @packages.each do |row|
-      root = normalize_path(File.expand_path(row[1])) + "/"
+      root = TopLevelVisitor.posix_spelling(File.expand_path(row[1])) + "/"
       next if row[0].starts_with?("@") || !file.starts_with?(root)
       where = named.constant ? " at #{file[root.bytesize, file.bytesize - root.bytesize]}:#{at.line_number}" : ""
       cut = tail.index("(SPEC.md III.4.5). ")
@@ -360,7 +360,8 @@ pub class SpawnNotes < Visitor
   end
 
   private def under?(file : String, dir : String) : Bool
-    file.starts_with?(dir.ends_with?("/") ? dir : dir + "/")
+    inside = TopLevelVisitor.posix_spelling(dir)
+    TopLevelVisitor.posix_spelling(file).starts_with?(inside.ends_with?("/") ? inside : inside + "/")
   end
 
   private def sentence(call : Call, verdict : SpawnVerdict) : String

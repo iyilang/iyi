@@ -9,6 +9,7 @@ import compiler/mod/fetcher::{Fetcher}
 import compiler/mod/reach::{ModReach}
 import compiler/mod/cache::{ModCache}
 import compiler/command/build_inputs::{BuildInputs}
+import compiler/foundation/working_dir::{HostNames}
 
 # The piece that turns a manifest into search roots (hosted src/compiler/iyi/mod/installer.cr). A build calls this once,
 # before the imports are read: if the project root has an `iyi.mod`, its requirements are resolved (MVS), every selection
@@ -21,9 +22,10 @@ pub class Installer
   # no import can start with `@`, so every prefix match passes over them without being told. `expand` is the one reader.
   SHORT_NAME = "@"
 
-  # The prefix table for the program answered from *entry_dir* - the root its entry's header names, or the entry's
+  # The prefix table for the program answered from *directory* - the root its entry's header names, or the entry's
   # directory - or an empty one when there is no manifest to serve.
-  def self.table_for(entry_dir : String) : Array(Tuple(String, String))
+  def self.table_for(directory : String) : Array(Tuple(String, String))
+    entry_dir = HostNames.native(directory)
     manifest_path = File.join(entry_dir, MANIFEST)
     table = [] of Tuple(String, String)
     BuildInputs.observe(manifest_path)

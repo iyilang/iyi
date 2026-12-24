@@ -1816,7 +1816,11 @@ class LinearScan
 
   # Whether the register is free wherever the value is live.
   def free_for?(reg : Int32, v : Int32) : Bool
-    row = @busy[reg]
+    free_in?(@busy[reg], v)
+  end
+
+  # Whether none of the positions the value is live at is taken in a register's row.
+  def free_in?(row : Array(UInt64), v : Int32) : Bool
     return true if row.empty?
     k = @seg_head[v]
     while k >= 0
@@ -1985,17 +1989,15 @@ class LinearScan
   # is. The holders put out are the result.
   def evict_for(v : Int32, residents : Array(Array(Int32)), fresh : Int64) : Array(Int32)
     fp = @fn.vreg_classes[v] == RegClass::Fpr
-    callee = fp ? @callee_fpr_pool : @callee_pool
-    pool = callee
-    unless @crossing[v]
-      pool = (fp ? fp_allocatable_pool(regs_of(@fn)) : @caller_pool) + callee
-    end
+    pool = fp ? @callee_fpr_pool : @callee_pool
+    callee = pool
+    pool = (fp ? fp_allocatable_pool(regs_of(@fn)) : @caller_pool) + callee unless @crossing[v]
     none = [] of Int32
     return none if @crossing[v] && (fp ? @pointer[v] : @fn.vreg_rematerializable[v]) # evict-collector-constraint
     limit = @weights[v] - (@weights[v] >> 2)                                         # evict-gain
     found = -1
     pool.each do |reg|
-      next unless clear_of_fixed?(reg, v) # evict-fixed
+      next unless free_in?(@fixed[reg], v) # evict-fixed
       cost = member?(callee, reg) && !@callee_used[reg] ? fresh : 0_i64
       residents[reg].each do |u|
         break if cost >= limit
@@ -2038,18 +2040,6 @@ class LinearScan
       end
     end
     false
-  end
-
-  # Whether no physical operand holds the register where the value is live.
-  def clear_of_fixed?(reg : Int32, v : Int32) : Bool
-    row = @fixed[reg]
-    return true if row.empty?
-    k = @seg_head[v]
-    while k >= 0
-      return false if span_taken?(row, @seg_lo[k], @seg_hi[k])
-      k = @seg_next[k]
-    end
-    true
   end
 
   # A value without a register is read from its slot at every use. Where a loop reads it and never writes it, and a register

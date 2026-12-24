@@ -58,21 +58,21 @@ out:
   ret i32 2
 }
 
-define external i32 @read_after(i1 %c, ptr %p) {
+define external i32 @read_after(i1 %c, i1 %d, ptr %p) {
 entry:
   br i1 %c, label %yes, label %no
 yes:
   store i32 1, ptr %p, align 4
-  br label %join
+  br i1 %d, label %join, label %then
 no:
   br label %join
 join:
   %x = load i32, ptr %p, align 4
   br i1 %c, label %then, label %else
 then:
-  ret i32 %x
+  ret i32 1
 else:
-  ret i32 2
+  ret i32 %x
 }
 
 define external i32 @called(i1 %c, ptr %p) {

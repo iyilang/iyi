@@ -2,7 +2,6 @@
 source_filename = "barrier_sroa"
 target triple = "x86_64-unknown-linux-gnu"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-%Rec = type { ptr, i32, i1, i64 }
 @__iyi_marking = external global i8
 define external void @__iyi_write_barrier_begin() {
 entry:
@@ -16,12 +15,7 @@ entry:
 
 define external i64 @build(ptr %file, i32 %line) {
 alloca:
-  %0 = insertvalue %Rec zeroinitializer, ptr %file, 0
-  %1 = insertvalue %Rec %0, i32 %line, 1
-  %2 = insertvalue %Rec %1, i1 false, 2
-  %3 = insertvalue %Rec %2, i64 0, 3
-  %l = extractvalue %Rec %3, 1
-  %w = sext i32 %l to i64
+  %w = sext i32 %line to i64
   ret i64 %w
 }
 

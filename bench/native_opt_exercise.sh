@@ -1444,8 +1444,8 @@ prove_mutation 'BG1: the cleanup after the stack barrier pass waits for an escap
   -- mutation_check BG1 release barrier_sroa || fail 'BG1 was not caught'
 mutation_result BG1
 prove_mutation 'GZ1: any constant index is zero' src/compiler/ir/opt/simplify.iyi \
-  'if inst.args.size == 2 && int_value(inst.args[1]) == 0_i64 && inst.type == inst.args[0].type # gep-zero' \
-  'if inst.args.size == 2 && !int_value(inst.args[1]).nil? && inst.type == inst.args[0].type # gep-zero' \
+  '      return false unless int_value(gep.args[k]) == 0_i64' \
+  '      return false if int_value(gep.args[k]).nil?' \
   -- mutation_check GZ1 simplify gep_nonzero_keep || fail 'GZ1 was not caught'
 mutation_result GZ1
 prove_mutation 'NR1: the range check one past the upper edge is taken for the narrowing check' src/compiler/ir/opt/simplify.iyi \
@@ -2117,8 +2117,8 @@ prove_mutation 'SS4: allocas needed at the same time share' src/compiler/ir/opt/
   -- mutation_check SS4 stack-share both_live_keep || fail 'SS4 was not caught'
 mutation_result SS4
 prove_mutation 'SS5: the source of a copy is not read' src/compiler/ir/opt/stack_share.iyi \
-  '      note(b, at, address, k == 0, size) #' \
-  '      note(b, at, address, true, size) #' \
+  '      note(b, at, address, k == 0, size, source) #' \
+  '      note(b, at, address, true, size, source) #' \
   -- mutation_check SS5 stack-share one_instruction_keep || fail 'SS5 was not caught'
 mutation_result SS5
 prove_mutation 'SS6: the slot keeps the alignment of its first alloca' src/compiler/ir/opt/stack_share.iyi \
@@ -2187,7 +2187,7 @@ prove_mutation 'CSE-leaves: a store of a field leaves the fields as they were' s
   -- mutation_check CSE-leaves cse array_classes || fail 'CSE-leaves was not caught'
 mutation_result CSE-leaves
 prove_mutation 'LH1: a load of an array field leaves a loop whose header never touches the array' src/compiler/ir/opt/licm.iyi \
-  '      break unless (@writes[loop_id] & blocked) == 0 && (entry_way(loop_id).includes?(at) || (field && entry_touches?(loop_id, inst.args[0].as(Inst)))) # licm-load-guard' \
+  '      break unless (@writes[loop_id] & blocked) == 0 && (entry_way(loop_id).includes?(at) || (field && entry_touches?(loop_id, inst.args[0].as(Inst))) || object_load?(inst, at, loop_id)) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' \
   -- mutation_check LH1 licm array_field_stays || fail 'LH1 was not caught'
 mutation_result LH1

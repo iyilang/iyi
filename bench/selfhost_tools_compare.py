@@ -154,6 +154,9 @@ def main():
     unknown = [one for one in options.only if one not in names]
     if unknown:
         sys.exit(f"  FAILED: no case is named {unknown[0]!r}")
+    # What an earlier run of the same cases cached, a receipt of a test that passed among it, is not this one's.
+    for who in "HP":
+        shutil.rmtree(os.path.join(options.work, "cache" + who), ignore_errors=True)
     os.makedirs(os.path.join(options.work, "ext"), exist_ok=True)
     os.makedirs(os.path.join(options.work, "home"), exist_ok=True)
     extension = os.path.join(options.work, "ext", "iyi-ext")

@@ -3353,7 +3353,7 @@ clean_must_pass "raise refusal" check_refusal "$REPO/bench/fixtures/compile_rais
 clean_must_pass "a variable no guess gives a type, in an included generic module, is refused" check_refusal "$REPO/bench/fixtures/compile_generic_guess_refused.iyi"
 clean_must_pass "a generic class refuses the no-argument new of an initialize reached through nested modules" check_refusal "$REPO/bench/fixtures/compile_generic_nested_new_refused.iyi"
 clean_must_pass "a module's exported def that does not say what it returns is refused" check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
-clean_must_pass "a parallel unit that reaches a set every thread would share is refused" check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi"
+clean_must_pass "a parallel unit that reaches a set every thread would share is refused" check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
 clean_must_pass "self in a top-level def is refused" check_refusal "$REPO/bench/fixtures/compile_toplevel_self_refused.iyi"
 clean_must_pass "a free variable the body names and nothing binds is refused" check_refusal "$REPO/bench/fixtures/compile_forall_unbound_refused.iyi"
 clean_must_pass "a parameter assigned in both branches of a condition takes no restriction" check_refusal "$REPO/bench/fixtures/compile_restriction_conditional_refused.iyi"
@@ -4875,7 +4875,7 @@ mutate_compiler_source "a parallel unit reaches module state unasked" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    @share.reach_refusal(step.proc_def.as(Def), boundary, call)' \
   '    proof' \
-  -- check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi"
+  -- check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
 # Hosted leaves state a claim covers to the claim's own proof.
 mutate_compiler_source "a claim on the state a parallel unit reaches is not read" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \

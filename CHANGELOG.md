@@ -2717,6 +2717,22 @@
   with the old value: a tuple or named tuple in an instance variable, in a
   struct's or a generic's instance variable, or picked by a branch.
 
+- **The self-hosted compiler runs the overload and the branch hosted runs in
+  more programs.** `x : Array(T) | T` took no array, and `x : B | C` on a
+  named, `*` or `**` parameter took any class under the one `B` and `C`
+  share, so another overload ran. A variable a loop writes kept a type that
+  only an earlier look at the loop gave it. `x.is_a?(Module)` is true for an
+  instance of a generic class that is made further down in the program, and a
+  call on `Module | Nil` reaches it; hosted misses the first.
+
+- **The self-hosted compiler builds programs it refused or crashed on.** A
+  `break` with a value in a `while`, `self` as the declared type of a class
+  method called on a class picked at run time, `super` with named arguments
+  beside several overloads, a class variable that holds a struct wider than
+  128 bytes, a tuple read out of a union that holds a wider one. Code that no
+  type can reach, and that runs all the same (`if x.nil? && (x = f)`), ends
+  in hosted's `can't execute ...` panic, not in an illegal instruction.
+
 - **The self-hosted compiler keeps what a block returns out of a method
   called in a loop's block.** Under a local declared with a type
   (`last : Int32? = nil`), `last = list.find { ... }` in an `each` block

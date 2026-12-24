@@ -60,7 +60,7 @@
   `impl` assigns, an abstract class method at the top level. Of 1,000
   programs made wrong by one mistake a person makes, 995 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
-  the programs of `bench/fixtures/error_text` and catches eighteen broken
+  the programs of `bench/fixtures/error_text` and catches nineteen broken
   copies.
 
 - **The self-hosted compiler resolves `iyi.mod` dependencies.** Packages,
@@ -1399,8 +1399,8 @@
   first collection waits for 96 MiB. A program linked with libc is the same
   bytes at every build. `bench/native_parallel_exercise.sh` compares the
   objects of 1, 2, 8 and 24 threads for three targets, reads every shared
-  object before and after for a thread's write, and catches eleven broken
-  copies.
+  object before and after for a thread's write, collects in every step of a
+  phase whose threads start late, and catches fourteen broken copies.
 
 - **A variable a block keeps and assigns again no longer has the
   self-hosted compiler type the whole program twice** (train 21).
@@ -2786,6 +2786,26 @@
   which both formatters leave as written.
 
 ### Fixed
+
+- **The self-hosted compiler writes a macro's block body back as code that
+  parses.** `got = x == 0 ? [] of Int32 : load(x)!` in a block a macro
+  places with `{{ block.body }}` was refused with "unexpected token:
+  =". `case`, `select`, `nil?` and operands over several lines print as
+  the hosted compiler prints them.
+- **A macro in the self-hosted compiler can ask a parameter's type
+  whether it is nilable.** `a.restriction.resolve.nilable?` with `name :
+  String?` or `tags : Array(String)` was refused with "macro method
+  'TypeNode#nilable?' is not ported".
+
+- **The self-hosted compiler builds a lib that binds LLVM's bit
+  intrinsics.** `fun trailing = "llvm.cttz.i64"(...)`, and `ctlz`,
+  `ctpop`, `bswap`, `fshl` and `fshr` of 8 to 64 bits, were refused with
+  "intrinsic cttz is not lowered for x86_64 yet".
+
+- **The self-hosted compiler lets an `initialize` call a def whose default
+  reads `self`.** `@tabs = default_tabs`, with `def default_tabs(cols :
+  Int32 = self.cols)`, was refused with "instance variable '@tabs' must be
+  Slice(Bool), not Nil".
 
 - **The self-hosted compiler takes an instance variable's type through an
   alias.** `@storage = Bytes.new(1024)`, `Bytes` being `Slice(UInt8)`, gave

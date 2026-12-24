@@ -10,8 +10,12 @@
 # 5. The first refusal in the module's order is the one told, and the verifier lists its errors in that order, at any
 #    number of threads.
 # 6. No thread writes to an object the module, the symbol table or the target's description reaches. A class variable the
-#    threads reach is the compiler's to refuse (proved in 7): with 2, that nothing is shared and written.
-# 7. Mutation proofs.
+#    threads reach is the compiler's to refuse (proved in 8): with 2, that nothing is shared and written.
+# 7. A collection at any moment of a phase takes nothing of it: phases whose every step collects, with more threads than the
+#    pool has workers, so most start after the first ones' collections; and the collection a compile that optimizes makes on
+#    one of its threads, on a stack of the 256 KiB a program has that asks for no more. The driver of these is a --release build, as the compiler is: a debug
+#    build keeps in its frames what an optimized one has forgotten.
+# 8. Mutation proofs.
 #
 #   bench/native_parallel_exercise.sh
 set -uo pipefail
@@ -40,7 +44,9 @@ fail() { echo "FAIL: $*"; failed=1; }
 
 DRV="$WORK/parallel$EXE"
 build_driver() {
-  ./bin/iyi build -o "$(native_path "$1")" "$(native_path bench/native_parallel_exercise.iyi)" >"$1.log" 2>&1
+  local out=$1
+  shift
+  ./bin/iyi build "$@" -o "$(native_path "$out")" "$(native_path bench/native_parallel_exercise.iyi)" >"$out.log" 2>&1
 }
 
 # run_driver DRV THREADS ARG...: the driver with IYI_COMPILER_THREADS=THREADS (unset for 0), at most 120 seconds. Its
@@ -193,10 +199,38 @@ unwritten_check() {
 }
 unwritten_check "$DRV" || fail "a shared object was written"
 
-echo "== 7. mutation proofs"
+echo "== 7. a collection takes nothing a phase uses"
+RELEASE_DRV="$WORK/parallel-release$EXE"
+late_check() {
+  local workers
+  for workers in 2 4; do
+    IYI_WORKERS=$workers run_driver "$1" 0 late 100 24 || { tail -3 "$WORK/run.err"; return 1; }
+  done
+}
+paced_check() {
+  local drv=$1 threads
+  for threads in 2 8 24; do
+    run_driver "$drv" "$threads" paced "$(native_path "$WORK/linux.ir")" "$(native_path "$WORK/linux.many")" 3 ||
+      { tail -3 "$WORK/run.err"; echo "a paced compile failed at $threads threads"; return 1; }
+    cmp -s "$WORK/linux.one" "$WORK/linux.many" || { echo "the paced object at $threads threads is not the one of 1"; return 1; }
+  done
+}
+if build_driver "$RELEASE_DRV" --release; then
+  late_check "$RELEASE_DRV" || fail "a thread that starts after a collection"
+  paced_check "$RELEASE_DRV" || fail "a collection on a thread of the phase"
+else
+  cat "$RELEASE_DRV.log"
+  fail "the --release driver"
+fi
+
+echo "== 8. mutation proofs"
 MUTANT="$WORK/mutant$EXE"
 mutant_check() {
   build_driver "$MUTANT" || { cat "$MUTANT.log"; echo "the mutant does not build"; return 2; }
+  "$@"
+}
+release_mutant_check() {
+  build_driver "$MUTANT" --release || { cat "$MUTANT.log"; echo "the mutant does not build"; return 2; }
   "$@"
 }
 proof() { prove_mutation "$@" || failed=1; }
@@ -225,7 +259,13 @@ proof "the next step is read and written in two moves" "$PARALLEL" \
 proof "the last step is left out" "$PARALLEL" \
   'while (step = job.take) < job.count' 'while (step = job.take) < job.count - 1' -- mutant_check steps_check "$MUTANT"
 proof "every thread has one worker number" "$PARALLEL" \
-  '{ drain(address, worker) }' '{ drain(address, 0) }' -- mutant_check steps_check "$MUTANT"
+  '{ drain(job, worker) }' '{ drain(job, 0) }' -- mutant_check steps_check "$MUTANT"
+proof "the threads are given the job's address as a number, which the collector does not follow" "$PARALLEL" \
+  $'    job = ParallelJob.new(work, count)\n    tasks = [] of IyiTask(Nil)\n    group do |g|\n      threads.times do |worker|\n        tasks << g.spawn(unit: :new) { drain(job, worker) }' \
+  $'    cell = Pointer(ParallelJob).malloc(1_u64)\n    cell.value = ParallelJob.new(work, count)\n    address = cell.address\n    tasks = [] of IyiTask(Nil)\n    group do |g|\n      threads.times do |worker|\n        tasks << g.spawn(unit: :new) { drain(Pointer(ParallelJob).new(address).value, worker) }' \
+  -- release_mutant_check late_check "$MUTANT"
+proof "a thread that collects clears more than its stack holds" src/compiler/collector_growth.iyi \
+  '      clear_dead_stack unless task # a-fiber-stack-is-short' '      clear_dead_stack' -- release_mutant_check paced_check "$MUTANT"
 proof "a worker's panic ends the caller" "$PARALLEL" \
   '      tasks.each { |task| task.value }' '      nil' -- mutant_check steps_check "$MUTANT"
 proof "a small phase takes the threads of a large one" "$PARALLEL" \

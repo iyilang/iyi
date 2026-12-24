@@ -32,3 +32,12 @@ entry:
   ret i32 %r
 }
 
+define external i8 @low_byte(i64 %x, i64 %y) {
+entry:
+  %a = and i64 %x, 255
+  %b = shl i64 %a, 8
+  %word = or i64 %b, %y
+  %0 = trunc i64 %y to i8
+  ret i8 %0
+}
+

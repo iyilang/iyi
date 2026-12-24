@@ -37,3 +37,13 @@ entry:
   %r = sub i32 %p, %q
   ret i32 %r
 }
+
+; What stands above the byte that is read was shifted there.
+define external i8 @low_byte(i64 %x, i64 %y) {
+entry:
+  %a = and i64 %x, 255
+  %b = shl i64 %a, 8
+  %word = or i64 %b, %y
+  %r = trunc i64 %word to i8
+  ret i8 %r
+}

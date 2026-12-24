@@ -921,6 +921,10 @@ loop_captures_port() {
 union_members_free_port() {
   prelude_port union_members_free "$REPO/bench/fixtures/compile_union_members_free" main.iyi
 }
+# The primitives of a union of pointers.
+pointer_union_port() {
+  prelude_port pointer_union "$REPO/bench/fixtures/compile_pointer_union" main.iyi
+}
 # Code the typing took for dead and the program reaches panics with the shipped compiler's words, once in each task.
 untyped_reached_port() {
   prelude_port untyped_reached "$REPO/bench/fixtures/compile_untyped_reached" main.iyi || return 1
@@ -1760,6 +1764,15 @@ if prelude_shipped union_members_free "$REPO/bench/fixtures/compile_union_member
   echo "  compile_union_members_free: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_members_free.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_union_members_free diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped pointer_union "$REPO/bench/fixtures/compile_pointer_union" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_union.txt")" = "$(printf '(Int32 | Node | String)\n5\n(Int32 | Node | String)\nstr\n(Int32 | Node | String)\nnode\n9\nchanged\nother\ncopy 4\nhash 4\narray 8\n3\n4\n8\n7\n1\n8\n8\n10\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\nt1\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\n40\n41\n50\n41\n51\n60\n61\n60\nfalse\nB\nB')" ] \
+   && pointer_union_port; then
+  echo "  compile_pointer_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_union.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_pointer_union diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4780,6 +4793,18 @@ mutate_compiler_source "an overload that takes some members of a union binds its
   $'    made.kept_bound = bound if narrowed\n' \
   '' \
   -- check_port_fn union_members_free_port
+# The value written through a pointer in a union is widened to what the pointer holds.
+mutate_compiler_source "value= on a union of pointers stores a value of the argument's type" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    if target.full_name != TypeIndirection.remove_indirection(actual).full_name' \
+  '    if false && target.full_name != TypeIndirection.remove_indirection(actual).full_name' \
+  -- check_port_fn pointer_union_port
+# An aggregate given to `value=` stays the address it is at.
+mutate_compiler_source "value= on a union of pointers takes an aggregate loaded" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  ' && primitive_name(arm.definition.body) != "pointer_set"' \
+  '' \
+  -- check_port_fn pointer_union_port
 # `pointerof(@@x)` reads the variable: the declaration's call or the flag sets its first value.
 mutate_compiler_source "every pointer to a class variable makes its first value again" \
   "$REPO/src/compiler/lower/class_var.iyi" \

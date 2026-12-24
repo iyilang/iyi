@@ -843,7 +843,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       if low.analysed.call_arguments[node]?
         pending_visit_node("a primitive called with named arguments or an omitted magic default (hosted cleanup_transformer.cr:776-783)")
       end
-      if prim.starts_with?("pointer_") || prim == "load_atomic" || prim == "store_atomic" || prim == "atomicrmw" || prim == "cmpxchg" || prim == "tuple_indexer_known_index" || prim == "enum_new"
+      if prim == "pointer_new" || prim == "pointer_malloc" || prim == "load_atomic" || prim == "store_atomic" || prim == "atomicrmw" || prim == "cmpxchg" || prim == "tuple_indexer_known_index" || prim == "enum_new"
         pending_visit_node("a dispatched primitive def #{arm.definition.name} on #{arm.receiver.full_name} requires AST operands")
       end
     end
@@ -1011,7 +1011,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         unless passed.type.pointer?
           pending_visit_node("an indirectly passed #{params[i].full_name} argument held as a value, not in memory (hosted call.cr: codegen_dispatch)")
         end
-      elsif passed_by_value?(params[i]) && passed.type.pointer?
+      elsif passed_by_value?(params[i]) && passed.type.pointer? && primitive_name(arm.definition.body) != "pointer_set"
         passed = to_rhs(low, passed, params[i])
       end
       arm_values << passed

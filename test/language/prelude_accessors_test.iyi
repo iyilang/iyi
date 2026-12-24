@@ -1,0 +1,70 @@
+module test/language/prelude_accessors_test
+
+class AccessorNode
+  getter? open : Bool = true
+  getter? fenced : Bool = false
+  getter? other = true
+  getter? low : Int32 = 1, high : Bool = false
+  property? tight : Bool = false
+  property? bare = false
+  property? flag : Bool
+  property title : String = "t"
+
+  def initialize
+    @flag = true
+  end
+end
+
+test "getter? reads a typed field with a default through a question name" do
+  node = AccessorNode.new
+  assert_eq true, node.open?
+  assert_eq false, node.fenced?
+end
+
+test "getter? accepts an untyped default and reads every name it is given" do
+  node = AccessorNode.new
+  assert_eq true, node.other?
+  assert_eq 1, node.low?
+  assert_eq false, node.high?
+end
+
+test "property? defines a question reader and a typed setter that returns the value" do
+  node = AccessorNode.new
+  assert_eq false, node.tight?
+  result = node.tight = true
+  assert_eq true, result
+  assert_eq true, node.tight?
+  result = node.tight = false
+  assert_eq false, result
+  assert_eq false, node.tight?
+end
+
+test "property? sets a field written without a type" do
+  node = AccessorNode.new
+  assert_eq false, node.bare?
+  result = node.bare = true
+  assert_eq true, result
+  assert_eq true, node.bare?
+end
+
+test "property? with a type and no default takes its value in initialize" do
+  node = AccessorNode.new
+  assert_eq true, node.flag?
+  node.flag = false
+  assert_eq false, node.flag?
+end
+
+class MigratedNode
+  getter? label : String | Nil
+end
+
+test "getter and property still read and write a field" do
+  node = AccessorNode.new
+  assert_eq "t", node.title
+  node.title = "u"
+  assert_eq "u", node.title
+end
+
+test "getter? with a nilable type reads nil before the field is set" do
+  assert_nil MigratedNode.new.label?
+end

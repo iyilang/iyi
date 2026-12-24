@@ -1,0 +1,275 @@
+# The colors of a file, off the lexer alone (hosted lsp/tokens.cr): what stands before the first literal that is not
+# closed is still colored.
+
+module compiler/lsp/tokens
+
+import compiler/lsp/text::{WireText}
+import compiler/mod/modfile::{ModErrors}
+import compiler/syntax/lexer::{Lexer}
+import compiler/syntax/token::{DelimiterKind, DelimiterState, Keyword, Token, TokenKind}
+
+pub class TokenColors
+  # The legend the client is told, and the numbers of its names.
+  LEGEND = ["keyword", "string", "number", "comment", "type", "function", "variable", "property", "operator", "regexp", "macro", "enumMember", "parameter"]
+
+  KEYWORD     =  0
+  STRING      =  1
+  NUMBER      =  2
+  COMMENT     =  3
+  TYPE        =  4
+  FUNCTION    =  5
+  VARIABLE    =  6
+  PROPERTY    =  7
+  OPERATOR    =  8
+  REGEXP      =  9
+  MACRO       = 10
+  ENUM_MEMBER = 11
+  PARAMETER   = 12
+
+  # A heredoc whose body is read at the end of its line.
+  @lexer : Lexer
+  @lines : Array(String)
+  # The protocol's stream: five numbers a token, its place counted from the one before.
+  @data : Array(Int32) = [] of Int32
+  @last_line : Int32 = 0
+  @last_start : Int32 = 0
+
+  def self.of(text : String, path : String) : Array(Int32)
+    colors = TokenColors.new(text, path)
+    ModErrors.caught { colors.scan }
+    colors.data
+  end
+
+  def initialize(text : String, path : String)
+    @lines = text.lines
+    @lexer = Lexer.new(text, path)
+    @lexer.quiet_refusal = true
+    @lexer.comments_enabled = true
+    @lexer.count_whitespace = true
+    @lexer.wants_raw = true
+  end
+
+  def data : Array(Int32)
+    @data
+  end
+
+  def scan : Nil
+    scan_code(false)
+  end
+
+  private def scan_code(until_brace : Bool) : Nil
+    after_def = false
+    heredocs = [] of DelimiterState
+    last : TokenKind? = nil
+    after_space = false
+    while true
+      outer = @lexer.token.delimiter_state
+      token = @lexer.next_token
+      kind = token.type
+      keyword = token.keyword
+      case kind
+      when TokenKind::EOF
+        break
+      when TokenKind::OP_RCURLY
+        break if until_brace
+        color(token, OPERATOR)
+      when TokenKind::DELIMITER_START
+        if after_def && (token.raw == "`" || token.raw == "/")
+          color(token, FUNCTION)
+        elsif token.raw == "/" && divides?(last, after_space)
+          color(token, OPERATOR)
+        elsif token.delimiter_state.kind == DelimiterKind::HEREDOC
+          heredocs << token.delimiter_state
+          color(token, STRING)
+        else
+          state = token.delimiter_state
+          color(token, state.kind == DelimiterKind::REGEX ? REGEXP : STRING)
+          scan_literal(state)
+          @lexer.token.delimiter_state = outer
+        end
+      when TokenKind::STRING_ARRAY_START, TokenKind::SYMBOL_ARRAY_START
+        scan_words(token)
+      else
+        classify(token, after_def, last == TokenKind::OP_PERIOD)
+      end
+      if kind == TokenKind::NEWLINE && !heredocs.empty?
+        heredocs.each_with_index do |state, index|
+          scan_literal(state)
+          unless index == heredocs.size - 1
+            between = @lexer.next_token
+            break if between.type == TokenKind::EOF
+            classify(between, after_def, false)
+          end
+        end
+        heredocs.clear
+      end
+      after_space = kind == TokenKind::SPACE
+      unless after_space
+        last = kind
+        after_def = keyword == Keyword::DEF
+      end
+    end
+    nil
+  end
+
+  private def scan_literal(state : DelimiterState) : Nil
+    kind = state.kind == DelimiterKind::REGEX ? REGEXP : STRING
+    while true
+      token = @lexer.next_string_token(state)
+      state = token.delimiter_state
+      case token.type
+      when TokenKind::DELIMITER_END
+        color(token, kind)
+        break
+      when TokenKind::EOF
+        break
+      when TokenKind::INTERPOLATION_START
+        color(token, OPERATOR)
+        scan_code(true)
+      else
+        color(token, kind)
+      end
+    end
+    nil
+  end
+
+  private def scan_words(opening : Token) : Nil
+    color(opening, STRING)
+    state = opening.delimiter_state
+    while true
+      skip_blanks
+      token = @lexer.next_string_token(state)
+      state = token.delimiter_state
+      case token.type
+      when TokenKind::STRING
+        color(token, STRING)
+      when TokenKind::INTERPOLATION_START
+        color(token, OPERATOR)
+        scan_code(true)
+      when TokenKind::STRING_ARRAY_END
+        color(token, STRING)
+        break
+      else
+        break
+      end
+    end
+    nil
+  end
+
+  private def skip_blanks : Nil
+    while true
+      char = @lexer.current_char
+      if char == '\n'
+        @lexer.next_char
+        @lexer.incr_line_number(1)
+      elsif char.ascii_whitespace?
+        @lexer.next_char
+      else
+        break
+      end
+    end
+    nil
+  end
+
+  # Whether a `/` after *last* divides, which the lexer cannot tell from one that opens a regex.
+  private def divides?(last : TokenKind?, after_space : Bool) : Bool
+    case last
+    when nil
+      false
+    when TokenKind::NUMBER, TokenKind::CONST, TokenKind::INSTANCE_VAR, TokenKind::CLASS_VAR, TokenKind::OP_RPAREN, TokenKind::OP_RSQUARE, TokenKind::OP_RCURLY
+      true
+    when TokenKind::OP_LPAREN, TokenKind::OP_LSQUARE, TokenKind::OP_LCURLY
+      false
+    else
+      !after_space
+    end
+  end
+
+  private def classify(token : Token, after_def : Bool, after_dot : Bool) : Nil
+    kind = token.type
+    case kind
+    when TokenKind::NEWLINE, TokenKind::SPACE, TokenKind::UNDERSCORE
+      # Not colored.
+    when TokenKind::COMMENT
+      color(token, COMMENT)
+    when TokenKind::NUMBER
+      color(token, NUMBER)
+    when TokenKind::CHAR
+      color(token, STRING)
+    when TokenKind::SYMBOL
+      color(token, ENUM_MEMBER)
+    when TokenKind::CONST
+      color(token, TYPE)
+    when TokenKind::INSTANCE_VAR, TokenKind::CLASS_VAR, TokenKind::GLOBAL, TokenKind::GLOBAL_MATCH_DATA_INDEX
+      color(token, PROPERTY)
+    when TokenKind::MACRO_LITERAL, TokenKind::MACRO_EXPRESSION_START, TokenKind::MACRO_CONTROL_START, TokenKind::MACRO_VAR, TokenKind::MACRO_END
+      color(token, MACRO)
+    when TokenKind::IDENT
+      color(token, name_color(token, after_def, after_dot))
+    when TokenKind::OP_LPAREN, TokenKind::OP_RPAREN, TokenKind::OP_LSQUARE, TokenKind::OP_RSQUARE, TokenKind::OP_LCURLY, TokenKind::OP_AT_LSQUARE, TokenKind::OP_COMMA, TokenKind::OP_PERIOD, TokenKind::OP_PERIOD_PERIOD, TokenKind::OP_PERIOD_PERIOD_PERIOD, TokenKind::OP_COLON, TokenKind::OP_SEMICOLON, TokenKind::OP_QUESTION, TokenKind::OP_DOLLAR_QUESTION, TokenKind::OP_DOLLAR_TILDE
+      # Punctuation is not colored.
+    else
+      if kind.magic?
+        color(token, MACRO)
+      elsif kind.operator?
+        color(token, after_def ? FUNCTION : OPERATOR)
+      end
+    end
+  end
+
+  # A name by what stands beside it: what it names is not known here.
+  private def name_color(token : Token, after_def : Bool, after_dot : Bool) : Int32
+    return FUNCTION if after_def
+    return KEYWORD if token.keyword
+    following = @lexer.current_char
+    return FUNCTION if following == '('
+    return PARAMETER if following == ':' && @lexer.peek_next_char != ':'
+    after_dot ? FUNCTION : VARIABLE
+  end
+
+  # The text of the token as it is written.
+  private def written(token : Token) : String
+    kind = token.type
+    case kind
+    when TokenKind::NUMBER, TokenKind::CHAR, TokenKind::SYMBOL, TokenKind::DELIMITER_START, TokenKind::DELIMITER_END, TokenKind::STRING, TokenKind::STRING_ARRAY_START, TokenKind::SYMBOL_ARRAY_START, TokenKind::STRING_ARRAY_END, TokenKind::INTERPOLATION_START, TokenKind::MACRO_LITERAL, TokenKind::MACRO_EXPRESSION_START, TokenKind::MACRO_CONTROL_START, TokenKind::MACRO_VAR, TokenKind::MACRO_END
+      token.raw.empty? ? token.value : token.raw
+    when TokenKind::COMMENT, TokenKind::IDENT, TokenKind::CONST, TokenKind::INSTANCE_VAR, TokenKind::CLASS_VAR, TokenKind::GLOBAL, TokenKind::GLOBAL_MATCH_DATA_INDEX
+      token.value
+    else
+      kind.to_s
+    end
+  end
+
+  # The client is told one token a line.
+  private def color(token : Token, kind : Int32) : Nil
+    text = written(token)
+    return if text.empty?
+    line = token.line_number
+    column = token.column_number
+    text.split('\n').each do |part|
+      part = part[0, part.bytesize - 1] if part.ends_with?("\r")
+      tell(line, column, part.size, kind) unless part.empty?
+      line += 1
+      column = 1
+    end
+  end
+
+  private def tell(line : Int32, column : Int32, size : Int32, kind : Int32) : Nil
+    return if line < 1
+    text = @lines[line - 1]? || ""
+    start = WireText.character_of(text, column)
+    length = WireText.character_of(text, column + size) - start
+    return if length <= 0
+    at = line - 1
+    first = @data.empty?
+    # A token inside or before the last one told has no place in the stream.
+    return if !first && (at < @last_line || (at == @last_line && start <= @last_start))
+    @data << at - @last_line
+    @data << (at == @last_line && !first ? start - @last_start : start)
+    @data << length
+    @data << kind
+    @data << 0
+    @last_line = at
+    @last_start = start
+  end
+end

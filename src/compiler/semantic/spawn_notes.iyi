@@ -17,8 +17,12 @@ import std/file::{File}
 pub class SpawnNote
   getter location : Location
   getter message : String
+  # Whether the spawn leaves its placement to the compiler, whether it runs in a unit of its own, and why not.
+  getter plain : Bool
+  getter parallel : Bool
+  getter reason : String
 
-  def initialize(@location : Location, @message : String)
+  def initialize(@location : Location, @message : String, @plain : Bool, @parallel : Bool, @reason : String)
   end
 end
 
@@ -147,7 +151,7 @@ pub class SpawnNotes < Visitor
       key = "#{place} #{verdict.target} #{verdict.reason}"
       next if seen.includes?(key)
       seen.add(key)
-      @@notes << SpawnNote.new(Location.new(file, place.line_number, place.column_number), sentence(call, verdict))
+      @@notes << SpawnNote.new(Location.new(file, place.line_number, place.column_number), sentence(call, verdict), !asked, verdict.target == SpawnTarget::Pooled, told_reason(call, verdict))
     end
   end
 
@@ -166,11 +170,14 @@ pub class SpawnNotes < Visitor
       into = verdict.placement[10, verdict.placement.bytesize - 11]
       return "spawn runs in the Unit `#{into}`: `in:` asks for it, every capture is Share, and so is what it answers (SPEC.md III.4.18)"
     end
-    # The line of what the reason is about, when that is not the spawn's.
-    line = ""
+    "spawn stays in its spawner's unit (SPEC.md III.4.18): #{told_reason(call, verdict)}"
+  end
+
+  # The reason, with the line of what it is about when that is not the spawn's.
+  private def told_reason(call : Call, verdict : SpawnVerdict) : String
     if (node = verdict.node) && (at = ErrorSites.place(node)) && (place = call.name_location || call.location)
-      line = "line #{at.line_number}: " if at.line_number != place.line_number
+      return "line #{at.line_number}: #{verdict.reason}" if at.line_number != place.line_number
     end
-    "spawn stays in its spawner's unit (SPEC.md III.4.18): #{line}#{verdict.reason}"
+    verdict.reason
   end
 end

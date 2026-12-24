@@ -1,0 +1,76 @@
+# A program's error as one file sees it (hosted lsp/analysis.cr Diag and to_diag): where in the file, what is said, the
+# edit it offers and the other places it came through. `iyi fix` edits by it, and `iyi lsp` publishes it.
+
+module compiler/command/diagnostic
+
+import compiler/command/json_report::{JsonReport}
+import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText}
+import compiler/foundation/suggestions::{Suggestions}
+import compiler/foundation/working_dir::{HostNames}
+
+# One frame of an error, where it is in a file.
+pub class PlacedFrame
+  getter file : String
+  getter line : Int32
+  getter column : Int32
+  getter size : Int32
+  getter message : String
+  getter edit : ErrorEdit?
+
+  def initialize(@file : String, @line : Int32, @column : Int32, @size : Int32, @message : String, @edit : ErrorEdit?)
+  end
+end
+
+pub class Diagnostic
+  getter line : Int32
+  getter column : Int32
+  # How many characters of the line it is about; 0 for a place alone.
+  getter size : Int32
+  getter message : String
+  getter edit : ErrorEdit?
+  getter related : Array(PlacedFrame)
+
+  def initialize(@line : Int32, @column : Int32, @size : Int32, @message : String, @edit : ErrorEdit? = nil, @related : Array(PlacedFrame) = [] of PlacedFrame)
+  end
+
+  # What is said of a whole file.
+  def self.whole(message : String) : Diagnostic
+    Diagnostic.new(1, 1, 0, message)
+  end
+
+  # *error* as the file *path* sees it: at its innermost frame in that file, with the innermost sentence.
+  def self.of(error : ErrorFrame, path : String) : Diagnostic
+    frames = [] of PlacedFrame
+    frame : ErrorFrame? = ErrorText.unfold(error)
+    while frame
+      if place = frame.location
+        # A frame in a macro's expansion is at the call it came from, with nothing there to edit.
+        size = place.macro_text ? 0 : frame.size
+        if site = JsonReport.site(place)
+          frames << PlacedFrame.new(HostNames.of(site.filename), site.line_number, site.column_number, size, frame.message, place.macro_text ? nil : frame.edit)
+        end
+      end
+      frame = frame.inner
+    end
+    deepest = error.deepest_message
+    anchor = frames.reversed.find { |one| one.file == path }
+    if anchor.nil?
+      far = frames.last?
+      return Diagnostic.new(1, 1, 0, far ? "#{deepest}\n(in #{far.file}:#{far.line})" : deepest, nil, frames)
+    end
+    message = deepest == anchor.message ? deepest : "#{anchor.message}\n#{deepest}"
+    related = frames.reject { |one| one.file == anchor.file && one.line == anchor.line && one.column == anchor.column }
+    size = anchor.size
+    if size == 0
+      # A frame placed at the call it was expanded from is as wide as that call's own.
+      if wider = frames.find { |one| one.file == anchor.file && one.line == anchor.line && one.column == anchor.column && one.size > 0 }
+        size = wider.size
+      end
+    end
+    edit = anchor.edit
+    if edit.nil? && (replacement = Suggestions.of(anchor.message, anchor.size))
+      edit = ErrorEdit.new(anchor.line, anchor.column, anchor.size, replacement)
+    end
+    Diagnostic.new(anchor.line, anchor.column, size, message, edit, related)
+  end
+end

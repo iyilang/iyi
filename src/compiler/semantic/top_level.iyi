@@ -1,5 +1,6 @@
 module compiler/semantic/top_level
 
+import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText}
 import compiler/foundation/location::{Location}
 import compiler/foundation/errors::{raise, refuse_port, ErrorTelling}
@@ -5233,7 +5234,7 @@ pub class SemanticProgram < NonGenericModuleType
     if tree = @unit_trees[file]?
       return tree
     end
-    reparsed = Parser.new(File.read(file), file)
+    reparsed = Parser.new(EntrySource.read(file), file)
     reparsed.host_paths = true
     reparsed.parse
   end
@@ -8404,9 +8405,8 @@ pub class TopLevelVisitor < Visitor
     end
     shown = TopLevelVisitor.imported_file_name(file)
     header = nil
-    text = File.read?(file)
-    if text.is_a?(String)
-      text.as(String).each_line do |line|
+    if text = EntrySource.read?(file)
+      text.each_line do |line|
         stripped = line.strip
         next unless stripped.starts_with?("module ")
         header = stripped.split[1]?
@@ -8642,7 +8642,7 @@ pub class TopLevelVisitor < Visitor
     i = 0
     while i < roots.size
       candidate = "#{roots[i]}/#{written}.iyi"
-      if File.exists?(candidate)
+      if EntrySource.exists?(candidate)
         return normalize_path(candidate)
       end
       crate = "#{roots[i]}/#{written}.cr"
@@ -11087,17 +11087,18 @@ pub class TopLevelVisitor < Visitor
     direct_names.each do |mname|
       pname = "#{underscore(mname)}?"
       method_name = @enum_flags ? "includes?" : "=="
-      body = Call.new(Var.new("self"), method_name, Path.new(mname)).at(node)
+      place = enum_type.member_locations[mname]?
+      body = Call.new(Var.new("self"), method_name, Path.new(mname)).at(place)
       if enum_type.defs[pname]?.nil?
         predicate = Def.new(pname, body: body, return_type: Path.global("Bool"))
-        predicate.location = node.location
+        predicate.location = place
         enum_type.add_def(predicate)
-        enum_type.predicate_name_places[pname] = enum_type.member_locations[mname]?
+        enum_type.predicate_name_places[pname] = place
       else
-        enum_type.predicate_name_places[pname] = enum_type.member_locations[mname]?
+        enum_type.predicate_name_places[pname] = place
         if user_preds = enum_type.defs[pname]?
           generated = Def.new(pname, body: body, return_type: Path.global("Bool"))
-          generated.location = node.location
+          generated.location = place
           i = 0
           while i < user_preds.size
             user = user_preds[i]

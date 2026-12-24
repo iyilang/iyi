@@ -33,7 +33,7 @@ import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/working_dir::{hosted_current_dir}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
-import compiler/collector_growth::{adapt_collector_growth, clear_dead_stack, collect_garbage, hold_collection_budget, note_lowered_heap}
+import compiler/collector_growth::{adapt_collector_growth, clear_dead_stack, collect_before_native, collect_garbage, hold_collection_budget, note_lowered_heap}
 import compiler/lower/program::{TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/proc::{relative_filename}
@@ -393,7 +393,7 @@ pub class Compiler
     note_lowered_heap
     forget_typed_program
     clear_dead_stack
-    collect_garbage
+    tier_passes(@config.opt_tier).empty? ? collect_before_native : collect_garbage
     optimized = optimize_module(mod)
     return CompileResult.new(@config.output_filename, [] of ModuleInfo) if optimized.nil?
     reached = optimized.as(String)

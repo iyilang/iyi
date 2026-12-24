@@ -458,8 +458,8 @@ prove_mutation "a return type is resolved without the bound free variables" "$CA
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an unbound free variable is not refused" "$MATCH_FILE" \
-  '          return MatchAttempt.failed("undefined constant #{free_names[j]}") unless deferred' \
-  '          return MatchAttempt.failed("undefined constant #{free_names[j]}") if false' \
+  $'          unless deferred\n            message =' \
+  $'          unless true\n            message =' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The lookup keeps the first attempt's error (method_lookup.iyi) and reports it
@@ -574,7 +574,7 @@ prove_mutation "a nilable restriction drops Nil" "$RESTRICT_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an imported type is not found during restriction lookup" "$REPO/src/compiler/types/lookup.iyi" \
-  '        found = program.imported_type?(name)' \
+  '        found = program.imported_in_scope?(scope, name)' \
   '        found = nil' \
   -- check_calls_diverge bench/fixtures/semcall_match_import.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

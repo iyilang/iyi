@@ -4188,13 +4188,13 @@ mutate_compiler_source "a parameter assigned conditionally takes the restriction
 
 mutate_compiler_source "an alias of a StaticArray sized past an Int32 is built" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  "      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?" \
-  "      nil" \
+  "    return size_not_integer(number) unless number.value.to_i?" \
+  "    nil" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_static_array_alias_big_refused.iyi"
 mutate_compiler_source "an alias of a StaticArray sized by a constant past an Int32 is built" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  "          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?" \
-  "          nil" \
+  "    return size_not_integer(number) unless number.value.to_i?" \
+  "    nil" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_static_array_alias_big_const_refused.iyi"
 
 mutate_compiler_source "an undefined constant in a restriction is the def's own failure" \
@@ -4769,14 +4769,14 @@ mutate_compiler_source "an entry's header lines are not stripped of their line e
 # three types (compile_static_array_spelled), each overload and each union member apart.
 mutate_compiler_source "a StaticArray's cache key forgets how its size was written" \
   "$REPO/src/compiler/types/types.iyi" \
-  '    key = "#{cache_name(element_type)}, #{written.value_key}:#{written.kind}"' \
-  '    key = "#{cache_name(element_type)}, #{written.value_key}"' \
+  ' : "#{cache_name(element_type)}, #{written.value_key}:#{written.kind}"' \
+  ' : "#{cache_name(element_type)}, #{written.value_key}"' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_static_array_spelled.iyi" "$WORK/out_cr_compile_static_array_spelled.txt"
 
 mutate_compiler_source "a StaticArray size written as a literal is kept by its number" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  '      return StaticSize.new(size_node.as(NumberLiteral).value.to_i64, size_node.as(NumberLiteral))' \
-  '      return StaticSize.new(size_node.as(NumberLiteral).value.to_i64, NumberLiteral.new(size_node.as(NumberLiteral).value.to_i64.to_s))' \
+  '    StaticSize.new(number.value.to_i64, number)' \
+  '    StaticSize.new(number.value.to_i64, NumberLiteral.new(number.value.to_i64.to_s))' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_static_array_spelled.iyi" "$WORK/out_cr_compile_static_array_spelled.txt"
 
 # A checked Float64 to Float32 conversion raises past Float32's range and not at an infinity (empty_prelude_float_narrow,
@@ -6942,8 +6942,8 @@ mutate_compiler_source "a pointer to a method goes to C with its object" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_proc_pointer_c_refused.iyi" --prelude
 mutate_compiler_source "a lib fun's return type keeps the alias written" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        f.resolved_return = remove_alias_if_simple(declared)' \
-  '        f.resolved_return = declared' \
+  $'      if declared = f.resolved_return\n        declared = remove_alias_if_simple(declared)' \
+  $'      if declared = f.resolved_return' \
   -- check_port_fn lib_alias_port
 mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

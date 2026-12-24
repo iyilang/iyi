@@ -1072,7 +1072,7 @@ prove_mutation "a metaclass takes Class as its parent even when its superclass h
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation_all "a file's imports are never consulted when a name is looked up" "$MUT_SEM" \
-  "        found = imported_type?(first_name)" \
+  "        found = imported_in_scope?(scope, first_name)" \
   "        found = nil" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1317,7 +1317,7 @@ prove_mutation "a declared instance variable keeps its alias: the optional path 
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic instance's declared variable keeps its parameter type" "$MUT_TYPES" \
-  "            mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)" \
+  "            mv = MetaTypeVar.new(name, TypeQueries.declared_type(source_type, @type_vars), source.initializer)" \
   "            mv = MetaTypeVar.new(name, source_type, source.initializer)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

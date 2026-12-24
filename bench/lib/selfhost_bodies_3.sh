@@ -190,8 +190,8 @@ body_prove prove_mutation "a static array return annotation is typed as the bare
   "hook.resolve_node?(node, current_type)" \
   "hook.resolve_node?(g.name, current_type)" -- type_lookup_at_expected || status=1
 body_prove prove_mutation "a static array prints its element's virtual type" "$REPO/src/compiler/types/types.iyi" \
-  '"StaticArray(#{@element_type.devirtualize.arg_full_name}, #{@size_literal.to_s})"' \
-  '"StaticArray(#{@element_type.full_name}, #{@size_literal.to_s})"' -- static_array_return_at_floor || status=1
+  '"StaticArray(#{@element_type.devirtualize.arg_full_name}, #{size_text})"' \
+  '"StaticArray(#{@element_type.full_name}, #{size_text})"' -- static_array_return_at_floor || status=1
 bare_splat_bounds() {
   if ! "$IYI" build -o "$WORK_NATIVE/bare_splat_bounds$EXE" "$REPO_NATIVE/bench/selfhost_bare_splat_arity_probe.iyi" > "$WORK/bare_splat_build.log" 2>&1; then
     body_build_failed "$WORK/bare_splat_build.log"

@@ -1048,6 +1048,18 @@ loop_captures_port() {
 macro_defer_port() {
   prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi && prelude_port macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.iyi --release
 }
+# `sizeof`, `alignof` and `is_a?` of a kind of node in macro code.
+macro_type_layout_port() {
+  prelude_port macro_type_layout "$REPO/bench/fixtures/compile_macro_type_layout" main.iyi
+}
+# A macro parameter with an external name.
+macro_external_names_port() {
+  prelude_port macro_external_names "$REPO/bench/fixtures/compile_macro_external_names" main.iyi
+}
+# An annotation before a trait, an impl or a module belongs to the type.
+impl_annotations_port() {
+  prelude_port impl_annotations "$REPO/bench/fixtures/compile_impl_annotations" main.iyi
+}
 # `it` in an arm of a case is that case's subject, not the subject of the case around it.
 case_it_port() {
   prelude_port case_it "$REPO/bench/fixtures/compile_case_it" main.iyi && prelude_port case_it "$REPO/bench/fixtures/compile_case_it" main.iyi --release
@@ -1946,6 +1958,33 @@ if prelude_shipped macro_defer "$REPO/bench/fixtures/compile_macro_defer" main.i
   echo "  compile_macro_defer: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_defer.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_defer diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_type_layout "$REPO/bench/fixtures/compile_macro_type_layout" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_type_layout.txt")" = "$(printf '64 bits\n1\n4\n2\n4\n8\n16\n8\n8\n8\n8\n1\n16\n16\n32\n32\n16\n16\n8\n4\n8\n32\n4\n5\n4\n2\n8\n16\n1\n16\n32\n32\n16\n1\nbinary\nbinary\nunary\nunary\nliteral\nliteral\nnode\nnode')" ] \
+   && macro_type_layout_port; then
+  echo "  compile_macro_type_layout: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_type_layout.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_type_layout diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_external_names "$REPO/bench/fixtures/compile_macro_external_names" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_external_names.txt")" = "$(printf '20\n6\n9\n1\nby,first')" ] \
+   && macro_external_names_port; then
+  echo "  compile_macro_external_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_external_names.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_external_names diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped impl_annotations "$REPO/bench/fixtures/compile_impl_annotations" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_impl_annotations.txt")" = "$(printf '4\n6\n7\nNamed name untagged\nNamed size 5\nItem first untagged')" ] \
+   && impl_annotations_port; then
+  echo "  compile_impl_annotations: identical stdout ($(tr -d '\r' < "$WORK/out_cr_impl_annotations.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_impl_annotations diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5628,6 +5667,26 @@ mutate_compiler_source "a defer of an inline site in an expansion covers that ex
   $'      pull_rest(node)\n      node.expressions =' \
   '      node.expressions =' \
   -- check_port_fn macro_defer_port
+mutate_compiler_source "a kind of node above a node's own class has no nodes" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    when "BinaryOp"        then class_of?("BinaryOp And Or", class_name)' \
+  '    when "BinaryOp"        then false' \
+  -- check_port_fn macro_type_layout_port
+mutate_compiler_source "a union in macro code is laid out without its tag" \
+  "$REPO/src/compiler/macros/type_facts.iyi" \
+  '    MacroLayout.new(align + padded(size, align), align)' \
+  '    MacroLayout.new(padded(size, align), align)' \
+  -- check_port_fn macro_type_layout_port
+mutate_compiler_source "a macro's named argument is matched to a parameter's own name" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          if ma.external_name == named_arg.name' \
+  '          if ma.name == named_arg.name' \
+  -- check_port_fn macro_external_names_port
+mutate_compiler_source "an annotation before an impl stays for the first method in it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'  def visit(node : ImplDef) : Bool\n    annotations = take_annotations' \
+  $'  def visit(node : ImplDef) : Bool\n    annotations = [] of Annotation' \
+  -- check_port_fn impl_annotations_port
 mutate_compiler_source "a case in an arm reads the outer case's subject as its own" \
   "$REPO/src/compiler/semantic/literal_expander.iyi" \
   '    return super if cond.nil? || cond.is_a?(TupleLiteral)' \

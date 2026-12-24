@@ -1021,7 +1021,14 @@ pub class CallMatch
           end
           deferred = true unless FreeNameFinder.mentioned_in?(definition, free_names[j])
           deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])
-          return MatchAttempt.failed("undefined constant #{free_names[j]}") unless deferred
+          unless deferred
+            message = "undefined constant #{free_names[j]}"
+            # One only the return type names fails the call that got this far, whatever another overload takes.
+            if (output = definition.return_type) && FreeBindings.mentions?(output, [free_names[j]])
+              return MatchAttempt.hard(ErrorSites.looked_up(output, message))
+            end
+            return MatchAttempt.failed(message)
+          end
         end
         j += 1
       end

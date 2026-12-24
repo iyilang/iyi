@@ -1046,6 +1046,9 @@ pub class MainVisitor < TypeNodeHost
   # Only while typing a generic module's initializer: module parameters may
   # differ from the allocating class's own parameters.
   property initializer_type_vars : Hash(String, Type)? = nil
+  # Whether this types the value of an instance variable a generic type declares. Hosted types it in the program, outside
+  # the type (types.cr run_instance_var_initializer), so `self` written there names nothing.
+  property generic_initializer : Bool = false
   property node_types : NodeMap(Type)
   property untyped_reasons : NodeMap(String)
   property call_target_defs : NodeMap(Def)
@@ -3803,7 +3806,7 @@ pub class MainVisitor < TypeNodeHost
     if node.name == "self"
       if sc = @scope
         # Hosted main_visitor.cr 399-403: the program (a top-level def) is no self.
-        return refuse(node, "there's no self in this scope") if sc.is_a?(SemanticProgram)
+        return refuse(node, "there's no self in this scope") if sc.is_a?(SemanticProgram) || (@generic_initializer && @current_def.nil?)
         set_type(node, sc)
         return false
       else
@@ -4543,6 +4546,7 @@ pub class MainVisitor < TypeNodeHost
           inner = sub_visitor(LocalTable.new).as(MainVisitor)
           inner.scope = meta
           inner.current_type = entry.owner
+          inner.generic_initializer = generic
           if binding = bindings[entry.owner.object_id]?
             if visible.nil?
               visible = Hash(String, Type).new
@@ -11133,6 +11137,10 @@ pub class MainVisitor < TypeNodeHost
         if (inputs = notation.inputs) && (defining = @program.def_owner(target_def))
           free_names = target_def.free_vars
           inputs.each do |input|
+            if input.is_a?(Underscore)
+              refuse(blk, ErrorSites.at(input, "can't use underscore as generic type argument"))
+              return nil
+            end
             next unless input.is_a?(Path)
             next if free_names && input.as(Path).names.size == 1 && free_names.includes?(input.as(Path).names[0])
             input_type = block_input_type(input.as(Path), defining)
@@ -15927,6 +15935,7 @@ pub class MainVisitor < TypeNodeHost
     inner.literal_def = def_node
     inner.cleanup_scope = fun_vars.dup if def_node.iyi_defer?
     inner.literal_enclosing = @literal_enclosing || @current_def
+    inner.generic_initializer = @generic_initializer
     inner.init_block_depth = @init_block_depth + 1
     inner.fun_literal_context = def_node.iyi_defer? ? DEFER_YIELD_REFUSAL : PROC_YIELD_REFUSAL
     # Returns from the literal or its yielded blocks belong to this proc.

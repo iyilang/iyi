@@ -1,0 +1,13 @@
+# A restriction with more type arguments than its generic takes is an error once it is compared with another overload's.
+class Box(T)
+end
+
+def consume(value : Array(Box(Int32, Int32)))
+  1
+end
+
+def consume(value : Int32)
+  2
+end
+
+puts consume(1)

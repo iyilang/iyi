@@ -1786,6 +1786,17 @@ pub class DeclarationOrder
   # Hosted restrictions.cr:569-570 asks `owner.lookup_path`, which does not answer a
   # generic owner's own type variable (path_lookup.cr:247-254, GenericType#lookup_path_item):
   # `T` in `class Box(T)`, or an associated type in a trait, is no path there.
+  # A generic compared with another type is looked up (hosted `owner.lookup_type?`), which refuses another number of arguments
+  # than it takes, here or in an argument.
+  def self.refuse_argument_count(written : ASTNode, owner : ModuleType) : Nil
+    return unless written.is_a?(Generic)
+    name = written.name
+    if name.is_a?(Path) && (base = path_type(name, owner)) && (message = owner.program.wrong_argument_count?(written, base))
+      raise_at(written, message)
+    end
+    written.type_vars.each { |argument| refuse_argument_count(argument, owner) }
+  end
+
   def self.path_type(path : Path, owner : ModuleType) : Type?
     found = path_lookup(path, owner)
     return nil if found.nil?
@@ -2014,6 +2025,7 @@ pub class DeclarationOrder
       end
       if second.is_a?(Generic)
         return false if first_free
+        refuse_argument_count(second, owner)
         # Hosted Path#restriction_of?(Generic) (restrictions.cr 587-604) compares against `owner.lookup_type?(other)`,
         # which a generic written with the other def's free variables (`Named(T) forall T`) does not resolve: `Kid` is
         # then no restriction of it, and the defs keep their written order.
@@ -2082,6 +2094,7 @@ pub class DeclarationOrder
         other = second.as(Path)
         other_free = free_flag(other, second_vars)
         unless other_free
+          refuse_argument_count(generic, owner)
           base_node = generic.name
           if base_node.is_a?(Path)
             base = path_type(base_node.as(Path), owner)
@@ -7027,6 +7040,8 @@ pub class SemanticProgram < NonGenericModuleType
         return hook.instantiate_type(proc_type, members)
       end
       proc_type
+    elsif node.is_a?(Underscore)
+      raise_at(node, "can't use underscore as generic type argument")
     else
       raise_at(node, node.is_a?(TypeOf) ? "can't use 'typeof' here" : "expected type, got #{node.to_s}")
     end

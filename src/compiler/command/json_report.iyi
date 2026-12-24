@@ -1,0 +1,70 @@
+# What `-f json` writes to standard error (hosted exception.cr to_json, command.cr json_message_frame, warnings.cr
+# json_report): one array of frames, whatever ends the run.
+
+module compiler/command/json_report
+
+import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText}
+import compiler/foundation/location::{Location}
+import compiler/foundation/suggestions::{Suggestions}
+import compiler/foundation/working_dir::{HostNames}
+import std/json::{JSON}
+
+pub class JsonReport
+  # A refusal with no place in a file.
+  def self.message(text : String) : String
+    "{\"file\":\"\",\"line\":null,\"column\":null,\"size\":0,\"message\":#{JSON.to_json(text)}}"
+  end
+
+  # What is said of a place in a file: *severity* is `warning` or `note`, or empty for an error. A place in a macro's
+  # expansion is that of the call it came from, with the place in the text the macro wrote beside it and no edit.
+  def self.at(place : Location, size : Int32, text : String, severity : String, edit : ErrorEdit? = nil) : String
+    shown = JsonReport.site(place)
+    if expansion = place.macro_text
+      written = "{\"file\":#{JSON.to_json(shown ? HostNames.of(shown.filename) : "")},\"line\":#{shown ? shown.line_number.to_s : "null"},\"column\":#{shown ? shown.column_number : 0},\"size\":0," \
+                "\"expansion\":{\"macro\":#{JSON.to_json(expansion.name)},\"line\":#{place.line_number},\"column\":#{place.column_number},\"size\":#{size}}"
+    else
+      written = "{\"file\":#{JSON.to_json(HostNames.of(place.filename))},\"line\":#{place.line_number},\"column\":#{place.column_number},\"size\":#{size}"
+    end
+    written += ",\"message\":#{JSON.to_json(text)}"
+    written += ",\"severity\":\"#{severity}\"" unless severity.empty?
+    sections = severity == "note" ? [] of String : Suggestions.sections(text)
+    written += ",\"spec\":[#{sections.map { |section| "\"#{section}\"" }.join(",")}]" unless sections.empty?
+    if edit.nil? && severity != "note" && (replacement = Suggestions.of(text, size))
+      edit = ErrorEdit.new(place.line_number, place.column_number, size, replacement)
+    end
+    if edit && place.macro_text.nil?
+      written += ",\"suggested_edit\":{\"file\":#{JSON.to_json(HostNames.of(place.filename))},\"line\":#{edit.line},\"column\":#{edit.column}," \
+                 "\"size\":#{edit.size},\"replacement\":#{JSON.to_json(edit.replacement)}}"
+    end
+    written + "}"
+  end
+
+  # The outermost place a macro's text was written from, which is in a file; *place* itself when it is in one.
+  def self.site(place : Location) : Location?
+    met : Location? = place
+    while met && (text = met.macro_text)
+      met = text.site
+    end
+    met
+  end
+
+  # An error's frames, from the program's own code to the innermost one. A frame in a macro's expansion follows that of
+  # the call that expanded it.
+  def self.frames(error : ErrorFrame, severity : String = "") : Array(String)
+    found = [] of String
+    frame : ErrorFrame? = ErrorText.unfold(error)
+    while frame
+      if place = frame.location
+        found << JsonReport.at(place, frame.size, frame.message, severity, frame.edit)
+      else
+        found << JsonReport.message(frame.message)
+      end
+      frame = frame.inner
+    end
+    found
+  end
+
+  def self.array(frames : Array(String)) : String
+    "[" + frames.join(",") + "]"
+  end
+end

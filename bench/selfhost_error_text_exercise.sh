@@ -201,13 +201,9 @@ prove_mutation "a restriction's associated type is looked up outside its def" "$
   '    result = lookup_under(node, receiver) if result.nil?' \
   -- told_the_same assoc_argument || status=1
 prove_mutation "a macro's raise in a def is told at the macro's call" "$SEMANTIC/error_report.iyi" \
-  '      site = met.site
-      call = met.outer
-    end
-    site' \
-  '      call = met.outer
-    end
-    site' \
+  '      sites << met.site
+      call = met.outer' \
+  '      call = met.outer' \
   -- told_the_same macro_raise_def || status=1
 prove_mutation "a macro's raise of an argument is told at the macro's call alone" "$REPO/src/compiler/macros/interpreter.iyi" \
   '          ErrorSites.macro_raised(receiver, said, true) if ErrorTelling.on?' \

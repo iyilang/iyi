@@ -2,6 +2,7 @@
 
 module compiler/semantic/error_sites
 
+import compiler/foundation/error_text::{ErrorEdit}
 import compiler/foundation/location::{Location}
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/syntax/ast::{AnnotationDef, Arg, ASTNode, AssocTypeDecl, Call, ClassDef, ClassVar, Def, FunDef, Global, ImplDef, InstanceVar, LibDef, Macro, ModuleDef, OpAssign, Path, TraitDef, TypeDeclaration, TypeDef, UninitializedVar, Var}
@@ -32,8 +33,10 @@ pub class ErrorSite
   getter hint : ErrorHint?
   # The call whose def was being typed.
   getter call_frame : CallFrame?
+  # The edit the error offers when it is not the one under its caret.
+  getter edit : ErrorEdit?
 
-  def initialize(@message : String, @location : Location?, @size : Int32, @hint : ErrorHint? = nil, @call_frame : CallFrame? = nil, @node : ASTNode? = nil)
+  def initialize(@message : String, @location : Location?, @size : Int32, @hint : ErrorHint? = nil, @call_frame : CallFrame? = nil, @node : ASTNode? = nil, @edit : ErrorEdit? = nil)
   end
 
   def about : ASTNode?
@@ -137,8 +140,8 @@ pub class ErrorSites
     message
   end
 
-  def self.at_place(location : Location?, message : String, size : Int32 = 0, hint : ErrorHint? = nil) : String
-    @@noted << ErrorSite.new(message, location, size, hint)
+  def self.at_place(location : Location?, message : String, size : Int32 = 0, hint : ErrorHint? = nil, edit : ErrorEdit? = nil) : String
+    @@noted << ErrorSite.new(message, location, size, hint, nil, nil, edit)
     message
   end
 

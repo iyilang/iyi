@@ -1,0 +1,218 @@
+# `iyi tool hierarchy`, ported from src/compiler/iyi/tools/print_hierarchy.cr: every class and struct under Object, with
+# its size, its instance variables and theirs, as a tree or as JSON.
+
+module compiler/command/hierarchy
+
+import compiler/command/analysis::{Analysis}
+import compiler/ir/layout::{LayoutError}
+import compiler/ir/module::{Module}
+import compiler/lower/program::{iyi_object_layout?, TypedProgram}
+import compiler/lower/typer::{LowerTyper, primitive_kind}
+import compiler/mod/modfile::{ModErrors}
+import compiler/platform/target::{Target}
+import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, NonGenericClassType, Type, TypeParameterType, UnionType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType}
+import compiler/semantic/type_nodes::{type_node_system}
+import std/json::{JSON}
+import std/regex::{Regex}
+
+pub class HierarchyTool
+  # A hand-written size: the builtins whose instances each have their own (print_hierarchy.cr constant_type_size?).
+  VARIABLE = ["Union", "StaticArray", "Tuple", "NamedTuple"]
+  WORD     = ["Pointer", "Proc"]
+
+  @kept : Set(UInt64) = Set(UInt64).new
+  @filtered : Bool = false
+  # Whether each level of the tree has another branch below it.
+  @open : Array(Bool) = [] of Bool
+
+  def initialize(@typed : TypedProgram, @typer : LowerTyper)
+  end
+
+  def self.run(typed : TypedProgram, expression : String?, json : Bool) : Int32
+    made = Module.for_target("hierarchy", Target.new(Analysis.host_target))
+    if made.is_a?(LayoutError)
+      STDERR.puts "Error: #{made.to_s}"
+      return 1
+    end
+    tool = HierarchyTool.new(typed, LowerTyper.new(made.types, made.layout, iyi_object_layout?(typed.prog)))
+    if written = expression
+      # A pattern the engine does not take panics with the reason.
+      if refusal = ModErrors.caught { tool.keep(Regex.compile(written)) }
+        STDERR.puts "Error: invalid pattern #{written.inspect} for -e: #{refusal} (Iyi::Rx, the compiler's engine, keeps linear time: no backreferences, recursion or backtracking controls)"
+        return 1
+      end
+    end
+    root = typed.prog.types["Object"]
+    if json
+      STDOUT.print "{#{tool.json(root)}}"
+    else
+      tool.print_type(root)
+    end
+    0
+  end
+
+  # Keeps the types whose name *pattern* matches, what is under them, and what they are under.
+  def keep(pattern : Regex) : Nil
+    @filtered = true
+    @typed.prog.types.each_value { |type| keep(type, pattern, false) }
+  end
+
+  private def keep(type : Type, pattern : Regex, inside : Bool) : Bool
+    return false unless type.is_a?(NonGenericClassType) || type.is_a?(GenericClassType)
+    found = inside || pattern.match?(type.full_name)
+    @kept.add(type.object_id) if found
+    type.types.each_value { |inner| keep(inner, pattern, false) }
+    under = false
+    subclasses(type).each { |sub| under = true if keep(sub, pattern, found) }
+    found = found || under
+    @kept.add(type.object_id) if found
+    found
+  end
+
+  private def subclasses(type : ClassType) : Array(ClassType)
+    found = [] of ClassType
+    type.subclasses.each do |sub|
+      next unless sub.is_a?(NonGenericClassType) || sub.is_a?(GenericClassType)
+      # A builtin value is no class of its own in hosted's tree (PrimitiveType, NilType).
+      next if !primitive_kind(sub).empty? || sub.full_name == "Nil" || sub.full_name == "UInt64x2" || found.includes?(sub)
+      found << sub
+    end
+    found
+  end
+
+  private def shown(type : ClassType) : Array(ClassType)
+    kept = subclasses(type).select { |sub| !@filtered || @kept.includes?(sub.object_id) }
+    kept.sorted_by { |sub| named(sub) }
+  end
+
+  # A generic is named with its type variables, the splat one starred.
+  private def named(type : Type) : String
+    type.is_a?(GenericClassType) ? type.macro_scope_name : type.to_s
+  end
+
+  private def kind(type : Type) : String
+    return "union" if type.is_a?(NonGenericClassType) && type.extern_union
+    type.struct? ? "struct" : "class"
+  end
+
+  def print_type(type : Type) : Nil
+    return unless type.is_a?(ClassType)
+    size = type_size(type)
+    STDOUT.puts "#{indent}#{@open.empty? ? "" : "+"}- #{kind(type)} #{named(type)}#{size ? " (#{size} bytes)" : ""}"
+    subs = shown(type)
+    print_variables(type, !subs.empty?)
+    @open << true
+    subs.each_with_index do |sub, index|
+      @open[@open.size - 1] = false if index == subs.size - 1
+      STDOUT.puts "#{indent}|"
+      print_type(sub)
+    end
+    @open.pop
+  end
+
+  private def indent : String
+    return "" if @open.empty?
+    text = "  "
+    index = 0
+    while index < @open.size - 1
+      text += @open[index] ? "|  " : "   "
+      index += 1
+    end
+    text
+  end
+
+  private def print_variables(type : ClassType, has_subclasses : Bool) : Nil
+    variables = type.instance_vars.values
+    return if variables.empty?
+    name_width = 0
+    type_width = 0
+    size_width = 0
+    variables.each do |variable|
+      name_width = variable.name.size if variable.name.size > name_width
+      if held = variable.var_type
+        type_width = held.to_s.size if held.to_s.size > type_width
+        size = variable_size(held, type)
+        size_width = size.to_s.size if size && size.to_s.size > size_width
+      end
+    end
+    bar = !@open.empty? && @open[@open.size - 1] ? "|" : " "
+    variables.each do |variable|
+      line = "#{indent}#{bar}#{has_subclasses ? "  .   " : "      "}#{variable.name}#{" " * (name_width - variable.name.size)} : "
+      if held = variable.var_type
+        size = variable_size(held, type)
+        if size
+          line += "#{held}#{" " * (type_width - held.to_s.size)} (#{" " * (size_width - size.to_s.size)}#{size} bytes)"
+        else
+          line += held.to_s
+        end
+      else
+        line += "MISSING"
+      end
+      STDOUT.puts line
+    end
+  end
+
+  def json(type : Type) : String
+    text = "\"name\":#{JSON.to_json(named(type))},\"kind\":\"#{kind(type)}\""
+    if size = type_size(type)
+      text += ",\"size_in_bytes\":#{size}"
+    end
+    return text unless type.is_a?(ClassType)
+    unless type.instance_vars.empty?
+      fields = [] of String
+      type.instance_vars.each_value do |variable|
+        if held = variable.var_type
+          size = variable_size(held, type)
+          fields << "{\"name\":#{JSON.to_json(variable.name)},\"type\":#{JSON.to_json(held.to_s)}#{size ? ",\"size_in_bytes\":#{size}" : ""}}"
+        end
+      end
+      text += ",\"instance_vars\":[#{fields.join(",")}]"
+    end
+    text + ",\"sub_types\":[#{shown(type).map { |sub| "{#{json(sub)}}" }.join(",")}]"
+  end
+
+  # The bytes an instance takes, or nil when its type parameters decide.
+  private def type_size(type : Type) : Int64?
+    return nil if VARIABLE.includes?(type.full_name)
+    return @typer.pointer_size if type.full_name == "Pointer"
+    return @typer.pointer_size * 2 if type.full_name == "Proc"
+    measured = type
+    if type.is_a?(GenericClassType)
+      return nil unless constant_fields?(type.all_instance_vars)
+      arguments = [] of Type
+      type.type_vars.each { |name| arguments << TypeParameterType.new(@typed.prog, name) }
+      measured = type_node_system(@typed.prog).instantiate_generic(type, arguments)
+    end
+    whole = primitive_kind(measured).empty? && measured.full_name != "Nil" && (measured.is_a?(NonGenericClassType) || measured.is_a?(GenericInstanceType))
+    @typer.size_of(whole ? @typer.llvm_struct_type(measured, true) : @typer.llvm_type(measured, true))
+  end
+
+  private def variable_size(held : Type, owner : Type) : Int64?
+    return nil unless constant?(held)
+    extern = owner.is_a?(NonGenericClassType) && owner.extern
+    @typer.size_of(extern ? @typer.llvm_embedded_c_type(held, true) : @typer.llvm_embedded_type(held, true))
+  end
+
+  # Whether a value of *type* is as wide whatever the type parameters it names are.
+  private def constant?(type : Type) : Bool
+    return false if type.is_a?(TypeParameterType)
+    return true if type.is_a?(PointerInstanceType) || type.is_a?(ProcInstanceType)
+    return type.union_types.all? { |member| constant?(member) } if type.is_a?(UnionType)
+    return constant?(type.element_type) if type.is_a?(StaticArrayInstanceType)
+    return type.tuple_types.all? { |member| constant?(member) } if type.is_a?(TupleInstanceType)
+    return type.entries.all? { |entry| constant?(entry.type) } if type.is_a?(NamedTupleInstanceType)
+    return true unless type.struct?
+    return constant_fields?(type.all_instance_vars) if type.is_a?(NonGenericClassType)
+    return constant_fields?(type.all_instance_vars) if type.is_a?(GenericClassInstanceType)
+    true
+  end
+
+  private def constant_fields?(variables : Hash(String, MetaTypeVar)) : Bool
+    variables.each_value do |variable|
+      held = variable.var_type
+      return false if held.nil? || !constant?(held)
+    end
+    true
+  end
+end

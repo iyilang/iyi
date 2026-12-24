@@ -1,0 +1,496 @@
+# Calls of the standard library: big. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/big::{BigInt, BigDecimal, BigRational, BigFloat}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# BigDecimal#!=
+say(BigDecimal.new("2.5") != BigDecimal.new("2.5"))
+say(BigDecimal.new("2.5") != BigDecimal.new("12.345"))
+
+# BigDecimal#%
+say(BigDecimal.new("2.5") % BigDecimal.new("2.5"))
+say(BigDecimal.new("2.5") % BigDecimal.new("12.345"))
+
+# BigDecimal#*
+say(BigDecimal.new("12.345") * 2)
+say(BigDecimal.new("2.5") * BigDecimal.new("2.5"))
+
+# BigDecimal#+
+say(+BigDecimal.new("12.345"))
+say(+BigDecimal.new("2.5"))
+
+# BigDecimal#+
+say(BigDecimal.new("12.345") + 2)
+say(BigDecimal.new("2.5") + BigDecimal.new("2.5"))
+
+# BigDecimal#-
+say(-BigDecimal.new("12.345"))
+say(-BigDecimal.new("2.5"))
+
+# BigDecimal#-
+say(BigDecimal.new("12.345") - 2)
+say(BigDecimal.new("12.345") - 3_i64)
+
+# BigDecimal#
+say(BigDecimal.new("12.345") // BigDecimal.new("2.5"))
+say(BigDecimal.new("12.345") // BigDecimal.new("12.345"))
+
+# BigDecimal#
+say(BigDecimal.new("2.5") / 2)
+say(BigDecimal.new("12.345") / 3_i64)
+
+# BigDecimal#abs
+say(BigDecimal.new("2.5").abs)
+say(BigDecimal.new("12.345").abs)
+
+# BigDecimal#div
+say(BigDecimal.new("12.345").div(other: BigDecimal.new("12.345"), precision: 5))
+say(BigDecimal.new("2.5").div(BigDecimal.new("2.5"), 5))
+
+# BigDecimal#inspect
+say(BigDecimal.new("2.5").inspect)
+say(BigDecimal.new("12.345").inspect)
+
+# BigDecimal#negate
+say(BigDecimal.new("12.345").negate)
+say(BigDecimal.new("2.5").negate)
+
+# BigDecimal#negative?
+say(BigDecimal.new("12.345").negative?)
+say(BigDecimal.new("2.5").negative?)
+
+# BigDecimal#normalized
+say(BigDecimal.new("12.345").normalized)
+say(BigDecimal.new("2.5").normalized)
+
+# BigDecimal#positive?
+say(BigDecimal.new("12.345").positive?)
+say(BigDecimal.new("2.5").positive?)
+
+# BigDecimal#to_big_d
+say(BigDecimal.new("12.345").to_big_d)
+say(BigDecimal.new("2.5").to_big_d)
+
+# BigDecimal#to_big_i
+say(BigDecimal.new("12.345").to_big_i)
+say(BigDecimal.new("2.5").to_big_i)
+
+# BigDecimal#to_f
+say(BigDecimal.new("12.345").to_f)
+say(BigDecimal.new("2.5").to_f)
+
+# BigDecimal#to_f64
+say(BigDecimal.new("12.345").to_f64)
+say(BigDecimal.new("2.5").to_f64)
+
+# BigDecimal#to_i32
+say(BigDecimal.new("2.5").to_i32)
+say(BigDecimal.new("12.345").to_i32)
+
+# BigDecimal#to_i64
+say(BigDecimal.new("2.5").to_i64)
+say(BigDecimal.new("12.345").to_i64)
+
+# BigDecimal#to_s
+say(BigDecimal.new("2.5").to_s)
+say(BigDecimal.new("12.345").to_s)
+
+# BigDecimal#zero?
+say(BigDecimal.new("2.5").zero?)
+say(BigDecimal.new("12.345").zero?)
+
+# BigFloat#**
+say(BigFloat.new(3) ** 2)
+say(BigFloat.new(3) ** 1)
+
+# BigFloat#*
+say(BigFloat.new("1.5") * BigInt.new("123456789012345678901234567890"))
+say(BigFloat.new("1.5") * 3_i64)
+
+# BigFloat#+
+say(+BigFloat.new("1.5"))
+say(+BigFloat.new(3))
+
+# BigFloat#+
+say(BigFloat.new("1.5") + BigInt.new("123456789012345678901234567890"))
+say(BigFloat.new(3) + BigFloat.new(3))
+
+# BigFloat#-
+say(-BigFloat.new(3))
+say(-BigFloat.new("1.5"))
+
+# BigFloat#-
+say(BigFloat.new(3) - BigInt.new("123456789012345678901234567890"))
+say(BigFloat.new("1.5") - BigFloat.new(3))
+
+# BigFloat#
+say(BigFloat.new(3) / BigInt.new("123456789012345678901234567890"))
+say(BigFloat.new("1.5") / BigFloat.new(3))
+
+# BigFloat#==
+say(BigFloat.new("1.5") == BigFloat.new(3))
+say(BigFloat.new("1.5") == BigFloat.new("1.5"))
+
+# BigFloat#abs
+say(BigFloat.new(3).abs)
+say(BigFloat.new("1.5").abs)
+
+# BigFloat#ceil
+say(BigFloat.new("1.5").ceil)
+say(BigFloat.new(3).ceil)
+
+# BigFloat#floor
+say(BigFloat.new(3).floor)
+say(BigFloat.new("1.5").floor)
+
+# BigFloat#inspect
+say(BigFloat.new(3).inspect)
+say(BigFloat.new("1.5").inspect)
+
+# BigFloat#negative?
+say(BigFloat.new("1.5").negative?)
+say(BigFloat.new(3).negative?)
+
+# BigFloat#new
+say(BigFloat.new(2.5, 3))
+say(BigFloat.new(BigRational.new(3, 4), precision: 2))
+
+# BigFloat#parse?
+say(BigFloat.parse?("2.25", 3))
+say(BigFloat.parse?("2.25", precision: 2))
+
+# BigFloat#positive?
+say(BigFloat.new(3).positive?)
+say(BigFloat.new("1.5").positive?)
+
+# BigFloat#round
+say(BigFloat.new(3).round)
+say(BigFloat.new("1.5").round)
+
+# BigFloat#sqrt
+say(BigFloat.new(3).sqrt)
+say(BigFloat.new("1.5").sqrt)
+
+# BigFloat#to_big_i
+say(BigFloat.new(3).to_big_i)
+say(BigFloat.new("1.5").to_big_i)
+
+# BigFloat#to_big_r
+say(BigFloat.new("1.5").to_big_r)
+say(BigFloat.new(3).to_big_r)
+
+# BigFloat#to_f64
+say(BigFloat.new("1.5").to_f64)
+say(BigFloat.new(3).to_f64)
+
+# BigFloat#to_s
+say(BigFloat.new("1.5").to_s)
+say(BigFloat.new(3).to_s)
+
+# BigFloat#trunc
+say(BigFloat.new(3).trunc)
+say(BigFloat.new("1.5").trunc)
+
+# BigFloat#with_precision
+say(BigFloat.new(3).with_precision(bits: 3))
+say(BigFloat.new("1.5").with_precision(2))
+
+# BigFloat#zero?
+say(BigFloat.new(3).zero?)
+say(BigFloat.new("1.5").zero?)
+
+# BigInt#!=
+say(BigInt.new("123456789012345678901234567890") != 12_i64)
+say(BigInt.new("123456789012345678901234567890") != 1_i64)
+
+# BigInt#%
+say(BigInt.new("123456789012345678901234567890") % 2)
+say(BigInt.new("123456789012345678901234567890") % BigInt.new(7))
+
+# BigInt#&
+say(BigInt.new("123456789012345678901234567890") & BigInt.new(7))
+say(BigInt.new("123456789012345678901234567890") & BigInt.new("123456789012345678901234567890"))
+
+# BigInt#**
+say(BigInt.new(7) ** 12_i64)
+say(BigInt.new(7) ** 1_i64)
+
+# BigInt#*
+say(BigInt.new("123456789012345678901234567890") * 2)
+say(BigInt.new(7) * 1)
+
+# BigInt#+
+say(+BigInt.new("123456789012345678901234567890"))
+say(+BigInt.new(7))
+
+# BigInt#+
+say(BigInt.new("123456789012345678901234567890") + 12_i64)
+say(BigInt.new("123456789012345678901234567890") + BigInt.new(7))
+
+# BigInt#-
+say(-BigInt.new("123456789012345678901234567890"))
+say(-BigInt.new(7))
+
+# BigInt#-
+say(BigInt.new(7) - 2)
+say(BigInt.new("123456789012345678901234567890") - 1)
+
+# BigInt#
+say(BigInt.new(7) // 2)
+say(BigInt.new(7) // 1_i64)
+
+# BigInt#<
+say(BigInt.new("123456789012345678901234567890") < 12_i64)
+say(BigInt.new(7) < 1)
+
+# BigInt#<<
+say(BigInt.new(7) << 2)
+say(BigInt.new(7) << 1)
+
+# BigInt#<=
+say(BigInt.new(7) <= 12_i64)
+say(BigInt.new("123456789012345678901234567890") <= 1)
+
+# BigInt#<=>
+say(BigInt.new("123456789012345678901234567890") <=> 12_i64)
+say(BigInt.new("123456789012345678901234567890") <=> 1)
+
+# BigInt#==
+say(BigInt.new("123456789012345678901234567890") == 12_i64)
+say(BigInt.new("123456789012345678901234567890") == 1_i64)
+
+# BigInt#>
+say(BigInt.new(7) > 12_i64)
+say(BigInt.new(7) > 1)
+
+# BigInt#>=
+say(BigInt.new("123456789012345678901234567890") >= 2)
+say(BigInt.new("123456789012345678901234567890") >= 1)
+
+# BigInt#>>
+say(BigInt.new(7) >> 2)
+say(BigInt.new("123456789012345678901234567890") >> 1)
+
+# BigInt#^
+say(BigInt.new(7) ^ BigInt.new(7))
+say(BigInt.new(7) ^ BigInt.new("123456789012345678901234567890"))
+
+# BigInt#abs
+say(BigInt.new("123456789012345678901234567890").abs)
+say(BigInt.new(7).abs)
+
+# BigInt#abs2
+say(BigInt.new("123456789012345678901234567890").abs2)
+say(BigInt.new(7).abs2)
+
+# BigInt#cmp_abs
+say(BigInt.new(7).cmp_abs(other: BigInt.new("123456789012345678901234567890")))
+say(BigInt.new(7).cmp_abs(BigInt.new(7)))
+
+# BigInt#divmod
+say(BigInt.new(7).divmod(other: BigInt.new("123456789012345678901234567890")))
+say(BigInt.new(7).divmod(BigInt.new(7)))
+
+# BigInt#even?
+say(BigInt.new(7).even?)
+say(BigInt.new("123456789012345678901234567890").even?)
+
+# BigInt#from_bytes
+say(BigInt.from_bytes(bytes: [65_u8, 1_u8, 200_u8]))
+say(BigInt.from_bytes([200_u8]))
+
+# BigInt#from_hex
+say(BigInt.from_hex(str: "255"))
+say(BigInt.from_hex("255"))
+
+# BigInt#gcd
+say(BigInt.new(7).gcd(other: BigInt.new("123456789012345678901234567890")))
+say(BigInt.new(7).gcd(12_i64))
+
+# BigInt#inverse_mod_secret
+say(BigInt.new(7).inverse_mod_secret(BigInt.new(7)))
+
+# BigInt#lcm
+say(BigInt.new("123456789012345678901234567890").lcm(other: 3_i64))
+say(BigInt.new("123456789012345678901234567890").lcm(2))
+
+# BigInt#negate
+say(BigInt.new(7).negate)
+say(BigInt.new("123456789012345678901234567890").negate)
+
+# BigInt#negative?
+say(BigInt.new("123456789012345678901234567890").negative?)
+say(BigInt.new(7).negative?)
+
+# BigInt#new
+say(BigInt.new("255", base: 16))
+say(BigInt.new("255", 16))
+
+# BigInt#odd?
+say(BigInt.new("123456789012345678901234567890").odd?)
+say(BigInt.new(7).odd?)
+
+# BigInt#parse
+say(BigInt.parse("255", base: 16))
+say(BigInt.parse("255", 16))
+
+# BigInt#positive?
+say(BigInt.new(7).positive?)
+say(BigInt.new("123456789012345678901234567890").positive?)
+
+# BigInt#pow_mod
+say(BigInt.new("123456789012345678901234567890").pow_mod(exp: 3_i64, mod: 3_i64))
+say(BigInt.new("123456789012345678901234567890").pow_mod(12_i64, 12_i64))
+
+# BigInt#pow_mod_secret
+say(BigInt.new(7).pow_mod_secret(BigInt.new(7), BigInt.new(7)))
+
+# BigInt#size
+say(BigInt.new("123456789012345678901234567890").size)
+say(BigInt.new(7).size)
+
+# BigInt#to_big
+say(BigInt.new("123456789012345678901234567890").to_big)
+say(BigInt.new(7).to_big)
+
+# BigInt#to_big_d
+say(BigInt.new(7).to_big_d)
+say(BigInt.new("123456789012345678901234567890").to_big_d)
+
+# BigInt#to_big_i
+say(BigInt.new(7).to_big_i)
+say(BigInt.new("123456789012345678901234567890").to_big_i)
+
+# BigInt#to_big_r
+say(BigInt.new(7).to_big_r)
+say(BigInt.new("123456789012345678901234567890").to_big_r)
+
+# BigInt#to_bytes
+say(BigInt.new(7).to_bytes(size: 3))
+say(BigInt.new("123456789012345678901234567890").to_bytes(2))
+
+# BigInt#to_i
+say(BigInt.new(7).to_i)
+
+# BigInt#to_i32
+say(BigInt.new(7).to_i32)
+
+# BigInt#to_i32?
+say(BigInt.new("123456789012345678901234567890").to_i32?)
+say(BigInt.new(7).to_i32?)
+
+# BigInt#to_i64
+say(BigInt.new(7).to_i64)
+
+# BigInt#to_i64?
+say(BigInt.new("123456789012345678901234567890").to_i64?)
+say(BigInt.new(7).to_i64?)
+
+# BigInt#to_s
+say(BigInt.new("123456789012345678901234567890").to_s)
+say(BigInt.new(7).to_s)
+
+# BigInt#to_s
+say(BigInt.new("123456789012345678901234567890").to_s(base: 16))
+say(BigInt.new(7).to_s(16))
+
+# BigInt#zero?
+say(BigInt.new("123456789012345678901234567890").zero?)
+say(BigInt.new(7).zero?)
+
+# BigInt#|
+say(BigInt.new(7) | BigInt.new(7))
+say(BigInt.new("123456789012345678901234567890") | BigInt.new("123456789012345678901234567890"))
+
+# BigInt#~
+say(~BigInt.new(7))
+say(~BigInt.new("123456789012345678901234567890"))
+
+# BigRational#!=
+say(BigRational.new(5, 7) != BigRational.new(5, 7))
+say(BigRational.new(3, 4) != BigRational.new(3, 4))
+
+# BigRational#**
+say(BigRational.new(3, 4) ** 2)
+say(BigRational.new(3, 4) ** 1)
+
+# BigRational#*
+say(BigRational.new(5, 7) * BigInt.new("123456789012345678901234567890"))
+say(BigRational.new(5, 7) * 3_i64)
+
+# BigRational#+
+say(+BigRational.new(5, 7))
+say(+BigRational.new(3, 4))
+
+# BigRational#+
+say(BigRational.new(5, 7) + BigInt.new("123456789012345678901234567890"))
+say(BigRational.new(3, 4) + BigRational.new(5, 7))
+
+# BigRational#-
+say(-BigRational.new(5, 7))
+say(-BigRational.new(3, 4))
+
+# BigRational#-
+say(BigRational.new(3, 4) - BigInt.new("123456789012345678901234567890"))
+say(BigRational.new(5, 7) - 3_i64)
+
+# BigRational#
+say(BigRational.new(3, 4) / BigInt.new("123456789012345678901234567890"))
+say(BigRational.new(5, 7) / BigRational.new(5, 7))
+
+# BigRational#abs
+say(BigRational.new(3, 4).abs)
+say(BigRational.new(5, 7).abs)
+
+# BigRational#inspect
+say(BigRational.new(5, 7).inspect)
+say(BigRational.new(3, 4).inspect)
+
+# BigRational#inv
+say(BigRational.new(3, 4).inv)
+say(BigRational.new(5, 7).inv)
+
+# BigRational#negate
+say(BigRational.new(3, 4).negate)
+say(BigRational.new(5, 7).negate)
+
+# BigRational#negative?
+say(BigRational.new(5, 7).negative?)
+say(BigRational.new(3, 4).negative?)
+
+# BigRational#positive?
+say(BigRational.new(3, 4).positive?)
+say(BigRational.new(5, 7).positive?)
+
+# BigRational#to_big_d
+say(BigRational.new(3, 4).to_big_d)
+say(BigRational.new(5, 7).to_big_d)
+
+# BigRational#to_big_i
+say(BigRational.new(3, 4).to_big_i)
+say(BigRational.new(5, 7).to_big_i)
+
+# BigRational#to_big_r
+say(BigRational.new(5, 7).to_big_r)
+say(BigRational.new(3, 4).to_big_r)
+
+# BigRational#to_f64
+say(BigRational.new(5, 7).to_f64)
+say(BigRational.new(3, 4).to_f64)
+
+# BigRational#to_s
+say(BigRational.new(3, 4).to_s)
+say(BigRational.new(5, 7).to_s)
+
+# BigRational#zero?
+say(BigRational.new(5, 7).zero?)
+say(BigRational.new(3, 4).zero?)

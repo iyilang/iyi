@@ -1,0 +1,103 @@
+# What `--stats`, `--progress` and `--time` print of a compile's phases, ported from src/compiler/iyi/progress_tracker.cr:
+# a phase's wall time and, where the system tells them, the resident set at its end and the processor seconds and page
+# faults it took.
+
+module compiler/foundation/stage_clock
+
+import std/file::{File}
+import std/format::{sprintf}
+import std/time::{Span, Time}
+
+# The processor seconds and page faults this process has taken so far, from `/proc/self/stat`.
+pub class ProcessCost
+  getter cpu : Float64
+  getter faults : Int64
+
+  def initialize(@cpu : Float64, @faults : Int64)
+  end
+
+  # Nil where there is no such file (every system but Linux): a figure the system cannot give is left out.
+  def self.now : ProcessCost?
+    text = File.read?("/proc/self/stat")
+    return nil unless text.is_a?(String)
+    # The second field is the program's name in parentheses, which may hold spaces.
+    closing = text.rindex(')')
+    return nil if closing.nil?
+    fields = text[closing + 2, text.size].split(' ')
+    return nil if fields.size < 13
+    faults = (fields[7].to_i64? || 0_i64) + (fields[9].to_i64? || 0_i64)
+    ticks = (fields[11].to_i64? || 0_i64) + (fields[12].to_i64? || 0_i64)
+    ProcessCost.new(ticks.to_f / 100.0, faults)
+  end
+
+  def self.resident_bytes : Int64?
+    text = File.read?("/proc/self/statm")
+    return nil unless text.is_a?(String)
+    fields = text.split(' ')
+    return nil if fields.size < 2
+    pages = fields[1].to_i64?
+    pages ? pages * 4096_i64 : nil
+  end
+end
+
+pub class StageClock
+  STAGES  =  8
+  PADDING = 34
+
+  @@stats : Bool = false
+  @@progress : Bool = false
+  @@number : Int32 = 1
+  @@name : String = ""
+  @@began : Span = Span.new
+  @@cost : ProcessCost? = nil
+
+  def self.watch(stats : Bool, progress : Bool) : Nil
+    @@stats = stats
+    @@progress = progress
+    nil
+  end
+
+  def self.start(name : String) : Nil
+    @@name = "#{name}:"
+    if @@progress
+      STDOUT.print "[#{@@number}/#{STAGES}] #{name.ljust(PADDING)}\r"
+      STDOUT.flush
+    end
+    if @@stats
+      @@cost = ProcessCost.now
+      @@began = Time.monotonic
+    end
+    nil
+  end
+
+  def self.finish : Nil
+    if @@stats
+      STDOUT.puts "#{@@name.ljust(PADDING)} #{Time.monotonic - @@began}#{cost_column}"
+      STDOUT.flush
+    end
+    @@number += 1
+    nil
+  end
+
+  # Clears the line `--progress` writes over, before what the program prints.
+  def self.clear : Nil
+    return unless @@progress
+    STDOUT.print " " * (PADDING + 5)
+    STDOUT.print "\r"
+    STDOUT.flush
+  end
+
+  def self.cost_column : String
+    parts = [] of String
+    if resident = ProcessCost.resident_bytes
+      parts << sprintf("%8.2fMB rss", resident.to_f / 1024.0 / 1024.0)
+    end
+    before = @@cost
+    after = ProcessCost.now
+    if before && after
+      parts << sprintf("%6.2fs cpu", after.cpu - before.cpu)
+      parts << sprintf("%8d page faults", after.faults - before.faults)
+    end
+    parts.empty? ? "" : " (#{parts.join(", ")})"
+  end
+end

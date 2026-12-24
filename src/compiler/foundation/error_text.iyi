@@ -22,6 +22,18 @@ pub class ErrorTrace
   end
 end
 
+# An edit an error offers somewhere else than under its own caret: at *line* and *column* of the error's file, *size*
+# characters become *replacement* (hosted TypeException#edit_at).
+pub class ErrorEdit
+  getter line : Int32
+  getter column : Int32
+  getter size : Int32
+  getter replacement : String
+
+  def initialize(@line : Int32, @column : Int32, @size : Int32, @replacement : String)
+  end
+end
+
 # One frame: a message and the place it is about. A frame with no place (line 0) is written without one.
 pub class ErrorFrame
   getter message : String
@@ -30,6 +42,7 @@ pub class ErrorFrame
   getter size : Int32
   property inner : ErrorFrame? = nil
   property trace : ErrorTrace? = nil
+  property edit : ErrorEdit? = nil
   # A syntax error or one with no place in the program, which hosted writes with no word of a trace above it.
   property plain : Bool = false
 
@@ -102,12 +115,24 @@ pub class ErrorText
     write(ErrorText.unfold(frame))
   end
 
+  # The warning *frame* says, as hosted writes one: no word of a trace, and no color on its sentence.
+  def warning(frame : ErrorFrame) : String
+    text = ""
+    if place = frame.location
+      text = "#{body(place, frame.size)}\n"
+    end
+    lines = frame.message.split('\n')
+    text = "#{text}Warning: #{lines[0]}"
+    lines.size > 1 ? "#{text}\n\n#{lines[1, lines.size - 1].join("\n")}" : text
+  end
+
   # *frame* and those below it with a frame before each one that a macro's expansion holds: the place of the call that
   # expanded it.
   def self.unfold(frame : ErrorFrame) : ErrorFrame
     made = ErrorFrame.new(frame.message, frame.location, frame.size)
     made.trace = frame.trace
     made.plain = frame.plain
+    made.edit = frame.edit
     if inner = frame.inner
       made.inner = unfold(inner)
     end
@@ -219,7 +244,9 @@ pub class ErrorText
       return macro_body(place, size, text)
     end
     lines = source_lines(place.filename)
-    return "In #{underline("#{shown_name(place.filename)}:#{place.line_number}:#{place.column_number}")}" if lines.nil?
+    # A file that cannot be read again, one named by --stdin-filename, has no line to show and is not named (hosted
+    # CodeError#error_body).
+    return "error in line #{place.line_number}" if lines.nil?
     "In #{at_line(place, lines, size)}"
   end
 

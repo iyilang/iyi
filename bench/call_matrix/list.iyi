@@ -1,0 +1,118 @@
+# Calls of the standard library: list. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/list::{List}
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# List#==
+say(List.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]) == List.new([Item.new("b", 2), Item.new("a", 1)]))
+say((List.new([3, nil, 1] of Int32?)) == List.new([3, nil, 1] of Int32?))
+
+# List#[]
+say(List.new(["pear", "fig", "apple"])[2])
+say(List.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)])[1])
+
+# List#[]?
+say(List.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)])[2]?)
+say((List.new([3, nil, 1] of Int32?))[1]?)
+
+# List#appended
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).appended({"apple", 2}))
+say(List.new(["pear", "fig", "apple"]).appended("fig"))
+
+# List#at
+say((List.new([3, nil, 1] of Int32?)).at(2))
+say((List.new([3, nil, 1] of Int32?)).at(1))
+
+# List#concatenated
+say((List.new([3, nil, 1] of Int32?)).concatenated(other: List.new([3, nil, 1] of Int32?)))
+say(List.new([3, 1, 2]).concatenated(List.new([3, 1])))
+
+# List#empty?
+say(List.new(["pear", "fig", "apple"]).empty?)
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).empty?)
+
+# List#inspect
+say((List.new([3, nil, 1] of Int32?)).inspect)
+say(List.new([3, 1, 2]).inspect)
+
+# List#size
+say((List.new([3, nil, 1] of Int32?)).size)
+say(List.new(["pear", "fig", "apple"]).size)
+
+# List#to_s
+say(List.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).to_s)
+say(List.new(["pear", "fig", "apple"]).to_s)

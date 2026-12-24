@@ -1,0 +1,537 @@
+# Calls of the standard library: forwarded. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/indexable
+import std/text
+import std/traits::{Comparable, Hashable}
+import std/random
+import std/set
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+class Ver
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+
+  def label : String
+    "v#{@n}"
+  end
+end
+
+impl Comparable for Ver
+  def <=>(other : self) : Int32
+    @n <=> other.n
+  end
+end
+
+def mkset(items : Array(T)) : Set(T) forall T
+  made = Set(T).new
+  items.each { |item| made.add(item) }
+  made
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# the block kept and given on
+def way_0(a, &work : {name: String, n: Int32} -> Tuple(K, V)) forall K, V
+  a.to_h(&work)
+end
+
+def use_0
+  a_0 = [{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]
+  r_0 = way_0(a_0) { |x| {x[:n], x} }
+  puts "#{typeof(r_0)} #{r_0.inspect}"
+end
+
+use_0
+
+def way_1(a, &work : Pt -> U) forall U
+  a.max_by(&work)
+end
+
+def use_1
+  a_1 = [Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)]
+  r_1 = way_1(a_1) { |x| "#{x.label}" }
+  puts "#{typeof(r_1)} #{r_1.inspect}"
+end
+
+use_1
+
+def way_2(a, &work : Array(Int32) -> U) forall U
+  a.tally_by(&work)
+end
+
+def use_2
+  a_2 = [[3, 1, 2], [3, 1], [2]]
+  r_2 = way_2(a_2) { |x| x.size }
+  puts "#{typeof(r_2)} #{r_2.inspect}"
+end
+
+use_2
+
+def way_3(a, &work : Int32? -> Nil)
+  a.each_value(&work)
+end
+
+def use_3
+  log_3 = [] of String
+  a_3 = {"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?
+  r_3 = way_3(a_3) { |x| log_3 << "#{x.inspect}" }
+  puts "#{typeof(r_3)} #{r_3.inspect}"
+  puts log_3.inspect
+end
+
+use_3
+
+def way_4(a, &work : String, Int32 -> String)
+  a.transform_values_in_place(&work)
+end
+
+def use_4
+  a_4 = {3 => "pear", 1 => "fig", 2 => "apple"}
+  r_4 = way_4(a_4) { |x, y| x }
+  puts "#{typeof(r_4)} #{r_4.inspect}"
+end
+
+use_4
+
+def way_5(a, &work : Color -> Bool)
+  a.any?(&work)
+end
+
+def use_5
+  a_5 = mkset([Color::Green, Color::Red, Color::Blue, Color::Green])
+  r_5 = way_5(a_5) { |x| (x.value) > 2 }
+  puts "#{typeof(r_5)} #{r_5.inspect}"
+end
+
+use_5
+
+def way_6(a, &work : String -> Hash(String, Int32))
+  a.put_if_absent("pear", &work)
+end
+
+def use_6
+  a_6 = {"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}
+  r_6 = way_6(a_6) { |x| {"pear" => 3, "fig" => 1, "apple" => 2} }
+  puts "#{typeof(r_6)} #{r_6.inspect}"
+end
+
+use_6
+
+def way_7(a, &work : Int64 -> Nil)
+  a.each_key(&work)
+end
+
+def use_7
+  log_7 = [] of String
+  a_7 = {3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}
+  r_7 = way_7(a_7) { |x| log_7 << "#{x.to_s}" }
+  puts "#{typeof(r_7)} #{r_7.inspect}"
+  puts log_7.inspect
+end
+
+use_7
+
+# the block kept and called
+def way_8(a, &work : Symbol -> U) forall U
+  a.max_of? { |x| work.call(x) }
+end
+
+def use_8
+  a_8 = mkset([:b, :a, :c, :b])
+  r_8 = way_8(a_8) { |x| "#{x.to_s}" }
+  puts "#{typeof(r_8)} #{r_8.inspect}"
+end
+
+use_8
+
+def way_9(a, &work : String, {String, Int32} -> Bool)
+  a.select_in_place { |x, y| work.call(x, y) }
+end
+
+def use_9
+  a_9 = {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}
+  r_9 = way_9(a_9) { |x, y| (x.size + y[1]) > 2 }
+  puts "#{typeof(r_9)} #{r_9.inspect}"
+end
+
+use_9
+
+def way_10(a, &work : Int32, Int32 -> Bool)
+  a.chunk_while { |x, y| work.call(x, y) }
+end
+
+def use_10
+  a_10 = mkset([3, 1, 2, 3])
+  r_10 = way_10(a_10) { |x, y| (x + y) > 2 }
+  puts "#{typeof(r_10)} #{r_10.inspect}"
+end
+
+use_10
+
+def way_11(a, &work : String -> U) forall U
+  a.delete("pear") { |x| work.call(x) }
+end
+
+def use_11
+  a_11 = {"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?
+  r_11 = way_11(a_11) { |x| "#{x}" }
+  puts "#{typeof(r_11)} #{r_11.inspect}"
+end
+
+use_11
+
+def way_12(a, &work : String -> Bool)
+  a.find { |x| work.call(x) }
+end
+
+def use_12
+  a_12 = mkset(["pear", "fig", "apple", "pear"])
+  r_12 = way_12(a_12) { |x| (x.size) > 2 }
+  puts "#{typeof(r_12)} #{r_12.inspect}"
+end
+
+use_12
+
+def way_13(a, &work : String, Hash(String, Int32) -> Nil)
+  a.each { |x, y| work.call(x, y) }
+end
+
+def use_13
+  log_13 = [] of String
+  a_13 = {"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}
+  r_13 = way_13(a_13) { |x, y| log_13 << "#{x}-#{y.inspect}" }
+  puts "#{typeof(r_13)} #{r_13.inspect}"
+  puts log_13.inspect
+end
+
+use_13
+
+def way_14(a, &work : Color -> Bool)
+  a.none? { |x| work.call(x) }
+end
+
+def use_14
+  a_14 = mkset([Color::Green, Color::Red, Color::Blue, Color::Green])
+  r_14 = way_14(a_14) { |x| (x.value) > 2 }
+  puts "#{typeof(r_14)} #{r_14.inspect}"
+end
+
+use_14
+
+def way_15(a, &work : Float64 -> Bool)
+  a.take_while { |x| work.call(x) }
+end
+
+def use_15
+  a_15 = [2.5, 1.25, -3.75]
+  r_15 = way_15(a_15) { |x| (x.to_i) > 2 }
+  puts "#{typeof(r_15)} #{r_15.inspect}"
+end
+
+use_15
+
+# the block given on twice
+def inner_16(a, &work : Int32? -> U) forall U
+  a.minmax_of?(&work)
+end
+
+def way_16(a, &work : Int32? -> U) forall U
+  inner_16(a, &work)
+end
+
+def use_16
+  a_16 = [3, nil, 1] of Int32?
+  r_16 = way_16(a_16) { |x| ((x || nil) ? 1 : 0) }
+  puts "#{typeof(r_16)} #{r_16.inspect}"
+end
+
+use_16
+
+def inner_17(a, &work : Shape -> Nil)
+  a.reverse_each(&work)
+end
+
+def way_17(a, &work : Shape -> Nil)
+  inner_17(a, &work)
+end
+
+def use_17
+  log_17 = [] of String
+  a_17 = [Sq.new(2), Ci.new(1), Sq.new(3)] of Shape
+  r_17 = way_17(a_17) { |x| log_17 << "#{x.label}" }
+  puts "#{typeof(r_17)} #{r_17.inspect}"
+  puts log_17.inspect
+end
+
+use_17
+
+def inner_18(a, &work : Bool -> U) forall U
+  a.minmax_by?(&work)
+end
+
+def way_18(a, &work : Bool -> U) forall U
+  inner_18(a, &work)
+end
+
+def use_18
+  a_18 = [true, false]
+  r_18 = way_18(a_18) { |x| (x ? 1 : 0) }
+  puts "#{typeof(r_18)} #{r_18.inspect}"
+end
+
+use_18
+
+def inner_19(a, &work : Int64 -> U) forall U
+  a.sort_in_place_by(&work)
+end
+
+def way_19(a, &work : Int64 -> U) forall U
+  inner_19(a, &work)
+end
+
+def use_19
+  a_19 = [3_i64, 1_i64, 12_i64]
+  r_19 = way_19(a_19) { |x| x.to_i }
+  puts "#{typeof(r_19)} #{r_19.inspect}"
+end
+
+use_19
+
+def inner_20(a, &work : Array(Int32) -> Bool)
+  a.select(&work)
+end
+
+def way_20(a, &work : Array(Int32) -> Bool)
+  inner_20(a, &work)
+end
+
+def use_20
+  a_20 = [[3, 1, 2], [3, 1], [2]]
+  r_20 = way_20(a_20) { |x| (x.size) > 2 }
+  puts "#{typeof(r_20)} #{r_20.inspect}"
+end
+
+use_20
+
+def inner_21(a, &work : Array(Char) -> Nil)
+  a.each_cons(3, &work)
+end
+
+def way_21(a, &work : Array(Char) -> Nil)
+  inner_21(a, &work)
+end
+
+def use_21
+  log_21 = [] of String
+  a_21 = ['c', 'a', 'b']
+  r_21 = way_21(a_21) { |x| log_21 << "#{x.inspect}" }
+  puts "#{typeof(r_21)} #{r_21.inspect}"
+  puts log_21.inspect
+end
+
+use_21
+
+def inner_22(a, &work : Int32 | Float64 -> U) forall U
+  a.min_by(&work)
+end
+
+def way_22(a, &work : Int32 | Float64 -> U) forall U
+  inner_22(a, &work)
+end
+
+def use_22
+  a_22 = [3, 2.5, 2] of Int32 | Float64
+  r_22 = way_22(a_22) { |x| "#{x.to_s}" }
+  puts "#{typeof(r_22)} #{r_22.inspect}"
+end
+
+use_22
+
+def inner_23(a, &work : Int32, String -> Bool)
+  a.reject_in_place(&work)
+end
+
+def way_23(a, &work : Int32, String -> Bool)
+  inner_23(a, &work)
+end
+
+def use_23
+  a_23 = {3 => "pear", 1 => "fig", 2 => "apple"}
+  r_23 = way_23(a_23) { |x, y| (x + y.size) > 2 }
+  puts "#{typeof(r_23)} #{r_23.inspect}"
+end
+
+use_23
+
+# the block yielded to
+def way_24(a, & : Ver -> Bool)
+  a.all? { |x| yield x }
+end
+
+def use_24
+  a_24 = [Ver.new(2), Ver.new(1), Ver.new(3)]
+  r_24 = way_24(a_24) { |x| (x.n) > 2 }
+  puts "#{typeof(r_24)} #{r_24.inspect}"
+end
+
+use_24
+
+def way_25(a, & : Pt, Pt -> Int32)
+  a.sorted { |x, y| yield x, y }
+end
+
+def use_25
+  a_25 = [Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)]
+  r_25 = way_25(a_25) { |x, y| x.x + y.x }
+  puts "#{typeof(r_25)} #{r_25.inspect}"
+end
+
+use_25
+
+def way_26(a, & : {name: String, n: Int32} -> Bool)
+  a.one? { |x| yield x }
+end
+
+def use_26
+  a_26 = [{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]
+  r_26 = way_26(a_26) { |x| (x[:n]) > 2 }
+  puts "#{typeof(r_26)} #{r_26.inspect}"
+end
+
+use_26
+
+def way_27(a, & : Char, Bool -> U) forall U
+  a.sorted_by { |x, y| yield x, y }
+end
+
+def use_27
+  a_27 = {'c' => true, 'a' => false, 'b' => true}
+  r_27 = way_27(a_27) { |x, y| "#{x.to_s}-#{y.to_s}" }
+  puts "#{typeof(r_27)} #{r_27.inspect}"
+end
+
+use_27
+
+def way_28(a, & : Item? -> Bool)
+  a.bsearch_index { |x| yield x }
+end
+
+def use_28
+  a_28 = [Item.new("b", 2), nil, Item.new("a", 1)] of Item?
+  r_28 = way_28(a_28) { |x| (((x || nil) ? 1 : 0)) > 2 }
+  puts "#{typeof(r_28)} #{r_28.inspect}"
+end
+
+use_28
+
+def way_29(a, & : Item -> Nil)
+  a.each_step(3) { |x| yield x }
+end
+
+def use_29
+  log_29 = [] of String
+  a_29 = mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)])
+  r_29 = way_29(a_29) { |x| log_29 << "#{x.name}" }
+  puts "#{typeof(r_29)} #{r_29.inspect}"
+  puts log_29.inspect
+end
+
+use_29
+
+def way_30(a, & : {Int32, Int32} -> U?) forall U
+  a.find_value { |x| yield x }
+end
+
+def use_30
+  a_30 = [{3, 3}, {1, 1}, {2, 2}]
+  r_30 = way_30(a_30) { |x| (x[0]) > 2 ? "#{x[0].to_s}" : nil }
+  puts "#{typeof(r_30)} #{r_30.inspect}"
+end
+
+use_30
+
+def way_31(a, & : Color, Int32 -> U) forall U
+  a.map_with_index { |x, y| yield x, y }
+end
+
+def use_31
+  a_31 = [Color::Green, Color::Red, Color::Blue]
+  r_31 = way_31(a_31) { |x, y| "#{x.to_s}-#{y.to_s}" }
+  puts "#{typeof(r_31)} #{r_31.inspect}"
+end
+
+use_31

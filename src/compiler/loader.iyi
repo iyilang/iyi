@@ -14,6 +14,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger, SiteTrees}
 import compiler/macros/engine::{MacroEngine}
+import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir, relative_to, HostNames}
 import std/dir::{Dir}
 import std/file
@@ -23,6 +24,7 @@ import compiler/mod/modfile::{ModFile, mod_fail}
 import compiler/mod/installer::{Installer}
 import compiler/mod/reach::{ModReach}
 import compiler/mod/resolution::{ImportResolution}
+import compiler/mod/zip::{ModZip}
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/foundation/location::{Location, MacroTexts}
 
@@ -566,6 +568,8 @@ pub class Loader
   property working_dir : String?
   property header_root : String?
   property project_root : String?
+  # The other files the command named: each is part of the program, its top level run after those before it.
+  property more_entries : Array(String) = [] of String
   property load_prelude : Bool
   # Expands a file's top-level `{% if %}` and `{% for %}` sites, so that a `require` is loaded only from the
   # branch the target's flags pick. One engine for the whole resolution: each site still gets a fresh interpreter.
@@ -642,7 +646,7 @@ pub class Loader
     # (Compiler#adopt_header_root), asked of the path as it was written.
     @header_root = nil
     BuildInputs.observe(Loader.clean_path(root_file))
-    entry_text = File.read?(Loader.clean_path(root_file))
+    entry_text = EntrySource.read?(Loader.clean_path(root_file))
     if entry_text.is_a?(String)
       BuildInputs.observed_bytes(Loader.clean_path(root_file), entry_text.as(String))
       @header_root = IyiPath.header_root_of(root_file, entry_text.as(String), @working_dir)
@@ -657,11 +661,12 @@ pub class Loader
     if @load_prelude
       found_prelude = @iyi_path.find("iyi/prelude", Loader.dirname(cleaned_root), nil)
       unless prelude_fn = found_prelude
-        refuse_load("can't find the prelude 'iyi/prelude.iyi' on IYI_PATH")
+        refuse_missing_prelude(cleaned_root)
       end
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
     end
     resolve_file(cleaned_root, nil, true)
+    @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }
     resolve_finished_hooks
 
     result = [] of ModuleInfo
@@ -865,11 +870,11 @@ pub class Loader
     end
 
     BuildInputs.observe(clean_fn)
-    unless File.exists?(clean_fn)
+    unless EntrySource.exists?(clean_fn)
       refuse_load("input file does not exist: #{clean_fn}")
     end
 
-    source = File.read(clean_fn)
+    source = EntrySource.read(clean_fn)
     BuildInputs.observed_bytes(clean_fn, source)
     # The name hosted gives the file (HostNames): the first load names it, as an import found it or File.expand_path's, with the
     # last component of the entry in the case the file system holds it (Windows only: elsewhere a name of another case is
@@ -884,6 +889,11 @@ pub class Loader
       HostNames.record(clean_fn, named)
     else
       HostNames.record(clean_fn, File.expand_path(clean_fn, @working_dir || hosted_current_dir))
+    end
+
+    if at = ModZip.malformed_at(source)
+      shown = relative_to(HostNames.of(clean_fn), @working_dir || hosted_current_dir, {{ flag?(:win32) }})
+      refuse_load("file '#{shown}' is not a valid iyi source file: Unexpected byte 0x#{source.byte_at(at).to_i32.to_s(16)} at position #{at}, malformed UTF-8", importing_file ? @loading_import : nil)
     end
 
     @import_stack << clean_fn
@@ -1033,7 +1043,7 @@ pub class Loader
   def read_manifest(root_file : String) : Nil
     return if @modules_read
     @working_dir = hosted_working_dir
-    text = File.read?(Loader.clean_path(root_file))
+    text = EntrySource.read?(Loader.clean_path(root_file))
     read_modules(root_file, text.is_a?(String) ? text.as(String) : "")
   end
 
@@ -1174,6 +1184,16 @@ pub class Loader
   # A file the program names that cannot be loaded: told on stderr, or handed to a compile that tells its errors itself.
   private def refuse_load(message : String, written : Location? = nil) : NoReturn
     raise(ErrorTelling.note(message, message, written, 0, written.nil?)) if ErrorTelling.on?
+    STDERR.puts "Error: #{message}"
+    exit(1)
+  end
+
+  # No directory of the search path has the prelude: told about the program's first line, with where it was looked for.
+  private def refuse_missing_prelude(root : String) : NoReturn
+    searched = @iyi_path.entries
+    looked = searched.empty? ? "Nothing was searched: IYI_PATH is set and empty. " : "Searched, in order:\n#{searched.map { |dir| "  #{dir}\n" }.join}"
+    message = "can't find file 'iyi/prelude'\n\nThis is a file on the search path, not a library name: iyi's prelude and `std` ship beside the compiler. #{looked}IYI_PATH sets that list, and unsetting it uses the one this compiler was built with"
+    raise(ErrorTelling.note(message, message, Location.new(root, 1, 1), 0, false)) if ErrorTelling.on?
     STDERR.puts "Error: #{message}"
     exit(1)
   end

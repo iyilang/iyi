@@ -1,0 +1,44 @@
+# A late implementer of a trait makes its method protected: the call written outside its namespace cannot reach it, although the
+# def that makes the instance could.
+module VisLateSpace
+  trait Trait
+    def shown : Int32
+      1
+    end
+  end
+
+  class EarlyImpl
+  end
+
+  class GenLateImpl(T)
+    def initialize(@v : T)
+    end
+  end
+
+  impl Trait for EarlyImpl
+  end
+
+  impl Trait for GenLateImpl(T) forall T
+    protected def shown : Int32
+      2
+    end
+  end
+
+  class Maker
+    def make : Trait
+      GenLateImpl(Int32).new(20)
+    end
+  end
+end
+
+class Holder
+  def initialize(@item : VisLateSpace::Trait)
+  end
+
+  def say : Int32
+    @item.shown
+  end
+end
+
+puts Holder.new(VisLateSpace::EarlyImpl.new).say
+puts Holder.new(VisLateSpace::Maker.new.make).say

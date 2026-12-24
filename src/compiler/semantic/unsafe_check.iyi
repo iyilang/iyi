@@ -26,9 +26,10 @@ import compiler/foundation/errors::{raise}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/foundation/error_text::{ErrorEdit}
 import compiler/foundation/location::{Location}
+import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Assign, Call, Cast, ClassVar, Def, Expressions, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{AliasType, ModuleType, PortWarnings, SemanticProgram, TopLevelVisitor, Type, TypeDefType, UnionType, normalize_path}
+import compiler/semantic/top_level::{AliasType, ModuleType, SemanticProgram, TopLevelVisitor, Type, TypeDefType, UnionType, normalize_path}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
@@ -600,10 +601,10 @@ pub class UnsafeCheck < Visitor
   # How the message names the def's owner: the receiver it was typed for.
   def owner_name(target : Def) : String
     if owner = @instance_owner[target.object_id]?
-      return owner.full_name
+      return owner.is_a?(SemanticProgram) ? "<Program>" : owner.full_name
     end
     if declared = @program.def_owner(target)
-      return declared.full_name
+      return declared.is_a?(SemanticProgram) ? "<Program>" : declared.full_name
     end
     "<Program>"
   end

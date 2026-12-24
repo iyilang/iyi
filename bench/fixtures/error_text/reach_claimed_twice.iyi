@@ -1,0 +1,7 @@
+@[Unsafe("claims reach")]
+module main
+
+@[SafeReach("set once")]
+@[UnsafeReach("set once")]
+ITEMS = [1]
+puts ITEMS

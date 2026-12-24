@@ -2170,6 +2170,8 @@ pub class MainVisitor < TypeNodeHost
     if cd = @current_def
       if defining = @program.def_owner(cd)
         if defining.is_a?(GenericModuleType)
+          extended = ArgRestriction.extended_instance(owner.as(Type), defining)
+          return extended.as(GenericModuleInstanceType) if extended.is_a?(GenericModuleInstanceType)
           return included_module_instance(owner.as(Type), defining, Set(UInt64).new)
         end
       end
@@ -3066,6 +3068,19 @@ pub class MainVisitor < TypeNodeHost
   # A multiple assignment is expanded before it is typed, as the hosted pass does
   # (main_visitor.cr 3736): its targets are assigned from temporaries.
   def visit(node : MultiAssign) : Bool
+    if node.values.size == 1 && (node.targets.any? { |target| target.is_a?(Splat) } || @program.normalizer.has_flag?("strict_multi_assign"))
+      value = node.values[0]
+      value.accept(self)
+      # A splat between two targets checks the size first and raises an IndexError, which this prelude has not.
+      splat_at = node.targets.index { |target| target.is_a?(Splat) }
+      if splat_at && splat_at > 0 && splat_at < node.targets.size - 1 && !@program.types.has_key?("IndexError")
+        return refuse(node, ErrorSites.at_place(nil, "undefined constant ::IndexError"))
+      end
+      # Hosted cleanup_transformer.cr transform(MultiAssign): a value whose elements are named from its end is Indexable.
+      if (given = child_type(value)) && !given.is_a?(NoReturnType) && !TypeRestrictions.parent_instantiates?(given, @program.types["Indexable"], 0)
+        return refuse(value, "right-hand side of one-to-many assignment must be an Indexable, not #{shown_name(given)}")
+      end
+    end
     expand_literal(node)
   end
 
@@ -3720,7 +3735,10 @@ pub class MainVisitor < TypeNodeHost
     scope_name = def_inline_scope_name
     call_in_type = scope_name != "<Program>"
     facts = def_inline_facts
+    # The parameters of the type the call is written in, not the def's own (hosted expand_macro with path_lookup alone).
+    bindings = MacroBindings.of(defining_body_instance(@scope) || @scope, Hash(String, Type).new)
     if obj.is_a?(Path)
+      bindings = [] of MacroFreeBinding
       scope_name = expansion_scope.macro_scope_name
       facts = MacroBindings.facts(expansion_scope)
     end
@@ -3729,7 +3747,7 @@ pub class MainVisitor < TypeNodeHost
     if owner = @current_def
       in_derive_def = owner.from_derive
     end
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, written_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)
     if expanded_ast.is_a?(MacroFailure)
       refuse(node, expanded_ast.message)
       return true
@@ -5340,6 +5358,11 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : TypeDeclaration) : Bool
     statements = @statements
     statement_index = @statement_index
+    # A constant declared in a def assigns none (hosted visit(TypeDeclaration)).
+    if @current_def && node.var.is_a?(Path)
+      set_type(node, @program.nil_type)
+      return false
+    end
     # Declarations must resolve generic arguments even before any expression
     # has caused the lazy type system to be installed.
     type_node_system(@program)
@@ -6035,7 +6058,18 @@ pub class MainVisitor < TypeNodeHost
         written = names
       end
     end
-    MacroBindings.of(@scope, free, written)
+    # A def of a generic module, trait or superclass reads the parameters of the instance it was found in (hosted path_lookup).
+    MacroBindings.of(defining_body_instance(@scope) || @scope, free, written)
+  end
+
+  private def defining_body_instance(owner : Type?) : Type?
+    return nil if owner.nil?
+    if found = current_module_instance(owner) || inherited_body_instance(owner)
+      return found
+    end
+    cd = @current_def
+    defining = cd ? @program.def_owner(cd) : nil
+    defining.is_a?(GenericTraitType) ? trait_instance(owner, defining, Set(String).new) : nil
   end
 
   # Whether a node is an inline macro site the splice expands.
@@ -9317,6 +9351,9 @@ pub class MainVisitor < TypeNodeHost
         if owner.is_a?(MetaclassType)
           instance = owner.as(MetaclassType).instance_type
           match_owner = instance if instance.is_a?(GenericInstanceType)
+          # A class method of a generic module the class extends reads the module's own parameters.
+          extended = defining.is_a?(GenericModuleType) ? ArgRestriction.extended_instance(owner, defining) : nil
+          match_owner = extended if extended
         end
         # `self` in a restriction is the receiver, not the module or trait instance its def is written in (hosted
         # restrictions.cr 866-869, `context.instantiated_type.instance_type`).

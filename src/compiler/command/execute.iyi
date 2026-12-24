@@ -28,7 +28,8 @@ import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{IyiPath}
 import compiler/lsp/server::{LspServer}
 import compiler/semantic/spawn_notes::{SpawnNotes}
-import compiler/semantic/top_level::{LinkAnnotationRecord, PortWarnings}
+import compiler/foundation/port_warnings::{PortWarnings}
+import compiler/semantic/top_level::{LinkAnnotationRecord}
 import compiler/macros/runner::{macro_cache_root}
 import compiler/mod/reach::{ModReach}
 import compiler/platform/cpu_features::{CpuFeatures}

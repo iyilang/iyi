@@ -1,0 +1,32 @@
+# A module and a trait reopened and implemented through an alias.
+module Tools
+  FIRST = 1
+end
+
+alias T = Tools
+
+module T
+  SECOND = 2
+end
+
+trait Sized
+  def size : Int32
+    3
+  end
+end
+
+alias S = Sized
+
+trait S
+  def twice : Int32
+    size * 2
+  end
+end
+
+struct Item
+end
+
+impl S for Item
+end
+
+puts T::FIRST, Tools::SECOND, Item.new.twice, Item.new.is_a?(Sized)

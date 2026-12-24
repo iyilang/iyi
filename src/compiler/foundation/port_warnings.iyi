@@ -1,0 +1,57 @@
+module compiler/foundation/port_warnings
+
+import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText}
+import compiler/foundation/location::{Location}
+import std/file::{File}
+
+# The warnings a build reports, as hosted prints them (Warning: ...): the port has no other. A warning is kept once
+# for the place it is written at, whichever attempt of the compile met it; the driver prints them when the build succeeded.
+pub class PortWarnings
+  @@frames = [] of ErrorFrame
+  @@seen = Set(String).new
+  # `--warnings none`, and the directories and files whose uses are not warned about.
+  @@silent = false
+  @@excluded = [] of String
+
+  def self.watch(silent : Bool, excluded : Array(String)) : Nil
+    @@silent = silent
+    @@excluded = excluded.map { |path| File.expand_path(path) }
+    nil
+  end
+
+  # What the last compile of this process warned about is not the next one's.
+  def self.reset : Nil
+    @@frames = [] of ErrorFrame
+    @@seen = Set(String).new
+    nil
+  end
+
+  # A place is told of one thing once, unless its caller counts them itself (*once* false).
+  def self.add(location : Location, size : Int32, message : String, edit : ErrorEdit? = nil, once : Bool = true) : Nil
+    return if @@silent
+    unless @@excluded.empty?
+      written = File.expand_path(location.filename)
+      return if @@excluded.any? { |path| written.starts_with?(path) }
+    end
+    if once
+      key = "#{location}:#{message}"
+      return if @@seen.includes?(key)
+      @@seen.add(key)
+    end
+    frame = ErrorFrame.new(message, location, size)
+    frame.edit = edit
+    @@frames << frame
+    nil
+  end
+
+  def self.frames : Array(ErrorFrame)
+    @@frames
+  end
+
+  # The report a build ends with, or nil when it met none.
+  def self.report(color : Bool = false) : String?
+    return nil if @@frames.empty?
+    teller = ErrorText.new(color, false)
+    "#{@@frames.map { |frame| teller.warning(frame) + "\n" }.join("\n")}\nA total of #{@@frames.size} warnings were found."
+  end
+end

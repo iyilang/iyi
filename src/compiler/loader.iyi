@@ -642,6 +642,7 @@ pub class Loader
   # Resolves all dependencies starting from root_file.
   # Returns loaded modules in topological order (dependencies before dependents).
   def resolve(root_file : String) : Array(ModuleInfo)
+    @macro_engine.silent = true
     @modules = Hash(String, ModuleInfo).new
     @order = [] of String
     @import_stack = [] of String
@@ -719,6 +720,7 @@ pub class Loader
     BuildInputs.observe(cleaned_root)
     source = File.read(cleaned_root)
     parser = Parser.new(source, cleaned_root)
+    parser.warns = true
     ast = parser.parse
     mod_name = module_display_name(cleaned_root)
     [ModuleInfo.new(mod_name, cleaned_root, source, ast, [] of String)]
@@ -1001,6 +1003,7 @@ pub class Loader
       if ast.nil?
         parser = Parser.new(source, clean_fn)
         parser.host_paths = true
+        parser.warns = true
         parser.iyi_package_name = package_name
         ast = parser.parse
       end

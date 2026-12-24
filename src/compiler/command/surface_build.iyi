@@ -12,7 +12,7 @@ import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{relative_to}
 import compiler/mod/modfile::{mod_fail, ModErrors}
 import compiler/mod/reach::{ModReach}
-import compiler/semantic/top_level::{PortWarnings}
+import compiler/foundation/port_warnings::{PortWarnings}
 import std/file::{File}
 import std/text
 

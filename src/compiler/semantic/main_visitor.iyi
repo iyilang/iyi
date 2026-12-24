@@ -1049,6 +1049,8 @@ pub class MainVisitor < TypeNodeHost
   # Raised by visit(If) when nothing after it can run: the typing narrowed the variable of one branch away, and the
   # other ends the flow. The list the `if` stands in types the rest of its statements as an unreachable branch.
   property flow_dead : Bool = false
+  # Whether the statement list typed last ended that way (ended_dead?).
+  property list_ended_dead : Bool = false
   # The depth of `if` branches being typed whose condition is a literal that never
   # takes them (the hosted cleanup's dead branch, InertLedger).
   property inert_depth : Int32 = 0
@@ -5815,6 +5817,7 @@ pub class MainVisitor < TypeNodeHost
         surface_dead_refusals(dead_mark)
       end
       @inert_depth = @inert_depth - 1 if cut_here
+      @list_ended_dead = dead_here || @flow_dead
       @flow_dead = false
       # A dead tail may contain an intentionally untyped narrowed-out read.
       # It contributes no value to the return merge (hosted call.cr:697-714).
@@ -6467,7 +6470,9 @@ pub class MainVisitor < TypeNodeHost
     then_mark = @dead_refusal_nodes.size
     @dead_depth = @dead_depth + 1 if then_dead
     @inert_depth = @inert_depth + 1 if truth < 0
+    @flow_dead = false
     node.then.accept(self)
+    then_ended = then_dead || ended_dead?(node.then)
     @inert_depth = @inert_depth - 1 if truth < 0
     @dead_depth = @dead_depth - 1 if then_dead
     # Hosted types a narrowed-out branch all the same: what it refused on typed values (`1.nope`, a typed
@@ -6492,7 +6497,9 @@ pub class MainVisitor < TypeNodeHost
     else_mark = @dead_refusal_nodes.size
     @dead_depth = @dead_depth + 1 if else_dead
     @inert_depth = @inert_depth + 1 if truth > 0
+    @flow_dead = false
     node.else.accept(self)
+    else_ended = else_dead || ended_dead?(node.else)
     @inert_depth = @inert_depth - 1 if truth > 0
     @dead_depth = @dead_depth - 1 if else_dead
     surface_dead_refusals(else_mark) if else_dead
@@ -6525,7 +6532,7 @@ pub class MainVisitor < TypeNodeHost
 
     @cleanup_entries = cleanup_entries_after(cleanup_entries, cleanup_mark, cond_type_filters, then_unreachable || else_unreachable)
     @unreachable = then_unreachable && else_unreachable
-    @flow_dead = (then_unreachable && else_dead) || (else_unreachable && then_dead) || (then_dead && else_dead)
+    @flow_dead = (then_unreachable && else_ended) || (else_unreachable && then_ended) || (then_ended && else_ended)
 
     then_type = then_dead ? type_of?(node.then) : child_type(node.then)
     else_type = else_dead ? type_of?(node.else) : child_type(node.else)
@@ -6562,6 +6569,12 @@ pub class MainVisitor < TypeNodeHost
       refuse(call, "not ported: a call on #{owner.as(Type).full_name} was typed with no concrete receiver, and one was made after (hosted semantic/call.cr Call#on_new_subclass types the call again)")
     end
     nil
+  end
+
+  # Whether the flow through *branch*, typed last, ends in code the type filters left unreachable: `if !c.is_a?(T)` around
+  # `return unless c.is_a?(T)` with a c that is no T.
+  def ended_dead?(branch : ASTNode) : Bool
+    branch.is_a?(Expressions) ? !branch.as(Expressions).expressions.empty? && @list_ended_dead : @flow_dead
   end
 
   def endless_while_cond?(cond : ASTNode) : Bool
@@ -6898,6 +6911,8 @@ pub class MainVisitor < TypeNodeHost
     @break_types = old_break_types
     @next_types = old_next_types
     @type_filters = nil
+    # A body that ends the flow does not end it after the loop: the condition may not have held once.
+    @flow_dead = false
     @unreachable = old_while_unreachable
     unless settled
       drop_dead_refusals(loop_dead_mark)
@@ -7336,6 +7351,7 @@ pub class MainVisitor < TypeNodeHost
     old_return_types = @return_types
     old_def_node = @current_def
     old_inert_depth = @inert_depth
+    old_flow_dead = @flow_dead
     old_in_new = @current_in_new
     old_reach_owner = @reach_owner
     old_jump_proc = @jump_proc
@@ -7653,6 +7669,7 @@ pub class MainVisitor < TypeNodeHost
     @return_types = old_return_types
     @current_def = old_def_node
     @inert_depth = old_inert_depth
+    @flow_dead = old_flow_dead
     @current_in_new = old_in_new
     @reach_owner = old_reach_owner
     @jump_proc = old_jump_proc
@@ -11161,6 +11178,8 @@ pub class MainVisitor < TypeNodeHost
     # The body's own dead branches are counted from its start (InertLedger).
     old_inert_depth = @inert_depth
     @inert_depth = 0
+    # Nor does a flow its body ends (visit(If)) end the caller's.
+    old_flow_dead = @flow_dead
     @current_call_block = block
 
     @typing_stack << key
@@ -11454,6 +11473,7 @@ pub class MainVisitor < TypeNodeHost
     @new_generic = old_new_generic
     @reach_owner = old_reach_owner
     @inert_depth = old_inert_depth
+    @flow_dead = old_flow_dead
     @with_scope = old_with_scope
     @current_call_block = old_block_call
     @current_block_context_vars = old_block_context_vars

@@ -909,6 +909,10 @@ late_narrowing_port() {
   printf 'tagged Marked(Char)\nplain Cell(Char)\nplain Ring\ntagged Round\ntagged Spot\nplain Nil\nmarked Marked(Bool)\ncell\nspot\nmark Marked(Char)\nbare Cell(Char)\nbare Int32\n' > "$WORK/out_cr_late_narrowing.txt"
   prelude_port late_narrowing "$REPO/bench/fixtures/compile_late_narrowing" main.iyi
 }
+# An `if` that ends in code the type tests left unreachable ends the flow.
+dead_ends_port() {
+  prelude_port dead_ends "$REPO/bench/fixtures/compile_dead_ends" main.iyi
+}
 # A block or proc literal written in a loop is in no loop of its own.
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
@@ -1725,6 +1729,15 @@ if late_narrowing_port; then
   echo "  compile_late_narrowing: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_late_narrowing.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_late_narrowing: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped dead_ends "$REPO/bench/fixtures/compile_dead_ends" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_dead_ends.txt")" = "$(printf 'before\n1\n13\n1\n23\n23\n43\n30\nzero\n1\n9\n10\n11\nleft\nstays c Char\nout c 1\nout c 0\nInt32\nString\ncalled 5\nlooped 5\nyielded 5')" ] \
+   && dead_ends_port; then
+  echo "  compile_dead_ends: identical stdout ($(tr -d '\r' < "$WORK/out_cr_dead_ends.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_dead_ends diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4700,6 +4713,42 @@ mutate_compiler_source "a block's write to a variable its branch narrowed out is
   $'        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }\n' \
   '' \
   -- check_port_fn block_narrowed_out_port
+# A branch that is a lone `if` ends as that `if` does, and one of several statements as its list does.
+mutate_compiler_source "an if whose branch ends in dead code goes on" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    then_ended = then_dead || ended_dead?(node.then)' \
+  '    then_ended = then_dead' \
+  -- check_port_fn dead_ends_port
+# The else branch too (`unless`).
+mutate_compiler_source "an unless whose body ends in dead code goes on" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    else_ended = else_dead || ended_dead?(node.else)' \
+  '    else_ended = else_dead' \
+  -- check_port_fn dead_ends_port
+# What the list says.
+mutate_compiler_source "a branch of several statements never ends in dead code" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @list_ended_dead = dead_here || @flow_dead' \
+  '      @list_ended_dead = false' \
+  -- check_port_fn dead_ends_port
+# The flow of a def's body is its own.
+mutate_compiler_source "a call whose body ends its flow ends the caller's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    @flow_dead = old_flow_dead\n    @with_scope = old_with_scope' \
+  $'    @with_scope = old_with_scope' \
+  -- check_port_fn dead_ends_port
+# A loop may not have turned once.
+mutate_compiler_source "a loop whose body ends the flow ends the code after it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    # A body that ends the flow does not end it after the loop: the condition may not have held once.\n    @flow_dead = false\n' \
+  $'' \
+  -- check_port_fn dead_ends_port
+# A block ends itself, not the def that yields to it.
+mutate_compiler_source "a block that ends its flow ends the code after the yield" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    @flow_dead = old_flow_dead\n    @current_in_new = old_in_new' \
+  $'    @current_in_new = old_in_new' \
+  -- check_port_fn dead_ends_port
 # Hosted's visitor of a block has no loop.
 mutate_compiler_source "a block written in a loop is in that loop" \
   "$REPO/src/compiler/semantic/closures.iyi" \

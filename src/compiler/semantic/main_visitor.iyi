@@ -5305,7 +5305,7 @@ pub class MainVisitor < TypeNodeHost
     # Hosted check_declare_var_type (semantic_visitor.cr 2405-2417): nor can a root type (`Object`, `Int`, `Class`).
     named = TypeQueries.instance_type(decl_type)
     named = @program.types["Object"] if named.full_name == "Class"
-    unless node.declared_type.is_a?(Metaclass) || TypeLookup.new(type_node_system(@program).instances).can_be_stored?(named)
+    unless node.declared_type.is_a?(Metaclass) || named.is_a?(GenericClassType) || TypeLookup.new(type_node_system(@program).instances).can_be_stored?(named)
       return refuse(node, "can't use #{named.to_s} as the type of #{declared_kind(node.var)} yet, use a more specific type")
     end
     # A class's metaclass written as a local's type holds its subclasses' (`x : Base.class` is Base+.class).
@@ -10996,6 +10996,10 @@ pub class MainVisitor < TypeNodeHost
     if call_arg_types.size == args.size
       kept = call_node ? @kept_free_bound[call_node]? : nil
       if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
+        # What the splat of a call with defaults or names bound stays (defaults_bind_splat): its elements are one argument here.
+        if known = @def_free_types[target_def]?
+          known.each { |name, type| free_types[name] = type unless free_types.has_key?(name) }
+        end
         @def_free_types[target_def] = free_types unless free_types.empty?
       end
       written_union_names = Set(String).new
@@ -12764,15 +12768,17 @@ pub class MainVisitor < TypeNodeHost
 
   def defaults_bind_splat(definition : Def, instantiated : Def, args : Array(ASTNode), node : Call? = nil) : Nil
     if (definition.splat_index || definition.double_splat) && definition.free_vars
+      # The types the match gave the arguments: a literal it cast has the free name's (`f(1, 2_i64)` for `*x : T`).
       arg_types = [] of Type
-      args.each do |arg|
-        if arg_type = child_type(arg)
+      given = node ? @matched_call_args[node]? : nil
+      args.each_with_index do |arg, index|
+        if arg_type = (given ? given[index]? : nil) || child_type(arg)
           arg_types << arg_type
         end
       end
-      # The named arguments, with the types the match gave them (hosted binds a double splat's free variables from them).
+      # The named arguments, with the types the match gave them.
       named_types : Array(NamedArgumentType)? = nil
-      if definition.double_splat && node
+      if node
         collected = [] of NamedArgumentType
         if (written = node.named_args) && (matched = @matched_call_args[node]?)
           written.each_with_index do |named, index|

@@ -6709,6 +6709,16 @@ mutate_compiler_source "the elements of a restricted splat bind no free variable
   '          if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
   '          if false && FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
   -- check_port_fn typing_port written_restrictions
+mutate_compiler_source "a splat's elements bind a free name by their own types, cast or not" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if arg_type = (given ? given[index]? : nil) || child_type(arg)' \
+  '        if arg_type = child_type(arg)' \
+  -- check_port_fn typing_port written_restrictions
+mutate_compiler_source "a named argument's free name takes the place of the splat's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          known.each { |name, type| free_types[name] = type unless free_types.has_key?(name) }' \
+  '          nil' \
+  -- check_port_fn typing_port written_restrictions
 mutate_compiler_source "an abstract class nothing inherits from is no value of its parent's metaclass" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      next if !metaclass && subtype.abstract? && TypeQueries.subclasses(subtype).empty?' \
@@ -6760,7 +6770,7 @@ mutate_compiler_source "a new on a class value asks no module for its initialize
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_module_initialize_refused.iyi" --prelude
 mutate_compiler_source "a root type is a variable's type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    unless node.declared_type.is_a?(Metaclass) || TypeLookup' \
+  '    unless node.declared_type.is_a?(Metaclass) || named.is_a?(GenericClassType) || TypeLookup' \
   '    unless true || TypeLookup' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_root_variable_refused.iyi" --prelude
 mutate_compiler_source "a splat's member is cast as a literal" \

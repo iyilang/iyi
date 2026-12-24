@@ -11,7 +11,7 @@
 module compiler/compiler
 
 import compiler/command/build_inputs::{BuildInputs}
-import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
+import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
 import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger}
@@ -319,7 +319,11 @@ pub class Compiler
   end
 
   # A loader with the settings of `old` and nothing loaded: a compilation again starts from the source.
+  # The old one is emptied: the collector reads the stack word by word, and one word left there that points at the old loader
+  # would keep every tree it parsed (57 MB for a program over the iyi prelude) beside those of the next run.
   def fresh_loader(old : Loader) : Loader
+    old.modules.each { |_, info| info.ast = Expressions.new([] of ASTNode) }
+    old.macros = Hash(String, Array(Macro)).new
     made = Loader.new(old.iyi_path)
     made.working_dir = old.working_dir
     made.header_root = old.header_root

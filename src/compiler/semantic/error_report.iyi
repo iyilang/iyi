@@ -15,7 +15,7 @@ import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, underscore}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?, underscore}
 import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
 import compiler/types/types::{GenericInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
@@ -687,8 +687,9 @@ pub class ErrorReport
     exporting = [] of ModuleType
     hiding = [] of ModuleType
     @constants.units.each do |unit|
-      next unless unit.defs.has_key?(name)
-      if unit.exported_names.includes?(name)
+      defs = unit.defs[name]?
+      next if defs.nil?
+      if defs.any? { |item| !iyi_unexported?(unit, item.visibility) }
         exporting << unit
       else
         hiding << unit

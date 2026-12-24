@@ -1,0 +1,8 @@
+module parts/tools
+
+pub class Tool
+end
+
+pub def hammer : Int32
+  7
+end

@@ -1284,6 +1284,9 @@ macro_node_fields_port() {
 macro_numbers_port() {
   prelude_port macro_numbers "$REPO/bench/fixtures/compile_macro_numbers" main.iyi
 }
+import_in_body_port() {
+  prelude_port import_in_body "$REPO/bench/fixtures/compile_import_in_body" main.iyi
+}
 settled_returns_port() {
   prelude_port settled_returns "$REPO/bench/fixtures/compile_settled_returns" main.iyi
 }
@@ -2943,6 +2946,16 @@ if prelude_shipped settled_returns "$REPO/bench/fixtures/compile_settled_returns
 else
   echo "  FAIL: the values a block returns while its writer settles diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_settled_returns.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped import_in_body "$REPO/bench/fixtures/compile_import_in_body" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_import_in_body.txt")" = "$(printf "7\n7\n8\n1\ntool\ntool\ntool\nthe file's tool")" ] \
+   && import_in_body_port; then
+  echo "  compile_import_in_body: identical stdout ($(tr -d '\r' < "$WORK/out_cr_import_in_body.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: the names an import in a type's body brings diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_import_in_body.log" 2>/dev/null
   status=1
 fi
 rm -f "$WORK/why"
@@ -7073,6 +7086,13 @@ mutate_compiler_source "a macro's remainder by zero is answered" \
   '    return result.as(MathError).message if result.is_a?(MathError)' \
   '    return NumberLiteral.new("0", NumberKind::I32) if result.is_a?(MathError)' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_number_zero_refused.iyi" --prelude
+mutate_compiler_source "what a type's body imports is found after the file's own" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return nil if type.is_a?(SemanticProgram) || type.iyi_unit
+    tables' \
+  '    return nil if type.is_a?(ModuleType)
+    tables' \
+  -- check_port_fn import_in_body_port
 # The values a block returns while the def it is written in is typed again go to that def's list.
 mutate_compiler_source "a clone typed again keeps its returned values in a new list" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

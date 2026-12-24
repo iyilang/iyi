@@ -8532,6 +8532,14 @@ pub class MainVisitor < TypeNodeHost
         collect_candidate_defs(mod, name, result, Set(String).new)
         break unless result.empty?
       end
+      if !@program.body_imports.empty? && (table = @program.body_imports[mod.object_id]?) && (imported = table.defs[name]?)
+        chosen = imported
+        if (other = table.defs["#{name}:ambiguous"]?) && (call = @clash_call) && call.name == name
+          chosen = resolve_import_clash(name, call.args, call, imported, other)
+        end
+        chosen.each { |d| result << d }
+        return nil
+      end
       break if mod.is_a?(SemanticProgram)
       lexical = mod.namespace
     end

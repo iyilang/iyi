@@ -1,0 +1,32 @@
+# Which call a `do` block belongs to, when a call without parentheses is another's argument: the inner call when it has
+# arguments of its own and no receiver, the outer one after a bare name, a closing parenthesis or a receiver's call.
+outer inner 1 do
+  2
+end
+outer inner 1, key: 3 do
+  4
+end
+outer inner(1) do
+  5
+end
+outer inner do
+  6
+end
+outer receiver.inner 1 do
+  7
+end
+outer first inner 1 do
+  8
+end
+x = outer inner 1 do |a, b|
+  a
+end
+outer inner { 9 }
+outer inner 1 { 9 }
+
+# A local's name with a `do` block is a call, as with a brace block.
+count = 1
+count do
+  count
+end
+count { count }

@@ -11402,7 +11402,7 @@ pub class TopLevelVisitor < Visitor
       if (target_type.class? || target_type.struct?) && !target_type.abstract? && !target_type.is_a?(MetaclassType)
         raise("can't define abstract def on non-abstract #{target_type.type_desc}")
       end
-      raise_at(node, "can't define abstract def on metaclass") if target_type.is_a?(MetaclassType) && !@current_type.trait?
+      raise_at(node, "can't define abstract def on metaclass") if target_type.is_a?(MetaclassType) && !@current_type.trait? && !@current_type.is_a?(SemanticProgram)
     end
     if node.name == "finalize" && target_type.struct? && !target_type.is_a?(MetaclassType)
       raise_at(node, "structs can't have finalizers because they are not tracked by the GC")

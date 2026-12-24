@@ -996,7 +996,7 @@ check_body_lowering() {
   local tool="$1" output="$WORK/body_lower$EXE" rc=0
   rm -f "$WORK/body_lower.ir" "$output"
   "$tool" "$REPO_NATIVE/bench/fixtures/seminl_reach/body_lower_if.iyi" \
-    -o "$WORK_NATIVE/body_lower.ir" --pipeline typed --probe-phase --emit ir > "$WORK/body_lower.log" 2>&1 || rc=$?
+    -o "$WORK_NATIVE/body_lower.ir" --pipeline typed --probe-phase --emit ir -O0 > "$WORK/body_lower.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ] || [ ! -s "$WORK/body_lower.ir" ] ||
      ! grep -Fxq '[phase] verify: pass' "$WORK/body_lower.log"; then
     echo "INVALID: single macro body did not produce verified IR (status $rc)"

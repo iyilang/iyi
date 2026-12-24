@@ -251,7 +251,7 @@ fi
 echo "== 3b. Real prelude Atomic class variable"
 atomic_fixture="$REPO_NATIVE/bench/fixtures/aggregate_cvar_atomic.iyi"
 if "$IYI" build -o "$WORK_NATIVE/atomic-hosted$EXE" "$atomic_fixture" > "$WORK/atomic-hosted.log" 2>&1 &&
-   "$WORK/compile_native$EXE" "$atomic_fixture" -o "$WORK_NATIVE/atomic.ir" --pipeline typed --prelude --emit ir > "$WORK/atomic-native.log" 2>&1 &&
+   "$WORK/compile_native$EXE" "$atomic_fixture" -o "$WORK_NATIVE/atomic.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/atomic-native.log" 2>&1 &&
    { [ "$HOST_ID" != darwin-arm64 ] ||
      { codesign -v --strict "$WORK/compile_native$EXE" > "$WORK/atomic-signature.log" 2>&1 &&
        "$WORK/compile_native$EXE" "$atomic_fixture" -o "$WORK_NATIVE/atomic-native" --pipeline typed --prelude >> "$WORK/atomic-native.log" 2>&1 &&

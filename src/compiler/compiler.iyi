@@ -75,7 +75,7 @@ pub struct CompilerConfig
     @keep_going : Bool = false,
     @stub_refused : Bool = false,
     @stub_also : Array(String) = [] of String,
-    @opt_tier : OptTier = OptTier::None,
+    @opt_tier : OptTier = OptTier::Default,
     @release : Bool = false,
   )
   end
@@ -606,7 +606,7 @@ pub class Compiler
     end
     reached = typed_pass("verify")
 
-    # The optimizer runs between the verifier and the back end. A tier with no passes (the default) is no phase at
+    # The optimizer runs between the verifier and the back end. A tier with no passes is no phase at
     # all: nothing is printed for it and the module is not verified a second time. After a tier's passes the whole
     # module is verified again, also when IYI_VERIFY_PASSES=1 verified each function a pass changed: that check
     # reads one function at a time and never the module's globals.

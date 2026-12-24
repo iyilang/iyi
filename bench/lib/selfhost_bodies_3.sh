@@ -143,7 +143,7 @@ generic_alias_restriction_safe() {
   fi
   if [ "$HOST_OS" = darwin ] && ! codesign -v --strict "$WORK/alias_tool$EXE"; then return 2; fi
   if ! "$WORK/alias_tool$EXE" "$REPO_NATIVE/bench/fixtures/sem_bodies_generic_alias_restriction.iyi" \
-    -o "$WORK_NATIVE/alias_probe.ll" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/alias_probe.log" 2>&1; then
+    -o "$WORK_NATIVE/alias_probe.ll" --pipeline typed --prelude --probe-phase --emit ir -O0 > "$WORK/alias_probe.log" 2>&1; then
     cat "$WORK/alias_probe.log" >&9
     return 2
   fi
@@ -240,7 +240,7 @@ restriction_scope_at_floor() {
   else
     host_limited "restriction-scope Mach-O execution requires the Darwin arm64 kernel; inspecting its IR instead"
     "$WORK/scope_tool$EXE" "$REPO_NATIVE/bench/fixtures/sem_bodies_restriction_scope.iyi" \
-      -o "$WORK_NATIVE/scope_native.ll" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/scope_phase.log" 2> "$WORK/scope_build.log" || rc=$?
+      -o "$WORK_NATIVE/scope_native.ll" --pipeline typed --prelude --probe-phase --emit ir -O0 > "$WORK/scope_phase.log" 2> "$WORK/scope_build.log" || rc=$?
   fi
   if [ "$rc" -ne 0 ]; then
     if [ "${_PM_ARMED:-0}" = 1 ] &&

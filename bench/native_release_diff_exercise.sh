@@ -249,7 +249,7 @@ mutation 'isel: a load asked to zero-extend is made with its sign' "$ISEL" \
     m.imm = frame ? 0_i64 : off' \
   '    m.fp = lt.float?
     m.signed = lt.int? && lt.bits > 1
-    m.imm = frame ? 0_i64 : off' default,release zero_load narrow_conv
+    m.imm = frame ? 0_i64 : off' O0,release zero_load narrow_conv
 # zero-end
 
 # canon-begin
@@ -393,7 +393,7 @@ X86_PRESSURE=1 mutation 'peephole: a slot updated in place by an add is updated 
   'when XOp::AddImm then 5 # frame-add-digit' default,release coalesce_spill addr_fold
 X86_PRESSURE=1 mutation 'peephole: a slot compared with a constant is subtracted from' "$PEEP" \
   'm.cond = 7 # frame-cmp-digit' \
-  'm.cond = 5 # frame-cmp-digit' default,release coalesce_spill addr_fold
+  'm.cond = 5 # frame-cmp-digit' O0,release coalesce_spill addr_fold
 X86_PRESSURE=1 NOT_WINDOWS="these programs reach it only with the System V register set" mutation 'peephole: a slot is updated in place though its register is read after' "$PEEP" \
   ' && (live_after[k + 2] & bit_of(r)) == 0_u64 # frame-rmw-dead' \
   ' # frame-rmw-dead' default,release coalesce_spill addr_fold

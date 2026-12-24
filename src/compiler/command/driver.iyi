@@ -86,6 +86,7 @@ pub class CompilerOptions
   property use_iyimod : String?
   property release : Bool
   property optimization_mode : String
+  property optimization_explicit : Bool
   property stats : Bool
   property progress : Bool
   property time : Bool
@@ -141,6 +142,7 @@ pub class CompilerOptions
     @use_iyimod = nil
     @release = false
     @optimization_mode = "0"
+    @optimization_explicit = false
     @stats = false
     @progress = false
     @time = false
@@ -2728,9 +2730,10 @@ pub class CommandDriver
         opts.single_module = true
         opts.optimization_mode = "3"
       end
-      parser.on("-O LEVEL", "Optimization mode: 0 (default), 1, 2, 3, s, z") do |level|
+      parser.on("-O LEVEL", "Optimization mode: 0, 1, 2, 3, s, z") do |level|
         if level == "0" || level == "1" || level == "2" || level == "3" || level == "s" || level == "z"
           opts.optimization_mode = level
+          opts.optimization_explicit = true
         else
           abort "Invalid optimization mode: O#{level}", Exit::CODE_ERROR
           parser.stop
@@ -2971,9 +2974,10 @@ pub class CommandDriver
       compiler_opts.single_module = true
       compiler_opts.optimization_mode = "3"
     end
-    opts.on("-O LEVEL", "Optimization mode: 0 (default), 1, 2, 3, s, z") do |level|
+    opts.on("-O LEVEL", "Optimization mode: 0, 1, 2, 3, s, z") do |level|
       if level == "0" || level == "1" || level == "2" || level == "3" || level == "s" || level == "z"
         compiler_opts.optimization_mode = level
+        compiler_opts.optimization_explicit = true
       else
         abort "Invalid optimization mode: O#{level}", Exit::CODE_ERROR
         opts.stop

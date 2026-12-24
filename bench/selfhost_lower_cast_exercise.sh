@@ -295,7 +295,7 @@ fi
 
 getter_native_check() {
   local tool="$1" result wrong
-  if ! "$tool" "$getter_fixture" -o "$WORK_NATIVE/getter.ir" --pipeline typed --probe-phase --emit ir > "$WORK/getter.ir.log" 2>&1; then
+  if ! "$tool" "$getter_fixture" -o "$WORK_NATIVE/getter.ir" --pipeline typed --probe-phase --emit ir -O0 > "$WORK/getter.ir.log" 2>&1; then
     echo 'INVALID: getter fixture did not emit IR'
     cat "$WORK/getter.ir.log"
     : > "$WORK/cast-mutant-build-failed"
@@ -454,7 +454,7 @@ prove_mutation "nilable reference downcast reads the local slot instead of its v
   '    down_source = last_value' '    down_source = low.current_context.vars[node.obj.as(Var).name].pointer' -- nilable_downcast_check || status=1
 alias_union_native_check() {
   cast_build -o "$WORK_NATIVE/alias-stage1$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/alias-build.log" 2>&1 || return 2
-  if ! "$WORK/alias-stage1$EXE" "$REPO_NATIVE/bench/fixtures/lowcast_struct_union_nil.iyi" -o "$WORK_NATIVE/alias.ir" --pipeline typed --prelude --emit ir > "$WORK/alias-native.log" 2>&1; then
+  if ! "$WORK/alias-stage1$EXE" "$REPO_NATIVE/bench/fixtures/lowcast_struct_union_nil.iyi" -o "$WORK_NATIVE/alias.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/alias-native.log" 2>&1; then
     cat "$WORK/alias-native.log"
     return 2
   fi

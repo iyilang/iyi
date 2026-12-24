@@ -104,7 +104,7 @@ if ! "$IYI" build -o "$WORK_NATIVE/hosted$EXE" "$REPO_NATIVE/bench/fixtures/back
 fi
 "$WORK/hosted$EXE" >/dev/null 2>&1
 hosted_rc=$?
-if "$WORK/tool$EXE" "$REPO_NATIVE/bench/fixtures/backend_select_exit.iyi" -o "$WORK_NATIVE/prog.ir" --emit ir >"$WORK/emit.log" 2>&1 && [ -s "$WORK/prog.ir" ]; then
+if "$WORK/tool$EXE" "$REPO_NATIVE/bench/fixtures/backend_select_exit.iyi" -o "$WORK_NATIVE/prog.ir" --emit ir -O0 >"$WORK/emit.log" 2>&1 && [ -s "$WORK/prog.ir" ]; then
   echo "   wrote $(wc -l <"$WORK/prog.ir" | tr -d ' ') lines of IR"
   if [ "$HOST_ID" != darwin-arm64 ]; then
     host_limited "backend selection: rebuilding and executing the emitted IR requires macOS arm64 Mach-O"

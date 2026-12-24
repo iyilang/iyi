@@ -24,6 +24,7 @@ IYI="$REPO/bin/iyi"
 HOSTED_COMPILER="$REPO/bin/crystal"
 LOOKUP_FILE="$REPO/src/compiler/semantic/method_lookup.iyi"
 MATCH_FILE="$REPO/src/compiler/semantic/match.iyi"
+RESTRICTIONS_FILE="$REPO/src/compiler/semantic/restrictions.iyi"
 CALL_FILE="$REPO/src/compiler/semantic/call.iyi"
 ERROR_FILE="$REPO/src/compiler/semantic/call_error.iyi"
 DEFAULT_FILE="$REPO/src/compiler/semantic/default_arguments.iyi"
@@ -222,9 +223,9 @@ prove_mutation "a restricted splat matches zero splatted arguments" "$MATCH_FILE
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "restrictions are not applied to arguments" "$MATCH_FILE" \
-  "    ArgRestriction.restrict_named(ts, scope, written, type, allowed, owner, free, bound, self_type)" \
-  "    RestrictResult.matched(type)" \
+prove_mutation "restrictions are not applied to arguments" "$RESTRICTIONS_FILE" \
+  "    restricted = ArgRestriction.restrict_by_written(ts, written, arg, allowed)" \
+  "    restricted = arg" \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -553,9 +554,9 @@ prove_mutation "a Proc does not bind its argument tuple as T" "$REPO/src/compile
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a generic owner's superclass restriction rejects subclasses" "$MATCH_FILE" \
-  '    ArgRestriction.restrict_named(ts, scope, written, type, allowed, owner, free, bound, self_type)' \
-  '    type == allowed ? RestrictResult.matched(type) : RestrictResult.no_match' \
+prove_mutation "a generic owner's superclass restriction rejects subclasses" "$RESTRICTIONS_FILE" \
+  '    restricted = ArgRestriction.restrict_by_written(ts, written, arg, allowed)' \
+  '    restricted = arg == allowed ? arg : nil' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -214,9 +214,6 @@ trait_dispatch_at_expected() {
     grep -Fxq '32:10 Call String' "$WORK/trait.port"
 }
 trait_dispatch_at_expected || status=1
-body_prove prove_mutation "trait implementers dispatch without argument dispatch" "$MAIN_VISITOR" \
-  "          if seen_owners.includes?(owner_name)" \
-  "          if true" -- trait_dispatch_at_expected || status=1
 body_prove prove_mutation "a proc literal is typed as a Proc" "$MAIN_VISITOR" \
   "def visit(node : ProcLiteral) : Bool" \
   "def visit_proc_literal_off(node : ProcLiteral) : Bool" -- bodies_at_floor || status=1

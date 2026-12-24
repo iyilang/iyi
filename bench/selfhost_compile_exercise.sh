@@ -1286,7 +1286,7 @@ free_union_virtual_port() {
 # What the typing rules of main_visitor.cr, call.cr, restrictions.cr and type_guess_visitor.cr say of ordinary programs, each
 # fixture a page of them: constants with a written type, restrictions met part by part, procs whose result is dropped, the
 # overloads a literal or an argument chooses, and the block parameters an alias or a splat types.
-TYPING_FIXTURES="initializer_scope abstract_class_value"
+TYPING_FIXTURES="initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -3111,6 +3111,16 @@ refusal_parity "enum reopened with members a macro writes" bench/fixtures/compil
 refusal_parity "enum reopened with another base type" bench/fixtures/compile_enum_base.iyi --prelude=empty
 refusal_parity "enum with an alias of a String as its base type" bench/fixtures/compile_enum_alias_refused.iyi --prelude=empty
 refusal_parity "enum with an alias of a namespaced Int32 as its base type" bench/fixtures/compile_enum_alias_named_refused.iyi --prelude=empty
+# 8g. What the typing rules refuse: a proc of a narrower result, a guess from a parameter assigned before, a class of a
+# metaclass value whose initialize another count of arguments takes, a root type as a variable's, a cast of a splat's member,
+# and another class for the `self` of a generic module's def.
+refusal_parity "a proc of a subclass's result" bench/fixtures/compile_proc_covariant_refused.iyi
+refusal_parity "a visibility modifier before a call that is no macro's" bench/fixtures/compile_call_modifier_refused.iyi
+refusal_parity "an instance variable assigned a parameter the initialize assigned" bench/fixtures/compile_param_reassigned_refused.iyi
+refusal_parity "a new on a class value whose subclass a module gives its initialize" bench/fixtures/compile_module_initialize_refused.iyi
+refusal_parity "a variable of a root type" bench/fixtures/compile_root_variable_refused.iyi
+refusal_parity "a splat's member of another number type" bench/fixtures/compile_splat_literal_refused.iyi
+refusal_parity "another class for a generic module's self" bench/fixtures/compile_module_self_refused.iyi
 # 8d. An instance variable whose assignments no hosted guess reads: a block's parameter, a parameter with no type and no
 # default, a tuple of one, a proc literal with no return type, a block in an assignment's value, one value for two.
 refusal_parity "an instance variable assigned a block parameter" bench/fixtures/compile_ivar_block_param_refused.iyi --prelude=empty
@@ -3586,6 +3596,24 @@ check_refusal() {
     compile_enum_base.iyi)
       expected="enum Color's base type is UInt8, not Int32"
       ;;
+    compile_proc_covariant_refused.iyi)
+      expected="type must be Proc(Animal), not Proc(Dog)"
+      ;;
+    compile_module_initialize_refused.iyi)
+      expected="wrong number of arguments for 'Kid#initialize' (given 1, expected 2)"
+      ;;
+    compile_call_modifier_refused.iyi)
+      expected="can't apply visibility modifier"
+      ;;
+    compile_root_variable_refused.iyi)
+      expected="can't use Object as the type of a variable yet, use a more specific type"
+      ;;
+    compile_splat_literal_refused.iyi)
+      expected="expected argument #1 to 'wide' to be Int64, not Int32"
+      ;;
+    compile_module_self_refused.iyi)
+      expected="no overload matches 'Left#same' with type Right"
+      ;;
     compile_enum_alias_refused.iyi | compile_enum_alias_named_refused.iyi)
       expected="enum base type must be an integer type"
       ;;
@@ -3940,6 +3968,12 @@ clean_must_pass "enum reopen by a macro refusal" check_refusal "$REPO/bench/fixt
 clean_must_pass "enum reopen with another base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_base.iyi"
 clean_must_pass "enum with an alias of a String as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_refused.iyi"
 clean_must_pass "enum with an alias of a namespaced Int32 as its base type refusal" check_refusal "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
+clean_must_pass "a visibility modifier before a call refusal" check_refusal "$REPO/bench/fixtures/compile_call_modifier_refused.iyi" --prelude
+clean_must_pass "a proc of a subclass's result refusal" check_refusal "$REPO/bench/fixtures/compile_proc_covariant_refused.iyi" --prelude
+clean_must_pass "a new on a class value whose subclass a module gives its initialize refusal" check_refusal "$REPO/bench/fixtures/compile_module_initialize_refused.iyi" --prelude
+clean_must_pass "a variable of a root type refusal" check_refusal "$REPO/bench/fixtures/compile_root_variable_refused.iyi" --prelude
+clean_must_pass "a splat's member of another number type refusal" check_refusal "$REPO/bench/fixtures/compile_splat_literal_refused.iyi" --prelude
+clean_must_pass "another class for a generic module's self refusal" check_refusal "$REPO/bench/fixtures/compile_module_self_refused.iyi" --prelude
 clean_must_pass "a bare trait with an associated type is no instance variable's type" check_refusal "$REPO/bench/fixtures/compile_trait_ivar_refused.iyi"
 clean_must_pass "a bare trait with an associated type is no union member of an instance variable's type" check_refusal "$REPO/bench/fixtures/compile_trait_nilable_ivar_refused.iyi"
 clean_must_pass "a bare trait with an associated type is no union member of a variable's type" check_refusal "$REPO/bench/fixtures/compile_trait_union_refused.iyi"
@@ -4637,8 +4671,8 @@ mutate_compiler_source "a require that finds no file says module" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_require_missing_refused.iyi"
 mutate_compiler_source "an ambiguous implicit cast of a value that is no literal names 0" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        value = args[i].is_a?(NumberLiteral) || args[i].is_a?(SymbolLiteral) ? args[i].to_s : type_of(args[i]).to_s' \
-  '        value = args[i].is_a?(NumberLiteral) || args[i].is_a?(SymbolLiteral) ? args[i].to_s : "0"' \
+  'node.is_a?(SymbolLiteral) ? node.to_s : type.to_s' \
+  'node.is_a?(SymbolLiteral) ? node.to_s : "0"' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ambiguous_value_refused.iyi"
 
 mutate_compiler_source "a class is a module for include" \
@@ -5075,8 +5109,8 @@ mutate_compiler_source "a captured block's output binds without the type system"
 # An alias is read with the imports of its own file; a block parameter written with an alias is the type it names.
 mutate_compiler_source "a captured block's input keeps the alias written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \
-  '                inputs.each { |input| input_types << TypeQueries.virtual_type(lookup_def_return(input, rec_type, target_def)) }' \
+  '        types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition)))' \
+  '        types << TypeQueries.virtual_type(lookup_def_return(input, rec_type, definition))' \
   -- check_port_fn alias_imports_port
 # An alias is read with the imports of the file that wrote it.
 mutate_compiler_source "an alias is read with the imports of the file that asks for it" \
@@ -5778,8 +5812,8 @@ mutate_compiler_source "a def replaces one whose named parameters have other nam
   -- check_port_fn overload_order_port
 # Each alternative of a written union restricts by itself.
 mutate_compiler_source "a named argument restricted by B | C takes any class under the one both come from" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  $'    if written.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, written.as(Union), type, owner, bound, free, self_type)\n    end\n' \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    if union.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg, owner, bound, free, self_type)\n    end\n' \
   '' \
   -- check_port_fn restriction_kinds_port
 # A literal is cast to the alternative of a union it fits.
@@ -6041,9 +6075,9 @@ mutate_compiler_source "the nil a block ends in is not made the reference its ne
 mutate_compiler_source "a declared class variable has the written class, not its virtual type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          held = TypeQueries.virtual_type(decl_type)
-          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, val))' \
+          declared_var =' \
   '          held = decl_type
-          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, val))' \
+          declared_var =' \
   -- check_port_fn class_var_base_port
 # A def of a base class run on any of its subclasses reads the class variable copy of the class it runs on.
 mutate_compiler_source "a class variable read on a subclass is the base class's own copy" \
@@ -6106,8 +6140,8 @@ mutate_compiler_source "a proc literal in a class method of a generic class has 
 # A block's input and a generic's argument written under free variables are the virtual type of a class with subclasses.
 mutate_compiler_source "a captured block's input is the class written, not its virtual type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \
-  '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
+  '        types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition)))' \
+  '        types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition))' \
   -- check_port_fn virtual_args_port
 mutate_compiler_source "a generic's argument under a free variable is the class written, not its virtual type" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -6594,10 +6628,10 @@ mutate_compiler_source "a free variable's type node has no type arguments" \
   '    if members = (type_var_nodes(owner) if false)' \
   -- check_port_fn macro_type_class_port
 # A block's input types are virtual types.
-mutate_compiler_source "a yielded block's input type is the plain class" \
+mutate_compiler_source "a block's input type is the plain class" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      input_type = TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def)))' \
-  '      input_type = @program.remove_alias_if_simple(lookup_def_return(inputs[i], rec_type, target_def))' \
+  '        types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition)))' \
+  '        types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition))' \
   -- check_port_fn block_input_virtual_port
 mutate_compiler_source "a union is stored into one of another alignment as it is" \
   "$REPO/src/compiler/lower/cast.iyi" \
@@ -6614,11 +6648,6 @@ mutate_compiler_source "an abstract struct is measured without its subclasses" \
   '  return TypeIndirection.remove_indirection(TypeQueries.virtual_type(type)) if type.struct?' \
   '  return type if type.struct?' \
   -- check_port_fn union_storage_port
-mutate_compiler_source "a captured block's input type is the plain class" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                inputs.each { |input| input_types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def))) }' \
-  '                inputs.each { |input| input_types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, target_def)) }' \
-  -- check_port_fn block_input_virtual_port
 # A lib's alias is the type it names in a fun's argument and return types; a typedef'd pointer is called as the pointer is.
 mutate_compiler_source "a lib fun's argument type keeps the alias written" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -6652,8 +6681,8 @@ mutate_compiler_source "a pointer to a lib's fun is not ported" \
   -- check_port_fn c_procs_port
 mutate_compiler_source "a proc pointer on an instance variable is not expanded" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return proc_pointer_expansion(node) if obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
-  '    return proc_pointer_expansion(node) if obj.is_a?(Var)' \
+  '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
+  '    if obj.nil? || obj.is_a?(Var)' \
   -- check_port_fn proc_pointers_port
 [ "$HOST_OS" = windows ] || mutate_compiler_source "out of an instance variable writes a place nothing reads" \
   "$REPO/src/compiler/lower/call.iyi" \
@@ -7060,7 +7089,54 @@ mutate_compiler_source "an enum base type is an integer type by its name" \
   '      return true if type.name == name' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_enum_alias_named_refused.iyi"
 
-# The typing rules of TYPING_FIXTURES, each by the fixture that reads it.
+# The typing rules of 8g and TYPING_FIXTURES, each by the fixture that reads it.
+mutate_compiler_source "a constant's number literal keeps its own type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if cast = autocast_number_literal(const.value, declared)' \
+  '    if false && (cast = autocast_number_literal(const.value, declared))' \
+  -- check_port_fn typing_port typed_const
+mutate_compiler_source "a proc implements a proc type of the same arguments whatever it returns" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      return false unless @arg_types[i] == their.arg_types[i]
+      i = i + 1
+    end
+    @return_type.is_a?(NoReturnType) ||' \
+  '      return false unless @arg_types[i] == their.arg_types[i]
+      i = i + 1
+    end
+    true || @return_type.is_a?(NoReturnType) ||' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_proc_covariant_refused.iyi" --prelude
+mutate_compiler_source "a proc implements only a proc type of its own result" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '      return false unless @arg_types[i] == their.arg_types[i]
+      i = i + 1
+    end
+    @return_type.is_a?(NoReturnType) ||' \
+  '      return false unless @arg_types[i] == their.arg_types[i]
+      i = i + 1
+    end
+    false && @return_type.is_a?(NoReturnType) &&' \
+  -- check_port_fn typing_port proc_results
+mutate_compiler_source "the elements of a restricted splat bind no free variable" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '          if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
+  '          if false && FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)' \
+  -- check_port_fn typing_port written_restrictions
+mutate_compiler_source "a modifier before a top-level call is dropped" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      top_level << node # refused where it is typed, unless the call is a macro'"'"'s' \
+  '      top_level << node.exp' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_call_modifier_refused.iyi" --prelude
+mutate_compiler_source "a splat's elements bind a free name by their own types, cast or not" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if arg_type = (given ? given[index]? : nil) || child_type(arg)' \
+  '        if arg_type = child_type(arg)' \
+  -- check_port_fn typing_port written_restrictions
+mutate_compiler_source "a named argument's free name takes the place of the splat's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          known.each { |name, type| free_types[name] = type unless free_types.has_key?(name) }' \
+  '          nil' \
+  -- check_port_fn typing_port written_restrictions
 mutate_compiler_source "an abstract class nothing inherits from is no value of its parent's metaclass" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      next if !metaclass && subtype.abstract? && TypeQueries.subclasses(subtype).empty?' \
@@ -7071,6 +7147,60 @@ mutate_compiler_source "a class body's value for an instance variable runs as th
   '      owner : Type = type.is_a?(GenericClassInstanceType) ? type.as(GenericClassInstanceType).metaclass : type' \
   '      owner : Type = real.is_a?(GenericClassInstanceType) ? real.as(GenericClassInstanceType).metaclass : real' \
   -- check_port_fn typing_port initializer_scope
+mutate_compiler_source "a dispatch over constructors reads the bare generic as its receiver" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    runtime_type = low.analysed.call_receiver?(node) || TypeIndirection' \
+  '    runtime_type = TypeIndirection' \
+  -- check_port_fn typing_port literal_overloads
+mutate_compiler_source "a proc of an instance method that reads no self reads no class variable" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  '  if class_owner.nil? && carried.nil? && !frame.is_a?(SemanticProgram)' \
+  '  if false && class_owner.nil? && carried.nil? && !frame.is_a?(SemanticProgram)' \
+  -- check_port_fn typing_port proc_results
+mutate_compiler_source "an enum's class variables are not guessed" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if node.members.any? { |member| !member.is_a?(Arg) }' \
+  '    if false' \
+  -- check_port_fn typing_port literal_overloads
+mutate_compiler_source "super in an enum's method is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' || owner.is_a?(EnumType)
+      walk_scope = false' \
+  '
+      walk_scope = false' \
+  -- check_port_fn typing_port literal_overloads
+mutate_compiler_source "a block parameter's alias is no notation" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil unless named.is_a?(ProcInstanceType)
+    proc_type' \
+  '    return nil unless false && named.is_a?(ProcInstanceType)
+    proc_type' \
+  -- check_port_fn typing_port block_notation
+mutate_compiler_source "a class method of a written instance is read with no instance" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  '      @type_override_instance = holder.as(GenericClassInstanceType)' \
+  '      @type_override_instance = nil' \
+  -- check_port_fn typing_port block_notation
+mutate_compiler_source "a new on a class value asks no module for its initialize" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'found.empty? && !own_initializers(subtype).empty?' \
+  'found.empty? && false' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_module_initialize_refused.iyi" --prelude
+mutate_compiler_source "a root type is a variable's type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    unless node.declared_type.is_a?(Metaclass) || named.is_a?(GenericClassType) || TypeLookup' \
+  '    unless true || TypeLookup' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_root_variable_refused.iyi" --prelude
+mutate_compiler_source "a splat's member is cast as a literal" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '(@splat_elements.includes?(arg.object_id) ? Splat.new(arg) : arg)' \
+  'arg' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_splat_literal_refused.iyi" --prelude
+mutate_compiler_source "self in a generic module's def is the module" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        self_restriction = TypeQueries.instance_type(owner) if self_restriction.nil?' \
+  '        self_restriction = nil if self_restriction.nil?' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_module_self_refused.iyi" --prelude
 
 # The methods of macro code's nodes, each by a line its fixture reads.
 mutate_compiler_source "a parenthesized expression ends where its last one does" \

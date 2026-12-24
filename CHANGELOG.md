@@ -85,6 +85,12 @@
   the programs of `bench/fixtures/error_text` and catches
   twenty-five broken copies.
 
+- **One call the self-hosted compiler is known to answer wrongly.** With
+  `def m(x : Int32)` in a class and `def m(x : Int64)` in its subclass,
+  `base.m(1)` on a value of the subclass runs the Int64 one; hosted runs
+  the Int32 one. `src/compiler/PIPELINE.md` lists it with the other known
+  differences. The shipped compiler is not affected.
+
 - **The self-hosted compiler resolves `iyi.mod` dependencies.** Packages,
   minimal version selection, `iyi.sum`, `replace`, the major-version check,
   the module fetcher (git clone, `IYI_MOD_MIRROR`), the proxy, the zip and

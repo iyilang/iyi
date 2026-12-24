@@ -50,6 +50,10 @@ pub class HostedCompiler
     return "does not start" unless asked.is_a?(ProcessResult)
     said = asked.stdout.split(" (built on ")[0]
     return "is #{said}" if asked.success? && said.starts_with?("iyi ") && said != "iyi #{version}"
-    asked.success? && said == "iyi #{version}" ? nil : "is not that compiler"
+    return if asked.success? && said == "iyi #{version}"
+    # Its own words, or the system's of a program it cannot load: a libc older than the one that needs, for example.
+    told = asked.stderr.lines.first?
+    return "is not that compiler" if told.nil? || asked.success?
+    "says \"#{told}\""
   end
 end

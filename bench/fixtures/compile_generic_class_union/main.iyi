@@ -1,0 +1,40 @@
+# A value tested against a generic class is typed that class, alone or in a union, and `typeof` writes its parameters. An
+# instance made after the test was typed takes the branch, one over a metaclass too.
+class Base
+  def name : String
+    "base"
+  end
+end
+
+class Box(T) < Base
+  def name : String
+    "box"
+  end
+end
+
+class Lid(T) < Box(T)
+  def name : String
+    "lid"
+  end
+end
+
+class Kid < Base
+  def name : String
+    "kid"
+  end
+end
+
+def show(o : Base) : Nil
+  if o.is_a?(Box)
+    puts "#{o.name} #{typeof(o)}"
+  end
+  if o.is_a?(Box) || o.is_a?(Kid)
+    puts "or #{o.name} #{typeof(o)}"
+  end
+end
+
+all = [] of Base
+all << Base.new
+all.each { |x| show(x) }
+all << Box(Int32.class).new << Lid(String).new << Kid.new
+all.each { |x| show(x) }

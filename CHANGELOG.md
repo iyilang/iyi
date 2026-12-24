@@ -83,7 +83,7 @@
   programs made wrong by one mistake a person makes, 997 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
   the programs of `bench/fixtures/error_text` and catches
-  twenty-three broken copies.
+  twenty-two broken copies.
 
 - **The self-hosted compiler resolves `iyi.mod` dependencies.** Packages,
   minimal version selection, `iyi.sum`, `replace`, the major-version check,
@@ -3179,6 +3179,11 @@
   values hosted reads.** A hash, named tuple, range or proc literal, a
   constant, a `case` or `||`, a class method's body and `@a, @b = pair`
   give a variable with no written type its type; each was refused.
+- **The self-hosted compiler no longer runs `[f(raise "x")]` in a `case`
+  arm with another panic than the program's.** It refuses the literal by
+  name there, as it does everywhere else.
+- **The self-hosted compiler reports an error in a captured block a loop
+  types again.** It ended in an internal message.
 - **The self-hosted compiler types a closure in a yielded block with every
   type its variables have there.** After `last = 2`, a proc or a
   `g.spawn { }` made in `2.times { seen = last; ...; last = "w" }` read

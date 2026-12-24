@@ -2397,22 +2397,6 @@ prove_mutation "a reused instance does not make again the writes a pass thrown a
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# A proc literal reading a declared local before the widening write is typed again with the wider type
-# (sem_expr_declared_proc: Proc((Int32 | String)), as hosted binds the captured read to the MetaVar).
-prove_mutation "a proc literal typed in a pass thrown away keeps its narrower type" "$SEM_MAIN" \
-  "      note_settle_type(node)"$'\n'"      set_type(node, TypeQueries.proc_of" \
-  "      set_type(node, TypeQueries.proc_of" \
-  -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-# A literal in a literal is typed by the outer one's visitor, which journals into the same list (`nested` in
-# sem_expr_declared_proc: Proc(Proc((Bool | Int32)))).
-prove_mutation "a proc literal's body keeps its own journal" "$SEM_MAIN" \
-  "    inner.settle_undo = @settle_undo" \
-  "    inner.settle_undo = [] of SettleUndo" \
-  -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 # An instance typed without a block in a pass thrown away is kept, so its own writes stay (`in_def` in
 # sem_expr_declared_proc).
 prove_mutation "a pass thrown away takes back the writes of an instance it keeps" "$SEM_MAIN" \

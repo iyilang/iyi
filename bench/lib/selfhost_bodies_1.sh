@@ -995,10 +995,10 @@ body_prove prove_mutation "a local untyped on both paths of an if stays untyped 
   "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
         merged_untyped[name] = reason" \
   "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
-        nil" -- dead_untyped_literals_at_expected || status=1
+        nil" -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
 body_prove prove_mutation "a local untyped past an if whose then branch returns stays untyped" "$MAIN_VISITOR" \
   "        merged_untyped[name] = reason unless then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name)" \
-  "        nil" -- dead_untyped_literals_at_expected || status=1
+  "        nil" -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1
 # The block a narrowed-out branch passes stays narrowed out while its live callee yields it: typed live, its proc
 # literals (`->{ t }`) would read the narrowed-out `t` as never assigned. (sem_bodies_narrowed_block_capture's `other`
 # no longer tells: a local narrowed out on the path past its `if`s now reads as no type there too.)
@@ -1601,6 +1601,9 @@ bare_ivar_at_expected() {
     "diff_string_rev:instance variable '@b' of Holder must be String, not Box(Int32)" \
     "diff_box_string:instance variable '@b' of Holder must be Box(String), not Box(Int32)" \
     "diff_int:instance variable '@b' of Holder must be Int32, not Box(Int32)" \
+    "seq_diff:instance variable '@b' of Holder must be Box(String), not Box(Int32)" \
+    "seq_call:instance variable '@b' of Holder must be Int32, not Box(Int32)" \
+    "seq_unread:can't infer the type of instance variable '@b' of Holder" \
     "diff_case_string:instance variable '@b' of Holder must be String, not Box(Int32)" \
     "case_else_only_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
     "case_empty_when_declared:instance variable '@b' of Holder must be Box(Int32), not Nil" \
@@ -1626,7 +1629,7 @@ bare_ivar_at_expected() {
     fi
   done
   local ok_name
-  for ok_name in ok declared_assign declared_shorthand declared_generic_owner declared_cvar declared_union declared_paren declared_else_both cond_reset cond_reset_while declared_before_conditional declared_after_conditional declared_default_conditional case_all_declared both_branch_bare_concrete both_branch_concrete_bare case_bare_concrete_undeclared; do
+  for ok_name in ok declared_assign declared_shorthand declared_generic_owner declared_cvar declared_union declared_paren declared_else_both cond_reset cond_reset_while declared_before_conditional declared_after_conditional declared_default_conditional case_all_declared both_branch_bare_concrete both_branch_concrete_bare case_bare_concrete_undeclared seq_concrete; do
     fixture="$REPO/bench/fixtures/bodies_bare_ivar_$ok_name.iyi"
     "$IYI" run "$(native_path "$fixture")" > "$WORK/bare_ivar_$ok_name.hosted.out" 2> "$WORK/bare_ivar_$ok_name.hosted.err" || { echo "INVALID PROOF: hosted did not run bodies_bare_ivar_$ok_name" >&9; cat "$WORK/bare_ivar_$ok_name.hosted.err" >&9; return 2; }
     rc=0
@@ -1643,13 +1646,6 @@ bare_ivar_at_expected() {
       fi
     fi
   done
-}
-# Two rules refuse an instance variable no guess types: the call reads what the `initialize` assigns, and the assignment
-# itself asks for the variable. A proof about the first switches the second off.
-bare_ivar_from_the_call() {
-  mutation_with_line "$MAIN_VISITOR" \
-    '          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, mod_type))' '          nil' \
-    bare_ivar_at_expected
 }
 # An `initialize` that leaves a variable that is not nilable unassigned on some path is refused as hosted refuses it
 # (the variable would be Nil there): a read before the assignment, an assignment on some paths only, in a block or a
@@ -1799,22 +1795,10 @@ body_prove prove_mutation "a variable assigned on every path is refused" "$MAIN_
 body_prove prove_mutation "a bare generic field type is not refused" "$MAIN_VISITOR" \
   " || node.var.is_a?(InstanceVar) || node.var.is_a?(Path))" \
   " || node.var.is_a?(Path))" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "a bare generic initialize argument is not refused" "$MAIN_VISITOR" \
-  "      if restriction_node = param.restriction" \
-  "      if false && (restriction_node = param.restriction)" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "a bare generic assigned to an already declared ivar is refused" "$MAIN_VISITOR" \
-  "owner_type.lookup_instance_var?(assigned_name)" \
-  "nil" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "a bare generic assigned only inside a conditional is not refused" "$MAIN_VISITOR" \
-  "      then_found = param_ivar_assign_scan?(node.then, name)" \
-  "      then_found = [] of String" -- bare_ivar_from_the_call || status=1
-body_prove prove_mutation "a guessed bare ivar entry counts as a declaration" "$MAIN_VISITOR" \
-  "    return true if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" \
-  "    return false if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "an undeclared ivar assigned bare beside a compatible concrete branch is not inferred" "$MAIN_VISITOR" \
-  "if bare_t.subtype_of?(merged_concrete)" \
-  "if false" -- bare_ivar_at_expected || status=1
-body_prove prove_mutation "an undeclared ivar assigned bare beside an incompatible concrete branch is not refused must-be" "$MAIN_VISITOR" \
-  "if bare_t.subtype_of?(merged_concrete)" \
-  "if true" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "a parameter written with a bare generic types the variable it is assigned to" "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  "            if arg_type.is_a?(GenericClassType) || arg_type.is_a?(GenericModuleType)" \
+  "            if false" -- bare_ivar_at_expected || status=1
+body_prove prove_mutation "an instance variable no guess reads takes its first value's type" "$MAIN_VISITOR" \
+  '          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, mod_type))' \
+  '          nil' -- bare_ivar_at_expected || status=1
 bodies_verdict

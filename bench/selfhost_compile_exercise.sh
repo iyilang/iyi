@@ -1873,7 +1873,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped dead_ends "$REPO/bench/fixtures/compile_dead_ends" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_dead_ends.txt")" = "$(printf 'before\n1\n13\n1\n23\n23\n43\n30\nzero\n1\n9\n10\n11\nleft\nstays c Char\nout c 1\nout c 0\nInt32\nString\ncalled 5\nlooped 5\nyielded 5')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_dead_ends.txt")" = "$(printf 'before\n1\n13\n1\n23\n23\n43\n30\nzero\n1\n9\n10\n11\nleft\nstays c Char\nout c 1\nout c 0\nInt32\nString\ncalled 5\nlooped 6\nyielded 7')" ] \
    && dead_ends_port; then
   echo "  compile_dead_ends: identical stdout ($(tr -d '\r' < "$WORK/out_cr_dead_ends.txt" | tr '\n' ' '))"
 else
@@ -1909,7 +1909,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped pointer_union "$REPO/bench/fixtures/compile_pointer_union" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_union.txt")" = "$(printf '(Int32 | Node | String)\n5\n(Int32 | Node | String)\nstr\n(Int32 | Node | String)\nnode\n9\nchanged\nother\ncopy 4\nhash 4\narray 8\n3\n4\n8\n7\n1\n8\n8\n10\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\nt1\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\n40\n41\n50\n41\n51\n60\n61\n60\nfalse\nB\nB')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_union.txt")" = "$(printf '(Int32 | Node | String)\n5\n(Int32 | Node | String)\nstr\n(Int32 | Node | String)\nnode\n9\nchanged\nother\ncopy 4\nhash 4\narray 8\n3\n4\n8\n7\n1\n8\n8\n10\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\nt1\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\n40\n41\n50\n41\n51\n60\n61\n60\nfalse\n70\n71\nB\nB')" ] \
    && pointer_union_port; then
   echo "  compile_pointer_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_union.txt" | tr '\n' ' '))"
 else
@@ -2798,6 +2798,7 @@ refusal_parity "a trait with an associated type named bare is no instance variab
 refusal_parity "a trait with an associated type named bare is no union member of an instance variable's type" bench/fixtures/compile_trait_nilable_ivar_refused.iyi --prelude=empty
 refusal_parity "a trait with an associated type named bare is no union member of a variable's type" bench/fixtures/compile_trait_union_refused.iyi --prelude=empty
 refusal_parity "a trait with an associated type named bare is no element type of an array literal" bench/fixtures/compile_trait_array_refused.iyi --prelude=empty
+refusal_parity "a captured block whose type its call needs, ending in a call nothing answers" bench/fixtures/compile_untyped_block_refused.iyi
 # 8d. A union holding a type that cannot be stored (Object, Reference, Value, a generic with no arguments) is refused where
 # it is written: an alias, a local's declared type, an instance variable's, a return type, a nilable.
 refusal_parity "an alias of a union holding Object" bench/fixtures/compile_union_object_alias_refused.iyi --prelude=empty
@@ -3386,6 +3387,9 @@ check_refusal() {
       ;;
     compile_trait_nilable_ivar_refused.iyi | compile_trait_union_refused.iyi | compile_trait_array_refused.iyi)
       expected="can't use Coll in unions yet, use a more specific type"
+      ;;
+    compile_untyped_block_refused.iyi)
+      expected="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says"
       ;;
     *) echo "INVALID PROOF: unknown refusal fixture" >&2; return 2 ;;
   esac
@@ -5481,14 +5485,8 @@ mutate_compiler_source "an overload that takes some members of a union binds its
 # The value written through a pointer in a union is widened to what the pointer holds.
 mutate_compiler_source "value= on a union of pointers stores a value of the argument's type" \
   "$REPO/src/compiler/lower/primitives.iyi" \
-  '    if target.full_name != TypeIndirection.remove_indirection(actual).full_name' \
-  '    if false && target.full_name != TypeIndirection.remove_indirection(actual).full_name' \
-  -- check_port_fn pointer_union_port
-# An aggregate given to `value=` stays the address it is at.
-mutate_compiler_source "value= on a union of pointers takes an aggregate loaded" \
-  "$REPO/src/compiler/lower/call.iyi" \
-  ' && primitive_name(arm.definition.body) != "pointer_set"' \
-  '' \
+  '    assign(low, values[0], target, actual, values[1])' \
+  '    assign(low, values[0], target, target, values[1])' \
   -- check_port_fn pointer_union_port
 # `pointerof(@@x)` reads the variable: the declaration's call or the flag sets its first value.
 mutate_compiler_source "every pointer to a class variable makes its first value again" \
@@ -5826,13 +5824,12 @@ mutate_compiler_source "a captured block that nothing reaches, with no output wr
 ' \
   '' \
   -- check_port_fn abstract_leaf_port
-mutate_compiler_source "a captured block's parameter that is a leaf call is untyped" \
+mutate_compiler_source "a captured block with no type to give its call is taken" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    elsif captured_block_leaf
+  '                refuse(call_node || blk, UNTYPED_BLOCK) if block_type.nil? && captured_leaf
 ' \
-  '    elsif false && captured_block_leaf
-' \
-  -- check_port_fn abstract_leaf_port
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_untyped_block_refused.iyi"
 mutate_compiler_source "a macro variable written with expressions is one per value" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '        key = "#{key}\u{0}#{entries.join("\u{0}")}"

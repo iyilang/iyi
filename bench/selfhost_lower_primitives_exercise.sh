@@ -398,7 +398,7 @@ prove_mutation "an implicit-self primitive uses a constant instead of self" "$RE
 prove_mutation "an implicit-self pointer primitive uses a constant instead of self" "$REPO/src/compiler/lower/primitives.iyi" \
   "      values << sv.as(LowerVar).pointer" "      values << low.builder.const_zero(sv.as(LowerVar).pointer.type)" -- lower_primitives_check || status=1
 prove_mutation "a reference pointer_set stores the pointer slot" "$REPO/src/compiler/lower/primitives.iyi" \
-  "      ref_stored = values[1]" "      ref_stored = values[0]" -- lower_primitives_check || status=1
+  "    assign(low, values[0], target, actual, values[1])" "    assign(low, values[0], target, actual, passed_by_value?(elem) ? values[1] : values[0])" -- lower_primitives_check || status=1
 prove_mutation "a by-value pointer_set copies the destination" "$REPO/src/compiler/lower/primitives.iyi" \
   '    assign(low, values[0], target, actual, values[1])
     low.last = values[1]

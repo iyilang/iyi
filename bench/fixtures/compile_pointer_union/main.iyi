@@ -118,6 +118,16 @@ def widened : Nil
     end
   end
   puts s.a, t.value.nil?
+  wide = Wide.new(3_i64)
+  held = Pointer(Wide?).malloc(1_u64)
+  2.times do |k|
+    p = k == 0 ? pointerof(wide) : held
+    p.value = Wide.new(k + 70_i64)
+  end
+  puts wide.n[23]
+  if v = held.value
+    puts v.n[23]
+  end
   a = Pointer(A?).malloc(1_u64)
   b = Pointer(A | String).malloc(1_u64)
   2.times do |k|

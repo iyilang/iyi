@@ -707,6 +707,19 @@ pages back to the kernel with `madvise(MADV_DONTNEED)` (darwin: a fresh
 so, and the carve takes a run up again as its bump region before it
 touches the frontier - which it now carves a slab at a time, 64 KB, so
 that the heap fills from its low addresses and the frontier stays cold.
+On Windows, where a committed page is charged whether it is touched or
+not, a slab is committed as the frontier reaches it, and the arena's
+tables with it: the entries and colour bytes of the slab's chunks, not
+of every chunk the mapping could hold (4 MiB of a 16 MiB arena of
+16-byte chunks). The mark reads the entry of any word that lands in an
+arena, so a word of the header, `OFF_TABLE_END`, says how far the tables
+go, and `shade_word` and the barrier refuse a word past it before they
+read; it is stored after the pages are committed and never lowered, on
+the line of the grid's origin, which both have read by then. Sixteen
+threads with 36 MB live held 510 MB of arena commit with the tables
+whole, 364 MB of it tables, and hold 158 MB (iyilang/iyi#390). A
+partition's arena (`-Dheap_partitions`) still commits its tables whole,
+and its bound is its whole grid.
 A chunk is on a released page when its head is; such a chunk is on no
 list, reads as zero, and the mark, the sweep and the root walk refuse it
 by the bit. Three things the build found. Every free list is dropped at

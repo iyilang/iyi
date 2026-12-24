@@ -1,0 +1,47 @@
+module test/language/semantic_lets_two_types_answer_it_cecd_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Coll
+    trait Container
+      type Elem
+
+      abstract def first : Elem
+    end
+
+    struct Names
+      def initialize
+      end
+    end
+
+    impl Container for Names
+      type Elem = String
+
+      def first : String
+        "ada"
+      end
+    end
+
+    struct Counts
+      def initialize
+      end
+    end
+
+    impl Container for Counts
+      type Elem = Int32
+
+      def first : Int32
+        42
+      end
+    end
+  end
+end
+
+test "lets two types answer it differently" do
+  assert_eq "Int32", static_type(begin
+    App::Coll::Counts.new.first
+  end)
+end

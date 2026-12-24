@@ -1,0 +1,18 @@
+module test/language/nested_trait_args_test
+
+trait Into(T)
+  abstract def into : T
+end
+
+struct User
+end
+
+impl Into(Array(String)) for User
+  def into : Array(String)
+    ["value"]
+  end
+end
+
+test "parses nested type arguments on the trait" do
+  assert_eq ["value"], User.new.into
+end

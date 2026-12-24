@@ -32,7 +32,7 @@
   spawn it kept in its spawner's unit and refuses a spawn or a Share
   boundary `build` refuses, a source that is not UTF-8 is refused, and a
   relative path under a stale `PWD` names a file of the directory the
-  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 579 command
+  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 580 command
   lines under both compilers in one fixture tree and compares streams,
   status and files; 65 are not the same yet, each a line of
   `bench/selfhost_tools.floor`, and fourteen broken copies are caught.
@@ -80,10 +80,10 @@
   arguments, a module the file did not import, a type that holds itself. It
   builds what it refused: a tuple where a trait is asked, a variable an
   `impl` assigns, an abstract class method at the top level. Of 1,000
-  programs made wrong by one mistake a person makes, 995 are told byte for byte
+  programs made wrong by one mistake a person makes, 997 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
-  the programs of `bench/fixtures/error_text` and catches nineteen broken
-  copies.
+  the programs of `bench/fixtures/error_text` and catches
+  twenty-three broken copies.
 
 - **The self-hosted compiler resolves `iyi.mod` dependencies.** Packages,
   minimal version selection, `iyi.sum`, `replace`, the major-version check,
@@ -2926,6 +2926,11 @@
   "instantiation depth exceeded", and a backtracking matcher written that
   way kept the compiler busy without an end.
 
+- **The self-hosted compiler keeps a captured block's parameter apart from
+  a variable of its name.** Given a value of another type in a block inside,
+  beside a `b` around both, `keep(3) { |b| list.each { |z| b = z } }` was
+  refused with "assign String to Int32".
+
 - **The self-hosted compiler lets a proc give a block's parameter another
   type.** `list.each { |a| change = -> { a = [1]; a } ... }` was refused with
   "hosted types every read of it as ...", as was a block that reads a
@@ -2942,6 +2947,24 @@
   `Symbol.quote_for_named_argument(io, name)` read an `IyiIO#<<` only
   `std/io` declares. That method now prints to the `io` it is given with no
   other import.
+
+- **The self-hosted compiler takes a proc literal with `&` where the method
+  yields.** `list.each(&->(x : Int32) { total += x })` was refused with
+  "proc literal reads total, a local of the enclosing code without closure
+  facts" whenever the literal read a variable around it.
+
+- **The self-hosted compiler calls a primitive method by its argument's
+  name.** `x.fdiv(other: 2.5)` was refused with "a primitive called with
+  named arguments".
+
+- **The self-hosted compiler takes a range as a tuple's index.** `pair[0..1]`
+  and `t[-2..]` were refused with "primitive tuple_indexer_known_index
+  without a declared return type".
+
+- **The self-hosted compiler indexes a value that is a tuple or something
+  else.** `v[0]`, where `v` is `{Int32, String} | Array(Int32)` or a named
+  tuple beside a hash, was refused with "a dispatched primitive def [] on
+  Tuple(Int32, String) requires AST operands".
 
 - **The self-hosted compiler takes a tuple apart for a block whose def
   answers what the block does.** `pairs.map { |k, v| v }` on an array of

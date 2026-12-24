@@ -884,6 +884,18 @@ block_next_scope_port() {
 primitive_def_port() {
   prelude_port primitive_def "$REPO/bench/fixtures/compile_primitive_def" main.iyi
 }
+# A proc literal given with `&` to a method that yields captures what it reads.
+yielded_proc_port() {
+  prelude_port yielded_proc "$REPO/bench/fixtures/compile_yielded_proc" main.iyi
+}
+# A primitive called with its argument's name.
+named_primitive_port() {
+  prelude_port named_primitive "$REPO/bench/fixtures/compile_named_primitive" main.iyi
+}
+# A tuple's member read where another arm of the union is indexed by a method.
+mixed_index_port() {
+  prelude_port mixed_index "$REPO/bench/fixtures/compile_mixed_index" main.iyi
+}
 # A block with several parameters takes a tuple apart, also where the def's free variable is what the block answers.
 block_tuple_port() {
   prelude_port block_tuple "$REPO/bench/fixtures/compile_block_tuple" main.iyi
@@ -1861,7 +1873,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped dead_ends "$REPO/bench/fixtures/compile_dead_ends" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_dead_ends.txt")" = "$(printf 'before\n1\n13\n1\n23\n23\n43\n30\nzero\n1\n9\n10\n11\nleft\nstays c Char\nout c 1\nout c 0\nInt32\nString\ncalled 5\nlooped 5\nyielded 5')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_dead_ends.txt")" = "$(printf 'before\n1\n13\n1\n23\n23\n43\n30\nzero\n1\n9\n10\n11\nleft\nstays c Char\nout c 1\nout c 0\nInt32\nString\ncalled 5\nlooped 6\nyielded 7')" ] \
    && dead_ends_port; then
   echo "  compile_dead_ends: identical stdout ($(tr -d '\r' < "$WORK/out_cr_dead_ends.txt" | tr '\n' ' '))"
 else
@@ -1897,7 +1909,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped pointer_union "$REPO/bench/fixtures/compile_pointer_union" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_union.txt")" = "$(printf '(Int32 | Node | String)\n5\n(Int32 | Node | String)\nstr\n(Int32 | Node | String)\nnode\n9\nchanged\nother\ncopy 4\nhash 4\narray 8\n3\n4\n8\n7\n1\n8\n8\n10\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\nt1\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\n40\n41\n50\n41\n51\n60\n61\n60\nfalse\nB\nB')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_union.txt")" = "$(printf '(Int32 | Node | String)\n5\n(Int32 | Node | String)\nstr\n(Int32 | Node | String)\nnode\n9\nchanged\nother\ncopy 4\nhash 4\narray 8\n3\n4\n8\n7\n1\n8\n8\n10\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\nt1\n(Pointer(Int32) | Pointer(String))\nfalse\ntrue\n40\n41\n50\n41\n51\n60\n61\n60\nfalse\n70\n71\nB\nB')" ] \
    && pointer_union_port; then
   echo "  compile_pointer_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_union.txt" | tr '\n' ' '))"
 else
@@ -2051,7 +2063,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped closured_param "$REPO/bench/fixtures/compile_closured_param" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_closured_param.txt")" = "$(printf '[1]\n(Array(Int32) | Array(String))\n1\ntext\ntext\n[1.5]\n[1]\n["qq3one7three2", "r3one7three1"]')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_closured_param.txt")" = "$(printf '[1]\n(Array(Int32) | Array(String))\n1\ntext\ntext\n[1.5]\n[1]\n["qq3one7three2", "r3one7three1"]\ns\n(Int32 | String)\n[1]\nArray(Int32)')" ] \
    && closured_param_port; then
   echo "  compile_closured_param: identical stdout ($(tr -d '\r' < "$WORK/out_cr_closured_param.txt" | tr '\n' ' '))"
 else
@@ -2074,6 +2086,33 @@ if prelude_shipped primitive_def "$REPO/bench/fixtures/compile_primitive_def" ma
   echo "  compile_primitive_def: identical stdout ($(tr -d '\r' < "$WORK/out_cr_primitive_def.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_primitive_def diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped yielded_proc "$REPO/bench/fixtures/compile_yielded_proc" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_yielded_proc.txt")" = "$(printf '["n1", "n2", "aaaaa"]\n3\n[101, 102, 700, 800]\n[11, 12]\n[10, 20]\n["1", "2"]\n4\n["k32"]')" ] \
+   && yielded_proc_port; then
+  echo "  compile_yielded_proc: identical stdout ($(tr -d '\r' < "$WORK/out_cr_yielded_proc.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_yielded_proc diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped named_primitive "$REPO/bench/fixtures/compile_named_primitive" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_named_primitive.txt")" = "$(printf '3.0\n4.75\n3.0\n25.0\n12.5')" ] \
+   && named_primitive_port; then
+  echo "  compile_named_primitive: identical stdout ($(tr -d '\r' < "$WORK/out_cr_named_primitive.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_named_primitive diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped mixed_index "$REPO/bench/fixtures/compile_mixed_index" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_mixed_index.txt")" = "$(printf '5\nInt32\ns\n(Char | String)\nh\nlarge\n6\n[5, 6]\n5\n7\nInt32\ntuple\n(Char | String)\nn\n3\nx\n{7, "x"}\n7\n1\nx\n2\n3\n1\n2\n{1, "a"}\n{"a", 2.5}\n{1, "a"}\n{"a", 2.5}\n{}\nTuple(Float64, Point)\n9')" ] \
+   && mixed_index_port; then
+  echo "  compile_mixed_index: identical stdout ($(tr -d '\r' < "$WORK/out_cr_mixed_index.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_mixed_index diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2759,6 +2798,7 @@ refusal_parity "a trait with an associated type named bare is no instance variab
 refusal_parity "a trait with an associated type named bare is no union member of an instance variable's type" bench/fixtures/compile_trait_nilable_ivar_refused.iyi --prelude=empty
 refusal_parity "a trait with an associated type named bare is no union member of a variable's type" bench/fixtures/compile_trait_union_refused.iyi --prelude=empty
 refusal_parity "a trait with an associated type named bare is no element type of an array literal" bench/fixtures/compile_trait_array_refused.iyi --prelude=empty
+refusal_parity "a captured block whose type its call needs, ending in a call nothing answers" bench/fixtures/compile_untyped_block_refused.iyi
 # 8d. A union holding a type that cannot be stored (Object, Reference, Value, a generic with no arguments) is refused where
 # it is written: an alias, a local's declared type, an instance variable's, a return type, a nilable.
 refusal_parity "an alias of a union holding Object" bench/fixtures/compile_union_object_alias_refused.iyi --prelude=empty
@@ -2988,7 +3028,7 @@ check_compile_rc() {
 }
 
 # check_compile_rc for compile_trait_generic_ok: the mutants of the lookups that read `Coll(Int32)` refuse the fixture
-# ("Coll is not a generic type, it's a trait"), which is the difference the proof looks for.
+# ("Coll is not a generic type, it's a generic trait"), which is the difference the proof looks for.
 check_trait_generic_ok() {
   local build_rc=0 mut_rc=0
   rm -f "$WORK/mut_bin$EXE"
@@ -2998,7 +3038,7 @@ check_trait_generic_ok() {
   fi
   port_compile "$WORK_NATIVE/mut_bin$EXE" "$(native_path "$1")" > "$WORK/mut_compile.log" 2>&1 || build_rc=$?
   if [ "$build_rc" -ne 0 ]; then
-    if [ "$build_rc" -eq 1 ] && [ "${_PM_ARMED:-0}" = 1 ] && [ "$(port_message "$WORK/mut_compile.log")" = "Coll is not a generic type, it's a trait" ]; then
+    if [ "$build_rc" -eq 1 ] && [ "${_PM_ARMED:-0}" = 1 ] && [ "$(port_message "$WORK/mut_compile.log")" = "Coll is not a generic type, it's a generic trait" ]; then
       set_why "the fixture is refused: $(port_message "$WORK/mut_compile.log")"
       return 1
     fi
@@ -3347,6 +3387,9 @@ check_refusal() {
       ;;
     compile_trait_nilable_ivar_refused.iyi | compile_trait_union_refused.iyi | compile_trait_array_refused.iyi)
       expected="can't use Coll in unions yet, use a more specific type"
+      ;;
+    compile_untyped_block_refused.iyi)
+      expected="can't infer block return type, try to cast the block body with \`as\`: \`{ value.as(Int32) }\` writes down the type the block returns, which nothing else here says"
       ;;
     *) echo "INVALID PROOF: unknown refusal fixture" >&2; return 2 ;;
   esac
@@ -4990,6 +5033,12 @@ mutate_compiler_source "a closured block parameter's own type is not in its vari
   '        hints.param_value(owner, arg.name, type, @program, typing_def)' \
   '        type' \
   -- check_port_fn closured_param_port
+# A captured block's parameter is that proc's variable, not the writer's of the same name.
+mutate_compiler_source "a captured block's parameter is stored in the writer's variable" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                  literal_args.each { |arg| @var_owners.delete(arg.name) }' \
+  '                  literal_args.each { |arg| arg.name }' \
+  -- check_port_fn closured_param_port
 # The variables of a block typed ahead are given to nobody.
 mutate_compiler_source "a next typed ahead of the call leaves the block around it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5007,6 +5056,36 @@ mutate_compiler_source "a def added to a primitive type is typed where it stands
   '          if true
             collect_owner(owner) unless' \
   -- check_port_fn primitive_def_port
+# The block's body calls a copy of the literal: the copy's own captures are the closure's.
+mutate_compiler_source "a yielded proc literal captures nothing" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '          node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))
+        end' \
+  '          node.body
+        end' \
+  -- check_port_fn yielded_proc_port
+# Hosted's cleanup rewrites the call.
+mutate_compiler_source "a primitive reads only positional arguments" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    unless written_in_order?(node, arguments)' \
+  '    unless arguments.empty?' \
+  -- check_port_fn named_primitive_port
+# The member the arm's instance names is read.
+mutate_compiler_source "a dispatched tuple index reads the first member" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  first = primitive.tuple_index
+' \
+  '  first = 0
+' \
+  -- check_port_fn mixed_index_port
+# A range names several members, a tuple of its own.
+mutate_compiler_source "a tuple indexed by a range has its first member's type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if node.tuple_range
+' \
+  '          if false
+' \
+  -- check_port_fn mixed_index_port
 # Hosted call.cr 1308-1326 unpacks a lone tuple input.
 mutate_compiler_source "a tuple reaches the first of a block's parameters whole" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5400,14 +5479,8 @@ mutate_compiler_source "an overload that takes some members of a union binds its
 # The value written through a pointer in a union is widened to what the pointer holds.
 mutate_compiler_source "value= on a union of pointers stores a value of the argument's type" \
   "$REPO/src/compiler/lower/primitives.iyi" \
-  '    if target.full_name != TypeIndirection.remove_indirection(actual).full_name' \
-  '    if false && target.full_name != TypeIndirection.remove_indirection(actual).full_name' \
-  -- check_port_fn pointer_union_port
-# An aggregate given to `value=` stays the address it is at.
-mutate_compiler_source "value= on a union of pointers takes an aggregate loaded" \
-  "$REPO/src/compiler/lower/call.iyi" \
-  ' && primitive_name(arm.definition.body) != "pointer_set"' \
-  '' \
+  '    assign(low, values[0], target, actual, values[1])' \
+  '    assign(low, values[0], target, target, values[1])' \
   -- check_port_fn pointer_union_port
 # `pointerof(@@x)` reads the variable: the declaration's call or the flag sets its first value.
 mutate_compiler_source "every pointer to a class variable makes its first value again" \
@@ -5745,13 +5818,12 @@ mutate_compiler_source "a captured block that nothing reaches, with no output wr
 ' \
   '' \
   -- check_port_fn abstract_leaf_port
-mutate_compiler_source "a captured block's parameter that is a leaf call is untyped" \
+mutate_compiler_source "a captured block with no type to give its call is taken" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    elsif captured_block_leaf
+  '                refuse(call_node || blk, UNTYPED_BLOCK) if block_type.nil? && captured_leaf
 ' \
-  '    elsif false && captured_block_leaf
-' \
-  -- check_port_fn abstract_leaf_port
+  '' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_untyped_block_refused.iyi"
 mutate_compiler_source "a macro variable written with expressions is one per value" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '        key = "#{key}\u{0}#{entries.join("\u{0}")}"
@@ -6139,15 +6211,10 @@ mutate_compiler_source "a trait with an associated type named bare is an instanc
   $'          if arg_type && pi.restriction.is_a?(Path) && bare_generic_trait?(arg_type)' \
   $'          if false' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_ivar_refused.iyi"
-mutate_compiler_source "a bare trait with an associated type is a member of a union a quiet lookup reads" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'        raise_at(subnode, "can\'t use #{t.to_s} in unions yet, use a more specific type") if subnode.is_a?(Path) && bare_generic_trait?(t)\n' \
-  $'' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_union_refused.iyi"
-mutate_compiler_source "a bare trait with an associated type is a member of a union a body's type node writes" \
-  "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  $'    unless lookup.can_be_stored?(stored) && !(member_node.is_a?(Path) && bare_generic_trait?(stored))' \
-  $'    unless lookup.can_be_stored?(stored)' \
+mutate_compiler_source "a bare trait with an associated type is stored, in a union and in an array" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  $'    if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)\n      return false' \
+  $'    if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)\n      return false' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_trait_array_refused.iyi"
 mutate_compiler_source "a trait with associated types written with its arguments is no generic type, in the type nodes" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

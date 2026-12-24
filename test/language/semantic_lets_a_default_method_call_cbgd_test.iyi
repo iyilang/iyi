@@ -1,0 +1,44 @@
+module test/language/semantic_lets_a_default_method_call_cbgd_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Cmp
+    trait Eq
+      abstract def eq : Bool
+    end
+
+    trait Ord : Eq
+      abstract def key : Int32
+
+      def same : Bool
+        eq
+      end
+    end
+
+    struct N
+      def initialize
+      end
+    end
+
+    impl Eq for N
+      def eq : Bool
+        true
+      end
+    end
+
+    impl Ord for N
+      def key : Int32
+        1
+      end
+    end
+  end
+end
+
+test "lets a default method call a method the required trait provides" do
+  assert_eq "Bool", static_type(begin
+    App::Cmp::N.new.same
+  end)
+end

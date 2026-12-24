@@ -73,7 +73,7 @@ import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, Gene
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar, ArrayLiteral, Assign, If, NamedArgument, NamedTupleLiteral, Not, StringInterpolation, TupleLiteral}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
-import compiler/lower/primitives::{proc_function_for_c, primitive_name, lower_primitive_call, lower_primitive_with_values, allocated_value}
+import compiler/lower/primitives::{proc_function_for_c, primitive_name, lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
 import compiler/syntax/token::{NumberKind}
@@ -181,6 +181,18 @@ end
 
 def call_args(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Array(ASTNode)
   low.analysed.call_arguments[node]? || node.args
+end
+
+# Whether the call's resolved *arguments* are the ones it was written with, in the order it was written: its names change
+# nothing then but how they were matched.
+def written_in_order?(node : Compiler::Syntax::Ast::Call, arguments : Array(ASTNode)) : Bool
+  written = node.args.dup
+  if named = node.named_args
+    named.each { |arg| written << arg.value }
+  end
+  return false unless written.size == arguments.size
+  arguments.each_with_index { |arg, index| return false unless arg.object_id == written[index].object_id }
+  true
 end
 
 def never_made_call?(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Bool
@@ -388,7 +400,12 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     end
   end
   if primitive && primitive != "enum_new" && low.analysed.call_arguments[node]?
-    pending_visit_node("a primitive called with named arguments or an omitted magic default (hosted cleanup_transformer.cr:776-783)")
+    unless written_in_order?(node, arguments)
+      pending_visit_node("a primitive called with named arguments out of order or an omitted magic default (hosted cleanup_transformer.cr:776-783)")
+    end
+    # `x.fdiv(other: 2)`: hosted's cleanup rewrites the call to its positional arguments, which the primitives read.
+    node.args = arguments
+    node.named_args = nil
   end
   if (arguments.size != def_node.args.size || def_node.splat_index != nil) && primitive != "proc_call"
     pending_visit_node("a call with default arguments or a splat (hosted call.cr)")
@@ -878,7 +895,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       if low.analysed.call_arguments[node]?
         pending_visit_node("a primitive called with named arguments or an omitted magic default (hosted cleanup_transformer.cr:776-783)")
       end
-      if prim == "pointer_new" || prim == "pointer_malloc" || prim == "load_atomic" || prim == "store_atomic" || prim == "atomicrmw" || prim == "cmpxchg" || prim == "tuple_indexer_known_index" || prim == "enum_new"
+      if prim == "pointer_new" || prim == "pointer_malloc" || prim == "load_atomic" || prim == "store_atomic" || prim == "atomicrmw" || prim == "cmpxchg" || prim == "enum_new"
         pending_visit_node("a dispatched primitive def #{arm.definition.name} on #{arm.receiver.full_name} requires AST operands")
       end
     end
@@ -1046,7 +1063,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         unless passed.type.pointer?
           pending_visit_node("an indirectly passed #{params[i].full_name} argument held as a value, not in memory (hosted call.cr: codegen_dispatch)")
         end
-      elsif passed_by_value?(params[i]) && passed.type.pointer? && primitive_name(arm.definition.body) != "pointer_set"
+      elsif passed_by_value?(params[i]) && passed.type.pointer?
         passed = to_rhs(low, passed, params[i])
       end
       arm_values << passed
@@ -1072,11 +1089,15 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         pending_visit_node("a block passed to a dispatched primitive (hosted call.cr: codegen_call, Primitive body)")
       end
       raise "BUG: dispatched primitive has no self" if self_value.nil?
-      prim_values = [self_value.as(Value)] of Value
-      arm_values.each do |value|
-        prim_values << value
+      if prim == "tuple_indexer_known_index"
+        lower_dispatched_tuple_indexer(low, node, arm.definition, self_value.as(Value), arm.receiver, arm_ret)
+      else
+        prim_values = [self_value.as(Value)] of Value
+        arm_values.each do |value|
+          prim_values << value
+        end
+        lower_primitive_with_values(low, node, arm.definition, prim, self_value.as(Value), arm.receiver, prim_values, params)
       end
-      lower_primitive_with_values(low, node, arm.definition, prim, self_value.as(Value), arm.receiver, prim_values, params)
     elsif block = node.block
       # Hosted codegen_dispatch (call.cr:452-517) re-issues the call with its block for each arm: the arm's def
       # inlines with the block (codegen_call_with_block), and the arm's value joins the phi as the arm call's type.

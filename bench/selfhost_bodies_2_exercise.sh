@@ -42,8 +42,8 @@ body_prove prove_mutation "a splat call is not resolved by the calls lookup" "$R
   "    splat = definition.splat_index
     return MatchAttempt.none unless splat.nil?" -- bodies_at_floor || status=1
 body_prove prove_mutation "a union restriction is not instantiated from its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "      return ArgRestriction.lookup_union(ts, scope, node.as(Union), owner, self_type)" \
-  "      return LookupError.new(\"unbound union\")" -- bodies_at_floor || status=1
+  "      found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound)" \
+  "      found = LookupError.new(\"unbound union\")" -- bodies_at_floor || status=1
 body_prove prove_mutation "pointer_set types the assigned value" "$MAIN_VISITOR" \
   "set_type(node, pst)" \
   "set_type(node, @program.nil_type)" -- bodies_at_floor || status=1
@@ -364,8 +364,8 @@ body_prove prove_mutation "instance variable facts are not passed to the body sp
       facts.instance_vars_known = true
       instance_var_facts(owner).each" \
   "      collect_ancestors(owner.as(ModuleType), facts)
-      facts.instance_vars_known = false
-      instance_var_facts(owner).each" -- macro_ivars_at_floor || status=1
+      facts.instance_vars_known = true
+      ([] of MacroInstanceVarFact).each" -- macro_ivars_at_floor || status=1
 macro_annotations_at_floor() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return 2; }
   fixture="$REPO/bench/fixtures/sem_bodies_macro_annotations.iyi"

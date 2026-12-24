@@ -1,0 +1,32 @@
+module test/language/semantic_accepts_a_requirement_satisfied_by_bbgh_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Show
+    trait Showable
+      abstract def show : Int32
+
+      def shown : Int32
+        show
+      end
+    end
+
+    struct Foo
+    end
+
+    impl Showable for Foo
+      def show : Int32
+        21
+      end
+    end
+  end
+end
+
+test "accepts a requirement satisfied by a default method" do
+  assert_eq "Int32", static_type(begin
+    App::Show::Foo.new.shown
+  end)
+end

@@ -4408,8 +4408,8 @@ prove_mutation "an array literal of unguessed elements is guessed" "$REPO/src/co
 ' -- \
   bare_variable_refusals || status=1
 prove_mutation "a new without receiver in a class method of the bare generic is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  '        made = current if current.is_a?(NonGenericClassType) || current.is_a?(GenericClassInstanceType)' \
-  '        made = current' -- \
+  '        made = @type_override_instance || (current.is_a?(NonGenericClassType) ? current : nil)' \
+  '        made = @type_override_instance || current' -- \
   bare_variable_refusals || status=1
 prove_mutation "a new on the bare generic's name is guessed" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '    return nil if found.is_a?(GenericClassType) || found.is_a?(GenericModuleType)

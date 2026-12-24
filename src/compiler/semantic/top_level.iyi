@@ -11743,35 +11743,15 @@ pub class TopLevelVisitor < Visitor
     end
 
     if node.name == "initialize"
-      node.args.each do |arg|
+      node.args.each_with_index do |arg, index|
         if arg.name.starts_with?("@")
           if r = arg.restriction
-            @pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)
-          end
-        end
-      end
-      assigns = [] of Assign
-      if b = node.body
-        if b.is_a?(Assign)
-          assigns << b.as(Assign)
-        elsif b.is_a?(Expressions)
-          b.as(Expressions).expressions.each do |e|
-            assigns << e.as(Assign) if e.is_a?(Assign)
-          end
-        end
-      end
-      assigns.each do |asgn|
-        if asgn.target.is_a?(InstanceVar)
-          ivar_name = asgn.target.as(InstanceVar).name
-          if asgn.value.is_a?(Var)
-            vname = asgn.value.as(Var).name
-            node.args.each do |arg|
-              if arg.name == vname
-                if r = arg.restriction
-                  @pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location)
-                end
-              end
+            # `*@items : *T` holds what T names; the tuple `*@items : Int32` makes is no guess (hosted guess_type(Var)).
+            if index == node.splat_index
+              next unless r.is_a?(Splat)
+              r = r.exp
             end
+            @pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)
           end
         end
       end

@@ -1099,8 +1099,8 @@ prove_mutation "subclass declarations are processed before superclass guesses" "
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an initialize argument instance variable is recorded ahead of the class body's" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location)" \
-  "@pending_ivars.unshift(PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location))" \
+  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)" \
+  "@pending_ivars.unshift(PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location))" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Pending and guessed declarations cover for each other, so dropping either
@@ -1116,8 +1116,8 @@ prove_mutation_all "a declared instance variable keeps its bare type: the virtua
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an initialize argument instance variable keeps its bare type: the virtual type is not taken" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true, location: arg.location)" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, false, location: arg.location)" \
+  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, true, location: arg.location)" \
+  "@pending_ivars << PendingIvar.new(@current_type, arg.name, r, nil, false, location: arg.location)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "pointer malloc and null calls do not infer instance variable types" "$MUT_IVARS" \

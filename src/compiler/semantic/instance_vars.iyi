@@ -148,6 +148,8 @@ class GuessVisitor < Visitor
   @cant_use : String? = nil
   # The type whose class method's body the guess reads (hosted `@type_override`), nil in the owner's own body.
   @type_override : ModuleType?
+  # The written instance the class method is called on (`Box(Int32).build`), whose type variables its body's types name.
+  @type_override_instance : GenericClassInstanceType? = nil
   # The class methods whose bodies the guess is reading, and the constants whose values it is (hosted
   # `@methods_being_checked` and `@consts`): one met again has no guess.
   @methods_being_checked : Array(Def)
@@ -901,15 +903,24 @@ class GuessVisitor < Visitor
     hook.virtual_of(hook.instantiate_type(generic, type_args))
   end
 
-  # The type *node* names where it was written (its file's imports), in *root*.
+  # The type *node* names where it was written (its file's imports), in *root*, or in the instance of the generic whose
+  # class method is being read.
   def written_type?(node : ASTNode, root : ModuleType = guess_scope) : Type?
     imports = @program.written_imports(node)
-    return @program.lookup_type_node?(node, root) if imports.nil?
+    return named_type?(node, root) if imports.nil?
     saved = @program.current_imports
     @program.current_imports = imports
-    found = @program.lookup_type_node?(node, root)
+    found = named_type?(node, root)
     @program.current_imports = saved
     found
+  end
+
+  private def named_type?(node : ASTNode, root : ModuleType) : Type?
+    if instance = @type_override_instance
+      found = ArgRestriction.lookup_bound(type_node_system(@program), root, node, instance)
+      return found.is_a?(LookupError) ? nil : found.as(Type)
+    end
+    @program.lookup_type_node?(node, root)
   end
 
   # The type of the elements that have a guess, merged; a splat's elements are the values of an `each`, which has none.
@@ -1048,7 +1059,7 @@ class GuessVisitor < Visitor
         made = guess_lookup(obj)
       elsif obj.nil?
         current = guess_scope
-        made = current if current.is_a?(NonGenericClassType) || current.is_a?(GenericClassInstanceType)
+        made = @type_override_instance || (current.is_a?(NonGenericClassType) ? current : nil)
       end
       return guess_from_class_method(made, node) || made if made
     end
@@ -1099,11 +1110,21 @@ class GuessVisitor < Visitor
   # body, read in the type it is called on.
   def guess_from_class_method(obj_type : Type, node : Call) : Type?
     holder = obj_type.is_a?(VirtualType) ? obj_type.as(VirtualType).base_type : obj_type
+    outer_instance = @type_override_instance
     if holder.is_a?(GenericClassInstanceType)
-      # `Bytes.of(text)`: the generic's class methods. An answer that names the generic's arguments is left without a guess.
-      guessed = guess_from_class_method(holder.generic_type, node)
+      # `Box(Int32).build`: the generic's class methods, read in the instance.
+      @type_override_instance = holder.as(GenericClassInstanceType)
+      guessed = guess_from_class_defs(holder.generic_type, node)
+      @type_override_instance = outer_instance
       return guessed && TypeQueries.unbound?(guessed) ? nil : guessed
     end
+    @type_override_instance = nil
+    guessed = guess_from_class_defs(holder, node)
+    @type_override_instance = outer_instance
+    guessed
+  end
+
+  private def guess_from_class_defs(holder : Type, node : Call) : Type?
     return nil unless holder.is_a?(ModuleType)
     root = holder.as(ModuleType)
     defs = [] of Def

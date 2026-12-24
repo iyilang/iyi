@@ -13,7 +13,7 @@
 #    threads reach is the compiler's to refuse (proved in 8): with 2, that nothing is shared and written.
 # 7. A collection at any moment of a phase takes nothing of it: phases whose every step collects, with more threads than the
 #    pool has workers, so most start after the first ones' collections; and the collection a compile that optimizes makes on
-#    one of its threads, whose stack is a fiber's. The driver of these is a --release build, as the compiler is: a debug
+#    one of its threads, on a stack of the 256 KiB a program has that asks for no more. The driver of these is a --release build, as the compiler is: a debug
 #    build keeps in its frames what an optimized one has forgotten.
 # 8. Mutation proofs.
 #

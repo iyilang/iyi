@@ -604,7 +604,9 @@ pub class Lexer
         @macro_expansion = false
         @macro_site_line = 0
         @pragma_file = loc.pragma_file
-        @origin = loc.macro_origin
+        # What a file wrote is its own, in a macro of another package too (`getter x = {{ run(...) }}`). A name a pragma
+        # gave is for display and owns nothing.
+        @origin = loc.macro_origin.empty? && !loc.pragma_file ? loc.filename : loc.macro_origin
       elsif @stacked
         @stacked = false
         @filename = @stacked_filename

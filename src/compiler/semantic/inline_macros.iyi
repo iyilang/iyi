@@ -298,7 +298,6 @@ end
 pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : String, in_lib : Bool, normalizer : NormalizerProgram, locals : Array(String) = [] of String, bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, in_def : Def? = nil, macro_def : Def? = nil, body : MacroBody = MacroBody::Code) : ASTNode?
   engine = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags)
   engine.adopt(normalizer)
-  engine.site_in_def = !in_def.nil?
   engine.in_derive = InlineMacroLedger.expanding_derive?
   if owner = in_def
     engine.in_derive = true if owner.from_derive
@@ -347,7 +346,6 @@ end
 pub def probe_inline_macro(site : ASTNode, scope_name : String, filename : String, normalizer : NormalizerProgram, locals : Array(String), bindings : Array(MacroFreeBinding), facts : MacroTypeFacts?, path_lookup : Proc(Path, ASTNode?), in_def : Def) : ASTNode | MacroFailure
   engine = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags)
   engine.adopt(normalizer)
-  engine.site_in_def = true
   engine.in_derive = InlineMacroLedger.expanding_derive? || in_def.from_derive
   report = engine.site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names, false, in_def)
   first = report.sites.first

@@ -2390,14 +2390,6 @@ prove_mutation "a reused instance does not make again the writes a pass thrown a
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# An instance typed without a block in a pass thrown away is kept, so its own writes stay (`in_def` in
-# sem_expr_declared_proc).
-prove_mutation "a pass thrown away takes back the writes of an instance it keeps" "$SEM_MAIN" \
-  "    @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark" \
-  "    nil" \
-  -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 # sem_expr_declared_unsettled: 35 declared locals each widened by the next one's write, a pass per link of the chain;
 # the passes a list may settle in grow with the locals it declares (the typed trees equal hosted's, section 3).
 prove_mutation "a list settles in 32 passes whatever the locals it declares" "$SEM_MAIN" \

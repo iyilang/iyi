@@ -466,9 +466,9 @@ src/std/signal.iyi@linux 27
 src/std/signal.iyi@windows 26
 src/std/slice.iyi 59
 src/std/smtp.iyi 59
-src/std/socket.iyi 240
-src/std/socket.iyi@linux 241
-src/std/socket.iyi@windows 312
+src/std/socket.iyi 241
+src/std/socket.iyi@linux 242
+src/std/socket.iyi@windows 313
 src/std/sse.iyi 44
 src/std/static_array.iyi 62
 src/std/steppable.iyi 14

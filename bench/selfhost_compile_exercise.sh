@@ -7378,8 +7378,18 @@ mutate_compiler_source "a variable a def read before it was given a wider proc k
   -- check_port_fn typing_port widened_fields
 mutate_compiler_source "a constant as a type argument is the type of its value" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  '    number = lookup.number_argument(visitor.current_type, arg) unless visitor.child_type(arg).is_a?(NumberValueType)' \
+  '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
   '    number = arg.is_a?(NumberLiteral) ? arg : nil' \
+  -- check_port_fn typing_port number_arguments
+mutate_compiler_source "a splat among type arguments is asked for its number" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '    known = arg.is_a?(Splat) || visitor.child_type(arg)' \
+  '    known = visitor.child_type(arg)' \
+  -- check_port_fn typing_port number_arguments
+mutate_compiler_source "a number passed on after a written one is the written one" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
+  '    number = lookup.number_argument(visitor.current_type, arg) unless known' \
   -- check_port_fn typing_port number_arguments
 mutate_compiler_source "every number among an instance's arguments is met by any other" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \

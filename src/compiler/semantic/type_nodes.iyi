@@ -244,7 +244,8 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
   i = 0
   while i < node.type_vars.size
     arg = node.type_vars[i]
-    number = lookup.number_argument(visitor.current_type, arg) unless visitor.child_type(arg).is_a?(NumberValueType)
+    known = arg.is_a?(Splat) || visitor.child_type(arg).is_a?(NumberValueType)
+    number = known ? nil : lookup.number_argument(visitor.current_type, arg)
     if number.is_a?(LookupError)
       visitor.refuse(arg, number.message)
       return nil

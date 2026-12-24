@@ -1,0 +1,567 @@
+# The answers about a place of a file (hosted lsp/server.cr, from "Hover" to "Type hierarchy"), each the result of its
+# request as JSON; `null` where there is nothing to say.
+
+module compiler/lsp/questions
+
+import compiler/command/cursor::{ContextTool, Cursor, ImplementationsTool}
+import compiler/command/json_report::{JsonReport}
+import compiler/foundation/location::{Location}
+import compiler/loader::{IyiPath}
+import compiler/lower/program::{TypedProgram}
+import compiler/lsp/graph::{CallEdge, CallEdges, CallNode, CallNodes, GraphWalk, ReferenceGraph, SourcePlace, TypeTree}
+import compiler/lsp/inlay::{InlayHints}
+import compiler/lsp/locals::{LocalSites, Site}
+import compiler/lsp/outline::{Syntax}
+import compiler/lsp/programs::{BufferPrograms}
+import compiler/lsp/text::{WireText}
+import compiler/lsp/wire::{Asked, Wire, WireRefusal}
+import compiler/lsp/workspace::{Workspace}
+import compiler/macros/trace::{MacroTrace}
+import compiler/semantic/instance_vars::{ancestor_holders}
+import compiler/semantic/top_level::{ClassType, EnumType, MetaclassType, ModuleType, NamedType, Type, UnionType}
+import compiler/semantic/unsafe_check::{UnsafeCheck}
+import compiler/syntax/ast::{ASTNode, Call, ClassDef, Def, EnumDef, LibDef, ModuleDef, Path, TraitDef}
+import compiler/syntax/visitor::{Visitor}
+import compiler/types/types::{GenericInstanceType, TypeQueries}
+import std/json::{Any}
+
+# The place a request asks about, in the compiler's units.
+pub class Pointed
+  getter uri : String
+  getter path : String
+  getter text : String
+  getter lines : Array(String)
+  getter line : Int32
+  getter column : Int32
+
+  def initialize(asked : Asked, workspace : Workspace)
+    @uri = asked.uri
+    @path = Workspace.path_of(@uri)
+    @text = workspace.text_of(@uri)
+    @lines = @text.lines
+    place = asked.position
+    @line = place[0] + 1
+    @column = WireText.column_of(@lines[place[0]]? || "", place[1])
+  end
+
+  def line_text : String
+    @lines[@line - 1]? || ""
+  end
+
+  def word : String?
+    WireText.word_at(line_text, @column)
+  end
+
+  def cursor : Cursor
+    Cursor.new(@path, @line, @column)
+  end
+
+  # The variable at the place, or nil.
+  def local : LocalSites?
+    tree = Syntax.of(@text, @path)
+    tree ? LocalSites.at(tree, @line, @column, @lines) : nil
+  end
+end
+
+pub class Questions
+  def initialize(@workspace : Workspace, @programs : BufferPrograms)
+  end
+
+  private def program(at : Pointed) : TypedProgram?
+    @programs.answering(at.path, at.text)
+  end
+
+  # -- a place as the wire has it --------------------------------------------------------------------------------------
+
+  def range(site : Site) : String
+    Wire.span(@workspace.line_at(site.file, site.line), site.line, site.column, site.size)
+  end
+
+  def location(site : Site) : String
+    "{\"uri\":#{Wire.quoted(@workspace.uri_of(site.file))},\"range\":#{range(site)}}"
+  end
+
+  # The places, each once, `null` when there is none.
+  private def locations(places : Array(Location)) : String
+    seen = Set(String).new
+    found = [] of String
+    places.each do |place|
+      next if place.line_number < 1
+      if outer = JsonReport.site(place)
+        found << location(SourcePlace.site(outer, 0)) if seen.add(SourcePlace.key(outer))
+      end
+    end
+    found.empty? ? "null" : Wire.list(found)
+  end
+
+  # -- hover -----------------------------------------------------------------------------------------------------------
+
+  def hover(asked : Asked) : String
+    at = Pointed.new(asked, @workspace)
+    word = at.word
+    parts = [] of String
+    if reason = unsafe_mark(at)
+      parts << "**Unsafe module:** #{reason}\n\nEvery operation the compiler does not check - a `Pointer`, `uninitialized`, a `lib` or `fun`, `asm`, a call whose caller keeps a promise, the trust marks - is allowed here, and the module keeps what the compiler would have checked (SPEC.md III.13)"
+    end
+    if typed = program(at)
+      if word && (entry = named_type(ContextTool.new(typed, at.cursor).contexts, word))
+        parts << "```iyi\n#{entry[0]} : #{ContextTool.pretty(entry[1])}\n```"
+      end
+      tool = ImplementationsTool.new(typed, at.cursor)
+      places = tool.places.select { |found| found.line_number > 0 }
+      # What a macro wrote is shown as the macro has it, when nothing else says it.
+      if place = places.find { |found| found.macro_text.nil? } || places.first?
+        parts.concat(declaration(place))
+      end
+      check = UnsafeCheck.new(typed.prog, typed.visitor)
+      tool.targets.each do |target|
+        if contract = check.contract_of(target)
+          parts << "**Unsafe to call:** its caller keeps \"#{contract}\", which the compiler does not check (SPEC.md III.13)"
+        end
+      end
+      parts.concat(type_declaration(typed, word, at.path)) if parts.empty? && word && WireText.capital?(word)
+    end
+    return "null" if parts.empty?
+    "{\"contents\":{\"kind\":\"markdown\",\"value\":#{Wire.quoted(parts.uniq.join("\n\n---\n\n"))}}}"
+  end
+
+  # The type of the name *word*, or of the call of it at the place.
+  private def named_type(contexts : Array(Hash(String, Type)), word : String) : Tuple(String, Type)?
+    contexts.each do |context|
+      if type = context[word]?
+        return {word, type}
+      end
+    end
+    contexts.each do |context|
+      context.each { |name, type| return {name, type} if name.ends_with?(".#{word}") || name.starts_with?("#{word}(") }
+    end
+    nil
+  end
+
+  # The line that declares what is at *place*, and the comment above it.
+  private def declaration(place : Location) : Array(String)
+    found = [] of String
+    site = JsonReport.site(place)
+    return found if site.nil?
+    file = SourcePlace.file(site)
+    written = @workspace.line_at(file, site.line_number).strip
+    return found if written.empty?
+    found << "```iyi\n#{written}\n```"
+    comment = comment_above(@workspace.lines_at(file), site.line_number)
+    found << comment unless comment.empty?
+    found
+  end
+
+  private def comment_above(lines : Array(String), line : Int32) : String
+    said = [] of String
+    at = line - 2
+    while at >= 0 && at < lines.size && lines[at].strip.starts_with?("@[")
+      at -= 1
+    end
+    while at >= 0 && at < lines.size
+      written = lines[at].strip
+      break unless written.starts_with?('#')
+      said << written.lchop('#').lchop(' ')
+      at -= 1
+    end
+    said.reversed.join("\n")
+  end
+
+  # What `@[Unsafe("why")]` says, when it is the file's first statement and the line asked about.
+  private def unsafe_mark(at : Pointed) : String?
+    at.lines.each_with_index do |raw, index|
+      line = (index == 0 ? raw.lchop('\uFEFF') : raw).strip
+      next if line.empty? || line.starts_with?('#')
+      return nil unless index == at.line - 1 && IyiPath.unsafe_mark_line?(line)
+      return nil unless line.starts_with?("@[Unsafe(\"") && line.ends_with?("\")]")
+      return line[10, line.bytesize - 13]
+    end
+    nil
+  end
+
+  private def type_declaration(typed : TypedProgram, word : String, path : String) : Array(String)
+    sites = types_named(typed, word).compact_map { |type| place_of(type) }
+    own = sites.find { |place| SourcePlace.file(place) == path }
+    own = sites[0] if own.nil? && sites.size == 1
+    own ? declaration(own) : [] of String
+  end
+
+  # -- where a thing is ------------------------------------------------------------------------------------------------
+
+  def definition(asked : Asked) : String
+    at = Pointed.new(asked, @workspace)
+    if (local = at.local) && (declared = local.declaration)
+      return "[{\"uri\":#{Wire.quoted(at.uri)},\"range\":#{range(declared)}}]"
+    end
+    typed = program(at)
+    return "null" if typed.nil?
+    found = ImplementationsTool.new(typed, at.cursor).places
+    found.empty? ? locations(MacroCalls.at(typed, at.cursor)) : locations(found)
+  end
+
+  def type_definition(asked : Asked) : String
+    at = Pointed.new(asked, @workspace)
+    word = at.word
+    return "null" if word.nil?
+    typed = program(at)
+    return "null" if typed.nil?
+    if WireText.capital?(word) && (type = typed.prog.types[word]?)
+      return locations(places_of(type))
+    end
+    ContextTool.new(typed, at.cursor).contexts.each do |context|
+      if type = context[word]?
+        return locations(places_of(type))
+      end
+    end
+    "null"
+  end
+
+  # Where a type is declared: a generic's instance by the generic, a union by each of its members.
+  private def places_of(type : Type) : Array(Location)
+    type = TypeQueries.instance_type(type.devirtualize)
+    if type.is_a?(UnionType)
+      found = [] of Location
+      type.union_types.each { |member| found.concat(places_of(member)) }
+      return found
+    end
+    type = type.generic_type if type.is_a?(GenericInstanceType)
+    Questions.written(type)
+  end
+
+  # Where a type's declarations are written, not those a macro makes.
+  def self.written(type : Type) : Array(Location)
+    places = type.locations
+    places ? places.reject { |place| !place.macro_text.nil? } : [] of Location
+  end
+
+  # What implements the trait at the place, or the trait's method there.
+  def implementation(asked : Asked) : String
+    at = Pointed.new(asked, @workspace)
+    word = at.word
+    return "null" if word.nil?
+    typed = program(at)
+    return "null" if typed.nil?
+    found = [] of Location
+    if WireText.capital?(word)
+      wanted = types_named(typed, word).select { |type| type.trait? }
+      each_below(typed, wanted) do |type|
+        found.concat(Questions.written(type)) unless type.trait?
+      end
+    elsif (compiler = @programs.compiler) && (graph = ReferenceGraph.of(typed, compiler, at.cursor))
+      traits = graph.adopted.select { |definition| (owner = graph.owner_of(definition)) ? TypeQueries.instance_type(owner).trait? : false }
+      unless traits.empty?
+        graph.adopted.each do |definition|
+          next if definition.abstract || traits.any? { |known| known.object_id == definition.object_id }
+          if place = definition.name_location || definition.location
+            found << place
+          end
+        end
+      end
+    end
+    locations(found)
+  end
+
+  # -- references ------------------------------------------------------------------------------------------------------
+
+  def highlight(asked : Asked) : String
+    at = Pointed.new(asked, @workspace)
+    if local = at.local
+      return Wire.list(local.sites.map { |site| "{\"range\":#{range(site)},\"kind\":#{site.write ? 3 : 2}}" })
+    end
+    typed = program(at)
+    compiler = @programs.compiler
+    return "null" if typed.nil? || compiler.nil?
+    graph = ReferenceGraph.of(typed, compiler, at.cursor)
+    return "null" if graph.nil?
+    found = [] of String
+    graph.declarations.each { |site| found << "{\"range\":#{range(site)},\"kind\":3}" if site.file == at.path }
+    graph.references.each { |site| found << "{\"range\":#{range(site)},\"kind\":2}" if site.file == at.path }
+    Wire.list(found)
+  end
+
+  # Every type of the program under one of *wanted*, *wanted* aside.
+  private def each_below(typed : TypedProgram, wanted : Array(Type), & : Type -> Nil) : Nil
+    return if wanted.empty?
+    TypeTree.each(typed.prog) do |type|
+      next if !type.is_a?(ModuleType) || type.is_a?(MetaclassType)
+      yield type if ancestor_holders(type, [] of ModuleType).any? { |holder| wanted.any? { |one| one.object_id == holder.object_id } }
+    end
+  end
+
+  # -- call hierarchy --------------------------------------------------------------------------------------------------
+
+  def call_nodes(asked : Asked) : String
+    at = Pointed.new(asked, @workspace)
+    typed = program(at)
+    return "null" if typed.nil?
+    nodes = CallNodes.new(typed, at.cursor)
+    nodes.walk
+    nodes.found.empty? ? "null" : Wire.list(nodes.found.map { |node| call_item(node) })
+  end
+
+  private def call_item(node : CallNode) : String
+    ends = WireText.length(@workspace.line_at(node.file, node.last_line))
+    "{\"name\":#{Wire.quoted(node.name)},\"kind\":6,\"uri\":#{Wire.quoted(@workspace.uri_of(node.file))},\"range\":#{Wire.range(node.line - 1, 0, node.last_line - 1, ends)}," \
+    "\"selectionRange\":#{range(node.named)},\"data\":{\"file\":#{Wire.quoted(node.file)},\"line\":#{node.line},\"column\":#{node.column}}}"
+  end
+
+  private def told(asked : Asked, name : String) : Any?
+    item = asked.option("item")
+    data = item ? item["data"]? : nil
+    data ? data[name]? : nil
+  end
+
+  # The file an item of the call graph is in and its key, off the data it was sent with.
+  private def called(asked : Asked) : Tuple(String, String)?
+    file = told(asked, "file")
+    line = told(asked, "line")
+    column = told(asked, "column")
+    return nil if file.nil? || line.nil? || column.nil?
+    path = file.as_s?
+    first = line.as_i?
+    second = column.as_i?
+    path.nil? || first.nil? || second.nil? ? nil : {path, CallNode.key(path, first, second)}
+  end
+
+  # The callers of a def are in the programs of the files that import its own.
+  def incoming(asked : Asked) : String
+    node = called(asked)
+    return "null" if node.nil?
+    found = Hash(String, CallEdge).new
+    @programs.reaching([node[0]], true).each do |entry|
+      typed = @programs.answering(entry[0], entry[1])
+      next if typed.nil?
+      edges = CallEdges.new(typed, node[1], false)
+      edges.walk
+      edges.found.each do |key, edge|
+        if known = found[key]?
+          edge.calls.each { |site| known.add(site) }
+        else
+          found[key] = edge
+        end
+      end
+    end
+    return "null" if found.empty?
+    written = [] of String
+    found.each_value do |edge|
+      if caller = edge.node
+        from = call_item(caller)
+      else
+        # The file's own code calls, and the file is the caller.
+        first = edge.calls[0]
+        here = Wire.range(first.line - 1, 0, first.line - 1, 0)
+        from = "{\"name\":#{Wire.quoted(first.file.split({{ flag?(:win32) ? "\\" : "/" }}).last)},\"kind\":2,\"uri\":#{Wire.quoted(@workspace.uri_of(first.file))},\"range\":#{here},\"selectionRange\":#{here}}"
+      end
+      written << "{\"from\":#{from},\"fromRanges\":#{Wire.list(edge.calls.map { |site| range(site) })}}"
+    end
+    Wire.list(written)
+  end
+
+  def outgoing(asked : Asked) : String
+    node = called(asked)
+    return "null" if node.nil?
+    text = @workspace.text_at(node[0])
+    typed = text ? @programs.answering(node[0], text) : nil
+    return "null" if typed.nil?
+    edges = CallEdges.new(typed, node[1], true)
+    edges.walk
+    written = [] of String
+    edges.found.each_value do |edge|
+      if to = edge.node
+        written << "{\"to\":#{call_item(to)},\"fromRanges\":#{Wire.list(edge.calls.map { |site| range(site) })}}"
+      end
+    end
+    written.empty? ? "null" : Wire.list(written)
+  end
+
+  # -- type hierarchy --------------------------------------------------------------------------------------------------
+
+  private def types_named(typed : TypedProgram, name : String) : Array(Type)
+    found = [] of Type
+    TypeTree.each(typed.prog) { |type| found << type if type.name == name && !type.is_a?(MetaclassType) && type.is_a?(NamedType) }
+    found
+  end
+
+  private def place_of(type : Type) : Location?
+    Questions.written(type).first?
+  end
+
+  # The protocol's SymbolKind of a type.
+  def self.kind(type : Type) : Int32
+    return 11 if type.trait?
+    return 10 if type.is_a?(EnumType)
+    return type.struct? ? 23 : 5 if type.is_a?(ClassType)
+    type.is_a?(ModuleType) ? 2 : 5
+  end
+
+  private def type_items(types : Array(Type), context : String) : String
+    seen = Set(String).new
+    written = [] of String
+    types.each do |type|
+      if place = place_of(type)
+        next unless seen.add("#{type.name}:#{SourcePlace.file(place)}:#{place.line_number}")
+        site = SourcePlace.site(place, 0)
+        written << "{\"name\":#{Wire.quoted(type.name)},\"kind\":#{Questions.kind(type)},\"uri\":#{Wire.quoted(@workspace.uri_of(site.file))},\"range\":#{range(site)}," \
+                   "\"selectionRange\":#{range(site)},\"data\":{\"name\":#{Wire.quoted(type.name)},\"context\":#{Wire.quoted(context)}}}"
+      end
+    end
+    Wire.list(written)
+  end
+
+  def type_nodes(asked : Asked) : String
+    at = Pointed.new(asked, @workspace)
+    word = at.word
+    return "null" if word.nil? || !WireText.capital?(word)
+    typed = program(at)
+    return "null" if typed.nil?
+    written = type_items(types_named(typed, word), at.path)
+    written == "[]" ? "null" : written
+  end
+
+  # The types above the item's, or those below it.
+  def related_types(asked : Asked, above : Bool) : String
+    named = told(asked, "name")
+    context = told(asked, "context")
+    name = named ? named.as_s? : nil
+    path = context ? context.as_s? : nil
+    return "null" if name.nil? || path.nil?
+    text = @workspace.text_at(path)
+    return "null" if text.nil?
+    found = [] of Type
+    if typed = @programs.answering(path, text)
+      wanted = types_named(typed, name)
+      if above
+        wanted.each { |type| ancestor_holders(type, [] of ModuleType).each { |holder| found << holder } if type.is_a?(ModuleType) }
+      else
+        each_below(typed, wanted) { |type| found << type }
+      end
+    end
+    type_items(found, path)
+  end
+
+  # -- inlay hints -----------------------------------------------------------------------------------------------------
+
+  def inlay_hints(asked : Asked) : String
+    uri = asked.uri
+    path = Workspace.path_of(uri)
+    text = @workspace.text_of(uri)
+    asked_range = asked.field("range")
+    first = asked.position(asked.field("start", asked_range))[0] + 1
+    last = asked.position(asked.field("end", asked_range))[0] + 1
+    typed = @programs.answering(path, text)
+    return "null" if typed.nil?
+    hints = InlayHints.new(typed, Cursor.new(path, first, 1), first, last, @programs.spawns).hints
+    return "null" if hints.empty?
+    lines = text.lines
+    Wire.list(hints.map { |hint| hint.write(lines) })
+  end
+
+  # -- selection -------------------------------------------------------------------------------------------------------
+
+  # Ranges in ranges the client is sent for one place: the innermost and the outermost of more.
+  SELECTIONS = 64
+
+  def selections(asked : Asked) : String
+    uri = asked.uri
+    text = @workspace.text_of(uri)
+    places = asked.field("positions").as_a?
+    WireRefusal.params("the request's params are not the shape #{asked.method} takes: `positions` is not an array") if places.nil?
+    tree = Syntax.of(text, Workspace.path_of(uri))
+    return "null" if tree.nil?
+    lines = text.lines
+    last_line = text.count('\n')
+    Wire.list(places.map do |place|
+      at = asked.position(place)
+      column = WireText.column_of(lines[at[0]]? || "", at[1])
+      spans = SpansAround.of(tree, at[0] + 1, column)
+      if spans.empty?
+        line = at[0] < last_line ? at[0] : last_line
+        length = WireText.length(lines[line]? || "")
+        character = at[1] < length ? at[1] : length
+        "{\"range\":#{Wire.range(line, character, line, character)}}"
+      else
+        spans = spans[0, SELECTIONS // 2] + spans[spans.size - SELECTIONS // 2, SELECTIONS // 2] if spans.size > SELECTIONS
+        written = ""
+        spans.each do |span|
+          range = Wire.range(span[0] - 1, WireText.character_of(lines[span[0] - 1]? || "", span[1]), span[2] - 1, WireText.character_of(lines[span[2] - 1]? || "", span[3] + 1))
+          written = "{\"range\":#{range}#{written.empty? ? "" : ",\"parent\":#{written}"}}"
+        end
+        written
+      end
+    end)
+  end
+end
+
+# The nodes of a tree around a place, by their first line and column and their last, the outermost first and each in the
+# one before.
+class SpansAround < Visitor
+  getter found : Array(Tuple(Int32, Int32, Int32, Int32)) = [] of Tuple(Int32, Int32, Int32, Int32)
+
+  def initialize(@line : Int32, @column : Int32)
+  end
+
+  def self.of(tree : ASTNode, line : Int32, column : Int32) : Array(Tuple(Int32, Int32, Int32, Int32))
+    spans = SpansAround.new(line, column)
+    tree.accept(spans)
+    nested = [] of Tuple(Int32, Int32, Int32, Int32)
+    spans.found.sorted { |one, other| order(one, other) }.each do |span|
+      if last = nested.last?
+        next if span == last || compare(span[2], span[3], last[2], last[3]) > 0
+      end
+      nested << span
+    end
+    nested
+  end
+
+  private def self.compare(line : Int32, column : Int32, other_line : Int32, other_column : Int32) : Int32
+    line != other_line ? line - other_line : column - other_column
+  end
+
+  private def self.order(one : Tuple(Int32, Int32, Int32, Int32), other : Tuple(Int32, Int32, Int32, Int32)) : Int32
+    first = compare(one[0], one[1], other[0], other[1])
+    first == 0 ? compare(other[2], other[3], one[2], one[3]) : first
+  end
+
+  # The name of the type last met: no range of its own, as hosted's nodes do not visit it.
+  @name : Path? = nil
+
+  def visit_any(node : ASTNode) : Bool
+    name = @name
+    return false if name && node.object_id == name.object_id
+    case node
+    when ClassDef, TraitDef, ModuleDef, LibDef, EnumDef then @name = node.name
+    end
+    first = node.location
+    last = node.end_location
+    if first && last && SpansAround.around?(first, last, @line, @column)
+      @found << {first.line_number, first.column_number, last.line_number, last.column_number}
+    end
+    true
+  end
+
+  def self.around?(first : Location, last : Location, line : Int32, column : Int32) : Bool
+    compare(line, column, first.line_number, first.column_number) >= 0 && compare(line, column, last.line_number, last.column_number) <= 0
+  end
+end
+
+# The macro a call at the cursor expanded.
+class MacroCalls < GraphWalk
+  getter found : Array(Location) = [] of Location
+
+  def initialize(typed : TypedProgram, @cursor : Cursor)
+    super(typed)
+  end
+
+  def self.at(typed : TypedProgram, cursor : Cursor) : Array(Location)
+    calls = MacroCalls.new(typed, cursor)
+    calls.walk
+    calls.found
+  end
+
+  def visit(node : Call) : Bool
+    if node.expanded && @cursor.on_name?(node) && (by = MacroTrace.of(node)) && (place = by.location)
+      @found << place
+    end
+    true
+  end
+end

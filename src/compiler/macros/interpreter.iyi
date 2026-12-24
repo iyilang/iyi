@@ -102,6 +102,19 @@ pub class MacroInterpreter
   property silent : Bool = false
   # The call of the macro being expanded, what `@caller` holds.
   @call : Call? = nil
+  # Whether what a macro's `puts` writes is dropped: a language server's standard output is its client's.
+  @@quiet : Bool = false
+
+  def self.quiet=(value : Bool) : Nil
+    @@quiet = value
+  end
+
+  # What a macro prints as it is expanded, *ended* as a line.
+  def self.say(text : String, ended : Bool) : Nil
+    return if @@quiet
+    ended ? puts(text) : print(text)
+  end
+
   # The program whose counter names the `%var`s an expansion makes. Nil: this interpreter counts its own.
   property temp_names : NormalizerProgram? = nil
   # The file the expanding macro was written in: its definition's file, or for
@@ -1181,7 +1194,7 @@ pub class MacroInterpreter
         fail_at(node, "debug with formatting is not ported: write debug(format: false)")
         return Nop.new
       end
-      puts @str.to_s unless @silent
+      MacroInterpreter.say(@str.to_s, true) unless @silent
       return Nop.new
     end
     if name == "puts" || name == "print"
@@ -1192,10 +1205,9 @@ pub class MacroInterpreter
         next if @silent
         # A node's text ends its line whatever it ends with; a string's own line end does.
         if v.is_a?(StringLiteral)
-          name == "puts" ? puts(v.as(StringLiteral).value) : print(v.as(StringLiteral).value)
+          MacroInterpreter.say(v.as(StringLiteral).value, name == "puts")
         else
-          print MacroMethods.node_stringify(v)
-          print "\n" if name == "puts"
+          MacroInterpreter.say(MacroMethods.node_stringify(v) + (name == "puts" ? "\n" : ""), false)
         end
       end
       return Nop.new
@@ -1206,7 +1218,7 @@ pub class MacroInterpreter
       node.args.each do |arg|
         value = evaluate(arg)
         return Nop.new if halted?
-        print "#{MacroMethods.node_stringify(value)}\n" unless @silent
+        MacroInterpreter.say("#{MacroMethods.node_stringify(value)}\n", false) unless @silent
       end
       return Nop.new
     end

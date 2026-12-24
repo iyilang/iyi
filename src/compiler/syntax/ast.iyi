@@ -536,6 +536,13 @@ pub abstract class ControlExpression < ASTNode
   def initialize(@exp : ASTNode? = nil)
   end
 
+  def end_location : Location?
+    if place = @end_location
+      return place
+    end
+    (exp = @exp) ? exp.end_location : nil
+  end
+
   def accept_children(visitor) : Nil
     if e = @exp
       e.accept(visitor)
@@ -2074,6 +2081,13 @@ pub class Yield < ASTNode
   def initialize(@exps : Array(ASTNode) = [] of ASTNode, @scope : ASTNode? = nil, @has_parentheses : Bool = false)
   end
 
+  def end_location : Location?
+    if place = @end_location
+      return place
+    end
+    (last = @exps.last?) ? last.end_location : nil
+  end
+
   def clone_without_location : self
     Yield.new(clone_nodes(@exps), clone_node(@scope), @has_parentheses)
   end
@@ -2889,9 +2903,6 @@ pub class Assign < ASTNode
   # 190-194): the value is checked against it, and a number literal that does not fit takes its type. Set only on
   # the assignments the default expansion makes.
   property restriction : ASTNode? = nil
-  # The type a constant is declared with (`LIMIT : Int64 = 5`): the normalizer writes such a declaration as the
-  # assignment it is.
-  property declared_type : ASTNode? = nil
 
   def initialize(@target : ASTNode, @value : ASTNode)
   end
@@ -2904,9 +2915,6 @@ pub class Assign < ASTNode
     copy = Assign.new(@target.clone, @value.clone)
     if written = @restriction
       copy.restriction = written.clone
-    end
-    if written = @declared_type
-      copy.declared_type = written.clone
     end
     copy
   end
@@ -2939,10 +2947,6 @@ pub class Assign < ASTNode
     target = @target
     sb << "pub " if target.is_a?(Path) && @visibility == Visibility::Public
     target.to_s(sb)
-    if written = @declared_type
-      sb << " : "
-      written.to_s(sb)
-    end
     sb << " = "
     print_as_expression(@value, sb)
   end

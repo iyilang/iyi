@@ -1,0 +1,38 @@
+{"open": "app.iyi"}
+{"file": "app.iyi", "edit": ["puts bigger.twice\n", "puts bigger.\n"]}
+{"file": "app.iyi", "ask": "completion", "mark": "bigger.\n", "after": 7}
+{"file": "app.iyi", "ask": "hover", "mark": "total(list)"}
+{"file": "app.iyi", "edit": ["puts bigger.\n", "puts bigger.gro\n"]}
+{"file": "app.iyi", "ask": "completion", "mark": "bigger.gro", "after": 10}
+{"file": "app.iyi", "ask": "codeAction", "mark": "bigger.gro"}
+{"file": "app.iyi", "edit": ["puts bigger.gro\n", "puts bigger.grown(1, \n"]}
+{"file": "app.iyi", "ask": "signatureHelp", "mark": "grown(1, \n", "after": 9}
+{"file": "app.iyi", "edit": ["puts bigger.grown(1, \n", "puts bigger.grwn(1).side\n"]}
+{"file": "app.iyi", "ask": "codeAction", "mark": "grwn"}
+{"file": "app.iyi", "edit": ["puts bigger.grwn(1).side\n", "puts bigger.grown(\"a\").side\n"]}
+{"file": "app.iyi", "edit": ["puts bigger.grown(\"a\").side\n", "puts bigger.grown(1).side\nputs hal(3)\n"]}
+{"file": "app.iyi", "ask": "completion", "mark": "hal(3)", "after": 3}
+{"file": "app.iyi", "edit": ["puts hal(3)\n", "name = [1, 2]\nputs [1, 2].\n"]}
+{"file": "app.iyi", "ask": "completion", "mark": "[1, 2].\n", "after": 7}
+{"file": "app.iyi", "edit": ["puts [1, 2].\n", ""]}
+{"file": "app.iyi", "ask": "inlayHint", "mark": "name"}
+{"file": "app.iyi", "ask": "rename", "mark": "name = [1", "name": "numbers"}
+{"file": "app.iyi", "ask": "rename", "mark": "name = [1", "name": "list"}
+{"file": "app.iyi", "ask": "rename", "mark": "name = [1", "name": "do"}
+{"file": "app.iyi", "ask": "rename", "mark": "greet(name", "name": "end"}
+{"file": "app.iyi", "ask": "rename", "mark": "greet(name", "name": "pick"}
+{"open": "geo/shape.iyi"}
+{"file": "geo/shape.iyi", "edit": ["def grown(by : Int32", "def grown(by : Int32, far : Bool"]}
+{"file": "app.iyi", "edit": ["puts bigger.grown(1).side", "puts bigger.grown(1, true).side"]}
+{"file": "geo/shape.iyi", "ask": "references", "mark": "area : Int32"}
+{"file": "geo/shape.iyi", "ask": "rename", "mark": "area : Int32", "name": "surface"}
+{"file": "geo/shape.iyi", "ask": "implementation", "mark": "area : Int32"}
+{"file": "geo/shape.iyi", "edit": ["impl Shape for Circle\n  def area", "impl Shape for Circle\n  def arae"]}
+{"file": "geo/shape.iyi", "edit": ["pub enum Color", "pub enum Color\n  Blue ="]}
+{"file": "geo/shape.iyi", "edit": ["pub enum Color\n  Blue =", "pub enum Color\n  Blue"]}
+{"file": "app.iyi", "edit": ["import util/num::{half, pick, twice_of}", "import util/num::{half, "]}
+{"file": "app.iyi", "ask": "completion", "mark": "{half, ", "after": 7}
+{"file": "app.iyi", "edit": ["import util/num::{half, ", "import util/num::{twice_of, half, pick}\nimport geo/shape::{Color}"]}
+{"file": "app.iyi", "ask": "codeAction", "mark": "import"}
+{"file": "app.iyi", "edit": ["color = Color::Red", "color = Color::"]}
+{"file": "app.iyi", "ask": "completion", "mark": "color = Color::", "after": 15}

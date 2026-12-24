@@ -204,6 +204,11 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
     end
   end
 
+  # A literal of an instance method that reads no `self` still reads the class variables of the method's class.
+  if class_owner.nil? && carried.nil? && !frame.is_a?(SemanticProgram)
+    class_owner = frame
+  end
+
   # The body's value reaches the proc's return type through codegen_fun_return's upcast: hosted visit(ProcLiteral)
   # types the def as the literal's return type (codegen.cr:1066-1075), and codegen_return upcasts the body to it
   # (codegen.cr:1226-1244, cast.cr:543-552). A conversion upcast has not ported is refused there by name.

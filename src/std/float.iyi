@@ -13,7 +13,7 @@
 # (-7.5) // 2.0               # => -4.0
 # 255.5_f32.to_u8             # => 255
 # 1e300.to_f32                # => Infinity
-# Float64::INFINITY.infinite? # => 1
+# Float64::INFINITY.infinite? # => true
 # 7 / 2                       # => 3.5
 # ```
 #
@@ -402,29 +402,24 @@ import std/number
         self != self
       end
 
-      # 1 for +Infinity, -1 for -Infinity, nil for anything finite or NaN.
+      # Whether the value is an infinity, positive or negative; false for a
+      # finite value or NaN.
       #
       # ```iyi
       # import std/float
       #
-      # Float64::INFINITY.infinite?     # => 1
-      # (-Float32::INFINITY).infinite?  # => -1
-      # 1.0.infinite?                   # => nil
+      # Float64::INFINITY.infinite?     # => true
+      # (-Float32::INFINITY).infinite?  # => true
+      # 1.0.infinite?                   # => false
       # ```
-      def infinite? : Int32?
-        if self == INFINITY
-          1
-        elsif self == -INFINITY
-          -1
-        else
-          nil
-        end
+      def infinite? : Bool
+        self == INFINITY || self == -INFINITY
       end
 
       # Whether the value is neither NaN nor an infinity: the test to make
       # before converting a float to an integer.
       def finite? : Bool
-        !nan? && infinite?.nil?
+        !nan? && !infinite?
       end
 
       # Multiplied rather than subtracted from zero, so `-(0.0)` is `-0.0`.
@@ -441,14 +436,15 @@ import std/number
       # -1, 0 or 1 as the value is below, equal to or above *other*, with
       # NaN after every number and equal to NaN, so the order is total.
       # `<`, `==` and the other operators keep IEEE's answers, false
-      # against NaN, and the prelude's `sorted` compares with `<`: to sort
-      # floats that may hold NaN, pass this order to `sorted`.
+      # against NaN; the prelude's `sorted` places a NaN last by its own
+      # question (`a != a`), as this order does.
       #
       # ```iyi
       # import std/float
       #
       # nan = 0.0 / 0.0
       # (nan <=> 1.0)                                 # => 1
+      # [3.0, nan, 1.0].sorted                        # => [1.0, 3.0, NaN]
       # [3.0, nan, 1.0].sorted { |a, b| a <=> b }     # => [1.0, 3.0, NaN]
       # ```
       def <=>(other : {{ name.id }}) : Int32
@@ -481,8 +477,8 @@ import std/number
       # ```
       def remainder(other : {{ name.id }}) : {{ name.id }}
         raise "modulo by zero" if other == 0.0{{ sfx.id }}
-        return NAN if nan? || other.nan? || !infinite?.nil?
-        return self if !other.infinite?.nil?
+        return NAN if nan? || other.nan? || infinite?
+        return self if other.infinite?
         # A zero is its own remainder, sign and all: `-0.0 < 0.0` is false,
         # and the test below answered `(-0.0).remainder(2.0)` as 0.0.
         return self if self == 0.0{{ sfx.id }}

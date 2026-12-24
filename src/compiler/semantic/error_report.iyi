@@ -17,7 +17,7 @@ import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, underscore}
 import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
-import compiler/types/types::{GenericInstanceType, TypeQueries, VirtualType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, TypeQueries, VirtualType}
 import std/levenshtein
 
 # What is told below the sentence on a constant nothing has. It asks the declarations alone, so a program refused before its
@@ -587,6 +587,8 @@ pub class ErrorReport
   # A type the compiler or iyi's prelude declares.
   private def prelude_type?(owner : Type) : Bool
     return false unless StdHints.prelude?
+    # The metaclass of a generic's instance (`Array(Int32).foo`) is no MetaclassType in hosted: nothing is said of it.
+    return false if owner.is_a?(GenericClassInstanceMetaclassType) || owner.is_a?(GenericModuleInstanceMetaclassType)
     type = TypeQueries.instance_type(owner)
     type = type.as(GenericInstanceType).generic_type if type.is_a?(GenericInstanceType)
     return false unless type.is_a?(NamedType)

@@ -1,7 +1,7 @@
 module compiler/semantic/normalizer
 
 import compiler/foundation/errors::{raise}
-import compiler/syntax/ast::{ASTNode, Alias, And, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Break, Call, CharLiteral, ClassVar, Def, Defer, DoubleSplat, ExceptionHandler, Expressions, Generic, Global, If, InstanceVar, IsA, Macro, MultiAssign, NamedArgument, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, ProcLiteral, ProcNotation, Propagate, Recover, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Underscore, Union, Unless, Until, Var, While}
+import compiler/syntax/ast::{ASTNode, Alias, And, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Break, Call, CharLiteral, ClassVar, Def, Defer, DoubleSplat, ExceptionHandler, Expressions, Generic, Global, If, InstanceVar, IsA, Macro, MultiAssign, NamedArgument, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, ProcLiteral, ProcNotation, Propagate, Recover, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Union, Unless, Until, Var, While}
 import compiler/syntax/transformer::{Transformer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -602,16 +602,6 @@ pub class Normalizer < Transformer
     else
       node
     end
-  end
-
-  # `LIMIT : Int64 = 5` assigns a constant and names the type its value takes. One in a def assigns none.
-  def transform(node : TypeDeclaration) : ASTNode
-    super
-    value = node.value
-    return node if value.nil? || !node.var.is_a?(Path) || @current_def
-    constant = Assign.new(node.var, value).at(node)
-    constant.declared_type = node.declared_type
-    constant
   end
 
   def transform(node : OpAssign) : ASTNode

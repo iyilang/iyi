@@ -21,6 +21,7 @@ module compiler/semantic/unsafe_check
 # `Crystal::IYI_UNSAFE_MODULES` list, and one refusal per module (the port
 # raises the first: the entry's, else the first file's, as hosted lists them).
 
+import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/errors::{raise}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/foundation/error_text::{ErrorEdit}
@@ -162,8 +163,8 @@ pub class UnsafeCheck < Visitor
     end
     candidates.each do |file|
       next if declared.places.any? { |place| place.filename == file && !typed.includes?(place.to_s) }
-      text = File.read?(file)
-      next if !text.is_a?(String) || text.includes?("{%")
+      text = EntrySource.read?(file)
+      next if text.nil? || text.includes?("{%")
       mark = marks[file]
       written = text.split('\n')[mark.line_number - 1]? || ""
       label = UnsafeCheck.module_header_of(file) || UnsafeCheck.relative_filename(canonical(file))
@@ -741,8 +742,8 @@ pub class UnsafeCheck < Visitor
 
   # The mark written before the first statement of *file*: its first character becomes the mark, a line's end and itself.
   def self.mark_edit(file : String, reason : String) : ErrorEdit?
-    text = File.read?(file)
-    return nil unless text.is_a?(String)
+    text = EntrySource.read?(file)
+    return nil if text.nil?
     text.split('\n').each_with_index do |raw, index|
       line = index == 0 ? raw.lchop('\uFEFF') : raw
       stripped = line.lstrip
@@ -756,9 +757,10 @@ pub class UnsafeCheck < Visitor
 
   # The module path a file's `module` header names, or nil (hosted Compiler.module_header_of).
   def self.module_header_of(file : String) : String?
-    return nil unless File.exists?(file)
+    source = EntrySource.read?(file)
+    return nil if source.nil?
     first = true
-    File.read(file).lines.each do |raw|
+    source.lines.each do |raw|
       text = raw
       text = text.lchop('\uFEFF') if first
       first = false

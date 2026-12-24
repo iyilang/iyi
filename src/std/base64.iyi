@@ -184,7 +184,7 @@ pub struct Base64
   #
   # Base64.decode?("aGk=") # => "hi"
   # Base64.decode?("Q").as(Base64Error).message
-  # # => "base64: 1 data characters, 1 more than a multiple of 4: a single character cannot encode a byte"
+  # # => "base64: 1 data character, 1 more than a multiple of 4: a single character cannot encode a byte"
   # ```
   def self.decode?(text : String) : String | Base64Error
     src = text.to_unsafe
@@ -425,7 +425,7 @@ pub struct Base64
       next if b == 32_u8 || (b >= 9_u8 && b <= 13_u8)
       if b == 61_u8 # '='
         if pads == 0
-          return Base64Error.new("base64: #{chars} data characters, 1 more than a multiple of 4: a single character cannot encode a byte") if bits == 6
+          return Base64Error.new("base64: #{chars} data #{chars == 1 ? "character" : "characters"}, 1 more than a multiple of 4: a single character cannot encode a byte") if bits == 6
           return Base64Error.new("base64: padding with no group to close") if bits == 0
           pads_needed = bits == 4 ? 2 : 1
         end
@@ -448,7 +448,7 @@ pub struct Base64
         o = o + 1
       end
     end
-    return Base64Error.new("base64: #{chars} data characters, 1 more than a multiple of 4: a single character cannot encode a byte") if bits == 6
+    return Base64Error.new("base64: #{chars} data #{chars == 1 ? "character" : "characters"}, 1 more than a multiple of 4: a single character cannot encode a byte") if bits == 6
     o
   end
 

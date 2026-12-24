@@ -1,0 +1,41 @@
+# A compile nobody waits for any more: the language server checks a buffer, and the buffer has changed. The one who
+# starts such a compile is asked, as files are read and defs typed, whether it is to go on.
+
+module compiler/foundation/compile_stop
+
+import compiler/foundation/errors::{raise}
+
+pub class CompileStop
+  # Defs typed between two questions: about a millisecond's work.
+  EVERY = 32
+
+  @@asked : (-> Bool)? = nil
+  @@typed : Int32 = 0
+  @@met : Bool = false
+
+  # From here on a compile ends when *asked* answers true; with nil, no compile does.
+  def self.watch(asked : (-> Bool)?) : Nil
+    @@asked = asked
+    @@met = false
+  end
+
+  # Whether a compile was ended so since `watch`.
+  def self.met? : Bool
+    @@met
+  end
+
+  # At each def typed.
+  def self.poll : Nil
+    return if @@asked.nil?
+    @@typed &+= 1
+    check if @@typed % EVERY == 0
+  end
+
+  # At each file read or declared.
+  def self.check : Nil
+    asked = @@asked
+    return if asked.nil? || !asked.call
+    @@met = true
+    raise "the compile was given up"
+  end
+end

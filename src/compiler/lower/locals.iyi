@@ -48,6 +48,7 @@ pub class LocalOrder < Visitor
     return false if node.is_a?(Block) || node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ProcLiteral) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro)
     return false if node.is_a?(If) && node.as(If).iyi_definition_probe
     return false if node.is_a?(Assign) && node.as(Assign).target.is_a?(Path)
+    return false if node.is_a?(TypeDeclaration) && node.as(TypeDeclaration).var.is_a?(Path)
 
     macro_node = node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
     if expanded = @analysed.expansions[node]?

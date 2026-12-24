@@ -656,6 +656,35 @@ run_mutation "v66 module doc read" "$IYIMOD" \
   -- check_doc_format
 MUTATIONS_RUN=$((MUTATIONS_RUN + 2))
 
+# The synthetic surface and declaration signatures carry visibility "pub", so
+# prefixing "pub " again printed "pub pub def". Each check expects the mutant
+# exercise to stop at the exact-text assertion, not somewhere else.
+check_surface_pub_mutation() {
+  build_mutant || return 0
+  if "$WORK/mut-exercise$EXE" > "$WORK/mut-surface.log" 2>&1; then
+    return 0
+  fi
+  grep -qF "Assertion failed: surface text matches exactly with no doubled pub" "$WORK/mut-surface.log" && return 1
+  return 0
+}
+run_mutation "surface pub prefix doubled" "$IYIMOD" \
+  '      if sig.visibility.empty?' \
+  '      if true' \
+  -- check_surface_pub_mutation
+check_declaration_pub_mutation() {
+  build_mutant || return 0
+  if "$WORK/mut-exercise$EXE" > "$WORK/mut-decl.log" 2>&1; then
+    return 0
+  fi
+  grep -qF "Assertion failed: declarations text matches exactly with no doubled pub" "$WORK/mut-decl.log" && return 1
+  return 0
+}
+run_mutation "exported declaration pub prefix doubled" "$IYIMOD" \
+  '    res = res + "pub " if exported && signature.visibility.empty?' \
+  '    res = res + "pub " if exported' \
+  -- check_declaration_pub_mutation
+MUTATIONS_RUN=$((MUTATIONS_RUN + 2))
+
 check_macro_type_projection() {
   rm -f "$WORK/mut-iyi-mod$EXE"
   if ! "$IYI" build -o "$WORK_NATIVE/mut-iyi-mod$EXE" "$REPO_NATIVE/src/compiler/tools/mod.iyi" > "$WORK/mut-build.log" 2>&1; then

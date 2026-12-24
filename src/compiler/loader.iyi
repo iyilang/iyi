@@ -14,6 +14,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger, SiteTrees}
 import compiler/macros/engine::{MacroEngine}
+import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir, relative_to, HostNames}
 import std/dir::{Dir}
@@ -224,7 +225,7 @@ pub class IyiPath
       cleaned = Loader.collapse(cleaned) if expand
       # A directory named like a candidate is no file (hosted asks File.file?).
       BuildInputs.observe(cleaned)
-      return cleaned if File.exists?(cleaned) && !Dir.exists?(cleaned)
+      return cleaned if EntrySource.file?(cleaned)
     end
     nil
   end
@@ -253,7 +254,7 @@ pub class IyiPath
       [".iyi", ".cr"].each do |ext|
         candidate = Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}"))
         BuildInputs.observe(candidate)
-        return Loader.file_join(root[1], "#{mod_path}#{ext}") if File.exists?(candidate) && !Dir.exists?(candidate)
+        return Loader.file_join(root[1], "#{mod_path}#{ext}") if EntrySource.file?(candidate)
       end
     end
     nil
@@ -338,7 +339,7 @@ pub class IyiPath
     roots.each do |root|
       require_candidates(root, mod_path).each do |candidate|
         cleaned = Loader.collapse(Loader.clean_path(candidate))
-        return [cleaned] if File.exists?(cleaned) && !Dir.exists?(cleaned)
+        return [cleaned] if EntrySource.file?(cleaned)
       end
     end
     nil
@@ -666,6 +667,7 @@ pub class Loader
       end
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
     end
+    of_prelude = @modules.has_key?(spelling(cleaned_root))
     resolve_file(cleaned_root, nil, true)
     @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }
     resolve_finished_hooks
@@ -679,8 +681,9 @@ pub class Loader
         result << info
       end
     end
-    # The files a `macro finished` hook loads were read after the entry, which stays last.
-    if result.any? { |info| info.hooked }
+    # The files a `macro finished` hook loads were read after the entry, which stays last; one of the prelude's own files
+    # asked about was read before.
+    if of_prelude || result.any? { |info| info.hooked }
       entry = @modules[spelling(cleaned_root)]?
       ordered = [] of ModuleInfo
       result.each { |info| ordered << info unless info.hooked || (entry && info.object_id == entry.object_id) }
@@ -854,6 +857,7 @@ pub class Loader
   private def resolve_file(filename : String, importing_file : String?, by_import : Bool, found_as : String? = nil, module_path : String? = nil) : Nil
     clean_fn = spelling(Loader.clean_path(filename))
     return if @modules.has_key?(clean_fn)
+    CompileStop.check
 
     if @import_stack.includes?(clean_fn)
       # A file being loaded is already required, as hosted marks it before it parses it: another require of it, in

@@ -316,7 +316,7 @@ import std/unicode::{Unicode}
 # HTTP/2's header compression (RFC 7541), named in full where it is used,
 # and the byte slices it reads and writes.
 import std/hpack
-import std/slice
+import std/slice::{Bytes}
 # The clock a deadline is read on. std/time's, not the runtime's hook: the
 # clock is std/time's to reach, and a module that reads it through its own
 # hook call is counted by `iyi mod reach` as reaching past the language.
@@ -534,7 +534,8 @@ class Conn
       idle[@socket.object_id] = self
     end
     stream = @stream
-    got = stream ? stream.read(@data + @stop.to_i64, @capacity - @stop) : @socket.read(@data + @stop.to_i64, @capacity - @stop)
+    room = Bytes.new(@data + @stop.to_i64, @capacity - @stop)
+    got = stream ? stream.read(room) : @socket.read(room)
     if idle = @idle
       idle.delete(@socket.object_id)
     end
@@ -786,7 +787,7 @@ class Conn
       wait = (until_ns - Time.monotonic_nanoseconds.to_i64) // 1000000_i64
       break if wait <= 0
       socket.read_timeout_ms = wait < LINGER_GAP_MS ? wait.to_i32 : LINGER_GAP_MS
-      got = socket.read(@data, @capacity)
+      got = socket.read(Bytes.new(@data, @capacity))
       break unless got.is_a?(Int32) && got > 0
       left = left - got
     end
@@ -839,6 +840,13 @@ pub class TlsStream
     n
   end
 
+  # Up to *buffer*'s size bytes into *buffer*, as the socket's checked
+  # overload. Panics for a read-only slice.
+  def read(buffer : Bytes) : Int32 | Cancelled | SocketError
+    raise "cannot read into a read-only Slice" if buffer.read_only?
+    read(buffer.to_unsafe, buffer.size)
+  end
+
   # Up to *max_bytes* as a string, what is held first: "" once the peer
   # closed with close_notify. `IyiSocket#read`'s form, for a block an
   # upgrade hands either.
@@ -871,6 +879,11 @@ pub class TlsStream
     sent = @tls.write(text)
     return SocketError.layered("write to #{@host}", sent.message) if sent.is_a?(TlsError)
     sent
+  end
+
+  # Writes all of *bytes*, as `write(text)`.
+  def write(bytes : Bytes) : Int32 | Cancelled | SocketError
+    write(String.new(bytes))
   end
 
   # close_notify, the sending half shut, and what the peer still sends

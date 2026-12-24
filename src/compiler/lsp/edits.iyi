@@ -1,0 +1,424 @@
+# The answers over every file of the workspace, and those that change files (hosted lsp/server.cr, "References and rename",
+# "Code actions", "File renames"): references, rename, what a diagnostic offers, the imports in order, and a module moved.
+
+module compiler/lsp/edits
+
+import compiler/command/diagnostic::{Diagnostic}
+import compiler/loader::{IyiPath}
+import compiler/lsp/completion::{Completion}
+import compiler/lsp/graph::{ReferenceGraph}
+import compiler/lsp/locals::{LocalSites, Site}
+import compiler/lsp/outline::{Syntax}
+import compiler/lsp/programs::{BufferPrograms, Verdict}
+import compiler/lsp/questions::{Pointed, Questions}
+import compiler/lsp/text::{WireText}
+import compiler/lsp/wire::{Asked, Wire, WireRefusal}
+import compiler/lsp/workspace::{Workspace}
+import compiler/macros/strings::{MacroStrings}
+import compiler/mod/modfile::{ModErrors}
+import compiler/syntax/ast::{ASTNode, Path}
+import compiler/syntax/lexer::{Lexer}
+import compiler/syntax/token::{Keyword, TokenKind}
+import compiler/syntax/visitor::{Visitor}
+import std/file::{File}
+import std/json::{Any}
+
+pub class Edits
+  # *library* are the directories the compiler's own library is read from.
+  def initialize(@workspace : Workspace, @programs : BufferPrograms, @questions : Questions, @library : Array(String))
+  end
+
+  # -- references ------------------------------------------------------------------------------------------------------
+
+  def references(asked : Asked) : String
+    at = Pointed.new(asked, @workspace)
+    context = asked.option("context")
+    wanted = context ? context["includeDeclaration"]? : nil
+    declared = wanted ? wanted.as_bool? == true : false
+    if local = at.local
+      first = local.declaration
+      sites = local.sites.select { |site| first.nil? || !site.same?(first) }
+      sites << first if declared && first
+      return Wire.list(sites.map { |site| @questions.location(site) })
+    end
+    graph = graph_at(at)
+    if graph.nil?
+      refuse_type_name(at)
+      return "null"
+    end
+    found = [] of Site
+    declarations = [] of Site
+    gather(at, graph, nil, found, declarations)
+    found.concat(declarations) if declared
+    Wire.list(found.map { |site| @questions.location(site) })
+  end
+
+  private def graph_at(at : Pointed) : ReferenceGraph?
+    typed = @programs.answering(at.path, at.text)
+    compiler = @programs.compiler
+    typed && compiler ? ReferenceGraph.of(typed, compiler, at.cursor) : nil
+  end
+
+  # What refers to the defs of *graph* in the program of every file that can. *renamed* is the name they are to get, which
+  # no module that imports one may have.
+  private def gather(at : Pointed, graph : ReferenceGraph, renamed : String?, references : Array(Site), declarations : Array(Site)) : Nil
+    seen = Set(String).new
+    keep(graph, seen, references, declarations)
+    # Read before the next compile takes the program's places.
+    files = graph.files.to_a
+    keys = graph.keys
+    cursor = at.cursor
+    @programs.reaching(files).each do |entry|
+      next if entry[0] == at.path
+      typed = @programs.answering(entry[0], entry[1])
+      compiler = @programs.compiler
+      next if typed.nil? || compiler.nil?
+      other = ReferenceGraph.of(typed, compiler, cursor, keys)
+      next if other.nil?
+      refuse_importer(other, renamed) if renamed
+      keep(other, seen, references, declarations)
+    end
+  end
+
+  private def keep(graph : ReferenceGraph, seen : Set(String), references : Array(Site), declarations : Array(Site)) : Nil
+    graph.references.each { |site| references << site if seen.add("#{Workspace.native(site.file)}:#{site.line}:#{site.column}") }
+    graph.declarations.each { |site| declarations << site if seen.add("#{Workspace.native(site.file)}:#{site.line}:#{site.column}") }
+  end
+
+  # The typed graph has the calls of defs, and not the uses of a type.
+  private def refuse_type_name(at : Pointed) : Nil
+    word = at.word
+    return if word.nil? || !WireText.capital?(word)
+    WireRefusal.refuse("#{word} is a type, and references and rename follow defs, their calls and local variables: a type's uses in annotations and declarations are not in the typed graph they read")
+  end
+
+  # -- rename ----------------------------------------------------------------------------------------------------------
+
+  def prepare_rename(asked : Asked) : String
+    at = Pointed.new(asked, @workspace)
+    chars = at.line_text.chars
+    span = WireText.word_range(chars, at.column)
+    return "null" if span.nil?
+    if local = at.local
+      return "null" if local.instance_var?
+    else
+      graph = graph_at(at)
+      if graph.nil?
+        refuse_type_name(at)
+        return "null"
+      end
+      refuse_def(graph)
+    end
+    word = String.build { |io| chars[span[0], span[1] - span[0] + 1].each { |char| io << char } }
+    "{\"range\":#{Wire.span(at.line_text, at.line, span[0] + 1, span[1] - span[0] + 1)},\"placeholder\":#{Wire.quoted(word)}}"
+  end
+
+  # A def that has no name of its own to change, or that programs outside the workspace call.
+  private def refuse_def(graph : ReferenceGraph) : Nil
+    if reason = graph.unrenameable
+      WireRefusal.refuse(reason)
+    end
+    graph.files.each do |file|
+      where = nil
+      if @library.any? { |dir| Edits.inside?(file, dir) }
+        where = "the compiler's library"
+      elsif !@workspace.roots.empty? && @workspace.document_at(file).nil? && !@workspace.roots.any? { |root| Edits.inside?(file, root) }
+        where = "outside the workspace"
+      end
+      next if where.nil?
+      name = graph.names.to_a.first? || "this method"
+      WireRefusal.refuse("'#{name}' is declared in #{file}, #{where}: a rename would rewrite a file that programs outside this workspace read, and leave their calls behind")
+    end
+  end
+
+  def self.inside?(file : String, dir : String) : Bool
+    path = Workspace.posix(File.expand_path(file))
+    under = Workspace.posix(File.expand_path(dir))
+    {% if flag?(:win32) %}
+      path = path.downcase
+      under = under.downcase
+    {% end %}
+    path == under || path.starts_with?(under.ends_with?("/") ? under : under + "/")
+  end
+
+  private def refuse_importer(graph : ReferenceGraph, name : String) : Nil
+    file = graph.importer_taking(name)
+    return if file.nil?
+    text = @workspace.text_at(file)
+    header = text ? IyiPath.module_header_of(text) : nil
+    WireRefusal.refuse("'#{name}' is already a name in #{header || file}, which imports this method, and the rename would make the two one there")
+  end
+
+  def rename(asked : Asked) : String
+    name = asked.text("newName")
+    at = Pointed.new(asked, @workspace)
+    read = Edits.lexed(name, at.path)
+    sites = [] of Site
+    if local = at.local
+      WireRefusal.refuse("#{local.name} is not renamed on its own: its accessors carry the name as methods") if local.instance_var?
+      WireRefusal.refuse("'#{name}' is not an iyi variable name") unless Edits.variable?(name) && read
+      WireRefusal.refuse("'#{name}' is already a name where '#{local.name}' lives, and the rename would make the two one") if local.taken?(name, at.lines)
+      sites = local.sites
+    else
+      refuse_type_name(at)
+      WireRefusal.refuse("'#{name}' is not an iyi method name") unless Edits.method?(name) && read
+      graph = graph_at(at)
+      if graph
+        WireRefusal.refuse("'#{name}' is already a method where this one is, and the rename would make the two one") if graph.taken?(name)
+        refuse_def(graph)
+        refuse_importer(graph, name)
+        declarations = [] of Site
+        gather(at, graph, name, sites, declarations)
+        sites = declarations.concat(sites)
+      end
+    end
+    WireRefusal.refuse("nothing renameable under the cursor: rename serves defs, their calls and local variables") if sites.empty?
+    files = Hash(String, Array(Site)).new
+    sites.each do |site|
+      file = Workspace.native(site.file)
+      known = files[file]?
+      known ? (known << site) : (files[file] = [site])
+    end
+    # A word the language keeps is a name in some places and not in others, and the parser says where.
+    files.each { |file, changed| refuse_unparsable(file, changed, name) } if read && read.keyword
+    written = Hash(String, Array(String)).new
+    files.each { |file, changed| written[@workspace.uri_of(file)] = changed.map { |site| Wire.edit(@questions.range(site), name) } }
+    Wire.changes(written)
+  end
+
+  # What the lexer reads *name* as, when it is one name and nothing else; nil for a constant, `_`, two words.
+  def self.lexed(name : String, path : String) : LexedName?
+    lexer = Lexer.new(name, path)
+    lexer.quiet_refusal = true
+    found : LexedName? = nil
+    ModErrors.caught do
+      token = lexer.next_token
+      if token.type == TokenKind::IDENT && token.value == name
+        keyword = !token.keyword.nil?
+        found = LexedName.new(keyword) if lexer.next_token.type == TokenKind::EOF
+      end
+      nil
+    end
+    found
+  end
+
+  def self.variable?(name : String) : Bool
+    return false if name.empty? || Completion::KEYWORDS.includes?(name) || !Lexer.ident_start?(name[0]) || name[0].upcase == name[0] && name[0].downcase != name[0]
+    name.chars.all? { |char| Lexer.ident_part?(char) }
+  end
+
+  def self.method?(name : String) : Bool
+    body = name.ends_with?("?") || name.ends_with?("!") ? name[0, name.bytesize - 1] : name
+    !body.empty? && Lexer.ident_start?(body[0]) && body.chars.all? { |char| Lexer.ident_part?(char) }
+  end
+
+  private def refuse_unparsable(file : String, sites : Array(Site), name : String) : Nil
+    text = @workspace.text_at(file)
+    return if text.nil? || Syntax.of(text, file).nil?
+    lines = text.split('\n')
+    sites.sorted { |one, other| one.line != other.line ? other.line - one.line : other.column - one.column }.each do |site|
+      line = lines[site.line - 1]? || next
+      from = WireText.byte_of(line, site.column)
+      to = WireText.byte_of(line, site.column + site.size)
+      lines[site.line - 1] = line[0, from] + name + line[to, line.bytesize - to]
+    end
+    return if Syntax.of(lines.join("\n"), file)
+    WireRefusal.refuse("'#{name}' is a word iyi keeps for itself where the name is used: #{IyiPath.module_header_of(text) || file} would not parse after the rename")
+  end
+
+  # -- code actions ----------------------------------------------------------------------------------------------------
+
+  def actions(asked : Asked) : String
+    uri = asked.uri
+    text = @workspace.text_of(uri)
+    range = asked.field("range")
+    first = asked.position(asked.field("start", range))[0]
+    last = asked.position(asked.field("end", range))[0]
+    context = asked.option("context")
+    only = context ? context["only"]? : nil
+    kinds = only ? only.as_a? : nil
+    lines = text.lines
+    found = [] of String
+    if Edits.wanted?(kinds, "quickfix")
+      @programs.verdict(Workspace.path_of(uri), text).found.each do |one|
+        if fix = quick_fix(one, uri, lines, first, last)
+          found << fix
+        end
+      end
+    end
+    if Edits.wanted?(kinds, "source.organizeImports") && (edit = ImportBlock.edit(text, lines))
+      found << "{\"title\":\"Organize imports\",\"kind\":\"source.organizeImports\",\"edit\":{\"changes\":{#{Wire.quoted(uri)}:[#{edit}]}}}"
+    end
+    Wire.list(found)
+  end
+
+  # Whether the client asks for *kind*: itself, or what it is a kind of.
+  def self.wanted?(kinds : Array(Any)?, kind : String) : Bool
+    return true if kinds.nil? || kinds.empty?
+    kinds.any? { |one| (named = one.as_s?) ? named == kind || kind.starts_with?(named + ".") : false }
+  end
+
+  private def quick_fix(one : Diagnostic, uri : String, lines : Array(String), first : Int32, last : Int32) : String?
+    edit = one.edit
+    return nil if edit.nil? || one.size < 1 || one.line - 1 < first || one.line - 1 > last
+    range = Wire.span(lines[one.line - 1]? || "", one.line, one.column, one.size)
+    # An edit at another place writes something new there.
+    moved = edit.line != one.line || edit.column != one.column || edit.size != one.size
+    title = moved ? "Insert `#{edit.replacement.lines.first?}`" : "Change to '#{edit.replacement}'"
+    changed = Wire.edit(Wire.span(lines[edit.line - 1]? || "", edit.line, edit.column, edit.size), edit.replacement)
+    "{\"title\":#{Wire.quoted(title)},\"kind\":\"quickfix\",\"diagnostics\":[{\"range\":#{range},\"severity\":1,\"source\":\"iyi\",\"message\":#{Wire.quoted(one.message)}}]," \
+    "\"edit\":{\"changes\":{#{Wire.quoted(uri)}:[#{changed}]}}}"
+  end
+
+  # -- a module moved --------------------------------------------------------------------------------------------------
+
+  # Moving a file renames its module, whose path is the file's: its header, each `import` of it and each `Its::Name`.
+  def files_renamed(asked : Asked) : String
+    moved = asked.field("files").as_a?
+    WireRefusal.params("the request's params are not the shape #{asked.method} takes: `files` is not an array") if moved.nil?
+    written = Hash(String, Array(String)).new
+    moved.each do |file|
+      from = Workspace.path_of(asked.text("oldUri", file))
+      to = Workspace.path_of(asked.text("newUri", file))
+      next unless from.ends_with?(".iyi") && to.ends_with?(".iyi")
+      text = @workspace.text_at(from)
+      old = text ? IyiPath.module_header_of(text) : nil
+      next if text.nil? || old.nil?
+      # A file whose path is not its header's is no module that moves.
+      root = Workspace.posix(from)
+      next unless root.ends_with?("/#{old}.iyi")
+      root = root[0, root.bytesize - old.bytesize - 4]
+      target = Workspace.posix(to)
+      next unless target.starts_with?(root)
+      named = target[root.bytesize, target.bytesize - root.bytesize - 4]
+      next if named == old || !ImportBlock.module_path?(named)
+      add(written, from, text, old, named)
+      @workspace.entries.each { |entry| add(written, entry[0], entry[1], old, named) unless Workspace.same_path?(entry[0], from) }
+    end
+    written.empty? ? "null" : Wire.changes(written)
+  end
+
+  private def add(written : Hash(String, Array(String)), file : String, text : String, old : String, named : String) : Nil
+    edits = Edits.mentions(text, old, named)
+    edits.concat(Edits.qualified(text, file, old, named))
+    return if edits.empty?
+    uri = @workspace.uri_of(file)
+    known = written[uri]?
+    known ? known.concat(edits) : (written[uri] = edits)
+  end
+
+  # The path of the module *old* on each line that names it: its header and the imports of it.
+  def self.mentions(text : String, old : String, named : String) : Array(String)
+    edits = [] of String
+    text.lines.each_with_index do |raw, index|
+      line = index == 0 ? raw.lchop('\uFEFF') : raw
+      stripped = line.lstrip
+      keyword = ["module ", "pub import ", "import "].find { |word| stripped.starts_with?(word) }
+      next if keyword.nil?
+      rest = stripped[keyword.bytesize, stripped.bytesize - keyword.bytesize]
+      next unless rest == old || rest.starts_with?("#{old}::")
+      from = WireText.length(line[0, line.bytesize - stripped.bytesize]) + keyword.bytesize
+      edits << Wire.edit(Wire.range(index, from, index, from + old.bytesize), named)
+    end
+    edits
+  end
+
+  # `Geo::B` for the module `geo/b` where the code spells it.
+  def self.qualified(text : String, file : String, old : String, named : String) : Array(String)
+    edits = [] of String
+    parts = old.split('/').map { |part| MacroStrings.camelcase(part) }
+    spelled = parts.join("::")
+    return edits unless text.includes?(spelled)
+    tree = Syntax.of(text, file)
+    return edits if tree.nil?
+    paths = ModulePaths.new(parts)
+    tree.accept(paths)
+    written = named.split('/').map { |part| MacroStrings.camelcase(part) }.join("::")
+    lines = text.lines
+    seen = Set(String).new
+    paths.found.each do |place|
+      line = lines[place[0] - 1]? || next
+      line = line.lchop('\uFEFF') if place[0] == 1
+      at = WireText.byte_of(line, place[1])
+      column = place[1]
+      if line.byte_index("::#{spelled}", at) == at
+        column += 2
+      elsif line.byte_index(spelled, at) != at
+        next
+      end
+      edits << Wire.edit(Wire.span(line, place[0], column, spelled.size), written) if seen.add("#{place[0]}:#{column}")
+    end
+    edits
+  end
+end
+
+# What the lexer reads a new name as.
+pub class LexedName
+  getter keyword : Bool
+
+  def initialize(@keyword : Bool)
+  end
+end
+
+# The paths that start with the names *parts*, by line and column.
+class ModulePaths < Visitor
+  getter found : Array(Tuple(Int32, Int32)) = [] of Tuple(Int32, Int32)
+
+  def initialize(@parts : Array(String))
+  end
+
+  def visit(node : Path) : Bool
+    if (place = node.location) && node.names.size >= @parts.size && node.names[0, @parts.size] == @parts
+      @found << {place.line_number, place.column_number}
+    end
+    true
+  end
+end
+
+# The `import` lines of a file in one order: a line for a module, sorted, with its names sorted.
+pub class ImportBlock
+  # The edit that puts them so, or nil: when they are, and when a line of the block says more than an import, which the
+  # edit would lose.
+  def self.edit(text : String, lines : Array(String)) : String?
+    first = -1
+    last = -1
+    modules = [] of String
+    whole = Set(String).new
+    names = Hash(String, Array(String)).new
+    lines.each_with_index do |raw, index|
+      line = raw.strip
+      if line.starts_with?("import ")
+        first = index if first < 0
+        last = index
+        rest = line[7, line.bytesize - 7]
+        if brace = rest.index("::{")
+          path = rest[0, brace]
+          return nil unless rest.ends_with?("}") && ImportBlock.module_path?(path)
+          listed = names[path]? || [] of String
+          listed.concat(rest[brace + 3, rest.bytesize - brace - 4].split(',').map { |name| name.strip })
+          names[path] = listed
+        else
+          path = rest.ends_with?("::*") ? rest[0, rest.bytesize - 3] : rest
+          return nil unless ImportBlock.module_path?(path)
+          whole.add(path) if path.bytesize < rest.bytesize
+        end
+        modules << path
+      elsif first >= 0 && !line.empty?
+        break
+      end
+    end
+    return nil if first < 0
+    ending = WireText.ending(text)
+    written = modules.uniq.sorted.map do |path|
+      listed = names[path]?
+      whole.includes?(path) ? "import #{path}::*" : listed ? "import #{path}::{#{listed.uniq.sorted.join(", ")}}" : "import #{path}"
+    end
+    ordered = written.join(ending)
+    return nil if lines[first, last - first + 1].join(ending) == ordered
+    Wire.edit(Wire.range(first, 0, last, WireText.length(lines[last])), ordered)
+  end
+
+  def self.module_path?(path : String) : Bool
+    !path.empty? && path.chars.all? { |char| WireText.name_char?(char) || char == '/' }
+  end
+end

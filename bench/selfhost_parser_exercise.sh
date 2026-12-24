@@ -2603,6 +2603,9 @@ run_proof_in "mutation 91: a suffix rescue loses its value" "$PARSER" \
 run_proof_in "mutation 92: a wrapping sign before an operand is refused" "$PARSER" \
   "TokenKind::OP_TILDE, TokenKind::OP_AMP_PLUS, TokenKind::OP_AMP_MINUS" \
   "TokenKind::OP_TILDE, TokenKind::OP_AMP_PLUS"
+run_proof_in "mutation 93: an index after a dot is refused" "$PARSER" \
+  "        next if @token.type == TokenKind::OP_LSQUARE" \
+  "        next if false"
 prove_mutation "mutation 77: a heredoc inside an interpolation is taken" "$PARSER" \
   '      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation' \
   '      nil' -- refusal_text_hold || status=1

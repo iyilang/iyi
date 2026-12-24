@@ -1058,6 +1058,8 @@ pub class Parser < Lexer
           next_token
           next
         end
+        # Hosted parser.cr 1189: `a.[0]` is `a[0]`.
+        next if @token.type == TokenKind::OP_LSQUARE
         if iyi? && @token.type == TokenKind::IDENT && (@token.value == "or" || @token.value == "or_panic")
           res = parse_iyi_recover(res).at(location)
           next

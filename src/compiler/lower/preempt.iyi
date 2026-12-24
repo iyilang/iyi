@@ -278,16 +278,16 @@ def checks_named?(low : Lowerer) : Bool
   !m.get_global?(flag).nil? && !m.get_function?("*" + flag).nil?
 end
 
-# The first half of hosted `PreemptChecks.mark_recursion` (preempt_checks.cr:163-213): every checking function (*names*)
+# The first half of hosted `PreemptChecks.mark_recursion` (preempt_checks.cr:163-213): every checking function (*checking*)
 # on a cycle of direct calls among them.
-pub def recursive_functions(m : Module, names : Array(String)) : Array(Function)
+pub def recursive_functions(m : Module, checking : Array(Function)) : Array(Function)
   found = [] of Function
-  return found if names.empty?
-  ids = Hash(String, Int32).new
-  names.each { |name| ids[name] = ids.size unless ids.has_key?(name) }
+  return found if checking.empty?
+  ids = Hash(Function, Int32).new
+  checking.each { |fn| ids[fn] = ids.size unless ids.has_key?(fn) }
   bodies = [] of {Function, Int32}
   m.functions.each do |fn|
-    if id = ids[fn.name]?
+    if id = ids[fn]?
       bodies << {fn, id} unless fn.blocks.empty?
     end
   end
@@ -299,7 +299,7 @@ pub def recursive_functions(m : Module, names : Array(String)) : Array(Function)
         next unless i.op == Op::Call || i.op == Op::Invoke
         callee = i.args[0]
         next unless callee.is_a?(Function)
-        if target = ids[callee.as(Function).name]?
+        if target = ids[callee.as(Function)]?
           calls[pair[1]] << target
         end
       end

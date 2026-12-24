@@ -484,7 +484,7 @@ pub class Lowerer
   # that checks (preempt.iyi `preempt_fun`); nil while none has.
   property preempt_flag : String? = nil
   # Hosted Program#iyi_preempt_funs (program.cr:747-751): the functions whose loops check, for `recursive_functions`.
-  property preempt_funs : Array(String) = [] of String
+  getter preempt_funs : Array(Function) = [] of Function
   # The functions whose loops have their checks (preempt.iyi `check_loops`), and the anchor those start from where the
   # function has one for all of them.
   getter checked_loops : Hash(Function, Bool) = Hash(Function, Bool).new

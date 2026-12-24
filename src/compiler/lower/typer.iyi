@@ -37,7 +37,12 @@ import compiler/types/rendering::{TypeRenderer}
 # The kind is "int", "float", "char", "bool", "symbol", or "" for anything else.
 pub def primitive_kind(type : Type) : String
   return "" unless type.is_a?(NonGenericClassType)
-  name = type.full_name
+  known = type.primitive_kind
+  return known unless known.nil?
+  type.primitive_kind = named_kind(type.full_name)
+end
+
+private def named_kind(name : String) : String
   # The longest of the names below has seven bytes; most classes asked about are none of them.
   return "" if name.bytesize > 7
   if name == "Int8" || name == "UInt8" || name == "Int16" || name == "UInt16" || name == "Int32" || name == "UInt32" || name == "Int64" || name == "UInt64" || name == "Int128" || name == "UInt128"

@@ -516,7 +516,7 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   # Hosted fun.cr:489-492: a function that checks at its back-edges, for the recursion pass (preempt.iyi
   # `recursive_functions`). Asking for the slow half names the word, as the hosted call does here.
   if low.current_context.iyi_preempt && !preempt_fun(low).nil?
-    low.preempt_funs << fn.name
+    low.preempt_funs << fn
   end
 
   facts = if source = closure_source
@@ -563,7 +563,11 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   else
     allocate_closure(low, own)
   end
-  assigned = collect_assigned_vars(target.body, low.analysed)
+  params = target.args.map { |arg| arg.name }
+  if block_arg = target.block_arg
+    params << block_arg.name
+  end
+  assigned = collect_assigned_vars(target.body, low.analysed, params)
   i = 0
   while i < target.args.size
     arg = target.args[i]
@@ -758,10 +762,15 @@ end
 # Arguments assigned or addressed need a local slot: pointerof can mutate the
 # value through the returned pointer, just as the hosted assigned_to? does.
 private class AssignedVarCollector < Visitor
-  getter names : Set(String)
+  getter names : Array(String)
 
-  def initialize(@analysed : MainVisitor)
-    @names = Set(String).new
+  def initialize(@analysed : MainVisitor, @params : Array(String))
+    @names = [] of String
+  end
+
+  private def note(name : String) : Nil
+    @names << name if @params.includes?(name) && !@names.includes?(name)
+    nil
   end
 
   def visit_any(node : ASTNode) : Bool
@@ -779,18 +788,18 @@ private class AssignedVarCollector < Visitor
     if node.is_a?(Assign)
       t = node.as(Assign).target
       if t.is_a?(Var)
-        @names.add(t.as(Var).name)
+        note(t.as(Var).name)
       end
     elsif node.is_a?(PointerOf)
       t = node.as(PointerOf).exp
-      @names.add(t.as(Var).name) if t.is_a?(Var)
+      note(t.as(Var).name) if t.is_a?(Var)
     elsif node.is_a?(Asm)
       # An asm output is stored through a pointerof of its expression (lower/asm.iyi), so an output that names an
       # argument needs its slot too: the hosted visit(Asm) makes that pointerof (main_visitor.cr:3633-3635).
       if operands = node.as(Asm).outputs
         operands.each do |operand|
           target = operand.exp
-          @names.add(target.as(Var).name) if target.is_a?(Var)
+          note(target.as(Var).name) if target.is_a?(Var)
         end
       end
     end
@@ -798,9 +807,10 @@ private class AssignedVarCollector < Visitor
   end
 end
 
-private def collect_assigned_vars(body : ASTNode, analysed : MainVisitor) : Set(String)
-  collector = AssignedVarCollector.new(analysed)
-  body.accept(collector)
+# The ones of *params* that the body assigns or takes the address of.
+private def collect_assigned_vars(body : ASTNode, analysed : MainVisitor, params : Array(String)) : Array(String)
+  collector = AssignedVarCollector.new(analysed, params)
+  body.accept(collector) unless params.empty?
   collector.names
 end
 

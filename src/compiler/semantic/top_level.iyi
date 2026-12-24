@@ -118,6 +118,8 @@ pub abstract class Type
   property annotations : Hash(AnnotationType, Array(Annotation))? = nil
   property share_trusted : Bool = false
   property share_owns : Bool = false
+  # What the lowering found the class to be by its name (lower/typer.iyi `primitive_kind`).
+  property primitive_kind : String? = nil
 
   def add_annotation(annotation_type : AnnotationType, value : Annotation) : Nil
     annotations = @annotations

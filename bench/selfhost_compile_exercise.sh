@@ -1957,7 +1957,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped generic_members "$REPO/bench/fixtures/compile_generic_members" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_members.txt")" = "$(printf 'wide Array(Int32)\nwide Array(Int32)\nwide Array(Int32 | String)\nof Char\nwide Array(Int32)\nwide Array(Int32)\nwide Array(Int32 | String)\nwide Nil\nany Array(Char)\nitems Array(Int32)\nitems Array(Int32)\nitems Array(Int32 | String)\nitems Char\nany Int32\nitems Array(Int32)\nitems Array(Int32)\nitems Array(Int32 | String)\nany Array(Char)\nwide Tuple(Array(Int32))\nwide Tuple(Array(Int32), Array(Int32 | String) | Array(Int32))\nwide Tuple(Array(Int32 | String) | Array(Int32))\nany Tuple(Array(Int32), Char)\nwide Array(Int32)\nwide Array(Int32)\nany Array(Char)\nnested Array(Array(Int32))\nnested Array(Array(Int32 | String))\nany Array(Array(Char))\nnested Nil\ntable Hash(Int32, Int32)\ntable Hash(Int32 | String, Int32)\nany Hash(Int32, Char)\ntable Int32\npets Array(Dog)\nany Array(Animal)\nany Array(Animal)\nbarks Array(Barks)\nbarks Nil\nanimals DogCrate\nanimals Crate(Animal)\nwide Array(Int32)\nitems Array(Int32)\nitems Array(Int32)\nwide Array(Int32 | String)\nitems Array(Int32 | String)\nitems Array(Int32 | String)\nany Char\nitems Char\nany Char\nwide Nil\nany Nil\nany Nil')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_members.txt")" = "$(printf 'wide Array(Int32)\nwide Array(Int32)\nwide Array(Int32 | String)\nof Char\nwide Array(Int32)\nwide Array(Int32)\nwide Array(Int32 | String)\nwide Nil\nany Array(Char)\nitems Array(Int32)\nitems Array(Int32)\nitems Array(Int32 | String)\nitems Char\nany Int32\nitems Array(Int32)\nitems Array(Int32)\nitems Array(Int32 | String)\nany Array(Char)\nwide Tuple(Array(Int32))\nwide Tuple(Array(Int32), Array(Int32 | String) | Array(Int32))\nwide Tuple(Array(Int32 | String) | Array(Int32))\nany Tuple(Array(Int32), Char)\nwide Array(Int32)\nwide Array(Int32)\nany Array(Char)\nnested Array(Array(Int32))\nnested Array(Array(Int32 | String))\nany Array(Array(Char))\nnested Nil\ntable Hash(Int32, Int32)\ntable Hash(Int32 | String, Int32)\nany Hash(Int32, Char)\ntable Int32\npets Array(Dog)\nany Array(Animal)\nany Array(Animal)\nbarks Array(Barks)\nbarks Nil\nanimals DogCrate\nanimals Crate(Animal)\nwide Array(Int32)\nitems Array(Int32)\nitems Array(Int32)\nwide Array(Int32 | String)\nitems Array(Int32 | String)\nitems Array(Int32 | String)\nany Char\nitems Char\nany Char\nwide Nil\nany Nil\nany Nil\ngives String\ngives String\nno proc\nwide\ntakes an Int32\ntakes an Int32\nother\nproc\nitems')" ] \
    && generic_members_port; then
   echo "  compile_generic_members: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_members.txt" | tr '\n' ' '))"
 else
@@ -5702,8 +5702,20 @@ mutate_compiler_source "a tuple and a proc are a Struct" \
   -- check_port_fn restriction_kinds_port
 mutate_compiler_source "a union given to a generic is restricted as a whole" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    if arg.is_a?(UnionType) && arg != allowed && written.is_a?(Generic)' \
-  '    if arg.is_a?(UnionType) && arg == allowed && written.is_a?(Generic)' \
+  '    if arg.is_a?(UnionType) && arg != allowed && (written.is_a?(Generic) || written.is_a?(ProcNotation))' \
+  '    if arg.is_a?(UnionType) && arg == allowed && (written.is_a?(Generic) || written.is_a?(ProcNotation))' \
+  -- check_port_fn generic_members_port
+mutate_compiler_source "a written proc type takes no union that holds a proc" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    if notation && arg_type.is_a?(UnionType)
+      pieces' \
+  '    if notation && arg_type.is_a?(UnionType) && node.to_s.empty?
+      pieces' \
+  -- check_port_fn generic_members_port
+mutate_compiler_source "a written proc type is no restriction to compare through an alias" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    first.to_s == second.to_s' \
+  '    raise "no such comparison"' \
   -- check_port_fn generic_members_port
 mutate_compiler_source "a union written inside a generic is the class its members come from" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \

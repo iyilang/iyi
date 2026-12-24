@@ -554,6 +554,20 @@ pub class ArgRestriction
     if arg_type.is_a?(UnionMetaclassType)
       return ArgRestriction.restrict_union_metaclass(ts, scope, node, arg_type.as(UnionMetaclassType), owner, free, bound, self_type)
     end
+    # A written proc type takes the procs among a union's members (hosted UnionType#restrict(ProcNotation)).
+    notation = node.as?(ProcNotation)
+    if notation && arg_type.is_a?(UnionType)
+      pieces = [] of Type
+      arg_type.union_types.each do |member|
+        met = ArgRestriction.restrict_argument(ts, scope, notation.as(ASTNode), member, owner, free, bound, self_type)
+        return met if met.error && member.is_a?(ProcInstanceType)
+        if piece = met.type
+          pieces << piece
+        end
+      end
+      joined = TypeIntersect.union_or_nil(ts.program, pieces)
+      return joined.nil? ? RestrictResult.no_match : RestrictResult.matched(joined.as(Type))
+    end
     if node.is_a?(Path)
       names = node.as(Path).names
       if names.size == 1 && FreeBindings.free?(names[0], free)
@@ -624,7 +638,7 @@ pub class ArgRestriction
     i = 0
     while i < parts.size
       met = ArgRestriction.restrict_argument(ts, scope, parts[i], types[i], owner, free, bound, self_type)
-      return nil if met.error || met.type.nil?
+      return nil if met.error || met.type != types[i]
       i += 1
     end
     RestrictResult.matched(arg_type)
@@ -782,7 +796,7 @@ pub class ArgRestriction
   # they left joined (hosted UnionType#restrict_type_or_fun_or_generic, restrictions.cr 1143-1148), so
   # `Array(Int32 | String)` takes the whole of `Array(Int32) | Array(Int32 | String)`.
   def self.restrict_named(ts : TypeSystem, scope : ModuleType, written : ASTNode?, arg : Type, allowed : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
-    if arg.is_a?(UnionType) && arg != allowed && written.is_a?(Generic)
+    if arg.is_a?(UnionType) && arg != allowed && (written.is_a?(Generic) || written.is_a?(ProcNotation))
       pieces = [] of Type
       arg.union_types.each do |member|
         attempt = ArgRestriction.restrict_named(ts, scope, written, member, allowed, owner, free, bound, self_type)
@@ -1261,6 +1275,17 @@ pub class FreeBindings
       # `H.class` binds H to the metaclass argument's instance (`algorithm : H.class` given SHA384).
       return true unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
       return FreeBindings.bind(node.as(Metaclass).name, TypeQueries.instance_type(arg_type), free, bound, ts, scope)
+    end
+    if node.is_a?(ProcNotation) && arg_type.is_a?(UnionType)
+      # The first of a union's procs that the notation takes fixes the variables, as for a generic below.
+      arg_type.union_types.each do |member|
+        next unless member.is_a?(ProcInstanceType) && member.arg_types.size == (node.inputs || [] of ASTNode).size
+        trial = bound.dup
+        next unless FreeBindings.bind(node.as(ASTNode), member, free, trial, ts, scope)
+        trial.each { |name, type| bound[name] = type }
+        break
+      end
+      return true
     end
     if node.is_a?(ProcNotation) && arg_type.is_a?(ProcInstanceType)
       # Hosted ProcInstanceType#restrict(ProcNotation): each input against its argument type, and the output

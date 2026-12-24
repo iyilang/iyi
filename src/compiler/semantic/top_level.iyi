@@ -1950,7 +1950,8 @@ pub class DeclarationOrder
       return first.as(NumberLiteral) == second.as(NumberLiteral)
     end
     return false if first.is_a?(NumberLiteral) || second.is_a?(NumberLiteral)
-    raise "a restriction compared through an alias in a shape this dispatch does not port yet is refused"
+    # A written proc type or a splat equals only what is written the same.
+    first.to_s == second.to_s
   end
 
   def self.restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?) : Bool

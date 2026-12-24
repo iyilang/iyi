@@ -1230,7 +1230,8 @@ pub class Compiler
       return target.is_a?(Path) || target.is_a?(ClassVar)
     end
     if exp.is_a?(TypeDeclaration)
-      return exp.as(TypeDeclaration).var.is_a?(ClassVar) && !exp.as(TypeDeclaration).value.nil?
+      declared = exp.as(TypeDeclaration)
+      return (declared.var.is_a?(ClassVar) || declared.var.is_a?(Path)) && !declared.value.nil?
     end
     exp.is_a?(Call) && exp.as(Call).expanded.nil? && exp.as(Call).name != "derive"
   end

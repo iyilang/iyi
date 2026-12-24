@@ -11856,45 +11856,53 @@ pub class TopLevelVisitor < Visitor
     if node.target.is_a?(InstanceVar) && @in_expression > 1
       raise_at(node, "can't use instance variables at the top level")
     end
-    if node.target.is_a?(Path)
-      path = node.target.as(Path)
-      scope = lookup_type_def_scope(node, path)
-      name = path.names.last
-      unsafe_reach_site(@pending_annotations, path.names.last)
-      existing = scope.lookup_type(name)
-      if existing
-        raise_at(path, "already initialized constant #{existing.to_s}")
-      end
-
-      const = Const.new(@program, scope, name, node.value)
-      const.safe_reach = reach_claim(@pending_annotations)
-      @program.const_initializers << const
-      if loc = node.location
-        const.add_location(loc)
-      end
-      if vis = node.visibility
-        const.visibility = vis
-      end
-      record_export(scope, name, node.visibility)
-      if iyi_unexported?(scope, node.visibility)
-        const.visibility = Visibility::Private
-      end
-      scope.add_type(name, const)
-    end
+    declare_constant(node, node.target.as(Path), node.value, @pending_annotations) if node.target.is_a?(Path)
     false
   end
 
+  # Hosted type_assign(Path) (top_level_visitor.cr 2558-2610): the constant `NAME = value` or `NAME : Type = value`
+  # declares.
+  private def declare_constant(node : ASTNode, path : Path, value : ASTNode, annotations : Array(Annotation), declared_type : ASTNode? = nil) : Nil
+    scope = lookup_type_def_scope(node, path)
+    name = path.names.last
+    unsafe_reach_site(annotations, name)
+    existing = scope.lookup_type(name)
+    if existing
+      raise_at(path, "already initialized constant #{existing.to_s}")
+    end
+
+    const = Const.new(@program, scope, name, value)
+    const.declared_type = declared_type
+    const.safe_reach = reach_claim(annotations)
+    @program.const_initializers << const
+    if loc = node.location
+      const.add_location(loc)
+    end
+    if vis = node.visibility
+      const.visibility = vis
+    end
+    record_export(scope, name, node.visibility)
+    if iyi_unexported?(scope, node.visibility)
+      const.visibility = Visibility::Private
+    end
+    scope.add_type(name, const)
+    nil
+  end
+
   def visit(node : TypeDeclaration) : Bool
-    check_pending_annotations if node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar)
+    check_pending_annotations(!node.var.is_a?(Path)) if node.var.is_a?(InstanceVar) || node.var.is_a?(ClassVar) || node.var.is_a?(Path)
     # iyi: the annotations written before this declaration (hosted process_annotations): a
     # class variable takes @[ThreadLocal] from them, and each declaration consumes them.
     annotations = @pending_annotations
     @pending_annotations = [] of Annotation
     # Hosted visit(TypeDeclaration) (2730-2743): the value is read here, for its macro calls, unless it is a constant's.
     declare_local(node.var)
-    if (value = node.value) && !node.var.is_a?(Path)
-      accept_nested(value)
+    value = node.value
+    if (path = node.var).is_a?(Path) && value
+      declare_constant(node, path.as(Path), value, annotations, node.declared_type)
+      return false
     end
+    accept_nested(value) if value
     if node.var.is_a?(InstanceVar)
       if @current_type.is_a?(SemanticProgram)
         raise("can only declare instance variables of a non-generic class, not a main (<Program>)")

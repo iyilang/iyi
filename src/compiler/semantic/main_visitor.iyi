@@ -4545,11 +4545,7 @@ pub class MainVisitor < TypeNodeHost
     # are numbered there.
     # The Path is bound to the value (bind_const_target).
     if node.target.is_a?(Path)
-      target = node.target.as(Path)
-      @program.const_targets[node.value.object_id] = target
-      if bound = @program.const_value_types[node.value.object_id]?
-        set_type(target, bound)
-      end
+      bind_const_path(node.target.as(Path), node.value)
       set_type(node, @program.nil_type)
       return false
     end
@@ -5255,6 +5251,13 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     val = node.value
+    # Hosted visit(TypeDeclaration) of a constant (main_visitor.cr 522-523): its value is typed, and held to the written
+    # type, where a read first types it (type_const_value).
+    if (path = node.var).is_a?(Path) && val
+      bind_const_path(path.as(Path), val)
+      set_type(node, @program.nil_type)
+      return false
+    end
     if node.var.is_a?(InstanceVar) && @current_def.nil? && @scope.nil? &&
        (@current_type.is_a?(GenericClassType) || @current_type.is_a?(GenericModuleType))
       val = nil
@@ -5320,9 +5323,6 @@ pub class MainVisitor < TypeNodeHost
         end
         # Hosted type_assign: the fresh MetaVar's type is the value's (bindings.cr raise_frozen_type).
         return refuse(node.var, "type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}") if node.var.is_a?(Var)
-        if node.var.is_a?(Path)
-          return refuse(node.declared_type, "constant #{node.var} type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}")
-        end
         if node.var.is_a?(ClassVar)
           return refuse(node, class_var_mismatch(val, node.var.as(ClassVar).name, class_var_home(@scope || @current_type), decl_type, val_type, node.var))
         end
@@ -5663,6 +5663,7 @@ pub class MainVisitor < TypeNodeHost
         inner.splice_const_value(c)
         late_notes = LateInstances.notes
         c.value.accept(inner)
+        inner.check_const_type(c)
         c.typing = false
         LateInstances.keep_noted_const(c.object_id) if LateInstances.notes > late_notes
         # Hosted main_visitor.cr:242: a constant joins the program's initializers when a read first types its value.
@@ -5692,6 +5693,37 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, t)
     end
     false
+  end
+
+  # Hosted visit(Path) (main_visitor.cr 220-230): the value of `NAME : Type = value` is held to the type, a number literal
+  # taking it where it fits. A symbol stays one there.
+  def check_const_type(const : Const) : Nil
+    written = const.declared_type
+    return nil if written.nil?
+    val_type = type_of?(const.value)
+    found = @program.lookup_type_node?(written, @current_type)
+    return nil if val_type.nil? || found.nil?
+    declared = @program.remove_alias(found)
+    return nil if val_type.subtype_of?(declared)
+    if cast = autocast_number_literal(const.value, declared)
+      set_type(const.value, cast)
+      if kind = literal_kind_of(cast)
+        const.value.as(NumberLiteral).kind = kind
+      end
+      return nil
+    end
+    return nil if TypeRestrictions.matches_restriction?(@program, val_type, declared)
+    refuse(written, "constant #{const.to_s} type must be #{shown_name(declared)}, not #{shown_name(val_type)}")
+    nil
+  end
+
+  # The Path of a constant's declaration and the value it is bound to, whichever is typed first (bind_const_target).
+  private def bind_const_path(target : Path, value : ASTNode) : Nil
+    @program.const_targets[value.object_id] = target
+    if bound = @program.const_value_types[value.object_id]?
+      set_type(target, bound)
+    end
+    nil
   end
 
   # Hosted `target.bind_to value` (type_assign(Path), main_visitor.cr:1114): the Path the constant is assigned

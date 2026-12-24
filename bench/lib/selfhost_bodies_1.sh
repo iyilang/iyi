@@ -319,12 +319,10 @@ body_prove prove_mutation "a constant initializer uses its declaring scope" "$MA
 # constant first types it), so the later Path branch, which once typed it, is never reached. The mutant types the
 # assignment as its value instead of Nil; the value is not typed yet there, so the assignment loses its type.
 body_prove prove_mutation "a constant assignment has type Nil" "$MAIN_VISITOR" \
-  "        set_type(target, bound)
-      end
+  "      bind_const_path(node.target.as(Path), node.value)
       set_type(node, @program.nil_type)" \
-  "        set_type(target, bound)
-      end
-      set_type(node, bound) if bound" -- const_owner_at_expected || status=1
+  "      bind_const_path(node.target.as(Path), node.value)
+      set_type(node, @program.int32_type)" -- const_owner_at_expected || status=1
 # This fixture is separate from the floored corpus so the existing floor file
 # stays unchanged. Its impossible else branch leaves the final read untyped.
 dead_return_tail_at_expected() {

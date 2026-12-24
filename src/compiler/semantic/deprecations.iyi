@@ -8,7 +8,7 @@ import compiler/macros/trace::{MacroTrace}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{AliasType, Deprecated, MetaclassType, ModuleType, PortWarnings, SemanticProgram, Type}
 import compiler/types/types::{GenericInstanceType}
-import compiler/syntax/ast::{Annotation, AnnotationDef, Assign, ASTNode, Call, ClassDef, Def, If, Macro, Path, TypeOf, Var}
+import compiler/syntax/ast::{Annotation, AnnotationDef, Assign, ASTNode, Call, ClassDef, Def, If, Macro, Path, TypeDeclaration, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 
 pub class DeprecationCheck < Visitor
@@ -90,6 +90,15 @@ pub class DeprecationCheck < Visitor
   def visit(node : Assign) : Bool
     return true unless node.target.is_a?(Path)
     node.value.accept(self)
+    false
+  end
+
+  def visit(node : TypeDeclaration) : Bool
+    return true unless node.var.is_a?(Path)
+    node.declared_type.accept(self)
+    if value = node.value
+      value.accept(self)
+    end
     false
   end
 

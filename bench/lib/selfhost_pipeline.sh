@@ -8013,7 +8013,7 @@ if [ "$macro_local_baseline" -eq 1 ]; then
     -- macro_local_run_mutation pipeline_macro_local_declared || status=1
   prove_declared "a top-level typed declaration declares no local" "$TOP_LEVEL_SRC" \
     '    declare_local(node.var)
-    if (value = node.value) && !node.var.is_a?(Path)' '    if (value = node.value) && !node.var.is_a?(Path)' \
+    value = node.value' '    value = node.value' \
     -- macro_local_run_mutation pipeline_macro_local_declared || status=1
   prove_declared "a top-level multiple assignment declares no local" "$TOP_LEVEL_SRC" \
     '    node.targets.each { |target| declare_local(target) }' '    nil' \

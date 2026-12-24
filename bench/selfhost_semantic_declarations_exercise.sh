@@ -1220,8 +1220,8 @@ prove_mutation "a lib fun's return type is dropped once the type system is insta
   -- check_lib_types_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a constant is never added to the program's constant list" "$MUT_SEM" \
-  "      @program.const_initializers << const" \
-  "      nil" \
+  "    @program.const_initializers << const" \
+  "    nil" \
   -- check_const_facts_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a class variable is declared without its owner" "$MUT_SEM" \

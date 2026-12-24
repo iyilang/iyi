@@ -144,6 +144,51 @@ prove_mutation "a second file is left out" "$REPO/src/compiler/loader.iyi" \
   -- asks "check hello.iyi err.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "doc takes a type's name for a module's" "$COMMAND/doc.iyi" \
+  '    return false if first.nil? || !first.ascii_uppercase?' '    return false if first != nil' \
+  -- asks "doc String" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "what a facade hands on is not in the pack" "$COMMAND/context.iyi" \
+  '        next if !edge.exported || seen.includes?(edge.module_name)' '        next if edge.exported' \
+  -- asks "the surface of a module" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a new requirement breaks nothing" "$COMMAND/release.iyi" \
+  'breaking = !@gone.empty? || !@asked.empty?' 'breaking = !@gone.empty?' \
+  -- asks "a release that asks more of an implementer" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "get counts nothing new" "$COMMAND/impact.iyi" \
+  '    @lines << "  and #{new_count} new" if new_count > 0' '    nil' \
+  -- asks "what a get changes in what the project uses" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an artifact with a changed source is used" "$REPO/src/compiler/artifact/shelf.iyi" \
+  'unless IyiMod.digest(File.read(source)) == summary.hashes.source' 'unless true' \
+  -- asks "an artifact that is not its module" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a program's object has no runtime" "$REPO/src/compiler/native/driver.iyi" \
+  '  object_bytes(merge_objects(objects[from, 2]))' '  object_bytes(merge_objects(objects[from, 1]))' \
+  -- asks "an object brings the runtime its program calls" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an arm of a macro's condition that did not run is not told" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      passed_over(ran ? mi.else : mi.then)' '      nil' \
+  -- asks "how often the lines of macros ran" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a tool that found something has failed" "$COMMAND/mcp.iyi" \
+  '    told(id, said, !answered?(name, said, ran.success?))' '    told(id, said, !ran.success?)' \
+  -- asks "the verbs as tools over a stream" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an error met by way of another def is told there" "$REPO/src/compiler/semantic/error_report.iyi" \
+  '      return refusals[i].origin if refusals[i].reason.object_id == message.object_id' '      return refusals[i] if refusals[i].reason.object_id == message.object_id' \
+  -- asks "an error several defs run into" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a dropped result inside a list is not told" "$REPO/src/compiler/semantic/deprecations.iyi" \
   '      discarded(expression) if index < last # discarded-statement' '      nil' \
   -- asks "check must.iyi" || status=1

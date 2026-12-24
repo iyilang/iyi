@@ -436,7 +436,8 @@ class GuessVisitor < Visitor
     @initialize_info = nil
     if node.name == "initialize" && !@class_method
       info = InitializeInfo.new
-      info.macro_def = node.macro_def
+      # The build that wrote an artifact checked the `initialize` it left the body of.
+      info.macro_def = node.macro_def || node.header_only
       info.definition = node
       @og.init_infos << info
       @initialize_info = info
@@ -2030,6 +2031,13 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
       end
       if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType) || og.owner.is_a?(GenericModuleType)
         declare_guessed(program, owners, og)
+      elsif !og.order.empty? && og.owner.module?
+        guessed = {} of String => Type
+        og.order.each do |name|
+          type = og.guesses[name].type
+          guessed[name] = nilable_ivar?(og, name) ? program.nilable_type(type) : type
+        end
+        program.module_guesses[og.owner.object_id] = guessed
       end
       declare_module_copies(program, owners, pending_by_owner, og) if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)
     end

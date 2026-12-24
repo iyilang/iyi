@@ -12,9 +12,12 @@ import compiler/loader::{IyiPath}
 import compiler/lower/proc::{relative_filename}
 import compiler/semantic/error_sites::{ErrorSites, raise_at, raise_at_place}
 import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/top_level::{MetaclassType, SemanticProgram, Type}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, SpawnVerdict}
-import compiler/syntax/ast::{AnnotationDef, ASTNode, Block, Call, Def, If, Macro, TypeOf}
+import compiler/syntax/ast::{AnnotationDef, ASTNode, Block, Call, Def, If, Macro, ProcLiteral, TypeOf}
 import compiler/syntax/visitor::{Visitor}
+import compiler/types/rendering::{TypeRenderer}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericModuleInstanceMetaclassType, TypeQueries}
 import std/file::{File}
 
 pub class SpawnNote
@@ -31,18 +34,39 @@ pub class SpawnNote
   end
 end
 
+# One spawn where it is written and where it runs, for the artifact of its module (hosted SpawnSite): *owner* is the def
+# it is written in as a reader names it, and *reason* why it stays in its spawner's unit, nil when it does not.
+pub class SpawnSite
+  getter call : Call
+  getter place : Location
+  getter owner : String
+  getter asked : Bool
+  getter reason : String?
+
+  def initialize(@call : Call, @place : Location, @owner : String, @asked : Bool, @reason : String?)
+  end
+end
+
 pub class SpawnNotes < Visitor
   @@notes : Array(SpawnNote) = [] of SpawnNote
 
   @visited : Set(UInt64) = Set(UInt64).new
   @met : Array(Call) = [] of Call
   @places : Array(Location) = [] of Location
+  @owners : Array(String) = [] of String
+  @current : Def? = nil
+  @@sites : Array(SpawnSite) = [] of SpawnSite
 
   def initialize(@visitor : MainVisitor, @analysis : SpawnAnalysis)
   end
 
   def self.all : Array(SpawnNote)
     @@notes
+  end
+
+  # Every spawn the last walk met, once for each instance of the def it is in.
+  def self.sites : Array(SpawnSite)
+    @@sites
   end
 
   # Refuses the first spawn or Share boundary hosted refuses, and keeps the notes *level* asks for: `none`, `fallback`,
@@ -55,6 +79,7 @@ pub class SpawnNotes < Visitor
     visitor.instance_var_initializer_lists.each_value do |entries|
       entries.each { |entry| entry.value.accept(walk) }
     end
+    @@sites = walk.sites
     walk.report(level, own, std, excluded) unless level == "none"
   end
 
@@ -86,6 +111,12 @@ pub class SpawnNotes < Visitor
   end
 
   def visit(node : Macro) : Bool
+    false
+  end
+
+  # A proc's body is its own def's, read where the proc is made.
+  def visit(node : ProcLiteral) : Bool
+    node.def.body.accept(self)
     false
   end
 
@@ -130,6 +161,7 @@ pub class SpawnNotes < Visitor
       if place
         @met << node
         @places << place
+        @owners << owner_label
       end
     end
     nil
@@ -138,7 +170,49 @@ pub class SpawnNotes < Visitor
   private def reach(target : Def) : Nil
     return if @visited.includes?(target.object_id)
     @visited.add(target.object_id)
+    outer = @current
+    @current = target
     target.body.accept(self)
+    @current = outer
+  end
+
+  # Hosted spawn_owner_label: the def being read as a reader names it, empty at a module's top level.
+  private def owner_label : String
+    current = @current
+    return "" if current.nil?
+    name = current.name.split(':').first
+    owner = instance_owner(current) || @visitor.program.def_owner(current)
+    return name if owner.nil? || owner.is_a?(SemanticProgram)
+    metaclass = owner.is_a?(MetaclassType) || owner.is_a?(GenericClassInstanceMetaclassType) || owner.is_a?(GenericModuleInstanceMetaclassType)
+    return "#{TypeRenderer.type_name(TypeQueries.instance_type(owner))}.#{name}" if metaclass
+    owner.module? ? "#{owner}.#{name}" : "#{TypeRenderer.type_name(owner)}##{name}"
+  end
+
+  # The type each def was typed for, by the def.
+  @instance_owners : Hash(UInt64, Type)? = nil
+
+  private def instance_owner(definition : Def) : Type?
+    owners = @instance_owners
+    if owners.nil?
+      owners = {} of UInt64 => Type
+      @visitor.typed_instances.each do |instance|
+        if owner = instance.self_type
+          owners[instance.definition.object_id] = owner
+        end
+      end
+      @instance_owners = owners
+    end
+    owners[definition.object_id]?
+  end
+
+  def sites : Array(SpawnSite)
+    found = [] of SpawnSite
+    @met.each_with_index do |call, at|
+      verdict = @analysis.verdicts[call]
+      parallel = verdict.target == SpawnTarget::Pooled || (verdict.target == SpawnTarget::AsWritten && verdict.placement.starts_with?("spawn(in: "))
+      found << SpawnSite.new(call, @places[at], @owners[at], verdict.placement != "spawn", parallel ? nil : reason(call, verdict))
+    end
+    found
   end
 
   # One note for each place and verdict: a def typed for two `T`s has its spawn placed twice, usually alike.
@@ -158,7 +232,7 @@ pub class SpawnNotes < Visitor
       key = "#{place} #{verdict.target} #{verdict.reason}"
       next if seen.includes?(key)
       seen.add(key)
-      note = SpawnNote.new(Location.new(file, place.line_number, place.column_number), sentence(call, verdict), !asked, verdict.target == SpawnTarget::Pooled, told_reason(call, verdict))
+      note = SpawnNote.new(Location.new(file, place.line_number, place.column_number), sentence(call, verdict), !asked, verdict.target == SpawnTarget::Pooled, reason(call, verdict))
       @@notes << note
       next unless reach && note.plain && note.parallel && (block = call.block)
       note.unsafe = reach.modules_of(block).join(", ")
@@ -187,15 +261,16 @@ pub class SpawnNotes < Visitor
       into = verdict.placement[10, verdict.placement.bytesize - 11]
       return "spawn runs in the Unit `#{into}`: `in:` asks for it, every capture is Share, and so is what it answers (SPEC.md III.4.18)"
     end
-    "spawn stays in its spawner's unit (SPEC.md III.4.18): #{told_reason(call, verdict)}"
+    "spawn stays in its spawner's unit (SPEC.md III.4.18): #{reason(call, verdict)}"
   end
 
-  # The reason, with the line of what it is about when that is not the spawn's.
-  private def told_reason(call : Call, verdict : SpawnVerdict) : String
+  private def reason(call : Call, verdict : SpawnVerdict) : String
+    # The line of what the reason is about, when that is not the spawn's; a macro's text has none a reader knows.
+    line = ""
     if (node = verdict.node) && (at = ErrorSites.place(node)) && (place = call.name_location || call.location)
-      return "line #{at.line_number}: #{verdict.reason}" if at.line_number != place.line_number
+      line = "line #{at.line_number}: " if at.line_number != place.line_number && place.macro_text.nil?
     end
-    verdict.reason
+    "#{line}#{verdict.reason}"
   end
 end
 

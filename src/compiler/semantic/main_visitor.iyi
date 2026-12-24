@@ -97,6 +97,15 @@ pub class Refusal
 
   def initialize(@reason : String, @file : String?, @line : Int32, @column : Int32, @def_name : String?, @node : ASTNode)
   end
+
+  # The refusal this one repeats, through every call that repeated it: where the program is wrong.
+  def origin : Refusal
+    met = self
+    while earlier = met.source
+      met = earlier
+    end
+    met
+  end
 end
 
 # One instantiation whose body typing started with every parameter typed: the
@@ -510,7 +519,7 @@ pub class ProbeCollect
   # (told_instance?). A refusal met after its probe's first is one hosted never reached: the next probe that calls the
   # instance is told it (MainVisitor#cached_instance).
   getter failed : Hash(String, Refusal) = Hash(String, Refusal).new
-  # The refusals (by object id) that are a probe's first.
+  # The refusals (by the object id of their origin) that are a probe's first.
   @told : Set(UInt64) = Set(UInt64).new
   # What the instances typed in this probe failed with, in order.
   @probe_failures : Array(Refusal) = [] of Refusal
@@ -541,10 +550,7 @@ pub class ProbeCollect
     return nil unless @first.nil?
     @first = refusal.reason
     @first_deferred = deferred
-    @told.add(refusal.object_id)
-    if source = refusal.source
-      @told.add(source.object_id)
-    end
+    @told.add(refusal.origin.object_id)
     nil
   end
 
@@ -555,7 +561,7 @@ pub class ProbeCollect
     @told_names << at unless at.nil?
     # The instance that wrote the name failed with it, and the probe tells it.
     if met = @probe_failures.find { |refusal| refusal.reason == missing }
-      @told.add(met.object_id)
+      @told.add(met.origin.object_id)
     else
       @missing = missing
     end
@@ -579,7 +585,7 @@ pub class ProbeCollect
   def told_instance?(key : String) : Bool
     return false if @failed.empty?
     if refusal = @failed[key]?
-      return @told.includes?(refusal.object_id)
+      return @told.includes?(refusal.origin.object_id)
     end
     false
   end
@@ -602,7 +608,7 @@ pub class ProbeCollect
     @failed[key] = refusal
     @probe_failures << refusal
     if refusal.reason == @missing
-      @told.add(refusal.object_id)
+      @told.add(refusal.origin.object_id)
       @missing = nil
     end
     nil
@@ -2215,6 +2221,7 @@ pub class MainVisitor < TypeNodeHost
   def replace_class_var(mod_type : ModuleType, name : String, mv : MetaTypeVar) : Nil
     if old = mod_type.class_vars[name]?
       mv.thread_local = old.thread_local
+      mv.location = old.location if mv.location.nil?
       mv.read = old.read
       mv.uninitialized = old.uninitialized
     end
@@ -10365,12 +10372,16 @@ pub class MainVisitor < TypeNodeHost
       if collect = @probe_collect
         if collect.live && @dead_depth == 0 && !collect.told_instance?(k)
           if said = collect.failed[k]?
+            around = calls_from(said, @def_instances[k]?, node)
+            # Told now, by this probe: hosted, which types the instance here for the first time, tells it inside these calls.
+            said.origin.call_frame = around if collect.first?
             if @speculation.depth == 0
               collect.note(said, LateInstances.defer?)
             else
               # What typing the instance again would record in the pass: the pass that settles raises it.
               again = Refusal.new(said.reason, said.file, said.line, said.column, said.def_name, node)
               again.source = said
+              again.call_frame = around
               @refusals << again
               @speculation.taint = @speculation.taint + 1
             end
@@ -10420,6 +10431,27 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     nil
+  end
+
+  # The calls that lead to what *instance* failed with, *said*, when the call *node* is what types it.
+  private def calls_from(said : Refusal, instance : DefInstance?, node : ASTNode) : CallFrame?
+    return said.call_frame if instance.nil?
+    within = [] of CallFrame
+    frame = said.call_frame
+    while met = frame
+      if met.definition.object_id == instance.definition.object_id
+        calls = CallFrame.new(@call_frame, node, met.definition, met.arguments)
+        i = within.size - 1
+        while i >= 0
+          calls = CallFrame.new(calls, within[i].site, within[i].definition, within[i].arguments)
+          i -= 1
+        end
+        return calls
+      end
+      within << met
+      frame = met.outer
+    end
+    said.call_frame
   end
 
   # Whether *node* calls an instance that failed in an earlier probe, which was told so, and declares no return type:
@@ -11484,6 +11516,12 @@ pub class MainVisitor < TypeNodeHost
       else
         return @program.nil_type
       end
+    end
+
+    # An artifact's declaration without its body answers what it declares.
+    if target_def.header_only
+      rt = target_def.return_type
+      return rt ? return_contract(rt, rec_type, target_def) : @program.nil_type
     end
 
     # A requirement supplies a return contract. Keep its absent implementation out

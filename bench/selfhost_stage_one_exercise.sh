@@ -61,12 +61,10 @@ show_failure() {
   return 1
 }
 
-# The target stage one builds for on this host, and another one it must refuse.
+# The target stage one builds for on this host.
 NATIVE_TARGET=aarch64-apple-darwin
-OTHER_TARGET=x86_64-unknown-linux-gnu
 if [ "$HOST_ID" = linux-x86_64 ]; then
   NATIVE_TARGET=x86_64-unknown-linux-gnu
-  OTHER_TARGET=aarch64-apple-darwin
 fi
 if [ "$HOST_ID" = windows-x86_64 ]; then
   NATIVE_TARGET=x86_64-pc-windows-msvc
@@ -484,15 +482,13 @@ check_unsupported_options() {
   local failed=0
   refuse_build --crystal --crystal || failed=1
   refuse_build --prelude --prelude prelude || failed=1
-  refuse_build --prelude --prelude other || failed=1
-  refuse_build --target --target "$OTHER_TARGET" || failed=1
-  # Another Windows triple is not this host's target: the code generator has a description for the MSVC
-  # environment and no other.
-  if [ "$HOST_OS" = windows ]; then refuse_build --target --target x86_64-pc-windows-gnu || failed=1; fi
-  refuse_build --cross-compile --cross-compile || failed=1
+  refuse_build "can't find file 'other'" --prelude other || failed=1
+  # The code generator has a description for the MSVC environment and no other Windows triple.
+  refuse_build x86_64-pc-windows-gnu --target x86_64-pc-windows-gnu || failed=1
+  refuse_build aarch64-unknown-linux-gnu --target aarch64-unknown-linux-gnu || failed=1
+  refuse_build "Invalid target triple: zz" --target zz || failed=1
   refuse_build --emit --emit llvm-ir || failed=1
   refuse_build --emit --emit llvm-bc || failed=1
-  refuse_build --emit --emit obj || failed=1
   refuse_build --emit --emit asm || failed=1
   refuse_build --ll --ll || failed=1
   local flag flag_file
@@ -511,24 +507,23 @@ check_unsupported_options() {
     fi
   done
   refuse_build --mattr --mattr +test || failed=1
+  local needed=sse2
+  [ "$HOST_OS" = darwin ] && needed=neon
+  refuse_build "--mattr -$needed" --mattr "+aes,-$needed" || failed=1
   refuse_build --mcmodel --mcmodel large || failed=1
-  refuse_build --link-flags --link-flags -ltest || failed=1
+  # On Linux a C compiler driver takes the flags, once they are a shell's words.
+  local link_flags=-ltest
+  [ "$HOST_OS" = linux ] && link_flags='-L"'
+  refuse_build --link-flags --link-flags "$link_flags" || failed=1
   # darwin cannot link libSystem statically; an x86_64 Linux executable is static whether asked or not
   # (check_accepted_options builds with --static there).
   if [ "$HOST_OS" = darwin ]; then refuse_build --static --static || failed=1; fi
   refuse_build --iyi-keep --iyi-keep Test || failed=1
-  refuse_build --emit-bind --emit-bind "$WORK/bind" || failed=1
-  refuse_build --emit-iyimod --emit-iyimod "$WORK/mods-out" || failed=1
   refuse_build --use-iyimod --use-iyimod "$WORK/mods-in" || failed=1
   printf 'puts 1\n' >"$WORK/foreign.cr"
   invoke_stage1 build -o "$WORK/out/refused" "$WORK/foreign.cr"
   [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq 'foreign.cr' "$WORK/stderr" ||
     { show_failure '.cr boundary'; failed=1; }
-  mkdir -p "$WORK/workspace/mods"
-  printf 'puts 1\n' >"$WORK/workspace/main.iyi"
-  invoke_stage1 build -o "$WORK/out/refused" "$WORK/workspace/main.iyi"
-  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq 'workspace mods' "$WORK/stderr" ||
-    { show_failure 'workspace mods'; failed=1; }
   [ "$failed" -eq 0 ]
 }
 
@@ -594,6 +589,38 @@ check_accepted_options() {
     { show_failure "empty-prelude fixture exited $RC"; return 1; }
   execute_native "$WORK/out/empty$EXE" && [ "$NATIVE_RC" -eq "$expected_rc" ] &&
     cmp -s "$WORK/empty.expected" "$WORK/native.stdout"
+}
+
+# A program for each of the three targets, from this host. The one for this host is the program a build without --target
+# writes, byte for byte; the others are files of their target's format, and the object of each is one too. That
+# another host writes the same bytes for a target takes two hosts, and is not asked here.
+check_targets() {
+  local triple exe obj magic
+  mkdir -p "$WORK/targets/own" "$WORK/targets/named" || return 1
+  invoke_stage1 build -o "$WORK/targets/own/probe$EXE" "$WORK/probe.iyi"
+  [ "$RC" -eq 0 ] || { show_failure "the probe did not build"; return 1; }
+  for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+    exe="" obj=.o
+    case "$triple" in
+      aarch64-apple-darwin) magic=cffaedfe ;;
+      x86_64-pc-windows-msvc) magic=4d5a exe=.exe obj=.obj ;;
+      *) magic=7f454c46 ;;
+    esac
+    invoke_stage1 build --target "$triple" -o "$WORK/targets/named/probe$exe" "$WORK/probe.iyi"
+    [ "$RC" -eq 0 ] && [ ! -s "$WORK/stderr" ] && has_magic "$WORK/targets/named/probe$exe" "$magic" ||
+      { show_failure "the program for $triple (exit $RC)"; return 1; }
+    if [ "$triple" = "$NATIVE_TARGET" ] && ! cmp -s "$WORK/targets/own/probe$EXE" "$WORK/targets/named/probe$exe"; then
+      echo "  FAIL: --target $triple is not the program this host builds without it"; return 1
+    fi
+    [ "$magic" = 4d5a ] && magic=6486
+    invoke_stage1 build --cross-compile --target "$triple" -o "$WORK/targets/$triple$obj" "$WORK/probe.iyi"
+    [ "$RC" -eq 0 ] && [ ! -s "$WORK/stderr" ] && grep -Fq "$triple" "$WORK/stdout" && has_magic "$WORK/targets/$triple$obj" "$magic" ||
+      { show_failure "the object for $triple (exit $RC)"; return 1; }
+  done
+}
+
+has_magic() {
+  [ "$(od -An -tx1 -N$((${#2} / 2)) "$1" | tr -d ' \n')" = "$2" ]
 }
 
 # The `release` compile-time flag follows the hosted compiler's rule, `-O 3` in a single module: `--release` asks for
@@ -1154,6 +1181,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
       case_run "the link leaves what is at its file's name after the rename" check_build_named_as_link
     fi
     case_run "accepted options and empty prelude" check_accepted_options
+    case_run "programs and objects of the three targets" check_targets
     case_run "--release sets the release flag and -O 3 does not" check_release_flag
     make_test_fixtures
     case_run "test walks and reports programs with no named test" check_test_walk_plain
@@ -1330,13 +1358,10 @@ check_taken_name_regresses() {
   return 0
 }
 
-check_windows_triple_regresses() {
+check_targets_regress() {
   build_mutant || return 2
   [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
-  rm -f "$WORK/out/mut-gnu$EXE"
-  invoke_stage1 build -o "$WORK/out/mut-gnu$EXE" --target x86_64-pc-windows-gnu "$REPO/samples/iyi/hello.iyi"
-  if [ "$RC" -eq 0 ] && [ -e "$WORK/out/mut-gnu$EXE" ]; then return 1; fi
-  return 0
+  check_targets
 }
 
 check_test_mutant() {
@@ -1513,17 +1538,13 @@ if [ "$STAGE1_FLOOR" = run ]; then
   prove_test_mutation "build does not pass its defines" "$REPO/src/compiler/command/analysis.iyi" \
     '    config.flags = opts.flags.dup' '    config.flags = [] of String' \
     -- check_define_mutant
-  if [ "$HOST_OS" = windows ]; then
-    mutations_run=$((mutations_run + 1))
-    if prove_mutation "another Windows triple is taken for this host's target" "$REPO/src/compiler/command/execute.iyi" \
-      ' && target.linux? == host.linux? && target.msvc? == host.msvc?' ' && target.linux? == host.linux?' \
-      -- check_windows_triple_regresses; then
-      mutations_caught=$((mutations_caught + 1))
-    else
-      status=1
-    fi
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "--target is not passed on" "$REPO/src/compiler/command/analysis.iyi" \
+    '    config = CompilerConfig.new(output, target.to_s)' '    config = CompilerConfig.new(output, host_target)' \
+    -- check_targets_regress; then
+    mutations_caught=$((mutations_caught + 1))
   else
-    host_limited "mutation: another Windows triple is taken for this host's target: its detector builds on a Windows x86_64 host"
+    status=1
   fi
 fi
 if tripwire_fired "$WORK/tripwire.log"; then

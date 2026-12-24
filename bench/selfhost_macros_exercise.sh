@@ -1471,10 +1471,8 @@ prove_mutation "whole-program typeof fixture bypasses site scanning" "$REPO/benc
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "macro if condition truthiness inverted" "$INTERP" \
-  "      if MacroMethods.truthy?(c)
-        interpret(mi.then)" \
-  "      if !MacroMethods.truthy?(c)
-        interpret(mi.then)" \
+  "      ran = MacroMethods.truthy?(c)" \
+  "      ran = !MacroMethods.truthy?(c)" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

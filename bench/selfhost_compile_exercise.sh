@@ -4951,12 +4951,12 @@ mutate_compiler_source "a call of a def that did not type and declares no return
   -- check_probe_errors_rebuilt "$CALLED_REFUSED"
 mutate_compiler_source "a call of a def that did not type says again what the def said" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return @told.includes?(refusal.object_id)' \
+  '      return @told.includes?(refusal.origin.object_id)' \
   '      return false' \
   -- check_probe_errors_rebuilt "$CALLED_REFUSED"
 mutate_compiler_source "a def met after the first error of its probe is taken for one that was told" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return @told.includes?(refusal.object_id)' \
+  '      return @told.includes?(refusal.origin.object_id)' \
   '      return true' \
   -- check_probe_errors_rebuilt "$CALLED_REFUSED"
 mutate_compiler_source "a name that does not resolve in a def ends the compile" \

@@ -63,16 +63,37 @@ echo "== 3. What is answered off a file's text"
 compare --port "$WORK/instP" --texts "$REPO"/samples/iyi/*.iyi || status=1
 
 echo
-echo "== 4. Mutation proofs"
+echo "== 4. A workspace whose dependency is an artifact with no source"
+artifacts() {
+  IYI="$1" IYI_COMPILER_THREADS=1 IYI_CACHE_DIR="$WORK/artifacts-cache" "$PY" "$REPO/bench/lsp_artifacts.py" >"$WORK/artifacts.log" 2>&1
+}
+if artifacts "$WORK/instP/bin/iyi"; then
+  echo "  the editor answers from it as from the source"
+else
+  echo "  FAILED: the editor does not answer from an artifact"
+  cat "$WORK/artifacts.log"
+  status=1
+fi
+
+echo
+echo "== 5. Mutation proofs"
 # asks ARGUMENT...: that part of the comparison under a stage one built from the source as it stands; 1 when it differs.
-asks() {
+mutant() {
   if ! "$REPO/bin/iyi" build -o "$WORK/mutant" "$ENTRY" >"$WORK/mutant.log" 2>&1; then
     echo "  INVALID MUTANT: stage one did not build"
     tail -20 "$WORK/mutant.log"
     return 2
   fi
   install_iyi "$WORK/instM" "$WORK/mutant" || return 2
+}
+
+asks() {
+  mutant || return 2
   compare --port "$WORK/instM" "$@"
+}
+answers_from_artifacts() {
+  mutant || return 2
+  artifacts "$WORK/instM/bin/iyi"
 }
 LSP="$REPO/src/compiler/lsp"
 
@@ -129,6 +150,12 @@ prove_mutation "an import's names are completed as code" "$LSP/completion.iyi" \
   '    if module_path = Completion.selecting(before)' \
   '    if module_path = nil.as(String?)' \
   -- asks --no-sweep || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "the project's own artifacts are not read" "$LSP/programs.iyi" \
+  '    Analysis.adopt_workspace(opts)' \
+  '    nil' \
+  -- answers_from_artifacts || status=1
 
 echo "  $MUTATIONS_RUN mutations tried"
 echo

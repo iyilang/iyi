@@ -88,6 +88,8 @@ pub class CompilerOptions
   property emit_bind : String?
   property emit_iyimod : String?
   property use_iyimod : String?
+  # `use_iyimod` is the workspace's own `mods`, asked for a module with no source.
+  property prefers_source : Bool = false
   property release : Bool
   property optimization_mode : String
   property stats : Bool
@@ -1375,36 +1377,22 @@ pub class CommandDriver
       abort "doc reads one module, file or type at a time, and '#{extra}' is a second", Exit::USAGE_ERROR
     when filename.starts_with?("-")
       abort "doc: unknown flag #{filename}", Exit::USAGE_ERROR
-    when filename.ends_with?(".iyimod")
-      unless File.file?(filename)
-        if File.directory?(filename)
-          abort "#{filename} is a directory, not a .iyimod", Exit::USAGE_ERROR
-        else
-          abort "no such file: #{filename}", Exit::USAGE_ERROR
-        end
-        return
-      end
-      @subcommand_options["doc_target"] = filename
-    when filename.ends_with?(".iyi")
-      unless File.file?(filename)
-        if File.directory?(filename)
-          abort "#{filename} is a directory, not a .iyi module", Exit::USAGE_ERROR
-        else
-          abort "no such file: #{filename}", Exit::USAGE_ERROR
-        end
-        return
-      end
-      @subcommand_options["doc_target"] = filename
-    when filename == "prelude"
-      @subcommand_options["doc_target"] = "prelude"
-    when prelude_type_name?(filename)
-      @subcommand_options["doc_target"] = filename
     else
-      abort "expected a .iyi module, a .iyimod artifact, or a type of the prelude (`iyi doc String`)", Exit::USAGE_ERROR
+      kind = filename.ends_with?(".iyimod") ? ".iyimod" : (CommandDriver.source_name?(filename) ? ".iyi module" : nil)
+      if kind && !File.file?(filename)
+        abort File.directory?(filename) ? "#{filename} is a directory, not a #{kind}" : "no such file: #{filename}", Exit::USAGE_ERROR
+        return
+      end
+      @subcommand_options["doc_target"] = filename
     end
   end
 
-  # Parse the package request without generating JSON or compiling modules.
+  # Whether *name* is written as a source file is. On Windows a name's case is not the file's.
+  def self.source_name?(name : String) : Bool
+    ({{ flag?(:win32) }} ? name.downcase : name).ends_with?(".iyi")
+  end
+
+  # The package request: one directory with a manifest.
   private def doc_package : Nil
     directory : String? = nil
     json_seen = false
@@ -1447,12 +1435,6 @@ pub class CommandDriver
     end
     @subcommand_options["json"] = "true"
     @subcommand_options["directory"] = directory if directory
-  end
-
-  private def prelude_type_name?(name : String) : Bool
-    return false if name.empty?
-    c = name[0]
-    c >= 'A' && c <= 'Z'
   end
 
   # The longest `--timeout` a wait can be (test.cr MAX_TEST_WAIT): the clock

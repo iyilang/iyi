@@ -184,6 +184,18 @@ pub class Parser < Lexer
   # consume_delimiter returns them with the delimiter state): `/a/i`, `/a b/x`.
   @regex_options : RegexOptions = RegexOptions::None
 
+  # Whether the comments above declarations are kept on their nodes (hosted Program#wants_doc): what `iyi doc` and an
+  # artifact show. Set for a compile that writes one (Compiler), and read by every parser made during it.
+  @@keeps_docs : Bool = false
+
+  def self.keeps_docs=(value : Bool) : Bool
+    @@keeps_docs = value
+  end
+
+  def self.keeps_docs? : Bool
+    @@keeps_docs
+  end
+
   def self.parse(str : String, string_pool : StringPool? = nil, var_scopes : Array(Set(String)) = [Set(String).new]) : ASTNode
     new(str, "", string_pool, var_scopes).parse
   end
@@ -194,8 +206,8 @@ pub class Parser < Lexer
     @stop_on_do = false
     @stop_on_yield = 0
     @inside_defer = 0
-    @wants_doc = false
-    @doc_enabled = false
+    @wants_doc = @@keeps_docs
+    @doc_enabled = @@keeps_docs
     @is_constant_assignment = false
     @assigned_vars = [] of String
     @call_args_start_locations = [] of Location
@@ -705,6 +717,29 @@ pub class Parser < Lexer
   end
 
   def parse_op_assign(allow_ops : Bool = true, allow_suffix : Bool = true) : ASTNode
+    return parse_op_assign_bare(allow_ops, allow_suffix) unless @wants_doc
+    doc = @token.doc
+    node = parse_op_assign_bare(allow_ops, allow_suffix)
+    keep_doc(node, doc)
+    node
+  end
+
+  # The comment above a declaration, on its node; one above a `private` is the declaration's as well.
+  private def keep_doc(node : ASTNode, doc : String?) : Nil
+    return if doc.nil?
+    documents = node.is_a?(Def) || node.is_a?(Macro) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(TraitDef) ||
+                node.is_a?(ImplDef) || node.is_a?(EnumDef) || node.is_a?(AnnotationDef) || node.is_a?(Annotation) ||
+                node.is_a?(Alias) || node.is_a?(LibDef) || node.is_a?(FunDef) || node.is_a?(CStructOrUnionDef) ||
+                node.is_a?(Assign) || node.is_a?(TypeDeclaration) || (node.is_a?(Call) && node.as(Call).obj.nil?)
+    if node.is_a?(VisibilityModifier)
+      node.doc = doc
+      node.as(VisibilityModifier).exp.doc = doc
+    elsif documents
+      node.doc = node.doc || doc
+    end
+  end
+
+  private def parse_op_assign_bare(allow_ops : Bool, allow_suffix : Bool) : ASTNode
     location = @token.location
     atomic = parse_question_colon
 
@@ -2774,6 +2809,7 @@ pub class Parser < Lexer
     end_location = token_end_location
     check_keyword(Keyword::END)
     closed
+    end_location = token_end_location
     next_token_skip_space
 
     Unless.new(cond, a_then, a_else).at(location).at_end(end_location)
@@ -2850,6 +2886,7 @@ pub class Parser < Lexer
     # exhaustive (`in`) or not (`when`), and every later arm must use the same keyword.
     exhaustive : Bool? = nil
     when_exps = [] of ASTNode
+    end_location : Location? = nil
     while true
       case @token.keyword
       when Keyword::WHEN, Keyword::IN
@@ -3046,6 +3083,7 @@ pub class Parser < Lexer
 
     whens = [] of When
     a_else : ASTNode? = nil
+    end_location : Location? = nil
     while true
       case @token.keyword
       when Keyword::WHEN
@@ -3339,6 +3377,7 @@ pub class Parser < Lexer
     call_args = preserve_stop_on_do { parse_call_args(control: true) }
     exps = [] of ASTNode
     if call_args
+      end_location = nil
       if a = call_args.args
         exps = a
       end
@@ -3999,6 +4038,11 @@ pub class Parser < Lexer
       mark = first_node.as(Annotation)
       mark.iyi_file_mark = true
       expressions = expressions[1..]
+      # The comment above the mark is the next statement's.
+      if (doc = mark.doc) && (documented = expressions.first?)
+        documented = documented.as(VisibilityModifier).exp if documented.is_a?(VisibilityModifier)
+        documented.doc = documented.doc || doc
+      end
     end
 
     # iyi: one file, one module (R-1, IV.6). A file has one path, so a second
@@ -4597,7 +4641,7 @@ pub class Parser < Lexer
     while expression && @token.type == TokenKind::OP_QUESTION
       end_location = token_end_location
       next_token
-      type = Generic.new(Path.new(["Union"], true), [type, Path.new(["Nil"], true)] of ASTNode, nil, Generic::Suffix::Question).at(type).at_end(end_location)
+      type = Generic.new(Path.new(["Union"], true).at(type), [type, Path.new(["Nil"], true).at(type)] of ASTNode, nil, Generic::Suffix::Question).at(type).at_end(end_location)
     end
 
     type
@@ -5850,6 +5894,7 @@ pub class Parser < Lexer
   def parse_def_helper(is_abstract : Bool = false) : Def
     @def_nest = @def_nest + 1
     @stop_on_do = false
+    @doc_enabled = false
 
     location = @token.location
     def_location = location
@@ -6046,6 +6091,7 @@ pub class Parser < Lexer
     end
 
     @def_nest = @def_nest - 1
+    @doc_enabled = @wants_doc
 
     node = Def.new(name, params, body, receiver, block_param, return_type, @is_macro_def, is_abstract, splat_index, double_splat, free_vars)
     node.name_location = name_location
@@ -7000,6 +7046,8 @@ pub class Parser < Lexer
     members = [] of ASTNode
     until end_token?
       location = @token.location
+      doc = @token.doc
+      written = members.size
       case @token.type
       when TokenKind::CONST
         constant_name = @token.value
@@ -7065,6 +7113,8 @@ pub class Parser < Lexer
       else
         unexpected_token
       end
+      # Hosted keeps the comment of a member and of a def, and drops that of one written `private`.
+      keep_doc(members[written], doc) if @wants_doc && members.size > written && !members[written].is_a?(VisibilityModifier)
     end
     members
   end
@@ -7425,7 +7475,9 @@ pub class Parser < Lexer
     while true
       skip_statement_end
       break if end_token?
+      doc = @token.doc
       expressions << parse_lib_body_exp
+      keep_doc(expressions[expressions.size - 1], doc) if @wants_doc
     end
     expressions
   end
@@ -8080,6 +8132,10 @@ pub class Parser < Lexer
       if expressions.empty?
         node.expressions << StringLiteral.new("").at(node)
       else
+        # A body with no interpolation is one literal, at the opener (hosted consume_heredoc).
+        if expressions.size == 1 && (only = expressions[0]).is_a?(StringLiteral)
+          only.at(node).at_end(@delimiter_end_location)
+        end
         expressions.each { |exp| node.expressions << exp }
       end
       node.heredoc_indent = delimiter_state.heredoc_indent

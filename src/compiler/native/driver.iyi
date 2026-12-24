@@ -16,6 +16,7 @@ import compiler/platform/target::{Target}
 import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFunc, FrameDesc, LineRow}
 import compiler/native/obj/dwarf::{add_eh_frame, add_debug_tables}
 import compiler/native/obj/macho::{write_object}
+import compiler/native/obj/merge::{merge_objects, object_bytes}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
 import compiler/native/mir_const::{hoist_constants}
@@ -804,7 +805,12 @@ pub def pe_program?(mod : Module) : Bool
 end
 
 pub def native_program?(mod : Module) : Bool
-  elf_program?(mod) || pe_program?(mod) || (mod.target.architecture == "aarch64" && mod.target.darwin?)
+  native_target?(mod.target)
+end
+
+# Whether a program is built for *target*, asked before there is a module of it.
+pub def native_target?(target : Target) : Bool
+  target.architecture == "x86_64" ? target.linux? || target.msvc? : target.architecture == "aarch64" && target.darwin?
 end
 
 # The three targets, as a refusal names them.
@@ -964,6 +970,14 @@ pub def native_program_objects(mod : Module, runtime : Module, stream : NativeSt
   objects
 end
 
+# The program as one relocatable object, for the linker of its target and not this compiler's: its own code and the
+# runtime's, of *objects* in native_program_objects' order. The start code and the C subset are what the C library a
+# linker adds has of its own.
+pub def relocatable_program(mod : Module, objects : Array(ObjectFile)) : Bytes
+  from = elf_program?(mod) || pe_program?(mod) ? 1 : 0
+  object_bytes(merge_objects(objects[from, 2]))
+end
+
 # The library a Windows program names is one of the floor's DLLs, written without `.dll`, in any case: the import
 # table binds each name to the DLL the linker's table lists it under, so the name adds nothing and is accepted.
 def pe_floor_library?(name : String) : Bool
@@ -994,8 +1008,9 @@ end
 # program's and the runtime's objects, by the host's C compiler driver, with each library as `-l` and then
 # `link_args` (link_program's: each used lib's ldflags and `-l` library, in hosted's order). An undefined name the
 # program defines as a top-level `fun` with a body (`iyi_funs`) is iyi code that was not built, no C: the static link
-# refuses it by its name, as it did before the libc link (a dropped import, bench/selfhost_compile_exercise.sh).
-pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifier : String, libraries : Array(String), link_args : Array(String) = [] of String, thread_call : String? = nil, iyi_funs : Array(String) = [] of String) : LinkedImage | String
+# refuses it by its name, as it did before the libc link (a dropped import, bench/selfhost_compile_exercise.sh). `flags`
+# are the command line's for the C compiler driver (`--link-flags`): with any but `-static` it is the driver that links.
+pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifier : String, libraries : Array(String), link_args : Array(String) = [] of String, thread_call : String? = nil, iyi_funs : Array(String) = [] of String, flags : Array(String) = [] of String) : LinkedImage | String
   if elf_program?(mod)
     args = [] of String
     libraries.each { |library| args << "-l#{library}" }
@@ -1011,13 +1026,14 @@ pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifie
       called = nil
     end
     if called # user-pthread-libc
-      return link_with_libc([objects[1], objects[2]], args, "the program calls #{called} itself, and the C subset's thread functions serve only the runtime's threads")
+      return link_with_libc([objects[1], objects[2]], args, "the program calls #{called} itself, and the C subset's thread functions serve only the runtime's threads", flags)
     end
+    asked = flags.find { |flag| flag != "-static" } || "" if asked.empty?
     if names.empty? && asked.empty? # elf-static-link
       result = link(objects, LinkOptions.new(identifier, "_start", [] of String))
     else
       why = names.empty? ? "the program links with #{asked}" : "the program calls #{name_beyond_subset(mod, names)}, which is not in the C subset"
-      return link_with_libc([objects[1], objects[2]], args, why)
+      return link_with_libc([objects[1], objects[2]], args, why, flags)
     end
   elsif pe_program?(mod)
     libraries.each do |library|

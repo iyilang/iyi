@@ -7209,7 +7209,7 @@ prove_mutation "a std file no toolchain has a module for is the runtime's" "$EFF
   '        return true if toolchains.any? { |toolchain| File.file?(Loader.join(Loader.join(toolchain, "std"), subpath)) }' '        return true' -- \
   effect_rules_mutation rule4b_ghost || status=1
 prove_mutation "the file of a def is read as written, not as expanded" "$EFFECT_FILE" \
-  '    posix = TopLevelVisitor.posix_spelling(TopLevelVisitor.expanded_source(filename))' '    posix = TopLevelVisitor.posix_spelling(filename)' -- \
+  '    posix = TopLevelVisitor.posix_spelling(TopLevelVisitor.expanded_source(@program.artifact_sources[filename]? || filename))' '    posix = TopLevelVisitor.posix_spelling(filename)' -- \
   effect_rules_mutation rule2_relative || status=1
 # `&blk : Box -> String`: hosted refuses an uninstantiated generic as a block parameter's input (call.cr
 # match_block_arg), and the port refuses it with the same sentence.
@@ -9962,7 +9962,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   done
   prove_mutation "a .cr file's qualified declaration is checked" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    return unless filename.ends_with?(".iyi")' '    return if false' -- \
+    '    return if !filename.ends_with?(".iyi") ||' '    return if' -- \
     closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
   prove_mutation "a declaration a macro wrote is checked" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    return if location.nil? || path.iyi_synthetic || location.macro_expansion' \

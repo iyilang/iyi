@@ -2998,7 +2998,7 @@ check_trait_generic_ok() {
   fi
   port_compile "$WORK_NATIVE/mut_bin$EXE" "$(native_path "$1")" > "$WORK/mut_compile.log" 2>&1 || build_rc=$?
   if [ "$build_rc" -ne 0 ]; then
-    if [ "$build_rc" -eq 1 ] && [ "${_PM_ARMED:-0}" = 1 ] && [ "$(port_message "$WORK/mut_compile.log")" = "Coll is not a generic type, it's a trait" ]; then
+    if [ "$build_rc" -eq 1 ] && [ "${_PM_ARMED:-0}" = 1 ] && [ "$(port_message "$WORK/mut_compile.log")" = "Coll is not a generic type, it's a generic trait" ]; then
       set_why "the fixture is refused: $(port_message "$WORK/mut_compile.log")"
       return 1
     fi
@@ -5018,7 +5018,7 @@ mutate_compiler_source "an exported def may leave its result out" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if @current_type.iyi_unit && node.visibility == Visibility::Public' \
   '    if false && @current_type.iyi_unit' \
-  -- check_refusal "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_export_untyped_refused.iyi"
 # Hosted DefInstanceKey holds a captured block's type, not the block.
 mutate_compiler_source "a def that calls itself with another block is typed anew each time" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5091,7 +5091,7 @@ mutate_compiler_source "a parallel unit reaches module state unasked" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    @share.reach_refusal(step.proc_def.as(Def), boundary, call)' \
   '    proof' \
-  -- check_refusal "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_unit_reach_refused.iyi" --prelude
 # Hosted leaves state a claim covers to the claim's own proof.
 mutate_compiler_source "a claim on the state a parallel unit reaches is not read" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \

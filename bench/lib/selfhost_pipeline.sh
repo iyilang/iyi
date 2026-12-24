@@ -8674,7 +8674,7 @@ inherited_generic_check() {
   rm -f "$WORK/geninit$EXE"
   "$1" "$REPO_NATIVE/bench/fixtures/lower_new_inherited_generic.iyi" -o "$WORK_NATIVE/geninit$EXE" --pipeline typed --probe-phase >"$WORK/geninit.log" 2>"$WORK/geninit.err" || rc=$?
   [ "$rc" -eq 0 ] && [ -f "$WORK/geninit$EXE" ] && return 0
-  if expected_refusal "$rc" "$WORK/geninit.err" src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for 'Kid\\.new' \\(given 1, expected 0\\)\$"; then
+  if expected_refusal "$rc" "$WORK/geninit.err" src/compiler/semantic/main_visitor.iyi "^wrong number of arguments for 'Kid\\(T\\)\\.new' \\(given 1, expected 0\\)\$"; then
     echo "decisive: compile_native refuses Kid.new(8): the argless new is the only one Kid's lookup reads"
     return 1
   fi

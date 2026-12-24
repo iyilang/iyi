@@ -1,0 +1,6 @@
+macro m(x)
+  getter {{x}} : Strng
+end
+class A
+  m bar
+end

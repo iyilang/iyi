@@ -1,0 +1,5 @@
+module lib/tuple
+
+pub def arity : Int32
+  2
+end

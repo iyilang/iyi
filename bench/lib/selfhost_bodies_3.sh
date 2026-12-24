@@ -165,9 +165,9 @@ body_prove prove_mutation "generic arguments resolve their aliases before instan
   "      return expand(target.as(Type))" \
   "      return type" -- generic_alias_lookup_matches || status=1
 body_prove prove_mutation "a resolved pointer restriction binds its free variable" "$MAIN_VISITOR" \
-  "      if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
+  "      if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         @def_free_types[target_def] = free_types unless free_types.empty?" \
-  "      if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
+  "      if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         nil" -- atomic_free_at_floor || status=1
 # Concrete static array annotations retain their element type and size.
 static_array_return_at_floor() {
@@ -280,6 +280,7 @@ bodies_visibility_private_new.iyi	private method 'new' called for VisHidden.clas
 bodies_visibility_private_class_method.iyi	private method 'sec' called for VisClassSecret.class
 bodies_visibility_private_inherited.iyi	private method 'sec' called for VisPrivateBase
 bodies_visibility_private_dispatch.iyi	private method 'foo' called for VisArmChild
+bodies_visibility_late_protected_broken.iyi	protected method 'shown' called for VisLateSpace::GenLateImpl(T)
 bodies_visibility_initialize_outside_new.iyi	private method 'initialize' called for VisSelfMade
 bodies_visibility_protected_unrelated.iyi	protected method 'prot' called for VisGuarded
 bodies_visibility_protected_top_level.iyi	protected method 'prot' called for VisGuardedTop
@@ -509,7 +510,9 @@ body_prove prove_mutation "a dispatched call checks each arm's visibility" "$MAI
   '    nil' -- visibility_at_expected bodies_visibility_private_dispatch.iyi || status=1
 # A generic implementer made after the call was typed: the program is typed again with it made first (LateInstances), as for a
 # generic class's and a virtual receiver's late instance, so what the recalculation gives the call the first time is thrown away
-# and no mutation of it shows. The program is held to its answer: the call reaches the arm from the scope it is written in.
+# and no mutation of it shows: with the scope of the def that makes the instance, a call that may reach the arm still does, and
+# one that may not (bodies_visibility_late_protected_broken) is still refused. The program is held to its answer: the call
+# reaches the arm from the scope it is written in.
 visibility_late_subclass() {
   visibility_tool || return $?
   visibility_allowed "$VISIBILITY_LATE_SUBCLASS" "$VISIBILITY_LATE_SUBCLASS_OUTPUT"
@@ -842,8 +845,6 @@ body_prove prove_mutation "a generic class's variable hosted cannot guess is rea
   '        if false && @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")' -- typecheck_at_expected bodies_generic_unused_infer.iyi || status=1
 body_prove prove_mutation "a number literal does not take the type an initializer declares" "$MAIN_VISITOR" \
   '            cast = assign_autocast(value, val_type, declared)' '            cast = val_type' -- typecheck_at_expected bodies_generic_unused_allowed.iyi || status=1
-body_prove prove_mutation "a variable the port cannot guess is refused in an instance nothing allocates here" "$MAIN_VISITOR" \
-  $'          elsif !lenient\n            refuse(value, "the type of instance variable' $'          else\n            refuse(value, "the type of instance variable' -- typecheck_at_expected bodies_generic_unused_allowed.iyi || status=1
 body_prove prove_mutation "a private type after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return target if item && item.private?' \
   '      return target if false' -- typecheck_at_expected bodies_private_type_path.iyi || status=1

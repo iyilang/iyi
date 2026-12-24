@@ -266,7 +266,7 @@ block_parameter_shadow_at_expected() {
 }
 block_parameter_shadow_at_expected || status=1
 body_prove prove_mutation "block parameter overwrites the caller's flow type" "$MAIN_VISITOR" \
-  '        next if shadowed' '        nil' -- block_parameter_shadow_at_expected || status=1
+  '        next if blk.declares?(k)' '        nil' -- block_parameter_shadow_at_expected || status=1
 block_generic_inference_matches() {
   if ! "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/block_generic_mut_build.log" 2>&1; then
     body_build_failed "$WORK/block_generic_mut_build.log"
@@ -1757,7 +1757,7 @@ body_prove prove_mutation "super does not set the variables of the ancestors" "$
     nil
   end" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "a variable read before super assigns it is not refused" "$MAIN_VISITOR" \
-  "      if used && used.includes?(name)
+  "      if used && used.has_key?(name)
         refuse_ivar_nil(node, name, ivar, scope_type, used_before_initialized(name), [node] of ASTNode)" \
   "      if false
         refuse_ivar_nil(node, name, ivar, scope_type, used_before_initialized(name), [node] of ASTNode)" -- ivarinit_at_expected || status=1

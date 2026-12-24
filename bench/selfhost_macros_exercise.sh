@@ -1343,7 +1343,7 @@ check_open_error_paths() {
 
 MUTATIONS_RUN=0
 
-# Mutate only a scratch copy of the named list. An unrelated failure is not
+# Mutate only a scratch copy of the named list, or one dump. An unrelated failure is not
 # evidence that either direction of the exact-list check worked.
 CENSUS_PROOF_FLOOR="$WORK/macro-sites-proof.floor"
 cp "$REPO/bench/macro_sites.floor" "$CENSUS_PROOF_FLOOR"
@@ -1355,10 +1355,10 @@ check_census_list_rejects() {
   if [ "$rc" -eq 1 ] && grep -Fq "$wanted" "$WORK/census-list-proof.log"; then return 1; fi
   invalid_mutant "the census failed for another reason"
 }
-if prove_mutation "census rejects an unlisted differing site" "$CENSUS_PROOF_FLOOR" \
-  "differing|src/compiler/llvm/lib_llvm.iyi|#0|MacroIf|class|error location differs|The LLVM bridge raise's message agrees, but the port reports the next column." \
-  "# omitted exception" \
-  -- check_census_list_rejects "unexpected differing src/compiler/llvm/lib_llvm.iyi:#0"; then
+# No site differs, so one is made to: the first the port expands in the concurrency runtime gets another text.
+if prove_mutation "census rejects an unlisted differing site" "$SITES_DIR/src__iyi__concurrency.iyi.port" \
+  ' text="' ' text="another text' \
+  -- check_census_list_rejects "unexpected differing src/iyi/concurrency.iyi:#0"; then
   echo "    decisive: an unlisted differing site is rejected"
 else
   status=1

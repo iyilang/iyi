@@ -874,6 +874,7 @@ pub class Parser < Lexer
   # `x = g()?`: Rust's propagation, which is an attached `!` here. A ternary's `?` is followed by its true branch; one with
   # nothing after it on the line, or `.`, `)` or `end`, is the other language's operator.
   private def check_rust_question(subject : ASTNode) : Nil
+    return nil unless iyi?
     return nil if blank_before_token?
     location = @token.location
     nothing_follows = peek_ahead do
@@ -900,6 +901,7 @@ pub class Parser < Lexer
 
   # A `!` with a space before it and nothing after it to negate.
   private def check_detached_bang(subject : ASTNode?) : Nil
+    return nil unless iyi?
     return nil unless @iyi && blank_before_token?
     location = @token.location
     nothing_follows = peek_ahead do
@@ -918,6 +920,7 @@ pub class Parser < Lexer
 
   # `<` after a name, where another language opens its type arguments.
   private def check_angle_generic(where : String) : Nil
+    return nil unless iyi?
     message = case where
               when "def"   then "a method's own type parameter is introduced with `forall` after its signature: `def first(xs : Array(T)) : T forall T`"
               when "impl"  then "a generic impl names its type parameter with `forall` after the type: `impl Greet for Array(T) forall T`"
@@ -944,6 +947,7 @@ pub class Parser < Lexer
 
   # A propagated call takes no arguments and no block: `sort!(xs)` is another library's name (hosted check_iyi_bang_call).
   private def check_bang_call(atomic : ASTNode) : Nil
+    return nil unless iyi?
     return nil unless atomic.is_a?(Propagate)
     call = atomic.exp
     return nil unless call.is_a?(Call)
@@ -2025,6 +2029,7 @@ pub class Parser < Lexer
 
   # A command call that is another language's keyword: `fn f(x)`, `let X = 1`, `interface Shown` (hosted parse_var_or_call).
   private def check_foreign_call(name : String, args : Array(ASTNode), location : Location) : Nil
+    return nil unless iyi?
     first = args[0]
     case name
     when "fn", "func", "function"
@@ -2697,6 +2702,7 @@ pub class Parser < Lexer
 
   # `if x > 1 {`: the braced body of Go, Rust and the C family.
   private def check_braced_body(keyword : String, cond : ASTNode) : Nil
+    return nil unless iyi?
     return nil unless @token.type == TokenKind::OP_LCURLY
     message = "a body is not braced: `#{keyword} #{cond.to_s}` ends its line, the body follows on the next, and `end` closes it"
     if cond.is_a?(Call) && cond.name == "!=" && (first = cond.args.first?) && first.is_a?(NilLiteral) && cond.obj.to_s.starts_with?("err")
@@ -3772,6 +3778,7 @@ pub class Parser < Lexer
 
   # Hosted parser.cr 5493-5503: a def with no body inside a trait or impl, followed by another def.
   def check_iyi_bodiless_trait_def : Nil
+    return nil unless iyi?
     return unless @inside_trait_or_impl && @def_nest > 0
     syntax_error("can't define def inside def: the `def` above it has no `end`\n\nA method a trait requires of its implementers has no body and says\nso - `abstract def name : Type` (SPEC.md II.6). A `def` with a body\nends with `end`.", @token.location)
   end
@@ -3883,6 +3890,7 @@ pub class Parser < Lexer
   # A `macro method_missing` is refused at its name (parser.cr check_iyi_method_missing, SPEC.md III.3): it answers
   # calls nobody declared, and R-3 closes a type's method set.
   def check_iyi_method_missing(name : String) : Nil
+    return nil unless iyi?
     return unless name == "method_missing"
     syntax_error("`method_missing` doesn't exist in iyi\n\nIt needs a method set that is open to names nobody declared, and R-3\ncloses that: a type's methods are what its module declares plus its\nimpls. Use compile-time `responds_to?`, which is what Crystal code\nreaches for anyway — see SPEC.md III.3.", @token.location)
   end
@@ -3906,6 +3914,7 @@ pub class Parser < Lexer
   # Names the compiler knows and a def may not take (hosted check_iyi_reserved_def_name): `group`, but for the prelude's
   # own, and the error recovery calls.
   private def check_reserved_def_name : Nil
+    return nil unless iyi?
     if @token.value == "group" && !prelude_file?
       syntax_error("`group` is a reserved name in iyi: `group do ... end` is the task group the compiler knows by name, so a method called `group` would be lowered as one (SPEC.md III.4.9)")
     end
@@ -6053,6 +6062,7 @@ pub class Parser < Lexer
 
   # A `where` after a method's signature bounds an associated type of the trait the method is written in, on a default method.
   private def check_method_where(location : Location, bounds : Hash(String, ASTNode), is_abstract : Bool) : Nil
+    return nil unless iyi?
     bounds.each do |name, bound|
       if is_abstract
         syntax_error("`where` can't bound a requirement: every impl answers an `abstract def`, whatever its associated types are, so `where #{name} : #{bound.to_s}` would withhold nothing. `where` goes on a default method, which the types that don't meet it go without (SPEC.md II.6)", location, 5)
@@ -7102,12 +7112,14 @@ pub class Parser < Lexer
   end
 
   private def check_braced_declaration(what : String) : Nil
+    return nil unless iyi?
     return nil unless @token.type == TokenKind::OP_LCURLY
     syntax_error("`{` opens no body here: the #{what} line ends before it, and the body under it runs to `end`, as every block's does")
   end
 
   # The file ends inside a trait or an impl: a def in it with no body took its `end`.
   private def check_left_open(body : ASTNode, what : String) : Nil
+    return nil unless iyi?
     return nil unless @token.type == TokenKind::EOF
     exps = body.is_a?(Expressions) ? body.expressions : [body] of ASTNode
     exps.each do |exp|
@@ -8267,6 +8279,7 @@ pub class Parser < Lexer
 
   # Python opens a block with a `:` at the end of its line; nothing here ends a line with one.
   private def check_python_colon : Nil
+    return nil unless iyi?
     return nil unless @token.type == TokenKind::OP_COLON
     location = @token.location
     at_line_end = peek_ahead do

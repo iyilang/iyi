@@ -1,0 +1,133 @@
+# Calls of the standard library: complex. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/complex::{Complex}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Complex#*
+say(Complex.new(3) * Complex.new(3))
+say(Complex.new(3) * Complex.new(1.5, -2))
+
+# Complex#+
+say(+Complex.new(3))
+say(+Complex.new(1.5, -2))
+
+# Complex#+
+say(Complex.new(1.5, -2) + 1.5)
+say(Complex.new(1.5, -2) + Complex.new(1.5, -2))
+
+# Complex#-
+say(-Complex.new(1.5, -2))
+say(-Complex.new(3))
+
+# Complex#-
+say(Complex.new(3) - Complex.new(3))
+say(Complex.new(1.5, -2) - Complex.new(1.5, -2))
+
+# Complex#
+say(Complex.new(1.5, -2) / Complex.new(3))
+say(Complex.new(3) / Complex.new(1.5, -2))
+
+# Complex#==
+say(Complex.new(3) == Complex.new(3))
+say(Complex.new(3) == Complex.new(1.5, -2))
+
+# Complex#abs
+say(Complex.new(3).abs)
+say(Complex.new(1.5, -2).abs)
+
+# Complex#abs2
+say(Complex.new(3).abs2)
+say(Complex.new(1.5, -2).abs2)
+
+# Complex#additive_identity
+say(Complex.additive_identity)
+
+# Complex#clone
+say(Complex.new(3).clone)
+say(Complex.new(1.5, -2).clone)
+
+# Complex#conj
+say(Complex.new(1.5, -2).conj)
+say(Complex.new(3).conj)
+
+# Complex#exp
+say(Complex.new(3).exp)
+say(Complex.new(1.5, -2).exp)
+
+# Complex#inspect
+say(Complex.new(3).inspect)
+say(Complex.new(1.5, -2).inspect)
+
+# Complex#inv
+say(Complex.new(3).inv)
+say(Complex.new(1.5, -2).inv)
+
+# Complex#log
+say(Complex.new(3).log)
+say(Complex.new(1.5, -2).log)
+
+# Complex#multiplicative_identity
+say(Complex.multiplicative_identity)
+
+# Complex#new
+say(Complex.new(c: Complex.new(1.5, -2)))
+say(Complex.new(Complex.new(3)))
+
+# Complex#phase
+say(Complex.new(3).phase)
+say(Complex.new(1.5, -2).phase)
+
+# Complex#polar
+say(Complex.new(3).polar)
+say(Complex.new(1.5, -2).polar)
+
+# Complex#round
+say(Complex.new(3).round(digits: 2))
+say(Complex.new(3).round(2))
+
+# Complex#sign
+say(Complex.new(1.5, -2).sign)
+say(Complex.new(3).sign)
+
+# Complex#sqrt
+say(Complex.new(1.5, -2).sqrt)
+say(Complex.new(3).sqrt)
+
+# Complex#to_c
+say(Complex.new(1.5, -2).to_c)
+say(Complex.new(3).to_c)
+
+# Complex#to_f
+say(Complex.new(3).to_f)
+
+# Complex#to_f32
+say(Complex.new(3).to_f32)
+
+# Complex#to_f64
+say(Complex.new(3).to_f64)
+
+# Complex#to_i32
+say(Complex.new(3).to_i32)
+
+# Complex#to_i64
+say(Complex.new(3).to_i64)
+
+# Complex#to_s
+say(Complex.new(3).to_s)
+say(Complex.new(1.5, -2).to_s)
+
+# Complex#zero
+say(Complex.zero)
+
+# Complex#zero?
+say(Complex.new(1.5, -2).zero?)
+say(Complex.new(3).zero?)

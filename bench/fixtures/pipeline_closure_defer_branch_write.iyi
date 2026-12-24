@@ -80,6 +80,15 @@ def named
   shown.call
 end
 
+# Each instance of a def has a union of its own: `v` is never nil in the one an Int32 is given to.
+def given(first : T) : Nil forall T
+  v = first
+  defer puts [v].class
+  v = [1]
+  again if first.is_a?(Int32)
+end
+
 branch(1)
 named
-again
+given(nil)
+given(1)

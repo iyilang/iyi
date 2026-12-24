@@ -2174,7 +2174,7 @@ pub class Lexer
 
   # An error about the number read from *start_pos* so far, placed where it starts and marked as far as it was read.
   private def number_error(msg : String, start_pos : Int32) : NoReturn
-    raise noted_syntax_error(msg, @token.location, current_pos - start_pos)
+    refuse(noted_syntax_error(msg, @token.location, current_pos - start_pos))
   end
 
   # Hosted lexer.cr scan_number, a literal with no suffix: its kind by the number of its digits, and a literal past a

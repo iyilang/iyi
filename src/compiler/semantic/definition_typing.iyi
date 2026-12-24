@@ -61,9 +61,13 @@ class DefinitionProbeRunner
           collect_owner(owner)
           collect_owner(owner.metaclass)
         elsif type.is_a?(NonGenericClassType)
+          # Hosted's PrimitiveType (Int32, Bool, Char, Symbol, Nil, ...) is no NonGenericClassType: a def a program adds
+          # to one stays its callers' to type.
           owner = type.as(NonGenericClassType)
-          collect_owner(owner) unless owner.abstract? && !storable?(owner)
-          collect_owner(owner.metaclass) unless owner.abstract?
+          if owner.macro_class?
+            collect_owner(owner) unless owner.abstract? && !storable?(owner)
+            collect_owner(owner.metaclass) unless owner.abstract?
+          end
         end
       end
       if type.is_a?(NamedType)

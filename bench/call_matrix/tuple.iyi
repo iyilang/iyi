@@ -1,0 +1,181 @@
+# Calls of the standard library: tuple. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/tuple
+import std/named_tuple
+import std/enumerable
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Tuple#+
+say({:a, 1, 'c'} + {"z", 9})
+say({"a", nil} + {"a", nil})
+
+# Tuple#==
+say({1, 2} == {"z", 9})
+say({:a, 1, 'c'} == {:a, 1, 'c'})
+
+# Tuple#===
+say({1, 2} === {"z", 9})
+say({1, 2} === {1, 2})
+
+# Tuple#[]
+say({1, "a", 2.5}[2])
+say({Pt.new(1, 2), Item.new("q", 4)}[1])
+
+# Tuple#each
+noting do |notes|
+  {:a, 1, 'c'}.each { |x| notes << "#{x.inspect}" }
+end
+noting do |notes|
+  {Pt.new(1, 2), Item.new("q", 4)}.each do |x|
+    next if x.inspect.size == 1
+    notes << "#{x.inspect}"
+  end
+end
+noting do |notes|
+  {1, "a", 2.5}.each do |x|
+    w = x.to_s
+    notes << "#{x.to_s}"
+  end
+end
+
+# Tuple#each_with_index
+noting do |notes|
+  {1, "a", 2.5}.each_with_index { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  {"a", nil}.each_with_index { |x, _| notes << "#{x.inspect}" }
+end
+noting do |notes|
+  {Pt.new(1, 2), Item.new("q", 4)}.each_with_index { |_, y| notes << "#{y.to_s}" }
+end
+
+# Tuple#empty?
+say({1, "a", 2.5}.empty?)
+say({:a, 1, 'c'}.empty?)
+
+# Tuple#first
+say({1, 2}.first)
+say({1, "a", 2.5}.first)
+
+# Tuple#first?
+say({1, 2}.first?)
+say({:a, 1, 'c'}.first?)
+
+# Tuple#inspect
+say({Pt.new(1, 2), Item.new("q", 4)}.inspect)
+say({"a", nil}.inspect)
+
+# Tuple#last
+say({Pt.new(1, 2), Item.new("q", 4)}.last)
+say({1, 2}.last)
+
+# Tuple#last?
+say({"a", nil}.last?)
+say({:a, 1, 'c'}.last?)
+
+# Tuple#map
+noting do |notes|
+  {1, "a", 2.5}.map { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  {"a", nil}.map(&->(x : String?) { notes << "#{x.inspect}" })
+end
+noting do |notes|
+  {"a", nil}.map do |x|
+    break "early" if ((x || nil) ? 1 : 0) == 1
+    notes << "#{x.inspect}"
+  end
+end
+
+# Tuple#reverse
+say({"a", nil}.reverse)
+say({:a, 1, 'c'}.reverse)
+
+# Tuple#same?
+say({Pt.new(1, 2), Item.new("q", 4)}.same?(other: {Pt.new(1, 2), Item.new("q", 4)}))
+say({1, "a", 2.5}.same?({1, "a", 2.5}))
+
+# Tuple#size
+say({Pt.new(1, 2), Item.new("q", 4)}.size)
+say({1, "a", 2.5}.size)
+
+# Tuple#to_a
+say({"a", nil}.to_a)
+say({1, "a", 2.5}.to_a)
+
+# Tuple#to_s
+say({Pt.new(1, 2), Item.new("q", 4)}.to_s)
+say({:a, 1, 'c'}.to_s)

@@ -644,6 +644,7 @@ pub class Loader
     @import_paths = Hash(String, String).new
     @first_raw = Hash(String, String).new
     @package_stack = [] of Tuple(String, String)
+    ErrorTelling.forget_loading
     @import_trail = [] of String
     @file_packages = Hash(String, String).new
     @resolutions = Hash(String, ImportResolution).new
@@ -1023,7 +1024,9 @@ pub class Loader
         @package_stack << package.as(Tuple(String, String)) if package
         @import_trail << target.as(ImportTarget).expanded if entry.is_import
         @loading_import = entry.written
+        entry.is_import ? ErrorTelling.begin_import(mod_path, entry.written) : ErrorTelling.begin_require(mod_path, entry.written)
         resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil, entry.is_import ? target.as(ImportTarget).expanded : nil)
+        ErrorTelling.end_load
         @import_trail.pop if entry.is_import
         @package_stack.pop if package
         if entry.is_import

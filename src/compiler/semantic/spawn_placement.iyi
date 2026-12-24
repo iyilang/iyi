@@ -1073,9 +1073,6 @@ pub class SpawnCapture
   getter name : String
   getter type : Type
   getter mutably : Bool
-  # Named only inside a `typeof`: hosted types it in a copy of the block's meta vars, so the block's own table never
-  # lists it and its walk does not count it a capture (main_visitor.cr:3179-3201 visit(TypeOf)).
-  property typeof_only : Bool = false
   # The variable the block closes over, and the frame whose local it is (hosted MetaVar#context).
   getter binding : ClosureBinding
   getter scope : ClosureFrame
@@ -1174,7 +1171,6 @@ pub class SpawnProofs
     end
     # check_block_captures (cleanup_transformer.cr:942).
     walk.captures.each do |capture|
-      next if capture.typeof_only
       proof = @share.proof(capture.type)
       if why = proof.reason
         @witness = mention_of(walk, capture)
@@ -1280,7 +1276,6 @@ pub class SpawnProofs
       end
     end
     walk.captures.each do |capture|
-      next if capture.typeof_only
       proof = @share.proof(capture.type)
       if why = proof.reason
         @witness = mention_of(walk, capture)
@@ -1742,12 +1737,12 @@ class SpawnWitnessWalk
         walk_as_written(proc_def.body, proc_def.args.map { |arg| arg.name }, inlined, "missing proc frame")
       end
     elsif frame = @facts.frame?(block)
-      declared_as_written(block.args.map { |arg| arg.name }) unless @visitor.type_of?(block.body)
+      declared_as_written(block.args.map { |arg| arg.name } + block.unpacked_names) unless @visitor.type_of?(block.body)
       @frames << frame
       walk(block.body)
       @frames.pop
     else
-      walk_as_written(block.body, block.args.map { |arg| arg.name }, inlined, "missing block frame")
+      walk_as_written(block.body, block.args.map { |arg| arg.name } + block.unpacked_names, inlined, "missing block frame")
     end
   end
 
@@ -1799,19 +1794,14 @@ class SpawnWitnessWalk
     if parent = @proc_frame.parent
       if binding = parent.resolve?(node.name)
         # A block nobody typed has no closure fact of its own: hosted's typer met what it reads before the first untyped
-        # node (the yield inlined it), so a read in it is a closured read.
-        return unless binding.captured || @as_written > 0
-        if known = @captures.find { |capture| capture.name == node.name }
-          known.typeof_only = false if @typeof_depth == 0
-          return
-        end
+        # node (the yield inlined it), so a read in it is a closured read. What a `typeof` names closes over nothing.
+        return unless binding.captured || (@as_written > 0 && @typeof_depth == 0)
+        return if @captures.any? { |capture| capture.name == node.name }
         scope = parent
         while scope.local?(node.name).nil?
           scope = scope.parent.as(ClosureFrame)
         end
-        capture = SpawnCapture.new(node.name, binding.variable.type, binding.variable.mutably, binding, scope)
-        capture.typeof_only = @typeof_depth > 0
-        @captures << capture
+        @captures << SpawnCapture.new(node.name, binding.variable.type, binding.variable.mutably, binding, scope)
       end
     end
   end
@@ -2080,7 +2070,8 @@ class SpawnWitnessWalk
       node.as(Union).types.each { |member| walk(member) }
     elsif node.is_a?(TypeOf)
       # `typeof(...)` written in the block, or in a literal's expansion (`{k => v}` is `Hash(typeof(k), typeof(v))`):
-      # hosted's walks meet the constants, calls and instance variables inside it; a local named only there is no capture.
+      # hosted's walks meet the constants, calls and instance variables inside it, and a local another block closes over
+      # (ClosuredVarsCollector asks the variable alone), once the block closes over anything at all.
       @typeof_depth += 1
       node.as(TypeOf).expressions.each { |exp| walk(exp) }
       @typeof_depth -= 1

@@ -13,7 +13,7 @@ module compiler/compiler
 import compiler/foundation/errors::{raise, ErrorTelling}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, Annotation, BoolLiteral, CharLiteral, NilLiteral, SymbolLiteral, Nop, Expressions, ClassDef, ModuleDef, ModuleHeader, FunDef, Def, LibDef, EnumDef, Assign, Path, NumberLiteral, StringLiteral, ImportDecl, Require, Call, VisibilityModifier, Macro, MacroIf, MacroFor, MacroExpression, Alias, ImplDef, ClassVar, TypeDeclaration}
-import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, dir_of, normalize_path, finished_scope_node}
+import compiler/semantic/top_level::{LinkAnnotationRecord, MacroTypeKeys, SemanticProgram, TopLevelVisitor, dir_of, normalize_path, finished_scope_node}
 import compiler/semantic/definition_typing::{append_definition_probes}
 import compiler/semantic/inline_macros::{InlineMacroLedger, SiteTrees}
 import compiler/semantic/closured_hints::{ClosuredHints}
@@ -24,6 +24,11 @@ import compiler/semantic/main_visitor::{ProbeCollect}
 import compiler/exception_handlers::{refuse_exception_handlers}
 import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{Loader, ModuleInfo, IyiPath}
+import compiler/syntax/parser::{Parser}
+import compiler/artifact/iyimod::{Artifact}
+import compiler/artifact/shelf::{ArtifactShelf, ArtifactTerms}
+import compiler/artifact/travelling_text::{ModuleInitialiser}
+import compiler/artifact/write::{ArtifactBuild, ArtifactWriter}
 import compiler/syntax/token::{NumberKind}
 import compiler/macros/interpreter::{MacroInterpreter}
 import compiler/macros/confinement::{MacroConfinement}
@@ -83,6 +88,14 @@ pub struct CompilerConfig
   # whose warnings and notes are not shown.
   property explain_spawn : String = "none"
   property quiet_paths : Array(String) = [] of String
+  # The compiler version an artifact is written under and read by.
+  property compiler_version : String = ""
+  # The imported modules are described (Compiler#artifacts), and the program's comments kept.
+  property describes_modules : Bool = false
+  # The directory of artifacts imported modules are read from, nil for none, and whether a module's source is read where it
+  # has one.
+  property artifact_dir : String? = nil
+  property prefers_source : Bool = false
   # Its declarations are read and no body is typed (hosted `top_level_semantic`).
   property top_level_only : Bool = false
   # How a refused program's errors are written (Compiler#error_text): not at all, or as hosted writes them, with every
@@ -125,6 +138,8 @@ pub class Compiler
   # The program a CompilerConfig#no_codegen or #top_level_only compile ended with, and the files it read.
   getter analysed : TypedProgram? = nil
   getter analysed_modules : Array(ModuleInfo) = [] of ModuleInfo
+  # The imported modules as CompilerConfig#describes_modules asks for them.
+  getter artifacts : Array(Artifact) = [] of Artifact
   @typed_links : Array(LinkAnnotationRecord)
   # The first `pthread_` function the program's own code calls (SemanticProgram#iyi_libc_thread_call), for the link.
   @typed_thread_call : String?
@@ -185,6 +200,9 @@ pub class Compiler
   # total-mode run, which finds them. The first refusal stands when no instance is new, every such call saw them all or
   # hosted's lookup would miss one. A keep-going run (the probe's refusal table) compiles once.
   def compile(root_filename : String) : CompileResult
+    kept = Parser.keeps_docs?
+    Parser.keeps_docs = kept || @config.describes_modules
+    defer Parser.keeps_docs = kept
     ClosuredHints.reset
     ClosuredHints.retries = !@config.keep_going
     LateInstances.reset
@@ -391,6 +409,7 @@ pub class Compiler
     made.root_package = old.root_package
     made.modules_read = old.modules_read
     made.more_entries = old.more_entries
+    made.shelf = old.shelf
     made
   end
 
@@ -418,6 +437,9 @@ pub class Compiler
     CollectorGrowth.optimizing = !tier_passes(@config.opt_tier).empty?
     # The macros of this compile read `env` and files under the root file's package (hosted iyi_macro_root).
     MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)
+    if dir = @config.artifact_dir
+      @loader.shelf = ArtifactShelf.new(dir, ArtifactTerms.new(@config.compiler_version, triple, flags, !@config.no_codegen), @config.prefers_source, @config.describes_modules)
+    end
     @loader.macro_engine = MacroEngine.new(flags)
     @loader.macro_engine.confinement = macro_confinement(root_filename)
     runner = macro_runner
@@ -589,7 +611,10 @@ pub class Compiler
     casts = group do |g|
       task = g.spawn do
         typed.visitor.refuse_pending_casts
-        settle_spawns(typed, root_filename) if @config.no_codegen || @config.explain_spawn != "none"
+        settle_spawns(typed, root_filename) if @config.no_codegen || @config.explain_spawn != "none" || @config.describes_modules
+        if @config.describes_modules
+          @artifacts = ArtifactWriter.new(typed, ArtifactBuild.new(@config.compiler_version, triple, flags, @loader.module_packages, @loader.artifacts, @config.no_codegen)).prepare
+        end
       end
       task.value
     end
@@ -922,6 +947,11 @@ pub class Compiler
     prog.project_root = loader.header_root || dir_of(entry.filename)
     prog.entry_dir = dir_of(entry.filename)
     prog.import_resolutions = loader.resolutions
+    loader.artifacts.each do |file, artifact|
+      source = artifact.source_path.empty? ? file : artifact.source_path
+      prog.artifact_sources[normalize_path(file)] = source
+      prog.unsafe_files[source] = artifact.unsafe unless artifact.unsafe.empty?
+    end
     loader.file_packages.each { |file, prefix| prog.file_packages[normalize_path(file)] = prefix }
     # The program's own package, and the root names its modules had before the package's build named them as a consumer's does
     # (hosted `iyi_record_module_package`): `Codec` of `codec.iyi` in a package `app` is `App::Codec`, and `Codec` still resolves.
@@ -965,6 +995,12 @@ pub class Compiler
     resolved.each { |mod_info| units << mod_info if mod_info.hooked && !units.includes?(mod_info) }
     typed = declare_program(classes, libs, all_defs, funs, top_level, !prelude, prog, units)
     SiteTrees.reset
+    if Parser.keeps_docs?
+      # Taken before the units are split below, while each file is the tree its module header made.
+      resolved.each do |mod_info|
+        typed.prog.module_initialisers[TopLevelVisitor.expanded_source(mod_info.filename)] = ModuleInitialiser.new(mod_info.ast) if mod_info.filename != entry.filename && !loader.artifacts.has_key?(mod_info.filename)
+      end
+    end
     # Inline declarations now hold the nodes registered by the declarations pass.
     # Classify each unit once, hoisting declarations and keeping its runtime order: a class's or module's
     # declarations go into the hoisted wrapper, and what runs where the type is written (its constants' and class

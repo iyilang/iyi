@@ -1,0 +1,184 @@
+# Which bodies of a module its consumer compiles, so that they travel in its artifact (SPEC.md IV.1g, III.6): hosted
+# IyiMod.caller_instantiated? and answer_travels?, Compiler#iyi_widened_parameters? and OpenTravel.
+
+module compiler/artifact/travel
+
+import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/share_reach::{ShareReach}
+import compiler/semantic/top_level::{ClassType, DeclarationOrder, MetaclassType, ModuleType, SemanticProgram, Type, TypeParameterType, UnionType}
+import compiler/syntax/ast::{ASTNode, Def, InstanceVar, Underscore, Union, Var}
+import compiler/types/types::{TypeParameter, TypeQueries, VirtualMetaclassType}
+
+# One def this program typed: the type it was typed for and what it answered.
+class TypedAnswer
+  getter receiver : Type?
+  getter answer : Type?
+
+  def initialize(@receiver : Type?, @answer : Type?)
+  end
+end
+
+pub class Travel
+  # What each written def's instances answered, by the def.
+  @answers : Hash(UInt64, Array(TypedAnswer)) = Hash(UInt64, Array(TypedAnswer)).new
+  # The written defs whose machine code answers for an open set.
+  @open : Set(UInt64) = Set(UInt64).new
+
+  def initialize(@program : SemanticProgram, visitor : MainVisitor, reach : ShareReach)
+    answered = Hash(UInt64, Type?).new
+    visitor.def_instances.each_value { |instance| answered[instance.definition.object_id] = instance.return_type }
+    visitor.typed_instances.each do |instance|
+      origin = instance.definition.origin
+      next if origin.nil? || !answered.has_key?(instance.definition.object_id)
+      list = @answers[origin.object_id]? || [] of TypedAnswer
+      list << TypedAnswer.new(instance.self_type, answered[instance.definition.object_id])
+      @answers[origin.object_id] = list
+    end
+    mark_open(visitor, reach)
+    note_class_var_copies(visitor, reach)
+  end
+
+  # The inherited class variables a class has a copy of: those a def typed for it names (hosted lookup_class_var?, which
+  # copies one onto the class that asks).
+  @copies : Hash(UInt64, Array(String)) = Hash(UInt64, Array(String)).new
+
+  def class_var_copies(type : Type) : Array(String)
+    @copies[type.object_id]? || [] of String
+  end
+
+  private def note_class_var_copies(visitor : MainVisitor, reach : ShareReach) : Nil
+    visitor.typed_instances.each do |instance|
+      holder = instance.self_type
+      holder = holder.as(MetaclassType).instance_type if holder.is_a?(MetaclassType)
+      next unless holder.is_a?(ClassType)
+      reach.facts_of(instance.definition).named.each do |named|
+        next if named.constant || holder.as(ClassType).class_vars.has_key?(named.label)
+        names = @copies[holder.object_id]? || [] of String
+        names << named.label unless names.includes?(named.label)
+        @copies[holder.object_id] = names
+      end
+    end
+  end
+
+  # Whether the body of a type's method travels, whatever type it is on.
+  def travels?(scope : ModuleType, item : Def) : Bool
+    caller_instantiated?(item) || @open.includes?(item.object_id) || item.macro_def || widened?(scope, item) || answers_storage?(item)
+  end
+
+  # The same for a module's own function.
+  def with_caller?(scope : ModuleType, item : Def) : Bool
+    caller_instantiated?(item) || widened?(scope, item) || answers_storage?(item)
+  end
+
+  # Instantiated with the caller's block in it or at the caller's types: a block, a `forall`, or a parameter written with
+  # no type at all.
+  def caller_instantiated?(item : Def) : Bool
+    return true if item.block_arg || DeclarationOrder.block_arity(item)
+    return true if (names = item.free_vars) && !names.empty?
+    return true if item.args.any? { |arg| untyped?(arg.restriction) }
+    rest = item.double_splat
+    !rest.nil? && untyped?(rest.restriction)
+  end
+
+  private def untyped?(restriction : ASTNode?) : Bool
+    restriction.nil? || restriction.is_a?(Underscore)
+  end
+
+  # An impl's method written with a union, which a body can answer narrower than; nothing is inferred when it is asked.
+  def impl_widened?(item : Def) : Bool
+    item.return_type.is_a?(Union) || item.args.any? { |arg| arg.restriction.is_a?(Union) }
+  end
+
+  # An answer no header says: a setter's, which is what it was handed, and the receiver's own storage.
+  def answers_storage?(item : Def) : Bool
+    return true if item.return_type.nil? && item.name.ends_with?('=')
+    body = item.body
+    body.is_a?(InstanceVar) || (body.is_a?(Var) && body.as(Var).name == "self")
+  end
+
+  # Whether a consumer, which keys a call on the declaration, would ask for a symbol this program had no reason to emit:
+  # the receiver, the answer or a parameter is written wider than what was compiled.
+  def widened?(scope : ModuleType, item : Def) : Bool
+    owner = @program.def_owner(item) || scope
+    instance : Type = owner.is_a?(MetaclassType) ? owner.as(MetaclassType).instance_type : owner
+    return true if instance.is_a?(ClassType) && virtual?(instance)
+    if written = item.return_type
+      if declared = declared_type(owner, written)
+        unless parameter?(declared)
+          return true if virtual?(declared)
+          return true if declared.is_a?(UnionType) && answers_narrower?(owner, item, declared)
+        end
+      end
+    end
+    item.args.any? do |arg|
+      restriction = arg.restriction
+      !restriction.nil? && widened_type?(owner, restriction)
+    end
+  end
+
+  private def widened_type?(owner : ModuleType, written : ASTNode) : Bool
+    declared = declared_type(owner, written)
+    return false if declared.nil? || parameter?(declared)
+    declared.is_a?(UnionType) || declared.module? || declared.is_a?(VirtualMetaclassType) || virtual?(declared)
+  end
+
+  private def declared_type(owner : ModuleType, written : ASTNode) : Type?
+    scope = owner.is_a?(MetaclassType) ? owner.as(MetaclassType).instance_type : owner
+    found = @program.lookup_written_type?(written, scope.is_a?(ModuleType) ? scope.as(ModuleType) : owner)
+    found ? @program.remove_alias_if_simple(found) : nil
+  end
+
+  private def parameter?(type : Type) : Bool
+    type.is_a?(TypeParameterType) || type.is_a?(TypeParameter)
+  end
+
+  private def virtual?(type : Type) : Bool
+    return true if TypeQueries.class_itself?(type)
+    return virtual?(type.as(MetaclassType).instance_type) if type.is_a?(MetaclassType)
+    type.virtual? || TypeQueries.virtual_type(type).virtual?
+  end
+
+  private def answers_narrower?(owner : ModuleType, item : Def, declared : Type) : Bool
+    typed = @answers[item.object_id]?
+    return false if typed.nil?
+    typed.any? do |made|
+      receiver = made.receiver
+      answer = made.answer
+      own = receiver.nil? || receiver.object_id == owner.object_id || receiver.object_id == owner.metaclass.object_id
+      own && !answer.nil? && answer != declared && TypeQueries.virtual_type(answer) != TypeQueries.virtual_type(declared)
+    end
+  end
+
+  # Hosted OpenTravel: a body with a call whose receiver is an open set (a module's includers) holds one test for each
+  # member this program has, and so does every body that calls it, by the copy it was compiled against.
+  private def mark_open(visitor : MainVisitor, reach : ShareReach) : Nil
+    callers = Hash(UInt64, Array(Def)).new
+    seen = Set(UInt64).new
+    open = [] of Def
+    marked = Set(UInt64).new
+    pending = visitor.typed_instances.map { |instance| instance.definition }
+    while item = pending.pop?
+      next if seen.includes?(item.object_id)
+      seen.add(item.object_id)
+      facts = reach.facts_of(item)
+      if facts.open_dispatch
+        open << item
+        marked.add(item.object_id)
+      end
+      facts.calls.each do |callee|
+        list = callers[callee.object_id]? || [] of Def
+        list << item
+        callers[callee.object_id] = list
+        pending << callee
+      end
+    end
+    while item = open.pop?
+      @open.add((item.origin || item).object_id)
+      (callers[item.object_id]? || [] of Def).each do |caller|
+        next if marked.includes?(caller.object_id)
+        marked.add(caller.object_id)
+        open << caller
+      end
+    end
+  end
+end

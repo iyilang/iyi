@@ -100,7 +100,7 @@ when "declarations"
 when "json"
   path = ARGV[1]
   art = Iyi::IyiMod.read(path, want_object_code: true)
-  json = JSON.build { |b| Iyi::IyiMod.api_json(art, b) }
+  json = JSON.build(indent: 2) { |b| Iyi::IyiMod.api_json(art, b) }
   puts json
 when "write"
   in_path = ARGV[1]

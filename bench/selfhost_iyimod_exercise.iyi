@@ -1,6 +1,8 @@
 import std/int
 import std/digest::{MD5}
 import std/json::{Builder}
+import compiler/command/surface::{ModuleSurface}
+import compiler/artifact/declarations::{Declarations}
 import compiler/artifact/iyimod::{IyiMod, Artifact, Summary, Section, SectionEntry, Hashes, ImportEdge, Signature, TypeDecl, ImplRecord, Exports, ObjectUnit, TypeLayout, RegexConst, ClassVarRef, ClassVarDecl}
 
 module BenchSelfhostIyimodExercise
@@ -9,6 +11,10 @@ module BenchSelfhostIyimodExercise
       puts "Assertion failed: " + msg
       raise "Assertion failed: " + msg
     end
+  end
+
+  def self.surface(artifact : Artifact, docs : Bool = true, summary : Bool = false) : String
+    ModuleSurface.text(artifact, docs, summary)
   end
 
   def self.test_constants
@@ -172,20 +178,20 @@ module BenchSelfhostIyimodExercise
     assert(dump_str.includes?("def scan(source : String) : Array(Token) | BadCharacter"), "dump contains def")
     assert(dump_str.includes?("\ndoc           3 line(s)\n"), "dump counts the module doc's lines")
 
-    decls_str = IyiMod.declarations_to_s(art)
+    decls_str = Declarations.text(art)
     assert(decls_str.includes?("module calc/lexer"), "declarations contains module header")
     assert(decls_str.includes?("pub def scan(source : String) : Array(Token) | BadCharacter"), "declarations contains pub def")
 
-    surface_str = IyiMod.surface_to_s(art)
+    surface_str = surface(art)
     assert(surface_str.includes?("pub def scan(source : String)"), "surface contains signature")
     assert(surface_str.starts_with?("module calc/lexer\n# Scans.\n#\n# Twice.\n\npub "), "surface opens with the module doc")
-    assert(IyiMod.surface_to_s(art, false).starts_with?("module calc/lexer\n\npub "), "surface without docs has no module doc")
-    assert(IyiMod.surface_to_s(art, true, true).starts_with?("module calc/lexer\n# Scans.\n\npub "), "summary surface has the module doc's first paragraph")
+    assert(surface(art, false).starts_with?("module calc/lexer\n\npub "), "surface without docs has no module doc")
+    assert(surface(art, true, true).starts_with?("module calc/lexer\n# Scans.\n\npub "), "summary surface has the module doc's first paragraph")
 
     json_str = IyiMod.to_json(art)
-    assert(json_str.includes?("\"module\":\"calc/lexer\""), "json contains module")
-    assert(json_str.includes?("\"name\":\"scan\""), "json contains scan function")
-    assert(json_str.includes?("\"module\":\"calc/lexer\",\"doc\":\"Scans.\\n\\nTwice.\""), "json carries the module doc")
+    assert(json_str.includes?("\"module\": \"calc/lexer\""), "json contains module")
+    assert(json_str.includes?("\"name\": \"scan\""), "json contains scan function")
+    assert(json_str.includes?("\"module\": \"calc/lexer\",\n  \"doc\": \"Scans.\\n\\nTwice.\""), "json carries the module doc")
     puts "ok"
   end
 
@@ -213,7 +219,7 @@ elsif Program.args[0] == "dump" && Program.args.size > 1
   print IyiMod.dump_to_s(art)
 elsif Program.args[0] == "declarations" && Program.args.size > 1
   art = IyiMod.read(Program.args[1], true)
-  print IyiMod.declarations_to_s(art)
+  print Declarations.text(art)
 elsif Program.args[0] == "json" && Program.args.size > 1
   art = IyiMod.read(Program.args[1], true)
   puts IyiMod.to_json(art)

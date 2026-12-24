@@ -693,6 +693,9 @@ end
 
 pub abstract class ModuleType < NamedType
   property iyi_unit : Bool = false
+  # Where the file of the unit writes its `module` header (hosted ModuleType#iyi_unit_file). The places of the type begin
+  # with a nested unit's when that file is read first: `module db/core` makes `Db` before `module db` does.
+  property iyi_unit_place : Location? = nil
 
   # A struct's argless `initialize` is generated here when the declarations are read, where hosted adds it when the
   # program is typed (its default `new` pass skips value types and runs after the top-level sites): a top-level site
@@ -7065,9 +7068,13 @@ pub class SemanticProgram < NonGenericModuleType
   def walled_unit?(location : Location, found : Type) : Bool
     unit = unit_around(found)
     return false if unit.nil?
-    places = unit.locations
-    return false if places.nil? || places.empty?
-    unit_file = TopLevelVisitor.expanded_source(places[0].filename)
+    header = unit.iyi_unit_place
+    if header.nil?
+      places = unit.locations
+      return false if places.nil? || places.empty?
+      header = places[0]
+    end
+    unit_file = TopLevelVisitor.expanded_source(header.filename)
     unit_path = @module_paths[unit_file]?
     return false if unit_path.nil?
     writer_name = location.import_file
@@ -9223,6 +9230,7 @@ pub class TopLevelVisitor < Visitor
     if node.iyi_unit
       @unit = type
       type.iyi_unit = true
+      type.iyi_unit_place = node.location if type.iyi_unit_place.nil?
     end
     if loc = node.location
       type.add_location(loc)

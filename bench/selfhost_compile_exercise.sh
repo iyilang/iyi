@@ -916,6 +916,10 @@ print_expression_port() {
 macro_written_types_port() {
   prelude_port macro_written_types "$REPO/bench/fixtures/compile_macro_written_types" main.iyi
 }
+# A package whose file imports a module nested in it is reached by its import.
+import_reach_port() {
+  prelude_port import_reach "$REPO/bench/fixtures/compile_import_reach" main.iyi
+}
 # A class in a union stands for the classes below it where the union is an element, a value or a field.
 union_member_virtual_port() {
   prelude_port union_member_virtual "$REPO/bench/fixtures/compile_union_member_virtual" main.iyi
@@ -2044,6 +2048,15 @@ if prelude_shipped macro_written_types "$REPO/bench/fixtures/compile_macro_writt
   echo "  compile_macro_written_types: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_written_types.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_written_types diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped import_reach "$REPO/bench/fixtures/compile_import_reach" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_import_reach.txt")" = "$(printf 'front\n15')" ] \
+   && import_reach_port; then
+  echo "  compile_import_reach: identical stdout ($(tr -d '\r' < "$WORK/out_cr_import_reach.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_import_reach diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -4902,6 +4915,14 @@ mutate_compiler_source "a macro does not know the union a parameter is written w
   'receiver.is_a?(Union) && (union = written_union_node(' \
   'receiver.is_a?(Union) && false && (union = written_union_node(' \
   -- check_port_fn macro_written_types_port
+# Hosted iyi_unit_file.
+mutate_compiler_source "a module stands where a nested one's file was read first" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    header = unit.iyi_unit_place
+' \
+  '    header : Location? = nil
+' \
+  -- check_port_fn import_reach_port
 # The members of the union a test names are not merged.
 mutate_compiler_source "is_a? of a union of classes tests for the class they share" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \

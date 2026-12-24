@@ -340,7 +340,7 @@ src/iyi/io.iyi 63
 # `handle`: the port then types IyiIO#handle as Int64 where the oracle records Nil.
 # CI's Windows host (x86-64) measures 63 of 75 (run 46961029221).
 src/iyi/io.iyi@windows 63
-src/iyi/macros.iyi 5
+src/iyi/macros.iyi 7
 src/iyi/number.iyi 40
 src/iyi/object.iyi 30
 src/iyi/prelude.iyi 143

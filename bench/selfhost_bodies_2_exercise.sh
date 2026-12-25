@@ -99,6 +99,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
         end
       end
       obj.accept(self)
+      @late_receiver = LateInstances.flow
       if ot = child_type(obj)
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).
@@ -147,6 +148,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       unless tree_receiver && index == 0
         @annotation_arg = arg
         arg.accept(self)
+        @late_argument = index + 1 if @late_argument == 0 && LateInstances.flow > @late_receiver
       end
     end" \
   "    saved_annotation_arg = @annotation_arg
@@ -166,6 +168,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
         end
       end
       obj.accept(self)
+      @late_receiver = LateInstances.flow
       if ot = child_type(obj)
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).

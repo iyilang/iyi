@@ -98,7 +98,7 @@ pub class Refusal
   property call_frame : CallFrame? = nil
   # A definition probe met it, not the program's own code.
   property probe : Bool = false
-  # Whether an instance made later may change what it says (MainVisitor#late_here?).
+  # Whether an instance made later may change what it says (MainVisitor#late_refusal?).
   property late : Bool = true
 
   def initialize(@reason : String, @file : String?, @line : Int32, @column : Int32, @def_name : String?, @node : ASTNode)
@@ -1331,23 +1331,81 @@ pub class MainVisitor < TypeNodeHost
 
   # What a call on a generic class answered, and may answer otherwise once the class has another instance (LateInstances), is
   # followed to where a refusal stands on it. The call being typed, LateInstances.flow where its typing began (-1 outside of any
-  # call), whether what it is typed inside of stands on such an answer, and the locals of the root that may hold one.
+  # call) and where its receiver was typed, whether its receiver and arguments are being typed, which do not stand on each
+  # other, whether what it is typed inside of stands on such an answer, and the locals of the root that may hold one.
   # Nothing is known of code that is typed on its own (a fun's body, what is typed again at the end): all of it is late.
   @late_call : UInt64 = 0_u64
   @late_mark : Int32 = -1
-  property late_around : Bool = true
+  @late_receiver : Int32 = -1
+  @late_args : Bool = false
+  # The number of its first argument that stands on such an answer, 0 when none does.
+  @late_argument : Int32 = 0
+  # LateInstances.flow where the receiver and the arguments of the call were typed.
+  @late_taken : Int32 = -1
+  @late_around : Bool = false
   @late_locals : Set(String) = Set(String).new
 
   # A root starts whose types stand on nothing typed before.
   def begin_late_root(late : Bool) : Nil
     @late_mark = -1
+    @late_args = false
     @late_around = late
     @late_locals = Set(String).new
   end
 
-  # Whether what is typed here stands on such an answer: one met so far by a call it is typed inside of counts.
+  # Whether what is typed here stands on such an answer: one the call it is typed inside of has met so far counts.
   def late_here? : Bool
-    @late_around || (@late_mark >= 0 && LateInstances.flow > @late_mark)
+    @late_around || (!@late_args && @late_mark >= 0 && LateInstances.flow > @late_mark)
+  end
+
+  # Whether an instance made later may change *reason*, the refusal of *node*. What the port alone refuses says nothing of
+  # the program, and a method that is not there is missed whatever the arguments are.
+  private def late_refusal?(node : ASTNode, reason : String) : Bool
+    return true if @late_call != node.object_id || @late_around || reason.starts_with?("not ported")
+    if node.is_a?(Call)
+      return @late_receiver > @late_mark if reason.starts_with?("undefined method '#{node.name}'")
+      # An argument that does not fit the one def there is stands on the arguments up to it, which may bind its free variables.
+      if reason.starts_with?("expected argument #") && reason.index("\n - ") == reason.rindex("\n - ")
+        number = reason["expected argument #".size, 2].rstrip.to_i? || return true
+        return @late_receiver > @late_mark || 1 <= @late_argument <= number
+      end
+    end
+    LateInstances.flow > @late_mark
+  end
+
+  # Whether *value*, typed just now, has the type its text names, whatever its arguments are: `Note.new(...)` of a class.
+  private def made_by_name?(value : ASTNode) : Bool
+    return false unless value.is_a?(Call) && value.name == "new" && (named = value.obj).is_a?(Path)
+    made = type_of?(value)
+    from = type_of?(named)
+    made.is_a?(ClassType) && !made.is_a?(GenericClassType) && from.is_a?(MetaclassType) && from.instance_type.object_id == made.object_id
+  end
+
+  # Whether the one def *node* calls says what it returns, and that is a type nothing else fits: the answer is that whatever
+  # its body meets.
+  private def answers_by_name?(node : Call) : Bool
+    target = @call_target_defs[node]?
+    return false if target.nil? || !(named = target.return_type).is_a?(Path)
+    arms = @call_dispatch_targets[node]?
+    return false if arms && arms.size > 1
+    answer = type_of?(node)
+    answer.is_a?(ClassType) && !answer.is_a?(GenericClassType) && !answer.is_a?(GenericInstanceType) && answer.name == named.names.last && answer.subclasses.empty?
+  end
+
+  # Whether every def of *definition*'s name gives a block the same type for its parameter *index*, written without a free
+  # variable: it is that type whichever of them the arguments choose.
+  private def block_input_named?(definition : Def, index : Int32) : Bool
+    written : String? = nil
+    owner = @program.def_owner(definition) || @program
+    (owner.defs[definition.name]? || return false).each do |overload|
+      next if overload.block_arg.nil? && !overload.yields
+      notation = (taken = overload.block_arg) ? taken.restriction : nil
+      return false unless notation.is_a?(ProcNotation) && (inputs = notation.inputs) && (input = inputs[index]?).is_a?(Path)
+      free = overload.free_vars
+      return false if input.names.size == 1 && free && free.includes?(input.names[0])
+      return false unless (written ||= input.to_s) == input.to_s
+    end
+    !written.nil?
   end
 
   # Whether *refusal* is put off: it, or one before it, may be cured.
@@ -2041,8 +2099,7 @@ pub class MainVisitor < TypeNodeHost
     refusal = Refusal.new(reason, file, line, column, def_name, node)
     refusal.call_frame = @call_frame
     refusal.probe = (collect = @probe_collect) ? collect.live : false
-    # What the port alone refuses says nothing of the program.
-    refusal.late = @late_call != node.object_id || late_here? || reason.starts_with?("not ported")
+    refusal.late = late_refusal?(node, reason)
     @refusals << refusal
     @speculation.taint = @speculation.taint + 1
     nil
@@ -4831,7 +4888,7 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : Assign) : Bool
     flow = LateInstances.flow
     result = visit_assign(node)
-    if (target = node.target).is_a?(Var) && (late_here? || LateInstances.flow > flow)
+    if (target = node.target).is_a?(Var) && (late_here? || (LateInstances.flow > flow && !made_by_name?(node.value)))
       @late_locals.add(target.name)
     end
     @misread_vars.delete(node.target.as(Var).name) if node.target.is_a?(Var) && !@misread_vars.empty?
@@ -11721,10 +11778,19 @@ pub class MainVisitor < TypeNodeHost
                 @init_found_self = nil
                 @init_used_ivars = nil
                 @init_block_depth = @init_block_depth + 1
+                # The block is there whatever the call's arguments answer: only the parameters stand on them.
+                late_mark = @late_mark
+                if call_node && call_node.object_id == @late_call && !@late_around
+                  if late_here?
+                    blk.args.each_with_index { |arg, index| @late_locals.add(arg.name) if tuple_name || !block_input_named?(target_def, index) }
+                  end
+                  @late_mark = -1
+                end
                 captured_read_mark = ClosuredHints.active.read_log.size
                 captured_refusals = @refusals.size
                 closured_params(literal_def, literal_def.args)
                 accept_settled_body(block_body)
+                @late_mark = late_mark
                 @init_block_depth = @init_block_depth - 1
                 @init_found_self = saved_init_found_self
                 @init_used_ivars = saved_init_used_ivars
@@ -14051,13 +14117,26 @@ pub class MainVisitor < TypeNodeHost
     late_call = @late_call
     late_mark = @late_mark
     late_around = @late_around
+    late_receiver = @late_receiver
+    late_args = @late_args
+    late_argument = @late_argument
+    late_taken = @late_taken
     @late_around = late_here?
     @late_call = node.object_id
     @late_mark = LateInstances.flow
+    @late_receiver = @late_mark
+    @late_args = true
+    @late_argument = 0
+    @late_taken = -1
     result = visit_call(node)
+    LateInstances.forget(@late_mark) if @late_taken == @late_mark && LateInstances.flow > @late_mark && answers_by_name?(node)
     @late_call = late_call
     @late_mark = late_mark
     @late_around = late_around
+    @late_receiver = late_receiver
+    @late_args = late_args
+    @late_argument = late_argument
+    @late_taken = late_taken
     @call_depth = @call_depth - 1
     renew_cleanup_entries if node.block || node.block_arg
     written.each { |arg| cleanup_refuse(arg, "passing Void return value of lib fun call has no effect") if void_lib_call?(arg) }
@@ -14106,6 +14185,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       obj.accept(self)
+      @late_receiver = LateInstances.flow
       if ot = child_type(obj)
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).
@@ -14154,6 +14234,7 @@ pub class MainVisitor < TypeNodeHost
       unless tree_receiver && index == 0
         @annotation_arg = arg
         arg.accept(self)
+        @late_argument = index + 1 if @late_argument == 0 && LateInstances.flow > @late_receiver
       end
     end
     if named = node.named_args
@@ -14163,6 +14244,8 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     @annotation_arg = saved_annotation_arg
+    @late_args = false
+    @late_taken = LateInstances.flow
     if operand = annotation_operand(node)
       @needs_type_filters = saved_call_ntf
       @type_filters = nil

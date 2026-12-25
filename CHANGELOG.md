@@ -1739,8 +1739,8 @@
   self-hosted compiler type it four times.** A wrong name in a handler of an
   iyi-web program with dependencies was put off, for a generic instance made
   later may cure a refusal, and three more passes asked for one. A refused
-  call that uses nothing such an instance answers, in its receiver, its
-  arguments, the calls it stands inside and the locals they read, is the
+  call that uses nothing such an instance answers, in what it was refused
+  for, the calls whose bodies it stands in and the locals they read, is the
   program's error and ends the first pass: 3.5 s where it took 11.8.
 
 - **The self-hosted compiler's own source compiles in a third less memory,

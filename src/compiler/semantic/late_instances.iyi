@@ -21,9 +21,9 @@ import compiler/types/types::{GenericClassInstanceType}
 # declared types of the variables it reads, so what a definition probe refuses depends on the calls typed in that probe,
 # and in the instances and constants it took already typed: with no call on a generic class among them the refusal is the
 # program's, and it is raised where it is met. The program's own statements are one flow, from its first such call on.
-# Nor is a refusal put off that stands on nothing such a call answered (MainVisitor#late_here?): the receiver and the arguments of the
-# refused call, those of each call it is typed inside, and the locals they read. Types only grow with an instance more, so
-# that refusal is the program's too, whatever the calls before it answer.
+# Nor is a refusal put off that stands on nothing such a call answered (MainVisitor#late_refusal?): what the refused call was
+# refused for, its receiver or its arguments, those of each call whose body it is typed in, and the locals they read. Types
+# only grow with an instance more, so that refusal is the program's too, whatever the calls before it answer.
 # A run that put its refusals off and reached the end found the instances itself, so it is not run again to find them,
 # and when none of them was made after the first call on its class every such call saw them all: the refusals stand.
 pub class LateInstances
@@ -102,6 +102,12 @@ pub class LateInstances
   def self.take_noted : Nil
     @@notes += 1
     @@flow += 1
+    nil
+  end
+
+  # What was met since the count was *mark* says nothing of what follows.
+  def self.forget(mark : Int32) : Nil
+    @@flow = mark
     nil
   end
 

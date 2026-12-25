@@ -1,0 +1,12 @@
+require "./shapes"
+
+# The answer goes to a parameter with a type.
+def tripled(name : String, value : Int32) : String
+  "#{name} #{value * 3}"
+end
+
+def answer(s : Shape) : String
+  tripled("side", side(s))
+end
+
+puts answer(Tile.new(3))

@@ -1,0 +1,16 @@
+require "./shapes"
+
+# The answer chooses the def, and with it what the block's parameter is.
+def chosen(value : Int32, &block : Int32 -> Nil) : Nil
+  block.call(value)
+end
+
+def chosen(value, &block : String -> Nil) : Nil
+  block.call("any")
+end
+
+def answer(s : Shape) : Nil
+  chosen(side(s)) { |held| puts held - 1 }
+end
+
+answer(Tile.new(3))

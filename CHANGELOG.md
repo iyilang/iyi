@@ -52,6 +52,11 @@
 
 ### Fixed
 
+- **`iyi check` in the self-hosted compiler reads what an artifact says its
+  functions reach.** With `--no-codegen --use-iyimod`, a `spawn(unit: :new)`
+  that reached a class variable or a constant through a function of a module
+  read from its artifact was accepted, where the build with code and the
+  hosted compiler refuse it.
 - **Equal numbers of two types have one hash.** A `Hash(Int32 | Int64, V)`
   that held `-1` answered nil for `-1_i64`, and a `Float64` key was not found
   by the whole number it equals.

@@ -1,5 +1,6 @@
 module compiler/semantic/spawn_placement
 
+import compiler/artifact/iyimod::{ReachRecord}
 import compiler/syntax/ast::{ASTNode, AlignOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, ExceptionHandler, Expressions, FunDef, Generic, If, InstanceAlignOf, InstanceSizeOf, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, Metaclass, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilLiteral, NilableCast, NodeMap, Nop, Not, NumberLiteral, OffsetOf, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ProcNotation, ProcPointer, ReadInstanceVar, RespondsTo, Return, Self, SizeOf, Splat, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, UnaryExpression, Union, Unreachable, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
@@ -45,8 +46,10 @@ pub class ReachedState
   getter named : ReachNamed
   getter head : String
   getter tail : String
+  # What an artifact recorded, for a state the program has no declaration of.
+  getter record : ReachRecord?
 
-  def initialize(@named : ReachNamed, @head : String, @tail : String)
+  def initialize(@named : ReachNamed, @head : String, @tail : String, @record : ReachRecord? = nil)
   end
 end
 
@@ -1238,6 +1241,9 @@ pub class SpawnProofs
     unsure = [] of String
     found = @reach.reach(proc_def, unsure)
     found.each do |item|
+      if record = item.record
+        return ShareProof.new(remote_reason(record, item.path), nil)
+      end
       named = item.named
       # State a claim covers is reached as Share state is: the claim is proven, or the program refused (ReachProof).
       next if named.claim
@@ -1261,13 +1267,43 @@ pub class SpawnProofs
     ShareProof.new(nil, nil)
   end
 
+  # Why a spawn whose block calls a function read from an artifact stays in its unit: what the artifact recorded the function
+  # reaches, or that it recorded nothing (hosted remote_reach_reason). *path* is the defs from the block to that function.
+  private def remote_reason(record : ReachRecord, path : Array(Def)) : String
+    steps = path.map { |step| "`#{@reach.called(step)}`" }
+    if record.kind.empty?
+      return "the block calls #{steps.join(" → ")}, and #{record.module_name} arrived as an artifact that does not record what its functions reach of module state, so nothing says what that is; " \
+             "build #{record.module_name}'s artifact again with this compiler, or build against its source (SPEC.md III.4.15)"
+    end
+    "the block reaches #{record.kind} `#{record.label} : #{record.type}` (module `#{record.module_name}`) through #{remote_path(record, steps)}, and it is not Share: #{record.why}; " \
+    "the artifact of #{record.module_name} recorded that its code reaches it (SPEC.md III.4.15), and if every thread may reach it safely, " \
+    "`@[SafeReach(\"...\")]` on it in #{record.module_name} says why, which the compiler proves (SPEC.md III.4.4)"
+  end
+
+  private def remote_path(record : ReachRecord, steps : Array(String)) : String
+    record.path.each { |step| steps << "`#{step}`" }
+    steps << "`#{record.use}`"
+    steps.join(" → ")
+  end
+
   # Hosted check_share_reach (cleanup_transformer.cr:1957): a block that runs on another thread reaches no module state
   # that is not Share through the defs it calls. State a claim covers is left to the claim, which is proven or refused
   # where it is written (ReachProof); what this port's walk cannot tell is not refused.
   def reach_refusal(proc_def : Def, boundary : ShareBoundary, call : Call) : ShareProof
     pieces = [] of ReachedState
+    place = "a block"
+    if (block = call.block) && (at = block.location || call.location)
+      place = "#{File.basename(at.filename)}:#{at.expanded_line}"
+    end
     @reach.reach(proc_def, [] of String).each do |item|
       named = item.named
+      if record = item.record
+        # An artifact that records nothing keeps a plain spawn in its unit, and refuses no parallel block.
+        next if record.kind.empty?
+        steps = item.path.map { |step| "`#{@reach.called(step)}`" }
+        pieces << ReachedState.new(named, "#{boundary.subject} (#{place}) reaches `#{record.label} : #{record.type}` (not Share; module `#{record.module_name}`) through #{remote_path(record, steps)}", ": #{record.why}. A parallel unit may not reach module state that is not Share (SPEC.md III.4.5). The change goes in #{record.module_name}, whose artifact recorded it: keep the value behind a `Mutex` (std/mutex), or say why every thread may reach it with `@[SafeReach(\"...\")]`, which the compiler proves (SPEC.md III.4.4, III.4.15)", record)
+        next
+      end
       next if named.claim
       why = @share.proof(named.type).reason
       cell = why.nil? && !@reach.raced_cell(named).nil?
@@ -1275,10 +1311,6 @@ pub class SpawnProofs
       path = item.path.map { |step| "`#{@reach.called(step)}`" }
       path << "`#{named.use}`"
       where = named.constant ? "the constant" : "the class variable"
-      place = "a block"
-      if (block = call.block) && (at = block.location || call.location)
-        place = "#{File.basename(at.filename)}:#{at.expanded_line}"
-      end
       if cell
         head = "#{boundary.subject} (#{place}) reaches the class variable `#{named.label}` through #{path.join(" → ")}"
         pieces << ReachedState.new(named, head, ", which is written after its initializer (#{@reach.written(named.key)}), so every thread that reaches it shares one mutable cell. A parallel unit may not reach one (SPEC.md III.4.5). Keep the value in an `Atomic`, or behind a `Mutex` (std/mutex)")

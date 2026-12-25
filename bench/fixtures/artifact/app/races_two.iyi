@@ -1,0 +1,14 @@
+module app/races_two
+
+import app/tally::{Tally, count}
+import app/relay::{relayed}
+
+def twice(n : Int32) : Int32
+  Tally.sum("k") + n
+end
+
+group do |g|
+  g.spawn(unit: :new) { puts twice(1) }
+  g.spawn(unit: :new) { puts twice(2) }
+  g.spawn(unit: :new) { puts Tally.add("a") }
+end

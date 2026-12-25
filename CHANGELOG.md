@@ -2998,6 +2998,14 @@
 
 ### Fixed
 
+- **The self-hosted compiler no longer refuses a `defer` around some calls
+  on Windows.** `g.spawn { defer puts "end"; go(n) }`, where `go` raises by
+  a cast alone, and a `defer` in a def that calls one whose block is never
+  yielded to stopped the build with "a call to the def go inside an MSVC
+  handler's body". A call whose raising is not known is now made as one
+  that may raise. `std_process_exercise` and `std_tuple_exercise` build
+  for Windows.
+
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
   refused and ended the install.

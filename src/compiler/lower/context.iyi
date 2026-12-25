@@ -441,6 +441,10 @@ pub class Lowerer
   # steps each function or block being lowered appends to, innermost last. Whether each function being lowered
   # appended its steps (enter_marks), innermost last.
   property mark_record : MarkRecord? = nil
+  # Whether the module must be the hosted compiler's, call for call, as the lowering gates compare it: a raise mark that
+  # hosted settles in an order this lowering cannot follow is then refused by name (helpers.iyi invoke_target?). A program
+  # compiled to run is not held to it (lower/program.iyi lower_program).
+  property held_to_hosted : Bool = true
   property mark_windows : Array(MarkWindow) = [] of MarkWindow
   property mark_steps : Array(Array(MarkEvent)) = [] of Array(MarkEvent)
   property mark_entered : Array(Bool) = [] of Bool

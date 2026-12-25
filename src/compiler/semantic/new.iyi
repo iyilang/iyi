@@ -190,7 +190,7 @@ pub def argless_initialize(location : Location?) : Def
 end
 
 # The types the hosted pass never gives a `new` (new.cr:31-39). Object, Value, Number, Int, Float,
-# Struct, Enum, Tuple, NamedTuple and Proc are named there. The primitives (Bool, Char, Symbol and the
+# Struct, Enum, Tuple, NamedTuple and Proc are named there. The primitives (Nil, Bool, Char, Symbol and the
 # integer and float types) are left out there by their class: the hosted compiler holds them as
 # primitive types, which are neither NonGenericClassType nor GenericClassType, and this port holds
 # them as ordinary struct types.
@@ -200,7 +200,7 @@ pub def builtin_for_new?(program : SemanticProgram, type : Type) : Bool
   return true if type == program.struct_type
   return true if type == program.enum_type
   return true if type == program.tuple_type
-  return true if type == program.proc_type
+  return true if type == program.proc_type || type == program.nil_type
   names = ["Number", "Int", "Float", "NamedTuple", "Bool", "Char", "Symbol", "Float32", "Float64", "UInt64x2"]
   names += ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"]
   names.any? do |name|

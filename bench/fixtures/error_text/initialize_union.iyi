@@ -1,0 +1,18 @@
+class Cell
+end
+
+class Wide < Cell
+end
+
+class Row
+  @cells : Hash(String, Cell | Int32)
+
+  def initialize
+  end
+
+  def initialize(size : Int32)
+    @cells = {} of String => Cell | Int32
+  end
+end
+
+puts Row.new

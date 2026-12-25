@@ -448,7 +448,7 @@ pub class ErrorReport
       return overloads(message, hint.as(OverloadsHint))
     elsif hint.is_a?(VariableTypeHint)
       variable = hint.as(VariableTypeHint)
-      near = similar_variable(variable)
+      near = variable.near ? similar_variable(variable) : nil
       return "#{message}#{near ? "\nDid you mean '#{near}'?" : ""}\n\n#{annotation_wanted(variable)}"
     end
     message

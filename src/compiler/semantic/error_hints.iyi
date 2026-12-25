@@ -46,8 +46,10 @@ pub class VariableTypeHint < ErrorHint
   getter kind : String
   getter name : String
   getter owner : Type
+  # Whether a variable of a like name is told: hosted tells none for a value the type's body assigns.
+  getter near : Bool
 
-  def initialize(@kind : String, @name : String, @owner : Type)
+  def initialize(@kind : String, @name : String, @owner : Type, @near : Bool = true)
   end
 end
 

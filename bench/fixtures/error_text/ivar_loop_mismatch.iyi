@@ -1,0 +1,13 @@
+# What the assignment is given is told before what a path that misses it leaves.
+class Meter
+  @start : String
+
+  def initialize
+    loop do
+      @start = 1
+      break
+    end
+  end
+end
+
+puts Meter.new

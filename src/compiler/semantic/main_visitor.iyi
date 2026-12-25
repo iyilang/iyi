@@ -3547,7 +3547,7 @@ pub class MainVisitor < TypeNodeHost
       if sc = @scope
         if sc.is_a?(MetaclassType)
           instance = sc.as(MetaclassType).instance_type
-          # Hosted visit_allocate (main_visitor.cr:2934-2942) refuses a union; Nil has no `new` there.
+          # Hosted visit_allocate (main_visitor.cr:2934-2942) refuses a union.
           return refuse(node, "can't create instance of a union type") if instance.is_a?(UnionType)
           return refuse(node, "can't create instance of a pointer type") if instance.is_a?(PointerInstanceType)
           # Hosted visit_allocate: the uninstantiated generic (the scope of a class method written by the generic and
@@ -3562,7 +3562,6 @@ pub class MainVisitor < TypeNodeHost
             end
             return refuse(node, "can't create instance of generic #{instance.as(GenericClassType).struct? ? "struct" : "class"} #{instance.to_s} without specifying its type vars")
           end
-          return refuse(node, "undefined method 'new' for Nil.class") if instance.nil_type?
           if instance.is_a?(NonGenericClassType) || instance.is_a?(GenericClassInstanceType)
             # Hosted main_visitor.cr:2981-2996: an abstract type that is not virtual is known not to be instantiable,
             # a compile-time error (hosted reports it at the `new` that asked for the instance). A generic instance
@@ -4175,8 +4174,8 @@ pub class MainVisitor < TypeNodeHost
 
   # The sentence on a variable of *owner* that no declaration and no guess types, placed at the variable *node* reads or
   # assigns.
-  def untyped_variable(node : ASTNode, kind : String, name : String, owner : Type) : String
-    ErrorSites.at(node, "can't infer the type of #{kind} '#{name}' of #{owner.to_s}", VariableTypeHint.new(kind, name, owner), kind == "class variable" ? -1 : name.size)
+  def untyped_variable(node : ASTNode, kind : String, name : String, owner : Type, near : Bool = true) : String
+    ErrorSites.at(node, "can't infer the type of #{kind} '#{name}' of #{owner.to_s}", VariableTypeHint.new(kind, name, owner, near), kind == "class variable" ? -1 : name.size)
   end
 
   # The refusal hosted gives when an instance variable that is not nilable is bound to Nil (bindings.cr, a frozen type).
@@ -4469,6 +4468,7 @@ pub class MainVisitor < TypeNodeHost
       raise("the module #{node.as(ModuleDef).name} names no declared type where its initializers are collected") if t.nil?
       collect_initializers(node.as(ModuleDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
     elsif node.is_a?(Assign)
+      refuse_unguessed_ivar(node, owner)
       collect_initializer(node.as(Assign).target, node.as(Assign).value, owner, ivars, owners, cvars)
     elsif node.is_a?(TypeDeclaration)
       if value = node.as(TypeDeclaration).value
@@ -4476,6 +4476,18 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     nil
+  end
+
+  # Hosted declares every variable a type's body assigns before it types a value (instance_vars_initializer_visitor.cr 79-90), so
+  # one no guess types is refused whatever its value holds, in a generic class with an instance made or not (the instance's own
+  # initializers are typed with the instance).
+  def refuse_unguessed_ivar(node : Assign, owner : ModuleType) : Bool
+    target = node.target
+    return false unless target.is_a?(InstanceVar)
+    name = target.name
+    return false unless @program.uninferable_ivars.includes?("#{owner.full_name} #{name}") && owner.lookup_instance_var?(name).nil?
+    refuse(node, untyped_variable(node, "instance variable", name, owner, false))
+    true
   end
 
   def collect_initializer(target : ASTNode, value : ASTNode, owner : ModuleType, ivars : Array(Tuple(ASTNode, ModuleType)), owners : Array(ModuleType), cvars : Hash(UInt64, Array(Tuple(String, ASTNode)))) : Nil
@@ -4902,13 +4914,8 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     if node.target.is_a?(InstanceVar) && @current_def.nil? && @scope.nil? && !@current_type.is_a?(SemanticProgram)
+      return false if refuse_unguessed_ivar(node, @current_type)
       if @current_type.is_a?(GenericClassType) || @current_type.is_a?(GenericModuleType)
-        # Hosted cannot guess the variable of a generic class either, and says so where the class is read, with an instance made
-        # or not (the instance's own initializers are typed with the instance).
-        name = node.target.as(InstanceVar).name
-        if @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")
-          return refuse(node, untyped_variable(node, "instance variable", name, @current_type))
-        end
         set_type(node, @program.nil_type)
         return false
       end
@@ -5015,15 +5022,15 @@ pub class MainVisitor < TypeNodeHost
           return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, mod_type))
         end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
-          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)
-            return refuse(node, message)
-          end
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
           return false if val_type.nil?
           # Hosted bind (bindings.cr 212-214) checks the value against the frozen type before binding it, and names
           # the value's type alone.
           unless field_takes?(ivar, val_type)
             return refuse(ivar_node, "instance variable '#{ivar_node.name}' of #{ivar_owner_label(mod_type, ivar_node.name)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}")
+          end
+          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)
+            return refuse(node, message)
           end
           check_initialize_assign(node, ivar_node.name, ivar, mod_type)
           set_type(ivar_node, ivar.type)
@@ -5040,13 +5047,13 @@ pub class MainVisitor < TypeNodeHost
           return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, gen_type))
         end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
-          if message = block_first_ivar_assign?(node, ivar_node, ivar, gen_type.full_name)
-            return refuse(node, message)
-          end
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
           return false if val_type.nil?
           unless field_takes?(ivar, val_type)
             return refuse(ivar_node, "instance variable '#{ivar_node.name}' of #{shown_name(gen_type)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}")
+          end
+          if message = block_first_ivar_assign?(node, ivar_node, ivar, gen_type.full_name)
+            return refuse(node, message)
           end
           check_initialize_assign(node, ivar_node.name, ivar, gen_type)
           set_type(ivar_node, ivar.type)
@@ -5203,7 +5210,7 @@ pub class MainVisitor < TypeNodeHost
     return nil unless ivar.initializer.nil?
     return nil if ivar.type.nilable?
     in_block = !@jump_block.nil? || !@literal_def.nil?
-    nil_variable("instance variable '#{ivar_node.name}' of #{owner_name} must be #{ivar.type.full_name}, not Nil", in_block ? used_before_initialized(ivar_node.name) : nil, [] of ASTNode)
+    nil_variable("instance variable '#{ivar_node.name}' of #{owner_name} must be #{shown_name(ivar.type)}, not Nil", in_block ? used_before_initialized(ivar_node.name) : nil, [] of ASTNode)
   end
 
   # Hosted check_automatic_cast for a symbol literal (main_visitor.cr 1182-1193): the member of *target* the symbol names,

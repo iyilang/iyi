@@ -32,6 +32,7 @@ import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_m
 import compiler/native/target::{TargetDesc, TlsForm, undecided_routine}
 import compiler/native/aarch64/abi::{aarch64_target}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, c_signature?, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
+import compiler/ir/opt/fold::{high_word_zero?}
 import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic, signed_magic}
 import compiler/native/aarch64/peephole::{fold_peepholes}
 
@@ -1871,9 +1872,16 @@ class Isel
   end
 
   def wide_binop(i : Inst) : Nil
-    a = materialize(i.args[0])
-    b = materialize(i.args[1])
     op = i.op
+    a = materialize(i.args[0])
+    if op == Op::Shl || op == Op::LShr || op == Op::AShr
+      by = i.args[1].is_a?(Inst) && i.args[1].as(Inst).op == Op::ConstInt && i.args[1].as(Inst).aux_hi == 0_i64 ? i.args[1].as(Inst).aux_int : 0_i64
+      if by > 0_i64 && by < 128_i64
+        bind_result(i, wide_shift_by(op, a, by.to_i32))
+        return
+      end
+    end
+    b = materialize(i.args[1])
     if op == Op::Add
       lo = binop(MOp::Adds, a[0], b[0])
       bind_result(i, [lo, binop(MOp::Adc, a[1], b[1])])
@@ -1881,7 +1889,7 @@ class Isel
       lo = binop(MOp::Subs, a[0], b[0])
       bind_result(i, [lo, binop(MOp::Sbc, a[1], b[1])])
     elsif op == Op::Mul
-      bind_result(i, wide_mul(a, b))
+      bind_result(i, wide_mul(a, b, high_word_zero?(i.args[0]), high_word_zero?(i.args[1])))
     elsif op == Op::And
       bind_result(i, [binop(MOp::And, a[0], b[0]), binop(MOp::And, a[1], b[1])])
     elsif op == Op::Or
@@ -1896,13 +1904,27 @@ class Isel
   end
 
   # The low 128 bits of a product: the low halves give the low word, and the cross products of the low halves
-  # give the high word. Products of the high halves lie wholly above 2^128 and drop out.
-  def wide_mul(a : Array(Int32), b : Array(Int32)) : Array(Int32)
+  # give the high word. Products of the high halves lie wholly above 2^128 and drop out, as does one with a half that is zero.
+  def wide_mul(a : Array(Int32), b : Array(Int32), a_low : Bool, b_low : Bool) : Array(Int32)
     lo = binop(MOp::Mul, a[0], b[0])
     h0 = binop(MOp::Umulh, a[0], b[0])
-    t1 = binop(MOp::Mul, a[0], b[1])
-    t2 = binop(MOp::Mul, a[1], b[0])
-    [lo, binop(MOp::Add, binop(MOp::Add, h0, t1), t2)]
+    h0 = binop(MOp::Add, h0, binop(MOp::Mul, a[0], b[1])) unless b_low
+    h0 = binop(MOp::Add, h0, binop(MOp::Mul, a[1], b[0])) unless a_low
+    [lo, h0]
+  end
+
+  # A 128-bit shift by a number of 1 to 127.
+  def wide_shift_by(op : Op, a : Array(Int32), by : Int32) : Array(Int32)
+    if op == Op::Shl
+      return [const_gpr(0_i64), by == 64 ? a[0] : immediate_shift(MOp::LslImm, a[0], by - 64)] if by >= 64 # wide-by-word
+      return [immediate_shift(MOp::LslImm, a[0], by), binop(MOp::Orr, immediate_shift(MOp::LslImm, a[1], by), immediate_shift(MOp::LsrImm, a[0], 64 - by))]
+    end
+    plain = op == Op::LShr ? MOp::LsrImm : MOp::AsrImm
+    if by >= 64
+      fill = op == Op::LShr ? const_gpr(0_i64) : immediate_shift(MOp::AsrImm, a[1], 63)
+      return [by == 64 ? a[1] : immediate_shift(plain, a[1], by - 64), fill]
+    end
+    [binop(MOp::Orr, immediate_shift(MOp::LsrImm, a[0], by), immediate_shift(MOp::LslImm, a[1], 64 - by)), immediate_shift(plain, a[1], by)]
   end
 
   # The full unsigned 128 x 128 product's low 128 bits and an overflow flag (0 or 1): [lo, hi, overflow]. Overflow when
@@ -3576,6 +3598,14 @@ class Isel
       lower_transfer(i, id == IntrinsicId::Memmove)
     elsif id == IntrinsicId::Memset
       lower_memset(i)
+    elsif id == IntrinsicId::Bswap && i.type.int? && (i.type.bits == 32 || i.type.bits == 64)
+      turned = gpr
+      m = mop(MOp::Rev)
+      m.size = i.type.bits
+      m.defs << vop(turned)
+      m.uses << vop(first_leaf(i.args[0]))
+      emit(m)
+      bind_result(i, [canon(turned, i.type)])
     elsif id == IntrinsicId::Fabs
       fp_unary(i, MOp::FAbs, 0_i64)
     elsif id == IntrinsicId::Sqrt

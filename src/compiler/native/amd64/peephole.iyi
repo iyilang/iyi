@@ -49,6 +49,66 @@ def pure_write?(op : XOp, inst : MInst) : Bool
   end
 end
 
+# The halves of 128-bit results that nothing reads, dropped before registers are given out: the back end makes both of each. From the
+# last instruction to the first, so what only a dropped one read goes with it. An operation reads the register it writes over: what
+# made that stays with it, and a register that several blocks write is left alone.
+pub def drop_unread_halves(fn : MFunction) : Int32
+  reads = int_row(fn.vreg_count, 0)
+  home = int_row(fn.vreg_count, -1)
+  fn.blocks.each_with_index do |block, at|
+    block.insts.each do |inst|
+      inst.uses.each { |use| reads[use.reg] = reads[use.reg] + 1 if use.kind == OperandKind::Virtual && !defines?(inst, use.reg) }
+      inst.defs.each do |d|
+        next unless d.kind == OperandKind::Virtual
+        reads[d.reg] = reads[d.reg] + 1 if home[d.reg] >= 0 && home[d.reg] != at # half-one-block
+        home[d.reg] = at
+      end
+    end
+  end
+  removed = 0
+  b = fn.blocks.size - 1
+  while b >= 0
+    insts = fn.blocks[b].insts
+    gone = bool_row(insts.size)
+    before = removed
+    flags = false # whether an instruction that stays reads the flags as they are here
+    k = insts.size - 1
+    while k >= 0
+      inst = insts[k]
+      op = amd64_op(inst.opcode)
+      if (pure_write?(op, inst) || (!flags && flags_beside?(op, inst))) && inst.defs.size > 0 && inst.defs.all? { |d| d.kind == OperandKind::Virtual && reads[d.reg] == 0 } # half-unread
+        gone[k] = true
+        removed = removed + 1
+        inst.uses.each { |use| reads[use.reg] = reads[use.reg] - 1 if use.kind == OperandKind::Virtual && !defines?(inst, use.reg) }
+      else
+        flags = false if writes_flags?(op)
+        flags = true if reads_flags?(op, inst) || !inst.asm.nil?                                                                    # half-flags-read
+        inst.uses.each { |use| reads[use.reg] = reads[use.reg] + 1 if use.kind == OperandKind::Virtual && defines?(inst, use.reg) } # half-written-over
+      end
+      k = k - 1
+    end
+    keep_unless(fn.blocks[b], gone) if removed > before
+    b = b - 1
+  end
+  removed
+end
+
+def defines?(inst : MInst, reg : Int32) : Bool
+  inst.defs.any? { |d| d.kind == OperandKind::Virtual && d.reg == reg }
+end
+
+# Whether an instruction writes a register and the flags and does nothing else.
+def flags_beside?(op : XOp, inst : MInst) : Bool
+  return false unless inst.asm.nil? && !inst.call && !inst.terminator
+  case op
+  when XOp::Add, XOp::AddImm, XOp::Sub, XOp::SubImm, XOp::And, XOp::AndImm, XOp::Or, XOp::OrImm, XOp::Xor, XOp::XorImm, XOp::Imul, XOp::ImulImm, XOp::Adc,
+       XOp::Sbb, XOp::CarryImm, XOp::ShlImm, XOp::ShrImm, XOp::SarImm, XOp::ShldImm, XOp::ShrdImm, XOp::Setcc, XOp::Cmov
+    true
+  else
+    false
+  end
+end
+
 # A copy of a register to itself, which reading a copy through its original can leave behind.
 def copies_itself?(op : XOp, inst : MInst) : Bool
   return false unless (op == XOp::Mov || op == XOp::MovF) && inst.asm.nil? && inst.defs.size == 1 && inst.uses.size == 1
@@ -372,6 +432,62 @@ def drop_flag_tests(block : MBlock) : Int32
   removed
 end
 
+# A compare a block begins with, when the one block that leads here has branched on the same compare: its flags still say it, as neither
+# a jump nor a move writes them. `case a <=> b` asks twice. Runs on the function as it is laid out: a prologue or a frame
+# made here would have written the flags.
+pub def drop_repeated_tests(fn : MFunction) : Int32
+  n = fn.blocks.size
+  from = int_row(n, -1)
+  b = 0
+  while b < n
+    block_successors(fn, b).each do |s|
+      from[s] = from[s] == -1 || from[s] == b ? b : -2 if s >= 0 && s < n
+    end
+    b = b + 1
+  end
+  removed = 0
+  b = 1
+  while b < n
+    if from[b] >= 0 && from[b] != b # repeated-one-way
+      insts = fn.blocks[b].insts
+      k = 0
+      while k < insts.size && insts[k].asm.nil? && !writes_flags?(amd64_op(insts[k].opcode))
+        k = k + 1
+      end
+      if k < insts.size && asks_again?(fn.blocks[from[b]].insts, insts, k)
+        fn.blocks[b].insts = insts[0, k] + insts[k + 1, insts.size - k - 1]
+        removed = removed + 1
+      end
+    end
+    b = b + 1
+  end
+  removed
+end
+
+def asks_again?(before : Array(MInst), insts : Array(MInst), k : Int32) : Bool
+  test = insts[k]
+  op = amd64_op(test.opcode)
+  return false unless test.asm.nil? && (op == XOp::Cmp || op == XOp::CmpImm || op == XOp::Test || op == XOp::TestImm)
+  return false unless test.uses.all? { |use| use.kind == OperandKind::Physical }
+  asked = 0_u64
+  test.uses.each { |use| asked = asked | bit_of(use.reg) }
+  j = 0
+  while j < k
+    return false if (writes_of(insts[j]) & asked) != 0_u64 # repeated-kept-here
+    j = j + 1
+  end
+  j = before.size - 1
+  while j >= 0 && before[j].asm.nil? && !writes_flags?(amd64_op(before[j].opcode))
+    return false if (writes_of(before[j]) & asked) != 0_u64 # repeated-kept
+    j = j - 1
+  end
+  return false if j < 0
+  other = before[j]
+  return false unless other.asm.nil? && other.opcode == test.opcode && other.size == test.size && other.imm == test.imm && other.sym == test.sym && other.uses.size == test.uses.size # repeated-same
+  other.uses.each_with_index { |use, u| return false unless use.kind == OperandKind::Physical && use.reg == test.uses[u].reg }
+  true
+end
+
 # `mov a, t; and $c, t` whose result nothing reads, only its flags, is `test $c, a`, and so with a register in place of the number.
 def fold_bit_tests(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts
@@ -574,6 +690,16 @@ def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64), s
         second.defs.each { |d| m.defs << d }
         m.uses << second.uses[0]
         m.uses << slot
+        insts[k + 1] = m
+        gone[k] = true
+        removed = removed + 1
+        k = k + 2
+        next
+      elsif sop == XOp::Mul1 && second.asm.nil? && r != 0 && (live_after[k + 1] & bit_of(r)) == 0_u64 && second.uses[0].kind == OperandKind::Physical && second.uses[0].reg == r # frame-factor
+        m = MInst.new(XOp::FrameMul.value.to_i32)
+        second.defs.each { |d| m.defs << d }
+        m.uses << slot
+        m.uses << second.uses[1]
         insts[k + 1] = m
         gone[k] = true
         removed = removed + 1
@@ -897,7 +1023,7 @@ def memory_form(load : MInst, lop : XOp, user : MInst, uop : XOp, r : Int32, zer
     return nil unless !load.fp && user.size == load.size && user.uses.size == 2 && user.uses[0].reg != user.uses[1].reg # memory-compare-width
     left = user.uses[0].reg == r
   elsif digit >= 0
-    return nil unless !load.fp && user.size == 64 && load.size == 64 && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r
+    return nil unless !load.fp && user.size == load.size && load.size >= 32 && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r
   else
     return nil
   end
@@ -920,7 +1046,7 @@ def zero_flag_only?(insts : Array(MInst), k : Int32) : Bool
   j = k + 1
   while j < insts.size
     op = amd64_op(insts[j].opcode)
-    if reads_flags?(op)
+    if reads_flags?(op, insts[j])
       return false unless insts[j].cond == 4 || insts[j].cond == 5
     elsif writes_flags?(op) || !insts[j].asm.nil?
       return true
@@ -948,7 +1074,7 @@ def carry_wanted?(insts : Array(MInst), k : Int32) : Bool
   while j < insts.size
     op = amd64_op(insts[j].opcode)
     return true unless insts[j].asm.nil?
-    if reads_flags?(op)
+    if reads_flags?(op, insts[j])
       cond = insts[j].cond
       return true if op == XOp::Adc || op == XOp::Sbb || op == XOp::CarryImm || cond == 2 || cond == 3 || cond == 6 || cond == 7 # carry-read
     elsif writes_flags?(op)
@@ -960,7 +1086,9 @@ def carry_wanted?(insts : Array(MInst), k : Int32) : Bool
 end
 
 # Whether an instruction reads the flags, and whether it may write them.
-def reads_flags?(op : XOp) : Bool
+def reads_flags?(op : XOp, inst : MInst) : Bool
+  # The memory forms of adc and sbb.
+  return true if (inst.cond == 2 || inst.cond == 3) && (op == XOp::FrameUpdate || op == XOp::FrameAlu || op == XOp::MemAlu || op == XOp::OpMem || op == XOp::OpMemIdx || op == XOp::OpMemSym || op == XOp::OpMemTpOff) # flags-read-in-memory
   op == XOp::Jcc || op == XOp::Setcc || op == XOp::Cmov || op == XOp::Adc || op == XOp::Sbb || op == XOp::CarryImm
 end
 
@@ -981,7 +1109,7 @@ def flags_wanted?(insts : Array(MInst), k : Int32) : Bool
   j = k + 1
   while j < insts.size
     op = amd64_op(insts[j].opcode)
-    return true if reads_flags?(op) || !insts[j].asm.nil?
+    return true if reads_flags?(op, insts[j]) || !insts[j].asm.nil?
     return false if writes_flags?(op)
     j = j + 1
   end

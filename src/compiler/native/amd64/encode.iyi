@@ -340,6 +340,15 @@ pub def shrd_cl(size : Int32, reg : Int32, rm : Int32) : XForm
   two_byte(op_rr(0xAD, size, reg, rm))
 end
 
+# The same by a number (shld 0F A4, shrd 0F AC).
+pub def shld_imm(size : Int32, reg : Int32, rm : Int32, count : Int64) : XForm
+  with_imm(two_byte(op_rr(0xA4, size, reg, rm)), count, 1)
+end
+
+pub def shrd_imm(size : Int32, reg : Int32, rm : Int32, count : Int64) : XForm
+  with_imm(two_byte(op_rr(0xAC, size, reg, rm)), count, 1)
+end
+
 # A shift by one: the D0/D1 form, with no count byte.
 pub def shift_one(digit : Int32, size : Int32, rm : Int32) : XForm
   op_digit(size == 8 ? 0xD0 : 0xD1, size, digit, rm)
@@ -419,6 +428,15 @@ end
 
 pub def ret : XForm
   xf(0xC3, 32)
+end
+
+# rd <- its bytes the other way round (0F C8+r).
+pub def bswap(size : Int32, rd : Int32) : XForm
+  f = xf(0xC8, size)
+  f.two_byte = true
+  f.opc_reg = true
+  f.rm = rd
+  f
 end
 
 pub def push(reg : Int32) : XForm

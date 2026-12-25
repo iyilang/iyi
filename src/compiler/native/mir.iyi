@@ -168,6 +168,7 @@ pub enum MOp
   Packed     # dst <- uses[0] op uses[1] on the lanes of 128 bits: imm is the instruction's word without its registers
   PackedOne  # the same of one register, which a general one may be (dup)
   RorImm     # aarch64: dst <- a rotated right by imm; size 32 or 64
+  Rev        # dst <- the bytes of uses[0] the other way round; size 32 (the high half clear) or 64
 end
 
 pub struct Operand
@@ -440,6 +441,8 @@ pub class MFunction
   property frame : FrameInfo
   property jump_tables : Array(JumpTable)
   property vreg_classes : Array(RegClass)
+  # Whether it computes with integers of two registers: a half of one may have no reader (amd64/peephole.iyi, drop_unread_halves).
+  property wide : Bool
   property vreg_home : Array(Int32)   # regalloc: physical register, or -1 for a spill slot
   property vreg_slot : Array(Int32)   # regalloc: spill slot index when vreg_home is -1
   property vreg_pointer : Array(Bool) # the vreg holds a pointer or a copy of one's bits; see mark_pointer
@@ -463,6 +466,7 @@ pub class MFunction
     @frame = FrameInfo.new
     @jump_tables = [] of JumpTable
     @vreg_classes = [] of RegClass
+    @wide = false
     @vreg_home = [] of Int32
     @vreg_slot = [] of Int32
     @vreg_pointer = [] of Bool

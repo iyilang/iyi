@@ -252,6 +252,13 @@ pub enum XOp
   PackedShift
   # dst <- the four 32-bit lanes of uses[0] that imm names, two bits each (pshufd)
   PackedShuffle
+  # Shld and Shrd by the number imm (1..63)
+  ShldImm
+  ShrdImm
+  # Mul1 with its factor in the frame slot uses[0]; uses[1] is rax
+  FrameMul
+  # tied: dst <- the bytes of dst the other way round, size 32 (the high half clear) or 64
+  Bswap
 end
 
 pub def packed_plain : Int64
@@ -379,6 +386,8 @@ pub def register_alu_digit(op : XOp) : Int32
   case op
   when XOp::Add then 0
   when XOp::Or  then 1
+  when XOp::Adc then 2
+  when XOp::Sbb then 3
   when XOp::And then 4
   when XOp::Sub then 5
   when XOp::Xor then 6

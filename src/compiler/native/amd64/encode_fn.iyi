@@ -18,7 +18,7 @@ import compiler/native/obj/object::{Reloc, RelocKind, FrameEvent, FrameOp}
 import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name, packed_plain, store_imm_value, store_imm_disp}
 import compiler/native/amd64/regs::{rsp, rbp}
-import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, bt_rr, test_mask, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse, packed_digit, with_imm, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
+import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, bt_rr, test_mask, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, shld_imm, shrd_imm, bswap, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse, packed_digit, with_imm, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att}
 
 # A rel32 field the encoder must write once the target block is placed.
@@ -309,6 +309,10 @@ pub class FnEncoder
       put(shld_cl(64, reg(inst.uses[1]), reg(inst.defs[0])))
     elsif op == XOp::Shrd
       put(shrd_cl(64, reg(inst.uses[1]), reg(inst.defs[0])))
+    elsif op == XOp::ShldImm
+      put(shld_imm(64, reg(inst.uses[1]), reg(inst.defs[0]), inst.imm))
+    elsif op == XOp::ShrdImm
+      put(shrd_imm(64, reg(inst.uses[1]), reg(inst.defs[0]), inst.imm))
     elsif op == XOp::ShlImm
       put(shift_imm(4, 64, reg(inst.defs[0]), inst.imm))
     elsif op == XOp::ShrImm
@@ -319,6 +323,8 @@ pub class FnEncoder
       put(shift_imm(0, width(inst), reg(inst.defs[0]), inst.imm))
     elsif op == XOp::Neg
       put(unary(3, 64, reg(inst.defs[0])))
+    elsif op == XOp::Bswap
+      put(bswap(width(inst), reg(inst.defs[0])))
     elsif op == XOp::Not
       put(unary(2, 64, reg(inst.defs[0])))
     elsif op == XOp::Cqo
@@ -327,6 +333,8 @@ pub class FnEncoder
       put(unary(7, 64, reg(inst.uses[0])))
     elsif op == XOp::Div
       put(unary(6, 64, reg(inst.uses[0])))
+    elsif op == XOp::FrameMul
+      put(with_mem(unary(4, 64, 0), slot_mem(inst.uses[0])))
     elsif op == XOp::Mul1
       put(unary(4, 64, reg(inst.uses[0])))
     elsif op == XOp::Movsx

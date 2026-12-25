@@ -37,7 +37,7 @@ import compiler/ir/module::{Module}
 import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionMap}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
-import compiler/ir/opt/fold::{not_negative?}
+import compiler/ir/opt/fold::{not_negative?, high_word_zero?}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/native/mir::{seldom_way, MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
@@ -199,7 +199,10 @@ class X64Isel
     @segment_variables = FunctionInts.new(own)
     @whole_reads = FunctionInts.new(own)
     @mem_uses = FunctionInts.new(own)
+    @index_reads = FunctionInts.new(own)   # of an integer: the addresses that name it as their index
+    @pointer_reads = FunctionInts.new(own) # of an integer: the pointers made of it that only loads and stores read
     @int_addresses = Hash(Value, IntAddress).new
+    @address_reads = Hash(Value, Int32).new       # of the value of a checked sum: the pointers made of it whose accesses add the number themselves
     @index_sums = Hash(Value, {Value, Int64}).new # by the address: the index without the number added to it, and that in bytes
     @overflow_cc = Hash(Value, Int32).new
     @fused_overflow = Hash(Value, Bool).new
@@ -2137,7 +2140,8 @@ class X64Isel
       while (1_i64 << shift) < c
         shift = shift + 1
       end
-      bind_result(i, [settle(tied_imm(XOp::ShlImm, a, shift.to_i64), t, fits)])
+      product = tied_imm(XOp::ShlImm, a, shift.to_i64)
+      bind_result(i, [fits ? product : canon_result(i, product, t)])
     elsif c == 3_i64 || c == 5_i64 || c == 9_i64
       d = gpr
       m = xop(XOp::LeaIdx)
@@ -2146,9 +2150,10 @@ class X64Isel
       m.uses << vop(a)
       m.uses << vop(a)
       emit(m)
-      bind_result(i, [settle(d, t, fits)])
+      bind_result(i, [fits ? d : canon_result(i, d, t)])
     elsif fits_simm32?(c)
-      bind_result(i, [settle(tied_imm(XOp::ImulImm, a, c), t, fits)])
+      product = tied_imm(XOp::ImulImm, a, c)
+      bind_result(i, [fits ? product : canon_result(i, product, t)])
     else
       return false
     end
@@ -2221,6 +2226,10 @@ class X64Isel
       return
     end
     b = first_leaf(i.args[1])
+    if op != Op::Sub && ends_here?(i.args[0], i.args[1]) || (op != Op::Sub && own_load?(i.args[0]) && !own_load?(i.args[1]))
+      b = a
+      a = first_leaf(i.args[1])
+    end
     kind = XOp::Add
     if op == Op::Sub
       kind = XOp::Sub
@@ -2233,6 +2242,11 @@ class X64Isel
     elsif op == Op::Xor
       kind = XOp::Xor
     end
+    # Of 32 bits, so that it reads the number from memory itself.
+    if t.bits == 32 && !@whole_reads.has_key?(i) && op != Op::Mul && own_load?(i.args[1]) # half-from-memory
+      bind_result(i, [tied(kind, a, b, 32)])
+      return
+    end
     if op == Op::And || op == Op::Or || op == Op::Xor
       bind_result(i, [tied(kind, a, b)]) # canonical operands give a canonical result
       return
@@ -2244,10 +2258,31 @@ class X64Isel
   # ---- i128: two registers, low then high --------------------------------------------------------
 
   def wide_binop(i : Inst) : Nil
-    a = materialize(i.args[0])
-    b = materialize(i.args[1])
+    @mf.wide = true
     op = i.op
-    if op == Op::Add
+    a = materialize(i.args[0])
+    if op == Op::Shl || op == Op::LShr || op == Op::AShr
+      by = wide_count(i.args[1])
+      if !by.nil?
+        bind_result(i, wide_shift_by(op, a, by.as(Int64)))
+        return
+      end
+    end
+    b = materialize(i.args[1])
+    if op == Op::Add && (high_word_zero?(i.args[0]) || high_word_zero?(i.args[1]))
+      if high_word_zero?(i.args[0])
+        a, b = b, a
+      end
+      lo = tied(XOp::Add, a[0], b[0])
+      hi = gpr
+      move(vop(hi), vop(a[1]), false)
+      m = xop(XOp::CarryImm)
+      m.cond = 2 # adc
+      m.defs << vop(hi)
+      m.uses << vop(hi)
+      emit(m)
+      bind_result(i, [lo, hi]) # wide-add-carry-alone
+    elsif op == Op::Add
       # add then adc: the copy `tied` makes between them is a mov, which leaves the carry alone.
       lo = tied(XOp::Add, a[0], b[0])
       bind_result(i, [lo, tied(XOp::Adc, a[1], b[1])]) # wide-add-carry
@@ -2255,7 +2290,7 @@ class X64Isel
       lo = tied(XOp::Sub, a[0], b[0])
       bind_result(i, [lo, tied(XOp::Sbb, a[1], b[1])])
     elsif op == Op::Mul
-      bind_result(i, wide_mul(a, b))
+      bind_result(i, wide_mul(a, b, high_word_zero?(i.args[0]), high_word_zero?(i.args[1])))
     elsif op == Op::And
       bind_result(i, [tied(XOp::And, a[0], b[0]), tied(XOp::And, a[1], b[1])])
     elsif op == Op::Or
@@ -2286,11 +2321,47 @@ class X64Isel
   end
 
   # The low 128 bits of a product: the low halves give the low word and the start of the high word, and the two
-  # cross products add into the high word. The product of the high halves lies wholly above 2^128.
-  def wide_mul(a : Array(Int32), b : Array(Int32)) : Array(Int32)
+  # cross products add into the high word. The product of the high halves lies wholly above 2^128. One with a high half
+  # that is zero is not made.
+  def wide_mul(a : Array(Int32), b : Array(Int32), a_low : Bool, b_low : Bool) : Array(Int32)
     low = mul_full(a[0], b[0])
-    cross = tied(XOp::Add, tied(XOp::Imul, a[0], b[1]), tied(XOp::Imul, a[1], b[0]))
-    [low[0], tied(XOp::Add, low[1], cross)]
+    high = low[1]
+    high = tied(XOp::Add, high, tied(XOp::Imul, a[0], b[1])) unless b_low
+    high = tied(XOp::Add, high, tied(XOp::Imul, a[1], b[0])) unless a_low
+    [low[0], high]
+  end
+
+  # The number of 1 to 127 a 128-bit value is shifted by, or nil.
+  def wide_count(v : Value) : Int64?
+    return nil unless v.is_a?(Inst) && v.as(Inst).op == Op::ConstInt && v.as(Inst).aux_hi == 0_i64
+    by = v.as(Inst).aux_int
+    by > 0_i64 && by < 128_i64 ? by : nil
+  end
+
+  # A 128-bit shift by a number of 1 to 127.
+  def wide_shift_by(op : Op, a : Array(Int32), by : Int64) : Array(Int32)
+    if op == Op::Shl
+      return [const_gpr(0_i64), by == 64_i64 ? a[0] : tied_imm(XOp::ShlImm, a[0], by - 64_i64)] if by >= 64_i64 # wide-shift-word
+      return [tied_imm(XOp::ShlImm, a[0], by), double_shift_by(XOp::ShldImm, a[1], a[0], by)]
+    end
+    plain = op == Op::LShr ? XOp::ShrImm : XOp::SarImm
+    if by >= 64_i64
+      fill = op == Op::LShr ? const_gpr(0_i64) : tied_imm(XOp::SarImm, a[1], 63_i64)
+      return [by == 64_i64 ? a[1] : tied_imm(plain, a[1], by - 64_i64), fill]
+    end
+    [double_shift_by(XOp::ShrdImm, a[0], a[1], by), tied_imm(plain, a[1], by)]
+  end
+
+  def double_shift_by(op : XOp, a : Int32, fill : Int32, by : Int64) : Int32
+    d = gpr
+    move(vop(d), vop(a), false)
+    m = xop(op)
+    m.imm = by
+    m.defs << vop(d)
+    m.uses << vop(d)
+    m.uses << vop(fill)
+    emit(m)
+    d
   end
 
   # The unsigned 128 x 128 product's low 128 bits and an overflow flag (0 or 1): [lo, hi, overflow]. It overflows
@@ -3191,7 +3262,7 @@ class X64Isel
         end
         i.each_arg do |arg|
           @uses.count(arg)
-          @whole_reads.count(arg) if arg.is_a?(Inst) && arg.type.int? && arg.type.bits == 32 && !reads_low_half?(i, arg)
+          @whole_reads.count(arg) if arg.is_a?(Inst) && arg.type.int? && arg.type.bits == 32 && !reads_low_half?(i, arg) && !passes_low_half?(i, arg)
           if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ICmp || arg.as(Inst).op == Op::FCmp || arg.as(Inst).op == Op::Splat)
             users = @users[arg]?
             unless users
@@ -3203,6 +3274,19 @@ class X64Isel
         end
       end
       block = block + 1
+    end
+    pass_whole_reads
+    block = 0
+    @fn.blocks.each do |b|
+      b.insts.each do |i|
+        place = i.op == Op::Load ? i.args[0] : (i.op == Op::Store && i.aux.as(MemAux).ordering != Ordering::SeqCst ? i.args[1] : nil)
+        next unless place.is_a?(Inst) && place.as(Inst).op == Op::Gep && single_local_use?(place, block) && place.as(Inst).args.size == 2
+        @index_reads.count(place.as(Inst).args[1]) if scaled_element?(place.as(Inst))
+      end
+      block = block + 1
+    end
+    @fn.blocks.each do |b|
+      b.insts.each { |i| @pointer_reads.count(i.args[0]) if i.op == Op::IntToPtr && i.type.address_space == 0 && @uses.has_key?(i) && only_accessed?(i) }
     end
     block = 0
     @fn.blocks.each do |b|
@@ -3237,8 +3321,14 @@ class X64Isel
     when Op::And
       c = int_const(user.args[1])
       !c.nil? && c.as(Int64) >= 0_i64 && user.args[0] == arg # low-half-mask
-    when Op::Trunc, Op::Splat
+    when Op::Trunc
+      # One that is known to fit keeps its operand's register as it is.
+      (user.aux_int & 2_i64) == 0_i64 && !not_negative?(user) # low-half-cut
+    when Op::Splat
       true
+    when Op::LShr, Op::ZExt
+      # It is extended with zeros first, unless it is known to be canonical that way.
+      user.args[0] == arg && (user.op == Op::ZExt || user.args[1] != arg) && !not_negative?(arg) && !(arg.is_a?(Inst) && arg.as(Inst).op == Op::Load) # low-half-zeros
     when Op::Store
       user.args[0] == arg && user.args[1] != arg && user.aux.as(MemAux).ordering == Ordering::NotAtomic
     when Op::ICmp
@@ -3250,6 +3340,44 @@ class X64Isel
       form.family && (form.signed || !form.mul)
     else
       false
+    end
+  end
+
+  # Whether `user` makes an i32 whose low half is all that `arg` gives to it: the high half of `arg` matters only where that of the result
+  # does. Sums, products and shifts to the left carry nothing down, and the others take each half to its own.
+  def passes_low_half?(user : Inst, arg : Value) : Bool
+    return false unless user.type.int? && user.type.bits == 32
+    case user.op
+    when Op::Add, Op::Sub, Op::Mul, Op::And, Op::Or, Op::Xor, Op::Phi, Op::Select
+      true
+    when Op::Shl
+      user.args[0] == arg && user.args[1] != arg # low-half-shifted
+    else
+      false
+    end
+  end
+
+  # Whether an i32 result, made canonical, is so whatever the high halves of its operands held: it is sign-extended itself, not told to be
+  # canonical by its operands.
+  def extends_itself?(i : Inst) : Bool
+    return false unless i.op == Op::Add || i.op == Op::Sub || i.op == Op::Mul || i.op == Op::Shl
+    (i.aux_int & 2_i64) == 0_i64 && !not_negative?(i) # low-half-extends
+  end
+
+  # What reads the high half of a result reads those of what it was handed on from.
+  def pass_whole_reads : Nil
+    work = [] of Inst
+    @fn.blocks.each do |b|
+      b.insts.each { |i| work << i if i.type.int? && i.type.bits == 32 && @whole_reads.has_key?(i) }
+    end
+    while work.size > 0
+      i = work.pop
+      next if extends_itself?(i)
+      i.each_arg do |arg|
+        next unless arg.is_a?(Inst) && arg.type.int? && arg.type.bits == 32 && passes_low_half?(i, arg) && !reads_low_half?(i, arg) && !@whole_reads.has_key?(arg)
+        @whole_reads.count(arg) # low-half-passed
+        work << arg.as(Inst)
+      end
     end
   end
 
@@ -3377,7 +3505,7 @@ class X64Isel
     m.defs << vop(d)
     m.uses << vop(d)
     emit(m)
-    bind_result(o, [t.bits == 32 ? canon(d, t) : d])
+    bind_result(o, [t.bits == 32 ? canon_result(o, d, t) : d])
   end
 
   # Whether every use of `v` is the address of a load or a store: such a value that is base plus a constant is no
@@ -3419,17 +3547,30 @@ class X64Isel
     plan_index(gep, index, stride, shape.const_off, block)
   end
 
-  # `a[i + 1]`: the number goes into the displacement, when the sum is read once. A sum of 64 bits wraps as an address does; one of
-  # fewer has to say that it does not.
+  # Whether an address is a base and one index of a size the processor scales by.
+  def scaled_element?(gep : Inst) : Bool
+    return false unless gep.type.address_space == 0 && gep.aux.is_a?(GepAux)
+    plan = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args)
+    return false if plan.is_a?(String)
+    shape = plan.as(GepPlan)
+    return false unless shape.terms.size == 1 && shape.const_off == 0_i64
+    stride = shape.terms[0][1]
+    stride == 1_i64 || stride == 2_i64 || stride == 4_i64 || stride == 8_i64
+  end
+
+  # `a[i + 1]`: the number goes into the displacement, when nothing but such addresses reads the sum. A sum of 64 bits wraps as an address
+  # does; one of fewer has to say that it does not.
   def plan_index(gep : Inst, index : Value, stride : Int64, offset : Int64, block : Int32) : Nil
     sum = index
-    if sum.is_a?(Inst) && sum.as(Inst).op == Op::SExt && single_local_use?(sum, block)
+    return unless single_local_use?(index, block) || (@uses[index]? || 0) == (@index_reads[index]? || 0) # index-shared
+    if sum.is_a?(Inst) && sum.as(Inst).op == Op::SExt
       sum = sum.as(Inst).args[0]
       return unless sum.is_a?(Inst) && (sum.as(Inst).aux_int & 2_i64) != 0_i64 # index-sum-wraps
     elsif sum.type.bits != 64
       return
     end
-    return unless sum.is_a?(Inst) && (sum.as(Inst).op == Op::Add || sum.as(Inst).op == Op::Sub) && single_local_use?(sum, block) && !@deferred.has_key?(sum) && !@deferred.has_key?(index)
+    return unless sum.is_a?(Inst) && (sum.as(Inst).op == Op::Add || sum.as(Inst).op == Op::Sub) && (sum == index || (@uses[sum]? || 0) == 1)
+    return if (@deferred[sum]? || DeferredKind::IndexSum) != DeferredKind::IndexSum || (@deferred[index]? || DeferredKind::IndexSum) != DeferredKind::IndexSum
     by = int_const(sum.as(Inst).args[1])
     return if by.nil? || by > 134217728_i64 || by < -134217728_i64
     ahead = (sum.as(Inst).op == Op::Sub ? 0_i64 - by : by) * stride
@@ -3472,20 +3613,71 @@ class X64Isel
       consumed << add
       return IntAddress.new(other, nil, 1, c) # int-disp
     end
+    # `(a + n) + b`: the number is the displacement of a and b.
+    disp = 0_i64
+    {left, right}.each_with_index do |side, k|
+      next unless disp == 0_i64 && side.is_a?(Inst) && side.as(Inst).op == Op::Add && single_local_use?(side, block)
+      by = int_const(side.as(Inst).args[1])
+      next if by.nil? || by.as(Int64) < -1073741824_i64 || by.as(Int64) > 1073741824_i64
+      consumed << side.as(Inst)
+      disp = by.as(Int64) # int-inner-disp
+      k == 0 ? (left = side.as(Inst).args[0]) : (right = side.as(Inst).args[0])
+    end
     scaled = scaled_index(right, block)
     if scaled
       consumed << add
       consumed << right.as(Inst) if scaled[1] > 1
-      return IntAddress.new(left, scaled[0], scaled[1], 0_i64)
+      return IntAddress.new(left, scaled[0], scaled[1], disp)
     end
     scaled = scaled_index(left, block)
     if scaled
       consumed << add
       consumed << left.as(Inst) if scaled[1] > 1
-      return IntAddress.new(right, scaled[0], scaled[1], 0_i64)
+      return IntAddress.new(right, scaled[0], scaled[1], disp)
     end
     consumed << add
-    IntAddress.new(left, right, 1, 0_i64)
+    IntAddress.new(left, right, 1, disp)
+  end
+
+  # What the value of a checked sum without signs is made of, when one side is a number: it is that sum modulo 2^64 whether it wrapped
+  # or not, as an address is.
+  def checked_offset(v : Value) : {Value, Int64}?
+    return nil unless v.is_a?(Inst) && v.as(Inst).op == Op::ExtractValue && v.as(Inst).aux_int == 0_i64 && v.type.int? && v.type.bits == 64
+    pair = v.as(Inst).args[0]
+    return nil unless pair.is_a?(Inst) && pair.as(Inst).op == Op::Intrinsic && pair.as(Inst).aux.is_a?(IntrinsicAux)
+    form = overflow_form(pair.as(Inst).aux.as(IntrinsicAux).id)
+    return nil unless form.family && !form.signed && !form.mul
+    by = int_const(pair.as(Inst).args[1])
+    return nil if by.nil? || by.as(Int64) < 1_i64 || by.as(Int64) > 1073741824_i64
+    {pair.as(Inst).args[0], form.sub ? 0_i64 - by.as(Int64) : by.as(Int64)} # checked-offset
+  end
+
+  # Whether nothing but the addresses of loads and stores is made of an integer, so that each may add its number itself.
+  def read_as_address?(v : Value) : Bool
+    (@uses[v]? || 0) == (@pointer_reads[v]? || 0) # address-only
+  end
+
+  # The value and the number of a sum that several addresses are made of, or one in another block. The sum itself is not made then.
+  def far_offset(v : Value, block : Int32) : {Value, Int64}?
+    return nil unless v.is_a?(Inst) && v.as(Inst).op == Op::Add && v.type.int? && v.type.bits == 64 && !single_local_use?(v, block)
+    by = int_const(v.as(Inst).args[1])
+    return nil if by.nil? || by.as(Int64) < -1073741824_i64 || by.as(Int64) > 1073741824_i64
+    @deferred[v] = DeferredKind::IntAddress
+    {v.as(Inst).args[0], by.as(Int64)} # far-offset
+  end
+
+  # Whether nothing but such accesses reads the value of a checked sum: its flag alone is made then.
+  def sum_unread?(pair : Inst) : Bool
+    users = @users[pair]?
+    return false if users.nil? || users.size != (@uses[pair]? || 0)
+    read = false
+    users.each do |user|
+      return false unless user.op == Op::ExtractValue
+      next unless user.aux_int == 0_i64
+      return false unless (@address_reads[user]? || 0) == (@uses[user]? || 0) # checked-sum-unread
+      read = true
+    end
+    read
   end
 
   # `v` as an index and the scale an address gives it: a shl by 1, 2 or 3 that is read once, or v itself at scale 1.
@@ -3506,6 +3698,13 @@ class X64Isel
     single = single_local_use?(p, block)
     return unless single || only_accessed?(p)
     return if @deferred.has_key?(p)
+    offset = read_as_address?(p.args[0]) ? checked_offset(p.args[0]) || far_offset(p.args[0], block) : nil
+    unless offset.nil?
+      @deferred[p] = DeferredKind::IntAddress
+      @int_addresses[p] = IntAddress.new(offset[0], nil, 1, offset[1])
+      @address_reads[p.args[0]] = (@address_reads[p.args[0]]? || 0) + 1
+      return
+    end
     consumed = [] of Inst
     found = match_int_address(p.args[0], block, consumed)
     return if found.nil?
@@ -3642,6 +3841,20 @@ class X64Isel
     emit(m)
     return canon(d, lt) if lt.int? && lt.bits < 64 && lt.bits != 8 && lt.bits != 16 && lt.bits != 32 && lt.bits != 1
     d
+  end
+
+  # A number read from memory for one operation alone.
+  def own_load?(v : Value) : Bool
+    v.is_a?(Inst) && v.as(Inst).op == Op::Load && (@uses[v]? || 0) == 1
+  end
+
+  # Whether an operation of two operands in any order is better written over the second: nothing reads it again, and the first is read
+  # elsewhere too. A load stays the second, which an instruction reads from memory.
+  def ends_here?(first : Value, second : Value) : Bool
+    return false if first == second || !second.is_a?(Inst) || second.as(Inst).op == Op::Load || @deferred.has_key?(second)
+    # What a loop carries is written over: the sum is its next value.
+    return false if first.is_a?(Inst) && first.as(Inst).op == Op::Phi              # ends-carried
+    (@uses[second]? || 0) == 1 && (!first.is_a?(Inst) || (@uses[first]? || 0) > 1) # ends-here
   end
 
   def single_local_use?(v : Value, block : Int32) : Bool
@@ -4797,6 +5010,9 @@ class X64Isel
       kept = tied(XOp::And, move_bits_to_gp(first_leaf(i.args[0]), bits), const_gpr(magnitude))
       taken = tied(XOp::And, move_bits_to_gp(first_leaf(i.args[1]), bits), const_gpr(sign))
       bind_result(i, [move_bits_to_fp(tied(XOp::Or, kept, taken), bits)])
+    elsif id == IntrinsicId::Bswap && i.type.int? && (i.type.bits == 32 || i.type.bits == 64)
+      turned = tied_imm(XOp::Bswap, first_leaf(i.args[0]), 0_i64, i.type.bits)
+      bind_result(i, [canon_result(i, turned, i.type)]) # swap-extended
     elsif id == IntrinsicId::Trunc
       lower_round(i, 0)
     elsif id == IntrinsicId::Floor
@@ -4984,8 +5200,9 @@ class X64Isel
       immediate = constant if fits
       source = i.args[1] if swapped && fits # overflow-swap: the constant moved to the right only when it is an immediate
     end
-    a = first_leaf(source)
-    b = immediate.nil? ? first_leaf(i.args[1]) : 0
+    turned = immediate.nil? && !form.sub && ends_here?(i.args[0], i.args[1])
+    a = first_leaf(turned ? i.args[1] : source)
+    b = immediate.nil? ? first_leaf(i.args[turned ? 0 : 1]) : 0
     # A 32-bit add, subtract or signed multiply reads only the low halves: no extension is needed first.
     narrow_ok = t.bits == 32 && !(form.mul && !form.signed)
     unless form.signed || narrow_ok
@@ -5046,8 +5263,15 @@ class X64Isel
       bind_result(i, [lo, flag])
       return
     end
-    value = immediate.nil? ? tied(kind, a, b) : tied_imm(imm_kind, a, immediate.as(Int64))
     cc = form.signed ? cc_o : cc_b
+    if !form.signed && !immediate.nil? && immediate.as(Int64) >= 1_i64 && sum_unread?(i)
+      # The sum wraps when the value is no less than what is missing to 2^64, the difference when it is less than the number.
+      compare_const(a, form.sub ? immediate.as(Int64) : 0_i64 - immediate.as(Int64)) # checked-flag-alone
+      cc = cc_ae unless form.sub
+      value = a
+    else
+      value = immediate.nil? ? tied(kind, a, b) : tied_imm(imm_kind, a, immediate.as(Int64))
+    end
     if fused
       @overflow_cc[i] = cc
       bind_result(i, [value])

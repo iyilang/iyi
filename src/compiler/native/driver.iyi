@@ -24,7 +24,7 @@ import compiler/native/target::{op_name, register_name, condition_shown?, Target
 import compiler/native/targets::{target_desc, select_mir, encode_mir}
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name, jump_table_elf_section_name}
 import compiler/native/regalloc::{allocate}
-import compiler/native/amd64/peephole::{peephole_function}
+import compiler/native/amd64/peephole::{peephole_function, drop_repeated_tests, drop_unread_halves}
 import compiler/native/frame::{lay_out}
 import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
 import compiler/native/emit::{SectionWriter, to_bytes, global_bytes, data_section_name, EncodedFunction, EncodeError}
@@ -194,6 +194,7 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
   mf = selected.as(MFunction)
   fold_result_copies(mf)
   hoist_constants(mf)
+  drop_unread_halves(mf) if mf.wide
   allocate(mf)
   peephole_function(mf) if mf.isa == isa_amd64
   if mf.naked
@@ -209,6 +210,7 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
     lay_out(mf, desc.stack_align)
   end
   elide_fallthrough(mf)
+  drop_repeated_tests(mf) if mf.isa == isa_amd64
   mf
 end
 

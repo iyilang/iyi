@@ -259,6 +259,8 @@ prove_mutation 'a class variable written after its initializer reads as unwritte
   '      if where = written(cvar)' '      if where = (false ? written(cvar) : nil)' -- check_site_mutation class_var_written pooled m-cvar || exit 1
 prove_mutation 'a receiverless call of a self method captures nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    capture_self if receiverless_self?(node)' '    nil' -- check_site_mutation receiverless_self pooled m-self || exit 1
+prove_mutation "a macro of the type does not answer the program's own call of its name" "$REPO/src/compiler/semantic/share.iyi" \
+  '        asked = node.global ?' '        asked = false ?' -- check_site_mutation normalized_raise pooled m-global || exit 1
 prove_mutation 'the reach walk follows no call' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      @calls << target if @defs.add(target.node_id)' '      @defs.add(target.node_id)' -- check_site_mutation reached_constant pooled m-calls || exit 1
 # A claim is the proof's to hold or to refuse (ReachProof, bench/selfhost_error_text_exercise.sh): the state it covers keeps

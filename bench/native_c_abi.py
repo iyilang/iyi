@@ -99,7 +99,7 @@ class Program:
     def add_record(self, depth):
         r = self.random
         union = r.random() < 0.2
-        packed = not union and r.random() < 0.08
+        packed = not union and r.random() < 0.2
         floats = r.choice([0, 0.3, 1, 1])
         same = r.choice(FLOATS) if r.random() < 0.3 else None  # a homogeneous float aggregate, often
         fields = []

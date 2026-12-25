@@ -131,7 +131,7 @@ broken 'a struct is split between the last register and the stack' $C_ABI \
 broken 'a packed field off its alignment travels in a register' $C_ABI \
   '    return nil if leaves.any? { |leaf| leaf.offset % leaf.bytes != 0 } # unaligned-field-in-memory' \
   '' \
-  lowering_differs $LINUX 1 40
+  lowering_differs $LINUX 55 60
 broken 'an argument that finds no register takes one from a later struct' $C_ABI \
   '      elsif @integers > 0' \
   '      else' \

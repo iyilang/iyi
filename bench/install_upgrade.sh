@@ -141,9 +141,23 @@ install_again() {
 # replaced. This is the path that was broken: the machine this gate was
 # written on had `crystal/dwarf/line_numbers.cr` from an older release
 # still in it and could not build a `--crystal` program at all.
+# An old daemon beside the new compiler would serve its builds: it is the archive's own afterwards, or gone.
+daemon_settled() {
+  local said="$1" want
+  if want="$(tar -xzOf "$work/$tarball" ./bin/iyi-daemon 2>/dev/null | cksum)"; then
+    if [ "$(cksum < "$prefix/bin/iyi-daemon")" = "$want" ]; then step "$said" "ok" "the archive's own is there"
+    else step "$said" "FAIL" "it is not the archive's"; fi
+  elif [ -e "$prefix/bin/iyi-daemon" ]; then
+    step "$said" "FAIL" "the old one is still there"
+  else
+    step "$said" "ok" "the old one is gone"
+  fi
+}
+
 install_again "$work/first.log"
 rm -f "$prefix/share/iyi/installed-files"
 plant
+echo old > "$prefix/bin/iyi-daemon"
 
 if builds "$work/poisoned.log"; then
   step "a stale library file breaks a --crystal build" "FAIL" \
@@ -170,6 +184,8 @@ else
        "$(tail -n 3 "$work/after.log" | tr '\n' ' ' | cut -c1-140)"
 fi
 
+daemon_settled "a daemon of an install with no file list does not stay"
+
 # ── And the upgrade from an install this script wrote ──────────────────
 #
 # Here the file *is* one the previous release shipped, so it is in the
@@ -177,7 +193,8 @@ fi
 # away. Adding the path by hand is not cheating: it is what the older
 # install's own `tar -tzf` would have recorded.
 plant
-echo "$stale_path" >> "$prefix/share/iyi/installed-files"
+echo old > "$prefix/bin/iyi-daemon"
+printf '%s\n' "$stale_path" bin/iyi-daemon >> "$prefix/share/iyi/installed-files"
 install_again "$work/third.log"
 
 if [ -e "$prefix/$stale_path" ]; then
@@ -187,6 +204,8 @@ else
   step "a file the last release shipped and this one does not is removed" \
        "ok" "removed by the list the last install wrote"
 fi
+
+daemon_settled "nor one the last release shipped"
 
 # What the list must *not* do: reach outside the prefix or take a file no
 # install of iyi's ever wrote.

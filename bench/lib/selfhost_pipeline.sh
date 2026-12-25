@@ -5742,8 +5742,11 @@ echo "== 4k. An MSVC target's link: a library is one of the floor's DLLs, and th
 # x86_64-pc-windows-msvc on every host. Each case is fixture|kind|detail:
 #   refused  the link is refused with exactly detail, and nothing is written.
 #   writes   the tool writes the PE executable.
+#   runs     the tool writes the PE executable, and on a Windows host it prints exactly detail.
 MSVC_LINK_CASES="pipeline_link_msvc_library|refused|the program links the library z, and the native linker links no DLL but the floor's (kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll)
-pipeline_link_msvc_crt|writes|"
+pipeline_link_msvc_crt|writes|
+pipeline_msvc_raise_marks|runs|1o033
+pipeline_msvc_libc|runs|[1, 2, 5, 9] 14 42 65 1.5"
 
 # msvc_link_cases_check TOOL: every case; 2 when one is invalid, else 1 when one is decisive (printed).
 msvc_link_cases_check() {
@@ -5762,18 +5765,28 @@ msvc_link_cases_check() {
         elif [ "$kind" = refused ]; then
           echo "decisive: $fixture linked instead of refusing: $detail"
           r=1
+        elif [ "$kind" = runs ] && [ "$HOST_ID" = windows-x86_64 ]; then
+          rc=0
+          gate_run "$exe" >"$WORK/$fixture.msvc.out" 2>&1 || rc=$?
+          if [ "$rc" -ne 0 ] || [ "$(tr -d '\r' <"$WORK/$fixture.msvc.out")" != "$detail" ]; then
+            echo "decisive: $fixture ran with exit $rc and printed '$(tr -d '\r' <"$WORK/$fixture.msvc.out")', not '$detail'"
+            r=1
+          fi
         fi ;;
       "1:iyi-compile-native: link: "*)
         if [ -e "$exe" ]; then
           echo "  INVALID: $fixture: a refused link wrote an executable" >&2
           r=2
-        elif [ "$kind" = writes ]; then
+        elif [ "$kind" != refused ]; then
           echo "decisive: $fixture: the link was refused: ${first#iyi-compile-native: }"
           r=1
         elif [ "$first" != "iyi-compile-native: link: $detail" ]; then
           echo "decisive: $fixture: refused as '${first#iyi-compile-native: }', not 'link: $detail'"
           r=1
         fi ;;
+      "1:"*"MSVC"*)
+        echo "decisive: $fixture was refused before the link: $first"
+        r=1 ;;
       *)
         echo "  INVALID: $fixture: the tool failed before the link (exit $rc)" >&2
         cat "$WORK/$fixture.msvc.log" "$WORK/$fixture.msvc.err" >&2
@@ -5787,7 +5800,7 @@ EOF
 }
 
 if msvc_link_cases_check "$WORK/tool$EXE"; then
-  echo "  every case as expected: z is refused by name, and the C runtime's import libraries link"
+  echo "  every case as expected: z is refused by name, the C runtime's import libraries and C's functions link"
   msvc_link_mutation_check() {
     build_tool "$TOOL_SRC" "$WORK/msvc_link_tool" || return 2
     msvc_link_cases_check "$WORK/msvc_link_tool$EXE"
@@ -5797,6 +5810,10 @@ if msvc_link_cases_check "$WORK/tool$EXE"; then
   prove_mutation "an MSVC target's import-library ldflags is refused" "$PROGRAM_SRC" \
     '    return "ldflags: #{flags.inspect}" unless elf || (msvc && import_libraries_only?(flags))' \
     '    return "ldflags: #{flags.inspect}"' -- msvc_link_mutation_check || status=1
+  prove_mutation "a program compiled to run is refused for a raise mark hosted's order settles" "$PROGRAM_SRC" \
+    'typed.spawns, held_to_hosted: false)' 'typed.spawns)' -- msvc_link_mutation_check || status=1
+  prove_mutation "the PE import table leaves C's qsort out" "$REPO/src/compiler/native/link/pe_imports.iyi" \
+    ' "qsort",' '' -- msvc_link_mutation_check || status=1
 else
   echo "  FAIL: an MSVC target's link of the called libs' @[Link] annotations"
   status=1

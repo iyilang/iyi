@@ -148,6 +148,8 @@ pub class Compiler
   # The program a CompilerConfig#no_codegen or #top_level_only compile ended with, and the files it read.
   getter analysed : TypedProgram? = nil
   getter analysed_modules : Array(ModuleInfo) = [] of ModuleInfo
+  # The program's own modules marked `@[Unsafe]`, for what is said when a run of it dies of a memory fault.
+  getter unsafe_modules : String = ""
   # The imported modules as CompilerConfig#describes_modules asks for them.
   getter artifacts : Array(Artifact) = [] of Artifact
   # What the libs the program uses ask a linker for.
@@ -591,6 +593,7 @@ pub class Compiler
       return nil
     end
     typed = declared
+    @unsafe_modules = typed.prog.unsafe_modules
     if @config.top_level_only
       @analysed = typed
       @analysed_modules = resolved_modules

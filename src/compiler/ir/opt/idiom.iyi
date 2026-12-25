@@ -317,7 +317,7 @@ class Idiom
           @builder.cond_br(aligned, done, words)
         else
           wide = @fn.append_basic_block("idiom.wide")
-          far = @builder.sub(bytes, @builder.const_int(i64, 32_i64)) # idiom-last-wide
+          far = @builder.sub(bytes, @builder.const_int(i64, 32_i64))                                           # idiom-last-wide
           @builder.cond_br(@builder.icmp(IntPredicate::SGE, far, @builder.const_int(i64, 0_i64)), wide, words) # idiom-wide-run
           tail = copy_unaligned(way, wide, dest, source.as(Value), far, 32_i64)
           @builder.br(leave)

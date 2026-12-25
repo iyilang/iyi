@@ -1610,7 +1610,7 @@ class X64Isel
         # A float is no general register: the address and the value need only two of them. Scale and width agree.
         m = xop(XOp::StoreIdx)
         m.size = mem_bits(i.args[0].type)
-        m.fp = true # store-idx-fp
+        m.fp = true                                 # store-idx-fp
         m.scale = a.scale if i.args[0].type.vector? # packed-store-scale
         m.imm = a.disp
         m.uses << vop(first_leaf(i.args[0]))
@@ -2634,7 +2634,7 @@ class X64Isel
       b = first_leaf(i.args[1])
       # The products of the lanes 0 and 2, those of 1 and 3, and the low halves of the four in their order.
       even = packed(0xF4_i64, a, b)
-      odd = packed(0xF4_i64, packed_shuffle(a, 0xF5_i64), packed_shuffle(b, 0xF5_i64))        # packed-multiply-odd
+      odd = packed(0xF4_i64, packed_shuffle(a, 0xF5_i64), packed_shuffle(b, 0xF5_i64))            # packed-multiply-odd
       bind_result(i, [packed(0x62_i64, packed_shuffle(even, 8_i64), packed_shuffle(odd, 8_i64))]) # packed-multiply-order
     else
       code = i.type.vector? && i.args.size == 2 ? packed_code(op, i.type.element_type) : -1_i64

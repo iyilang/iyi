@@ -116,6 +116,8 @@ pub abstract class Type
   @cached_full_epoch : UInt64 = 0_u64
   @cached_arg_name : String? = nil
   @cached_arg_epoch : UInt64 = 0_u64
+  @name_number : Int32 = 0
+  @name_number_epoch : UInt64 = 0_u64
   property visibility : Visibility
   property abstract : Bool
   property struct : Bool
@@ -276,6 +278,15 @@ pub abstract class Type
     @cached_full_name = name
     @cached_full_epoch = TypeNameEpoch.current
     name
+  end
+
+  # A number for the full name in *program*, the same for every type of that name: what an instance key names the type by
+  # (KeyText).
+  def name_number(program : SemanticProgram) : Int32
+    return @name_number if @name_number > 0 && @name_number_epoch == TypeNameEpoch.current
+    @name_number = program.number_of_name(full_name)
+    @name_number_epoch = TypeNameEpoch.current
+    @name_number
   end
 
   # The same for the name as a type argument, where it differs from the full name.
@@ -3942,9 +3953,6 @@ end
 
 pub class UnionType < Type
   getter union_types : Array(Type)
-  @cached_union_members : Array(String)? = nil
-  @cached_union_arg : String? = nil
-  @cached_union_full : String? = nil
 
   # Hosted UnionType#implements? (types.cr:3618-3621): the same union, or every member implements it.
   def macro_implements?(other : Type) : Bool?
@@ -3992,28 +4000,15 @@ pub class UnionType < Type
     true
   end
 
+  # A union's members are never changed, so its name stands until some type is renamed.
   def arg_full_name : String
-    cached = @cached_union_members
-    if result = @cached_union_arg
-      if cached && cached.size == @union_types.size
-        same = true
-        i = 0
-        while i < @union_types.size
-          if cached[i] != @union_types[i].full_name
-            same = false
-            break
-          end
-          i += 1
-        end
-        return result if same
-      end
+    if remembered = remembered_arg_name
+      return remembered
     end
-    names = [] of String
     non_nil_names = [] of String
     has_nil = false
     @union_types.each do |type|
       name = type.full_name
-      names << name
       if name == "Nil"
         has_nil = true
       else
@@ -4022,21 +4017,14 @@ pub class UnionType < Type
     end
     sorted = non_nil_names.sorted
     sorted << "Nil" if has_nil
-    result = sorted.join(" | ")
-    @cached_union_members = names
-    @cached_union_arg = result
-    @cached_union_full = nil
-    result
+    remember_arg_name(sorted.join(" | "))
   end
 
   def full_name : String
-    arg = arg_full_name
-    if result = @cached_union_full
-      return result
+    if remembered = remembered_full_name
+      return remembered
     end
-    result = "(#{arg})"
-    @cached_union_full = result
-    result
+    remember_full_name("(#{arg_full_name})")
   end
 
   # As hosted prints it: a member's generic class with its parameters.
@@ -5215,6 +5203,17 @@ pub class SemanticProgram < NonGenericModuleType
     elsif vector = @types.delete("UInt64x2")
       value_type.subclasses.delete(vector)
     end
+  end
+
+  @name_numbers : Hash(String, Int32) = Hash(String, Int32).new
+
+  def number_of_name(name : String) : Int32
+    if known = @name_numbers[name]?
+      return known
+    end
+    made = @name_numbers.size + 1
+    @name_numbers[name] = made
+    made
   end
 
   def bump_shape : Nil

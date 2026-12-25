@@ -1311,7 +1311,10 @@ pub class NumericAutocast
   end
 
   def self.integer_bits(type : Type) : Int32
-    case type.full_name
+    name = type.full_name
+    # Most types are none: `Int8` to `UInt128`.
+    return 0 if name.bytesize > 7 || name.bytesize < 4 || !(name.byte_at(0) == 73_u8 || name.byte_at(0) == 85_u8)
+    case name
     when "Int8", "UInt8"
       8
     when "Int16", "UInt16"

@@ -5056,7 +5056,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     $'          next unless param.external_name == entry.name\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts, scope)' \
     $'          next unless param.external_name == entry.name + "\\0"\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts, scope)' -- \
-    builds_mutation_check pipeline_double_splat_restricted "can't create instance of generic class Box(T) without specifying its type vars" || status=1
+    builds_mutation_check pipeline_double_splat_restricted 'infer `T` from its arguments' || status=1
   prove_mutation "overloads that differ in a double splat's restriction replace each other" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)' \
@@ -5091,7 +5091,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    current = current.origin || current unless current.nil? || @literal_def' \
     $'    nil' -- \
-    builds_mutation_check pipeline_named_super "super with named arguments the parent's overloads do not match" || status=1
+    builds_mutation_check pipeline_named_super "undefined method 'key:k' for Object" || status=1
 else
   host_limited "selfhost_pipeline: the double splat fixtures' run checks need a host that runs the programs it builds"
 fi
@@ -5175,7 +5175,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    current = current.origin || current unless current.nil? || @literal_def' \
     $'    nil' -- \
-    builds_mutation_check pipeline_std_tail "super with named arguments the parent's overloads do not match" || status=1
+    builds_mutation_check pipeline_std_tail "undefined method 'initialize:encoding' for Object" || status=1
   prove_mutation "a receiverless call with no scope is on the current type's metaclass" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)' \

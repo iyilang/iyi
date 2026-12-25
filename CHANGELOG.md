@@ -33,6 +33,10 @@
 
 ### Fixed
 
+- **The self-hosted compiler keeps two files' private types of one name
+  apart.** `private struct Item` in two files a program requires was one type
+  with the fields of both, or was refused where both have a method of one
+  name. The same holds for a private type beside a public one.
 - **The self-hosted compiler keeps the type of a large abstract struct's
   value in a union.** Where an `if`, a `case`, a block or a `break` gives such
   a value (over 128 bytes) or an object, a number or nil, a call on it trapped
@@ -49,6 +53,13 @@
 - **The self-hosted compiler gives the value of a branch beside a loop.**
   `x = if c; while ..; end; else make(7); end` read a random number where
   `make` returns a struct, a tuple or a union of them.
+- **A struct of more than 128 bytes given back to its variable keeps its
+  value with `--release` in the self-hosted compiler.** `row = ready? ? row :
+  row` or `row = row || other` read zeros where the def had another large
+  value: the optimizer put both in one place on the stack.
+- **A block may answer with the value a loop is left with in the self-hosted
+  compiler.** `work { |n| while true; break value; end }`, `value` narrowed
+  around the block, was refused with "expected argument .. not Nil".
 - **The self-hosted compiler reads a member of the call that ran.**
   `shape.pair[0]`, a tuple or a named tuple read straight off a call that
   subclasses or overloads answer, was read from the last one's result,
@@ -57,6 +68,21 @@
   value in the self-hosted compiler.** `owner.side.to_s`, `owner.side == 3`,
   where one class's `side` is a number and another's is of another type, read
   the address of the number.
+- **A module's value has the room of its widest includer in the self-hosted
+  compiler.** Where an abstract struct includes the module, a value of one of
+  its subclasses was stored in the room of the abstract struct, over what lies
+  behind it: `holder.held = Wide.new(10)` wrote the next field.
+- **`class` of a module's value works in the self-hosted compiler where one
+  abstract class includes the module.** The program ended there.
+- **The self-hosted compiler takes a def that returns a module's value and a
+  value of a class that includes it.** Where the module had a struct and a
+  class for includers, the def was refused by the IR verifier.
+- **A proc written outside any class calls a def of a module the program
+  extends in the self-hosted compiler.** `extend Greeting` and `-> { greet(2)
+  }` was refused.
+- **Code for a generic class that nothing instantiates compiles with the
+  self-hosted compiler.** `shape.side * 3 if shape.is_a?(Tile)` in a program
+  with no `Tile` was refused with "undefined method '*' for T".
 - **The self-hosted compiler reads a getter of a value narrowed to a generic
   class with one instance.** `shape.side if shape.is_a?(Tile)` ended it with
   "llvm_struct_type of Tile is not ported yet".

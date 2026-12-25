@@ -10,6 +10,7 @@ module compiler/lower/helpers
 # symbol constants) are not here: each is ported by the slice that reads it.
 
 import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst, DebugLoc}
+import compiler/foundation/error_text::{KeptNames}
 import compiler/foundation/location::{Location}
 import compiler/ir/values::{Value, double_bits, double_of_bits, single_bits, u64_as_i64}
 import compiler/semantic/match::{NumericAutocast}
@@ -229,7 +230,9 @@ end
 # and the program's pointer is `getelementptr inbounds` of that global at 0, 1, eight bytes past the
 # header. Otherwise the global is Crystal's `{ i32 type_id, i32 bytesize, i32 length, [N+1 x i8] }`
 # and the pointer is the global itself. Equal texts share one pointer.
-pub def build_string_constant(low : Lowerer, str : String, global_name : String? = nil) : Value
+pub def build_string_constant(low : Lowerer, text : String, global_name : String? = nil) : Value
+  # A type of a name another file's type has too is kept under one of its own, which is no part of the program's text.
+  str = low.analysed.program.twin_names.empty? ? text : KeptNames.shown(text)
   if found = low.strings[str]?
     return found
   end

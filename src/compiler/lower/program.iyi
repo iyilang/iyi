@@ -658,12 +658,8 @@ end
 
 # The first line of a refusal's reason, so one table row stays on one line.
 def first_line(text : String) : String
-  i = 0
-  while i < text.size
-    return text[0, i] if text[i] == '\n'
-    i = i + 1
-  end
-  text
+  ending = text.index('\n')
+  ending ? text[0, ending] : text
 end
 
 # lower_def_probe reads this type before entering the function. Only replace

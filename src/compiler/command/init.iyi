@@ -3,6 +3,7 @@
 
 module compiler/command/init
 
+import std/unicode::{Unicode}
 import compiler/command/analysis::{Analysis}
 import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
 import compiler/macros/strings::{MacroStrings}
@@ -81,7 +82,7 @@ pub class InitCommand
     plain = true
     single = false
     path.each_char do |char|
-      plain = false unless char.alphanumeric? || char.in?('.', '_', '/', '\\', ':', '-')
+      plain = false unless Unicode.letter?(char) || Unicode.number?(char) || char.in?('.', '_', '/', '\\', ':', '-')
       single = true if char.in?('$', '`', '!', '"')
     end
     return path if plain

@@ -22,7 +22,7 @@ module compiler/semantic/unsafe_check
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/errors::{raise}
 import compiler/semantic/error_sites::{ErrorSites}
-import compiler/foundation/error_text::{ErrorEdit}
+import compiler/foundation/error_text::{ErrorEdit, ErrorText}
 import compiler/foundation/location::{Location}
 import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Assign, Call, Cast, ClassVar, Def, Expressions, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var}
@@ -609,7 +609,7 @@ pub class UnsafeCheck < Visitor
       end
     end
     text = sb.to_s
-    text.size > 48 ? "#{text[0, 45]}..." : text
+    text.size > 48 ? "#{ErrorText.first_chars(text, 45)}..." : text
   end
 
   # What reads a value's bytes without its memory: for a string, the checked byte and the
@@ -804,7 +804,7 @@ pub class UnsafeCheck < Visitor
       more = " (#{count - 1} more #{count == 2 ? "place in this module does" : "places in this module do"} the same)"
     end
     mark = "if this module handles raw memory, say why #{where}: `@[Unsafe(\"...\")]` (SPEC.md III.13)"
-    advice = found.hint.empty? ? "I#{mark[1, mark.size - 1]}" : "#{found.hint[0, 1].upcase}#{found.hint[1, found.hint.size - 1]}or, #{mark}"
+    advice = found.hint.empty? ? "I#{mark[1, mark.size - 1]}" : "#{found.hint[0, 1].upcase}#{found.hint[1, found.hint.bytesize - 1]}or, #{mark}"
     ErrorSites.at_place(found.place, "#{found.what}, and `#{label}` is not marked unsafe#{more}. #{advice}", found.size, nil, UnsafeCheck.mark_edit(file, found.reason))
   end
 
@@ -818,7 +818,7 @@ pub class UnsafeCheck < Visitor
       next if stripped.empty? || stripped.starts_with?('#')
       indent = line.bytesize - stripped.bytesize
       said = reason.gsub('"', '`').gsub('\\', '/').gsub("\#{", "#(")
-      return ErrorEdit.new(index + 1, indent + 1, 1, "@[Unsafe(\"#{said}\")]\n#{line[0, indent]}#{stripped[0]}")
+      return ErrorEdit.new(index + 1, indent + 1, 1, "@[Unsafe(\"#{said}\")]\n#{line[0, indent]}#{ErrorText.first_chars(stripped, 1)}")
     end
     nil
   end

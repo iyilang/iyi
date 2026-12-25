@@ -188,6 +188,11 @@ prove_mutation "fix writes nothing" "$COMMAND/fix.iyi" \
   -- asks "fix typo.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an edit keeps the first byte of a line, not its first character" "$REPO/src/compiler/semantic/unsafe_check.iyi" \
+  '#{ErrorText.first_chars(stripped, 1)}' '#{stripped[0]}' \
+  -- asks "fix çay.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a mark nothing needs is not told" "$REPO/src/compiler/semantic/unsafe_check.iyi" \
   '    warn_unneeded(root)' '    nil' \
   -- asks "check marked.iyi" || status=1

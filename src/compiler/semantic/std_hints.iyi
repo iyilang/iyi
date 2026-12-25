@@ -3,6 +3,7 @@
 
 module compiler/semantic/std_hints
 
+import compiler/syntax/lexer::{Lexer}
 import std/dir::{Dir}
 import std/file
 import std/text
@@ -89,7 +90,7 @@ pub class StdHints
     return false unless rest.starts_with?(name)
     return true if rest.bytesize == name.bytesize
     char = rest[name.bytesize]
-    !(char.alphanumeric? || char == '_' || more.includes?(char.to_s))
+    !(Lexer.ident_part?(char) || more.includes?(char.to_s))
   end
 
   private def self.after(text : String, count : Int32) : String

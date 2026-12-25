@@ -2071,7 +2071,7 @@ prove_mutation "a declared local a later proc literal writes is read at its decl
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        flow = stored' "$READ_AT_DECLARED" -- \
   builds_mutation_check pipeline_closure_declared "$CLOSURE_ANY" || status=1
-prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/semantic/normalizer.iyi" \
+prove_mutation "a proc literal's body is not normalized" "$REPO/src/compiler/syntax/transformer.iyi" \
   '    node.def.body = node.def.body.transform(self)' '    node.def.body = node.def.body' -- \
   builds_mutation_check pipeline_closure_widen "unsupported node: OpAssign" || status=1
 # closure_run_mutation_check FIXTURE: as closure_run_check with a tool built from the mutated tree. The unmutated tree
@@ -4455,10 +4455,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
         @wants_regex = false
         next_token
 
-        args = call_args' '        end_location = token_end_location
+        if @token.type == TokenKind::OP_QUESTION' '        end_location = token_end_location
         next_token
 
-        args = call_args' -- closure_run_refusal_check pipeline_regex_slash || status=1
+        if @token.type == TokenKind::OP_QUESTION' -- closure_run_refusal_check pipeline_regex_slash || status=1
   prove_mutation "a hash literal gives an instance variable no type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
     '      return guess_hash(node.as(HashLiteral))' '      return nil' -- closure_run_refusal_check pipeline_ivar_guess || status=1
   prove_mutation "one value for several instance variables gives them no type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
@@ -7897,7 +7897,7 @@ if [ "$pointer_baseline" -eq 1 ]; then
 fi
 if [ "$late_baseline" -eq 1 ]; then
   prove_mutation "a macro defined after its top-level call is expanded" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        if written_in.lookup_call_macro?(node)' '        if false' \
+    '        if written_in.lookup_call_macro?(node, in_body: true)' '        if false' \
     -- late_mutation pipeline_macro_later || status=1
   prove_mutation "the declaration pass does not read a top-level call's arguments" "$TOP_LEVEL_SRC" \
     '    node.args.each { |arg| accept_nested(arg) }' '    nil' \

@@ -1412,6 +1412,9 @@ free_union_virtual_port() {
 # them are known, a number that meets the type parameter an argument before it bound, and restrictions few programs write
 # (a union written as a generic, an alias of a generic or of itself, a generic module's instance, a lib's typedef).
 TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions"
+# What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
+# macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
+FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -3158,7 +3161,7 @@ else
   echo "  FAIL: a block parameter's class diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
-for typing in $TYPING_FIXTURES; do
+for typing in $TYPING_FIXTURES $FRONT_FIXTURES; do
   rm -f "$WORK/why"
   if prelude_shipped "$typing" "$REPO/bench/fixtures/compile_$typing" main.iyi && [ -s "$WORK/out_cr_$typing.txt" ] \
      && typing_port "$typing"; then
@@ -8408,6 +8411,101 @@ mutate_compiler_source "what a type's body imports is found after the file's own
   '    return nil if type.is_a?(ModuleType)
     tables' \
   -- check_port_fn import_in_body_port
+mutate_compiler_source "a group whose block holds macro code is typed by the spawns written beside it" \
+  "$REPO/src/compiler/semantic/normalizer.iyi" \
+  '      @found = true
+      false
+    end' \
+  '      false
+    end' \
+  -- check_port_fn typing_port group_shapes
+mutate_compiler_source "a task whose own group names its parameter alike uses the outer group" \
+  "$REPO/src/compiler/semantic/normalizer.iyi" \
+  '      node.args.none? { |arg| arg.name == @name }' \
+  '      true' \
+  -- check_port_fn typing_port group_shapes
+mutate_compiler_source "the parameter after a macro's splat takes the last argument" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      while i < call.args.size' \
+  '      while i < call.args.size - (a_macro.args.size - splat_index - 1)' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a macro's yield drops the values it gives" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '        given[block.args[i].name] = evaluate(exp) if i < block.args.size' \
+  '        evaluate(exp)' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "the loader refuses a macro call that reads a local" \
+  "$REPO/src/compiler/loader.iyi" \
+  '    parsed = group do |g|
+      task = g.spawn { written_parser.parse }
+      task.value
+    end
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports) unless parsed.is_a?(Panicked)' \
+  '    parsed = written_parser.parse
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports)' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a macro's text knows no local that has no type where it is called" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @untyped_locals.each_key { |name| names << name unless @vars.has_key?(name) }' \
+  '' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a call of ::name takes the class's macro" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return @program.lookup_call_macro?(call) if call.global && self != @program' \
+  '' \
+  -- check_port_fn typing_port macro_lookup
+mutate_compiler_source "a type's body looks its macros up as a def does" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    found = in_body && self != @program ? lookup_path_macro_in_scope?(call) : lookup_scope_macro?(call)' \
+  '    found = lookup_scope_macro?(call)' \
+  -- check_port_fn typing_port macro_lookup
+mutate_compiler_source "a macro's parameters are locals of what follows it" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    with_isolated_var_scope { parse_macro_def }' \
+  '    parse_macro_def' \
+  -- check_port_fn typing_port macro_lookup
+mutate_compiler_source "a parameter's default stays as it was written" \
+  "$REPO/src/compiler/syntax/transformer.iyi" \
+  '    args.each { |arg| arg.transform(self) }' \
+  '' \
+  -- check_port_fn typing_port default_values
+mutate_compiler_source "the expressions of a typeof among type arguments stay as they were written" \
+  "$REPO/src/compiler/syntax/transformer.iyi" \
+  '    transform_many(node.type_vars)' \
+  '' \
+  -- check_port_fn typing_port default_values
+mutate_compiler_source "a branch's it is not its subject inside a type" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  'class ItRenamer < SourceTransformer' \
+  'class ItRenamer < Transformer' \
+  -- check_port_fn typing_port default_values
+mutate_compiler_source "a yield in a parameter's default takes no block" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    definition.args.each { |arg| arg.accept(finder) }' \
+  '' \
+  -- check_port_fn typing_port default_values
+mutate_compiler_source "a block given between brackets is dropped" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '                Call.new(res, method_name, call_args.args || [] of ASTNode, call_args.block, call_args.block_arg, call_args.named_args).at(location)' \
+  '                Call.new(res, method_name, call_args.args || [] of ASTNode, nil, nil, call_args.named_args).at(location)' \
+  -- check_port_fn typing_port written_forms
+mutate_compiler_source "the letter a heredoc is named after ends it inside a macro" \
+  "$REPO/src/compiler/syntax/token.iyi" \
+  '    @kind == DelimiterKind::HEREDOC ? nil : @the_end.byte_at(0).unsafe_chr' \
+  '    @the_end.byte_at(0).unsafe_chr' \
+  -- check_port_fn typing_port written_forms
+mutate_compiler_source "a macro sees a yield without its parentheses" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '    Yield.new(exps, scope, !call_args.nil? && call_args.has_parentheses)' \
+  '    Yield.new(exps, scope)' \
+  -- check_port_fn typing_port written_forms
+mutate_compiler_source "{{*args}} writes the name, not the arguments" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    if node.is_a?(Splat) || node.is_a?(DoubleSplat)
+      splatted' \
+  '    if node.is_a?(Splat) && node.is_a?(DoubleSplat)
+      splatted' \
+  -- check_port_fn typing_port written_forms
 # The values a block returns while the def it is written in is typed again go to that def's list.
 mutate_compiler_source "a clone typed again keeps its returned values in a new list" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

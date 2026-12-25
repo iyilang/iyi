@@ -997,8 +997,8 @@ body_prove prove_mutation "with ... yield parses its scope" "$REPO/src/compiler/
   '          parse_yield_with_scope' \
   '          parse_yield' -- typecheck_with_yield || status=1
 body_prove prove_mutation "a with scope that is a call ends at yield" "$REPO/src/compiler/syntax/parser.iyi" \
-  '        return nil if @stop_on_yield > 0 && !next_comes_colon_space?' \
-  '        nil' -- typecheck_with_yield || status=1
+  '      return nil if @stop_on_yield > 0 && !next_comes_colon_space?' \
+  '      nil' -- typecheck_with_yield || status=1
 body_prove prove_mutation "an undefined call in a with block names the with scope" "$MAIN_VISITOR" \
   '    if (ws = @with_scope) && call_node.obj.nil? && ws.full_name != rec_type.full_name' \
   '    if (ws = @with_scope) && false' -- typecheck_at_expected bodies_with_yield_undefined.iyi || status=1

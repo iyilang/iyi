@@ -16545,7 +16545,6 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-
   # The type a proc literal's parameter or return type names: an alias is the type it stands for (hosted resolves the
   # written type, which removes the alias), so `Proc(A, A)` is `Proc(Int32, Int32)` and the body returns into it.
   def unaliased_proc_type(written : ASTNode, found : Type) : Type

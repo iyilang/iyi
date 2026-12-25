@@ -141,10 +141,11 @@
   hint, and `{% unless %}` in a def is printed as written.
   A body with a `defer` in it is read back as what it was, where it was
   refused for a written `ensure`, and so are an `impl` written inside a
-  struct and a class variable's `@[SafeReach]`.
+  struct, a class variable's `@[SafeReach]` and a macro that runs the
+  program beside its file, as `std/eiy`'s do.
   `bench/selfhost_artifact_exercise.sh` compares both compilers' artifacts of
   every std module and of a program, reads each with the other, and catches
-  fifteen broken copies.
+  sixteen broken copies.
 
 - **The self-hosted compiler runs `iyi tool format`, and formats every file
   as hosted does.** Its formatter is the hosted one method for method, over

@@ -2,6 +2,7 @@ module app/leaves
 
 import app/cleanup::{Item}
 import std/digest::{CRC32}
+import std/eiy::{Eiy}
 import std/semantic_version::{SemanticVersion}
 
 puts Item.with("abc") { |x| x + "!" }
@@ -13,3 +14,5 @@ puts SemanticVersion.parse("1.2.3-a") < SemanticVersion.parse("1.2.3-b")
 group do |g|
   g.spawn(unit: :new) { puts CRC32.checksum("abc") }
 end
+# A macro of std that runs the program beside its source.
+puts Eiy.render("leaves.eiy")

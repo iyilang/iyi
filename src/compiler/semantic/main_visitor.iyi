@@ -7396,7 +7396,7 @@ pub class MainVisitor < TypeNodeHost
       receiver = call.obj
       next if receiver.nil?
       owner = type_of?(receiver.as(ASTNode))
-      next if owner.nil? || TypeQueries.abstract_leaf?(owner.as(Type))
+      next if owner.nil? || valueless?(owner.as(Type))
       refuse(call, "not ported: a call on #{owner.as(Type).full_name} was typed with no concrete receiver, and one was made after (hosted semantic/call.cr Call#on_new_subclass types the call again)")
     end
     nil
@@ -12988,8 +12988,9 @@ pub class MainVisitor < TypeNodeHost
     end
     if block_type.nil?
       # Hosted call.cr 1472-1481: a block a narrowed-out branch left without a type gives its free output nothing
-      # to bind (`[1, 2].map { |i| t.v + i }`), and hosted refuses the call. Elsewhere the body's own refusal stands.
-      if @dead_depth > 0
+      # to bind (`[1, 2].map { |i| t.v + i }`), and hosted refuses the call; so does one a call with no receiver to be had
+      # left without. Elsewhere the body's own refusal stands.
+      if @dead_depth > 0 || leaf_call_below?(blk.body)
         refuse(anchor, UNTYPED_BLOCK)
         return false
       end
@@ -14852,11 +14853,17 @@ pub class MainVisitor < TypeNodeHost
 
   def leaf_call_untyped?(node : Call, rec_type : Type) : Bool
     return false if node.name == "new" || rec_type.is_a?(UnionType) || TypeQueries.metaclass?(rec_type)
-    return false unless TypeQueries.abstract_leaf?(rec_type)
+    return false unless valueless?(rec_type)
     @node_types.delete(node)
     @untyped_reasons[node] = LEAF_CALL_REASON
     @leaf_calls << node if @dead_depth == 0
     true
+  end
+
+  # Whether no value of *type* exists: an abstract type no concrete class descends from, or a trait nothing implements,
+  # over whose including types hosted looks a call up, and finds none to miss a def of.
+  def valueless?(type : Type) : Bool
+    TypeQueries.abstract_leaf?(type) || TypeIndirection.nothing_includes?(type)
   end
 
   def leaf_call?(node : ASTNode) : Bool
@@ -16700,8 +16707,9 @@ pub class MainVisitor < TypeNodeHost
     body_type = inner.child_type(body)
     # Hosted binds the literal's def to its body and returns. In a narrowed-out branch a part with no type adds
     # nothing, and a def left with none is NoReturn (fix_missing_types.cr visit(ProcLiteral)): `->(a : Int32) {
-    # a + t.v }` is a Proc(Int32, NoReturn), which every use of the literal then sees.
-    body_type = @program.no_return_type if body_type.nil? && @dead_depth > 0
+    # a + t.v }` is a Proc(Int32, NoReturn), which every use of the literal then sees. So is a body that a call on an
+    # abstract type no concrete class descends from leaves with no type.
+    body_type = @program.no_return_type if body_type.nil? && (@dead_depth > 0 || inner.leaf_call_below?(body))
     if bt = inner.merge_jump_values(body_type, inner.return_types)
       if rt = declared
         # Hosted ProcLiteral#update (bindings.cr 604-620): a proc written to return Nil drops what its body answers.

@@ -315,6 +315,18 @@ prove_mutation "a spawn's old spelling is an unknown name" "$SEMANTIC/main_visit
   '    if retired = retired_spawn(call_node, name, owner)' \
   '    if false && (retired = retired_spawn(call_node, name, owner))' \
   -- told_only spawn_parallel_retired spawn_parallel_retired || status=1
+prove_mutation "a derive's macro fails where the derive stands" "$SEMANTIC/top_level.iyi" \
+  '        refuse_port(failure.message) if failure.skipped' \
+  '        refuse_port(failure.message)' \
+  -- told_only derive_macro_method derive_macro_method || status=1
+prove_mutation "the frame around a derive's macro is the derive" "$SEMANTIC/top_level.iyi" \
+  '        ErrorSites.reading = call' \
+  '        nil' \
+  -- told_only derive_macro_method derive_macro_method || status=1
+prove_mutation "Nil has a new" "$SEMANTIC/new.iyi" \
+  '"NamedTuple", "Nil", "Bool"' \
+  '"NamedTuple", "Bool"' \
+  -- told_only nil_new nil_new || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

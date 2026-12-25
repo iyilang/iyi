@@ -818,6 +818,10 @@ is_a_union_port() {
 trait_below_port() {
   prelude_port trait_below "$REPO/bench/fixtures/compile_trait_below" main.iyi
 }
+# A trait nothing implements: the code that would call a value of it is built, and never runs.
+trait_nobody_port() {
+  prelude_port trait_nobody "$REPO/bench/fixtures/compile_trait_nobody" main.iyi
+}
 # A class method called through a value's class, a class value, by name and with super is one function.
 class_methods_port() {
   prelude_port class_methods "$REPO/bench/fixtures/compile_class_methods" main.iyi
@@ -1176,6 +1180,11 @@ refusal_typed_once_port() {
 }
 refusal_typed_twice_port() {
   refusal_typings_port bench/fixtures/compile_refusal_late_refused.iyi 2
+}
+# What a spawn may not take, in a program that types: a build would lower it as it was typed, so it is not typed once more
+# than one that is built, which the variable a block assigns has typed twice here.
+refusal_spawn_port() {
+  refusal_typings_port bench/fixtures/compile_refusal_spawn_refused.iyi 2
 }
 # Thirty defs that call one that does not type are typed in the one run hosted takes, not in one run for each.
 probe_loop_port() {
@@ -2310,6 +2319,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped trait_nobody "$REPO/bench/fixtures/compile_trait_nobody" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt")" = "$(printf '0\nnone\nnobody\n4\nfive\nnil\n[]\ntrue\nno shape\nnone\n9\n9\n9\n9\n9\n')" ] \
+   && trait_nobody_port; then
+  echo "  compile_trait_nobody: identical stdout ($(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_trait_nobody diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped class_methods "$REPO/bench/fixtures/compile_class_methods" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_class_methods.txt")" = "$(printf 'models_1\nusers_1\nusers_1_admin\nusers_1_admin\nusers_1\nmodels_1\nmodels_1.id users_1.id users_1_admin.id! level \nusers_1_admin.id!\nlevel\nmodels_1,users_1,users_1_admin')" ] \
    && class_methods_port; then
@@ -3405,7 +3423,7 @@ probe_errors_parity "three defs that do not type" bench/fixtures/compile_probe_e
 probe_errors_parity "a def that does not type, called by another" bench/fixtures/compile_probe_errors_once_refused.iyi
 probe_errors_parity "defs that call one that does not type" bench/fixtures/compile_probe_errors_called_refused.iyi
 rm -f "$WORK/why"
-for typings in refusal_typed_once_port refusal_typed_twice_port probe_loop_port probe_raise_port probe_many_port; do
+for typings in refusal_typed_once_port refusal_typed_twice_port refusal_spawn_port probe_loop_port probe_raise_port probe_many_port; do
   if "$typings"; then
     echo "  properly refused: $typings, hosted's errors ($(grep -c '^\[phase\] bodies: start' "$WORK/typings.log") typings)"
     refusals=$((refusals + 1))
@@ -5510,6 +5528,42 @@ mutate_compiler_source "is_a? of a trait only a subclass implements is false" \
   '    if module_like?(t2) || t2.is_a?(GenericModuleType) || t2.is_a?(GenericTraitType)' \
   '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleType)' \
   -- check_port_fn trait_below_port
+# No value of a trait nothing implements exists: a call on one is a trap.
+mutate_compiler_source "a call on a trait nothing implements is refused" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  if (obj = node.obj) && TypeIndirection.nothing_includes?(low.analysed.type_of?(obj))' \
+  '  if false && (obj = node.obj)' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a trait nothing implements lacks the defs every type has" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    TypeQueries.abstract_leaf?(type) || TypeIndirection.nothing_includes?(type)' \
+  '    TypeQueries.abstract_leaf?(type)' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a cast of what a value nothing implements answers has no operand" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  return true if node.is_a?(Var) || low.analysed.leaf_call?(node)' \
+  '  return true if node.is_a?(Var)' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a proc whose body a value nothing descends from leaves with no type is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'body_type.nil? && (@dead_depth > 0 || inner.leaf_call_below?(body))' \
+  'body_type.nil? && @dead_depth > 0' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a block that a value nothing descends from leaves with no type is a BUG" \
+  "$REPO/src/compiler/lower/block.iyi" \
+  '  bt = low.analysed.program.no_return_type if bt.nil? && low.analysed.leaf_call_below?(block.body)' \
+  '  nil' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a dispatch keeps the arm of a trait nothing implements" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  targets = targets.reject { |arm| TypeIndirection.nothing_includes?(arm.receiver) }' \
+  '  targets = targets.dup' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a value of a trait nothing implements is stored in a union" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  return if TypeIndirection.nothing_includes?(value_type)' \
+  '  nil' \
+  -- check_port_fn trait_nobody_port
 # It is the common ancestor of a value of it and one of a class that implements it.
 mutate_compiler_source "a trait's value and an implementer's make a union, not the trait" \
   "$REPO/src/compiler/types/merge.iyi" \
@@ -6116,7 +6170,7 @@ mutate_compiler_source "a closure refused in a pass thrown away is taken as it w
 # A pass thrown away leaves its refusal behind: the next one may type the block.
 mutate_compiler_source "an untyped block in unreachable code is refused in the last pass only" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      if @dead_depth > 0\n        refuse(anchor, UNTYPED_BLOCK)' \
+  $'      if @dead_depth > 0 || leaf_call_below?(blk.body)\n        refuse(anchor, UNTYPED_BLOCK)' \
   $'      if @dead_depth > 0 && @speculation.depth == 0\n        refuse(anchor, UNTYPED_BLOCK)' \
   -- check_port_fn dead_block_closured_port
 # A closure in a closure.
@@ -6403,6 +6457,11 @@ mutate_compiler_source "an instance typed with a call on a generic class does no
   '        LateInstances.take_noted if latest.late_noted' \
   '        LateInstances.take_noted if false && latest.late_noted' \
   -- check_port_fn refusal_typed_twice_port
+mutate_compiler_source "a program that typed is typed again for what its spawns may not take" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      break if @typed_through' \
+  '      nil' \
+  -- check_port_fn refusal_spawn_port
 mutate_compiler_source "a run that reached the end does not say what instances it found" \
   "$REPO/src/compiler/semantic/late_instances.iyi" \
   '    @@harvested = true' \
@@ -6512,7 +6571,7 @@ mutate_compiler_source "a fetch ignores the mirror" \
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return false unless TypeQueries.abstract_leaf?(rec_type)' \
+  '    return false unless valueless?(rec_type)' \
   '    return false' \
   -- check_port_fn abstract_leaf_port
 mutate_compiler_source "an untyped call on an abstract leaf is a node with no type" \

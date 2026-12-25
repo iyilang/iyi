@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/master/install.sh | sh
 ~/.local/bin/iyi run ~/.local/share/iyi/samples/hello.iyi
 ```
 
-Windows x86-64, with the Visual C++ build tools installed:
+Windows x86-64:
 
 ```powershell
 irm https://raw.githubusercontent.com/iyilang/iyi/master/install.ps1 | iex

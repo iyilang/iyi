@@ -66,16 +66,16 @@
   and 127 were listed. Every other was `undefined symbol`, where the
   hosted compiler's link finds it.
 
-- **The release archives carry the compiler written in iyi beside the
-  hosted one.** `make iyi-native` builds it. The archives have it as
-  `iyi-native`, and `iyi` stays the hosted compiler; with `native=1` it is
-  `iyi`, and the hosted one is `iyi-hosted`. It reads the same library and
+- **In the release archives `iyi` is the compiler written in iyi, and the
+  hosted one is `iyi-hosted` beside it.** It reads the same library and
   cache, needs no LLVM and no C compiler, and hands what it does not do to
   the other. `bench/tarball_native.sh` runs both out of an unpacked archive
-  and imports every std module with it. An archive made with `native=1` has
-  no `iyi-daemon`, which is 52 MB of the 125 on Linux: `iyi daemon` says so
-  in one sentence, `IYI_DAEMON_SOCKET` changes no build, and an update
-  removes the server of the release before.
+  and imports every std module with it. The archives have no `iyi-daemon`,
+  which was 51 MB of 134 on Linux: `iyi daemon` says so in one sentence,
+  `IYI_DAEMON_SOCKET` changes no build, and an update removes the server of
+  the release before. `make iyi-tarball` without `native=1` makes the old
+  layout, where the compiler written in iyi (`make iyi-native`) is
+  `iyi-native`.
 
 - **The self-hosted compiler hands what it does not do to the hosted one
   beside it.** A file named `iyi-hosted` in its directory gets the same

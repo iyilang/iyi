@@ -438,6 +438,49 @@ X
 EMIT = "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods work/main.iyi"
 r("mod", ["$", MOVES], EMIT, ["$", "sed -i 's/struct Tally/class Tally/; s/getter/property/' work/tally.iyi"], EMIT, ["$", "sed -i 's/class Tally/struct Tally/; s/property/getter/' work/tally.iyi"], EMIT, ["$", "rm -r mods"], name="a spawn that changed sides since the artifact was written")
 
+# A signal to `iyi run` or `iyi test` alone, as an editor or a service manager sends one. Each script says how iyi ended,
+# whether the program outlived it, and what was printed.
+ENDING = r"""cat > waits.iyi <<'X'
+import std/file::{File}
+import std/process::{Process}
+import std/signal::{Signal}
+
+group do |g|
+  if Program.args[0]? == "asks"
+    g.spawn(unit: :same) do
+      Signal.wait(Signal::TERM)
+      puts "bye"
+      exit(7)
+      0
+    end
+  end
+  sleep(200)
+  File.write("pid", Process.pid.to_s)
+  sleep(60000)
+end
+X
+cp waits.iyi waits_test.iyi
+ends() {
+  signal=$1; shift
+  "$@" > said 2>&1 &
+  runner=$!
+  while [ ! -s pid ] && kill -0 $runner; do sleep 0.1; done
+  kill -$signal $runner
+  # One that takes no notice, as a shell that ignores the signal has it started, is not waited for.
+  (sleep 20; kill -9 $runner) >/dev/null 2>&1 &
+  wait $runner 2>/dev/null
+  echo "$signal: ended $?"
+  { kill $!; wait $!; } 2>/dev/null
+  tries=0
+  while kill -0 $(cat pid) 2>/dev/null && [ $tries -lt 20 ]; do sleep 0.1; tries=$((tries + 1)); done
+  kill -9 $(cat pid) 2>/dev/null && echo "the program is left"
+  cat said
+  rm -f said pid
+}
+"""
+r("run", ["$", ENDING + "ends TERM iyi run waits.iyi -- asks; ends HUP iyi run waits.iyi -- asks; ends TERM iyi run waits.iyi"], ["$", "rm waits*.iyi"], name="a run told to end ends its program")
+r("test", ["$", ENDING + "for signal in TERM HUP; do ends $signal iyi test waits_test.iyi; done"], ["$", "rm -r waits*.iyi $TMPDIR/iyi-test*"], name="a test run told to end ends its tests")
+
 # A program as an object, for this host's linker and another one's.
 r("build flags", "build --cross-compile --link-flags -lm crash.iyi", ["$", "readelf -SW crash.o | grep -o 'note.GNU-stack *PROGBITS'; cc crash.o -o linked -lm -rdynamic && { ./linked; echo ran $?; }"], ["$", "rm linked"], name="an object of a program is linked by the host's linker")
 r("build flags", "build --cross-compile wide.iyi", ["$", "cc wide.o -o linked -rdynamic && ./linked"], ["$", "rm linked"], name="an object brings the runtime its program calls")

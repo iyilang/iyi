@@ -63,7 +63,6 @@ MUTANTS = {
     "copy-same-field": (" && int_value(gep.args[2]) == k.to_i64", ""),
     "late-written": (" && !writes_memory?(insts[at]) && !opaque?(insts[at])", ""),
     "ask-what-is-left": ("-1_i64 - by", "0_i64 - by"),
-    "plain-flag-read": ("aux_int == 1_i64 }", "aux_int == 2_i64 }"),
     "wide-add-carry-alone": ("[lo, hi]", "[lo, a[1]]"),
     "wide-high-zero": ("source.op == Op::ZExt", "(source.op == Op::ZExt || source.op == Op::SExt)"),
     "wide-by-word": ("a[0], by - 64)] if", "a[0], by - 63)] if"),
@@ -213,6 +212,7 @@ MUTANTS = {
 }
 
 ALIKE = {
+    "plain-flag-read": "cost: a sum is made beside the checked one, whose flag is read as before",
     "bounds-one-way-left": "cost: a phi of one way is its value",
     "choose-read-once": "cost: the halves are made beside the choice",
     "most-read-once": "cost: the pairs are made beside the answer",

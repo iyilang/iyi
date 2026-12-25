@@ -24,6 +24,12 @@
 # any order. Each section has its refusal driven below and a patch that
 # breaks it.
 #
+# And what a removal leaves behind: `pop`, `shift`, `truncate`, `delete` and
+# a table's `delete` and `shift` left the element in its slot, which the
+# collector scans, so an empty array kept everything it had held alive
+# (#439). A slot is now zeroed as its element is taken out, and only where
+# the element's type holds a pointer.
+#
 # Exits non-zero if any check fails or if any patch leaves the exercise green.
 
 set -u
@@ -191,6 +197,52 @@ else
 fi
 
 echo
+echo "== a slot taken out of is zeroed where it names something, and only there"
+
+# Read behind the array's back: the last slot of three after a pop, and the
+# first after a shift.
+cat > "$WORK/slots.iyi" <<'IYI'
+@[Unsafe("reads the slots an array has taken an element out of")]
+module main
+
+record Spot, x : Int32, y : Float64
+record Label, size : Int32, text : String
+
+def slots(items : Array(T)) : String forall T
+  first = items.to_unsafe
+  items.pop
+  items.shift
+  word = first.as(Pointer(Int32))
+  step = sizeof(T) // 4
+  "#{word[0]} #{word[2 * step]}"
+end
+
+puts slots([7, 8, 9])
+puts slots([Spot.new(7, 0.5), Spot.new(8, 0.5), Spot.new(9, 0.5)])
+puts slots([Label.new(7, "a"), Label.new(8, "b"), Label.new(9, "c")])
+IYI
+# slots_read <build name> [build flags...]: what the program prints.
+slots_read() {
+  local name="$1"
+  shift
+  if ! "$IYI" build "$@" -o "$WORK/$name" "$WORK/slots.iyi" > "$WORK/$name.build" 2>&1; then
+    echo "did not build: $(head -3 "$WORK/$name.build" | tr '\n' ' ')"
+    return
+  fi
+  "$WORK/$name" 2>&1 | tr '\n' ',' | tr -d '\r'
+}
+SLOTS="7 9,7 9,0 0,"
+for flags in plain release; do
+  read_back="$(slots_read "slots-$flags" $([ "$flags" = release ] && echo --release))"
+  if [ "$read_back" = "$SLOTS" ]; then
+    echo "  $flags: numbers and a record of numbers stay, a record with a text goes: $read_back"
+  else
+    echo "  FAIL: $flags: the slots read $read_back, not $SLOTS"
+    status=1
+  fi
+done
+
+echo
 echo "== proving the checks can fail, one broken method at a time"
 
 # A copy of the whole prelude with one method patched, on `IYI_PATH` ahead of
@@ -262,13 +314,21 @@ prove_fails "a merge that takes the right run on a tie" unstable_sort array.iyi 
   "array: a sort is ascending and keeps equal elements in order" \
   's/(yield from\[left\], from\[right\]) <= 0/(yield from[left], from[right]) < 0/'
 
+prove_fails "a sort that does not ask for the size again" unguarded_sort array.iyi \
+  "array: a sort's block may not take the last element out" \
+  's/ if @size != size || @buffer.address != buffer.address$/ if @buffer.address != buffer.address/'
+
+prove_fails "a sort that does not ask for the buffer again" moved_sort array.iyi \
+  "array: a sort's block may not take the first out and put one in" \
+  's/ if @size != size || @buffer.address != buffer.address$/ if @size != size/'
+
 prove_fails "a sort that asks == after <" two_question_sort array.iyi \
   "array: sorted asks one question a step" \
-  's/^    dup.sort_in_place$/    sorted { |a, b| a < b ? -1 : (a == b ? 0 : 1) }/'
+  's/^    dup.merge_sort { |a, b| compare(a, b) }$/    sorted { |a, b| a < b ? -1 : (a == b ? 0 : 1) }/'
 
 prove_fails "a key sort that asks < both ways" two_way_key_sort array.iyi \
   "array: sorted_by asks < as often as sorted" \
-  's/^    keyed.sort_in_place { |a, b| compare(a\[0\], b\[0\]) }$/    keyed.sort_in_place { |a, b| a[0] < b[0] ? -1 : (b[0] < a[0] ? 1 : 0) }/'
+  's/^    keyed.merge_sort { |a, b| compare(a\[0\], b\[0\]) }$/    keyed.merge_sort { |a, b| a[0] < b[0] ? -1 : (b[0] < a[0] ? 1 : 0) }/'
 
 # A comparator that keeps only `<` leaves NaN equal to every value, so the
 # default sorts fail at their first NaN assertion.
@@ -278,7 +338,7 @@ prove_fails "a sort comparator that ignores NaN" nan_sort array.iyi \
 
 prove_fails "a key sort comparator that ignores NaN" nan_key_sort array.iyi \
   "array: sort_in_place_by places a NaN key last" \
-  's/^    keyed.sort_in_place { |a, b| compare(a\[0\], b\[0\]) }$/    keyed.sort_in_place { |a, b| b[0] < a[0] ? 1 : 0 }/'
+  's/^    keyed.merge_sort { |a, b| compare(a\[0\], b\[0\]) }$/    keyed.merge_sort { |a, b| b[0] < a[0] ? 1 : 0 }/'
 
 prove_fails "an Int64 hashed by its type" int64_type_hash number.iyi \
   "hash: Int64 keys spread" \
@@ -387,6 +447,48 @@ prove_fails "a shorter span leaves the gap" open_gap array.iyi \
 prove_fails "truncate keeps the front" truncate_front array.iyi \
   "array: truncate keeps the span" \
   's/^    @buffer = @buffer + start$//'
+
+# 13b. A removal that leaves its element in the slot, one at a time, which
+#      is the defect of #439.
+prove_fails "pop keeps what it took out" pop_keeps array.iyi \
+  "array: pop lets go of what it took out" \
+  '/^    @buffer\.array_forget(@size)$/d'
+
+prove_fails "shift keeps what it took out" shift_keeps array.iyi \
+  "array: shift lets go of what it took out" \
+  '/^    @buffer\.array_forget(0)$/d'
+
+prove_fails "a smaller size keeps the rest" size_keeps array.iyi \
+  "array: a cut end lets go of what it took out" \
+  '/^    (@buffer + size)\.forget(@size - size) if size < @size$/d'
+
+prove_fails "truncate keeps the front it cut" front_keeps array.iyi \
+  "array: a cut front lets go of what it took out" \
+  '/^    @buffer\.forget(start)$/d'
+
+prove_fails "a span set shorter keeps the rest" span_keeps array.iyi \
+  "array: a span set to one value lets go of what it took out" \
+  's/^    unsafe_set_size(final)$/    @size = final/'
+
+prove_fails "an array's delete keeps the rest" delete_keeps array.iyi \
+  "array: delete lets go of what it took out" \
+  's/^    unsafe_set_size(kept) if kept < @size$/    @size = kept/'
+
+prove_fails "a table's delete keeps the value" value_keeps hash.iyi \
+  "hash: delete lets go of what it took out" \
+  '/^    @values\.array_forget(entry)$/d'
+
+prove_fails "a table's delete keeps the key" key_keeps hash.iyi \
+  "hash: a deleted key lets go of what it took out" \
+  '/^    @keys\.array_forget(entry)$/d'
+
+prove_fails "max_by reads its element again" max_again array.iyi \
+  "array: max_by keeps the element its block took out" \
+  '/^  def max_by/,/^  end$/s/^        best = value$/        best = @buffer.array_at(index)/'
+
+prove_fails "min_by reads its element again" min_again array.iyi \
+  "array: min_by keeps the element its block took out" \
+  '/^  def min_by/,/^  end$/s/^        best = value$/        best = @buffer.array_at(index)/'
 
 # 14. push, unshift, pop?, first?, last(n).
 prove_fails "push of several keeps the last" push_last array.iyi \
@@ -675,8 +777,8 @@ if [ "$status" -eq 0 ]; then
   echo "Collections: a key is one entry however often it is written, a delete"
   echo "leaves the rest findable, a crowded slot is still searched, an array"
   echo "appended to itself doubles, spans and table questions answer at their"
-  echo "edges, equal tables are equal in any order, and an empty receiver"
-  echo "panics with a name."
+  echo "edges, equal tables are equal in any order, what was taken out is let"
+  echo "go of, and an empty receiver panics with a name."
 else
   echo "the collection surface does not hold"
 fi

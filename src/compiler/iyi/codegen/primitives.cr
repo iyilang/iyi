@@ -76,6 +76,8 @@ class Iyi::CodeGenVisitor
               codegen_primitive_pointer_new node, target_def, call_args
             when "pointer_realloc"
               codegen_primitive_pointer_realloc node, target_def, call_args
+            when "pointer_forget"
+              codegen_primitive_pointer_forget node, target_def, call_args
             when "pointer_add"
               codegen_primitive_pointer_add node, target_def, call_args
             when "pointer_diff"
@@ -1093,10 +1095,10 @@ class Iyi::CodeGenVisitor
   end
 
   # `Pointer#array_slot` and `#array_slot=`, array.iyi's reads and writes of
-  # its buffer, which are marked as an array element's when the element is
-  # one scalar slot (array_tbaa.cr).
+  # its buffer, and `#array_slot_forget`, which are marked as an array
+  # element's when the element is one scalar slot (array_tbaa.cr).
   private def iyi_array_slot?(target_def) : Bool
-    target_def.name.in?("array_slot", "array_slot=")
+    target_def.name.in?("array_slot", "array_slot=", "array_slot_forget")
   end
 
   def codegen_primitive_pointer_address(node, target_def, call_args)
@@ -1105,6 +1107,31 @@ class Iyi::CodeGenVisitor
 
   def codegen_primitive_pointer_new(node, target_def, call_args)
     int2ptr(call_args[1], llvm_type(node.type))
+  end
+
+  # iyi: `Pointer#forget_run`, a count of elements zeroed, and
+  # `#array_slot_forget`, one (prelude.iyi). `Pointer.malloc` asks its element
+  # the same question, so what is left alone here lies in an atomic chunk. One
+  # is a store, as any other of its type is, and no `memset`: LLVM takes that
+  # for a write of the array's fields too, so a loop of `pop` read size and
+  # buffer every time, and a debug build calls the prelude's, 7 ns.
+  def codegen_primitive_pointer_forget(node, target_def, call_args)
+    type = context.type.remove_typedef.as(PointerInstanceType).element_type
+    return llvm_nil unless type.has_inner_pointers?
+
+    pointer = call_args[0]
+    element = llvm_embedded_type(type)
+    if count = call_args[1]?
+      memset pointer, int8(0), size_t(builder.mul(element.size, count))
+    elsif llvm_typer.passed_indirectly?(type)
+      memset pointer, int8(0), size_t(element.size)
+    else
+      stored = store element.null, pointer
+      if iyi_array_slot?(target_def) && iyi_array_scalar?(type)
+        iyi_array_stores(pointer, element: true) { iyi_array_store stored, pointer }
+      end
+    end
+    llvm_nil
   end
 
   def codegen_primitive_pointer_realloc(node, target_def, call_args)

@@ -176,39 +176,100 @@ struct UInt64
 
   def to_s(base : Int32) : String
     raise "base out of range" if base < 2 || base > 36
-    return "0" if self == 0_u64
+    __iyi_digits(base.to_u64, false)
+  end
 
-    # Counted, then written straight in, as `Int64#to_s` is.
-    radix = base.to_u64
-    bytesize = 0
-    temp = self
-    while temp > 0_u64
+  # :nodoc:
+  # This magnitude's digits in *radix*, after a `-` when *negative*, for both
+  # 64-bit integers: counted, then written straight in. They went through an
+  # `Array(Int32)` of their own once, an allocation and a growth per number,
+  # and printing two million integers took twice Go's time. Base ten divides
+  # by a constant, a multiply; a radix in a register is a hardware division.
+  def __iyi_digits(radix : UInt64, negative : Bool) : String
+    return "0" if self == 0_u64
+    bytesize = negative ? 2 : 1
+    bound = radix
+    most = 18446744073709551615_u64.unsafe_div(radix)
+    while self >= bound
       bytesize = bytesize + 1
-      temp = temp.unsafe_div(radix)
+      break if bound > most
+      bound = bound &* radix
     end
 
     String.new(bytesize) do |buffer|
+      buffer[0] = 45_u8 if negative
       at = bytesize - 1
-      temp = self
-      while temp > 0_u64
-        d = temp.unsafe_mod(radix).unsafe_to_i32
-        buffer[at] = d < 10 ? (48 + d).to_u8 : (87 + d).to_u8
-        at = at - 1
-        temp = temp.unsafe_div(radix)
+      rest = self
+      while rest > 0_u64
+        quotient = radix == 10_u64 ? rest.unsafe_div(10_u64) : rest.unsafe_div(radix)
+        d = (rest &- quotient &* radix).unsafe_to_u8
+        buffer[at] = d &+ (d < 10_u8 ? 48_u8 : 87_u8)
+        at = at &- 1
+        rest = quotient
       end
     end
   end
 end
 
+# Two numbers whose `==` is `std/int`'s or `std/float`'s, which nobody imported:
+# `Object#==` answered false for `x == 1` whatever the `UInt32` held.
+struct Number
+  def ==(other : Number) : Bool
+    IyiNumberPair.refuse(self, other)
+  end
+end
+
+module IyiNumberPair
+  # A union *b* brings pairs that have a method of their own here too.
+  # `popcount` is `std/int`'s and `nan?` `std/float`'s, which loads the other.
+  def self.refuse(a : A, b : B) : Bool forall A, B
+    {% begin %}
+      {% prelude = %w(Int32 Int64 UInt8 UInt64 Float64 UInt16) %}
+      {% for other in B.union_types %}
+        {% single = A == Float32 || other == Float32 %}
+        {% wide = A == UInt16 && other == Float64 || A == Float64 && other == UInt16 %}
+        {% unless A == other || prelude.includes?(A.stringify) && prelude.includes?(other.stringify) && !wide || (single ? Float32.has_method?("nan?") : Int32.has_method?("popcount")) %}
+          {% home = single ? "std/float" : "std/int" %}
+          {% raise "`==` of #{A} and #{other} is in `#{home.id}`: `import #{home.id}`" %}
+        {% end %}
+      {% end %}
+    {% end %}
+    false
+  end
+end
+
+# The numbers `std/int` gives arithmetic to are keys without it.
+{% for num in %w(Int8 Int16 UInt16) %}
+  struct {{ num.id }}
+    @[::Primitive(:unchecked_convert)]
+    def hash : Int32
+    end
+  end
+{% end %}
+
+struct UInt32
+  def hash : Int32
+    wide = 0_u64
+    pointerof(wide).as(Pointer(UInt32)).value = self
+    (wide.unsafe_shr(1) ^ (wide & 1_u64)).unsafe_to_i32
+  end
+end
+
+{% for num in %w(Int128 UInt128) %}
+  struct {{ num.id }}
+    def hash : Int32
+      value = self
+      halves = pointerof(value).as(Pointer(UInt64))
+      mix = halves.value ^ (halves + 1).value
+      ((mix ^ mix.unsafe_shr(32)) & 2147483647_u64).unsafe_to_i32
+    end
+  end
+{% end %}
+
 # A 64-bit signed integer, the literal `1_i64`.
 struct Int64
-  # The halves mixed, as `UInt64`'s are. Without it an `Int64` hashed to
-  # its type, `Object#hash`'s default, so every key of a `Hash(Int64, V)`
-  # or `Set(Int64)` went to one slot and each insert walked all the keys
-  # before it: 80,000 inserts took 2.9 s and two million did not finish in
-  # two minutes. `UInt64`, `UInt8`, `Char` and `Float64` were the same,
-  # and `std/int`, which writes `hash` for the rest of the integer tower,
-  # leaves the prelude's types to the prelude.
+  # The halves mixed, as `UInt64`'s are: at `Object#hash`, the type, every key
+  # of a `Hash(Int64, V)` went to one slot, and two million took minutes.
   def hash : Int32
     unsafe_to_u64.hash
   end
@@ -249,48 +310,20 @@ struct Int64
     self < 0_i64 ? -self : self
   end
 
-  # Written by dividing the *negative* magnitude rather than negating it,
-  # because `-Int64::MIN` is not an Int64: negation overflows and every
-  # digit after it is wrong. `src/std/format.iyi` used to carry a second
-  # definition of both of these with this shape, so what a program got
-  # depended on whether the formatter had been loaded; there is one of each
-  # now, here, where `Int32#to_s` already delegates.
+  # `src/std/format.iyi` used to carry a second definition of both of these,
+  # so what a program got depended on whether the formatter had been loaded;
+  # there is one of each now, here, where `Int32#to_s` already delegates.
   def to_s : String
     to_s(10)
   end
 
-  # Writes digits backward using division on negative numbers so that
-  # Int64::MIN (-9223372036854775808) does not overflow negation. The
-  # digits are counted first and written straight into the string: they
-  # went through an `Array(Int32)` of their own, an allocation and a
-  # growth per number printed, and printing two million integers took
-  # twice Go's time.
+  # The magnitude is taken in `UInt64`, which holds `Int64::MIN`'s: negating
+  # it as an `Int64` overflows.
   def to_s(base : Int32) : String
     raise "base out of range" if base < 2 || base > 36
-    return "0" if self == 0_i64
-
-    radix = base.to_i64
     negative = self < 0_i64
-    count = 0
-    temp = self
-    while temp != 0_i64
-      count = count + 1
-      temp = temp.unsafe_div(radix)
-    end
-
-    bytesize = negative ? count + 1 : count
-    String.new(bytesize) do |buffer|
-      buffer[0] = 45_u8 if negative
-      at = bytesize - 1
-      temp = self
-      while temp != 0_i64
-        rem = temp.unsafe_mod(radix)
-        d = rem < 0_i64 ? (0_i64 - rem).to_i32 : rem.to_i32
-        buffer[at] = d < 10 ? (48 + d).to_u8 : (87 + d).to_u8
-        at = at - 1
-        temp = temp.unsafe_div(radix)
-      end
-    end
+    magnitude = negative ? 0_u64 &- unsafe_to_u64 : unsafe_to_u64
+    magnitude.__iyi_digits(base.to_u64, negative)
   end
 end
 

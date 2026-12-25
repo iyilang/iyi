@@ -297,13 +297,7 @@ end
   # the one value of that width this prelude holds — Windows' every path,
   # console write and reparse point is UTF-16 — and what the code does with
   # one is compare it against a separator or a prefix byte and convert it,
-  # never arithmetic. It was outside the list entirely, and the failure was
-  # silent rather than loud: `Object#==` answers `false` for anything it
-  # does not know, so `92_u16 == 92_u16` was *false* and two call sites
-  # quietly did nothing — `__iyi_wide_rooted?` said no about every rooted
-  # path, and `File.readlink` never stripped the `\??\` a reparse point
-  # stores. Measured with `46_u16 == 46_u16`, which answered false, and
-  # `46_u16.to_s`, which printed `UInt16`.
+  # never arithmetic.
   {% comparables = %w(Int32 Int64 UInt8 UInt64 Float64 UInt16) %}
   {% binaries = %w(+ - *) %}
 
@@ -375,6 +369,16 @@ end
           {% end %}
         {% end %}
       {% end %}
+    end
+  {% end %}
+
+  # The other numbers equal their own kind: without it `Object#==` answered
+  # false for `1_u32 == 1_u32`. The rest is `std/int`'s and `std/float`'s.
+  {% for num in %w(Int8 Int16 UInt32 Int128 UInt128 Float32) %}
+    struct {{ num.id }}
+      @[::Primitive(:binary)]
+      def ==(other : {{ num.id }}) : Bool
+      end
     end
   {% end %}
 

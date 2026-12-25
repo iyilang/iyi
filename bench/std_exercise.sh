@@ -98,11 +98,13 @@ fi
 echo
 echo "== proving the checks can fail when foundation is broken"
 
+# *file* is a module of the library, or `iyi/...` for one of the prelude's.
 prove_fails() {
   local label="$1" dir="$2" file="$3" phrase="$4" sed_script="$5"
-  mkdir -p "$WORK/$dir/std"
-  cp -R "$REPO/src/std/." "$WORK/$dir/std/"
-  sed -e "$sed_script" "$REPO/src/std/$file" > "$WORK/$dir/std/$file"
+  [[ "$file" == iyi/* ]] || file="std/$file"
+  mkdir -p "$WORK/$dir"
+  cp -R "$REPO/src/std" "$REPO/src/iyi" "$WORK/$dir/"
+  sed -e "$sed_script" "$REPO/src/$file" > "$WORK/$dir/$file"
   if ! IYI_PATH="$WORK/$dir${PSEP}$REPO/src" "$IYI" build \
        -o "$WORK/$dir/program" "$REPO/bench/std_exercise.iyi" \
        >"$WORK/$dir/build.log" 2>&1; then
@@ -161,33 +163,24 @@ prove_fails "take(0) pulls an element" take_zero_pulls "enumerable.iyi" "enum: t
 prove_fails "Hashable String hash_key is length" no_strhash "traits.iyi" "Hashable: String hash_key is the string" \
   's/hash # FNV, not the length/size/'
 
-# 8. The rest of the tower's `hash`, which `impl Hashable` promised and did
-#    not have: it lives in `std/int`, which `std/traits` did not import, so
-#    `Int8#hash` was `Object#hash` — the type's id, one slot for every value
-#    of the type. Renaming the definition puts the program back where it was,
-#    and `Int8` is the first of the six the exercise asks.
-prove_fails "the tower's hash falls back to the type id" no_inthash "int.iyi" "hash: Int8 values differ" \
-  's/def hash : Int32/def hash_elsewhere : Int32/'
+# 8. The rest of the tower's `hash`, which the prelude's number.iyi writes:
+#    without it `Int8#hash` is `Object#hash` - the type's id, one slot for
+#    every value of the type. Renaming the definition puts the program back
+#    there, and `Int8` is the first of the six the exercise asks.
+prove_fails "the tower's hash falls back to the type id" no_inthash "iyi/number.iyi" "hash: Int8 values differ" \
+  '/(Int8 Int16 UInt16)/,/^{% end %}/s/def hash : Int32/def hash_elsewhere : Int32/'
 
-# 9. The same for `Float32`, whose `hash` lives in `std/float`. `Float64`'s
-#    is the prelude's, as every prelude type's is, so a table of doubles
-#    spreads without an import.
-prove_fails "Float32 hash falls back to the type id" no_floathash "float.iyi" "hash: Float32 values differ" \
-  's/def hash : Int32/def hash_elsewhere : Int32/'
+# 9. The same for `Float32`, whose `hash` stands beside `Float64`'s in the
+#    prelude's float.iyi.
+prove_fails "Float32 hash falls back to the type id" no_floathash "iyi/float.iyi" "hash: Float32 values differ" \
+  '/^struct Float32/,/^end/s/def hash : Int32/def hash_elsewhere : Int32/'
 
-# 10. And the import itself is load-bearing, not decoration: `std/traits` is
-#     the only module this exercise imports for the scalars, so taking the
-#     `std/float` line out of it leaves `Float32` hashing to its type id
-#     however complete `std/float` is.
-prove_fails "traits without its std/float import" no_floatimport "traits.iyi" "hash: Float32 values differ" \
-  's|^import std/float$||'
-
-# 11. A list built by `appended` handed to the copying constructor, which is
+# 10. A list built by `appended` handed to the copying constructor, which is
 #     the second of the three copies an append used to make.
 prove_fails "an append that copies twice" no_owning "list.iyi" "list: an append copies the list once" \
   's/List(T).owning(copy)/List(T).new(copy)/'
 
-# 12. And the constructor that stops copying: the caller's array becomes the
+# 11. And the constructor that stops copying: the caller's array becomes the
 #     list's, and the caller's next push lands in the list.
 prove_fails "a list that keeps the caller's array" no_copy "list.iyi" "list: the caller's array is not the list's" \
   's/@items = IyiCross.shared { items.dup }/@items = items/'
@@ -362,7 +355,9 @@ echo "== the library is iyi all the way down"
 # `LibObserveC` is `std/observe`'s: the libc calls (`getenv`, `getcwd`, `stat`,
 # `realpath`) the test recorder makes about the process it records. Only a
 # `-Diyi_observe` build reaches them, and that build is run, never shipped.
-PLATFORM_LIBS='LibC|LibSystem|LibKernel32|LibWasi|LibLLVMMath|LibAdvapi32|LibWs2_32|LibCrypt32|LibSecurity|LibCoreFoundation|LibObserveC'
+# `LibSystemTime` is `std/socket`'s one kernel32 call beside the prelude's,
+# `GetSystemTimeAsFileTime`: when a DHCP lease in the registry ran out.
+PLATFORM_LIBS='LibC|LibSystem|LibSystemTime|LibKernel32|LibWasi|LibLLVMMath|LibAdvapi32|LibWs2_32|LibCrypt32|LibSecurity|LibCoreFoundation|LibObserveC'
 # The `@[Link]`s an exempt module may carry: the DLLs Windows itself ships,
 # named in SPEC.md III.10's inventory. `std/random` is here for `advapi32` —
 # the OS entropy `Random::Secure` reads is `RtlGenRandom`, and Windows has

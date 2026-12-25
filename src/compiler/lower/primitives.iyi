@@ -53,7 +53,7 @@ import compiler/lower/helpers::{build_string_constant, host_location_text, lib_n
 import compiler/lower/pending::{pending_visit_node}
 import compiler/semantic/match::{LiteralCast}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, TypeDefType, UnionType}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
@@ -1141,6 +1141,8 @@ end
 
 # The hosted `codegen_binary_op` overloads for the types ported so far.
 pub def codegen_binary_op(low : Lowerer, op : String, t1 : Type, t2 : Type, p1 : Value, p2 : Value) : Value
+  # A value held as a lib's `type` has the operators of the type it names.
+  return codegen_binary_op(low, op, t1.remove_typedef, t2.remove_typedef, p1, p2) if t1.is_a?(TypeDefType) || t2.is_a?(TypeDefType)
   kind = primitive_kind(t1)
   if kind == "int" && primitive_kind(t2) == "int"
     # Flow typing can describe an integer while the emitted local still carries a

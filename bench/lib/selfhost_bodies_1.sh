@@ -345,7 +345,8 @@ dead_return_tail_at_expected() {
   fi
 }
 # ir_defined_names IR: the names of the functions an IR file defines, one per line. An MSVC target escapes a symbol's
-# punctuation as `.# names are read back unescaped before any matching.
+# punctuation as `.XX.` (`*` is `.2A.`, `<` is `.3C.`, `+` is `.2B.`, a space is `.20.`) and leaves it unquoted, so
+# names are read back unescaped before any matching.
 ir_defined_names() {
   perl -ne 'next unless /^define [^@]*@(?:"([^"]*)"|([^\s(]+))\(/; my $n = defined $1 ? $1 : $2;
     $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; print "$n\n"' "$1"

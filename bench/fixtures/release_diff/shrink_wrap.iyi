@@ -64,6 +64,50 @@ def arms(n : Int32, a : Int64) : Int64
   end
 end
 
+# The slow path joins the way around it before the one return, which it does not dominate: a save made in it alone would
+# not be undone there.
+@[NoInline]
+def joined(n : Int32, a : Int64, seen : Array(Int64)) : Int64
+  kept = a
+  if n != 0
+    u = churn(a &+ 3_i64)
+    v = churn(u &+ 4_i64)
+    w = churn(u ^ v)
+    k = 0
+    while k < n
+      w = churn(w &+ u) ^ v
+      k += 1
+    end
+    kept = u &+ v &* 3_i64 &+ w &* 5_i64
+  end
+  seen[0] = seen[0] ^ kept
+  seen[1] = seen[1] &+ (kept & 1023_i64)
+  seen[2] = seen[2] &+ 1_i64
+  kept &+ seen[1]
+end
+
+# Six values in use at every turn, so that each register `joined` may leave changed holds one of them.
+@[NoInline]
+def around(rounds : Int32) : Int64
+  seen = [1_i64, 2_i64, 3_i64]
+  a = 1_i64
+  b = 2_i64
+  c = 3_i64
+  d = 4_i64
+  e = 5_i64
+  round = 0
+  while round < rounds
+    got = joined(round % 3 * 4, a ^ b, seen)
+    a = a &* 3_i64 &+ got
+    b = b &* 5_i64 &+ a
+    c = c &* 7_i64 &+ b
+    d = d &* 11_i64 &+ c
+    e = e &* 13_i64 &+ d
+    round += 1
+  end
+  a ^ b ^ c ^ d ^ e ^ seen[0] ^ seen[1]
+end
+
 def caller(rounds : Int32) : Int64
   box_a = Box.new(101_i64)
   box_b = Box.new(202_i64)
@@ -92,6 +136,7 @@ puts caller(1)
 puts caller(7)
 puts caller(300)
 puts caller(3000)
+puts around(500)
 # A panic in the middle of a slow path, after its saves.
 list = [1_i64, 2_i64]
 puts heavy(4_i64, 1)

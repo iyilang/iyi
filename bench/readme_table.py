@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The figures of README.md's table, for several compilers side by side.
 
-    python3 bench/readme_table.py 0.22.0=OLD/bin/iyi new=NEW/bin/iyi [--runs 7] [--only edit,full,hello,run,context] [--json OUT]
+    python3 bench/readme_table.py 0.22.0=OLD/bin/iyi new=NEW/bin/iyi [--runs 7] [--only edit,first,full,hello,run,context] [--json OUT]
 
 Each NAME=COMPILER is the `iyi` of an unpacked archive, which finds its own library. The table's rows and what prints them:
 
   edit      Developer experience: one module of the 30 edited and rebuilt with artifacts, the same without them, the same
-            program as Crystal (`--crystal`, by the first compiler named) and as Go; and the first build that writes artifacts
+            program as Crystal (`--crystal`, by the first compiler named) and as Go
+  first     the same project's first build, nothing cached, artifacts written
   full      BENCHMARKS.md, "The full build": `hello` and the generated pair, each three ways: with an empty cache (Go then
             compiles its own library too), as a program the compiler has not seen beside a warm cache, and with nothing changed
   hello     Performance and Efficiency: the front end alone (`--no-codegen`) on `hello`, the compiler's own start, the size of
@@ -112,7 +113,7 @@ class Bench:
             sys.exit(f"{what}: not one program, they printed {printed}")
 
     def edit(self):
-        sides, sources, outputs, firsts = {}, {}, {}, {}
+        sides, sources, outputs = {}, {}, {}
 
         def loop(name, root, part, find, argv, cache, env=None):
             # A project of its own: another side's edit is not this one's.
@@ -139,8 +140,7 @@ class Bench:
         for name, iyi in self.compilers.items():
             artifacts = ["--emit-iyimod", "mods", "--use-iyimod", "mods"]
             root = project(name)[0]
-            firsts[name] = lambda number, iyi=iyi, name=name, root=root: self.first(iyi, root, self.work / f"c-{name}")
-            firsts[name](0)
+            self.call([iyi, "build", "--emit-iyimod", "mods", "-o", "out", "main.iyi"], root, self.work / f"c-{name}")
             sides[name] = loop(name, root, "parts/mod0.iyi", "edit_point = ", [iyi, "build", *artifacts, "-o", "out", "main.iyi"], self.work / f"c-{name}")
             root = project(name + "-source")[0]
             sources[name] = loop(name + ", from source", root, "parts/mod0.iyi", "edit_point = ", [iyi, "build", "-o", "out", "main.iyi"], self.work / f"cs-{name}")
@@ -155,12 +155,24 @@ class Bench:
         self.report("one module edited, rebuilt", self.rounds(sides))
         self.report("the same, every module from source", self.rounds(sources))
         self.same("the edit loop", {name: output() for name, output in outputs.items()})
-        self.report("the first build, artifacts written", self.rounds(firsts, 3))
 
-    def first(self, iyi, root, cache):
-        shutil.rmtree(cache, ignore_errors=True)
-        shutil.rmtree(root / "mods", ignore_errors=True)
-        return self.call([iyi, "build", "--emit-iyimod", "mods", "-o", "out", "main.iyi"], root, cache)
+    def first(self):
+        def once(argv, root, cache, env=None):
+            shutil.rmtree(cache, ignore_errors=True)
+            shutil.rmtree(root / "mods", ignore_errors=True)
+            return self.call(argv, root, cache, env)
+
+        work = self.work / "first"
+        work.mkdir()
+        project, go, theirs = write_project(work)
+        cache = work / "cache"
+        sides = {name: (lambda number, iyi=iyi: once([iyi, "build", "--emit-iyimod", "mods", "-o", "out", "main.iyi"], project, cache)) for name, iyi in self.compilers.items()}
+        if self.crystal:
+            sides["as Crystal"] = lambda number: once([next(iter(self.compilers.values())), "build", "--crystal", "-o", "out", "main.cr"], theirs, cache)
+        if self.go:
+            # Go compiles its own library too here, as on a machine that has just installed it.
+            sides["go build"] = lambda number: once(["go", "build", "-o", "out", "."], go, cache, {"GOCACHE": str(cache), "GOFLAGS": "-mod=mod"})
+        self.report("the first build, nothing cached", self.rounds(sides, 2))
 
     def full(self):
         medium = self.work / "medium"
@@ -212,6 +224,10 @@ class Bench:
             programs["Crystal's library"] = self.crystal
         for name, program in programs.items():
             self.count('`puts "hello"`, no flags: the binary', name, os.path.getsize(program), "bytes")
+        for name, iyi in self.compilers.items():
+            release = self.work / f"hr-{name}{EXE}"
+            self.call([iyi, "build", "--release", "-o", release, source], self.work, self.work / f"ch-{name}")
+            self.count('`puts "hello"`, --release: the binary', name, os.path.getsize(release), "bytes")
         printed = {}
 
         def start(name, program):
@@ -259,7 +275,7 @@ class Bench:
 
 
 def main():
-    rows = ["edit", "full", "hello", "run", "context"]
+    rows = ["edit", "first", "full", "hello", "run", "context"]
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("compilers", nargs="+", metavar="NAME=COMPILER")
     parser.add_argument("--runs", type=int, default=7)

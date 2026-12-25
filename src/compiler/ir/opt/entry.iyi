@@ -1,13 +1,14 @@
 module compiler/ir/opt/entry
 
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block, CallAux, IntrinsicAux}
+import compiler/ir/inst::{Op, Inst, Block, CallAux, IntrinsicAux, MemAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/rows::{refill}
 import compiler/ir/builder::{Builder}
 import compiler/ir/opt/fold::{int_value, fold_binary, fold_icmp, fold_cast}
+import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/effects::{pure?}
 import compiler/ir/opt/escape::{sizeof_value}
 
@@ -17,7 +18,11 @@ import compiler/ir/opt/escape::{sizeof_value}
 # are constants: with those the entry is one call of the heap's own function and a cast of what it gives back, and a call of
 # the entry pays for a second frame to find that out. This pass follows the entry's body from the call's arguments, folding
 # what is constant and taking the way each branch is known to go, and puts what is left in the place of the call. An entry
-# that asks something of an argument that is no constant, calls more than once, or touches memory keeps its call.
+# that asks something of an argument that is no constant, calls more than once, or touches memory before it has the object
+# keeps its call.
+#
+# An object whose class can be asked for has its type's number in the upper half of the word before it, which the entry
+# writes over what the heap left there: at the call, with the number known, that is one store of the half.
 #
 # Escape analysis and the write barriers know an allocation by the entry's name, so this runs behind them.
 def allocating_entry?(fn : Function) : Bool
@@ -29,9 +34,12 @@ def allocating_entry?(fn : Function) : Bool
   end
 end
 
-# The most blocks an entry's way goes through, and the most instructions it leaves.
+# The most blocks an entry's way goes through, the most instructions followed that no constant settles, and the most left.
 ENTRY_BLOCKS = 16
+ENTRY_TAKEN  = 12
 ENTRY_LEFT   =  6
+# No object of the heap is in the first page of the address space, so what lies a word or two before one is an address too.
+FIRST_PAGE = 4096_i64
 
 class EntryCall
   getter left : Array(Inst)
@@ -41,6 +49,9 @@ class EntryCall
     @left = [] of Inst
     @result = nil
     @values = Hash(Value, Value).new
+    # What the heap's function answered, and the differences taken from it with their check.
+    @given = nil.as(Value?)
+    @before = Hash(Value, Value).new
     @calls = 0
   end
 
@@ -68,7 +79,10 @@ class EntryCall
         return false if last.args.size != 1 || @calls != 1 # entry-one-call
         @result = mapped(last.args[0])
         drop_unread
-        return true
+        if write_half
+          drop_unread
+        end
+        return @left.size <= ENTRY_LEFT # entry-left
       when Op::Br
         from = block
         block = last.targets[0]
@@ -103,21 +117,85 @@ class EntryCall
   def take(inst : Inst) : Bool
     args = [] of Value
     inst.args.each { |arg| args << mapped(arg) }
-    if known = folded(inst, args)
+    if known = folded(inst, args) || word_before(inst, args)
       @values[inst] = known
       return true
     end
-    return false unless inst.op == Op::Call || pure?(inst) # entry-touches-memory
-    if inst.op == Op::Call
+    case inst.op
+    when Op::Call
       return false unless args[0].is_a?(Function)
       @calls = @calls + 1
+    when Op::Load, Op::Store
+      return false if @given.nil? # entry-touches-memory
+    else
+      return false unless pure?(inst) # entry-has-effects
     end
-    return false if @left.size >= ENTRY_LEFT
-    copy = Inst.new(inst.op, inst.type, args, inst.aux_int, inst.aux, [] of Block, [] of Int64, "")
-    copy.loc = @call.loc
+    return false if @left.size >= ENTRY_TAKEN
+    copy = keep(Inst.new(inst.op, inst.type, args, inst.aux_int, inst.aux, [] of Block, [] of Int64, ""))
+    @given = copy if inst.op == Op::Call
     @values[inst] = copy
-    @left << copy
     true
+  end
+
+  def keep(copy : Inst) : Inst
+    copy.loc = @call.loc
+    @left << copy
+    copy
+  end
+
+  # The checked difference of the object's address and a few bytes, which is never below zero: the pair stands for the
+  # difference, its first half is that and its second says no.
+  def word_before(inst : Inst, args : Array(Value)) : Value?
+    case inst.op
+    when Op::Intrinsic
+      return nil unless inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::USubOverflow
+      return nil if @given.nil? || args[0] != @given || args[0].type.bits != 64
+      bytes = int_value(args[1])
+      return nil if bytes.nil? || bytes.as(Int64) < 0_i64 || bytes.as(Int64) >= FIRST_PAGE # entry-first-page
+      less = keep(new_inst(Op::Sub, args[0].type, args))
+      @before[less] = less
+      less
+    when Op::ExtractValue
+      return nil unless @before.has_key?(args[0])
+      inst.aux_int == 0_i64 ? args[0] : @builder.const_int(inst.type, 0_i64) # entry-difference
+    else
+      nil
+    end
+  end
+
+  # A word read before the object, its lower half kept, its upper half a constant, and written back: the upper half is
+  # written alone, four bytes on. Every target is little-endian.
+  def write_half : Bool
+    store = @left.find { |inst| inst.op == Op::Store }
+    return false if store.nil? || !plain_word?(store.as(Inst), store.as(Inst).args[0].type.bits)
+    address = store.as(Inst).args[1]
+    word = store.as(Inst).args[0]
+    return false unless word.is_a?(Inst) && word.as(Inst).op == Op::Or
+    low = word.as(Inst).args[0]
+    upper = int_value(word.as(Inst).args[1])
+    return false if upper.nil? || upper.as(Int64) & 0xFFFFFFFF_i64 != 0_i64 # entry-upper-half
+    return false unless low.is_a?(Inst) && low.as(Inst).op == Op::And && int_value(low.as(Inst).args[1]) == 0xFFFFFFFF_i64 # entry-lower-half
+    load = low.as(Inst).args[0]
+    return false unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.as(Inst).args[0] == address && plain_word?(load.as(Inst), 64)
+    return false unless @left.count { |inst| inst.op == Op::Load || inst.op == Op::Store } == 2
+    return false unless address.is_a?(Inst) && address.as(Inst).op == Op::IntToPtr && @before.has_key?(address.as(Inst).args[0])
+    less = address.as(Inst).args[0].as(Inst)
+    bytes = int_value(less.args[1]).as(Int64)
+    return false if bytes < 4_i64
+    at = @left.index(store).as(Int32)
+    half = new_inst(Op::Sub, less.type, [less.args[0], @builder.const_int(less.type, bytes - 4_i64)] of Value)
+    place = new_inst(Op::IntToPtr, address.type, [half] of Value)
+    written = new_inst(Op::Store, store.as(Inst).type, [@builder.const_int(@mod.types.int32, upper.as(Int64) >> 32), place] of Value, 0_i64, MemAux.plain(4))
+    @left.delete_at(at)
+    [written, place, half].each do |inst|
+      inst.loc = @call.loc
+      @left.insert(at, inst)
+    end
+    true
+  end
+
+  def plain_word?(inst : Inst, bits : Int32) : Bool
+    bits == 64 && inst.aux.is_a?(MemAux) && inst.aux.as(MemAux).plain?
   end
 
   def folded(inst : Inst, args : Array(Value)) : Value?
@@ -144,7 +222,7 @@ class EntryCall
     k = @left.size - 1
     while k >= 0
       inst = @left[k]
-      kept << inst if inst.op == Op::Call || inst == @result || kept.any? { |user| user.args.includes?(inst) }
+      kept << inst if inst.op == Op::Call || inst.op == Op::Store || inst == @result || kept.any? { |user| user.args.includes?(inst) }
       k = k - 1
     end
     @left = kept.reversed

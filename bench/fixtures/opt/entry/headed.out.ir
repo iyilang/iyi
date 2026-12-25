@@ -1,0 +1,70 @@
+; iyi-ir 1
+source_filename = "entry-headed"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare internal i64 @take(i64, i1, i64, i64)
+
+declare external void @raise_overflow() [noreturn]
+
+define external ptr @__iyi_new(i64 %size, i64 %type_id, i64 %flags) {
+entry:
+  %h = and i64 %flags, 1
+  %asked = icmp ne i64 %h, 0
+  %large = icmp ugt i64 %size, 1048568
+  %headed = or i1 %large, %asked
+  %hw = zext i1 %headed to i64
+  %bits = shl i64 %hw, 5
+  %at = call i64 (i64, i1, i64, i64) @take(i64 %size, i1 true, i64 %bits, i64 %type_id)
+  br i1 %headed, label %header, label %plain
+plain:
+  br label %done
+header:
+  %pair = intrinsic llvm.usub.with.overflow.i64(i64 %at, i64 8)
+  %less = extractvalue { i64, i1 } %pair, 0
+  %below = extractvalue { i64, i1 } %pair, 1
+  %hint = intrinsic llvm.expect.i1(i1 %below, i1 false)
+  br i1 %hint, label %overflow, label %write
+write:
+  %place = inttoptr i64 %less to ptr
+  %word = load i64, ptr %place, align 8
+  %kept = and i64 %word, 4294967295
+  %number = shl i64 %type_id, 32
+  %both = or i64 %kept, %number
+  store i64 %both, ptr %place, align 8
+  br label %done
+done:
+  %p = inttoptr i64 %at to ptr
+  ret ptr %p
+overflow:
+  call void () @raise_overflow() [noreturn]
+  unreachable
+}
+
+define external ptr @with_header() {
+entry:
+  %0 = call i64 (i64, i1, i64, i64) @take(i64 16, i1 true, i64 32, i64 73)
+  %1 = sub i64 %0, 4
+  %2 = inttoptr i64 %1 to ptr
+  store i32 73, ptr %2, align 4
+  %3 = inttoptr i64 %0 to ptr
+  ret ptr %3
+}
+
+define external ptr @large(ptr %v) {
+entry:
+  %0 = call i64 (i64, i1, i64, i64) @take(i64 2097152, i1 true, i64 32, i64 74)
+  %1 = sub i64 %0, 4
+  %2 = inttoptr i64 %1 to ptr
+  store i32 74, ptr %2, align 4
+  %3 = inttoptr i64 %0 to ptr
+  store ptr %v, ptr %3, align 8
+  ret ptr %3
+}
+
+define external ptr @without() {
+entry:
+  %0 = call i64 (i64, i1, i64, i64) @take(i64 16, i1 true, i64 0, i64 73)
+  %1 = inttoptr i64 %0 to ptr
+  ret ptr %1
+}
+

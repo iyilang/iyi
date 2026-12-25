@@ -339,13 +339,9 @@ class Program:
     def variadic(self, index, args, result, lines):
         args = args or [Scalar("i32")]
         fixed = min(len(args), self.random.randrange(1, 3))
-        # C promotes what `...` takes, and a parameter before it may not be of a type that is promoted. clang 21 reads an
-        # __int128 of a variadic call off its boundary in the register save area of x86_64 Linux.
-        for position, kind in enumerate(args):
-            if isinstance(kind, Scalar) and position == fixed - 1 and kind.kind in NARROW + ("f32", "bool"):
-                args[position] = Scalar("i32")
-            elif isinstance(kind, Scalar) and position >= fixed and kind.kind == "i128":
-                args[position] = Scalar("i64")
+        # The parameter before `...` may not be of a type C promotes.
+        if isinstance(args[fixed - 1], Scalar) and args[fixed - 1].kind in NARROW + ("f32", "bool"):
+            args[fixed - 1] = Scalar("i32")
         values = [self.value(kind) for kind in args]
         returned = self.value(result) if result else None
         body = [f"va_list more; va_start(more, a{fixed - 1});"]

@@ -200,4 +200,5 @@ def moved(at : Pointer(LibValues::Point)) : Int32
   at.value = point(0, 0)
   1
 end
+
 puts values_point(p, moved(pointerof(p))).x, p.x

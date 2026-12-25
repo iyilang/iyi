@@ -253,7 +253,7 @@ stage() {
     "$n" "$rc" "$phase" "$rss" "$wall" "$([ -f "$out" ] && md5_of "$out" || echo none)"
   if [ "$rc" != 0 ] || [ ! -x "$out" ]; then
     # Windows keeps what the measuring script itself says apart, in the .time file.
-    tail -20 "$log" "$log.time" "$WORK/$p$n.out" "$WORK/$p$n.probe" 2>/dev/null
+    tail -n 20 "$log" "$log.time" "$WORK/$p$n.out" "$WORK/$p$n.probe" 2>/dev/null
     setup_fail "$([ "$p" = s ] || echo "proof ")stage $n did not build (log $log)"
   fi
   [ "$rss" != "?" ] && [ "$wall" != "?" ] ||

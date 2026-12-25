@@ -231,6 +231,11 @@ pub class CommandExecutor
     unless native_target?(target)
       return LeftToHosted.new("build for #{target}, but for #{native_program_targets}")
     end
+    # The prelude's other allocators and its partitioned heap: their C library, their entry points and what they ask of types
+    # are written for LLVM's back end.
+    if allocator = opts.flags.find { |flag| flag == "gc_none" || flag == "gc_boehm" || flag == "heap_partitions" }
+      return LeftToHosted.new("build with another heap than the collector's (-D#{allocator})")
+    end
     named = opts.emit_targets.reject { |kind| kind == "obj" }.map { |kind| "--emit #{kind}" }
     named << "--ll" if opts.dump_ll
     if switch = named.first?

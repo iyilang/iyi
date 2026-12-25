@@ -1,0 +1,73 @@
+# The forms the normalizer rewrites, where only a parameter's default or a type holds them.
+def told(x)
+  puts "told #{x}"
+  x
+end
+
+def chained(ordered = told(1) < told(2) < told(3), other = (unless ordered
+              1
+            else
+              2
+            end))
+  puts ordered, other
+end
+
+chained
+chained false
+
+def assigned(a = nil, b = (a ||= 4), c = (n = 0; until n > 3
+               n += 1
+             end; n))
+  puts a, b, c
+end
+
+assigned
+assigned 7
+
+def unpacked(list = [{1, 2}, {3, 4}].map { |(x, y)| x + y }, text = "#{"x"}#{1 < 2 < 3}")
+  puts list, text
+end
+
+unpacked
+
+def later(x, y = x + 1, *, z = (y += 1; y), w = z < 5 < 9)
+  puts x, y, z, w
+end
+
+later 1
+later 1, z: 3
+later 1, 5
+
+def held(f = ->(a : Int32) { a += 1; a < 5 < 8 })
+  puts f.call(2), f.call(9)
+end
+
+held
+
+def yielded(x = yield, &)
+  puts x
+end
+
+yielded { 1 }
+
+struct Range2
+  getter ordered : Bool
+
+  def initialize(@ordered : Bool = 1 < 2 < 3)
+  end
+end
+
+puts Range2.new.ordered
+
+a = nil.as(Int32?)
+puts typeof(Array(typeof(1 < 2 < 3)).new), typeof({} of typeof(a ||= 1) => typeof(1 < 2 < 3))
+flag : typeof(1 < 2 < 3) | Nil = nil
+puts typeof(flag)
+numbers = [1]
+puts Pointer(typeof((numbers[0] += 1)))
+
+# A branch's `it` is the subject in a type too.
+case told([1])
+when Array(Int32)
+  puts typeof([] of typeof(it)), -> { Array(typeof(it.first)).new.size }.call
+end

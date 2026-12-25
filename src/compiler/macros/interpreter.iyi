@@ -3,6 +3,7 @@ module compiler/macros/interpreter
 
 import compiler/syntax/ast::{ASTNode, AlignOf, Metaclass, ProcNotation, SizeOf, Union, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/parser::{Parser}
+import compiler/syntax/transformer::{SourceTransformer}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathInterpreter}
 import compiler/foundation/errors::{ErrorTelling}
@@ -66,6 +67,21 @@ pub class MacroFreeBinding
   property facts : MacroTypeFacts? = nil
 
   def initialize(@name : String, @printed : String, @kind : String, @members : Array(String), @splat : Bool)
+  end
+end
+
+# Puts what a macro's `{{ yield a, b }}` gives where the block writes its parameters as `{{x}}` (hosted
+# ReplaceBlockVarsTransformer).
+class BlockVars < SourceTransformer
+  def initialize(@given : Hash(String, ASTNode))
+  end
+
+  def transform(node : MacroExpression) : ASTNode
+    written = node.exp
+    if written.is_a?(Var) && (value = @given[written.name]?)
+      return value
+    end
+    node
   end
 end
 
@@ -816,52 +832,24 @@ pub class MacroInterpreter
 
   def bind_args(a_macro : Macro, call : Call) : Nil
     @call = call
-    splat_idx = a_macro.splat_index
-    arg_idx = 0
-    call_idx = 0
-
-    while arg_idx < a_macro.args.size
-      macro_arg = a_macro.args[arg_idx]
-      if s_idx = splat_idx
-        if s_idx == arg_idx
-          splat_elems = [] of ASTNode
-          trailing_count = a_macro.args.size - (s_idx + 1)
-          splat_end = call.args.size - trailing_count
-          splat_end = s_idx if splat_end < s_idx
-
-          k = s_idx
-          while k < splat_end && k < call.args.size
-            splat_elems << call.args[k]
-            k = k + 1
-          end
-          call_idx = k
-          @vars[macro_arg.name] = TupleLiteral.new(splat_elems)
-        else
-          if call_idx < call.args.size
-            @vars[macro_arg.name] = call_argument(call.args[call_idx])
-            call_idx = call_idx + 1
-          elsif def_val = macro_arg.default_value
-            @vars[macro_arg.name] = default_binding(def_val, call)
-          end
-        end
-      else
-        if call_idx < call.args.size
-          @vars[macro_arg.name] = call_argument(call.args[call_idx])
-          call_idx = call_idx + 1
-        elsif def_val = macro_arg.default_value
-          @vars[macro_arg.name] = default_binding(def_val, call)
-        end
-      end
-      arg_idx = arg_idx + 1
+    splat_index = a_macro.splat_index
+    # Hosted Splat.match: a parameter before the splat takes the argument at its place, the splat takes every one from its
+    # place on, and a parameter after it is given by name alone.
+    before = splat_index || a_macro.args.size
+    before = call.args.size if call.args.size < before
+    i = 0
+    while i < before
+      @vars[a_macro.args[i].name] = call_argument(call.args[i])
+      i = i + 1
     end
-
-    if na = call.named_args
-      na.each do |named_arg|
-        # One that no parameter takes is a variable of its own name too.
-        name = named_arg.name
-        a_macro.args.each { |ma| name = ma.name if ma.external_name == named_arg.name }
-        @vars[name] = call_argument(named_arg.value)
+    if splat_index && !a_macro.args[splat_index].name.empty?
+      splat_elems = [] of ASTNode
+      i = splat_index
+      while i < call.args.size
+        splat_elems << call.args[i]
+        i = i + 1
       end
+      @vars[a_macro.args[splat_index].name] = TupleLiteral.new(splat_elems)
     end
 
     if ds = a_macro.double_splat
@@ -885,6 +873,15 @@ pub class MacroInterpreter
     a_macro.args.each do |ma|
       if !@vars.has_key?(ma.name) && (dv = ma.default_value)
         @vars[ma.name] = default_binding(dv, call)
+      end
+    end
+
+    if na = call.named_args
+      na.each do |named_arg|
+        # One that no parameter takes is a variable of its own name too.
+        name = named_arg.name
+        a_macro.args.each { |ma| name = ma.name if ma.external_name == named_arg.name }
+        @vars[name] = call_argument(named_arg.value)
       end
     end
 
@@ -1646,11 +1643,16 @@ pub class MacroInterpreter
     end
 
     if node.is_a?(Yield)
-      if b = @block
-        return b.body.clone
-      else
-        return Nop.new
+      block = @block
+      return Nop.new if block.nil?
+      exps = node.as(Yield).exps
+      return block.body.clone if exps.empty?
+      given = {} of String => ASTNode
+      exps.each_with_index do |exp, i|
+        given[block.args[i].name] = evaluate(exp) if i < block.args.size
       end
+      return Nop.new if halted?
+      return block.body.clone.transform(BlockVars.new(given))
     end
     if node.is_a?(Expressions)
       exps = node.as(Expressions)
@@ -1659,6 +1661,21 @@ pub class MacroInterpreter
         last_val = evaluate(e)
       end
       return last_val
+    end
+
+    # `{{ *args }}` is `{{ args.splat }}`, the older way to write it.
+    if node.is_a?(Splat) || node.is_a?(DoubleSplat)
+      splatted = evaluate(node.is_a?(Splat) ? node.as(Splat).exp : node.as(DoubleSplat).exp)
+      return Nop.new if halted?
+      name = node.is_a?(Splat) ? "splat" : "double_splat"
+      if (place = node.location) && !@silent
+        PortWarnings.add(place, 1, "Deprecated use of #{node.is_a?(Splat) ? "" : "double "}splat operator. Use `##{name}` instead")
+      end
+      class_name = MacroMethods.node_class_name(splatted)
+      written = MacroAnswers.receiver?(class_name, name) ? MacroMethods.interpret_method(@flags, splatted, name, [] of ASTNode, nil, nil) : nil
+      return written if written
+      fail_at(node, "undefined macro method '#{class_name}##{name}'")
+      return Nop.new
     end
 
     # Hosted MacroInterpreter#visit(ASTNode), interpreter.cr:794-796: a node the interpreter has no visit for
@@ -1747,7 +1764,7 @@ pub class MacroInterpreter
   # but the ASTNode fallback).
   EXECUTABLE_CODE_KINDS    = ["Expressions", "MacroExpression", "MacroLiteral", "MacroVerbatim", "Var", "StringInterpolation"]
   EXECUTABLE_FLOW_KINDS    = ["MacroIf", "MacroFor", "MacroVar", "Assign", "OpAssign", "MultiAssign", "And", "Or", "Not", "If"]
-  EXECUTABLE_CALL_KINDS    = ["Unless", "Call", "Yield", "Path", "Generic", "SizeOf", "AlignOf", "Splat", "DoubleSplat", "IsA"]
+  EXECUTABLE_CALL_KINDS    = ["Unless", "Call", "Yield", "Path", "Generic", "SizeOf", "AlignOf", "IsA"]
   EXECUTABLE_LITERAL_KINDS = ["InstanceVar", "TupleLiteral", "ArrayLiteral", "HashLiteral", "NamedTupleLiteral", "Nop", "NilLiteral"]
   EXECUTABLE_SCALAR_KINDS  = ["BoolLiteral", "NumberLiteral", "CharLiteral", "StringLiteral", "SymbolLiteral", "RangeLiteral"]
   EXECUTABLE_NODE_KINDS    = ["RegexLiteral", "MacroId", "TypeNode", "Def"]
@@ -1919,7 +1936,15 @@ pub class MacroInterpreter
 
   def evaluate_generic_type(g : Generic) : ASTNode
     base = generic_base_name(g.name)
+    known : TypeNode? = nil
     if base.nil? || !MacroAnswers.builtin_type?(base)
+      # A generic of the program's own, or of a module it reads: the program names it.
+      known = written_type_node(g)
+      if facts = known ? known.facts : nil
+        base = facts.bare_name
+      end
+    end
+    if base.nil? || (known.nil? && !MacroAnswers.builtin_type?(base))
       shown = base || "type"
       fail_at(g, "undefined constant #{shown}")
       return Nop.new
@@ -1934,8 +1959,8 @@ pub class MacroInterpreter
       args << type_arg_text(tv)
     end
     if base == "Union"
-      if known = written_union_node(g.type_vars)
-        return known
+      if union = written_union_node(g.type_vars)
+        return union
       end
       members = args.sorted
       text = StringBuilder.new
@@ -1966,8 +1991,8 @@ pub class MacroInterpreter
     printed << ")"
     node = TypeNode.new(printed.to_s, args, sized)
     # What a macro asks of the type besides its text (`nilable?`, `<=`, `struct?`) is the program's to say.
-    if known = written_type_node(g)
-      node.facts = known.facts
+    if found = known || written_type_node(g)
+      node.facts = found.facts
     end
     if (facts = node.facts) && g.named_args.nil? && facts.type_var_members.nil?
       facts.type_var_members = written_type_members(g.type_vars)

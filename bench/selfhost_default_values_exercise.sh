@@ -478,6 +478,7 @@ names_mutant_check() {
   if [ "$HOST_OS" = windows ]; then
     cp "$WORK/names.case_entry.hosted" "$WORK/names.mutant_case_entry.hosted"
     names_case mutant_case_entry "$names_path" 'magic_names/MAIN.iyi' > "$WORK/names.mutant.out" || rc=$?
+    [ "$rc" = 2 ] && tail -n 12 "$WORK/names.mutant.out"
     [ "$rc" = 0 ] || { names_tool="$WORK/native$EXE"; return "$rc"; }
   fi
   names_case mutant_relative "$names_path" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" &&
@@ -504,7 +505,8 @@ names_mutant_check() {
     names_place mutant_place_pragma 'magic_names/pragma_cast.iyi' >> "$WORK/names.mutant.out" &&
     names_place mutant_place_site 'magic_names/cast_site.iyi' >> "$WORK/names.mutant.out" || rc=$?
   names_tool="$WORK/native$EXE"
-  [ "$rc" = 2 ] && return 2
+  # A tool that built every program but one of these is no answer about names: say which, and what it printed.
+  [ "$rc" = 2 ] && tail -n 12 "$WORK/names.mutant.out"
   return "$rc"
 }
 names_status=0

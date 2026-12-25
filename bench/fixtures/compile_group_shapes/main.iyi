@@ -1,0 +1,80 @@
+# What a `group do |g| ... end` answers is decided by its text: a tuple of its tasks when every use of `g` is a spawn written
+# in it, else the block's last value. Macro code may spawn, and a block with a parameter `g` of its own uses that one.
+struct Boom
+  getter at : Int32
+
+  def initialize(@at : Int32)
+  end
+end
+
+impl Error for Boom
+  def message : String
+    "boom #{@at}"
+  end
+end
+
+def work(n : Int32, fails : Bool = false) : Int32 | Boom
+  fails ? Boom.new(n) : n
+end
+
+macro spawns(g, n)
+  {{g}}.spawn { work({{n}}, true) }
+end
+
+def shown(answer) : Nil
+  puts typeof(answer), answer.is_a?(IyiTask) ? answer.value.inspect : answer.inspect
+end
+
+def loops : Int32
+  shown(group do |g|
+    {% for i in [1, 2] %}
+      task{{i}} = g.spawn { work({{i}}, true) }
+    {% end %}
+    last = g.spawn { work(9) }
+  end)
+  shown(group do |g|
+    {% if true %}
+      first = g.spawn { work(1, true) }
+    {% end %}
+    last = g.spawn { work(9) }
+  end)
+  shown(group do |g|
+    first = g.spawn { work({{ 1 + 1 }}) }
+    last = g.spawn { work(9) }
+  end)
+  shown(group do |g|
+    spawns(g, 3)
+    last = g.spawn { work(9) }
+  end)
+  0
+end
+
+def shadowed : Int32
+  shown(group do |g|
+    inner = g.spawn { group do |g|
+      x = g.spawn { 5 }; y = g.spawn { 6 }
+    end }
+    other = g.spawn { 2 }
+  end)
+  shown(group do |g|
+    [7].each { |g| puts g + 1 }
+    [{1, 2}].each { |(g, h)| puts g + h }
+    last = g.spawn { work(9) }
+  end)
+  0
+end
+
+def left : Int32 | Boom | Panicked
+  answer = group do |g|
+    inner = g.spawn { group do |g|
+      x = g.spawn { 5 }
+    end }
+    _ = g.spawn { work(4, true) }
+  end!
+  puts answer.inspect
+  0
+end
+
+loops
+shadowed
+puts left.inspect

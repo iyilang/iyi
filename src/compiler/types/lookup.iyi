@@ -126,7 +126,7 @@ pub class TypeLookup
 
   # The number of a constant written as a type argument. Hosted evaluates a value that is no literal as an enum's member is
   # (MathInterpreter).
-  private def constant_number(node : Path, found : Const) : NumberLiteral | LookupError
+  private def constant_number(node : ASTNode, found : Const) : NumberLiteral | LookupError
     value = found.value
     return value if value.is_a?(NumberLiteral)
     folded = MathInterpreter.new(nil, ScopePaths.new(program, found.namespace || program)).interpret(value)
@@ -153,6 +153,13 @@ pub class TypeLookup
     return found unless found.is_a?(Const)
     number = constant_number(node.as(Path), found)
     number.is_a?(LookupError) ? number : NumberValueType.new(program, number)
+  end
+
+  # The same for a constant that is resolved already.
+  def constant_argument(found : Const) : Type
+    number = constant_number(Path.new([found.full_name]), found)
+    raise(number.message) if number.is_a?(LookupError)
+    NumberValueType.new(program, number)
   end
 
   # ---- paths ----

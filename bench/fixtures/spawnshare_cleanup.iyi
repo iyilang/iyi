@@ -181,7 +181,7 @@ end
 puts union_test
 
 macro site_one(x)
-  arr.size
+  1
 end
 
 nn = nil
@@ -189,7 +189,7 @@ nil_test = 0
 group do |g|
   t = g.spawn do # hosted: stays; site: fold_nil
     if nn
-      1
+      site_one(arr)
     else
       h = {"q" => base}
       h.size + site_one(h)

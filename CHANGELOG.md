@@ -3115,6 +3115,12 @@
   variable, holds for both names or for neither. A plain `g.spawn` stays in
   its unit then, `unit: :new` and `IyiThread.start` are refused. The hosted
   compiler runs these in parallel.
+- **The self-hosted compiler asks what a module's includers write.** A field,
+  a generic argument or a channel's element typed as a module or a trait
+  counted as `Share` whatever the types that include it do: four tasks adding
+  through `box.shape.up` lost up to half of their additions. It is `Share`
+  now when every includer is, as a class typed as its base is when every
+  subclass is. The hosted compiler takes them all for `Share`.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

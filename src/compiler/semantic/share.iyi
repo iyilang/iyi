@@ -7,9 +7,10 @@ import compiler/macros/engine::{MacroEngine}
 import compiler/macros/interpreter::{MacroFailure}
 import compiler/semantic/inline_macros::{probe_inline_macro}
 import compiler/semantic/macro_bindings::{MacroBindings}
-import compiler/semantic/top_level::{AliasType, ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, TopLevelVisitor, Type, TypeDefType, TypeParameterType, UnionType, VoidType}
+import compiler/semantic/top_level::{AliasType, ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, TypeDefType, TypeParameterType, UnionType, VoidType}
+import compiler/types/intersect::{TypeIntersect}
 import compiler/types/rendering::{TypeRenderer}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedTupleInstanceType, PointerInstanceType, PrimitiveType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeParameter, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, NamedTupleInstanceType, PointerInstanceType, PrimitiveType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeParameter, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 
 # A nil answer means no witness was found, not that the type is Share. This
 # subset does not scan the typed instances hosted falls back to for macro code that does
@@ -424,9 +425,16 @@ class ShareWitness
       return nil if type.share_trusted || type.object_id == type.program.string_type.object_id
       return nil if @facts.builtin_value?(type)
       return structural(type)
-    elsif type.is_a?(GenericModuleInstanceType) || type.is_a?(ModuleType)
-      # Hosted share.cr: a module as a value's type is its including types; a bare module has no fields.
-      return nil
+    elsif type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType) || type.is_a?(ModuleType)
+      # A value typed as a module or a trait may be any type that includes it. Hosted share.cr answers nil here, which took
+      # a field `@shape : Shape` for Share whatever `Shape`'s includers write.
+      members = [] of Type
+      TypeIntersect.add_including_types(type, members)
+      members.each do |member|
+        if why = witness(member)
+          return "#{TypeRenderer.type_name(type)} may be #{TypeRenderer.type_name(member)}: #{why}"
+        end
+      end
     else
       unsure("#{TypeRenderer.type_name(type)} has no Share rule in this port")
     end

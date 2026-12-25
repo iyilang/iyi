@@ -1206,3 +1206,85 @@ group do |g|
   g.spawn { TABLE[0] }
   nil
 end
+
+#=== new_module_field: port refuses captures `h : Holder`, which is not Share: Holder's field @shape : Shape is not shareable: Shape may be Counter: Counter's field @n is assigned in `up`
+module Shape
+  abstract def up : Nil
+end
+
+class Counter
+  include Shape
+  @n = 0
+
+  def up : Nil
+    @n += 1
+  end
+end
+
+class Quiet
+  include Shape
+
+  def up : Nil
+  end
+end
+
+class Holder
+  getter shape : Shape
+
+  def initialize(@shape : Shape)
+  end
+end
+
+h = Holder.new(Counter.new)
+group do |g|
+  4.times { g.spawn(unit: :new) { h.shape.up } }
+end
+
+#=== new_module_frozen: builds
+module Shape
+  abstract def area : Int32
+end
+
+class Square
+  include Shape
+
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Holder
+  getter shape : Shape
+
+  def initialize(@shape : Shape)
+  end
+end
+
+h = Holder.new(Square.new(3))
+group do |g|
+  4.times { g.spawn(unit: :new) { h.shape.area } }
+end
+
+#=== new_trait_channel: port refuses captures `ch : Channel(Shape)`, which is not Share: Channel(Shape)'s T is Shape: Shape may be Counter
+trait Shape
+  abstract def up : Nil
+end
+
+class Counter
+  @n = 0
+end
+
+impl Shape for Counter
+  def up : Nil
+    @n += 1
+  end
+end
+
+ch = Channel(Shape).new(1)
+ch.send(Counter.new)
+group do |g|
+  g.spawn(unit: :new) { ch.receive; nil }
+end

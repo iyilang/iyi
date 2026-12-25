@@ -509,19 +509,23 @@ pub def run_switch(mod : Module, fn : Function) : Bool
     chain = found.as(TestChain)
     # What stopped the chain may start another.
     stop = chain.rest
-    heads << stop if stop.preds.size == 1 && stop != block && !compare_link(stop).nil? && !heads.includes?(stop) # chain-behind-a-chain
+    if stop.preds.size == 1 && stop != block && (link = compare_link(stop))
+      # The other tests are heads already.
+      heads << stop if continues_chain?(stop, link) && !heads.includes?(stop) # chain-behind-a-chain
+    end
     settled = settled_tests(chain)
     settled.each { |k| drop_test(mod, chain.from[k]) }
-    unless settled.empty?
+    if !settled.empty?
       # A test that never saw its constant would see it now.
       chain.again.each { |from| drop_test(mod, from) } # settled-again
-      changed = true
-    end
-    if settled.empty? && switch_chain?(chain)
+    elsif switch_chain?(chain)
       form_switch(mod, block, chain)
-      changed = true
+    else
+      next
     end
-    fn.relink if changed
+    changed = true
+    # A function may hold thousands of tests: only for one that changed it.
+    fn.relink
   end
   if changed
     remove_unreachable(fn)

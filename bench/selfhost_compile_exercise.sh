@@ -1062,6 +1062,18 @@ dead_block_closured_port() {
 block_closures_port() {
   prelude_port block_closures "$REPO/bench/fixtures/compile_block_closures" main.iyi
 }
+# A closure's read of a variable takes what is assigned after the closure is made. The shipped compiler reads the memory as the
+# type the variable had before.
+late_closure_reads_port() {
+  cp "$REPO/bench/fixtures/compile_late_closure_reads/main.expected" "$WORK/out_cr_late_closure_reads.txt"
+  printf '%s\n' "undefined method 'size' for Nil (compile-time type is (String | Nil))" > "$WORK/msg_cr_late_closure_refused.txt"
+  prelude_port late_closure_reads "$REPO/bench/fixtures/compile_late_closure_reads" main.iyi \
+    && refusal_port late_closure_refused "$REPO/bench/fixtures/compile_late_closure_reads" refused.iyi prelude || return 1
+  (cd "$REPO/bench/fixtures/compile_late_closure_reads" && "$COMPILE" refused.iyi -o "$WORK_NATIVE/iyi_late_closure_hint$EXE" --target "$PORT_TARGET" --prelude --hosted-errors --no-color) > "$WORK/iyi_late_closure_hint.log" 2>&1 || true
+  grep -q '^line can be nil here: the closure reads it when it runs' "$WORK/iyi_late_closure_hint.log" && return 0
+  printf '%s\n' "the refusal does not say why line can be nil: $(cat "$WORK/iyi_late_closure_hint.log")" > "$WORK/why"
+  return 1
+}
 # A block or proc literal written in a loop is in no loop of its own.
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
@@ -2274,6 +2286,13 @@ if prelude_shipped case_it "$REPO/bench/fixtures/compile_case_it" main.iyi \
   echo "  compile_case_it: identical stdout ($(tr -d '\r' < "$WORK/out_cr_case_it.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_case_it diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if late_closure_reads_port; then
+  echo "  compile_late_closure_reads: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_late_closure_reads.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_late_closure_reads: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6248,6 +6267,21 @@ mutate_compiler_source "a block written in a loop is in that loop" \
   $'if node.unpacks\n    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' \
   $'if node.unpacks\n    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while, true))' \
   -- check_port_fn loop_captures_port
+mutate_compiler_source "a closure reads what its variable held when it was made" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '        record_late(binding, reads, writes, program) if home.node.node_id == @node.node_id' \
+  '        nil' \
+  -- check_port_fn late_closure_reads_port
+mutate_compiler_source "what a loop assigns above a closure in it does not come after the closure" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    @closed || @order > made.order || repeats_with?(made, depth)' \
+  '    @closed || @order > made.order' \
+  -- check_port_fn late_closure_reads_port
+mutate_compiler_source "a closure's read of a late nil is told as any" \
+  "$REPO/src/compiler/semantic/error_report.iyi" \
+  '      if ClosuredHints.late_read?(node)' \
+  '      if false' \
+  -- check_port_fn late_closure_reads_port
 # Nor has that of a proc literal.
 mutate_compiler_source "a proc literal written in a loop is in that loop" \
   "$REPO/src/compiler/semantic/closures.iyi" \

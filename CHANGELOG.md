@@ -153,6 +153,28 @@
   links: 317 names of `ucrtbase.dll` and 292 of `kernel32.dll` where 18
   and 127 were listed. Every other was `undefined symbol`, where the
   hosted compiler's link finds it.
+- **The self-hosted compiler keeps machine code between builds.** A build
+  after an edit verifies and compiles only the functions whose code the
+  edit changes, for half the processor time or less, and writes the bytes a
+  build from nothing writes. A function is found by its lowered form, so an
+  edit that changes a layout, an inlined method or a macro's text compiles
+  whoever has it in its code, and one that only moves lines compiles
+  nothing. `iyi run` and `iyi test` use what `iyi build` left. The files
+  lie in the cache directory and take 256 MiB at the most; `--stats` says
+  how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds
+  without them. `bench/native_code_cache_exercise.sh` changes a function in
+  74 ways and catches 75 broken copies.
+
+- **The self-hosted compiler, built by itself, builds programs faster.** A
+  debug build runs 8 to 11 % fewer instructions and takes 3 to 8 % less
+  time than before; it had run a sixth more than the same compiler built by
+  LLVM, and now runs 7 to 10 % more. A `--release` build of a program as
+  large as the compiler takes as long as it did.
+
+- **`iyi check` in the self-hosted compiler reads a program once.** A
+  program that passed with no warning passes again in milliseconds while
+  its files, the command line, the environment and the compiler are as they
+  were.
 
 - **The release archives carry the compiler written in iyi beside the
   hosted one.** `make iyi-native` builds it. The archives have it as

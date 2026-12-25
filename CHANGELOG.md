@@ -57,6 +57,10 @@
   value with `--release` in the self-hosted compiler.** `row = ready? ? row :
   row` or `row = row || other` read zeros where the def had another large
   value: the optimizer put both in one place on the stack.
+- **A variable assigned just before a `break` keeps that value after the call in
+  the self-hosted compiler.** Where the block was yielded to from inside another
+  block, and a proc beside the call closed over a variable assigned again, the
+  variable was read as the type it had before: a String as a number.
 - **A block may answer with the value a loop is left with in the self-hosted
   compiler.** `work { |n| while true; break value; end }`, `value` narrowed
   around the block, was refused with "expected argument .. not Nil".

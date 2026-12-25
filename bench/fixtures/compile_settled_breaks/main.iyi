@@ -1,0 +1,77 @@
+# What a `break` leaves behind when the statements around it are typed more than once: a proc closes over a local assigned
+# again later, so hosted types every read of it as the union of its values, and the statements are typed again with it.
+alias Held = Int32 | String | Nil
+
+def once(n : Int32, &) : Int32
+  yield n
+end
+
+def times(n : Int32, &) : Int32
+  i = 0
+  while i < n
+    i += 1
+    yield i
+  end
+  i
+end
+
+# The block is yielded to from a block of its own.
+def pairs(n : Int32, &) : Int32
+  times(n) { |a| times(2) { |b| yield a &* b } }
+end
+
+# The variables a `break` leaves the call with.
+def left_with(k : Int32, held : Held) : Int32
+  x = 0
+  s = once((held; 3)) do |g|
+    pairs(3) do |n|
+      if n == 2
+        x = "left"
+        break 9
+      end
+      x = n
+      n
+    end
+    puts x.inspect
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    7
+  end
+  s
+end
+
+# The value it leaves the call with.
+def left_as(k : Int32, held : Held) : Int32
+  s = once((held; 3)) do |g|
+    answer = pairs(3) do |n|
+      break "answer".as(Held) if n == 4
+      k
+    end
+    puts answer.inspect
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    7
+  end
+  s
+end
+
+# A def of one statement, the variable read in the call's own argument.
+def one_statement(k : Int32, held : Held) : Int32
+  once((puts held.inspect; 3)) do |g|
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    puts held.inspect
+    g
+  end
+end
+
+puts left_with(1, "a"), left_as(1, "a"), one_statement(1, "a")

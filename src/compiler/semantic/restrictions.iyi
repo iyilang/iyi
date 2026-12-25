@@ -955,14 +955,20 @@ pub class ArgRestriction
     TypeIntersect.union_or_nil(ts.program, pieces)
   end
 
-  # Whether a generic is written with a union or an arrow among its arguments. As a type, `Array(Dog | Cat)` is
-  # `Array(Animal)`, the class both come from; as a restriction it takes no array of animals. `Tuple(Int32 -> Nil)` takes no
-  # proc of another result, which implements the type it names all the same.
+  # Whether a generic is written with a union (`Union(Dog, Cat)` too) or an arrow among its arguments. As a type,
+  # `Array(Dog | Cat)` is `Array(Animal)`, the class both come from; as a restriction it takes no array of animals.
+  # `Tuple(Int32 -> Nil)` takes no proc of another result, which implements the type it names all the same.
   def self.reads_written_arguments?(written : ASTNode?) : Bool
     return false unless written.is_a?(Generic)
-    return true if written.type_vars.any? { |argument| argument.is_a?(Union) || argument.is_a?(ProcNotation) || ArgRestriction.reads_written_arguments?(argument) }
+    return true if written.type_vars.any? { |argument| ArgRestriction.read_as_written?(argument) }
     named = written.named_args
-    !named.nil? && named.any? { |argument| argument.value.is_a?(Union) || argument.value.is_a?(ProcNotation) || ArgRestriction.reads_written_arguments?(argument.value) }
+    !named.nil? && named.any? { |argument| ArgRestriction.read_as_written?(argument.value) }
+  end
+
+  def self.read_as_written?(argument : ASTNode) : Bool
+    return true if argument.is_a?(Union) || argument.is_a?(ProcNotation)
+    return false unless argument.is_a?(Generic)
+    !ArgRestriction.written_union?(argument).nil? || ArgRestriction.reads_written_arguments?(argument)
   end
 
   # A union restriction with no free names (`Mod | Unres`, `Ty?`), as hosted Type#restrict(other : Union) and

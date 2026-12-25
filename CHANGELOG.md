@@ -33,6 +33,11 @@
 
 ### Fixed
 
+- **The self-hosted compiler gives each file its own top-level variables.**
+  Two files whose top-level code used one name for a variable shared it once
+  a proc, a kept block, a spawn or a `defer` closed over it: the proc one
+  file kept printed what the other had written. Where the two had different
+  types, or were declared with a type, the program was refused.
 - **The self-hosted compiler gives the value of a branch beside a loop.**
   `x = if c; while ..; end; else make(7); end` read a random number where
   `make` returns a struct, a tuple or a union of them.
@@ -94,7 +99,8 @@
   appended to a list of its call or block at the top level was there twice.
   `resolve?` is no longer nil for a generic of the program, `resolve` takes
   `T.class` and `T -> U`, an instance answers `type_vars` and `instance` as
-  itself, and the `id` of `f(a: 1)` is `f`.
+  itself, and the `id` of `f(a: 1)` is `f`. A def a macro writes out again
+  keeps a block it never reads.
 - **The self-hosted compiler finds the macro a call names.** `::name` took
   the enclosing type's macro, a type's body ran the top level's where the
   type has a method of that name, a macro that writes `i += 1` for a local

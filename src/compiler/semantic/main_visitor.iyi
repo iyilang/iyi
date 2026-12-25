@@ -6451,7 +6451,30 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The code of a file other than the entry (Expressions#code_of) that this visitor types.
+  property file_code : Expressions? = nil
+
+  # Hosted visit(FileNode): the file's variables are its own, and what follows it is reached whatever it ends with.
+  def visit_file_code(node : Expressions) : Bool
+    inner = sub_visitor(LocalTable.new).as(MainVisitor)
+    inner.scope = @scope
+    inner.reach_owner = @reach_owner
+    inner.file_code = node
+    if @dead_depth > 0
+      inner.dead_depth = @dead_depth
+      inner.untyped_locals = @untyped_locals.dup
+    end
+    node.accept(inner)
+    inner.surface_dead_refusals(0) if @dead_depth > 0
+    @def_var_unions[node] = inner.var_unions
+    @def_nil_resets[node] = inner.nil_resets
+    @deferred_refusal = inner.deferred_refusal if @deferred_refusal.nil?
+    set_type(node, @program.nil_type)
+    false
+  end
+
   def visit(node : Expressions) : Bool
+    return visit_file_code(node) if node.code_of && ((own = @file_code).nil? || own.object_id != node.object_id)
     is_root = false
     if !@program.initializer_symbols_numbered && @current_def.nil? && @current_type.is_a?(SemanticProgram)
       is_root = true

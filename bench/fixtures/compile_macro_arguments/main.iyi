@@ -102,7 +102,7 @@ macro resolved(*types)
   {% end %}
 end
 
-resolved a : Crate(Int32), b : Crate(Int32?), c : Crate(Missing), d : Int32.class, e : Int32 -> String, f : Missing?, g : Array(Missing), h : Crate(Crate(String))
+resolved a : Crate(Int32), b : Crate(Int32?), c : Crate(Missing), d : Int32.class, e : Int32 -> String, f : Missing?, g : Array(Missing), h : Crate(Crate(String)), i : Crate(Int32, Int32)
 
 # The id of a call with no receiver and no positional argument is its name.
 def filled(value = 1, &) : Int32
@@ -129,3 +129,13 @@ macro instances(*types)
 end
 
 instances Shape(Int32, String, Char), Shape(Int32), StaticArray(Int32, 3), Proc(Int32, Char, String), Array(Int32?), Tuple(Int32, String)
+
+# A def a macro writes out again takes the block it took.
+macro kept(definition)
+  {{definition}}
+end
+
+kept(def unread(value : Int32, &block) : Int32
+  value
+end)
+puts unread(1) { 2 }

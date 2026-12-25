@@ -1801,6 +1801,7 @@ pub class MacroInterpreter
       !lookup.nil? && !lookup.call(node).nil?
     when Generic
       return false unless resolves?(node.name) && node.type_vars.all? { |written| resolves?(written) }
+      return false if wrong_argument_count(node)
       named = node.named_args
       named.nil? || named.all? { |arg| resolves?(arg.value) }
     when Union     then node.types.all? { |written| resolves?(written) }
@@ -1979,6 +1980,26 @@ pub class MacroInterpreter
     MacroLayout.of_key(facts.type_key)
   end
 
+  # What is wrong with the number of arguments a generic is written with, nil when it takes them.
+  private def wrong_argument_count(g : Generic) : String?
+    return nil if g.named_args || g.type_vars.any? { |arg| arg.is_a?(Splat) }
+    declared = evaluate(g.name)
+    return nil unless declared.is_a?(TypeNode)
+    shown = declared.name
+    open = shown.index("(")
+    return nil if open.nil? || shown.starts_with?("NamedTuple") || shown.starts_with?("Proc")
+    params = shown[open + 1, shown.size - open - 2].split(", ")
+    given = g.type_vars.size
+    if params.any? { |param| param.starts_with?("*") }
+      return nil if given >= params.size - 1
+      expected = "#{params.size - 1}+"
+    else
+      return nil if given == params.size
+      expected = params.size.to_s
+    end
+    "wrong number of type vars for #{shown} (given #{given}, expected #{expected})"
+  end
+
   # A generic built-in type (`Tuple(Int32, Bool)`, `NamedTuple(a: Int32)`,
   # `Union(Int32, Bool)`) becomes the TypeNode the hosted interpreter would
   # resolve. Tuple and named tuple instances keep their arguments so `size`
@@ -1997,6 +2018,10 @@ pub class MacroInterpreter
     if base.nil? || (known.nil? && !MacroAnswers.builtin_type?(base))
       shown = base || "type"
       fail_at(g, "undefined constant #{shown}")
+      return Nop.new
+    end
+    if wrong = wrong_argument_count(g)
+      fail_at(g, wrong)
       return Nop.new
     end
     args = [] of String

@@ -7282,7 +7282,7 @@ pub class MainVisitor < TypeNodeHost
 
     # The names the then branch has, asked before the merge is written into its table.
     then_names = needs_type_filters? && node.from_and ? then_vars.keys : [] of String
-    merge_if_vars(cond_vars, then_vars, else_vars, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
+    merge_if_vars(cond_vars, then_vars, else_vars, then_untyped, else_untyped, then_unreachable && no_value?(node.then), else_unreachable && no_value?(node.else), then_frame, else_frame)
 
     @type_filters = nil
     if needs_type_filters?
@@ -7326,6 +7326,13 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, else_type)
     end
     false
+  end
+
+  # Whether *branch*, which ends the flow, gives an `if` none of its variables' types: one with a type of its own still does
+  # (`x = "s"; {1, return}`), as hosted binds them under a filter of that type (filters.cr NoReturnFilter).
+  def no_value?(branch : ASTNode) : Bool
+    type = type_of?(branch)
+    type.nil? || type.is_a?(NoReturnType)
   end
 
   # The end of the typing: a call left without a type for want of a concrete receiver, whose receiver has got one since (a

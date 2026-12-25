@@ -129,8 +129,36 @@ def closured(i : Int32) : Nil
   puts g.call
 end
 
+# A branch that ends inside a value has that value's type, and gives its variables' types all the same.
+def ended_inside(i : Int32) : Nil
+  x = 1
+  y = 1
+  if i > 5
+    x = "s"
+    made = {i, stop}
+  end
+  if i > 5
+    y = "s"
+    "#{stop}"
+  end
+  if i < 5
+    z = 1
+  else
+    [i, {stop}]
+  end
+  while i > 0
+    i -= 1
+    if i == 5
+      w = 'c'
+      {1, (break)}
+    end
+  end
+  puts typeof(x), typeof(made), typeof(y), typeof(z), typeof(w)
+end
+
 returned(0)
 in_else(1)
+ended_inside(1)
 stopped_in_then(2)
 stopped_in_else(1)
 shorthand(1)

@@ -259,6 +259,10 @@ prove_mutation "the parser warns about nothing" "$REPO/src/compiler/syntax/lexer
   '      told.each { |warning| PortWarnings.add(warning[0], 1, warning[1]) }' \
   '      nil' \
   -- told_the_same accept_colon_warnings || status=1
+prove_mutation "what is wrong in a task's block is told as its spawn's" "$SEMANTIC/main_visitor.iyi" \
+  '                return nil if block_type.nil? && @refusals.size > captured_refusals' \
+  '                nil' \
+  -- told_only spawn_in_loop spawn_in_loop || status=1
 prove_mutation "a splat target takes any one value" "$SEMANTIC/main_visitor.iyi" \
   '    if node.values.size == 1 && (node.targets.any? { |target| target.is_a?(Splat) }' \
   '    if false && (node.targets.any? { |target| target.is_a?(Splat) }' \

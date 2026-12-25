@@ -3023,6 +3023,10 @@
 
 ### Fixed
 
+- **The self-hosted compiler names the mistake in a loop that starts
+  tasks.** `while line = lines.shift?` with no `lines` was "undefined
+  constant T" at the library's `spawn` when the loop's body had one.
+
 - **The self-hosted compiler's cache no longer grows with every new output
   name.** Each `-o` kept a record and a lock file for good, 12 KB a name;
   the 256 outputs built last keep theirs.

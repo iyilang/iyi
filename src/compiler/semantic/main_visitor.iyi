@@ -11736,6 +11736,9 @@ pub class MainVisitor < TypeNodeHost
                 end
                 # Hosted call.cr 1472-1481: with a free or a `_` output such a block has no type to give.
                 refuse(call_node || blk, UNTYPED_BLOCK) if block_type.nil? && captured_leaf
+                # What is wrong with the block is what is wrong with the call: a free variable only the block binds
+                # (`spawn(&block : -> T)`) would be refused as unknown after it.
+                return nil if block_type.nil? && @refusals.size > captured_refusals
                 # Hosted call.cr 1345-1356: an output that names a free variable no argument bound yet (`R?` forall R)
                 # does not resolve (lookup_node_type? is nil), so the block's type binds it, as a bare free output does.
                 unbound_output = false

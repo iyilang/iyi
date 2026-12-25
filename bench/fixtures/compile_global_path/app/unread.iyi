@@ -1,0 +1,6 @@
+module app/unread
+
+# This file does not import `Base` either, and nothing it is passed has the restriction read.
+pub def unread(base : ::Base? = nil) : Nil
+  puts "unread"
+end

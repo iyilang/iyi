@@ -55,29 +55,6 @@ pub class ArgRestriction
     raise_at(node, "#{type.to_s} is not a type, it's a constant") if type.const?
   end
 
-  # `StaticArray(T, N)` written inside StaticArray's own methods, read for a StaticArray instance: N is the instance's
-  # size (hosted type_lookup.cr lookup_type_var answers the NumberLiteral), any other size is a literal or a constant.
-  # Nil when the generic is not StaticArray or the instance is not one of its instances.
-  def self.static_array_in(ts : TypeSystem, scope : ModuleType, node : Generic, base : GenericClassType, instance : GenericInstanceType, owner : Type?, self_type : Type?) : Type | LookupError | Nil
-    return nil unless instance.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2
-    return nil unless base.object_id == instance.generic_type.object_id && base.type_vars.size == 2
-    element = ArgRestriction.lookup_bound(ts, scope, node.type_vars[0], owner, self_type)
-    return element if element.is_a?(LookupError)
-    size_node = node.type_vars[1]
-    size : Int64 = 0_i64
-    literal : NumberLiteral? = nil
-    if size_node.is_a?(Path) && !size_node.as(Path).global && size_node.as(Path).names.size == 1 && size_node.as(Path).names[0] == base.type_vars[1]
-      size = instance.as(StaticArrayInstanceType).size_int
-      literal = instance.as(StaticArrayInstanceType).size_literal
-    else
-      written = TypeLookup.new(ts.instances).static_array_size(scope, size_node)
-      return written if written.is_a?(LookupError)
-      size = written.as(StaticSize).value
-      literal = written.as(StaticSize).literal
-    end
-    ts.instances.static_array_of(TypeQueries.virtual_type(element.as(Type)), size, literal)
-  end
-
   # The type a written type names in *scope*. For a receiver *owner* that is a
   # generic instance, a type parameter the name finds in *scope* is solved in the
   # instance (`T` is Int32 in Array(Int32)), Self is the instance, and a generic written with
@@ -142,9 +119,6 @@ pub class ArgRestriction
         return base if base.is_a?(LookupError)
         base_type = base.as(Type)
         if base_type.is_a?(GenericClassType)
-          if sized = ArgRestriction.static_array_in(ts, scope, generic_node, base_type.as(GenericClassType), instance, owner, self_type)
-            return sized
-          end
           if base_type.full_name == "NamedTuple"
             entries = [] of NamedArgumentType
             if named = generic_node.named_args

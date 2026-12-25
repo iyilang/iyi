@@ -1147,4 +1147,31 @@ group do |g|
   end
 end
 
+# What Windows' registry says of the interfaces, read from keys
+# bench/std_dns_exercise.sh writes under the user's own. In each the first
+# adapter is gone: three servers, and a lease that ran out in 2024. Its
+# servers do not take the places of the live ones' (#384).
+{% if flag?(:win32) %}
+  def registry(name : String) : String?
+    path = "Software\\iyi-dns-exercise\\#{name}"
+    root = Pointer(Void).new(0_u64)
+    user = Pointer(Void).new(0xFFFFFFFF80000001_u64) # HKEY_CURRENT_USER
+    return nil if IyiSocket::LibAdvapi32.RegOpenKeyExW(user, __iyi_win_env_wide(path.to_unsafe, path.bytesize), 0_u32, 0x20019_u32, pointerof(root)) != 0
+    servers = IyiSocket.__sys_dns_config(root).nameservers.join(" ")
+    IyiSocket::LibAdvapi32.RegCloseKey(root)
+    servers
+  end
+
+  if ended = registry("live")
+    same "192.0.2.53 192.0.2.54 198.51.100.1", ended, "a lease that ran out does not take a live one's place"
+    same "192.0.2.53 192.0.2.54 198.51.100.1", registry("endless") || "no key", "a lease without an end, and one whose end is not written, are live"
+    same "198.51.100.1 198.51.100.2 198.51.100.3", registry("alone") || "no key", "the servers of a lease that ran out, where there are no others"
+    puts "registry: ok"
+  else
+    puts "registry: skipped, the gate has written no keys"
+  end
+{% else %}
+  puts "registry: skipped, Windows alone has one"
+{% end %}
+
 puts "all checks passed"

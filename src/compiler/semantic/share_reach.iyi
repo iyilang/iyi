@@ -245,7 +245,7 @@ pub class ShareReach
   # The library's constants are declared before the program's first statement.
   private def program_constant?(named : ReachNamed) : Bool
     return false unless named.constant
-    place = named.declared
+    place = named.declared || named.place
     place.nil? || !std_file?(place.filename)
   end
 

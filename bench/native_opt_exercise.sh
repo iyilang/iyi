@@ -3099,31 +3099,31 @@ prove_mutation 'TH14: all behind the block a copied side is entered from is behi
   '    nil # thread-behind-a-copy' \
   -- mutation_check TH14 thread run_behind_copy || fail 'TH14 was not caught'
 mutation_result TH14
-prove_mutation 'BD1: a loop down to zero stops a turn too early or late' src/compiler/ir/opt/bounds.iyi \
+prove_mutation 'LB1: a loop down to zero stops a turn too early or late' src/compiler/ir/opt/bounds.iyi \
   '    need(apart, 1_i64, or_same ? -1_i64 : 0_i64) # bounds-or-same' \
   '    need(apart, 1_i64, or_same ? -2_i64 : 0_i64) # bounds-or-same' \
-  -- mutation_check BD1 bounds walk || fail 'BD1 was not caught'
-mutation_result BD1
-prove_mutation 'BD2: of two limits the farther one is taken' src/compiler/ir/opt/bounds.iyi \
+  -- mutation_check LB1 bounds walk || fail 'LB1 was not caught'
+mutation_result LB1
+prove_mutation 'LB2: of two limits the farther one is taken' src/compiler/ir/opt/bounds.iyi \
   '        nearer = ahead(Op::ICmp, i1, [one, total] of Value, order) # bounds-nearest' \
   '        nearer = ahead(Op::ICmp, i1, [total, one] of Value, order) # bounds-nearest' \
-  -- mutation_check BD2 bounds walk || fail 'BD2 was not caught'
-mutation_result BD2
-prove_mutation 'BD3: a loop that has to run as it was runs its copy to the end' src/compiler/ir/opt/bounds.iyi \
+  -- mutation_check LB2 bounds walk || fail 'LB2 was not caught'
+mutation_result LB2
+prove_mutation 'LB3: a loop that has to run as it was runs its copy to the end' src/compiler/ir/opt/bounds.iyi \
   '      total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none' \
   '      total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(!up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none' \
-  -- mutation_check BD3 bounds walk || fail 'BD3 was not caught'
-mutation_result BD3
-prove_mutation 'BD4: the loop behind its copy begins again' src/compiler/ir/opt/bounds.iyi \
+  -- mutation_check LB3 bounds walk || fail 'LB3 was not caught'
+mutation_result LB3
+prove_mutation 'LB4: the loop behind its copy begins again' src/compiler/ir/opt/bounds.iyi \
   '      pair[0].args[at] = value(pair[0]) # bounds-goes-on' \
   '      pair[0].args[at] = value(@loop.first(pair[0])) # bounds-goes-on' \
-  -- mutation_check BD4 bounds walk || fail 'BD4 was not caught'
-mutation_result BD4
-prove_mutation 'BD5: a sum that may wrap on its way is taken for one that does not' src/compiler/ir/opt/bounds.iyi \
+  -- mutation_check LB4 bounds walk || fail 'LB4 was not caught'
+mutation_result LB4
+prove_mutation 'LB5: a sum that may wrap on its way is taken for one that does not' src/compiler/ir/opt/bounds.iyi \
   '      return false if grown.nil? || !need(grown, 1_i64, side == 0 ? -2147483648_i64 : -2147483649_i64) # bounds-gathers-room' \
   '      return false if grown.nil? || !need(grown, 1_i64, side == 0 ? -2147483700_i64 : -2147483701_i64) # bounds-gathers-room' \
-  -- mutation_check BD5 bounds walk || fail 'BD5 was not caught'
-mutation_result BD5
+  -- mutation_check LB5 bounds walk || fail 'LB5 was not caught'
+mutation_result LB5
 prove_mutation 'PK1: a test without signs is taken for one with them' src/compiler/ir/opt/pack.iyi \
   '    return false unless asked == IntPredicate::SLT.value.to_i64 || asked == IntPredicate::SLE.value.to_i64 || asked == IntPredicate::NE.value.to_i64 # pack-test' \
   '    return false unless asked == IntPredicate::SLT.value.to_i64 || asked == IntPredicate::SLE.value.to_i64 || asked == IntPredicate::NE.value.to_i64 || asked == IntPredicate::ULT.value.to_i64 # pack-test' \

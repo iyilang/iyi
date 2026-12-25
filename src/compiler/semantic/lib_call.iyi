@@ -6,6 +6,7 @@ import compiler/types/types::{PointerInstanceType, ProcInstanceType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/type_system::{TypeSystem}
 import compiler/semantic/method_lookup::{MethodLookup}
+import compiler/semantic/lib_checks::{LibChecks}
 import compiler/semantic/match::{CallSignature}
 import compiler/semantic/call::{CallRecalculation, CallTarget}
 
@@ -369,28 +370,11 @@ pub class LibCall
     "argument #{arg_name} of '#{owner}' must be #{expected.to_s}, not #{actual.to_s} (nor #{returned.to_s} returned by '#{actual.to_s}#to_unsafe')"
   end
 
-  # The hosted allowed_in_lib?: true for a type a C function takes as it is, false for
-  # nil and for a class that is not a primitive, and nil when this port does not decide
-  # it (a proc or a C struct).
-  def self.allowed_in_lib(prog : SemanticProgram, given : Type) : Bool?
-    return false if given.is_a?(NilType)
-    return true if LibCall.primitive_in?(prog, given, INTEGER_NAMES) || LibCall.primitive_in?(prog, given, FLOAT_NAMES) || LibCall.primitive_in?(prog, given, SCALAR_NAMES)
-    return true if given.is_a?(VoidType) || given.is_a?(TypeDefType) || given.is_a?(EnumType)
-    if given.is_a?(PointerInstanceType)
-      return LibCall.allowed_in_lib(prog, given.as(PointerInstanceType).element_type)
-    end
-    return nil if given.is_a?(ProcInstanceType)
-    return nil if given.is_a?(NonGenericClassType) && given.as(NonGenericClassType).struct?
-    false
-  end
-
   # A variadic argument: the error line, or nil when it passes unconverted or is
   # converted by its to_unsafe method, which is recorded as for a fixed parameter.
   def self.check_variadic(prog : SemanticProgram, owner : String, index : Int32, actual : Type, ts : TypeSystem, to_unsafe_index : Array(Int32), to_unsafe_target : Array(CallTarget)) : String?
     return nil if actual.is_a?(NilType)
-    allowed = LibCall.allowed_in_lib(prog, actual)
-    return nil if allowed == true
-    return "not ported: variadic argument of this type" if allowed.nil?
+    return nil if LibChecks.allowed?(actual)
     target = LibCall.to_unsafe_target(actual, ts)
     if target.nil?
       return "argument #" + (index + 1).to_s + " of '" + owner + "' is not a primitive type and no " + actual.to_s + "#to_unsafe method found"
@@ -400,9 +384,7 @@ pub class LibCall
     implicit = converted.declared_return
     return "not ported: to_unsafe without a declared return type" if implicit.nil?
     returned = implicit.as(Type)
-    returned_allowed = LibCall.allowed_in_lib(prog, returned)
-    return "not ported: variadic to_unsafe result of this type" if returned_allowed.nil?
-    if returned_allowed == false
+    unless LibChecks.allowed?(returned)
       return "converted #{actual.to_s} invoking to_unsafe, but #{returned.to_s} is not a primitive type"
     end
     to_unsafe_index << index

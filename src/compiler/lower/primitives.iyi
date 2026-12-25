@@ -43,7 +43,9 @@ import compiler/lower/cast::{type_id_global}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/lower/c_proc::{call_raise, proc_function_for_c}
+import compiler/lower/c_abi::{c_proc?, c_signature, narrow_extension}
+import compiler/lower/c_call::{c_arguments, c_call_result, c_value}
+import compiler/lower/c_proc::{call_raise, proc_from_c, proc_function_for_c}
 import compiler/lower/context::{Lowerer, LowerVar, LowerVars}
 import compiler/lower/fun::{visit_node, visit_node_address}
 import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name, set_debug_place, set_debug_location, describe_internal_function}
@@ -433,9 +435,13 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   raise "BUG: proc_call argument count mismatch" unless arg_types.size == proc_type.arg_types.size
   args = [] of Value
   params = [] of IrType
+  # A proc of C structs that closes over nothing is a C function (c_proc?).
+  signature = c_proc?(low.typer, proc_type) ? c_signature(low.typer, low.module.target, proc_type.arg_types, proc_type.return_type) : nil
+  given = [] of Value
   arg_types.each_with_index do |arg_type, index|
     expected = proc_type.arg_types[index]
     arg = upcast(low, values[index + 1], arg_type, expected)
+    given << arg
     if low.typer.passed_indirectly?(expected)
       # Hosted: an indirect argument is passed as the storage holding it.
       unless arg.type.pointer?
@@ -466,10 +472,19 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   low.builder.position_at_end(null_block)
   plain_type = low.module.types.func(params, ret_type)
   # Hosted codegen_primitive_proc_call passes `raises = true`: inside an MSVC handler's body both calls are invoked.
-  plain = call_or_invoke(low, CallAux.new(plain_type, CallConv::Iyi), fun_ptr, args, true)
+  if signature
+    c_values = given.map_with_index { |arg, index| c_value(low, arg, proc_type.arg_types[index]) }
+    arguments, room = c_arguments(low, signature, c_values)
+    called = call_or_invoke(low, signature.call_aux, fun_ptr, arguments, true)
+    plain = c_call_result(low, signature, result_type, called, room)
+    plain = proc_from_c(low, result_type, plain) if result_type.is_a?(ProcInstanceType)
+  else
+    narrow = proc_type.arg_types.map { |type| narrow_extension(low.module.target, type) } # proc-narrow-extended
+    plain = call_or_invoke(low, CallAux.new(plain_type, CallConv::Iyi, param_attrs: narrow), fun_ptr, args, true).as(Value)
+  end
   if merge = phi
     plain_value : Value = plain
-    if wants && aggregate
+    if wants && aggregate && signature.nil?
       slot = low.alloca(ret_type, "")
       store_aligned(low, plain, slot)
       plain_value = slot

@@ -3043,6 +3043,16 @@
   program of the self-hosted compiler, one passed in a branch and read
   again after it was read from a register that only the branch had written.
 
+- **The self-hosted compiler passes C structs and unions by value.** To a
+  lib's functions, to a program's own `fun`, through a proc that C calls or
+  that holds a C function, and as external variables, by the rules clang
+  has for x86_64 Linux, x86_64 Windows and arm64 macOS. It refused them.
+
+- **A negative `Int8` or `Int16` reaches C as it is.** The self-hosted
+  compiler left what lies above the number in its register, and a C function
+  that clang compiled read -3 as 253. An `Int128` through a proc is C's on
+  Windows too.
+
 - **A C function of more than eight arguments gets them on arm64 macOS.**
   The self-hosted compiler wrote each one past the registers eight bytes
   from the last; Apple's convention gives an `Int32` four and a `Bool` one,

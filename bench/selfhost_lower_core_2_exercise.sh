@@ -242,7 +242,7 @@ prove_mutation "main returns 1" "$REPO/src/compiler/lower/lower.iyi" \
 prove_mutation "a declared variable's value is not stored" "$REPO/src/compiler/lower/lower.iyi" \
   "assign(low, slot.pointer, slot.type, vt.as(Type), v.as(Value))" "low.last = v" -- lower_core_check || status=1
 prove_mutation "a return of a constant zero" "$REPO/src/compiler/lower/lower.iyi" \
-  "low.builder.ret(returned)" "low.builder.ret(low.builder.const_zero(ret_ir))" -- lower_core_check || status=1
+  "low.builder.ret(c_result(low, returned, ret_type.as(Type)))" "low.builder.ret(low.builder.const_zero(returned.type))" -- lower_core_check || status=1
 prove_mutation "a declared variable is read without a load" "$REPO/src/compiler/lower/lower.iyi" \
   "low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)" "low.last = downcast(low, v.pointer, read_type.as(Type), v.type, true)" -- lower_core_check || status=1
 prove_mutation "the alloca block is named after the entry block" "$REPO/src/compiler/lower/context.iyi" \
@@ -437,7 +437,7 @@ redeclared_fun_check() {
   return "$rc"
 }
 prove_mutation "a deferred fun's body does not reuse the declaration an earlier call made" "$REPO/src/compiler/lower/lower.iyi" \
-  '    fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))' '    fn = low.module.define_function(name, fun_def_type(low, rec, ret))' -- redeclared_fun_check || status=1
+  '    fn = declared_or_defined_fun(low, name, c_signature(' '    fn = low.module.define_function(name, c_signature(' -- redeclared_fun_check || status=1
 # The once entry is `__crystal_once` without the iyi prelude: one named otherwise is not in the module, and the port
 # refuses the read by that name.
 once_name_check() {

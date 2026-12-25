@@ -27,6 +27,7 @@ import compiler/ir/values::{Value}
 import compiler/ir/types::{TypeKind}
 import compiler/ir/builder::{Builder}
 import compiler/ir/types::{IrType}
+import compiler/lower/c_abi::{CPass}
 import compiler/lower/typer::{LowerTyper}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{Const, Type}
@@ -162,6 +163,8 @@ pub class LowerContext
   # The caller's slot a result passed indirectly is written into, the function's last parameter (hosted
   # Context#indirect_return); nil when the function returns its value. A block inlined here keeps it.
   property indirect_return : Value?
+  # How a C function gives its result (c_abi.iyi), nil in any other.
+  property c_return : CPass? = nil
   # True for the unit that begin_main_function makes (`__crystal_main`): a return there has no def to leave.
   property top_level : Bool
   # The union type of each variable the function's body assigns more than one type (the analysis's

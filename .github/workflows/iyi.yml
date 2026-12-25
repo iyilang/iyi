@@ -445,6 +445,14 @@ jobs:
           python3 bench/std_docs.py --self-test
           python3 bench/std_docs.py
 
+      # `iyi guide`'s pages: every example compiles, runs and answers what the
+      # page says, every verb, topic and std module they name exists, and the
+      # command prints the page byte for byte.
+      - name: The language guide
+        run: |
+          python3 bench/guide.py --self-test
+          python3 bench/guide.py
+
       # Stale tests are a separate proof, not an assertion over YAML. The
       # acceptance suite includes the local rows; stale-fresh below owns the
       # cross-run audit rows.

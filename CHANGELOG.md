@@ -197,6 +197,12 @@
   continuation, and no longer loops on `p 1 def`.
   `bench/selfhost_formatter_exercise.sh` formats the whole checkout, 2,400
   sources with their layout disturbed and 46 command lines with both.
+- **`iyi guide`, the language guide in the binary.** Pages on getting started,
+  syntax, types, errors, modules, tests, concurrency, unsafe code, the standard
+  library, coming from Ruby or Crystal, and the tools, printed with no network
+  and no source tree, plus `iyi guide skill`, a skill file for coding agents.
+  The self-hosted compiler prints the same bytes, `iyi mcp` serves the pages as
+  a `guide` tool, and `bench/guide.py` compiles and runs every example in them.
 
 - **A program the self-hosted compiler builds prints a panic's backtrace as
   hosted's does.** Lowering stamps each call with its place as hosted sets

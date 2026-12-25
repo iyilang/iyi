@@ -8920,6 +8920,18 @@ not the subcommand's own usage. It prints `Usage: iyi tool` now.
 `test` and a package manager are both larger than any of these and neither is
 blocked by them.
 
+#### The guide in the binary: **BUILT — `iyi guide`, held by `bench/guide.py`**
+
+`iyi doc` answers what can be called; it does not teach the language, and a
+model's prior is Ruby's and Crystal's. `iyi guide [TOPIC]` prints a page of
+the language guide from the binary, with no network and no source tree, and
+`iyi guide skill` prints a skill file for coding agents. The pages are
+src/compiler/command/guide/*.md, embedded in both compilers and served by
+`iyi mcp` as `guide`. `bench/guide.py` compiles and runs every example in
+them, checks each claimed value and error, and checks that every verb, topic
+and std module they name exists. Whether the skill file saves an agent rounds
+is measured in AI_FIRST.md §5; nothing here claims it until that says so.
+
 ### III.9 The dependency floor: **MEASURED; the collector decided (B #20): iyi writes its own**
 
 "Zero external dependencies" is two questions that have been asked as one. They

@@ -253,6 +253,16 @@ module BenchSelfhostCommandExercise
     vectors << ["check", "--selfhost", "--parse-only", "--help"]
     vectors << ["check", "--affected"]
 
+    # Guide: the list, pages byte for byte, and its refusals.
+    vectors << ["guide"]
+    vectors << ["guide", "errors"]
+    vectors << ["guide", "skill"]
+    vectors << ["guide", "modulez"]
+    vectors << ["guide", "nothing-like-it"]
+    vectors << ["guide", "start", "syntax"]
+    vectors << ["guide", "--help"]
+    vectors << ["help", "guide"]
+
     # Help and version take a verb, or refuse an argument they do not take.
     vectors << ["help", "build"]
     vectors << ["help", "nonesuch"]

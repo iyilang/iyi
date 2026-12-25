@@ -11,6 +11,7 @@ import std/text
 import std/unicode::{Unicode}
 import std/path::{Path}
 import std/shlex::{Shlex, ShlexError}
+import std/levenshtein
 import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
 
 # What a command invocation exits with.
@@ -216,6 +217,24 @@ pub class CommandDriver
   IYI_VERSION  = "0.22.0"
   BASE_VERSION = "1.22.0-dev"
 
+  # `iyi guide`'s pages, the files the hosted command embeds too. They live
+  # under this directory because of the same rule: it is what this module may
+  # read whatever package compiles it.
+  GUIDE_PAGES = [
+    {"start", "install, hello, a new project", {{ read_file("#{__DIR__}/guide/start.md") }}},
+    {"syntax", "values, strings, collections, methods, control flow", {{ read_file("#{__DIR__}/guide/syntax.md") }}},
+    {"types", "classes, structs, unions, traits, generics", {{ read_file("#{__DIR__}/guide/types.md") }}},
+    {"errors", "errors as values, `!`, panics, `defer`", {{ read_file("#{__DIR__}/guide/errors.md") }}},
+    {"modules", "`import`, `pub`, where an `impl` may live, iyi.mod", {{ read_file("#{__DIR__}/guide/modules.md") }}},
+    {"tests", "`iyi test`, named cases, assertions", {{ read_file("#{__DIR__}/guide/tests.md") }}},
+    {"concurrency", "groups, tasks, channels, sharing", {{ read_file("#{__DIR__}/guide/concurrency.md") }}},
+    {"unsafe", "raw memory and C bindings", {{ read_file("#{__DIR__}/guide/unsafe.md") }}},
+    {"std", "the standard library, module by module", {{ read_file("#{__DIR__}/guide/std.md") }}},
+    {"from-ruby-crystal", "what differs if you know either", {{ read_file("#{__DIR__}/guide/from-ruby-crystal.md") }}},
+    {"tools", "check, fix, doc and the other verbs", {{ read_file("#{__DIR__}/guide/tools.md") }}},
+    {"skill", "a skill file for coding agents", {{ read_file("#{__DIR__}/guide/skill.md") }}},
+  ]
+
   # Match the hosted target configuration without linking LLVM: the platform
   # this parser was compiled for.
   CONFIG_TARGET = {% if flag?(:darwin) && flag?(:aarch64) %}
@@ -299,6 +318,7 @@ pub class CommandDriver
         init                     generate a new project
         get                      add a requirement to iyi.mod, or move one; -u brings all up to date
         doc                      print a module's exported surface, docs included
+        guide                    print the language guide, a page at a time
         build                    build an executable
         clear_cache              clear the compiler cache
         check                    type-check only: no codegen, no binary; errors are the exit code
@@ -897,6 +917,16 @@ pub class CommandDriver
     USAGE
   end
 
+  def self.guide_usage : String
+    String.build do |io|
+      io << "Usage: " << CommandDriver.program_name << " guide [TOPIC]\n\n"
+      io << "Print the language guide, a page at a time, with no network and no source\n"
+      io << "tree. With no TOPIC, list the topics.\n\n"
+      io << "Topics:\n"
+      GUIDE_PAGES.each { |entry| io << "  " << entry[0].ljust(20) << entry[1] << '\n' }
+    end
+  end
+
   def self.mcp_usage : String
     <<-USAGE
     Usage: #{CommandDriver.program_name} mcp
@@ -907,7 +937,8 @@ pub class CommandDriver
 
     Tools: check (front-end verdict with suggested edits), fix
     (apply them), context (a file's grounding pack), test (run
-    tests, optionally only those an edit can reach).
+    tests, optionally only those an edit can reach), doc (what can
+    be called) and guide (the language guide).
     USAGE
   end
 
@@ -1028,6 +1059,10 @@ pub class CommandDriver
       @selected_command = "doc"
       @options.shift
       doc
+    when command == "guide"
+      @selected_command = "guide"
+      @options.shift
+      guide
     when command == "test"
       @selected_command = "test"
       @options.shift
@@ -2189,6 +2224,33 @@ pub class CommandDriver
     end
     abort "#{command}: no entry file found in this directory. Create src/main.iyi or pass a file to `iyi #{command}`.", Exit::USAGE_ERROR
     nil
+  end
+
+  # guide.cr: a page of the language guide, or the list of them.
+  private def guide : Nil
+    return if @exit_code
+    if @options.any? { |option| option == "--help" || option == "-h" }
+      @stdout.print(CommandDriver.guide_usage)
+      exit(0)
+      return
+    end
+    if extra = @options[1]?
+      abort "guide takes one topic, and '#{extra}' is a second", Exit::USAGE_ERROR
+      return
+    end
+    unless topic = @options.first?
+      @stdout.print(CommandDriver.guide_usage)
+      exit(0)
+      return
+    end
+    if page = GUIDE_PAGES.find { |entry| entry[0] == topic }
+      @stdout.print(page[2])
+      exit(0)
+      return
+    end
+    similar = Levenshtein.find(topic, GUIDE_PAGES.map { |entry| entry[0] })
+    hint = similar ? "; did you mean `#{similar}`?" : "."
+    abort "there is no guide page `#{topic}`#{hint} `#{CommandDriver.program_name} guide` lists them", Exit::USAGE_ERROR
   end
 
   private def clear_cache : Nil

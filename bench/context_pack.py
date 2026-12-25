@@ -68,6 +68,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--agent", help="command reading a prompt on stdin, writing a program on stdout")
     parser.add_argument("--trials", type=int, default=3, help="trials per arm on the rounds arm")
+    parser.add_argument("--skill", action="store_true",
+                        help="with --agent: the skill arm instead, five tasks with and without `iyi guide skill`")
     arguments = parser.parse_args()
 
     failures = []
@@ -88,7 +90,9 @@ def main() -> int:
         if marker in pack:
             failures.append(f"{entry}: a body reached the pack ('{marker}')")
 
-    if arguments.agent:
+    if arguments.agent and arguments.skill:
+        failures.extend(skill_arm(arguments.agent, arguments.trials))
+    elif arguments.agent:
         failures.extend(rounds_arm(arguments.agent, arguments.trials))
     else:
         print("\nrounds arm: skipped (no --agent). AI_FIRST.md §5 needs both arms")
@@ -162,19 +166,27 @@ def rounds_arm(agent: str, trials: int) -> list[str]:
 
 
 def run_task(agent: str, grounding: str):
-    prompt = TASK + grounding
+    """The kemal task the two grounding arms measure."""
+    files = {f"kemal/{pathlib.Path(source).name}": (REPO / source).read_text()
+             for source in TARGETS["samples/iyi/webapp.iyi"]}
+    return attempt_task(agent, TASK + grounding, files, TASK_MARKS, None)
+
+
+def attempt_task(agent: str, prompt: str, files: dict[str, str], marks: tuple[str, ...], expected: str | None):
+    """Rounds to green, at most six, and the prompt bytes sent. Green is the
+    build passing on a program that holds every mark and, when *expected* is
+    given, prints exactly it."""
     sent = 0
     with tempfile.TemporaryDirectory() as work:
         workdir = pathlib.Path(work)
-        # The imports resolve the way the sample's own do.
-        for source in TARGETS["samples/iyi/webapp.iyi"]:
-            target = workdir / "kemal" / pathlib.Path(source).name
-            target.parent.mkdir(exist_ok=True)
-            target.write_text((REPO / source).read_text())
+        for name, text in files.items():
+            target = workdir / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
         for attempt in range(1, 7):
             sent += len(prompt.encode())
             answer = subprocess.run(
-                agent, shell=True, input=prompt, capture_output=True, text=True,
+                agent, shell=True, input=prompt, capture_output=True, text=True, cwd=workdir,
             ).stdout
             # Models fence despite instructions; the task is the program,
             # not the etiquette.
@@ -189,7 +201,7 @@ def run_task(agent: str, grounding: str):
             # nothing and score a one-round win for it. The marks are the
             # task's own literals, so an answer that skipped a route is
             # not green either.
-            missing = [mark for mark in TASK_MARKS if mark not in answer]
+            missing = [mark for mark in marks if mark not in answer]
             if missing:
                 prompt = (
                     "The program you wrote does not do what was asked; it "
@@ -197,41 +209,186 @@ def run_task(agent: str, grounding: str):
                     "whole corrected file only.\n\nYour program:\n" + answer
                 )
                 continue
-            build = subprocess.run(
-                [str(IYI), "build", "--no-codegen", "main.iyi", "-o", "out"],
-                capture_output=True, text=True, cwd=workdir,
-            )
-            if build.returncode == 0:
+            build = build_main(workdir)
+            if build.returncode != 0:
+                # The loop AI_FIRST.md §2 describes has `iyi fix` in it: the
+                # compiler's own suggested edits are applied before a model
+                # is asked again, because an agent would run exactly that.
+                # Both arms get the step; a program fix converges is green
+                # on the round that wrote it, and what fix changed is printed
+                # so a win here is a win somebody can read.
+                fix = subprocess.run(
+                    [str(IYI), "fix", "--json", "main.iyi"],
+                    capture_output=True, text=True, cwd=workdir,
+                )
+                try:
+                    fixed = json.loads(fix.stdout)
+                except json.JSONDecodeError:
+                    fixed = {"clean": False, "applied": []}
+                if fixed.get("applied"):
+                    print(f"  iyi fix applied: {[(a['from'], a['to']) for a in fixed['applied']]}")
+                answer = (workdir / "main.iyi").read_text()
+                build = build_main(workdir)
+            if build.returncode != 0:
+                prompt = (
+                    "The program you wrote does not compile. Fix it and answer with "
+                    "the whole corrected file only.\n\nErrors:\n" + build.stderr +
+                    "\n\nYour program:\n" + answer
+                )
+                continue
+            wrong = wrong_output(workdir, expected)
+            if wrong is None:
                 return attempt, sent
-            # The loop AI_FIRST.md §2 describes has `iyi fix` in it: the
-            # compiler's own suggested edits are applied before a model
-            # is asked again, because an agent would run exactly that.
-            # Both arms get the step; a program fix converges is green
-            # on the round that wrote it, and what fix changed is printed
-            # so a win here is a win somebody can read.
-            fix = subprocess.run(
-                [str(IYI), "fix", "--json", "main.iyi"],
-                capture_output=True, text=True, cwd=workdir,
-            )
-            try:
-                fixed = json.loads(fix.stdout)
-            except json.JSONDecodeError:
-                fixed = {"clean": False, "applied": []}
-            if fixed.get("applied"):
-                print(f"  iyi fix applied: {[(a['from'], a['to']) for a in fixed['applied']]}")
-            if fixed.get("clean"):
-                return attempt, sent
-            answer = (workdir / "main.iyi").read_text()
-            build = subprocess.run(
-                [str(IYI), "build", "--no-codegen", "main.iyi", "-o", "out"],
-                capture_output=True, text=True, cwd=workdir,
-            )
             prompt = (
-                "The program you wrote does not compile. Fix it and answer with "
-                "the whole corrected file only.\n\nErrors:\n" + build.stderr +
+                "The program you wrote compiles but does not do what was asked. "
+                "Answer with the whole corrected file only.\n\n" + wrong +
                 "\n\nYour program:\n" + answer
             )
     return None, sent
+
+
+def build_main(workdir: pathlib.Path) -> subprocess.CompletedProcess:
+    return subprocess.run([str(IYI), "build", "--no-codegen", "main.iyi", "-o", "out"],
+                          capture_output=True, text=True, cwd=workdir)
+
+
+def wrong_output(workdir: pathlib.Path, expected: str | None) -> str | None:
+    """Why the program's run is not *expected*, or None when it is."""
+    if expected is None:
+        return None
+    try:
+        ran = subprocess.run([str(IYI), "run", "main.iyi"], capture_output=True, text=True,
+                             cwd=workdir, timeout=120)
+    except subprocess.TimeoutExpired:
+        return "It did not finish."
+    if ran.returncode == 0 and ran.stdout == expected:
+        return None
+    return f"Expected output:\n{expected}\nIt printed (exit {ran.returncode}):\n{ran.stdout}{ran.stderr[-2000:]}"
+
+
+# The skill arm: five small jobs, each against a library it is shown the pack
+# of. Arm "pack" is the loop as an agent runs it; arm "skill" adds the text of
+# `iyi guide skill`. The jobs are ordinary ones where a Ruby or Crystal prior
+# can mislead: splitting a path, an error value, tasks, a trait, the web app.
+SKILL_TASKS = [
+    ("web", None, None, TASK_MARKS, None),
+    ("paths", {"logs/data.iyi": """module logs/data
+
+# One access-log line per request: method, path, status.
+pub def requests : Array(String)
+  ["GET /users/7 200", "GET /orders 200", "POST /users 201", "GET /orders/3 404", "GET /users 200"]
+end
+"""}, """Use logs/data. Count requests by the first segment of their path (`/users/7`
+is `users`) and print one line `<segment> <count>` for each, highest count
+first, equal counts by name.""", (), "users 3\norders 2\n"),
+    ("settings", {"settings/source.iyi": """module settings/source
+
+pub struct Missing
+  getter key : String
+
+  def initialize(@key : String)
+  end
+end
+
+impl Error for Missing
+  def message : String
+    "missing #{key}"
+  end
+end
+
+# The configured value of `key`.
+pub def read(key : String) : String | Missing
+  values = {"port" => "8080", "host" => "example.org"}
+  found = values[key]?
+  found ? found : Missing.new(key)
+end
+"""}, """Use settings/source. Print the value of `host`; then the value of `port` as a
+number plus one; then, for `timeout`, `timeout: <the error's message>`; then
+the value of `retries`, or 3 if it is missing.""", (), "example.org\n8081\ntimeout: missing timeout\n3\n"),
+    ("workers", {"work/jobs.iyi": """module work/jobs
+
+# The numbers to process.
+pub def jobs : Array(Int32)
+  [1, 2, 3, 4, 5, 6, 7, 8]
+end
+
+pub def square(n : Int32) : Int32
+  n * n
+end
+"""}, """Use work/jobs. Square every job on three concurrent workers that take jobs
+from a shared queue, and print the sum of the squares.""", (), "204\n"),
+    ("shapes", {"geo/shapes.iyi": """module geo/shapes
+
+pub trait Shape
+  abstract def name : String
+  abstract def area : Int32
+end
+
+pub struct Rect
+  getter width : Int32
+  getter height : Int32
+
+  def initialize(@width : Int32, @height : Int32)
+  end
+end
+
+impl Shape for Rect
+  def name : String
+    "rect"
+  end
+
+  def area : Int32
+    width * height
+  end
+end
+"""}, """Use geo/shapes. Add your own `Square` shape (side 4) that implements the
+trait. Put a 2 by 3 Rect and the Square in one list, print `<name> <area>` for
+each in order of area, then the total area.""", (), "rect 6\nsquare 16\n22\n"),
+]
+
+SKILL_PROMPT = """Write a complete iyi program, file name main.iyi, that does the job below.
+Use only what the grounding shows. Answer with the file content only, no fences.
+
+Job:
+"""
+
+
+def skill_arm(agent: str, trials: int) -> list[str]:
+    """The bar, fixed before the run: with the skill, total rounds drop by at
+    least 25% and total prompt bytes rise by at most 50%."""
+    skill = subprocess.run([str(IYI), "guide", "skill"], capture_output=True, text=True, check=True).stdout
+    failures = []
+    totals = {"pack": [0, 0], "skill": [0, 0]}
+    for name, files, job, marks, expected in SKILL_TASKS:
+        if files is None:
+            files = {f"kemal/{pathlib.Path(source).name}": (REPO / source).read_text()
+                     for source in TARGETS["samples/iyi/webapp.iyi"]}
+            base = TASK + pack_for("samples/iyi/webapp.iyi")
+        else:
+            imports = "".join(f"import {path.removesuffix('.iyi')}::*\n" for path in files)
+            with tempfile.TemporaryDirectory() as work:
+                for path, text in files.items():
+                    (pathlib.Path(work) / path).parent.mkdir(parents=True, exist_ok=True)
+                    (pathlib.Path(work) / path).write_text(text)
+                (pathlib.Path(work) / "uses.iyi").write_text(f"module uses\n\n{imports}")
+                pack = subprocess.run([str(IYI), "mod", "context", "uses.iyi"], capture_output=True,
+                                      text=True, cwd=work, check=True).stdout
+            base = SKILL_PROMPT + job + "\n\nGrounding:\n" + pack
+        for arm, prompt in (("pack", base), ("skill", base + "\n" + skill)):
+            for trial in range(1, trials + 1):
+                rounds, sent = attempt_task(agent, prompt, files, marks, expected)
+                print(f"skill arm [{name} {arm}] trial {trial}: rounds={rounds} prompt_bytes={sent}", flush=True)
+                totals[arm][0] += rounds if rounds is not None else 7
+                totals[arm][1] += sent
+    for arm, (rounds, sent) in totals.items():
+        print(f"skill arm [{arm}] total: rounds={rounds} prompt_bytes={sent}")
+    pack_rounds, pack_bytes = totals["pack"]
+    skill_rounds, skill_bytes = totals["skill"]
+    if not skill_rounds <= pack_rounds * 0.75:
+        failures.append(f"skill arm: rounds fell less than 25% ({pack_rounds} to {skill_rounds})")
+    if not skill_bytes <= pack_bytes * 1.5:
+        failures.append(f"skill arm: prompt bytes rose more than 50% ({pack_bytes} to {skill_bytes})")
+    return failures
 
 
 if __name__ == "__main__":

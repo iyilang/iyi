@@ -322,3 +322,21 @@ with the `split("/")` program: one round, `iyi fix applied: [('"/"',
 may quote is the one the runs support: tokens track the grounding, by
 31–43%; rounds track the model, and the loop with `fix` in it does not
 lose them.
+
+**The skill arm: `iyi guide skill`.** Five small jobs, each with its library's
+context pack, with and without the skill text, three trials each:
+`bench/context_pack.py --skill --agent 'claude -p --safe-mode --tools ""
+--model sonnet'`. Green means the program builds (`iyi fix` first) and prints
+exactly the expected output. The bar, set before the run: total rounds fall at
+least 25% and total prompt bytes rise at most 50%.
+
+| run | skill text | rounds, pack → skill | prompt bytes |
+|---|---|---|---|
+| 1 | without a concurrency section | 55 → 39 (−29%) | 78,547 → 73,888 (−6%) |
+| 2 | with it | 68 → 27 (−60%) | 69,995 → 75,422 (+8%) |
+
+Both runs pass. Read them with their limits: the jobs were written by the
+skill's author, the concurrency section was added because run 1's worker job
+never went green in either arm, and a job that never goes green counts seven
+rounds, so a few loops carry most of the gap. With run 2's skill the path job
+and the worker job go green; without it they never did.

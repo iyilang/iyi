@@ -2073,8 +2073,8 @@ prove_mutation 'SW8: a constant tested twice goes to its second arm' src/compile
   -- mutation_check SW8 switch chain_again || fail 'SW8 was not caught'
 mutation_result SW8
 prove_mutation 'SW9: what stops a chain begins none' src/compiler/ir/opt/switch.iyi \
-  '    heads << stop if stop.preds.size == 1 && stop != block && !compare_link(stop).nil? && !heads.includes?(stop) # chain-behind-a-chain' \
-  '    nil # chain-behind-a-chain' \
+  '      heads << stop if continues_chain?(stop, link) && !heads.includes?(stop) # chain-behind-a-chain' \
+  '      nil # chain-behind-a-chain' \
   -- mutation_check SW9 switch chain_again || fail 'SW9 was not caught'
 mutation_result SW9
 prove_mutation 'SW10: a test is settled whatever the end reads for its constant' src/compiler/ir/opt/switch.iyi \

@@ -79,6 +79,7 @@ native_amd64_codegen_exercise 897
 native_asm_exercise 707
 native_backend_select_exercise 4214
 native_backtrace_exercise 5800
+native_code_cache_exercise 1300
 native_codegen_exercise 861
 native_coff_exercise 790
 native_copy_fill_exercise 860

@@ -1,0 +1,828 @@
+# The machine code of a program's functions, kept from one build to the next.
+#
+# A rebuild after a small edit lowers the whole program again and gets, for nearly every function, the IR it got before. What
+# the verifier, the selector, the allocator and the encoder make of a function depends on that IR, on the target and on
+# a few facts about the functions and globals it names. CodeDigest reads all of that into 128 bits; a function whose digest
+# the last build's pack holds takes its code from there. The lowering still runs, so what changes with another function
+# (a layout, a type id, an inlined body, a macro's text) is in the IR, and so in the digest, or in no code at all.
+#
+# What is not in the digest is not kept either: a symbol is kept as the place among the function's own references, a source
+# place as the instruction's that has it, so a function whose lines moved keeps its code and gets the new lines.
+@[Unsafe("reads and writes the bytes of a pack through raw pointers: a pack's header states its size, and an entry is read once its check holds")]
+module compiler/native/code_cache
+
+import compiler/ir/types::{IrType}
+import compiler/ir/inst::{AsmAux, Attribute, CallAux, DebugLoc, GepAux, Inst, InstAux, IntrinsicAux, MemAux, Op}
+import compiler/ir/values::{Param, Value}
+import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
+import compiler/native/emit::{EncodedFunction}
+import compiler/native/mir::{JumpTable, MFunction}
+import compiler/native/obj/object::{FrameEvent, FrameOp, Reloc, RelocKind}
+import std/dir::{Dir}
+import std/env::{ENV}
+import std/file::{File}
+import std/process::{Process}
+import std/time::{Time}
+
+# Whether a symbol's address is taken as one another image may define: what the selectors ask of a function and a global,
+# and the one answer about them that a lowering changes, when it gives a body or an initializer to what it had declared.
+pub def foreign?(value : Value) : Bool
+  if value.is_a?(Function)
+    return value.declaration? && value.visibility == Visibility::Default && !value.dso_local
+  end
+  return false unless value.is_a?(Global)
+  value.initializer.nil? && value.linkage == Linkage::External && value.visibility == Visibility::Default && !value.dso_local
+end
+
+# 128 bits over a run of words: the step of MurmurHash3's 128-bit form, a word at a time, the lanes changing places.
+class WordMix
+  property high : UInt64 = 0_u64
+  property low : UInt64 = 0_u64
+  @count : UInt64 = 0_u64
+
+  def restart : Nil
+    @high = 0x243f6a8885a308d3_u64
+    @low = 0x13198a2e03707344_u64
+    @count = 0_u64
+  end
+
+  def word(value : UInt64) : Nil
+    mixed = value &* 0x87c37b91114253d5_u64
+    mixed = (mixed.unsafe_shl(31_u64) | mixed.unsafe_shr(33_u64)) &* 0x4cf5ad432745937f_u64
+    lane = @high ^ mixed
+    lane = (lane.unsafe_shl(27_u64) | lane.unsafe_shr(37_u64)) &+ @low
+    @high = @low
+    @low = lane &* 5_u64 &+ 0x52dce729_u64
+    @count = @count &+ 1_u64
+  end
+
+  # The bytes from *at* on, without their count.
+  def bytes(at : Pointer(UInt8), count : Int32) : Nil
+    left = count
+    while left >= 8
+      word(at.as(Pointer(UInt64)).value)
+      at = at + 8
+      left = left - 8
+    end
+    return nil if left == 0
+    last = 0_u64
+    while left > 0
+      left = left - 1
+      last = last.unsafe_shl(8_u64) | at[left].to_u64
+    end
+    word(last)
+  end
+
+  def text(value : String) : Nil
+    word(value.bytesize.to_u64)
+    bytes(value.to_unsafe, value.bytesize)
+  end
+
+  # Ends the run: `high` and `low` are its digest until the next `restart`.
+  def settle : Nil
+    word(@count)
+    a = @high &+ @low
+    b = @low &+ a
+    a = spread(a)
+    b = spread(b)
+    @high = a &+ b
+    @low = b &+ @high
+  end
+
+  private def spread(value : UInt64) : UInt64
+    value = (value ^ value.unsafe_shr(33_u64)) &* 0xff51afd7ed558ccd_u64
+    value = (value ^ value.unsafe_shr(33_u64)) &* 0xc4ceb9fe1a85ec53_u64
+    value ^ value.unsafe_shr(33_u64)
+  end
+end
+
+# Numbers for the objects one function names, by which object it is: the table of the function before is left in place, and
+# its entries are told by their round.
+class ObjectPlaces
+  def initialize
+    @keys = Array(UInt64).new(256, 0_u64)
+    @rounds = Array(Int32).new(256, 0)
+    @numbers = Array(Int32).new(256, 0)
+    @round = 0
+    @size = 0
+  end
+
+  def restart : Nil
+    @round = @round + 1
+    @size = 0
+  end
+
+  # The number *key* was given, or -1 and *number* is its number from now on.
+  def place(key : UInt64, number : Int32) : Int32
+    grow if @size * 2 >= @keys.size
+    at = slot(key)
+    return @numbers[at] if @rounds[at] == @round
+    @keys[at] = key
+    @rounds[at] = @round
+    @numbers[at] = number
+    @size = @size + 1
+    -1
+  end
+
+  private def slot(key : UInt64) : Int32
+    mask = @keys.size - 1
+    at = (key.unsafe_shr(4_u64) &* 0x9e3779b97f4a7c15_u64).unsafe_shr(40_u64).to_i32 & mask
+    while @rounds[at] == @round && @keys[at] != key
+      at = (at + 1) & mask
+    end
+    at
+  end
+
+  private def grow : Nil
+    keys = @keys
+    rounds = @rounds
+    numbers = @numbers
+    round = @round
+    room = keys.size * 2
+    @keys = Array(UInt64).new(room, 0_u64)
+    @rounds = Array(Int32).new(room, 0)
+    @numbers = Array(Int32).new(room, 0)
+    @round = 1
+    keys.each_with_index do |key, at|
+      next unless rounds[at] == round
+      to = slot(key)
+      @keys[to] = key
+      @rounds[to] = 1
+      @numbers[to] = numbers[at]
+    end
+  end
+end
+
+# Reads one function after another, each into the 128 bits its code is found by, and notes what the kept code speaks of by
+# number: the symbols and the source places, in the order met. One for each thread.
+# *seed* is what holds for every function of the module: the target, and how the back end was asked to work.
+pub class CodeDigest
+  getter symbols : Array(Value) = [] of Value
+  getter locs : Array(DebugLoc) = [] of DebugLoc
+  # Whether the function takes an address the lowering may yet define (`foreign?`).
+  getter foreign : Bool = false
+  @mix : WordMix = WordMix.new
+  @type_mix : WordMix = WordMix.new
+  # The digests of the module's types by their number, two words each, zero for one not read yet.
+  @types : Array(UInt64) = [] of UInt64
+  @objects : ObjectPlaces = ObjectPlaces.new
+  @met : Int32 = 0
+  @own : Array(Value) = [] of Value
+  # The functions called that have no body yet: the selector asks that too.
+  @awaited : Array(Function) = [] of Function
+
+  def initialize(@seed_high : UInt64, @seed_low : UInt64)
+  end
+
+  def high : UInt64
+    @mix.high
+  end
+
+  def low : UInt64
+    @mix.low
+  end
+
+  # Digests *fn*; false for one whose code is not kept.
+  def read(fn : Function) : Bool
+    return false unless fn.personality.nil?
+    @mix.restart
+    @objects.restart
+    @symbols.clear
+    @locs.clear
+    @awaited.clear
+    @foreign = false
+    @met = 0
+    number(fn)
+    word(@seed_high)
+    word(@seed_low)
+    @mix.text(fn.name)
+    type(fn.fn_type)
+    word(fn.cc.value.to_u64 | fn.linkage.value.to_u64.unsafe_shl(8_u64) | fn.visibility.value.to_u64.unsafe_shl(16_u64) | flag(fn.dso_local).unsafe_shl(24_u64) | fn.alignment.to_i64.unsafe_to_u64.unsafe_shl(32_u64))
+    text?(fn.section)
+    attributes(fn.attrs)
+    attributes(fn.ret_attrs)
+    attribute_lists(fn.param_attrs)
+    word(fn.params.size.to_u64)
+    fn.params.each do |param|
+      type(param.type)
+      @mix.text(param.name)
+    end
+    word(fn.blocks.size.to_u64)
+    fn.blocks.each do |block|
+      word(block.insts.size.to_u64.unsafe_shl(1_u64) | flag(block.no_vectorize))
+      @mix.text(block.name)
+      block.insts.each { |inst| instruction(inst) }
+    end
+    @mix.settle
+    true
+  end
+
+  # Whether what the function called without a body still has none, as when it was read.
+  def holds? : Bool
+    @awaited.all? { |fn| fn.declaration? }
+  end
+
+  # The number *loc*, a place of the function read last, was met under.
+  def place_of(loc : DebugLoc) : Int32
+    @objects.place(loc.object_id, -1)
+  end
+
+  # The function's own values and blocks by their place, as the selector numbers them (FunctionValues).
+  private def number(fn : Function) : Nil
+    @own.clear
+    fn.params.each { |param| own(param) }
+    fn.blocks.each_with_index do |block, k|
+      block.number = k
+      block.insts.each { |inst| own(inst) }
+    end
+  end
+
+  private def own(value : Value) : Nil
+    value.number = @own.size
+    @own << value
+    nil
+  end
+
+  private def word(value : UInt64) : Nil
+    @mix.word(value)
+  end
+
+  private def flag(value : Bool) : UInt64
+    value ? 1_u64 : 0_u64
+  end
+
+  private def text?(value : String?) : Nil
+    if value
+      word(1_u64)
+      @mix.text(value)
+    else
+      word(0_u64)
+    end
+  end
+
+  private def instruction(inst : Inst) : Nil
+    word(inst.op.value.to_u64 | inst.arg_count.to_u64.unsafe_shl(8_u64) | inst.target_count.to_u64.unsafe_shl(36_u64))
+    type(inst.type)
+    word(inst.aux_int.unsafe_to_u64)
+    if loc = inst.loc
+      known = @objects.place(loc.object_id, @locs.size)
+      if known < 0
+        known = @locs.size
+        @locs << loc
+      end
+      word(known.to_u64 + 1_u64)
+    else
+      word(0_u64)
+    end
+    aux(inst.aux)
+    called = inst.op == Op::Call || inst.op == Op::Invoke
+    inst.each_arg do |arg|
+      operand(arg, called)
+      called = false
+    end
+    inst.each_target { |block| word(block.number.to_u64) }
+    longs(inst.stored_cases)
+    longs(inst.stored_aux_words)
+    @mix.text(inst.name)
+  end
+
+  private def longs(values : Array(Int64)?) : Nil
+    if values
+      word(values.size.to_u64)
+      values.each { |value| word(value.unsafe_to_u64) }
+    else
+      word(0_u64)
+    end
+  end
+
+  # An operand: a value of the function by its place, a symbol by what the selector asks of it, a constant whole the first
+  # time and by its number afterwards. That the same object stands in two places is part of the function: the selector
+  # compares operands by which object they are.
+  private def operand(value : Value, called : Bool) : Nil
+    if own?(value)
+      word(1_u64 | value.number.to_u64.unsafe_shl(8_u64))
+    elsif value.is_a?(Inst)
+      # A constant, or the inline asm a call has for its callee.
+      return nil if met?(value)
+      word(3_u64 | value.op.value.to_u64.unsafe_shl(8_u64) | value.arg_count.to_u64.unsafe_shl(16_u64))
+      type(value.type)
+      word(value.aux_int.unsafe_to_u64)
+      aux(value.aux)
+      longs(value.stored_aux_words)
+      value.each_arg { |arg| operand(arg, false) }
+    elsif value.is_a?(Function)
+      @symbols << value
+      bodiless = value.declaration?
+      @awaited << value if called && bodiless
+      away = bodiless && foreign?(value)
+      @foreign = true if away && !called
+      word(4_u64 | value.cc.value.to_u64.unsafe_shl(8_u64) | flag(bodiless).unsafe_shl(16_u64) | flag(away).unsafe_shl(17_u64))
+      @mix.text(value.name)
+    elsif value.is_a?(Global)
+      @symbols << value
+      away = foreign?(value)
+      @foreign = true if away
+      word(5_u64 | value.tls.value.to_u64.unsafe_shl(8_u64) | flag(away).unsafe_shl(16_u64))
+      @mix.text(value.name)
+    else
+      raise "BUG: an operand of another function"
+    end
+    nil
+  end
+
+  # Whether *value* is a parameter or an instruction of the function. The number of any other says nothing here, and another
+  # thread may be writing it.
+  private def own?(value : Value) : Bool
+    at = value.number
+    at >= 0 && at < @own.size && @own[at] == value
+  end
+
+  private def met?(value : Value) : Bool
+    known = @objects.place(value.object_id, @met)
+    if known < 0
+      @met = @met + 1
+      return false
+    end
+    word(2_u64 | known.to_u64.unsafe_shl(8_u64))
+    true
+  end
+
+  private def aux(value : InstAux) : Nil
+    if value.nil?
+      word(0_u64)
+    elsif value.is_a?(GepAux)
+      word(1_u64 | flag(value.inbounds).unsafe_shl(8_u64))
+      type(value.source_type)
+    elsif value.is_a?(MemAux)
+      word(2_u64 | flag(value.volatile).unsafe_shl(8_u64) | flag(value.single_thread).unsafe_shl(9_u64) | flag(value.weak).unsafe_shl(10_u64) | value.ordering.value.to_u64.unsafe_shl(16_u64) | value.failure_ordering.value.to_u64.unsafe_shl(24_u64) | value.align.to_i64.unsafe_to_u64.unsafe_shl(32_u64))
+      @mix.text(value.rmw_op)
+    elsif value.is_a?(CallAux)
+      word(3_u64 | value.cc.value.to_u64.unsafe_shl(8_u64) | flag(value.tail).unsafe_shl(16_u64))
+      type(value.fn_type)
+      attributes(value.fn_attrs)
+      attributes(value.ret_attrs)
+      attribute_lists(value.param_attrs)
+    elsif value.is_a?(AsmAux)
+      word(4_u64 | flag(value.side_effects).unsafe_shl(8_u64) | flag(value.align_stack).unsafe_shl(9_u64) | flag(value.unwind).unsafe_shl(10_u64) | value.dialect.value.to_u64.unsafe_shl(16_u64))
+      @mix.text(value.template)
+      @mix.text(value.constraints)
+    elsif value.is_a?(IntrinsicAux)
+      word(5_u64 | value.id.value.to_u64.unsafe_shl(8_u64) | value.overload.size.to_u64.unsafe_shl(32_u64))
+      value.overload.each { |given| type(given) }
+      attribute_lists(value.param_attrs)
+    end
+  end
+
+  private def attribute_lists(lists : Array(Array(Attribute))) : Nil
+    word(lists.size.to_u64)
+    lists.each { |list| attributes(list) }
+  end
+
+  private def attributes(list : Array(Attribute)) : Nil
+    word(list.size.to_u64)
+    list.each do |given|
+      @mix.text(given.name)
+      word(given.int_value)
+      text?(given.string_value)
+      if stated = given.type_value
+        type(stated)
+      else
+        word(0_u64)
+      end
+    end
+  end
+
+  # A type, down to the body of each struct it names: a layout that changed changes the digest of whoever reads through it.
+  private def type(given : IrType) : Nil
+    at = given.number * 2
+    while @types.size <= at + 1
+      @types << 0_u64
+    end
+    if @types[at] == 0_u64 && @types[at + 1] == 0_u64
+      parts = [] of UInt64
+      whole = type_words(given, parts)
+      @type_mix.restart
+      parts.each { |part| @type_mix.word(part) }
+      @type_mix.settle
+      unless whole
+        word(@type_mix.high)
+        word(@type_mix.low)
+        return nil
+      end
+      @types[at] = @type_mix.high
+      @types[at + 1] = @type_mix.low
+    end
+    word(@types[at])
+    word(@types[at + 1])
+  end
+
+  # The words of a type and all it is made of; false when a struct in it has no body yet, and the digest is not to be kept.
+  private def type_words(given : IrType, parts : Array(UInt64)) : Bool
+    whole = !given.opaque?
+    parts << (given.kind.value.to_u64 | flag(given.packed).unsafe_shl(8_u64) | flag(given.varargs).unsafe_shl(9_u64) | flag(given.opaque?).unsafe_shl(10_u64) | given.bits.to_u64.unsafe_shl(16_u64))
+    parts << given.address_space.to_u64
+    parts << given.count.unsafe_to_u64
+    name = given.name || ""
+    parts << name.bytesize.to_u64
+    name.each_byte { |byte| parts << byte.to_u64 }
+    parts << given.fields.size.to_u64
+    given.fields.each { |field| whole = false unless type_words(field, parts) }
+    parts << given.params.size.to_u64
+    given.params.each { |param| whole = false unless type_words(param, parts) }
+    [given.element, given.ret].each do |part|
+      if part
+        parts << 1_u64
+        whole = false unless type_words(part, parts)
+      else
+        parts << 0_u64
+      end
+    end
+    whole
+  end
+end
+
+# One function's code as a pack holds it: *size* bytes of the pack from *offset* on, or of its own row when it is new.
+pub class CodeEntry
+  getter high : UInt64
+  getter low : UInt64
+  getter offset : Int32
+  getter size : Int32
+  getter row : Array(UInt8)?
+
+  def initialize(@high : UInt64, @low : UInt64, @offset : Int32, @size : Int32, @row : Array(UInt8)? = nil)
+  end
+end
+
+# Writes and reads the fields of an entry one after another.
+struct EntryCursor
+  def initialize(@at : Pointer(UInt8))
+  end
+
+  def int(value : Int32) : Nil
+    @at.as(Pointer(Int32)).value = value
+    @at = @at + 4
+  end
+
+  def long(value : Int64) : Nil
+    @at.as(Pointer(Int64)).value = value
+    @at = @at + 8
+  end
+
+  def int : Int32
+    value = @at.as(Pointer(Int32)).value
+    @at = @at + 4
+    value
+  end
+
+  def long : Int64
+    value = @at.as(Pointer(Int64)).value
+    @at = @at + 8
+    value
+  end
+
+  def bytes(row : Array(UInt8)) : Nil
+    @at.copy_from(row.to_unsafe, row.size)
+    @at = @at + row.size
+  end
+
+  def bytes(count : Int32) : Array(UInt8)
+    row = Array(UInt8).unsafe_build(count)
+    row.to_unsafe.copy_from(@at, count)
+    @at = @at + count
+    row
+  end
+end
+
+# The fields of an entry, in this order: the counts, the code, the unwind description, then a row for each relocation, call
+# place, source place, frame event, jump table and block.
+ENTRY_COUNTS = 10
+
+# The entry of a function compiled as *mf* and *code*. *symbol* answers the number a relocation's symbol is kept as; nil when it
+# has none, and the function is not kept.
+pub def entry_of(digest : CodeDigest, mf : MFunction, code : EncodedFunction, & : Int32 -> Int32?) : CodeEntry?
+  return nil unless code.calls.empty? && mf.eh.nil?
+  numbers = Array(Int32).new(code.relocs.size)
+  code.relocs.each do |reloc|
+    number = yield reloc.symbol
+    return nil if number.nil?
+    numbers << number
+  end
+  places = Array(Int32).new(mf.locs.size)
+  mf.locs.each do |loc|
+    place = digest.place_of(loc)
+    return nil if place < 0
+    places << place
+  end
+  tables = mf.jump_tables
+  offsets = tables.empty? ? 0 : code.block_offsets.size
+  size = ENTRY_COUNTS * 4 + code.bytes.size + code.unwind.size + code.relocs.size * 20 + code.rows.size * 8 + places.size * 4 + code.frame_events.size * 20 + offsets * 8
+  tables.each { |table| size = size + 12 + table.targets.size * 4 }
+  row = Array(UInt8).unsafe_build(size)
+  to = EntryCursor.new(row.to_unsafe)
+  to.int(code.bytes.size)
+  to.int(code.unwind.size)
+  to.int(code.relocs.size)
+  to.int(code.rows.size)
+  to.int(places.size)
+  to.int(code.frame_events.size)
+  to.int(tables.size)
+  to.int(offsets)
+  to.int(mf.naked ? 1 : 0)
+  to.int(mf.isa)
+  to.bytes(code.bytes)
+  to.bytes(code.unwind)
+  code.relocs.each_with_index do |reloc, k|
+    to.int(reloc.offset.to_i32)
+    to.int(reloc.kind.value)
+    to.int(numbers[k])
+    to.long(reloc.addend)
+  end
+  code.rows.each do |place|
+    to.int(place[0])
+    to.int(place[1])
+  end
+  places.each { |place| to.int(place) }
+  code.frame_events.each do |event|
+    to.int(event.offset)
+    to.int(event.op.value)
+    to.int(event.reg)
+    to.long(event.value)
+  end
+  tables.each do |table|
+    to.long(table.low)
+    to.int(table.targets.size)
+    table.targets.each { |target| to.int(target) }
+  end
+  code.block_offsets.each { |offset| to.long(offset) } if offsets > 0
+  CodeEntry.new(digest.high, digest.low, 0, size, row)
+end
+
+# What a pack says of a function: its code, and as much of its MIR as is read once it is encoded.
+pub class KeptCode
+  getter mf : MFunction
+  getter code : EncodedFunction
+
+  def initialize(@mf : MFunction, @code : EncodedFunction)
+  end
+end
+
+# A file of entries: a header, a table of digests and the entries.
+#
+#   0   "iyicode1"
+#   8   the digest of the compiler, 16 bytes
+#   24  the slots of the table, a power of two; the bytes of the entries; the digest of the table, 16 bytes
+#   56  the slots: digest (16 bytes), offset, size (4 each, size 0 for an empty one), the entry's check (8)
+#
+# An entry is looked at when its digest is asked for, and one that does not hold is as good as none.
+@[Share]
+pub class CodePack
+  MAGIC  = 0x3165646f63697969_u64
+  HEADER =                     56
+  SLOT   =                     32
+
+  @at : Pointer(UInt8)
+  @entries : Int32
+
+  def initialize(@text : String, @slots : Int32)
+    @at = @text.to_unsafe
+    @entries = HEADER + @slots * SLOT
+  end
+
+  def entries : Pointer(UInt8)
+    @at + @entries
+  end
+
+  # The pack at *path*, or nil when there is none that the compiler named by *stamp* wrote whole.
+  def self.read(path : String, stamp : String) : CodePack?
+    text = File.read?(path)
+    return nil unless text.is_a?(String) && text.bytesize >= HEADER
+    words = text.to_unsafe.as(Pointer(UInt64))
+    writer = digest_of(stamp.to_unsafe, stamp.bytesize)
+    return nil unless words[0] == MAGIC && words[1] == writer.high && words[2] == writer.low
+    slots = words[3]
+    size = words[4]
+    return nil unless slots >= 2_u64 && slots <= 16777216_u64 && (slots & (slots - 1_u64)) == 0_u64 && size <= 1073741824_u64
+    return nil unless text.bytesize.to_u64 == HEADER.to_u64 + slots * SLOT.to_u64 + size # pack-whole
+    table = digest_of(text.to_unsafe + HEADER, slots.to_i32 * SLOT)
+    return nil unless words[5] == table.high && words[6] == table.low # pack-table-check
+    CodePack.new(text, slots.to_i32)
+  end
+
+  def self.digest_of(at : Pointer(UInt8), count : Int32) : WordMix
+    mix = WordMix.new
+    mix.restart
+    mix.word(count.to_u64)
+    mix.bytes(at, count)
+    mix.settle
+    mix
+  end
+
+  # The entry kept under a digest, or nil.
+  def find(high : UInt64, low : UInt64) : CodeEntry?
+    mask = @slots - 1
+    at = (low & mask.to_u64).to_i32
+    while true
+      slot = @at + HEADER + at * SLOT
+      words = slot.as(Pointer(UInt64))
+      place = slot.as(Pointer(Int32))
+      size = place[5]
+      return nil if size == 0
+      if words[0] == high && words[1] == low
+        check = CodePack.digest_of(entries + place[4], size)
+        return nil unless check.high == words[3] # entry-check
+        return CodeEntry.new(high, low, place[4], size)
+      end
+      at = (at + 1) & mask
+    end
+  end
+
+  # The bytes of a pack of *kept*, some of them entries of *from*.
+  def self.bytes_of(kept : Array(CodeEntry), from : CodePack?, stamp : String) : Array(UInt8)
+    slots = 2
+    while slots < kept.size * 2
+      slots = slots * 2
+    end
+    size = kept.sum { |entry| entry.size.to_i64 }
+    entries = HEADER + slots * SLOT
+    row = Array(UInt8).unsafe_build((entries.to_i64 + size).to_i32)
+    base = row.to_unsafe
+    offset = 0
+    kept.each do |entry|
+      to = base + entries + offset
+      if own = entry.row
+        to.copy_from(own.to_unsafe, entry.size)
+      elsif from
+        to.copy_from(from.entries + entry.offset, entry.size)
+      end
+      at = (entry.low & (slots - 1).to_u64).to_i32
+      place = (base + HEADER + at * SLOT).as(Pointer(Int32))
+      while place[5] != 0
+        at = (at + 1) & (slots - 1)
+        place = (base + HEADER + at * SLOT).as(Pointer(Int32))
+      end
+      words = place.as(Pointer(UInt64))
+      words[0] = entry.high
+      words[1] = entry.low
+      place[4] = offset
+      place[5] = entry.size
+      words[3] = digest_of(to, entry.size).high
+      offset = offset + entry.size
+    end
+    writer = digest_of(stamp.to_unsafe, stamp.bytesize)
+    table = digest_of(base + HEADER, slots * SLOT)
+    head = base.as(Pointer(UInt64))
+    head[0] = MAGIC
+    head[1] = writer.high
+    head[2] = writer.low
+    head[3] = slots.to_u64
+    head[4] = size.to_u64
+    head[5] = table.high
+    head[6] = table.low
+    row
+  end
+end
+
+# The kept code of one program: the pack its last build left at *path*, and the one this build leaves there. *stamp* names the
+# compiler, which no other one's code stands in for.
+@[Share]
+pub class CodeCache
+  # How a pack's name begins in the cache directory.
+  PREFIX = "code-"
+
+  # What the packs of a cache directory may come to, and the most one of them may: the least lately used go first.
+  LIMIT = 268435456_i64
+  LARGE = 134217728_i64
+
+  getter pack : CodePack?
+
+  def initialize(@path : String, @stamp : String)
+    @pack = CodePack.read(@path, @stamp)
+  end
+
+  # What a digest starts from: the target, and every switch of the back end the environment names.
+  def digest(target : String) : CodeDigest
+    mix = WordMix.new
+    mix.restart
+    mix.text(target)
+    ENV.keys.sorted.each do |name|
+      next unless name.starts_with?("IYI_NATIVE_")
+      mix.text(name)
+      mix.text(Program.env(name) || "")
+    end
+    mix.settle
+    CodeDigest.new(mix.high, mix.low)
+  end
+
+  def find(digest : CodeDigest) : CodeEntry?
+    pack = @pack
+    pack ? pack.find(digest.high, digest.low) : nil
+  end
+
+  # The function *digest* read last, from its entry in the pack. *symbol* gives the number a kept symbol has now.
+  def open(entry : CodeEntry, name : String, digest : CodeDigest, & : Int32 -> Int32) : KeptCode?
+    pack = @pack
+    return nil if pack.nil?
+    from = EntryCursor.new(pack.entries + entry.offset)
+    code = from.int
+    unwind = from.int
+    relocs = from.int
+    rows = from.int
+    places = from.int
+    events = from.int
+    tables = from.int
+    offsets = from.int
+    mf = MFunction.new(name)
+    mf.naked = from.int == 1
+    mf.isa = from.int
+    bytes = from.bytes(code)
+    described = from.bytes(unwind)
+    moved = Array(Reloc).new(relocs)
+    relocs.times do
+      at = from.int
+      kind = RelocKind.new(from.int)
+      kept = from.int
+      moved << Reloc.new(at.to_i64, kind, (yield kept), from.long)
+    end
+    calls = Array({Int32, Int32}).new(rows)
+    rows.times do
+      at = from.int
+      calls << {at, from.int}
+    end
+    places.times { mf.locs << digest.locs[from.int] }
+    frame = Array(FrameEvent).new(events)
+    events.times do
+      at = from.int
+      op = FrameOp.new(from.int)
+      reg = from.int
+      frame << FrameEvent.new(at, op, reg, from.long)
+    end
+    tables.times do
+      low = from.long
+      count = from.int
+      targets = Array(Int32).new(count)
+      count.times { targets << from.int }
+      mf.jump_tables << JumpTable.new(low, targets)
+    end
+    blocks = Array(Int64).new(offsets)
+    offsets.times { blocks << from.long }
+    made = EncodedFunction.new(bytes, moved, blocks)
+    made.rows = calls
+    made.frame_events = frame
+    made.unwind = described
+    KeptCode.new(mf, made)
+  end
+
+  # Leaves *entries*, all this build's functions, for the next one. A build that found every function leaves the pack it read,
+  # and says that it was used. What cannot be written is not: the next build compiles.
+  def keep(entries : Array(CodeEntry)) : Nil
+    if entries.all? { |entry| entry.row.nil? }
+      File.touch?(@path, Time.utc.to_unix) unless entries.empty?
+      return nil
+    end
+    seen = Set(UInt64).new
+    kept = entries.select { |entry| seen.add(entry.low ^ entry.high) }
+    return nil if kept.sum { |entry| entry.size.to_i64 } > LARGE
+    dir = File.dirname(@path)
+    row = CodePack.bytes_of(kept, @pack, @stamp)
+    temp = "#{@path}.#{Process.pid}.tmp"
+    opened = File.open_new?(temp)
+    return nil if opened.is_a?(::Std::File::IOError)
+    file = opened.as(::Std::File::FileIO)
+    written = file.write?(row.to_unsafe, row.size)
+    closed = file.close?
+    placed = written.nil? && closed.nil?
+    if placed && File.rename_new?(temp, @path)
+      # The pack read is replaced. Another build of the program that was quicker in between leaves its own.
+      File.delete?(@path)
+      placed = File.rename_new?(temp, @path).nil?
+    end
+    File.delete?(temp) unless placed
+    CodeCache.trim(dir, File.basename(@path))
+  end
+
+  # Deletes the least lately used packs over *limit*, but not the one just written, and what a build that was killed left.
+  def self.trim(dir : String, newest : String, limit : Int64 = LIMIT) : Nil
+    now = Time.utc.to_unix
+    packs = [] of {Int64, String, Int64}
+    total = 0_i64
+    Dir.children(dir).each do |name|
+      next unless name.starts_with?(PREFIX)
+      path = File.join(dir, name)
+      info = File.info?(path)
+      next unless info && info.file?
+      if name.ends_with?(".tmp")
+        File.delete?(path) if info.modification_time < now - 3600_i64
+        next
+      end
+      total = total + info.size
+      packs << {info.modification_time, path, info.size} unless name == newest
+    end
+    packs.sort_in_place_by { |pack| pack[0] }
+    packs.each do |pack|
+      break if total <= limit
+      File.delete?(pack[1])
+      total = total - pack[2]
+    end
+    nil
+  end
+end

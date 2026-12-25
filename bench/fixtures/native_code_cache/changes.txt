@@ -1,0 +1,240 @@
+# Single changes of base.ir, for bench/native_code_cache_exercise.sh: the lines after `- ` are replaced by the ones after `+ `,
+# each where it stands first, `\n` a line's end. After `change` the digest of `f` is another one, after `same` it is the same.
+change the target
+- x86_64-unknown-linux-gnu
++ x86_64-pc-windows-msvc
+- e-m:e-
++ e-m:w-
+change a parameter's type
+- @f(i64 %a, i64 %b,
++ @f(i64 %a, i32 %b,
+- add i64 %loaded, %b
++ add i64 %loaded, %a
+change the result's type
+- define external i64 @f(
++ define external i32 @f(
+- ret i64 %v
++ ret i32 5
+change whether the function takes more arguments
+- sret(%Pair) ptr %q)
++ sret(%Pair) ptr %q, ...)
+change the calling convention
+- define external i64 @f(
++ define external iyicc i64 @f(
+change the linkage
+- define external i64 @f(
++ define internal i64 @f(
+change the visibility
+- define external i64 @f(
++ define external hidden i64 @f(
+change whether it stays in its image
+- define external i64 @f(
++ define external dso_local i64 @f(
+change the function's alignment
+- [noinline] align 16
++ [noinline] align 32
+change the function's section
+- [noinline] align 16
++ [noinline] section ".hot" align 16
+change an attribute's name
+- [noinline] align 16
++ [nounwind] align 16
+change an attribute's number
+- [noinline] align 16
++ [noinline(3)] align 16
+change an attribute's string
+- [noinline] align 16
++ [noinline="x"] align 16
+change an attribute of the result
+- define external i64 @f(
++ define external noundef i64 @f(
+change an attribute's type
+- sret(%Pair) ptr %q
++ sret(%Loose) ptr %q
+change which parameter has an attribute
+- @f(i64 %a, i64 %b, ptr %p, sret(%Pair) ptr %q)
++ @f(i64 %a, i64 %b, sret(%Pair) ptr %p, ptr %q)
+change whether a block may be vectorized
+- low:
++ low: [no_vectorize]
+change where a block ends
+- last:
++ last:\n  br label %later\nlater:
+- [ 0, label %last ]
++ [ 0, label %later ]
+change the opcode
+- xor i64 %old, %gval
++ or i64 %old, %gval
+change an instruction's type
+- %spare = load i64
++ %spare = load i32
+change a comparison
+- icmp slt
++ icmp ult
+change an alloca's alignment
+- alloca %Pair, align 16
++ alloca %Pair, align 8
+change an alloca's type
+- alloca %Pair, align 16
++ alloca { i32, i64 }, align 16
+change a getelementptr's type
+- getelementptr i8, ptr %p, i64 24
++ getelementptr i16, ptr %p, i64 24
+change whether a getelementptr is in bounds
+- getelementptr i8, ptr %p, i64 24
++ getelementptr inbounds i8, ptr %p, i64 24
+change a store's alignment
+- store i64 %a, ptr %field, align 8
++ store i64 %a, ptr %field, align 1
+change whether a load is volatile
+- load i64, ptr %field, align 8
++ volatile load i64, ptr %field, align 8
+change the atomic operation
+- atomicrmw add
++ atomicrmw xchg
+change the ordering
+- align 8 monotonic
++ align 8 seq_cst
+change the failure ordering
+- acq_rel monotonic
++ acq_rel acquire
+change whether it is atomic for the thread alone
+- acq_rel monotonic
++ acq_rel monotonic singlethread
+change whether a cmpxchg is weak
+- cmpxchg ptr
++ cmpxchg weak ptr
+change the signature a call names
+- call i64 (i64) @near(i64 %h)
++ call i64 (i64, ...) @near(i64 %h)
+change the convention a call names
+- call i64 (i64) @near(i64 %h)
++ call iyicc i64 (i64) @near(i64 %h)
+change whether a call is a tail call
+- %n = call i64
++ %n = tail call i64
+change an attribute of a call
+- @near(i64 %h)
++ @near(i64 %h) [nounwind]
+change an attribute of a call's result
+- %n = call i64
++ %n = call zeroext i64
+change an attribute of a call's argument
+- @near(i64 %h)
++ @near(signext i64 %h)
+change an asm's text
+- "movq $1, $0"
++ "leaq 1($1), $0"
+change an asm's constraints
+- "=r,r"
++ "=r,0"
+change whether an asm has effects
+- asm "movq
++ asm sideeffect "movq
+change whether an asm aligns the stack
+- asm "movq
++ asm alignstack "movq
+change an asm's dialect
+- asm "movq
++ asm inteldialect "movq
+change whether an asm unwinds
+- asm "movq
++ asm unwind "movq
+change the intrinsic
+- llvm.fabs.f64
++ llvm.sqrt.f64
+change an attribute of an intrinsic's argument
+- llvm.fabs.f64(double %real)
++ llvm.fabs.f64(noundef double %real)
+change an operand
+- add i64 %loaded, %b
++ add i64 %loaded, %a
+change the order of the operands
+- xor i64 %old, %gval
++ xor i64 %gval, %old
+change a parameter for an instruction
+- icmp slt i64 %top, 12
++ icmp slt i64 %a, 12
+change a branch's target
+- label %low, label %high
++ label %high, label %low
+change a case
+- i64 9, label %last
++ i64 10, label %last
+change a case's target
+- i64 4, label %low
++ i64 4, label %last
+change a constant
+- icmp slt i64 %top, 12
++ icmp slt i64 %top, 13
+change the high word of a constant
+- 92233720368547758089
++ 110680464442257309705
+change a constant's kind
+- [ 0, label %last
++ [ undef, label %last
+change a constant's inner type
+- getelementptr (i8, ptr @other, i64 8)
++ getelementptr (i16, ptr @other, i64 8)
+change a constant's inner number
+- getelementptr (i8, ptr @other, i64 8)
++ getelementptr (i8, ptr @other, i64 16)
+change a constant's symbol
+- getelementptr (i8, ptr @other, i64 8)
++ getelementptr (i8, ptr @counter, i64 8)
+change a symbol
+- load i64, ptr @counter
++ load i64, ptr @other
+change the function called
+- @near(i64 %h)
++ @nigh(i64 %h)
+change whether a global is this image's
+- @counter = external global i64 7, align 8
++ @counter = external global i64
+change whether a global is a thread's
+- @counter = external global i64 7, align 8
++ @counter = internal thread_local(localexec) global i64 0, align 8
+change the convention of the function called
+- define internal iyicc i64 @helper(
++ define internal i64 @helper(
+change whether the function called has a body
+- define internal iyicc i64 @helper(i64 %x) {
++ declare external iyicc i64 @helper(i64)\ndefine external iyicc i64 @spare(i64 %x) {
+change a field of a struct
+- %Pair = type { i32, i64 }
++ %Pair = type { i64, i64 }
+change a struct's packing
+- %Pair = type { i32, i64 }
++ %Pair = type <{ i32, i64 }>
+change the number of a struct's fields
+- %Pair = type { i32, i64 }
++ %Pair = type { i32, i64, i8 }
+change which calls are at one place
+- @near(i64 %h) !loc(0, 11, 3)
++ @near(i64 %h)
+change a value's name
+- %mixed = xor
++ %blended = xor
+- [ %mixed, label
++ [ %blended, label
+same the lines of the calls
+- !loc(0, 10, 3)
++ !loc(0, 110, 3)
+- !loc(0, 11, 3)
++ !loc(0, 111, 7)
+- !loc(1, 4, 1)
++ !loc(1, 104, 1)
+same the numbers of the files
+- !loc(0, 10, 3)
++ !loc(1, 10, 3)
+- !loc(1, 4, 1)
++ !loc(0, 4, 1)
+same the body of the function called
+- add i64 %x, 5
++ mul i64 %x, 5
+same another function
+- define external i64 @late(i64 %a) {
++ define external i64 @later(i64 %a) {
+same a global's value
+- @counter = external global i64 7
++ @counter = external global i64 8

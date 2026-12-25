@@ -54,6 +54,7 @@ import compiler/native/link/pe_imports::{pe_floor_dlls}
 import compiler/foundation/parallel::{ParallelFeed}
 import compiler/lower/preempt::{finish_entries}
 import compiler/native/driver::{NativeStream, native_program?, native_program_targets, native_program_objects, relocatable_program, link_native_objects, libsystem_library?, elf_program?}
+import compiler/native/code_cache::{CodeCache}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}
 import compiler/native/link/libc_link::{shell_words}
@@ -235,12 +236,13 @@ pub class LowerStream
   getter threads : Int32
   getter native : NativeStream? = nil
 
-  def initialize(@threads : Int32)
+  # *cache*: the code of the last build of this program.
+  def initialize(@threads : Int32, @cache : CodeCache? = nil)
     @feed = ParallelFeed.new
   end
 
   def open(m : Module) : NativeStream?
-    @native = NativeStream.of(@feed, m, @threads)
+    @native = NativeStream.of(@feed, m, @threads, @cache)
   end
 
   # Called when the threads are done: the checks written in late (lower/preempt finish_entries) are the last of *low*'s.

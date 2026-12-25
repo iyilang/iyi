@@ -43,6 +43,17 @@ table of its own. A function whose code depends on what the lowering may still d
 module has only declared, or gets a check when its call cycle is known) is compiled when the module is whole. The `verify`
 and `native` phases then only gather. `bench/native_stream_exercise.sh` holds the output to the one thread's.
 
+The command keeps the machine code of a program's functions in the cache directory from one build to the next
+(`compiler/native/code_cache.iyi`): a file `code-…` for each program, target and kind of build, which `build`, `run` and
+`test` share. A function is looked up by a digest of its final IR, of what the selector asks of the functions and globals it
+names, of the target and of the compiler, and one that is there is neither verified nor compiled. The program is still
+lowered whole, so a layout, a type id or an inlined body that another file changed is in the digest; a symbol and a source
+line are not, and are taken from the build at hand, so code whose lines moved is kept. A file that is damaged, of another
+compiler or not there is as good as an empty one. The files take 256 MiB at the most, and the least lately used go first.
+`iyi build --stats` says how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds without them. An optimizing
+build looks its functions up after the passes. `bench/native_code_cache_exercise.sh` holds the digest and the file, and
+`bench/code_cache_edits.py` compares builds of a program edited at random with builds that start from nothing.
+
 `--keep-going` (probe only) switches the body typer to total mode before the bodies phase: a construct it
 cannot type is recorded on its node with its reason, and typing goes on. After the bodies phase the tool prints
 the refusal table below: the body refusals, then the lowering column, one `table:` line per row. Lowering of the

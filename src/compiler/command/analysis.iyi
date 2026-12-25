@@ -16,10 +16,12 @@ import compiler/loader::{Loader, IyiPath}
 import compiler/mod/cache::{ModCache}
 import compiler/mod/modfile::{ModErrors}
 import compiler/lower/program::{TypedProgram}
-import compiler/macros/runner::{MacroRunBuild}
+import compiler/macros/runner::{MacroRunBuild, macro_cache_root}
+import compiler/native/code_cache::{CodeCache}
 import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/platform/target::{Target}
 import compiler/syntax/parser::{Parser}
+import std/digest::{SHA256}
 import std/file
 import std/process::{Process}
 
@@ -95,9 +97,22 @@ pub class Analysis
     config.artifact_dir = opts.use_iyimod
     config.prefers_source = opts.prefers_source
     config.quiet_paths = opts.exclude_warnings.empty? ? ["lib"] : opts.exclude_warnings
+    unless opts.no_codegen
+      config.code_cache = code_cache(opts, target)
+      config.compiler_stamp = BuildInputs.compiler || ""
+    end
     # A macro's `run` builds the program it names by asking this command to `build` it, with the same -D flags.
     config.macro_run = MacroRunBuild.cli(executable, opts.flags)
     Compiler.new(config, loader)
+  end
+
+  # The file the code of the program's functions is kept in: one for each program, target and kind of build, which a `run`, a
+  # `test` and a `build` of it share. Nil without a cache directory, and for a compiler nothing names.
+  private def self.code_cache(opts : CompilerOptions, target : Target) : String?
+    root = macro_cache_root
+    return nil if root.nil? || opts.filenames.empty? || BuildInputs.compiler.nil? || Program.env("IYI_DISABLE_CODE_CACHE") == "1"
+    kind = "#{File.expand_path(opts.filenames[0])}\n#{target}\n#{opts.optimization_mode}\n#{opts.debug}\n#{opts.flags.join("\n")}"
+    File.join(root, CodeCache::PREFIX + SHA256.hexdigest(kind))
   end
 
   # Where `--emit obj` writes: beside the program, and for a `run` under the source's name in the working directory.

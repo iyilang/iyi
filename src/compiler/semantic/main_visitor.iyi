@@ -16448,7 +16448,8 @@ pub class MainVisitor < TypeNodeHost
       if restriction.nil?
         return refuse(arg, "parameter '#{arg.name}' of Proc literal must have a type")
       end
-      written = unaliased_proc_type(restriction.as(ASTNode), lookup_under(restriction.as(ASTNode), @scope))
+      written = literal_written_type?(restriction.as(ASTNode))
+      return false if written.nil?
       return false unless proc_argument_allowed?(node, written)
       t = TypeQueries.virtual_type(written)
       set_type(restriction.as(ASTNode), t)
@@ -16458,9 +16459,10 @@ pub class MainVisitor < TypeNodeHost
       i = i + 1
     end
     if rt_node = def_node.return_type
-      return false unless proc_argument_allowed?(node, unaliased_proc_type(rt_node, lookup_under(rt_node, @scope)))
+      written = literal_written_type?(rt_node)
+      return false if written.nil? || !proc_argument_allowed?(node, written)
+      declared = TypeQueries.virtual_type(written)
     end
-    declared = proc_literal_return(def_node)
     body = def_node.body
     inner = sub_visitor(fun_vars).as(MainVisitor)
     # Hosted types the body with `@meta_vars.dup`: a captured local keeps its written type.
@@ -16470,6 +16472,8 @@ pub class MainVisitor < TypeNodeHost
         proc_declared[name] = routed
       end
     end
+    # A parameter is a variable of its own, whatever the one it hides was declared.
+    def_node.args.each { |arg| proc_declared.delete(arg.name) }
     inner.var_declared = proc_declared
     inner.reach_owner = @reach_owner
     # Unlike a fun body, the literal's body inherits its enclosing scope
@@ -16531,18 +16535,22 @@ pub class MainVisitor < TypeNodeHost
   # The declared return type of a Proc literal's def, or nil.
   # Hosted check_type_allowed_as_proc_argument: a proc takes and answers no type a variable cannot hold (a generic with no
   # arguments, `Object`).
+  # The type a proc literal's parameter or answer is written with; a `typeof` in it is typed where the literal stands.
+  def literal_written_type?(written : ASTNode) : Type?
+    return unaliased_proc_type(written, lookup_under(written, @scope)) unless TypeOfFinder.within?(written)
+    bracket_type_args(1)
+    written.accept(self)
+    bracket_type_args(-1)
+    child_type(written)
+  end
+
   def proc_argument_allowed?(node : ASTNode, type : Type) : Bool
+    type = type.as(VirtualType).base_type if type.is_a?(VirtualType)
     return true if type.is_a?(UnresolvedType) || TypeLookup.new(type_node_system(@program).instances).can_be_stored?(type)
     refuse(node, "can't use #{type.full_name} as a Proc argument type yet, use a more specific type")
     false
   end
 
-  def proc_literal_return(def_node : Def) : Type?
-    if rt_node = def_node.return_type
-      return TypeQueries.virtual_type(unaliased_proc_type(rt_node, lookup_under(rt_node, @scope)))
-    end
-    nil
-  end
 
   # The type a proc literal's parameter or return type names: an alias is the type it stands for (hosted resolves the
   # written type, which removes the alias), so `Proc(A, A)` is `Proc(Int32, Int32)` and the body returns into it.

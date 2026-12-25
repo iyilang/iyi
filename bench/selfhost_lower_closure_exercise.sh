@@ -610,7 +610,7 @@ recursive_estimate_check() {
 if recursive_estimate_check; then
   : > "$WORK/recursive-estimate.baseline"
   prove_mutation 'typing-stack recursion answers NoReturn' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    'return frame.estimating ? frame.estimate : nil' 'return @program.no_return_type' -- recursive_estimate_check || status=1
+    'return frame.estimate if frame.estimating' 'return @program.no_return_type' -- recursive_estimate_check || status=1
 else
   echo 'FAIL: recursive-call semantic baseline was not Int32'
   status=1

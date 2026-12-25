@@ -3239,7 +3239,18 @@
   hosted compiler does: the file's private defs before the program's, with a
   number literal cast if need be, and also where the class takes only some
   of an argument's types. One that goes to several functions of a file with a
-  `module` header is no longer refused.
+  `module` header is no longer refused, nor one of a name a file has a
+  private def of that takes only some of the argument's types.
+
+- **A def takes a module's value in the self-hosted compiler where an
+  abstract class includes the module.** `def weigh(thing : Cube)` was
+  refused a value typed as the module, though every value it can have is a
+  subclass the def takes.
+
+- **A recursion through a block with a free type builds in the self-hosted
+  compiler.** `synchronize { visit(child) }` in an untyped `visit`, with
+  `def synchronize(& : -> T) : T forall T`, stopped with "undefined constant
+  T".
 
 - **A macro in the self-hosted compiler compares types with type
   arguments.** `{% if T == Array(String) %}` was false for a `T` that is

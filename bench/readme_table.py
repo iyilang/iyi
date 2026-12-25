@@ -6,8 +6,9 @@
 Each NAME=COMPILER is the `iyi` of an unpacked archive, which finds its own library. The table's rows and what prints them:
 
   edit      Developer experience: one module of the 30 edited and rebuilt with artifacts, the same without them, the same
-            program as Crystal (`--crystal`, by the first compiler named) and as Go
-  full      BENCHMARKS.md, "The full build": `hello` and the generated pair, forced, against `go build`
+            program as Crystal (`--crystal`, by the first compiler named) and as Go; and the first build that writes artifacts
+  full      BENCHMARKS.md, "The full build": `hello` and the generated pair, each three ways: with an empty cache (Go then
+            compiles its own library too), as a program the compiler has not seen beside a warm cache, and with nothing changed
   hello     Performance and Efficiency: the front end alone (`--no-codegen`) on `hello`, the compiler's own start, the size of
             `puts "hello"` built with no flags and the time it runs, and the same program with Crystal's library
   run       Performance: bench/runtime.py's programs, release, each against Crystal's library built by the first compiler
@@ -40,6 +41,11 @@ from generate_project import write_project  # noqa: E402
 PAIR_TYPES = 300
 # As bench/incremental.py: a constant that changes each time, so that no rebuild finds the program as it was.
 CONSTANTS = [3, 4, 5, 6, 7, 8]
+EXE = ".exe" if os.name == "nt" else ""
+
+
+def load():
+    return f"load {os.getloadavg()[0]:.1f}" if hasattr(os, "getloadavg") else "load unknown"
 
 
 def machine():
@@ -58,7 +64,7 @@ class Bench:
         self.go = shutil.which("go") is not None
         self.figures = []
         # Crystal's library links libgc, which a machine may not have.
-        self.crystal = work / "h-crystal"
+        self.crystal = work / f"h-crystal{EXE}"
         source = work / "h.cr"
         source.write_text('puts "hello"\n')
         ran = subprocess.run([str(next(iter(compilers.values()))), "build", "--crystal", "-o", str(self.crystal), str(source)],
@@ -106,7 +112,7 @@ class Bench:
             sys.exit(f"{what}: not one program, they printed {printed}")
 
     def edit(self):
-        sides, sources, outputs = {}, {}, {}
+        sides, sources, outputs, firsts = {}, {}, {}, {}
 
         def loop(name, root, part, find, argv, cache, env=None):
             # A project of its own: another side's edit is not this one's.
@@ -133,7 +139,8 @@ class Bench:
         for name, iyi in self.compilers.items():
             artifacts = ["--emit-iyimod", "mods", "--use-iyimod", "mods"]
             root = project(name)[0]
-            self.call([iyi, "build", "--emit-iyimod", "mods", "-o", "out", "main.iyi"], root, self.work / f"c-{name}")
+            firsts[name] = lambda number, iyi=iyi, name=name, root=root: self.first(iyi, root, self.work / f"c-{name}")
+            firsts[name](0)
             sides[name] = loop(name, root, "parts/mod0.iyi", "edit_point = ", [iyi, "build", *artifacts, "-o", "out", "main.iyi"], self.work / f"c-{name}")
             root = project(name + "-source")[0]
             sources[name] = loop(name + ", from source", root, "parts/mod0.iyi", "edit_point = ", [iyi, "build", "-o", "out", "main.iyi"], self.work / f"cs-{name}")
@@ -148,28 +155,47 @@ class Bench:
         self.report("one module edited, rebuilt", self.rounds(sides))
         self.report("the same, every module from source", self.rounds(sources))
         self.same("the edit loop", {name: output() for name, output in outputs.items()})
+        self.report("the first build, artifacts written", self.rounds(firsts, 3))
+
+    def first(self, iyi, root, cache):
+        shutil.rmtree(cache, ignore_errors=True)
+        shutil.rmtree(root / "mods", ignore_errors=True)
+        return self.call([iyi, "build", "--emit-iyimod", "mods", "-o", "out", "main.iyi"], root, cache)
 
     def full(self):
         medium = self.work / "medium"
         medium.mkdir()
         generate_pair.write_pair(medium, PAIR_TYPES)
         pairs = {
-            "hello, everything compiled": (REPO / "samples/iyi/hello.iyi", REPO / "bench/build_speed/hello.go"),
-            "the generated pair, everything compiled": (medium / "medium.iyi", medium / "medium.go"),
+            "hello": (REPO / "samples/iyi/hello.iyi", REPO / "bench/build_speed/hello.go"),
+            "the pair": (medium / "medium.iyi", medium / "medium.go"),
         }
         for row, (source, other) in pairs.items():
-            sides = {name: (lambda number, iyi=iyi, name=name: self.call([iyi, "build", "--force", "-o", self.work / f"full-{name}", source], self.work, self.work / f"cf-{name}"))
-                     for name, iyi in self.compilers.items()}
-            if self.go:
-                def go(number):
+            def iyi_build(iyi, name, *flags, clean=False):
+                if clean:
+                    shutil.rmtree(self.work / f"cf-{name}", ignore_errors=True)
+                return self.call([iyi, "build", *flags, "-o", self.work / f"full-{name}{EXE}", source], self.work, self.work / f"cf-{name}")
+
+            def go_build(number=None, clean=False):
+                if clean:
+                    shutil.rmtree(self.work / "gocache", ignore_errors=True)
+                if number is not None:
                     # Go keeps the object of a file it has seen: a comment makes it a new one, and its library stays built.
-                    with open(self.work / "main.go", "w") as out:
-                        out.write(other.read_text() + f"\n// {number}\n")
-                    return self.call(["go", "build", "-o", self.work / "full-go", "main.go"], self.work, None, {"GOCACHE": str(self.work / "gocache"), "GOFLAGS": "-mod=mod"})
-                sides["go build"] = go
-                # What bench/build_speed.py times: the file is the one Go built last, so this is its link and nothing else.
-                sides["go build, unchanged"] = lambda number: self.call(["go", "build", "-o", self.work / "full-go", "main.go"], self.work, None, {"GOCACHE": str(self.work / "gocache"), "GOFLAGS": "-mod=mod"})
-            self.report(row, self.rounds(sides))
+                    (self.work / "main.go").write_text(other.read_text() + f"\n// {number}\n")
+                return self.call(["go", "build", "-o", self.work / f"full-go{EXE}", "main.go"], self.work, None, {"GOCACHE": str(self.work / "gocache"), "GOFLAGS": "-mod=mod"})
+
+            compilers = self.compilers.items()
+            empty = {name: (lambda number, iyi=iyi, name=name: iyi_build(iyi, name, "--force", clean=True)) for name, iyi in compilers}
+            fresh = {name: (lambda number, iyi=iyi, name=name: iyi_build(iyi, name, "--force")) for name, iyi in compilers}
+            same = {name: (lambda number, iyi=iyi, name=name: iyi_build(iyi, name)) for name, iyi in compilers}
+            if self.go:
+                empty["go build"] = lambda number: go_build(number, clean=True)
+                fresh["go build"] = go_build
+                # The case bench/build_speed.py calls warm: Go neither compiles nor links here (`go build -x`).
+                same["go build"] = lambda number: go_build()
+            self.report(f"{row}: the cache empty", self.rounds(empty, 3))
+            self.report(f"{row}: the program new, the cache warm", self.rounds(fresh))
+            self.report(f"{row}: nothing changed", self.rounds(same))
 
     def hello(self):
         sample = REPO / "samples/iyi/hello.iyi"
@@ -180,7 +206,7 @@ class Bench:
         source.write_text('module h\n\nputs "hello"\n')
         programs = {}
         for name, iyi in self.compilers.items():
-            programs[name] = self.work / f"h-{name}"
+            programs[name] = self.work / f"h-{name}{EXE}"
             self.call([iyi, "build", "-o", programs[name], source], self.work, self.work / f"ch-{name}")
         if self.crystal:
             programs["Crystal's library"] = self.crystal
@@ -208,7 +234,7 @@ class Bench:
                 programs["Crystal's library"] = (first, ["--crystal"])
             sides, printed = {}, {}
             for number, (name, (iyi, flags)) in enumerate(programs.items()):
-                program = self.work / f"{stem}-{number}"
+                program = self.work / f"{stem}-{number}{EXE}"
                 self.call([iyi, "build", *flags, "--release", "-o", program, source], self.work, self.work / f"cr-{number}")
 
                 def once(_, name=name, program=program):
@@ -245,7 +271,7 @@ def main():
         parser.error(f"--only takes {', '.join(rows)}")
 
     compilers = {}
-    print(f"machine: {machine()}; load {os.getloadavg()[0]:.1f}")
+    print(f"machine: {machine()}; {load()}")
     for given in options.compilers:
         name, _, path = given.partition("=")
         compiler = pathlib.Path(path).expanduser().resolve()
@@ -264,9 +290,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="iyi-readme-") as work:
         bench = Bench(compilers, options.runs, pathlib.Path(work))
         for row in chosen:
-            print(f"\n{row:46} {'':20} {'best':>9} {'median':>9}    load {os.getloadavg()[0]:.1f}")
+            print(f"\n{row:46} {'':20} {'best':>9} {'median':>9}    {load()}")
             getattr(bench, row)()
-    print(f"\nload at the end {os.getloadavg()[0]:.1f}")
+    print(f"\nat the end: {load()}")
     if options.json:
         with open(options.json, "w") as out:
             json.dump({"machine": machine(), "compilers": {name: str(path) for name, path in compilers.items()}, "figures": bench.figures}, out, indent=1)

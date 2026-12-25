@@ -265,13 +265,13 @@ pub class Compiler
       # Another run does not take back a type that grows without end.
       break if first && (ClosuredHints.endless?(first) || @probe_errors.any? { |said| ClosuredHints.endless?(said) })
       retyped = !first.nil? && first.as(String) == "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
-      if ClosuredHints.in_place_used? && ClosuredHints.certain? && !retyped && !LateInstances.discovering? && !LateInstances.unsettled?
+      if ClosuredHints.in_place_used? && ClosuredHints.certain? && !retyped && !LateInstances.typed_again? && !LateInstances.discovering? && !LateInstances.unsettled?
         # No body typed on the spot led to what is wrong.
         break
       elsif ClosuredHints.in_place_used? && !retyped
         # A body was typed again on the spot, and a typing from source may say something else.
         ClosuredHints.abandon_in_place
-        LateInstances.reset
+        LateInstances.restart
         @closured_runs = 0
         @late_runs = 0
         @late_first = nil
@@ -481,6 +481,7 @@ pub class Compiler
     CallCover.reset
     OwnerTables.reset
     ClosuredHints.forget_typed
+    LateInstances.forget_typed
     ErrorSites.reset
     Deprecated.reset
     MacroMethods.reset

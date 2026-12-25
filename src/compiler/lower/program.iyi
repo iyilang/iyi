@@ -186,8 +186,19 @@ pub def type_bodies(typed : TypedProgram) : Nil
     validate_aliases(typed.visitor, typed.prog, typed.prog, Set(UInt64).new)
   end
   typed.visitor.preseed_late_instances(LateInstances.seed) unless LateInstances.seed.empty?
+  # What the declarations typed (a `typeof` in a type) is typed once.
+  LateInstances.note_initializer if LateInstances.notes > 0
   typed.root.accept(typed.visitor)
-  # A call typed again here is any the program has, a probe's too.
+  end_typing(typed)
+  end_typing(typed) if typed.visitor.retype_late(typed.root)
+  # Neither a struct that holds itself nor an unsafe operation is cured by an instance made earlier.
+  LateInstances.begin_root
+  RecursiveStructChecker.new(typed.prog).run
+end
+
+# What is looked at when every body is typed: the calls that gained an arm, the types that nothing makes, and the calls and
+# tests an instance made later changes. A call typed again here is any the program has, a probe's too.
+def end_typing(typed : TypedProgram) : Nil
   LateInstances.join_roots
   typed.visitor.begin_late_root(true)
   typed.visitor.recalculate_subclass_calls
@@ -197,9 +208,6 @@ pub def type_bodies(typed : TypedProgram) : Nil
   if LateInstances.discovering? || LateInstances.deferred
     LateInstances.harvest(typed.prog, typed.visitor.refusals.map { |refusal| refusal.reason })
   end
-  # Neither a struct that holds itself nor an unsafe operation is cured by an instance made earlier.
-  LateInstances.begin_root
-  RecursiveStructChecker.new(typed.prog).run
 end
 
 # The unsafe check, where hosted runs it (main_visitor.cr 18-21): over the typed program, before

@@ -1,0 +1,178 @@
+# A store keeps values of the program's own types behind an abstract class, in a generic one: what reads it is typed before the
+# generic has an instance, and once more when it has. What was typed with it (blocks kept, procs, constants, a variable a proc
+# assigns) stays right, and the program is typed from source once.
+abstract class Held
+  abstract def fetch(type : V.class) : V? forall V
+  abstract def kind : String
+
+  def shown : String
+    kind + "!"
+  end
+end
+
+class Kept(T) < Held
+  def initialize(@value : T)
+  end
+
+  def fetch(type : V.class) : V? forall V
+    value = @value
+    value.is_a?(V) ? value : nil
+  end
+
+  def kind : String
+    T.to_s
+  end
+end
+
+class Session
+  getter name : String
+
+  def initialize(@name : String)
+  end
+end
+
+struct Point
+  getter x : Int32
+
+  def initialize(@x : Int32)
+  end
+end
+
+class Store
+  @items : Hash(String, Held | Int32 | Nil)
+
+  def initialize
+    @items = {} of String => Held | Int32 | Nil
+  end
+
+  def put(name : String, value : T) : Nil forall T
+    @items[name] = Kept(T).new(value)
+    nil
+  end
+
+  def get?(name : String, type : T.class) : T? forall T
+    item = @items[name]?
+    item.is_a?(Held) ? item.fetch(T) : (item.is_a?(T) ? item : nil)
+  end
+
+  # No type is written: what a caller reads changes with the instances.
+  def any(name : String, type : T.class) forall T
+    item = @items[name]?
+    item.is_a?(Held) ? item.fetch(T) : nil
+  end
+
+  def shown(name : String) : String
+    item = @items[name]?
+    item.is_a?(Held) ? item.shown : "-"
+  end
+end
+
+# A value made by a block, which is typed once: the constants and the variables below are read by code that is typed again.
+class Lock(T)
+  @value : T
+
+  def initialize(&block : -> T)
+    @value = block.call
+  end
+
+  def get(& : T -> U) : U forall U
+    yield @value
+  end
+end
+
+def built(& : Int32 -> Int32) : Int32
+  yield 4
+end
+
+class Site
+  @count : Int32 = built { |n| n * 2 }
+  @@shared : Int32 = built { |n| n * 3 }
+
+  def count : Int32
+    @count + @@shared
+  end
+end
+
+class Slot(T)
+  @size : Int32 = built { |n| n * 5 }
+
+  def size : Int32
+    @size
+  end
+end
+
+TABLE = Lock.new { {} of String => Session }
+BUILT = built { |n| n + 1 }
+
+def filled : Store
+  store = Store.new
+  store.put("point", Point.new(3))
+  store
+end
+
+# These hold such a call themselves, one behind the other.
+FULL  = filled
+POINT = FULL.get?("point", Point)
+AFTER = (point = POINT) ? point.x : 0
+
+class App
+  @routes : Array(Proc(Store, String))
+
+  def initialize
+    @routes = [] of Proc(Store, String)
+  end
+
+  def route(&block : Store -> String) : Nil
+    @routes << block
+  end
+
+  def run(store : Store) : Nil
+    @routes.each { |route| puts route.call(store) }
+  end
+end
+
+def told(store : Store) : String
+  if session = store.get?("user", Session)
+    "in #{session.name} #{typeof(session)}"
+  else
+    "none"
+  end
+end
+
+app = App.new
+app.route { |store| told(store) }
+app.route do |store|
+  TABLE.get { |table| table["ada"] = Session.new("ada") }
+  store.put("user", Session.new("ada"))
+  "put #{TABLE.get { |table| table.size }}"
+end
+app.route do |store|
+  session = store.any("user", Session)
+  session.nil? ? "none" : "still #{session.name} #{typeof(session)}"
+end
+app.route { |store| told(store) + " " + store.shown("user") }
+app.route { |store| store.get?("user", Point).nil? ? "no point" : "a point" }
+
+store = Store.new
+last = 1
+note = -> {
+  last = store.any("user", Session)
+  nil
+}
+puts typeof(last)
+app.run(store)
+note.call
+kept = last
+puts kept.is_a?(Session) ? kept.name : "nothing"
+puts AFTER, BUILT, Site.new.count, Slot(Session).new.size, POINT.nil?
+2.times do |i|
+  found = FULL.any("point", Point)
+  puts found ? found.x + i : -1
+end
+
+# A proc reads a variable that only the late instance gives a second type.
+seen = nil
+shown = -> { (one = seen) ? one.name : typeof(seen).to_s }
+puts shown.call
+seen = store.any("user", Session)
+puts shown.call, typeof(seen)

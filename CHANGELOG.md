@@ -9,6 +9,11 @@
   the variables its branches touched, and what a path, a type or a list of
   statements was asked before is kept. Programs of a few hundred lines gain
   little; the compiler's own source is typed in two thirds of the time.
+- **The self-hosted compiler types a program once where a generic class gets
+  its first object late.** A web app that keeps its own types in a request's
+  store (sessions, dependencies, `env.set`) was read, declared and typed
+  twice. The defs such an object changes are typed again on the spot, about
+  one in a hundred of the program's.
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).

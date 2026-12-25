@@ -134,8 +134,13 @@ pub class TypedInstance
   getter kept_by_type : Bool
   # The instance whose body it was first typed in, by its definition's object id, 0 for none.
   getter within : UInt64
+  # The value it was first typed in, where that is typed once in the program: a constant's object id, ONCE for what a type's
+  # body gives a variable, 0 for none.
+  getter once : UInt64
 
-  def initialize(@definition : Def, @self_type : Type?, @arg_types : Array(Type), @kept_by_type : Bool = true, @within : UInt64 = 0_u64)
+  ONCE = 1_u64
+
+  def initialize(@definition : Def, @self_type : Type?, @arg_types : Array(Type), @kept_by_type : Bool = true, @within : UInt64 = 0_u64, @once : UInt64 = 0_u64)
   end
 end
 
@@ -325,6 +330,10 @@ pub class InstanceTable
     @keys << key
     @instances << nil
     place
+  end
+
+  def size : Int32
+    @instances.size
   end
 
   def key_at(place : Int32) : String
@@ -950,6 +959,8 @@ pub class SpeculationLedger
   getter entries : Array(SpeculativeEntry) = [] of SpeculativeEntry
   getter dirty_keys : Hash(String, Bool) = Hash(String, Bool).new
   getter recursive_frames : Array(RecursiveFrame) = [] of RecursiveFrame
+  # The value being typed that is typed once (TypedInstance#once).
+  property once : UInt64 = 0_u64
   getter recursive_cache_writes : Array(Int32) = [] of Int32
   # While visit(Expressions) settles (MainVisitor#settle_depth > 0): each key's instances typed with a block, one per
   # entry of the block's flow, the latest last (MainVisitor#held_variant), and the TypedInstance of each clone typed
@@ -4784,11 +4795,22 @@ pub class MainVisitor < TypeNodeHost
     inner.current_type = owner
     inner.scope = owner.metaclass
     enter_file_scope(value)
-    value.accept(inner)
+    type_once(value, inner)
     @program.current_imports = saved_imports
     @program.current_import_defs = saved_import_defs
     keep_locals(value, inner)
     @program.pretyped_initializers[value.object_id] = true
+    nil
+  end
+
+  # Types *value*, which a type's body gives a variable, with *inner*: no typing of the program's own code types it again.
+  private def type_once(value : ASTNode, inner : MainVisitor) : Nil
+    late_notes = LateInstances.notes
+    around = @speculation.once
+    @speculation.once = TypedInstance::ONCE
+    value.accept(inner)
+    @speculation.once = around
+    LateInstances.note_initializer if LateInstances.notes > late_notes
     nil
   end
 
@@ -4874,7 +4896,9 @@ pub class MainVisitor < TypeNodeHost
       @scope = @current_type.metaclass
     end
     # The pre-pass (number_initializer_symbols) already typed it.
+    late_notes = LateInstances.notes
     value.accept(self) unless @program.pretyped_initializers.has_key?(value.object_id)
+    LateInstances.note_initializer if LateInstances.notes > late_notes
     @scope = old_scope
     nil
   end
@@ -4888,7 +4912,9 @@ pub class MainVisitor < TypeNodeHost
     @scope = owner.metaclass
     @vars = LocalTable.new
     @rebind_frames = [] of RebindFrame
+    late_notes = LateInstances.notes
     value.accept(self) unless @program.pretyped_initializers.has_key?(value.object_id)
+    LateInstances.note_initializer if LateInstances.notes > late_notes
     @scope = old_scope
     @vars = old_vars
     @rebind_frames = old_rebind_frames
@@ -5151,7 +5177,7 @@ pub class MainVisitor < TypeNodeHost
             end
             inner.initializer_type_vars = names
           end
-          value.accept(inner)
+          type_once(value, inner)
           keep_locals(value, inner)
         end
         ivar = if type.is_a?(GenericClassInstanceType)
@@ -6389,13 +6415,16 @@ pub class MainVisitor < TypeNodeHost
         late_notes = LateInstances.notes
         was_unsure = @speculation.unsure
         @speculation.unsure = false
+        around_once = @speculation.once
+        @speculation.once = c.object_id
         c.value.accept(inner)
+        @speculation.once = around_once
         keep_locals(c.value, inner)
         ClosuredHints.unsure_consts = true if @speculation.unsure
         @speculation.unsure = was_unsure
         inner.check_const_type(c)
         c.typing = false
-        LateInstances.keep_noted_const(c.object_id) if LateInstances.notes > late_notes
+        LateInstances.keep_noted_const(c) if LateInstances.notes > late_notes
         # Hosted main_visitor.cr:242: a constant joins the program's initializers when a read first types its value.
         unless c.initializer_typed
           c.initializer_typed = true
@@ -7788,6 +7817,101 @@ pub class MainVisitor < TypeNodeHost
   def no_value?(branch : ASTNode) : Bool
     type = type_of?(branch)
     type.nil? || type.is_a?(NoReturnType)
+  end
+
+  # The end of a run that met an instance made after a call that dispatches to it was typed (LateInstances): the defs whose
+  # typing met such a call are forgotten, with what was noted of them, and the program's own code and its definition probes
+  # are typed again. Every other instance is taken as it is typed, so this costs those defs and not the program, which
+  # would be compiled again from source. False where that is what has to happen: a probe that did not type, or a call met
+  # where no def is typed again for it.
+  def retype_late(root : ASTNode) : Bool
+    return false unless LateInstances.local? && ClosuredHints.in_place?
+    if collect = @probe_collect
+      return false unless collect.messages.empty? && collect.failed.empty?
+    end
+    walk = LateNodes.new(self)
+    root.accept(walk)
+    # A constant is typed again where the program first reads it.
+    consts = LateInstances.noted_consts
+    consts.each { |const| walk.forget(const.value) }
+    # An instance with a block is of the call that gives it, whose block is typed again with it, but for a call in a value that
+    # is not typed again.
+    stays = Set(UInt64).new
+    place = 0
+    while place < @def_instances.size
+      if made = @def_instances.at(place)
+        if made.alone && made.failed.nil? && !made.late_noted && !LateInstances.late_def?(made.definition)
+          stays.add(made.definition.object_id)
+        else
+          key = @def_instances.key_at(place)
+          @def_instances.delete(key)
+          @speculation.variants.delete(key)
+          @speculation.dirty_keys.delete(key)
+        end
+      end
+      place += 1
+    end
+    kept = 0
+    @typed_instances.each do |instance|
+      id = instance.definition.object_id
+      if stays.includes?(id) || stays.includes?(instance.within) || (instance.once != 0_u64 && !LateInstances.noted_const?(instance.once))
+        stays.add(id)
+        @typed_instances[kept] = instance
+        kept += 1
+      else
+        walk.forget(instance.definition.body)
+      end
+    end
+    @typed_instances.truncate(0, kept)
+    @leaf_calls = @leaf_calls.reject { |leaf| walk.met?(leaf.call) }
+    @subclass_call_sites = @subclass_call_sites.reject { |site| walk.met?(site.call) }
+    @late_narrowings = @late_narrowings.reject { |site| walk.met?(site.node) }
+    @pending_casts.values.each { |node| @pending_casts.delete(node.object_id) if walk.met?(node) }
+    @refusals.clear
+    @deferred_refusal = nil
+    @dead_refusal_nodes.clear
+    @dead_refusal_messages.clear
+    @speculation.recursive_seeds.clear
+    @vars = LocalTable.new
+    @untyped_locals.clear
+    @var_unions = LocalTable.new
+    @nil_candidates = Set(String).new
+    @nil_resets = Set(String).new
+    @var_declared.clear
+    @declared_log.clear
+    @misread_vars.clear
+    @type_filters = nil
+    @unreachable = false
+    @flow_dead = false
+    @closured_settle_from.clear
+    LateInstances.begin_again
+    ClosuredHints.note_in_place
+    root.accept(self)
+    consts.each do |const|
+      refuse(const.value, "not ported: the constant #{const.to_s} was read before the program was typed again, and is not now") if type_of?(const.value).nil?
+    end
+    true
+  end
+
+  # What was typed at *node* is forgotten: the program's own code is typed again at its nodes, and a block's parameter would
+  # join its type to the one it has, or a proc literal keep the type of its body.
+  def forget_typing(node : ASTNode) : Nil
+    @node_types.delete(node)
+    @untyped_reasons.delete(node)
+    @call_target_defs.delete(node) if node.is_a?(Call)
+    @call_dispatch_targets.delete(node)
+    @call_arguments.delete(node)
+    @call_receivers.delete(node)
+    @matched_call_args.delete(node)
+    @kept_free_bound.delete(node)
+    @lib_call_targets.delete(node)
+    @block_breaks.delete(node)
+    @block_owners.delete(node)
+    if node.is_a?(Block)
+      node.as(Block).fun_literal = nil
+      @speculation.captured.delete(node)
+    end
+    nil
   end
 
   # The end of the typing: a call left without a type for want of a concrete receiver, whose receiver has got one since (a
@@ -11791,6 +11915,7 @@ pub class MainVisitor < TypeNodeHost
     if (k = cache_key) && LateInstances.notes > late_notes && (made = @def_instances[k]?)
       made.late_noted = true
     end
+    LateInstances.note_def(target_def) if LateInstances.notes > late_notes
     met = @speculation.met
     lean = @speculation.lean
     grows = @speculation.grows
@@ -12836,7 +12961,7 @@ pub class MainVisitor < TypeNodeHost
       typed_instance = block ? @speculation.block_records[target_def]? : nil
       if typed_instance.nil?
         within = @speculation.recursive_frames.empty? ? 0_u64 : @speculation.recursive_frames.last.definition.object_id
-        made = TypedInstance.new(target_def, self_t, inst_args, block.nil? || !target_def.block_arg.nil?, within)
+        made = TypedInstance.new(target_def, self_t, inst_args, block.nil? || !target_def.block_arg.nil?, within, @speculation.once)
         @typed_instances << made unless retyping
         @speculation.block_records[target_def] = made if block && cache_key && @settle_depth > 0 && !retyping
         typed_instance = made
@@ -18688,6 +18813,62 @@ class ClosuredHintScan < Visitor
         @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, false)) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, true)) || @hints.assigns.has_key?(key) || @hints.pointers.has_key?(key)
       end
     end
+    true
+  end
+end
+
+# Forgets what was typed at every node of the program's own code, or of a def instance to be typed again, and remembers the
+# nodes (MainVisitor#retype_late).
+class LateNodes < Visitor
+  @met = Set(UInt64).new
+  # Whether what is walked is the program's own code, no def's body and no constant's value.
+  @written = true
+
+  def initialize(@visitor : MainVisitor)
+  end
+
+  def met?(node : ASTNode) : Bool
+    @met.includes?(node.object_id)
+  end
+
+  # Forgets a def's body or a constant's value.
+  def forget(tree : ASTNode) : Nil
+    @written = false
+    tree.accept(self)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if node.is_a?(FunDef)
+      if body = node.body
+        body.accept(self)
+      end
+      return false
+    end
+    return false if node.is_a?(Def) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)
+    # The value of a constant or a class variable is typed once, where the program first reads it, and what a type's body gives
+    # an instance variable for the first object made.
+    if !@written
+      # A body or a value goes whole.
+    elsif node.is_a?(Assign)
+      return false if node.target.is_a?(Path) || node.target.is_a?(ClassVar) || node.target.is_a?(InstanceVar)
+    elsif node.is_a?(TypeDeclaration)
+      return false if node.var.is_a?(ClassVar) || node.var.is_a?(InstanceVar)
+    end
+    @met.add(node.object_id)
+    if made = @visitor.expansions[node]?
+      made.accept(self)
+    end
+    if node.is_a?(ProcLiteral)
+      node.as(ProcLiteral).def.args.each { |arg| @visitor.forget_typing(arg) }
+      node.as(ProcLiteral).def.body.accept(self)
+    elsif node.is_a?(Call)
+      if written = node.as(Call).expanded
+        written.accept(self)
+      end
+    elsif node.is_a?(Block)
+      node.as(Block).args.each { |arg| @visitor.forget_typing(arg) }
+    end
+    @visitor.forget_typing(node)
     true
   end
 end

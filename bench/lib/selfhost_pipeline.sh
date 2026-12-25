@@ -8876,7 +8876,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     # visit_class_vars_initializers, before the main pass); the class-body visit reuses that type, so
     # without the pre-pass the initializer's first node has no type when the class variable is typed.
     prove_mutation "a pre-typed class-variable initializer of a unit module is never typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-      $'    value.accept(inner)\n    @program.current_imports = saved_imports' \
+      $'    type_once(value, inner)\n    @program.current_imports = saved_imports' \
       $'    @program.current_imports = saved_imports' -- imported_array_mutation_check \
       src/compiler/semantic/main_visitor.iyi '^BUG: node has no type: 262144_u64$' || status=1
   else

@@ -237,6 +237,11 @@ pub class ClosuredHints
     grew
   end
 
+  # Defs were typed again in this run for another reason (MainVisitor#retype_late), with the same guard.
+  def self.note_in_place : Nil
+    @@in_place_used = true
+  end
+
   # The next typings of the program start from source with no hints, and none is made on the spot.
   def self.abandon_in_place : Nil
     reset

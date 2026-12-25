@@ -1,6 +1,7 @@
 module compiler/semantic/late_instances
 
-import compiler/semantic/top_level::{GenericClassType, ClassType, NamedType, SemanticProgram, Type, UnionType}
+import compiler/syntax/ast::{Def, NodeMap}
+import compiler/semantic/top_level::{Const, GenericClassType, ClassType, NamedType, SemanticProgram, Type, UnionType}
 import compiler/types/types::{GenericClassInstanceType}
 
 # Hosted looks a call on a generic class (`o.is_a?(GB)` on a `Base+`, then `o.v`) up over the instances GB has when the
@@ -31,6 +32,7 @@ pub class LateInstances
   @@relevant = Set(String).new
   @@discovering = false
   @@harvest = [] of String
+  @@typed_again = [] of String
   @@missed = [] of String
   # What the run now typing has met (begin_run): the clock (SemanticProgram#type_clock) at its first call on each
   # generic class, by name; how many such calls it typed or took typed; that count where the root being typed (a
@@ -41,14 +43,20 @@ pub class LateInstances
   # The same count with each read of a local that may hold what such a call answered (read_late).
   @@flow = 0
   @@root_mark = 0
-  @@noted_consts = Set(UInt64).new
+  @@noted_consts = Hash(UInt64, Const).new
   @@deferred : String? = nil
   @@harvested = false
   @@late = false
+  # The def instances typed so far whose typing met such a call, by their node: the ones to type again when an instance is
+  # made too late for it (MainVisitor#retype_late).
+  @@late_defs = NodeMap(Bool).new
+  # Whether the value a type's body gives an instance variable holds such a call: it is typed once and by no def.
+  @@late_initializer = false
 
   # A compilation starts with nothing.
   def self.reset : Nil
     @@seed = [] of String
+    @@typed_again = [] of String
     @@relevant = Set(String).new
     @@discovering = false
     @@harvest = [] of String
@@ -62,10 +70,60 @@ pub class LateInstances
     @@notes = 0
     @@flow = 0
     @@root_mark = 0
-    @@noted_consts = Set(UInt64).new
+    @@noted_consts = Hash(UInt64, Const).new
     @@deferred = nil
     @@harvested = false
     @@late = false
+    @@late_defs = NodeMap(Bool).new
+    @@late_initializer = false
+    nil
+  end
+
+  # What is kept by the program's own nodes and constants would hold the typed program behind them.
+  def self.forget_typed : Nil
+    @@late_defs = NodeMap(Bool).new
+    @@noted_consts = Hash(UInt64, Const).new
+    nil
+  end
+
+  def self.note_initializer : Nil
+    @@late_initializer = true
+  end
+
+  # The body of *definition* was typed and such a call met in it, or in what it calls.
+  def self.note_def(definition : Def) : Nil
+    @@late_defs[definition] = true
+    nil
+  end
+
+  def self.late_def?(definition : Def) : Bool
+    @@late_defs.has_key?(definition)
+  end
+
+  # Whether what the run put off can be cured by typing again, in this run, the defs that met such a call: an instance was made
+  # after one (harvest), hosted's lookup misses none, and no instance variable's own value holds one.
+  def self.local? : Bool
+    !@@discovering && @@seed.empty? && !@@deferred.nil? && @@late && @@missed.empty? && !@@late_initializer
+  end
+
+  # What the run noted is noted again, by the defs typed again. The instances made so far are there for every call; their
+  # names are kept for a run from source, which is what follows when this one is refused (Compiler#compile).
+  def self.begin_again : Nil
+    @@typed_again = @@harvest
+    @@harvest = [] of String
+    begin_run
+  end
+
+  # Whether the run typed defs again (begin_again): what it refuses then is no answer.
+  def self.typed_again? : Bool
+    !@@typed_again.empty?
+  end
+
+  # A run from source follows one whose defs were typed again (begin_again), with the instances that one found made first.
+  def self.restart : Nil
+    seed = @@typed_again
+    reset
+    @@seed = seed
     nil
   end
 
@@ -120,14 +178,23 @@ pub class LateInstances
     nil
   end
 
-  def self.keep_noted_const(id : UInt64) : Nil
-    @@noted_consts.add(id)
+  def self.keep_noted_const(const : Const) : Nil
+    @@noted_consts[const.object_id] = const
     nil
+  end
+
+  # The constants whose value holds such a call.
+  def self.noted_consts : Array(Const)
+    @@noted_consts.values
+  end
+
+  def self.noted_const?(id : UInt64) : Bool
+    @@noted_consts.has_key?(id)
   end
 
   # Typing took a constant typed before.
   def self.take_const(id : UInt64) : Nil
-    take_noted if !@@noted_consts.empty? && @@noted_consts.includes?(id)
+    take_noted if !@@noted_consts.empty? && @@noted_consts.has_key?(id)
     nil
   end
 

@@ -36,12 +36,14 @@ import compiler/lsp/server::{LspServer}
 import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/semantic/top_level::{LinkAnnotationRecord}
-import compiler/macros/runner::{macro_cache_root}
+import compiler/macros/runner::{macro_cache_root, MacroRunner}
 import compiler/mod/reach::{ModReach}
 import compiler/platform/cpu_features::{CpuFeatures}
 import compiler/platform/linker::{LinkAnnotation, Linker}
 import compiler/platform/target::{Target}
+import compiler/native/code_cache::{CodeCache}
 import compiler/native/driver::{native_program_targets, native_target?}
+import std/digest::{SHA256}
 import std/random::{Random}
 import std/process::{ChildProcess, Process, ProcessError, ProcessStatus}
 import std/file
@@ -404,9 +406,15 @@ pub class CommandExecutor
       name = name[0, name.bytesize - 4] if name.ends_with?(".exe")
     {% end %}
     # In the cache, as hosted: a temporary directory may be missing, or be one no program may be started from.
-    temp = File.join(macro_cache_root || Dir.tempdir, "iyi-run-#{name}-#{Process.pid}#{suffix}")
+    cache_root = macro_cache_root
+    temp = File.join(cache_root || Dir.tempdir, "iyi-run-#{name}-#{Process.pid}#{suffix}")
     if File.exists?(temp) || File.symlink?(temp)
       return fail("temporary output already exists: #{temp}")
+    end
+    if cache_root && keeps_runs?(opts)
+      if ended = run_kept(opts, config_path, cache_root, name, temp)
+        return ended
+      end
     end
     defer remove_temporary(temp)
     compiler = Analysis.compiler(opts, temp, config_path)
@@ -417,21 +425,88 @@ pub class CommandExecutor
       remove_temporary(temp)
       return status
     end
+    execute(opts, temp, true, compiler.unsafe_modules)
+  end
+
+  # How the name of a program `iyi run` keeps begins in the cache directory.
+  RAN = "ran-"
+
+  # Whether the program of this command is kept for the next one. Windows replaces no program that is running, and one a macro
+  # asks for says what its build read as it is built.
+  private def self.keeps_runs?(opts : CompilerOptions) : Bool
+    {% if flag?(:win32) %}
+      false
+    {% else %}
+      opts.stdin_filename.nil? && !opts.emit_iyimod && Program.env("IYI_DISABLE_BUILD_RECORD") != "1" && Program.env(MacroRunner::RUN_REQUIRES).nil?
+    {% end %}
+  end
+
+  # `iyi run` of a program that is kept in the cache at *root* until something it was built from changes, under the rules of
+  # `iyi build` (BuildInputs), one for each command line and directory. A program whose build has something to say, or whose end
+  # is told with the names of its unsafe modules, is not: it is run from *temp*, as it was built. Nil when the cache
+  # cannot be used.
+  private def self.run_kept(opts : CompilerOptions, config_path : String?, root : String, name : String, temp : String) : Int32?
+    Dir.mkdir_p(root)
+    # The program's own arguments build nothing.
+    asked = Program.args[0, Program.args.size - opts.arguments.size]
+    asked.pop if asked.last? == "--"
+    place = SHA256.hexdigest(([Dir.current] + asked).map { |part| BuildInputs.field(part) }.join)[0, 16]
+    kept = File.join(root, "#{RAN}#{place}-#{name}")
+    inputs = BuildInputs.new(kept, root, false, asked)
+    lock = File.open?(inputs.lock_path, "a+")
+    return nil if lock.is_a?(Std::File::IOError)
+    handle = lock.as(Std::File::FileIO)
+    defer handle.close
+    return nil if handle.flock_exclusive.is_a?(Cancelled)
+    StageClock.watch(opts.stats, opts.progress)
+    StageClock.start("Up-to-date check")
+    stale = opts.force ? "--force" : inputs.stale_reason
+    StageClock.finish
+    if stale.nil?
+      check_note(opts, inputs.unchanged_note("built from"))
+      File.touch?(kept, Time.utc.to_unix)
+      return execute(opts, kept, false, "", handle)
+    end
+    check_note(opts, "building: #{stale}")
+    return nil unless inputs.forget
+    BuildInputs.current = inputs
+    unsupported(opts)
+    compiler = Analysis.compiler(opts, kept, config_path)
+    status = compiler.is_a?(String) ? fail(compiler) : build_program(compiler, opts, kept)
+    BuildInputs.current = nil
+    StageClock.clear
+    unless status == 0
+      remove_temporary(kept)
+      return status
+    end
+    unsafe_modules = compiler.is_a?(String) ? "" : compiler.unsafe_modules
+    if unsafe_modules.empty? && SpawnNotes.all.empty? && PortWarnings.frames.empty? && inputs.record(kept).nil?
+      CodeCache.trim(root, File.basename(kept), CodeCache::LIMIT, RAN)
+      return execute(opts, kept, false, "", handle)
+    end
+    File.rename(kept, temp)
+    File.rename("#{kept}.dwarf", "#{temp}.dwarf") if File.exists?("#{kept}.dwarf")
+    execute(opts, temp, true, unsafe_modules, handle)
+  end
+
+  # Runs the program at *path* and answers how it ended. *temporary*: it is removed then. *lock* is let go as soon as it runs.
+  private def self.execute(opts : CompilerOptions, path : String, temporary : Bool, unsafe_modules : String, lock : Std::File::FileIO? = nil) : Int32
     STDOUT.flush
     STDERR.flush
     StageClock.start("Execute")
     began = Time.monotonic
     Endings.share
-    child = Process.spawn(temp, opts.arguments)
+    child = Process.spawn(path, opts.arguments)
+    lock.flock_unlock if lock
     ended = child.is_a?(ChildProcess) ? Endings.of(child) : nil
     took = Time.monotonic - began
-    remove_temporary(temp)
+    remove_temporary(path) if temporary
     StageClock.finish
     puts "Execute: #{took}" if opts.time && !opts.stats
     return fail(child.message) if child.is_a?(ProcessError)
     if ended
       return ended.exit_code if application_code?(ended)
-      sentence = TestRunner.death_sentence(ended, compiler.unsafe_modules)
+      sentence = TestRunner.death_sentence(ended, unsafe_modules)
       return ended.exit_code if sentence.nil?
       STDERR.puts "#{CommandDriver.program_name}: #{sentence}"
       return 1

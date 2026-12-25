@@ -60,7 +60,8 @@ What the up-to-date check goes by (`compiler/command/build_inputs.iyi`) is each 
 own that nothing but the parser read, its code: the lexer notes where the comments begin, the record holds their lines and
 columns and a digest of the text without their words (`SourceCode`), and a file with other words there is the same program.
 The environment counts but for what a shell or a terminal says of itself (`SESSION`), unless a macro asked for it.
-`bench/up_to_date_typed.sh` holds the check, and `bench/selfhost_parse_ahead_exercise.sh` that no tree depends on a comment.
+`iyi run` keeps its program in the cache under the same rules (`ran-…`, one for each directory and command line without the
+program's own arguments). `bench/up_to_date_typed.sh` holds the check, and `bench/selfhost_parse_ahead_exercise.sh` that no tree depends on a comment.
 
 `--keep-going` (probe only) switches the body typer to total mode before the bodies phase: a construct it
 cannot type is recorded on its node with its reason, and typing goes on. After the bodies phase the tool prints

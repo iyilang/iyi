@@ -801,12 +801,13 @@ pub class CodeCache
   end
 
   # Deletes the least lately used packs over *limit*, but not the one just written, and what a build that was killed left.
-  def self.trim(dir : String, newest : String, limit : Int64 = LIMIT) : Nil
+  # *prefix*: of the files of another kind that a cache holds by the same rule.
+  def self.trim(dir : String, newest : String, limit : Int64 = LIMIT, prefix : String = PREFIX) : Nil
     now = Time.utc.to_unix
     packs = [] of {Int64, String, Int64}
     total = 0_i64
     Dir.children(dir).each do |name|
-      next unless name.starts_with?(PREFIX)
+      next unless name.starts_with?(prefix)
       path = File.join(dir, name)
       info = File.info?(path)
       next unless info && info.file?

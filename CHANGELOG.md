@@ -41,6 +41,14 @@
   window builds nothing again either: what a shell and a terminal say of
   themselves in the environment counts where a macro asks for it.
 
+- **`iyi run` in the self-hosted compiler builds a program once.** The next
+  run of it with the same options starts the program it built, 12 ms after
+  the command for hello world, until something it was built from changes;
+  the program's own arguments build nothing. A program whose build warns, or
+  that has unsafe modules of its own, is built each time as before, and so
+  is every one on Windows, where a program that runs cannot be replaced. The
+  programs take 256 MiB of the cache directory at the most.
+
 - **The self-hosted compiler's Windows link knows C's library and the
   Win32 functions programs declare.** A lib of a program's own that
   declares `strlen`, `qsort`, `atoi`, `GetTickCount64` or `FreeConsole`

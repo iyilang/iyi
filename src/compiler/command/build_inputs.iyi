@@ -129,15 +129,15 @@ pub class BuildInputs
   getter checked : Int32 = 0
   getter recommented : Int32 = 0
 
-  # *verdict*: what is recorded is that the program *output* names passed, not a file.
-  def initialize(output : String, cache_root : String, @verdict : Bool = false)
+  # *verdict*: what is recorded is that the program *output* names passed, not a file. *arguments*: the command line.
+  def initialize(output : String, cache_root : String, @verdict : Bool = false, arguments : Array(String) = Program.args)
     @files = Hash(String, String).new
     @directories = Hash(String, String).new
     @output = BuildInputs.path(output)
     @output_digest = nil
     @compiler = BuildInputs.compiler
     @cacheable = !@compiler.nil?
-    @arguments = BuildInputs.settled(Program.args).map { |arg| BuildInputs.hex(arg) }.join(" ")
+    @arguments = BuildInputs.settled(arguments).map { |arg| BuildInputs.hex(arg) }.join(" ")
     @record = File.join(cache_root, "#{@verdict ? CHECKED : RECORD}#{SHA256.hexdigest(File.expand_path(output))}")
   end
 

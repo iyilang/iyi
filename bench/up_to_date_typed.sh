@@ -234,6 +234,63 @@ if [ -s "$WORK/noted.1" ] && cmp -s "$WORK/noted.1" "$WORK/noted.2"; then
 else
   echo 'FAIL: the second check of a program with a warning does not give it'; cat "$WORK/noted.1" "$WORK/noted.2"; exit 1
 fi
+# `iyi run` keeps the program as a build does, for each command line. Its own arguments build nothing. Windows replaces no
+# program that runs, so there each run builds.
+if [ -z "$EXE" ]; then
+  cat > told.iyi <<'EOF'
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  argc &+ 10 # as many as it was given
+end
+EOF
+  ran() { # ran STATUS WORDS built|kept ARG...: the run ends with STATUS and says whether it built
+    local want=$1 words=$2 how=$3 rc=0
+    shift 3
+    "$STAGE1" run --stats --prelude=empty told.iyi "$@" >"$WORK/ran.log" 2>&1 || rc=$?
+    [ "$rc" -eq "$want" ] || { echo "FAIL: $words ended with $rc, not $want"; cat "$WORK/ran.log"; exit 1; }
+    case "$(grep -c '^Link:' "$WORK/ran.log")$how" in
+      1built|0kept) echo "PASS: $words, $how" ;;
+      *) echo "FAIL: $words is not $how"; cat "$WORK/ran.log"; exit 1 ;;
+    esac
+  }
+  ran 11 run-first built
+  ran 11 run-again kept
+  ran 13 run-with-arguments kept -- one two
+  sed 's/as many as/how many/' told.iyi >"$WORK/told.new" && cp "$WORK/told.new" told.iyi
+  ran 11 run-comment-reworded kept
+  sed 's/&+ 10/\&+ 20/' told.iyi >"$WORK/told.new" && cp "$WORK/told.new" told.iyi
+  ran 21 run-edited built
+  for file in "$NATIVE_CACHE"/ran-*-told; do printf x >> "$file"; done
+  ran 21 run-damaged built
+  "$STAGE1" run --prelude=empty -D spare told.iyi >/dev/null 2>&1 || true
+  ran 21 run-beside-another-command-line kept
+  "$STAGE1" run --prelude=empty noted.iyi >"$WORK/noted.1" 2>&1 || true
+  "$STAGE1" run --prelude=empty noted.iyi >"$WORK/noted.2" 2>&1 || true
+  if [ -s "$WORK/noted.1" ] && cmp -s "$WORK/noted.1" "$WORK/noted.2" && ! ls "$NATIVE_CACHE"/ran-*-noted "$NATIVE_CACHE"/iyi-run-* >/dev/null 2>&1; then
+    echo 'PASS: a run with a warning gives it each time and leaves no program'
+  else
+    echo 'FAIL: a run with a warning'; cat "$WORK/noted.1" "$WORK/noted.2"; ls "$NATIVE_CACHE"; exit 1
+  fi
+  printf '\n' >> told.iyi
+  for turn in 1 2 3 4; do
+    ( rc=0; "$STAGE1" run --prelude=empty told.iyi || rc=$?; echo "$rc" > "$WORK/at-once.$turn" ) &
+  done
+  wait
+  [ "$(cat "$WORK"/at-once.*)" = "$(printf '21\n21\n21\n21')" ] || { echo 'FAIL: four runs at once'; cat "$WORK"/at-once.*; exit 1; }
+  echo 'PASS: four runs at once'
+  # A program that goes on holds nobody up: the lock is let go once it runs.
+  printf 'sleep 20000 if Program.args.size == 1\nputs Program.args.size\n' > waits.iyi
+  "$STAGE1" run waits.iyi >"$WORK/waits" 2>&1 || { cat "$WORK/waits"; exit 1; }
+  "$STAGE1" run waits.iyi -- on >"$WORK/waits.on" 2>&1 &
+  going=$!
+  sleep 1
+  began=$SECONDS
+  "$STAGE1" run waits.iyi >"$WORK/waits" 2>&1 || { cat "$WORK/waits"; exit 1; }
+  took=$((SECONDS - began))
+  kill "$going" 2>/dev/null || true
+  wait "$going" 2>/dev/null || true
+  [ "$took" -lt 15 ] && [ "$(cat "$WORK/waits")" = 0 ] || { echo "FAIL: a run waited $took s for the one before it"; cat "$WORK/waits"; exit 1; }
+  echo 'PASS: a program that goes on holds no other run up'
+fi
 cat > race.iyi <<'EOF'
 fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
   {% if flag?(:race_a) %} 1 {% else %} 2 {% end %}

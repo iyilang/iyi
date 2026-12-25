@@ -582,7 +582,7 @@ pub class ArgRestriction
         return ArgRestriction.bind_free_name(ts, names[0], arg_type, bound)
       end
     end
-    if node.is_a?(Generic) && (union = ArgRestriction.written_union?(node.as(Generic))) && FreeBindings.mentions?(node, free)
+    if node.is_a?(Generic) && (union = ArgRestriction.written_union?(node.as(Generic)))
       return ArgRestriction.restrict_written_union(ts, scope, union, arg_type, owner, free, bound, self_type)
     end
     if node.is_a?(Union) && FreeBindings.mentions?(node, free)
@@ -1597,7 +1597,14 @@ pub class FreeBindings
         taken = true if FreeBindings.writes?(alternative, arg_type, ts, scope)
         next
       end
-      if alternative.is_a?(Generic) && ArgRestriction.written_union?(alternative).nil?
+      if system = ts
+        # As it is matched, so one that does not fit leaves its names to the others (`{Int64, V} | V` given `{1, 2}`).
+        if ArgRestriction.restrict_argument(system, scope || system.program, alternative, arg_type, owner, all_free, bound, self_type).type
+          taken = true
+        else
+          conflict = true
+        end
+      elsif alternative.is_a?(Generic) && ArgRestriction.written_union?(alternative).nil?
         # By the same walk as a single argument (`Named(T)?` takes T from a Kid that includes Named(Int32)).
         if FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)
           taken = true

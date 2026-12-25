@@ -13896,6 +13896,12 @@ pub class MainVisitor < TypeNodeHost
       named_types = [] of NamedArgumentType
     end
     ts = type_node_system(@program)
+    # A recursive alias's argument binds the union it stands for, as it matched (hosted AliasType#restrict).
+    splat = CallMatch.splat_restriction_of(definition, definition.splat_index).is_a?(Splat) ? definition.splat_index : nil
+    if plain = CallMatch.unaliased(ts, CallSignature.new(definition.name, arg_types, named_types, !node.block.nil?), definition, splat)
+      arg_types = plain.arg_types
+      named_types = plain.named_args
+    end
     bound = FreeBindings.of_def(definition, arg_types, ts, generic.as(GenericClassType).type_vars, named_types, owner)
     if bound.nil? && match
       named_types = match.named_arg_types if named_types

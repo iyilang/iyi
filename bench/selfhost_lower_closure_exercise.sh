@@ -463,7 +463,7 @@ prove_mutation "a captured block's locals are not stored as their union" "$REPO/
   '                nil' -- check_later_refusal closure_local_unions '^lower: visit\(assign Bool to Int32 ' || status=1
 prove_mutation "a closure's slot for a local a read found unassigned keeps the assigned type" "$REPO/src/compiler/semantic/closures.iyi" \
   '          if held.size > binding.assigned_types.size' \
-  '          if false' -- check_later_refusal closure_local_unions '^lower: visit\(downcast Int32 to \(Int32 \| Nil\) ' || status=1
+  '          if false' -- check_self_ir_mutant closure_local_unions 33 || status=1
 prove_mutation "a proc literal's nilable locals are not reset" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @def_nil_resets[def_node] = inner.nil_resets
 ' '' -- check_self_ir_mutant closure_local_unions 33 || status=1

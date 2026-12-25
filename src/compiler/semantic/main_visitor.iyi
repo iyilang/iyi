@@ -9677,14 +9677,16 @@ pub class MainVisitor < TypeNodeHost
     found = Matches.new([] of Match, false)
     if !literal_pass && (file_level = private_level)
       found = lookup_arm_levels([file_level.as(Type)] of Type, @program, name, args, call_node, walk, signature)
-      return found if found.error || found.cover_all? || (!converting && !found.empty?)
+      return found if found.error || found.cover_all?
     end
+    # Private defs that take some of the arguments' types only are as good as none where the program has the name too (hosted
+    # Matches#empty? of a lookup that failed).
     program_asked = private_level.nil? || !levels.empty?
     beyond_class = false
-    program_asked = false unless found.empty?
     if program_asked && !literal_pass
-      found = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
-      return found if found.error || found.cover_all?
+      shared = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
+      return shared if shared.error || shared.cover_all?
+      found = shared if found.empty? || !shared.empty?
       # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the class,
       # called with three arguments), or not all of the arguments' types, so a receiverless call asks the lexical scopes, the
       # imports and the file's private defs next.
@@ -9701,8 +9703,9 @@ pub class MainVisitor < TypeNodeHost
     if file_level = private_level
       widened = lookup_arm_levels([file_level.as(Type)] of Type, @program, name, args, call_node, walk, signature)
     end
-    if program_asked && widened.error.nil? && widened.matches.empty?
-      widened = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
+    if program_asked && widened.error.nil? && !widened.cover_all?
+      shared = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
+      widened = shared if shared.error || widened.empty? || !shared.empty?
     end
     signature.autocast_nodes = nil
     signature.named_autocast_nodes = nil

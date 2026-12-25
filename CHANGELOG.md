@@ -3211,7 +3211,8 @@
   hosted compiler does: the file's private defs before the program's, with a
   number literal cast if need be, and also where the class takes only some
   of an argument's types. One that goes to several functions of a file with a
-  `module` header is no longer refused.
+  `module` header is no longer refused, nor one of a name a file has a
+  private def of that takes only some of the argument's types.
 
 - **The self-hosted compiler no longer refuses some spawns below a recursion.**
   A def with a default argument that is called with it and without it in one

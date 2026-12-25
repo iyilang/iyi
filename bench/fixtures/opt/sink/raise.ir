@@ -56,3 +56,25 @@ bad:
   call void (i32, i32) @tell(i32 %i, i32 %told)
   unreachable
 }
+
+; An index that does not fit may count from the end: the size is read again there.
+define external i32 @from_the_end(ptr %a, i32 %i) {
+entry:
+  %size = load i32, ptr %a, align 4
+  %w = sext i32 %i to i64
+  %count = sext i32 %size to i64
+  %in = icmp ult i64 %w, %count
+  br i1 %in, label %fine, label %else
+else:
+  %back = add i32 %i, %size
+  %negative = icmp slt i32 %i, 0
+  %which = select i1 %negative, i32 %back, i32 %i
+  %still = icmp ult i32 %which, %size
+  br i1 %still, label %fine, label %bad
+fine:
+  %at = phi i32 [ %i, label %entry ], [ %which, label %else ]
+  ret i32 %at
+bad:
+  call void (i32, i32) @tell(i32 %i, i32 %size)
+  unreachable
+}

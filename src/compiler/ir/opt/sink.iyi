@@ -1,7 +1,7 @@
 module compiler/ir/opt/sink
 
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux}
+import compiler/ir/inst::{Op, Inst, Block, IntPredicate, IntrinsicAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -24,9 +24,9 @@ import compiler/ir/opt/edit::{new_inst}
 # itself, and no register holds it. Nothing between the first reading and the branch may write.
 class Sink
   def initialize(@mod : Module, @fn : Function)
-    @cfg = Cfg.new(@fn)
-    @dom = DomTree.new(@cfg)
-    @uses = DefUse.new(@fn)
+    @cfg = KeptTables.cfg(@fn)
+    @dom = KeptTables.dom(@fn)
+    @uses = KeptTables.uses(@fn)
     @homes = ValueInts.new
     @changed = false
     # The way looked at: the block it leaves, the block it leads to, and the one on it when that is entered from elsewhere too.
@@ -53,14 +53,19 @@ class Sink
     end
   end
 
-  # The way of a branch that ends the program, or that the program says is not the one, or -1.
+  # The way of a branch that ends the program, or that the program says is not the one, or behind which an index has turned out not to fit
+  # (it raises, or counts from the end), or -1.
   def seldom_way(term : Inst) : Int32
     return -1 unless term.op == Op::CondBr && term.targets[0] != term.targets[1]
     first = raises?(term.targets[0])
     second = raises?(term.targets[1])
     return first ? 0 : 1 if first != second
     hint = term.args[0]
-    return -1 unless !first && hint.is_a?(Inst) && hint.as(Inst).op == Op::Intrinsic && hint.as(Inst).aux.is_a?(IntrinsicAux)
+    return -1 unless !first && hint.is_a?(Inst)
+    if hint.as(Inst).op == Op::ICmp
+      return hint.as(Inst).aux_int == IntPredicate::ULT.value.to_i64 ? 1 : -1
+    end
+    return -1 unless hint.as(Inst).op == Op::Intrinsic && hint.as(Inst).aux.is_a?(IntrinsicAux)
     return -1 unless hint.as(Inst).aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
     int_value(hint.as(Inst).args[1]) == 0_i64 ? 0 : 1
   end

@@ -120,7 +120,7 @@ class Pack
   end
 
   def try_loop(header : Block, h : Int32) : Nil
-    return unless header.preds.size == 2 && header.insts[0].op == Op::Phi
+    return unless pack_head?(header)
     term = header.terminator
     return unless term.op == Op::CondBr && term.loop_mark == 0 && term.targets[0] != term.targets[1] && !header.no_vectorize && header.loop_id == 0
     k = header.preds[0].terminated? && header.preds[0].terminator.op == Op::Br && term.targets.includes?(header.preds[0]) ? 0 : 1
@@ -568,11 +568,18 @@ class Pack
   end
 end
 
+# Whether a block may be the head of a loop with one other block.
+def pack_head?(block : Block) : Bool
+  return false unless block.preds.size == 2 && block.insts[0].op == Op::Phi && block.terminator.op == Op::CondBr
+  block.preds.any? { |pred| pred.terminated? && pred.terminator.op == Op::Br && pred.preds.size == 1 && pred.preds[0] == block && pred.insts.size <= BODY_MOST }
+end
+
 pub def run_pack(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || fn.blocks.size < 3
   arch = mod.target.architecture
   x86 = arch == "x86_64"
   return false unless x86 || arch == "aarch64"
+  return false unless fn.blocks.any? { |block| pack_head?(block) }
   pack = Pack.new(mod, fn, x86)
   pack.run
   return false unless pack.changed?

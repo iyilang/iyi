@@ -7676,7 +7676,7 @@ mutate_compiler_source "self in a def of the program is an error" \
   -- check_port_fn typing_port alias_overloads
 mutate_compiler_source "a loop inside a loop keeps a type it does not write" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  ' if scan.as(DeclaredWrites).macros || scan.as(DeclaredWrites).written?(name)' \
+  ' if scan.macros || scan.all || scan.written?(name)' \
   '' \
   -- check_port_fn typing_port loop_entries
 mutate_compiler_source "a metaclass restriction compares the metaclasses" \
@@ -7729,6 +7729,21 @@ mutate_compiler_source "a class is stricter than a generic of _" \
   ' || writes_underscore?(second)' \
   '' \
   -- check_port_fn typing_port module_generics
+mutate_compiler_source "a break of the loop binds nothing to itself" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @all = true if @blocks == 0 && (@own.is_a?(While) || @own.is_a?(Until))' \
+  '      nil' \
+  -- check_port_fn typing_port loop_entries
+mutate_compiler_source "a loop inside a loop leaves the variables the same" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @all = true unless node.object_id == @own.object_id' \
+  '      nil' \
+  -- check_port_fn typing_port loop_entries
+mutate_compiler_source "an if with a branch that ends leaves the variable it tests the same" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'  private def ends?(branch : ASTNode) : Bool\n    @visitor.type_of?(branch).is_a?(NoReturnType)' \
+  $'  private def ends?(branch : ASTNode) : Bool\n    false' \
+  -- check_port_fn typing_port loop_entries
 mutate_compiler_source "a super looks for an initialize in the superclass's modules" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents' \

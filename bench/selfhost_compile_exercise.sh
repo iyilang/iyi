@@ -1342,8 +1342,9 @@ free_union_virtual_port() {
 # leaves no type, a number a trait takes, what a macro reads of a union, the procs of a def nobody calls, what `@def` names in
 # a proc, the type parameters a local variable and a proc write, what a task's block names without reading it, a captured
 # local in a branch whose test leaves it no type, two defs written alike, the metaclass of a union as a restriction, overloads
-# that write an alias of a proc type or a free variable in a union, and what a loop inside a loop starts with.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches"
+# that write an alias of a proc type or a free variable in a union, what a loop inside a loop
+# starts with, and a value held as a module where a generic is written.
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -7710,6 +7711,26 @@ mutate_compiler_source "a module is taken in part by an alias of a union" \
   '    if written.is_a?(Path) && ArgRestriction.holds_module?(arg)' \
   '    if false' \
   -- check_port_fn typing_port alias_overloads
+mutate_compiler_source "a module meets a generic by its own parents only" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    return RestrictResult.no_match if arg_type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(arg_type)\n' \
+  $'    return RestrictResult.no_match\n' \
+  -- check_port_fn typing_port module_generics
+mutate_compiler_source "a module binds no free variable of a generic" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    return false if type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(type)\n' \
+  $'    return false\n' \
+  -- check_port_fn typing_port module_generics
+mutate_compiler_source "an instance of a generic module is one of a class that includes it" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      unless arg.is_a?(GenericModuleInstanceType) || ArgRestriction' \
+  '      unless ArgRestriction' \
+  -- check_port_fn typing_port module_generics
+mutate_compiler_source "a class is stricter than a generic of _" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' || writes_underscore?(second)' \
+  '' \
+  -- check_port_fn typing_port module_generics
 mutate_compiler_source "a super looks for an initialize in the superclass's modules" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents' \

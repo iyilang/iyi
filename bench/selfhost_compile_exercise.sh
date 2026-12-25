@@ -612,8 +612,12 @@ FR_DIR="$REPO/bench/fixtures/compile_finished_require"
 prelude_shipped() {
   local tag=$1 cwd=$2 entry=$3 rc=0
   rm -f "$WORK/cr_$tag$EXE"
-  (cd "$cwd" && "$IYI" build -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+  (cd "$cwd" && "$IYI" build -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || {
+    printf '%s\n' "the shipped compiler does not build it: $(tail -n 5 "$WORK/cr_$tag.log")" > "$WORK/why"
+    return 1
+  }
   "$WORK/cr_$tag$EXE" > "$WORK/out_cr_$tag.txt" 2> /dev/null || rc=$?
+  [ "$rc" -eq 0 ] || printf '%s\n' "the shipped build ends with $rc" > "$WORK/why"
   [ "$rc" -eq 0 ]
 }
 prelude_port() {

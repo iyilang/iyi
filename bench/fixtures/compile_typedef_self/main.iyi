@@ -13,10 +13,10 @@ lib LibX
 
   type Spt = Pt
   fun abs(n : Int32) : Num
-  fun drand48 : Fl
+  fun atof(text : UInt8*) : Fl
   fun calloc(count : UInt64, size : UInt64) : Ptr
-  fun valloc(size : UInt64) : Hnd
-  fun spot = aligned_alloc(count : UInt64, size : UInt64) : Spt*
+  fun malloc(size : UInt64) : Hnd
+  fun spot = realloc(old : Void*, size : UInt64) : Spt*
 end
 
 struct Int32
@@ -104,4 +104,4 @@ def run(n, f, h, p, s) : Nil
   puts Keep.new(n, h).kinds, Keep.new(n, nil).kinds, Keep.new(n, h).n.class
 end
 
-run(LibX.abs(-7), LibX.drand48, LibX.valloc(16), LibX.calloc(2, 4), LibX.spot(16, 16))
+run(LibX.abs(-7), LibX.atof("0.25"), LibX.malloc(16), LibX.calloc(2, 4), LibX.spot(nil, 16))

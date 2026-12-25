@@ -221,7 +221,7 @@ mutation 'isel: a select takes the other value' "$ISEL" \
   '      chosen = cmov_cc(yes[k], no[k], cc)' \
   '      chosen = cmov_cc(no[k], yes[k], cc)' release operand_forms
 mutation 'isel: a truncation is taken as in range' "$ISEL" \
-  '      bind_result(i, [not_negative?(i) ? src : canon(src, t)]) # trunc-in-range' \
+  '      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || not_negative?(i) ? src : canon(src, t)]) # trunc-in-range' \
   '      bind_result(i, [src]) # trunc-in-range' release operand_forms
 mutation 'isel: a zero extension of a value that may be negative keeps its sign' "$ISEL" \
   '    elsif op == Op::ZExt && src_type.bits > 1 && not_negative?(i.args[0])' \
@@ -355,10 +355,10 @@ mutation 'isel: a loaded value with a second reader is loaded without sign' "$IS
   '    return unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.address_space == 0 && single_local_use?(load, block)' \
   '    return unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.address_space == 0' release zero_load
 mutation 'isel: a load asked to zero-extend is made with its sign' "$ISEL" \
-  '    m.fp = lt.float?
+  '    m.fp = in_xmm?(lt)
     m.signed = lt.int? && lt.bits > 1 && !zero
     m.imm = frame ? 0_i64 : off' \
-  '    m.fp = lt.float?
+  '    m.fp = in_xmm?(lt)
     m.signed = lt.int? && lt.bits > 1
     m.imm = frame ? 0_i64 : off' default,release zero_load narrow_conv
 # zero-end

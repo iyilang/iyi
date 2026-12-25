@@ -15413,7 +15413,7 @@ pub class MainVisitor < TypeNodeHost
     end
     covered = Hash(String, Bool).new
     groups = [] of Array(Match)
-    copies = [] of {ModuleType, Def}
+    copies = [] of {ModuleType, Def, ModuleType?}
     copies_macro_defs = base_matches.matches.any? { |match| match.definition.macro_def }
     i = 0
     while i < subtypes.size
@@ -15455,7 +15455,10 @@ pub class MainVisitor < TypeNodeHost
       covered[subtype.full_name] = found.cover_all? unless found.empty?
       groups << found.matches unless found.empty?
     end
-    copies.each { |copy| copy[0].add_def(copy[1]) }
+    copies.each do |copy|
+      copy[0].add_def(copy[1])
+      @program.record_macro_owner(copy[1], copy[2])
+    end
     result = [] of Match
     i = groups.size
     while i > 0
@@ -15519,7 +15522,7 @@ pub class MainVisitor < TypeNodeHost
   # copy goes onto its generic type, where the instance's lookup finds it. During
   # that lookup `self` in a restriction of a base macro def names *base*, not the
   # subtype (hosted method_lookup.cr:534-541, 566).
-  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
+  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def, ModuleType?}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
     base_matches.matches.each do |match|
       @self_restrictions[match.definition.node_id] = base if match.definition.macro_def
     end
@@ -15533,7 +15536,7 @@ pub class MainVisitor < TypeNodeHost
       cloned = match.definition.clone
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
-        copies << {change_owner.as(ModuleType), cloned}
+        copies << {change_owner.as(ModuleType), cloned, @program.macro_owner(match.definition)}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
     end

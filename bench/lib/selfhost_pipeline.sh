@@ -6565,7 +6565,7 @@ if [ "$decl_baseline" -eq 1 ]; then
     '    change_owner = subtype.as(GenericInstanceType).generic_type if subtype.is_a?(GenericInstanceType)' '    nil' \
     -- decl_mutation lower_macro_type_generic 236 || status=1
   prove_mutation "the macro-def copies are not added to their subtypes after the walk" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    copies.each { |copy| copy[0].add_def(copy[1]) }' '    nil' \
+    '      copy[0].add_def(copy[1])' '    nil' \
     -- decl_mutation lower_macro_type_generic 236 || status=1
   # A class joins its superclass's subclasses after its body; joined at the declaration, a subclass nested in the
   # body takes the later type id (Outer 3 and Outer::In 2 below Base, Foo above Foo::Bar: 140).

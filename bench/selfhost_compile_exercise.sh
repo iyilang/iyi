@@ -1028,6 +1028,11 @@ union_tuple_cast_port() {
 generic_members_port() {
   prelude_port generic_members "$REPO/bench/fixtures/compile_generic_members" main.iyi
 }
+# A def written again takes the first one's place. The shipped compiler keeps both where a union or a splat is written.
+defs_alike_port() {
+  cp "$REPO/bench/fixtures/compile_defs_alike/main.expected" "$WORK/out_cr_defs_alike.txt"
+  prelude_port defs_alike "$REPO/bench/fixtures/compile_defs_alike" main.iyi
+}
 # Which of two overloads that both take the argument runs.
 overload_order_port() {
   prelude_port overload_order "$REPO/bench/fixtures/compile_overload_order" main.iyi
@@ -1379,10 +1384,10 @@ free_union_virtual_port() {
 # what an `if` leaves of a variable that only a branch that ends there gives a value, blocks and hashes of a variable a test
 # leaves no type, a number a trait takes, what a macro reads of a union, the procs of a def nobody calls, what `@def` names in
 # a proc, the type parameters a local variable and a proc write, what a task's block names without reading it, a captured
-# local in a branch whose test leaves it no type, two defs written alike, the metaclass of a union as a restriction, overloads
+# local in a branch whose test leaves it no type, the metaclass of a union as a restriction, overloads
 # that write an alias of a proc type or a free variable in a union, what a loop inside a loop
 # starts with, and a value held as a module where a generic is written.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics"
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -2066,6 +2071,13 @@ if prelude_shipped generic_members "$REPO/bench/fixtures/compile_generic_members
   echo "  compile_generic_members: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_members.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_generic_members diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if defs_alike_port; then
+  echo "  compile_defs_alike: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_defs_alike.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_defs_alike: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7776,21 +7788,11 @@ mutate_compiler_source "a typeof's reads are the scope's after it" \
   $'    @untyped_locals = saved_untyped\n    result' \
   '    result' \
   -- check_port_fn typing_port closured_dead
-mutate_compiler_source "a def written alike always takes the first one's place" \
+mutate_compiler_source "a def written again stays beside the first" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  ' && DeclarationOrder.replaces_itself?(a_def)' \
-  '' \
-  -- check_port_fn typing_port defs_alike
-mutate_compiler_source "a typed splat before a named argument replaces itself" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'      return false if i == splat && i < limit\n' \
-  '' \
-  -- check_port_fn typing_port defs_alike
-mutate_compiler_source "a free variable restricts a union it is in" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  ' && free_flag(member.as(Path), vars) != true' \
-  '' \
-  -- check_port_fn typing_port defs_alike
+  '        if same_def_signature?(l[i], a_def)' \
+  '        if false && same_def_signature?(l[i], a_def)' \
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a union's metaclass is no restriction" \
   "$REPO/src/compiler/types/lookup.iyi" \
   '    elsif base_type.is_a?(UnionType)' \

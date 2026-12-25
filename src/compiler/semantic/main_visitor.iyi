@@ -1685,6 +1685,22 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # A call with a block and a `while` in a `defer` cleanup give every variable a new entry (hosted visit(Call), visit(While)),
+  # as an assignment there does: the flow after the handler has the variables as the cleanup saw them, with every type the body assigned.
+  def note_cleanup_renewal : Nil
+    if swap = open_cleanup
+      @vars.each { |name, _| swap.renewed.add(name) }
+    end
+    nil
+  end
+
+  # The cleanup being typed, when nothing has put another flow in place of its variables yet (note_cleanup_swap).
+  private def open_cleanup : CleanupSwap?
+    writes = @handler_writes.last?
+    swap = writes ? @cleanup_swaps[writes.object_id]? : nil
+    swap && swap.vars.nil? ? swap : nil
+  end
+
   # The `defer` handlers nothing follows in the def being typed: the def body's last expression, the branches of an `if`
   # there and the body of a handler there, and so on. The flow after such a handler is the end of the def, which nothing
   # reads. A handler in a block, a loop or a proc body is not one of these.
@@ -7053,6 +7069,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     if cleanup = node.ensure
+      assigned = handler_vars.dup
       handler_vars.each do |name, type|
         unless before_body.has_key?(name)
           handler_vars[name] = @program.type_merge(type, @program.nil_type)
@@ -7083,6 +7100,14 @@ pub class MainVisitor < TypeNodeHost
       unless tail_handler?(node)
         dropped = hosted_drops_cleanup_write(node, swap, writes, before_body, after_body, after_cleanup)
         hosted_cleanup_block_write(node, swap, before_body, after_body)
+        swap.renewed.each do |name|
+          if type = (before_body.has_key?(name) ? handler_vars : assigned)[name]?
+            @vars[name] = type
+          end
+        end
+        if outer = open_cleanup
+          swap.renewed.each { |name| outer.renewed.add(name) }
+        end
       end
       writes.each do |name|
         if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?
@@ -7866,6 +7891,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : While) : Bool
+    note_cleanup_renewal
     note_cleanup_swap
     note_rebind_all
     before_cond_vars_copy = @vars.dup
@@ -8086,6 +8112,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : Until) : Bool
+    note_cleanup_renewal
     note_cleanup_swap
     note_rebind_all
     node.cond.accept(self)
@@ -14698,6 +14725,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     @annotation_arg = saved_annotation_arg
+    note_cleanup_renewal if node.block || node.block_arg
     if operand = annotation_operand(node)
       @needs_type_filters = saved_call_ntf
       @type_filters = nil
@@ -17847,6 +17875,8 @@ class CleanupSwap
   property writes : Set(String)? = nil
   # What the blocks the cleanup runs wrote to the variables of the scope.
   getter block_writes : LocalTable = LocalTable.new
+  # The variables a call with a block gave new entries before that (MainVisitor#note_cleanup_renewal).
+  getter renewed : Set(String) = Set(String).new
 end
 
 # What a statement written in an `initialize` does with the instance variable `name`: whether it assigns it anywhere

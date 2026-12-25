@@ -3937,7 +3937,7 @@ pub class MainVisitor < TypeNodeHost
       # Hosted semantic_visitor.cr:2117-2122: a call in top-level code that the declaration pass read without a macro
       # to expand, and that reaches one now, calls a macro defined after it.
       if written_in = @program.late_macro_calls[node]?
-        if written_in.lookup_call_macro?(node)
+        if written_in.lookup_call_macro?(node, in_body: true)
           refuse(node, "macro '#{node.name}' must be defined before this point but is defined later")
           return true
         end
@@ -3949,7 +3949,7 @@ pub class MainVisitor < TypeNodeHost
       if lookup_type.is_a?(VirtualMetaclassType)
         a_macro = @program.lookup_call_macro?(node)
       elsif lookup_type.is_a?(ModuleType)
-        a_macro = lookup_type.as(ModuleType).lookup_call_macro?(node)
+        a_macro = lookup_type.as(ModuleType).lookup_call_macro?(node, in_body: @scope.nil?)
       elsif lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)
         # A generic's macros are written on the generic type, which its instance's defs are typed under.
         a_macro = lookup_type.as(GenericInstanceType).generic_type.as(ModuleType).lookup_call_macro?(node)

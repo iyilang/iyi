@@ -1218,8 +1218,12 @@ pub abstract class ModuleType < NamedType
   # A local def stops implicit enclosing macro lookup, including at a parent. From a class method's scope (a
   # metaclass) the macros are the instance type's, as hosted keeps a type's macros on its metaclass (`lookup_macro`,
   # types.cr:641-667): a class method of the name hides them, and the ancestors' follow (`lookup_path_macro_in_scope?`).
-  def lookup_call_macro?(call : Call) : Macro?
-    found = lookup_scope_macro?(call)
+  # *in_body*: the call stands in the type's body, whose scope is the metaclass (hosted `@scope || current_type.metaclass`): a
+  # class method hides the macros of its name there, and an instance method hides none. A `::name` is looked up in the
+  # program alone.
+  def lookup_call_macro?(call : Call, in_body : Bool = false) : Macro?
+    return @program.lookup_call_macro?(call) if call.global && self != @program
+    found = in_body && self != @program ? lookup_path_macro_in_scope?(call) : lookup_scope_macro?(call)
     return found.as(Macro) if found.is_a?(Macro)
     return nil if found == true
     instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
@@ -13689,7 +13693,7 @@ pub class TopLevelVisitor < Visitor
     scope : ModuleType = @current_type
     obj = node.obj
     if obj.nil?
-      a_macro = @current_type.lookup_call_macro?(node)
+      a_macro = @current_type.lookup_call_macro?(node, in_body: true)
     elsif obj.is_a?(Path)
       macro_scope = @program.lookup_type_path?(obj.as(Path), @current_type)
       if macro_scope.is_a?(AliasType)

@@ -5572,7 +5572,12 @@ pub class Parser < Lexer
     {a_macro, scanner.pos}
   end
 
+  # A macro's parameters are names of its own: after it `x` is what it was before.
   def parse_macro : ASTNode
+    with_isolated_var_scope { parse_macro_def }
+  end
+
+  private def parse_macro_def : ASTNode
     location = @token.location
     check_iyi_method_missing(consume_def_or_macro_name("macro"))
     name_location = @token.location

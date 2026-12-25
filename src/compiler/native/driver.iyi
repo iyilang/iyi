@@ -607,7 +607,8 @@ pub class NativeStream < FunctionSink
   def reused : String?
     return nil if @cache.nil?
     known = entries.count { |entry| entry.row.nil? }
-    " - #{known}/#{@module.functions.count { |fn| !fn.declaration? }} functions were reused"
+    # A function compiled again once its checks were written stands in two pieces.
+    " - #{known}/#{@pieces.sum { |piece| piece.functions.size }} functions were reused"
   end
 
   # Leaves the functions' code for the next build.

@@ -446,7 +446,7 @@ prove_mutation 'pool reach visits the Nil-dead then arm' "$REPO/src/compiler/sem
   def visit(node : Path)' \
   '  def visit(node : If) : Bool
     node.cond.accept(self)
-    truth = literal_truthiness(node.cond)
+    truth = 0
     node.then.accept(self) unless truth == -1
     node.else.accept(self) unless truth == 1
     false

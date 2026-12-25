@@ -66,6 +66,12 @@
 - **The self-hosted compiler takes a def that returns a module's value and a
   value of a class that includes it.** Where the module had a struct and a
   class for includers, the def was refused by the IR verifier.
+- **A proc written outside any class calls a def of a module the program
+  extends in the self-hosted compiler.** `extend Greeting` and `-> { greet(2)
+  }` was refused.
+- **Code for a generic class that nothing instantiates compiles with the
+  self-hosted compiler.** `shape.side * 3 if shape.is_a?(Tile)` in a program
+  with no `Tile` was refused with "undefined method '*' for T".
 - **The self-hosted compiler reads a getter of a value narrowed to a generic
   class with one instance.** `shape.side if shape.is_a?(Tile)` ended it with
   "llvm_struct_type of Tile is not ported yet".

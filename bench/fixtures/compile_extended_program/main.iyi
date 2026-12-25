@@ -1,0 +1,65 @@
+# A def of a module the program extends is called in a proc as the program's own defs are, wherever the proc is written.
+
+module Greeting
+  def greet(name) : String
+    "hello #{name}"
+  end
+
+  def twice : String
+    greet(1) + rest
+  end
+
+  def rest : String
+    " rest"
+  end
+end
+
+extend Greeting
+
+def called : String
+  work = -> { greet("def") }
+  work.call
+end
+
+def kept(&work : -> String) : String
+  work.call
+end
+
+SAID = -> { greet("constant") }
+
+class Speaker
+  @@shared : Proc(String) = -> { greet("class") }
+  @own : Proc(String) = -> { greet("object") }
+
+  def say : Nil
+    here = -> { greet("method") }
+    puts @@shared.call, @own.call, here.call
+  end
+end
+
+count = 3
+counted = -> { count += 1; greet(count) }
+nested = -> { inner = -> { greet("inner") }; inner.call + twice }
+puts called, kept { greet("block") }, SAID.call, counted.call, counted.call, nested.call
+Speaker.new.say
+
+# No instance of this class is made, so what is asked of one is never answered.
+abstract class Shape
+end
+
+class Tile(T) < Shape
+  getter side : T
+
+  def initialize(@side : T)
+  end
+end
+
+def widest(shape : Shape) : Int32
+  return shape.side * 3 if shape.is_a?(Tile)
+  1
+end
+
+if shape = ([] of Shape)[0]?
+  puts widest(shape)
+end
+puts "done"

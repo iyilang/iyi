@@ -646,6 +646,8 @@ end
 # write one where the list is typed. And which variables it names: a call of a name alone counts, as a macro may write the text
 # of its block where the name is a variable.
 class PlainLists < Visitor
+  EVERY_NAME = 0xFFFF_FFFF_FFFF_FFFF_u64
+
   @kept : Int32 = 0
   @bits : UInt64 = 0_u64
 
@@ -673,7 +675,7 @@ class PlainLists < Visitor
       @kept += 1 if node.var.is_a?(Var) && node.value
     elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || (node.is_a?(Call) && node.expanded)
       @kept += 1
-      @bits = 0xFFFF_FFFF_FFFF_FFFF_u64
+      @bits = EVERY_NAME
     elsif node.is_a?(Call) && node.obj.nil?
       @bits = @bits | LocalTable.name_bit(node.name)
     end
@@ -6908,9 +6910,10 @@ pub class MainVisitor < TypeNodeHost
       end
       return -1 unless closes
     end
-    # The statements are the written def's, and so are the parameters but where the call's defaults were expanded.
+    # The statements are the written def's, unless a macro stands in it (PlainLists), and so are the parameters but where the
+    # call's defaults were expanded.
     source : Def? = nil
-    if d && from == 0 && (written = d.origin) && written.args.size == d.args.size
+    if d && from == 0 && node.var_bits != PlainLists::EVERY_NAME && (written = d.origin) && written.args.size == d.args.size
       same = true
       d.args.each_with_index { |arg, k| same = false unless written.args[k].name == arg.name }
       source = written if same

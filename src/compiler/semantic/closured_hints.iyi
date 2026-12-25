@@ -142,11 +142,13 @@ pub class ClosuredHints
   # time may have read a variable without its hint.
   getter epoch : Int32 = 0
 
-  # The variables *reads*, *assigns* and *pointers* name, a bit for each (LocalTable.name_bit), and how many entries those had
-  # when they were gathered: they only grow.
+  # The variables *reads*, *assigns* and *pointers* name, a bit for each (LocalTable.name_bit), and how many entries each had
+  # when they were gathered: they only grow, at their end.
   @names : Hash(String, Bool) = Hash(String, Bool).new
   @name_bits : UInt64 = 0_u64
-  @named : Int32 = 0
+  @named_reads : Int32 = 0
+  @named_assigns : Int32 = 0
+  @named_pointers : Int32 = 0
 
   def initialize
     @declared = Hash(String, Bool).new
@@ -372,12 +374,27 @@ pub class ClosuredHints
   end
 
   private def gather_names : Nil
-    hinted = @reads.size + @assigns.size + @pointers.size
-    return nil if hinted == @named
-    @named = hinted
-    @reads.each_key { |key| gather_name(key) }
-    @assigns.each_key { |key| gather_name(key) }
-    @pointers.each_key { |key| gather_name(key) }
+    if @reads.size != @named_reads
+      place = 0
+      @reads.each_key do |key|
+        gather_name(key) if place >= @named_reads
+        place += 1
+      end
+      @named_reads = place
+    end
+    if @assigns.size != @named_assigns
+      place = 0
+      @assigns.each_key do |key|
+        gather_name(key) if place >= @named_assigns
+        place += 1
+      end
+      @named_assigns = place
+    end
+    if @pointers.size != @named_pointers
+      @pointers.each_key { |key| gather_name(key) }
+      @named_pointers = @pointers.size
+    end
+    nil
   end
 
   # *key* is `file:line:column:name` (key), with what `cleanup_key` adds.

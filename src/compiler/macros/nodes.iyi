@@ -347,10 +347,11 @@ pub class MacroNodes
       method == "output?" ? BoolLiteral.new(node.output) : nil
     elsif node.is_a?(MacroIf)
       case method
-      when "cond" then node.cond
-      when "then" then node.then
-      when "else" then node.else
-      else             nil
+      when "cond"       then node.cond
+      when "then"       then node.then
+      when "else"       then node.else
+      when "is_unless?" then BoolLiteral.new(node.is_unless)
+      else                   nil
       end
     elsif node.is_a?(MacroFor)
       case method

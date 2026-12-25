@@ -43,7 +43,7 @@ import compiler/ir/values::{Value}
 import compiler/lower/typer::{LowerTyper, passed_by_value?}
 import compiler/lower/instance_var::{OwnerTables}
 import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
-import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar}
+import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar, LowerContext, LowerVars}
 import compiler/lower/locals::{preallocate_locals}
 import compiler/lower/helpers::{abi_name, float_constant, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
@@ -250,6 +250,30 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   finish_preemption(low)
 end
 
+# The hosted `visit(FileNode)` (codegen.cr:891-905): a file's code runs where it stands, over variables and a closure of its own.
+def codegen_file_code(low : Lowerer, node : Expressions) : Nil
+  outer = low.current_context
+  facts = outer.closure_facts
+  frame = facts ? facts.frame?(node) : nil
+  raise "BUG: a file's code has no closure frame (ClosureFacts#analyse_program)" if frame.nil?
+  context = LowerContext.new(outer.fun, outer.fun_type, outer.type, LowerVars.new)
+  context.top_level = outer.top_level
+  context.return_type = outer.return_type
+  context.indirect_return = outer.indirect_return
+  context.c_return = outer.c_return
+  context.inherit_preempt(outer)
+  context.closure_facts = facts
+  context.file_code = node.object_id
+  context.var_unions = low.analysed.def_var_unions[node]?
+  context.nil_resets = low.analysed.def_nil_resets[node]?
+  low.context = context
+  preallocate_locals(low, node, frame.closured.map { |var| var.name })
+  allocate_closure(low, frame)
+  codegen_node(low, node)
+  low.context = outer
+  low.last = llvm_nil(low)
+end
+
 # The hosted `visit(FunDef)` with a body (codegen.cr:842) for a fun the analysis recorded (lib_fun_of): its arguments and
 # return type are that record's. A fun is emitted once (`fun_defs_done`, hosted External#dead). A `fun` definition is a C
 # function (hosted External with no call_convention, call.cr:661), emitted with external linkage as a hosted External is;
@@ -302,6 +326,12 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
   body = node.body
   raise "BUG: fun #{name} has no body (hosted visit(FunDef))" if body.nil?
   target = Def.new(node.name, node.args, body.as(ASTNode)).at(node.location)
+  if unions = low.analysed.def_var_unions[body.as(ASTNode)]?
+    low.analysed.def_var_unions[target] = unions
+  end
+  if resets = low.analysed.def_nil_resets[body.as(ASTNode)]?
+    low.analysed.def_nil_resets[target] = resets
+  end
   # Only the record holds the types of a fun's parameters; the closure analysis binds those whose node has one.
   node.args.each_with_index { |arg, i| low.analysed.set_type(arg, rec.arg_types[i]) }
   # A fun is the hosted External: it never checks for preemption, and its location says whether it is the runtime's.
@@ -604,6 +634,14 @@ def codegen_tuple(low : Lowerer, node : TupleLiteral) : Nil
 end
 
 pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
+  # Whatever a node asks of its parts, what follows it is asked for its value as the node was: the `else` of an `if` whose
+  # `then` is a loop, which asks nothing of its body.
+  wants = low.needs_value
+  codegen_node_of_kind(low, node)
+  low.needs_value = wants
+end
+
+def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
   # Hosted cleanup lowers the expansion already visited by body typing.
   if node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
     # The expansion stands for the macro, its address too (codegen_part).
@@ -669,6 +707,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   if node.is_a?(VisibilityModifier)
     # The hosted fallback visits children (codegen.cr:3530-3531); the only child is exp (ast.cr:1931-1933).
     codegen_node(low, node.as(VisibilityModifier).exp)
+    return
+  end
+  if node.is_a?(Expressions) && node.code_of && low.current_context.file_code != node.object_id
+    codegen_file_code(low, node)
     return
   end
   if node.is_a?(Expressions)
@@ -1359,7 +1401,20 @@ pub def codegen_var(low : Lowerer, node : Var) : Nil
     low.last = nil
     return
   end
+  if widening_read?(read_type.as(Type), v.type)
+    held = v.already_loaded ? v.pointer : to_lhs(low, v.pointer, v.type)
+    low.last = upcast(low, held, v.type, read_type.as(Type))
+    return
+  end
   low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)
+end
+
+# Hosted iyi_widening_read?: the slot is narrower than the read, as where a `defer` reads a variable whose name a block's own
+# assignment has (hosted gives the cleanup every type assigned to the name, `[{1, 2}].each { |(a, v)| }` included).
+private def widening_read?(read : Type, slot : Type) : Bool
+  return false if read == slot || slot.is_a?(UnionType) || slot.is_a?(VirtualType) || slot.is_a?(VirtualMetaclassType)
+  return false unless read.is_a?(UnionType) || read.is_a?(VirtualType) || read.is_a?(VirtualMetaclassType)
+  slot.implements?(read)
 end
 
 # The hosted `codegen_assign` for a class variable target with a type (codegen.cr:1543-1556): the value is evaluated

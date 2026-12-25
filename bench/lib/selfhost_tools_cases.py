@@ -86,7 +86,7 @@ TOOLS = "bind context dependencies expand flags format hierarchy implementations
 g("help", *[f"tool {t} --help" for t in TOOLS])
 # build
 g("build", "build", "build hello.iyi", "build -o out hello.iyi", "build -o adir hello.iyi", "build -o adir/ hello.iyi", "build -o nodir/x hello.iyi", "build -o hello.iyi hello.iyi", ["build", "-o", "", "hello.iyi"], "build nope.iyi", "build adir", ["build", ""], "build bad.txt", "build UP.IYI", "build cr.cr", "build err.iyi", "build syn.iyi", "build typo.iyi", "build miss.iyi", "build empty.iyi", "build --nonesuch hello.iyi", "build -o", "build hello.iyi adir/x.iyi", "build --prelude empty empty.iyi")
-g("build flags", "build --release hello.iyi", *[f"build -O {l} hello.iyi" for l in "0123sz"], "build -O9 hello.iyi", "build -Dmine flag.iyi", "build --debug hello.iyi", "build --no-debug hello.iyi", "build --static hello.iyi", "build --single-module hello.iyi", "build --threads 2 hello.iyi", "build --threads 0 hello.iyi", "build --threads x hello.iyi", "build --stats hello.iyi", "build --progress hello.iyi", "build --time hello.iyi", "build --verbose hello.iyi", "build --no-codegen hello.iyi", "build --no-codegen err.iyi", "build --error-trace err.iyi", "build --no-color err.iyi", "build -f json err.iyi", "build -f json hello.iyi", "build -f json nope.iyi", "build -f xml hello.iyi", "build --emit asm hello.iyi", "build --emit obj hello.iyi", "build --emit llvm-ir hello.iyi", "build --emit llvm-bc hello.iyi", "build --emit zzz hello.iyi", "build --cross-compile hello.iyi", "build --cross-compile --target aarch64-apple-darwin hello.iyi", "build --target x86_64-unknown-linux-gnu hello.iyi", "build --target zz hello.iyi", "build --mcpu native hello.iyi", "build --mcpu nonesuch hello.iyi", "build --mattr +avx2 hello.iyi", "build --mcmodel small hello.iyi", "build --mcmodel zz hello.iyi", "build --frame-pointers always hello.iyi", "build --frame-pointers zz hello.iyi", "build --x86-asm-syntax intel hello.iyi", "build --link-flags -s hello.iyi", "build --ll hello.iyi", "build --warnings all warn.iyi", "build --warnings none warn.iyi", "build --warnings zz warn.iyi", "build --error-on-warnings warn.iyi", "build --error-on-warnings hello.iyi", "build --exclude-warnings warn.iyi warn.iyi", "build --explain-spawn spawn.iyi", "build --explain-spawn-std hello.iyi", "build --iyi-keep App hello.iyi", "build --emit-iyimod mods -o a.out app/app.iyi", "build --use-iyimod nodir -o a.out app/app.iyi", "build --use-iyimod adir -o a.out app/app.iyi", "build --use-iyimod hello.iyi -o a.out app/app.iyi", "build --crystal cr.cr", "build --prelude nope hello.iyi", ["build", "--prelude", "", "hello.iyi"], "build --force hello.iyi", "build --emit-bind adir hello.iyi")
+g("build flags", "build --release hello.iyi", *[f"build -O {l} hello.iyi" for l in "0123sz"], "build -O9 hello.iyi", "build -Dmine flag.iyi", "build --debug hello.iyi", "build --no-debug hello.iyi", "build --static hello.iyi", "build --single-module hello.iyi", "build --threads 2 hello.iyi", "build --threads 0 hello.iyi", "build --threads x hello.iyi", "build --stats hello.iyi", "build --progress hello.iyi", "build --time hello.iyi", "build --verbose hello.iyi", "build --no-codegen hello.iyi", "build --no-codegen err.iyi", "build --error-trace err.iyi", "build --no-color err.iyi", "build -f json err.iyi", "build -f json hello.iyi", "build -f json nope.iyi", "build -f xml hello.iyi", "build --emit asm hello.iyi", "build --emit obj hello.iyi", "build --emit llvm-ir hello.iyi", "build --emit llvm-bc hello.iyi", "build --emit zzz hello.iyi", "build --cross-compile hello.iyi", "build --cross-compile --target aarch64-apple-darwin hello.iyi", "build --target x86_64-unknown-linux-gnu hello.iyi", "build --target zz hello.iyi", "build --mcpu native hello.iyi", "build --mcpu nonesuch hello.iyi", "build --mattr +avx2 hello.iyi", "build --mcmodel small hello.iyi", "build --mcmodel zz hello.iyi", "build --frame-pointers always hello.iyi", "build --frame-pointers zz hello.iyi", "build --x86-asm-syntax intel hello.iyi", "build --link-flags -s hello.iyi", "build --ll hello.iyi", "build --warnings all warn.iyi", "build --warnings none warn.iyi", "build --warnings zz warn.iyi", "build --error-on-warnings warn.iyi", "build --error-on-warnings hello.iyi", "build --exclude-warnings warn.iyi warn.iyi", "build --explain-spawn spawn.iyi", "build --explain-spawn-std hello.iyi", "build --iyi-keep App hello.iyi", "build -Dgc_none hello.iyi", "run -Dgc_boehm hello.iyi", "build -Dheap_partitions hello.iyi", "build --emit-iyimod mods -o a.out app/app.iyi", "build --use-iyimod nodir -o a.out app/app.iyi", "build --use-iyimod adir -o a.out app/app.iyi", "build --use-iyimod hello.iyi -o a.out app/app.iyi", "build --crystal cr.cr", "build --prelude nope hello.iyi", ["build", "--prelude", "", "hello.iyi"], "build --force hello.iyi", "build --emit-bind adir hello.iyi")
 g("build flags", "build --stdin-filename s.iyi", stdin='puts "in"\n'); g("build flags", "run --stdin-filename s.iyi", stdin='puts "in"\n'); g("build flags", "check --stdin-filename s.iyi", stdin='x = 1\nx.nope\n'); g("build flags", "run --stdin-filename s.cr", "check --stdin-filename s.cr", stdin='puts "in"\n'); g("build flags", "build -", "run -", stdin='puts "in"\n')
 r("build", "build hello.iyi", "build hello.iyi", "build --force hello.iyi", "build --stats hello.iyi", name="build twice, --force, --stats")
 # run
@@ -460,6 +460,11 @@ group do |g|
 end
 X
 cp waits.iyi waits_test.iyi
+# A program that ended and that nobody has collected still takes a signal: in CI's container nothing collects an orphan.
+lives() {
+  kill -0 $1 2>/dev/null || return 1
+  case "$(cat /proc/$1/stat 2>/dev/null)" in *") Z "*) return 1;; esac
+}
 ends() {
   signal=$1; shift
   "$@" > said 2>&1 &
@@ -472,8 +477,8 @@ ends() {
   echo "$signal: ended $?"
   { kill $!; wait $!; } 2>/dev/null
   tries=0
-  while kill -0 $(cat pid) 2>/dev/null && [ $tries -lt 20 ]; do sleep 0.1; tries=$((tries + 1)); done
-  kill -9 $(cat pid) 2>/dev/null && echo "the program is left"
+  while lives $(cat pid) && [ $tries -lt 20 ]; do sleep 0.1; tries=$((tries + 1)); done
+  lives $(cat pid) && kill -9 $(cat pid) && echo "the program is left"
   cat said
   rm -f said pid
 }

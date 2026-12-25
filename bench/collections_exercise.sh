@@ -769,6 +769,42 @@ else
 fi
 
 echo
+echo "== \`a[i]?\` of every kind of element, one that names itself among them"
+
+# `Array#[]?` returned its element alone before its nil, and an alias that
+# names itself was held against the members it names: "must return
+# (Array(Reply) | Int32 | String | Nil) but it is returning Reply". 0.22.0
+# took it, and a client of a server that answers with such a value did not
+# build.
+INDEXED="$REPO/bench/fixtures/pipeline_array_index_nil.iyi"
+for flags in plain release; do
+  if ! "$IYI" build $([ "$flags" = release ] && echo --release) -o "$WORK/indexed-$flags" "$INDEXED" > "$WORK/indexed.build" 2>&1; then
+    echo "  FAIL: $flags: the program did not build: $(grep -m1 '^Error' "$WORK/indexed.build")"
+    status=1
+  elif [ "$("$WORK/indexed-$flags" 2>&1 | tr -d '\r' | tail -1)" != 31431400 ]; then
+    echo "  FAIL: $flags: the answers from -4 to 4 are $("$WORK/indexed-$flags" 2>&1 | tail -1), not 31431400"
+    status=1
+  else
+    echo "  $flags: builds and answers"
+  fi
+done
+mkdir -p "$WORK/bare_element/iyi"
+cp -R "$REPO/src/iyi/." "$WORK/bare_element/iyi/"
+sed -e 's/^    return @buffer\.array_at(index)\.as(T?) if /    return @buffer.array_at(index) if /' "$REPO/src/iyi/array.iyi" > "$WORK/bare_element/iyi/array.iyi"
+if cmp -s "$REPO/src/iyi/array.iyi" "$WORK/bare_element/iyi/array.iyi"; then
+  echo "  the element returned alone: the patch changed nothing, so this proves nothing"
+  status=1
+elif IYI_PATH="$WORK/bare_element${PSEP}$REPO/src" "$IYI" build -o "$WORK/bare" "$INDEXED" > "$WORK/bare.build" 2>&1; then
+  echo "  the element returned alone: it still builds, so this does not test it"
+  status=1
+elif grep -q "must return (Array(Reply) | Int32 | String | Nil) but it is returning Reply" "$WORK/bare.build"; then
+  echo "  the element returned alone: refused, \"$(grep -m1 -o 'must return.*' "$WORK/bare.build")\""
+else
+  echo "  the element returned alone: refused for something else: $(grep -m1 '^Error' "$WORK/bare.build")"
+  status=1
+fi
+
+echo
 echo "== and what an empty receiver says when it is asked for a size"
 panics_with "a negative capacity" neg_cap "negative capacity" "Array(Int32).new(-1).size"
 

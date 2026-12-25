@@ -1,0 +1,80 @@
+# Which macro a call without a receiver names. `::shown` is the program's, whatever the class has; in a type's body the
+# methods of its class hide a macro, in a def the type's own do; and a macro's parameters are no locals of what follows it.
+macro shown
+  puts "program's macro"
+end
+
+macro told(x)
+  puts "macro {{x}}"
+end
+
+def plain
+  puts "program's def"
+end
+
+class Own
+  macro shown
+    puts "class's macro"
+  end
+
+  macro plain
+    puts "class's macro"
+  end
+
+  shown
+  ::shown
+  ::plain
+
+  def run : Nil
+    shown
+    ::shown
+    ::plain
+  end
+end
+
+Own.new.run
+
+module Named
+  def self.told(x) : Nil
+    puts "method #{x}"
+  end
+
+  told 3
+end
+
+class Hidden
+  def told(x) : Nil
+    puts "instance method #{x}"
+  end
+
+  told 4
+
+  def run : Nil
+    told 5
+    ::told 6
+  end
+
+  def self.shown : Nil
+    puts "class method"
+  end
+
+  shown
+  ::shown
+end
+
+Hidden.new.run
+
+macro parameters(value, *rest, **named, &block)
+  puts {{ value }}
+end
+
+def value(by = 10)
+  by
+end
+
+def block
+  6
+end
+
+parameters 1
+puts value, (value -1), block

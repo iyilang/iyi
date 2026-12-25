@@ -37,6 +37,8 @@ pub class MacroTypeFacts
   # caller that can answer it keys each node it makes from one program-wide key space and supplies the
   # question; the operators then ask it with the other node's key.
   property type_key : UInt64 = 0_u64
+  # How the program prints the generic these are the facts of (`Array(T)`), nil for any other type.
+  property generic_name : String? = nil
   # Nil when the caller cannot answer the pair as hosted does; the comparison is then refused by name.
   property implements : Proc(UInt64, Bool?)? = nil
   # Whether the other key's type is this one, for `<` and `>` (hosted `self_type != other_type` after

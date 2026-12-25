@@ -1,0 +1,413 @@
+# Restrictions few programs write: a union written as a generic, an alias of a generic, a recursive alias, a value held as
+# an instance of a generic module, and a value held as a lib's typedef.
+@[Unsafe("the absolute value of the C library")]
+lib LibRare
+  type Pid = Int32
+  fun abs(n : Int32) : Pid
+end
+
+module Named(T)
+end
+
+class Cat
+  include Named(Int32)
+end
+
+struct Tag
+  include Named(Int32)
+end
+
+alias Json = Int32 | Array(Json)
+alias Tree = Hash(String, Tree) | String | Nil
+alias List = Array
+alias Table = Hash
+alias Record = NamedTuple
+
+class Pet
+end
+
+class Dog < Pet
+end
+
+class Fox < Pet
+end
+
+# One of the two classes under it includes Named(Int32).
+class Animal
+end
+
+class Beagle < Animal
+end
+
+class Tabby < Animal
+  include Named(Int32)
+end
+
+def shown(x) : String
+  "#{typeof(x)}"
+end
+
+def written(x : Union(T, String)) forall T
+  "union #{T} #{shown(x)}"
+end
+
+def written(x)
+  "other #{shown(x)}"
+end
+
+# Nothing binds T for a nil, which the Nil beside it takes.
+def unbound(x : Union(List(T), Nil)) forall T
+  "unbound #{shown(x)}"
+end
+
+def unbound(x)
+  "no list #{shown(x)}"
+end
+
+# A free name takes what the alternatives beside it leave: a class's own type parameter, `self`, a metaclass, a proc.
+class Holder(T)
+  def initialize(@held : T)
+  end
+
+  def put(x : T | U) forall U
+    "#{U} #{shown(x)}"
+  end
+
+  def list(x : Array(T) | U) forall U
+    "#{U} #{shown(x)}"
+  end
+
+  def same(x : self | U) forall U
+    "#{U} #{shown(x)}"
+  end
+end
+
+def class_of(x : T.class | U) forall T, U
+  "#{T} #{U} #{shown(x)}"
+end
+
+def result(x : (Int32 -> T) | U) forall T, U
+  "#{T} #{U} #{shown(x)}"
+end
+
+def beside(x : Named(T) | U) forall T, U
+  "#{T} #{U} #{shown(x)}"
+end
+
+def named_or_nil(x : Named(T)?) forall T
+  "#{T} #{shown(x)}"
+end
+
+def first_list(x : Array(Int32) | Array(T)) forall T
+  "#{T} #{shown(x)}"
+end
+
+def both(x : Union(Int32, String))
+  "both #{shown(x)}"
+end
+
+def both(x)
+  "neither #{shown(x)}"
+end
+
+def pet(x : Union(Pet, Dog))
+  "pet #{shown(x)}"
+end
+
+def pet(x)
+  "no pet #{shown(x)}"
+end
+
+def kid(x : Union(Dog, Int32))
+  "kid #{shown(x)}"
+end
+
+def kid(x)
+  "no kid #{shown(x)}"
+end
+
+def aliased(x : List(T)) forall T
+  "list #{T}"
+end
+
+def aliased(x : Table(K, V)) forall K, V
+  "table #{K} #{V}"
+end
+
+def aliased(x : Record(a: T)) forall T
+  "record #{T}"
+end
+
+def aliased(x)
+  "no alias #{shown(x)}"
+end
+
+def json(x : Json)
+  "json #{shown(x)}"
+end
+
+def json(x)
+  "no json #{shown(x)}"
+end
+
+def json_list(x : Array(T?)) forall T
+  "json list #{T} #{shown(x)}"
+end
+
+def json_list(x)
+  "no json list #{shown(x)}"
+end
+
+def kind(x : Int32 -> T) forall T
+  "proc #{T}"
+end
+
+def kind(x : Class)
+  "class #{shown(x)}"
+end
+
+# A constant and the number it is are one restriction: the def written last takes the place of the one before.
+THREE = 3
+
+class Ring(T, N)
+end
+
+def ring(x : Ring(T, THREE)) forall T
+  "constant"
+end
+
+def ring(x : Ring(T, 3)) forall T
+  "number"
+end
+
+def ring_last(x : Ring(T, 3)) forall T
+  "number"
+end
+
+def ring_last(x : Ring(T, THREE)) forall T
+  "constant"
+end
+
+# A type written with a constant is the one written with its number, for a variable, a result, a class above and an alias. As
+# a restriction a constant that is not written as a number (`SUM`) takes nothing, which the shipped compiler does.
+SUM = 1 + 2
+
+alias ThreeRing = Ring(Int32, THREE)
+alias SumRing = Ring(Int32, SUM)
+
+class Finger < Ring(Int32, THREE)
+end
+
+class Drawer
+  @kept : Ring(Int32, THREE)
+
+  def initialize(@kept : Ring(Int32, 3))
+  end
+
+  def kept : Ring(Int32, SUM)
+    @kept
+  end
+end
+
+module Sized(T, N)
+  def sized
+    N
+  end
+end
+
+class Shelf
+  include Sized(Int32, THREE)
+end
+
+class Rack
+  include Sized(Int32, 3)
+end
+
+def sized_by(x : Sized(Int32, 3))
+  "three"
+end
+
+# A generic of its own number restricts and builds a StaticArray by it.
+struct Vector(T, N)
+  def initialize(@held : StaticArray(T, N))
+  end
+
+  def self.zero
+    Vector(T, N).new(StaticArray(T, N).new)
+  end
+
+  def fits(x : StaticArray(U, N)) forall U
+    "fits #{U}"
+  end
+
+  def fits(x)
+    "too long"
+  end
+end
+
+def nameless(x : Ring(T, Missing)) forall T
+  "missing"
+end
+
+def nameless(x)
+  "no ring"
+end
+
+def through(x : Ring(Int32, THREE), f : Ring(Int32, THREE) -> Ring(Int32, 3)) : Ring(Int32, THREE)
+  f.call(x)
+end
+
+def yielded(& : Ring(Int32, THREE) -> Ring(Int32, THREE))
+  yield Ring(Int32, 3).new
+end
+
+def aliased_ring(x : ThreeRing)
+  "alias"
+end
+
+def aliased_ring(x)
+  "no alias"
+end
+
+def summed_alias(x : SumRing)
+  "alias"
+end
+
+def summed_alias(x)
+  "no alias"
+end
+
+def summed(x : Ring(T, SUM)) forall T
+  "sum"
+end
+
+def summed(x : Array(Ring(Int32, SUM)))
+  "sums"
+end
+
+def summed(x : StaticArray(Int32, SUM))
+  "bytes"
+end
+
+def summed(x)
+  "no sum"
+end
+
+def tree(x : Tree)
+  "tree #{shown(x)}"
+end
+
+def tree(x)
+  "no tree #{shown(x)}"
+end
+
+def held(x : Named)
+  shown(x)
+end
+
+def met(x)
+  x.is_a?(Named) ? shown(x) : "no #{shown(x)}"
+end
+
+def pid(x : LibRare::Pid)
+  "pid #{shown(x)}"
+end
+
+def pid(x)
+  "no pid #{shown(x)}"
+end
+
+[1, nil].each { |x| puts written(x), both(x) }
+["s", nil].each { |x| puts written(x), both(x) }
+[1, "s"].each { |x| puts written(x), both(x) }
+[Dog.new, Fox.new].each { |x| puts pet(x), kid(x), written(x) }
+holder = Holder(Int32).new(1)
+puts holder.put([1, "s"][0]), holder.list([[1], "s"][0]), holder.same([holder, "s"][0])
+puts class_of([Int32, "s"][0]), result([->(x : Int32) { 'c' }, "s"][0])
+puts beside([Beagle.new, Tabby.new][0])
+puts named_or_nil(Tabby.new)
+puts first_list([1]), first_list([[1], ["s"]][0])
+puts unbound(nil), unbound([1]), unbound(1)
+puts aliased([1]), aliased({1 => 'c'}), aliased({a: 1}), aliased(1)
+puts json(1), json([1]), json([[1]]), json(["a"])
+[[1], ["a"]].each { |x| puts json(x) }
+puts json_list([1] of Json), json_list([1, nil])
+puts kind(typeof([1, "s"][0])), kind(->(x : Int32) { x })
+puts ring(Ring(Int32, 3).new), ring_last(Ring(Int32, 3).new)
+three = Ring(Int32, 3).new
+puts shown(Drawer.new(three).kept), aliased_ring(three), summed_alias(three), aliased_ring(Finger.new)
+written_three : Ring(Int32, THREE) = three
+puts shown(through(written_three, ->(x : Ring(Int32, 3)) { x })), shown(yielded { |x| x }), three.is_a?(Ring(Int32, THREE))
+puts Shelf.new.sized, sized_by(Shelf.new), sized_by(Rack.new), shown([] of Sized(Int32, THREE))
+puts shown(Vector(Int32, 4).zero), Vector(Int32, 4).zero.fits(StaticArray(Char, 4).new), Vector(Int32, 4).zero.fits(StaticArray(Char, 5).new)
+puts nameless(three)
+puts summed(three), summed([three]), summed(Finger.new), summed(StaticArray(Int32, 3).new)
+puts tree({"a" => "b"}), tree({"a" => {"b" => "c"}}), tree({"a" => 1}), tree(nil)
+[{"a" => "b"}, {"a" => 1}, nil].each { |x| puts tree(x) }
+named = ([Cat.new, Tag.new] of Named(Int32))[0]
+puts held(named), met(named)
+mixed = ([Cat.new, Tag.new, 1] of Named(Int32) | Int32)[0]
+puts met(mixed)
+puts pid(LibRare.abs(5)), pid(1), typeof(LibRare.abs(5))
+maybe = [LibRare.abs(5), nil][0]
+puts pid(maybe), maybe.is_a?(LibRare::Pid), typeof(maybe), LibRare.abs(5) == LibRare.abs(5)
+
+# An alternative that does not fit leaves its variable to the one beside it, which takes the whole.
+def fitted(x : {Int64, V} | V) : String forall V
+  "#{V}"
+end
+
+def fitted(*x) : String
+  "all"
+end
+
+puts fitted({1, 2}), fitted({1_i64, 2}), fitted('c')
+
+# A splat's variable is what a value held as a trait is beside the class of the union it is taken as.
+trait Stray
+end
+
+class Paw
+end
+
+class Toe < Paw
+end
+
+impl Stray for Paw
+end
+
+def paws(*x : V | Toe) : String forall V
+  "#{typeof(x)} #{V}"
+end
+
+puts paws(Toe.new.as(Stray)), paws(Toe.new), paws('c'), paws(1)
+
+def paw(*, x : V | Toe) : String forall V
+  "#{typeof(x)} #{V}"
+end
+
+def pads(**x : V | Toe) : String forall V
+  "#{typeof(x)} #{V}"
+end
+
+puts paw(x: Toe.new.as(Stray)), paw(x: 'c'), pads(x: Toe.new.as(Stray)), pads(x: 1)
+
+module Barn
+end
+
+class Ox
+  include Barn
+end
+
+class Mule
+  include Barn
+end
+
+impl Stray for Mule
+end
+
+def barn(*x : Union(Stray, Barn, V)) : String forall V
+  "#{typeof(x)} #{V}"
+end
+
+puts barn(Ox.new.as(Barn))

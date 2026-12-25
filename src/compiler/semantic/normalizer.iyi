@@ -1,8 +1,8 @@
 module compiler/semantic/normalizer
 
 import compiler/foundation/errors::{raise}
-import compiler/syntax/ast::{ASTNode, Alias, And, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Break, Call, CharLiteral, ClassVar, Def, Defer, DoubleSplat, ExceptionHandler, Expressions, Generic, Global, If, InstanceVar, IsA, Macro, MultiAssign, NamedArgument, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, ProcLiteral, ProcNotation, Propagate, Recover, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Union, Unless, Until, Var, While}
-import compiler/syntax/transformer::{Transformer}
+import compiler/syntax/ast::{ASTNode, Alias, And, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Break, Call, CharLiteral, ClassVar, Def, Defer, DoubleSplat, ExceptionHandler, Expressions, Generic, Global, If, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVerbatim, MultiAssign, NamedArgument, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, ProcLiteral, ProcNotation, Propagate, Recover, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Union, Unless, Until, Var, While}
+import compiler/syntax/transformer::{SourceTransformer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/confinement::{MacroConfinement}
@@ -130,7 +130,7 @@ end
 
 pub alias Program = NormalizerProgram
 
-pub class Normalizer < Transformer
+pub class Normalizer < SourceTransformer
   getter program : NormalizerProgram
   property current_def : Def?
   # The top of a macro's expansion, when that is what is normalized (hosted normalizer.cr macro_expansion). Its statements
@@ -390,6 +390,7 @@ pub class Normalizer < Transformer
     scan.found?
   end
 
+  # Whether a node uses the variable, or holds macro code: what a `{% for %}` writes is text until the main visitor expands it.
   class IyiVarScan < Visitor
     getter found : Bool
 
@@ -406,6 +407,16 @@ pub class Normalizer < Transformer
         @found = true
       end
       true
+    end
+
+    # A block whose parameter has the name is a scope of its own: a task's `group do |g|` uses its `g`, not the group's.
+    def visit(node : Block) : Bool
+      node.args.none? { |arg| arg.name == @name }
+    end
+
+    def visit(node : MacroIf | MacroFor | MacroExpression | MacroVerbatim | MacroLiteral) : Bool
+      @found = true
+      false
     end
   end
 
@@ -490,42 +501,26 @@ pub class Normalizer < Transformer
     @current_def = node
     res = super.as(Def)
     @current_def = nil
-    res.args.each { |arg| normalize_written_type(arg) }
-    normalize_written_type(res.double_splat)
-    normalize_written_type(res.block_arg) # block-type-in-parentheses
 
     # Hosted normalizer.cr 500-507 drops a block parameter the body never reads and whose restriction gives no
     # types; the def still takes a block (the parser's block_arity stays 0, parser.cr 5720-5724), so a call
-    # with a block matches it and one without does not. macro_yields carries that, as for a generated new.
+    # with a block matches it and one without does not. macro_yields carries that, as for a generated new, and `yields`
+    # prints its `&` where a macro writes the def out again.
     block_arg = res.block_arg
     if !res.uses_block_arg? && block_arg
       block_arg_restriction = block_arg.restriction
       if block_arg_restriction.is_a?(ProcNotation) && block_arg_restriction.inputs.nil? && block_arg_restriction.output.nil?
         res.block_arg = nil
         res.macro_yields = true
+        res.yields = true
       elsif block_arg_restriction.nil?
         res.block_arg = nil
         res.macro_yields = true
+        res.yields = true
       end
     end
 
     res
-  end
-
-  # A type written in parentheses is the type inside them (hosted transformer.cr transform(Arg)): an artifact writes a block
-  # parameter's proc type so.
-  private def normalize_written_type(arg : Arg?) : Nil
-    if arg && (written = arg.restriction)
-      arg.restriction = written.transform(self)
-    end
-    nil
-  end
-
-  # Hosted transformer.cr 387-390: a proc literal's body is normalized with the program, so `n += 1` in it is the
-  # assignment the typing pass knows (the port's base Transformer leaves a proc literal whole).
-  def transform(node : ProcLiteral) : ASTNode
-    node.def.body = node.def.body.transform(self)
-    node
   end
 
   def transform(node : Macro) : ASTNode
@@ -869,7 +864,7 @@ pub class Normalizer < Transformer
 
   def transform(node : Union) : ASTNode
     if node.singleton?
-      node.types[0]
+      node.types[0].transform(self)
     else
       super
     end

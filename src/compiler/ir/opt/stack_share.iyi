@@ -246,7 +246,10 @@ class StackShare
       true
     when IntrinsicId::Memcpy, IntrinsicId::Memmove
       return false unless k < 2
-      source = k == 0 ? copied_from(address, @addresses[inst.args[1]]?, size) : -1
+      from = k == 0 ? @addresses[inst.args[1]]? : nil
+      # A slot copied onto itself is read before it is written: what it held above the copy is needed.
+      size = nil if from && address.slots.any? { |slot| from.slots.includes?(slot) } # stack-share-onto-itself
+      source = copied_from(address, from, size)
       @twins << {address.slots[0], source} if source >= 0
       note(b, at, address, k == 0, size, source) # the source after the destination: backward, it is live at the write
       true

@@ -366,6 +366,7 @@ pub class MacroMethods
   def self.accepts_block?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
     finder = DefYieldFinder.new
+    definition.args.each { |arg| arg.accept(finder) }
     definition.body.accept(finder)
     finder.found
   end
@@ -434,6 +435,7 @@ pub class MacroMethods
   # type names), the same name implements itself. Nil otherwise: a node the semantic layer did not make
   # (a written `Kid?` or `Union(...)`) cannot be compared with a type, and the comparison is refused.
   def self.type_implements?(a : TypeNode, b : TypeNode) : Bool?
+    return written_instance_implements?(a, b) if a.by_generic? || b.by_generic?
     mine = a.facts
     theirs = b.facts
     if mine && theirs
@@ -446,15 +448,33 @@ pub class MacroMethods
     nil
   end
 
-  # Whether two type nodes are one type (hosted `self_type != other_type` after devirtualizing): asked of
-  # the type when the caller keyed both, else by the nodes' names.
-  def self.same_type?(a : TypeNode, b : TypeNode) : Bool
-    if (mine = a.facts) && (theirs = b.facts)
-      if (query = mine.same) && theirs.type_key != 0_u64
-        return query.call(theirs.type_key)
-      end
+  # The same where the program knows one of the two by its generic only (TypeNode#by_generic?): of a union each member is asked,
+  # two instances of one generic are the same or neither implements the other, and what the generic does not implement, or
+  # implements without type arguments, its instance does as well. Nil where the answer hangs on the type arguments of an
+  # ancestor (`Sub(Int32) <= Base(Int32)`), which the comparison is refused for.
+  def self.written_instance_implements?(a : TypeNode, b : TypeNode) : Bool?
+    return true if a.same_type?(b)
+    mine = a.facts
+    theirs = b.facts
+    return nil if mine.nil? || theirs.nil?
+    if mine.is_union == true
+      return nil unless members = mine.union_members
+      answers = members.map { |member| type_implements?(member_node(member), b) }
+      return false if answers.includes?(false)
+      return answers.includes?(nil) ? nil : true
     end
-    a.name == b.name
+    if theirs.is_union == true
+      return nil unless members = theirs.union_members
+      answers = members.map { |member| type_implements?(a, member_node(member)) }
+      return true if answers.includes?(true)
+      return answers.includes?(nil) ? nil : false
+    end
+    return false if a.name.includes?("(") && b.name.includes?("(") && a.name.split("(")[0] == b.name.split("(")[0]
+    return nil unless (query = mine.implements) && theirs.type_key != 0_u64
+    answer = query.call(theirs.type_key)
+    return answer if answer == false && b.by_generic?
+    return answer unless b.name.includes?("(")
+    nil
   end
 
   # The annotations a node carries, all of them or those of the annotation type the argument names (hosted
@@ -587,6 +607,16 @@ pub class MacroMethods
     nil
   end
 
+  # What the string a macro id or a symbol writes answers: another of the receiver's kind where that is a string. The
+  # string of an id stands where the id does, a symbol's nowhere (hosted MacroId#interpret, SymbolLiteral#interpret).
+  private def self.forwarded(flags : Array(String), rec : ASTNode, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
+    written = StringLiteral.new(MacroStrings.macro_id(rec))
+    written.at(rec) if rec.is_a?(MacroId)
+    result = interpret_method(flags, written, method, args, named_args, block)
+    return result unless result.is_a?(StringLiteral)
+    rec.is_a?(MacroId) ? MacroId.new(result.value) : SymbolLiteral.new(result.value)
+  end
+
   # The value a macro method called on `receiver` answers, or nil when this port
   # has no branch for it. Whether the hosted compiler answers `method` on that
   # receiver at all is `MacroAnswers.receiver?`, which the interpreter asks
@@ -606,6 +636,13 @@ pub class MacroMethods
     end
 
     rec = receiver.as(ASTNode)
+
+    case method
+    when "id", "stringify", "class_name", "symbolize", "nil?", "!"
+      return nil unless plain_args?(node_class_name(rec), method, args, named_args, block, 0, 0)
+    when "doc", "filename", "line_number", "column_number", "end_line_number", "end_column_number"
+      return forwarded(flags, rec, method, args, named_args, block) if rec.is_a?(MacroId) || rec.is_a?(SymbolLiteral)
+    end
 
     case method
     when "id"
@@ -645,12 +682,7 @@ pub class MacroMethods
     # Hosted identifiers and symbols forward string methods, preserving their
     # receiver kind when the answer is a string.
     if rec.is_a?(MacroId) || rec.is_a?(SymbolLiteral)
-      result = interpret_method(flags, StringLiteral.new(MacroStrings.macro_id(rec)), method, args, named_args, block)
-      if result.is_a?(StringLiteral)
-        return MacroId.new(result.value) if rec.is_a?(MacroId)
-        return SymbolLiteral.new(result.value)
-      end
-      return result
+      return forwarded(flags, rec, method, args, named_args, block)
     end
 
     # Hosted MetaMacroVar#interpret, methods.cr:1640-1655.
@@ -703,7 +735,7 @@ pub class MacroMethods
           answer = type_implements?(other, tn)
         end
         return nil if answer.nil?
-        if (method == "<" || method == ">") && same_type?(tn, other)
+        if (method == "<" || method == ">") && tn.same_type?(other)
           return BoolLiteral.new(false)
         end
         return BoolLiteral.new(answer.as(Bool))

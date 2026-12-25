@@ -697,6 +697,8 @@ for file in "$FIXTURES/stack-share/"*.ir; do
   if [ -f "$FIXTURES/stack-share/$name.out.ir" ]; then fixture_check stack-share "$name" changed; else fixture_check stack-share "$name" keep; fi
   fixture_stats stack-share "$file"
 done
+# Whatever a function does with its slots, its answer is the one it has without the pass.
+"$PY" "$(native_path "$REPO/bench/lib/stack_share_flow.py")" "$(native_path "$DRV")" 0 2000 || fail 'stack-share: a function answers otherwise with shared slots'
 
 echo '== 2c. loop-invariant code motion'
 for file in "$FIXTURES/licm/"*.ir; do
@@ -3077,6 +3079,11 @@ prove_mutation 'SS12: the source of a copy is written while the copy is read' sr
   '          parted = access.source >= 0 && true # stack-share-twin-kept' \
   -- mutation_check SS12 stack-share twin_keep || fail 'SS12 was not caught'
 mutation_result SS12
+prove_mutation 'SS13: a slot copied onto itself is not needed above the copy' src/compiler/ir/opt/stack_share.iyi \
+  '      size = nil if from && address.slots.any? { |slot| from.slots.includes?(slot) } # stack-share-onto-itself' \
+  '      nil # stack-share-onto-itself' \
+  -- mutation_check SS13 stack-share onto_itself_keep || fail 'SS13 was not caught'
+mutation_result SS13
 prove_mutation 'TH9: each copy of a run has what the first way in brought' src/compiler/ir/opt/thread.iyi \
   '          arg = inst.args[inst.targets.index(n == 0 ? pred : run[n - 1]).as(Int32)] # thread-run-way' \
   '          arg = inst.args[0] # thread-run-way' \

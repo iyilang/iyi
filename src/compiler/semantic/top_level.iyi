@@ -1218,8 +1218,12 @@ pub abstract class ModuleType < NamedType
   # A local def stops implicit enclosing macro lookup, including at a parent. From a class method's scope (a
   # metaclass) the macros are the instance type's, as hosted keeps a type's macros on its metaclass (`lookup_macro`,
   # types.cr:641-667): a class method of the name hides them, and the ancestors' follow (`lookup_path_macro_in_scope?`).
-  def lookup_call_macro?(call : Call) : Macro?
-    found = lookup_scope_macro?(call)
+  # *in_body*: the call stands in the type's body, whose scope is the metaclass (hosted `@scope || current_type.metaclass`): a
+  # class method hides the macros of its name there, and an instance method hides none. A `::name` is looked up in the
+  # program alone.
+  def lookup_call_macro?(call : Call, in_body : Bool = false) : Macro?
+    return @program.lookup_call_macro?(call) if call.global && self != @program
+    found = in_body && self != @program ? lookup_path_macro_in_scope?(call) : lookup_scope_macro?(call)
     return found.as(Macro) if found.is_a?(Macro)
     return nil if found == true
     instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
@@ -1606,6 +1610,7 @@ pub class DeclarationOrder
   def self.yields?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
     finder = DeclarationYieldFinder.new
+    definition.args.each { |arg| arg.accept(finder) }
     definition.body.accept(finder)
     finder.found
   end
@@ -1630,6 +1635,7 @@ pub class DeclarationOrder
     end
     arity = 0 if arity.nil? && definition.macro_yields
     finder = DeclarationYieldArity.new
+    definition.args.each { |arg| arg.accept(finder) }
     definition.body.accept(finder)
     if found = finder.arity
       current = arity
@@ -1920,7 +1926,10 @@ pub class DeclarationOrder
     end
     if node.is_a?(Generic)
       generic = node.as(Generic)
-      return true if generic_alias_restriction?(generic.name, owner, vars)
+      name = generic.name
+      # `Union(A, B)` names the union `A | B` does (hosted's lookup_type? of it), which the resolver makes of it.
+      return true if name.is_a?(Path) && name.names.last == "Union" && (found = path_lookup(name, owner)) && found.full_name == "Union"
+      return true if generic_alias_restriction?(name, owner, vars)
       return generic.type_vars.any? { |arg| generic_alias_restriction?(arg, owner, vars) }
     end
     if node.is_a?(Metaclass)
@@ -1968,11 +1977,7 @@ pub class DeclarationOrder
         return false if second_type.nil?
         return resolver.compare(first_type, second_type)
       end
-      if second.is_a?(NumberLiteral)
-        found = path_lookup(path, owner)
-        return false unless found.is_a?(Const) && (value = found.as(Const).value).is_a?(NumberLiteral)
-        return value.as(NumberLiteral) == second.as(NumberLiteral)
-      end
+      return names_number?(path, second, owner) if second.is_a?(NumberLiteral)
       return false
     end
     if first.is_a?(Generic)
@@ -2047,12 +2052,22 @@ pub class DeclarationOrder
     end
     return false if second.is_a?(Self)
     return false if first.is_a?(Underscore)
+    return names_number?(second, first, owner) if first.is_a?(NumberLiteral) && second.is_a?(Path)
     if first.is_a?(NumberLiteral) && second.is_a?(NumberLiteral)
       return first.as(NumberLiteral) == second.as(NumberLiteral)
     end
     return false if first.is_a?(NumberLiteral) || second.is_a?(NumberLiteral)
     # A written proc type or a splat equals only what is written the same.
     first.to_s == second.to_s
+  end
+
+  # Whether *path* names a constant that is *number* (hosted Path#restriction_of?(NumberLiteral) and the other way round):
+  # `Ring(T, LEN)` and `Ring(T, 3)` are each a restriction of the other where `LEN = 3`, so the def written last stays.
+  def self.names_number?(path : Path, number : NumberLiteral, owner : ModuleType) : Bool
+    found = path_lookup(path, owner)
+    return false unless found.is_a?(Const)
+    value = found.as(Const).value
+    value.is_a?(NumberLiteral) && value.as(NumberLiteral) == number
   end
 
   def self.restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?) : Bool
@@ -2118,8 +2133,9 @@ pub class DeclarationOrder
         return false if base.nil? || first_type.is_a?(GenericClassType) || first_type.is_a?(GenericModuleType) || first_type.is_a?(GenericTraitType)
         return first_type.as(Type).subtype_of?(base.as(Type))
       end
-      return false
+      return !first_free && second.is_a?(NumberLiteral) && names_number?(path, second, owner)
     end
+    return names_number?(second, first, owner) if first.is_a?(NumberLiteral) && second.is_a?(Path)
     if first.is_a?(Generic)
       generic = first.as(Generic)
       if second.is_a?(Generic)
@@ -2623,24 +2639,14 @@ pub class RestrictionResolver
 
   # The comparison hosted_restriction_of? asks for. Hosted keeps a recursive alias in its own target's type arguments, so `R`
   # and `Array(R)` with `alias R = Array(R)` are one type, and two different recursive aliases are two types, neither a
-  # restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil). Any other answer that rests
-  # on a recursive alias is refused by name, since this port's calls don't match such a restriction as hosted does.
+  # restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil).
   def compare(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
     restriction_of?(a, b)
   end
 
-  # A recursive alias (a Cycle) met where two restrictions are compared: it is the alias it is and no other, so two different
-  # ones are unrelated; against anything else the answer is hosted's walk of the alias's target, which is not ported.
-  def cycle_unrelated?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
-    cycle = ResolvedRestriction::Kind::Cycle
-    return false unless a.kind == cycle || b.kind == cycle
-    return true if a.kind == cycle && b.kind == cycle
-    raise "the recursive alias #{(a.kind == cycle ? a : b).base.full_name} as a restriction next to another overload (hosted type_lookup.cr keeps it in its own type arguments) is not ported yet"
-  end
-
-  # A recursive alias (a Cycle) met where one restriction is asked to implement another. Two different ones are two types
-  # and neither is a restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil). Against
+  # A recursive alias (a Cycle) met where one restriction is asked to implement another, or to be a restriction of it. Two
+  # different ones are two types and neither is the other (AliasType#restrict: two that are not simple restrict to nil). Against
   # anything else the answer is hosted's walk of the alias's target (`Type#implements?` takes the alias off first,
   # `remove_alias`), whose own recursive mentions stay the alias: the target, a union of its members, in its place.
   # nil when neither side is a Cycle, and for a Cycle that has no target here.
@@ -2666,7 +2672,10 @@ pub class RestrictionResolver
   # Hosted Type#restriction_of?, *a* a restriction of *b*.
   def restriction_of?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
-    return false if cycle_unrelated?(a, b)
+    if cycle_pair?(a, b)
+      expanded = cycle_expanded(a, b)
+      return !expanded.nil? && restriction_of?(expanded[0], expanded[1])
+    end
     if a.members?
       return a.args.all? { |member| restriction_of?(member, b) }
     end
@@ -3931,6 +3940,18 @@ pub class TypeDefType < NamedType
   def type_desc : String
     "type def"
   end
+
+  # Hosted NamedType#metaclass: `typeof(x)` of a value held as the typedef is a class value of its own name.
+  def metaclass : MetaclassType
+    if made = @metaclass
+      return made
+    end
+    made = MetaclassType.new(@program, @namespace, "#{@name}:Class", self)
+    @metaclass = made
+    made
+  end
+
+  @metaclass : MetaclassType? = nil
 end
 
 pub class UnionType < Type
@@ -4387,6 +4408,7 @@ pub class MacroTypeKeys
       facts.is_struct = is_value
     end
     if made = mine.made_type
+      facts.generic_name = made.as(ModuleType).macro_scope_name if made.is_a?(GenericClassType) || made.is_a?(GenericModuleType) || made.is_a?(GenericTraitType)
       facts.is_module = made.is_a?(NonGenericModuleType) || made.is_a?(GenericModuleType) || made.generic_base.is_a?(GenericModuleType) || made.is_a?(TraitType) unless made.is_a?(LibType)
       facts.is_private = made.private?
     end
@@ -6038,35 +6060,6 @@ pub class SemanticProgram < NonGenericModuleType
   # Records the site of an alias's value (visit(Alias)), for `record_top_level_alias`.
   def record_alias_site(alias_type : AliasType, site : TypeDeclarationSite) : Nil
     @alias_sites[alias_type.object_id] = site
-    nil
-  end
-
-  # Hosted TypeLookup#lookup_generic (type_lookup.cr 310): a written generic whose base is not a
-  # generic type, `Int32(String)`, raises "Int32 is not a generic type, it's a struct" where it is
-  # looked up, and TypeDeclarationVisitor#visit(Alias) looks every alias's value up. The declaration
-  # pass's lookup answers such a node with its base, so an alias nothing uses read as Int32. The
-  # first such node raises, base before arguments and union members in order, as hosted meets them.
-  def check_generic_names(node : ASTNode, scope : ModuleType) : Nil
-    if node.is_a?(Generic)
-      g = node.as(Generic)
-      if base = lookup_type_node?(g.name, scope)
-        base_type = remove_alias(base)
-        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)
-          raise_at(node, "#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}")
-        end
-      end
-      g.type_vars.each { |arg| check_generic_names(arg, scope) }
-    elsif node.is_a?(Union)
-      node.as(Union).types.each { |member| check_generic_names(member, scope) }
-    elsif node.is_a?(ProcNotation)
-      notation = node.as(ProcNotation)
-      if inputs = notation.inputs
-        inputs.each { |input| check_generic_names(input, scope) }
-      end
-      if output = notation.output
-        check_generic_names(output, scope)
-      end
-    end
     nil
   end
 
@@ -9209,7 +9202,7 @@ pub class TopLevelVisitor < Visitor
       end
       path.global ? @program : @current_type
     else
-      prefix = Path.new(path.names[0, path.names.size - 1], path.global)
+      prefix = Path.new(path.names[0, path.names.size - 1], path.global).at(path.location)
       check_not_reopening(node, path, prefix)
       scope = lookup_type_def_name_creating_modules(prefix, path)
       check_type_is_type_container(scope, path)
@@ -9254,10 +9247,7 @@ pub class TopLevelVisitor < Visitor
   # Hosted check_type_is_type_container (top_level_visitor.cr 3276-3282).
   def check_type_is_type_container(scope : Type, path : Path) : ModuleType
     if scope.is_a?(EnumType) || !scope.is_a?(ModuleType)
-      # The caret underlines the names before the last, the ones that lead to the type.
-      size = path.names.size - 2
-      path.names.each_with_index { |name, index| size += name.size if index < path.names.size - 1 }
-      raise(ErrorSites.at_place(path.location, "can't declare type inside #{scope.type_desc} #{scope.to_s}", size))
+      raise_at(path, "can't declare type inside #{scope.type_desc} #{scope.to_s}")
     end
     scope.as(ModuleType)
   end
@@ -9289,7 +9279,7 @@ pub class TopLevelVisitor < Visitor
         if found
           next_type = found
         else
-          container = check_type_is_type_container(base_type, path)
+          container = check_type_is_type_container(base_type, prefix)
           made = NonGenericModuleType.new(@program, container, name)
           if loc = path.location
             made.add_location(loc)
@@ -12368,7 +12358,7 @@ pub class TopLevelVisitor < Visitor
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["NoPreempt"].object_id
           # Hosted top_level_visitor.cr:1725-1729.
           unless ann.args.empty? && ann.named_args.nil?
-            raise("NoPreempt takes no arguments: it says no loop in this def gives its worker up (SPEC.md III.4.13)")
+            raise_at(ann, "NoPreempt takes no arguments: it says no loop in this def gives its worker up (SPEC.md III.4.13)")
           end
           node.no_preempt = true
         end
@@ -12406,6 +12396,7 @@ pub class TopLevelVisitor < Visitor
           end
           rec_type = @program.remove_alias(rec_type)
         end
+        raise_at(rec, "#{rec_type.to_s} is not a type, it's a constant") if rec_type.is_a?(Const)
         target_type = rec_type.as(ModuleType).metaclass
       end
     else
@@ -13697,7 +13688,7 @@ pub class TopLevelVisitor < Visitor
     scope : ModuleType = @current_type
     obj = node.obj
     if obj.nil?
-      a_macro = @current_type.lookup_call_macro?(node)
+      a_macro = @current_type.lookup_call_macro?(node, in_body: true)
     elsif obj.is_a?(Path)
       macro_scope = @program.lookup_type_path?(obj.as(Path), @current_type)
       if macro_scope.is_a?(AliasType)

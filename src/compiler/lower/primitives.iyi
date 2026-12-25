@@ -53,7 +53,7 @@ import compiler/lower/helpers::{build_string_constant, host_location_text, lib_n
 import compiler/lower/pending::{pending_visit_node}
 import compiler/semantic/match::{LiteralCast}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, TypeDefType, UnionType}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
@@ -67,7 +67,7 @@ import compiler/types/indirection::{TypeIndirection}
 import compiler/lower/context::{BodyVisit, LowerContext}
 import compiler/lower/fun::{block_ended?}
 import compiler/lower/instance_var::{instance_var_pointer, instance_var_type}
-import compiler/lower/locals::{preallocate_locals}
+import compiler/lower/locals::{prepare_initializer}
 import compiler/lower/const::{symbol_enum_member_value}
 import compiler/semantic/top_level::{symbol_enum_target}
 
@@ -267,6 +267,8 @@ end
 # Lower a primitive from the already evaluated operands of a dispatch arm.
 pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, name : String, recv : Value, t1 : Type, values : Array(Value), arg_types : Array(Type)) : Nil
   low.call_location = node.name_location # hosted codegen_primitive (primitives.cr:24)
+  # A lib's `type` is computed with as the type it names (hosted remove_typedef); its `class` is its own.
+  t1 = t1.remove_typedef unless name == "class"
   wants = low.needs_value
   obj = node.obj
   if name == "proc_call"
@@ -357,6 +359,8 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     return
   end
   if name == "class"
+    # A module one class with subclasses includes is that class, whose values tell theirs.
+    t1 = TypeIndirection.includers_value_type(t1)
     if t1.is_a?(VirtualType)
       tid = type_id_of_value(low, obj || node, recv, t1)
       low.last = primitive_metaclass_id(low, tid)
@@ -590,24 +594,10 @@ pub def lower_tuple_indexer(low : Lowerer, node : Call, target : Def) : Nil
   if value.nil?
     wants = low.needs_value
     low.needs_value = true
-    # Hosted codegen_call leaves a passed-by-value result as its spill pointer
-    # (call.cr:707-711). Asking the call not to reload that struct keeps the gep base a pointer.
-    prev_unused = low.receiver_unused
-    if receiver.is_a?(Call)
-      low.receiver_unused = receiver.as(Call).object_id
-    end
     # Hosted reads the element where the tuple lives: `@pair[1].bump`, `pair[1].x = 1` through a getter and `h.pair[1].bump`
     # change the element inside the tuple, not one of a loaded copy.
     visit_node_address(low, receiver)
-    low.receiver_unused = prev_unused
-    if receiver.is_a?(Call) && low.spill_node == receiver.as(Call).object_id
-      if slot = low.spill_slot
-        value = slot
-      end
-    end
-    if value.nil?
-      value = low.last
-    end
+    value = low.last
     low.needs_value = wants
   end
   raise "BUG: tuple indexer receiver left no value" if value.nil?
@@ -1118,7 +1108,8 @@ pub def pointer_realloc_value(low : Lowerer, elem : Type, ptr : Value, count : V
     pending_visit_node("Pointer#realloc with a count that is not the size type (hosted codegen_primitive_pointer_realloc: builder.mul of the count and the size)")
     return ptr
   end
-  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_type(elem)))
+  # The embedded type, as in elements_size: a Pointer(Void) counts bytes.
+  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_embedded_type(elem)))
   prog_alloc = program_allocator(low, "realloc64")
   callee = prog_alloc.nil? ? c_realloc_function(low) : prog_alloc.as(Function)
   low.builder.call(callee.fn_type, callee, [ptr, size] of Value, "")
@@ -1140,6 +1131,8 @@ end
 
 # The hosted `codegen_binary_op` overloads for the types ported so far.
 pub def codegen_binary_op(low : Lowerer, op : String, t1 : Type, t2 : Type, p1 : Value, p2 : Value) : Value
+  # A value held as a lib's `type` has the operators of the type it names.
+  return codegen_binary_op(low, op, t1.remove_typedef, t2.remove_typedef, p1, p2) if t1.is_a?(TypeDefType) || t2.is_a?(TypeDefType)
   kind = primitive_kind(t1)
   if kind == "int" && primitive_kind(t2) == "int"
     # Flow typing can describe an integer while the emitted local still carries a
@@ -2278,7 +2271,7 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
       low.context = LowerContext.new(cur.fun, cur.fun_type, owner, LowerVars.new)
       low.current_context.definition = cur.definition
       low.current_context.inherit_preempt(cur)
-      preallocate_locals(low, init.value, [] of String)
+      prepare_initializer(low, init.value)
       low.needs_value = true
       low.body_visitor.as(BodyVisit).visit_body(low, init.value)
       value = low.last

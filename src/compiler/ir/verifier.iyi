@@ -232,13 +232,13 @@ class Verifier
   def check_instructions(f : Function, dom : Dominance, reachable : Array(Bool), index : BlockIndex) : Nil
     # A single identity table keeps both the first and last placement of an instruction.
     # The first is used for phi edges, including void instructions; ordinary uses need the last.
-    positions = Hash(Value, Tuple(Int32, Int32)).new
-    f.params.each { |p| positions[p] = {-1, -1} }
+    positions = Hash(Value, Tuple(Int64, Int64)).new
+    f.params.each { |p| positions[p] = {-1_i64, -1_i64} }
     f.blocks.each_with_index do |b, bi|
       b.insts.each_with_index do |i, k|
         previous = positions[i]?
         next if previous && i.type.void?
-        at = bi * 100000 + k
+        at = place_of(bi, k)
         positions[i] = {previous ? previous[0] : at, at}
       end
     end
@@ -256,6 +256,15 @@ class Verifier
         end
       end
     end
+  end
+
+  # An instruction's place in the function: its block's number above its own in the block, which are as many as there are.
+  def place_of(block : Int32, at : Int32) : Int64
+    (block.to_i64 << 32) + at.to_i64 # verify-place
+  end
+
+  def block_of(place : Int64) : Int32
+    (place >> 32).to_i32
   end
 
   # Whether an operand names a value a block defines. Constants, globals, functions and inline asm are not.
@@ -279,23 +288,22 @@ class Verifier
   end
 
   # A use must be dominated by its definition: earlier in the same block, or in a block that dominates this one.
-  def check_use(f : Function, v : Value, bi : Int32, k : Int32, positions : Hash(Value, Tuple(Int32, Int32)), dom : Dominance) : Nil
+  def check_use(f : Function, v : Value, bi : Int32, k : Int32, positions : Hash(Value, Tuple(Int64, Int64)), dom : Dominance) : Nil
     placement = positions[v]?
     if placement.nil? || (v.is_a?(Inst) && v.type.void?)
       report("dominance", "an instruction uses a value that no instruction defines", f)
       return
     end
     return if v.is_a?(Param)
-    db = placement[1] // 100000
-    dk = placement[1] % 100000
+    db = block_of(placement[1])
     if db == bi
-      report("dominance", "%#{v.name} is used before it is defined", f) if dk >= k
+      report("dominance", "%#{v.name} is used before it is defined", f) if placement[1] >= place_of(bi, k)
     elsif !dom.dominates?(db, bi)
       report("dominance", "%#{v.name} is used where its definition does not dominate", f)
     end
   end
 
-  def check_phi(f : Function, phi : Inst, index : BlockIndex, dom : Dominance, bi : Int32, reachable : Array(Bool), positions : Hash(Value, Tuple(Int32, Int32))) : Nil
+  def check_phi(f : Function, phi : Inst, index : BlockIndex, dom : Dominance, bi : Int32, reachable : Array(Bool), positions : Hash(Value, Tuple(Int64, Int64))) : Nil
     block = f.blocks[bi]
     unless block.preds.map { |p| index.of(p) }.sorted == phi.targets.map { |t| index.of(t) }.sorted
       expected = block.preds.map { |p| p.name }.sorted
@@ -311,7 +319,7 @@ class Verifier
       source = index[phi.targets[k]]
       placement = positions[v]?
       next unless placement
-      db = placement[0] // 100000
+      db = block_of(placement[0])
       if db != source && !dom.dominates?(db, source)
         report("dominance", "a phi incoming from #{phi.targets[k].name} uses a value whose definition does not dominate it", f)
       end

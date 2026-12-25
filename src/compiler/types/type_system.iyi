@@ -4,7 +4,7 @@ import compiler/foundation/errors::{raise}
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Call, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Union}
 import compiler/syntax/token
-import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeHook, UnionType, UnresolvedType, VoidType}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeHook, UnionType, UnresolvedType, VoidType}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeParameter, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/merge_memo::{MergeMemo}
@@ -152,13 +152,14 @@ pub class TypeSystem < TypeHook
   end
 
   # The instance of a generic whose type arguments are resolved: each argument is made virtual, as
-  # lookup_type_args makes it, and the lookup instantiates the base.
+  # lookup_type_args makes it, a constant is the number it stands for, and the lookup instantiates the base.
   def instantiate_type(base : Type, type_args : Array(Type)) : Type
+    lookup = TypeLookup.new(@instances)
     stored = [] of Type
     type_args.each do |t|
-      stored << TypeQueries.virtual_type(t)
+      stored << (t.is_a?(Const) ? lookup.constant_argument(t) : TypeQueries.virtual_type(t))
     end
-    TypeLookup.new(@instances).instantiate(base, stored)
+    lookup.instantiate(base, stored)
   end
 
   def instantiate_generic_module(generic_type : GenericModuleType, type_args : Array(Type)) : GenericModuleInstanceType

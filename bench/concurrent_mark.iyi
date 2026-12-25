@@ -606,6 +606,12 @@
       IyiMark.release_mark
     {% end %}
     fail("large: the grown block lost its first byte") unless grown.value == 5_u8
+    # Read here, so the chains are alive until here: nothing else names them
+    # after they are built, a release build keeps no word for them, and a
+    # live set this small is finished in its stop, with no mark to be under.
+    # (The rounds ran under a mark while an array kept what was taken out of
+    # it, which was all that held the chains.)
+    fail("large: a chain lost its payload") unless chains.all? { |chain| tail(chain).payload.is_a?(Payload) }
     outgrown[large_round] = block.address ^ 0x5a5a5a5a5a5a5a5a_u64
     block = Pointer(UInt8).new(0_u64)
     grown = Pointer(UInt8).new(0_u64)

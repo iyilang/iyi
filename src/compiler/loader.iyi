@@ -1536,11 +1536,13 @@ pub class Loader
   end
 
   # The loader entries a top-level macro call's expansion writes, none when the macro cannot be expanded here (it reads
-  # what only the declarations pass knows, calls a macro method not ported, or ends the file): the declarations pass
-  # expands the call itself and refuses a `require` the loader never saw.
+  # what only the declarations pass knows, calls a macro method not ported, or ends the file) or its text does not parse
+  # here, where no local of the file is known (`i += 1`): the declarations pass expands the call itself and refuses a
+  # `require` the loader never saw.
   private def expand_macro_call(a_macro : Macro, call : Call, filename : String, user_imports : Array(String)) : Array(ImportEntry)
     written = [] of ImportEntry
-    report = @macro_engine.report(a_macro, call)
+    # A copy: what the macro appends to a list of the call's block it appends once, where the declarations pass expands it.
+    report = @macro_engine.report(a_macro, call.clone.as(Call))
     return written if report.failure || report.skipped
     return written if report.output.bytesize == 0
     written_parser = Parser.new(report.output, filename, nil, [Set(String).new] of Set(String))
@@ -1552,8 +1554,12 @@ pub class Loader
       written_parser.macro_site_column = site.expanded_column
       written_parser.macro_text = MacroTexts.add(a_macro.name, report.output, a_macro.location, site)
     end
-    parsed = written_parser.parse
-    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports)
+    written_parser.quiet_refusal = true
+    parsed = group do |g|
+      task = g.spawn { written_parser.parse }
+      task.value
+    end
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports) unless parsed.is_a?(Panicked)
     written
   end
 
@@ -1883,7 +1889,7 @@ pub class Loader
     modules.each { |info| all[info.filename] = info }
     modules.each do |info|
       next if info.filename == entry.filename || reached.has_key?(info.filename) || imported.has_key?(info.filename)
-      Loader.splice(info, 0, -1, all, imported, runtime, placed, into)
+      Loader.splice_file(info, all, imported, runtime, placed, into)
     end
     nodes = runtime[entry.filename]? || [] of ASTNode
     header = entry.header_requires
@@ -1894,7 +1900,7 @@ pub class Loader
     end
     Loader.splice(entry, 0, cut, all, imported, runtime, placed, into)
     Loader.initialiser_order(modules, release).each do |info|
-      Loader.splice(info, 0, -1, all, imported, runtime, placed, into) if imported.has_key?(info.filename)
+      Loader.splice_file(info, all, imported, runtime, placed, into) if imported.has_key?(info.filename)
     end
     Loader.splice(entry, cut, -1, all, imported, runtime, placed, into)
   end
@@ -1907,8 +1913,15 @@ pub class Loader
     modules.each { |info| all[info.filename] = info }
     placed[fn] = true
     if dep = all[fn]?
-      Loader.splice(dep, 0, -1, all, Loader.imported_files(modules), runtime, placed, into)
+      Loader.splice_file(dep, all, Loader.imported_files(modules), runtime, placed, into)
     end
+  end
+
+  # Appends the code of a file other than the entry, whose variables are its own (Expressions#code_of).
+  def self.splice_file(info : ModuleInfo, all : Hash(String, ModuleInfo), imported : Hash(String, Bool), runtime : Hash(String, Array(ASTNode)), placed : Hash(String, Bool), into : Array(ASTNode)) : Nil
+    nodes = [] of ASTNode
+    Loader.splice(info, 0, -1, all, imported, runtime, placed, nodes)
+    into << Expressions.of_file(nodes, info.filename) unless nodes.empty?
   end
 
   # Appends *info*'s top-level code from index *from* up to *to* (-1: its end) to *into*, a require that loads a file
@@ -1927,7 +1940,7 @@ pub class Loader
             unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)
               placed[fn] = true
               if dep = all[fn]?
-                Loader.splice(dep, 0, -1, all, imported, runtime, placed, into)
+                Loader.splice_file(dep, all, imported, runtime, placed, into)
               end
             end
           end

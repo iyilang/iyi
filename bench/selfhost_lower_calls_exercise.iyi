@@ -11,13 +11,13 @@ module bench/selfhost_lower_calls_exercise
 #   port spelling                           the rules a name or a place is spelled by, per target and per host
 
 import bench/lib/lower_gate::{analyse, ir_module, run_emit, run_lower, run_oracle}
-import compiler/lower/fun::{darwin_triple?, def_context_type, def_convention, probe_stack_triple?, safe_mangling, target_def_fun}
+import compiler/lower/fun::{darwin_triple?, def_context_type, probe_stack_triple?, safe_mangling, target_def_fun}
 import compiler/lower/helpers::{host_filename, host_location_text}
 import compiler/foundation/working_dir::{relative_to}
 import compiler/platform/target::{Target}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType}
 import compiler/ir/types::{IrType}
-import compiler/ir/inst::{Block, CallConv}
+import compiler/ir/inst::{Block}
 import compiler/lower/call::{finish_block_call_body}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/phi::{LowerPhi}
@@ -52,9 +52,6 @@ def run : Nil
     raise "MSVC proc name is #{got}, not #{want}" unless got == want
     raise "a darwin name was escaped" unless safe_mangling(darwin, "*Counter#increment:Int32") == "*Counter#increment:Int32"
     raise "a Linux name was escaped" unless safe_mangling(linux, "~procProc(Nil)^a.iyi:1") == "~procProc(Nil)^a.iyi:1"
-    raise "an MSVC def is not Iyi" unless def_convention(msvc, ".2A.f.3A.Nil") == CallConv::Iyi && def_convention(msvc, ".7E.procProc.28.Nil.29.") == CallConv::Iyi
-    raise "an MSVC fun is not C" unless def_convention(msvc, "main") == CallConv::C && def_convention(msvc, "*f") == CallConv::C
-    raise "a darwin def is not Iyi" unless def_convention(darwin, "*f:Nil") == CallConv::Iyi && def_convention(darwin, ".2A.f") == CallConv::C
     raise "a Windows target has probe-stack" if probe_stack_triple?("x86_64-pc-windows-msvc") || probe_stack_triple?("wasm32-wasi")
     raise "a Linux or darwin target lacks probe-stack" unless probe_stack_triple?("x86_64-unknown-linux-gnu") && probe_stack_triple?("aarch64-apple-darwin")
     # The host's rules (hosted File.expand_path and Iyi.relative_filename), each with the host given.

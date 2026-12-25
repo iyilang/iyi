@@ -262,7 +262,7 @@ pub class CallMatch
     definition.args.each do |arg|
       written = arg.restriction
       next if written.nil? || !FreeBindings.mentions?(written.as(ASTNode), [name])
-      return false unless written.is_a?(Union)
+      return false unless written.is_a?(Union) || (written.is_a?(Generic) && ArgRestriction.written_union?(written))
       met = true
     end
     met
@@ -294,6 +294,7 @@ pub class CallMatch
       return definition.yields_found if walked.object_id == body.object_id
     end
     finder = YieldFinder.new
+    definition.args.each { |arg| arg.accept(finder) }
     body.accept(finder)
     definition.yields_walked = body
     definition.yields_found = finder.found
@@ -443,7 +444,7 @@ pub class CallMatch
     # whether the argument fits is the alternatives' to say (hosted restricts the literal by each in turn).
     names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }
     trial = bound.dup
-    if names_left && FreeBindings.bind(restriction, type, free, trial, ts, defining)
+    if names_left && FreeBindings.bind(restriction, type, free, trial, ts, defining, owner, self_type)
       trial.each { |name, bound_type| bound[name] = bound_type }
       return type
     end
@@ -628,7 +629,7 @@ pub class CallMatch
       end
     end
     if match_free.size > 0
-      maybe_bound = preset ? preset.dup : FreeBindings.of_def(definition, signature.arg_types, ts, class_vars)
+      maybe_bound = preset ? preset.dup : FreeBindings.of_def(definition, signature.arg_types, ts, class_vars, nil, owner, self_type)
       return MatchAttempt.none if maybe_bound.nil?
       bound = maybe_bound.as(Hash(String, Type))
       unbound = [] of String
@@ -642,7 +643,7 @@ pub class CallMatch
             if restriction = definition.args[index].restriction
               unbound.clear
               match_free.each { |name| unbound << name unless bound.has_key?(name) }
-              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining)
+              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining, owner, self_type)
             end
           elsif dsplat
             if dsplat_collects
@@ -650,7 +651,7 @@ pub class CallMatch
             elsif restriction = dsplat_restriction
               unbound.clear
               match_free.each { |name| unbound << name unless bound.has_key?(name) }
-              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining)
+              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining, owner, self_type)
             end
           end
           named_i += 1
@@ -659,7 +660,7 @@ pub class CallMatch
       if dsplat_collects
         unbound.clear
         match_free.each { |name| unbound << name unless bound.has_key?(name) }
-        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts, defining)
+        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts, defining, owner, self_type)
       end
     end
 
@@ -708,9 +709,10 @@ pub class CallMatch
         end
         return MatchAttempt.none if answered.nil?
         matched << answered.as(Type)
-        unless cast_taken || CallMatch.covers?(arg_type, answered.as(Type))
-          exact = false
-          narrowed = true if arg_type.is_a?(UnionType) && written.is_a?(Union)
+        unless cast_taken
+          exact = false unless CallMatch.covers?(arg_type, answered.as(Type))
+          # `Named(T) | U` given an An makes `An | Cat` of it, from which T and U would be bound otherwise.
+          narrowed = true if answered.as(Type) != arg_type
         end
         mandatory[i] = true
         declared << answered.as(Type)
@@ -789,6 +791,7 @@ pub class CallMatch
             return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, splat_restriction, element) if answer.error
             answered = answer.type
             exact = false unless answered.nil? || CallMatch.covers?(element, answered)
+            narrowed = true unless answered.nil? || answered.as(Type) == element
             answered = CallMatch.free_cast(splat_restriction.as(ASTNode), signature, i, match_free, bound) if answered.nil?
             return MatchAttempt.none if answered.nil?
             matched << answered
@@ -876,6 +879,7 @@ pub class CallMatch
               return MatchAttempt.none if restricted.nil?
               value = restricted.as(Type)
               exact = false unless cast_taken || CallMatch.covers?(named_arg.type, value)
+              narrowed = true unless cast_taken || match_free.empty? || value == named_arg.type
             end
           end
           found_unmatched = true
@@ -937,6 +941,7 @@ pub class CallMatch
           value = restricted.as(Type)
         end
         exact = false unless cast_taken || CallMatch.covers?(named_arg.type, value)
+        narrowed = true unless cast_taken || match_free.empty? || value == named_arg.type
         named_matched << NamedArgumentType.new(named_arg.name, value)
         named_i += 1
       end
@@ -994,7 +999,7 @@ pub class CallMatch
           defaulted_unbound = [] of String
           free_names.each { |name| defaulted_unbound << name if bound[name]?.nil? && FreeBindings.mentions?(default_restriction, [name]) }
           unless defaulted_unbound.empty?
-            FreeBindings.bind(default_restriction, ts.program.nil_type, defaulted_unbound, bound, ts, defining) if default_node.is_a?(NilLiteral)
+            FreeBindings.bind(default_restriction, ts.program.nil_type, defaulted_unbound, bound, ts, defining, owner, self_type) if default_node.is_a?(NilLiteral)
             defaulted_unbound.each { |name| defaulted_free << name }
           end
         end
@@ -1421,6 +1426,8 @@ pub class LiteralCast
   end
 
   def self.of(node : ASTNode, type : Type, allowed : Type, written : ASTNode?) : LiteralCast
+    # A recursive alias is the union it stands for (`alias Json = Int64 | Array(Json)`).
+    allowed = TypeMerge.remove_alias(allowed) if allowed.is_a?(AliasType)
     return LiteralCast.new(allowed) if NumericAutocast.accepts?(node, type, allowed)
     partial = NumericAutocast.union_partials(node, type, allowed)
     return LiteralCast.new(nil) if partial.empty?

@@ -1259,8 +1259,8 @@ prove_mutation "a constant's macro call does not fold as its expansion" "$REPO/s
 # in `finish`'s expansion (it reads a call's arguments, as hosted); the typing expands those in `typed`'s body. The
 # top-level pass raises a failed expansion itself (a skipped one it drops), so its refusal comes from top_level.iyi.
 prove_mutation "a macro the typing expands reads no constant" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, macro_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)' \
-  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope_name, facts, @vars.keys, @current_def, macro_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)' -- fixture_mutant_check lower_macro_const_read \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, written_locals, @current_def, macro_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)' \
+  '    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, nil, scope_name, facts, written_locals, @current_def, macro_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)' -- fixture_mutant_check lower_macro_const_read \
   src/compiler/semantic/main_visitor.iyi '^undefined constant (LIMIT|CONST)$' || status=1
 prove_mutation "a macro on a type's path reads constants from the calling scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        expansion_scope = macro_scope.as(ModuleType)' '        nil' -- fixture_mutant_check lower_macro_const_read \
@@ -1594,7 +1594,7 @@ if name_owner_check lower_name_splat_owner lower_name_impl_trait lower_tuple_spl
   prove_mutation "a splatted restriction argument matches nothing" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if node.type_vars.any? { |tv| tv.is_a?(Splat) }' '    if false && node.type_vars.any? { |tv| tv.is_a?(Splat) }' -- name_owner_check lower_tuple_splat_restriction || status=1
   prove_mutation "a splatted free name binds one argument, not the ones it takes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    'system.tuple_of(types[i, count]), free, bound, ts, scope)' 'system.tuple_of(types[i, 1]), free, bound, ts, scope)' -- name_owner_check lower_tuple_splat_restriction || status=1
+    'system.tuple_of(types[i, count]), free, bound, ts, scope, owner, self_type)' 'system.tuple_of(types[i, 1]), free, bound, ts, scope, owner, self_type)' -- name_owner_check lower_tuple_splat_restriction || status=1
   prove_mutation "a tuple member type implements every other" "$REPO/src/compiler/semantic/top_level.iyi" \
     '{ mine.macro_implements?(@@described[other.to_i32 - 1]) }' '{ true }' -- name_owner_check lower_tuple_splat_restriction || status=1
 else

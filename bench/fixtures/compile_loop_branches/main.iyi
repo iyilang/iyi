@@ -1,0 +1,112 @@
+# A loop is the whole of one branch, and the branch beside it gives the value: a struct, a tuple and a union a call
+# returns are copied out of the call's result only where they are asked for.
+
+struct Point
+  getter x : Int32
+  getter y : Int64
+
+  def initialize(@x : Int32, @y : Int64)
+  end
+end
+
+def point(n : Int32) : Point
+  Point.new(n, n.to_i64 * 2)
+end
+
+def pair(n : Int32) : {Int32, String}
+  {n, "p#{n}"}
+end
+
+def either(n : Int32) : Point | Int32 | String
+  n == 0 ? point(5) : n == 1 ? 6 : "seven"
+end
+
+def branch(loops : Bool) : Point?
+  if loops
+    while loops
+      loops = false
+    end
+  else
+    point(7)
+  end
+end
+
+def cased(n : Int32)
+  i = 0
+  made = case n
+         when 0
+           while i < 3
+             i += 1
+           end
+         when 1 then pair(8)
+         when 2
+           until i > 4
+             i += 1
+           end
+         else either(n - 3)
+         end
+  puts i
+  made
+end
+
+def yielded(n : Int32, &)
+  yield n
+end
+
+def blocked(n : Int32)
+  yielded(n) do |k|
+    if k > 1
+      while k > 0
+        k -= 1
+      end
+    else
+      either(k)
+    end
+  end
+end
+
+def show(value) : Nil
+  case value
+  when Point then puts "point #{value.x} #{value.y}"
+  when Tuple then puts "pair #{value[0]} #{value[1]}"
+  else            puts value.inspect
+  end
+end
+
+show(branch(true))
+show(branch(false))
+6.times { |n| show(cased(n)) }
+3.times { |n| show(blocked(n)) }
+
+# Too wide to travel in registers: a value given to the variable it came from keeps what it held.
+struct Row
+  getter cells : {Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64}
+
+  def initialize(n : Int64)
+    @cells = {n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n + 1}
+  end
+end
+
+def told(row : Row) : Nil
+  puts row.cells[0], row.cells[16]
+end
+
+def given_back(k : Int32) : Nil
+  row = Row.new(5_i64)
+  other = nil.as(Row | Nil)
+  row = k == 1 ? row : row
+  told(row)
+  row = (puts "again"; row)
+  told(row)
+  row = case k
+        when 1 then row
+        else        Row.new(8_i64)
+        end
+  told(row)
+  row = row || Row.new(9_i64)
+  told(row)
+  puts other.nil?
+end
+
+given_back(1)
+given_back(2)

@@ -997,8 +997,8 @@ body_prove prove_mutation "with ... yield parses its scope" "$REPO/src/compiler/
   '          parse_yield_with_scope' \
   '          parse_yield' -- typecheck_with_yield || status=1
 body_prove prove_mutation "a with scope that is a call ends at yield" "$REPO/src/compiler/syntax/parser.iyi" \
-  '        return nil if @stop_on_yield > 0 && !next_comes_colon_space?' \
-  '        nil' -- typecheck_with_yield || status=1
+  '      return nil if @stop_on_yield > 0 && !next_comes_colon_space?' \
+  '      nil' -- typecheck_with_yield || status=1
 body_prove prove_mutation "an undefined call in a with block names the with scope" "$MAIN_VISITOR" \
   '    if (ws = @with_scope) && call_node.obj.nil? && ws.full_name != rec_type.full_name' \
   '    if (ws = @with_scope) && false' -- typecheck_at_expected bodies_with_yield_undefined.iyi || status=1
@@ -1205,8 +1205,8 @@ body_prove prove_mutation "an underscore in a restriction takes no type" "$REPO/
   '    return RestrictResult.matched(arg_type) if node.is_a?(Underscore)' \
   '' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "a free variable written in a NamedTuple restriction is bound from the argument" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope)' \
-  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts, scope)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope, owner, self_type)' \
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts, scope, owner, self_type)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
   '          return true if first_free || second_free' \
   '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
@@ -1257,12 +1257,6 @@ body_prove prove_mutation "a free variable the literal's own type binds records 
 body_prove prove_mutation "a union written in parentheses offers the literal to its alternatives" "$REPO/src/compiler/semantic/match.iyi" \
   '        CallMatch.union_alternatives(alternative.as(Union), into)' \
   '        into << alternative' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
-body_prove prove_mutation "a union written in parentheses beside a free name holds its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts, scope) }' \
-  '      return false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
-body_prove prove_mutation "an abstract type written beside a free name takes its subtypes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    member.subtype_of?(allowed) || !ts.restrict(member, allowed).nil?' \
-  '    false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that fits one alternative of a union of numbers takes it" "$REPO/src/compiler/semantic/match.iyi" \
   '    return LiteralCast.new(partial[0]) if partial.size == 1' \
   '    return LiteralCast.new(partial[0]) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1

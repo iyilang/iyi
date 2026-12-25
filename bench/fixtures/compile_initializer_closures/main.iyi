@@ -1,0 +1,20 @@
+# A proc in an instance variable's initializer shares the initializer's locals: each object has its own.
+
+class Counter
+  getter start : Int32 = (n = 3; step = -> { n += 1 }; step.call; step.call; n)
+  getter steps : Array(Proc(Int32)) = (made = [] of Proc(Int32); 3.times { |i| at = i * 10; made << -> { at += i } }; made)
+end
+
+class Named(T) < Counter
+  getter kept : Array(T) = [] of T
+  getter ahead : Proc(Int32) = (k = 7; -> { k += 1 })
+end
+
+2.times do
+  counter = Counter.new
+  puts counter.start
+  counter.steps.each { |step| puts step.call, step.call }
+  named = Named(String).new
+  puts named.start, named.ahead.call, named.ahead.call, named.kept.size
+  named.steps.each { |step| puts step.call }
+end

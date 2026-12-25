@@ -699,6 +699,13 @@ prove_mutation 'what an initialize assigns late is assigned before anyone has th
 prove_mutation 'every method initialize calls hands self on' "$REPO/src/compiler/semantic/share.iyi" \
   '    @leaked = true if hands_on?(target)' '    @leaked = true' -- \
   check_boundary_mutation m-initialize-calls new_initialize_whole || exit 1
+prove_mutation 'an object that keeps self hands it on' "$REPO/src/compiler/semantic/share.iyi" \
+  '    if target.is_a?(InstanceVar) && made.is_a?(Call) && keeps_self?(made)' '    if target.is_a?(InstanceVar) && made.is_a?(Call) && false' -- \
+  check_boundary_mutation m-initialize-child new_initialize_child || exit 1
+prove_mutation 'a proc a field keeps hands self on' "$REPO/src/compiler/semantic/share.iyi" \
+  '      @held = true if @leaked
+      @leaked = false' '      @held = true if @leaked' -- \
+  check_boundary_mutation m-initialize-proc new_initialize_shared_proc || exit 1
 prove_mutation 'a value behind a lock may be module state too' "$REPO/src/compiler/semantic/spawn_notes.iyi" \
   '    refuse_shared_value(visitor, root, analysis)' '    nil' -- \
   check_boundary_mutation m-shared-value mutex_module_state unit_module_state_kept mutex_module_state_stored || exit 1

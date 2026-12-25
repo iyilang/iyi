@@ -656,11 +656,14 @@ pub class BuildInputs
   def observed(written : Bool, codes : Bool = false) : String?
     return nil unless @cacheable && BuildInputs.compiler_stamp == @compiler
     text = String::Builder.new
+    # By stamp, which has the file's real path: one read under two names, as where a link leads to the directory, was parsed once.
+    parsed = Hash(String, String).new
+    @codes.each { |path, code| parsed[@files[path]? || ""] = code } if codes
     @files.each do |path, stamp|
       next if !written && @written.includes?(path)
       return nil unless BuildInputs.file_stamp(path) == stamp
       text << "f #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n"
-      if codes && (code = @codes[path]?) && !@read_whole.includes?(path)
+      if (code = parsed[stamp]?) && !@read_whole.includes?(path)
         text << "c " << code << '\n'
       end
     end

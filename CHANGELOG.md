@@ -75,7 +75,7 @@
   lie in the cache directory and take 256 MiB at the most; `--stats` says
   how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds
   without them. `bench/native_code_cache_exercise.sh` changes a function in
-  74 ways and catches 75 broken copies.
+  74 ways and catches 77 broken copies.
 
 - **`iyi check` in the self-hosted compiler reads a program once.** A
   program that passed with no warning passes again in milliseconds while
@@ -95,9 +95,9 @@
   run of it with the same options starts the program it built, 12 ms after
   the command for hello world, until something it was built from changes;
   the program's own arguments build nothing. A program whose build warns, or
-  that has unsafe modules of its own, is built each time as before, and so
-  is every one on Windows, where a program that runs cannot be replaced. The
-  programs take 256 MiB of the cache directory at the most.
+  that has unsafe modules of its own, is built each time as before. The
+  programs take 256 MiB of the cache directory at the most. On Windows,
+  where one that is running cannot be replaced, it is set aside for the next.
 
 - **The self-hosted compiler's Windows link knows C's library and the
   Win32 functions programs declare.** A lib of a program's own that

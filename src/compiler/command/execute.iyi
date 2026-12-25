@@ -374,13 +374,17 @@ pub class CommandExecutor
 
   # A run's temporary program, and the debug information the link wrote beside it.
   def self.remove_temporary(path : String) : Nil
-    File.delete(path) if File.exists?(path)
-    dwarf = "#{path}.dwarf"
-    File.delete(dwarf) if File.exists?(dwarf)
+    program_files(path).each { |file| File.delete(file) if File.exists?(file) }
+    nil
+  end
+
+  # The program at *path* and where the link writes its debug information.
+  private def self.program_files(path : String) : Array(String)
+    files = [path, "#{path}.dwarf"]
     {% if flag?(:win32) %}
-      pdb = path[0, path.bytesize - 4] + ".pdb"
-      File.delete(pdb) if File.exists?(pdb)
+      files << path[0, path.bytesize - 4] + ".pdb"
     {% end %}
+    files
   end
 
   # `--stdin-filename NAME`: standard input is the source, read as the file NAME.
@@ -412,7 +416,7 @@ pub class CommandExecutor
       return fail("temporary output already exists: #{temp}")
     end
     if cache_root && keeps_runs?(opts)
-      if ended = run_kept(opts, config_path, cache_root, name, temp)
+      if ended = run_kept(opts, config_path, cache_root, name + suffix, temp)
         return ended
       end
     end
@@ -431,14 +435,21 @@ pub class CommandExecutor
   # How the name of a program `iyi run` keeps begins in the cache directory.
   RAN = "ran-"
 
-  # Whether the program of this command is kept for the next one. Windows replaces no program that is running, and one a macro
-  # asks for says what its build read as it is built.
+  # Whether the program of this command is kept for the next one. One a macro asks for says what its build read as it is built.
   private def self.keeps_runs?(opts : CompilerOptions) : Bool
+    opts.stdin_filename.nil? && !opts.emit_iyimod && Program.env("IYI_DISABLE_BUILD_RECORD") != "1" && Program.env(MacroRunner::RUN_REQUIRES).nil?
+  end
+
+  # Makes room for another program at *kept*. Windows neither replaces nor deletes one that is running: it gets another name,
+  # under which CodeCache.trim deletes it once it has ended.
+  private def self.clear_kept(kept : String) : Bool
     {% if flag?(:win32) %}
-      false
-    {% else %}
-      opts.stdin_filename.nil? && !opts.emit_iyimod && Program.env("IYI_DISABLE_BUILD_RECORD") != "1" && Program.env(MacroRunner::RUN_REQUIRES).nil?
+      program_files(kept).each do |file|
+        next if !File.exists?(file) || File.delete?(file).nil?
+        return false unless File.rename_new?(file, "#{file}.#{Process.pid}.tmp").nil?
+      end
     {% end %}
+    true
   end
 
   # `iyi run` of a program that is kept in the cache at *root* until something it was built from changes, under the rules of
@@ -460,10 +471,11 @@ pub class CommandExecutor
     return nil if handle.flock_exclusive.is_a?(Cancelled)
     if !opts.force && inputs.stale_reason.nil?
       StageClock.watch(opts.stats, opts.progress)
-      File.touch?(kept, Time.utc.to_unix)
+      now = Time.utc.to_unix
+      program_files(kept).each { |file| File.touch?(file, now) if File.exists?(file) }
       return execute(opts, kept, false, "", handle)
     end
-    return nil unless inputs.forget
+    return nil unless inputs.forget && clear_kept(kept)
     BuildInputs.current = inputs
     # As for a build: what the command line's own checks looked at is looked at again while it is written down.
     unsupported(opts)
@@ -480,8 +492,8 @@ pub class CommandExecutor
       CodeCache.trim(root, File.basename(kept), CodeCache::LIMIT, RAN)
       return execute(opts, kept, false, "", handle)
     end
-    File.rename(kept, temp)
-    File.rename("#{kept}.dwarf", "#{temp}.dwarf") if File.exists?("#{kept}.dwarf")
+    moved = program_files(temp)
+    program_files(kept).each_with_index { |file, k| File.rename(file, moved[k]) if File.exists?(file) }
     execute(opts, temp, true, unsafe_modules, handle)
   end
 

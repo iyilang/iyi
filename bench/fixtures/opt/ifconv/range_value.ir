@@ -1,0 +1,35 @@
+; iyi-ir 1
+source_filename = "ifconv-range-value"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Two compares of one value taken together are one, from either end and in either order, and so is their opposite.
+define external i1 @in_class(i32 %id) {
+entry:
+  %low = icmp sge i32 %id, 49
+  %high = icmp sle i32 %id, 62
+  %in = and i1 %low, %high
+  ret i1 %in
+}
+define external i64 @read_twice(i64 %x) {
+entry:
+  %high = icmp ult i64 %x, 100
+  %low = icmp ugt i64 %x, 10
+  %in = and i1 %high, %low
+  %n = zext i1 %in to i64
+  %m = select i1 %in, i64 %x, i64 %n
+  ret i64 %m
+}
+define external i1 @outside(i8 %c) {
+entry:
+  %below = icmp slt i8 %c, -5
+  %above = icmp sgt i8 %c, 9
+  %out = or i1 %below, %above
+  ret i1 %out
+}
+define external i1 @from_zero(i32 %x) {
+entry:
+  %low = icmp sge i32 %x, 0
+  %high = icmp sle i32 %x, 7
+  %in = and i1 %low, %high
+  ret i1 %in
+}

@@ -84,6 +84,15 @@ def bit?(row : Array(UInt64), v : Int32) : Bool
   (row[v >> 6] & (1_u64 << (v & 63))) != 0_u64
 end
 
+# The same of a table of rows, the one asked beginning at word *at*. A large function has more blocks times values than an Int32 counts.
+def bit_set_in(rows : Array(UInt64), at : Int32, v : Int32) : Nil
+  rows[at + (v >> 6)] = rows[at + (v >> 6)] | (1_u64 << (v & 63))
+end
+
+def bit_in?(rows : Array(UInt64), at : Int32, v : Int32) : Bool
+  (rows[at + (v >> 6)] & (1_u64 << (v & 63))) != 0_u64
+end
+
 # The blocks a block can transfer control to: its branch targets, the next block when control can fall through
 # its end, and where the unwinder resumes the function after an invoke in it (MBlock#eh_succs): a value live there
 # is live across the invoke's call, so it is given a callee-saved register or a frame slot.
@@ -1308,17 +1317,17 @@ class LinearScan
     ahead = @fn.blocks.map { |block| block.eh_succs.empty? ? @no_unwind : bit_row(n) }
     b = 0
     while b < nb
-      base = (b * words) << 6
+      base = b * words # rows-by-word
       called = ahead[b].empty?
       @fn.blocks[b].insts.each do |inst|
         called = true if inst.call
         inst.uses.each do |op|
           next unless op.kind == OperandKind::Virtual
-          bit_set(uses_b, base + op.reg) unless bit?(defs_b, base + op.reg)
+          bit_set_in(uses_b, base, op.reg) unless bit_in?(defs_b, base, op.reg)
         end
         inst.defs.each do |op|
           next unless op.kind == OperandKind::Virtual
-          bit_set(defs_b, base + op.reg)
+          bit_set_in(defs_b, base, op.reg)
           bit_set(ahead[b], op.reg) unless called
         end
       end
@@ -1413,11 +1422,11 @@ class LinearScan
     slots = slot_regs.size
     # The rows of the slots each block writes, one after another; the blocks that read a slot before they write it, and
     # those that enter a block, as lists through one table each.
-    row = ((slots + 63) >> 6) << 6
-    kills = word_row(nb * (row >> 6))
+    row = (slots + 63) >> 6
+    kills = word_row(nb * row)
     # The slots a block whose calls can unwind writes ahead of the first of them: what its unwind edges read, it has by then.
     unwinds = @fn.blocks.any? { |block| !block.eh_succs.empty? }
-    ahead = unwinds ? word_row(nb * (row >> 6)) : kills
+    ahead = unwinds ? word_row(nb * row) : kills
     reader_head = int_row(slots, -1)
     reader_next = [] of Int32
     reader_block = [] of Int32
@@ -1439,7 +1448,7 @@ class LinearScan
         inst.uses.each do |op|
           next unless op.kind == OperandKind::Virtual
           slot = slot_of[op.reg]
-          next if slot < 0 || bit?(kills, killed + slot)
+          next if slot < 0 || bit_in?(kills, killed, slot)
           newest = reader_head[slot]
           next if newest >= 0 && reader_block[newest] == b
           reader_next << newest
@@ -1450,8 +1459,8 @@ class LinearScan
           next unless op.kind == OperandKind::Virtual
           slot = slot_of[op.reg]
           next if slot < 0
-          bit_set(kills, killed + slot)
-          bit_set(ahead, killed + slot) unless called
+          bit_set_in(kills, killed, slot)
+          bit_set_in(ahead, killed, slot) unless called
         end
       end
       b = b + 1
@@ -1474,7 +1483,7 @@ class LinearScan
           p = pred_block[edge]
           bit_set(@live_out[p], v)
           written = unwinds && @fn.blocks[p].eh_succs.includes?(pending[i]) ? ahead : kills # unwind-kill-edge
-          if !bit?(written, p * row + s) && !bit?(@live_in[p], v)                           # liveness-kill-edge
+          if !bit_in?(written, p * row, s) && !bit?(@live_in[p], v)                         # liveness-kill-edge
             bit_set(@live_in[p], v)
             pending << p
           end

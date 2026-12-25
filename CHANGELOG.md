@@ -46,6 +46,9 @@
 - **The self-hosted compiler takes a local of more than one type in an
   initializer.** `N = (y = 1; y = "s" if ready?; y.to_s)`, in a constant, a
   class or instance variable or a `fun`, was refused as not ported.
+- **The self-hosted compiler builds a function of more than 21,000 blocks.**
+  It stopped with "arithmetic overflow", which named no place. A basic block
+  of 100,000 instructions or more was refused as wrong IR.
 - **The self-hosted compiler keeps a loop variable that only a rescue reads
   (x86_64 Windows).** Where the loop writes it after the call that raises,
   its register was taken for free ahead of the loop, and the rescue read

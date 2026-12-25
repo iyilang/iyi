@@ -603,10 +603,29 @@ says so, on standard
 error, with the count, the pool's head, the generation, the permits and
 the helpers done: a count that goes below zero is fatal at the -1 that
 took it there, a round that begins with a worker counted in or a mark
-with work in its pool is fatal at its stop, and a mark in flight past
-ten seconds is reported once per doubling of its age by an assist (every
-64th), a drain with nothing to do, or a `collect` waiting for it - the
-longest mark measured beside the server's shape was 42 ms.
+with work in its pool is fatal at its stop, and a mark in flight is
+looked at every ten seconds by an assist (every 64th), a drain with
+nothing to do, or a `collect` waiting for it, and reported when nothing
+was marked and no helper finished between two looks, then once per
+doubling of its age. The longest mark measured beside the server's shape
+was 42 ms, but age alone does not tell a stuck mark from a long one: the
+compiler building itself past its memory cap, its heap read back from
+swap a page at a time, marked for 10 to 22 s and ended, and was reported
+as a bug while the report went by age.
+
+A helper could also take a finish that was not its own. The first to
+take a permit finishes a mark beside the program, and it read the flag
+that says so after it had counted itself done. The rounds that ask no
+finish - a stopped mark, a second stop's remainder - wait for that count
+alone, so a helper off its core just past it could read the flag of the
+next mark. Come back between that mark's flag and its permits, it closed
+a round nobody had joined, and stopped the program while the mark's
+helpers drained: fatal at the stop, or, where the helper joined after the
+stop's look, a sweep beside a drain. It reads the flag before it counts
+itself done, while the round still waits for it. Walking every
+interleaving of the hand-shake as a small model found it; 100 runs with
+random pauses at every hand-over did not.
+
 `bench/concurrent_mark.sh` runs `bench/mark_stall.iyi` at twelve
 workers with every helper and with one; its watchdog holds the tasks
 once the collections have stood still for 256 MiB of allocation and

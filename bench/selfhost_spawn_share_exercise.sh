@@ -699,6 +699,12 @@ prove_mutation 'what an initialize assigns late is assigned before anyone has th
 prove_mutation 'every method initialize calls hands self on' "$REPO/src/compiler/semantic/share.iyi" \
   '    @leaked = true if hands_on?(target)' '    @leaked = true' -- \
   check_boundary_mutation m-initialize-calls new_initialize_whole || exit 1
+prove_mutation 'a value behind a lock may be module state too' "$REPO/src/compiler/semantic/spawn_notes.iyi" \
+  '    refuse_shared_value(visitor, root, analysis)' '    nil' -- \
+  check_boundary_mutation m-shared-value mutex_module_state unit_module_state_kept mutex_module_state_stored || exit 1
+prove_mutation 'what a block behind a lock answers becomes its value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  "      answers = metaclass || definition.name.split(':').first == \"update\"" '      answers = true' -- \
+  check_boundary_mutation m-lock-answer mutex_module_state_copied || exit 1
 prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        if why = assigned_once_reason(walk, capture, proc_def, start, boundary)' '        if why = (false ? assigned_once_reason(walk, capture, proc_def, start, boundary) : nil)' -- \
   check_boundary_mutation m-assigned new_assigned_after new_assigned_inside new_in_loop thread_assigned_after thread_assigned_inside sdef_assigned_inside || exit 1

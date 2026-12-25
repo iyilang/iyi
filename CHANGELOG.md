@@ -3346,6 +3346,11 @@
   (self-hosted compiler), since the program may add an includer, a subclass
   or an `impl` that writes a field. Built from artifacts such a program ran in
   parallel and lost additions; built from source it was refused.
+- **`Mutex.new { rows }` is refused where `rows` answers module state**
+  (self-hosted compiler), as are `Unit.new`, `Mutex#update` and a
+  `Mutex#lock` whose block stores it in the value: other code reaches the
+  array by its name, and two locks on it do not exclude each other. A copy is
+  accepted.
 
 - **`a[0]?` of an array of an alias that names itself builds again.** With
   `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method

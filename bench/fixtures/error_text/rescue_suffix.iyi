@@ -1,0 +1,10 @@
+def half(n : Int32) : Int32
+  n &- 1
+end
+
+def tried(n : Int32) : Int32
+  kept = half(n) rescue 0
+  kept
+end
+
+puts tried(3)

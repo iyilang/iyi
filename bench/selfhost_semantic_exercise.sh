@@ -460,16 +460,16 @@ echo
 echo "== 3b. Recursive declared defs that reach each other are typed within a bound"
 # bench/fixtures/recursive_declared_cycles.iyi: ten declared defs that each call the other nine and a ladder of
 # thirty, every recursive call reached before any return. The port retypes a body whose calls read another type
-# than the one it settles at (MainVisitor#recursive_answer); a retyped def that types its callees from the
-# declared type again, not from the type their last pass settled at, takes exponential time and memory here.
+# than the one it settles at (MainVisitor#recursive_answer), in passes of the outermost def over all of them; a def
+# that is retyped from the declared type again, not from the type it settled at in the last pass, never settles.
 # The driver types the program (--expr-count: the --expr dumps of both sides follow every call into its target's
 # body, so they never end on a recursive def) and must end, with a count, within the bound. What the recursive
 # calls are typed is checked against hosted by lower_core 2c2b (lower_recursive_declared_flow).
 . "$REPO/bench/lib/bounded_run.sh"
 CYCLES_SECONDS=20
 CYCLES="$REPO_NATIVE/bench/fixtures/recursive_declared_cycles.iyi"
-# cycles_check DRIVER: 0 when DRIVER types the fixture within the bound, 1 when it runs past the bound, 2 when its
-# run could not be observed or it refused the fixture.
+# cycles_check DRIVER: 0 when DRIVER types the fixture within the bound, 1 when it runs past the bound or refuses the
+# fixture, 2 when its run could not be observed.
 cycles_check() {
   bounded_run "$CYCLES_SECONDS" "$1" "$WORK/cycles" "$CYCLES" --expr-count
   case $? in
@@ -478,8 +478,8 @@ cycles_check() {
     *) echo "the run on recursive_declared_cycles.iyi could not be observed"; return 2 ;;
   esac
   if [ "$(cat "$WORK/cycles.status")" != 0 ] || ! grep -Eqx '[1-9][0-9]*' "$WORK/cycles.out"; then
-    echo "recursive_declared_cycles.iyi refused: $(head -n 1 "$WORK/cycles.err")"
-    return 2
+    echo "decisive: recursive_declared_cycles.iyi refused: $(head -n 1 "$WORK/cycles.err")"
+    return 1
   fi
   return 0
 }
@@ -492,7 +492,7 @@ check_cycles_unbounded() {
 if cycles_check "$WORK/exercise$EXE"; then
   echo "  bench/fixtures/recursive_declared_cycles.iyi: $(cat "$WORK/cycles.out") typed nodes, within the $CYCLES_SECONDS second bound"
   # The mutant drops the type a retyped def settled at, so the enclosing frame's next pass types it from the
-  # declared type again: the same types, exponentially later.
+  # declared type again.
   prove_mutation "a def retyped inside an enclosing recursive frame starts again from its declared type" "$SEM_MAIN" \
     '          if return_fits?(settled_type, seed_contract)' \
     '          if false' -- check_cycles_unbounded || status=1
@@ -1167,8 +1167,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The failure names the base type's metaclass, as hosted's virtual lookup reports it (scopemacro_virtual_metaclass_args_in_def:
 # "User.own"); the mutant looks for an instance method.
 prove_mutation "a virtual metaclass's uncovered call names the virtual instance type" "$SEM_MAIN" \
-  $'\n      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)' \
-  $'\n      refuse_uncovered(node, receiver, node.name, node.args)' \
+  $'\n      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args, base_matches.matches)' \
+  $'\n      refuse_uncovered(node, receiver, node.name, node.args, base_matches.matches)' \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1845,6 +1845,12 @@ prove_mutation "an implementation with more required parameters than the abstrac
   -- check_abstract_def_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "an instance of a generic answers any plain type" "$SEM" \
+  "    return impl_has_ancestor?(below, other_plain, Set(UInt64).new) ? 1 : 0 if other_plain" \
+  "    return 1 if other_plain" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "an implementation's restriction is not compared with the abstract def's" "$SEM" \
   "    impl_term_implements(rt2, rt1)" \
   "    1" \
@@ -2240,8 +2246,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Hosted checks a value written to a declared instance variable before binding it, and names the value's type alone
 # (sem_err_local_declared_ivar).
 prove_mutation "an instance variable's refusal names the declared type joined to the value's" "$SEM_MAIN" \
-  "must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
-  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  "must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}\")"$'\n'"          end"$'\n'"          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)" \
+  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)" \
   -- check_err_text_diverge sem_err_local_declared_ivar.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2262,7 +2268,7 @@ prove_mutation "a pass thrown away leaves its writes in block parameters, storag
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a yield in a pass thrown away keeps its argument in the block's parameter" "$SEM_MAIN" \
-  "          note_settle_type(b_arg) if @own_settle_depth > 0" \
+  "          restore_blocks(pass.held_blocks)" \
   "          nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -2270,8 +2276,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A yield in an instance typed with the local's earlier type is hosted's earlier instantiation: the block parameter
 # keeps its type (sem_expr_declared_block_param: (Box(Int32 | String) | Box(Int32))).
 prove_mutation "a pass thrown away takes back what a callee's yield gave a block parameter" "$SEM_MAIN" \
-  "          note_settle_type(b_arg) if @own_settle_depth > 0" \
-  "          note_settle_type(b_arg) if @settle_depth > 0" \
+  "          set_type(b_arg, new_arg_t)" \
+  "          note_settle_type(b_arg)"$'\n'"          set_type(b_arg, new_arg_t)" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

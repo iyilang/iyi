@@ -250,18 +250,25 @@ NATIVE_SHARE = 4000_i64
 pub class NativeWork < ParallelWork
   getter mfs : Array(MFunction | String | Nil)
   getter encoded : Array(EncodedFunction | EncodeError | Nil)
+  @pacing : Atomic(Int32)
 
   def initialize(@mod : Module, @desc : TargetDesc, @syms : Hash(String, Int32), @darwin : Bool, @fns : Array(Function), weights : Array(Int32), threads : Int32)
     count = @fns.size
     @mfs = Array(MFunction | String | Nil).new(count, nil)
     @encoded = Array(EncodedFunction | EncodeError | Nil).new(count, nil)
     @layouts = Array(DataLayout).new(threads) { @mod.layout.fresh } # a-layout-a-thread
+    @pacing = Atomic(Int32).new(0)
     @order = Array(Int32).new(count) { |k| k }
     @order.sort_in_place_by { |k| -weights[k] }
   end
 
   def run(step : Int32, worker : Int32) : Nil
-    pace_collector(task: true) if worker == 0 # one-thread-paces
+    # A collection is run by the first thread between two functions when it is due, one at a time. Left to one thread, it came
+    # when that one had a turn, on a busy machine or behind a long function after the others had allocated twice as much.
+    if @pacing.compare_and_set(0, 1)[1]
+      pace_collector(task: true)
+      @pacing.set(0)
+    end
     at = @order[step]
     made = function_mir(@mod, @fns[at], @syms, @darwin, @desc, @layouts[worker])
     if made.is_a?(MFunction) && made.jump_tables.empty? # tables-need-symbols

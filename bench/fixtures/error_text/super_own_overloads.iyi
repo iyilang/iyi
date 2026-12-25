@@ -1,0 +1,19 @@
+class Shape
+  def grow(by : Int32, twice : Int32)
+    by * twice
+  end
+end
+
+class Square < Shape
+  def grow(by : String)
+    by.size
+  end
+end
+
+class Tile < Square
+  def grow(by : Char)
+    super
+  end
+end
+
+puts Tile.new.grow('c')

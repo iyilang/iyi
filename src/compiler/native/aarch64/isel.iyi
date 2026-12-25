@@ -31,7 +31,7 @@ import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, reg_name, callee_saved_gprs, xzr_reg}
 import compiler/native/target::{TargetDesc, TlsForm, undecided_routine}
 import compiler/native/aarch64/abi::{aarch64_target}
-import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
+import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, c_signature?, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
 import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic, signed_magic}
 import compiler/native/aarch64/peephole::{fold_peepholes}
 
@@ -1069,7 +1069,7 @@ class Isel
 
   # The parameter assignment of this function, by its convention.
   def param_assignment(params : Array(IrType), sret_first : Bool) : CallAssignment | String
-    return assign_iyi_call(@layout, @desc, params, sret_first) if @fn.cc == CallConv::Iyi
+    return assign_iyi_call(@layout, @desc, params, sret_first) if @fn.cc == CallConv::Iyi && !c_signature?(params)
     assign_call(@layout, @desc, params, params.size, sret_first)
   end
 
@@ -1081,16 +1081,17 @@ class Isel
 
   # The argument assignment of a call, by the convention the call uses.
   def call_assignment(types : Array(IrType), fixed : Int32, sret_first : Bool, iyi : Bool) : CallAssignment | String
-    return assign_iyi_call(@layout, @desc, types, sret_first) if iyi
+    return assign_iyi_call(@layout, @desc, types, sret_first) if iyi && !c_signature?(types)
     assign_call(@layout, @desc, types, fixed, sret_first)
   end
 
-  # Whether a call uses the internal convention. A direct call takes its callee's convention; an indirect call
-  # takes the one its call site names.
+  # Whether a call uses the internal convention. A direct call takes its callee's convention; an indirect call takes the one
+  # its call site names, and so does a call of a function by another type: the branch a proc's call takes when it closes over
+  # something, once the function in it is known to be C's, which closes over nothing.
   def callee_iyi?(i : Inst) : Bool
     callee = i.args[0]
-    return callee.as(Function).cc == CallConv::Iyi if callee.is_a?(Function)
     aux = i.aux
+    return callee.as(Function).cc == CallConv::Iyi if callee.is_a?(Function) && !(aux.is_a?(CallAux) && aux.as(CallAux).fn_type != callee.as(Function).fn_type) # other-type-own-convention
     aux.is_a?(CallAux) && aux.as(CallAux).cc == CallConv::Iyi
   end
 
@@ -1187,7 +1188,7 @@ class Isel
           emit(m)
         else
           m = mop(MOp::Ldr)
-          m.size = loc.fp ? loc.bits : 64
+          m.size = loc.fp || loc.packed ? mem_bits(loc.leaf_type) : 64
           m.fp = loc.fp
           m.imm = 16_i64 + loc.offset
           m.defs << vop(dst)
@@ -1278,6 +1279,8 @@ class Isel
       bind_result(i, [d])
     elsif op == Op::FPToSI || op == Op::FPToUI
       lower_fp_to_int(i, op == Op::FPToSI, false)
+    elsif (op == Op::SIToFP || op == Op::UIToFP) && i128?(i.args[0].type)
+      bind_result(i, [wide_to_fp(materialize(i.args[0]), i.type.bits, op == Op::SIToFP)])
     elsif op == Op::SIToFP || op == Op::UIToFP
       src = first_leaf(i.args[0])
       if op == Op::UIToFP
@@ -1838,13 +1841,10 @@ class Isel
     t.int? && t.bits == 128
   end
 
-  # Operations on i128 not lowered here: integer-to-float conversions, casts
-  # other than extensions and truncation, switches, and atomic accesses.
+  # Operations on i128 not lowered here: casts other than extensions, truncation and a conversion to a float,
+  # switches, and atomic accesses.
   def wide_unsupported?(i : Inst) : Bool
     op = i.op
-    if op == Op::SIToFP || op == Op::UIToFP
-      return i128?(i.args[0].type)
-    end
     if op == Op::Trunc || op == Op::ZExt || op == Op::SExt || op == Op::PtrToInt || op == Op::IntToPtr || op == Op::BitCast || op == Op::AddrSpaceCast
       return true if i128?(i.type) && op != Op::ZExt && op != Op::SExt
       return i128?(i.args[0].type) && op != Op::Trunc
@@ -2769,6 +2769,14 @@ class Isel
       end
       vals = materialize(i.args[0])
       locs = assigned.as(Array(LeafLoc))
+      # A C caller reads the whole 32-bit register of a narrower result.
+      if locs.size == 1 && ret_type.int?
+        if @fn.ret_attrs.any? { |attr| attr.name == "zeroext" } # narrow-result-extended
+          vals = [zext(vals[0], ret_type)]
+        elsif @fn.ret_attrs.any? { |attr| attr.name == "signext" }
+          vals = [signed_value(vals[0], ret_type)]
+        end
+      end
       k = 0
       while k < locs.size
         loc = locs[k]
@@ -3171,38 +3179,47 @@ class Isel
       @max_outgoing = call.stack_bytes
     end
     @mf.frame.has_calls = true
+    # A thread-local's address is made by a call on darwin, which writes x0: it is made before any argument is in place.
+    made : Hash(Int32, Int32)? = nil
+    actual.each_with_index do |value, index|
+      next unless value.is_a?(Global) && value.as(Global).tls != TlsModel::None # thread-local-arguments-first
+      made = Hash(Int32, Int32).new if made.nil?
+      made[index] = first_leaf(value)
+    end
     # Every argument is read from its register before the call; stack arguments are stored to the outgoing area.
     k = 0
     while k < actual.size
-      vals = arg_leaves(actual[k], byval_attr(cc_aux, k))
+      early = made.nil? ? nil : made[k]?
+      vals = early ? [early] : arg_leaves(actual[k], byval_attr(cc_aux, k))
       locs = call.args[k]
       j = 0
       while j < locs.size
         loc = locs[j]
+        v = vals[j] # the value's own registers stay as they are: it may be read again where this block does not lead
         if cc_aux && k < cc_aux.param_attrs.size && loc.leaf_type.int?
           if cc_aux.param_attrs[k].any? { |attr| attr.name == "zeroext" }
-            vals[j] = zext(vals[j], loc.leaf_type)
+            v = zext(v, loc.leaf_type)
           elsif cc_aux.param_attrs[k].any? { |attr| attr.name == "signext" }
-            vals[j] = signed_value(vals[j], loc.leaf_type)
+            v = signed_value(v, loc.leaf_type)
           end
         end
         if loc.kind == 0
           m = mop(MOp::Mov)
           m.defs << pop(loc.reg)
-          m.uses << vop(vals[j])
+          m.uses << vop(v)
           emit(m)
         elsif loc.kind == 1
           m = mop(MOp::FMov)
           m.fp = true
           m.defs << pop(loc.reg)
-          m.uses << vop(vals[j])
+          m.uses << vop(v)
           emit(m)
         else
           m = mop(MOp::StrOutgoing)
-          m.size = loc.fp ? loc.bits : 64
+          m.size = loc.fp || loc.packed ? mem_bits(loc.leaf_type) : 64
           m.fp = loc.fp
           m.imm = loc.offset
-          m.uses << vop(vals[j])
+          m.uses << vop(v)
           emit(m)
         end
         j = j + 1
@@ -3224,11 +3241,14 @@ class Isel
       m.uses << vop(buffer)
       emit(m)
     end
+    # The callee reads the address of its result, so nothing may take that register between the move above and the call.
+    room = sret_first || result_slot >= 0
     callee = i.args[0]
     if callee.is_a?(Function)
       m = mop(MOp::Bl)
       m.sym = symbol_index(callee.as(Function).name)
       m.reloc = RelocKind::A64Call26
+      m.uses << pop(@desc.indirect_result) if room # call-reads-result-room
       m.call = true
       m.clobbers = @desc.caller_saved
       emit(m)
@@ -3236,6 +3256,7 @@ class Isel
       target = first_leaf(callee)
       m = mop(MOp::Blr)
       m.uses << vop(target)
+      m.uses << pop(@desc.indirect_result) if room
       m.call = true
       m.clobbers = @desc.caller_saved
       emit(m)
@@ -3452,6 +3473,15 @@ class Isel
       fp_unary(i, MOp::FRint, 6_i64)
     elsif id == IntrinsicId::Minnum || id == IntrinsicId::Maxnum
       bind_result(i, [fbinop(id == IntrinsicId::Minnum ? MOp::FMinNm : MOp::FMaxNm, first_leaf(i.args[0]), first_leaf(i.args[1]), i.type.bits)])
+    elsif id == IntrinsicId::Fma
+      d = @mf.new_vreg(RegClass::Fpr)
+      m = mop(MOp::FMAdd)
+      m.fp = true
+      m.size = i.type.bits
+      m.defs << vop(d)
+      i.args.each { |arg| m.uses << vop(first_leaf(arg)) }
+      emit(m)
+      bind_result(i, [d])
     elsif id == IntrinsicId::Copysign
       lower_copysign(i)
     elsif id == IntrinsicId::FPToSISat || id == IntrinsicId::FPToUISat
@@ -3568,6 +3598,35 @@ class Isel
     m1.uses << pop(1)
     emit(m1)
     [lo, hi]
+  end
+
+  # An i128 to a float or a double, rounded once by a runtime helper (compiler-rt's __floattidf and its siblings) that
+  # takes it in x0:x1 and answers in d0.
+  def wide_to_fp(a : Array(Int32), bits : Int32, signed : Bool) : Int32
+    name = signed ? "__iyi_native_floattidf" : "__iyi_native_floatuntidf"
+    if bits == 32
+      name = signed ? "__iyi_native_floattisf" : "__iyi_native_floatuntisf"
+    end
+    @mf.frame.has_calls = true
+    a.each_with_index do |half, index|
+      m = mop(MOp::Mov)
+      m.defs << pop(@desc.integer_args[index])
+      m.uses << vop(half)
+      emit(m)
+    end
+    call = mop(MOp::Bl)
+    call.sym = symbol_index(name)
+    call.reloc = RelocKind::A64Call26
+    call.call = true
+    call.clobbers = @desc.caller_saved
+    emit(call)
+    result = @mf.new_vreg(RegClass::Fpr)
+    m = mop(MOp::FMov)
+    m.fp = true
+    m.defs << vop(result)
+    m.uses << pop(@desc.fp_results[0])
+    emit(m)
+    result
   end
 
   # The overflow family: the value and a flag. Narrow widths compute in 64 bits and compare the result with

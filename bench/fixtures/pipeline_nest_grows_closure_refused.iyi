@@ -1,0 +1,11 @@
+# The variable a proc closes over has one type, that of every value assigned to it, and this one holds itself.
+def go
+  x = 1
+  y = 2
+  f = -> { x = {x, y}; y = [x]; nil }
+  f.call
+  puts x.inspect
+  puts y.inspect
+end
+
+go

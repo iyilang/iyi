@@ -2,9 +2,9 @@
 # each call the other nine (c_*), and a ladder of thirty where each calls itself, the next one and
 # the first (l_*). Every recursive call reads the declared Ty+ while the bodies are typed and each
 # body answers Mod, so the port retypes the bodies until the calls read Mod (hosted's bindings carry
-# it to them). Typing them must stay about linear: a retyped def that types its callees from the
-# declared type again, rather than from the type their last pass settled at, takes exponential time
-# (minutes and gigabytes at ladder 30). bench/selfhost_semantic_exercise.sh section 3b bounds it.
+# it to them). Typing them must stay about linear, and settle: a def retyped from the
+# declared type again, rather than from the type its last pass settled at, never does
+# (bench/selfhost_semantic_exercise.sh section 3b).
 abstract class Ty
 end
 

@@ -1,0 +1,17 @@
+alias Row = Int32 | String
+
+class Table(T)
+  def each(& : Int32 -> T?) : Nil
+    yield 1
+  end
+
+  def rows(& : -> Row) : Nil
+    yield
+  end
+end
+
+def kept(&b : Int32 -> Int32 | String) : Nil
+  b.call(1)
+end
+
+Table(Int32).new.each { |i| i > 0 ? 'c' : i }

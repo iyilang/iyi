@@ -75,7 +75,6 @@ so no LLVM and no host tool take part. "reached" is the last phase that passed. 
 - `src/compiler/llvm/pass_manager.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
 - `src/compiler/llvm/target.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
 - `src/compiler/llvm/values.iyi` (declarations): Error: undefined constant LibLLVM::TypeRef
-- `src/compiler/lower/abi/aarch64.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
 - `src/compiler/lower/globals.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#virtual_of' with type Compiler::Semantic::TopLevel::Type+
 - `src/compiler/lower/headed.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#instantiate_type' with types (Compiler::Semantic::TopLevel::GenericClassType | Compiler::Semantic::TopLevel::GenericModuleType), Array(Compiler::Semantic::TopLevel::Type)
 - `src/compiler/lower/layouts.iyi` (bodies): bodies: fail: no overload matches 'Compiler::Semantic::TopLevel::TypeHook+#merge_members' with type Array(Compiler::Semantic::TopLevel::Type)

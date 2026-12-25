@@ -31,6 +31,8 @@ import compiler/ir/values::{Value, Param}
 import compiler/ir/module::{Module}
 import compiler/platform/target::{Target}
 import compiler/lower/cast::{assign, clear_value_holes, copy_value, store_indirect_value, to_rhs, upcast}
+import compiler/lower/c_abi::{CSignature}
+import compiler/lower/c_call::{c_parameter, c_returned}
 import compiler/lower/c_proc::{proc_from_c, proc_function_for_c}
 import compiler/lower/context::{BodyVisit, DefFun, Lowerer, LowerContext, LowerSavedState, LowerVar, LowerVars}
 import compiler/lower/locals::{preallocate_locals}
@@ -426,15 +428,6 @@ pub def safe_mangling(target : Target, name : String) : String
   end
 end
 
-# The calling convention of a function with a body (import.iyi convention_of, the rule the native back end
-# reads the oracle with): a def, named with a leading `*` or `~` as its target spells them (`.2A.` and `.7E.`
-# for MSVC), is `Iyi`; a `fun` and the runtime's entry points (`__crystal_raise_overflow`, `main`) are `C`. The
-# hosted code emits both as `ccc`; the IR keeps them apart.
-pub def def_convention(target : Target, name : String) : CallConv
-  return CallConv::Iyi if name.starts_with?(safe_mangling(target, "*")) || name.starts_with?(safe_mangling(target, "~"))
-  CallConv::C
-end
-
 # The hosted `codegen_fun` (fun.cr:271), plain case. The function is declared first, so a recursive
 # call finds it. Its body is lowered in a frame of its own: the alloca and entry blocks as
 # `new_entry_block` makes them, `self` (when the owner is passed as self) and each parameter a value
@@ -442,11 +435,13 @@ end
 # back afterwards (hosted `old_position`, `old_alloca_block`, `old_needs_value`).
 # A `fun` (*external*, hosted External) never checks for preemption; a `$runtime` copy (*runtime_copy*) neither, and the
 # library defs it calls are copies too (hosted fun.cr:329-330).
-pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type?, arg_types : Array(Type), fn_type : IrType, ret_ir : IrType, ret : Type, class_owner : Type? = nil, closure_source : LowerContext? = nil, runtime_copy : Bool = false, external : Bool = false) : Function
+pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type?, arg_types : Array(Type), fn_type : IrType, ret_ir : IrType, ret : Type, class_owner : Type? = nil, closure_source : LowerContext? = nil, runtime_copy : Bool = false, external : Bool = false, signature : CSignature? = nil) : Function
   settle_growth
   fn = declared_or_defined_fun(low, name, fn_type)
   low.emitting[name] = true
-  fn.call_convention = def_convention(low.module.target, name)
+  # A `fun`, and a proc C may call, has a C signature; anything else is a def, which only this program calls. The hosted
+  # code emits both as `ccc`; the IR keeps them apart, as the back end reads the oracle (import.iyi convention_of).
+  fn.call_convention = signature ? CallConv::C : CallConv::Iyi # fun-is-c
   fn.linkage = Linkage::Internal
   add_body_attributes(low, fn)
   fn.attrs << Attribute.new("noinline", 0_u64, nil, nil) if target.no_inline
@@ -468,7 +463,7 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   # indirectly arrives in the caller's slot, the last parameter, which nothing
   # else reaches (hosted fun.cr:723-729: `return`, noalias).
   return_slot : Value? = nil
-  if !external && low.typer.passed_indirectly?(ret)
+  if signature.nil? && low.typer.passed_indirectly?(ret)
     last = fn.param_count - 1
     fn.name_param(fn.param(last), "return")
     while fn.param_attrs.size <= last
@@ -482,10 +477,19 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
     fn.name_param(fn.param(0), "self")
     first = 1
   end
-  i = 0
-  while i < target.args.size
-    fn.name_param(fn.param(first + i), target.args[i].name)
-    i += 1
+  if signature
+    # A result in memory goes to the address the caller passes first; an argument of no bytes is no parameter.
+    if signature.result.memory
+      return_slot = fn.param(0)
+      fn.name_param(fn.param(0), "return")
+    end
+    fn.param_attrs = signature.param_attributes
+    fn.ret_attrs = signature.result_attributes
+  end
+  incoming = target.args.map_with_index do |arg, index|
+    at = signature ? signature.parameter_index(index) : first + index
+    fn.name_param(fn.param(at), arg.name) if at
+    at
   end
   if target.uses_block_arg?
     block_arg = target.block_arg
@@ -507,6 +511,7 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   low.current_context.definition = target
   low.current_context.return_type = ret
   low.current_context.indirect_return = return_slot
+  low.current_context.c_return = signature.result if signature
   low.current_context.var_unions = low.analysed.def_var_unions[target]?
   low.current_context.nil_resets = low.analysed.def_nil_resets[target]?
   low.alloca_block = nil
@@ -575,9 +580,14 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   while i < target.args.size
     arg = target.args[i]
     arg_type = arg_types[i]
-    param = fn.param(i + first).as(Value)
-    # A proc a `fun` takes arrives as a function pointer (hosted create_local_copy_of_arg, fun.cr:1037-1051).
-    param = proc_from_c(low, arg_type, param) if external && arg_type.is_a?(ProcInstanceType)
+    at = incoming[i]
+    param = at ? fn.param(at).as(Value) : nil
+    if signature
+      param = c_parameter(low, signature.args[i], arg_type, param)
+      # A proc a `fun` takes arrives as a function pointer (hosted create_local_copy_of_arg, fun.cr:1037-1051).
+      param = proc_from_c(low, arg_type, param) if arg_type.is_a?(ProcInstanceType)
+    end
+    raise "BUG: argument #{arg.name} of #{name} has no parameter" if param.nil?
     create_local_copy_of_arg(low, arg.name, arg_type, param, assigned.includes?(arg.name))
     i += 1
   end
@@ -692,12 +702,16 @@ pub def codegen_fun_return(low : Lowerer, ret_ir : IrType, body : ASTNode) : Nil
   end
   # The port's upcast may already return an SSA aggregate rather than its storage.
   converted = to_rhs(low, converted, return_type.as(Type)) if converted.type.pointer?
-  low.builder.ret(c_result(low, converted, ret_ir))
+  low.builder.ret(c_result(low, converted, return_type.as(Type)))
 end
 
-# A proc a `fun` returns leaves it as its function pointer (hosted codegen_return, fun.cr:616-622).
-pub def c_result(low : Lowerer, value : Value, ret_ir : IrType) : Value
-  ret_ir.pointer? && value.type.key == low.typer.proc_struct.key ? proc_function_for_c(low, value) : value
+# The result *value* of *type* as the function gives it: a C function's proc is a function pointer, and its aggregate the
+# registers it travels in (hosted codegen_return, fun.cr:616-637).
+pub def c_result(low : Lowerer, value : Value, type : Type) : Value
+  pass = low.current_context.c_return
+  return value if pass.nil?
+  return c_returned(low, pass, value, type) if pass.storage
+  type.is_a?(ProcInstanceType) ? proc_function_for_c(low, value) : value
 end
 
 # Hosted codegen_return (codegen.cr:1238-1240): a result passed indirectly is copied into the caller's slot,

@@ -11,6 +11,8 @@
 #   feedthreads             the number of threads a phase whose pieces are made one after another takes
 #   object IN.ir OUT TIMES  the object of IN.ir, compiled TIMES times: OUT is the first, and the others must be its bytes
 #   paced IN.ir OUT TIMES   the same as a compile that optimizes makes it, whose native phase collects from a thread
+#   due IN.ir               a step any thread takes runs the collection that is due, and the one after it runs none
+#   settled                 the budget a collection left behind comes down to the live set's where a def is taken up
 #   streamed IN.ir OUT TIMES   the same with the functions handed to the threads while the module is made (NativeStream): each
 #                           is a declaration until its turn, every seventh is left for the end, and `late` and `memcpy` get
 #                           their bodies once the threads have compiled functions that name them; and what the module's
@@ -26,14 +28,14 @@
 module native_parallel_exercise
 
 import std/atomic
-import compiler/collector_growth::{CollectorGrowth, pace_from_here}
+import compiler/collector_growth::{CollectorGrowth, pace_from_here, settle_growth}
 import compiler/foundation/parallel::{ParallelFeed, ParallelPiece, ParallelWork, feed_parallel, feed_threads, parallel_threads, run_parallel}
 import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/function::{Function}
 import compiler/ir/inst::{Block}
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
-import compiler/native/driver::{NativeStream, compile_module, compile_ahead, symbol_table, macho_bytes}
+import compiler/native/driver::{NativeStream, NativeWork, compile_module, compile_ahead, symbol_table, macho_bytes}
 import compiler/native/function_values::{FunctionValues}
 import compiler/native/targets::{target_desc}
 import compiler/native/target::{TargetDesc}
@@ -196,7 +198,46 @@ end
 def owe_collection : Nil
   CollectorGrowth.optimizing = true
   pace_from_here
+  # The collector's own trigger would come first and leave nothing due.
+  IyiStat.set(IyiStat::BUDGET, 1073741824_u64)
   (CollectorGrowth::PACED_LEAST // 1048576_u64 + 8_u64).times { Array(UInt8).new(1048576, 1_u8) }
+end
+
+# The collections the steps of a native phase run on its second thread: the first step's, which is due, and none of the next.
+def due(path : String) : Nil
+  mod = load(path)
+  darwin = mod.target.darwin?
+  desc = target_desc(mod, darwin)
+  fail(desc.as(String)) if desc.is_a?(String)
+  target = desc.as(TargetDesc)
+  syms = symbol_table(mod, ObjectFile.new(target.object_format, mod.target, "iyi-native"))
+  fns = mod.functions.reject { |fn| fn.declaration? }
+  work = NativeWork.new(mod, target, syms, darwin, fns, fns.map { |fn| fn.blocks.size }, 2)
+  owe_collection
+  before = IyiStat.get(IyiStat::COLLECTIONS)
+  work.run(0, 1)
+  first = IyiStat.get(IyiStat::COLLECTIONS) - before
+  work.run(1, 1)
+  print "due ok: #{first} #{IyiStat.get(IyiStat::COLLECTIONS) - before - first}\n"
+end
+
+# The growth and the budget `settle_growth` leaves after a collection that kept *live* and gave three billion bytes, where the
+# phase has set the growth *live* asks for already.
+def settled_after(live : UInt64, optimizing : Bool) : String
+  CollectorGrowth.optimizing = optimizing
+  kept = IyiStat.get(IyiStat::LAST_MARKED)
+  budget = IyiStat.get(IyiStat::BUDGET)
+  growth = IyiMark.growth
+  IyiMark.growth = CollectorGrowth.growth_for(live, false)
+  IyiStat.set(IyiStat::LAST_MARKED, live)
+  IyiStat.set(IyiStat::BUDGET, 3000000000_u64)
+  settle_growth
+  found = IyiStat.get(IyiStat::BUDGET)
+  grown = IyiMark.growth
+  IyiStat.set(IyiStat::LAST_MARKED, kept)
+  IyiStat.set(IyiStat::BUDGET, budget)
+  IyiMark.growth = growth
+  "#{grown} #{found}"
 end
 
 def load(path : String) : Module
@@ -381,6 +422,8 @@ when "threads"          then print "#{parallel_threads(args[1].to_i, args[2].to_
 when "late"             then late(args[1].to_i, args[2].to_i)
 when "object"           then same_objects(args[1], args[2], args[3].to_i, false)
 when "paced"            then same_objects(args[1], args[2], args[3].to_i, true)
+when "due"              then due(args[1])
+when "settled"          then print "settled ok: #{settled_after(1500000000_u64, false)}, #{settled_after(500000000_u64, false)}, #{settled_after(500000000_u64, true)}\n"
 when "verify"           then verify(load(args[1])).each { |error| print "#{error.to_s}\n" }
 when "unwritten"        then unwritten(args[1], false)
 when "unwritten-stream" then unwritten(args[1], true)

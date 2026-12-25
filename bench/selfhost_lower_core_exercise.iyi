@@ -37,7 +37,7 @@ import compiler/ir/function::{Function, Global}
 import compiler/ir/inst::{Op}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer}
-import bench/lib/lower_gate::{attach_attrs, oracle_attr_map, printed_attr_map}
+import bench/lib/lower_gate::{attach_attrs, oracle_attr_map, printed_attr_map, without_proc_extension}
 import bench/lib/primitive_stand_in::{stand_in_primitive_types}
 import compiler/types/type_system::{TypeSystem}
 
@@ -115,7 +115,8 @@ end
 # The IR text of a module, normalised the way the gate compares it.
 def normalised_lines(text : String, builds : Array(String)) : Array(String)
   out = [] of String
-  text.split("\n").each do |line|
+  text.split("\n").each do |raw|
+    line = without_proc_extension(raw)
     stripped = line.strip
     next if stripped.empty?
     next if stripped.starts_with?(";")

@@ -37,7 +37,7 @@ import compiler/lower/pending::{pending_visit_node}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/typer::{primitive_kind, primitive_bytes, passed_by_value?, reference_union?}
 import compiler/lower/unions::{mixed_union_value_area}
-import compiler/semantic/top_level::{EnumType, GenericClassType, MetaclassType, NilType, Type, UnionMetaclassType, UnionType, VoidType}
+import compiler/semantic/top_level::{EnumType, GenericClassType, MetaclassType, NilType, Type, TypeDefType, UnionMetaclassType, UnionType, VoidType}
 import compiler/syntax/ast::{ASTNode, Var}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/rendering::{TypeRenderer}
@@ -689,6 +689,10 @@ end
 # member passed indirectly is copied from memory (hosted store_value); *fresh* says the union is a
 # slot made for this value (hosted upcast_distinct), which nothing can point into.
 pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, value_type : Type, value : Value, fresh : Bool = false) : Nil
+  # Code that no value ever runs through.
+  return if TypeIndirection.nothing_includes?(value_type)
+  # A lib's typedef is held as what it names, and numbered as it (hosted llvm_id.cr 50-66).
+  return store_in_union(low, union_type, union_pointer, value_type.typedef, value, fresh) if value_type.is_a?(TypeDefType)
   struct_ir = low.typer.llvm_type(union_type)
   area = mixed_union_value_area(struct_ir)
   store_aligned(low, nonmixed_type_id_of_value(low, value, value_type), union_type_id_ptr(low, struct_ir, union_pointer))

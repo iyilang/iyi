@@ -111,6 +111,7 @@ compile_proc_self_assign_refused iyi-compile-native: bodies: expression has no e
 compile_raise_norescue iyi-compile-native: bodies: undefined method 'raise' for top-level
 compile_refusal_late_refused iyi-compile-native: bodies: undefined constant T
 compile_refusal_once_refused iyi-compile-native: bodies: undefined method 'nope' for Int32
+compile_refusal_spawn_refused iyi-compile-native: bodies: undefined method 'unsafe_build' for Array(Int32).class
 compile_require_again_class_refused iyi-compile-native: declarations: can't require inside type declarations
 compile_require_again_module_refused iyi-compile-native: declarations: can't require inside type declarations
 compile_require_missing_refused Error: can't find file './compile_require_missing_nothing_here' relative to '<repo>/bench/fixtures/compile_require_missing_refused.iyi'

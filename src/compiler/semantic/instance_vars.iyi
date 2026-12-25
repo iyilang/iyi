@@ -18,6 +18,7 @@ import compiler/types/to_restriction::{TypeToRestriction}
 import compiler/semantic/match::{CallSignature, Match}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/types/lookup::{LookupError, TypeLookup}
+import compiler/types/rendering::{TypeRenderer}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedArgumentType, PointerInstanceType, TupleInstanceType, TypeQueries, VirtualType}
 
 # Instance variables typed only by assignment, as the hosted front end declares
@@ -1988,11 +1989,15 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
               arg_type = program.declared_ivar_type(pi.restriction, pi.owner, pi.virtual)
             end
           end
-          if supervar = inherited
+          # A class that declares its own variable again has the type written last.
+          again = (held = inherited) && (first = held.owner) && first.object_id == og.owner.object_id && held.type != arg_type
+          if (supervar = inherited) && !again
             check_redeclared(program, og.owner, pi.name, supervar, arg_type, pi.location)
             next
           end
-          mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer, pi.location)
+          initializer = pi.initializer
+          initializer = held.initializer if again && initializer.nil? && held
+          mv = MetaTypeVar.new(pi.name, arg_type, initializer, pi.location)
           mv.owner = pi.owner
           pi.owner.instance_vars[pi.name] = mv
           program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, program.current_imports, pi.location)
@@ -2184,12 +2189,13 @@ end
 # field unset (the sentence for the other fix would make a field that is never nil nilable).
 def raise_doesnt_explicitly(info : InitializeInfo, name : String, holder : ModuleType, type : Type) : Nil
   field = name.lchop('@')
+  shown = TypeRenderer.message_name(type)
   if (d = info.definition) && (loc = d.location) && loc.filename.ends_with?(".iyi")
     if value = self_setter_value(d.body, field)
-      raise_at d, "`self.#{field} = #{value}` calls a setter, and does not assign the field, so this 'initialize' leaves '#{name}' of #{holder} unset: write `#{name} = #{value}`, or take it as `def initialize(#{name} : #{type})`"
+      raise_at d, "`self.#{field} = #{value}` calls a setter, and does not assign the field, so this 'initialize' leaves '#{name}' of #{holder} unset: write `#{name} = #{value}`, or take it as `def initialize(#{name} : #{shown})`"
     end
   end
-  raise_at_initialize info, "this 'initialize' doesn't explicitly initialize instance variable '#{name}' of #{holder}, rendering it nilable\n\nThe instance variable '#{name}' is initialized in other 'initialize' methods,\nand by not initializing it here it's not clear if the variable is supposed\nto be nilable or if this is a mistake.\n\nTo fix this error, either assign nil to it here:\n\n  #{name} = nil\n\nOr declare it as nilable outside at the type level:\n\n  #{name} : (#{type})?"
+  raise_at_initialize info, "this 'initialize' doesn't explicitly initialize instance variable '#{name}' of #{holder}, rendering it nilable\n\nThe instance variable '#{name}' is initialized in other 'initialize' methods,\nand by not initializing it here it's not clear if the variable is supposed\nto be nilable or if this is a mistake.\n\nTo fix this error, either assign nil to it here:\n\n  #{name} = nil\n\nOr declare it as nilable outside at the type level:\n\n  #{name} : (#{shown})?"
 end
 
 # Hosted iyi_self_setter_value: the value of the first top-level statement `self.field = value`.

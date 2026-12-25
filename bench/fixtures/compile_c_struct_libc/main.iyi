@@ -1,0 +1,68 @@
+# A struct by value to and from functions a C compiler made: `div`'s two ints come in one register, `ldiv`'s two longs in
+# two, a complex double is a struct of two doubles in two floating-point registers and a complex float one of two floats,
+# and an internet address is a struct of one int.
+@[Unsafe("calls the C library")]
+import std/float
+
+lib LibC
+  struct DivT
+    quot : Int32
+    rem : Int32
+  end
+
+  struct LDivT
+    quot : Int64
+    rem : Int64
+  end
+
+  struct InAddr
+    addr : UInt32
+  end
+
+  fun div(a : Int32, b : Int32) : DivT
+  fun ldiv(a : Int64, b : Int64) : LDivT
+  fun inet_ntoa(at : InAddr) : UInt8*
+end
+
+@[Link("m")]
+lib LibComplex
+  struct Double
+    re : Float64
+    im : Float64
+  end
+
+  struct Single
+    re : Float32
+    im : Float32
+  end
+
+  fun cabs(z : Double) : Float64
+  fun conj(z : Double) : Double
+  fun cabsf(z : Single) : Float32
+  fun conjf(z : Single) : Single
+end
+
+d = LibC.div(-17, 5)
+puts d.quot, d.rem
+l = LibC.ldiv(10000000000007_i64, 10_i64)
+puts l.quot, l.rem
+
+at = LibC::InAddr.new
+at.addr = 0x0100007F_u32
+text = LibC.inet_ntoa(at)
+puts text[0], text[2], text[8]
+
+z = LibComplex::Double.new
+z.re = 3.0
+z.im = -4.0
+puts LibComplex.cabs(z), LibComplex.conj(z).im, LibComplex.conj(z).re
+s = LibComplex::Single.new
+s.re = 6.0_f32
+s.im = 8.0_f32
+puts LibComplex.cabsf(s), LibComplex.conjf(s).re, LibComplex.conjf(s).im
+
+# Through a proc, which is the C function itself.
+conj = ->LibComplex.conj
+puts conj.call(z).im
+div = ->LibC.div
+puts div.call(23, 7).rem

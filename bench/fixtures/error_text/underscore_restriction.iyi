@@ -1,0 +1,7 @@
+class Box(T)
+end
+
+def open(box : Box(_), at : Array(_) | Float64)
+end
+
+open(Box(Int32).new, 'c')

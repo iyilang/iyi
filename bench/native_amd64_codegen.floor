@@ -39,6 +39,7 @@ fold_n1_sign_branch_i1 run-equal
 fold_narrow run-equal
 fold_overflow run-equal
 fold_pairs run-equal
+fold_rotate run-equal
 fold_select run-equal
 fold_unsigned_shift run-equal
 fp run-equal
@@ -55,6 +56,7 @@ jump_widths run-equal
 loop run-equal-libc
 mem run-equal
 narrow_argext run-equal
+narrow_argreuse run-equal
 narrow_asm refused main: inline asm statement 'mov %rax, #128' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
 narrow_call run-equal
 narrow_cmpxchg run-equal

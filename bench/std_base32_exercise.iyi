@@ -115,4 +115,14 @@ end
 assert_true accepted == 256, "two-character texts: #{accepted} of 1024 decode, not the 256 canonical ones"
 puts "  of the 1,024 two-character texts, exactly the 256 canonical ones decode"
 
+puts "== decoding in a unit of its own"
+# The value tables are module state, which a parallel unit reaches only when the module says they are safe there (SPEC III.4.5).
+group do |g|
+  plain = g.spawn(unit: :new) { said(Base32.decode("MZXW6YTBOI======")) }
+  hex = g.spawn(unit: :new) { said(Base32Hex.decode("CPNMUOJ1E8======")) }
+  assert_str "foobar", plain.value.as(String), "Base32.decode in a unit of its own"
+  assert_str "foobar", hex.value.as(String), "Base32Hex.decode in a unit of its own"
+end
+puts "  both alphabets decode on another thread"
+
 puts "\nALL CHECKS PASSED"

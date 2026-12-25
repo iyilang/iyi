@@ -474,7 +474,7 @@ prove_mutation "a later def's error replaces the first def's error" "$LOOKUP_FIL
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a splat free variable is not bound to the splat tuple" "$RESTRICT_FILE" \
-  '        return nil if !FreeBindings.bind(splat_restriction.as(Splat).exp, splat_tuple, free, bound, ts, scope)' \
+  '        return nil if !FreeBindings.bind(splat_restriction.as(Splat).exp, splat_tuple, free, bound, ts, scope, owner, self_type)' \
   '        return nil if false' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

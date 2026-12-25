@@ -9,7 +9,7 @@
 @[Unsafe("reads source files through the C library's file calls declared in its lib, which the compiler does not check")]
 module compiler/loader
 
-import compiler/artifact/declarations::{Declarations, HeaderMarker}
+import compiler/artifact/declarations::{Declarations, DeferMarker, HeaderMarker}
 import compiler/artifact/iyimod::{Artifact}
 import compiler/artifact/shelf::{ArtifactShelf}
 import compiler/command/build_inputs::{BuildInputs}
@@ -17,6 +17,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger, SiteTrees}
 import compiler/macros/engine::{MacroEngine}
+import compiler/macros/confinement::{MacroConfinement}
 import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir, relative_to, HostNames}
@@ -547,6 +548,17 @@ class PackageHit
   end
 end
 
+# The entry as Loader#parse_entry read it.
+class EntryTree
+  getter name : String
+  getter source : String
+  getter parser : Parser
+  getter tree : ASTNode
+
+  def initialize(@name : String, @source : String, @parser : Parser, @tree : ASTNode)
+  end
+end
+
 # Traverses the import graph from a root entry file, detects cycles,
 # and produces the ordered list of modules in topological dependency order.
 pub class Loader
@@ -611,8 +623,9 @@ pub class Loader
   # The imports being loaded, outermost first, by the path each resolved to: a refusal that is no one node's is told under
   # each of them (hosted `while importing "x"`, SemanticVisitor#import_file).
   property import_trail : Array(String)
-  # The trees of the files guessed and parsed before the walk (ParseAhead).
+  # The trees of the files guessed and parsed before the walk (ParseAhead), and the entry's (parse_entry).
   @ahead : ParseAhead? = nil
+  @entry : EntryTree? = nil
 
   def initialize(@iyi_path : IyiPath = IyiPath.new)
     @import_trail = [] of String
@@ -679,6 +692,7 @@ pub class Loader
       unless prelude_fn = found_prelude
         refuse_missing_prelude(cleaned_root)
       end
+      parse_entry(cleaned_root)
       @ahead = ParseAhead.new(ahead_files(Loader.clean_path(prelude_fn), cleaned_root)) if ParseAhead.possible?
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
     elsif named = @missing_prelude
@@ -690,6 +704,7 @@ pub class Loader
       ahead.forget
       @ahead = nil
     end
+    @entry = nil
     @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }
     resolve_finished_hooks
 
@@ -873,6 +888,28 @@ pub class Loader
     fn
   end
 
+  private def record_entry_name(clean_fn : String) : Nil
+    named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)
+    {% if flag?(:win32) %}
+      named = HostNames.disk_case(named)
+    {% end %}
+    HostNames.record(clean_fn, named)
+  end
+
+  # Parses the entry *root* before the prelude, as hosted does: one that does not parse is refused with nothing else read. The
+  # walk takes the tree when it comes to the entry.
+  private def parse_entry(root : String) : Nil
+    source = EntrySource.read?(root)
+    return nil if source.nil? || ModZip.malformed_at(source)
+    header = IyiPath.module_header_of(source)
+    record_entry_name(root)
+    parser = Parser.new(source, root)
+    parser.host_paths = true
+    parser.iyi_package_name = header ? root_package_name_for(header, root) : nil
+    @entry = EntryTree.new(root, source, parser, parser.parse)
+    nil
+  end
+
   # The files the walk is likely to load, the prelude's and the entry's *root* first: what each names is read from its text
   # (AheadFile) and looked for where the walk looks first. Nothing is recorded and nothing refused here: a file guessed
   # wrong is not asked for, and one that is not guessed is parsed by the walk.
@@ -885,6 +922,7 @@ pub class Loader
       header = IyiPath.module_header_of(entry)
       queue << {root, header ? root_package_name_for(header, root) : nil, nil}
     end
+    parsed = @entry
     at = 0
     while at < queue.size
       name, package, checkout = queue[at]
@@ -894,7 +932,7 @@ pub class Loader
       source = EntrySource.read?(name)
       next if source.nil?
       file = AheadFile.new(name, source, package)
-      files << file
+      files << file unless parsed && parsed.name == name
       file.loads.each do |path, imported|
         if imported
           if load = ahead_import(path, checkout)
@@ -974,11 +1012,7 @@ pub class Loader
     if import_name = found_as
       HostNames.record(clean_fn, HostNames.native(import_name))
     elsif importing_file.nil? && by_import
-      named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)
-      {% if flag?(:win32) %}
-        named = HostNames.disk_case(named)
-      {% end %}
-      HostNames.record(clean_fn, named)
+      record_entry_name(clean_fn)
     else
       HostNames.record(clean_fn, File.expand_path(clean_fn, @working_dir || hosted_current_dir))
     end
@@ -1002,6 +1036,14 @@ pub class Loader
       ahead = @ahead
       ast = ahead ? ahead.take(clean_fn, source, package_name) : nil
       marks = ahead ? ahead.comment_marks : nil
+      if (entry = @entry) && entry.name == clean_fn
+        @entry = nil
+        if entry.source == source && entry.parser.iyi_package_name == package_name
+          ast = entry.tree
+          marks = entry.parser.comment_marks
+          entry.parser.tell_warnings
+        end
+      end
       if ast.nil?
         parser = Parser.new(source, clean_fn)
         parser.host_paths = true
@@ -1443,6 +1485,7 @@ pub class Loader
     artifact = @shelf.as(ArtifactShelf).read(file, refusals)
     refuse_load(refusals[0], @loading_import) if artifact.nil?
     @artifacts[file] = artifact
+    MacroConfinement.written_from(file, artifact.source_path)
     declarations = Declarations.new(artifact, @shelf.as(ArtifactShelf).whole?)
     source = declarations.module_text
     parser = Parser.new(source, file)
@@ -1451,6 +1494,7 @@ pub class Loader
     @module_packages[artifact.module_name] = artifact.package_name unless artifact.package_name.empty?
     ast = parser.parse
     ast.accept(HeaderMarker.new)
+    ast.accept(DeferMarker.new) unless artifact.crystal_library
     {source, ast}
   end
 

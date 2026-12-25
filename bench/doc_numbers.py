@@ -195,8 +195,11 @@ def measured() -> dict[str, int]:
 # Windows' floor walked 508 lines over it and nothing failed. And to 4,829,
 # owner approved 2026-12-08 for #319: `times`, `odd?` and `even?` on `Int64`,
 # `UInt8` and `UInt64` in one macro, and `String#split(String)` beside the
-# `Char` form's own faster loop.
-CEILING = 4_857
+# `Char` form's own faster loop. And to 4,857, owner approved 2026-12-24:
+# `Hash#dup` copies its arrays. And to 4,906, owner approved 2026-12-25:
+# every number's `==` and `hash`, and the refusal of a comparison between two
+# types of number nothing compares.
+CEILING = 4_906
 
 
 # The runtime's files that `prelude_library_lines` leaves out whole: the
@@ -211,7 +214,7 @@ RUNTIME_FILES = {
 
 
 def prelude_library_lines() -> int:
-    """The figure SPEC.md holds to the 4,857-line ceiling: the library
+    """The figure SPEC.md holds to the 4,906-line ceiling: the library
     without any platform's floor.
 
     Everything under `src/iyi/` except two things. First, what Crystal's

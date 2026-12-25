@@ -104,7 +104,7 @@ g("tool", "tool", "tool nonesuch", "tool f", "tool flags", "tool flags adir", "t
 g("vet", "vet", "vet types.iyi", "vet hello.iyi", "vet -f json types.iyi", "vet err.iyi", "vet nope.iyi", "vet --tallies types.iyi", "vet app/app.iyi")
 g("fmt", "fmt ugly.iyi", "format ugly.iyi", "tool format ugly.iyi", "fmt --check ugly.iyi", "fmt --check hello.iyi", "fmt nope.iyi", "fmt syn.iyi", "fmt adir", "fmt -e adir", "fmt --nonesuch", "fmt cr.cr", "fmt UP.IYI"); g("fmt", "fmt -", "fmt - --stdin-filename a.iyi", "fmt --check -", stdin="x   = 1\n"); g("fmt", "fmt", "fmt --check", cwd="app")
 g("fix", "fix", "fix typo.iyi", "fix --json typo.iyi", "fix err.iyi", "fix hello.iyi", "fix nope.iyi", "fix adir", "fix syn.iyi", "fix a b", "fix --nonesuch")
-g("doc", "doc", "doc app/lib.iyi", "doc --json app/lib.iyi", "doc String", "doc --json String", "doc Nonesuch", "doc nope.iyi", "doc hello.iyi", "doc std/file", "doc adir", "doc a b", "doc --package", "doc --nonesuch", "doc Int32"); g("doc", "doc --package", "doc lib.iyi", "doc lib", cwd="app")
+g("doc", "doc", "doc app/lib.iyi", "doc --json app/lib.iyi", "doc String", "doc --json String", "doc Nonesuch", "doc nope.iyi", "doc hello.iyi", "doc std/file", "doc adir", "doc a b", "doc --package", "doc --nonesuch", "doc Int32", "doc Nil", "doc Void"); g("doc", "doc --package", "doc lib.iyi", "doc lib", cwd="app")
 g("mod", "mod", "mod nonesuch", "mod tidy", "mod tidy x", "mod tidy --check", "mod reach", "mod reach x", "mod release", "mod release 1.0", "mod release v0.1.0", "mod verify", "mod verify x", "mod download", "mod download zz", "mod dump", "mod dump nope", "mod dump hello.iyi", "mod dump adir", "mod diff", "mod diff a b", "mod diff hello.iyi hello.iyi", "mod context", "mod context hello.iyi", "mod context app/app.iyi", "mod context --json app/app.iyi", "mod context app/lib.iyi", "mod context nope.iyi")
 g("mod", "mod tidy", "mod tidy --check", "mod reach", "mod release", "mod release v0.1.0", "mod verify", cwd="app"); g("mod", "mod tidy", "mod reach", "mod verify", cwd="brokenapp")
 r("mod", "build --emit-iyimod mods -o a.out app.iyi", "mod dump mods/lib.iyimod", "mod dump --declarations mods/lib.iyimod", "mod dump --json mods/lib.iyimod", "mod diff mods/lib.iyimod mods/lib.iyimod", "mod diff --exit-code mods/lib.iyimod mods/lib.iyimod", "build --use-iyimod mods -o b.out app.iyi", cwd="app", name="emit, dump, diff and use an artifact")
@@ -460,6 +460,11 @@ group do |g|
 end
 X
 cp waits.iyi waits_test.iyi
+# A program that ended and that nobody has collected still takes a signal: in CI's container nothing collects an orphan.
+lives() {
+  kill -0 $1 2>/dev/null || return 1
+  case "$(cat /proc/$1/stat 2>/dev/null)" in *") Z "*) return 1;; esac
+}
 ends() {
   signal=$1; shift
   "$@" > said 2>&1 &
@@ -472,8 +477,8 @@ ends() {
   echo "$signal: ended $?"
   { kill $!; wait $!; } 2>/dev/null
   tries=0
-  while kill -0 $(cat pid) 2>/dev/null && [ $tries -lt 20 ]; do sleep 0.1; tries=$((tries + 1)); done
-  kill -9 $(cat pid) 2>/dev/null && echo "the program is left"
+  while lives $(cat pid) && [ $tries -lt 20 ]; do sleep 0.1; tries=$((tries + 1)); done
+  lives $(cat pid) && kill -9 $(cat pid) && echo "the program is left"
   cat said
   rm -f said pid
 }

@@ -1,0 +1,6 @@
+def pair(a : T, b : T) forall T
+  a == b
+end
+
+given = 4.as(Int32 | String)
+puts pair(1, given)

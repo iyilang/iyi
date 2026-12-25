@@ -16,15 +16,17 @@ lib ContractHost
 end
 
 class WasmProbe
-  @@hidden : UInt64 = 0_u64
+  @@hidden : Array(UInt64) = [] of UInt64
 
+  # Written so that the word is no address to the collector.
   def self.remember(pointer : UInt8*) : Nil
-    @@hidden = pointer.address ^ 0x5555555555555555_u64
+    @@hidden << (pointer.address ^ 0x5555555555555555_u64)
   end
 
-  def self.reclaimed? : Bool
+  # How many of the remembered a collection reclaims.
+  def self.reclaimed : Int32
     IyiMark.collect
-    IyiHeap.base_of(@@hidden ^ 0x5555555555555555_u64) == 0_u64
+    @@hidden.count { |word| IyiHeap.base_of(word ^ 0x5555555555555555_u64) == 0_u64 }
   end
 end
 
@@ -49,7 +51,7 @@ fun contract_remember(pointer : UInt8*) : Nil
 end
 
 fun contract_reclaimed : Int32
-  WasmProbe.reclaimed? ? 1 : 0
+  WasmProbe.reclaimed
 end
 
 fun contract_wall_seconds : Int64

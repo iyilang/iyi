@@ -1,0 +1,12 @@
+class Row
+end
+
+class Table
+  @rows : Array(Row(Int32))
+
+  def initialize
+    @rows = [] of Row
+  end
+end
+
+puts Table.new

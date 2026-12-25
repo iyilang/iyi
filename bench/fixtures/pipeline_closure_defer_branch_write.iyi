@@ -88,7 +88,25 @@ def given(first : T) : Nil forall T
   again if first.is_a?(Int32)
 end
 
+def word(x : Int32)
+  "a word"
+end
+
+def word(x)
+  raise "no word"
+end
+
+# What only one instance assigns is no value of the other's: the one a nil is given to assigns nothing, as its `word` answers
+# nothing, and `v` is a Nil there and never a String.
+def worded(first) : Nil
+  v = first
+  defer puts [v].class
+  v = word(first)
+end
+
 branch(1)
+worded(1)
+worded(nil) if [1].size > 1
 named
 given(nil)
 given(1)

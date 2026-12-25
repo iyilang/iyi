@@ -496,8 +496,8 @@ echo "== 2c0. Under the iyi prelude, __iyi_main is called with its own result ty
 if main_ret_check; then
   echo "  $MAIN_RET_WIDE $MAIN_RET_VOID: the call in main has hosted's result type; each runs to hosted's result where the host runs it"
   if prove_mutation "a lib call to a fun the module defines takes the lib's declared type" "$REPO/src/compiler/lower/call.iyi" \
-    'CallAux.new(func.fn_type, func.call_convention)' \
-    'CallAux.new(low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?), func.call_convention)' -- main_ret_check; then
+    'CallAux.new(func.fn_type, func.call_convention,' \
+    'CallAux.new(signature.fn_type, func.call_convention,' -- main_ret_check; then
     for n in $MAIN_RET_WIDE; do
       grep -qx "$n" "$WORK/main-ret.caught" || { echo "  FAIL: the declared-type mutation was not caught on $n"; status=1; }
     done
@@ -592,7 +592,7 @@ echo "== 2c2b. Hosted's return types and names: recursive declared defs, a proc 
 if recursive_declared_check; then
   echo "  lower_recursive_declared_return: parse_if and parse_after are :If, depth stays at the declared Node+"
   prove_mutation "a recursive call keeps the declared type after the body is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '            if recursive_frame.answers.any? { |read| read.full_name != answered.full_name }' \
+    '            if @speculation.unsettled || recursive_frame.answers.any? { |read| read.full_name != answered.full_name }' \
     '            if false' -- recursive_declared_check || status=1
   prove_mutation "a declared def reached again reads its cached declared type and is not retyped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '              answer = recursive_answer(frame, k, instance)' \
@@ -986,8 +986,8 @@ elif group_check; then
   # (File.expand_path of that name, which collapses whatever the first leaves), so the proof takes away both.
   root_name_uncollapsed() {
     mutation_with_line "$REPO/src/compiler/loader.iyi" \
-      '      named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)' \
-      '      named = clean_fn' \
+      '    named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)' \
+      '    named = clean_fn' \
       group_check
   }
   prove_mutation "the root file keeps its . and .. in its name" "$REPO/src/compiler/loader.iyi" \
@@ -1056,7 +1056,7 @@ proc_result_standin_mutant_check() {
 }
 
 prove_mutation "captured parameter names lose priority to closure fields" "$REPO/src/compiler/lower/fun.iyi" \
-  'fn.name_param(fn.param(first + i), target.args[i].name)' 'nil' -- proc_ir_mutant_check lower_closure_self_nested || status=1
+  'fn.name_param(fn.param(at), arg.name) if at' 'nil' -- proc_ir_mutant_check lower_closure_self_nested || status=1
 prove_mutation "aggregate proc call joins values instead of branch-local addresses" "$REPO/src/compiler/lower/primitives.iyi" \
   'aggregate = passed_by_value?(result_type)' 'aggregate = false' -- proc_ir_mutant_check lower_closure_self_struct || status=1
 prove_mutation "a proc literal takes a value above 128 bytes by value" "$REPO/src/compiler/lower/proc.iyi" \
@@ -1594,7 +1594,7 @@ if name_owner_check lower_name_splat_owner lower_name_impl_trait lower_tuple_spl
   prove_mutation "a splatted restriction argument matches nothing" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if node.type_vars.any? { |tv| tv.is_a?(Splat) }' '    if false && node.type_vars.any? { |tv| tv.is_a?(Splat) }' -- name_owner_check lower_tuple_splat_restriction || status=1
   prove_mutation "a splatted free name binds one argument, not the ones it takes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    'system.tuple_of(types[i, count]), free, bound, ts, scope)' 'system.tuple_of(types[i, 1]), free, bound, ts, scope)' -- name_owner_check lower_tuple_splat_restriction || status=1
+    'system.tuple_of(types[i, count]), free, bound, ts, scope, owner, self_type)' 'system.tuple_of(types[i, 1]), free, bound, ts, scope, owner, self_type)' -- name_owner_check lower_tuple_splat_restriction || status=1
   prove_mutation "a tuple member type implements every other" "$REPO/src/compiler/semantic/top_level.iyi" \
     '{ mine.macro_implements?(@@described[other.to_i32 - 1]) }' '{ true }' -- name_owner_check lower_tuple_splat_restriction || status=1
 else

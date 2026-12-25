@@ -127,7 +127,10 @@ An i128 is two INTEGER eightbytes, low then high (psABI 3.2.3): two argument
 registers when two are free, else 16 bytes of the stack area at a 16-byte
 boundary, never one half in each, and a later integer argument still takes a
 register the i128 left free. It is returned in rax (low) and rdx (high). The
-internal convention passes it as its two leaves, like any other pair.
+internal convention is this walk for every call whose arguments are all
+scalars, since a proc can hold a C function and the IR of a call through it
+does not say so; a call with an aggregate keeps `lower.iyi`'s walk, which
+passes an i128 as its two leaves.
 
 Every argument is made first and the argument registers are loaded last, so no
 argument's code runs after an earlier argument's register is written.
@@ -153,7 +156,7 @@ the reference for each sequence.
 | the overflow family | add and subtract read OF or CF of the `adc` or `sbb`; multiply takes all four partial products (unsigned), or the magnitudes' product negated (signed) |
 | `sdiv` `udiv` `srem` `urem` | a call of `__iyi_native_divti3`, `udivti3`, `modti3`, `umodti3`, as aarch64 does: two i128 arguments, an i128 result |
 | `fptosi`, `fptoui` to i128 | a call of `__iyi_native_fptosi_sat_i128` or `fptoui_sat_i128` with a double in xmm0, as aarch64 does |
-| `sitofp`, `uitofp` from i128 | a call of `__iyi_native_floattidf`, `floatuntidf`, `floattisf` or `floatuntisf` (the i128 in rdi:rsi, the result in xmm0), rounded once as compiler-rt rounds; not under Win64 |
+| `sitofp`, `uitofp` from i128 | a call of `__iyi_native_floattidf`, `floatuntidf`, `floattisf` or `floatuntisf` (the i128 in rdi:rsi, the result in xmm0), rounded once as compiler-rt rounds; under Win64 the i128 travels by its address in rcx |
 
 An integer over 128 bits is its 64-bit words for what the hosted compiler
 does with one, as on aarch64: an extension of a value of at most 64 bits, a
@@ -352,7 +355,7 @@ Each is refused by name, with the function, and no object is written.
 | Construct | Refusal |
 |---|---|
 | an integer over 128 bits, outside the four uses above | `an i256 value is used in a way that is not lowered for x86_64: past 128 bits the native backend lowers an extension of a value of at most 64 bits, a constant, a plain load and store, and a truncation` |
-| i128: an integer-to-float conversion under Win64, a cast other than an extension or a truncation, a switch, an atomic access | `SIToFP on an i128 is not lowered for x86_64` |
+| i128: a cast other than an extension, a truncation or a conversion to a float, a switch, an atomic access | `BitCast on an i128 is not lowered for x86_64` |
 | an atomic operand that is not an integer or a pointer of 8, 16, 32 or 64 bits | `atomicrmw of float is not lowered for x86_64: an atomic operand is an integer or a pointer of 8, 16, 32 or 64 bits` |
 | `atomicrmw` with a floating-point operation | `atomicrmw fadd is not lowered for x86_64` |
 | a thread-local whose model is not local-exec | `thread-local tv has the InitialExec model; x86_64 Linux lowers only the local-exec model` |
@@ -945,7 +948,9 @@ and jumps to the continuation. So:
   the call: it lives in a callee-saved register or a frame slot, which is
   what the unwinder gives back. The allocator's backward walks add those
   values at the call itself, so a phi copy after the call (an invoke whose
-  normal edge enters a block with phis) does not end them there;
+  normal edge enters a block with phis) does not end them there, and the
+  liveness rows have them come into the invoke's block even where the block
+  reads them nowhere;
 - a funclet reads only constants, symbols, the addresses of allocas (slots of
   the parent's frame) and its own values. A value of the parent read in a
   funclet, a value of a funclet read outside it, and a phi fed from a
@@ -1045,12 +1050,13 @@ the ensure shape, a cleanup funclet, nested rescues, rescue by type, a
 catch-all, a raise inside a catch funclet, exceptions crossing C++
 frames with destructors both ways, a defer's unreachable pads, values
 that only the unwinder's edge to a continuation placed before the invoke
-keeps live, loop variables whose phi copies follow the invoke's call, a
+keeps live, loop variables whose phi copies follow the invoke's call, one
+of them read by the rescue alone, a
 try nested in a catch whose funclet holds values in
 callee-saved registers, three handlers by type and two of one type, where
 order decides, a funclet holding a double in a callee-saved xmm register,
 a catch object that is the frame's first alloca, and a catch funclet that
-saves xmm6 and rbx and returns to a C++ caller) and exit 0. 29
+saves xmm6 and rbx and returns to a C++ caller) and exit 0. 32
 mutations, each caught: the invoke's state one up, a try with one handler
 fewer, a catch funclet's rbp 8 bytes up, a funclet without a row of the
 function table, the shadow space under a function's slots dropped, the
@@ -1058,15 +1064,17 @@ handlers in reverse order, ParentFrameOffset without the funclet's pushes,
 a funclet's general-register saves dropped and a catch object's
 displacement 8 bytes off, each by the run and by the object; the `nop`
 after a call that ends a function dropped, the continuations dropped from
-liveness and their values dropped at the call, by the run; and by the
+liveness, their values dropped at the call and dropped from what comes
+into the invoke's block, by the run; the last in the carried and in the
+solved rows, by the code the two give; and by the
 object, the funclet analysis
 reading unreachable blocks (a refusal), a funclet's xmm saves dropped, the
 unwind edge into a pad behind a phi ignored (`phipad.ir` compiles), the
 unwind edges into a cleanuppad ignored (without clang's tables), a catch
 funclet's epilogue freeing 16 bytes too many or restoring no xmm register,
 a cleanup funclet's rbp 8 bytes up, and a continuation's address 4 bytes
-past its block (decided on a catch-all handler). The seventeen proofs that
-read the object are caught on every host; the rest need Windows.
+past its block (decided on a catch-all handler). The nineteen proofs that
+read the object or the code are caught on every host; the rest need Windows.
 
 ### Left for the next part
 

@@ -1,0 +1,6 @@
+def rows(first : Int32, & : Int32 -> Int32 | String) : Nil
+  yield first
+end
+
+half = ->(i : Int32) { i / 2.0 }
+rows(1, &half)

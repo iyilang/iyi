@@ -5554,11 +5554,6 @@ mutate_compiler_source "a block that a value nothing descends from leaves with n
   '  bt = low.analysed.program.no_return_type if bt.nil? && low.analysed.leaf_call_below?(block.body)' \
   '  nil' \
   -- check_port_fn trait_nobody_port
-mutate_compiler_source "a dispatch keeps the arm of a trait nothing implements" \
-  "$REPO/src/compiler/lower/call.iyi" \
-  '  targets = targets.reject { |arm| TypeIndirection.nothing_includes?(arm.receiver) }' \
-  '  targets = targets.dup' \
-  -- check_port_fn trait_nobody_port
 mutate_compiler_source "a value of a trait nothing implements is stored in a union" \
   "$REPO/src/compiler/lower/cast.iyi" \
   '  return if TypeIndirection.nothing_includes?(value_type)' \

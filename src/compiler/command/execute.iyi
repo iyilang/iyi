@@ -40,7 +40,7 @@ import compiler/platform/linker::{LinkAnnotation, Linker}
 import compiler/platform/target::{Target}
 import compiler/native/driver::{native_program_targets, native_target?}
 import std/random::{Random}
-import std/process::{Process, ProcessResult, ProcessError}
+import std/process::{Process, ProcessResult, ProcessError, ProcessStatus}
 import std/file
 import std/dir::{Dir}
 import std/time::{Time}
@@ -378,7 +378,9 @@ pub class CommandExecutor
       return fail("temporary output already exists: #{temp}")
     end
     defer remove_temporary(temp)
-    status = compile(opts, temp, config_path)
+    compiler = Analysis.compiler(opts, temp, config_path)
+    return fail(compiler) if compiler.is_a?(String)
+    status = build_program(compiler, opts, temp)
     StageClock.clear
     unless status == 0
       remove_temporary(temp)
@@ -394,20 +396,34 @@ pub class CommandExecutor
     StageClock.finish
     puts "Execute: #{took}" if opts.time && !opts.stats
     if child.is_a?(ProcessResult)
-      if child.signal != 0
-        STDERR.puts "iyi: the program was killed by signal #{child.signal}"
-        return 1
-      end
-      return child.exit_code
+      return child.exit_code if application_code?(child)
+      sentence = TestRunner.death_sentence(ProcessStatus.new(child.exit_code, child.signal), compiler.unsafe_modules)
+      return child.exit_code if sentence.nil?
+      STDERR.puts "#{CommandDriver.program_name}: #{sentence}"
+      return 1
     elsif child.is_a?(ProcessError)
       return fail(child.message)
     end
     fail("the program was cancelled")
   end
 
+  # Whether a program chose the exit code it ended with, though the top bits read as a system's error (hosted
+  # Command.application_code?, command.cr): Windows leaves bit 29 clear in a status of its own.
+  private def self.application_code?(ended : ProcessResult) : Bool
+    {% if flag?(:win32) %}
+      ended.exit_code & 0x20000000 != 0
+    {% else %}
+      false
+    {% end %}
+  end
+
   def self.compile(opts : CompilerOptions, output : String, config_path : String? = nil, config_library : String? = nil) : Int32
     compiler = Analysis.compiler(opts, output, config_path)
     return fail(compiler) if compiler.is_a?(String)
+    build_program(compiler, opts, output, config_library)
+  end
+
+  private def self.build_program(compiler : Compiler, opts : CompilerOptions, output : String, config_library : String? = nil) : Int32
     previous = File.info?(output)
     return 1 unless Analysis.compile(compiler, opts)
     if dir = opts.emit_iyimod

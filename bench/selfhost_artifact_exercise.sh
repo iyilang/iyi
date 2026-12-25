@@ -146,10 +146,10 @@ if leaves_alone "$PORT"; then echo "  and a body that travels keeps its cleanups
 # them builds; one that adds an includer that counts, and one whose `impl` writes a field, are refused.
 shares_alone() {
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/holds.iyi && [ "$("$WORK/second")" = 0 ]) || return 1
-  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/includes.iyi) 2>&1 |
-    grep -q "Shape may be App::Includes::Counter: App::Includes::Counter's field @n is assigned in \`up\`" || return 1
-  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/writes.iyi) 2>&1 |
-    grep -q "Tally's field @n is assigned in \`bump\`"
+  (cd "$WORK/alone" && ! "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/includes.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "Shape may be App::Includes::Counter: App::Includes::Counter's field @n is assigned in \`up\`" "$WORK/refused" || return 1
+  (cd "$WORK/alone" && ! "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/writes.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "Tally's field @n is assigned in \`bump\`" "$WORK/refused"
 }
 if shares_alone "$PORT"; then echo "  and what is Share there is asked again of what the program adds"; else fail "a class that is Share in its module's artifact"; fi
 "$HOSTED" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/coded" app/main.iyi || fail "the hosted compiler reads the declarations of a build's artifacts"

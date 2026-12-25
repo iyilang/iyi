@@ -5416,8 +5416,22 @@ require "./file"
           ctx_ptr = Pointer(Void).new(ctx_addr)
           # CONTEXT_AMD64 | CONTROL | INTEGER, and CONTEXT_EXCEPTION_REQUEST.
           Pointer(UInt32).new(ctx_addr + 48_u64).value = 0x40100003_u32
-          if LibC.GetThreadContext(thread_handle, ctx_ptr) == 0
-            return 0_u64
+          # Windows can refuse a live, suspended thread's context for a
+          # moment (ERROR_GEN_FAILURE, 31), so a refusal is asked again. It
+          # was answered as a stack pointer of 0, and the scan up from there
+          # ran off the end of the shared page at 0x7FFE0000 (issue #397).
+          # A thread left out would lose its roots, so one whose registers
+          # never come ends the program: at once if the thread has ended,
+          # after a thousand 1 ms waits (16 s at the default tick) if not.
+          tries = 0
+          while LibC.GetThreadContext(thread_handle, ctx_ptr) == 0
+            if tries < 100
+              LibC.SwitchToThread
+            elsif tries == 1100 || LibC.WaitForSingleObject(thread_handle, 1_i32) == 0
+              fatal("iyi: a stopped thread's registers could not be read\n")
+            end
+            tries = tries + 1
+            Pointer(UInt32).new(ctx_addr + 48_u64).value = 0x40100003_u32
           end
           # CONTEXT_EXCEPTION_REPORTING and CONTEXT_SERVICE_ACTIVE.
           flags = IyiHeap.read64(ctx_addr + 48_u64) & 0xFFFFFFFF_u64

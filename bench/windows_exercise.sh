@@ -709,6 +709,130 @@ EOF
         fi
       done
     fi
+
+    # 2h. A stopped thread whose context Windows refuses for a moment.
+    # `GetThreadContext` failed on a live, suspended thread with
+    # ERROR_GEN_FAILURE and answered within ten more tries (issue #397, a
+    # program drawing with Direct2D on Windows 11). The refusal was taken
+    # for a stack pointer of 0, and the collector died of a memory fault.
+    # Nothing known makes Windows refuse on demand, so a copy of the runtime
+    # refuses each stop 103 times: past the 100 tries that yield, into the
+    # ones that wait. A copy that answers the refusal with 0 again must die,
+    # and one refused for good, its thousand waits cut to ten, must say so.
+    echo
+    echo "== A stopped thread's refused context is asked again =="
+    cat > "$WORK/refused.iyi" <<'EOF'
+module refused
+
+class Held
+  @@phase = Atomic(UInt64).new(0_u64)
+
+  def self.phase : UInt64
+    @@phase.get
+  end
+
+  def self.phase_at(value : UInt64) : Nil
+    @@phase.set(value)
+  end
+end
+
+class Node
+  getter value : Int64
+  getter rest : Node?
+
+  def initialize(@value : Int64, @rest : Node?)
+  end
+end
+
+def list(value : Int64) : Node?
+  head = nil.as(Node?)
+  1000.times { head = Node.new(value, head) }
+  head
+end
+
+# The list only this thread's stack names, summed after the collections.
+def hold : Nil
+  head = list(7_i64)
+  Held.phase_at(1_u64)
+  while Held.phase == 1_u64
+    sleep(1)
+  end
+  sum = 0_i64
+  while head.is_a?(Node)
+    sum = sum + head.value
+    head = head.rest
+  end
+  puts "the list sums to #{sum}"
+end
+
+thread = IyiThread.start { hold }
+while Held.phase != 1_u64
+  sleep(1)
+end
+3.times do
+  IyiMark.collect
+  list(9_i64)
+end
+puts "refused #{IyiRoots.refused_most} times"
+Held.phase_at(2_u64)
+thread.join
+EOF
+    for refusal in again:103 zero:103 forever:1000000; do
+      mode="${refusal%:*}"
+      mkdir -p "$WORK/refused-$mode/iyi"
+      cp -R "$REPO/src/iyi/." "$WORK/refused-$mode/iyi/"
+      if ! awk -v mode="$mode" -v refusals="${refusal#*:}" '
+        /def self\.capture_thread_registers\(/ {
+          print "        @@refused = 0_u64"
+          print "        @@refused_most = 0_u64"
+          print "        def self.refused_most : UInt64"
+          print "          @@refused_most"
+          print "        end"
+          print "        def self.refusing_context(thread : Void*, context : Void*) : Int32"
+          print "          if @@refused < " refusals "_u64"
+          print "            @@refused = @@refused + 1_u64"
+          print "            @@refused_most = @@refused if @@refused > @@refused_most"
+          print "            return 0_i32"
+          print "          end"
+          print "          @@refused = 0_u64"
+          print "          LibC.GetThreadContext(thread, context)"
+          print "        end"
+        }
+        /^          while LibC\.GetThreadContext\(thread_handle, ctx_ptr\) == 0$/ {
+          sub(/LibC\.GetThreadContext/, "refusing_context"); print; asked++
+          if (mode == "zero") print "            return 0_u64"
+          next
+        }
+        /^            elsif tries == 1100 / { if (mode == "forever") sub(/1100/, "110"); bound++ }
+        { print }
+        END { if (asked != 1 || bound != 1) exit 3 }' \
+        "$REPO/src/iyi/prelude.iyi" > "$WORK/refused-$mode/iyi/prelude.iyi"; then
+        echo "  $mode: the lines this step patches are not in capture_thread_registers any more"
+        status=1
+        continue
+      fi
+      if ! IYI_PATH="$WORK/refused-$mode${PSEP}$REPO/src" "$IYI" build -o "$WORK/refused-$mode.exe" \
+           "$WORK/refused.iyi" > "$WORK/refused-$mode.log" 2>&1; then
+        echo "  $mode: the refusing runtime did not build"
+        tail -5 "$WORK/refused-$mode.log"
+        status=1
+        continue
+      fi
+      code=0
+      timeout 60 "$WORK/refused-$mode.exe" > "$WORK/refused-$mode.out" 2>&1 || code=$?
+      said="$(tr -d '\r' < "$WORK/refused-$mode.out" | tr '\n' '|')"
+      case "$mode:$code:$said" in
+        "again:0:refused 103 times|the list sums to 7000|")
+          echo "  refused 103 times a stop, and the thread's list outlived three collections" ;;
+        "zero:1:iyi: the program died of a memory fault."*)
+          echo "  failure proof: a refusal answered with a stack pointer of 0 dies of a memory fault" ;;
+        "forever:1:iyi: a stopped thread's registers could not be read|")
+          echo "  refused for good, the program says so and exits 1" ;;
+        *)
+          echo "  $mode: exit $code, and it said: ${said:0:200}"
+          status=1 ;;
+      esac
+    done
     ;;
 esac
 

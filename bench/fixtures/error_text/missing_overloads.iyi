@@ -1,0 +1,5 @@
+def scale(by : Int32, times = nil, *rest)
+end
+
+given = [1, nil, "s"][0]
+scale(given, times: 'c')

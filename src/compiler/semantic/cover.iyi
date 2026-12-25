@@ -205,6 +205,47 @@ pub class CallCover
     covered?(choices, indices, arms)
   end
 
+  # The combinations of the arguments' types no match takes (hosted Cover#missing), the first argument's types outermost. Every
+  # position counts, restricted or not.
+  def self.missing(arguments : Array(Type), matches : Array(Match)) : Array(Array(Type))
+    choices = arguments.map do |type|
+      types = [] of Type
+      append(type, types)
+      types
+    end
+    arms = matches.map do |match|
+      taken = match.arg_types.dup
+      match.named_arg_types.each { |arg| taken << arg.type }
+      taken.map do |type|
+        types = [] of Type
+        append_match(type, types)
+        types.map { |member| member.full_name }
+      end
+    end
+    found = [] of Array(Type)
+    return found if choices.any? { |list| list.empty? }
+    at = Array(Int32).new(choices.size, 0)
+    while true
+      types = [] of Type
+      choices.each_with_index { |list, index| types << list[at[index]] }
+      found << types unless arms.any? { |arm| takes?(arm, types) }
+      position = choices.size - 1
+      while position >= 0
+        at[position] += 1
+        break if at[position] < choices[position].size
+        at[position] = 0
+        position -= 1
+      end
+      return found if position < 0
+    end
+  end
+
+  private def self.takes?(arm : Array(Array(String)), types : Array(Type)) : Bool
+    return false if arm.size != types.size
+    types.each_with_index { |type, index| return false unless arm[index].includes?(type.full_name) }
+    true
+  end
+
   # Whether every combination of one choice per position is accepted by some arm, an arm accepting a combination
   # when each restricted position's cover holds that position's choice (Type#== is the same full name). The
   # combinations are not enumerated one by one: the arms that accept a choice are a bit set (arm a is bit a), and the

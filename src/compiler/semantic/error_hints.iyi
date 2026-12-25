@@ -74,6 +74,8 @@ pub class OverloadsHint < ErrorHint
   property expected : Array(Type) = [] of Type
   # The call has the wrong number of arguments.
   property count : Bool = false
+  # What is said below the overloads: the argument types none of them takes.
+  property missing : String = ""
 
   # The argument is a one-character string where a character is wanted, or a character where a string is.
   def one_character? : Bool

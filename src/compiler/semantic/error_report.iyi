@@ -504,7 +504,7 @@ pub class ErrorReport
     hint.defs.each do |definition|
       text = "#{text}\n - #{@visitor.format_overload_signature(hint.owner, definition, types)}" unless definition.abstract
     end
-    text
+    text + hint.missing
   end
 
   # The module of the standard library whose def of the name takes this many arguments.

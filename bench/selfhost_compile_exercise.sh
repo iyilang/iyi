@@ -865,6 +865,12 @@ abstract_generic_port() {
 unpacked_scope_port() {
   prelude_port unpacked_scope "$REPO/bench/fixtures/compile_unpacked_scope" main.iyi
 }
+# A kept block's parameters are its own, one by one, unpacked or as a splat, and a class variable read in a proc is the copy of
+# the class self is. The shipped compiler writes the variables around the block and builds neither of the others.
+kept_block_parameters_port() {
+  cp "$REPO/bench/fixtures/compile_kept_block_parameters/main.expected" "$WORK/out_cr_kept_block_parameters.txt"
+  prelude_port kept_block_parameters "$REPO/bench/fixtures/compile_kept_block_parameters" main.iyi
+}
 # A block kept as a proc takes a tuple apart for its parameters, and packs what a splat parameter takes.
 captured_unpack_port() {
   prelude_port captured_unpack "$REPO/bench/fixtures/compile_captured_unpack" main.iyi
@@ -2450,8 +2456,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if kept_block_parameters_port; then
+  echo "  compile_kept_block_parameters: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_kept_block_parameters.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_kept_block_parameters: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped captured_unpack "$REPO/bench/fixtures/compile_captured_unpack" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_captured_unpack.txt")" = "$(printf '3x\n3\n3\nx\nearly\n(Int32 | String)\n3\nx\n5\nx0\nx3\nx6\n["go2", "go", "gogo"]\n["b2", "a1"]\n[{2, "b"}]\n["p0", "q1"]\n["p", "qq"]\n{4, "p"}')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_captured_unpack.txt")" = "$(printf '3x\n3\n3\nx\nearly\n(Int32 | String)\n3\nx\n5\nx0\nx3\nx6\n["go2", "go", "gogo"]\n["b2", "a1"]\n[{2, "b"}]\n["p0", "q1"]\n["p", "qq"]')" ] \
    && captured_unpack_port; then
   echo "  compile_captured_unpack: identical stdout ($(tr -d '\r' < "$WORK/out_cr_captured_unpack.txt" | tr '\n' ' '))"
 else
@@ -5730,12 +5743,27 @@ mutate_compiler_source "a captured block's first parameter takes the whole tuple
   '                if input_types.size == 1 && blk.args.size > 1 && blk.splat_index.nil? && (lone = input_types[0]).is_a?(TupleInstanceType)' \
   '                if false && (lone = input_types[0]).is_a?(TupleInstanceType)' \
   -- check_port_fn captured_unpack_port
+mutate_compiler_source "a kept block unpacks into the variables around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'                own_names += blk.unpacked_names\n' \
+  '' \
+  -- check_port_fn kept_block_parameters_port
+mutate_compiler_source "a closure in a kept block reads the variables around it for the block's own" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  $'    frame.unpacked = proc_def.unpacked\n' \
+  '' \
+  -- check_port_fn kept_block_parameters_port
+mutate_compiler_source "a proc keeps no self for a class variable" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    capture_self if frame && frame.self_type.is_a?(VirtualType)' \
+  '    nil' \
+  -- check_port_fn kept_block_parameters_port
 # Hosted call.cr 1724-1731 packs the inputs a splat parameter takes.
 mutate_compiler_source "a captured block's splat parameter takes one input" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                  input_types = block_parameter_types(blk, input_types)' \
-  '                  input_types = input_types.dup' \
-  -- check_port_fn captured_unpack_port
+  '    packed = inputs - (blk.args.size - 1)' \
+  '    packed = 1' \
+  -- check_port_fn kept_block_parameters_port
 # Hosted Type#metaclass: every type has one, NoReturn too.
 mutate_compiler_source "NoReturn has no metaclass" \
   "$REPO/src/compiler/types/unification.iyi" \

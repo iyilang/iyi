@@ -713,20 +713,19 @@ prove_mutation 'a proc a field keeps hands self on' "$REPO/src/compiler/semantic
 prove_mutation 'a value behind a lock may be module state too' "$REPO/src/compiler/semantic/spawn_notes.iyi" \
   '    refuse_shared_value(visitor, root, analysis)' '    nil' -- \
   check_boundary_mutation m-shared-value mutex_module_state unit_module_state_kept mutex_module_state_stored || exit 1
-prove_mutation 'what a block behind a lock answers is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '        if why = proven.reason
-          answer = ' '        if why = (false ? proven.reason : nil)
-          answer = ' -- \
-  check_boundary_mutation m-lock-answer get_answer_box || exit 1
+prove_mutation 'what a block behind a lock answers becomes its value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  "      answers = metaclass || definition.name.split(':').first == \"update\"" '      answers = true' -- \
+  check_boundary_mutation m-lock-keeps mutex_module_state_copied || exit 1
 prove_mutation 'every constant is made before the first task' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '    @root.accept(walk)
-    @late = walk.found' '    @late = walk.found' -- \
+  '      @root.accept(order)
+      @order = order' '      @order = order' -- \
   check_boundary_mutation m-late-constant new_late_constant || exit 1
 prove_mutation 'every constant may be made by a task' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '  @started : Bool = false
-  @constants' '  @started : Bool = true
-  @constants' -- \
-  check_boundary_mutation m-early-constant new_early_constant || exit 1
+  'late[entry[1].object_id] = entry[1] if entry[0] > start' 'late[entry[1].object_id] = entry[1]' -- \
+  check_boundary_mutation m-early-constant new_early_constant new_constant_between || exit 1
+prove_mutation 'a block may run before the statement that makes it' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    start = order.start_from(made_at(block_def, order))' '    start = order.start_from(0)' -- \
+  check_boundary_mutation m-block-earlier new_constant_between || exit 1
 prove_mutation "a Unit's subclass is a Unit" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      return owner if owner.reason || owner.uncertain' '      nil' -- \
   check_boundary_mutation m-unit-subclass in_unit_subclass || exit 1

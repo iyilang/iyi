@@ -1615,11 +1615,18 @@ end
 # compare_strictness_old calls less strict. Compare at insertion, not dump time:
 # an unresolved type or a later include must not change an earlier decision.
 pub class DeclarationOrder
+  # The body is walked once, for the calls too (CallMatch.yields?).
   def self.yields?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
+    body = definition.body
+    if walked = definition.yields_walked
+      return definition.yields_found if walked.object_id == body.object_id
+    end
     finder = DeclarationYieldFinder.new
     definition.args.each { |arg| arg.accept(finder) }
-    definition.body.accept(finder)
+    body.accept(finder)
+    definition.yields_walked = body
+    definition.yields_found = finder.found
     finder.found
   end
 

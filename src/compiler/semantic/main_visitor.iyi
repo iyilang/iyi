@@ -630,6 +630,32 @@ pub class DeclaredWrites < Visitor
   end
 end
 
+# Tells each list of a def whether it is plain: DeclaredWrites finds no declaration with a value in it, and no macro that could
+# write one where the list is typed.
+class PlainLists < Visitor
+  @kept : Int32 = 0
+
+  def visit_any(node : ASTNode) : Bool
+    if node.is_a?(Expressions)
+      before = @kept
+      node.expressions.each { |statement| statement.accept(self) }
+      node.plain = @kept == before
+      return false
+    end
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    if node.is_a?(ProcLiteral)
+      node.as(ProcLiteral).def.body.accept(self)
+      return false
+    end
+    if node.is_a?(TypeDeclaration)
+      @kept += 1 if node.var.is_a?(Var) && node.value
+    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || (node.is_a?(Call) && node.expanded)
+      @kept += 1
+    end
+    true
+  end
+end
+
 # The names a loop's or a block's *body* leaves another variable of than it came with, in hosted's sense (MetaVar#same?): the ones it
 # writes, the ones an `if` with a branch that ends tests, and every one once another loop or a rescue stands inside, or a `break` of
 # the loop itself (*own*), which binds what the loop started with to itself.
@@ -1909,6 +1935,8 @@ pub class MainVisitor < TypeNodeHost
   getter closured_settle_from : NodeMap(Int32) = NodeMap(Int32).new
   # Whether the body of a def (as written) holds a closure at all (ClosureScan), asked once for its instances.
   @closing_defs : NodeMap(Bool) = NodeMap(Bool).new
+  # What closured_candidate_index said of a written def's body.
+  @candidate_from : NodeMap(Int32) = NodeMap(Int32).new
   # The one-statement bodies held in a list to type them in passes (accept_settled_body).
   property settle_wrappers : NodeMap(Expressions) = NodeMap(Expressions).new
   property def_nil_resets : NodeMap(Set(String))
@@ -6904,6 +6932,17 @@ pub class MainVisitor < TypeNodeHost
       end
       return -1 unless closes
     end
+    # The statements are the written def's, unless a macro stands in it (PlainLists), and so are the parameters but where the
+    # call's defaults were expanded.
+    source : Def? = nil
+    if d && from == 0 && node.plain && (written = d.origin) && written.args.size == d.args.size
+      same = true
+      d.args.each_with_index { |arg, k| same = false unless written.args[k].name == arg.name }
+      source = written if same
+    end
+    if source && (known = @candidate_from[source]?)
+      return known
+    end
     scan = ClosuredCandidates.new
     if d
       d.args.each { |arg| scan.assign(arg.name) }
@@ -6914,7 +6953,9 @@ pub class MainVisitor < TypeNodeHost
       node.expressions[j].accept(scan)
       j = j + 1
     end
-    scan.first_statement
+    found = scan.first_statement
+    @candidate_from[source] = found if source
+    found
   end
 
   # The closure analysis of the body just typed finds reads hosted types with the union of a variable's assignments that
@@ -6954,6 +6995,7 @@ pub class MainVisitor < TypeNodeHost
   # The first statement of `node` that declares a local with a value which the statement itself or a later one
   # writes (DeclaredWrites), or -1. Computed once per list.
   def declared_settle_index(node : Expressions) : Int32
+    return -1 if node.plain
     if cached = @declared_settle_from[node]?
       return cached
     end
@@ -6985,6 +7027,13 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     found
+  end
+
+  # Its clones, a list each for every instance, need not be walked for what the def says once.
+  private def tell_plain_lists(written : Def) : Nil
+    return nil if written.lists_told
+    written.lists_told = true
+    written.body.accept(PlainLists.new)
   end
 
   # The first declaration logged in [from, to) whose writes went past the type its reads were given.
@@ -15892,6 +15941,7 @@ pub class MainVisitor < TypeNodeHost
       if reused = reusable_clone(dkey)
         instantiated_def = reused
       else
+        tell_plain_lists(target_def)
         instantiated_def = target_def.clone
         # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).
         instantiated_def.origin = original_def
@@ -16706,6 +16756,7 @@ pub class MainVisitor < TypeNodeHost
       if reused = reusable_clone(dkey)
         instantiated_def = reused
       else
+        tell_plain_lists(target_def)
         instantiated_def = target_def.clone
         instantiated_def.origin = original_def
         defaults_bind_splat(original_def, instantiated_def, node.args, node, instance_owner)

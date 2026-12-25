@@ -3747,6 +3747,9 @@ jobs:
       - name: The compiler written in iyi, out of the tarball
         run: bash bench/tarball_native.sh "$RUNNER_TEMP/unpacked"
 
+      - name: The weight of a program and of artifacts, out of the tarball
+        run: python3 bench/size_budget.py "$RUNNER_TEMP/unpacked/bin"
+
       - name: The other library, out of the tarball
         run: |
           env -u IYI_PATH -u CRYSTAL_PATH "$RUNNER_TEMP/unpacked/bin/iyi" run --crystal \
@@ -4453,6 +4456,10 @@ jobs:
       - name: Build the zip a Windows person downloads
         shell: cmd
         run: make -f Makefile.win -B iyi-zip release=1
+
+      - name: The weight of a program and of artifacts, with the zip's compilers
+        shell: cmd
+        run: python bench\size_budget.py .build
 
       # What a person who downloads it does: unpack it somewhere that is not
       # this checkout and build a program out of it, with PATH cut down to
@@ -6059,6 +6066,11 @@ jobs:
         run: |
           mkdir -p room && tar -xzf dist/*.tar.gz -C room
           bash scripts/bundle-runtime-libs.sh room --verify-only
+
+      # What `hello` and a project's artifacts weigh with the compilers people
+      # download: each under a bound that says why it is there.
+      - name: The weight of a program and of artifacts, out of the tarball
+        run: python3 bench/size_budget.py room/bin
 
       # The C toolchain's packages are cached whole, the .debs and the package
       # lists, and installed from the cache when it is there: this step used to

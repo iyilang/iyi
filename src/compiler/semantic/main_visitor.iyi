@@ -942,7 +942,7 @@ pub class BlockOwner
   # Storage belongs to the block, including writes from its nested blocks.
   getter local_storage : LocalStorage
   # Break flow joins the caller only after every yield has been typed.
-  getter exits : Array(LocalTable)
+  property exits : Array(LocalTable)
   # The types the first `yield` to type the block gave its parameters (MainVisitor#yields_widened?).
   property first_types : Array(Type?)? = nil
   # How many refusals there were when a `yield` was found to widen the block (MainVisitor#note_widened), or nil.
@@ -11176,6 +11176,18 @@ pub class MainVisitor < TypeNodeHost
     made
   end
 
+  # The empty list the values of *block*'s `break`s are kept in. While visit(Expressions) settles, a call typed again keeps the
+  # list it had, as a clone typed again keeps its returns (fresh_returns): an instance the callee's own blocks were typed for,
+  # taken again as it is, leaves the `break`s of this block in the list it knows (DefInstance#redo).
+  def start_breaks(block : Block) : Nil
+    if @settle_depth > 0 && (held = @block_breaks[block]?)
+      held.truncate(0, 0)
+    else
+      @block_breaks[block] = [] of Type?
+    end
+    nil
+  end
+
   # What a recursive call reads from a declared def whose body is still being typed. Hosted binds the
   # call to the def, and the def to each `return` value as its body reaches it, so the call reads the
   # values returned so far, or the declared type (`type?` is `@type || freeze_type`) before any.
@@ -12421,6 +12433,12 @@ pub class MainVisitor < TypeNodeHost
         writer_owner.with_scope = old_with_scope
         writer_owner.typedef_self = @typedef_self
         writer_owner.inert_depth = @inert_depth
+        if @settle_depth > 0 && (former = @block_owners[blk]?)
+          # The instances the callee's own blocks were typed for leave the flows of this block's `break`s there again, as its
+          # values (start_breaks).
+          former.exits.truncate(0, 0)
+          writer_owner.exits = former.exits
+        end
         @block_owners[blk] = writer_owner
         enter_block_path(blk, target_def)
       end
@@ -12605,7 +12623,7 @@ pub class MainVisitor < TypeNodeHost
     @literal_enclosing = nil
     @fun_literal_context = nil
     hinted = block && start_hinted(block)
-    body.as(ASTNode).accept(self)
+    accept_settled_body(body.as(ASTNode))
     @literal_def = saved_literal_def
     @literal_enclosing = saved_literal_enclosing
     @fun_literal_context = saved_fun_literal_context
@@ -12630,7 +12648,7 @@ pub class MainVisitor < TypeNodeHost
       @literal_def = nil
       @literal_enclosing = nil
       @fun_literal_context = nil
-      body.as(ASTNode).accept(self)
+      accept_settled_body(body.as(ASTNode))
       @literal_def = saved_literal_def
       @literal_enclosing = saved_literal_enclosing
       @fun_literal_context = saved_fun_literal_context
@@ -12727,7 +12745,7 @@ pub class MainVisitor < TypeNodeHost
         @literal_def = nil
         @literal_enclosing = nil
         @fun_literal_context = nil
-        body.as(ASTNode).accept(self)
+        accept_settled_body(body.as(ASTNode))
         @literal_def = saved_literal_def
         @literal_enclosing = saved_literal_enclosing
         @fun_literal_context = saved_fun_literal_context
@@ -15635,7 +15653,7 @@ pub class MainVisitor < TypeNodeHost
         @matched_call_args.delete(node)
         return refuse(node, "not ported: dispatch block types did not settle")
       end
-      @block_breaks[block] = [] of Type?
+      start_breaks(block)
       i = 0
       while i < targets.size
         target = targets[i]
@@ -15677,7 +15695,7 @@ pub class MainVisitor < TypeNodeHost
     block_arguments : Array(Array(ASTNode))? = node.block ? [] of Array(ASTNode) : nil
 
     if blk = node.block
-      @block_breaks[blk] = [] of Type?
+      start_breaks(blk)
     end
     caller = caller_scope
     i = 0
@@ -16626,7 +16644,7 @@ pub class MainVisitor < TypeNodeHost
       end
       @call_target_defs[node] = instantiated_def
       if blk = node.block
-        @block_breaks[blk] = [] of Type?
+        start_breaks(blk)
       end
       body_ret = type_method_body(instantiated_def, instance_owner, arguments, node.block, nil, dkey, node)
       instantiated_def = @call_target_defs[node]? || instantiated_def

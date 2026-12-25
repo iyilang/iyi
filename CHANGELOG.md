@@ -13,24 +13,24 @@
   and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`)
   (#434, @jwaldrip).
 - **The runtime's `memcpy`, `memmove` and `memset` are faster on AArch64.**
-  They move register pairs, 32 bytes a turn, at any alignment. A copy with
-  either end off a word boundary ran a byte at a time: 100,000 copies of
-  4 KiB between odd offsets went from 458 M to 41 M cycles (self-hosted
-  `--release`, Apple silicon), and `bench/fixtures/native_speed`'s `copy256`
-  runs 22% fewer cycles. No libc symbol is added; the dependency floor gates are
-  unchanged (#427, @jwaldrip).
+  They move register pairs, 32 bytes a turn, at any alignment.
+  `bench/fixtures/native_speed`'s `copy256` runs 24% fewer cycles
+  (self-hosted `--release`, Apple silicon). No libc symbol is added; the
+  dependency floor gates are unchanged (#427, @jwaldrip).
 - **`String#strip`, `to_i?` and the other trimming readers skip decoding when
   the ends are printable ASCII.** A loop of `strip` and `to_i?` over short
   lines runs 16% fewer instructions (self-hosted, `--release`, AArch64)
   (#433, @jwaldrip).
-- **`to_s` on the integers is 11 to 16% faster.** Base ten divides by the
-  constant ten, a multiply, where the radix read from a register was a
-  hardware division a digit, three times over. `Int64` and `UInt64` share one
-  digit writer (#443, @jwaldrip).
+- **`to_s` on the integers is faster.** Base ten divides by the constant
+  ten, a multiply, where the radix read from a register was a hardware
+  division a digit, three times over: a loop of it takes 40% less time on
+  x86_64 Linux and 21% fewer cycles on an M2 (`--release`). `Int64` and
+  `UInt64` share one digit writer (#443, @jwaldrip).
 - **A `StaticArray`'s index check is written where it is read.** A loop that
   indexes one takes 42% fewer cycles in a default build and 55% fewer with
   the hosted compiler (AArch64); `--release` inlined it already
   (#429, @jwaldrip).
+
 ### Fixed
 
 - **A name is resolved on a Windows machine that once had another adapter
@@ -40,9 +40,6 @@
 - **A name server that does not answer over UDP is asked once over TCP
   (#384).** Some networks drop port 53's datagrams and pass its connections.
   A server that answers neither costs a lookup up to one more `timeout_ms`.
-
-### Fixed
-
 - **A block that changes the array `sort_in_place` sorts is stopped with a
   panic.** One that took an element out read a slot that holds none and died
   of a memory fault, or left a zero among the elements; `shift?` did so
@@ -33773,7 +33770,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,821-line library and nothing else. Every other
+  written against iyi's own 37,887-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

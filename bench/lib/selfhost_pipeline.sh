@@ -5205,7 +5205,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a StaticArray restriction matches its size" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    if false' -- \
-    builds_mutation_check pipeline_static_array_free_size_use "expected argument #1 to 'f01' to be StaticArray(Int32, 2)" || status=1
+    builds_mutation_check pipeline_static_array_free_size_use "expected argument #1 to 'f01' to be StaticArray(Int32, N), not StaticArray(Int32, 2)" || status=1
   prove_mutation "a bare Flags in an annotation is the program's annotation" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     '    if !path.global && path.names.size == 1 && (path.names[0] == "Primitive" || path.names[0] == "Flags")' \

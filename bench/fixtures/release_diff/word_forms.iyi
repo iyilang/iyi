@@ -41,6 +41,14 @@ def halves(a : Int32, b : Int32, turns : Int32) : Int64
   s ^ (u >> 9).to_i64 ^ (w &* 3).to_i64
 end
 
+# What a number that changes nothing leaves of a product that wrapped.
+@[NoInline]
+def times_one(a : Int32, b : Int32) : Int64
+  one = ((a &* b) &* 1).to_i64
+  one = one &+ 5_i64 if ((a &* b) &* 1) == 0
+  one &+ (((b &* a) &* 1) >> 3).to_i64 &+ (((a &+ b) &+ 0) ^ 0).to_i64 &+ (((a &- b) &- 0) << 0).to_i64
+end
+
 @[NoInline]
 def order(a : Int32, b : Int32) : Int32
   if a == b
@@ -207,6 +215,7 @@ EDGES.each_with_index do |a, i|
   digest = 0_i64
   EDGES.each do |b|
     digest = digest &* 31_i64 &+ cut8(a, b) &+ cut16(a, b) &* 3_i64 &+ halves(a, b, i % 4)
+    digest = digest &* 31_i64 &+ times_one(a, b) &+ times_one(a &* 40503, b &* 30029)
     digest = digest &* 31_i64 &+ order(a, b).to_i64 &+ order_far(a.unsafe_to_u64, b.unsafe_to_u64).to_i64
     digest = digest ^ chosen(a.unsafe_to_u32, b.unsafe_to_u32, 0x0f0f1234_u32).to_i64
     x = a.unsafe_to_u64 &* 0x9e3779b97f4a7c15_u64

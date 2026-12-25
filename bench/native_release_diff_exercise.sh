@@ -533,6 +533,9 @@ X86_PRESSURE=1 mutation 'peephole: a result goes to its place over a value read 
 # frame-end
 
 # Words read in part, joined and put together again.
+mutation 'isel: a wrapped product times one keeps the high half of its register' "$ISEL" \
+  '      bind_result(i, [fits ? a : canon_result(i, a, t)]) # multiply-by-one' \
+  '      bind_result(i, [a]) # multiply-by-one' default word_forms
 mutation 'isel: a truncation that keeps its operand is taken to read the low half only' "$ISEL" \
   '      (user.aux_int & 2_i64) == 0_i64 && !not_negative?(user) # low-half-cut' \
   '      true # low-half-cut' release word_forms

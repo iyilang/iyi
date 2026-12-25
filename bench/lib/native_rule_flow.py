@@ -1018,7 +1018,7 @@ class RuleFunction(code.Function):
                 a, b = rng.choice(values), rng.choice(values)
                 what = rng.randrange(9)
                 if what < 5:
-                    b = rng.choice([b, b, "255", "-256", "65535", "7", "-1", "2147483647"])
+                    b = rng.choice([b, b, "255", "-256", "65535", "7", "-1", "2147483647", "0", "1", "1", "3", "8"])
                     values.append(self.make(f"{rng.choice(['add', 'sub', 'mul', 'and', 'or', 'xor', 'xor', 'add'])} i32 {a}, {b}"))
                 elif what < 6:
                     values.append(self.make(f"{rng.choice(['shl', 'lshr', 'ashr'])} i32 {a}, {rng.choice([1, 3, 8, 24, 31])}"))

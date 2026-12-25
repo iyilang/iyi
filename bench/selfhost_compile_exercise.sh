@@ -8304,6 +8304,11 @@ mutate_compiler_source "self in a field of a generic class is the bare generic" 
   '    hook.resolve_node?(node, current_type) || current_type' \
   '    current_type' \
   -- check_port_fn typing_port widened_fields
+mutate_compiler_source "self in a def super reaches is the receiver" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    arms = lookup_call_arms(lookup_in, lookup_in, name, node.args, node, walk, false, false)' \
+  '    arms = lookup_call_arms(lookup_in, scope.as(Type), name, node.args, node, walk, false, false)' \
+  -- check_port_fn typing_port super_order
 mutate_compiler_source "a free variable restricts a union it is in" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' && free_flag(member.as(Path), vars) != true' \

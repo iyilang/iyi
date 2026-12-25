@@ -149,6 +149,58 @@ rebuilt workspace-made
 skipped workspace-made-stable
 rmdir mods
 rebuilt workspace-gone
+# `check`: a program that passed with nothing to say passes again unread, and any other is checked.
+check() { "$STAGE1" check --stats --prelude=empty "$@" main.iyi >"$WORK/check.log" 2>&1; }
+checked() {
+  check || { cat "$WORK/check.log"; exit 1; }
+  grep -q '^Up-to-date check: checking: ' "$WORK/check.log" && grep -q '^Bodies:' "$WORK/check.log" || { echo "FAIL: $1 was not checked"; cat "$WORK/check.log"; exit 1; }
+  echo "PASS: $1 checked"
+}
+unread() {
+  check || { cat "$WORK/check.log"; exit 1; }
+  grep -q '^Bodies:' "$WORK/check.log" && { echo "FAIL: $1 checked again"; cat "$WORK/check.log"; exit 1; }
+  echo "PASS: $1 passed unread"
+}
+checked first-check
+unread check-unchanged
+printf '\n# another change\n' >> dep.iyi
+checked check-dependency
+unread check-dependency-stable
+cp dep.iyi "$WORK/dep.kept"
+printf '\nfun broken : Int32\n  "text"\nend\n' >> dep.iyi
+for turn in 1 2; do
+  if check; then echo "FAIL: a program with an error passed, turn $turn"; exit 1; fi
+done
+echo 'PASS: an error is found each time'
+cp "$WORK/dep.kept" dep.iyi
+unread check-as-it-was
+if check -D spare && grep -q '^Up-to-date check: checking: ' "$WORK/check.log"; then
+  echo 'PASS: another command line is checked'
+else
+  echo 'FAIL: a flag did not have the program checked'; cat "$WORK/check.log"; exit 1
+fi
+checked check-flag-gone
+# A build of the program leaves its record alone, and the other way round.
+rebuilt after-check
+unread check-after-build
+skipped build-after-check
+cat > noted.iyi <<'EOF'
+@[Deprecated("no more")]
+def old : Int32
+  3
+end
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  old
+end
+EOF
+for turn in 1 2; do
+  "$STAGE1" check --prelude=empty noted.iyi >"$WORK/noted.$turn" 2>&1 || { cat "$WORK/noted.$turn"; exit 1; }
+done
+if [ -s "$WORK/noted.1" ] && cmp -s "$WORK/noted.1" "$WORK/noted.2"; then
+  echo 'PASS: a warning is given each time'
+else
+  echo 'FAIL: the second check of a program with a warning does not give it'; cat "$WORK/noted.1" "$WORK/noted.2"; exit 1
+fi
 cat > race.iyi <<'EOF'
 fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
   {% if flag?(:race_a) %} 1 {% else %} 2 {% end %}
@@ -180,8 +232,8 @@ build()
 if b' is up to date' not in build():
     raise SystemExit('FAIL: compiler identity baseline rebuilt')
 if sys.platform != 'darwin':
-    # A PE image has no build ID to stand for its content, nor an ELF one this compiler linked: the content is read, and
-    # the file's time says nothing.
+    # A PE image has no build ID to stand for its content: the content is read, and the file's time says nothing. For an ELF
+    # image this compiler linked, which has none either, the time of its last change is asked.
     with open(candidate, 'ab') as image:
         image.write(b'\0')
 else:
@@ -191,6 +243,14 @@ if b' is up to date' in build():
     raise SystemExit('FAIL: changed compiler skipped')
 if b' is up to date' not in build():
     raise SystemExit('FAIL: compiler identity did not stabilize')
+data = candidate.read_bytes()
+if sys.platform == 'linux' and b'\3\0\0\0GNU\0' not in data[:65536]:
+    # No build ID, as this compiler links: other bytes of the same count, and the time of the write taken back.
+    before = candidate.stat()
+    candidate.write_bytes(data[:-1] + b'\1')
+    os.utime(candidate, ns=(before.st_atime_ns, before.st_mtime_ns))
+    if b' is up to date' in build():
+        raise SystemExit('FAIL: a compiler written over in place, its time put back, skipped')
 print('PASS: compiler identity invalidated')
 PY
 python3 - "$STAGE1" "$EXE" <<'PY'

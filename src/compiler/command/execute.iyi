@@ -125,13 +125,41 @@ pub class CommandExecutor
     HostedCompiler.take_over(LeftToHosted.new("run `#{command}`#{aside}"))
   end
 
-  # `iyi check`: the program typed and nothing built; the verdict is the exit code.
+  # `iyi check`: the program typed and nothing built; the verdict is the exit code. A program that passed with nothing to say
+  # passes again while all that was read for it is as it was.
   def self.check(opts : CompilerOptions, config_path : String?) : Int32
     if reason = unsupported(opts)
       return refuse(reason)
     end
     read_stdin(opts)
-    compile(opts, "check", config_path)
+    cache_root = macro_cache_root
+    if cache_root.nil? || opts.stdin_filename || opts.emit_iyimod || Program.env("IYI_DISABLE_BUILD_RECORD") == "1"
+      return compile(opts, "check", config_path)
+    end
+    inputs = BuildInputs.new(opts.filenames[0], cache_root, true)
+    StageClock.watch(opts.stats, opts.progress)
+    StageClock.start("Up-to-date check")
+    stale = opts.force ? "--force" : inputs.stale_reason
+    StageClock.finish
+    if stale.nil?
+      check_note(opts, "none of the #{inputs.checked} files, listings and environment values it was checked with changed")
+      StageClock.clear
+      return 0
+    end
+    check_note(opts, "checking: #{stale}")
+    BuildInputs.current = inputs
+    # As for a build: what the command line's own checks looked at is looked at again while it is written down.
+    if reason = unsupported(opts)
+      BuildInputs.current = nil
+      return refuse(reason)
+    end
+    result = compile(opts, "check", config_path)
+    BuildInputs.current = nil
+    if result == 0 && SpawnNotes.all.empty? && PortWarnings.frames.empty?
+      Dir.mkdir_p(cache_root)
+      inputs.record("") if inputs.forget
+    end
+    result
   end
 
   def self.fail(message : String) : Int32

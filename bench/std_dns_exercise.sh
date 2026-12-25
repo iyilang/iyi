@@ -112,7 +112,7 @@ build_and_run() {
 
 # A section that needs what this machine lacks - IPv6, a listener whose
 # backlog fills - reports itself skipped, with the reason.
-SECTIONS="query_bytes compression codec edns svcb_wire svcb_malformed a_record aaaa_record cname_chain cname_dangling cname_loop nxdomain servfail nodata mismatched_id forged_source truncated_tcp pointer_loop retry timeout hosts_override search_list literals from_files connect_by_name connect_fallback unresolved_connect https_records https_alias https_alias_bound he_order he_refused he_blackhole he_family he_fds he_deadline he_cancel registry"
+SECTIONS="query_bytes compression codec edns svcb_wire svcb_malformed a_record aaaa_record cname_chain cname_dangling cname_loop nxdomain servfail nodata mismatched_id forged_source truncated_tcp silent_tcp pointer_loop retry timeout hosts_override search_list literals from_files connect_by_name connect_fallback unresolved_connect https_records https_alias https_alias_bound he_order he_refused he_blackhole he_family he_fds he_deadline he_cancel registry"
 
 for mode in plain release; do
   if [ "$mode" = plain ]; then
@@ -350,6 +350,9 @@ else
   breaks "a truncated answer taken as it came" notcp "a truncated answer is asked again over TCP" socket.iyi \
     'return ask_tcp(server, query, id, name, type) if answer.is_a?(DnsMessage) && answer.truncated?' \
     ''
+  breaks "a server silent over UDP given up on" nostream "a server silent over UDP is asked over TCP" socket.iyi \
+    'if stream_too && answer.is_a?(DnsError) && answer.timed_out?' \
+    'if false'
   # The ID is checked twice - before the bytes are parsed, and again by
   # `answers?` - so the proof takes out both.
   breaks "an answer read without its ID" noid "a wrong ID and a wrong question are ignored" dns.iyi \

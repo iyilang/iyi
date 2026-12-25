@@ -3407,10 +3407,11 @@ end
 # datagram that does not carry the ID and the question is ignored and the
 # wait goes on; one from any other address never arrives, because the
 # socket is connected to the server. An answer with TC set is asked again
-# over TCP. SERVFAIL, REFUSED and a server that does not answer move on to
-# the next server; NXDOMAIN is the answer. An answer that cannot be read
-# is ignored like a forgery, and is the failure reported if nothing
-# better arrives before the timeout.
+# over TCP, and so is a server silent over UDP, once a lookup: a network may
+# drop the datagrams and pass the stream. SERVFAIL, REFUSED and a server
+# that answers neither move on to the next; NXDOMAIN is the answer. An
+# answer that cannot be read is ignored like a forgery, and is the failure
+# reported if nothing better arrives before the timeout.
 #
 # Encrypted:
 # `encrypted(upstreams)` is the same resolver - hosts file, search list,
@@ -3883,7 +3884,7 @@ pub class Resolver
       while index < @servers.size
         server = @servers[index]
         index = index + 1
-        got = ask(server, name, type)
+        got = ask(server, name, type, attempt == 0)
         return got if got.is_a?(Cancelled)
         if got.is_a?(DnsError)
           failure = got
@@ -4021,12 +4022,13 @@ pub class Resolver
     end
   end
 
-  # One query to one server over UDP, and the wait for its answer. The
+  # One query to one server over UDP, and the wait for its answer; over
+  # TCP when that says so, or when nothing came and *stream_too*. The
   # socket is closed here on every way out, rather than by a `defer`: a
   # deferred close captured the descriptor in a closure the wasm32 code
   # generator could not lay out ("GEP into unsized type", measured), and
   # the one place to close is as plain.
-  private def ask(server : NameServer, name : String, type : Int32) : DnsMessage | DnsError | Cancelled
+  private def ask(server : NameServer, name : String, type : Int32, stream_too : ::Bool) : DnsMessage | DnsError | Cancelled
     id = (Random::Secure.next_u & 0xFFFF_u32).to_u16
     query = DnsMessage.query(id, name, type)
     fd = IyiSocket.__sys_dgram_socket(server.family)
@@ -4034,6 +4036,10 @@ pub class Resolver
     answer = ask_on(fd, server, query, id, name, type)
     IyiSocket.__sys_close(fd)
     return ask_tcp(server, query, id, name, type) if answer.is_a?(DnsMessage) && answer.truncated?
+    if stream_too && answer.is_a?(DnsError) && answer.timed_out?
+      streamed = ask_tcp(server, query, id, name, type)
+      return streamed unless streamed.is_a?(DnsError)
+    end
     answer
   end
 
@@ -4071,8 +4077,9 @@ pub class Resolver
   end
 
   # The same query over TCP, to the same server and port, for an answer
-  # too large for a datagram: two bytes of length before the message,
-  # each way (RFC 1035 4.2.2), every wait bounded by `timeout_ms`.
+  # too large for a datagram or one that never came: two bytes of length
+  # before the message, each way (RFC 1035 4.2.2), every wait bounded by
+  # `timeout_ms`.
   private def ask_tcp(server : NameServer, query : Bytes, id : UInt16, name : String, type : Int32) : DnsMessage | DnsError | Cancelled
     peer = IyiSocket.connect_to(server.address, server.family, "#{server.label} over TCP", @timeout_ms)
     return peer if peer.is_a?(Cancelled)

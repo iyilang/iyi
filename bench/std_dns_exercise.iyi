@@ -622,7 +622,7 @@ def respond(server : UdpSocket, forger : UdpSocket, query : Bytes, host : String
       buf = answer_head(query, 0, 1)
       v6 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] of UInt8
       add_record(buf, QUESTION, DnsRecord::AAAA, v6)
-    when "silent.test"
+    when "silent.test", "stream.test"
       return slow_seen
     else
       buf = answer_head(query, 0, 0)
@@ -699,7 +699,7 @@ def respond(server : UdpSocket, forger : UdpSocket, query : Bytes, host : String
     return slow_seen if slow_seen == 1
     buf = answer_head(query, 0, 1)
     add_record(buf, QUESTION, DnsRecord::A, a_data(192, 0, 2, 11))
-  when "silent.test"
+  when "silent.test", "stream.test"
     return slow_seen
   else
     buf = answer_head(query, 3, 0)
@@ -708,7 +708,8 @@ def respond(server : UdpSocket, forger : UdpSocket, query : Bytes, host : String
   slow_seen
 end
 
-# The TCP side: big.test's whole answer, framed.
+# The TCP side: big.test's whole answer, framed, and stream.test's, whose
+# datagrams nobody answers. Another name's connection is closed.
 def respond_tcp(conn : IyiSocket) : Nil
   head = Bytes.new(2)
   got = 0
@@ -725,9 +726,17 @@ def respond_tcp(conn : IyiSocket) : Nil
     return unless n.is_a?(Int32) && n > 0
     got = got + n
   end
-  buf = answer_head(query, 0, 40)
+  parsed = DnsMessage.parse(query)
+  return unless parsed.is_a?(DnsMessage)
+  records = 0
+  case parsed.question_name
+  when "big.test"    then records = 40
+  when "stream.test" then records = parsed.question_type == DnsRecord::A ? 1 : 0
+  else                    return
+  end
+  buf = answer_head(query, 0, records)
   index = 0
-  while index < 40
+  while index < records
     add_record(buf, QUESTION, DnsRecord::A, a_data(192, 0, 3, index + 1))
     index = index + 1
   end
@@ -1018,6 +1027,9 @@ group do |g|
     check big.is_a?(Array(IPAddress)) && big.size == 40, "a truncated answer is asked again over TCP: #{show(big)}"
     same "192.0.3.40", big.as(Array(IPAddress))[39].to_s, "the TCP answer's last record"
     puts "truncated_tcp: ok"
+
+    same "192.0.3.1", show(resolver.resolve("stream.test.")), "a server silent over UDP is asked over TCP"
+    puts "silent_tcp: ok"
 
     pointer = error_of(resolver.resolve("ptrloop.test."), "a compression loop")
     check pointer.malformed?, "a compression loop is malformed: #{pointer.message}"

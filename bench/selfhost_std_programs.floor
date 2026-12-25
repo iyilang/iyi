@@ -259,7 +259,7 @@ bench/std_eiy_exercise.iyi@windows-x86_64	passes
 bench/std_enum_exercise.iyi@windows-x86_64	passes
 bench/std_env_exercise.iyi@windows-x86_64	passes
 bench/std_errno_exercise.iyi@windows-x86_64	passes
-bench/std_file_exercise.iyi@windows-x86_64	refused	Error: undefined symbol FlushFileBuffers, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
+bench/std_file_exercise.iyi@windows-x86_64	passes
 bench/std_file_utils_exercise.iyi@windows-x86_64	passes	without the cross-device fixture
 bench/std_fileserver_exercise.iyi@windows-x86_64	passes
 bench/std_float_exercise.iyi@windows-x86_64	refused	Error: .2A.Int128.23..2F..3C.Int128.3E..3A.Float64: SIToFP on an i128 is not lowered for x86_64

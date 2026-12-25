@@ -8166,8 +8166,8 @@ mutate_compiler_source "an instance includes no module instance its superclass i
   -- check_port_fn typing_port inherited_includes
 mutate_compiler_source "a value held as a module is the class it is taken as, whatever was made since" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return name + ">" + cast.full_name if may_grow?(type) && cast.full_name != name\n' \
-  '' \
+  'cast.full_name != type.full_name && (may_grow?(type) || (' \
+  'cast.full_name != type.full_name && ((' \
   -- check_port_fn typing_port module_instances
 mutate_compiler_source "a module gains no instances" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -8176,8 +8176,8 @@ mutate_compiler_source "a module gains no instances" \
   -- check_port_fn typing_port module_instances
 mutate_compiler_source "a named argument's instance is told by the type it is given" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'sized_text(key, keyed_arg_name(named_type.as(Type), call_node, call_node.args.size + j))' \
-  'sized_text(key, named_type.full_name)' \
+  'key_arg(key, named_type.as(Type), call_node, call_node.args.size + j)' \
+  'KeyText.number(key, named_type.name_number(@program).to_u64)' \
   -- check_port_fn typing_port module_instances
 mutate_compiler_source "a splat's element narrowed by a union binds nothing more" \
   "$REPO/src/compiler/semantic/match.iyi" \

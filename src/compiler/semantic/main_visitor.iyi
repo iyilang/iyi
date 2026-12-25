@@ -292,6 +292,20 @@ pub class DefInstance
   end
 end
 
+# The numbers of an instance key, in digits of 64 (`0` to `o`), which are none of the marks between them (`|`, `(`, `,`, `)`, `~`):
+# a key is read and hashed many times, and a type's name is long.
+pub class KeyText
+  def self.number(key : String::Builder, number : UInt64) : Nil
+    left = number
+    while true
+      key << (48_u64 + (left & 63_u64)).to_i32.unsafe_chr
+      left = left.unsafe_shr(6_u64)
+      break if left == 0_u64
+    end
+    nil
+  end
+end
+
 # The instances by key. A key keeps its place when its instance is dropped, so a call that knows the place finds the
 # instance there now, or none, without reading the key.
 pub class InstanceTable
@@ -307,6 +321,11 @@ pub class InstanceTable
     @places[key] = place
     @instances << nil
     place
+  end
+
+  # The place of *key*, -1 when there is none.
+  def place_of(key : String) : Int32
+    @places[key]? || -1
   end
 
   def at(slot : Int32) : DefInstance?
@@ -371,7 +390,10 @@ pub class RecursiveFrame
   # meets is speculative (MainVisitor#leave_settling).
   property held : Int32 = 0
 
-  def initialize(@key : String?, @definition : Def, @stack_key : String, @refusal_mark : Int32)
+  # The key's place in the instance table, -1 without one.
+  getter slot : Int32
+
+  def initialize(@key : String?, @definition : Def, @stack_key : String, @refusal_mark : Int32, @slot : Int32)
   end
 end
 
@@ -10927,6 +10949,19 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # What keyed_arg_name says of an argument, in a def_instance_key.
+  private def key_arg(key : String::Builder, type : Type, call_node : Call, index : Int32) : Nil
+    KeyText.number(key, type.name_number(@program).to_u64)
+    if (matched = @matched_call_args[call_node]?) && index < matched.size
+      cast = matched[index]
+      if cast.object_id != type.object_id && cast.full_name != type.full_name && (may_grow?(type) || (NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))
+        key << '~'
+        KeyText.number(key, cast.name_number(@program).to_u64)
+      end
+    end
+    nil
+  end
+
   # Hosted DefInstanceKey includes named argument names and types in written
   # order (call.cr:623-630) and a captured block's type. The original def, not
   # its per-call wrapper, is the cache identity.
@@ -10946,17 +10981,20 @@ pub class MainVisitor < TypeNodeHost
     if owner = @program.def_owner(origin)
       key_owner = owner if owner.iyi_unit
     end
-    key = String::Builder.new(128)
-    key << origin.node_id << "|" << key_owner.full_name << "("
+    key = String::Builder.new(48)
+    KeyText.number(key, origin.node_id)
+    key << '|'
+    KeyText.number(key, key_owner.name_number(@program).to_u64)
+    key << '('
     i = 0
     while i < call_node.args.size
       at = child_type(call_node.args[i])
       return nil if at.nil?
-      key << "," if i > 0
-      key << keyed_arg_name(at.as(Type), call_node, i)
+      key << ',' if i > 0
+      key_arg(key, at.as(Type), call_node, i)
       i = i + 1
     end
-    key << ")"
+    key << ')'
     if named = call_node.named_args
       key << "|named("
       j = 0
@@ -10966,7 +11004,7 @@ pub class MainVisitor < TypeNodeHost
         key << "," if j > 0
         sized_text(key, named[j].name)
         key << "="
-        sized_text(key, keyed_arg_name(named_type.as(Type), call_node, call_node.args.size + j))
+        key_arg(key, named_type.as(Type), call_node, call_node.args.size + j)
         j = j + 1
       end
       key << ")"
@@ -11093,7 +11131,9 @@ pub class MainVisitor < TypeNodeHost
           end
         end
       end
-      if latest = (slot < 0 ? @def_instances[k]? : @def_instances.at(slot))
+      place = slot < 0 ? @def_instances.place_of(k) : slot
+      return nil if place < 0
+      if latest = @def_instances.at(place)
         if latest.untold && !told && latest.clock >= 0 && latest.clock != @program.type_clock
           # A generic instance made since may have what the call found missing.
           @def_instances.delete(k)
@@ -11103,11 +11143,11 @@ pub class MainVisitor < TypeNodeHost
         instance : DefInstance = latest
         answer : Type? = nil
         active = false
-        @speculation.recursive_frames.each_with_index do |frame, place|
-          if frame.key == k
+        @speculation.recursive_frames.each_with_index do |frame, depth|
+          if frame.slot == place
             active = true
             frame.reached = true
-            @speculation.lean = place if place < @speculation.lean
+            @speculation.lean = depth if depth < @speculation.lean
             if frame.definition.return_type.nil?
               unless frame.cyclic
                 frame.cyclic = true
@@ -12669,7 +12709,7 @@ pub class MainVisitor < TypeNodeHost
     end
     body = splice_def_body(body.as(ASTNode))
     target_def.body = body.as(ASTNode)
-    recursive_frame = RecursiveFrame.new(cache_key, target_def, key, @refusals.size)
+    recursive_frame = RecursiveFrame.new(cache_key, target_def, key, @refusals.size, (k = cache_key) ? @def_instances.slot(k) : -1)
     recursive_frame.returns = @return_types
     frame_place = @speculation.recursive_frames.size
     ring_mark = @speculation.ring_keys.size

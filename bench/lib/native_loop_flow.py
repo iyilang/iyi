@@ -104,7 +104,8 @@ class LoopFunction(rule.RuleFunction):
         fits, out = self.label(), self.label()
         told = loop["made"] + [size] if rng.random() < .5 else loop["made"]  # what a raise tells about
         if rng.random() < .04:  # the size is another by the time it is told
-            self.emit(f"store i32 {rng.choice([loop['small'], '3'])}, ptr {self.field(array, 0)}, align 4")
+            less = rng.choice([self.make(f"and i32 {loop['small']}, 31"), "3"])  # and never below zero: all of memory would be below that
+            self.emit(f"store i32 {less}, ptr {self.field(array, 0)}, align 4")
         roll = rng.random()
         if roll < .75:
             wide, count = self.make(f"sext i32 {index} to i64"), self.make(f"sext i32 {size} to i64")
@@ -316,7 +317,8 @@ class LoopFunction(rule.RuleFunction):
                 self.start(on)
             else:
                 array = f"@{rng.choice(kinds)}_{rng.randrange(MANY)}"
-                self.emit(f"store i32 {rng.choice([small, i, '5'])}, ptr {self.field(array, 0)}, align 4")
+                less = rng.choice([self.make(f"and i32 {rng.choice([small, i])}, 31"), "5"])
+                self.emit(f"store i32 {less}, ptr {self.field(array, 0)}, align 4")
         for s in sums:
             if cross:
                 s[3] = self.checked_sum(int(cross[1:]), "sadd", s[1], rng.choice(["1", "3", "9"]), loop["made"])

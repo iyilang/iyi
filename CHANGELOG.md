@@ -1633,7 +1633,8 @@
   element, or sum integers, work on 16 bytes at a time, on x86_64 and
   AArch64. `a[i + 1]` is one operand, a size that only the error message
   reads is read there, and a value that lives across a rare call keeps its
-  register in the loop around it. Over 28 programs 11% fewer instructions
+  register in the loop around it. A copy of bytes goes 32 at a time wherever
+  it begins. Over 28 programs 11% fewer instructions
   on x86_64: a matrix product 71%, `Array#<<` 33%, a virtual call in a loop
   27%. An executable grows by 1 to 3%.
 

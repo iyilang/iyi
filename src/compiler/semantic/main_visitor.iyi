@@ -10011,10 +10011,6 @@ pub class MainVisitor < TypeNodeHost
     e_expected = [] of Type
     e_extra = [] of Bool
     failing_defs = [] of Int32
-    # The first argument a free variable's bound type refuses that hosted's retry of a call no overload matches takes
-    # (an integer widened to another integer type, a number or symbol after a nil): the refusal names it.
-    widen_key : String? = nil
-    widen_expected : Type? = nil
     ts = type_node_system(@program)
     count_matches.each_with_index do |d, di|
       next if d.splat_index
@@ -10039,24 +10035,30 @@ pub class MainVisitor < TypeNodeHost
         types << entry.type
       end
       # A `forall` def's restrictions name its free variables, which no lookup resolves: bind them from the
-      # arguments in order, as hosted record_free does, and record the first later argument that disagrees.
+      # arguments in order, as hosted record_free does, and record the first later argument that disagrees. So do a generic class's
+      # variables that its bare name leaves to the call (`Box.new(1, wide)`).
       free_bound = Hash(String, Type).new
+      variables = d.free_vars
+      if generic = CallMatch.inferable_generic(@program, rec_type, @program.def_owner(d), d)
+        variables = FreeBindings.merged_free(variables, generic.type_vars)
+      end
       i = 0
       while i < keys.size
         arg_t = types[i]
         param = params[i]
         if r = param.restriction
-          if (free_names = d.free_vars) && FreeBindings.mentions?(r, free_names)
+          if (free_names = variables) && FreeBindings.mentions?(r, free_names)
             # What the restriction binds before it fails is what the expected type is told by.
             told = free_bound.dup
+            told_before = free_bound.dup
             if defining = @program.def_owner(d)
               ArgRestriction.restrict_argument(ts, defining, r, arg_t, rec_type, free_names, told)
             end
             met = FreeBindings.bind(r, arg_t, free_names, free_bound, type_node_system(@program), @program.def_owner(d))
             # A restriction the argument is no instance of binds nothing and says nothing: hosted asks what it leaves of the type.
             partly = false
-            if met && !r.is_a?(Path) && (defining = @program.def_owner(d))
-              left = ArgRestriction.restrict_argument(ts, defining, r, arg_t, rec_type, free_names, free_bound.dup)
+            if met && (!r.is_a?(Path) || !told_before.empty?) && (defining = @program.def_owner(d))
+              left = ArgRestriction.restrict_argument(ts, defining, r, arg_t, rec_type, free_names, r.is_a?(Path) ? told_before : free_bound.dup)
               if left.error.nil?
                 kept = left.type
                 met = !kept.nil?
@@ -10066,10 +10068,6 @@ pub class MainVisitor < TypeNodeHost
             end
             unless met
               expected = CallError.bound_name(r, free_bound)
-              if expected && widen_key.nil? && ArgRestriction.hosted_widens?(expected, arg_t)
-                widen_key = keys[i]
-                widen_expected = expected
-              end
               e_def << di
               e_key << keys[i]
               e_actual << arg_t
@@ -10174,22 +10172,18 @@ pub class MainVisitor < TypeNodeHost
       end
       expected_types_str = CallError.to_sentence(uniq_exp.sorted)
       actual_type_str = shown_name(e_actual[e_key.index { |key| key == found_key }.as(Int32)].devirtualize)
-      if (widened = widen_expected) && widen_key == found_key && !literal_beyond_range?(call_node, args, found_key, widened)
-        refuse_call(call_node, "not ported: #{actual_type_str} against a free variable bound to #{widened.devirtualize.to_s} in '#{method_disp}'; hosted retries a call no overload matches with an integer widened to another integer type and a number or symbol taken after a nil, which is not ported\n\n#{overloads_str}")
+      hint = OverloadsHint.new(call_node, name, rec_type, listed, args)
+      hint.argument = keyed_argument(call_node, args, found_key)
+      hint.actual = e_actual[e_key.index { |key| key == found_key }.as(Int32)]
+      hint.expected = expected_list
+      argument = hint.argument
+      enums = expected_list.select { |type| type.is_a?(EnumType) }
+      if argument.is_a?(SymbolLiteral) && enums.size == 1
+        reason = "to match a member of enum #{enums[0].to_s}.\n\n#{enum_member_hint(argument.as(SymbolLiteral).value, enums[0].as(EnumType))}"
       else
-        hint = OverloadsHint.new(call_node, name, rec_type, listed, args)
-        hint.argument = keyed_argument(call_node, args, found_key)
-        hint.actual = e_actual[e_key.index { |key| key == found_key }.as(Int32)]
-        hint.expected = expected_list
-        argument = hint.argument
-        enums = expected_list.select { |type| type.is_a?(EnumType) }
-        if argument.is_a?(SymbolLiteral) && enums.size == 1
-          reason = "to match a member of enum #{enums[0].to_s}.\n\n#{enum_member_hint(argument.as(SymbolLiteral).value, enums[0].as(EnumType))}"
-        else
-          reason = "to be #{expected_types_str}, not #{actual_type_str}"
-        end
-        told_overloads(call_node, "expected argument #{found_key} to '#{method_disp}' #{reason}\n\n#{overloads_str}", hint)
+        reason = "to be #{expected_types_str}, not #{actual_type_str}"
       end
+      told_overloads(call_node, "expected argument #{found_key} to '#{method_disp}' #{reason}\n\n#{overloads_str}", hint)
     else
       arg_types_strs = args.map { |a| shown_name(type_of(a)) }
       told_overloads(call_node, "#{no_overload_head(call_node, method_disp, arg_types_strs)}\n\n#{overloads_str}", OverloadsHint.new(call_node, name, rec_type, listed, args))
@@ -10223,44 +10217,6 @@ pub class MainVisitor < TypeNodeHost
       return found.as(Type) unless found.is_a?(LookupError)
     end
     WrittenRestriction.new(@program, restriction.to_s)
-  end
-
-  # Whether the argument *key* names (`#1`, `'name'`) is an integer literal that does not fit *expected*, an integer type: hosted's
-  # retry of a call no overload matches casts a literal only to a type that holds its value, so for this one the retry ends in the
-  # first lookup's sentence.
-  def literal_beyond_range?(call_node : Call, args : Array(ASTNode), key : String, expected : Type) : Bool
-    node : ASTNode? = nil
-    if key.starts_with?("#")
-      node = args[key[1, key.size - 1].to_i - 1]?
-    elsif named = call_node.named_args
-      wanted = key[1, key.size - 2]
-      named.each { |entry| node = entry.value if entry.name == wanted }
-    end
-    return false unless node.is_a?(NumberLiteral)
-    value = node.as(NumberLiteral).value.to_i64?
-    return false if value.nil?
-    low = 0_i64
-    high = 0_i64
-    case expected.full_name
-    when "Int8"
-      low = -128_i64
-      high = 127_i64
-    when "Int16"
-      low = -32768_i64
-      high = 32767_i64
-    when "Int32"
-      low = -2147483648_i64
-      high = 2147483647_i64
-    when "UInt8"
-      high = 255_i64
-    when "UInt16"
-      high = 65535_i64
-    when "UInt32"
-      high = 4294967295_i64
-    else
-      return false
-    end
-    value.as(Int64) < low || value.as(Int64) > high
   end
 
   # True when a union restriction keeps none of the argument's type (a whole mismatch, not a partial one).

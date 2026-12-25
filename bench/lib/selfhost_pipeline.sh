@@ -6921,6 +6921,11 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_runaway_splat_refused:recursive splat expansion" \
             "nest_runaway_splat_double_refused:recursive splat expansion" \
             "nest_runaway_mixed_refused:type too nested" \
+            "nest_grows_loop_refused:generic type too nested" \
+            "nest_grows_block_refused:generic type too nested" \
+            "nest_grows_closure_refused:type too nested" \
+            "nest_grows_return_refused:tuple type too nested" \
+            "nest_grows_ring_refused:generic type too nested" \
             "recursion_ring_refused:undefined method 'nope' for Int32"; do
   bad="pipeline_${pair%%:*}"
   expected="${pair#*:}"
@@ -7006,6 +7011,27 @@ prove_mutation "a splat def's recursion with growing types is not bounded" "$REP
 prove_mutation "a splat def's recursion is bounded whatever its types" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return false unless TypeQueries.has_in_type_vars?(expansions[i], expansions[i - 1])' '      return false if false' -- \
   prelude_mutation pipeline_splat_nest_builds || status=1
+# A loop, a block, a closed over variable or a recursion whose types nest deeper in every pass is refused when the depth has
+# grown in more passes than there are names to hand a type on (NestGrowth): hosted goes on to 300 levels, and the text of
+# such a type, by which the port knows it, doubles in each. pipeline_recursion_ring has one that grows for four passes and is settled.
+prove_mutation "a type that nests deeper in every pass is never too nested" "$REPO/src/compiler/types/types.iyi" \
+  '    return nil unless @passes > @nests.size + 1' '    return nil' -- \
+  refuses_with_mutation_check pipeline_nest_grows_return_refused "tuple type too nested" || status=1
+prove_mutation "a type that nests deeper in three passes is too nested" "$REPO/src/compiler/types/types.iyi" \
+  '    return nil unless @passes > @nests.size + 1' '    return nil unless @passes > 2' -- \
+  prelude_mutation pipeline_recursion_ring || status=1
+prove_mutation "a loop's growing type is typed until its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      endless = growth.endless
+      @vars = next_vars' '      break if pass == 12
+      @vars = next_vars' -- \
+  refuses_with_mutation_check pipeline_nest_grows_loop_refused "generic type too nested" || status=1
+prove_mutation "a block's growing type is typed until its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      endless = growth.endless
+      entry_now = blk_vars.dup' '      entry_now = blk_vars.dup' -- \
+  refuses_with_mutation_check pipeline_nest_grows_block_refused "generic type too nested" || status=1
+prove_mutation "a closed over variable's growing type is typed until its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        endless = closured_widened ? ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) : nil' '        endless = closured_widened && pass.passes > 4 ? "it does not settle" : nil' -- \
+  refuses_with_mutation_check pipeline_nest_grows_closure_refused "type too nested" || status=1
 # The defs of a recursion are settled by passes of the outermost of them over all of them, and one that failed is not typed
 # again. Each of the two rings is typed in a second; with either rule off the work doubles with every def, and neither ends.
 RING_SECONDS=45

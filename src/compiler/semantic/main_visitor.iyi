@@ -41,7 +41,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/type_nodes::{visit_offset_of, visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_enum_def, visit_uninitialized_var}
 import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass, generic_type_too_nested?, set_pointer_of_type}
-import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
+import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, NestGrowth, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
 import compiler/types/types::{VirtualMetaclassType, StaticArrayInstanceType, NumberValueType, GenericClassInstanceMetaclassType}
 import compiler/types/to_restriction::{TypeToRestriction}
@@ -857,6 +857,8 @@ pub class SpeculationLedger
   getter ring : Hash(String, RingMember) = Hash(String, RingMember).new
   getter ring_keys : Array(String) = [] of String
   property unsettled : Bool = false
+  # How the types of the recursion whose passes run now are nested.
+  property growth : NestGrowth? = nil
   property ring_final : Bool = false
   # Whether a body typed on the spot (ClosuredHints.adopt_in_place) may have led to what the body being typed holds so far, and
   # whether one may have led to its being typed.
@@ -976,6 +978,7 @@ pub class DeclaredSettle
   property closured : Bool = false
   # The list is a whole body that may close over a variable it assigns again (ClosuredCandidates).
   property in_place : Bool = false
+  getter growth : NestGrowth = NestGrowth.new
 
   def initialize(@vars : LocalTable, @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
     @passes = 1
@@ -6469,7 +6472,8 @@ pub class MainVisitor < TypeNodeHost
         # A pass that settled but took an instance its clone was last typed for with another entry of its block's flow
         # (held_variant) left the clone that typing's node types: it is typed again, each call typing a clone of its own.
         retype_stale = !widened && !closured_widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark
-        if ((widened || closured_widened) && !settled_refusal && pass.passes < (@declared_settle_limit[node]? || SETTLE_PASSES)) || retype_stale
+        endless = closured_widened ? ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) : nil
+        if ((widened || closured_widened) && !settled_refusal && endless.nil? && pass.passes < (@declared_settle_limit[node]? || SETTLE_PASSES)) || retype_stale
           # The pass is thrown away with what it added to storage, returns, breaks and nexts. The instances it typed
           # are kept, so a callee is typed once: the next pass's call reuses one typed with a block when the block's
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
@@ -6517,7 +6521,7 @@ pub class MainVisitor < TypeNodeHost
         if widened && !settled_refusal
           refuse(widened.node, "the types of the locals declared from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
         elsif closured_widened
-          refuse(node, "the types of the mutably closured locals read from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
+          refuse(node, endless || "the types of the mutably closured locals read from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
         elsif @speculation.depth == 0
           forget_untold
           raise_refusal(@refusals[pass.refusal_mark]) if (!@total || probe_live?) && @refusals.size > pass.refusal_mark
@@ -7695,6 +7699,9 @@ pub class MainVisitor < TypeNodeHost
     return nil if found.nil?
     grown = held ? merge_flow(held, found) : found
     return nil if held && held.as(Type).full_name == grown.full_name
+    if held && (growth = @speculation.growth)
+      growth.note(key, held, grown)
+    end
     member.type = grown
     @speculation.unsettled = true
     nil
@@ -7788,7 +7795,9 @@ pub class MainVisitor < TypeNodeHost
     # The flows the caller's block leaves the call with (its `break`s), when this loop yields to it.
     block_exits = (called = @current_call_block) && (owner = @block_owners[called]?) ? owner.exits : nil
     exits_mark = block_exits ? block_exits.size : 0
-    while pass < 32
+    growth = NestGrowth.new
+    endless : String? = nil
+    while pass < 32 && endless.nil?
       pass = pass + 1
       refusal_mark = @refusals.size
       entry_mark = @speculation.entries.size
@@ -7900,6 +7909,11 @@ pub class MainVisitor < TypeNodeHost
       if exits = block_exits
         exits.truncate(0, exits_mark) if exits.size > exits_mark
       end
+      pass_start_vars.each do |name, start_t|
+        now = next_vars[name]
+        growth.note(name, start_t, now) unless now.object_id == start_t.object_id
+      end
+      endless = growth.endless
       @vars = next_vars
       @untyped_locals = before_cond_untyped.dup
     end
@@ -7915,7 +7929,7 @@ pub class MainVisitor < TypeNodeHost
       drop_dead_refusals(loop_dead_mark)
       @vars = before_cond_vars_copy
       @untyped_locals = before_cond_untyped
-      return refuse(node, "the types of this loop's variables did not settle after 32 passes")
+      return refuse(node, endless || "the types of this loop's variables did not settle after 32 passes")
     end
     if loop_outer_dead == 0
       keep_first_dead_refusals(loop_dead_mark)
@@ -8677,7 +8691,9 @@ pub class MainVisitor < TypeNodeHost
     # pass adds a member to some entry's union, so the passes are bounded.
     passes = 0
     entry_now = block_entry
-    while revisit && (ctx = callee_context_vars) && passes < ctx.size * 4 + 4
+    growth = NestGrowth.new
+    endless : String? = nil
+    while revisit && (ctx = callee_context_vars) && passes < ctx.size * 4 + 4 && endless.nil?
       passes += 1
       ctx.each do |name, before|
         base = passes <= SHRINKING_PASSES ? before : entry_now[name]? || before
@@ -8696,6 +8712,11 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       unpacked.each { |name| blk_vars.delete(name) }
+      blk_vars.each do |name, now|
+        was = entry_now[name]?
+        growth.note(name, was, now) unless was.nil? || now.object_id == was.object_id
+      end
+      endless = growth.endless
       entry_now = blk_vars.dup
       @vars = blk_vars
       @untyped_locals = entry_untyped_locals.dup
@@ -8809,6 +8830,11 @@ pub class MainVisitor < TypeNodeHost
     @vars = old_vars
     @scope = old_scope
     @with_scope = old_with_scope
+
+    if revisit
+      # What the last pass typed read narrower types than the block leaves.
+      return refuse(node, endless || "the types of the variables this yield's block writes did not settle after #{passes} passes")
+    end
 
     if bt = blk_type
       if cd = @current_def
@@ -12609,6 +12635,9 @@ pub class MainVisitor < TypeNodeHost
       committed = false
       recursive_frame.estimating = true
       outer_final = @speculation.ring_final
+      outer_growth = @speculation.growth
+      growth = NestGrowth.new
+      @speculation.growth = growth
       # Each pass but the last two makes some type of the ring larger.
       while passes < 10 * (1 + @speculation.ring_keys.size - ring_mark)
         passes += 1
@@ -12671,7 +12700,9 @@ pub class MainVisitor < TypeNodeHost
         end
         merged = if old = estimate
                    if current = next_type
-                     merge_flow(old, current)
+                     wider = merge_flow(old, current)
+                     growth.note("", old, wider)
+                     wider
                    else
                      old
                    end
@@ -12685,12 +12716,15 @@ pub class MainVisitor < TypeNodeHost
           @speculation.depth = @speculation.depth - 1
         else
           estimate = merged
+          recursive_error = growth.endless
+          break if recursive_error
         end
       end
       unless committed
         @speculation.depth = @speculation.depth - 1 unless settled
-        recursive_error = "recursive return type of '#{target_def.name}' did not settle"
+        recursive_error ||= "recursive return type of '#{target_def.name}' did not settle"
       end
+      @speculation.growth = outer_growth
       @speculation.ring_final = outer_final
     end
     @speculation.recursive_frames.pop

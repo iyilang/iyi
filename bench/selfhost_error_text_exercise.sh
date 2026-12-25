@@ -170,6 +170,10 @@ prove_mutation "the call that fills a default in stands nowhere" "$SEMANTIC/defa
   'call_args).at(rec_def.location)' \
   'call_args)' \
   -- told_the_same filled_default || status=1
+prove_mutation "a warning without a place is dropped" "$REPO/src/compiler/foundation/port_warnings.iyi" \
+  '    return if @@silent' \
+  '    return if @@silent || location.nil?' \
+  -- told_the_same accept_placeless_warnings || status=1
 prove_mutation "a message's last line end opens a line" "$REPO/src/compiler/foundation/error_text.iyi" \
   '    lines = ErrorText.split_lines(message)' \
   "    lines = message.split('\\n')" \

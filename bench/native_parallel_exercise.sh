@@ -286,8 +286,8 @@ class_variable_refused() {
   return 2
 }
 proof "the threads keep what they met in a class variable" "$DRIVER" \
-  $'  def run(step : Int32, worker : Int32) : Nil\n    pace_collector' \
-  $'  @@met = [] of Int32\n\n  def run(step : Int32, worker : Int32) : Nil\n    @@met << step\n    pace_collector' -- class_variable_refused
+  $'  def run(step : Int32, worker : Int32) : Nil\n    # A collection' \
+  $'  @@met = [] of Int32\n\n  def run(step : Int32, worker : Int32) : Nil\n    @@met << step\n    # A collection' -- class_variable_refused
 proof "the next step is read and written in two moves" "$PARALLEL" \
   '    @next.add(1)' $'    step = @next.get\n    @next.set(step + 1)\n    step' -- mutant_check steps_check "$MUTANT"
 proof "the last step is left out" "$PARALLEL" \

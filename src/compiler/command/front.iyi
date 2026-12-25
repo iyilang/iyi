@@ -26,6 +26,9 @@ pub class CommandFront
   end
 
   def self.usage : String
+    daemon = CommandFront.daemon?
+    row = daemon ? "\n    daemon                   hold the prelude analysed between builds" : ""
+    second = daemon ? "`iyi daemon` is for that second mode:\nit holds Crystal's library analysed between builds and halves them. See\nSPEC.md" : "See\nSPEC.md"
     <<-USAGE
     iyi — a language built for Developer & Agentic Experience, Portability,
     Performance, and Efficiency.
@@ -47,8 +50,7 @@ pub class CommandFront
         bind                     put every shard under lib/ behind a boundary, as .iyimod files
         migrate                  write a Crystal tree as iyi modules, the namespace as the path
         lsp                      serve the language over stdio (editors, agents)
-        mcp                      serve the compiler's verbs as MCP tools over stdio (agents)
-        daemon                   hold the prelude analysed between builds
+        mcp                      serve the compiler's verbs as MCP tools over stdio (agents)#{row}
         env                      print environment information
         clear_cache              clear the compiler cache
         clean                    remove unchanged executables built in this directory
@@ -66,9 +68,7 @@ pub class CommandFront
 
     A `.iyi` entry file gets iyi's prelude; `--crystal` gives it Crystal's
     instead, and there `require "kemal"` means what it means in Crystal. The
-    rules do not change with the library. `iyi daemon` is for that second mode:
-    it holds Crystal's library analysed between builds and halves them. See
-    SPEC.md for the design and README.md for what is and is not here.
+    rules do not change with the library. #{second} for the design and README.md for what is and is not here.
     USAGE
   end
 
@@ -98,6 +98,11 @@ pub class CommandFront
     command = args.first?
     return said(CommandFront.usage) if command.nil?
 
+    if !CommandFront.daemon? && (command == "daemon" || (command == "help" && args[1]? == "daemon"))
+      told = "this install has no iyi-daemon, so there is no build daemon to start or to ask: `iyi build` compiles without one"
+      asked = command == "help" || args.includes?("--help") || args.includes?("-h")
+      return asked ? said("iyi daemon: #{told}") : refused("Error: #{told}")
+    end
     if command == "help" || command == "--help" || command == "-h"
       verb = args[1]?
       return said(CommandFront.usage) if verb.nil? || verb == "help"
@@ -153,6 +158,15 @@ pub class CommandFront
   # The value of the variable *name* with either prefix, `IYI_` first (config.cr env).
   def self.either(name : String) : String?
     Program.env("IYI_#{name}") || Program.env("CRYSTAL_#{name}")
+  end
+
+  # Whether a build daemon can run: its server is a program of its own, beside this one or named by IYI_DAEMON, and not in
+  # every install.
+  def self.daemon? : Bool
+    named = CommandFront.either("DAEMON")
+    return true if named && !named.empty?
+    directory = CommandFront.exec_path
+    !directory.nil? && File.file?(File.join(directory, "iyi-daemon"))
   end
 
   # The directory of this compiler's executable, or the one IYI_EXEC_PATH names (config.cr exec_path).

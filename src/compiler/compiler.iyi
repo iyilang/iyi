@@ -148,6 +148,8 @@ pub class Compiler
   # The program a CompilerConfig#no_codegen or #top_level_only compile ended with, and the files it read.
   getter analysed : TypedProgram? = nil
   getter analysed_modules : Array(ModuleInfo) = [] of ModuleInfo
+  # The program's own modules marked `@[Unsafe]`, for what is said when a run of it dies of a memory fault.
+  getter unsafe_modules : String = ""
   # The imported modules as CompilerConfig#describes_modules asks for them.
   getter artifacts : Array(Artifact) = [] of Artifact
   # What the libs the program uses ask a linker for.
@@ -177,6 +179,10 @@ pub class Compiler
   @late_probes : Array(String) = [] of String
 
   LATE_RUNS = 5
+
+  # Whether the refusal is what the spawns' check says of a program that typed: it is the program a build would lower, so
+  # no other typing is asked for.
+  @typed_through : Bool = false
 
   # Hosted types the definition probes one at a time and keeps what each finds, so a program with several defs that do not type
   # is refused with every one (CodeErrors: one error per definition, the later ones after the first). A run types them all and
@@ -249,9 +255,15 @@ pub class Compiler
     @late_first = nil
     result = compile_once(root_filename)
     while !@refusal.nil? && !@config.keep_going && @closured_runs < CLOSURED_RUNS && @late_runs < LATE_RUNS
+      break if @typed_through
       first = @refusal
+      # Another run does not take back a type that grows without end.
+      break if first && (ClosuredHints.endless?(first) || @probe_errors.any? { |said| ClosuredHints.endless?(said) })
       retyped = !first.nil? && first.as(String) == "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
-      if ClosuredHints.in_place_used? && !retyped
+      if ClosuredHints.in_place_used? && ClosuredHints.certain? && !retyped && !LateInstances.discovering? && !LateInstances.unsettled?
+        # No body typed on the spot led to what is wrong.
+        break
+      elsif ClosuredHints.in_place_used? && !retyped
         # A body was typed again on the spot, and a typing from source may say something else.
         ClosuredHints.abandon_in_place
         LateInstances.reset
@@ -287,6 +299,7 @@ pub class Compiler
       elsif !ClosuredHints.adopt
         break
       end
+      ClosuredHints.certain = false
       @refusal = nil
       @error_text = nil
       @error_frames = [] of ErrorFrame
@@ -587,6 +600,7 @@ pub class Compiler
       return nil
     end
     typed = declared
+    @unsafe_modules = typed.prog.unsafe_modules
     if @config.top_level_only
       @analysed = typed
       @analysed_modules = resolved_modules
@@ -662,7 +676,9 @@ pub class Compiler
     casts = group do |g|
       task = g.spawn do
         typed.visitor.refuse_pending_casts
+        @typed_through = LateInstances.deferred.nil?
         settle_spawns(typed, root_filename)
+        @typed_through = false
         if @config.describes_modules
           @artifacts = ArtifactWriter.new(typed, ArtifactBuild.new(@config.compiler_version, triple, flags, @loader.module_packages, @loader.artifacts, @config.no_codegen)).prepare
         end

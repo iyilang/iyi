@@ -689,6 +689,8 @@ end
 # member passed indirectly is copied from memory (hosted store_value); *fresh* says the union is a
 # slot made for this value (hosted upcast_distinct), which nothing can point into.
 pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, value_type : Type, value : Value, fresh : Bool = false) : Nil
+  # Code that no value ever runs through.
+  return if TypeIndirection.nothing_includes?(value_type)
   struct_ir = low.typer.llvm_type(union_type)
   area = mixed_union_value_area(struct_ir)
   store_aligned(low, nonmixed_type_id_of_value(low, value, value_type), union_type_id_ptr(low, struct_ir, union_pointer))

@@ -460,16 +460,16 @@ echo
 echo "== 3b. Recursive declared defs that reach each other are typed within a bound"
 # bench/fixtures/recursive_declared_cycles.iyi: ten declared defs that each call the other nine and a ladder of
 # thirty, every recursive call reached before any return. The port retypes a body whose calls read another type
-# than the one it settles at (MainVisitor#recursive_answer); a retyped def that types its callees from the
-# declared type again, not from the type their last pass settled at, takes exponential time and memory here.
+# than the one it settles at (MainVisitor#recursive_answer), in passes of the outermost def over all of them; a def
+# that is retyped from the declared type again, not from the type it settled at in the last pass, never settles.
 # The driver types the program (--expr-count: the --expr dumps of both sides follow every call into its target's
 # body, so they never end on a recursive def) and must end, with a count, within the bound. What the recursive
 # calls are typed is checked against hosted by lower_core 2c2b (lower_recursive_declared_flow).
 . "$REPO/bench/lib/bounded_run.sh"
 CYCLES_SECONDS=20
 CYCLES="$REPO_NATIVE/bench/fixtures/recursive_declared_cycles.iyi"
-# cycles_check DRIVER: 0 when DRIVER types the fixture within the bound, 1 when it runs past the bound, 2 when its
-# run could not be observed or it refused the fixture.
+# cycles_check DRIVER: 0 when DRIVER types the fixture within the bound, 1 when it runs past the bound or refuses the
+# fixture, 2 when its run could not be observed.
 cycles_check() {
   bounded_run "$CYCLES_SECONDS" "$1" "$WORK/cycles" "$CYCLES" --expr-count
   case $? in
@@ -478,8 +478,8 @@ cycles_check() {
     *) echo "the run on recursive_declared_cycles.iyi could not be observed"; return 2 ;;
   esac
   if [ "$(cat "$WORK/cycles.status")" != 0 ] || ! grep -Eqx '[1-9][0-9]*' "$WORK/cycles.out"; then
-    echo "recursive_declared_cycles.iyi refused: $(head -n 1 "$WORK/cycles.err")"
-    return 2
+    echo "decisive: recursive_declared_cycles.iyi refused: $(head -n 1 "$WORK/cycles.err")"
+    return 1
   fi
   return 0
 }
@@ -492,7 +492,7 @@ check_cycles_unbounded() {
 if cycles_check "$WORK/exercise$EXE"; then
   echo "  bench/fixtures/recursive_declared_cycles.iyi: $(cat "$WORK/cycles.out") typed nodes, within the $CYCLES_SECONDS second bound"
   # The mutant drops the type a retyped def settled at, so the enclosing frame's next pass types it from the
-  # declared type again: the same types, exponentially later.
+  # declared type again.
   prove_mutation "a def retyped inside an enclosing recursive frame starts again from its declared type" "$SEM_MAIN" \
     '          if return_fits?(settled_type, seed_contract)' \
     '          if false' -- check_cycles_unbounded || status=1
@@ -1728,12 +1728,6 @@ prove_mutation "an owner whose initializers are macro defs is not assumed to ass
   -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation_all "the body of a class or module that is one inline macro site loses its expansion" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "      body = Expressions.new([body] of ASTNode)" \
-  "      nil" \
-  -- check_ivarinit_valid_refused || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 prove_mutation "recursive struct check cycle detection is bypassed" "$SEM_REC" \
   "    refuse(target) if target.object_id == current.object_id" \
   "    refuse(target) if false" \
@@ -1848,6 +1842,12 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an implementation with more required parameters than the abstract def answers it" "$SEM" \
   "        return 0 if a2.nil? || a2.default_value || i2 == m2.splat_index" \
   "        return 0 if !a2.nil? && (a2.default_value || i2 == m2.splat_index)" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "an instance of a generic answers any plain type" "$SEM" \
+  "    return impl_has_ancestor?(below, other_plain, Set(UInt64).new) ? 1 : 0 if other_plain" \
+  "    return 1 if other_plain" \
   -- check_abstract_def_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

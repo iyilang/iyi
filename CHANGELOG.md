@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- **The self-hosted AArch64 back end selects rotates.** A pair of opposite
+  shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
+  fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).
+- **The self-hosted AArch64 back end divides a signed value by a positive
+  constant with a signed reciprocal.** It took the magnitude, divided it and
+  put the sign back. A loop of signed divisions runs 40% fewer instructions
+  and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`)
+  (#434, @jwaldrip).
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`
@@ -15,13 +26,23 @@
 
 ### Added
 
+- **The self-hosted compiler's Windows link knows C's library and the
+  Win32 functions programs declare.** A lib of a program's own that
+  declares `strlen`, `qsort`, `atoi`, `GetTickCount64` or `FreeConsole`
+  links: 317 names of `ucrtbase.dll` and 292 of `kernel32.dll` where 18
+  and 127 were listed. Every other was `undefined symbol`, where the
+  hosted compiler's link finds it.
+
 - **The release archives carry the compiler written in iyi beside the
   hosted one.** `make iyi-native` builds it. The archives have it as
   `iyi-native`, and `iyi` stays the hosted compiler; with `native=1` it is
   `iyi`, and the hosted one is `iyi-hosted`. It reads the same library and
   cache, needs no LLVM and no C compiler, and hands what it does not do to
   the other. `bench/tarball_native.sh` runs both out of an unpacked archive
-  and imports every std module with it.
+  and imports every std module with it. An archive made with `native=1` has
+  no `iyi-daemon`, which is 52 MB of the 125 on Linux: `iyi daemon` says so
+  in one sentence, `IYI_DAEMON_SOCKET` changes no build, and an update
+  removes the server of the release before.
 
 - **The self-hosted compiler hands what it does not do to the hosted one
   beside it.** A file named `iyi-hosted` in its directory gets the same
@@ -94,11 +115,15 @@
   spawn it kept in its spawner's unit and refuses a spawn or a Share
   boundary `build` refuses, a source that is not UTF-8 is refused, and a
   relative path under a stale `PWD` names a file of the directory the
-  compiler runs in. `bench/selfhost_tools_exercise.sh` runs 681 command
-  lines under both compilers in one fixture tree and compares streams,
-  status and files; 36 are not the same, 23 of them left to the hosted
-  compiler, each a line of
-  `bench/selfhost_tools.floor`, and fifty-four broken copies are caught.
+  compiler runs in, and `iyi run` says which signal or memory fault ended
+  the program and which of its modules are unsafe. A signal to `iyi run`
+  goes on to the program, and one to `iyi test` ends the tests it runs:
+  neither leaves a program behind that keeps its port, and on Windows
+  nothing outlives a runner that is terminated.
+  `bench/selfhost_tools_exercise.sh` runs 693 command lines under both
+  compilers in one fixture tree and compares streams, status and files; 36
+  are not the same, 23 of them left to the hosted compiler, each a line of
+  `bench/selfhost_tools.floor`, and sixty broken copies are caught.
 
 - **The self-hosted compiler writes and reads a module's artifact, and
   answers what is asked of one.** `--emit-iyimod` in a build that generates
@@ -114,9 +139,13 @@
   hosted's. `iyi check` and `iyi build` note a spawn that changed sides since
   the artifact was written, a def a module exports is told as exported in a
   hint, and `{% unless %}` in a def is printed as written.
+  A body with a `defer` in it is read back as what it was, where it was
+  refused for a written `ensure`, and so are an `impl` written inside a
+  struct, a class variable's `@[SafeReach]` and a macro that runs the
+  program beside its file, as `std/eiy`'s do.
   `bench/selfhost_artifact_exercise.sh` compares both compilers' artifacts of
   every std module and of a program, reads each with the other, and catches
-  ten broken copies.
+  sixteen broken copies.
 
 - **The self-hosted compiler runs `iyi tool format`, and formats every file
   as hosted does.** Its formatter is the hosted one method for method, over
@@ -160,7 +189,9 @@
   bound the argument does not meet, a declared type with the wrong number of
   arguments, a module the file did not import, a type that holds itself. It
   builds what it refused: a tuple where a trait is asked, a variable an
-  `impl` assigns, an abstract class method at the top level. Of 1,000
+  `impl` assigns, an abstract class method at the top level, a call on a
+  trait nothing in the program implements. A derive's macro that fails is told
+  inside the macro, and `Nil` has no `new`. Of 1,000
   programs made wrong by one mistake a person makes, 997 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
   the programs of `bench/fixtures/error_text` and catches
@@ -1685,7 +1716,9 @@
   to 64 times.** Every def that does not type is found in one pass; a second
   one runs only when a generic instance made late may have caused the refusal,
   and the memory of the first is collected before it starts. A def that calls
-  one that did not type is refused for what it says itself, as hosted does.
+  one that did not type is refused for what it says itself, as hosted does. A
+  program that types and is refused for what a spawn or a handler on every
+  worker may not take is typed as often as one that is built.
 
 - **The self-hosted compiler's own source compiles in a third less memory,
   and nested `map`s no longer take time that doubles with their depth.**
@@ -3010,6 +3043,18 @@
 
 ### Fixed
 
+- **The self-hosted compiler's cache no longer grows with every new output
+  name.** Each `-o` kept a record and a lock file for good, 12 KB a name;
+  the 256 outputs built last keep theirs.
+
+- **The self-hosted compiler no longer refuses a `defer` around some calls
+  on Windows.** `g.spawn { defer puts "end"; go(n) }`, where `go` raises by
+  a cast alone, and a `defer` in a def that calls one whose block is never
+  yielded to stopped the build with "a call to the def go inside an MSVC
+  handler's body". A call whose raising is not known is now made as one
+  that may raise. `std_process_exercise`, `std_signal_exercise` and
+  `std_tuple_exercise` build for Windows.
+
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
   refused and ended the install.
@@ -3056,6 +3101,40 @@
   needs `@[Unsafe]` was refused at the parameter, a generic made over a
   `Pointer` was not refused, and `UInt64x2.new(1_u64)` counted arguments
   where hosted finds no method.
+
+- **A wrong program ends in its errors in the self-hosted compiler.** One
+  with a mistake in a visitor class ran for minutes and past 9 GB: defs that
+  call one another without a declared type were typed twice as often for each
+  def of the ring, a def that failed was typed again by every loop on the way
+  to it, and a program with a closed over variable was compiled again from
+  its source for an error that had nothing to do with it.
+
+- **A type that grows without end is refused in the self-hosted
+  compiler.** `a = [a]` in a loop, a hash that holds itself in a block, a
+  proc that wraps the variable it closes over, and defs that return one
+  another's values in arrays or tuples are "too nested", as they are in the
+  hosted compiler. They ran out of memory or time, and a block that did not
+  settle was compiled with the types of its last pass.
+
+- **A mistake in a block is told where it is in the self-hosted compiler
+  when the block was to give a `forall` variable its type.** In a loop the
+  error was "undefined constant R", at the method in the library.
+
+- **The self-hosted compiler's memory does not depend on how busy the
+  machine is.** The compiler's own source took 5.4 to 5.7 GB without
+  `--release`, and up to 8.8 when a collection fell into the lowering; it
+  takes 4.3 to 4.5. An iyi-web program built with `--release` took 0.82 to
+  1.25 GB and takes 0.79.
+
+- **The self-hosted compiler says when a method does not implement an
+  abstract def for a generic or a tuple parameter.** `def pick(client :
+  Array(Int32))` where the abstract def takes a `String` was "not ported:
+  whether ... implements", and so was a parameter type with a typing error in
+  its name and one that takes any instance of a generic, which is right.
+
+- **The self-hosted compiler refuses a type that takes no arguments and is
+  written with some.** `getter title : String(UInt8)` was read as `String`,
+  and so was an instance or class variable, a local and a return type.
 
 - **A derive macro in the self-hosted compiler can ask for the defs it
   wrote itself.** `{% unless @type.methods.any? { |m| m.name == "link" }
@@ -33669,7 +33748,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,742-line library and nothing else. Every other
+  written against iyi's own 37,745-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

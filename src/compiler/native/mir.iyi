@@ -166,6 +166,7 @@ pub enum MOp
   SubsImm    # dst <- a - imm, sets flags; size 32 or 64
   Packed     # dst <- uses[0] op uses[1] on the lanes of 128 bits: imm is the instruction's word without its registers
   PackedOne  # the same of one register, which a general one may be (dup)
+  RorImm     # aarch64: dst <- a rotated right by imm; size 32 or 64
 end
 
 pub struct Operand

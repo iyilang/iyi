@@ -10,15 +10,16 @@
 # Compares execution exit codes and stdout, the executables' dependency floor and the refusals against the shipped
 # compiler across the compile fixtures.
 #
-# Its 199 mutation proofs are two gates': this one makes the first half and bench/selfhost_compile_2_exercise.sh the
-# second (bench/lib/mutation.sh deals each proof to a part by its label); both compile and compare every fixture. As one gate
-# it did not fit a CI job: run 51317740171's Windows shard 7 ended it after 11,657 s with 172 proofs made. MUTATION_PART=1/1
-# makes them all.
+# Its mutation proofs are three gates': this one makes the first third, bench/selfhost_compile_2_exercise.sh and
+# bench/selfhost_compile_3_exercise.sh the others (bench/lib/mutation.sh deals each proof to a part by its label); each compiles
+# and compares every fixture. As one gate it did not fit a CI job: run 51317740171's Windows shard 7 ended it after 11,657 s
+# with 172 proofs made. As two, with 600 proofs, a half took 9,864 s on Windows (run 51702480524). MUTATION_PART=1/1 makes them
+# all.
 #
 #   bash bench/selfhost_compile_exercise.sh
 #
 set -u
-export MUTATION_PART="${MUTATION_PART:-1/2}"
+export MUTATION_PART="${MUTATION_PART:-1/3}"
 status=0
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/bench/lib/host.sh" || exit 1
@@ -817,6 +818,10 @@ is_a_union_port() {
 trait_below_port() {
   prelude_port trait_below "$REPO/bench/fixtures/compile_trait_below" main.iyi
 }
+# A trait nothing implements: the code that would call a value of it is built, and never runs.
+trait_nobody_port() {
+  prelude_port trait_nobody "$REPO/bench/fixtures/compile_trait_nobody" main.iyi
+}
 # A class method called through a value's class, a class value, by name and with super is one function.
 class_methods_port() {
   prelude_port class_methods "$REPO/bench/fixtures/compile_class_methods" main.iyi
@@ -1175,6 +1180,11 @@ refusal_typed_once_port() {
 }
 refusal_typed_twice_port() {
   refusal_typings_port bench/fixtures/compile_refusal_late_refused.iyi 2
+}
+# What a spawn may not take, in a program that types: a build would lower it as it was typed, so it is not typed once more
+# than one that is built, which the variable a block assigns has typed twice here.
+refusal_spawn_port() {
+  refusal_typings_port bench/fixtures/compile_refusal_spawn_refused.iyi 2
 }
 # Thirty defs that call one that does not type are typed in the one run hosted takes, not in one run for each.
 probe_loop_port() {
@@ -2211,7 +2221,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped hooked_macro_bodies "$REPO/bench/fixtures/compile_hooked_macro_bodies" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_hooked_macro_bodies.txt")" = "$(printf 'Made\na\nb\n3\n[]\n5\n1\n2')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_hooked_macro_bodies.txt")" = "$(printf 'Made\na\nb\n3\n[]\n5\n1\n2\n3\n4\ny')" ] \
    && hooked_macro_bodies_port; then
   echo "  compile_hooked_macro_bodies: identical stdout ($(tr -d '\r' < "$WORK/out_cr_hooked_macro_bodies.txt" | tr '\n' ' '))"
 else
@@ -2306,6 +2316,15 @@ if prelude_shipped trait_below "$REPO/bench/fixtures/compile_trait_below" main.i
   echo "  compile_trait_below: identical stdout ($(tr -d '\r' < "$WORK/out_cr_trait_below.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_trait_below diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped trait_nobody "$REPO/bench/fixtures/compile_trait_nobody" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt")" = "$(printf '0\nnone\nnobody\n4\nfive\nnil\n[]\ntrue\nno shape\nnone\n9\n9\n9\n9\n9\n')" ] \
+   && trait_nobody_port; then
+  echo "  compile_trait_nobody: identical stdout ($(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_trait_nobody diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -2719,7 +2738,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped guess_imports "$REPO/bench/fixtures/compile_guess_imports" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1\nPieces::Part\n2.5 Pointer(UInt8)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1\nPieces::Part\n0 Pointer(UInt8)')" ] \
    && guess_imports_port; then
   echo "  compile_guess_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_guess_imports.txt" | tr '\n' ' '))"
 else
@@ -3404,7 +3423,7 @@ probe_errors_parity "three defs that do not type" bench/fixtures/compile_probe_e
 probe_errors_parity "a def that does not type, called by another" bench/fixtures/compile_probe_errors_once_refused.iyi
 probe_errors_parity "defs that call one that does not type" bench/fixtures/compile_probe_errors_called_refused.iyi
 rm -f "$WORK/why"
-for typings in refusal_typed_once_port refusal_typed_twice_port probe_loop_port probe_raise_port probe_many_port; do
+for typings in refusal_typed_once_port refusal_typed_twice_port refusal_spawn_port probe_loop_port probe_raise_port probe_many_port; do
   if "$typings"; then
     echo "  properly refused: $typings, hosted's errors ($(grep -c '^\[phase\] bodies: start' "$WORK/typings.log") typings)"
     refusals=$((refusals + 1))
@@ -5509,6 +5528,42 @@ mutate_compiler_source "is_a? of a trait only a subclass implements is false" \
   '    if module_like?(t2) || t2.is_a?(GenericModuleType) || t2.is_a?(GenericTraitType)' \
   '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleType)' \
   -- check_port_fn trait_below_port
+# No value of a trait nothing implements exists: a call on one is a trap.
+mutate_compiler_source "a call on a trait nothing implements is refused" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  if (obj = node.obj) && TypeIndirection.nothing_includes?(low.analysed.type_of?(obj))' \
+  '  if false && (obj = node.obj)' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a trait nothing implements lacks the defs every type has" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    TypeQueries.abstract_leaf?(type) || TypeIndirection.nothing_includes?(type)' \
+  '    TypeQueries.abstract_leaf?(type)' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a cast of what a value nothing implements answers has no operand" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  return true if node.is_a?(Var) || low.analysed.leaf_call?(node)' \
+  '  return true if node.is_a?(Var)' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a proc whose body a value nothing descends from leaves with no type is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'body_type.nil? && (@dead_depth > 0 || inner.leaf_call_below?(body))' \
+  'body_type.nil? && @dead_depth > 0' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a block that a value nothing descends from leaves with no type is a BUG" \
+  "$REPO/src/compiler/lower/block.iyi" \
+  '  bt = low.analysed.program.no_return_type if bt.nil? && low.analysed.leaf_call_below?(block.body)' \
+  '  nil' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a dispatch keeps the arm of a trait nothing implements" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  targets = targets.reject { |arm| TypeIndirection.nothing_includes?(arm.receiver) }' \
+  '  targets = targets.dup' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a value of a trait nothing implements is stored in a union" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  return if TypeIndirection.nothing_includes?(value_type)' \
+  '  nil' \
+  -- check_port_fn trait_nobody_port
 # It is the common ancestor of a value of it and one of a class that implements it.
 mutate_compiler_source "a trait's value and an implementer's make a union, not the trait" \
   "$REPO/src/compiler/types/merge.iyi" \
@@ -6115,7 +6170,7 @@ mutate_compiler_source "a closure refused in a pass thrown away is taken as it w
 # A pass thrown away leaves its refusal behind: the next one may type the block.
 mutate_compiler_source "an untyped block in unreachable code is refused in the last pass only" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      if @dead_depth > 0\n        refuse(anchor, UNTYPED_BLOCK)' \
+  $'      if @dead_depth > 0 || leaf_call_below?(blk.body)\n        refuse(anchor, UNTYPED_BLOCK)' \
   $'      if @dead_depth > 0 && @speculation.depth == 0\n        refuse(anchor, UNTYPED_BLOCK)' \
   -- check_port_fn dead_block_closured_port
 # A closure in a closure.
@@ -6263,6 +6318,11 @@ mutate_compiler_source "a macro called in a generic type knows no parameters" \
   'inside_type: call_in_type, bindings: bindings)' \
   'inside_type: call_in_type)' \
   -- check_port_fn macro_parameters_port
+mutate_compiler_source "the body of a class or module that is one inline macro site loses its expansion" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    Expressions.new([body] of ASTNode)' \
+  '    body' \
+  -- check_port_fn hooked_macro_bodies_port
 mutate_compiler_source "a body that is one macro site loses what a hook writes" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    entry.body = lone_site ? Expressions.new(before + body.as(Expressions).expressions + after) : wrapped' \
@@ -6397,6 +6457,11 @@ mutate_compiler_source "an instance typed with a call on a generic class does no
   '        LateInstances.take_noted if latest.late_noted' \
   '        LateInstances.take_noted if false && latest.late_noted' \
   -- check_port_fn refusal_typed_twice_port
+mutate_compiler_source "a program that typed is typed again for what its spawns may not take" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      break if @typed_through' \
+  '      nil' \
+  -- check_port_fn refusal_spawn_port
 mutate_compiler_source "a run that reached the end does not say what instances it found" \
   "$REPO/src/compiler/semantic/late_instances.iyi" \
   '    @@harvested = true' \
@@ -6444,15 +6509,11 @@ mutate_compiler_source "a default's restriction binds no free variable for the b
   '      bound.each { |name, type| recorded[name] = type if false }' \
   -- check_port_fn free_metaclass_named_port
 # A free variable under `.class` binds from a named argument.
-# The matcher restricts a named argument by the written type, which reads the binding itself: the check switches that rule off.
 mutate_compiler_source "a metaclass restriction with a bound variable is looked up without the binding" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)' \
   '      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)' \
-  -- mutation_with_line "$REPO/src/compiler/semantic/match.iyi" \
-  '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
-  '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
-  check_port_fn free_metaclass_named_port
+  -- check_port_fn free_metaclass_named_port
 # The requirements of an iyi.mod: a package reads only its own checkout and the standard library; a short name is the package's
 # own inside it; MVS takes the highest minimum; a module lives under its package's name; the tree hash is the whole file list; a
 # replaced module builds from its directory; an import resolves in the package it is written in; a file reaches the names it
@@ -6510,7 +6571,7 @@ mutate_compiler_source "a fetch ignores the mirror" \
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return false unless TypeQueries.abstract_leaf?(rec_type)' \
+  '    return false unless valueless?(rec_type)' \
   '    return false' \
   -- check_port_fn abstract_leaf_port
 mutate_compiler_source "an untyped call on an abstract leaf is a node with no type" \
@@ -7432,7 +7493,8 @@ mutate_compiler_source "a written proc reads no free variable" \
   '      return ArgRestriction.lookup_proc_bound(ts, scope, node, owner, self_type, bound)' \
   '      return ArgRestriction.lookup_bound(ts, scope, node, owner, self_type)' \
   -- check_port_fn typing_port arrow_restrictions
-mutate_compiler_source "a prelude function a lib took the place of is still iyi's" \
+# Only an ELF link reads that list (native/driver.iyi undefined-iyi-fun): a PE or Mach-O one finds memcpy in the system's library.
+[ "$HOST_OS" != linux ] || mutate_compiler_source "a prelude function a lib took the place of is still iyi's" \
   "$REPO/src/compiler/compiler.iyi" \
   '        @typed_iyi_funs << global.real_name unless node.body.nil? || global.dead' \
   '        @typed_iyi_funs << global.real_name unless node.body.nil?' \

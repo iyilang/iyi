@@ -5,6 +5,9 @@ TREE = {
  "typo.iyi": 'x = "abc"\nputs x.sise\n',
  "syn.iyi": 'def foo\n  1 +\n',
  "crash.iyi": 'def f(n : Int32) : Int32\n  raise "boom" if n == 0\n  f(n - 1)\nend\nputs f(3)\n',
+ "fault.iyi": '@[Unsafe("reads an address that is not there")]\nmodule fault\nimport raw_part::{first}\n\nputs first\nputs Pointer(Int32).new(8_u64).value\n',
+ # Ends by the signal it is given, or with the exit code; Windows has the codes alone.
+ "ends.iyi": 'import std/process::{Process}\n\nif signal = Program.args[1]?\n  Process.run("kill", ["-#{signal}", Process.pid.to_s])\nend\nexit(Program.args[0].to_i)\n',
  "wide.iyi": 'import std/int\n\nn = 7_i128\n30.times { n *= 11_i128 }\nputs n // 3_i128\n',
  "warn.iyi": '@[Deprecated("use new_way")]\ndef old_way : Nil\nend\nold_way\nputs "w"\n',
  "flag.iyi": '{% if flag?(:mine) %}\n  puts "mine"\n{% else %}\n  puts "not mine"\n{% end %}\n{% if flag?(:release) %}\n  puts "release"\n{% end %}\n{% if flag?(:debug) %}\n  puts "debug"\n{% end %}\n',
@@ -88,19 +91,20 @@ g("build flags", "build --stdin-filename s.iyi", stdin='puts "in"\n'); g("build 
 r("build", "build hello.iyi", "build hello.iyi", "build --force hello.iyi", "build --stats hello.iyi", name="build twice, --force, --stats")
 # run
 g("run", "run", "run hello.iyi", "hello.iyi", "run args.iyi a b", "run args.iyi -- a b", "args.iyi a b", "args.iyi -- a -b", "run crash.iyi", "run --release hello.iyi", "run -Dmine flag.iyi", "flag.iyi -Dmine", "-Dmine flag.iyi", "run --release flag.iyi", "run -d flag.iyi", "run nope.iyi", "run err.iyi", "run syn.iyi", "run -o prog hello.iyi", "run --no-codegen hello.iyi", "run --time hello.iyi", "run --stats hello.iyi", "run warn.iyi", "run --error-on-warnings warn.iyi", "run --sandbox hello.iyi", "run --emit obj hello.iyi", "run --nonesuch hello.iyi", "run cr.cr", "run spawn.iyi", stdin="line\n")
+g("run", "run fault.iyi", "run ends.iyi -- 0 KILL", "run ends.iyi -- 0 USR1", "run ends.iyi -- 0 INT", "run ends.iyi -- -1", "run ends.iyi -- -1073741819", "run ends.iyi -- -1073740940", "run ends.iyi -- -536870911")
 g("run", "run app.iyi", "run ./app.iyi", "run ../hello.iyi", "check app.iyi", "build app.iyi", "test", "run lib.iyi", "vet app.iyi", cwd="app"); g("run", "run app/app.iyi", "run @ROOT@/app/app.iyi", "check app/app.iyi")
 g("run", "run m.iyi", "check m.iyi", cwd="brokenapp"); g("run", "run reqapp.iyi", "check reqapp.iyi", "mod tidy", "mod reach", cwd="reqapp", env={"http_proxy": "http://127.0.0.1:1", "https_proxy": "http://127.0.0.1:1"})
 # check
 g("check", "check", "check hello.iyi", "check err.iyi", "check syn.iyi", "check typo.iyi", "check miss.iyi", "check nope.iyi", "check adir", "check warn.iyi", "check --error-on-warnings warn.iyi", "check --warnings none warn.iyi", "check -f json hello.iyi", "check -f json err.iyi", "check -f json syn.iyi", "check -f json typo.iyi", "check -f json warn.iyi", "check -f json nope.iyi", "check -f json miss.iyi", "check spawn.iyi", "check -f json spawn.iyi", "check --explain-spawn spawn.iyi", "check -Dmine flag.iyi", "check --release hello.iyi", "check --error-trace err.iyi", "check empty.iyi", "check cr.cr", "check hello.iyi err.iyi", "check --affected", "check --affected lib.iyi x", "check --affected adir", "check -s hello.iyi", "check -t hello.iyi", "check -f zz hello.iyi")
 g("check", "check --affected lib.iyi", "check --affected app.iyi", "check --affected nope.iyi", "check --affected lib.iyi --json", "check --affected gone.iyi", "check --affected iyi.mod", cwd="app")
 # test
-g("test", "test tests/ok_test.iyi", "test tests", "test app", "test adir", "test nope", "test hello.iyi", "test --json tests", "test --json app", "test --timeout 5 tests/ok_test.iyi", "test --timeout x", "test --affected app/lib.iyi", "test --affected nope.iyi", "test --release app", "test -Dmine app", "test --chaos=1 app", "test --chaos-runs 2 app", "test --cached app", "test --fresh app", "test --explain app", "test --shard 1/2 tests", "test --shard 3/2 tests", "test --shard zz tests", "test --import-index a=b", "test --export-index a=b", "test --list-imports", "test --clear-imports", "test -p app", "test -v app", "test --run zz app", "test --nonesuch", "test tests/ok_test.iyi --json", ["test", ""])
+g("test", "test tests/ok_test.iyi", "test tests", "test app", "test adir", "test nope", "test hello.iyi", "test --json tests", "test --json app", "test --timeout 5 tests/ok_test.iyi", "test --timeout x", "test --affected app/lib.iyi", "test --affected nope.iyi", "test --release app", "test -Dmine app", "test --chaos=1 app", "test --chaos-runs 2 app", "test --cached app", "test --fresh app", "test --shard 1/2 tests", "test --shard 3/2 tests", "test --shard zz tests", "test --import-index a=b", "test --export-index a=b", "test --list-imports", "test --clear-imports", "test -p app", "test -v app", "test --run zz app", "test --nonesuch", "test tests/ok_test.iyi --json", ["test", ""])
 # tool
 g("tool", "tool", "tool nonesuch", "tool f", "tool flags", "tool flags adir", "tool flags flag.iyi", "tool flags cr.cr", "tool flags nope", "tool hierarchy types.iyi", "tool hierarchy -e Animal types.iyi", "tool hierarchy -f json -e Dog types.iyi", "tool hierarchy", "tool types types.iyi", "tool types", "tool types err.iyi", "tool dependencies app/app.iyi", "tool dependencies -f flat app/app.iyi", "tool dependencies -f dot app/app.iyi", "tool dependencies -f mermaid app/app.iyi", "tool dependencies --verbose app/app.iyi", "tool dependencies hello.iyi", "tool dependencies -f zz hello.iyi", "tool context -c types.iyi:15:1 types.iyi", "tool context types.iyi", "tool context -c zz types.iyi", "tool context -f json -c types.iyi:7:5 types.iyi", "tool expand -c macro.iyi:5:1 macro.iyi", "tool expand -f json -c macro.iyi:5:1 macro.iyi", "tool expand -c macro.iyi:1:1 macro.iyi", "tool implementations -c types.iyi:15:8 types.iyi", "tool implementations -f json -c types.iyi:15:8 types.iyi", "tool implementations -c types.iyi:1:1 types.iyi", "tool unreachable types.iyi", "tool unreachable -f json types.iyi", "tool unreachable -f csv types.iyi", "tool unreachable --tallies types.iyi", "tool unreachable --check types.iyi", "tool unreachable -f codecov types.iyi", "tool unreachable hello.iyi", "tool macro_code_coverage macro.iyi", "tool bind hello.iyi")
 g("vet", "vet", "vet types.iyi", "vet hello.iyi", "vet -f json types.iyi", "vet err.iyi", "vet nope.iyi", "vet --tallies types.iyi", "vet app/app.iyi")
 g("fmt", "fmt ugly.iyi", "format ugly.iyi", "tool format ugly.iyi", "fmt --check ugly.iyi", "fmt --check hello.iyi", "fmt nope.iyi", "fmt syn.iyi", "fmt adir", "fmt -e adir", "fmt --nonesuch", "fmt cr.cr", "fmt UP.IYI"); g("fmt", "fmt -", "fmt - --stdin-filename a.iyi", "fmt --check -", stdin="x   = 1\n"); g("fmt", "fmt", "fmt --check", cwd="app")
 g("fix", "fix", "fix typo.iyi", "fix --json typo.iyi", "fix err.iyi", "fix hello.iyi", "fix nope.iyi", "fix adir", "fix syn.iyi", "fix a b", "fix --nonesuch")
-g("doc", "doc", "doc app/lib.iyi", "doc --json app/lib.iyi", "doc String", "doc --json String", "doc Nonesuch", "doc nope.iyi", "doc hello.iyi", "doc std/file", "doc adir", "doc a b", "doc --package", "doc --nonesuch", "doc Int32"); g("doc", "doc --package", "doc lib.iyi", "doc lib", cwd="app")
+g("doc", "doc", "doc app/lib.iyi", "doc --json app/lib.iyi", "doc String", "doc --json String", "doc Nonesuch", "doc nope.iyi", "doc hello.iyi", "doc std/file", "doc adir", "doc a b", "doc --package", "doc --nonesuch", "doc Int32", "doc Nil", "doc Void"); g("doc", "doc --package", "doc lib.iyi", "doc lib", cwd="app")
 g("mod", "mod", "mod nonesuch", "mod tidy", "mod tidy x", "mod tidy --check", "mod reach", "mod reach x", "mod release", "mod release 1.0", "mod release v0.1.0", "mod verify", "mod verify x", "mod download", "mod download zz", "mod dump", "mod dump nope", "mod dump hello.iyi", "mod dump adir", "mod diff", "mod diff a b", "mod diff hello.iyi hello.iyi", "mod context", "mod context hello.iyi", "mod context app/app.iyi", "mod context --json app/app.iyi", "mod context app/lib.iyi", "mod context nope.iyi")
 g("mod", "mod tidy", "mod tidy --check", "mod reach", "mod release", "mod release v0.1.0", "mod verify", cwd="app"); g("mod", "mod tidy", "mod reach", "mod verify", cwd="brokenapp")
 r("mod", "build --emit-iyimod mods -o a.out app.iyi", "mod dump mods/lib.iyimod", "mod dump --declarations mods/lib.iyimod", "mod dump --json mods/lib.iyimod", "mod diff mods/lib.iyimod mods/lib.iyimod", "mod diff --exit-code mods/lib.iyimod mods/lib.iyimod", "build --use-iyimod mods -o b.out app.iyi", cwd="app", name="emit, dump, diff and use an artifact")
@@ -434,6 +438,49 @@ X
 EMIT = "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods work/main.iyi"
 r("mod", ["$", MOVES], EMIT, ["$", "sed -i 's/struct Tally/class Tally/; s/getter/property/' work/tally.iyi"], EMIT, ["$", "sed -i 's/class Tally/struct Tally/; s/property/getter/' work/tally.iyi"], EMIT, ["$", "rm -r mods"], name="a spawn that changed sides since the artifact was written")
 
+# A signal to `iyi run` or `iyi test` alone, as an editor or a service manager sends one. Each script says how iyi ended,
+# whether the program outlived it, and what was printed.
+ENDING = r"""cat > waits.iyi <<'X'
+import std/file::{File}
+import std/process::{Process}
+import std/signal::{Signal}
+
+group do |g|
+  if Program.args[0]? == "asks"
+    g.spawn(unit: :same) do
+      Signal.wait(Signal::TERM)
+      puts "bye"
+      exit(7)
+      0
+    end
+  end
+  sleep(200)
+  File.write("pid", Process.pid.to_s)
+  sleep(60000)
+end
+X
+cp waits.iyi waits_test.iyi
+ends() {
+  signal=$1; shift
+  "$@" > said 2>&1 &
+  runner=$!
+  while [ ! -s pid ] && kill -0 $runner; do sleep 0.1; done
+  kill -$signal $runner
+  # One that takes no notice, as a shell that ignores the signal has it started, is not waited for.
+  (sleep 20; kill -9 $runner) >/dev/null 2>&1 &
+  wait $runner 2>/dev/null
+  echo "$signal: ended $?"
+  { kill $!; wait $!; } 2>/dev/null
+  tries=0
+  while kill -0 $(cat pid) 2>/dev/null && [ $tries -lt 20 ]; do sleep 0.1; tries=$((tries + 1)); done
+  kill -9 $(cat pid) 2>/dev/null && echo "the program is left"
+  cat said
+  rm -f said pid
+}
+"""
+r("run", ["$", ENDING + "ends TERM iyi run waits.iyi -- asks; ends HUP iyi run waits.iyi -- asks; ends TERM iyi run waits.iyi"], ["$", "rm waits*.iyi"], name="a run told to end ends its program")
+r("test", ["$", ENDING + "for signal in TERM HUP; do ends $signal iyi test waits_test.iyi; done"], ["$", "rm -r waits*.iyi $TMPDIR/iyi-test*"], name="a test run told to end ends its tests")
+
 # A program as an object, for this host's linker and another one's.
 r("build flags", "build --cross-compile --link-flags -lm crash.iyi", ["$", "readelf -SW crash.o | grep -o 'note.GNU-stack *PROGBITS'; cc crash.o -o linked -lm -rdynamic && { ./linked; echo ran $?; }"], ["$", "rm linked"], name="an object of a program is linked by the host's linker")
 r("build flags", "build --cross-compile wide.iyi", ["$", "cc wide.o -o linked -rdynamic && ./linked"], ["$", "rm linked"], name="an object brings the runtime its program calls")
@@ -622,6 +669,8 @@ g("mod", "mod graph", "mod graph x", "mod why", "mod why a b", "mod why example.
 m("graph and why", "iyi mod graph", "iyi get example.com/me/libb", "iyi mod graph", "iyi mod why example.com/me/liba", "iyi get example.com/me/liba", "iyi mod graph", "iyi mod why example.com/me/liba", "iyi mod why example.com/me/libb", "iyi mod why user", "iyi mod why example.com/me/nope", "cat iyi.mod iyi.sum")
 g("must use", "check must.iyi", "check --error-on-warnings must.iyi", "check -f json must.iyi", "check --warnings none must.iyi", "check must_methods.iyi", "check -f json must_methods.iyi", "check must_macro.iyi", "check must_bad.iyi", "build must.iyi")
 r("must use", ["$", "iyi check must_own.iyi 2>&1 | grep -c 'must be used'"], name="each expansion of a macro is told")
+# The reason for a first run names a receipt another line left in the cache: this one has a cache of its own.
+r("test", "test --explain app", env={"IYI_CACHE_DIR": "@ROOT@/cache"}, name="test --explain app")
 # A test that passed is answered from its receipt until something of it changes; one that is told something is run each time.
 r("test", "test --cached tests/ok_test.iyi", "test --cached tests/ok_test.iyi", "test --cached tests/ok_test.iyi", "test --cached tests", "test --fresh --explain tests/ok_test.iyi", name="a pass answered from its receipt")
 g("test", "test --cached --fresh app", "test --cached --run a app", "test --cached -v app", "test --cached --release app", "test --cached --chaos app", "test --cached --shard 1/2 tests")

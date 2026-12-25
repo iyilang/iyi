@@ -1,0 +1,22 @@
+# `third` does not type for what `Holder#beside` gives it, which the recursion of `turn` and `Holder#back` calls in every
+# pass: the last pass tells that error, and not that `held` has no type.
+class Holder
+  def back(x : Int32)
+    turn(x)
+  end
+
+  def beside(x : Int32)
+    third(x)
+  end
+end
+
+def turn(x : Int32)
+  Holder.new.back(x - 1)
+  held = Holder.new.beside(x - 1)
+  [held, x].size
+end
+
+def third(x : Nil)
+end
+
+puts turn(1)

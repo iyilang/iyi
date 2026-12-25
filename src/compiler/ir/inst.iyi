@@ -443,7 +443,7 @@ pub class Inst < Value
   end
 
   # The words, or nil for an instruction that has none (reading them makes no side object).
-  private def stored_aux_words : Array(Int64)?
+  def stored_aux_words : Array(Int64)?
     if holder = @side
       holder.aux_words
     end

@@ -654,6 +654,13 @@ pub class Lexer
     ptr = @source.to_unsafe
     pos = start
     while pos < last
+      # Eight bytes with no `#` among them: a word is zero in a byte that is one, once each is changed by it.
+      while pos + 8 <= last
+        word = (ptr + pos).as(Pointer(UInt64)).value ^ 0x2323232323232323_u64
+        break unless ((word &- 0x0101010101010101_u64) & (word ^ 0xffffffffffffffff_u64) & 0x8080808080808080_u64) == 0_u64
+        pos = pos + 8
+      end
+      break if pos >= last
       if ptr[pos] == 35_u8 && ptr[pos + 1] == 60_u8 && ptr[pos + 2] == 108_u8 && ptr[pos + 3] == 111_u8 && ptr[pos + 4] == 99_u8 && ptr[pos + 5] == 58_u8
         return true
       end

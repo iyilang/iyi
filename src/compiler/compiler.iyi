@@ -54,6 +54,7 @@ import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clea
 import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, write_relocatable, link_annotations, refusal_table, lowering_table}
 import compiler/lower/context::{Lowerer}
 import compiler/foundation/parallel::{feed_parallel, feed_threads}
+import compiler/native/code_cache::{CodeCache}
 import compiler/native/driver::{NativeStream}
 import compiler/lower/proc::{relative_filename}
 
@@ -98,6 +99,10 @@ pub struct CompilerConfig
   # whose warnings and notes are not shown.
   property explain_spawn : String = "none"
   property quiet_paths : Array(String) = [] of String
+  # The file the machine code of this program's functions is kept in from one build to the next (native/code_cache.iyi), nil for
+  # nowhere, and what names the compiler there.
+  property code_cache : String? = nil
+  property compiler_stamp : String = ""
   # The compiler version an artifact is written under and read by.
   property compiler_version : String = ""
   # The imported modules are described (Compiler#artifacts), and the program's comments kept.
@@ -424,7 +429,12 @@ pub class Compiler
     return true if ClosuredHints.found_new?
     return false unless ClosuredHints.closures?
     facts = ClosureFacts.new(typed.visitor)
-    facts.analyse_program(typed.root) if ClosuredHints.closure_top?
+    if ClosuredHints.closure_top?
+      # The top level's own, which the spawn analysis and the lowering read again.
+      top = ClosureFacts.new(typed.visitor)
+      top.analyse_program(typed.root)
+      typed.top_facts = top
+    end
     typed.visitor.typed_instances.each do |instance|
       facts.analyse_def(instance.definition, instance.self_type) if ClosuredHints.closure_def?(instance.definition)
     end
@@ -539,12 +549,18 @@ pub class Compiler
     end
 
     typed_start("native")
-    objects = native_objects(mod, triple, @streamed)
+    streamed = @streamed
+    objects = native_objects(mod, triple, streamed)
     @streamed = nil
+    if streamed && !objects.is_a?(String)
+      streamed.keep
+      told = streamed.reused
+    end
     if objects.is_a?(String)
       return typed_refuse("native", reached, objects.as(String))
     end
     reached = typed_pass("native")
+    StageClock.note(told) if told
 
     if path = @config.object_filename
       write_relocatable(mod, objects, path)
@@ -721,7 +737,7 @@ pub class Compiler
     # lowering, as soon as it is lowered, unless the heap is large already.
     threads = direct? && heap_to_stream? ? feed_threads : 0
     if threads > 0
-      beside = LowerStream.new(threads)
+      beside = LowerStream.new(threads, code_cache)
       lowered = feed_parallel(beside.feed, threads) { lower_typed(typed, triple, name, stub_defs, stubbed_defs, lower_context, beside) }
       beside.settle(lower_context[0]) if lowered.is_a?(Module)
       @streamed = beside.native
@@ -759,6 +775,22 @@ pub class Compiler
     mod
   end
 
+  # The code of this program's last build, or nil where none is kept.
+  def code_cache : CodeCache?
+    kept = @config.code_cache
+    kept ? CodeCache.new(kept, @config.compiler_stamp) : nil
+  end
+
+  # Compiles the whole module for the native phase before it is verified, where code is kept and none was compiled beside the
+  # lowering: what the last build has is neither verified nor compiled again.
+  def compile_kept(mod : Module) : Nil
+    return if @emit_ir || !@streamed.nil?
+    if cache = code_cache
+      @streamed = NativeStream.whole(mod, cache)
+    end
+    nil
+  end
+
   # Whether the lowered module goes to the back end as it is: no pass runs on it, and nothing prints it.
   def direct? : Bool
     !@emit_ir && tier_passes(@config.opt_tier).empty?
@@ -778,6 +810,7 @@ pub class Compiler
   def optimize_module(mod : Module) : String?
     reached = "lower"
     typed_start("verify")
+    compile_kept(mod) if direct?
     streamed = @streamed
     errors = verify(mod, streamed ? streamed.errors : nil)
     unless errors.empty?
@@ -798,7 +831,9 @@ pub class Compiler
         typed_refuse("opt", reached, refusal)
         return nil
       end
-      opt_errors = verify(mod)
+      compile_kept(mod)
+      optimized = @streamed
+      opt_errors = verify(mod, optimized ? optimized.errors : nil)
       unless opt_errors.empty?
         typed_refuse("opt", reached, "the IR verifier refused the module: " + opt_errors[0].to_s)
         return nil
@@ -830,7 +865,7 @@ pub class Compiler
     return if @config.keep_going
     own = File.expand_path(@loader.project_root || File.dirname(root_filename))
     std = @loader.iyi_path.entries.select { |dir| File.file?(File.join(dir, "iyi", "prelude.iyi")) }.map { |dir| File.expand_path(dir) }
-    typed.spawns = SpawnNotes.settle(typed.visitor, typed.root, @config.explain_spawn, own, std, @config.quiet_paths.map { |path| File.expand_path(path) }, @loader.mod_table)
+    typed.spawns = SpawnNotes.settle(typed.visitor, typed.root, typed.top_facts, @config.explain_spawn, own, std, @config.quiet_paths.map { |path| File.expand_path(path) }, @loader.mod_table)
   end
 
   # Writes the refusal as hosted does, while the typed program that names its types is alive: *messages*, one per

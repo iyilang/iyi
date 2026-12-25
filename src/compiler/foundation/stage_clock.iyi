@@ -79,6 +79,12 @@ pub class StageClock
     nil
   end
 
+  # A line of `--stats` about the phase that has just ended.
+  def self.note(text : String) : Nil
+    STDOUT.puts text if @@stats
+    nil
+  end
+
   # Clears the line `--progress` writes over, before what the program prints.
   def self.clear : Nil
     return unless @@progress

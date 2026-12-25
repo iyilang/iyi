@@ -665,6 +665,8 @@ fixture_check ifconv choice changed
 fixture_check ifconv choice_keep keep
 fixture_check ifconv range changed
 fixture_check ifconv range_keep keep
+fixture_check ifconv range_value changed
+fixture_check ifconv range_value_keep keep
 fixture_check ifconv unreachable keep
 fixture_check ifconv entry keep
 fixture_check ifconv profitability keep
@@ -1523,6 +1525,27 @@ prove_mutation 'RG10: work before a test made earlier is dropped' src/compiler/i
   '      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test' \
   -- mutation_check RG10 ifconv range_keep || fail 'RG10 was not caught'
 mutation_result RG10
+
+prove_mutation 'RG20: two compares from the same end are a range value' src/compiler/ir/opt/ifconv.iyi \
+  '        if !from.nil? && !to.nil? && from[0] == to[0] && from[2] != to[2] && from[3] == to[3] # range-value-ends' \
+  '        if !from.nil? && !to.nil? && from[0] == to[0] && from[3] == to[3] # range-value-ends' \
+  -- mutation_check RG20 ifconv range_value_keep || fail 'RG20 was not caught'
+mutation_result RG20
+prove_mutation 'RG21: a signed and an unsigned compare are a range value' src/compiler/ir/opt/ifconv.iyi \
+  '        if !from.nil? && !to.nil? && from[0] == to[0] && from[2] != to[2] && from[3] == to[3] # range-value-ends' \
+  '        if !from.nil? && !to.nil? && from[0] == to[0] && from[2] != to[2] # range-value-ends' \
+  -- mutation_check RG21 ifconv range_value_keep || fail 'RG21 was not caught'
+mutation_result RG21
+prove_mutation 'RG22: a range value may be empty' src/compiler/ir/opt/ifconv.iyi \
+  '          if from[3] ? low <= high : low.unsafe_to_u64 <= high.unsafe_to_u64 # range-value-not-empty' \
+  '          if true # range-value-not-empty' \
+  -- mutation_check RG22 ifconv range_value_keep || fail 'RG22 was not caught'
+mutation_result RG22
+prove_mutation 'RG23: outside a range is inside it' src/compiler/ir/opt/ifconv.iyi \
+  '(both ? IntPredicate::ULE : IntPredicate::UGT).value.to_i64) # range-value-sense' \
+  'IntPredicate::ULE.value.to_i64) # range-value-sense' \
+  -- mutation_check RG23 ifconv range_value || fail 'RG23 was not caught'
+mutation_result RG23
 
 prove_mutation 'RG2: the way above the range is taken for the way below' src/compiler/ir/opt/ifconv.iyi \
   '      next unless way_out(beyond, inside) == away && into != away # range-one-way-out' \

@@ -697,7 +697,6 @@ pub class ArgRestriction
       return RestrictResult.matched(TypeMerge.merge_all(ts.program, matched))
     end
     return RestrictResult.no_match unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
-    # `Class` is the metaclass of Object (hosted Program#class_type).
     instance = TypeQueries.instance_type(arg_type)
     inner = ArgRestriction.restrict_argument(ts, scope, node.name, instance, owner, free, bound, self_type)
     return inner if inner.error

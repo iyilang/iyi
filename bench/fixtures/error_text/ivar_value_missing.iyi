@@ -1,0 +1,11 @@
+# A variable no guess types is told before the value it is given is read.
+class Counter
+  @step = first_step
+  @size : Int32 = 1
+
+  def size : Int32
+    @size
+  end
+end
+
+puts Counter.new.size

@@ -288,6 +288,12 @@ def forms : Array(Form)
   acc << Form.new("fsub d0, d1, d2", farith(MOp::FSub, 64))
   acc << Form.new("fmul d0, d1, d2", farith(MOp::FMul, 64))
   acc << Form.new("fdiv d0, d1, d2", farith(MOp::FDiv, 64))
+  m = farith(MOp::FMAdd, 64)
+  m.uses << reg(35)
+  acc << Form.new("fmadd d0, d1, d2, d3", m)
+  m = farith(MOp::FMAdd, 32)
+  m.uses << reg(35)
+  acc << Form.new("fmadd s0, s1, s2, s3", m)
   m = mk(MOp::FNeg)
   m.fp = true
   m.size = 64

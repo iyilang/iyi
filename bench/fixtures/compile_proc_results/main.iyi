@@ -92,3 +92,15 @@ end
 ticker = Meter.new.ticker
 ticker.call
 puts ticker.call, Quiet.new.ticker.call
+
+# A parameter is a variable of its own, whatever the local it hides was declared.
+hidden : Int32? = 1
+longer = ->(hidden : String) { hidden = "b" + hidden; hidden.size }
+puts longer.call("aa"), typeof(hidden)
+
+# A `typeof` in a literal's types is typed where the literal stands.
+def again(x)
+  ->(y : typeof(x)) : typeof(x) { x = y; x }
+end
+
+puts typeof(again(1)), again("a").call("b"), typeof(->(list : Array(typeof(1, "a"))) { list[0] })

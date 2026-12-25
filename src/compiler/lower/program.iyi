@@ -161,9 +161,7 @@ def validate_aliases(visitor : MainVisitor, program : SemanticProgram, root : Na
           program.current_imports = program.file_imports[filename]? || program.file_imports[normalize_path(filename)]? || saved
         end
       end
-      if message = program.not_generic_error?(written.value, written.namespace || program)
-        raise message
-      end
+      program.check_generic_names(written.value, written.namespace || program)
       # An alias of a generic type's body names no type parameter: it is one type, not one for each instance.
       holder = written.namespace
       type_vars = holder.is_a?(GenericClassType) ? holder.as(GenericClassType).type_vars : holder.is_a?(GenericModuleType) ? holder.as(GenericModuleType).type_vars : nil

@@ -1003,17 +1003,6 @@ pub class ArgRestriction
     RestrictResult.matched(arg_type)
   end
 
-  # Hosted matches a different integer type against a bound integer (`f(l, i)` for `(x : T, y : T)` with an Int64 and an
-  # Int32 binds T to the wider), and a number or symbol against Nil (`f(nil, i)` for `(x : T?, y : T)`): hosted's
-  # numeric widening and autocast, which a free variable here does not do (CallMatch refuses the call by name).
-  def self.hosted_widens?(bound_type : Type, arg_type : Type) : Bool
-    ints = ["Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128"]
-    return ints.includes?(arg_type.full_name) if ints.includes?(bound_type.full_name)
-    return false unless bound_type.nil_type?
-    name = arg_type.full_name
-    ints.includes?(name) || name == "Float32" || name == "Float64" || name == "Symbol"
-  end
-
   # *arg_type* restricted by the type a free name is bound to: the restriction of a type, else the instance of a
   # generic whose arguments each restrict to themselves (`Array(Int32)` by the `Array(Int32 | String)` T is bound to).
   def self.restrict_to_bound(ts : TypeSystem, arg_type : Type, bound_type : Type) : Type?

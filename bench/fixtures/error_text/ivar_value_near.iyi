@@ -1,0 +1,10 @@
+class Row
+  @cells : Int32 = 1
+  @cell = [1].map { |x| x }
+
+  def cells : Int32
+    @cells
+  end
+end
+
+puts Row.new.cells

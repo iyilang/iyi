@@ -18,6 +18,8 @@
 #    pool has workers, so most start after the first ones' collections; and the collection a compile that optimizes makes on
 #    one of its threads, on a stack of the 256 KiB a program has that asks for no more. The driver of these is a --release build, as the compiler is: a debug
 #    build keeps in its frames what an optimized one has forgotten.
+#    How many collections there are is counted, not timed: a step runs the one that is due whichever thread takes it, and the
+#    next none; and the budget a collection left comes down where a def is taken up.
 # 8. Mutation proofs.
 #
 #   bench/native_parallel_exercise.sh
@@ -247,6 +249,17 @@ paced_check() {
     cmp -s "$WORK/linux.one" "$WORK/linux.many" || { echo "the paced object at $threads threads is not the one of 1"; return 1; }
   done
 }
+due_check() {
+  run_driver "$1" 2 due "$(native_path "$WORK/linux.ir")" || { tail -3 "$WORK/run.err"; return 1; }
+  grep -Fxq "due ok: 1 0" "$WORK/run.out" || { echo "decisive: the collections of two steps on the second thread: $(cat "$WORK/run.out")"; return 1; }
+}
+settled_check() {
+  local expected="settled ok: 62 930000000, 200 3000000000, 200 1000000000"
+  run_driver "$1" 1 settled || { tail -3 "$WORK/run.err"; return 1; }
+  grep -Fxq "$expected" "$WORK/run.out" || { echo "decisive: the growth and the budget read '$(cat "$WORK/run.out")', not '$expected'"; return 1; }
+}
+due_check "$DRV" || fail "a collection that is due"
+settled_check "$DRV" || fail "the budget a collection left"
 if build_driver "$RELEASE_DRV" --release; then
   late_check "$RELEASE_DRV" || fail "a thread that starts after a collection"
   feed_check "$RELEASE_DRV" || fail "the pieces of a feed, --release"
@@ -305,6 +318,15 @@ else
   proof "a thread that collects clears more than its stack holds" src/compiler/collector_growth.iyi \
     '      clear_dead_stack unless task # a-fiber-stack-is-short' '      clear_dead_stack' -- release_mutant_check paced_check "$MUTANT"
 fi
+proof "the collection that is due waits for the first thread" "$DRIVER" \
+  '    if @pacing.compare_and_set(0, 1)[1]' '    if worker == 0 && @pacing.compare_and_set(0, 1)[1]' -- mutant_check due_check "$MUTANT"
+proof "no thread paces after the first step" "$DRIVER" \
+  '      pace_collector(task: true)' '      nil' -- mutant_check due_check "$MUTANT"
+proof "the budget stands where the phase has set the growth" src/compiler/collector_growth.iyi \
+  '    IyiMark.growth = growth if growth < IyiMark.growth' '    return if growth >= IyiMark.growth
+    IyiMark.growth = growth' -- mutant_check settled_check "$MUTANT"
+proof "the budget of a compile that does not optimize stays a small live set's" src/compiler/collector_growth.iyi \
+  '(CollectorGrowth.optimizing? ? CollectorGrowth::SMALL_LIVE : CollectorGrowth::LARGE_LIVE)' '(CollectorGrowth.optimizing? ? CollectorGrowth::SMALL_LIVE : 18446744073709551615_u64)' -- mutant_check settled_check "$MUTANT"
 proof "a worker's panic ends the caller" "$PARALLEL" \
   '      tasks.each { |task| task.value }' '      nil' -- mutant_check steps_check "$MUTANT"
 proof "a small phase takes the threads of a large one" "$PARALLEL" \

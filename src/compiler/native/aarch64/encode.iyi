@@ -366,6 +366,8 @@ pub class Encoder
       word(fp_word(inst.size == 64, 0x1E207800_i64, 0x1E607800_i64) | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::FMaxNm
       word(fp_word(inst.size == 64, 0x1E206800_i64, 0x1E606800_i64) | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::FMAdd
+      word(fp_word(inst.size == 64, 0x1F000000_i64, 0x1F400000_i64) | (field(inst.uses[1].reg) << 16) | (field(inst.uses[2].reg) << 10) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::FCmp
       word(fp_word(inst.size == 64, 0x1E202000_i64, 0x1E602000_i64) | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5))
     elsif op == MOp::FCvt

@@ -1559,7 +1559,7 @@ pipeline_decl_path_site_cvar_broken|class variable '@@cv' of Sub::A is not nilab
 pipeline_inherited_recursion_broken|macro expansion nested more than 64 deep
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "          return \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\"" '          return nil' -- \
+  "          raise_at(node, \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\")" '          nil' -- \
   after_typing_mutation_check pipeline_check_alias_not_generic "Int32 is not a generic type, it's a struct" || status=1
 prove_mutation "a visibility modifier applies to anything" "$REPO/src/compiler/semantic/top_level.iyi" \
   "    raise_at(node, \"can't apply visibility modifier\")" '    false' -- \
@@ -2038,8 +2038,8 @@ prove_mutation "a closured variable's type is its last assignment, not the merge
   builds_mutation_check pipeline_closure_widen "not ported: variable 'z' is captured" || status=1
 prove_mutation "a closured variable's union is the unfolded merge of its assignments" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
-  '    merged = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, @types))' \
-  '    merged = program.type_merge(@types)' -- \
+  '    merged = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, @values.values))' \
+  '    merged = program.type_merge(@values.values)' -- \
   builds_mutation_check pipeline_closure_fold "$CLOSURE_ANY" || status=1
 prove_mutation "a declared local's closured type is its declared type, not the union of its values" \
   "$REPO/src/compiler/semantic/closures.iyi" \
@@ -4336,8 +4336,8 @@ prove_mutation "new on a union's metaclass is refused" \
   '          return refuse(node, "can'"'"'t create instance of a union type") if instance.is_a?(UnionType)' '          nil' -- \
   after_typing_mutation_check pipeline_typeof_union_new_broken "can't create instance of a union type" || status=1
 prove_mutation "new on Nil is refused" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          return refuse(node, "undefined method '"'"'new'"'"' for Nil.class") if instance.nil_type?' '          nil' -- \
+  "$REPO/src/compiler/semantic/new.iyi" \
+  '"NamedTuple", "Nil", "Bool"' '"NamedTuple", "Bool"' -- \
   after_typing_mutation_check pipeline_nil_new_broken "undefined method 'new' for Nil.class" || status=1
 # A class method a generic class writes, called through its bare name, has the uninstantiated generic as its self (hosted
 # refuses a declared `self` return and an `allocate`, which the instance the call infers would otherwise satisfy).
@@ -5278,34 +5278,14 @@ prove_mutation "a double splat is not a written argument in a no-overload error"
   refuses_with_mutation_check pipeline_named_no_overload_splat "no overload matches 'f' with types , a: Int32, b: String" || status=1
 prove_mutation "a double splat counts as no written argument for the missing ones" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'@written_arg_counts[call_node.object_id]? || args.size)' \
-  $'args.size)' -- \
+  $'    (written = @written_args[call_node.object_id]?) ? written.size : args.size' \
+  $'    args.size' -- \
   refuses_with_mutation_check pipeline_named_dsplat_covers "no overload matches 'f' with types , b: Int32" || status=1
-prove_mutation "an empty double splat forwarded by super takes the pinned path, past the needs-one rule" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    if node.named_args || @double_splat_calls.includes?(node.object_id)\n      if candidates.empty?' \
-  $'    if node.named_args\n      if candidates.empty?' -- \
-  refuses_with_mutation_check pipeline_super_dsplat_empty "no overload matches 'P#m' with type" || status=1
-prove_mutation "an empty double splat forwarded by super into a positional-only parent takes the no-overload sentence" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    if (raw_named.nil? || raw_named.empty?)' \
-  $'    if (raw_named.nil? || raw_named.empty?) && !@double_splat_calls.includes?(node.object_id)' -- \
-  refuses_with_mutation_check pipeline_super_dsplat_empty_pos "wrong number of arguments for 'P#m' (given 0, expected 2)" || status=1
 prove_mutation "a forall def's free variables are read as undefined constants in its error" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'if (free_names = d.free_vars) && FreeBindings.mentions?(r, free_names)' \
-  $'if (free_names = d.free_vars) && false' -- \
+  $'if (free_names = variables) && FreeBindings.mentions?(r, free_names)' \
+  $'if (free_names = variables) && false' -- \
   refuses_with_mutation_check pipeline_dsplat_forall_mismatch "no overload matches 'f' with types Int32, a: Int32" || status=1
-prove_mutation "a super no parent overload accepts is not told its named reason" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return "#{reason}\\n\\n#{overloads_str}"' \
-  $'      return "not ported: super with named arguments the parent\'s overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)"' -- \
-  refuses_with_mutation_check pipeline_super_named_extra "no parameter named 'z'" || status=1
-prove_mutation "a super no parent overload accepts is not told it matches nothing" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    "#{no_overload_head(node, method_disp, arg_types_strs)}\\n\\n#{overloads_str}"' \
-  $'    "not ported: super with named arguments the parent\'s overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)"' -- \
-  refuses_with_mutation_check pipeline_super_named_no_overload "no overload matches 'P#m' with types Int32, z: String" || status=1
 prove_mutation "the overload listing omits a def's double splat" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'      args_strs << entry' \
@@ -6946,6 +6926,7 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_grows_ring_refused:generic type too nested" \
             "recursion_ring_refused:undefined method 'nope' for Int32" \
             "failed_chain_refused:undefined method 'nope' for Int32" \
+            "closure_once_refused:undefined method 'nope' for Int32" \
             "plain_type_args_refused:String is not a generic type, it's a class" \
             "plain_type_args_local_refused:Int32 is not a generic type, it's a struct" \
             "recursion_failed_call_refused:expected argument #1 to 'third' to be Nil, not Int32" \
@@ -7060,8 +7041,8 @@ prove_mutation "a block's growing type is typed until its passes end" "$REPO/src
   '      endless = growth.endless
       entry_now = blk_vars.dup' '      entry_now = blk_vars.dup' -- \
   refuses_with_mutation_check pipeline_nest_grows_block_refused "generic type too nested" || status=1
-prove_mutation "a closed over variable's growing type is typed until its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        endless = closured_widened ? ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) : nil' '        endless = closured_widened && pass.passes > 4 ? "it does not settle" : nil' -- \
+prove_mutation "a closed over variable's growing type is not named where its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        endless = closured_widened ? ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) : nil' '        endless = closured_widened && ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) ? "it does not settle" : nil' -- \
   refuses_with_mutation_check pipeline_nest_grows_closure_refused "type too nested" || status=1
 prove_mutation "a closure that settles is refused with one that does not" "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '      return meta.endless if meta.endless' '      return @@endless if @@endless' -- \
@@ -7070,6 +7051,28 @@ prove_mutation "a closure that settles is refused with one that does not" "$REPO
 prove_mutation "a free variable a block gives no type is an undefined constant" "$TOP_LEVEL" \
   '    unless @total_mode || untold' '    unless @total_mode' -- \
   refuses_with_mutation_check pipeline_forall_block_refused "method ::first_text must return Array(Int32) but it is returning String" || status=1
+# compiled_once_check TOOL FIXTURE MESSAGE: 1 when TOOL typed the program from source more than once before it refused it. The
+# phases of each typing are printed after those of the one before.
+compiled_once_check() {
+  local runs
+  port_refuses_with "$@" || return
+  runs=$(grep -c '^\[phase\] parse: start' "$WORK/$2.with.log")
+  [ "$runs" -eq 1 ] && return 0
+  echo "decisive: $2.iyi is compiled $runs times before it is refused"
+  return 1
+}
+compiled_once_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/once_tool" || return 2
+  compiled_once_check "$WORK/once_tool$EXE" "$@"
+}
+if compiled_once_check "$WORK/tool$EXE" pipeline_closure_once_refused "undefined method 'nope' for Int32"; then
+  echo "  pipeline_closure_once_refused: one typing of the program, though a body of it was typed again on the spot"
+else
+  echo "  FAIL: a refusal nothing takes back is followed by another typing"; status=1
+fi
+prove_mutation "a refusal no other typing takes back is followed by one" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            ClosuredHints.certain = !collect.unsure' '            nil' -- \
+  compiled_once_mutation_check pipeline_closure_once_refused "undefined method 'nope' for Int32" || status=1
 # The defs of a recursion are settled by passes of the outermost of them over all of them, and one that failed is not typed
 # again. The ring and the chain are typed in a second; with either rule off the work doubles with every def, and it does not end.
 RING_SECONDS=45

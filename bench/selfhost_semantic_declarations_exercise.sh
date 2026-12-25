@@ -1106,8 +1106,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Pending and guessed declarations cover for each other, so dropping either
 # is unobservable. Mutate the pending declaration's type instead.
 prove_mutation "a declared instance variable takes the type written for it" "$MUT_IVARS" \
-  "mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer, pi.location)" \
-  "mv = MetaTypeVar.new(pi.name, program.nil_type, pi.initializer, pi.location)" \
+  "mv = MetaTypeVar.new(pi.name, arg_type, initializer, pi.location)" \
+  "mv = MetaTypeVar.new(pi.name, program.nil_type, initializer, pi.location)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation_all "a declared instance variable keeps its bare type: the virtual type is not taken" "$MUT_SEM" \

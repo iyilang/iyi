@@ -198,6 +198,76 @@ def ending_test(c : Int32) : Nil
   end
 end
 
+# A branch that ends in a loop without a `break` still gives the `if` its variables' types, unless the loop's body ends in a jump.
+def endless_branch(c : Int32)
+  x = 1
+  if c > 0
+    x = "s"
+    while true
+      return x if c == 1
+      c -= 1
+    end
+  end
+  puts typeof(x), x
+  x
+end
+
+def endless_new(c : Int32) : Nil
+  if c > 0
+    y = "s"
+    while true
+      return if c == 1
+      c -= 1
+    end
+  else
+    z = 'c'
+  end
+  puts typeof(y), typeof(z)
+end
+
+def endless_jump(c : Int32) : Nil
+  x = 1
+  if c > 0
+    x = "s"
+    while true
+      c -= 1
+      return
+    end
+  end
+  puts typeof(x)
+end
+
+# The binding of `a` reaches the test before `b` is bound to what the test leaves.
+def bound_in_order(c : Int32) : Nil
+  a = c
+  b = "s"
+  while true
+    d = b
+    b = a
+    puts typeof(d)
+    break if b
+    a = nil
+    b = d if c == 5
+  end
+end
+
+# Here `b` is bound first, while the test keeps all of it.
+def bound_out_of_order(c : Int32) : Nil
+  b = "s"
+  a = c
+  while true
+    d = b
+    b = a
+    puts typeof(d)
+    break if b
+    a = nil
+    b = d if c == 5
+  end
+end
+
+puts endless_branch(0), endless_branch(2), typeof(endless_branch(0))
+endless_new(0)
+endless_jump(0)
 tested_inside(2)
 left_inside(3)
 loop_held(1)
@@ -207,3 +277,5 @@ next_inside(1)
 block_inside
 loop_inside
 written_inside
+bound_in_order(1)
+bound_out_of_order(1)

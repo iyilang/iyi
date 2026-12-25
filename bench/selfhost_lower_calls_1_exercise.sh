@@ -995,7 +995,7 @@ block_loop_rw_check() {
   summary_check "$WORK/block-loop-rw-mut.out"
 }
 prove_mutation "a loop yield sees only the first block invocation" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    while revisit && (ctx = callee_context_vars)' '    while false && revisit && (ctx = callee_context_vars)' -- block_loop_rw_check || status=1
+  '    while revisit && (ctx = callee_context_vars)' $'    revisit = false\n    while revisit && (ctx = callee_context_vars)' -- block_loop_rw_check || status=1
 
 block_branch_rw_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/block-branch-rw-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/block-branch-rw-mut.build.log" 2>&1; then

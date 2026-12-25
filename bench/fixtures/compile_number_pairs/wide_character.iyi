@@ -1,0 +1,2 @@
+# The prelude compares neither of its six with every other.
+puts 1_u16 == 1.0

@@ -345,8 +345,7 @@ dead_return_tail_at_expected() {
   fi
 }
 # ir_defined_names IR: the names of the functions an IR file defines, one per line. An MSVC target escapes a symbol's
-# punctuation as `.XX.` (`*` is `.2A.`, `<` is `.3C.`, `+` is `.2B.`, a space is `.20.`) and leaves it unquoted, so
-# names are read back unescaped before any matching.
+# punctuation as `.# names are read back unescaped before any matching.
 ir_defined_names() {
   perl -ne 'next unless /^define [^@]*@(?:"([^"]*)"|([^\s(]+))\(/; my $n = defined $1 ? $1 : $2;
     $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; print "$n\n"' "$1"
@@ -1033,10 +1032,10 @@ body_prove prove_mutation "a loop's settled pass keeps what its narrowed-out bra
   "      if @speculation.depth == 0" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a loop in a narrowed-out branch keeps what each of its passes refused, the first first" "$MAIN_VISITOR" \
   "      discard_loop_pass(entry_mark, refusal_mark)
-      if exits = block_exits" \
+      restore_blocks(held_blocks)" \
   "      discard_loop_pass(entry_mark, refusal_mark)
       drop_dead_refusals(0)
-      if exits = block_exits" -- dead_refusal_at_expected || status=1
+      restore_blocks(held_blocks)" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a call on an untyped receiver in a narrowed-out branch still types its arguments" "$MAIN_VISITOR" \
   "        if @total || @speculation.depth > 0 || @dead_depth > 0" \
   "        if @total || @speculation.depth > 0" -- dead_refusal_at_expected || status=1
@@ -1388,20 +1387,20 @@ body_prove prove_mutation "a private top-level def is named as a public one" "$M
   '                  "::#{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_private "method $RETURN_PRIVATE_FILE.bodies_private_pick must return Int32 but it is returning String" 'String is not in the declared type' || status=1
 body_prove prove_mutation "an instance method's refusal names it with a dot" "$MAIN_VISITOR" \
-  '                  "#{owner.full_name}##{definition.name}"' \
-  '                  "#{owner.full_name}.#{definition.name}"' -- return_mismatch_mutant_at_expected \
+  '                  "#{shown_name(owner)}##{definition.name}"' \
+  '                  "#{shown_name(owner)}.#{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_mismatch 'method BodiesReturnOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a class method's refusal names it with a hash" "$MAIN_VISITOR" \
-  '                  "#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"' \
-  '                  "#{owner.as(MetaclassType).instance_type.full_name}##{definition.name}"' -- return_mismatch_mutant_at_expected \
+  '                  "#{shown_name(owner.as(MetaclassType).instance_type)}.#{definition.name}"' \
+  '                  "#{shown_name(owner.as(MetaclassType).instance_type)}##{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_value_mismatch 'method BodiesReturnValue.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "two types outside the declared one are named as one" "$MAIN_VISITOR" \
   '#{extra.size == 1 ? "is" : "are"} not in the declared type' \
   '#{"is"} not in the declared type' -- return_mismatch_mutant_at_expected \
   bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
 body_prove prove_mutation "the types outside the declared one are listed with commas" "$MAIN_VISITOR" \
-  'extra.map(&.full_name).join(" and ")' \
-  'extra.map(&.full_name).join(", ")' -- return_mismatch_mutant_at_expected \
+  'extra.map { |member| shown_name(member) }.join(" and ")' \
+  'extra.map { |member| shown_name(member) }.join(", ")' -- return_mismatch_mutant_at_expected \
   bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
 # A call refused for an argument's type, as hosted words it. Hosted prints a type with `to_s`, which drops the `+`
 # of a union's virtual members (types.cr UnionType#to_s_with_options), and names the expected and actual types of an

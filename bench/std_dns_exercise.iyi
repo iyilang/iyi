@@ -622,7 +622,7 @@ def respond(server : UdpSocket, forger : UdpSocket, query : Bytes, host : String
       buf = answer_head(query, 0, 1)
       v6 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] of UInt8
       add_record(buf, QUESTION, DnsRecord::AAAA, v6)
-    when "silent.test"
+    when "silent.test", "stream.test"
       return slow_seen
     else
       buf = answer_head(query, 0, 0)
@@ -699,7 +699,7 @@ def respond(server : UdpSocket, forger : UdpSocket, query : Bytes, host : String
     return slow_seen if slow_seen == 1
     buf = answer_head(query, 0, 1)
     add_record(buf, QUESTION, DnsRecord::A, a_data(192, 0, 2, 11))
-  when "silent.test"
+  when "silent.test", "stream.test"
     return slow_seen
   else
     buf = answer_head(query, 3, 0)
@@ -708,7 +708,8 @@ def respond(server : UdpSocket, forger : UdpSocket, query : Bytes, host : String
   slow_seen
 end
 
-# The TCP side: big.test's whole answer, framed.
+# The TCP side: big.test's whole answer, framed, and stream.test's, whose
+# datagrams nobody answers. Another name's connection is closed.
 def respond_tcp(conn : IyiSocket) : Nil
   head = Bytes.new(2)
   got = 0
@@ -725,9 +726,17 @@ def respond_tcp(conn : IyiSocket) : Nil
     return unless n.is_a?(Int32) && n > 0
     got = got + n
   end
-  buf = answer_head(query, 0, 40)
+  parsed = DnsMessage.parse(query)
+  return unless parsed.is_a?(DnsMessage)
+  records = 0
+  case parsed.question_name
+  when "big.test"    then records = 40
+  when "stream.test" then records = parsed.question_type == DnsRecord::A ? 1 : 0
+  else                    return
+  end
+  buf = answer_head(query, 0, records)
   index = 0
-  while index < 40
+  while index < records
     add_record(buf, QUESTION, DnsRecord::A, a_data(192, 0, 3, index + 1))
     index = index + 1
   end
@@ -1019,6 +1028,9 @@ group do |g|
     same "192.0.3.40", big.as(Array(IPAddress))[39].to_s, "the TCP answer's last record"
     puts "truncated_tcp: ok"
 
+    same "192.0.3.1", show(resolver.resolve("stream.test.")), "a server silent over UDP is asked over TCP"
+    puts "silent_tcp: ok"
+
     pointer = error_of(resolver.resolve("ptrloop.test."), "a compression loop")
     check pointer.malformed?, "a compression loop is malformed: #{pointer.message}"
     puts "pointer_loop: ok"
@@ -1146,5 +1158,32 @@ group do |g|
     0
   end
 end
+
+# What Windows' registry says of the interfaces, read from keys
+# bench/std_dns_exercise.sh writes under the user's own. In each the first
+# adapter is gone: three servers, and a lease that ran out in 2024. Its
+# servers do not take the places of the live ones' (#384).
+{% if flag?(:win32) %}
+  def registry(name : String) : String?
+    path = "Software\\iyi-dns-exercise\\#{name}"
+    root = Pointer(Void).new(0_u64)
+    user = Pointer(Void).new(0xFFFFFFFF80000001_u64) # HKEY_CURRENT_USER
+    return nil if IyiSocket::LibAdvapi32.RegOpenKeyExW(user, __iyi_win_env_wide(path.to_unsafe, path.bytesize), 0_u32, 0x20019_u32, pointerof(root)) != 0
+    servers = IyiSocket.__sys_dns_config(root).nameservers.join(" ")
+    IyiSocket::LibAdvapi32.RegCloseKey(root)
+    servers
+  end
+
+  if ended = registry("live")
+    same "192.0.2.53 192.0.2.54 198.51.100.1", ended, "a lease that ran out does not take a live one's place"
+    same "192.0.2.53 192.0.2.54 198.51.100.1", registry("endless") || "no key", "a lease without an end, and one whose end is not written, are live"
+    same "198.51.100.1 198.51.100.2 198.51.100.3", registry("alone") || "no key", "the servers of a lease that ran out, where there are no others"
+    puts "registry: ok"
+  else
+    puts "registry: skipped, the gate has written no keys"
+  end
+{% else %}
+  puts "registry: skipped, Windows alone has one"
+{% end %}
 
 puts "all checks passed"

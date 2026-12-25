@@ -2,7 +2,7 @@ module compiler/semantic/closured_hints
 
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, NodeMap}
-import compiler/semantic/top_level::{SemanticProgram, Type}
+import compiler/semantic/top_level::{SemanticProgram, Type, UnionType}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/types::{NestGrowth}
 import compiler/semantic/local_table::{LocalTable}
@@ -11,7 +11,11 @@ import compiler/semantic/local_table::{LocalTable}
 # closured and mutably closured: every value assigned to it, and Nil where a read found it unassigned). `version`
 # counts its widenings, so a read given an older type is known to be too narrow.
 pub class ClosuredMeta
-  getter types : Array(Type)
+  # The widenings after which a value typed anew no longer takes the place of what it was before, so that the union settles.
+  REPLACES = 16
+  # What each place gives the variable as last typed, by the place: an assignment typed again gives its new type instead of the
+  # old (`b = [x]` while `x` widens is one array type).
+  @values : Hash(String, Type)
   getter merged : Type?
   getter version : Int32
   # The def whose typing the union belongs to, held so that no later def takes its address (ClosuredHints#meta).
@@ -21,25 +25,36 @@ pub class ClosuredMeta
   property endless : String? = nil
 
   def initialize(@instance : Def?)
-    @types = [] of Type
+    @values = Hash(String, Type).new
     @merged = nil
     @version = 0
   end
 
-  # Adds a type the variable holds; the merge is hosted's meta var type, the members of every type folded
+  # What *place* gives the variable; the merge is hosted's meta var type, the members of every type folded
   # (Program#combined_union_of), as ClosureFrame#finish computes it.
-  def add(type : Type, program : SemanticProgram) : Nil
-    return if @types.any? { |item| item.full_name == type.full_name }
-    @types << type
-    merged = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, @types))
-    changed = true
-    if before = @merged
-      changed = before.full_name != merged.full_name
+  def put(place : String, type : Type, program : SemanticProgram) : Nil
+    given = type
+    if before = @values[place]?
+      return if before == type || before.full_name == type.full_name
+      given = program.type_merge(before, type) if @version >= REPLACES
     end
-    if changed
+    @values[place] = given
+    merged = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, @values.values))
+    held = @merged
+    if held.nil? || held.full_name != merged.full_name
       @merged = merged
       @version = @version + 1
     end
+  end
+
+  # A read at *place* was given *type* by the flow: what no assignment gives the variable (Nil on a path without one) is a
+  # value of it too.
+  def put_flow(place : String, type : Type, program : SemanticProgram) : Nil
+    if held = @merged
+      return if held == type || (held.is_a?(UnionType) && held.union_types.any? { |member| member == type })
+      return if program.type_merge(held, type).full_name == held.full_name
+    end
+    put(place, type, program)
   end
 end
 
@@ -396,7 +411,7 @@ pub class ClosuredHints
     made = ClosuredMeta.new(instance)
     @metas[name] = made
     if instance && param && group == ClosuredHints.group_of(instance, group.split("|")[-1])
-      made.add(param, program)
+      made.put("param", param, program)
     end
     made
   end
@@ -408,7 +423,7 @@ pub class ClosuredHints
     return nil if group.nil?
     meta = meta(group.as(String), instance, param, program)
     if seen = flow
-      meta.add(seen, program)
+      meta.put_flow("R|#{key}", seen, program)
     end
     merged = meta.merged
     @read_log << {meta, meta.version} if merged
@@ -418,7 +433,7 @@ pub class ClosuredHints
   # `type`, what the parameter `name` of the block or proc literal `owner` is given, joins the union of its variable.
   def param_value(owner : ASTNode, name : String, type : Type, program : SemanticProgram, instance : Def?) : Nil
     if group = ClosuredHints.group_of(owner, name)
-      meta(group, instance, nil, program).add(type, program)
+      meta(group, instance, nil, program).put("param", type, program)
     end
     nil
   end
@@ -429,7 +444,7 @@ pub class ClosuredHints
     group = @narrows[key]?
     return nil if group.nil?
     meta = meta(group.as(String), instance, param, program)
-    meta.add(flow, program)
+    meta.put_flow("N|#{key}", flow, program)
     merged = meta.merged
     @read_log << {meta, meta.version} if merged
     merged
@@ -441,7 +456,7 @@ pub class ClosuredHints
     group = @assigns[key]?
     return nil if group.nil?
     meta = meta(group.as(String), instance, param, program)
-    meta.add(type, program)
+    meta.put(key, type, program)
     return nil unless @bound_assigns.has_key?(key)
     meta.merged
   end
@@ -451,7 +466,7 @@ pub class ClosuredHints
   def pointer_type(key : String, group : String, held : Type, program : SemanticProgram) : Type
     return held unless @pointers.has_key?(key)
     meta = meta(group, nil, nil, program)
-    meta.add(held, program)
+    meta.put_flow("P|#{key}", held, program)
     @read_log << {meta, meta.version}
     meta.merged || held
   end
@@ -459,7 +474,7 @@ pub class ClosuredHints
   # The variable `group` holds `type` now, a write later than a hinted `pointerof` of it included.
   def pointer_write(group : String, type : Type, program : SemanticProgram) : Nil
     if meta = @metas[group]?
-      meta.add(type, program)
+      meta.put_flow("W|#{type.full_name}", type, program)
     end
   end
 

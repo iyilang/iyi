@@ -1668,6 +1668,10 @@ pub class MainVisitor < TypeNodeHost
   # with why a read of their value is refused: hosted reads their slot, which holds that type, as the flow's. A
   # `typeof` and the `class` of a variable of one type read nothing, so they stay. An assignment ends it.
   property misread_vars : Hash(String, String) = Hash(String, String).new
+  # What the slot of each may hold: a flow that holds it all reads it right (an `if` whose other branch adds the rest).
+  @misread_held : LocalTable = LocalTable.new
+  # The handler that noted it, which begins without it when a pass types it again.
+  @misread_from : Hash(String, UInt64) = Hash(String, UInt64).new
   @misread_class_ok : UInt64 = 0_u64
   property handler_inside_ensure : Bool = false
   property handler_inside_defer : Bool = false
@@ -1682,6 +1686,7 @@ pub class MainVisitor < TypeNodeHost
   # an array or hash literal with elements and no `of`, whose expansion types its element type with one) put another hash
   # in its place, and the writes that follow them are lost to the flow after the handler. The first one of the cleanup
   # notes the flow here; the writes of the cleanup that follow it are what hosted drops (see `hosted_drops_cleanup_write`).
+  # A `while` types its condition and body on the hash it finds, and puts another in its place where it ends.
   def note_cleanup_swap : Nil
     writes = @handler_writes.last?
     return if writes.nil?
@@ -1699,6 +1704,29 @@ pub class MainVisitor < TypeNodeHost
   def note_cleanup_renewal : Nil
     if swap = open_cleanup
       @vars.each { |name, _| swap.renewed.add(name) }
+    end
+    nil
+  end
+
+  # A pass over a loop of a cleanup is typed again: what the pass before noted of *swap* is taken back, *writes* being what the
+  # cleanup had written before the loop.
+  private def restart_cleanup_swap(swap : CleanupSwap, writes : Set(String)) : Nil
+    swap.vars = nil
+    swap.writes = nil
+    swap.later = Set(String).new
+    if held = @handler_writes.last?
+      since = [] of String
+      held.each { |name| since << name unless writes.includes?(name) }
+      since.each { |name| held.delete(name) }
+    end
+    nil
+  end
+
+  # Records a write to the handlers it is in; one in a cleanup that has put another flow in place is one hosted drops.
+  private def note_handler_write(writes : Set(String), name : String) : Nil
+    writes.add(name)
+    if (swap = @cleanup_swaps[writes.object_id]?) && swap.vars
+      swap.later.add(name)
     end
     nil
   end
@@ -1753,18 +1781,18 @@ pub class MainVisitor < TypeNodeHost
     writes.each do |name|
       next unless before_body.has_key?(name)
       actual = after_cleanup[name]?
-      expected = swapped.includes?(name) ? held[name]? : after_body[name]?
+      expected = swapped.includes?(name) || swap.renewed.includes?(name) ? held[name]? : after_body[name]?
       next if actual.nil? || expected.nil? || expected == actual
-      if swapped.includes?(name)
+      if swapped.includes?(name) && swap.later.includes?(name)
         # Hosted stores the write after the construct into a slot typed by the variable the construct left, and faults or
         # stores it where the flow's type says: the cleanup's code is not defined.
         refuse(node, "variable '#{name}' is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: its code stores the later write as #{expected.to_s} where the variable holds #{actual.to_s}, which faults or writes outside the slot")
         return kept
       end
       kept[name] = expected
-      unless @program.type_merge(expected, actual) == expected
-        @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup wrote it as #{actual.full_name} after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow: it holds #{expected.full_name} there, and hosted reads the slot, which holds the cleanup's value, as that type"
-      end
+      @misread_held[name] = actual
+      @misread_from[name] = node.object_id
+      @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup wrote it as #{actual.full_name} after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow: it holds #{expected.full_name} there, and hosted reads the slot, which holds the cleanup's value, as that type"
     end
     kept
   end
@@ -1774,18 +1802,20 @@ pub class MainVisitor < TypeNodeHost
   # not hold (`v = 2.5; [1].each { defer [2].each { v = nil } }; puts typeof(v)` prints Float64, the variable holds a Nil).
   # The port types the flow as hosted does; a read of the variable's value there reads the slot as the flow's type, as
   # hosted does, which is refused (misread_vars), and a `typeof` is not.
-  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : LocalTable, after_body : LocalTable) : Nil
+  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : LocalTable) : Nil
     swap.block_writes.each do |name, type|
       next unless before_body.has_key?(name)
-      flow = after_body[name]?
-      next if flow.nil? || @program.type_merge(flow, type) == flow
+      flow = @vars[name]?
+      next if flow.nil?
+      @misread_held[name] = type
+      @misread_from[name] = node.object_id
       @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup runs a block that wrote it as #{type.full_name}, which hosted leaves out of the flow: it holds #{flow.full_name} there, and hosted reads the slot, which holds the block's value, as that type"
     end
     nil
   end
 
   def handler_assign(name : String, type : Type) : Nil
-    @handler_writes.each { |writes| writes.add(name) }
+    @handler_writes.each { |writes| note_handler_write(writes, name) }
     unless @handler_vars.empty?
       vars = @handler_vars.last
       note_settle_entry(vars, name)
@@ -4139,7 +4169,9 @@ pub class MainVisitor < TypeNodeHost
         @vars[node.name] = t
       end
       if reason = @misread_vars[node.name]?
-        if @typeof_nest == 0 && !(@misread_class_ok == node.object_id && !t.is_a?(UnionType) && !t.is_a?(VirtualType))
+        held = @misread_held[node.name]?
+        read_right = !held.nil? && @program.type_merge(t, held) == t
+        if @typeof_nest == 0 && !read_right && !(@misread_class_ok == node.object_id && !t.is_a?(UnionType) && !t.is_a?(VirtualType))
           return refuse(node, reason)
         end
       end
@@ -7101,6 +7133,10 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
+    unless @misread_vars.empty?
+      told = @misread_vars.keys.select { |name| @misread_from[name]? == node.object_id }
+      told.each { |name| @misread_vars.delete(name) }
+    end
     before_body = @vars.dup
     handler_vars = @vars.dup
     @handler_vars << handler_vars
@@ -7150,12 +7186,12 @@ pub class MainVisitor < TypeNodeHost
       @vars = after_body
       unless tail_handler?(node)
         dropped = hosted_drops_cleanup_write(node, swap, writes, before_body, after_body, after_cleanup)
-        hosted_cleanup_block_write(node, swap, before_body, after_body)
         swap.renewed.each do |name|
           if type = (before_body.has_key?(name) ? handler_vars : assigned)[name]?
             @vars[name] = type
           end
         end
+        hosted_cleanup_block_write(node, swap, before_body)
         if outer = open_cleanup
           swap.renewed.each { |name| outer.renewed.add(name) }
         end
@@ -7945,7 +7981,11 @@ pub class MainVisitor < TypeNodeHost
 
   def visit(node : While) : Bool
     note_cleanup_renewal
-    note_cleanup_swap
+    cleanup_swap = open_cleanup
+    cleanup_writes = Set(String).new
+    if cleanup_swap && (written = @handler_writes.last?)
+      written.each { |name| cleanup_writes.add(name) }
+    end
     note_rebind_all
     before_cond_vars_copy = @vars.dup
     before_cond_untyped = @untyped_locals.dup
@@ -7997,6 +8037,7 @@ pub class MainVisitor < TypeNodeHost
       pass_start_vars = @vars.dup
       head_vars = pass_start_vars
       @type_filters = nil
+      restart_cleanup_swap(cleanup_swap, cleanup_writes) if cleanup_swap
       renew_cleanup_entries
       @needs_type_filters = @needs_type_filters + 1
       node.cond.accept(self)
@@ -8017,6 +8058,7 @@ pub class MainVisitor < TypeNodeHost
       @handler_direct_exit = false
       @dead_depth = @dead_depth + 1 if body_dead
       node.body.accept(self)
+      note_cleanup_swap if cleanup_swap
       body_unreachable = @unreachable
       @dead_depth = @dead_depth - 1 if body_dead
       @jump_whiles.pop
@@ -11300,7 +11342,7 @@ pub class MainVisitor < TypeNodeHost
     end
     # A write made while a cleanup is typed is the enclosing handler's (its body holds the cleanup's handler); the
     # flow after the cleanup's own handler keeps the body's variable, as hosted does.
-    writes.each_with_index { |written, index| written.add(name) unless inside_ensure && index == writes.size - 1 }
+    writes.each_with_index { |written, index| note_handler_write(written, name) unless inside_ensure && index == writes.size - 1 }
     unless vars.empty?
       handler = vars.last
       note_settle_entry(handler, name)
@@ -17991,6 +18033,8 @@ end
 class CleanupSwap
   property vars : LocalTable? = nil
   property writes : Set(String)? = nil
+  # The variables written after that.
+  property later : Set(String) = Set(String).new
   # What the blocks the cleanup runs wrote to the variables of the scope.
   getter block_writes : LocalTable = LocalTable.new
   # The variables a call with a block gave new entries before that (MainVisitor#note_cleanup_renewal).

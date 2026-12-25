@@ -3499,14 +3499,11 @@ prove_mutation "a block's write the flow after the call already holds is the han
   '      return if held_now && @program.type_merge(held_now, type) == held_now' '      return' -- \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
 # A block a cleanup runs writes a variable of the scope after the `defer` (block_in_cleanup): the flow there holds the type it
-# has, so nothing is left out of it and a read of the value is hosted's. Marked as a write the flow lacks, it would refuse
-# pipeline_closure_defer_later_write's reads.
-prove_mutation "a block a cleanup runs writes a type the flow after the handler already holds without a mark" \
+# has, so nothing is left out of it and a read of the value is hosted's: pipeline_closure_defer_later_write's reads are taken.
+prove_mutation "a block a cleanup runs writes a type the flow after the handler already holds and no read is taken" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      next if flow.nil? || @program.type_merge(flow, type) == flow
-      @misread_vars[name] = "variable '"'"'#{name}'"'"' is read after a `defer` whose cleanup runs a block' \
-  '      next if flow.nil?
-      @misread_vars[name] = "variable '"'"'#{name}'"'"' is read after a `defer` whose cleanup runs a block' -- \
+  '        read_right = !held.nil? && @program.type_merge(t, held) == t' \
+  '        read_right = false' -- \
   builds_mutation_check pipeline_closure_defer_later_write 'is read after a `defer` whose cleanup runs a block that wrote it as' || status=1
 # A cleanup that narrows a variable no write follows its capture of: hosted narrows it from the MetaVar's type, every value
 # assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow prints as the panic runs the cleanup's proc), and the
@@ -3629,7 +3626,7 @@ prove_mutation "a cleanup's write after the swap is typed as the port's flow has
   refuses_with_mutation_check pipeline_closure_defer_swap_refused "$CLOSURE_SWAP" || status=1
 prove_mutation "a write before and after a swap in one cleanup is typed as the port's flow has it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if swapped.includes?(name)
+  '      if swapped.includes?(name) && swap.later.includes?(name)
         # Hosted stores' '      if false && swapped.includes?(name)
         # Hosted stores' -- \
   refuses_with_mutation_check pipeline_closure_defer_swap_twice_refused "$CLOSURE_SWAP_TWICE" || status=1
@@ -3656,7 +3653,8 @@ else
 fi
 prove_mutation "a block a cleanup runs writes a type the flow after the defer lacks, unmarked" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      next if flow.nil? || @program.type_merge(flow, type) == flow' '      next' -- \
+  '      flow = @vars[name]?
+      next if flow.nil?' '      next' -- \
   refuses_with_mutation_check pipeline_closure_defer_block_misread_refused "$CLOSURE_CLEANUP_BLOCK" || status=1
 
 # The flow after a `defer` is hosted's, which keeps the body's variable where the cleanup's write follows an `if` (swap_if) or

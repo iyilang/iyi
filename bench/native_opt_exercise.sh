@@ -383,7 +383,7 @@ fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
 fixture_check inline settled_argument changed
 fixture_check inline settled_argument_keep keep
-fixture_check inline assembly_cost
+fixture_check inline assembly_cost changed
 fixture_check inline assembly_cost_keep keep
 fixture_check inline seldom_cost_keep keep
 fixture_check inline cold_site changed

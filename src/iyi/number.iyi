@@ -200,9 +200,8 @@ struct UInt64
   end
 end
 
-# Two numbers of different types compare where one of the prelude's or of
-# `std/int`'s and `std/float`'s methods takes the pair. Any other pair was
-# `Object#==`'s, which answers false: `x == 1` was false for an `x` of `1_u32`.
+# Two numbers whose `==` is `std/int`'s or `std/float`'s, which nobody imported:
+# `Object#==` answered false for `x == 1` whatever the `UInt32` held.
 struct Number
   def ==(other : Number) : Bool
     IyiNumberPair.refuse(self, other)
@@ -210,9 +209,7 @@ struct Number
 end
 
 module IyiNumberPair
-  # Refuses the program that compares an `A` with a `B` neither module is
-  # loaded for. A pair with a method of its own is here too, when *b* is a
-  # union the method takes one part of; that method is the one that runs.
+  # A union *b* brings pairs that have a method of their own here too.
   # `popcount` is `std/int`'s and `nan?` `std/float`'s, which loads the other.
   def self.refuse(a : A, b : B) : Bool forall A, B
     {% begin %}
@@ -230,11 +227,9 @@ module IyiNumberPair
   end
 end
 
-# A hash for the numbers whose arithmetic is `std/int`'s and `std/float`'s, so
-# that they are keys without either: `Object#hash` put each at its type.
+# The numbers `std/int` gives arithmetic to are keys without it.
 {% for num in %w(Int8 Int16 UInt16) %}
   struct {{ num.id }}
-    # A hash code for the value: equal values hash alike.
     @[::Primitive(:unchecked_convert)]
     def hash : Int32
     end
@@ -242,7 +237,6 @@ end
 {% end %}
 
 struct UInt32
-  # A hash code for the value: equal values hash alike.
   def hash : Int32
     wide = 0_u64
     pointerof(wide).as(Pointer(UInt32)).value = self
@@ -252,7 +246,6 @@ end
 
 {% for num in %w(Int128 UInt128) %}
   struct {{ num.id }}
-    # A hash code for the value: equal values hash alike.
     def hash : Int32
       value = self
       halves = pointerof(value).as(Pointer(UInt64))
@@ -262,25 +255,10 @@ end
   end
 {% end %}
 
-struct Float32
-  # A hash code that agrees with `==` for zeros: `0.0_f32` and `-0.0_f32`
-  # hash alike.
-  def hash : Int32
-    bits = 0_u64
-    pointerof(bits).as(Pointer(Float32)).value = self == 0.0_f32 ? 0.0_f32 : self
-    ((bits & 2147483647_u64) ^ bits.unsafe_shr(31)).unsafe_to_i32
-  end
-end
-
 # A 64-bit signed integer, the literal `1_i64`.
 struct Int64
-  # The halves mixed, as `UInt64`'s are. Without it an `Int64` hashed to
-  # its type, `Object#hash`'s default, so every key of a `Hash(Int64, V)`
-  # or `Set(Int64)` went to one slot and each insert walked all the keys
-  # before it: 80,000 inserts took 2.9 s and two million did not finish in
-  # two minutes. `UInt64`, `UInt8`, `Char` and `Float64` were the same,
-  # and `std/int`, which writes `hash` for the rest of the integer tower,
-  # leaves the prelude's types to the prelude.
+  # The halves mixed, as `UInt64`'s are: at `Object#hash`, the type, every key
+  # of a `Hash(Int64, V)` went to one slot, and two million took minutes.
   def hash : Int32
     unsafe_to_u64.hash
   end

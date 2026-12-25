@@ -492,9 +492,9 @@ exercise_broken "an unlock that unlocks nothing" lock_kept std \
   "$unlock_old" '      nil' \
   "locks: unlocked, another file takes it"
 exercise_broken "a wait that does not wait" lock_nowait std \
-  '      slept = ::sleep(delay)
-      return slept if slept.is_a?(Cancelled)' \
-  '      return nil' \
+  '        slept = ::sleep(delay)
+        return slept if slept.is_a?(Cancelled)' \
+  '        return nil' \
   "locks: a lock another task holds is waited for"
 exercise_broken "a block that keeps its lock after a panic" lock_block std \
   '    defer flock_unlock
@@ -1036,6 +1036,19 @@ PY
       'File.tempfile("bad\xFF")'
     ;;
 esac
+
+echo
+echo "== std/file builds for an Intel Mac, which has no concurrency runtime"
+# Typed whole on any host: `flock_wait` named `sleep`, which that target
+# does not have, and every program that imported std/file was refused.
+printf 'import std/file::{File}\n\nputs File.exists?("x")\nFile.open("x", "w") { |f| f.flock_exclusive { puts "held" } }\n' > "$WORK/intel_mac.iyi"
+if "$IYI" build --cross-compile --target x86_64-apple-darwin -o "$WORK/intel_mac" "$WORK/intel_mac.iyi" > "$WORK/intel_mac.log" 2>&1; then
+  echo "  a program that opens and locks a file builds for x86_64-apple-darwin"
+else
+  echo "  std/file does not build for x86_64-apple-darwin:"
+  tail -5 "$WORK/intel_mac.log" | sed 's/^/    /'
+  status=1
+fi
 
 echo
 if [ "$status" -eq 0 ]; then

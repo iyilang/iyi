@@ -109,6 +109,10 @@ import std/path::{Path}
     fun arc4random_buf(buffer : Void*, count : UInt64) : Void
     fun lseek(fd : Int32, offset : Int64, whence : Int32) : Int64
     fun flock(fd : Int32, operation : Int32) : Int32
+    {% unless flag?(:aarch64) %}
+      # An Intel Mac has no scheduler for `sleep` to park on (`flock_wait`).
+      fun usleep(microseconds : UInt32) : Int32
+    {% end %}
     fun renamex_np(from : UInt8*, to : UInt8*, flags : UInt32) : Int32
     fun fsync(fd : Int32) : Int32
     # Where this thread's errno is, as std/udp binds it.
@@ -2865,8 +2869,15 @@ class ::IyiIO
     delay = 1
     while true
       return nil if flock_try(exclusive)
-      slept = ::sleep(delay)
-      return slept if slept.is_a?(Cancelled)
+      {% if flag?(:darwin) && !flag?(:aarch64) %}
+        # No concurrency runtime here (SPEC.md III.4.8), so no `sleep`: the
+        # program is one thread with no other task to run and none to
+        # cancel it, and it waits whole.
+        Std::File::LibC.usleep(delay.to_u32 * 1000_u32)
+      {% else %}
+        slept = ::sleep(delay)
+        return slept if slept.is_a?(Cancelled)
+      {% end %}
       delay = delay * 2 if delay < 64
     end
   end

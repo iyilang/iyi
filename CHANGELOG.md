@@ -2828,6 +2828,14 @@
 
 ### Fixed
 
+- **`std/file` builds for an Intel Mac (#381).** `x86_64-apple-darwin` has
+  no concurrency runtime and so no `sleep`, which the wait of
+  `flock_exclusive` and `flock_shared` named, and every program that
+  imported `std/file` was refused with "undefined method 'sleep'". The
+  wait there is `usleep`: the program is one thread, with no other task
+  to run and none to cancel it. `bench/std_file_exercise.sh`
+  cross-compiles a program that opens and locks a file for that target.
+
 - **The self-hosted compiler places what a generated `new` does where the
   `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
   needs `@[Unsafe]` was refused at the parameter, a generic made over a

@@ -1034,8 +1034,8 @@ else
         return @mf
       end' -- still_runs native samples/iyi/hello.iyi || status=1
   prove_whole_mutation "wide unsigned division helper is absent" src/compiler/native/driver.iyi \
-    '"__iyi_native_udivti3", "__iyi_native_umodti3", "__iyi_native_divti3", "__iyi_native_modti3"].each do |helper|' \
-    '"__iyi_native_umodti3", "__iyi_native_divti3", "__iyi_native_modti3"].each do |helper|' -- still_runs native "$FIX/wide_division.iyi" || status=1
+    '"__iyi_native_udivti3", "__iyi_native_umodti3", "__iyi_native_divti3", "__iyi_native_modti3",' \
+    '"__iyi_native_umodti3", "__iyi_native_divti3", "__iyi_native_modti3",' -- still_runs native "$FIX/wide_division.iyi" || status=1
   prove_whole_mutation "a wide internal result is never passed in memory" src/compiler/native/lower.iyi \
     'gprs > desc.integer_args.size || fprs > desc.fp_args.size' 'false' -- still_runs native "$FIX/wide_result.iyi" || status=1
   prove_whole_mutation "a quote escaped in a name ends the name" src/compiler/ir/parser.iyi \

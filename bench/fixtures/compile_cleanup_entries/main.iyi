@@ -1,0 +1,70 @@
+# A `defer` whose cleanup calls something with a block, or loops, leaves every variable after its scope with all the types the
+# scope assigned, as one it writes; one with an `if`, or an array's literal, before that leaves them as the scope did.
+def given(x, &)
+  yield x
+end
+
+def after(k : Int32) : Nil
+  v = 'c'
+  w = 1
+  if k == 3
+    defer given(1) { |q| q }
+    v = true
+    v = "s"
+  end
+  puts typeof(v), typeof(w)
+  while v.is_a?(String)
+    defer 1.times { w = 2 }
+    v = nil
+    v = 2.5
+  end
+  puts typeof(v)
+  if k == 3
+    defer begin
+      i = 0
+      while i < 2
+        i += 1
+      end
+    end
+    w = "a"
+    w = nil
+  end
+  puts typeof(w)
+end
+
+def before(k : Int32) : Nil
+  v = 'c'
+  if k == 3
+    defer begin
+      puts "three" if k == 3
+      given(1) { |q| q }
+    end
+    v = true
+    v = "s"
+  end
+  puts typeof(v)
+  if k == 3
+    defer [1].each { |q| puts q }
+    v = 2.5
+    v = nil
+  end
+  puts typeof(v)
+end
+
+# What a `defer` in the cleanup itself calls with a block is as good.
+def within(k : Int32) : Nil
+  v = 'c'
+  if k == 3
+    defer begin
+      defer 1.times { puts 1 }
+      puts 3
+    end
+    v = true
+    v = "s"
+  end
+  puts typeof(v)
+end
+
+after(3)
+before(3)
+within(3)

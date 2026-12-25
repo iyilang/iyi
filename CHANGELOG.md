@@ -3346,6 +3346,20 @@
   `T`, an alias of a generic (`alias List = Array`, `x : List(T)`) bound no
   variable, and a value held as a lib's `type` had no `typeof` and no place in a
   union.
+  A def that takes `Union(Int32, String)` ran before a later one that takes
+  `Int32`, and `Box.new(tree)` named the alias where it holds the union.
+
+- **A value of a lib's `type` keeps its type in the self-hosted compiler.**
+  With `type Num = Int32`, `n.class`, `typeof(n + 1)` and the overload chosen
+  for `n + 1` were those of an `Int32`. `n.to_s`, `n.to_i64`, a method of
+  `Num?`, and the fields of a struct with a `type` of its own were refused. A
+  parameter written `Int32*` takes no value of `type Ptr = Int32*`, as in the
+  shipped compiler; one written `Ptr` does.
+
+- **A variable after a `defer` in the self-hosted compiler.** Where the
+  cleanup loops or gives a block to a call, `typeof(v)` after the `defer`'s
+  scope lacked the types `v` had held on the way. A call that answers its
+  block's value, in a `while` whose condition leaves `v` no type, was refused.
 
 - **A `rescue` or `ensure` in an untyped def nothing calls is no error in the
   self-hosted compiler**, as in the shipped one, and one written after an

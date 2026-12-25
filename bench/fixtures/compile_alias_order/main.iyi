@@ -65,3 +65,56 @@ puts f({a: 1}), f({a: "s"}), f(nil)
 puts g({1, "s"}), g({1, 2}), g([1]), g({b: "s", a: 1}), g({a: 1, b: "s"})
 b = Box(Char).new('c')
 puts b.h(b), b.h([1]), b.h(['c'])
+
+# `Union(A, B)` written out is the union `A | B` is: a def of one of its members goes first.
+class Seat
+end
+
+class Bench < Seat
+end
+
+def u(x : Union(Int32, String)) : String
+  "union"
+end
+
+def u(x : String) : String
+  "string"
+end
+
+def v(x : Union(Bench, Int32)) : String
+  "union"
+end
+
+def v(x : Seat) : String
+  "seat"
+end
+
+def w(x : Union(Int32, Nil)) : String
+  "first"
+end
+
+def w(x : Int32?) : String
+  "last"
+end
+
+# A bare generic among the members takes its instances, which the type such a union names would not hold.
+def x(x : Union(Crate, Nil)) : String
+  "union"
+end
+
+def x(x) : String
+  "any"
+end
+
+puts u("s"), u(1), v(Bench.new), v(Seat.new), w(1)
+
+# A constructor given a recursive alias's value takes its variable from the union the alias stands for.
+alias Nest = Int32 | Array(Nest)
+
+class Crate(T)
+  def initialize(@v : T)
+  end
+end
+
+nest = [1.as(Nest)][0]
+puts x(Crate.new(1)), x(nil), x(1), typeof(Crate.new(nest)), Crate.new(nest).is_a?(Crate(Nest)), typeof(Crate(Nest).new(nest))

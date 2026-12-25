@@ -3,7 +3,7 @@ module compiler/semantic/restrictions
 import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Self, Splat, Underscore, Union, Visibility}
 import compiler/foundation/errors::{ErrorTelling}
 import compiler/semantic/error_sites::{raise_at, ErrorSites}
-import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
+import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
@@ -582,7 +582,7 @@ pub class ArgRestriction
         return ArgRestriction.bind_free_name(ts, names[0], arg_type, bound)
       end
     end
-    if node.is_a?(Generic) && (union = ArgRestriction.written_union?(node.as(Generic))) && FreeBindings.mentions?(node, free)
+    if node.is_a?(Generic) && (union = ArgRestriction.written_union?(node.as(Generic)))
       return ArgRestriction.restrict_written_union(ts, scope, union, arg_type, owner, free, bound, self_type)
     end
     if node.is_a?(Union) && FreeBindings.mentions?(node, free)
@@ -608,6 +608,8 @@ pub class ArgRestriction
       return RestrictResult.no_match
     end
     return ArgRestriction.restrict_alternatives(ts, scope, node, arg_type, owner, bound, free, self_type) if node.is_a?(Union)
+    # As restrict_named has it.
+    return RestrictResult.no_match if node.is_a?(Generic) && arg_type.is_a?(TypeDefType)
     found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
     if found.is_a?(LookupError)
       # A generic of what no value holds (`{Number, Int32}`) is met by an instance's members or a type's parents, no other way.
@@ -910,6 +912,8 @@ pub class ArgRestriction
       joined = TypeIntersect.union_or_nil(ts.program, pieces)
       return joined.nil? ? RestrictResult.no_match : RestrictResult.matched(joined.as(Type))
     end
+    # A lib's `type P = Int32*` meets no `Int32*` that is written out, nor a proc's typedef an arrow: only what names a type.
+    return RestrictResult.no_match if arg.is_a?(TypeDefType) && ((written.is_a?(Generic) && ArgRestriction.written_union?(written).nil?) || written.is_a?(ProcNotation))
     if written.is_a?(Generic)
       return RestrictResult.no_match if ArgRestriction.computed_number?(ts, scope, written, allowed)
       if union = ArgRestriction.written_union?(written)
@@ -1578,39 +1582,26 @@ pub class FreeBindings
   end
 
   # Binds the free names a union restriction writes (`Array(T)?`, `T | Nil`) from an argument of one type: each alternative
-  # is tried in written order (hosted Type#restrict(Union)), so `T | Array(T)` given `[1]` binds T to Array(Int32), and a
-  # free name takes even a Nil that `Nil` also takes. A name bound already is a type like any other in the union (hosted
-  # has_unbound_free_var?), restricted when the argument is matched. False when an alternative fits the argument but for a
-  # name bound to another type and no other alternative takes it.
+  # is matched in written order (hosted Type#restrict(Union)), so `T | Array(T)` given `[1]` binds T to Array(Int32), a
+  # free name takes even a Nil that `Nil` also takes, and one that does not fit leaves its names to the others
+  # (`{Int64, V} | V` given `{1, 2}`). A name bound already is a type like any other in the union (hosted
+  # has_unbound_free_var?), restricted when the argument is matched. False when no alternative takes the argument.
   def self.bind_union(node : Union, arg_type : Type, all_free : Array(String), bound : Hash(String, Type), ts : TypeSystem?, scope : ModuleType?, owner : Type?, self_type : Type?) : Bool
     free = [] of String
     all_free.each { |name| free << name unless bound.has_key?(name) }
-    return true if free.empty?
-    if arg_type.is_a?(UnionType) && (system = ts)
-      FreeBindings.bind_union_members(node, arg_type, all_free, free, bound, system, scope || system.program, owner, self_type)
+    system = ts
+    return true if free.empty? || system.nil?
+    home = scope || system.program
+    if arg_type.is_a?(UnionType)
+      FreeBindings.bind_union_members(node, arg_type, all_free, free, bound, system, home, owner, self_type)
       return true
     end
     taken = false
-    conflict = false
     node.types.each do |alternative|
-      unless FreeBindings.mentions?(alternative, free)
-        taken = true if FreeBindings.writes?(alternative, arg_type, ts, scope)
-        next
-      end
-      if alternative.is_a?(Generic) && ArgRestriction.written_union?(alternative).nil?
-        # By the same walk as a single argument (`Named(T)?` takes T from a Kid that includes Named(Int32)).
-        if FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)
-          taken = true
-        elsif arg_type.is_a?(GenericInstanceType) && FreeBindings.names_generic?(alternative, arg_type.generic_type, ts, scope)
-          conflict = true
-        end
-      elsif FreeBindings.bind(alternative, arg_type, free, bound, ts, scope, owner, self_type)
-        taken = true
-      else
-        conflict = true
-      end
+      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)
+      taken = true if met.type || met.error
     end
-    taken || !conflict
+    taken
   end
 
   # The same from an argument that is a union (hosted UnionType#restrict(Union)): each alternative takes the members it
@@ -1628,22 +1619,6 @@ pub class FreeBindings
       name = FreeBindings.bare_free_name(alternative, open)
       bound[name] = rest if name && !bound.has_key?(name)
     end
-  end
-
-  # True when *alternative*, an alternative of a union restriction with no free name to bind, takes *member*, as hosted
-  # restricts it by the type the alternative names where the def is written (*scope*, the def's owner; its file's
-  # imports): `T | Bad` leaves T nothing of `Errors::Bad`, and `T | Int` none of the integers.
-  def self.writes?(alternative : ASTNode, member : Type, ts : TypeSystem?, scope : ModuleType?) : Bool
-    # A union written in parentheses (`T | (Int8 | Int16)`) holds the member through any of its own alternatives.
-    if alternative.is_a?(Union)
-      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts, scope) }
-    end
-    return true if alternative.is_a?(Path) && alternative.as(Path).names.join("::") == member.full_name
-    return false if ts.nil? || !(alternative.is_a?(Path) || alternative.is_a?(Generic) || alternative.is_a?(Metaclass))
-    named = ts.program.lookup_written_type?(alternative, scope || ts.program)
-    return false if named.nil?
-    allowed = TypeMerge.remove_alias(named)
-    member.subtype_of?(allowed) || !ts.restrict(member, allowed).nil?
   end
 
   # The free variables bound by *definition*'s parameter restrictions against

@@ -235,6 +235,12 @@ prove "a \`defer\` that travelled is a written \`ensure\`" "$SOURCE/artifact/dec
 prove "the cleanup of a \`defer\` that travelled is any closure" "$SOURCE/artifact/declarations.iyi" \
   '      cleanup.def.iyi_defer = true' '      nil' \
   -- cleans_alone
+prove "the claim on a class variable stays behind" "$SOURCE/artifact/declarations.iyi" \
+  '    if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)' '    if claim = nil.as(String?)' \
+  -- cleans_alone
+prove "an impl written in a struct is asked where it lives" "$SOURCE/artifact/declarations.iyi" \
+  '    node.from_artifact = true' '    nil' \
+  -- cleans_alone
 prove "a block's type in parentheses is not the type inside them" "$SOURCE/semantic/normalizer.iyi" \
   '    normalize_written_type(res.block_arg) # block-type-in-parentheses' '    nil' \
   -- reads_alone

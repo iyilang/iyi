@@ -5026,6 +5026,15 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
+  # The annotation that claim was written as.
+  def class_var_mark?(name : String, var : MetaTypeVar) : ReachMark?
+    @reach_marks.each do |mark|
+      next unless mark.name == name && (owner = mark.owner)
+      return mark if claimed_by?(owner, name, var)
+    end
+    nil
+  end
+
   # Whether *var* is the variable *name* of *owner*, or a subclass's copy of it.
   def claimed_by?(owner : Type, name : String, var : MetaTypeVar) : Bool
     return false unless owner.is_a?(ModuleType)
@@ -10203,8 +10212,10 @@ pub class TopLevelVisitor < Visitor
 
   # Hosted check_impl_coherence (1300-1318), R-3's orphan rule: an impl lives in the
   # module that defines the trait or the one that defines the type. The top level is no
-  # module; a program with no module header is one unit and the rule says nothing there.
+  # module; a program with no module header is one unit and the rule says nothing there. An impl read from an artifact was
+  # asked when its module was compiled, and does not stand where it was written.
   def check_impl_coherence(node : ImplDef, trait_type : Type, target : ModuleType) : String?
+    return nil if node.from_artifact
     return nil if @current_type.is_a?(SemanticProgram)
     trait_module = impl_namespace(trait_type)
     target_module = impl_namespace(target)

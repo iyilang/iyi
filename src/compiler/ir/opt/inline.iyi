@@ -216,6 +216,8 @@ def inline_cost(fn : Function) : Int32
           # A branch hint has no machine cost.
         elsif inst.op == Op::BitCast && inst.type.pointer? && !inst.args.empty? && inst.args[0].type.pointer?
           # A pointer-to-pointer cast has no machine cost.
+        elsif inst.op == Op::ExtractValue || inst.op == Op::InsertValue || constant_place?(inst)
+          # Names a register or the offset of an access. # inline-free-names
         else
           cost = cost + 1
         end
@@ -236,6 +238,17 @@ def seldom_call?(inst : Inst) : Bool
   else
     false
   end
+end
+
+# An address a constant away from another: the access through it carries the distance.
+def constant_place?(inst : Inst) : Bool
+  return false unless inst.op == Op::Gep
+  k = 1
+  while k < inst.args.size
+    return false unless inst.args[k].is_a?(Inst) && inst.args[k].as(Inst).op == Op::ConstInt
+    k = k + 1
+  end
+  true
 end
 
 # Inline assembly of one instruction with nothing but its result: the address a thread-local word is read at.

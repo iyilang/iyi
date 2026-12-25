@@ -33,6 +33,10 @@
 
 ### Fixed
 
+- **The self-hosted compiler keeps a loop variable that only a rescue reads
+  (x86_64 Windows).** Where the loop writes it after the call that raises,
+  its register was taken for free ahead of the loop, and the rescue read
+  another value. No program built from iyi source is known to have had this.
 - **`Pointer(Void)#realloc` compiles with the self-hosted compiler.** It
   ended the compiler with "a void has no size"; the count is in bytes.
 - **A name is resolved on a Windows machine that once had another adapter

@@ -8169,9 +8169,14 @@ mutate_compiler_source "a variable an \`if\` leaves no value keeps none, not a N
   -- check_port_fn typing_port emptied_values
 mutate_compiler_source "a call given a value that never comes ends the flow" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      # value does not, nor `f(raise "x") + 1`.\n' \
-  $'      @unreachable = true\n' \
+  $'ends it, `f(raise "x") + 1` does not.\n' \
+  $'ends it, `f(raise "x") + 1` does not.\n      @unreachable = true\n' \
   -- check_port_fn typing_port emptied_values
+mutate_compiler_source "a call on a variable the tests left no value is a NoReturn" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if emptied_operand?(node)' \
+  '      if false' \
+  -- check_port_fn leaf_arguments_port
 mutate_compiler_source "a \`defer\` of such a call ends its scope" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $' if cleanup_type.is_a?(NoReturnType) && !untyped_in_hosted?(cleanup)\n' \

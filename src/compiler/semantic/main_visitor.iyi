@@ -3060,7 +3060,7 @@ pub class MainVisitor < TypeNodeHost
         # An interpolation is typed String whatever its parts (visit(StringInterpolation)): the call the expander makes of it
         # is no such element.
         next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && (made = entry.as(Call).obj).is_a?(Path) && made.as(Path).global
-        if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
+        if entry.is_a?(Call) && no_return_operand?(entry.as(Call)) && !emptied_operand?(entry.as(Call))
           refuse(node, "not ported: #{what} that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
           return
         end
@@ -3605,7 +3605,7 @@ pub class MainVisitor < TypeNodeHost
     # no type there, and what holds it panics with "can't execute" where this port would have it print the raise.
     operand = node.exp
     operand = operand.as(Expressions).expressions[0] if operand.is_a?(Expressions) && operand.as(Expressions).expressions.size == 1
-    if operand.is_a?(Call) && no_return_operand?(operand.as(Call))
+    if operand.is_a?(Call) && no_return_operand?(operand.as(Call)) && !emptied_operand?(operand.as(Call))
       return refuse(node, "not ported: the `!` of a call with a NoReturn argument (`#{node}`): hosted leaves the `!` untyped, and the program panics where it is reached with \"can't execute ...: has no type\"")
     end
     exp_type = type_of?(node.exp)
@@ -14144,6 +14144,17 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Whether an operand of the call is a variable that has no value (merge_if_var).
+  def emptied_operand?(node : Call) : Bool
+    return true if (obj = node.obj) && emptied_read?(obj)
+    return true if node.args.any? { |arg| emptied_read?(arg) }
+    (named = node.named_args) ? named.any? { |arg| emptied_read?(arg.value) } : false
+  end
+
+  private def emptied_read?(node : ASTNode) : Bool
+    node.is_a?(Var) && type_of?(node).is_a?(NoReturnType)
+  end
+
   # Whether an operand of the call never returns, so hosted does not look the call up (call.cr:113-114) and leaves it untyped.
   def no_return_operand?(node : Call) : Bool
     if obj = node.obj
@@ -14890,10 +14901,15 @@ pub class MainVisitor < TypeNodeHost
       @call_receivers.delete(node)
       @call_target_defs.delete(node)
       @call_dispatch_targets.delete(node)
-      # The flow is what the operand visited last left (visit_any): `f(raise "x")` ends it, `f(z)` with a `z` that never got a
-      # value does not, nor `f(raise "x") + 1`.
-      set_type(node, @program.no_return_type)
       @type_filters = nil
+      # A variable the tests around it left no value: the call never runs, and what reads it has no type either.
+      if emptied_operand?(node)
+        @node_types.delete(node)
+        @untyped_reasons[node] = LEAF_CALL_REASON
+        return false
+      end
+      # The flow is what the operand visited last left (visit_any): `f(raise "x")` ends it, `f(raise "x") + 1` does not.
+      set_type(node, @program.no_return_type)
       return false
     end
     # What reads a call left untyped for want of a concrete class (leaf_call_untyped?) is untyped too, also through a

@@ -7675,8 +7675,8 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # The frame being typed leaves its type to the passes of the outermost frame its body read. When that one has begun none, it
-  # and the frames between take what they meet as speculative from here on.
+  # The frame being typed, a def without a declared type, leaves it to the passes of the outermost frame its body read. When that
+  # one has begun none, it and the frames between take what they meet as speculative from here on.
   private def leave_settling : Nil
     @speculation.unsettled = true
     frame = @speculation.recursive_frames[@speculation.lean]
@@ -12591,8 +12591,9 @@ pub class MainVisitor < TypeNodeHost
         if first = body_type
           settled_as = return_fits?(first, settled_as) ? retained_return(first, settled_as) : nil
         end
-        if (final = settled_as) && (@speculation.unsettled || recursive_frame.answers.any? { |read| read.full_name != final.full_name })
-          leave_settling
+        if final = settled_as
+          # What it met stands, as in hosted, which types a declared def once: its calls had a type to read.
+          @speculation.unsettled = true if recursive_frame.answers.any? { |read| read.full_name != final.full_name }
         end
       end
     elsif (!recursive_frame.answers.empty? || @speculation.unsettled) && !recursive_frame.cyclic

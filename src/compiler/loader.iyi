@@ -626,6 +626,8 @@ pub class Loader
   # The trees of the files guessed and parsed before the walk (ParseAhead), and the entry's (parse_entry).
   @ahead : ParseAhead? = nil
   @entry : EntryTree? = nil
+  # The parser of the file being read: nil when none is, or when the last one read whole.
+  @reading : Parser? = nil
 
   def initialize(@iyi_path : IyiPath = IyiPath.new)
     @import_trail = [] of String
@@ -735,7 +737,7 @@ pub class Loader
     BuildInputs.observe(cleaned_root)
     source = File.read(cleaned_root)
     parser = Parser.new(source, cleaned_root)
-    ast = parser.parse
+    ast = parsed(parser)
     parser.tell_warnings
     mod_name = module_display_name(cleaned_root)
     [ModuleInfo.new(mod_name, cleaned_root, source, ast, [] of String)]
@@ -906,7 +908,22 @@ pub class Loader
     parser = Parser.new(source, root)
     parser.host_paths = true
     parser.iyi_package_name = header ? root_package_name_for(header, root) : nil
-    @entry = EntryTree.new(root, source, parser, parser.parse)
+    @entry = EntryTree.new(root, source, parser, parsed(parser))
+    nil
+  end
+
+  private def parsed(parser : Parser) : ASTNode
+    @reading = parser
+    ast = parser.parse
+    @reading = nil
+    ast
+  end
+
+  # Adds the warnings met before the syntax error that ended the load, which hosted tells before the error.
+  def tell_unfinished : Nil
+    if parser = @reading
+      parser.tell_warnings
+    end
     nil
   end
 
@@ -1038,7 +1055,7 @@ pub class Loader
         parser = Parser.new(source, clean_fn)
         parser.host_paths = true
         parser.iyi_package_name = package_name
-        ast = parser.parse
+        ast = parsed(parser)
         parser.tell_warnings
       end
     end

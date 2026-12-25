@@ -190,6 +190,10 @@ prove_mutation "a warning without a place is dropped" "$REPO/src/compiler/founda
   '    return if @@silent' \
   '    return if @@silent || location.nil?' \
   -- told_the_same accept_placeless_warnings || status=1
+prove_mutation "the warnings of a file that does not parse are dropped" "$REPO/src/compiler/compiler.iyi" \
+  '      @loader.tell_unfinished' \
+  '' \
+  -- told_the_same warned_before_syntax || status=1
 prove_mutation "a message's last line end opens a line" "$REPO/src/compiler/foundation/error_text.iyi" \
   '    lines = ErrorText.split_lines(message)' \
   "    lines = message.split('\\n')" \
@@ -304,7 +308,7 @@ prove_mutation "a class variable's value of the wrong type is told at its declar
   '    ErrorSites.at(declared || value, "class variable' \
   -- told_the_same class_var_type || status=1
 prove_mutation "the parser warns about nothing" "$REPO/src/compiler/syntax/lexer.iyi" \
-  '      told.each { |warning| PortWarnings.add(warning[0], 1, warning[1]) }' \
+  '      told.each { |warning| PortWarnings.add(warning[0], 0, warning[1]) }' \
   '      nil' \
   -- told_the_same accept_colon_warnings || status=1
 prove_mutation "a splat target takes any one value" "$SEMANTIC/main_visitor.iyi" \

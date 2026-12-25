@@ -39,7 +39,7 @@
 #  11. The helpers a mark in the stop asks for are there before the stop,
 #      on a copy of the prelude that counts them on both sides of the mark.
 #  12. Failure proof: that copy without the start before the stop makes
-#      seven inside it, and the count says so.
+#      them inside it, and the count says so.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -278,7 +278,7 @@ fi
 # stopped thread may hold: the program then waits for good, which a run
 # meets once in a few. So the helpers are counted instead: at the stop,
 # and when the mark is over. The second collection of a program with
-# 8 MiB live asks for all seven, and the first had none.
+# 8 MiB live asks for every helper there may be, and the first had none.
 cat > before.iyi <<'IYI'
 @[Unsafe("the program keeps an 8 MiB block from Pointer#malloc live as an address, so its second mark asks for every helper")]
 class Held
@@ -299,8 +299,8 @@ Held.block = Pointer(UInt8).malloc(8388608_u64).address
 IyiMark.collect
 IyiMark.collect
 raise "before: the live block was lost" if Held.block == 0_u64
-raise "SETUP: before: the second mark asked for #{IyiMark.mark_helpers.to_i64} helpers, not seven" if IyiMark.mark_helpers != 7_u64
-puts "before: a mark asked for seven helpers, and none was made inside its stop"
+raise "SETUP: before: the second mark asked for no helper" if IyiMark.mark_helpers == 0_u64
+puts "before: a mark asked for #{IyiMark.mark_helpers.to_i64} helpers, and none was made inside its stop"
 IYI
 # $1 the copy's directory, $2 an awk program that breaks it first.
 before_copy() {
@@ -322,22 +322,27 @@ before_copy() {
     cat "$1/build.log"; exit 1
   fi
 }
-step "a mark's helpers are there before its stop"
-before_copy before-copy '{ print }'
-timeout -k 5 60 ./before-copy/before > before.txt 2>&1
-code=$?
-if [ "$code" -ne 0 ] || ! grep -q '^before: a mark asked for seven' before.txt; then
-  echo "  the counted copy did not hold (exit $code):"; tail -3 before.txt; exit 1
+if [ "$CORES" -gt 1 ]; then
+  step "a mark's helpers are there before its stop"
+  before_copy before-copy '{ print }'
+  timeout -k 5 60 ./before-copy/before > before.txt 2>&1
+  code=$?
+  if [ "$code" -ne 0 ] || ! grep -q '^before: a mark asked for' before.txt; then
+    echo "  the counted copy did not hold (exit $code):"; tail -3 before.txt; exit 1
+  fi
+  sed 's/^/  /' before.txt
+  step "failure proof: helpers made inside the stop are refused"
+  before_copy before-inside '/^          start_helpers\(mark_helpers\)$/ { gone++; next } { print } END { if (gone != 1) exit 3 }'
+  timeout -k 5 60 ./before-inside/before > before-inside.txt 2>&1
+  code=$?
+  if [ "$code" -ne 1 ] || ! grep -q 'made inside the stop' before-inside.txt; then
+    echo "the check did not fire (exit $code, wanted 1):"; tail -3 before-inside.txt; exit 1
+  fi
+  printf '  exits %s at "%s"\n' "$code" "$(grep -m1 'made inside the stop' before-inside.txt)"
+else
+  step "a mark's helpers are there before its stop"
+  echo "  one core here: a mark asks no helper, so none is made and nothing is proved"
 fi
-sed 's/^/  /' before.txt
-step "failure proof: helpers made inside the stop are refused"
-before_copy before-inside '/^          start_helpers\(mark_helpers\)$/ { gone++; next } { print } END { if (gone != 1) exit 3 }'
-timeout -k 5 60 ./before-inside/before > before-inside.txt 2>&1
-code=$?
-if [ "$code" -ne 1 ] || ! grep -q 'made inside the stop' before-inside.txt; then
-  echo "the check did not fire (exit $code, wanted 1):"; tail -3 before-inside.txt; exit 1
-fi
-printf '  exits %s at "%s"\n' "$code" "$(grep -m1 'made inside the stop' before-inside.txt)"
 
 echo "workdir $WORK"
 echo "parallel mark: every step held"

@@ -791,6 +791,7 @@ pub class CallMatch
             return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, splat_restriction, element) if answer.error
             answered = answer.type
             exact = false unless answered.nil? || CallMatch.covers?(element, answered)
+            narrowed = true unless answered.nil? || answered.as(Type) == element
             answered = CallMatch.free_cast(splat_restriction.as(ASTNode), signature, i, match_free, bound) if answered.nil?
             return MatchAttempt.none if answered.nil?
             matched << answered
@@ -878,6 +879,7 @@ pub class CallMatch
               return MatchAttempt.none if restricted.nil?
               value = restricted.as(Type)
               exact = false unless cast_taken || CallMatch.covers?(named_arg.type, value)
+              narrowed = true unless cast_taken || match_free.empty? || value == named_arg.type
             end
           end
           found_unmatched = true
@@ -939,6 +941,7 @@ pub class CallMatch
           value = restricted.as(Type)
         end
         exact = false unless cast_taken || CallMatch.covers?(named_arg.type, value)
+        narrowed = true unless cast_taken || match_free.empty? || value == named_arg.type
         named_matched << NamedArgumentType.new(named_arg.name, value)
         named_i += 1
       end

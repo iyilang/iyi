@@ -362,3 +362,52 @@ def fitted(*x) : String
 end
 
 puts fitted({1, 2}), fitted({1_i64, 2}), fitted('c')
+
+# A splat's variable is what a value held as a trait is beside the class of the union it is taken as.
+trait Stray
+end
+
+class Paw
+end
+
+class Toe < Paw
+end
+
+impl Stray for Paw
+end
+
+def paws(*x : V | Toe) : String forall V
+  "#{typeof(x)} #{V}"
+end
+
+puts paws(Toe.new.as(Stray)), paws(Toe.new), paws('c'), paws(1)
+
+def paw(*, x : V | Toe) : String forall V
+  "#{typeof(x)} #{V}"
+end
+
+def pads(**x : V | Toe) : String forall V
+  "#{typeof(x)} #{V}"
+end
+
+puts paw(x: Toe.new.as(Stray)), paw(x: 'c'), pads(x: Toe.new.as(Stray)), pads(x: 1)
+
+module Barn
+end
+
+class Ox
+  include Barn
+end
+
+class Mule
+  include Barn
+end
+
+impl Stray for Mule
+end
+
+def barn(*x : Union(Stray, Barn, V)) : String forall V
+  "#{typeof(x)} #{V}"
+end
+
+puts barn(Ox.new.as(Barn))

@@ -488,7 +488,7 @@ pub class ReachProof
   # Whether *claim* is a class variable written after its initializer: what it holds may be Share, and the cell is not.
   private def written_cell?(claim : ReachState) : Bool
     return false if claim.declarer.nil?
-    !@reach.written(claim.key).nil?
+    @reach.assigned_cell?(claim.key)
   end
 
   # --- types --------------------------------------------------------------

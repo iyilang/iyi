@@ -3323,6 +3323,9 @@
   the `else`, and so for every pair outside `Int32`, `Int64`, `UInt8`,
   `UInt16`, `UInt64` and `Float64`. The error names the module that has the
   comparison, `std/int` or `std/float`.
+- **The self-hosted compiler starts a `@[ThreadLocal]` class variable on
+  every thread.** `@@limit : Int32 = "12345".size` was worked out on the first
+  thread alone, and any other thread read 0. The hosted compiler still does so.
 
 - **`a[0]?` of an array of an alias that names itself builds again.** With
   `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method

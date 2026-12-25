@@ -1359,7 +1359,20 @@ pub def codegen_var(low : Lowerer, node : Var) : Nil
     low.last = nil
     return
   end
+  if widening_read?(read_type.as(Type), v.type)
+    held = v.already_loaded ? v.pointer : to_lhs(low, v.pointer, v.type)
+    low.last = upcast(low, held, v.type, read_type.as(Type))
+    return
+  end
   low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)
+end
+
+# Hosted iyi_widening_read?: the slot is narrower than the read, as where a `defer` reads a variable whose name a block's own
+# assignment has (hosted gives the cleanup every type assigned to the name, `[{1, 2}].each { |(a, v)| }` included).
+private def widening_read?(read : Type, slot : Type) : Bool
+  return false if read == slot || slot.is_a?(UnionType) || slot.is_a?(VirtualType) || slot.is_a?(VirtualMetaclassType)
+  return false unless read.is_a?(UnionType) || read.is_a?(VirtualType) || read.is_a?(VirtualMetaclassType)
+  slot.implements?(read)
 end
 
 # The hosted `codegen_assign` for a class variable target with a type (codegen.cr:1543-1556): the value is evaluated

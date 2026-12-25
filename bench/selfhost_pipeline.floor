@@ -1661,6 +1661,9 @@ bench/fixtures/lowprim_ptr_bool.iyi@windows-x86_64 run-equal
 bench/fixtures/lowprim_ptr_diff.iyi run-equal
 bench/fixtures/lowprim_ptr_diff.iyi@linux-x86_64 run-equal
 bench/fixtures/lowprim_ptr_diff.iyi@windows-x86_64 run-equal
+bench/fixtures/lowprim_ptr_forget.iyi run-equal
+bench/fixtures/lowprim_ptr_forget.iyi@linux-x86_64 run-equal
+bench/fixtures/lowprim_ptr_forget.iyi@windows-x86_64 run-equal
 bench/fixtures/lowprim_ptr_norecv.iyi run-equal
 bench/fixtures/lowprim_ptr_norecv.iyi@linux-x86_64 run-equal
 bench/fixtures/lowprim_ptr_norecv.iyi@windows-x86_64 run-equal

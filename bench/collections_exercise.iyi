@@ -18,9 +18,14 @@
 # empty receiver, negative and out-of-range ends, endless and beginless
 # ranges - and a table's equality, which is its pairs in any order.
 #
+# The last section is what an array and a table keep alive, which is what
+# they hold and nothing they have handed out (#439).
+#
 # The panics belong to the driver, because a panicking program has no next
 # line to assert on.
 module main
+
+import std/gc::{GC}
 
 def assert_true(condition : Bool, msg : String) : Nil
   raise "assert failed: #{msg}" unless condition
@@ -912,5 +917,81 @@ seen_sizes = [0]
 (0...20).each { |_| seen_sizes << seen_sizes.size }
 assert_int(seen_sizes[19], 19, "array: the size read after each push")
 assert_int(seen_sizes.sum, 210, "array: every size read after each push")
+
+# What was taken out is let go of. The collector scans a buffer whole, and a
+# removal left the element where it was, so an array or a table that had
+# handed everything out kept all of it alive: 100 texts of a megabyte each
+# behind an empty one. Here each container is made of eight texts, which a
+# table holds without growing, takes them out, and is still held when the
+# collection looks: under four texts' worth is let pass, for what a
+# conservative scan finds on the stack.
+TEXTS     =      8
+TEXT_SIZE = 262000
+
+def text(number : Int32) : String
+  number.to_s + "x" * TEXT_SIZE
+end
+
+def texts : Array(String)
+  Array(String).new(TEXTS) { |i| text(i) }
+end
+
+def texts_by_number : Hash(Int32, String)
+  table = {} of Int32 => String
+  TEXTS.times { |i| table[i] = text(i) }
+  table
+end
+
+@[NoInline]
+def bytes_alive : Int32
+  GC.collect
+  GC.stats.bytes_kept_by_last_sweep.to_i32
+end
+
+@[NoInline]
+def lets_go(what : String, left : Int32, &emptied : -> C) : Nil forall C
+  before = bytes_alive
+  container = emptied.call
+  kept = (bytes_alive - before) // TEXT_SIZE
+  assert_int(container.size, left, "#{what}: what is left")
+  assert_true(kept < left + 4, "#{what} lets go of what it took out (#{kept} of #{TEXTS} texts alive)")
+end
+
+lets_go("array: pop", 0) { a = texts; while a.pop?; end; a }
+lets_go("array: shift", 1) { a = texts; (TEXTS - 1).times { a.shift }; a }
+lets_go("array: a cut end", 1) { texts.truncate(0, 1) }
+lets_go("array: a cut front", 1) { texts.truncate(TEXTS - 1, 1) }
+lets_go("array: a span set to one value", 1) { a = texts; a[0, TEXTS] = "y"; a }
+lets_go("array: delete", 1) { a = Array(String).new(TEXTS) { |i| i == 0 ? "y" : text(0) }; a.delete(text(0)); a }
+lets_go("hash: delete", 0) { h = texts_by_number; TEXTS.times { |i| h.delete(i) }; h }
+lets_go("hash: shift", 0) { h = texts_by_number; while h.shift?; end; h }
+lets_go("hash: reject_in_place", 1) { texts_by_number.reject_in_place { |key, _| key > 0 } }
+lets_go("hash: a deleted key", 0) { h = {} of String => Int32; TEXTS.times { |i| h[text(i)] = i }; TEXTS.times { |i| h.delete(text(i)) }; h }
+lets_go("set: delete", 0) { set = Set(String).new; TEXTS.times { |i| set.add(text(i)) }; TEXTS.times { |i| set.delete(text(i)) }; set }
+
+# And what is left is whole: the neighbours of what was taken out, and what
+# went in after it.
+left = ["a", "b", "c", "d", "e"]
+left.pop
+left.shift
+left << "f"
+left.truncate(1, 2)
+assert_str(left.join, "cd", "array: the neighbours of what was taken out")
+left << "g"
+assert_str(left.join, "cdg", "array: and what went in after it")
+some = {"a" => "1", "b" => "2", "c" => "3"}
+some.delete("b")
+some["d"] = "4"
+assert_str(some.to_s, %({"a" => "1", "c" => "3", "d" => "4"}), "hash: the neighbours of what was taken out")
+assert_str(some.dup.to_s, some.to_s, "hash: a copy has what is left")
+
+# A slot taken out is zero, so an element the block took out itself is not
+# read there again.
+pairs = [{"a", 1}, {"b", 2}, {"c", 3}]
+most = pairs.max_by { |pair| pairs.pop if pair[1] == 3; pair[1] }
+assert_int(most[1], 3, "array: max_by keeps the element its block took out")
+pairs = [{"c", 3}, {"b", 2}, {"a", 1}]
+least = pairs.min_by { |pair| pairs.pop if pair[1] == 1; pair[1] }
+assert_int(least[1], 1, "array: min_by keeps the element its block took out")
 
 puts "all collection checks passed"

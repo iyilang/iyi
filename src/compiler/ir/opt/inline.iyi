@@ -209,7 +209,7 @@ def inline_cost(fn : Function) : Int32
     else
       cfg.block(k).insts.each do |inst|
         if inst.op == Op::Call
-          cost = cost + (seldom_call?(inst) ? 2 : 10) # inline-seldom-cost
+          cost = cost + (seldom_call?(inst) ? 2 : one_instruction?(inst) ? 1 : 10) # inline-seldom-cost
         elsif inst.op == Op::Alloca || inst.op == Op::Phi
           # Free in the cost model.
         elsif inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
@@ -236,6 +236,14 @@ def seldom_call?(inst : Inst) : Bool
   else
     false
   end
+end
+
+# Inline assembly of one instruction with nothing but its result: the address a thread-local word is read at.
+def one_instruction?(inst : Inst) : Bool
+  callee = inst.args[0]
+  return false unless callee.is_a?(Inst) && callee.as(Inst).aux.is_a?(AsmAux)
+  assembly = callee.as(Inst).aux.as(AsmAux)
+  !assembly.side_effects && !assembly.template.includes?("\n") && !assembly.template.includes?(";")
 end
 
 def top_level?(fn : Function) : Bool

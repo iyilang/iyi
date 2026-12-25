@@ -383,6 +383,8 @@ fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
 fixture_check inline settled_argument changed
 fixture_check inline settled_argument_keep keep
+fixture_check inline assembly_cost
+fixture_check inline assembly_cost_keep keep
 fixture_check inline seldom_cost_keep keep
 fixture_check inline cold_site changed
 for name in straight_site_midsize_keep loop_site_large_keep; do fixture_check inline "$name" keep; done
@@ -2538,11 +2540,16 @@ prove_mutation 'S6P3: count earlier dispatch starts' src/compiler/ir/opt/inline.
   '        return true if length + 1 > 5 # mutation S6P3: earlier chain starts also count' \
   -- generated_mutation_check S6P3 inline dispatch5 || fail 'S6P3 was not caught'
 mutation_result S6P3
-prove_mutation 'IN1: every call costs as much as one of the write barrier' src/compiler/ir/opt/inline.iyi \
-  '          cost = cost + (seldom_call?(inst) ? 2 : 10) # inline-seldom-cost' \
+prove_mutation 'IN3: every call costs as much as one of the write barrier' src/compiler/ir/opt/inline.iyi \
+  '          cost = cost + (seldom_call?(inst) ? 2 : one_instruction?(inst) ? 1 : 10) # inline-seldom-cost' \
   '          cost = cost + 2 # inline-seldom-cost' \
-  -- mutation_check IN1 inline seldom_cost_keep || fail 'IN1 was not caught'
-mutation_result IN1
+  -- mutation_check IN3 inline seldom_cost_keep || fail 'IN3 was not caught'
+mutation_result IN3
+prove_mutation 'IN4: all assembly costs as much as one instruction' src/compiler/ir/opt/inline.iyi \
+  '  !assembly.side_effects && !assembly.template.includes?("\n") && !assembly.template.includes?(";")' \
+  '  true' \
+  -- mutation_check IN4 inline assembly_cost_keep || fail 'IN4 was not caught'
+mutation_result IN4
 prove_mutation 'R1S: a function is charged its net size change' src/compiler/ir/opt/pipeline.iyi \
   '            inline_budget.settle(start_used, start_size, fn)' \
   '            nil' \

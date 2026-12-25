@@ -1,0 +1,148 @@
+module compiler/ir/opt/rejoin
+
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block}
+import compiler/ir/function::{Function, Global}
+import compiler/ir/numbering::{ValueInts}
+import compiler/ir/rows::{refill}
+import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
+import compiler/ir/opt/effects::{opaque?, writes_memory?}
+import compiler/ir/opt/edit::{new_inst}
+
+# What all ways but one into a block have read already is read on that one alone.
+#
+#   if @@table is null          t = @@table; if t is null
+#     @@table = make      =>      @@table = made
+#   end                         end
+#   use @@table                 use (t or made)
+#
+# A global set up where it is first asked for is tested and then read, and what sets it up runs once. No way reads more than it did: a way
+# that has not read or written the place since the last write to memory reads it at its end, when it leads nowhere else.
+class Rejoin
+  MOST_WAYS = 4
+  # How far back a way is looked at, in blocks each entered from one other and in instructions.
+  MOST_BLOCKS       =  4
+  MOST_INSTRUCTIONS = 40
+
+  def initialize(@fn : Function)
+    @cfg = KeptTables.cfg(@fn)
+    @dom = KeptTables.dom(@fn)
+    @instead = Hash(Value, Value).new
+    @homes = nil.as(ValueInts?)
+  end
+
+  def run : Bool
+    @fn.blocks.each_with_index { |block, b| join(block, b) if @cfg.reachable?(b) && @cfg.preds(b).size > 1 && @cfg.preds(b).size <= MOST_WAYS }
+    return false if @instead.empty?
+    @fn.blocks.each do |block|
+      refill(block.insts, block.insts.reject { |inst| @instead.has_key?(inst) })
+      block.insts.each do |inst|
+        k = 0
+        while k < inst.args.size
+          value = inst.args[k]
+          while known = @instead[value]?
+            value = known
+          end
+          inst.args[k] = value
+          k = k + 1
+        end
+      end
+    end
+    true
+  end
+
+  def join(block : Block, b : Int32) : Nil
+    phis = [] of Inst
+    block.insts.each do |inst|
+      break if writes_memory?(inst) || opaque?(inst) # rejoin-written-here
+      next unless inst.op == Op::Load && place?(inst.args[0], b)
+      phi = joined(inst, block, b)
+      next if phi.nil?
+      phis << phi
+      @instead[inst] = phi
+    end
+    phis.each { |phi| block.insts.insert(0, phi) }
+  end
+
+  # A global, or a field of an object, that is known at the end of every way into the block. The flag that says the collector marks is
+  # read each time it is asked for (effects.iyi, marking_flag_load?), and only through its own name or as a whole pointer.
+  def place?(pointer : Value, b : Int32) : Bool
+    return true if pointer.is_a?(Global)
+    return false unless pointer.is_a?(Inst) && pointer.as(Inst).op == Op::Gep && pointer.as(Inst).args.size > 2
+    known = true
+    @cfg.preds(b).each { |from| known = false unless made_ahead?(pointer.as(Inst), from) } # rejoin-place-known
+    known
+  end
+
+  def made_ahead?(inst : Inst, from : Int32) : Bool
+    homes = @homes
+    if homes.nil?
+      homes = ValueInts.new
+      @fn.blocks.each_with_index { |block, b| block.insts.each { |each_inst| homes[each_inst] = b } }
+      @homes = homes
+    end
+    home = homes[inst]
+    home >= 0 && @dom.dominates?(home, from)
+  end
+
+  def joined(load : Inst, block : Block, b : Int32) : Inst?
+    ways = [] of Int32
+    @cfg.preds(b).each { |from| ways << from }
+    missing = -1
+    values = [] of Value
+    ways.each_with_index do |from, k|
+      return nil if ways.index(from) != k
+      value = read_already(load, from, b)
+      if value.nil?
+        return nil if missing >= 0                                                         # rejoin-one-way
+        return nil if @cfg.block(from).terminator.op != Op::Br || @dom.dominates?(b, from) # rejoin-leads-here-alone
+        missing = k
+        value = load
+      end
+      return nil if value == load && missing != k
+      values << value.as(Value)
+    end
+    if missing >= 0
+      again = Inst.new(Op::Load, load.type, load.args.dup, load.aux_int, load.aux, nil, nil, "")
+      again.loc = load.loc
+      way = @cfg.block(ways[missing]).insts
+      way.insert(way.size - 1, again)
+      values[missing] = again
+    end
+    new_inst(Op::Phi, load.type, values, 0_i64, nil, ways.map { |from| @cfg.block(from) })
+  end
+
+  # What the place holds at the end of a block, when that block or the only one ahead of it has read or written it and nothing has been
+  # written since.
+  def read_already(load : Inst, from : Int32, b : Int32) : Value?
+    seen = 0
+    blocks = 0
+    at = from
+    while blocks < MOST_BLOCKS && at != b
+      insts = @cfg.block(at).insts
+      k = insts.size - 2
+      while k >= 0 && seen < MOST_INSTRUCTIONS
+        inst = insts[k]
+        return inst if inst.op == Op::Load && inst.args[0] == load.args[0] && inst.type == load.type && !opaque?(inst)
+        if inst.op == Op::Store && inst.args[1] == load.args[0] && inst.args[0].type == load.type && !opaque?(inst)
+          return inst.args[0]
+        end
+        return nil if writes_memory?(inst) || opaque?(inst) # rejoin-written-since
+        seen = seen + 1
+        k = k - 1
+      end
+      return nil if k >= 0 || @cfg.preds(at).size != 1
+      at = @cfg.preds(at)[0]
+      blocks = blocks + 1
+    end
+    nil
+  end
+end
+
+pub def run_rejoin(fn : Function) : Bool
+  return false if fn.declaration? || fn.blocks.size < 3
+  return false unless Rejoin.new(fn).run
+  fn.relink
+  KeptTables.forget
+  true
+end

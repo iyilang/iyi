@@ -21,6 +21,7 @@ import compiler/ir/opt/pack::{run_pack}
 import compiler/ir/opt/sink::{run_sink}
 import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/idiom::{run_idiom}
+import compiler/ir/opt/rejoin::{run_rejoin}
 import compiler/ir/opt/entry::{run_entry}
 import compiler/ir/opt/layout::{run_layout}
 import compiler/ir/opt/thread::{run_thread}
@@ -49,6 +50,7 @@ pub enum PassId
   Switch
   StackShare
   Idiom
+  Rejoin
   Entry
   Thread
   Divide
@@ -96,6 +98,7 @@ pub def pass_name(id : PassId) : String
   when PassId::Switch       then "switch"
   when PassId::StackShare   then "stack-share"
   when PassId::Idiom        then "idiom"
+  when PassId::Rejoin       then "rejoin"
   when PassId::Entry        then "entry"
   when PassId::Thread       then "thread"
   when PassId::Divide       then "divide"
@@ -128,6 +131,7 @@ pub def pass_named(name : String) : PassId?
   when "switch"        then PassId::Switch
   when "stack-share"   then PassId::StackShare
   when "idiom"         then PassId::Idiom
+  when "rejoin"        then PassId::Rejoin
   when "entry"         then PassId::Entry
   when "thread"        then PassId::Thread
   when "divide"        then PassId::Divide
@@ -149,7 +153,7 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
             PassId::DeadFn, # over half of the functions were taken in where they were called: nothing behind this need look at them
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
-            PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom,
+            PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom, PassId::Rejoin,
             PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify, PassId::Bounds,
             PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Layout, PassId::StackShare, PassId::DeadFn]
   end
@@ -181,6 +185,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Switch       then run_switch(mod, fn)
   when PassId::StackShare   then run_stack_share(mod, fn)
   when PassId::Idiom        then run_idiom(mod, fn)
+  when PassId::Rejoin       then run_rejoin(fn)
   when PassId::Entry        then run_entry(mod, fn)
   when PassId::Thread       then run_thread(mod, fn)
   when PassId::Divide       then run_divide(mod, fn)

@@ -4,6 +4,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, NodeMap}
 import compiler/semantic/top_level::{SemanticProgram, Type}
 import compiler/types/merge::{TypeMerge}
+import compiler/types/types::{NestGrowth}
 import compiler/semantic/local_table::{LocalTable}
 
 # The type every read of one mutably closured variable is given while typing (hosted MetaVar#type of a variable that is
@@ -73,6 +74,13 @@ pub class ClosuredHints
   # program is compiled again without it (Compiler#compile).
   @@in_place = true
   @@in_place_used = false
+  # Whether such a body may have led to a constant's type, which every reader of it has; and whether the error this run raised
+  # is one none of them can have led to (Refusal#unsure), which stands.
+  @@unsure_consts = false
+  @@certain = false
+  # What is said of a variable whose union of assignments nests deeper each time it is read (NestGrowth): no list around the
+  # one that found it settles it, and no other run.
+  @@endless : String? = nil
   @@active = ClosuredHints.new
   @@found = ClosuredHints.new
   # The defs (by node) whose typing met a proc literal or a captured block this run, and whether top-level code did:
@@ -157,6 +165,26 @@ pub class ClosuredHints
     @@in_place_used
   end
 
+  def self.unsure_consts? : Bool
+    @@unsure_consts
+  end
+
+  def self.unsure_consts=(value : Bool) : Nil
+    @@unsure_consts = value
+  end
+
+  def self.certain? : Bool
+    @@certain
+  end
+
+  def self.certain=(value : Bool) : Nil
+    @@certain = value
+  end
+
+  def self.endless? : Bool
+    !@@endless.nil?
+  end
+
   # The body of `def_node` (nil: the top-level code *root*), typed now, met a closure, and its analysis finds reads this run
   # did not type with the union: they join the hints this run types with, and the body is to be typed again.
   def self.adopt_in_place(def_node : Def?, self_type : Type?, root : ASTNode) : Bool
@@ -192,6 +220,9 @@ pub class ClosuredHints
     @@retries = false
     @@in_place = true
     @@in_place_used = false
+    @@unsure_consts = false
+    @@certain = false
+    @@endless = nil
     @@analysis = nil
     @@active = ClosuredHints.new
     @@found = ClosuredHints.new
@@ -448,6 +479,23 @@ pub class ClosuredHints
       i += 1
     end
     false
+  end
+
+  # Tells *growth* what a pass left of the variables it read before they widened. The answer is NestGrowth#endless.
+  def note_growth(mark : Int32, growth : NestGrowth) : String?
+    return @@endless if @@endless
+    seen = Set(UInt64).new
+    i = mark
+    while i < @read_log.size
+      meta, version = @read_log[i]
+      i += 1
+      next if version == meta.version || seen.includes?(meta.object_id)
+      seen.add(meta.object_id)
+      if merged = meta.merged
+        growth.note(meta.object_id.to_s, merged, merged)
+      end
+    end
+    @@endless = growth.endless
   end
 
   def reads_since(mark : Int32) : Array(Tuple(ClosuredMeta, Int32))

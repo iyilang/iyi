@@ -35,9 +35,14 @@ pub class CollectorGrowth
   FIRST_BUDGET = 100663296_u64
 
   # The heap (what the last mark kept and what was allocated since) at the end of the lowering from which a compile is
-  # paced under CEILING. The compiler's own source comes to more; a web application to 0.6 GB, and it is not to pay for
-  # the memory of a compile many times its size.
-  LARGE_HEAP = 2147483648_u64
+  # paced under CEILING. The compiler's own source comes to 2.1 GB at the least, when a collection has just ended there; a web
+  # application to 0.6 GB, and it is not to pay for the memory of a compile many times its size.
+  LARGE_HEAP = 1610612736_u64
+
+  # The live set from which a compile is paced under CEILING while its program is typed and lowered, when its heap is not known
+  # yet. Whether the collection that finds the compiler's own typed program and half its IR alive, 2.1 GB, ends in the lowering
+  # or just after it depends on how busy the machine is, and at a growth of 200 it lets 4.2 GB more be allocated.
+  LARGE_LIVE = 1073741824_u64
 
   # The heap at the start of the lowering from which a compile lowers the whole program before it makes native code. Beside
   # the lowering that code is made while the typed program lives, which costs iyi-web's hello 60 MB at a heap of 0.6 GB; the
@@ -47,8 +52,9 @@ pub class CollectorGrowth
   # What the heap of a compile over LARGE_HEAP may come to, in bytes: a collection's budget is a third of the room the live
   # set leaves under it, since the resident heap passes the live set and the budget by the warm arenas and the chunks not
   # yet swept. The compiler's own source, built with --release, keeps 0.8 to 1.3 GB live from its lowering on; the peak
-  # was 7.2 GB at a flat growth of 200, 4.4 at 100 and 3.2 at 50, each step paid in the marker's work.
-  CEILING = 5368709120_u64
+  # was 7.2 GB at a flat growth of 200, 4.4 at 100 and 3.2 at 50, each step paid in the marker's work. Without --release it
+  # peaked between 5.4 and 5.7 GB in 14 runs and at 8.8 in the worst seen, and at 4.4 to 4.5 in 6 with this ceiling.
+  CEILING = 4294967296_u64
 
   # What a compile may allocate between two collections once its program is lowered: a percentage of what the last one kept,
   # and this much at the least. hello and samples/iyi/collections.iyi built with --release peak at 175 and 193 MB with it,
@@ -103,11 +109,11 @@ pub class CollectorGrowth
     wanted > PACED_LEAST ? wanted : PACED_LEAST
   end
 
-  # The growth of a live set: 800 for a small one, 200 for a larger, and for a compile over LARGE_HEAP what the ceiling
-  # leaves it, at least 50 (a collection per half a live set allocated, below which the marking is most of the work).
+  # The growth of a live set: 800 for a small one, 200 for a larger, and for one over LARGE_LIVE or in a compile over
+  # LARGE_HEAP what the ceiling leaves it, at least 50 (a collection per half a live set allocated, below which the marking is most of the work).
   def self.growth_for(live : UInt64, large : Bool) : UInt64
     return 800_u64 if live < SMALL_LIVE
-    return 200_u64 unless large
+    return 200_u64 unless large || live >= LARGE_LIVE
     room = live < CEILING ? CEILING - live : 0_u64
     percent = room * 100_u64 // (live * 3_u64)
     return 50_u64 if percent < 50_u64
@@ -197,17 +203,18 @@ pub def pace_collector(task : Bool = false) : Nil
   {% end %}
 end
 
-# Called where the front end of a compile that optimizes takes up a def to type or to lower. The growth of a small live
-# set (800) was set when the phase began, and a program that grows past SMALL_LIVE within the phase would get eight times
-# its live set as the next budget: its growth and the budget it was given come down to the larger live set's.
+# Called where the front end takes up a def to type or to lower. The growth of a small live set (800) was set when the phase
+# began, and a program that grows past SMALL_LIVE within the phase would get eight times its live set as the next budget: in
+# a compile that optimizes, and in any over LARGE_LIVE, its growth and the budget it was given come down to the larger live
+# set's.
 pub def settle_growth : Nil
-  return if !CollectorGrowth.optimizing? || CollectorGrowth.asked
+  return if CollectorGrowth.asked
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     live = IyiStat.get(IyiStat::LAST_MARKED)
-    return if live < CollectorGrowth::SMALL_LIVE
+    return if live < (CollectorGrowth.optimizing? ? CollectorGrowth::SMALL_LIVE : CollectorGrowth::LARGE_LIVE)
     growth = CollectorGrowth.growth_for(live, CollectorGrowth.large?)
-    return if growth >= IyiMark.growth
-    IyiMark.growth = growth
+    IyiMark.growth = growth if growth < IyiMark.growth
+    # A phase that began since the collection has set the growth, and the budget is the old one's still.
     budget = live // 100_u64 * growth
     IyiStat.set(IyiStat::BUDGET, budget) if budget < IyiStat.get(IyiStat::BUDGET)
   {% end %}

@@ -250,10 +250,13 @@ pub class Compiler
     @late_runs = 1
     @late_first = nil
     result = compile_once(root_filename)
-    while !@refusal.nil? && !@config.keep_going && @closured_runs < CLOSURED_RUNS && @late_runs < LATE_RUNS
+    while !@refusal.nil? && !@config.keep_going && !ClosuredHints.endless? && @closured_runs < CLOSURED_RUNS && @late_runs < LATE_RUNS
       first = @refusal
       retyped = !first.nil? && first.as(String) == "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
-      if ClosuredHints.in_place_used? && !retyped
+      if ClosuredHints.in_place_used? && ClosuredHints.certain? && !retyped && !LateInstances.discovering? && !LateInstances.unsettled?
+        # No body typed on the spot led to what is wrong.
+        break
+      elsif ClosuredHints.in_place_used? && !retyped
         # A body was typed again on the spot, and a typing from source may say something else.
         ClosuredHints.abandon_in_place
         LateInstances.reset
@@ -289,6 +292,7 @@ pub class Compiler
       elsif !ClosuredHints.adopt
         break
       end
+      ClosuredHints.certain = false
       @refusal = nil
       @error_text = nil
       @error_frames = [] of ErrorFrame

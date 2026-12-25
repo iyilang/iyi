@@ -3005,6 +3005,10 @@
 
 ### Fixed
 
+- **The self-hosted compiler's cache no longer grows with every new output
+  name.** Each `-o` kept a record and a lock file for good, 12 KB a name;
+  the 256 outputs built last keep theirs.
+
 - **The self-hosted compiler no longer refuses a `defer` around some calls
   on Windows.** `g.spawn { defer puts "end"; go(n) }`, where `go` raises by
   a cast alone, and a `defer` in a def that calls one whose block is never

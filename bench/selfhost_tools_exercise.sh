@@ -159,7 +159,7 @@ prove_mutation "an unknown command ends as a success" "$COMMAND/front.iyi" \
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a memory fault names no unsafe module" "$COMMAND/execute.iyi" \
-  'TestRunner.death_sentence(ended, compiler.unsafe_modules)' 'TestRunner.death_sentence(ended)' \
+  'TestRunner.death_sentence(ended, unsafe_modules)' 'TestRunner.death_sentence(ended)' \
   -- asks "run fault.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

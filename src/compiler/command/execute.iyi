@@ -458,18 +458,14 @@ pub class CommandExecutor
     handle = lock.as(Std::File::FileIO)
     defer handle.close
     return nil if handle.flock_exclusive.is_a?(Cancelled)
-    StageClock.watch(opts.stats, opts.progress)
-    StageClock.start("Up-to-date check")
-    stale = opts.force ? "--force" : inputs.stale_reason
-    StageClock.finish
-    if stale.nil?
-      check_note(opts, inputs.unchanged_note("built from"))
+    if !opts.force && inputs.stale_reason.nil?
+      StageClock.watch(opts.stats, opts.progress)
       File.touch?(kept, Time.utc.to_unix)
       return execute(opts, kept, false, "", handle)
     end
-    check_note(opts, "building: #{stale}")
     return nil unless inputs.forget
     BuildInputs.current = inputs
+    # As for a build: what the command line's own checks looked at is looked at again while it is written down.
     unsupported(opts)
     compiler = Analysis.compiler(opts, kept, config_path)
     status = compiler.is_a?(String) ? fail(compiler) : build_program(compiler, opts, kept)

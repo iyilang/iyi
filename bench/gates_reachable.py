@@ -96,6 +96,7 @@ TOOLS = {
     "gc_default.py",
     "incremental.py",
     "macro_cost.py",
+    "readme_table.py",
     "resident_probe.py",
     "runtime.py",
     "web_cores.py",

@@ -1388,20 +1388,20 @@ body_prove prove_mutation "a private top-level def is named as a public one" "$M
   '                  "::#{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_private "method $RETURN_PRIVATE_FILE.bodies_private_pick must return Int32 but it is returning String" 'String is not in the declared type' || status=1
 body_prove prove_mutation "an instance method's refusal names it with a dot" "$MAIN_VISITOR" \
-  '                  "#{owner.full_name}##{definition.name}"' \
-  '                  "#{owner.full_name}.#{definition.name}"' -- return_mismatch_mutant_at_expected \
+  '                  "#{shown_name(owner)}##{definition.name}"' \
+  '                  "#{shown_name(owner)}.#{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_mismatch 'method BodiesReturnOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a class method's refusal names it with a hash" "$MAIN_VISITOR" \
-  '                  "#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"' \
-  '                  "#{owner.as(MetaclassType).instance_type.full_name}##{definition.name}"' -- return_mismatch_mutant_at_expected \
+  '                  "#{shown_name(owner.as(MetaclassType).instance_type)}.#{definition.name}"' \
+  '                  "#{shown_name(owner.as(MetaclassType).instance_type)}##{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_value_mismatch 'method BodiesReturnValue.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "two types outside the declared one are named as one" "$MAIN_VISITOR" \
   '#{extra.size == 1 ? "is" : "are"} not in the declared type' \
   '#{"is"} not in the declared type' -- return_mismatch_mutant_at_expected \
   bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
 body_prove prove_mutation "the types outside the declared one are listed with commas" "$MAIN_VISITOR" \
-  'extra.map(&.full_name).join(" and ")' \
-  'extra.map(&.full_name).join(", ")' -- return_mismatch_mutant_at_expected \
+  'extra.map { |member| shown_name(member) }.join(" and ")' \
+  'extra.map { |member| shown_name(member) }.join(", ")' -- return_mismatch_mutant_at_expected \
   bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
 # A call refused for an argument's type, as hosted words it. Hosted prints a type with `to_s`, which drops the `+`
 # of a union's virtual members (types.cr UnionType#to_s_with_options), and names the expected and actual types of an

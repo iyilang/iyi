@@ -5314,15 +5314,10 @@ mutate_compiler_source "a definition met again is looked up without its file's i
 # A global path reads the names the files without a header import: the program's types come first, a file with a header needs
 # the import of its own, and a macro's path needs none; a type's alias is read as the type.
 # An alias in a proc literal's parameter or return type is the type it stands for.
-mutate_compiler_source "a proc literal's parameter type is the alias written" \
+mutate_compiler_source "a proc literal's written type is the alias written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      written = unaliased_proc_type(restriction.as(ASTNode), lookup_under(restriction.as(ASTNode), @scope))' \
-  '      written = lookup_under(restriction.as(ASTNode), @scope)' \
-  -- check_port_fn proc_alias_port
-mutate_compiler_source "a proc literal's return type is the alias written" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return TypeQueries.virtual_type(unaliased_proc_type(rt_node, lookup_under(rt_node, @scope)))' \
-  '      return TypeQueries.virtual_type(lookup_under(rt_node, @scope))' \
+  '    return unaliased_proc_type(written, lookup_under(written, @scope)) unless' \
+  '    return lookup_under(written, @scope) unless' \
   -- check_port_fn proc_alias_port
 # A block's output binds the free variable beside a nil, through the type system (a union's rest is bound as a whole).
 mutate_compiler_source "a captured block's output binds without the type system" \

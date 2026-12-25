@@ -378,6 +378,21 @@ end
     end
   {% end %}
 
+  # The numbers the cross leaves out equal their own kind all the same: an
+  # `==` they do not have is `Object#==`, which answered false, and said so of
+  # `1_u32 == 1_u32` in a program without `import std/int`. `!=` is
+  # `Object#!=`, its negation. What else they do is `std/int`'s and
+  # `std/float`'s to declare.
+  {% for num in %w(Int8 Int16 UInt32 Int128 UInt128 Float32) %}
+    struct {{ num.id }}
+      # Whether the two are the same number. By IEEE's rules for a
+      # `Float32`: NaN equals nothing, and `-0.0_f32 == 0.0_f32`.
+      @[::Primitive(:binary)]
+      def ==(other : {{ num.id }}) : Bool
+      end
+    end
+  {% end %}
+
   {% for int in ints %}
     struct {{ int.id }}
       @[::Primitive(:unchecked_convert)]

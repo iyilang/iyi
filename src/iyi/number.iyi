@@ -200,6 +200,48 @@ struct UInt64
   end
 end
 
+# A hash for the numbers whose arithmetic is `std/int`'s and `std/float`'s, so
+# that they are keys without either: `Object#hash` put each at its type.
+{% for num in %w(Int8 Int16 UInt16) %}
+  struct {{ num.id }}
+    # A hash code for the value: equal values hash alike.
+    @[::Primitive(:unchecked_convert)]
+    def hash : Int32
+    end
+  end
+{% end %}
+
+struct UInt32
+  # A hash code for the value: equal values hash alike.
+  def hash : Int32
+    wide = 0_u64
+    pointerof(wide).as(Pointer(UInt32)).value = self
+    (wide.unsafe_shr(1) ^ (wide & 1_u64)).unsafe_to_i32
+  end
+end
+
+{% for num in %w(Int128 UInt128) %}
+  struct {{ num.id }}
+    # A hash code for the value: equal values hash alike.
+    def hash : Int32
+      value = self
+      halves = pointerof(value).as(Pointer(UInt64))
+      mix = halves.value ^ (halves + 1).value
+      ((mix ^ mix.unsafe_shr(32)) & 2147483647_u64).unsafe_to_i32
+    end
+  end
+{% end %}
+
+struct Float32
+  # A hash code that agrees with `==` for zeros: `0.0_f32` and `-0.0_f32`
+  # hash alike.
+  def hash : Int32
+    bits = 0_u64
+    pointerof(bits).as(Pointer(Float32)).value = self == 0.0_f32 ? 0.0_f32 : self
+    ((bits & 2147483647_u64) ^ bits.unsafe_shr(31)).unsafe_to_i32
+  end
+end
+
 # A 64-bit signed integer, the literal `1_i64`.
 struct Int64
   # The halves mixed, as `UInt64`'s are. Without it an `Int64` hashed to

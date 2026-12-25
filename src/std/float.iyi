@@ -150,7 +150,8 @@ import std/number
     {% end %}
 
     {% for num in %w(Float64 Float32) %}
-      {% for op in %w(== != < <= > >=) %}
+      # `Float32 == Float32` is the prelude's.
+      {% for op in (num == "Float32" ? %w(!= < <= > >=) : %w(== != < <= > >=)) %}
         # Compares the single `{{ op.id }}` *other*, a `{{ num.id }}`, by
         # IEEE's rules: exactly, on the double the single is, and false
         # against NaN except for `!=`. `0.1 == 0.1_f32` is false: the two
@@ -665,13 +666,6 @@ struct ::Float32
   # ```
   def to_s : String
     Std::Float::Float32Text.text(Std::Float::Float32Text.bits_of(self))
-  end
-
-  # A hash code that agrees with `==` for zeros: `0.0_f32` and
-  # `-0.0_f32` hash alike.
-  def hash : Int32
-    bits = Std::Float::Float32Text.bits_of(self == 0.0_f32 ? 0.0_f32 : self)
-    (bits & 2147483647_u32).to_i32 ^ (bits.unsafe_shr(31)).to_i32
   end
 end
 

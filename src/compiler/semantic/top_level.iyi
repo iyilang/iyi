@@ -1606,6 +1606,7 @@ pub class DeclarationOrder
   def self.yields?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
     finder = DeclarationYieldFinder.new
+    definition.args.each { |arg| arg.accept(finder) }
     definition.body.accept(finder)
     finder.found
   end
@@ -1630,6 +1631,7 @@ pub class DeclarationOrder
     end
     arity = 0 if arity.nil? && definition.macro_yields
     finder = DeclarationYieldArity.new
+    definition.args.each { |arg| arg.accept(finder) }
     definition.body.accept(finder)
     if found = finder.arity
       current = arity

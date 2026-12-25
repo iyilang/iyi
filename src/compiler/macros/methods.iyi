@@ -366,6 +366,7 @@ pub class MacroMethods
   def self.accepts_block?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
     finder = DefYieldFinder.new
+    definition.args.each { |arg| arg.accept(finder) }
     definition.body.accept(finder)
     finder.found
   end

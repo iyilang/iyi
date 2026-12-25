@@ -640,3 +640,117 @@ pub abstract class Transformer
     node
   end
 end
+
+# A transformer of a program as it was written, whose walk is all of hosted's (transformer.cr): the parameters of a def and
+# a macro, the body of a proc literal, and the types, with the expressions a `typeof` in one holds.
+pub abstract class SourceTransformer < Transformer
+  def transform(node : Arg) : ASTNode
+    if default_value = node.default_value
+      node.default_value = default_value.transform(self)
+    end
+    if restriction = node.restriction
+      node.restriction = restriction.transform(self)
+    end
+    node
+  end
+
+  def transform(node : Def) : ASTNode
+    transform_parameters(node.args, node.double_splat, node.block_arg)
+    node.body = node.body.transform(self)
+    if receiver = node.receiver
+      node.receiver = receiver.transform(self)
+    end
+    node
+  end
+
+  def transform(node : Macro) : ASTNode
+    transform_parameters(node.args, node.double_splat, node.block_arg)
+    node.body = node.body.transform(self)
+    node
+  end
+
+  private def transform_parameters(args : Array(Arg), double_splat : Arg?, block_arg : Arg?) : Nil
+    args.each { |arg| arg.transform(self) }
+    double_splat.transform(self) if double_splat
+    block_arg.transform(self) if block_arg
+    nil
+  end
+
+  def transform(node : ProcLiteral) : ASTNode
+    node.def.body = node.def.body.transform(self)
+    node
+  end
+
+  def transform(node : HashLiteral) : ASTNode
+    super
+    if of = node.of
+      node.of = HashLiteral::Entry.new(of.key.transform(self), of.value.transform(self))
+    end
+    node
+  end
+
+  def transform(node : Rescue) : ASTNode
+    super
+    if types = node.types
+      transform_many(types)
+    end
+    node
+  end
+
+  def transform(node : OffsetOf) : ASTNode
+    node.offsetof_type = node.offsetof_type.transform(self)
+    node.offset = node.offset.transform(self)
+    node
+  end
+
+  def transform(node : Alias) : ASTNode
+    node.value = node.value.transform(self)
+    node
+  end
+
+  def transform(node : Include) : ASTNode
+    node.name = node.name.transform(self)
+    node
+  end
+
+  def transform(node : Extend) : ASTNode
+    node.name = node.name.transform(self)
+    node
+  end
+
+  def transform(node : LibDef) : ASTNode
+    node.body = node.body.transform(self)
+    node
+  end
+
+  def transform(node : CStructOrUnionDef) : ASTNode
+    node.body = node.body.transform(self)
+    node
+  end
+
+  def transform(node : Generic) : ASTNode
+    node.name = node.name.transform(self)
+    transform_many(node.type_vars)
+    node
+  end
+
+  def transform(node : Metaclass) : ASTNode
+    node.name = node.name.transform(self)
+    node
+  end
+
+  def transform(node : ProcNotation) : ASTNode
+    if inputs = node.inputs
+      transform_many(inputs)
+    end
+    if output = node.output
+      node.output = output.transform(self)
+    end
+    node
+  end
+
+  def transform(node : Union) : ASTNode
+    transform_many(node.types)
+    node
+  end
+end

@@ -29,7 +29,7 @@ import compiler/native/frame::{lay_out}
 import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
 import compiler/native/emit::{SectionWriter, to_bytes, global_bytes, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
-import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry, entry_of, foreign?}
+import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry, CodeKeeper, EntryRows, entry_of, foreign?}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
 import compiler/native/link/elf_exe::{exe_link_names, exe_page_size}
@@ -297,6 +297,9 @@ class StreamSymbols
   getter names : Array(String)
   # How many of the names every table begins with: the routines no instruction names.
   getter routines : Int32
+  @places : Array(Int32) = [] of Int32
+  @rounds : Array(Int32) = [] of Int32
+  @round : Int32 = 0
 
   def initialize
     @table = Hash(String, Int32).new
@@ -315,6 +318,27 @@ class StreamSymbols
     @table[name] = @names.size
     @names << name
     @names.size - 1
+  end
+
+  # Notes the place of each symbol among *values*, what one function names: the first it stands in.
+  def place(values : Array(Value)) : Nil
+    @round += 1
+    while @places.size < @names.size
+      @places << 0
+      @rounds << 0
+    end
+    values.each_with_index do |value, k|
+      number = @table[value.name]?
+      next if number.nil? || @rounds[number] == @round
+      @rounds[number] = @round
+      @places[number] = k
+    end
+    nil
+  end
+
+  # The place `place` noted of the symbol *number*.
+  def place_of?(number : Int32) : Int32?
+    number < @rounds.size && @rounds[number] == @round ? @places[number] : nil
   end
 
   # Meets every symbol the function's instructions name, and answers whether it takes the address of one as another
@@ -417,14 +441,9 @@ class NativePiece < ParallelPiece
   private def keep(digest : CodeDigest, mf : MFunction, encoded : EncodedFunction) : Nil
     return nil unless digest.holds?
     symbols = @stream.symbols[@worker]
-    places = Hash(Int32, Int32).new
-    digest.symbols.each_with_index do |value, k|
-      if number = symbols.table[value.name]?
-        places[number] = k unless places.has_key?(number)
-      end
-    end
-    entry = entry_of(digest, mf, encoded) do |symbol|
-      symbol >= STREAM_TABLES ? symbol : (symbol < symbols.routines ? -1 - symbol : places[symbol]?)
+    symbols.place(digest.symbols) unless encoded.relocs.empty?
+    entry = entry_of(@stream.rows[@worker], digest, mf, encoded) do |symbol|
+      symbol >= STREAM_TABLES ? symbol : (symbol < symbols.routines ? -1 - symbol : symbols.place_of?(symbol))
     end
     @kept << entry if entry
     nil
@@ -474,6 +493,7 @@ pub class NativeStream < FunctionSink
   getter types : Array(TypeTable)
   getter cache : CodeCache?
   getter digests : Array(CodeDigest)
+  getter rows : Array(EntryRows)
   getter pieces : Array(NativePiece)
 
   def initialize(@feed : ParallelFeed, @module : Module, @desc : TargetDesc, @darwin : Bool, @threads : Int32, @cache : CodeCache? = nil)
@@ -483,6 +503,7 @@ pub class NativeStream < FunctionSink
     triple = @module.target.to_s
     cache = @cache
     @digests = cache ? Array(CodeDigest).new(@threads) { cache.digest(triple) } : [] of CodeDigest
+    @rows = Array(EntryRows).new(@digests.size) { EntryRows.new }
     @whole = false
     @pieces = [] of NativePiece
     @open = [] of Function
@@ -618,12 +639,10 @@ pub class NativeStream < FunctionSink
     " - #{known}/#{@pieces.sum { |piece| piece.functions.size }} functions were reused"
   end
 
-  # Leaves the functions' code for the next build.
-  def keep : Nil
-    if cache = @cache
-      cache.keep(entries)
-    end
-    nil
+  # What leaves the functions' code for the next build, nil without a cache.
+  def keeper : CodeKeeper?
+    cache = @cache
+    cache ? CodeKeeper.new(cache, entries) : nil
   end
 
   # What the functions break of the verifier's rules, for each one checked.

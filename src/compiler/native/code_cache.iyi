@@ -399,10 +399,8 @@ pub class CodeDigest
       @types << 0_u64
     end
     if @types[at] == 0_u64 && @types[at + 1] == 0_u64
-      parts = [] of UInt64
-      whole = type_words(given, parts)
       @type_mix.restart
-      parts.each { |part| @type_mix.word(part) }
+      whole = type_words(given)
       @type_mix.settle
       unless whole
         word(@type_mix.high)
@@ -417,39 +415,67 @@ pub class CodeDigest
   end
 
   # The words of a type and all it is made of; false when a struct in it has no body yet, and the digest is not to be kept.
-  private def type_words(given : IrType, parts : Array(UInt64)) : Bool
+  private def type_words(given : IrType) : Bool
     whole = !given.opaque?
-    parts << (given.kind.value.to_u64 | flag(given.packed).unsafe_shl(8_u64) | flag(given.varargs).unsafe_shl(9_u64) | flag(given.opaque?).unsafe_shl(10_u64) | given.bits.to_u64.unsafe_shl(16_u64))
-    parts << given.address_space.to_u64
-    parts << given.count.unsafe_to_u64
-    name = given.name || ""
-    parts << name.bytesize.to_u64
-    name.each_byte { |byte| parts << byte.to_u64 }
-    parts << given.fields.size.to_u64
-    given.fields.each { |field| whole = false unless type_words(field, parts) }
-    parts << given.params.size.to_u64
-    given.params.each { |param| whole = false unless type_words(param, parts) }
-    [given.element, given.ret].each do |part|
-      if part
-        parts << 1_u64
-        whole = false unless type_words(part, parts)
-      else
-        parts << 0_u64
-      end
-    end
+    @type_mix.word(given.kind.value.to_u64 | flag(given.packed).unsafe_shl(8_u64) | flag(given.varargs).unsafe_shl(9_u64) | flag(given.opaque?).unsafe_shl(10_u64) | given.bits.to_u64.unsafe_shl(16_u64))
+    @type_mix.word(given.address_space.to_u64)
+    @type_mix.word(given.count.unsafe_to_u64)
+    @type_mix.text(given.name || "")
+    @type_mix.word(given.fields.size.to_u64)
+    given.fields.each { |field| whole = false unless type_words(field) }
+    @type_mix.word(given.params.size.to_u64)
+    given.params.each { |param| whole = false unless type_words(param) }
+    whole = false unless part_words(given.element)
+    whole = false unless part_words(given.ret)
     whole
+  end
+
+  private def part_words(part : IrType?) : Bool
+    @type_mix.word(part ? 1_u64 : 0_u64)
+    part ? type_words(part) : true
   end
 end
 
-# One function's code as a pack holds it: *size* bytes of the pack from *offset* on, or of its own row when it is new.
+# One function's code as a pack holds it: *size* bytes from *offset* on, of the pack, or of *row* when it is new, and their check.
 pub class CodeEntry
   getter high : UInt64
   getter low : UInt64
   getter offset : Int32
   getter size : Int32
+  getter check : UInt64
   getter row : Array(UInt8)?
 
-  def initialize(@high : UInt64, @low : UInt64, @offset : Int32, @size : Int32, @row : Array(UInt8)? = nil)
+  def initialize(@high : UInt64, @low : UInt64, @offset : Int32, @size : Int32, @check : UInt64, @row : Array(UInt8)? = nil)
+  end
+end
+
+# Where one thread writes the entries it makes, one after another in rows that hold many: a build with nothing kept makes one
+# for every function of the program.
+pub class EntryRows
+  ROOM = 65536
+
+  @row : Array(UInt8) = [] of UInt8
+  @used : Int32 = 0
+  # What `entry_of` asks of the function at hand.
+  getter numbers : Array(Int32) = [] of Int32
+  getter places : Array(Int32) = [] of Int32
+  @mix : WordMix = WordMix.new
+
+  # An entry of *size* bytes under the digest read last, and where they are to be written.
+  def open(size : Int32) : Pointer(UInt8)
+    if @used + size > @row.size
+      @row = Array(UInt8).unsafe_build(size > ROOM ? size : ROOM)
+      @used = 0
+    end
+    @row.to_unsafe + @used
+  end
+
+  # The entry written where `open` said.
+  def close(digest : CodeDigest, size : Int32) : CodeEntry
+    at = @used
+    @used = at + size
+    CodePack.digest_into(@mix, @row.to_unsafe + at, size)
+    CodeEntry.new(digest.high, digest.low, at, size, @mix.high, @row)
   end
 end
 
@@ -499,15 +525,17 @@ ENTRY_COUNTS = 10
 
 # The entry of a function compiled as *mf* and *code*. *symbol* answers the number a relocation's symbol is kept as; nil when it
 # has none, and the function is not kept.
-pub def entry_of(digest : CodeDigest, mf : MFunction, code : EncodedFunction, & : Int32 -> Int32?) : CodeEntry?
+pub def entry_of(rows : EntryRows, digest : CodeDigest, mf : MFunction, code : EncodedFunction, & : Int32 -> Int32?) : CodeEntry?
   return nil unless code.calls.empty? && mf.eh.nil?
-  numbers = Array(Int32).new(code.relocs.size)
+  numbers = rows.numbers
+  numbers.clear
   code.relocs.each do |reloc|
     number = yield reloc.symbol
     return nil if number.nil?
     numbers << number
   end
-  places = Array(Int32).new(mf.locs.size)
+  places = rows.places
+  places.clear
   mf.locs.each do |loc|
     place = digest.place_of(loc)
     return nil if place < 0
@@ -517,8 +545,7 @@ pub def entry_of(digest : CodeDigest, mf : MFunction, code : EncodedFunction, & 
   offsets = tables.empty? ? 0 : code.block_offsets.size
   size = ENTRY_COUNTS * 4 + code.bytes.size + code.unwind.size + code.relocs.size * 20 + code.rows.size * 8 + places.size * 4 + code.frame_events.size * 20 + offsets * 8
   tables.each { |table| size = size + 12 + table.targets.size * 4 }
-  row = Array(UInt8).unsafe_build(size)
-  to = EntryCursor.new(row.to_unsafe)
+  to = EntryCursor.new(rows.open(size))
   to.int(code.bytes.size)
   to.int(code.unwind.size)
   to.int(code.relocs.size)
@@ -554,7 +581,7 @@ pub def entry_of(digest : CodeDigest, mf : MFunction, code : EncodedFunction, & 
     table.targets.each { |target| to.int(target) }
   end
   code.block_offsets.each { |offset| to.long(offset) } if offsets > 0
-  CodeEntry.new(digest.high, digest.low, 0, size, row)
+  rows.close(digest, size)
 end
 
 # What a pack says of a function: its code, and as much of its MIR as is read once it is encoded.
@@ -610,11 +637,16 @@ pub class CodePack
 
   def self.digest_of(at : Pointer(UInt8), count : Int32) : WordMix
     mix = WordMix.new
+    digest_into(mix, at, count)
+    mix
+  end
+
+  def self.digest_into(mix : WordMix, at : Pointer(UInt8), count : Int32) : Nil
     mix.restart
     mix.word(count.to_u64)
     mix.bytes(at, count)
     mix.settle
-    mix
+    nil
   end
 
   # The entry kept under a digest, or nil.
@@ -630,7 +662,7 @@ pub class CodePack
       if words[0] == high && words[1] == low
         check = CodePack.digest_of(entries + place[4], size)
         return nil unless check.high == words[3] # entry-check
-        return CodeEntry.new(high, low, place[4], size)
+        return CodeEntry.new(high, low, place[4], size, check.high)
       end
       at = (at + 1) & mask
     end
@@ -650,7 +682,7 @@ pub class CodePack
     kept.each do |entry|
       to = base + entries + offset
       if own = entry.row
-        to.copy_from(own.to_unsafe, entry.size)
+        to.copy_from(own.to_unsafe + entry.offset, entry.size)
       elsif from
         to.copy_from(from.entries + entry.offset, entry.size)
       end
@@ -665,7 +697,7 @@ pub class CodePack
       words[1] = entry.low
       place[4] = offset
       place[5] = entry.size
-      words[3] = digest_of(to, entry.size).high
+      words[3] = entry.check
       offset = offset + entry.size
     end
     writer = digest_of(stamp.to_unsafe, stamp.bytesize)
@@ -679,6 +711,17 @@ pub class CodePack
     head[5] = table.high
     head[6] = table.low
     row
+  end
+end
+
+# A pack that is still to be written, which a thread may do while the program is linked.
+@[Share]
+pub class CodeKeeper
+  def initialize(@cache : CodeCache, @entries : Array(CodeEntry))
+  end
+
+  def run : Nil
+    @cache.keep(@entries)
   end
 end
 
@@ -699,7 +742,7 @@ pub class CodeCache
     @pack = CodePack.read(@path, @stamp)
   end
 
-  # What a digest starts from: the target, and every switch of the back end the environment names.
+  # What the digests of a thread start from: the target, and every switch of the back end the environment names.
   def digest(target : String) : CodeDigest
     mix = WordMix.new
     mix.restart

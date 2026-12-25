@@ -63,6 +63,12 @@ def alone(text : String, name : String) : String
   object_bytes(compile_module(mod, mod.target.darwin?), name)
 end
 
+def keep(stream : NativeStream) : Nil
+  keeper = stream.keeper
+  fail("the stream keeps nothing") if keeper.nil?
+  keeper.run
+end
+
 # The object of *text* compiled over the pack at *path*, which it replaces, and how many functions came from there.
 def over(text : String, name : String, path : String, keeps : Bool = true) : {String, Int32}
   mod = load(text, name)
@@ -71,7 +77,7 @@ def over(text : String, name : String, path : String, keeps : Bool = true) : {St
   fail("#{name}: no stream for #{mod.triple}") if stream.nil?
   found = stream.entries.count { |entry| entry.row.nil? }
   made = object_bytes(compile_module(mod, mod.target.darwin?, stream), name)
-  stream.keep if keeps
+  keep(stream) if keeps
   {made, found}
 end
 
@@ -230,7 +236,7 @@ def streamed(base : String, dir : String) : Nil
   first = NativeStream.whole(away, CodeCache.new(pack, "a compiler"))
   fail("no stream") if first.nil?
   compile_module(away, false, first)
-  first.keep
+  keep(first)
   want = object_bytes(compile_module(long_f(text, base), false), base)
   mod = long_f(text, base)
   counter = mod.get_global("counter")

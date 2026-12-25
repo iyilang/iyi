@@ -298,7 +298,7 @@ left_out "the attributes of an intrinsic's arguments" '      value.overload.each
       attribute_lists(value.param_attrs)
 ' '      value.overload.each { |given| type(given) }
 '
-left_out "the fields of a struct" '    given.fields.each { |field| whole = false unless type_words(field, parts) }
+left_out "the fields of a struct" '    given.fields.each { |field| whole = false unless type_words(field) }
 ' ''
 left_out "whether a struct is packed" ' | flag(given.packed).unsafe_shl(8_u64)' ''
 left_out "that a struct had no body yet" '    whole = !given.opaque?
@@ -318,6 +318,10 @@ proof "a function that takes the address of what may yet be defined is taken as 
     entry' '    entry' -- caught_by streamed
 proof "an entry is taken without its check" "$CACHE" '        return nil unless check.high == words[3] # entry-check
 ' '' -- caught_by damage_told
+proof "a function's symbols are placed as the function before had them" "$DRIVER" '    @round += 1
+' '' -- caught_by objects
+proof "an entry is written over the one before" "$CACHE" '    @used = at + size
+' '' -- caught_by objects
 proof "a pack's table is read without its check" "$CACHE" '    return nil unless words[5] == table.high && words[6] == table.low # pack-table-check
 ' '' -- caught_by damage_told
 proof "a pack that is cut off is read" "$CACHE" '    return nil unless text.bytesize.to_u64 == HEADER.to_u64 + slots * SLOT.to_u64 + size # pack-whole

@@ -18,7 +18,7 @@ The variables a macro of the program asks for, and now and then a switch of the 
 
   --library        the programs are built with a copy of the library, and one edit in 6 is made to a file of it
   --other IYI      one turn in 8 another compiler builds the program over the same cache first (--other-path: its library)
-  --cache DIR      the shared cache directory; with --full a file system of its own and of a few megabytes, which is filled
+  --cache DIR      the shared cache directory; with --full a file system of its own, of some forty megabytes, which is filled
                    before one warm build in 4 to where the code finds little room or none: every build succeeds all the same
 Prints the kinds of edits that were compared and how much was reused; the exit status is 1 when that is under half, and for a
 build that differs, which stays in the work directory with its sources.

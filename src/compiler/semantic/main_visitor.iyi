@@ -4561,6 +4561,7 @@ pub class MainVisitor < TypeNodeHost
     value.accept(inner)
     @program.current_imports = saved_imports
     @program.current_import_defs = saved_import_defs
+    keep_locals(value, inner)
     @program.pretyped_initializers[value.object_id] = true
     nil
   end
@@ -4922,6 +4923,7 @@ pub class MainVisitor < TypeNodeHost
             inner.initializer_type_vars = names
           end
           value.accept(inner)
+          keep_locals(value, inner)
         end
         ivar = if type.is_a?(GenericClassInstanceType)
                  type.as(GenericClassInstanceType).lookup_instance_var?(entry.name)
@@ -6147,6 +6149,7 @@ pub class MainVisitor < TypeNodeHost
         was_unsure = @speculation.unsure
         @speculation.unsure = false
         c.value.accept(inner)
+        keep_locals(c.value, inner)
         ClosuredHints.unsure_consts = true if @speculation.unsure
         @speculation.unsure = was_unsure
         inner.check_const_type(c)
@@ -17179,6 +17182,14 @@ pub class MainVisitor < TypeNodeHost
     end
     set_type(node, @program.nil_type)
     false
+  end
+
+  # Keeps what the locals of *body*, an initializer or a fun's body, are stored as, which *inner* typed apart from any def.
+  def keep_locals(body : ASTNode, inner : TypeNodeHost) : Nil
+    typed = inner.as(MainVisitor)
+    @def_var_unions[body] = typed.var_unions unless typed.var_unions.empty?
+    @def_nil_resets[body] = typed.nil_resets unless typed.nil_resets.empty?
+    nil
   end
 
   # The visitor of a fun body: its own locals, sharing the maps lowering reads.

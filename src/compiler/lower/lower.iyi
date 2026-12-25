@@ -302,6 +302,12 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
   body = node.body
   raise "BUG: fun #{name} has no body (hosted visit(FunDef))" if body.nil?
   target = Def.new(node.name, node.args, body.as(ASTNode)).at(node.location)
+  if unions = low.analysed.def_var_unions[body.as(ASTNode)]?
+    low.analysed.def_var_unions[target] = unions
+  end
+  if resets = low.analysed.def_nil_resets[body.as(ASTNode)]?
+    low.analysed.def_nil_resets[target] = resets
+  end
   # Only the record holds the types of a fun's parameters; the closure analysis binds those whose node has one.
   node.args.each_with_index { |arg, i| low.analysed.set_type(arg, rec.arg_types[i]) }
   # A fun is the hosted External: it never checks for preemption, and its location says whether it is the runtime's.

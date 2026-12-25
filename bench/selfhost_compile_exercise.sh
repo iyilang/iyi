@@ -1416,8 +1416,8 @@ free_union_virtual_port() {
 # of a def's yields and the exits of its block are typed by the others, the types a proc's assignments leave a local once all of
 # them are known, a number that meets the type parameter an argument before it bound, and restrictions few programs write
 # (a union written as a generic, an alias of a generic or of itself, a generic module's instance, a lib's typedef); the value
-# of a branch beside one that is a loop, and members read straight off a dispatched call.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches dispatched_tuples"
+# of a branch beside one that is a loop, members read straight off a dispatched call, and the locals of initializers.
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches dispatched_tuples initializer_locals"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -7798,6 +7798,16 @@ mutate_compiler_source "a proc in an instance variable's initializer has a local
   'import compiler/lower/locals::{prepare_initializer}' \
   'import compiler/lower/locals::{preallocate_locals}' \
   -- check_port_fn initializer_closures_port
+mutate_compiler_source "a local of an initializer is stored as the first value it is given" \
+  "$REPO/src/compiler/lower/locals.iyi" \
+  '  low.current_context.var_unions = low.analysed.def_var_unions[value]?' \
+  '  low.current_context.var_unions = nil' \
+  -- check_port_fn typing_port initializer_locals
+mutate_compiler_source "a local an initializer reads where nothing gave it a value is not nil" \
+  "$REPO/src/compiler/lower/locals.iyi" \
+  '  low.current_context.nil_resets = low.analysed.def_nil_resets[value]?' \
+  '  low.current_context.nil_resets = nil' \
+  -- check_port_fn typing_port initializer_locals
 mutate_compiler_source "a dispatched call is worth nothing to what reads it" \
   "$REPO/src/compiler/lower/call.iyi" \
   '      store_aligned(low, inst, temp)

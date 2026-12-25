@@ -135,7 +135,8 @@ pub def fold_peepholes(fn : MFunction) : Nil
         if left == 1_i64 || right == 1_i64
           other = left == 1_i64 ? inst.uses[1] : inst.uses[0]
           inst.opcode = MOp::Mov.value.to_i32
-          inst.uses = [other]
+          inst.uses.clear
+          inst.uses << other
         end
       end
       if inst.opcode == MOp::MovImm.value.to_i32 && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Virtual

@@ -27,6 +27,9 @@ first:
   call void (i32) @work(i32 %kind)
   br label %same
 same:
+  call void (i32) @work(i32 1)
+  br label %done
+done:
   ret i32 1
 }
 ; The block both ways lead to tells them apart.

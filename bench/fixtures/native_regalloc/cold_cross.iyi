@@ -12,7 +12,9 @@ import compiler/native/regalloc_linear::{allocate_linear}
 # that the branch skips, which counts as half a run of the function, so it takes a callee-saved register only where saving
 # that costs one access and not two (aarch64 saves two registers at a time); 3: the call is in a loop every run enters.
 # 4: the call is behind a branch inside a loop that has its test at its end and is entered there; 5: both ways of a branch
-# call, the value is read ahead of the second call, and the first way is said to be hardly ever gone.
+# call, the value is read ahead of the second call, and the first way is said to be hardly ever gone; 6: the
+# call is in a loop that asks at its head whether it goes on, and nothing behind the loop calls: every turn makes it;
+# 7: a branch skips the call and a loop behind it.
 # Prints the callee-saved registers the function saves and whether a value was stored before the call.
 def crossing(amd64 : Bool, shape : Int32) : String
   fn = MFunction.new("cold")
@@ -42,7 +44,27 @@ def crossing(amd64 : Bool, shape : Int32) : String
   call.clobbers = RegList.new(regs.caller_gprs.to_a + regs.caller_fprs.to_a)
   skip = MInst.new(branch)
   skip.target = 2
-  if shape == 4
+  if shape == 7
+    skip.target = 3
+    entry.insts << skip
+    middle.insts << call
+    again = MInst.new(branch)
+    again.target = 2
+    last.insts << again
+    behind = MBlock.new(3, "behind")
+    fn.blocks << behind
+    last = behind
+  elsif shape == 6
+    skip.target = 3
+    middle.insts << skip
+    last.insts << call
+    again = MInst.new(jump)
+    again.target = 1
+    last.insts << again
+    behind = MBlock.new(3, "behind")
+    fn.blocks << behind
+    last = behind
+  elsif shape == 4
     enter = MInst.new(jump)
     enter.target = 3
     entry.insts << enter
@@ -94,7 +116,7 @@ def crossing(amd64 : Bool, shape : Int32) : String
 end
 
 def shapes(amd64 : Bool) : String
-  (0..5).to_a.map { |shape| crossing(amd64, shape) }.join(" ")
+  (0..7).to_a.map { |shape| crossing(amd64, shape) }.join(" ")
 end
 
 puts "aarch64 #{shapes(false)} amd64 #{shapes(true)}"

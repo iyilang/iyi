@@ -1015,7 +1015,7 @@ def block_traps?(isa : Int32, block : MBlock) : Bool
 end
 
 # Hands how seldom a block runs on to the blocks it leads to. Whether that changed one before it.
-def pass_coldness(fn : MFunction, succs : Array(Array(Int32)), b : Int32, calls : Array(Bool), traps : Array(Bool), cold : Array(Int32)) : Bool
+def pass_coldness(fn : MFunction, succs : Array(Array(Int32)), b : Int32, calls : Array(Bool), traps : Array(Bool), turns : Array(Bool), depths : Array(Int32), cold : Array(Int32)) : Bool
   # Two ways out, and the other of either: a block may be named twice.
   ways = succs[b]
   first = ways.empty? ? -1 : ways[0]
@@ -1035,7 +1035,7 @@ def pass_coldness(fn : MFunction, succs : Array(Array(Int32)), b : Int32, calls 
       other = first == s ? second : first
       if traps[s] && !traps[other]
         step = 2
-      elsif calls[s] && !calls[other] && !traps[other]
+      elsif calls[s] && !calls[other] && !traps[other] && (!turns[s] || turns[other]) && !(depths[other] < depths[b] && depths[s] >= depths[b]) # coldness-turns, coldness-goes-on
         step = 2
       elsif s == fn.blocks[b].seldom # coldness-seldom
         step = 2
@@ -1049,12 +1049,13 @@ def pass_coldness(fn : MFunction, succs : Array(Array(Int32)), b : Int32, calls 
   back
 end
 
-# How many times less often than the entry block (in quarters) each block is expected to run, from the branches
-# that guard it: of the two ways out of a conditional branch, the one that ends in a trap runs a sixteenth as often as
-# the other, and so does one that is bound for a call, when the other is not, and one the program says is hardly taken. A
+# How many times less often than the entry block (in quarters) each block is expected to run, from the branches that guard it:
+# of the two ways out of a conditional branch, the one that ends in a trap runs a sixteenth as often as the other, and so
+# does one the program says is hardly taken, and one that is bound for a call when the other is not. That last holds neither
+# where the other leaves the loop, which goes on more often than it ends, nor where the call is ahead of a loop of its own. A
 # block several branches reach is as often run as its most frequent way in, so a loop's back edge adds nothing (the loop
 # depth already weights it).
-pub def block_coldness(fn : MFunction, succs : Array(Array(Int32))) : Array(Int32)
+pub def block_coldness(fn : MFunction, succs : Array(Array(Int32)), depths : Array(Int32)) : Array(Int32)
   n = fn.blocks.size
   far = 1_000_000
   cold = int_row(n, far)
@@ -1067,12 +1068,13 @@ pub def block_coldness(fn : MFunction, succs : Array(Array(Int32))) : Array(Int3
     b = b + 1
   end
   # A way on which a call is made whatever is decided there is as rare as the call: an array's growth asks a few things first.
+  # One that leads into a loop is not: what the loop does on its turns is worth registers, whatever is called ahead of it.
+  turns = bool_row(n)
   b = n - 1
   while b >= 0
-    unless calls[b]
-      ahead = succs[b].select { |s| s > b && s < n && !traps[s] }
-      calls[b] = !ahead.empty? && ahead.all? { |s| calls[s] }
-    end
+    ahead = succs[b].select { |s| s > b && s < n && !traps[s] }
+    calls[b] = !ahead.empty? && ahead.all? { |s| calls[s] } unless calls[b]
+    turns[b] = !ahead.empty? && ahead.all? { |s| turns[s] || depths[s] > depths[b] }
     b = b - 1
   end
   cold[0] = 0 if n > 0
@@ -1082,7 +1084,7 @@ pub def block_coldness(fn : MFunction, succs : Array(Array(Int32))) : Array(Int3
     again = false
     b = 0
     while b < n
-      again = true if cold[b] < far && pass_coldness(fn, succs, b, calls, traps, cold)
+      again = true if cold[b] < far && pass_coldness(fn, succs, b, calls, traps, turns, depths, cold)
       b = b + 1
     end
   end
@@ -1258,7 +1260,7 @@ class LinearScan
     nest = block_loop_nest(@succs)
     @nest = nest
     depths = nest.depth
-    cold = block_coldness(@fn, @succs)
+    cold = block_coldness(@fn, @succs, depths)
     limit = spill_weight_limit
     b = 0
     while b < @fn.blocks.size

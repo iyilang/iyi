@@ -3346,12 +3346,18 @@ require "./file"
             stamp(table, index, head, bits, type_id)
             if clear
               # `chunk_of` for a class of eight-byte steps; the chunk is
-              # whole words, so a word at a time and no tail.
+              # whole words, so two at a time behind the odd one, and no
+              # tail.
               word = head
               stop = head &+ (index.to_u64 &+ 2_u64) &* 8_u64
-              while word < stop
+              if index & 1 != 0
                 write64(word, 0_u64)
                 word = word &+ 8_u64
+              end
+              while word < stop
+                write64(word, 0_u64)
+                write64(word &+ 8_u64, 0_u64)
+                word = word &+ 16_u64
               end
             end
             leave(table)

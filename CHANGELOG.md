@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- **`String#strip`, `to_i?` and the other trimming readers skip decoding when
+  the ends are printable ASCII.** A loop of `strip` and `to_i?` over short
+  lines runs 16% fewer instructions (self-hosted, `--release`, AArch64).
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`

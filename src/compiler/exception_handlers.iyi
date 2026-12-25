@@ -24,7 +24,7 @@ class ExceptionHandlerRefuser < Visitor
   end
 
   def visit(node : ExceptionHandler) : Bool
-    if @refusal.nil?
+    if @refusal.nil? && !node.iyi_defer?
       @location = node.location
       rescues = node.rescues
       else_part = node.else

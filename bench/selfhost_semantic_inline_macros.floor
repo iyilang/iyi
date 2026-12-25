@@ -225,6 +225,7 @@ src/compiler/macros/coverage.iyi 19
 src/compiler/macros/engine.iyi 61
 # the count of a site's runs left the file (-2 declarations): 169 of 170; the one that differs is the bare entry's refusal
 src/compiler/macros/interpreter.iyi 169
+src/compiler/macros/interpreter.iyi@windows 170
 src/compiler/macros/macro_parser.iyi 31
 # file shrank: the file holds 50 declarations and every one agrees; this row was 54 while the file held more
 src/compiler/macros/methods.iyi 51
@@ -453,7 +454,7 @@ src/iyi/number.iyi 50
 src/iyi/object.iyi 28
 src/iyi/prelude.iyi 759
 src/iyi/prelude.iyi@darwin 772
-src/iyi/prelude.iyi@windows 865
+src/iyi/prelude.iyi@windows 867
 src/iyi/primitives.iyi 575
 src/iyi/range.iyi 16
 src/iyi/set.iyi 13

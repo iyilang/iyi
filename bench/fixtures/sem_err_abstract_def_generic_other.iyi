@@ -1,0 +1,12 @@
+# An implementation whose parameter is an instance of a generic, where the abstract def takes a plain type.
+class Crate(T)
+end
+
+abstract class Sink
+  abstract def put(value : Int32)
+end
+
+class Crates < Sink
+  def put(value : Crate(Int32))
+  end
+end

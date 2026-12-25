@@ -1,0 +1,27 @@
+module parts/derives
+
+# Asks its declaration what no declaration answers.
+pub macro asks(declaration)
+  def asked : Int32
+    {{ declaration.nosuch }}
+  end
+end
+
+pub macro refuses(declaration)
+  {% raise "refuses takes no struct" %}
+end
+
+pub macro points(declaration)
+  {% declaration[:name].raise "points at a name" %}
+end
+
+# Asks what a derive may not, in a loop over the fields.
+pub macro counts(declaration)
+  def counted : Int32
+    {% count = 0 %}
+    {% for field in declaration[:fields] %}
+      {% count = field[:type].all_subclasses.size %}
+    {% end %}
+    {{ count }}
+  end
+end

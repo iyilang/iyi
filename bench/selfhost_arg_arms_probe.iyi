@@ -51,7 +51,7 @@ class ArmProbe < Visitor
           names.each { |name| puts "binding=#{name}:#{match.bound[name].full_name}" }
           puts "named=#{match.named_arg_types.map { |arg| arg.type.full_name }.join(",")}"
         end
-        if node.name == "new"
+        if node.name == "new" || (Program.args.size > 4 && Program.args[4] == "owner")
           puts "owner=#{match.owner.full_name}"
         end
       end

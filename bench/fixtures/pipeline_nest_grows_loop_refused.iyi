@@ -1,0 +1,8 @@
+# Each turn of the loop makes the variable's type one level deeper.
+a = 1
+i = 0
+while i < 4
+  a = [a]
+  i += 1
+end
+puts a.inspect

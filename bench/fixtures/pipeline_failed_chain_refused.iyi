@@ -1,0 +1,20 @@
+# A def that does not type, reached through others that each call the one before from a loop typed in two passes, and once
+# more after it: it is typed once, and neither a pass nor a second call types it, or one that failed with it, again.
+def chain0(x)
+  x.nope
+end
+
+{% for i in (1...24) %}
+def chain{{i}}(x)
+  held = nil
+  k = 0
+  while k < 2
+    chain{{i - 1}}(x)
+    held = k
+    k += 1
+  end
+  chain{{i - 1}}(x)
+end
+{% end %}
+
+chain23(1)

@@ -240,14 +240,21 @@ prove_fails() {
     status=1
     return
   fi
-  if [ -n "$limit" ]; then
-    ( ulimit -n "$limit" && exec "$WORK/$dir/program" ) >"$WORK/$dir/out" 2>&1
-  else
-    "$WORK/$dir/program" >"$WORK/$dir/out" 2>&1
-  fi
-  local exit_code=$?
+  # A copy is caught by the first run that fails, in three at most: how many
+  # arenas "empty arenas never spared" maps again hangs on the helpers' pace,
+  # and on a loaded Mac one run stayed within the one arena the step allows.
+  local exit_code=0 run
+  for run in 1 2 3; do
+    if [ -n "$limit" ]; then
+      ( ulimit -n "$limit" && exec "$WORK/$dir/program" ) >"$WORK/$dir/out" 2>&1
+    else
+      "$WORK/$dir/program" >"$WORK/$dir/out" 2>&1
+    fi
+    exit_code=$?
+    [ "$exit_code" -eq 0 ] || break
+  done
   if [ "$exit_code" -eq 0 ]; then
-    echo "  $label: the exercise still passed, so it does not test this"
+    echo "  $label: the exercise still passed in three runs, so it does not test this"
     status=1
     return
   fi

@@ -1040,6 +1040,11 @@ late_narrowing_port() {
   printf 'tagged Marked(Char)\nplain Cell(Char)\nplain Ring\ntagged Round\ntagged Spot\nplain Nil\nmarked Marked(Bool)\ncell\nspot\nmark Marked(Char)\nbare Cell(Char)\nbare Int32\n' > "$WORK/out_cr_late_narrowing.txt"
   prelude_port late_narrowing "$REPO/bench/fixtures/compile_late_narrowing" main.iyi
 }
+# The locals of an instance variable's initializer that a proc in it closes over: hosted's compiler dies on one.
+initializer_closures_port() {
+  printf '5\n0\n0\n11\n12\n22\n24\n5\n8\n9\n0\n0\n11\n22\n5\n0\n0\n11\n12\n22\n24\n5\n8\n9\n0\n0\n11\n22\n' > "$WORK/out_cr_initializer_closures.txt"
+  prelude_port initializer_closures "$REPO/bench/fixtures/compile_initializer_closures" main.iyi
+}
 # An `if` that ends in code the type tests left unreachable ends the flow.
 dead_ends_port() {
   prelude_port dead_ends "$REPO/bench/fixtures/compile_dead_ends" main.iyi
@@ -2136,6 +2141,12 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if initializer_closures_port; then
+  echo "  compile_initializer_closures: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_initializer_closures.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_initializer_closures: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
 if late_narrowing_port; then
   echo "  compile_late_narrowing: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_late_narrowing.txt" | tr '\n' ' '))"
 else
@@ -7779,6 +7790,14 @@ mutate_compiler_source "a branch beside one that is a loop is lowered as if noth
   low.needs_value = wants' \
   '  codegen_node_of_kind(low, node)' \
   -- check_port_fn typing_port loop_branches
+mutate_compiler_source "a proc in an instance variable's initializer has a local of its own for the one it closes over" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '      prepare_initializer(low, init.value)' \
+  '      preallocate_locals(low, init.value, [] of String)' \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  'import compiler/lower/locals::{prepare_initializer}' \
+  'import compiler/lower/locals::{preallocate_locals}' \
+  -- check_port_fn initializer_closures_port
 mutate_compiler_source "a dispatched call is worth nothing to what reads it" \
   "$REPO/src/compiler/lower/call.iyi" \
   '      store_aligned(low, inst, temp)

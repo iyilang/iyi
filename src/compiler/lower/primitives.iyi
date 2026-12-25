@@ -67,7 +67,7 @@ import compiler/types/indirection::{TypeIndirection}
 import compiler/lower/context::{BodyVisit, LowerContext}
 import compiler/lower/fun::{block_ended?}
 import compiler/lower/instance_var::{instance_var_pointer, instance_var_type}
-import compiler/lower/locals::{preallocate_locals}
+import compiler/lower/locals::{prepare_initializer}
 import compiler/lower/const::{symbol_enum_member_value}
 import compiler/semantic/top_level::{symbol_enum_target}
 
@@ -2267,7 +2267,7 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
       low.context = LowerContext.new(cur.fun, cur.fun_type, owner, LowerVars.new)
       low.current_context.definition = cur.definition
       low.current_context.inherit_preempt(cur)
-      preallocate_locals(low, init.value, [] of String)
+      prepare_initializer(low, init.value)
       low.needs_value = true
       low.body_visitor.as(BodyVisit).visit_body(low, init.value)
       value = low.last

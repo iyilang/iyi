@@ -81,12 +81,12 @@ pub class MacroBindings
     if owner.is_a?(ModuleType)
       owner.as(ModuleType).all_instance_vars.each do |name, var|
         initial = initializer_of(owner, name, var)
-        out << ivar_fact(name, var, written_annotations(owner, var, name), initial.value, initial.certain && annotations_certain?(owner, name))
+        out << ivar_fact(name, var, var.type?, written_annotations(owner, var, name), initial.value, initial.certain && annotations_certain?(owner, name))
       end
     elsif owner.is_a?(GenericClassInstanceType)
       owner.as(GenericClassInstanceType).all_instance_vars.each do |name, var|
         initial = initializer_of(owner, name, var)
-        out << ivar_fact(name, var, written_annotations(owner, var, name), initial.value, initial.certain && annotations_certain?(owner, name))
+        out << ivar_fact(name, var, named_type(var.type?), written_annotations(owner, var, name), initial.value, initial.certain && annotations_certain?(owner, name))
       end
     end
     out
@@ -99,8 +99,13 @@ pub class MacroBindings
     nil
   end
 
-  def self.ivar_fact(name : String, var : MetaTypeVar, annotations : Array(Annotation), default_value : ASTNode?, certain : Bool) : MacroInstanceVarFact
-    var_type = var.type?
+  # The type a type parameter names, bound to *type*: what an alias stands for, one that names itself included (hosted
+  # resolve?, interpreter.cr:570).
+  def self.named_type(type : Type?) : Type?
+    type ? type.program.remove_alias(type) : nil
+  end
+
+  def self.ivar_fact(name : String, var : MetaTypeVar, var_type : Type?, annotations : Array(Annotation), default_value : ASTNode?, certain : Bool) : MacroInstanceVarFact
     fact = MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.devirtualize.to_s : nil, annotations, default_value, certain)
     if held = var_type
       fact.type_shape = -> : MacroMemberNode { member_shape(held, true) }
@@ -314,13 +319,13 @@ pub class MacroBindings
           out << binding(own, owner, true) unless free.has_key?(own)
         else
           inst.type_vars.each do |name, type|
-            out << binding(name, type, name == splat_name) unless free.has_key?(name)
+            out << binding(name, named_type(type).as(Type), name == splat_name) unless free.has_key?(name)
           end
         end
       end
     end
     free.each do |name, type|
-      out << binding(name, type, name == splat_name, written.includes?(name))
+      out << binding(name, named_type(type).as(Type), name == splat_name, written.includes?(name))
     end
     out
   end

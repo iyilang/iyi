@@ -101,6 +101,7 @@ src/compiler/ir/opt/pack.iyi verify
 src/compiler/ir/opt/pipeline.iyi verify
 src/compiler/ir/opt/prove.iyi verify
 src/compiler/ir/opt/simplify.iyi verify
+src/compiler/ir/opt/sink.iyi verify
 src/compiler/ir/opt/sroa.iyi verify
 src/compiler/ir/opt/stack_share.iyi verify
 src/compiler/ir/opt/switch.iyi verify

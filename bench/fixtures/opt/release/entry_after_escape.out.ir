@@ -20,7 +20,6 @@ entry:
   %aw = zext i1 %atomic to i64
   %ab = shl i64 %aw, 3
   %bits = or i64 %hb, %ab
-  %unread = add i64 %type_id, 1
   %at = call i64 (i64, i1, i64, i64) @take(i64 %size, i1 %clear, i64 %bits, i64 %type_id)
   %hint = intrinsic llvm.expect.i1(i1 %0, i1 false)
   br i1 %hint, label %header, label %plain
@@ -30,6 +29,7 @@ done:
   %p = inttoptr i64 %at to ptr
   ret ptr %p
 header:
+  %unread = add i64 %type_id, 1
   call void (i64, i64) @write_header(i64 %at, i64 %unread)
   br label %done
 }

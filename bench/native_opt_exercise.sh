@@ -718,7 +718,7 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
 echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
-for pass in bounds pack; do
+for pass in bounds pack sink; do
   for file in "$FIXTURES/$pass/"*.ir; do
     case "$file" in *.out.ir) continue ;; esac
     name=$(basename "$file" .ir)
@@ -786,7 +786,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -3154,6 +3154,16 @@ prove_mutation 'PK5: a vector of two bytes is made' src/compiler/ir/opt/pack.iyi
   '    lanes # pack-fills' \
   -- mutation_check PK5 pack lanes_keep || fail 'PK5 was not caught'
 mutation_result PK5
+prove_mutation 'SK1: a raise tells what was written, not what was compared' src/compiler/ir/opt/sink.iyi \
+  '        next if written || opaque?(inst) # sink-written' \
+  '        next if opaque?(inst) # sink-written' \
+  -- mutation_check SK1 sink raise_keep || fail 'SK1 was not caught'
+mutation_result SK1
+prove_mutation 'SK2: a value is made behind the phi that reads it' src/compiler/ir/opt/sink.iyi \
+  '    return to if @cfg.preds(@to).size == 1 && to.insts[0].op != Op::Phi # sink-ahead-of-phi' \
+  '    return to if @cfg.preds(@to).size == 1 # sink-ahead-of-phi' \
+  -- mutation_check SK2 sink raise || fail 'SK2 was not caught'
+mutation_result SK2
 # The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
 # and the programs print other bytes.
 optimized_mutation_check() {

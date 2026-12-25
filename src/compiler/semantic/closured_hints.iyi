@@ -142,6 +142,12 @@ pub class ClosuredHints
   # time may have read a variable without its hint.
   getter epoch : Int32 = 0
 
+  # The variables *reads*, *assigns* and *pointers* name, a bit for each (LocalTable.name_bit), and how many entries those had
+  # when they were gathered: they only grow.
+  @names : Hash(String, Bool) = Hash(String, Bool).new
+  @name_bits : UInt64 = 0_u64
+  @named : Int32 = 0
+
   def initialize
     @declared = Hash(String, Bool).new
     @reads = Hash(String, String).new
@@ -351,6 +357,27 @@ pub class ClosuredHints
 
   def empty? : Bool
     @reads.empty? && @assigns.empty? && @narrows.empty? && @pointers.empty?
+  end
+
+  # Whether a read or an assignment of a variable of this name is hinted anywhere: most names are none, and need no position key.
+  def names?(name : String) : Bool
+    gather_names if @reads.size + @assigns.size + @pointers.size != @named
+    @name_bits & LocalTable.name_bit(name) != 0_u64 && @names.has_key?(name)
+  end
+
+  private def gather_names : Nil
+    @named = @reads.size + @assigns.size + @pointers.size
+    @reads.each_key { |key| gather_name(key) }
+    @assigns.each_key { |key| gather_name(key) }
+    @pointers.each_key { |key| gather_name(key) }
+  end
+
+  # *key* is `file:line:column:name` (key), with what `cleanup_key` adds.
+  private def gather_name(key : String) : Nil
+    name = key.split(':')[-1].split('~')[0]
+    @names[name] = true
+    @name_bits = @name_bits | LocalTable.name_bit(name)
+    nil
   end
 
   def self.field_key(owner : Type, name : String) : String

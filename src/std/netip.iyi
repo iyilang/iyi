@@ -1238,6 +1238,7 @@ struct NetipBits
   # Python 3.14's `_IPv4Constants._private_networks`: the blocks the IANA
   # IPv4 registry marks not globally reachable, and inside them the ones
   # that are (`_private_networks_exceptions`).
+  @[SafeReach("set before the first parallel task starts, then only read")]
   NOT_GLOBAL_V4 = blocks([
     "0.0.0.0/8",          # "this network"
     "10.0.0.0/8",         # RFC 1918
@@ -1254,12 +1255,14 @@ struct NetipBits
     "240.0.0.0/4",        # reserved
     "255.255.255.255/32", # limited broadcast
   ])
+  @[SafeReach("set before the first parallel task starts, then only read")]
   GLOBAL_V4 = blocks([
     "192.0.0.9/32",  # Port Control Protocol anycast
     "192.0.0.10/32", # TURN anycast
   ])
 
   # `_IPv6Constants._private_networks` and its exceptions.
+  @[SafeReach("set before the first parallel task starts, then only read")]
   NOT_GLOBAL_V6 = blocks([
     "::1/128",        # loopback
     "::/128",         # unspecified
@@ -1273,6 +1276,7 @@ struct NetipBits
     "fc00::/7",       # unique local
     "fe80::/10",      # link local
   ])
+  @[SafeReach("set before the first parallel task starts, then only read")]
   GLOBAL_V6 = blocks([
     "2001:1::1/128",   # Port Control Protocol anycast
     "2001:1::2/128",   # TURN anycast
@@ -1283,6 +1287,7 @@ struct NetipBits
   ])
 
   # `_IPv6Constants._reserved_networks`: RFC 4291's unassigned space.
+  @[SafeReach("set before the first parallel task starts, then only read")]
   RESERVED_V6 = blocks([
     "::/8", "100::/8", "200::/7", "400::/6", "800::/5", "1000::/4", "4000::/3", "6000::/3",
     "8000::/3", "a000::/3", "c000::/3", "e000::/4", "f000::/5", "f800::/6", "fe00::/9",

@@ -567,6 +567,7 @@ pub struct Eiy
   end
 
   # The hexadecimal digits, for the `\x` escapes of generated literals.
+  @[SafeReach("set before the first parallel task starts, then only read")]
   HEX = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
 
   # How many bytes the UTF-8 character starting at *i* takes, or 0 when the

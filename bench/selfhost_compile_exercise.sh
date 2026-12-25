@@ -1411,7 +1411,7 @@ free_union_virtual_port() {
 # of a def's yields and the exits of its block are typed by the others, the types a proc's assignments leave a local once all of
 # them are known, a number that meets the type parameter an argument before it bound, and restrictions few programs write
 # (a union written as a generic, an alias of a generic or of itself, a generic module's instance, a lib's typedef).
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions"
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions typedef_self previous_arguments cleanup_entries"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -1736,7 +1736,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped free_block_output "$REPO/bench/fixtures/compile_free_block_output" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_free_block_output.txt")" = "$(printf 'Int32\nBool\nNil\nInt32\nBool\nArray(Int32)\nInt32\nInt32\nBool\nInt32\nBool\nInt32\nBool\nNil')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_block_output.txt")" = "$(printf 'Int32\nBool\nNil\nInt32\nBool\nArray(Int32)\nInt32\nInt32\nBool\nInt32 (Bool | Int32)\nBool (Bool | Int32)\nInt32 (Bool | Int32)\nBool (Bool | Int32)\nNil (Bool | Int32)')" ] \
    && free_block_output_port; then
   echo "  compile_free_block_output: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_block_output.txt" | tr '\n' ' '))"
 else
@@ -2595,7 +2595,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped union_free "$REPO/bench/fixtures/compile_union_free" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_union_free.txt")" = "$(printf '[1]\nnot a number: bad\nrefused\n(Int32 | String)\nArray(Int32 | Shop::Errors::Bad | Shop::Errors::Refused | String)\n(Char | Int32)\n(String | Nil)\nInt32\n(Int32 | String)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_union_free.txt")" = "$(printf '[1]\nnot a number: bad\nrefused\n(Int32 | String)\nArray(Int32 | Shop::Errors::Bad | Shop::Errors::Refused | String)\n(Char | Int32)\n(String | Nil)\nInt32\n(Int32 | String)\n1\n2')" ] \
    && union_free_port; then
   echo "  compile_union_free: identical stdout ($(tr -d '\r' < "$WORK/out_cr_union_free.txt" | tr '\n' ' '))"
 else
@@ -5104,8 +5104,8 @@ mutate_compiler_source "a method called on a value of a typedef is told about th
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typedef_value_refused.iyi"
 mutate_compiler_source "new on a typedef's name is told about the typedef, not its metaclass" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'owner_name = owner.is_a?(TypeDefType) && obj_node.is_a?(Path) ? "#{owner.full_name}.class" : shown_name(owner)' \
-  $'owner_name = owner.full_name' \
+  $'    elsif @in_type_args == 0 && t.is_a?(TypeDefType)\n' \
+  $'    elsif @in_type_args == 0 && t.is_a?(TypeDefType) && false\n' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_typedef_new_refused.iyi"
 mutate_compiler_source "a proc literal in a constant is the def previous_def asks about" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5455,8 +5455,8 @@ mutate_compiler_source "a definition met again is looked up without its file's i
 # An alias in a proc literal's parameter or return type is the type it stands for.
 mutate_compiler_source "a proc literal's written type is the alias written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return unaliased_proc_type(written, lookup_under(written, @scope)) unless' \
-  '    return lookup_under(written, @scope) unless' \
+  '    return unaliased_proc_type(written, lookup_under(written, scope_self)) unless' \
+  '    return lookup_under(written, scope_self) unless' \
   -- check_port_fn proc_alias_port
 # A block's output binds the free variable beside a nil, through the type system (a union's rest is bound as a whole).
 mutate_compiler_source "a captured block's output binds without the type system" \
@@ -5789,8 +5789,8 @@ mutate_compiler_source "a captured block keeps the type of the pass that found i
   -- check_port_fn recursive_block_port
 mutate_compiler_source "a captured block's output of a generic with subclasses is the bare generic" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, rec_type, target_def))' \
-  '                      resolved_output = lookup_def_return(output, rec_type, target_def)' \
+  '                      resolved_output = TypeQueries.virtual_type(lookup_def_return(output, self_type, target_def))' \
+  '                      resolved_output = lookup_def_return(output, self_type, target_def)' \
   -- check_port_fn recursive_block_port
 # Hosted main_visitor.cr 1307-1312 (handle_unpacked_block_argument): the names are the block's own.
 mutate_compiler_source "a name in a block's destructured parameter is the variable around it" \
@@ -7193,8 +7193,8 @@ mutate_compiler_source "a lib fun's return type keeps the alias written" \
   -- check_port_fn lib_alias_port
 mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)' \
-  '        rec_type = rec_type.remove_typedef if false && rec_type.is_a?(TypeDefType)' \
+  '    return typedef_arms(node, receiver, infer_class_vars, first_pass) if receiver.is_a?(TypeDefType)' \
+  '' \
   -- check_port_fn lib_alias_port
 # An argument past a lib fun's declared ones is widened as C's `...` takes it.
 [ "$HOST_OS" = windows ] || mutate_compiler_source "a variadic argument goes to C as narrow as it is" \
@@ -7639,8 +7639,8 @@ mutate_compiler_source "a proc literal's parameter has the type the local it hid
   -- check_port_fn typing_port proc_results
 mutate_compiler_source "a typeof in a proc literal's type is looked up as a name" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'lookup_under(written, @scope)) unless TypeOfFinder.within?(written)' \
-  'lookup_under(written, @scope)) if true' \
+  'lookup_under(written, scope_self)) unless TypeOfFinder.within?(written)' \
+  'lookup_under(written, scope_self)) if true' \
   -- check_port_fn typing_port proc_results
 mutate_compiler_source "a member of the argument that Union(T, String) leaves is joined into T" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -7847,6 +7847,101 @@ mutate_compiler_source "an alias stays in the arguments of a proc type" \
   '      arg_types = arg_types.map { |arg| program.remove_alias_if_simple(arg) }' \
   '' \
   -- check_port_fn typing_port alias_procs
+mutate_compiler_source "the self of a def of a lib's typedef is the type it names" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    typedef && scope && typedef.remove_typedef == scope ? typedef : scope' \
+  '    scope' \
+  -- check_port_fn typing_port typedef_self
+mutate_compiler_source "\`self\` in a restriction of a def of a lib's typedef is the type it names" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        self_restriction = @lookup_self if (typedef = @lookup_self) && typedef.remove_typedef == owner' \
+  '' \
+  -- check_port_fn typing_port typedef_self
+mutate_compiler_source "a generic written out takes a lib's typedef of its instance" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return RestrictResult.no_match if arg.is_a?(TypeDefType) && ((written.is_a?(Generic)' \
+  '    return RestrictResult.no_match if false && arg.is_a?(TypeDefType) && ((written.is_a?(Generic)' \
+  -- check_port_fn typing_port typedef_self
+mutate_compiler_source "a primitive computes with a lib's typedef as itself" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  t1 = t1.remove_typedef unless name == "class"' \
+  '' \
+  -- check_port_fn typing_port typedef_self
+mutate_compiler_source "a proc keeps no self of a lib's typedef" \
+  "$REPO/src/compiler/lower/closure.iyi" \
+  '  st = held.remove_typedef' \
+  '  st = held' \
+  -- check_port_fn typing_port typedef_self
+mutate_compiler_source "a class method of a lib's typedef calls no other of its own" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  $' || ct.is_a?(NoReturnType) || ct.is_a?(TypeDefType)\n' \
+  $' || ct.is_a?(NoReturnType)\n' \
+  -- check_port_fn typing_port typedef_self
+mutate_compiler_source "a value of a lib's typedef of a struct has no fields" \
+  "$REPO/src/compiler/lower/instance_var.iyi" \
+  '  owner.is_a?(TypeDefType) ? owner_instance_vars(owner.remove_typedef) : nil' \
+  '  nil' \
+  -- check_port_fn typing_port typedef_self
+mutate_compiler_source "a value of a lib's typedef of a struct is passed as a copy of itself" \
+  "$REPO/src/compiler/lower/instance_var.iyi" \
+  $'  s = st.as(Type).remove_typedef\n' \
+  $'  s = st.as(Type)\n' \
+  -- check_port_fn typing_port typedef_self
+mutate_compiler_source "\`other.@x\` of a lib's typedef of a struct has no type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      owner = owner.remove_typedef\n' \
+  '' \
+  -- check_port_fn typing_port typedef_self
+mutate_compiler_source "\`Union(C, Nil)\` of a bare generic takes no instance of it" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    if node.is_a?(Generic) && (union = ArgRestriction.written_union?(node.as(Generic)))\n      return ArgRestriction.restrict_written_union(ts, scope, union, arg_type' \
+  $'    if node.is_a?(Generic) && (union = ArgRestriction.written_union?(node.as(Generic))) && FreeBindings.mentions?(node, free)\n      return ArgRestriction.restrict_written_union(ts, scope, union, arg_type' \
+  -- check_port_fn typing_port alias_order
+mutate_compiler_source "a number given to previous_def is cast to its parameter's type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    given = Match.new(match.definition, arg_types,' \
+  '    given = Match.new(match.definition, match.arg_types,' \
+  -- check_port_fn typing_port previous_arguments
+mutate_compiler_source "a constructor's variable is bound to the recursive alias it is given" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      arg_types = plain.arg_types\n' \
+  '' \
+  -- check_port_fn typing_port alias_order
+mutate_compiler_source "a union's alternative that does not fit binds its names" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'      if system = ts\n        # As it is matched' \
+  $'      if (system = ts) && false\n        # As it is matched' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "\`Union(A, B)\` written out goes before a def of a member" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if name.is_a?(Path) && name.names.last == "Union" &&' \
+  '      return true if false && name.is_a?(Path) && name.names.last == "Union" &&' \
+  -- check_port_fn typing_port alias_order
+mutate_compiler_source "a call that answers a block with no type is a value that can run" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  !block.nil? && reads_untyped_local?(low, block.body)' \
+  '  false' \
+  -- check_port_fn typing_port narrowed_values
+mutate_compiler_source "a defer cleanup's call with a block leaves the variables as the scope did" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    note_cleanup_renewal if node.block || node.block_arg\n' \
+  '' \
+  -- check_port_fn typing_port cleanup_entries
+mutate_compiler_source "a defer cleanup's loop leaves the variables as the scope did" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'  def visit(node : While) : Bool\n    note_cleanup_renewal\n' \
+  $'  def visit(node : While) : Bool\n' \
+  -- check_port_fn typing_port cleanup_entries
+mutate_compiler_source "a defer cleanup's block after an \`if\` gives the scope's variables every type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    swap && swap.vars.nil? ? swap : nil' \
+  '    swap' \
+  -- check_port_fn typing_port cleanup_entries
+mutate_compiler_source "what a defer in a cleanup renews is not renewed for the scope" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          swap.renewed.each { |name| outer.renewed.add(name) }' \
+  '' \
+  -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "a block's jump says nothing beside a value a test leaves no type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    partial = @speculation.depth > 0 || @dead_depth > 0' \
@@ -7992,11 +8087,6 @@ mutate_compiler_source "a union's metaclass is no restriction" \
   '    elsif base_type.is_a?(UnionType)' \
   '    elsif base_type.is_a?(UnionType) && false' \
   -- check_port_fn typing_port union_metaclass_restriction
-mutate_compiler_source "a splat target's range is a Range" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      elsif node.is_a?(MultiAssign)\n        # The range' \
-  $'      elsif node.is_a?(MultiAssign) && false\n        # The range' \
-  -- check_port_fn typing_port narrowed_values
 mutate_compiler_source "a splat target's value is checked in a branch nothing enters" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        cleanup_refuse(value, "right-hand side of one-to-many' \

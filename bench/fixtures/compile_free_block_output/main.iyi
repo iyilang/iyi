@@ -26,7 +26,7 @@ def beside(c : Int32, & : Int32 -> R | Bool) : String forall R
 end
 
 def captured(c : Int32, &block : Int32 -> R?) : String forall R
-  block.call(c).class.to_s
+  "#{block.call(c).class} #{R}"
 end
 
 def unreached(c : Int32) : String

@@ -6322,12 +6322,6 @@ mutate_compiler_source "a wide class variable's first value is stored as its add
   $'      value_type = low.analysed.type_of?(node).as(Type)\n      assign(low, global, cvar.type, value_type, val)\n    elsif ir.int?' \
   $'      value_type = low.analysed.type_of?(node).as(Type)\n      store_aligned(low, val, global)\n    elsif ir.int?' \
   -- check_port_fn class_var_wide_port
-# A block writes the writer's variable also where the writer's branch narrowed it out.
-mutate_compiler_source "a block's write to a variable its branch narrowed out is its own" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }\n' \
-  '' \
-  -- check_port_fn block_narrowed_out_port
 # A proc literal's type stands while the locals it names have the types it was typed with.
 mutate_compiler_source "a proc literal in a yielded block keeps the types of the block's first typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

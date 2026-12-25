@@ -1,5 +1,7 @@
 module narrow_argreuse
 
+import std/int
+
 v = -1_i8
 puts 255_i64 + v.to_i64
 puts v.to_i64

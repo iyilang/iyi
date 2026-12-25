@@ -7909,6 +7909,14 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '        append(signature.arg_types[i], types)
         return false if repeated?(types)' '        append(signature.arg_types[i], types)' \
     -- prelude_mutation pipeline_module_abstract_includer || status=1
+  prove_mutation "a def that takes an abstract class covers its generic subclass as written" "$REPO/src/compiler/semantic/cover.iyi" \
+    'hosted_subtypes.each { |member| append(member, result) }' 'subtypes.each { |member| append(member, result) }' \
+    -- prelude_mutation pipeline_module_abstract_includer || status=1
+  prove_mutation "a union's virtual member is covered by its subtypes alone" "$REPO/src/compiler/semantic/cover.iyi" \
+    '      type.as(UnionType).union_types.each { |member| append(member, result) }
+    else' '      type.as(UnionType).union_types.each { |member| append_match(member, result) }
+    else' \
+    -- prelude_mutation pipeline_module_abstract_includer || status=1
   # A block that calls the def it is written in has no type while that def has none (SpeculationLedger#blanks).
   prove_mutation "a block with no type yet binds nothing to its def's free variable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      return @speculation.blanks == blanks' '      return true' \

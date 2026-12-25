@@ -132,9 +132,10 @@ pub def strip_import(line : String) : String
   line[0, start] + line[close.as(Int32) + 1, line.size - close.as(Int32) - 1]
 end
 
-# A call through a proc says how a narrow number is extended, for the proc may hold a C function (lower/c_abi.iyi
-# narrow_extension); hosted leaves it out (src/compiler/PIPELINE.md, known differences). Dropped on both sides from a call
-# of a value by the internal convention, and from no other line. bench/native_c_abi_exercise.sh holds the port to it.
+# A call through a proc says how a narrow number is extended, for the proc may hold a C function (hosted
+# Iyi::CodeGenVisitor#extend_narrow_arguments, lower/c_abi.iyi narrow_extension). The oracle's text has lost it where the port's
+# parser reads a call of a value (lower_oracle.sh CALL_TYPES), so it is dropped here too, from a call of a value by the internal
+# convention and from no other line. bench/native_c_abi_exercise.sh holds the port to it.
 pub def without_proc_extension(line : String) : String
   return line unless line.includes?(" iyicc ") && line.includes?(") %")
   line.split("zeroext ").join("").split("signext ").join("")

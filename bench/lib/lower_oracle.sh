@@ -31,6 +31,7 @@ function call_types(line,   p, rest, ret, after, op, cl, args, tail, n, parts, w
   name = substr(after, 1, op - 1)
   args = substr(after, op + 1, cl - op - 1)
   tail = substr(after, cl + 1)
+  if (indirect) gsub(/ (signext|zeroext) /, " ", args) # as lower_gate.iyi without_proc_extension
   if (substr(tail, 1, 2) == " #") {
     if (len == 8) sub(/^ #[0-9]+/, "", tail)
     else tail = ""

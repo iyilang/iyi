@@ -24,6 +24,8 @@ import sys
 
 REPO = Path(__file__).resolve().parent.parent
 PLACES = ("src/compiler/ir/opt", "src/compiler/native")
+# The rules in src/compiler/ir/opt that only the code generators ask: their mutant is a code generator.
+ASKED_BY_BACK_END = {"wide-high-zero"}
 NAME = re.compile(r"# ([a-z0-9]+(?:-[a-z0-9]+)+)\s*$")
 DEFAULT_TIER = "cfg-simplify,mem2reg,simplify,dce,cfg-simplify"
 # The checks in the order they are tried: the cheap ones and those that see most come first.
@@ -386,8 +388,7 @@ class Audit:
         count = re.search(r" functions, (\d+) wrong", made.stdout)
         return None if made.returncode == 0 else f"{count[1] if count else 'all'} wrong"
 
-    def seen(self, name, tool):
-        optimizer = name.startswith("src/compiler/ir/")
+    def seen(self, name, optimizer, tool):
         if optimizer:
             for passes in GRAPHS:
                 made = self.sh("python3", REPO / "bench/native_opt_flow.py", tool, passes, 0, 4000)
@@ -407,9 +408,10 @@ class Audit:
     def rule(self, rule, name, old, new):
         self.copy()
         (self.source / name).write_text(broken(rule, name, old, new))
-        if self.build("ir_opt" if name.startswith("src/compiler/ir/") else "native_cg", self.work / "mutant"):
+        optimizer = name.startswith("src/compiler/ir/") and rule not in ASKED_BY_BACK_END
+        if self.build("ir_opt" if optimizer else "native_cg", self.work / "mutant"):
             return "DOES NOT BUILD"
-        return self.seen(name, self.work / "mutant")
+        return self.seen(name, optimizer, self.work / "mutant")
 
 
 def main():

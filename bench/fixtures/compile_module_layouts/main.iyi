@@ -1,0 +1,102 @@
+# A value of a module is held in the room its widest includer takes, an abstract struct's subclasses among them, and one
+# laid out in one order wherever it goes.
+
+module Measured
+end
+
+abstract struct Extent
+  include Measured
+
+  abstract def total : Int64
+end
+
+struct Narrow < Extent
+  def initialize(@one : Int64)
+  end
+
+  def total : Int64
+    @one
+  end
+end
+
+struct Wide < Extent
+  @six : {Int64, Int64, Int64, Int64, Int64, Int64}
+
+  def initialize(from : Int64)
+    @six = {from, from + 1, from + 2, from + 3, from + 4, from + 5}
+  end
+
+  def total : Int64
+    @six[0] + @six[1] + @six[2] + @six[3] + @six[4] + @six[5]
+  end
+end
+
+def measured(wide : Bool) : Measured
+  wide ? Wide.new(10_i64) : Narrow.new(3_i64)
+end
+
+def both(a : Measured, b : Measured) : Int64
+  a.total * 1000 + b.total
+end
+
+class Holder
+  property before : Int64 = 5_i64
+  property held : Measured
+  property after : Int64 = 6_i64
+
+  def initialize(@held : Measured)
+  end
+end
+
+module Named
+end
+
+struct Stone
+  include Named
+end
+
+class Dog
+  include Named
+end
+
+def named(early : Bool)
+  dog = Dog.new.as(Named)
+  return dog if early
+  Dog.new
+end
+
+module Kept(T)
+end
+
+abstract struct Keeper
+  include Kept(Int32)
+
+  abstract def sum : Int32
+end
+
+struct Few < Keeper
+  def sum : Int32
+    1
+  end
+end
+
+struct Many < Keeper
+  @all : {Int32, Int32, Int32, Int32, Int32} = {1, 2, 3, 4, 5}
+
+  def sum : Int32
+    @all[0] + @all[4]
+  end
+end
+
+def kept(many : Bool) : Kept(Int32)
+  many ? Many.new : Few.new
+end
+
+holder = Holder.new(measured(false))
+holder.held = measured(true)
+puts holder.before, holder.after, holder.held.total
+puts both(measured(false), measured(true)), both(measured(true), measured(false))
+[measured(false), measured(true), measured(false)].each { |one| puts one.total }
+puts sizeof(Measured), sizeof(Kept(Int32))
+puts named(true).is_a?(Dog), named(false).is_a?(Stone)
+[kept(false), kept(true), kept(false)].each { |one| puts one.sum }

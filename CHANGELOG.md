@@ -44,6 +44,13 @@
   value in the self-hosted compiler.** `owner.side.to_s`, `owner.side == 3`,
   where one class's `side` is a number and another's is of another type, read
   the address of the number.
+- **A module's value has the room of its widest includer in the self-hosted
+  compiler.** Where an abstract struct includes the module, a value of one of
+  its subclasses was stored in the room of the abstract struct, over what lies
+  behind it: `holder.held = Wide.new(10)` wrote the next field.
+- **The self-hosted compiler takes a def that returns a module's value and a
+  value of a class that includes it.** Where the module had a struct and a
+  class for includers, the def was refused by the IR verifier.
 - **The self-hosted compiler reads a getter of a value narrowed to a generic
   class with one instance.** `shape.side if shape.is_a?(Tile)` ended it with
   "llvm_struct_type of Tile is not ported yet".

@@ -1,0 +1,31 @@
+# What a macro prints in a def is printed once for each time the def is typed, whatever else the site writes.
+def printing(value)
+  {% puts "alone in its line" %}
+  1
+end
+
+def only
+  {% puts "all of the body" %}
+end
+
+def branching(value)
+  if value
+    {% puts "all of a branch" %}
+  end
+  value
+end
+
+def writing
+  {% if true %}
+    {% puts "in a written branch" %}
+  {% end %}
+  [1].each { |x| {% puts "all of a block" %} }
+  1
+end
+
+printing(1)
+printing("one")
+printing(2)
+only
+branching(true)
+writing

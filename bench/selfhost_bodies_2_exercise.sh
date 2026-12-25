@@ -410,7 +410,7 @@ macro_empty_at_floor() {
   [ "$matched" -ge 18 ]
 }
 body_prove prove_mutation "an empty def-body macro is dropped, so the preceding expression types the def" "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  "        out << n if keep_empty" \
+  "        out << Nop.new.at(n) if keep_empty" \
   "        nil" -- macro_empty_at_floor || status=1
 macro_uninitialized_at_floor() {
   "$IYI" build -o "$WORK_NATIVE/macro_uninitialized$EXE" "$REPO_NATIVE/bench/selfhost_macro_uninitialized_exercise.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return 2; }

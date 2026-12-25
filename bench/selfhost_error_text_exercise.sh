@@ -162,6 +162,10 @@ prove_mutation "a token put back after a look ahead has lost its macro" "$REPO/s
   '    @macro_text = other.macro_text' \
   '    @macro_text = 0' \
   -- told_the_same expansion_colon || status=1
+prove_mutation "a macro site that writes nothing is expanded again" "$SEMANTIC/inline_macros.iyi" \
+  '        out << Nop.new.at(n) if keep_empty' \
+  '        out << n if keep_empty' \
+  -- told_the_same accept_macro_output || status=1
 prove_mutation "a stray break is taken" "$SEMANTIC/main_visitor.iyi" \
   '      return refuse(node, "invalid break")' \
   '      return false' \

@@ -520,7 +520,8 @@ end
 # the tree, so the pass that reads it refuses it too. An empty expansion is removed at the top
 # level. In a def body (`keep_empty`) it stays: hosted parse_macro_source still parses an empty
 # expansion (macros.cr 2128-2143) and expand_inline_macro binds that tree to the site
-# (semantic_visitor.cr 2221-2226), so a site that writes nothing is still an expression, typed Nil.
+# (semantic_visitor.cr 2221-2226), so a site that writes nothing is still an expression, typed Nil: an empty one, which no
+# later pass expands again.
 # A require in a def body's expansion is refused where the expansion is parsed as the def's body
 # (expand_inline_macro `in_def`), as hosted's parser refuses it there (parser.cr parse_require: "can't
 # require inside def"); placing it built the program wrong.
@@ -558,7 +559,7 @@ pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filenam
         last.reason = nil
         skipped = true
       elsif last.reason.nil?
-        out << n if keep_empty
+        out << Nop.new.at(n) if keep_empty
       else
         out << n
       end
@@ -569,7 +570,7 @@ pub def splice_inline_sites(nodes : Array(ASTNode), scope_name : String, filenam
       inner = expanded.as(Expressions).expressions
     end
     if keep_empty && inner.empty?
-      out << n
+      out << Nop.new.at(n)
       next
     end
     out.concat(splice_inline_sites(inner, scope_name, filename, in_lib, normalizer, locals, bindings, facts, keep_empty, path_lookup, declarations, in_def, macro_def))

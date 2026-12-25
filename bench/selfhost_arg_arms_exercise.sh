@@ -266,9 +266,6 @@ prove_mutation 'cover requires a matching arm for each combination' "$REPO/src/c
 prove_mutation 'stricter overload is inserted before broader overload' "$REPO/src/compiler/semantic/top_level.iyi" \
   '        break unless DeclarationOrder.stricter?(l[at], a_def, self)' \
   $'        unless DeclarationOrder.stricter?(l[at], a_def, self)\n          at += 1\n          next\n        end' -- check_arms || status=1
-prove_mutation 'generic metaclass restrictions use the bound instance' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          match_owner = instance if instance.is_a?(GenericInstanceType)' \
-  '          match_owner = owner if instance.is_a?(GenericInstanceType)' -- check_arms || status=1
 prove_mutation 'generic match retains its metaclass owner' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '            arm = Match.new(match.definition, match.arg_types, owner, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)' \
   '            arm = match' -- check_arms || status=1

@@ -110,6 +110,13 @@
 - **The self-hosted compiler reads what stands between brackets as a
   call's arguments.** `x[&block]` dropped the block, and `x[- 1]` was
   refused.
+- **The self-hosted compiler types a value held as a module again when a
+  generic class that includes the module got another instance.** A method that
+  takes the generic class, called before and after, ran the first call's code
+  for both: with `Cell(Int32)` made first, a `Cell(Char)`'s `'c'` read 99.
+- **The self-hosted compiler builds a `defer` that reads a variable a block
+  has one of its own of.** `defer puts v` beside `each { |(a, v)| ... }` was
+  refused.
 - **A heredoc's name may be one letter or lie outside ASCII with the
   self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
   `<<-é` never ended.

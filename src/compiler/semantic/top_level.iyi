@@ -2639,24 +2639,14 @@ pub class RestrictionResolver
 
   # The comparison hosted_restriction_of? asks for. Hosted keeps a recursive alias in its own target's type arguments, so `R`
   # and `Array(R)` with `alias R = Array(R)` are one type, and two different recursive aliases are two types, neither a
-  # restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil). Any other answer that rests
-  # on a recursive alias is refused by name, since this port's calls don't match such a restriction as hosted does.
+  # restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil).
   def compare(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
     restriction_of?(a, b)
   end
 
-  # A recursive alias (a Cycle) met where two restrictions are compared: it is the alias it is and no other, so two different
-  # ones are unrelated; against anything else the answer is hosted's walk of the alias's target, which is not ported.
-  def cycle_unrelated?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
-    cycle = ResolvedRestriction::Kind::Cycle
-    return false unless a.kind == cycle || b.kind == cycle
-    return true if a.kind == cycle && b.kind == cycle
-    raise "the recursive alias #{(a.kind == cycle ? a : b).base.full_name} as a restriction next to another overload (hosted type_lookup.cr keeps it in its own type arguments) is not ported yet"
-  end
-
-  # A recursive alias (a Cycle) met where one restriction is asked to implement another. Two different ones are two types
-  # and neither is a restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil). Against
+  # A recursive alias (a Cycle) met where one restriction is asked to implement another, or to be a restriction of it. Two
+  # different ones are two types and neither is the other (AliasType#restrict: two that are not simple restrict to nil). Against
   # anything else the answer is hosted's walk of the alias's target (`Type#implements?` takes the alias off first,
   # `remove_alias`), whose own recursive mentions stay the alias: the target, a union of its members, in its place.
   # nil when neither side is a Cycle, and for a Cycle that has no target here.
@@ -2682,7 +2672,10 @@ pub class RestrictionResolver
   # Hosted Type#restriction_of?, *a* a restriction of *b*.
   def restriction_of?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
-    return false if cycle_unrelated?(a, b)
+    if cycle_pair?(a, b)
+      expanded = cycle_expanded(a, b)
+      return !expanded.nil? && restriction_of?(expanded[0], expanded[1])
+    end
     if a.members?
       return a.args.all? { |member| restriction_of?(member, b) }
     end

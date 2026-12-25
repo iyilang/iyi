@@ -319,14 +319,6 @@ prove_mutation "a handler in a def nobody calls is refused" "$REPO/src/compiler/
   '    resolved.each { |mod_info| refuse_exception_handlers(mod_info.ast) } unless prelude' \
   '    resolved.each { |mod_info| refuse_exception_handlers(mod_info.ast) }' \
   -- told_only accept_uncalled_rescue accept_uncalled_rescue || status=1
-prove_mutation "an error in a block that assigns a captured variable is told as its call's" "$SEMANTIC/main_visitor.iyi" \
-  '      return @speculation.depth == 0' \
-  '      return true' \
-  -- told_only block_captured_yielded block_captured_yielded || status=1
-prove_mutation "an error in a kept block that assigns a captured variable is told as its call's" "$SEMANTIC/main_visitor.iyi" \
-  '                return nil if block_type.nil? && (@dead_depth > 0 || @speculation.depth > 0)' \
-  '                return nil if block_type.nil? && @dead_depth > 0' \
-  -- told_only block_captured_kept block_captured_kept || status=1
 prove_mutation "a type's body reads an instance variable" "$SEMANTIC/main_visitor.iyi" \
   '    if @scope.nil? && (@jump_block.nil? || @current_type.is_a?(SemanticProgram))' \
   '    if false' \
@@ -381,6 +373,10 @@ prove_mutation "a restriction with an underscore is told as a type" "$SEMANTIC/m
   '    return true if writes_underscore?(restriction)' \
   '    nil' \
   -- told_only underscore_restriction underscore_restriction || status=1
+prove_mutation "an error in a block is told as the free variable the block was to give" "$SEMANTIC/top_level.iyi" \
+  '    unless @total_mode || untold' \
+  '    unless @total_mode' \
+  -- told_only block_captured block_captured_yielded block_captured_kept spawn_in_loop || status=1
 prove_mutation "a proc takes an abstract root" "$SEMANTIC/main_visitor.iyi" \
   '    type = type.as(VirtualType).base_type if type.is_a?(VirtualType)
     return true if type.is_a?(UnresolvedType)' \

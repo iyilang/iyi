@@ -125,8 +125,8 @@ broken 'an eightbyte of an integer and a float is a float' $C_ABI \
   '      if held.all? { |leaf| !leaf.float }' \
   lowering_differs $LINUX 1 12
 broken 'a struct is split between the last register and the stack' $C_ABI \
-  '        parts = nil # aggregate-whole-or-in-memory' \
-  '        parts = parts' \
+  '      if integers <= @integers && floats <= @floats' \
+  '      if integers <= @integers || floats <= @floats' \
   lowering_differs $LINUX 1 40
 broken 'a packed field off its alignment travels in a register' $C_ABI \
   '    return nil if leaves.any? { |leaf| leaf.offset % leaf.bytes != 0 } # unaligned-field-in-memory' \

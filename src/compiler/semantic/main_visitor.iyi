@@ -6935,15 +6935,19 @@ pub class MainVisitor < TypeNodeHost
       return cached
     end
     found = -1
+    scan = ClosuredHintScan.new(hints)
     j = from
     while j < node.expressions.size
-      if ClosuredHintScan.within?(node.expressions[j], hints)
+      node.expressions[j].accept(scan)
+      if scan.found
         found = j
         break
       end
       j = j + 1
     end
     @closured_settle_from[node] = found
+    # A list that holds none holds no list that does.
+    scan.lists.each { |list| @closured_settle_from[list] = -1 unless @closured_settle_from.has_key?(list) } if found < 0
     found
   end
 
@@ -18357,6 +18361,8 @@ end
 # in its blocks and proc literals too, not in a nested def or type.
 class ClosuredHintScan < Visitor
   getter found : Bool = false
+  # The lists met.
+  getter lists : Array(Expressions) = [] of Expressions
 
   def initialize(@hints : ClosuredHints)
   end
@@ -18374,8 +18380,9 @@ class ClosuredHintScan < Visitor
       node.as(ProcLiteral).def.body.accept(self)
       return false
     end
-    if node.is_a?(Var)
-      name = node.as(Var).name
+    @lists << node if node.is_a?(Expressions)
+    if node.is_a?(Var) && @hints.names?(node.name)
+      name = node.name
       if key = ClosuredHints.key(node, name)
         @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, false)) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, true)) || @hints.assigns.has_key?(key) || @hints.pointers.has_key?(key)
       end

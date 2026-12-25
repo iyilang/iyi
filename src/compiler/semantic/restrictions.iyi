@@ -879,7 +879,7 @@ pub class ArgRestriction
       return joined.nil? ? RestrictResult.no_match : RestrictResult.matched(joined.as(Type))
     end
     if written.is_a?(Generic)
-      unless ArgRestriction.reads_written_arguments?(written)
+      unless arg.is_a?(GenericModuleInstanceType) || ArgRestriction.reads_written_arguments?(written)
         restricted = ts.restrict(arg, allowed)
         return RestrictResult.matched(restricted) if restricted
       end
@@ -1190,7 +1190,20 @@ pub class ArgRestriction
       return restricted if restricted.error
       return RestrictResult.matched(arg_type) unless restricted.type.nil?
     end
-    RestrictResult.no_match
+    return RestrictResult.no_match if arg_type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(arg_type)
+    # A module meets it through what includes it (hosted NonGenericModuleType#restrict); an instance of a generic one does not.
+    includers = [] of Type
+    TypeIntersect.add_including_types(arg_type, includers)
+    met = [] of Type
+    includers.each do |includer|
+      restricted = ArgRestriction.restrict_generic_or_parents(ts, scope, node, includer, owner, free, bound, self_type)
+      return restricted if restricted.error
+      if piece = restricted.type
+        met << piece
+      end
+    end
+    found = TypeIntersect.union_or_nil(ts.program, met)
+    found.nil? ? RestrictResult.no_match : RestrictResult.matched(found.as(Type))
   end
 
   # A generic written with the name NamedTuple, bare or global: the one restriction hosted reads node by node
@@ -1456,7 +1469,10 @@ pub class FreeBindings
       next if parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
       return true if FreeBindings.bind_generic(node, parent, free, bound, ts, seen, scope)
     end
-    false
+    return false if type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(type)
+    includers = [] of Type
+    TypeIntersect.add_including_types(type, includers)
+    includers.any? { |includer| FreeBindings.bind_generic(node, includer, free, bound, ts, seen, scope) }
   end
 
   # Whether the generic *node* writes names *generic*: its full name, or a suffix of it after `::`.

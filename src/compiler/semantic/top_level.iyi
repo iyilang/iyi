@@ -1820,6 +1820,12 @@ pub class DeclarationOrder
     false
   end
 
+  # Whether a generic has `_` for an argument, at any depth: such a one names no type to look up.
+  def self.writes_underscore?(node : ASTNode) : Bool
+    return true if node.is_a?(Underscore)
+    node.is_a?(Generic) && node.type_vars.any? { |argument| writes_underscore?(argument) }
+  end
+
   def self.free_flag(path : Path, names : Array(String)?) : Bool?
     return nil if names.nil?
     return nil unless path.names.size == 1 && !path.global
@@ -2082,7 +2088,7 @@ pub class DeclarationOrder
         # Hosted Path#restriction_of?(Generic) (restrictions.cr 587-604) compares against `owner.lookup_type?(other)`,
         # which a generic written with the other def's free variables (`Named(T) forall T`) does not resolve: `Kid` is
         # then no restriction of it, and the defs keep their written order.
-        return false if writes_free?(second, second_vars)
+        return false if writes_free?(second, second_vars) || writes_underscore?(second)
         first_type = path_type(path, owner)
         generic_name = second.as(Generic).name
         return false if first_type.nil? || !generic_name.is_a?(Path)

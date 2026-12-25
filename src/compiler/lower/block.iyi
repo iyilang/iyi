@@ -269,6 +269,7 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   # The hosted `with_cloned_context(block_context)`: the body's context shares the block context's
   # variables and its return; `break` is the call's value, `next` is this yield's phi.
   body = LowerContext.new(caller.fun, caller.fun_type, caller.type, caller.vars)
+  body.definition = caller.definition
   body.top_level = caller.top_level
   body.inherit_preempt(caller)
   body.return_type = caller.return_type

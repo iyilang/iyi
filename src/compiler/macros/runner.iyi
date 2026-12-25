@@ -1,5 +1,6 @@
 module compiler/macros/runner
 
+import compiler/command/build_inputs::{BuildInputs}
 import std/process::{Process, ProcessResult, ProcessError}
 import std/file::{File}
 import std/dir::{Dir}
@@ -441,6 +442,27 @@ pub class MacroRunner
     done = finished.as(ProcessResult)
     inputs = MacroRunner.read_inputs(declared)
     MacroRunResult.new(done.stdout, done.stderr, done.exit_code, done.signal, inputs)
+  end
+
+  # Records what *ran*, a run of the program *file*, was made from: the files the program says it read (hosted
+  # BuildInputs#run_declared) and the ones it was built from. No record holds a run that says nothing.
+  def observe(file : String, ran : MacroRunResult | MacroRunProblem) : Nil
+    return if BuildInputs.current.nil?
+    declared = ran.is_a?(MacroRunResult) && ran.success? ? ran.inputs : nil
+    built = @built[file]?
+    sources = built ? File.read?("#{built.rchop(MacroRunCache.suffix)}.requires") : nil
+    return BuildInputs.cannot unless declared && sources.is_a?(String)
+    declared.each { |path| BuildInputs.observe(path) }
+    BuildInputs.ran_program
+    sources.lines.each do |line|
+      parts = line.split(' ')
+      case parts[0]
+      when "file"   then BuildInputs.observe(MacroRunCache.tail(parts, 3))
+      when "absent" then BuildInputs.observe(MacroRunCache.tail(parts, 1))
+      when "dir"    then BuildInputs.listed(MacroRunCache.tail(parts, 2))
+      end
+    end
+    nil
   end
 
   # The files a run declared, as absolute paths; nil when it declared none. The record is removed once read.

@@ -5,7 +5,7 @@ module compiler/artifact/shelf
 
 import compiler/artifact/iyimod::{Artifact, IyiMod, Summary}
 import compiler/command/build_inputs::{BuildInputs}
-import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
+import compiler/foundation/working_dir::{HostNames, hosted_current_dir, relative_to}
 import compiler/mod/modfile::{ModErrors}
 import std/file::{File}
 
@@ -60,7 +60,7 @@ pub class ArtifactShelf
       remedy = "\"#{name}\" has no source here to compile in its place, so --emit-iyimod cannot rewrite it: put its source " \
                "back, or rebuild the artifact where its source is, with the artifacts it imports beside it."
     end
-    refusals << "#{candidate} cannot be read as \"#{name}\".\n\n#{reason}\n\nAn artifact is read only while it still describes " \
+    refusals << "#{HostNames.native(candidate)} cannot be read as \"#{name}\".\n\n#{reason}\n\nAn artifact is read only while it still describes " \
                 "its module, or a build\nwould compile against a surface nobody has and link code nobody wrote\n(SPEC.md IV.3). #{remedy}"
     nil
   end
@@ -84,11 +84,11 @@ pub class ArtifactShelf
     BuildInputs.observe(candidate)
     return "there is no artifact for it" unless File.file?(candidate)
     read = [] of Summary
-    if refusal = ModErrors.caught { read << IyiMod.read_summary(candidate) }
+    if refusal = ModErrors.caught { read << IyiMod.read_summary(HostNames.native(candidate)) }
       return refusal
     end
     summary = read[0]
-    return "#{candidate} declares module \"#{summary.module_name}\", not \"#{name}\"" unless summary.module_name == name
+    return "#{HostNames.native(candidate)} declares module \"#{summary.module_name}\", not \"#{name}\"" unless summary.module_name == name
     summary.inputs.each do |entry|
       space = entry.index(' ')
       next if space.nil? || space == 0
@@ -107,7 +107,7 @@ pub class ArtifactShelf
       here = File.expand_path(source)
       return "\"#{name}\" is #{here} now, and this was written from #{File.expand_path(written)}" if !written.empty? && here != File.expand_path(written)
       BuildInputs.observe(source)
-      changed = "#{source} has changed since it was written" unless IyiMod.digest(File.read(source)) == summary.hashes.source
+      changed = "#{HostNames.native(source)} has changed since it was written" unless IyiMod.digest(File.read(source)) == summary.hashes.source
       expected = package_of.call(name, source)
       unless summary.package_name == expected
         was = summary.package_name.empty? ? "outside any package" : "under the package name `#{summary.package_name}`"
@@ -133,7 +133,7 @@ pub class ArtifactShelf
   # The artifact at *path*, or why this build cannot read it (in *refusals*).
   def read(path : String, refusals : Array(String)) : Artifact?
     found = [] of Artifact
-    if refusal = ModErrors.caught { found << IyiMod.read(path) }
+    if refusal = ModErrors.caught { found << IyiMod.read(HostNames.native(path)) }
       refusals << refusal
       return nil
     end
@@ -162,7 +162,7 @@ pub class ArtifactShelf
       return "\"#{artifact.module_name}\" was built against Crystal's standard library and this program is built against iyi's prelude. The two define types of the same names with different layouts, so a program cannot hold one module of each — build this program with `--crystal` too"
     end
     return nil if !@terms.links || artifact.held_bodies
-    shown = relative_to(path, hosted_current_dir, {{ flag?(:win32) }})
+    shown = relative_to(HostNames.native(path), hosted_current_dir, {{ flag?(:win32) }})
     if artifact.declarations_only
       return "#{shown} holds declarations only: the build that wrote it was given --no-codegen, so every method \"#{artifact.module_name}\" declares would be an undefined symbol at the link. Rebuild it without --no-codegen, or pass --no-codegen here to typecheck against it"
     end

@@ -16,7 +16,7 @@ import std/process::{Process}
 
 pub class EnvironmentCommand
   # The library directories an install carries beside the executable; the build of this compiler may name others.
-  LIBRARY_PATH = "$ORIGIN/../lib/iyi"
+  LIBRARY_PATH = {{ flag?(:win32) ? "$ORIGIN\\..\\lib\\iyi" : "$ORIGIN/../lib/iyi" }}
 
   # Prints every variable as a shell script, or the value of each one *names* names (env.cr). *config_path* and
   # *config_library* are the search paths baked into this compiler.

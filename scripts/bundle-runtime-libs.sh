@@ -58,7 +58,8 @@ bundle_linux() {
   # per binary is enough: libLLVM's own libedit shows up here too.
   for bin in "$root/bin/"*; do
     [ -f "$bin" ] || continue
-    ldd "$bin" 2>/dev/null | awk '/=> \// {print $3}' | while read -r so; do
+    # `ldd` refuses a static executable, which is what the compiler written in iyi is: it needs nothing beside it.
+    { ldd "$bin" 2>/dev/null || true; } | awk '/=> \// {print $3}' | while read -r so; do
       base=$(basename "$so")
       is_base "$base" && continue
       [ -e "$lib/$base" ] || cp -L "$so" "$lib/$base"
@@ -113,7 +114,8 @@ verify() {
     for bin in "$root/bin/"*; do
       [ -f "$bin" ] || continue
       while read -r name path; do
-        case "$name" in linux-vdso*) continue ;; esac
+        # A static executable has no list, and is read here as one empty line.
+        case "$name" in "" | linux-vdso*) continue ;; esac
         is_base "$(basename "$name")" && continue
         case "$path" in "$root"/*) continue ;; esac
         offenders="$offenders
@@ -127,7 +129,7 @@ EOF
     for file in "$root/bin/"* "$lib"/*; do
       [ -f "$file" ] || continue
       while read -r ref; do
-        case "$ref" in @* | /usr/lib/* | /System/*) continue ;; esac
+        case "$ref" in "" | @* | /usr/lib/* | /System/*) continue ;; esac
         offenders="$offenders
   $(basename "$file") names $ref"
       done <<EOF
@@ -162,9 +164,11 @@ if [ "$mode" != "--verify-only" ]; then
   # own recipe by `build-static-llvm.sh`) must ship *no*
   # libLLVM, because one in `lib/` would mean the link quietly went
   # shared after all. Which direction applies is read off the binary,
-  # not assumed.
-  if ldd "$root/bin/iyi" 2>/dev/null | grep -q 'libLLVM' ||
-     otool -L "$root/bin/iyi" 2>/dev/null | grep -q 'libLLVM'; then
+  # not assumed: off the one built on Crystal, whichever of its two names it has.
+  hosted="$root/bin/iyi-hosted"
+  [ -e "$hosted" ] || hosted="$root/bin/iyi"
+  if ldd "$hosted" 2>/dev/null | grep -q 'libLLVM' ||
+     otool -L "$hosted" 2>/dev/null | grep -q 'libLLVM'; then
     ls "$lib" | grep -q 'libLLVM' || {
       echo "bundle-runtime-libs: no libLLVM landed in $lib — the package would"
       echo "need the host's, which is the bug this script exists for."

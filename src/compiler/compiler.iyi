@@ -553,8 +553,7 @@ pub class Compiler
 
     typed_start("link")
     output = @config.output_filename
-    parts = output.split('/')
-    refusal = link_program(mod, objects, parts[parts.size - 1], output, links, @typed_thread_call, @typed_iyi_funs, @config.link_flags, @config.static_link)
+    refusal = link_program(mod, objects, File.basename(output), output, links, @typed_thread_call, @typed_iyi_funs, @config.link_flags, @config.static_link)
     unless refusal.nil?
       return typed_refuse("link", reached, refusal.as(String))
     end

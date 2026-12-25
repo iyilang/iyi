@@ -199,7 +199,7 @@ pub class TypeLookup
     curr : Type? = nil
     if path.global
       root = program
-      curr = program.lookup_global_first(path.names[0], scope, true, path)
+      curr = program.lookup_global_first(path.names[0], path)
     else
       curr = find_first(root, path.names[0], path.location)
       curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?

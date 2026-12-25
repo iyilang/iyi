@@ -7380,25 +7380,16 @@ pub class SemanticProgram < NonGenericModuleType
   # The first name of a global path, `::Base`, as hosted looks it up from the program (Type#lookup_path with the
   # location dropped for a global path): the program's own types, shell or not, then the names the files without a
   # `module` header import, which hosted keeps in the program's scope (`using_modules?`). The imports of a file with a
-  # header live in its unit module, which a global path does not reach; a path written in such a file (*scope*) that
-  # finds a name there is refused unless the file imports it itself (hosted's import wall, R-1,
-  # `iyi_check_import_reach`, which a macro's path does not meet: *walled* false).
-  def lookup_global_first(name : String, scope : ModuleType, walled : Bool = true, written : Path? = nil) : Type?
+  # header live in its unit module, which a global path does not reach; a path written in such a file that finds a name
+  # here meets the import wall as any other does (import_wall_error?).
+  def lookup_global_first(name : String, written : Path) : Type?
     if found = lookup_type(name)
       return found
     end
     if found = lookup_path_item_in_parents(self, name)
       return found
     end
-    found = imported_type_in(headerless_imports, name)
-    return moved_package_item(name, written) if found.nil?
-    if walled && in_unit_file?(scope)
-      own = imported_type_in(@current_imports, name)
-      unless own && own.object_id == found.object_id
-        raise "`#{import_unit_name(found)}` is not imported here \u{2014} it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)"
-      end
-    end
-    found
+    imported_type_in(headerless_imports, name) || moved_package_item(name, written)
   end
 
   # A name the files without a `module` header import, read from a scope of a file with one that does not import it:
@@ -7536,16 +7527,6 @@ pub class SemanticProgram < NonGenericModuleType
     "`#{unit.to_s}` is not imported here \u{2014} it is in the program only because some other file imported it. Add an import in this file, or have a module this file imports re-export it with `pub import` (SPEC.md R-1)"
   end
 
-  # Whether *scope* is written in a file that has a `module` header: its unit module is somewhere around it.
-  def in_unit_file?(scope : ModuleType) : Bool
-    curr : ModuleType? = scope
-    while curr
-      return true if curr.iyi_unit
-      curr = curr.namespace
-    end
-    false
-  end
-
   def imported_type_in(table : Hash(String, Type), name : String) : Type?
     found = table[name]?
     # The key is spelled only once some import was ambiguous (noted where it is written): a lookup that found its
@@ -7612,7 +7593,7 @@ pub class SemanticProgram < NonGenericModuleType
   # call_error.cr:51-63), so a path the program wrote that reaches one is refused here, once for every position
   # (`private_path_error?`). A path the compiler made (no location, or a definition probe's) is not checked.
   def lookup_type_path?(path : Path, current_type : ModuleType, walled : Bool = true) : Type?
-    found = lookup_type_path_any?(path, current_type, walled)
+    found = lookup_type_path_any?(path, current_type)
     return nil if found.nil?
     return nil if file_private_elsewhere?(found, path, current_type)
     if path.names.size > 1 && !path.iyi_synthetic && path.location
@@ -7670,16 +7651,16 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   # The type *path* names, private items after the first included.
-  def lookup_type_path_any?(path : Path, current_type : ModuleType, walled : Bool = true) : Type?
+  def lookup_type_path_any?(path : Path, current_type : ModuleType) : Type?
     # A metaclass resolves names in its instance type's scope.
     if current_type.is_a?(MetaclassType)
       instance = current_type.as(MetaclassType).instance_type
       if instance.is_a?(ModuleType)
-        return lookup_type_path_any?(path, instance.as(ModuleType), walled)
+        return lookup_type_path_any?(path, instance.as(ModuleType))
       end
     end
     if path.global
-      first = lookup_global_first(path.names[0], current_type, walled, path)
+      first = lookup_global_first(path.names[0], path)
       return first if first.nil? || path.names.size == 1
       return lookup_path_names(path.names[1, path.names.size - 1], first)
     end
@@ -12244,6 +12225,7 @@ pub class TopLevelVisitor < Visitor
           unless location && runtime_library_file?(location.filename)
             raise_at(ann, "@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)")
           end
+          node.effect = ann.args[0].as(SymbolLiteral).value
         end
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Share"].object_id
           process_def_share(node, ann)
@@ -12366,6 +12348,7 @@ pub class TopLevelVisitor < Visitor
       new_def.unsafe_contract = node.unsafe_contract
       # `@[NoPreempt]` too: an instance variable initialiser's loop is lowered in the `new` and takes its answer.
       new_def.no_preempt = node.no_preempt
+      new_def.effect = node.effect
       target_type.metaclass.add_def(new_def)
       @program.record_generated_new(new_def)
       @program.new_expansions << NewExpansion.new(node, new_def, target_type)

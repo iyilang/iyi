@@ -395,6 +395,7 @@ prove_mutation "a default-argument wrapper drops its def's @[Raises]" "$REPO/src
     wrapper.calls_previous_def = rec_def.calls_previous_def
     wrapper.share_annotated = rec_def.share_annotated
     wrapper.no_preempt = rec_def.no_preempt
+    wrapper.effect = rec_def.effect
     wrapper.raises = rec_def.raises' '    wrapper.free_vars = DefaultArguments.copy_free_vars(rec_def.free_vars)
     wrapper.calls_super = rec_def.calls_super
     wrapper.calls_initialize = rec_def.calls_initialize

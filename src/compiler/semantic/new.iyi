@@ -158,6 +158,7 @@ pub def expand_new_default_arguments(definition : Def, given : Int32, named_args
   expansion.visibility = definition.visibility
   # Hosted new.cr:323 copies the annotations: `@[NoPreempt]` stays on the expansion.
   expansion.no_preempt = definition.no_preempt
+  expansion.effect = definition.effect
   fill_body_from_initialize(expansion, generic_receiver, DeclarationOrder.block_arity(definition), definition)
   if index = forward_index
     expansion.splat_index = nil
@@ -347,6 +348,7 @@ pub def define_default_new_single(program : SemanticProgram, type : ModuleType) 
     made.free_var_bounds = init.free_var_bounds
     made.unsafe_contract = init.unsafe_contract
     made.no_preempt = init.no_preempt
+    made.effect = init.effect
     made.visibility = program.new_visibility(init)
     fill_body_from_initialize(made, generic, DeclarationOrder.block_arity(init))
     type.metaclass.add_def(made)

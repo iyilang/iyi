@@ -3263,7 +3263,7 @@ jobs:
       # What `iyi-tarball` builds before it packages: both binaries in
       # release mode, and the guard that refuses an unoptimised one.
       - name: Build `iyi`, its daemon and fetch helper in release mode
-        run: make iyi iyi-daemon iyi-fetch check_iyi_is_release release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+        run: make iyi iyi-daemon iyi-fetch iyi-native check_iyi_is_release release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: iyi-release-darwin-arm64
@@ -3271,6 +3271,7 @@ jobs:
             .build/iyi
             .build/iyi-daemon
             .build/iyi-fetch
+            .build/iyi-native
           if-no-files-found: error
           retention-days: 1
 
@@ -3452,9 +3453,10 @@ jobs:
           path: .build
       - name: The compiler is the one make would have built
         run: |
-          chmod +x .build/iyi .build/iyi-daemon .build/iyi-fetch
-          touch .build/iyi .build/iyi-daemon .build/iyi-fetch
-          make -q .build/iyi .build/iyi-daemon .build/iyi-fetch release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+          chmod +x .build/iyi .build/iyi-daemon .build/iyi-fetch .build/iyi-native
+          touch .build/iyi
+          touch .build/iyi-daemon .build/iyi-fetch .build/iyi-native
+          make -q .build/iyi .build/iyi-daemon .build/iyi-fetch .build/iyi-native release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
 
       # `iyi-tarball` takes `iyi` and its daemon as built, refuses an
       # unoptimised binary (`check_iyi_is_release`), and packages them, so
@@ -3740,6 +3742,9 @@ jobs:
       # cannot pass by accident.
       - name: The native standard library, out of the tarball
         run: bash bench/tarball_std.sh "$RUNNER_TEMP/unpacked"
+
+      - name: The compiler written in iyi, out of the tarball
+        run: bash bench/tarball_native.sh "$RUNNER_TEMP/unpacked"
 
       - name: The other library, out of the tarball
         run: |
@@ -5939,6 +5944,9 @@ jobs:
       # and `hello.iyi` passed that release.
       - name: The native standard library, out of the tarball
         run: bash bench/tarball_std.sh /tmp/unpacked
+
+      - name: The compiler written in iyi, out of the tarball
+        run: bash bench/tarball_native.sh /tmp/unpacked
 
       # Both libraries, because a tarball that ships one of them answers
       # `require "json"` with "can't find file" — the headline feature failing

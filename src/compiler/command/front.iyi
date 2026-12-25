@@ -110,6 +110,8 @@ pub class CommandFront
       if extra = args[1]?
         return refused("iyi version takes no arguments, and '#{extra}' is one.")
       end
+      # Asked by HostedCompiler.take_over of what stands under the name iyi-hosted.
+      return refused("This is not the compiler built on Crystal.") if Program.env("IYI_HOSTED_ASKED")
       return said(description)
     end
     return refused(CommandFront.other_language_verb(command)) if CRYSTAL_ONLY.includes?(command)

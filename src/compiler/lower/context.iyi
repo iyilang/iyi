@@ -20,7 +20,7 @@ import compiler/foundation/errors::{raise}
 import compiler/semantic/local_table::{LocalTable}
 import compiler/ir/module::{Module}
 import compiler/ir/function::{Function, FunctionSink}
-import compiler/syntax/ast::{ASTNode, ExceptionHandler, FunDef}
+import compiler/syntax/ast::{ASTNode, Def, ExceptionHandler, FunDef}
 import compiler/ir/inst::{Attribute, Block, Inst, DebugLoc}
 import compiler/foundation/location::{Location}
 import compiler/ir/values::{Value}
@@ -198,6 +198,8 @@ pub class LowerContext
   # Hosted Context#iyi_runtime (context.cr:26-29): the code emitted here is the runtime's, or a library def compiled for
   # the runtime to call, so a library def called from here is that def's `$runtime` copy (fun.iyi `target_def_fun`).
   property iyi_runtime : Bool
+  # The def the code emitted here is written in; nil for the program's own code and what initialises a constant or a variable.
+  property definition : Def? = nil
 
   def initialize(@fun : Function, @fun_type : IrType, @type : Type?, @vars : LowerVars)
     @return_type = nil

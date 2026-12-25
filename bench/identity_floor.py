@@ -123,6 +123,8 @@ ALLOWED_LINES: list[tuple[str, str]] = [
     (r"the files iyi takes unchanged from Crystal are not in place", "the make refusal for missing upstream files"),
     (r"--crystal", "the compatibility mode's own flag"),
     (r'startswith\(\("IYI_", "CRYSTAL_"\)\)', "both prefixes of the variables Config.env reads, cleared for the command lines a gate runs"),
+    (r"\b(the one|(the|not the) compiler) built on Crystal\b", "the compiler beside the one written in iyi, told apart by what it is written in"),
+    (r"does not build Crystal sources|build Crystal sources, and #", "a source of the other language, which only that compiler reads"),
     (r"\(built on Crystal #", "the version line, which names the language first and, for its licence, what the compiler is built on"),
     (r"Crystal library effects are not classified", "stale testing refusal reason for crystal compatibility mode"),
     (r"shared Crystal entrypoint for stale gates|native Crystal launcher", "the Crystal launcher (bin/crystal) a stale gate or spec must start, named as the program it runs"),

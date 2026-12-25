@@ -7,11 +7,16 @@ import std/env::{ENV}
 import std/file::{File}
 import std/process::{Process}
 import std/text
+import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
 
 # Inputs observed during a build. A record is useful only when every observation
 # still has the same value after compilation and again at the next invocation.
 pub class BuildInputs
   RECORD = "up-to-date-"
+  # The switches that change what a build prints and not what it builds (hosted UpToDate::DISPLAY_ONLY).
+  DISPLAY_ONLY = ["-s", "--stats", "-p", "--progress", "-t", "--time", "--verbose", "--no-color", "--error-trace", "--force"]
+  # The options that take no value. One that is missing here costs a build that was not needed, no more.
+  VALUELESS = ["--release", "-d", "--debug", "--no-debug", "--static", "--single-module", "--error-on-warnings"]
 
   @@current : BuildInputs? = nil
   @compiler : String?
@@ -19,9 +24,12 @@ pub class BuildInputs
   @output_digest : String?
   @files : Hash(String, String)
   @directories : Hash(String, String)
+  @written : Set(String) = Set(String).new
   @cacheable : Bool
-  @identity : String
+  @arguments : String
   @record : String
+  # How many files and directories the last check compared.
+  getter checked : Int32 = 0
 
   def initialize(output : String, cache_root : String)
     @files = Hash(String, String).new
@@ -30,7 +38,7 @@ pub class BuildInputs
     @output_digest = nil
     @compiler = BuildInputs.compiler_stamp
     @cacheable = !@compiler.nil?
-    @identity = BuildInputs.identity(output, @compiler || "")
+    @arguments = BuildInputs.settled(Program.args).map { |arg| BuildInputs.hex(arg) }.join(" ")
     @record = File.join(cache_root, "#{RECORD}#{SHA256.hexdigest(File.expand_path(output))}")
   end
 
@@ -45,7 +53,7 @@ pub class BuildInputs
     text = File.read?(path)
     return nil unless text.is_a?(String)
     lines = text.lines
-    return nil if lines.size < 4 || lines[lines.size - 1] != "end" || lines[1] != "w #{hex(Dir.current)}" # cleaned-from-here
+    return nil if lines.size < HEAD + 2 || lines[lines.size - 1] != "end" || lines[1] != "w #{hex(Dir.current)}" # cleaned-from-here
     parts = lines[lines.size - 2].split(' ')
     return nil unless parts.size == 3 && parts[0] == "o"
     output = unhex(parts[1])
@@ -180,6 +188,19 @@ pub class BuildInputs
     @@current = inputs
   end
 
+  # Whether a macro ran a program, which says itself what it read: enough for a build's own record, not for a test's.
+  getter trusting : Bool = false
+
+  def self.ran_program : Nil
+    if inputs = @@current
+      inputs.trust
+    end
+  end
+
+  def trust : Nil
+    @trusting = true
+  end
+
   def self.cannot : Nil
     if inputs = @@current
       inputs.disable
@@ -222,12 +243,40 @@ pub class BuildInputs
     "#{value.bytesize}:#{value}"
   end
 
-  def self.identity(output : String, compiler : String) : String
-    text = field(Dir.current) + field(File.expand_path(output)) + field(compiler)
-    Program.args.each { |arg| text = text + field(arg) }
-    names = ENV.keys.sorted
-    names.each { |name| text = text + field(name) + field(ENV[name]) }
-    SHA256.hexdigest(text)
+  def self.environment : String
+    text = String::Builder.new
+    ENV.keys.sorted.each { |name| text << field(name) << field(ENV[name]) }
+    SHA256.hexdigest(text.to_s)
+  end
+
+  # The lines a record begins with: the compiler, the working directory, the command line and the environment.
+  HEAD = 4
+
+  private def head : Array(String)
+    [SHA256.hexdigest(@compiler || ""), "w #{BuildInputs.hex(Dir.current)}", "a #{@arguments}", "e #{BuildInputs.environment}"]
+  end
+
+  # The arguments a program is made of: without the ones that say how the build is told, or that it is made at all. After an
+  # option that may take a value, such a word is that value (`-D --force`), and stays.
+  def self.settled(arguments : Array(String)) : Array(String)
+    kept = [] of String
+    before = ""
+    arguments.each do |argument|
+      value = before.starts_with?("-") && !DISPLAY_ONLY.includes?(before) && !VALUELESS.includes?(before)
+      kept << argument if value || !DISPLAY_ONLY.includes?(argument)
+      before = value ? "" : argument
+    end
+    kept
+  end
+
+  # *argument* as a shell reads it back.
+  private def self.quoted(argument : String) : String
+    plain = !argument.empty? && argument.chars.all? { |char| char.ascii_alphanumeric? || "-_./=+,:@%".includes?(char.to_s) }
+    plain ? argument : "'#{argument.gsub("'", "'\\''")}'"
+  end
+
+  def self.command_line(line : String) : String
+    line[2, line.bytesize - 2].split(' ').map { |arg| quoted(unhex(arg) || "") }.join(" ")
   end
 
   def self.path(path : String) : String
@@ -285,6 +334,29 @@ pub class BuildInputs
     text = field(File.real_path(path))
     Dir.children(path).sorted.each { |name| text = text + field(name) }
     SHA256.hexdigest(text)
+  end
+
+  # A file the build wrote beside its program: the record of a build holds it, that of a test, whose program is gone, does not.
+  def self.wrote(path : String) : Nil
+    if inputs = @@current
+      inputs.wrote(path)
+    end
+  end
+
+  def wrote(path : String) : Nil
+    observe(path)
+    @written.add(BuildInputs.path(path))
+  end
+
+  # Every file under *dir* and what each directory holds, for a tree the build checks as a whole.
+  def self.observe_tree(dir : String) : Nil
+    return unless @@current
+    listed(dir)
+    Dir.children(dir).each do |name|
+      path = File.join(dir, name)
+      File.directory?(path) ? observe_tree(path) : observe(path)
+    end
+    nil
   end
 
   def observe(name : String) : Nil
@@ -350,44 +422,72 @@ pub class BuildInputs
     removed >= 0 || !File.exists?(@record)
   end
 
-  def up_to_date? : Bool
-    return false unless @cacheable
+  # Nil when the output is what this build would write; otherwise the first thing that says it may not be.
+  def stale_reason : String?
+    return "the compiler's own file cannot be read" unless @cacheable
     text = File.read?(@record)
-    return false unless text.is_a?(String)
+    return "this output has no record of what it was built from" unless text.is_a?(String)
     lines = text.as(String).lines
-    return false if lines.size < 4 || lines[0] != @identity || lines[lines.size - 1] != "end"
+    unread = "the record of what it was built from could not be read"
+    return unread if lines.size < HEAD + 2 || lines[lines.size - 1] != "end"
+    now = head
+    return "the compiler is not the one that built it" unless lines[0] == now[0]
+    return "the working directory is not the one it was built in" unless lines[1] == now[1]
+    return "the command line is `#{BuildInputs.command_line(now[2])}`, and was `#{BuildInputs.command_line(lines[2])}`" unless lines[2] == now[2]
+    return "the environment is not the one it was built in" unless lines[3] == now[3]
     output_seen = false
-    lines[2, lines.size - 3].each do |line|
+    lines[HEAD, lines.size - HEAD - 1].each do |line|
       parts = line.split(' ')
-      return false unless parts.size == 3
-      path = BuildInputs.unhex(parts[1])
-      return false unless path
-      expected = BuildInputs.unhex(parts[2])
-      return false unless expected
+      return unread unless parts.size == 3
       kind = parts[0]
+      path = BuildInputs.unhex(parts[1])
+      expected = BuildInputs.unhex(parts[2])
+      return unread unless path && expected && (kind == "f" || kind == "d" || kind == "o")
       if kind == "o"
-        return false if output_seen || path != @output || !expected.starts_with?("file:")
+        return unread if output_seen || path != @output || !expected.starts_with?("file:")
         output_seen = true
       end
-      return false unless kind == "f" || kind == "d" || kind == "o"
+      @checked += 1
       actual = kind == "d" ? BuildInputs.directory_stamp(path) : BuildInputs.file_stamp(path)
-      return false unless actual == expected
+      return BuildInputs.changed(path, expected, actual, kind == "d") unless actual == expected
     end
-    output_seen
+    output_seen ? nil : unread
   end
 
-  def record(output : String) : Nil
-    return unless @cacheable && BuildInputs.compiler_stamp == @compiler
+  # What happened to *path*, whose stamp was *was* and is *now*.
+  def self.changed(path : String, was : String, now : String?, directory : Bool) : String
+    name = relative_to(path, hosted_current_dir, {{ flag?(:win32) }})
+    return "#{name} is gone" if now == "absent"
+    return "the entries of #{name} changed" if directory
+    was == "absent" ? "#{name} is new" : "#{name} changed"
+  end
+
+  # What the build read, a line each, or nil when something of it cannot be vouched for or has changed since. *written*:
+  # with what it wrote beside its program.
+  def observed(written : Bool) : String?
+    return nil unless @cacheable && BuildInputs.compiler_stamp == @compiler
+    text = String::Builder.new
+    @files.each do |path, stamp|
+      next if !written && @written.includes?(path)
+      return nil unless BuildInputs.file_stamp(path) == stamp
+      text << "f #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n"
+    end
+    @directories.each do |path, stamp|
+      return nil unless BuildInputs.directory_stamp(path) == stamp
+      text << "d #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n"
+    end
+    text.to_s
+  end
+
+  # Keeps the record of a build that has finished; answers why the next build compiles when there is none.
+  def record(output : String) : String?
+    inputs = observed(true)
+    return "this one read or ran what no record can hold" if inputs.nil?
     digest = @output_digest
-    return unless digest && BuildInputs.path(output) == @output
+    return "this one wrote no #{output}" unless digest && BuildInputs.path(output) == @output
     output_stamp = BuildInputs.file_stamp(@output)
-    return unless output_stamp && output_stamp.starts_with?("file:") && output_stamp.ends_with?(":" + digest)
-    @files.each { |path, stamp| return unless BuildInputs.file_stamp(path) == stamp }
-    @directories.each { |path, stamp| return unless BuildInputs.directory_stamp(path) == stamp }
-    text = "#{@identity}\nw #{BuildInputs.hex(Dir.current)}\n"
-    @files.each { |path, stamp| text = text + "f #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n" }
-    @directories.each { |path, stamp| text = text + "d #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n" }
-    text = text + "o #{BuildInputs.hex(@output)} #{BuildInputs.hex(output_stamp)}\nend\n"
+    return "#{output} changed after it was written" unless output_stamp && output_stamp.starts_with?("file:") && output_stamp.ends_with?(":" + digest)
+    text = "#{head.join("\n")}\n#{inputs}o #{BuildInputs.hex(@output)} #{BuildInputs.hex(output_stamp)}\nend\n"
     # Stage beside the record so publication stays atomic across filesystems.
     attempt = 0
     while attempt < 100
@@ -399,11 +499,12 @@ pub class BuildInputs
         closed = io.close?
         File.rename_new?(temp, @record) if written.nil? && closed.nil?
         __iyi_unlink((temp + "\u0000").to_unsafe)
-        return
+        return nil
       end
-      return unless opened.as(Std::File::IOError).exists?
+      failed = opened.as(Std::File::IOError)
+      return "its record could not be written (#{failed.message})" unless failed.exists?
       attempt += 1
     end
-    nil
+    "its record could not be written"
   end
 end

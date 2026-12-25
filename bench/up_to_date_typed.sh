@@ -54,13 +54,13 @@ if len(records) != 1:
 record = records[0]
 cases = []
 for line in record.read_text().splitlines()[1:]:
-    # `w` is the directory the program was built from.
-    if line == 'end' or line.startswith('w '):
+    # `f` is a file or a directory the build asked for; the lines before are what it was asked with.
+    if not line.startswith('f '):
         continue
-    kind, encoded, value = line.split(' ')
+    _, encoded, value = line.split(' ')
     path = pathlib.Path(bytes.fromhex(encoded).decode()).resolve()
     stamp = bytes.fromhex(value).decode()
-    if kind != 'f' or not path.is_relative_to(root) or path == root / output:
+    if not path.is_relative_to(root) or path == root / output:
         continue
     if stamp.startswith('file:'):
         cases.append((path, True))
@@ -137,8 +137,7 @@ skipped record-stable
 "$STAGE1" build --force --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
 ! grep -q ' is up to date' "$WORK/build.log" || { echo 'FAIL: force skipped'; exit 1; }
 echo 'PASS: force rebuilt'
-rebuilt force-successor
-skipped force-stable
+skipped force-successor
 "$STAGE1" build -D --force --no-color --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
 "$STAGE1" build -D --no-color --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
 ! grep -q ' is up to date' "$WORK/build.log" || { echo 'FAIL: literal define collided'; exit 1; }
@@ -180,8 +179,9 @@ def build():
 build()
 if b' is up to date' not in build():
     raise SystemExit('FAIL: compiler identity baseline rebuilt')
-if sys.argv[3]:
-    # A PE image has no build ID to stand for its content, so the content is read and the file's time says nothing.
+if sys.platform != 'darwin':
+    # A PE image has no build ID to stand for its content, nor an ELF one this compiler linked: the content is read, and
+    # the file's time says nothing.
     with open(candidate, 'ab') as image:
         image.write(b'\0')
 else:

@@ -7932,6 +7932,28 @@ mutate_compiler_source "a call typed again loses the values of its block's break
   '    if @settle_depth > 0 && (held = @block_breaks[block]?)' \
   '    if false && (held = @block_breaks[block]?)' \
   -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a block typed again loses the types of its own locals" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          writer_owner.local_storage = LocalStorage.new(held_locals.unions, ' \
+  '          writer_owner.local_storage = LocalStorage.new(LocalTable.new, ' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a block typed again loses which of its locals are read unset" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'Set(String).new, held_locals.nil_resets, held_locals.declared)' \
+  'Set(String).new, Set(String).new, held_locals.declared)' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a callee typed again loses which of its locals are read unset" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @nil_resets = reused_resets || Set(String).new' \
+  '    @nil_resets = Set(String).new' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a write made again that changes nothing is not journaled" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        note_settle_entry(types, write.name)
+        if now.nil? || now.as(Type) != value' \
+  '        if now.nil? || now.as(Type) != value
+          note_settle_entry(types, write.name)' \
+  -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a def of one statement is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    hinted = block && start_hinted(block)

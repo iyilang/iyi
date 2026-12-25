@@ -189,7 +189,7 @@ end
 pub abstract class GenericInstanceType < Type
   property generic_type : Type
   property type_vars : Hash(String, Type)
-  property type_args : Array(Type)
+  getter type_args : Array(Type)
   @generic_nest : Int32 = 1
 
   def initialize(program : SemanticProgram, @generic_type : Type, @type_vars : Hash(String, Type), @type_args : Array(Type) = [] of Type)
@@ -281,6 +281,13 @@ pub abstract class GenericInstanceType < Type
 
   def type_var?(name : String) : Type?
     @type_vars[name]?
+  end
+
+  # The arguments are in the name, which this type and every one it stands in remember.
+  def type_args=(args : Array(Type)) : Array(Type)
+    @type_args = args
+    spelled_anew
+    args
   end
 
   def full_name : String

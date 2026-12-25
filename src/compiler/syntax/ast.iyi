@@ -1822,6 +1822,9 @@ pub class Path < ASTNode
   # The written type a macro's `resolve` asks for in place of the name, which the lookup of the names a macro reads answers
   # (SemanticProgram#macro_path_lookup). Set only on the path made for the question.
   property written_type : ASTNode? = nil
+  # -1 once the path was looked up, then the number of what the later lookups found (SemanticProgram#lookup_type_path?), which
+  # the program holds: a tree outlives the program. 0 before, and in a clone.
+  property answer : Int32 = 0
 
   def initialize(@names : Array(String) = [] of String, @global : Bool = false)
   end
@@ -2185,6 +2188,8 @@ pub class Expressions < ASTNode
   getter code_of : String? = nil
   # Nothing in the list declares a local with a value, and no macro is written in it (semantic PlainLists): a clone has it too.
   property plain : Bool = false
+  # A bit for each variable named in it (LocalTable.name_bit), told with *plain*; every bit where it was not.
+  property var_bits : UInt64 = 0xFFFF_FFFF_FFFF_FFFF_u64
 
   def initialize(@expressions : Array(ASTNode) = [] of ASTNode, @keyword : Keyword = Keyword::None)
   end
@@ -2245,6 +2250,7 @@ pub class Expressions < ASTNode
       copy.code_of = file
     end
     copy.plain = @plain
+    copy.var_bits = @var_bits
     copy
   end
 

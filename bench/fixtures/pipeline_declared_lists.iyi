@@ -1,0 +1,41 @@
+# Locals declared with a value in a def, in its branches and blocks and by its inline macros: what is read after the declaration has the
+# type of every value written to it.
+def one(n : T) : Nil forall T
+  {% if T == Int32 %}
+    val : Int32 | String = 1
+    first = val
+    puts typeof(first), typeof(val)
+    val = "x"
+    puts val, first
+  {% end %}
+  {% for name in %w(a b) %}
+    {{ name.id }}_held : Int32? = 2
+    puts typeof({{ name.id }}_held)
+    {{ name.id }}_held = nil if n
+    puts {{ name.id }}_held.inspect
+  {% end %}
+  nil
+end
+
+one(1)
+one(2.5)
+
+def pick(flag : Bool) : Nil
+  val : Int32 | String = 1
+  if flag
+    first = val
+    puts typeof(first)
+    val = "x"
+  end
+  2.times do |i|
+    held : Int32? = i
+    puts typeof(held)
+    held = nil if i > 0
+    puts held.inspect
+  end
+  puts val
+  nil
+end
+
+pick(true)
+pick(false)

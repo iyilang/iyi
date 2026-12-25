@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **The self-hosted compiler types a large program in less time.** A call
+  on an abstract class asks the subclasses that declare the method, an `if`
+  the variables its branches touched, and what a path, a type or a list of
+  statements was asked before is kept. Programs of a few hundred lines gain
+  little; the compiler's own source is typed in two thirds of the time.
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).

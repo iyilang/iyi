@@ -218,6 +218,24 @@ def lower_never_made_call(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
   raise "BUG: a never-made call has no NoReturn operand"
 end
 
+# A call on a value of a trait nothing implements, as a library has that leaves the implementing to its users. Hosted
+# gives it no type and puts a `raise` in its place (cleanup_transformer.cr untyped_expression). It is never reached: what
+# comes before it is lowered, then a trap, and a value of the type the trait declares for the code around the call.
+def lower_unanswered_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Type) : Nil
+  return if lower_never_made_operand(low, node.obj.as(ASTNode))
+  low.builder.intrinsic(IntrinsicId::Trap, [] of IrType, [] of Value)
+  if ret.is_a?(NoReturnType)
+    low.builder.unreachable
+    low.last = llvm_nil(low)
+  elsif passed_by_value?(ret)
+    low.last = low.alloca(low.typer.llvm_type(ret), "unanswered")
+  elsif ret.is_a?(NilType)
+    low.last = llvm_nil(low)
+  else
+    low.last = low.builder.const_zero(low.typer.llvm_type(ret))
+  end
+end
+
 # The arguments of *node* as it was written, a named one with its name.
 def written_operands(node : Compiler::Syntax::Ast::Call) : Array(ASTNode)
   operands = [] of ASTNode
@@ -352,6 +370,10 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   end
   if never_made_call?(low, node)
     lower_never_made_call(low, node)
+    return
+  end
+  if (obj = node.obj) && TypeIndirection.nothing_includes?(low.analysed.type_of?(obj))
+    lower_unanswered_call(low, node, ret)
     return
   end
 
@@ -883,6 +905,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   expanded = call_args(low, node)
   arguments = expanded[0, expanded.size - (targets[0].magic || [] of ASTNode).size]
   receiver_dynamic = runtime_type.is_a?(UnionType) || runtime_type.is_a?(VirtualType)
+  # No value takes the arm of a trait nothing implements.
+  targets = targets.reject { |arm| TypeIndirection.nothing_includes?(arm.receiver) }
   arg_types = [] of Type
   arguments.each do |arg|
     t = low.analysed.type_of?(arg)

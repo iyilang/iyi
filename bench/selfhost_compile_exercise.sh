@@ -818,6 +818,10 @@ is_a_union_port() {
 trait_below_port() {
   prelude_port trait_below "$REPO/bench/fixtures/compile_trait_below" main.iyi
 }
+# A trait nothing implements: the code that would call a value of it is built, and never runs.
+trait_nobody_port() {
+  prelude_port trait_nobody "$REPO/bench/fixtures/compile_trait_nobody" main.iyi
+}
 # A class method called through a value's class, a class value, by name and with super is one function.
 class_methods_port() {
   prelude_port class_methods "$REPO/bench/fixtures/compile_class_methods" main.iyi
@@ -2307,6 +2311,15 @@ if prelude_shipped trait_below "$REPO/bench/fixtures/compile_trait_below" main.i
   echo "  compile_trait_below: identical stdout ($(tr -d '\r' < "$WORK/out_cr_trait_below.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_trait_below diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped trait_nobody "$REPO/bench/fixtures/compile_trait_nobody" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt")" = "$(printf '0\nnone\nnobody\n4\nfive\n')" ] \
+   && trait_nobody_port; then
+  echo "  compile_trait_nobody: identical stdout ($(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_trait_nobody diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5510,6 +5523,22 @@ mutate_compiler_source "is_a? of a trait only a subclass implements is false" \
   '    if module_like?(t2) || t2.is_a?(GenericModuleType) || t2.is_a?(GenericTraitType)' \
   '    if t2.is_a?(NonGenericModuleType) || t2.is_a?(GenericModuleType)' \
   -- check_port_fn trait_below_port
+# No value of a trait nothing implements exists: a call on one is a trap.
+mutate_compiler_source "a call on a trait nothing implements is refused" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  if (obj = node.obj) && TypeIndirection.nothing_includes?(low.analysed.type_of?(obj))' \
+  '  if false && (obj = node.obj)' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a dispatch keeps the arm of a trait nothing implements" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  targets = targets.reject { |arm| TypeIndirection.nothing_includes?(arm.receiver) }' \
+  '  targets = targets.dup' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a value of a trait nothing implements is stored in a union" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  return if TypeIndirection.nothing_includes?(value_type)' \
+  '  nil' \
+  -- check_port_fn trait_nobody_port
 # It is the common ancestor of a value of it and one of a class that implements it.
 mutate_compiler_source "a trait's value and an implementer's make a union, not the trait" \
   "$REPO/src/compiler/types/merge.iyi" \

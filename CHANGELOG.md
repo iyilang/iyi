@@ -187,8 +187,9 @@
   bound the argument does not meet, a declared type with the wrong number of
   arguments, a module the file did not import, a type that holds itself. It
   builds what it refused: a tuple where a trait is asked, a variable an
-  `impl` assigns, an abstract class method at the top level. A derive's macro
-  that fails is told inside the macro, and `Nil` has no `new`. Of 1,000
+  `impl` assigns, an abstract class method at the top level, a call on a
+  trait nothing in the program implements. A derive's macro that fails is told
+  inside the macro, and `Nil` has no `new`. Of 1,000
   programs made wrong by one mistake a person makes, 997 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
   the programs of `bench/fixtures/error_text` and catches

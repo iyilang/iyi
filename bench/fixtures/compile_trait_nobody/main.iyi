@@ -1,0 +1,54 @@
+# A trait nothing implements, as a library has that leaves the implementing to its users: no value of it exists, and the
+# code that would call one is built and never run.
+pub trait Source
+  abstract def label : String
+  abstract def pair : Tuple(Int32, String)
+  abstract def near : Source
+  abstract def ready? : Bool
+  abstract def sized : Int32 | String
+  abstract def close : Nil
+  abstract def each_part(&block : Int32 -> Nil) : Nil
+
+  def twice : String
+    label + label
+  end
+end
+
+class Host
+  @sources = [] of Source
+
+  def add(source : Source) : Nil
+    @sources << source
+  end
+
+  def total : Int32
+    sum = 0
+    @sources.each do |source|
+      sum += source.pair[0]
+      case size = source.sized
+      when Int32 then sum += size
+      else            sum += size.size
+      end
+      source.each_part { |part| sum += part }
+      source.close
+    end
+    sum
+  end
+
+  def first_label : String
+    return "none" unless source = @sources[0]?
+    text = source.label
+    text = source.near.near.label if source.ready? && source.near.ready?
+    text + source.twice
+  end
+end
+
+def told(value : Source | Int32 | String) : String
+  value.to_s
+end
+
+host = Host.new
+puts host.total, host.first_label
+first = ([] of Source)[0]?
+puts first ? first.twice : "nobody"
+puts told(4), told("five")

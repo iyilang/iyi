@@ -6,7 +6,7 @@
 # oracle assembles, the bytes this encoder produces, and its relocations. Refusals print on stderr, exit 1.
 
 module compiler/tools/native_amd64
-import compiler/native/amd64/encode::{XForm, EncodedForm, encode_form, mem_base, mem_base_seg, mem_base_sym, mem_index, mem_rip_sym, mem_abs, mem_abs_sym, with_mem, with_reloc, locked, alu, alu_load, alu_imm, alu_imm_mem, test_rr, test_imm, test_imm_mem, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shift_one, shld_cl, shrd_cl, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc8, jcc32, jcc_sym, jmp8, jmp_sym, jmp_ind, call_ind, call_sym, ret, push, pop, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, xorps}
+import compiler/native/amd64/encode::{XForm, EncodedForm, encode_form, mem_base, mem_base_seg, mem_base_sym, mem_index, mem_rip_sym, mem_abs, mem_abs_sym, with_mem, with_reloc, locked, alu, alu_load, alu_imm, alu_imm_mem, test_rr, test_imm, test_imm_mem, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shift_one, shld_cl, shrd_cl, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc8, jcc32, jcc_sym, jmp8, jmp_sym, jmp_ind, call_ind, call_sym, ret, push, pop, cmpxchg, xadd, xchg, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movups_load, movups_store, packed_digit, sse, with_imm, xorps}
 import compiler/native/amd64/regs::{xmm, rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r15, cc_e, cc_g, cc_b, cc_ne, cc_le, cc_l}
 import compiler/native/obj/object::{RelocKind}
 import compiler/native/amd64/abi::{Leaf, class_integer, class_sse, class_memory, class_none, sysv_classify, sysv_fits, sysv_return_regs, win64_by_value, win64_slot, x86_64_target, sysv_integer_args, sysv_sse_args, win64_integer_args, win64_sse_args, sysv_callee_saved, win64_callee_saved}
@@ -167,6 +167,45 @@ def forms : Array(Form)
   put(acc, "addsd sym(%rip), %xmm0", with_mem(sse_arith(true, 88, xmm(0), 0), mem_rip_sym(RelocKind::PcRel32, 0, 0_i64)))
   put(acc, "movabsq $sym, %rax", with_reloc(movabs(rax, 0_i64), RelocKind::Abs64, 0, 0_i64, 8))
   put(acc, "movq sym@GOTPCREL(%rip), %rax", with_mem(mov_load(64, rax, 0), mem_rip_sym(RelocKind::X86GotPcRel, 0, 0_i64)))
+  # The lanes of 128 bits (ir/opt/pack.iyi).
+  put(acc, "paddb %xmm1, %xmm0", sse(0x66, 0xFC, false, xmm(0), xmm(1)))
+  put(acc, "paddw %xmm4, %xmm1", sse(0x66, 0xFD, false, xmm(1), xmm(4)))
+  put(acc, "paddd %xmm7, %xmm2", sse(0x66, 0xFE, false, xmm(2), xmm(7)))
+  put(acc, "paddq %xmm10, %xmm3", sse(0x66, 0xD4, false, xmm(3), xmm(10)))
+  put(acc, "psubb %xmm13, %xmm4", sse(0x66, 0xF8, false, xmm(4), xmm(13)))
+  put(acc, "psubw %xmm0, %xmm5", sse(0x66, 0xF9, false, xmm(5), xmm(0)))
+  put(acc, "psubd %xmm3, %xmm6", sse(0x66, 0xFA, false, xmm(6), xmm(3)))
+  put(acc, "psubq %xmm6, %xmm7", sse(0x66, 0xFB, false, xmm(7), xmm(6)))
+  put(acc, "pmullw %xmm9, %xmm0", sse(0x66, 0xD5, false, xmm(0), xmm(9)))
+  put(acc, "pand %xmm12, %xmm1", sse(0x66, 0xDB, false, xmm(1), xmm(12)))
+  put(acc, "por %xmm15, %xmm2", sse(0x66, 0xEB, false, xmm(2), xmm(15)))
+  put(acc, "pxor %xmm2, %xmm3", sse(0x66, 0xEF, false, xmm(3), xmm(2)))
+  put(acc, "pmuludq %xmm5, %xmm4", sse(0x66, 0xF4, false, xmm(4), xmm(5)))
+  put(acc, "punpcklbw %xmm8, %xmm5", sse(0x66, 0x60, false, xmm(5), xmm(8)))
+  put(acc, "punpcklwd %xmm11, %xmm6", sse(0x66, 0x61, false, xmm(6), xmm(11)))
+  put(acc, "punpckldq %xmm14, %xmm7", sse(0x66, 0x62, false, xmm(7), xmm(14)))
+  put(acc, "punpcklqdq %xmm1, %xmm0", sse(0x66, 0x6C, false, xmm(0), xmm(1)))
+  put(acc, "packuswb %xmm4, %xmm1", sse(0x66, 0x67, false, xmm(1), xmm(4)))
+  put(acc, "packssdw %xmm7, %xmm2", sse(0x66, 0x6B, false, xmm(2), xmm(7)))
+  put(acc, "addpd %xmm10, %xmm3", sse(0x66, 0x58, false, xmm(3), xmm(10)))
+  put(acc, "mulpd %xmm13, %xmm4", sse(0x66, 0x59, false, xmm(4), xmm(13)))
+  put(acc, "subpd %xmm0, %xmm5", sse(0x66, 0x5C, false, xmm(5), xmm(0)))
+  put(acc, "divpd %xmm3, %xmm6", sse(0x66, 0x5E, false, xmm(6), xmm(3)))
+  put(acc, "addps %xmm9, %xmm2", sse(0, 0x58, false, xmm(2), xmm(9)))
+  put(acc, "mulps %xmm9, %xmm2", sse(0, 0x59, false, xmm(2), xmm(9)))
+  put(acc, "subps %xmm9, %xmm2", sse(0, 0x5C, false, xmm(2), xmm(9)))
+  put(acc, "divps %xmm9, %xmm2", sse(0, 0x5E, false, xmm(2), xmm(9)))
+  put(acc, "psrlw $3, %xmm10", with_imm(packed_digit(0x71, 2, xmm(10)), 3_i64, 1))
+  put(acc, "psrld $3, %xmm10", with_imm(packed_digit(0x72, 2, xmm(10)), 3_i64, 1))
+  put(acc, "psrlq $3, %xmm10", with_imm(packed_digit(0x73, 2, xmm(10)), 3_i64, 1))
+  put(acc, "psraw $3, %xmm10", with_imm(packed_digit(0x71, 4, xmm(10)), 3_i64, 1))
+  put(acc, "psrad $3, %xmm10", with_imm(packed_digit(0x72, 4, xmm(10)), 3_i64, 1))
+  put(acc, "psllw $3, %xmm10", with_imm(packed_digit(0x71, 6, xmm(10)), 3_i64, 1))
+  put(acc, "pslld $3, %xmm10", with_imm(packed_digit(0x72, 6, xmm(10)), 3_i64, 1))
+  put(acc, "psllq $3, %xmm10", with_imm(packed_digit(0x73, 6, xmm(10)), 3_i64, 1))
+  put(acc, "pshufd $0x4e, %xmm1, %xmm12", with_imm(sse(0x66, 0x70, false, xmm(12), xmm(1)), 78_i64, 1))
+  put(acc, "movups 16(%rax,%rcx,4), %xmm3", with_mem(movups_load(xmm(3), 0), mem_index(rax, rcx, 4, 16_i64)))
+  put(acc, "movups %xmm11, (%rdi)", with_mem(movups_store(xmm(11), 0), mem_base(rdi, 0_i64)))
   acc
 end
 

@@ -33,6 +33,22 @@
 
 ### Fixed
 
+- **The self-hosted compiler gives the value of a branch beside a loop.**
+  `x = if c; while ..; end; else make(7); end` read a random number where
+  `make` returns a struct, a tuple or a union of them.
+- **The self-hosted compiler reads a member of the call that ran.**
+  `shape.pair[0]`, a tuple or a named tuple read straight off a call that
+  subclasses or overloads answer, was read from the last one's result,
+  whichever ran. `x = shape.pair; x[0]` was right.
+- **A proc in an instance variable's initializer shares the initializer's
+  locals in the self-hosted compiler.** `@n : Int32 = (x = 3; f = -> { x += 1
+  }; f.call; x)` was 3, and the proc wrote a variable of its own.
+- **The self-hosted compiler takes a local of more than one type in an
+  initializer.** `N = (y = 1; y = "s" if ready?; y.to_s)`, in a constant, a
+  class or instance variable or a `fun`, was refused as not ported.
+- **The self-hosted compiler builds a function of more than 21,000 blocks.**
+  It stopped with "arithmetic overflow", which named no place. A basic block
+  of 100,000 instructions or more was refused as wrong IR.
 - **The self-hosted compiler keeps a loop variable that only a rescue reads
   (x86_64 Windows).** Where the loop writes it after the call that raises,
   its register was taken for free ahead of the loop, and the rescue read
@@ -60,6 +76,11 @@
   argument, `{{*args}}` was written out as `*args`, a call that names the
   parameter after `**` gave it the named tuple, and `{{ yield a, b }}` was
   refused. `id(1)` and the like, which take nothing, are refused.
+- **The self-hosted compiler runs a macro on a list once.** What a macro
+  appended to a list of its call or block at the top level was there twice.
+  `resolve?` is no longer nil for a generic of the program, `resolve` takes
+  `T.class` and `T -> U`, an instance answers `type_vars` and `instance` as
+  itself, and the `id` of `f(a: 1)` is `f`.
 - **The self-hosted compiler finds the macro a call names.** `::name` took
   the enclosing type's macro, a type's body ran the top level's where the
   type has a method of that name, a macro that writes `i += 1` for a local
@@ -3330,6 +3351,20 @@
   `T`, an alias of a generic (`alias List = Array`, `x : List(T)`) bound no
   variable, and a value held as a lib's `type` had no `typeof` and no place in a
   union.
+  A def that takes `Union(Int32, String)` ran before a later one that takes
+  `Int32`, and `Box.new(tree)` named the alias where it holds the union.
+
+- **A value of a lib's `type` keeps its type in the self-hosted compiler.**
+  With `type Num = Int32`, `n.class`, `typeof(n + 1)` and the overload chosen
+  for `n + 1` were those of an `Int32`. `n.to_s`, `n.to_i64`, a method of
+  `Num?`, and the fields of a struct with a `type` of its own were refused. A
+  parameter written `Int32*` takes no value of `type Ptr = Int32*`, as in the
+  shipped compiler; one written `Ptr` does.
+
+- **A variable after a `defer` in the self-hosted compiler.** Where the
+  cleanup loops or gives a block to a call, `typeof(v)` after the `defer`'s
+  scope lacked the types `v` had held on the way. A call that answers its
+  block's value, in a `while` whose condition leaves `v` no type, was refused.
 
 - **A `rescue` or `ensure` in an untyped def nothing calls is no error in the
   self-hosted compiler**, as in the shipped one, and one written after an

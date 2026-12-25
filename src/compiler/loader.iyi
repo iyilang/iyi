@@ -1541,7 +1541,8 @@ pub class Loader
   # `require` the loader never saw.
   private def expand_macro_call(a_macro : Macro, call : Call, filename : String, user_imports : Array(String)) : Array(ImportEntry)
     written = [] of ImportEntry
-    report = @macro_engine.report(a_macro, call)
+    # A copy: what the macro appends to a list of the call's block it appends once, where the declarations pass expands it.
+    report = @macro_engine.report(a_macro, call.clone.as(Call))
     return written if report.failure || report.skipped
     return written if report.output.bytesize == 0
     written_parser = Parser.new(report.output, filename, nil, [Set(String).new] of Set(String))

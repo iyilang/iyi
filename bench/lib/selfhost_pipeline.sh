@@ -4687,7 +4687,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   done
   prove_mutation "a closure over a primitive self stores its value" \
     "$REPO/src/compiler/lower/closure.iyi" \
-    '  return st if primitive_kind(st) != "" && !low.typer.passed_indirectly?(st)' '  nil' -- \
+    '  return held if primitive_kind(st) != "" && !low.typer.passed_indirectly?(st)' '  nil' -- \
     builds_mutation_check pipeline_nested_proc "closure over self of Int32" || status=1
   # An enum, Nil and a Proc are not passed by value in hosted either, so a closure over their self stores and loads the
   # value as for a primitive (hosted malloc_closure, codegen.cr:2661-2668; setup_closure_vars, fun.cr:945-946):
@@ -5179,8 +5179,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_std_tail "undefined method 'initialize:encoding' for Object" || status=1
   prove_mutation "a receiverless call with no scope is on the current type's metaclass" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)' \
-    '      rec_type = node.global ? @program : @scope || @current_type' -- \
+    '      rec_type = node.global ? @program : scope_self || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)' \
+    '      rec_type = node.global ? @program : scope_self || @current_type' -- \
     builds_mutation_check pipeline_std_tail "undefined method 'twice'" || status=1
   prove_mutation "one tuple yielded to several block parameters is typed unpacked" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -5332,7 +5332,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a free name in a union restriction does not take a Nil that the union also writes" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      elsif FreeBindings.bind(alternative, arg_type, free, bound, ts, scope, owner, self_type)' '      elsif arg_type.is_a?(NilType) || FreeBindings.bind(alternative, arg_type, free, bound, ts, scope, owner, self_type)' -- \
+    '      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' \
+    $'      next if arg_type.is_a?(NilType) && FreeBindings.bare_free_name(alternative, all_free)\n      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' -- \
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a bare free name in a union restriction is matched in written order, before the generic that names it, for a union argument" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -6196,6 +6197,11 @@ done
 # Hosted's own build cannot take steps 3 and 4 on Windows: the program the macro runs is built with that relative entry
 # and does not find the prelude ("can't find file 'iyi/prelude'", measured on tssh at 4d761da1a), so the Windows host
 # makes the first two.
+# macro_run_cache_told KIND STEP: which build of the cache check ended without a program, and what it printed.
+macro_run_cache_told() {
+  echo "  no program from the $1 build of step $2:"
+  tail -n 12 "$WORK/mrc_$1.log"
+}
 macro_run_cache() {
   local tool="$1" kind d="$WORK/mrc" dn="$WORK_NATIVE/mrc" sep=: step got want rc=0 steps="1 2 3 4" expect="B A A C "
   [ "$HOST_OS" = windows ] && sep=';' steps="1 2" expect="B A "
@@ -6219,17 +6225,17 @@ macro_run_cache() {
       fi
       rm -f "$WORK/mrc_$kind$EXE"
       if [ "$kind" = hosted ]; then
-        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" gate_run "$IYI" build -o "$exe" "$dn/app/m.iyi") > "$WORK/mrc_$kind.log" 2>&1 || return 2
+        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" gate_run "$IYI" build -o "$exe" "$dn/app/m.iyi") > "$WORK/mrc_$kind.log" 2>&1 || { macro_run_cache_told "$kind" "$step"; return 2; }
       else
         (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" gate_run "$tool" "$dn/app/m.iyi" -o "$exe" \
-           ${own_target[@]+"${own_target[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/mrc_$kind.log" 2>&1 || return 2
+           ${own_target[@]+"${own_target[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/mrc_$kind.log" 2>&1 || { macro_run_cache_told "$kind" "$step"; return 2; }
       fi
       answers="$answers$(gate_run "$WORK/mrc_$kind$EXE" 2>&1 | tr -d '\r\n') "
     done
     if [ "$kind" = hosted ]; then want="$answers"; else got="$answers"; fi
     rm -rf "$d/A/sel.iyi"
   done
-  [ "$want" = "$expect" ] || return 2
+  [ "$want" = "$expect" ] || { echo "  hosted's builds print: $want, expected: $expect"; return 2; }
   [ "$got" = "$want" ] && return 0
   echo "decisive: the builds print: $got, hosted's print: $want"
   return 1

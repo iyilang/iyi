@@ -18,6 +18,7 @@ cg_exceptions Error: iyi has no exceptions to rescue: an error is a value the ca
 cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic
 cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
 compile_ambiguous_dispatch_refused iyi-compile-native: bodies: undefined method 'unsafe_build' for Array(Dial | Meter).class
+compile_ambiguous_scope_refused iyi-compile-native: bodies: undefined method 'interpolation' for String.class
 compile_ambiguous_value_refused iyi-compile-native: bodies: ambiguous call, implicit cast of UInt32 matches all of Int64, UInt64, Float64
 compile_argument_count_refused iyi-compile-native: declarations: wrong number of type vars for Box(T) (given 2, expected 1)
 compile_block_underscore_refused iyi-compile-native: bodies: can't use underscore as generic type argument

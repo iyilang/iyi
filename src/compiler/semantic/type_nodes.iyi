@@ -651,6 +651,7 @@ pub def visit_fun_def(visitor : TypeNodeHost, node : FunDef) : Bool
 
   inner = visitor.sub_visitor(vars)
   body.accept(inner)
+  visitor.keep_locals(body, inner)
   body_type = inner.child_type(body)
   if rt_type = declared
     if bt = body_type

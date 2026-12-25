@@ -1342,7 +1342,7 @@ prove_mutation "a written self.new on the bare generic path is lowered in the in
 # `T` unbound, the typing failure hosted does not have.
 prove_mutation "a new infers its class's type variables only when every argument is given" "$REPO/src/compiler/semantic/match.iyi" \
   '        class_vars = generic.type_vars' '        class_vars = generic.type_vars if given == definition.args.size' -- lower_calls_check \
-  "^expected argument #1 to 'Cell\\(T\\)\\.new' to be T, not Int32" lowcall_generic_bare_default_new src/compiler/semantic/main_visitor.iyi || status=1
+  "^no overload matches 'Cell\\(T\\)\\.new' with type Int32" lowcall_generic_bare_default_new src/compiler/semantic/main_visitor.iyi || status=1
 # The symbol table: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's initialiser
 # included, so the comparison of section 2 sees only the indexes. symbol_check lowers each fixture (every function
 # identical) and compares the names the `:symbol_table` initialiser lists, in order, with the hosted module. The

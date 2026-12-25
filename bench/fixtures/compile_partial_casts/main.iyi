@@ -90,3 +90,19 @@ end
 
 puts Desk.new.put(1), Desk.new.put(2_u8), Desk.new.put(byte)
 [Shelf.new, Rack.new].each { |each| puts each.put(byte) }
+
+# A parameter of an alias that names itself takes a number as the union it stands for does.
+alias Json = Int64 | String | Array(Json)
+
+class Node
+  getter value : Json
+
+  def initialize(@value : Json, *, @next : Json = "end")
+  end
+end
+
+def read(x : Json) : String
+  "json #{typeof(x)}"
+end
+
+puts read(5), read(four), Node.new(5).value, Node.new("a", next: 6).value

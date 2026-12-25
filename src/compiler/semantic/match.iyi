@@ -1426,6 +1426,8 @@ pub class LiteralCast
   end
 
   def self.of(node : ASTNode, type : Type, allowed : Type, written : ASTNode?) : LiteralCast
+    # A recursive alias is the union it stands for (`alias Json = Int64 | Array(Json)`).
+    allowed = TypeMerge.remove_alias(allowed) if allowed.is_a?(AliasType)
     return LiteralCast.new(allowed) if NumericAutocast.accepts?(node, type, allowed)
     partial = NumericAutocast.union_partials(node, type, allowed)
     return LiteralCast.new(nil) if partial.empty?

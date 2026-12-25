@@ -1950,7 +1950,10 @@ pub class DeclarationOrder
     end
     if node.is_a?(Generic)
       generic = node.as(Generic)
-      return true if generic_alias_restriction?(generic.name, owner, vars)
+      name = generic.name
+      # `Union(A, B)` names the union `A | B` does (hosted's lookup_type? of it), which the resolver makes of it.
+      return true if name.is_a?(Path) && name.names.last == "Union" && (found = path_lookup(name, owner)) && found.full_name == "Union"
+      return true if generic_alias_restriction?(name, owner, vars)
       return generic.type_vars.any? { |arg| generic_alias_restriction?(arg, owner, vars) }
     end
     if node.is_a?(Metaclass)

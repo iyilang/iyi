@@ -355,7 +355,7 @@ fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
 # Loops that copy or fill one element at a time are a memcpy or a memset behind a test of the size and, for a copy, of the ranges being apart.
-for name in copy_bytes copy_words copy_exit_phi copy_unsigned copy_checked copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
+for name in copy_bytes copy_bytes_words copy_words copy_exit_phi copy_unsigned copy_checked copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
 fixture_check entry constant changed
 fixture_check entry keep keep
@@ -1689,11 +1689,9 @@ prove_mutation 'ID14: a fill writes the byte one higher' src/compiler/ir/opt/idi
   '@builder.const_int(types.int8, fill + 1_i64)' \
   -- mutation_check ID14 idiom fill_ones || fail 'ID14 was not caught'
 mutation_result ID14
-prove_mutation 'ID15: a copy of bytes between addresses of no word is a call' src/compiler/ir/opt/idiom.iyi \
-  '      if size < 8_i64
-        either' \
-  '      if false
-        either' \
+prove_mutation 'ID15: a copy of bytes between addresses of words is a call where registers hold sixteen' src/compiler/ir/opt/idiom.iyi \
+  '    called = !copy || size >= 8_i64 || !wide_registers? # idiom-called' \
+  '    called = true # idiom-called' \
   -- mutation_check ID15 idiom copy_bytes || fail 'ID15 was not caught'
 mutation_result ID15
 
@@ -1704,10 +1702,20 @@ prove_mutation 'ID16: the last word of an unaligned copy ends one byte early' sr
 mutation_result ID16
 
 prove_mutation 'ID17: the index after an unaligned copy is not the count' src/compiler/ir/opt/idiom.iyi \
-  '        patch_exit_phis(leave, header, tail, phi, bound)' \
-  '        patch_exit_phis(leave, header, tail, phi, last)' \
+  '        patch_exit_phis(leave, header, tail, phi, bound) # idiom-exit-index' \
+  '        patch_exit_phis(leave, header, tail, phi, last) # idiom-exit-index' \
   -- mutation_check ID17 idiom copy_exit_phi || fail 'ID17 was not caught'
 mutation_result ID17
+prove_mutation 'ID19: a run of 32 bytes goes a word at a time' src/compiler/ir/opt/idiom.iyi \
+  '@builder.icmp(IntPredicate::SGE, far, @builder.const_int(i64, 0_i64)), wide, words) # idiom-wide-run' \
+  '@builder.icmp(IntPredicate::SGT, far, @builder.const_int(i64, 0_i64)), wide, words) # idiom-wide-run' \
+  -- mutation_check ID19 idiom copy_bytes || fail 'ID19 was not caught'
+mutation_result ID19
+prove_mutation 'ID20: bytes are copied a word at a time by a target without registers of sixteen, whatever their addresses' src/compiler/ir/opt/idiom.iyi \
+  '          @builder.cond_br(aligned, done, words)' \
+  '          @builder.cond_br(aligned, words, words)' \
+  -- mutation_check ID20 idiom copy_bytes_words || fail 'ID20 was not caught'
+mutation_result ID20
 prove_mutation 'BD1: the bound of a constant is one past the constant' src/compiler/ir/opt/fold.iyi \
   '  when Op::ConstInt
     unsigned_value(bits, inst.aux_int)

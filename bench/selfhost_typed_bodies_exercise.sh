@@ -361,16 +361,8 @@ prove_mutation 'revert lazy logical expansion and lose nested OR types' \
         tree = @literal_expander.placed(@literal_expander.expand_or(node.as(Or)), node)
       elsif node.is_a?(And)
         tree = @literal_expander.placed(@literal_expander.expand_and(node.as(And)), node)
-      else
-        # A nested exhaustive `case` stays a `Case` here, so that its own visit types its
-        # subject and checks it, as hosted visits it (main_visitor.cr:3760-3779).
-        @literal_expander.root = node
-        tree = node.transform(@literal_expander)
-        @literal_expander.root = nil
-      end' \
-  '      @literal_expander.root = node
-      tree = node.transform(@literal_expander)
-      @literal_expander.root = nil' \
+      elsif node.is_a?(MultiAssign)' \
+  '      if node.is_a?(MultiAssign)' \
   -- check_body_mutation 'check_nested(' 'Or (Bool | Item)' && caught=$((caught + 1)) || status=1
 mutations=$((mutations + 1))
 prove_mutation 'an assignment that has no type keeps the type the local had' \

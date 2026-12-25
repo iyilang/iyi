@@ -57,6 +57,8 @@ pub class ClosureBinding
   getter assign_keys : Array(String)
   # Each typed read: its position key, its type, and whether a cleanup's read it is.
   getter reads_seen : Array(Tuple(String, Type, Bool))
+  # The entries of the reads a test had left no type (MainVisitor#narrowed_out_read?).
+  getter untyped_reads : Array(String) = [] of String
   # The reads and assignments the hints of this run typed with the union (ClosuredHints.active).
   getter hinted : Array(String)
 
@@ -253,6 +255,10 @@ pub class ClosureFrame
           odd = binding.odd_cleanup_read(whole)
           if odd.nil?
             odd = binding.read_types.find { |type| type.full_name != whole }
+          end
+          # A read in a branch whose test left the variable no type (`if v.is_a?(Nil)` of an Array) has the union too.
+          if odd.nil? && binding.untyped_reads.any? { |entry| binding.bound.has_key?(entry) }
+            record_hints(binding, whole)
           end
           if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil?
             @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var of every type assigned to it (#{whole}) in ways the port does not follow (hosted filter_vars, iyi_defer_read?)"
@@ -725,6 +731,11 @@ pub class ClosureWalk < Visitor
       own = own_cleanup_read?(node)
       if binding = capture(node.name, false, own ? nil : read_type)
         counted = hosted_read(binding, node, own)
+        if counted && read_type.nil? && @visitor.narrowed_out_read?(node)
+          if key = read_key(node, binding, own)
+            binding.untyped_reads << "R|#{key}"
+          end
+        end
         if counted && (type = read_type)
           reader = closure_context(@frame)
           unless bound_cleanup_read?(reader, node.name)

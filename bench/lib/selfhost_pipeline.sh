@@ -1508,7 +1508,7 @@ else
 fi
 prove_mutation "a type body's class variable initializer is checked as an assignment in a def" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?' '    return false if false' -- \
+  '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && typing_def.nil?' '    return false if false' -- \
   builds_mutation_check pipeline_self_assign_type_body "expression has no effect" || status=1
 
 echo "== 4i-b2. Checks hosted makes of code nothing uses, and an instance variable's declaration is no unsafe value"
@@ -1768,7 +1768,7 @@ if [ "$generic_missed_ok" -eq 1 ]; then
   # end of the typing compares to tell such a type.
   prove_mutation "a call on a generic class value is not noted for a later instance" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, @current_def, @inert_depth > 0)' '        nil' -- \
+    '        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, typing_def, @inert_depth > 0)' '        nil' -- \
     refuses_with_mutation_check pipeline_virtual_late_generic_twice "$GENERIC_MISSED_REFUSAL" || status=1
   prove_mutation "a generic class in a union receiver is not replaced by its including types" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -4083,7 +4083,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "an alias of a union is not cached before the type system resolves it" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        @aliased_type = t unless @program.merge_hook.nil? && @value.is_a?(Union)' \
+    '        @aliased_type = t unless @program.merge_hook.nil? && (@value.is_a?(Union) || @value.is_a?(Metaclass))' \
     '        @aliased_type = t' -- \
     closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "an alias named as a type argument is its aliased type" \
@@ -4216,7 +4216,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_metaclass_downcast "downcast Base+.class to Foo.class" || status=1
   prove_mutation "a metaclass restriction takes a union's metaclass whatever its instance restricts to" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    'return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != instance' 'return RestrictResult.no_match if restricted.nil?' -- \
+    $'    return RestrictResult.matched(arg_type) if restricted.as(Type) == instance\n' $'    return RestrictResult.matched(arg_type)\n' -- \
     closure_run_mutation_check pipeline_union_metaclass_restrict || status=1
   prove_mutation "only Class takes a union's metaclass as a path" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -5359,8 +5359,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a union restriction takes an argument only when every member of it is taken" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      matched << found.as(Type) unless found.nil?' \
-    $'      return RestrictResult.no_match if found.nil?\n      matched << found.as(Type)' -- \
+    $'    return RestrictResult.no_match if matched.empty?\n    RestrictResult.matched(TypeUnification' \
+    $'    return RestrictResult.no_match if matched.empty? || (whole && rest.nil? && taken.any? { |met| !met })\n    RestrictResult.matched(TypeUnification' -- \
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a splat restricted by a free variable binds nothing" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -6709,8 +6709,8 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      restricted = ArgRestriction.restrict_argument(ts, scope, node.as(ASTNode), parent, owner, free, bound, self_type)' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a union restriction's generic alternative binds only from an instance of it" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '            if FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new, scope)' \
-    '            if member.is_a?(GenericInstanceType) && FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new, scope)' \
+    '            if FreeBindings.bind_generic(generic_node, member, free, bound, ts, Set(UInt64).new, scope)' \
+    '            if member.is_a?(GenericInstanceType) && FreeBindings.bind_generic(generic_node, member, free, bound, ts, Set(UInt64).new, scope)' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   # A metaclass id under a virtual metaclass member of a mixed union keeps its own id (hosted store_value).
   prove_mutation "a metaclass under a virtual metaclass member is not stored into a mixed union" "$REPO/src/compiler/lower/cast.iyi" \
@@ -9475,8 +9475,8 @@ prove_mutation "a macro expanded by the body typer reads no path" "$REPO/src/com
 # A def body's sites, its constants' value sites included, are spliced without a lookup: one that names a path fails
 # there and stays, and the body typer's visit expands it with the lookup this mutation removes.
 prove_mutation_all "a site the body typer expands reads no path" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, written_current_def)' \
-  'def_inline_bindings, def_inline_facts, nil, @current_def, written_current_def)' -- type_path_mutation_check || status=1
+  'def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)' \
+  'def_inline_bindings, def_inline_facts, nil, @current_def, macro_current_def)' -- type_path_mutation_check || status=1
 
 # A file that is one macro site (pipeline_macro_lone_if, pipeline_macro_lone_for) is wrapped so the declarations pass
 # splices it in place. Unwrapped, the `if` branch's text is sorted as runtime code ("BUG: node has no type") and the

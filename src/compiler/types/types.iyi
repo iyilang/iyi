@@ -278,6 +278,10 @@ pub abstract class GenericInstanceType < Type
     @generic_type
   end
 
+  def name_without_arguments : String?
+    @generic_type.full_name
+  end
+
   def type_var?(name : String) : Type?
     @type_vars[name]?
   end
@@ -821,6 +825,10 @@ pub class TupleInstanceType < GenericClassInstanceType
     @struct = true
   end
 
+  def name_without_arguments : String?
+    to_s
+  end
+
   # Hosted TupleInstanceType#implements?(TupleInstanceType) (types.cr:2885-2894): a tuple of the same size
   # whose every element implements the other's.
   def macro_implements?(other : Type) : Bool?
@@ -903,6 +911,10 @@ pub class NamedTupleInstanceType < GenericClassInstanceType
     args = @entries.map(&.type)
     super(program, program.types["NamedTuple"], Hash(String, Type).new, args, program.struct_type)
     @struct = true
+  end
+
+  def name_without_arguments : String?
+    to_s
   end
 
   # Hosted NamedTupleInstanceType#implements?(NamedTupleInstanceType) (types.cr:3009-3022): the same names,
@@ -1010,6 +1022,10 @@ pub class ProcInstanceType < GenericClassInstanceType
     vars["R"] = @return_type
     super(program, program.types["Proc"], vars, all_args, program.struct_type)
     @struct = true
+  end
+
+  def name_without_arguments : String?
+    to_s
   end
 
   # Hosted ProcInstanceType#implements?(ProcInstanceType) (types.cr:2793-2801): the same argument types, and

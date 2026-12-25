@@ -1,0 +1,26 @@
+# A `new` on a virtual metaclass asks a subclass that declares none too: its module has an `initialize` the call does not fit.
+module Sized
+  @n : Int32 = 0
+
+  def initialize(@n : Int32)
+  end
+end
+
+class Base
+  def initialize
+  end
+
+  def tag : String
+    "base"
+  end
+end
+
+class Kid < Base
+  include Sized
+end
+
+class Other < Base
+end
+
+kinds = [Base, Kid, Other]
+puts kinds.map { |k| k.new.tag }.join(", ")

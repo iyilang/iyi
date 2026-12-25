@@ -73,6 +73,16 @@ pub class CallError
     given > d.args.size
   end
 
+  # Why the one def in *defs* refuses a call that leaves its `*rest : T` nothing to take, for the end of the error; "" when
+  # that is not why. Hosted says "expected 1+" or "missing argument: rest" alone.
+  def self.empty_splat_rule(defs : Array(Def), given : Int32) : String
+    return "" if defs.size != 1
+    d = defs[0]
+    splat = d.splat_index
+    return "" if splat.nil? || given != splat || required(d) != splat + 1
+    "\n\n`*#{d.args[splat]}` takes at least one value; written `*#{d.args[splat].name}`, without a type, it takes none too"
+  end
+
   # The first line of the wrong-number-of-arguments error for *name* on *owner*
   # given *given* positional arguments, when every def in *defs* takes some other
   # number of arguments. Nil when some def takes this many, or when there are none.

@@ -163,6 +163,7 @@ ALIKE = {
     "pack-fills": "the back end refuses a vector of two bytes: the pack fixture alone",
     "pack-index-wraps": "no two elements a loop reads lie 2^32 of them apart",
     "packed-either-first": "cost: a copy more",
+    "packed-wide-copy": "the copy a phi takes lives from the end of a turn to its move, and a register is free for it there",
     "bounds-gathers-turns": "no run of the check goes a thousand million turns",
     "memory-update-width": "the selector does no 64-bit value's work in 32 bits: the memory_update fixture alone",
     "word-run-routine": "a copy of eight words at most, outside memcpy, reads all of them before it writes one, as the run did",

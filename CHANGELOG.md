@@ -60,6 +60,11 @@
   argument, `{{*args}}` was written out as `*args`, a call that names the
   parameter after `**` gave it the named tuple, and `{{ yield a, b }}` was
   refused. `id(1)` and the like, which take nothing, are refused.
+- **The self-hosted compiler runs a macro on a list once.** What a macro
+  appended to a list of its call or block at the top level was there twice.
+  `resolve?` is no longer nil for a generic of the program, `resolve` takes
+  `T.class` and `T -> U`, an instance answers `type_vars` and `instance` as
+  itself, and the `id` of `f(a: 1)` is `f`.
 - **The self-hosted compiler finds the macro a call names.** `::name` took
   the enclosing type's macro, a type's body ran the top level's where the
   type has a method of that name, a macro that writes `i += 1` for a local

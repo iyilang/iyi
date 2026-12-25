@@ -83,3 +83,49 @@ def branches : Nil
 end
 
 branches
+
+# What a macro appends to a list of its block is there once.
+macro appended(&block)
+  {% list = block.body; list << 7 %}
+  puts {{list}}
+end
+
+appended { [1, 2] }
+
+# `resolve?` of a type the program declares, whatever holds its name, and nil where a name in it is none.
+class Crate(T)
+end
+
+macro resolved(*types)
+  {% for type in types %}
+    puts {{type.type.resolve? ? type.type.resolve.stringify : "none"}}
+  {% end %}
+end
+
+resolved a : Crate(Int32), b : Crate(Int32?), c : Crate(Missing), d : Int32.class, e : Int32 -> String, f : Missing?, g : Array(Missing), h : Crate(Crate(String))
+
+# The id of a call with no receiver and no positional argument is its name.
+def filled(value = 1, &) : Int32
+  yield value
+end
+
+macro named(call)
+  puts {{call.id.stringify}}, {{call.stringify}}
+end
+
+named filled()
+named filled(value: 3)
+named(filled(&block))
+named filled(4)
+
+# What an instance written in macro code says of its type arguments and of itself.
+class Shape(T, *U)
+end
+
+macro instances(*types)
+  {% for type in types %}
+    puts {{type.resolve.type_vars.stringify}}, {{type.resolve.instance.stringify}}
+  {% end %}
+end
+
+instances Shape(Int32, String, Char), Shape(Int32), StaticArray(Int32, 3), Proc(Int32, Char, String), Array(Int32?), Tuple(Int32, String)

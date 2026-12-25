@@ -6021,8 +6021,8 @@ mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" 
   -- check_port_fn print_expression_port
 mutate_compiler_source "a macro does not know the union a parameter is written with" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  'receiver.is_a?(Union) && (union = written_union_node(' \
-  'receiver.is_a?(Union) && false && (union = written_union_node(' \
+  '      return written_union_node(node.types) || evaluate(node)' \
+  '      return evaluate(node)' \
   -- check_port_fn macro_written_types_port
 # Hosted iyi_unit_file.
 mutate_compiler_source "a module stands where a nested one's file was read first" \
@@ -6924,14 +6924,14 @@ mutate_compiler_source "the metaclass of a generic class instance is written as 
   -- check_port_fn generic_metaclass_restriction_port
 mutate_compiler_source "a macro resolves a written path to its type" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '      if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && (receiver.is_a?(Path) || receiver.is_a?(Generic))
+  '      if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && written_type?(receiver)
 ' \
-  '      if false && (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && (receiver.is_a?(Path) || receiver.is_a?(Generic))
+  '      if false && (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && written_type?(receiver)
 ' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro's resolve? of a name that is no type is nil" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '        return NilLiteral.new unless known
+  '        return NilLiteral.new if cl.name == "resolve?" && !resolves?(receiver)
 ' \
   '' \
   -- check_port_fn macro_resolve_type_port
@@ -8449,6 +8449,31 @@ mutate_compiler_source "a macro's text knows no local that has no type where it 
   '    @untyped_locals.each_key { |name| names << name unless @vars.has_key?(name) }' \
   '' \
   -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "the loader's run of a macro appends to the program's own lists" \
+  "$REPO/src/compiler/loader.iyi" \
+  '    report = @macro_engine.report(a_macro, call.clone.as(Call))' \
+  '    report = @macro_engine.report(a_macro, call)' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "resolve? knows no generic of the program" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return false unless resolves?(node.name) && node.type_vars.all? { |written| resolves?(written) }' \
+  '      return false unless MacroAnswers.builtin_type?(node.name.to_s) && node.type_vars.all? { |written| resolves?(written) }' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "the id of a call keeps its named arguments" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  '    elsif node.is_a?(Call) && node.obj.nil? && node.block.nil? && node.args.empty?' \
+  '    elsif node.is_a?(Call) && node.obj.nil? && node.block.nil? && node.args.empty? && node.named_args.nil?' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "an instance written in macro code is its generic" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      facts.instance_of = -> : ASTNode? { node }' \
+  '' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "the splat of an instance written in macro code holds its first argument" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    if first && written.size >= first + after' \
+  '    if false && first && written.size >= first + after' \
+  -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "a call of ::name takes the class's macro" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return @program.lookup_call_macro?(call) if call.global && self != @program' \
@@ -8496,10 +8521,8 @@ mutate_compiler_source "a macro sees a yield without its parentheses" \
   -- check_port_fn typing_port written_forms
 mutate_compiler_source "{{*args}} writes the name, not the arguments" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '    if node.is_a?(Splat) || node.is_a?(DoubleSplat)
-      splatted' \
-  '    if node.is_a?(Splat) && node.is_a?(DoubleSplat)
-      splatted' \
+  '    return written_splat(node, node.exp, "splat", "") if node.is_a?(Splat)' \
+  '    return node if node.is_a?(Splat)' \
   -- check_port_fn typing_port written_forms
 # The values a block returns while the def it is written in is typed again go to that def's list.
 mutate_compiler_source "a clone typed again keeps its returned values in a new list" \

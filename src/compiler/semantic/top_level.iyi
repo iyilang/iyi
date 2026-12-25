@@ -3106,6 +3106,11 @@ pub class VoidType < NamedType
     @struct = true
   end
 
+  # Hosted Type#type_desc: no kind of its own, so its name.
+  def type_desc : String
+    to_s
+  end
+
   def void? : Bool
     true
   end
@@ -3114,6 +3119,11 @@ end
 pub class NoReturnType < NamedType
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String)
     super(program, namespace, name)
+  end
+
+  # Hosted Type#type_desc: no kind of its own, so its name.
+  def type_desc : String
+    to_s
   end
 
   # Hosted Type#metaclass: `typeof(raise "...")` is a class value named NoReturn.
@@ -12956,7 +12966,11 @@ pub class TopLevelVisitor < Visitor
       expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup, @current_type.macro_scope_name, @current_type.macro_name_facts, in_derive: true, inside_type: @current_type.macro_scope_name != "<Program>")
       if expanded.is_a?(MacroFailure)
         InlineMacroLedger.expanding_derive = false
-        refuse_port("derive #{name}: its macro did not expand in this front end: #{expanded.as(MacroFailure).message}")
+        failure = expanded.as(MacroFailure)
+        refuse_port(failure.message) if failure.skipped
+        # The frames name the macro, not the `derive`.
+        ErrorSites.reading = call
+        raise failure.message
       end
       tree = expanded.as(ASTNode)
       call.expanded = tree

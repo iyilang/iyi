@@ -120,7 +120,7 @@
   goes on to the program, and one to `iyi test` ends the tests it runs:
   neither leaves a program behind that keeps its port, and on Windows
   nothing outlives a runner that is terminated.
-  `bench/selfhost_tools_exercise.sh` runs 691 command lines under both
+  `bench/selfhost_tools_exercise.sh` runs 693 command lines under both
   compilers in one fixture tree and compares streams, status and files; 36
   are not the same, 23 of them left to the hosted compiler, each a line of
   `bench/selfhost_tools.floor`, and sixty broken copies are caught.
@@ -185,7 +185,8 @@
   bound the argument does not meet, a declared type with the wrong number of
   arguments, a module the file did not import, a type that holds itself. It
   builds what it refused: a tuple where a trait is asked, a variable an
-  `impl` assigns, an abstract class method at the top level. Of 1,000
+  `impl` assigns, an abstract class method at the top level. A derive's macro
+  that fails is told inside the macro, and `Nil` has no `new`. Of 1,000
   programs made wrong by one mistake a person makes, 997 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
   the programs of `bench/fixtures/error_text` and catches

@@ -4951,8 +4951,8 @@ mutate_compiler_source "a call on a virtual type is named by the virtual type" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_concrete_refused.iyi"
 mutate_compiler_source "a call on the virtual type of an abstract class is named by the base" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          refuse_uncovered(node, lookup_subtype, node.name, node.args) unless first_pass' \
-  '          refuse_uncovered(node, receiver, node.name, node.args) unless first_pass' \
+  '          refuse_uncovered(node, lookup_subtype, node.name, node.args, found.matches) unless first_pass' \
+  '          refuse_uncovered(node, receiver, node.name, node.args, found.matches) unless first_pass' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_virtual_abstract_refused.iyi"
 mutate_compiler_source "a class method on a virtual type is named by the class, not its metaclass" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7431,6 +7431,27 @@ mutate_compiler_source "a typeof in a proc literal's type is looked up as a name
   'lookup_under(written, @scope)) unless TypeOfFinder.within?(written)' \
   'lookup_under(written, @scope)) if true' \
   -- check_port_fn typing_port proc_results
+mutate_compiler_source "a list typed again keeps what its yields gave the block before" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          restore_blocks(pass.held_blocks)' \
+  '          nil' \
+  -- check_port_fn typing_port yield_answers
+mutate_compiler_source "a loop typed again keeps what its yields gave the block before" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      restore_blocks(held_blocks)
+      truncate_yields(yields_mark)
+      if exits = block_exits' \
+  '      truncate_yields(yields_mark)
+      if exits = block_exits' \
+  -- check_port_fn typing_port yield_answers
+mutate_compiler_source "a block typed again keeps what its yields gave the block of its def before" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      restore_blocks(held_blocks)
+      truncate_yields(yields_mark)
+      accept_settled_body(blk.body)' \
+  '      truncate_yields(yields_mark)
+      accept_settled_body(blk.body)' \
+  -- check_port_fn typing_port yield_answers
 mutate_compiler_source "every variable of a loop is bound at once where a test kept a whole type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      one_by_one = @kept_unfalsy && pass <= SHRINKING_PASSES' \
@@ -7464,6 +7485,16 @@ mutate_compiler_source "a generic class binds its variable to each argument's ow
       free = FreeBindings' \
   '    if false && (generic = CallMatch.inferable_generic(ts.program, owner, defining, definition))
       free = FreeBindings' \
+  -- check_port_fn typing_port bound_literals
+mutate_compiler_source "a call whose block yields is taken again whatever it gave the block it yields to" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      b.args.each { |arg| entry << type_of?(arg) }' \
+  '      nil' \
+  -- check_port_fn typing_port yield_answers
+mutate_compiler_source "a variable of a splat that takes nothing is asked for" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '          deferred = true if splat && given < splat.as(Int32)' \
+  '          deferred = true if false && splat' \
   -- check_port_fn typing_port bound_literals
 mutate_compiler_source "a value beside a number that is cast has to be the whole union" \
   "$REPO/src/compiler/semantic/match.iyi" \
@@ -7807,7 +7838,7 @@ mutate_compiler_source "defs that take some of an argument's types keep a call f
   -- check_port_fn typing_port partial_casts
 mutate_compiler_source "a call that splats a value is asked for an ambiguous cast" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    signature.splatted = @written_arg_counts.has_key?(call_node.object_id)' \
+  '    signature.splatted = @written_args.has_key?(call_node.object_id)' \
   '' \
   -- check_port_fn typing_port partial_casts
 mutate_compiler_source "the forwarding call of a default value must run what a subclass overrides" \

@@ -357,6 +357,34 @@ prove_mutation "a class's own variable is told as its name" "$SEMANTIC/main_visi
   '        variables = FreeBindings.merged_free(variables, generic.type_vars)' \
   '        nil' \
   -- told_only free_name_class free_name_class || status=1
+prove_mutation "a super no parent overload accepts is told by the defs the parent inherits too" "$SEMANTIC/main_visitor.iyi" \
+  '    if among && !among.empty?' \
+  '    if false && among' \
+  -- told_only super super_own_overloads || status=1
+prove_mutation "a splatted argument is marked by its place among the types" "$SEMANTIC/main_visitor.iyi" \
+  '      return (@written_args[call_node.object_id]? || args)[' \
+  '      return args[' \
+  -- told_only splat_argument splat_argument_place splat_argument_inside || status=1
+prove_mutation "a parameter like the name a call gives is not named" "$SEMANTIC/call_error.iyi" \
+  '      near = defs.size == 1 ?' \
+  '      near = false ?' \
+  -- told_only named_argument_near named_argument_near || status=1
+prove_mutation "a number a parameter takes by a cast is where the call fails" "$SEMANTIC/main_visitor.iyi" \
+  '          if LiteralCast.of(nodes[i], arg_t, exp_t, r).type' \
+  '          if false' \
+  -- told_only cast_argument cast_argument || status=1
+prove_mutation "the argument types no overload takes are not listed" "$SEMANTIC/main_visitor.iyi" \
+  '    return "" if missing.empty?' \
+  '    return ""' \
+  -- told_only missing_overloads missing_overloads missing_overloads_pairs || status=1
+prove_mutation "a new with named arguments is not told as one" "$SEMANTIC/main_visitor.iyi" \
+  ' || target_def.name.starts_with?("new:"))' \
+  ')' \
+  -- told_only generic_new_named generic_new_named || status=1
+prove_mutation "a restriction with an underscore is told as a type" "$SEMANTIC/main_visitor.iyi" \
+  '    return true if writes_underscore?(restriction)' \
+  '    nil' \
+  -- told_only underscore_restriction underscore_restriction || status=1
 prove_mutation "a proc takes an abstract root" "$SEMANTIC/main_visitor.iyi" \
   '    type = type.as(VirtualType).base_type if type.is_a?(VirtualType)
     return true if type.is_a?(UnresolvedType)' \

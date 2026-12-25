@@ -623,7 +623,6 @@ TYPECHECK_NAMED="$WORK/typecheck_named.tsv"
 cat > "$TYPECHECK_NAMED" <<'ROWS'
 bodies_with_yield_module.iyi	!	not ported: a receiverless call in a with ... yield block whose scope is the module type TcWyMod (hosted call.cr:285 looks in the module's including types, and hosted itself fails at call.cr:622 for two of them)
 bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope, and casts each later yield's scope to it)
-bodies_previous_def_named_mismatch.iyi	!	not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)
 ROWS
 # Fixtures hosted runs to the output given (`\n` between lines) and the port builds to the same output: previous_def
 # and super in blocks, captured blocks and proc literals (call.cr:1143-1155 enclosing_def), super with a block
@@ -888,8 +887,8 @@ body_prove prove_mutation "a virtual receiver's undefined method names its base 
   '    return type.as(VirtualType).base_type if type.is_a?(VirtualType)' \
   '    nil' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
 body_prove prove_mutation "an abstract virtual base's undefined method names its first concrete subtype" "$MAIN_VISITOR" \
-  '          refuse_uncovered(node, lookup_subtype, node.name, node.args) unless first_pass' \
-  '          refuse_uncovered(node, receiver, node.name, node.args) unless first_pass' -- typecheck_at_expected bodies_undefined_virtual_abstract.iyi || status=1
+  '          refuse_uncovered(node, lookup_subtype, node.name, node.args, found.matches) unless first_pass' \
+  '          refuse_uncovered(node, receiver, node.name, node.args, found.matches) unless first_pass' -- typecheck_at_expected bodies_undefined_virtual_abstract.iyi || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its compile-time type" "$MAIN_VISITOR" \
   '    elsif obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)' \
   '    elsif obj_t.is_a?(VirtualMetaclassType)' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
@@ -970,9 +969,6 @@ body_prove prove_mutation "super in a class method walks the metaclass parents" 
 body_prove prove_mutation "a class method's super needs no instance self" "$REPO/src/compiler/lower/call.iyi" \
   '    class_method_super = !ct.nil? && target_owner.is_a?(MetaclassType) &&' \
   '    class_method_super = false && target_owner.is_a?(MetaclassType) &&' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
-body_prove prove_mutation "previous_def with named arguments the previous def does not match is refused by name" "$MAIN_VISITOR" \
-  '    elsif node.named_args' \
-  '    elsif false' -- typecheck_at_expected bodies_previous_def_named_mismatch.iyi || status=1
 body_prove prove_mutation "a def previous_def reached is its own function" "$MAIN_VISITOR" \
   '      instance.next = next_def' \
   '      nil' -- typecheck_previous_def_names || status=1

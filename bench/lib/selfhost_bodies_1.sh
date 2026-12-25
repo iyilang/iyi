@@ -345,8 +345,7 @@ dead_return_tail_at_expected() {
   fi
 }
 # ir_defined_names IR: the names of the functions an IR file defines, one per line. An MSVC target escapes a symbol's
-# punctuation as `.XX.` (`*` is `.2A.`, `<` is `.3C.`, `+` is `.2B.`, a space is `.20.`) and leaves it unquoted, so
-# names are read back unescaped before any matching.
+# punctuation as `.# names are read back unescaped before any matching.
 ir_defined_names() {
   perl -ne 'next unless /^define [^@]*@(?:"([^"]*)"|([^\s(]+))\(/; my $n = defined $1 ? $1 : $2;
     $n =~ s/\.([0-9A-F]{2})\./chr hex $1/ge; print "$n\n"' "$1"
@@ -1033,10 +1032,10 @@ body_prove prove_mutation "a loop's settled pass keeps what its narrowed-out bra
   "      if @speculation.depth == 0" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a loop in a narrowed-out branch keeps what each of its passes refused, the first first" "$MAIN_VISITOR" \
   "      discard_loop_pass(entry_mark, refusal_mark)
-      if exits = block_exits" \
+      restore_blocks(held_blocks)" \
   "      discard_loop_pass(entry_mark, refusal_mark)
       drop_dead_refusals(0)
-      if exits = block_exits" -- dead_refusal_at_expected || status=1
+      restore_blocks(held_blocks)" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a call on an untyped receiver in a narrowed-out branch still types its arguments" "$MAIN_VISITOR" \
   "        if @total || @speculation.depth > 0 || @dead_depth > 0" \
   "        if @total || @speculation.depth > 0" -- dead_refusal_at_expected || status=1

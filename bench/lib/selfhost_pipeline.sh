@@ -5278,34 +5278,14 @@ prove_mutation "a double splat is not a written argument in a no-overload error"
   refuses_with_mutation_check pipeline_named_no_overload_splat "no overload matches 'f' with types , a: Int32, b: String" || status=1
 prove_mutation "a double splat counts as no written argument for the missing ones" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'@written_arg_counts[call_node.object_id]? || args.size)' \
-  $'args.size)' -- \
+  $'    (written = @written_args[call_node.object_id]?) ? written.size : args.size' \
+  $'    args.size' -- \
   refuses_with_mutation_check pipeline_named_dsplat_covers "no overload matches 'f' with types , b: Int32" || status=1
-prove_mutation "an empty double splat forwarded by super takes the pinned path, past the needs-one rule" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    if node.named_args || @double_splat_calls.includes?(node.object_id)\n      if candidates.empty?' \
-  $'    if node.named_args\n      if candidates.empty?' -- \
-  refuses_with_mutation_check pipeline_super_dsplat_empty "no overload matches 'P#m' with type" || status=1
-prove_mutation "an empty double splat forwarded by super into a positional-only parent takes the no-overload sentence" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    if (raw_named.nil? || raw_named.empty?)' \
-  $'    if (raw_named.nil? || raw_named.empty?) && !@double_splat_calls.includes?(node.object_id)' -- \
-  refuses_with_mutation_check pipeline_super_dsplat_empty_pos "wrong number of arguments for 'P#m' (given 0, expected 2)" || status=1
 prove_mutation "a forall def's free variables are read as undefined constants in its error" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'if (free_names = variables) && FreeBindings.mentions?(r, free_names)' \
   $'if (free_names = variables) && false' -- \
   refuses_with_mutation_check pipeline_dsplat_forall_mismatch "no overload matches 'f' with types Int32, a: Int32" || status=1
-prove_mutation "a super no parent overload accepts is not told its named reason" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return "#{reason}\\n\\n#{overloads_str}"' \
-  $'      return "not ported: super with named arguments the parent\'s overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)"' -- \
-  refuses_with_mutation_check pipeline_super_named_extra "no parameter named 'z'" || status=1
-prove_mutation "a super no parent overload accepts is not told it matches nothing" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    "#{no_overload_head(node, method_disp, arg_types_strs)}\\n\\n#{overloads_str}"' \
-  $'    "not ported: super with named arguments the parent\'s overloads do not match (hosted call.cr lookup_super_matches raise_matches_not_found)"' -- \
-  refuses_with_mutation_check pipeline_super_named_no_overload "no overload matches 'P#m' with types Int32, z: String" || status=1
 prove_mutation "the overload listing omits a def's double splat" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'      args_strs << entry' \

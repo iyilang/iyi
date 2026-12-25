@@ -1,0 +1,147 @@
+# A call on a class's virtual type asks the subclasses that declare the method. Each part gives a subclass such a def where a
+# call was typed before it had one, or in a way of its own: the call after it answers with it.
+
+# An instance of a generic below the class, made after a call.
+class Shape
+  def tag : String
+    "shape"
+  end
+
+  def plain : String
+    "plain"
+  end
+end
+
+class Dot < Shape
+end
+
+class Frame(T) < Shape
+  def tag : String
+    "frame of #{T}"
+  end
+end
+
+def tag_of(shape : Shape)
+  shape.tag
+end
+
+def shapes(round : Int32) : Array(Shape)
+  list = [] of Shape
+  list << Shape.new << Dot.new
+  list << Frame(Int32).new if round > 0
+  list
+end
+
+puts tag_of(shapes(0)[1])
+puts shapes(1).map { |shape| shape.tag }.join(", ")
+more = shapes(1)
+more << Frame(String).new
+puts more.map { |shape| shape.tag }.join(", ")
+puts more.map { |shape| shape.plain }.join(", ")
+
+# A def that reads `@type` in a macro, copied to each subclass by the first call.
+class Beast
+  def kind : String
+    {{ @type.name.stringify }}
+  end
+end
+
+class Cat < Beast
+end
+
+class Dog < Beast
+  def kind : String
+    "dog, " + super
+  end
+end
+
+beasts = [Beast.new, Cat.new, Dog.new]
+puts beasts.map { |beast| beast.kind }.join(", ")
+puts beasts.map { |beast| beast.kind.size }.join(", ")
+
+# A def the `inherited` hook writes, one of a module, and one that is written again and reads the first.
+class Base
+  macro inherited
+    def made : String
+      "made for " + {{ @type.name.stringify }}
+    end
+  end
+
+  def made : String
+    "base"
+  end
+
+  def shown : String
+    "base"
+  end
+
+  def twice : String
+    "base"
+  end
+end
+
+module Shown
+  def shown : String
+    "module"
+  end
+end
+
+class First < Base
+end
+
+class Second < Base
+  include Shown
+
+  def twice : String
+    "second"
+  end
+end
+
+class Second
+  def twice : String
+    previous_def + " again"
+  end
+end
+
+all = [Base.new, First.new, Second.new]
+puts all.map { |one| one.made }.join(", ")
+puts all.map { |one| one.shown }.join(", ")
+puts all.map { |one| one.twice }.join(", ")
+
+# The same on the class itself.
+class Maker
+  def self.word : String
+    "maker"
+  end
+
+  def word : String
+    "one maker"
+  end
+end
+
+class Late(T) < Maker
+  def self.word : String
+    "late #{T}"
+  end
+end
+
+class Silent < Maker
+end
+
+class Loud < Maker
+  def word : String
+    "one loud"
+  end
+end
+
+class Named < Maker
+  def self.word : String
+    "named"
+  end
+end
+
+puts [Maker.new, Silent.new, Loud.new, Named.new].map { |maker| maker.word }.join(", ")
+makers = [Maker, Silent, Loud, Named] of Maker.class
+puts makers.map { |maker| maker.word }.join(", ")
+makers << Late(Int32)
+puts makers.map { |maker| maker.word }.join(", ")

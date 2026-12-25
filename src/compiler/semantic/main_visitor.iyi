@@ -22,7 +22,7 @@ import compiler/semantic/top_level::{InstanceVarInitializer, TypeDefType}
 import compiler/semantic/top_level::{NoReturnType, symbol_enum_target, underscore}
 import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{FileModule, VoidType}
-import compiler/semantic/top_level::{TypeParameterType}
+import compiler/semantic/top_level::{TypeParameterType, VirtualReach}
 import compiler/semantic/top_level::{normalize_path, private_path_macro_error?}
 import compiler/semantic/top_level::{DeclarationOrder}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
@@ -15213,6 +15213,36 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # What a lookup that finds nothing answers.
+  @no_arms : Matches = Matches.new([] of Match, false)
+
+  # The subclasses of *base* (SemanticProgram#arm_levels_for keeps them).
+  def virtual_reach(base : Type) : VirtualReach
+    entry = @program.arm_levels_for(base)
+    if known = entry.below
+      return known if known.clock < 0 || known.clock == @program.type_clock
+    end
+    below = TypeQueries.all_subclasses(base)
+    generics = below.select { |type| type.is_a?(GenericClassType) || type.is_a?(GenericClassInstanceType) }
+    made = VirtualReach.new(below, generics, may_grow?(TypeQueries.virtual_type(base)) ? @program.type_clock : -1)
+    entry.below = made
+    made
+  end
+
+  # The subclasses of *reach* that declare *name* in a level of their own, in its order.
+  private def virtual_speakers(reach : VirtualReach, name : String, metaclass : Bool) : Array(Type)
+    table = metaclass ? reach.class_speakers : reach.speakers
+    if known = table[name]?
+      return known
+    end
+    found = reach.subclasses.select do |subtype|
+      looked = metaclass ? (type_node_metaclass(subtype) || subtype) : subtype
+      !declared_arm_levels(looked, name, ArmWalk::Modules).empty?
+    end
+    table[name] = found
+    found
+  end
+
   # The receiver groups follow VirtualTypeLookup: subtype-owned definitions
   # precede the base, while each subtype searches only its own modules.
   # A subtype with no match of its own, when a base match is a macro def (its
@@ -15229,7 +15259,8 @@ pub class MainVisitor < TypeNodeHost
     # subclass that declares nothing inherits, whatever the program calls by the name.
     base_matches = lookup_call_arms(lookup_base, virtual_owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, false, !first_pass)
     trace_arg_dispatch(base, node.name, node.args, node, base_matches, nil)
-    subtypes = TypeQueries.all_subclasses(base)
+    reach = virtual_reach(base)
+    subtypes = reach.subclasses
     if base_matches.error.nil? && (subtypes.empty? ? base_matches.empty? : !base.abstract? && !base_matches.cover_all?)
       if (scoped = scope_matches(node, virtual_owner, infer_class_vars, first_pass)) && !scoped.empty?
         return scoped.matches if scoped.cover_all?
@@ -15253,10 +15284,23 @@ pub class MainVisitor < TypeNodeHost
     groups = [] of Array(Match)
     copies = [] of {ModuleType, Def}
     copies_macro_defs = base_matches.matches.any? { |match| match.definition.macro_def }
+    # A subtype that does not declare the name answers nothing (declared_arm_levels), and with the base's answer whole nothing
+    # else is asked of it. A call on types not analysed is refused, and a `new` is made of the initializers.
+    speakers : Array(Type)? = nil
+    speakers = virtual_speakers(reach, node.name, metaclass) if base_matches.error.nil? && !(metaclass && node.name == "new")
+    asked = subtypes
+    asked = speakers if speakers && base_matches.cover_all? && !copies_macro_defs
+    spoken = 0
     i = 0
-    while i < subtypes.size
-      subtype = subtypes[i]
+    while i < asked.size
+      subtype = asked[i]
       i += 1
+      # The speakers are in the subtypes' order.
+      silent = false
+      if speakers
+        silent = spoken >= speakers.size || speakers[spoken].object_id != subtype.object_id
+        spoken += 1 unless silent
+      end
       next if subtype.is_a?(GenericClassType) || TypeQueries.unbound?(subtype)
       # An abstract class nothing inherits has no instance; the class itself is a value of the metaclass.
       next if !metaclass && subtype.abstract? && TypeQueries.subclasses(subtype).empty?
@@ -15267,7 +15311,7 @@ pub class MainVisitor < TypeNodeHost
         owner = type_node_metaclass(owner) || owner
         lookup_subtype = type_node_metaclass(subtype) || subtype
       end
-      found = lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, false, !first_pass)
+      found = silent ? @no_arms : lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, false, !first_pass)
       # Hosted method_lookup.cr:516-524: a subtype's incompatible initializer
       # must not inherit a matching constructor from the virtual base.
       if metaclass && node.name == "new" && found.empty? && !own_initializers(subtype).empty?
@@ -15842,7 +15886,7 @@ pub class MainVisitor < TypeNodeHost
     members.each do |member|
       virtual = member.is_a?(VirtualMetaclassType) ? member.as(VirtualMetaclassType).instance_type : member
       next unless virtual.is_a?(VirtualType)
-      TypeQueries.all_subclasses(virtual.as(VirtualType).base_type).each { |sub| LateInstances.note(sub, @program.type_clock) }
+      virtual_reach(virtual.as(VirtualType).base_type).generics.each { |sub| LateInstances.note(sub, @program.type_clock) }
     end
     nil
   end

@@ -4751,8 +4751,28 @@ pub class ArmLevels
   getter type : Type
   getter parents_walk : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
   getter modules_walk : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
+  # What is below *type*, and the clock of generic instances it was read at, -1 before.
+  property below : VirtualReach? = nil
 
   def initialize(@type : Type)
+  end
+end
+
+# The subclasses of one class, and which of them declare a name themselves or in a module of their own: a call on the class's
+# virtual type looks the name up in those, and there are few (100 classes of nodes, three with a `clone` of their own). It
+# goes with the ArmLevels it is in when the program's shape changes, which is: a def, a type or an include added, whether
+# written, reopened, made by a macro or a hook, or copied to a subclass. An instance of a generic below the class
+# is a new subclass without that: where there may be one, what was read stands until the next instance (*clock*).
+pub class VirtualReach
+  getter subclasses : Array(Type)
+  # Those that are a generic class or an instance of one.
+  getter generics : Array(Type)
+  getter clock : Int32
+  getter speakers : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
+  # The same for a call on the class's metaclass.
+  getter class_speakers : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
+
+  def initialize(@subclasses : Array(Type), @generics : Array(Type), @clock : Int32)
   end
 end
 
@@ -9589,6 +9609,7 @@ pub class TopLevelVisitor < Visitor
     body.accept(self)
     if parent = subclass_of
       parent.register_subclass_after_body(type)
+      @program.bump_shape
     end
     @derive_owners.pop
     attach_hook_nodes(node, body, entry, inherited_nodes, hook_nodes.take_from(mark))

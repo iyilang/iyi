@@ -144,48 +144,13 @@ prove_fails() { # prove_fails <label> <dir> <phrase> <sed script>
     "$(grep -m1 -o "$phrase.*" "$WORK/$dir/out" | sed 's/^assert failed: //')"
 }
 
-# The same, for the file the other value type lives in.
-prove_fails_primitives() { # prove_fails_primitives <label> <dir> <phrase> <sed script>
-  local label="$1" dir="$2" phrase="$3" script="$4"
+# The same, for another file of the prelude.
+prove_fails_file() { # prove_fails_file <file> <label> <dir> <phrase> <sed script>
+  local file="$1.iyi" label="$2" dir="$3" phrase="$4" script="$5"
   mkdir -p "$WORK/$dir/iyi"
   cp -R "$REPO/src/iyi/." "$WORK/$dir/iyi/"
-  sed -e "$script" "$REPO/src/iyi/primitives.iyi" > "$WORK/$dir/iyi/primitives.iyi"
-  if cmp -s "$REPO/src/iyi/primitives.iyi" "$WORK/$dir/iyi/primitives.iyi"; then
-    echo "  $label: the patch changed nothing, so this proves nothing"
-    status=1
-    return
-  fi
-  if ! IYI_PATH="$WORK/$dir${PSEP}$REPO/src" "$IYI" build \
-       -o "$WORK/$dir/program" "$REPO/bench/value_exercise.iyi" \
-       > "$WORK/$dir/build" 2>&1; then
-    echo "  $label: the patched prelude did not build"
-    sed -n '1,10p' "$WORK/$dir/build"
-    status=1
-    return
-  fi
-  "$WORK/$dir/program" > "$WORK/$dir/out" 2>&1
-  local code=$?
-  if [ "$code" -eq 0 ]; then
-    echo "  $label: the exercise still passed, so it does not test this"
-    status=1
-    return
-  fi
-  if ! grep -q "$phrase" "$WORK/$dir/out"; then
-    echo "  $label: failed, but not at the expected check (wanted '$phrase')"
-    tail -2 "$WORK/$dir/out"
-    status=1
-    return
-  fi
-  printf '  %s: exits %s at "%s"\n' "$label" "$code" \
-    "$(grep -m1 -o "$phrase.*" "$WORK/$dir/out" | sed 's/^assert failed: //')"
-}
-
-prove_fails_range() { # prove_fails_range <label> <dir> <phrase> <sed script>
-  local label="$1" dir="$2" phrase="$3" script="$4"
-  mkdir -p "$WORK/$dir/iyi"
-  cp -R "$REPO/src/iyi/." "$WORK/$dir/iyi/"
-  sed -e "$script" "$REPO/src/iyi/range.iyi" > "$WORK/$dir/iyi/range.iyi"
-  if cmp -s "$REPO/src/iyi/range.iyi" "$WORK/$dir/iyi/range.iyi"; then
+  sed -e "$script" "$REPO/src/iyi/$file" > "$WORK/$dir/iyi/$file"
+  if cmp -s "$REPO/src/iyi/$file" "$WORK/$dir/iyi/$file"; then
     echo "  $label: the patch changed nothing, so this proves nothing"
     status=1
     return
@@ -238,11 +203,11 @@ else
 fi
 
 prove_fails "== by identity" no_eq "tuple: == same members" \
-  's/^      return false unless {{ T\[i\] <= U\[i\] || U\[i\] <= T\[i\] }} \&\& self\[{{i}}\] == other\[{{i}}\]$/      return false/'
+  's/^      return false unless self\[{{i}}\] == other\[{{i}}\]$/      return false/'
 
 # 2. Equality that ignores the members, the other direction: everything equal.
 prove_fails "== always true" all_eq "tuple: == different members" \
-  's/^      return false unless {{ T\[i\] <= U\[i\] || U\[i\] <= T\[i\] }} \&\& self\[{{i}}\] == other\[{{i}}\]$/      # broken/'
+  's/^      return false unless self\[{{i}}\] == other\[{{i}}\]$/      # broken/'
 
 # 2b. A struct's `==` taken away, so `Object#==` answers false again, and
 #     one that reads no field, so every struct of a type is equal.
@@ -310,30 +275,42 @@ prove_fails_macro() { # prove_fails_macro <label> <dir> <phrase> <sed script>
 prove_fails_macro "record drops its block" record_block "undefined method 'record_width'" \
   's/^      {{ yield }}$//'
 
-prove_fails_range "range == ignores its bounds" range_eq "range: == different end" \
+prove_fails_file range "range == ignores its bounds" range_eq "range: == different end" \
   's/^    @begin == other.begin \&\& @end == other.end \&\& @exclusive == other.exclusive?$/    true/'
 
 # 9. The flag dropped, so `1..3` and `1...3` become the same range.
-prove_fails_range "range == ignores exclusive" range_flag "range: inclusive is not exclusive" \
+prove_fails_file range "range == ignores exclusive" range_flag "range: inclusive is not exclusive" \
   's/ \&\& @exclusive == other.exclusive?$//'
 
 # 10. And its hash, which is what puts an equal range in the same slot.
-prove_fails_range "range hash collapsed" range_hash "range: the flag changes the hash" \
+prove_fails_file range "range hash collapsed" range_hash "range: the flag changes the hash" \
   's/^    @exclusive ? (value &\* 31) &+ 1 : value &\* 31$/    0/'
 
 # 11. Case equality back to `==`: a range arm, a type in a tuple of types.
-prove_fails_range "range === is equality" range_case "range: === is inclusion" \
+prove_fails_file range "range === is equality" range_case "range: === is inclusion" \
   's/^    @begin <= value \&\& (@exclusive ? value < @end : value <= @end)$/    self == value/'
 
-prove_fails_primitives "class === is equality" class_case "class: === is membership" \
+prove_fails_file primitives "class === is equality" class_case "class: === is membership" \
   's/^    other.is_a?(self)$/    self == other/'
 
 prove_fails "tuple === is equality" tuple_case "tuple: a tuple of types matches member by member" \
   's/^  def ===(other : Tuple(\*U)) : Bool forall U$/  def unused_case_equality(other : Tuple(*U)) : Bool forall U/'
 
 # A character that steps by two: the walk skips every other letter.
-prove_fails_primitives "a character plus one is two on" char_step "range: characters walk by one" \
+prove_fails_file primitives "a character plus one is two on" char_step "range: characters walk by one" \
   's/^    (ord + other).chr$/    (ord + other * 2).chr/'
+
+# Two element types told apart by their types, and equal numbers with two hashes.
+prove_fails_file array "arrays of two types unequal" array_types "collections: arrays of two number types" \
+  's/^    return false unless @size == other.size$/    return false unless @size == other.size \&\& {{ T == U }}/'
+prove_fails_file number "a negative Int64 hashes apart" int64_hash "hash: a negative Int64 finds the Int32" \
+  's/^    low.to_i64 == self ? low : /    /'
+prove_fails_file hash "a float table is asked with an integer's hash" float_table "collections: a table of floats and one of integers" \
+  's/^      return hash_of(key.to_f64) if .*$//'
+prove_fails_file hash "a float table keeps -0.0 apart" float_zero "hash: a float table finds -0.0 by 0.0" \
+  's/bits_of(key == 0.0 ? 0.0 : key)/bits_of(key)/'
+prove_fails_file float "a whole Float64 hashes apart" float_hash "collections: a table of floats and one of integers" \
+  's/^      return whole.hash if whole.to_f64 == self$//'
 
 echo
 if [ "$status" -eq 0 ]; then

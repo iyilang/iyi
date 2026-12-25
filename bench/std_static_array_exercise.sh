@@ -236,9 +236,9 @@ fi
 # element type is not taken, and `==(other : Object)` answers false.
 prove_fails "equality restricted to its own element type again" broken_eq_type "ASSERTION FAILED: == of a wider element type" \
   '  def ==(other : StaticArray(U, M)) : Bool forall U, M
-    return false unless {{ T <= U || U <= T }} && N == M' '  def ==(other : StaticArray(T, N)) : Bool'
+    return false unless N == M' '  def ==(other : StaticArray(T, N)) : Bool'
 prove_fails "equality across element types one way only" broken_eq_one_way "ASSERTION FAILED: == of a narrower element type" \
-  '{{ T <= U || U <= T }}' '{{ T <= U }}'
+  '    return false unless N == M' '    return false unless {{ T <= U }} && N == M'
 
 # Into an IO as the array's own text rather than this type's: the check of
 # `to_s(io)` and `inspect(io)` sees the name missing.

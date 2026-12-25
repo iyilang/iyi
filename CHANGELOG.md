@@ -3218,6 +3218,12 @@
   of an argument's types. One that goes to several functions of a file with a
   `module` header is no longer refused.
 
+- **A macro in the self-hosted compiler compares types with type
+  arguments.** `{% if T == Array(String) %}` was false for a `T` that is
+  `Array(String)`, and so for a `Hash`, a tuple, a nilable type and an alias
+  that names itself: the branch after it was compiled. `Array(Int32).resolve
+  <= Array(String).resolve` was true. A macro may also write a generic type
+  of the program's own there.
 - **The self-hosted compiler no longer refuses some spawns below a recursion.**
   A def with a default argument that is called with it and without it in one
   recursion left a body of an earlier pass in the program, and a spawn in it

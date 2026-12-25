@@ -46,3 +46,11 @@ out:
   ret i32 %r
 }
 
+define internal i32 @met_again(i32 %kind) {
+entry:
+  %is0 = icmp eq i32 %kind, 2
+  %is1 = icmp eq i32 %kind, 1
+  %is2 = icmp eq i32 2, %kind
+  ret i32 1
+}
+

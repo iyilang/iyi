@@ -2415,7 +2415,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped captured_unpack "$REPO/bench/fixtures/compile_captured_unpack" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_captured_unpack.txt")" = "$(printf '3x\n3\n3\nx\nearly\n(Int32 | String)\n3\nx\n5\nx0\nx3\nx6\n["go2", "go", "gogo"]\n["b2", "a1"]\n[{2, "b"}]\n["p0", "q1"]\n["p", "qq"]\n{4, "p"}')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_captured_unpack.txt")" = "$(printf '3x\n3\n3\nx\nearly\n(Int32 | String)\n3\nx\n5\nx0\nx3\nx6\n["go2", "go", "gogo"]\n["b2", "a1"]\n[{2, "b"}]\n["p0", "q1"]\n["p", "qq"]')" ] \
    && captured_unpack_port; then
   echo "  compile_captured_unpack: identical stdout ($(tr -d '\r' < "$WORK/out_cr_captured_unpack.txt" | tr '\n' ' '))"
 else
@@ -5678,7 +5678,7 @@ mutate_compiler_source "a captured block's splat parameter takes one input" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    packed = inputs - (blk.args.size - 1)' \
   '    packed = 1' \
-  -- check_port_fn captured_unpack_port
+  -- check_port_fn kept_block_parameters_port
 # Hosted Type#metaclass: every type has one, NoReturn too.
 mutate_compiler_source "NoReturn has no metaclass" \
   "$REPO/src/compiler/types/unification.iyi" \

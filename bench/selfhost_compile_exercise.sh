@@ -6322,6 +6322,12 @@ mutate_compiler_source "a wide class variable's first value is stored as its add
   $'      value_type = low.analysed.type_of?(node).as(Type)\n      assign(low, global, cvar.type, value_type, val)\n    elsif ir.int?' \
   $'      value_type = low.analysed.type_of?(node).as(Type)\n      store_aligned(low, val, global)\n    elsif ir.int?' \
   -- check_port_fn class_var_wide_port
+# A loop typed again takes back what its last pass returned, and a block it does not type again returns it again.
+mutate_compiler_source "a block a loop does not type again returns nothing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          block_flow.returned = start.returned if old_return_types' \
+  '' \
+  -- check_port_fn typing_port yield_answers
 # A proc literal's type stands while the locals it names have the types it was typed with.
 mutate_compiler_source "a proc literal in a yielded block keeps the types of the block's first typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

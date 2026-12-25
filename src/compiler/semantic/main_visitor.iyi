@@ -11805,10 +11805,10 @@ pub class MainVisitor < TypeNodeHost
                   end
                 end
                 # Hosted call.cr 1472-1481: with a free or a `_` output such a block has no type to give.
-                if block_type.nil? && (captured_leaf || @dead_depth > 0)
-                  refuse(call_node || blk, UNTYPED_BLOCK)
-                  return nil if @dead_depth > 0
-                end
+                refuse(call_node || blk, UNTYPED_BLOCK) if block_type.nil? && (captured_leaf || @dead_depth > 0)
+                # What a pass that may be typed again refused in the block is told when the passes end, and not what its callee
+                # makes of an output nothing gives.
+                return nil if block_type.nil? && (@dead_depth > 0 || @speculation.depth > 0)
                 # Hosted call.cr 1345-1356: an output that names a free variable no argument bound yet (`R?` forall R)
                 # does not resolve (lookup_node_type? is nil), so the block's type binds it, as a bare free output does.
                 unbound_output = false
@@ -12798,7 +12798,9 @@ pub class MainVisitor < TypeNodeHost
         refuse(anchor, UNTYPED_BLOCK)
         return false
       end
-      return true
+      # What a pass that may be typed again refused in the block is told when the passes end: the callee is not typed with an
+      # output nothing gives.
+      return @speculation.depth == 0
     end
     unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.def_owner(target_def))
       refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.to_s}")

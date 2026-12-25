@@ -103,6 +103,7 @@ pub class DataLayout
     if t.pointer?
       return pointer_align(t.address_space)
     end
+    return t.bits // 8 if t.vector?
     if t.array?
       return abi_align(t.element_type)
     end
@@ -165,7 +166,7 @@ pub class DataLayout
     if t.int?
       return ((t.bits + 7) // 8).to_i64
     end
-    if t.float?
+    if t.float? || t.vector?
       return (t.bits // 8).to_i64
     end
     if t.pointer?

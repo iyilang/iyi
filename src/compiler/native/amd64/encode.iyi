@@ -468,6 +468,13 @@ pub def sse(pfx : Int32, opc : Int32, rex_w : Bool, reg : Int32, rm : Int32) : X
   f
 end
 
+# A shift of the lanes of xmm by an immediate (66 0F 71, 72 or 73, with the operation in the digit).
+pub def packed_digit(opc : Int32, digit : Int32, rm : Int32) : XForm
+  f = sse(0x66, opc, false, digit, rm)
+  f.digit = true
+  f
+end
+
 # Scalar arithmetic on xmm: reg <- reg op rm (add 58, mul 59, sub 5C, div 5E,
 # sqrt 51, min 5D, max 5F). `double` selects sd (F2) over ss (F3).
 pub def sse_arith(double : Bool, opc : Int32, reg : Int32, rm : Int32) : XForm

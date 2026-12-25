@@ -245,6 +245,17 @@ pub enum XOp
   # dst <- dst op [frame slot] (cond is the ALU digit; defs[0] the register, uses[0] it again, uses[1] the FrameSlot), or
   # flags <- uses[0] - [frame slot] for the compare (digit 7, no defs); size 32 or 64
   FrameAlu
+  # The lanes of an xmm register at once, all 128 bits. tied: dst <- dst op uses[1]; imm is the instruction's opcode byte behind 0F, with
+  # packed_plain added for one that has no 66 prefix
+  Packed
+  # tied: dst <- each lane of dst shifted by the low byte of imm; the byte above it is the opcode's digit, the next one the opcode
+  PackedShift
+  # dst <- the four 32-bit lanes of uses[0] that imm names, two bits each (pshufd)
+  PackedShuffle
+end
+
+pub def packed_plain : Int64
+  256_i64
 end
 
 # The members are numbered from 0 with no gap.
@@ -321,7 +332,8 @@ end
 pub def amd64_typed_fpr_value?(inst : MInst) : Bool
   op = amd64_op(inst.opcode)
   return true if op == XOp::Load || op == XOp::LoadFrame || op == XOp::LoadIdx || op == XOp::LoadSym || op == XOp::LoadTpOff
-  op == XOp::FAdd || op == XOp::FSub || op == XOp::FMul || op == XOp::FDiv || op == XOp::FSqrt || op == XOp::CvtI2F || op == XOp::CvtF2F
+  op == XOp::FAdd || op == XOp::FSub || op == XOp::FMul || op == XOp::FDiv || op == XOp::FSqrt || op == XOp::CvtI2F || op == XOp::CvtF2F ||
+    op == XOp::Packed || op == XOp::PackedShift || op == XOp::PackedShuffle
 end
 
 # Inverts a conditional branch in place: a condition code's inverse is the code with its low bit flipped.

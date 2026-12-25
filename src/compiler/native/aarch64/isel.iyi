@@ -168,14 +168,24 @@ class Isel
   end
 
   def leaf_class(t : IrType) : RegClass
-    t.float? ? RegClass::Fpr : RegClass::Gpr
+    t.float? || t.vector? ? RegClass::Fpr : RegClass::Gpr
+  end
+
+  # A fresh virtual register for a leaf.
+  def leaf_vreg(t : IrType) : Int32
+    t.vector? ? @mf.new_wide_vreg : @mf.new_vreg(leaf_class(t))
+  end
+
+  # The bits a copy into a register moves: all of a vector's.
+  def copy_bits(d : Int32) : Int32
+    @mf.vreg_wide[d] ? 128 : 64
   end
 
   # One fresh virtual register per leaf of `t`, in layout order.
   def fresh_leaves(t : IrType) : Array(Int32)
     # The common scalar case has one leaf at offset zero; it needs no flattened tuple array.
     if !t.void? && !t.struct? && !t.array? && (!t.int? || t.bits <= 64 || t.bits % 64 != 0)
-      v = @mf.new_vreg(leaf_class(t))
+      v = leaf_vreg(t)
       @mf.mark_pointer(v) if t.pointer?
       return [v]
     end
@@ -612,8 +622,9 @@ class Isel
   # A copy of a register, of the same class.
   def copy_reg(src : Int32) : Int32
     cls = @mf.vreg_classes[src]
-    d = @mf.new_vreg(cls)
+    d = @mf.vreg_wide[src] ? @mf.new_wide_vreg : @mf.new_vreg(cls)
     m = mop(cls == RegClass::Fpr ? MOp::FMov : MOp::Mov)
+    m.size = copy_bits(d)
     m.fp = cls == RegClass::Fpr
     m.defs << vop(d)
     m.uses << vop(src)
@@ -688,6 +699,7 @@ class Isel
     while k < regs.size
       cls = @mf.vreg_classes[dest[k]]
       m = mop(cls == RegClass::Fpr ? MOp::FMov : MOp::Mov)
+      m.size = copy_bits(dest[k])
       m.fp = cls == RegClass::Fpr
       m.defs << vop(dest[k])
       m.uses << vop(regs[k])
@@ -738,7 +750,7 @@ class Isel
         @inst_blocks[i] = block
         i.each_arg do |arg|
           @uses.count(arg)
-          if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ExtractValue)
+          if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ExtractValue || arg.as(Inst).op == Op::Splat)
             users = @users[arg]?
             unless users
               users = [] of Inst
@@ -1185,7 +1197,9 @@ class Isel
       return
     end
     op = i.op
-    if op == Op::Alloca
+    if op == Op::Splat || op == Op::Fold || (i.type.vector? && op != Op::Load && op != Op::Phi)
+      lower_packed(i)
+    elsif op == Op::Alloca
       lower_alloca(i)
     elsif op == Op::Load
       lower_load(i)
@@ -1382,7 +1396,7 @@ class Isel
         emit(m)
         regs << (lt.float? ? move_bits_to_fp(g, lt.bits) : canon(g, lt))
       else
-        d = @mf.new_vreg(leaf_class(lt))
+        d = leaf_vreg(lt)
         if @deferred[i.args[0]]? == DeferredKind::IndexedAddress
           address = indexed_address(i.args[0])
           m = mop(MOp::LdrReg)
@@ -1395,7 +1409,7 @@ class Isel
           m.uses << addr[0]
         end
         m.size = mem_bits(lt)
-        m.fp = lt.float?
+        m.fp = lt.float? || lt.vector?
         m.signed = lt.int? && lt.bits > 1
         m.defs << vop(d)
         emit(m)
@@ -1437,7 +1451,7 @@ class Isel
           m.uses << addr[0]
         end
         m.size = mem_bits(lt)
-        m.fp = lt.float?
+        m.fp = lt.float? || lt.vector?
         emit(m)
       end
       k = k + 1
@@ -2013,6 +2027,110 @@ class Isel
     bind_result(i, [lo, hi, set_flag(cond)])
   end
 
+  # ---- vectors (ir/opt/pack.iyi makes them) ------------------------------------------------------
+
+  # The instruction whose word is `word`, of one register or of two.
+  def packed(word : Int64, a : Int32, b : Int32 = -1) : Int32
+    d = @mf.new_wide_vreg
+    m = mop(b < 0 ? MOp::PackedOne : MOp::Packed)
+    m.fp = true
+    m.size = 128
+    m.imm = word
+    m.defs << vop(d)
+    m.uses << vop(a)
+    m.uses << vop(b) if b >= 0
+    emit(m)
+    d
+  end
+
+  # 0 to 3 for lanes of 8 to 64 bits, where most instructions hold it.
+  def lane_field(bits : Int32) : Int64
+    (bits == 8 ? 0_i64 : (bits == 16 ? 1_i64 : (bits == 32 ? 2_i64 : 3_i64))) << 22
+  end
+
+  def packed_word(op : Op, bits : Int32) : Int64
+    case op
+    when Op::Add  then 0x4E208400_i64 | lane_field(bits)
+    when Op::Sub  then 0x6E208400_i64 | lane_field(bits)
+    when Op::Mul  then bits == 64 ? -1_i64 : 0x4E209C00_i64 | lane_field(bits)
+    when Op::And  then 0x4E201C00_i64
+    when Op::Or   then 0x4EA01C00_i64
+    when Op::Xor  then 0x6E201C00_i64
+    when Op::FAdd then 0x4E20D400_i64 | lane_field(bits == 64 ? 16 : 8)
+    when Op::FSub then 0x4EA0D400_i64 | lane_field(bits == 64 ? 16 : 8)
+    when Op::FMul then 0x6E20DC00_i64 | lane_field(bits == 64 ? 16 : 8)
+    when Op::FDiv then 0x6E20FC00_i64 | lane_field(bits == 64 ? 16 : 8)
+    else
+      -1_i64
+    end
+  end
+
+  # The lanes of `bits` bits shifted by a number: to the left the instruction holds the width more than it, to the right what is left of
+  # twice the width.
+  def packed_shift(op : Op, bits : Int32, a : Int32, by : Int64) : Int32
+    return a if by == 0_i64
+    return packed(0x4F005400_i64 | ((bits.to_i64 + by) << 16), a) if op == Op::Shl
+    packed((op == Op::LShr ? 0x6F000400_i64 : 0x4F000400_i64) | ((bits.to_i64 * 2_i64 - by) << 16), a)
+  end
+
+  def lower_packed(i : Inst) : Nil
+    op = i.op
+    if op == Op::Splat
+      # A shift's count is the instruction's own.
+      users = @users[i]?
+      return if users && users.all? { |user| (user.op == Op::Shl || user.op == Op::LShr || user.op == Op::AShr) && user.args[1] == i }
+      t = i.args[0].type
+      lane = (t.bits // 8).to_i64 << 16
+      bind_result(i, [packed((t.float? ? 0x4E000400_i64 : 0x4E000C00_i64) | lane, first_leaf(i.args[0]))])
+      return
+    end
+    a = first_leaf(i.args[0])
+    from = i.args[0].type
+    if op == Op::Fold
+      bind_result(i, [fold_lanes(Op.new(i.aux_int.to_i32), a, from)])
+    elsif op == Op::Shl || op == Op::LShr || op == Op::AShr
+      by = i.args[1].as(Inst).op == Op::Splat ? integer_constant(i.args[1].as(Inst).args[0]) : nil
+      if by.nil?
+        fail("a #{op} of #{from} is not lowered for aarch64")
+        return
+      end
+      bind_result(i, [packed_shift(op, from.element_type.bits, a, by.as(Int64))])
+    elsif op == Op::SExt || op == Op::ZExt
+      at = from.element_type.bits
+      while at < i.type.element_type.bits
+        a = packed((op == Op::SExt ? 0x0F00A400_i64 : 0x2F00A400_i64) | (at.to_i64 << 16), a)
+        at = at * 2
+      end
+      bind_result(i, [a])
+    elsif op == Op::Trunc
+      at = from.element_type.bits // 2
+      while at >= i.type.element_type.bits
+        a = packed(0x0E212800_i64 | lane_field(at), a)
+        at = at // 2
+      end
+      bind_result(i, [a])
+    else
+      code = i.args.size == 2 ? packed_word(op, i.type.element_type.bits) : -1_i64
+      if code < 0_i64
+        fail("a #{op} of #{i.type} is not lowered for aarch64")
+        return
+      end
+      bind_result(i, [packed(code, a, first_leaf(i.args[1]))])
+    end
+  end
+
+  # One number of all lanes: the upper half of them on the lower one, until one is left.
+  def fold_lanes(op : Op, v : Int32, t : IrType) : Int32
+    of = t.element_type
+    half = t.bits // 2
+    while half >= of.bits
+      other = half == 64 ? packed(0x6E004000_i64, v, v) : packed_shift(Op::LShr, 64, v, half.to_i64) # packed-fold-half
+      v = packed(packed_word(op, of.bits), v, other)
+      half = half // 2
+    end
+    canon(move_bits_to_gp(v, of.bits == 64 ? 64 : 32), of)
+  end
+
   def lower_fp_binop(i : Inst) : Nil
     a = first_leaf(i.args[0])
     b = first_leaf(i.args[1])
@@ -2467,6 +2585,7 @@ class Isel
       while j < dest.size
         cls = @mf.vreg_classes[dest[j]]
         m = mop(cls == RegClass::Fpr ? MOp::FMov : MOp::Mov)
+        m.size = copy_bits(dest[j])
         m.fp = cls == RegClass::Fpr
         m.defs << vop(dest[j])
         m.uses << vop(incoming[k][j])

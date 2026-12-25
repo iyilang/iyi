@@ -1,0 +1,578 @@
+module compiler/ir/opt/pack
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, IntPredicate, InstAux, GepAux, MemAux}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/builder::{Builder}
+import compiler/ir/numbering::{ValueInts}
+import compiler/ir/opt/analysis::{KeptTables}
+import compiler/ir/opt/effects::{opaque?}
+import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/edit::{new_inst}
+
+# Packed loops: a loop that does the same to one element after another does it to the 16 bytes of a vector register at once.
+#
+#   while i < n              if n >= i + 8 and the ranges do not meet
+#     x[i] = x[i] + a * y[i]   do x[i, 4] = x[i, 4] + a4 * y[i, 4] ...; i += 8; while i <= n - 8
+#     i += 1                 while i < n; the loop as it was, for what is left; end
+#
+# The loop's head holds its phis and one compare of the counter with a number the loop does not change; its one other block holds
+# loads and stores of numbers side by side, arithmetic on them, and nothing that could stop it: index checks have been taken out by
+# then (bounds.iyi). A phi beside the counter is a sum, or an and, or, xor, of integers: their order does not show. Numbers with a
+# fraction are not summed up here, whose sum depends on the order.
+#
+# Every instruction of the body is done for a few turns before the next one is done for the first of them. That shows when an access
+# touches what another, later in the body, touches on an earlier one of these turns, and one of them writes: when the later one's
+# address is ahead by less than a register's width. Two accesses of one buffer are settled here; of two buffers it is asked ahead of the
+# loop, and when they meet the loop runs as it was.
+
+# The most a body may be, in instructions, and the most values from outside, each of which takes a register, and tests of two buffers.
+BODY_MOST    = 40
+OUTSIDE_MOST =  6
+TESTS_MOST   =  4
+
+# Whether the target's packed instructions do an operation on numbers of so many bits.
+pub def packed_op?(x86 : Bool, op : Op, bits : Int32) : Bool
+  case op
+  when Op::Add, Op::Sub, Op::And, Op::Or, Op::Xor then true
+  when Op::FAdd, Op::FSub, Op::FMul, Op::FDiv     then bits >= 32
+  when Op::Mul                                    then bits == 16 || bits == 32 || (!x86 && bits == 8)
+  when Op::Shl, Op::LShr                          then bits > 8 || !x86
+  when Op::AShr                                   then (bits > 8 && bits < 64) || !x86
+  else
+    false
+  end
+end
+
+# One access of the body: `size` bytes at base + the counter + `more` + `fixed`, in elements.
+class Access
+  getter inst : Inst
+  getter base : Value
+  getter more : Value?
+  getter fixed : Int64
+  getter size : Int32
+
+  def initialize(@inst : Inst, @base : Value, @more : Value?, @fixed : Int64, @size : Int32)
+  end
+
+  def store? : Bool
+    @inst.op == Op::Store
+  end
+
+  def element : IrType
+    store? ? @inst.args[0].type : @inst.type
+  end
+end
+
+# The counter, a value the loop does not change, and a number: what an index is the sum of.
+class Place
+  getter more : Value?
+  getter fixed : Int64
+
+  def initialize(@more : Value?, @fixed : Int64)
+  end
+end
+
+class Pack
+  def initialize(@mod : Module, @fn : Function, @x86 : Bool)
+    @builder = Builder.new(@mod)
+    @homes = ValueInts.new
+    @uses = ValueInts.new
+    @changed = false
+    # Of the loop looked at.
+    @header = @fn.blocks[0]
+    @body = @fn.blocks[0]
+    @counter = @fn.blocks[0].insts[0]
+    @accesses = [] of Access
+    @places = Hash(Value, Place).new
+    @packed = Hash(Value, Bool).new
+    @outside = [] of Value
+    @lanes = 0
+  end
+
+  def changed? : Bool
+    @changed
+  end
+
+  def run : Nil
+    @fn.blocks.each_with_index do |block, b|
+      block.insts.each do |inst|
+        @homes[inst] = b
+        inst.args.each { |arg| @uses[arg] = @uses[arg] < 0 ? 1 : @uses[arg] + 1 }
+      end
+    end
+    # The blocks appended are the packed loops themselves.
+    count = @fn.blocks.size
+    b = 0
+    while b < count
+      try_loop(@fn.blocks[b], b)
+      b = b + 1
+    end
+  end
+
+  # Whether the loop does not change a value.
+  def outside?(v : Value) : Bool
+    home = @homes[v]
+    home < 0 || !(@fn.blocks[home] == @header || @fn.blocks[home] == @body)
+  end
+
+  def try_loop(header : Block, h : Int32) : Nil
+    return unless header.preds.size == 2 && header.insts[0].op == Op::Phi
+    term = header.terminator
+    return unless term.op == Op::CondBr && term.loop_mark == 0 && term.targets[0] != term.targets[1] && !header.no_vectorize && header.loop_id == 0
+    k = header.preds[0].terminated? && header.preds[0].terminator.op == Op::Br && term.targets.includes?(header.preds[0]) ? 0 : 1
+    body = header.preds[k]
+    entry = header.preds[1 - k]
+    return unless body != header && body.preds.size == 1 && body.preds[0] == header && body.terminated? && body.terminator.op == Op::Br && body.terminator.loop_mark == 0
+    return unless entry.terminated? && entry.terminator.op == Op::Br && entry != body && body.insts.size <= BODY_MOST
+    @header = header
+    @body = body
+    @accesses.clear
+    @places.clear
+    @packed.clear
+    @outside.clear
+    return unless counted?(term, body)
+    return unless header.insts.all? { |inst| inst.op != Op::Phi || inst == @counter || gathered(inst) >= 0_i64 }
+    return unless body.insts.all? { |inst| inst == body.terminator || fits?(inst) }
+    return unless reads_fit?
+    lanes = lanes_of
+    return if lanes < 2 || @accesses.empty? || @outside.size > OUTSIDE_MOST
+    return unless @accesses.any? { |access| access.store? } || header.insts[1].op == Op::Phi
+    tests = meetings(lanes)
+    return if tests.nil?
+    @lanes = lanes
+    write(entry, tests)
+  end
+
+  # Whether the head goes on while a counter that goes up by one is below a number the loop does not change, and does nothing besides.
+  def counted?(term : Inst, body : Block) : Bool
+    test = term.args[0]
+    return false unless test.is_a?(Inst) && !outside?(test) && test.as(Inst).op == Op::ICmp
+    stays = term.targets[0] == body
+    asked = test.as(Inst).aux_int
+    return false unless asked == (stays ? IntPredicate::SLT : IntPredicate::SGE).value.to_i64 # pack-test
+    counter = test.as(Inst).args[0]
+    if counter.is_a?(Inst) && counter.as(Inst).op == Op::SExt && !outside?(counter)
+      counter = counter.as(Inst).args[0]
+    end
+    return false unless counter.is_a?(Inst) && counter.as(Inst).op == Op::Phi && !outside?(counter) && outside?(test.as(Inst).args[1])
+    @counter = counter.as(Inst)
+    return false unless @counter.type.bits == 32 || @counter.type.bits == 64
+    grown = following(@counter)
+    return false unless grown.is_a?(Inst) && grown.as(Inst).op == Op::Add && (grown.as(Inst).aux_int & 2_i64) != 0_i64 && grown.as(Inst).args[0] == @counter && int_value(grown.as(Inst).args[1]) == 1_i64
+    @places[@counter] = Place.new(nil, 0_i64)
+    @header.insts.each do |inst|
+      next if inst.op == Op::Phi || inst == term || inst == test
+      # The counter widened, for the compare or for the body.
+      return false unless inst.op == Op::SExt && inst.args[0] == @counter && inst.type.bits == 64
+      @places[inst] = Place.new(nil, 0_i64)
+    end
+    true
+  end
+
+  def way_back(phi : Inst) : Int32
+    phi.targets[0] == @body ? 0 : 1
+  end
+
+  def following(phi : Inst) : Value
+    phi.args[way_back(phi)]
+  end
+
+  # What a phi gathers from its turns: the value of Op::Add, And, Or or Xor, or -1. Nothing else of the body reads it on the way.
+  def gathered(phi : Inst) : Int64
+    return -1_i64 unless phi.type.int? && phi.type.bits >= 8 && phi.type.bits <= 64
+    kind = -1_i64
+    at = following(phi)
+    steps = 0
+    while at != phi
+      return -1_i64 unless at.is_a?(Inst) && !outside?(at) && at.as(Inst).op != Op::Phi && steps < 8
+      inst = at.as(Inst)
+      return -1_i64 unless inst.op == Op::Add || inst.op == Op::Sub || inst.op == Op::And || inst.op == Op::Or || inst.op == Op::Xor
+      op = inst.op == Op::Sub ? Op::Add : inst.op
+      kind = op.value.to_i64 if kind < 0
+      return -1_i64 unless kind == op.value.to_i64 && read_once?(inst)             # pack-gathers-one-way
+      from = leads_back?(inst.args[0], phi, 0) ? 0 : 1                   # pack-gathers-from
+      return -1_i64 if inst.op == Op::Sub && from == 1                      # pack-gathers-taken
+      return -1_i64 if inst.args[0] == inst.args[1]
+      at = inst.args[from]
+      steps = steps + 1
+    end
+    return -1_i64 if steps == 0 || body_uses(phi) != 1
+    kind
+  end
+
+  def read_once?(v : Value) : Bool
+    @uses[v] == 1
+  end
+
+  def body_uses(v : Value) : Int32
+    count = 0
+    @body.insts.each { |inst| inst.args.each { |arg| count = count + 1 if arg == v } }
+    @header.insts.each { |inst| inst.args.each { |arg| count = count + 1 if arg == v } }
+    count
+  end
+
+  # Whether a value of the body is made of the phi by sums and the like.
+  def leads_back?(v : Value, phi : Inst, depth : Int32) : Bool
+    return true if v == phi
+    return false if depth > 8 || !v.is_a?(Inst) || outside?(v) || @fn.blocks[@homes[v]] != @body
+    case v.as(Inst).op
+    when Op::Add, Op::Sub, Op::And, Op::Or, Op::Xor
+      leads_back?(v.as(Inst).args[0], phi, depth + 1) || leads_back?(v.as(Inst).args[1], phi, depth + 1)
+    else
+      false
+    end
+  end
+
+  def number?(t : IrType) : Bool
+    t.float? || (t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32 || t.bits == 64))
+  end
+
+  # Whether an instruction of the body is one that has a packed form, or reckons an address. Notes which.
+  def fits?(inst : Inst) : Bool
+    if place = placed(inst)
+      @places[inst] = place
+      return true
+    end
+    case inst.op
+    when Op::Gep
+      true
+    when Op::Load
+      return false unless number?(inst.type) && !opaque?(inst)
+      noted(inst, inst.args[0], inst.type)
+    when Op::Store
+      number?(inst.args[0].type) && !opaque?(inst) && takes?(inst.args[0]) && noted(inst, inst.args[1], inst.args[0].type)
+    when Op::Add, Op::Sub, Op::Mul, Op::And, Op::Or, Op::Xor, Op::FAdd, Op::FSub, Op::FMul, Op::FDiv
+      return false unless number?(inst.type) && packed_op?(@x86, inst.op, inst.type.bits) && takes?(inst.args[0]) && takes?(inst.args[1])
+      @packed[inst] = true
+      true
+    when Op::Shl, Op::LShr, Op::AShr
+      by = int_value(inst.args[1])
+      return false unless number?(inst.type) && packed_op?(@x86, inst.op, inst.type.bits) && by && by >= 0_i64 && by < inst.type.bits.to_i64 && takes?(inst.args[0])
+      @packed[inst] = true
+      true
+    when Op::SExt, Op::ZExt, Op::Trunc
+      from = inst.args[0].type
+      return false unless number?(inst.type) && number?(from) && !outside?(inst.args[0]) && takes?(inst.args[0])
+      apart = from.bits < inst.type.bits ? inst.type.bits // from.bits : from.bits // inst.type.bits
+      return false if apart > 4 # pack-steps
+      @packed[inst] = true
+      true
+    else
+      false
+    end
+  end
+
+  # Whether a value stands in every lane, or is one the loop does not change.
+  def takes?(v : Value) : Bool
+    return true if @packed.has_key?(v)
+    if outside?(v)
+      return false unless number?(v.type)
+      @outside << v unless int_value(v) == 0_i64 || @outside.includes?(v)
+      return true
+    end
+    # The sums over the turns stand in lanes too.
+    v.is_a?(Inst) && v.as(Inst).op == Op::Phi && v != @counter
+  end
+
+  # What an index of the body is the sum of, when it goes up by one each turn and does not wrap.
+  def placed(inst : Inst) : Place?
+    case inst.op
+    when Op::SExt
+      inst.type.bits == 64 ? @places[inst.args[0]]? : nil
+    when Op::Add, Op::Sub
+      a = @places[inst.args[0]]?
+      b = a.nil? && inst.op == Op::Add ? @places[inst.args[1]]? : nil
+      from = a || b
+      return nil if from.nil?
+      other = a ? inst.args[1] : inst.args[0]
+      return nil unless outside?(other) && ((inst.aux_int & 2_i64) != 0_i64 || inst.type.bits == 64) # pack-index-wraps
+      if by = int_value(other)
+        return nil if by > 1073741824_i64 || by < -1073741824_i64 || from.fixed > 1073741824_i64 || from.fixed < -1073741824_i64
+        return Place.new(from.more, from.fixed + (inst.op == Op::Sub ? 0_i64 - by : by))
+      end
+      from.more.nil? && inst.op == Op::Add ? Place.new(other, from.fixed) : nil
+    else
+      nil
+    end
+  end
+
+  # Notes an access, when its elements lie side by side.
+  def noted(inst : Inst, pointer : Value, type : IrType) : Bool
+    return false unless pointer.is_a?(Inst) && !outside?(pointer) && pointer.as(Inst).op == Op::Gep && pointer.type.address_space == 0
+    gep = pointer.as(Inst)
+    return false unless gep.args.size == 2 && outside?(gep.args[0]) && gep.args[1].type.bits == 64
+    stepped = gep.aux.as(GepAux).source_type
+    return false unless number?(stepped) && stepped.bits == type.bits # pack-side-by-side
+    place = @places[gep.args[1]]?
+    return false if place.nil?
+    @accesses << Access.new(inst, gep.args[0], place.more, place.fixed, type.bits // 8)
+    @packed[inst] = true if inst.op == Op::Load
+    true
+  end
+
+  # Whether what the body makes is read by what is packed too, and nowhere else: an address by an access, an index by an address.
+  def reads_fit? : Bool
+    @body.insts.all? do |inst|
+      inst.args.all? do |arg|
+        next true if outside?(arg) || @packed.has_key?(arg) || inst == @body.terminator
+        if arg == @counter || @places.has_key?(arg)
+          next @places.has_key?(inst) || inst.op == Op::Gep || inst == following(@counter)
+        end
+        next inst.op == Op::Load || (inst.op == Op::Store && inst.args[1] == arg) if arg.is_a?(Inst) && arg.as(Inst).op == Op::Gep
+        arg.is_a?(Inst) && arg.as(Inst).op == Op::Phi && @packed.has_key?(inst)
+      end
+    end
+  end
+
+  # How many turns go at once: as many numbers of the widest kind as a register holds. 0 when the narrowest would not fill four bytes.
+  def lanes_of : Int32
+    widest = 0
+    narrowest = 64
+    @packed.each_key do |v|
+      widest = v.type.bits if v.type.bits > widest
+      narrowest = v.type.bits if v.type.bits < narrowest
+    end
+    @accesses.each do |access|
+      widest = access.size * 8 if access.size * 8 > widest
+      narrowest = access.size * 8 if access.size * 8 < narrowest
+    end
+    @header.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      next if phi == @counter
+      widest = phi.type.bits if phi.type.bits > widest
+    end
+    return 0 if widest == 0
+    lanes = 128 // widest
+    lanes * narrowest >= 32 ? lanes : 0
+  end
+
+  # The pairs of accesses to ask of ahead of the loop, or nil when two meet that lie in one buffer, or there are too many.
+  def meetings(lanes : Int32) : Array({Access, Access})?
+    tests = [] of {Access, Access}
+    @accesses.each_with_index do |one, k|
+      other_at = k + 1
+      while other_at < @accesses.size
+        other = @accesses[other_at]
+        other_at = other_at + 1
+        next unless one.store? || other.store? # pack-writes
+        return nil unless one.size == other.size
+        if one.base == other.base && one.more == other.more
+          apart = other.fixed - one.fixed
+          return nil if apart > 0_i64 && apart < lanes.to_i64 # pack-meets
+        else
+          tests << {one, other} unless tests.any? { |test| same_place?(test[0], one) && same_place?(test[1], other) }
+          return nil if tests.size > TESTS_MOST
+        end
+      end
+    end
+    tests
+  end
+
+  def same_place?(one : Access, other : Access) : Bool
+    one.base == other.base && one.more == other.more && one.fixed == other.fixed
+  end
+
+  def number(n : Int64) : Value
+    @builder.const_int(@mod.types.int64, n)
+  end
+
+  def put(block : Block, op : Op, type : IrType, args : Array(Value), given : Int64 = 0_i64, aux : InstAux = nil) : Inst
+    inst = new_inst(op, type, args, given, aux)
+    block.insts << inst
+    inst
+  end
+
+  def lanes_type(of : IrType) : IrType
+    @mod.types.vector_of(of, @lanes)
+  end
+
+  # What is known of an access's address: what an element says of its own.
+  def aligned(access : Access) : Int32
+    align = access.inst.aux.as(MemAux).align
+    align == 0 ? access.size : align
+  end
+
+  # The address of an access when the counter is `at`, `ahead` elements further on. x86_64 adds base, index and number up in the access;
+  # elsewhere the accesses of one buffer in one turn share the sum of the first two.
+  def address(block : Block, access : Access, at : Value, ahead : Int64, wide_more : Hash(Value, Value), shared : Array({Access, Value})) : Value
+    of = access.element
+    fixed = access.fixed + ahead
+    ptr = @mod.types.ptr
+    if !@x86
+      found = shared.find { |one| one[0].base == access.base && one[0].more == access.more && one[0].size == access.size }
+      from = found ? found[1] : nil.as(Value?)
+      if from.nil?
+        from = put(block, Op::Gep, ptr, [access.base, index_of(block, access, at, wide_more)] of Value, 0_i64, GepAux.new(of))
+        shared << {access, from}
+      end
+      return from if fixed == 0_i64
+      return put(block, Op::Gep, ptr, [from, number(fixed)] of Value, 0_i64, GepAux.new(of))
+    end
+    index = index_of(block, access, at, wide_more)
+    return put(block, Op::Gep, ptr, [access.base, index] of Value, 0_i64, GepAux.new(of)) if fixed == 0_i64
+    # [1 x T] is as long as T: the second index is a number the address holds.
+    put(block, Op::Gep, ptr, [access.base, index, number(fixed)] of Value, 0_i64, GepAux.new(@mod.types.array_of(of, 1_i64)))
+  end
+
+  def index_of(block : Block, access : Access, at : Value, wide_more : Hash(Value, Value)) : Value
+    more = access.more
+    more ? put(block, Op::Add, @mod.types.int64, [at, wide_more[more]] of Value) : at
+  end
+
+  def write(entry : Block, tests : Array({Access, Access})) : Nil
+    types = @mod.types
+    i64 = types.int64
+    i1 = types.int1
+    void = entry.terminator.type
+    # Twice the body in one turn, when it is short: the counter and the test are half of a short loop.
+    rounds = @lanes <= 4 && @body.insts.size <= 24 ? 2 : 1
+    least = (@lanes * rounds).to_i64
+    test = @header.terminator.args[0].as(Inst)
+    bound = test.args[1]
+    begun = @counter.args[1 - way_back(@counter)]
+    if from = int_value(begun)
+      # Told ahead that there is nothing for a register to do.
+      last = int_value(bound)
+      return if from > 1152921504606846976_i64 || from < -1152921504606846976_i64 || (last && last < from + least)
+    elsif @counter.type.bits == 64
+      return unless narrow?(begun) # pack-begin-wide
+    end
+    @changed = true
+    room = @fn.append_basic_block("pack.room")
+    turn = @fn.append_basic_block("pack.turn")
+    done = @fn.append_basic_block("pack.done")
+    # Enough turns: `begun + least` has room in 64 bits, and `bound - least` once it is known to be no less than that.
+    old = entry.insts.pop
+    if from = int_value(begun)
+      start = number(from)
+      first = number(from + least)
+    else
+      start = begun.type.bits == 64 ? begun : put(entry, Op::SExt, i64, [begun] of Value)
+      first = put(entry, Op::Add, i64, [start, number(least)] of Value, 2_i64)
+    end
+    if known = int_value(bound)
+      wide_bound = number(known)
+    else
+      wide_bound = bound.type.bits == 64 ? bound : put(entry, Op::SExt, i64, [bound] of Value)
+    end
+    enough = put(entry, Op::ICmp, i1, [wide_bound, first] of Value, IntPredicate::SGE.value.to_i64) # pack-enough
+    entry.insts << new_inst(Op::CondBr, old.type, [enough] of Value, 0_i64, nil, [room, @header])
+    # The buffers do not meet.
+    wide_more = Hash(Value, Value).new
+    @accesses.each do |access|
+      if more = access.more
+        wide_more[more] = more.type.bits == 64 ? more : put(room, Op::SExt, i64, [more] of Value) unless wide_more.has_key?(more)
+      end
+    end
+    clear = nil.as(Value?)
+    shared = [] of {Access, Value}
+    tests.each do |pair|
+      ends = [pair[0], pair[1]].map do |access|
+        at = address(room, access, start, 0_i64, wide_more, shared)
+        put(room, Op::PtrToInt, i64, [at] of Value).as(Value)
+      end
+      apart = put(room, Op::Sub, i64, [ends[1], ends[0]] of Value)
+      ahead = put(room, Op::Sub, i64, [apart, number(1_i64)] of Value)
+      one = put(room, Op::ICmp, i1, [ahead, number((@lanes * pair[0].size - 1).to_i64)] of Value, IntPredicate::UGE.value.to_i64) # pack-apart
+      clear = clear ? put(room, Op::And, i1, [clear, one] of Value) : one
+    end
+    spread = Hash(Value, Value).new
+    if clear
+      enter = @fn.append_basic_block("pack.enter")
+      room.insts << new_inst(Op::CondBr, void, [clear] of Value, 0_i64, nil, [enter, @header])
+    else
+      enter = room
+    end
+    @outside.each { |v| spread[v] = put(enter, Op::Splat, lanes_type(v.type), [v] of Value) }
+    last_turn = put(enter, Op::Sub, i64, [wide_bound, number(least)] of Value, 2_i64)
+    # The packed loop.
+    at = put(turn, Op::Phi, i64, [] of Value)
+    at.add_incoming(start, enter)
+    sums = [] of {Inst, Inst}
+    @header.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      next if phi == @counter
+      nothing = @builder.const_int(phi.type, gathered(phi) == Op::And.value.to_i64 ? -1_i64 : 0_i64) # pack-nothing-yet
+      made = put(turn, Op::Phi, lanes_type(phi.type), [] of Value)
+      sums << {phi, made}
+      made.add_incoming(put(enter, Op::Splat, lanes_type(phi.type), [nothing] of Value), enter)
+      spread[phi] = made
+    end
+    enter.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [turn])
+    shared = [] of {Access, Value}
+    round = 0
+    while round < rounds
+      place = 0
+      @body.insts.each do |inst|
+        if inst.op == Op::Load || inst.op == Op::Store
+          access = @accesses[place]
+          place = place + 1
+          to = address(turn, access, at, (round * @lanes).to_i64, wide_more, shared)
+          if inst.op == Op::Load
+            made = new_inst(Op::Load, lanes_type(inst.type), [to] of Value, 0_i64, MemAux.plain(aligned(access)))
+            made.loc = inst.loc
+            turn.insts << made
+            spread[inst] = made
+          else
+            turn.insts << new_inst(Op::Store, void, [lane_value(inst.args[0], spread, enter), to] of Value, 0_i64, MemAux.plain(aligned(access)))
+          end
+        elsif @packed.has_key?(inst)
+          args = inst.args.map { |arg| lane_value(arg, spread, enter) }
+          spread[inst] = put(turn, inst.op, lanes_type(inst.type), args)
+        end
+      end
+      sums.each { |sum| spread[sum[0]] = spread[following(sum[0])] }
+      round = round + 1
+    end
+    sums.each { |sum| sum[1].add_incoming(spread[following(sum[0])], turn) }
+    grown = put(turn, Op::Add, i64, [at, number(least)] of Value, 2_i64)
+    at.add_incoming(grown, turn)
+    more_turns = put(turn, Op::ICmp, i1, [grown, last_turn] of Value, IntPredicate::SLE.value.to_i64) # pack-goes-on
+    turn.insts << new_inst(Op::CondBr, void, [more_turns] of Value, 0_i64, nil, [turn, done])
+    # Back to the loop as it was, for what is left.
+    @header.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      first_value = phi.args[1 - way_back(phi)]
+      phi.add_incoming(first_value, room) if clear
+      if phi == @counter
+        phi.add_incoming(phi.type.bits == 64 ? grown : put(done, Op::Trunc, phi.type, [grown] of Value), done)
+      else
+        kind = gathered(phi)
+        lanes = put(done, Op::Fold, phi.type, [spread[following(phi)]] of Value, kind)
+        phi.add_incoming(put(done, Op.new(kind.to_i32), phi.type, [first_value, lanes] of Value), done)
+      end
+    end
+    done.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [@header])
+  end
+
+  # A value in every lane. One the loop does not change has been put there ahead of it.
+  def lane_value(v : Value, spread : Hash(Value, Value), enter : Block) : Value
+    if made = spread[v]?
+      return made
+    end
+    made = new_inst(Op::Splat, lanes_type(v.type), [v] of Value)
+    enter.insts.insert(enter.insts.size - 1, made)
+    spread[v] = made
+    made
+  end
+
+  def narrow?(v : Value) : Bool
+    v.is_a?(Inst) && (v.as(Inst).op == Op::SExt || v.as(Inst).op == Op::ZExt) && v.as(Inst).args[0].type.bits <= 32
+  end
+end
+
+pub def run_pack(mod : Module, fn : Function) : Bool
+  return false if fn.declaration? || fn.blocks.size < 3
+  arch = mod.target.architecture
+  x86 = arch == "x86_64"
+  return false unless x86 || arch == "aarch64"
+  pack = Pack.new(mod, fn, x86)
+  pack.run
+  return false unless pack.changed?
+  fn.relink
+  KeptTables.forget
+  true
+end

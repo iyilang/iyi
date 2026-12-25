@@ -43,7 +43,7 @@ import compiler/native/mir::{seldom_way, MFunction, MBlock, MInst, Operand, Oper
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
 import compiler/native/target::{TargetDesc, TlsForm, isa_amd64, undecided_routine}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
-import compiler/native/amd64/opcodes::{XOp, amd64_reg_name, store_imm_operand}
+import compiler/native/amd64/opcodes::{XOp, amd64_reg_name, packed_plain, store_imm_operand}
 import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g}
 import compiler/native/amd64/abi::{sysv_assign_call, sysv_assign_return, win64_assign_call, win64_assign_return, win64_shadow_bytes, loc_eightbyte_gpr, loc_eightbyte_sse, loc_memory, loc_win64_ref, loc_win64_xmm128}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
@@ -228,16 +228,26 @@ class X64Isel
   end
 
   def leaf_class(t : IrType) : RegClass
-    t.float? ? RegClass::Fpr : RegClass::Gpr
+    in_xmm?(t) ? RegClass::Fpr : RegClass::Gpr
+  end
+
+  def in_xmm?(t : IrType) : Bool
+    t.float? || t.vector?
+  end
+
+  # A fresh virtual register for a leaf.
+  def leaf_vreg(t : IrType) : Int32
+    return @mf.new_wide_vreg if t.vector? # packed-wide-leaf
+    v = @mf.new_vreg(leaf_class(t))
+    @mf.mark_pointer(v) if t.pointer?
+    v
   end
 
   # One fresh virtual register per leaf of `t`, in layout order.
   def fresh_leaves(t : IrType) : Array(Int32)
     acc = [] of Int32
     flatten_leaves(@layout, t).each do |l|
-      v = @mf.new_vreg(leaf_class(l[1]))
-      @mf.mark_pointer(v) if l[1].pointer?
-      acc << v
+      acc << leaf_vreg(l[1])
     end
     acc
   end
@@ -303,7 +313,7 @@ class X64Isel
   # A copy of a register, of the same class.
   def copy_reg(src : Int32) : Int32
     cls = @mf.vreg_classes[src]
-    d = @mf.new_vreg(cls)
+    d = @mf.vreg_wide[src] ? @mf.new_wide_vreg : @mf.new_vreg(cls) # packed-wide-copy
     @mf.mark_pointer(d) if @mf.vreg_pointer[src]
     move(vop(d), vop(src), cls == RegClass::Fpr)
     d
@@ -888,7 +898,7 @@ class X64Isel
       lt = flat[k][1]
       m = xop(XOp::StoreFrame)
       m.size = mem_bits(lt)
-      m.fp = lt.float?
+      m.fp = in_xmm?(lt)
       m.uses << vop(vals[k])
       m.uses << Operand.new(OperandKind::FrameSlot, slot, flat[k][0])
       emit(m)
@@ -900,11 +910,10 @@ class X64Isel
   # One leaf read from memory at base + off, in its register form.
   # A leaf read from a global's own symbol, `mov d, [rip + sym + off]`.
   def load_leaf_sym(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
-    d = @mf.new_vreg(leaf_class(lt))
-    @mf.mark_pointer(d) if lt.pointer?
+    d = leaf_vreg(lt)
     m = xop(XOp::LoadSym)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.signed = lt.int? && lt.bits > 1 && !zero
     m.imm = off
     m.sym = sym
@@ -915,12 +924,11 @@ class X64Isel
   end
 
   def load_leaf(base : Operand, off : Int64, lt : IrType, zero : Bool = false) : Int32
-    d = @mf.new_vreg(leaf_class(lt))
-    @mf.mark_pointer(d) if lt.pointer?
+    d = leaf_vreg(lt)
     frame = base.kind == OperandKind::FrameSlot
     m = xop(frame ? XOp::LoadFrame : XOp::Load)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.signed = lt.int? && lt.bits > 1 && !zero
     m.imm = frame ? 0_i64 : off
     m.defs << vop(d)
@@ -932,11 +940,10 @@ class X64Isel
 
   # A leaf of this thread's local-exec thread-local, `mov d, %fs:[sym@TPOFF + off]`.
   def load_leaf_tls(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
-    d = @mf.new_vreg(leaf_class(lt))
-    @mf.mark_pointer(d) if lt.pointer?
+    d = leaf_vreg(lt)
     m = xop(XOp::LoadTpOff)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.signed = lt.int? && lt.bits > 1 && !zero
     m.imm = off
     m.sym = sym
@@ -949,7 +956,7 @@ class X64Isel
   def store_leaf_tls(v : Int32, sym : Int32, off : Int64, lt : IrType) : Nil
     m = xop(XOp::StoreTpOff)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.imm = off
     m.sym = sym
     m.uses << vop(v)
@@ -959,7 +966,7 @@ class X64Isel
   def store_leaf_sym(v : Int32, sym : Int32, off : Int64, lt : IrType) : Nil
     m = xop(XOp::StoreSym)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.imm = off
     m.sym = sym
     m.uses << vop(v)
@@ -970,7 +977,7 @@ class X64Isel
     frame = base.kind == OperandKind::FrameSlot
     m = xop(frame ? XOp::StoreFrame : XOp::Store)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.imm = frame ? 0_i64 : off
     m.uses << vop(v)
     m.uses << (frame ? Operand.new(OperandKind::FrameSlot, base.reg, base.imm + off) : base)
@@ -1194,7 +1201,9 @@ class X64Isel
       return
     end
     op = i.op
-    if op == Op::Alloca
+    if op == Op::Splat || op == Op::Fold || (i.type.vector? && op != Op::Load && op != Op::Phi)
+      lower_packed(i)
+    elsif op == Op::Alloca
       lower_alloca(i)
     elsif op == Op::Load
       lower_load(i)
@@ -1502,7 +1511,7 @@ class X64Isel
     unless tls.nil?
       regs = [] of Int32
       flatten_leaves(@layout, i.type).each do |l|
-        unless l[1].float? || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
+        unless in_xmm?(l[1]) || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
           fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
@@ -1516,7 +1525,7 @@ class X64Isel
       a = folded.as(FoldedAddress)
       regs = [] of Int32
       flatten_leaves(@layout, i.type).each do |l|
-        unless l[1].float? || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
+        unless in_xmm?(l[1]) || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
           fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
@@ -1531,7 +1540,7 @@ class X64Isel
     base = found.as(Operand)
     regs = [] of Int32
     flatten_leaves(@layout, i.type).each do |l|
-      unless l[1].float? || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
+      unless in_xmm?(l[1]) || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
         fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
         return
       end
@@ -1561,7 +1570,7 @@ class X64Isel
       k = 0
       while k < flat.size
         lt = flat[k][1]
-        unless lt.float? || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
+        unless in_xmm?(lt) || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
           fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
@@ -1581,7 +1590,7 @@ class X64Isel
       k = 0
       while k < flat.size
         lt = flat[k][1]
-        unless lt.float? || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
+        unless in_xmm?(lt) || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
           fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
@@ -1597,11 +1606,12 @@ class X64Isel
       a = folded.as(FoldedAddress)
       if a.index < 0
         disp = a.disp
-      elsif i.args[0].type.float? && !i128?(i.args[0].type) && a.scale * 8 == mem_bits(i.args[0].type)
+      elsif i.args[0].type.vector? || (i.args[0].type.float? && a.scale * 8 == mem_bits(i.args[0].type))
         # A float is no general register: the address and the value need only two of them. Scale and width agree.
         m = xop(XOp::StoreIdx)
         m.size = mem_bits(i.args[0].type)
         m.fp = true # store-idx-fp
+        m.scale = a.scale if i.args[0].type.vector? # packed-store-scale
         m.imm = a.disp
         m.uses << vop(first_leaf(i.args[0]))
         m.uses << a.base
@@ -1646,7 +1656,7 @@ class X64Isel
     k = 0
     while k < flat.size
       lt = flat[k][1]
-      unless lt.float? || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
+      unless in_xmm?(lt) || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
         fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
         return
       end
@@ -2522,6 +2532,178 @@ class X64Isel
     result
   end
 
+  # ---- vectors (ir/opt/pack.iyi makes them) ------------------------------------------------------
+
+  # dst <- a op b, lane by lane: `code` is the instruction's opcode byte, with packed_plain when it has no prefix.
+  def packed(code : Int64, a : Int32, b : Int32) : Int32
+    d = @mf.new_wide_vreg
+    move(vop(d), vop(a), true)
+    m = xop(XOp::Packed)
+    m.fp = true
+    m.size = 128
+    m.imm = code
+    m.defs << vop(d)
+    m.uses << vop(d)
+    m.uses << vop(b)
+    emit(m)
+    d
+  end
+
+  # The lanes of `bits` bits of `a` shifted by a number: 2 to the right, 4 to the right with the sign, 6 to the left.
+  def packed_shift(digit : Int64, bits : Int32, a : Int32, by : Int64) : Int32
+    d = @mf.new_wide_vreg
+    move(vop(d), vop(a), true)
+    m = xop(XOp::PackedShift)
+    m.fp = true
+    m.size = 128
+    m.imm = ((bits == 16 ? 0x71_i64 : (bits == 32 ? 0x72_i64 : 0x73_i64)) << 16) | (digit << 8) | by
+    m.defs << vop(d)
+    m.uses << vop(d)
+    emit(m)
+    d
+  end
+
+  def packed_shuffle(a : Int32, order : Int64) : Int32
+    d = @mf.new_wide_vreg
+    m = xop(XOp::PackedShuffle)
+    m.fp = true
+    m.size = 128
+    m.imm = order
+    m.defs << vop(d)
+    m.uses << vop(a)
+    emit(m)
+    d
+  end
+
+  def packed_code(op : Op, element : IrType) : Int64
+    bits = element.bits
+    plain = bits == 32 ? packed_plain : 0_i64
+    case op
+    when Op::Add  then bits == 8 ? 0xFC_i64 : (bits == 16 ? 0xFD_i64 : (bits == 32 ? 0xFE_i64 : 0xD4_i64))
+    when Op::Sub  then bits == 8 ? 0xF8_i64 : (bits == 16 ? 0xF9_i64 : (bits == 32 ? 0xFA_i64 : 0xFB_i64))
+    when Op::Mul  then bits == 16 ? 0xD5_i64 : -1_i64
+    when Op::And  then 0xDB_i64
+    when Op::Or   then 0xEB_i64
+    when Op::Xor  then 0xEF_i64
+    when Op::FAdd then 0x58_i64 + plain
+    when Op::FMul then 0x59_i64 + plain
+    when Op::FSub then 0x5C_i64 + plain
+    when Op::FDiv then 0x5E_i64 + plain
+    else
+      -1_i64
+    end
+  end
+
+  def lower_packed(i : Inst) : Nil
+    op = i.op
+    if op == Op::Splat
+      # A shift's count is the instruction's own.
+      users = @users[i]?
+      return if users && users.all? { |user| (user.op == Op::Shl || user.op == Op::LShr || user.op == Op::AShr) && user.args[1] == i }
+      bind_result(i, [splat(i.args[0])])
+      return
+    end
+    a = first_leaf(i.args[0])
+    from = i.args[0].type
+    if op == Op::Fold
+      bind_result(i, [fold_lanes(Op.new(i.aux_int.to_i32), a, from)])
+    elsif op == Op::Shl || op == Op::LShr || op == Op::AShr
+      by = i.args[1].as(Inst).op == Op::Splat ? int_const(i.args[1].as(Inst).args[0]) : nil
+      if by.nil? || from.element_type.bits == 8 || (op == Op::AShr && from.element_type.bits == 64)
+        fail("a #{op} of #{from} is not lowered for x86_64")
+        return
+      end
+      bind_result(i, [packed_shift(op == Op::Shl ? 6_i64 : (op == Op::LShr ? 2_i64 : 4_i64), from.element_type.bits, a, by.as(Int64))])
+    elsif op == Op::SExt || op == Op::ZExt
+      bind_result(i, [widen_lanes(a, from.element_type.bits, i.type.element_type.bits, op == Op::SExt)])
+    elsif op == Op::Trunc
+      bind_result(i, [narrow_lanes(a, from.element_type.bits, i.type.element_type.bits)])
+    elsif op == Op::Mul && from.element_type.bits == 32
+      b = first_leaf(i.args[1])
+      # The products of the lanes 0 and 2, those of 1 and 3, and the low halves of the four in their order.
+      even = packed(0xF4_i64, a, b)
+      odd = packed(0xF4_i64, packed_shuffle(a, 0xF5_i64), packed_shuffle(b, 0xF5_i64))        # packed-multiply-odd
+      bind_result(i, [packed(0x62_i64, packed_shuffle(even, 8_i64), packed_shuffle(odd, 8_i64))]) # packed-multiply-order
+    else
+      code = i.type.vector? && i.args.size == 2 ? packed_code(op, i.type.element_type) : -1_i64
+      if code < 0_i64
+        fail("a #{op} of #{i.type} is not lowered for x86_64")
+        return
+      end
+      bind_result(i, [packed(code, a, first_leaf(i.args[1]))])
+    end
+  end
+
+  # A value in every lane of a register.
+  def splat(v : Value) : Int32
+    t = v.type
+    held = @mf.new_wide_vreg
+    if t.float?
+      move(vop(held), vop(first_leaf(v)), true)
+    else
+      m = xop(XOp::MovToF)
+      m.fp = true
+      m.size = t.bits == 64 ? 64 : 32
+      m.defs << vop(held)
+      m.uses << vop(first_leaf(v))
+      emit(m)
+    end
+    return held if int_const(v) == 0_i64 && t.int?
+    return packed(0x6C_i64, held, held) if t.bits == 64
+    held = packed(0x60_i64, held, held) if t.bits == 8
+    held = packed(0x61_i64, held, held) if t.bits <= 16
+    packed_shuffle(held, 0_i64)
+  end
+
+  # Lanes of `from` bits, those at the low end, as lanes of `to` bits: each lies `to // from` times in its new one, and is shifted down.
+  def widen_lanes(v : Int32, from : Int32, to : Int32, signed : Bool) : Int32
+    if signed && to == 64
+      v = widen_lanes(v, from, 32, true) if from < 32
+      return packed(0x62_i64, v, packed_shift(4_i64, 32, v, 31_i64)) # packed-sign-half
+    end
+    at = from
+    while at < to
+      v = at == 32 ? packed_shuffle(v, 0x50_i64) : packed(at == 8 ? 0x60_i64 : 0x61_i64, v, v)
+      at = at * 2
+    end
+    packed_shift(signed ? 4_i64 : 2_i64, to, v, (to - from).to_i64) # packed-widen
+  end
+
+  # The low halves of the lanes, again and again. Narrower lanes are packed with a bound to them, which a half with its own sign, or none, meets.
+  def narrow_lanes(v : Int32, from : Int32, to : Int32) : Int32
+    at = from
+    while at > to
+      if at == 64
+        v = packed_shuffle(v, 8_i64)
+      elsif at == 32
+        v = packed_shift(4_i64, 32, packed_shift(6_i64, 32, v, 16_i64), 16_i64)
+        v = packed(0x6B_i64, v, v) # packed-narrow-words
+      else
+        v = packed_shift(2_i64, 16, packed_shift(6_i64, 16, v, 8_i64), 8_i64)
+        v = packed(0x67_i64, v, v) # packed-narrow-bytes
+      end
+      at = at // 2
+    end
+    v
+  end
+
+  # One number of all lanes: the upper half of them on the lower one, until one is left.
+  def fold_lanes(op : Op, v : Int32, t : IrType) : Int32
+    of = t.element_type
+    code = packed_code(op, of)
+    half = t.bits // 2
+    while half >= of.bits
+      other = if half >= 32
+                packed_shuffle(v, half == 64 ? 0x4E_i64 : 0xB1_i64) # packed-fold-half
+              else
+                packed_shift(2_i64, half * 2, v, half.to_i64)
+              end
+      v = packed(code, v, other)
+      half = half // 2
+    end
+    canon(move_bits_to_gp(v, of.bits == 64 ? 64 : 32), of)
+  end
+
   def lower_fp_binop(i : Inst) : Nil
     a = first_leaf(i.args[0])
     b = first_leaf(i.args[1])
@@ -2991,7 +3173,7 @@ class X64Isel
         i.each_arg do |arg|
           @uses.count(arg)
           @whole_reads.count(arg) if arg.is_a?(Inst) && arg.type.int? && arg.type.bits == 32 && !reads_low_half?(i, arg)
-          if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ICmp || arg.as(Inst).op == Op::FCmp)
+          if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ICmp || arg.as(Inst).op == Op::FCmp || arg.as(Inst).op == Op::Splat)
             users = @users[arg]?
             unless users
               users = [] of Inst
@@ -3036,7 +3218,7 @@ class X64Isel
     when Op::And
       c = int_const(user.args[1])
       !c.nil? && c.as(Int64) >= 0_i64 && user.args[0] == arg # low-half-mask
-    when Op::Trunc
+    when Op::Trunc, Op::Splat
       true
     when Op::Store
       user.args[0] == arg && user.args[1] != arg && user.aux.as(MemAux).ordering == Ordering::NotAtomic
@@ -3401,13 +3583,13 @@ class X64Isel
   def load_leaf_at(a : FoldedAddress, off : Int64, lt : IrType, zero : Bool = false) : Int32
     return load_leaf(a.base, a.disp + off, lt, zero) if a.index < 0
     bits = mem_bits(lt)
-    return load_leaf(vop(address_register(a)), off, lt, zero) unless a.scale * 8 == bits
-    d = @mf.new_vreg(leaf_class(lt))
-    @mf.mark_pointer(d) if lt.pointer?
+    return load_leaf(vop(address_register(a)), off, lt, zero) unless a.scale * 8 == bits || lt.vector?
+    d = leaf_vreg(lt)
     m = xop(XOp::LoadIdx)
     m.size = bits
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.signed = lt.int? && lt.bits > 1 && !zero
+    m.scale = a.scale if lt.vector? # packed-load-scale
     m.imm = a.disp + off
     m.defs << vop(d)
     m.uses << a.base

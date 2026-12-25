@@ -6,7 +6,8 @@ size as an unsigned number, the way behind a failed compare that takes an index 
 everything a rule over such a loop has to ask about is varied: where the counter starts and by how much it goes, up or down, against
 what it is tested and how, what the index is made of (the counter and numbers, one of them near the end of its type, taken from
 either side, twice the counter, another counter), how many arrays there are and whether two of them share a buffer in part, whether
-the loop is left early, writes a header, calls, sums with or without a check, and what is read behind it.
+the loop is left early, writes a header, calls, sums with or without a check, and what is read behind it. Beside those walks stand
+loops that do the same to every element with no check at all, over buffers that meet or do not.
 
 The arrays lie in the C program, which fills them anew before every run and counts what is in them after it: a raise at another turn,
 or behind another store, shows.
@@ -395,6 +396,103 @@ class LoopFunction(rule.RuleFunction):
         self.start(leave)
         self.keep("i64", i)
 
+    def lanes(self):
+        """A loop that does the same to every element: buffers and bound read ahead of it, no way out but its test. What it touches may
+        meet on the way: one buffer twice, a few elements or bytes apart, or two that lie on each other."""
+        rng = self.rng
+        kinds = rng.choice([["i32"], ["i32"], ["i64"], ["i8"], ["i16"], ["double"], ["double"], ["float"], ["i32", "i64"], ["i8", "i32"], ["i16", "i32"], ["i8", "i16"]])
+        wide = rng.random() < .25  # a counter of 64 bits
+        most = lambda v: self.make(f"select i1 {self.make(f'icmp slt i32 {v}, 90')}, i32 {v}, i32 90")
+        small = self.make(f"and i32 {self.integer(32, 1)}, 7")
+        size = most(self.make(f"load i32, ptr {self.field(f'@{rng.choice(kinds)}_{rng.randrange(MANY)}', 0)}, align 4"))
+        end = rng.choice([size, size, size, self.make(f"and i32 {self.integer(32, 1)}, 63"), str(rng.choice([4, 8, 15, 16, 31, 32, 33, 70])), self.make(f"sub i32 {size}, {rng.choice([1, 2, 40])}")])
+        begin = rng.choice(["0", "0", "0", "1", "2", "-2", small, self.make(f"sub i32 {small}, 4")])
+        bases = []
+        for _ in range(rng.choice([1, 2, 2, 3, 3])):
+            kind = rng.choice(kinds)
+            old = [base for base in bases if base[1] == kind]
+            if old and rng.random() < .35:  # the one before it, moved by some elements or bytes
+                near = rng.choice(old)[0]
+                at = self.make(f"getelementptr inbounds {kind}, ptr {near}, i64 {rng.choice([1, 2, 3, 4, 5, 8, 17, -1, -2, -4])}") if rng.random() < .6 else self.make(f"getelementptr inbounds i8, ptr {near}, i64 {self.make(f'sext i32 {rng.choice([small, self.make(f'sub i32 0, {small}')])} to i64')}")
+            else:
+                at = self.make(f"load ptr, ptr {self.field(f'@{kind}_{rng.randrange(MANY)}', 2)}, align 8")
+            bases.append((at, kind))
+        same = {kind: self.variable(kind) if kind != "float" else self.make(f"fptrunc double {self.variable('double')} to float") for kind in {*kinds, "i32", "i64"}}
+        shift = self.make(f"sext i32 {small} to i64")
+        begun, sums = {}, []
+        for kind in kinds:
+            if kind[0] == "i" and rng.random() < .5:
+                sums.append([kind, self.fresh(), f"%s{self.seed}.{self.names}", rng.choice(["add", "add", "add", "xor", "or", "and"])])
+                begun[sums[-1][1]] = rng.choice([same[kind], "0", "-1"])
+        if wide:
+            begin = self.make(f"sext i32 {begin} to i64") if begin[0] == "%" else begin
+            end = rng.choice(["-9223372036854775808", "-9223372036854775790"]) if rng.random() < .06 else self.make(f"sext i32 {end} to i64") if end[0] == "%" else end
+        of = "i64" if wide else "i32"
+        before = self.here()
+        head, inner, leave = [self.label() for _ in range(3)]
+        i, i2 = self.fresh(), f"%n{self.seed}.{self.names}"
+        self.jump(head)
+        self.start(head)
+        self.emit(f"{i} = phi {of} [ {begin}, label %{before} ], [ {i2}, label %{inner} ]")
+        for kind, s, s2, _ in sums:
+            self.emit(f"{s} = phi {kind} [ {begun[s]}, label %{before} ], [ {s2}, label %{inner} ]")
+        test = self.make(f"icmp slt {of} {i}, {end}") if wide or rng.random() < .6 else self.make(f"icmp slt i64 {self.make(f'sext i32 {i} to i64')}, {self.make(f'sext i32 {end} to i64')}")
+        self.way(test, inner, leave)
+        self.start(inner)
+        at = i if wide else self.make(f"sext i32 {i} to i64")
+
+        def place(base, kind):
+            roll = rng.random()
+            index = at
+            if roll < .15:
+                index = self.make(f"add nsw i64 {at}, {rng.choice([1, 2, 3, -1, -2, 5])}")
+            elif roll < .2 and not wide:
+                index = self.make(f"sext i32 {self.make(f'add nsw i32 {i}, {rng.choice(['1', '-1', small])}')} to i64")
+            elif roll < .25:
+                index = self.make(f"add nsw i64 {shift}, {at}")
+            elif roll < .28:  # not one after the other
+                index = rng.choice([shift, self.make(f"sub nsw i64 {shift}, {at}"), self.make(f"shl nsw i64 {at}, 1")])
+            return self.make(f"getelementptr inbounds {kind}, ptr {base}, i64 {index}")
+
+        def turned(v, kind, to):
+            if kind == to or to in ("double", "float") or kind in ("double", "float"):
+                return v if kind == to else same[to]
+            n, m = int(kind[1:]), int(to[1:])
+            return self.make(f"{rng.choice(['sext', 'zext']) if n < m else 'trunc'} {kind} {v} to {to}")
+
+        had = [(same[kind], kind) for kind in kinds]
+        for step in range(rng.choice([1, 2, 3, 3, 4, 5, 6])):
+            base, kind = rng.choice(bases)
+            if step == 0 or rng.random() < .45:
+                had.append((self.make(f"load {kind}, ptr {place(base, kind)}, align 1"), kind))
+                continue
+            v, had_kind = rng.choice(had[-3:])
+            v = turned(v, had_kind, kind)
+            if rng.random() < .8:
+                other, other_kind = rng.choice(had)
+                other = turned(other, other_kind, kind)
+                if kind in ("double", "float"):
+                    v = self.make(f"{rng.choice(['fadd', 'fsub', 'fmul', 'fdiv'])} {kind} {v}, {other}")
+                elif rng.random() < .75:
+                    v = self.make(f"{rng.choice(['add', 'add', 'sub', 'mul', 'and', 'or', 'xor'])} {kind} {v}, {rng.choice([other, other, self.constant(kind)])}")
+                else:
+                    v = self.make(f"{rng.choice(['shl', 'lshr', 'ashr'])} {kind} {v}, {rng.randrange(int(kind[1:]))}")
+                had.append((v, kind))
+            if rng.random() < .6:
+                self.emit(f"store {kind} {v}, ptr {place(rng.choice([b for b in bases if b[1] == kind])[0], kind)}, align 1")
+        for kind, s, s2, name in sums:
+            v, had_kind = rng.choice(had[-3:])
+            v = turned(v, had_kind, kind)
+            if rng.random() < .3:
+                s = self.make(f"{name if name != 'add' else rng.choice(['add', 'sub'])} {kind} {s}, {turned(*rng.choice(had), kind)}")
+            self.emit(f"{s2} = {name} {kind} {s}, {v}")
+        self.emit(f"{i2} = add nsw {of} {i}, 1")
+        self.jump(head)
+        self.start(leave)
+        self.keep(of, i)
+        for kind, s, _, _ in sums:
+            self.keep(kind, s)
+
     def nested(self):
         """A loop in a loop of few turns: what is made ahead of the inner one may be made ahead of both."""
         rng = self.rng
@@ -427,7 +525,7 @@ class LoopFunction(rule.RuleFunction):
             super().statement(depth)
             return
         self.budget -= 5
-        self.rng.choice([self.walk, self.walk, self.walk, self.nested, self.long])()
+        self.rng.choice([self.walk, self.walk, self.walk, self.lanes, self.lanes, self.lanes, self.nested, self.long])()
 
 
 def module(first, last):
@@ -453,7 +551,7 @@ uint8_t numbers[8192] __attribute__((aligned(16))); double reals[512]; float hal
 void ABI deal(int64_t n) {
   uint64_t x = (uint64_t)n * 0x9e3779b97f4a7c15u + 88172645463325252u;
 #define NEXT (x ^= x << 13, x ^= x >> 7, x ^= x << 17)
-  int32_t common = (int32_t)(NEXT % 34);
+  int32_t common = (int32_t)(NEXT % (x & 3 << 20 ? 34 : 90));
   for (int k = 0; k < (int)(sizeof all / sizeof all[0]); k++) {
     struct array *a = all[k].one; uint64_t r = NEXT;
     a->size = r % 3 ? common : (int32_t)(r / 64 % 34); a->room = a->size;

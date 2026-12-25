@@ -32,7 +32,7 @@ import compiler/ir/opt/mem2reg::{run_mem2reg}
 # two times. The sums are of the numbers as they are, not of what is left of them in 32 bits, and reckoned in 64: that no step of an
 # index wraps is one more thing that has to hold.
 #
-# The counter of the copy has 64 bits, so an index is widened no more.
+# The counter is widened once a turn, at the head of the copy, and every index of 64 bits is made of that.
 
 # way * counter + fixed + the values of `plus` - those of `minus`.
 class Sum

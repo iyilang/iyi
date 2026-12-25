@@ -17,6 +17,7 @@ import compiler/ir/opt/prove::{run_prove, run_divide}
 import compiler/ir/opt/ifconv::{run_ifconv}
 import compiler/ir/opt/licm::{run_licm}
 import compiler/ir/opt/bounds::{run_bounds}
+import compiler/ir/opt/pack::{run_pack}
 import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/idiom::{run_idiom}
 import compiler/ir/opt/entry::{run_entry}
@@ -52,6 +53,7 @@ pub enum PassId
   Divide
   FixedParams
   Bounds
+  Pack
 end
 
 pub enum OptTier
@@ -97,6 +99,7 @@ pub def pass_name(id : PassId) : String
   when PassId::Divide       then "divide"
   when PassId::FixedParams  then "fixed-params"
   when PassId::Bounds       then "bounds"
+  when PassId::Pack         then "pack"
   else
     raise "BUG: unknown IR pass"
   end
@@ -127,6 +130,7 @@ pub def pass_named(name : String) : PassId?
   when "divide"        then PassId::Divide
   when "fixed-params"  then PassId::FixedParams
   when "bounds"        then PassId::Bounds
+  when "pack"          then PassId::Pack
   else
     nil
   end
@@ -143,7 +147,7 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
             PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom,
             PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify, PassId::Bounds,
-            PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Layout, PassId::StackShare, PassId::DeadFn]
+            PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Layout, PassId::StackShare, PassId::DeadFn]
   end
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
 end
@@ -177,6 +181,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Thread       then run_thread(mod, fn)
   when PassId::Divide       then run_divide(mod, fn)
   when PassId::Bounds       then run_bounds(mod, fn)
+  when PassId::Pack         then run_pack(mod, fn)
   else
     raise "BUG: unknown IR pass"
   end

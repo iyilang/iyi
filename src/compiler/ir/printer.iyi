@@ -491,6 +491,10 @@ class IrPrinter
       return "phi #{i.type.to_s} " + pairs.join(", ")
     when Op::Freeze
       return "freeze #{typed(i.args[0], numbers)}"
+    when Op::Splat
+      return "splat #{typed(i.args[0], numbers)} to #{i.type.to_s}"
+    when Op::Fold
+      return "fold #{binop_word(Op.new(i.aux_int.to_i32))} #{typed(i.args[0], numbers)}"
     when Op::Call
       return call_text(i, numbers)
     when Op::Invoke

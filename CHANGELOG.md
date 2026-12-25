@@ -33,6 +33,8 @@
 
 ### Fixed
 
+- **`Pointer(Void)#realloc` compiles with the self-hosted compiler.** It
+  ended the compiler with "a void has no size"; the count is in bytes.
 - **A name is resolved on a Windows machine that once had another adapter
   (#384).** An adapter that is gone keeps its last lease in the registry, and
   its three name servers filled the resolver's list, so the machine's own

@@ -1118,7 +1118,8 @@ pub def pointer_realloc_value(low : Lowerer, elem : Type, ptr : Value, count : V
     pending_visit_node("Pointer#realloc with a count that is not the size type (hosted codegen_primitive_pointer_realloc: builder.mul of the count and the size)")
     return ptr
   end
-  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_type(elem)))
+  # The embedded type, as in elements_size: a Pointer(Void) counts bytes.
+  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_embedded_type(elem)))
   prog_alloc = program_allocator(low, "realloc64")
   callee = prog_alloc.nil? ? c_realloc_function(low) : prog_alloc.as(Function)
   low.builder.call(callee.fn_type, callee, [ptr, size] of Value, "")

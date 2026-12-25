@@ -6196,7 +6196,7 @@ mutate_compiler_source "a closure reads what its variable held when it was made"
   -- check_port_fn late_closure_reads_port
 mutate_compiler_source "what a loop assigns above a closure in it does not come after the closure" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '    @closed || @order > made.order || @regions.any? { |region| region[1] >= depth && made.regions.includes?(region) }' \
+  '    @closed || @order > made.order || repeats_with?(made, depth)' \
   '    @closed || @order > made.order' \
   -- check_port_fn late_closure_reads_port
 mutate_compiler_source "a closure's read of a late nil is told as any" \

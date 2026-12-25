@@ -42,7 +42,7 @@ import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
 import compiler/native/target::{TargetDesc, TlsForm, isa_amd64, undecided_routine}
-import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, c_signature?, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
+import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
 import compiler/native/amd64/opcodes::{XOp, amd64_reg_name, store_imm_operand}
 import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g}
 import compiler/native/amd64/abi::{sysv_assign_call, sysv_assign_return, win64_assign_call, win64_assign_return, win64_shadow_bytes, loc_eightbyte_gpr, loc_eightbyte_sse, loc_memory, loc_win64_ref, loc_win64_xmm128}
@@ -1004,14 +1004,11 @@ class X64Isel
   # AcceptEx and ConnectEx into one from WSAIoctl), the IR of a call through it says nothing of which, and the
   # hosted build passes both as C; with one placement for both, no such call can disagree with its callee. Those
   # signatures' results agree already: rax, or xmm0 for a float. An aggregate or an i128 argument keeps the
-  # internal walk, whose leaves travel in registers; a C function takes none through a proc, whose hosted build
-  # passes an aggregate whole as it does a def's.
+  # internal walk, whose leaves travel in registers: a proc of such a signature that may be a C function is called as
+  # one (lower/c_abi.iyi, c_proc?).
   def iyi_assign_call(types : Array(IrType), sret_first : Bool) : CallAssignment | String
-    if win64?
-      return win64_assign_call(@layout, @desc, types, sret_first) if types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c
-    elsif c_signature?(types)
-      # System V keeps the halves of an i128 together.
-      return sysv_assign_call(@layout, @desc, types, types.size, sret_first, [] of Int64, [] of Int64) # sysv-internal-is-c
+    if win64? && types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c
+      return win64_assign_call(@layout, @desc, types, sret_first)
     end
     assign_iyi_call(@layout, @desc, types, sret_first)
   end

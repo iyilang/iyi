@@ -153,12 +153,6 @@ if [ -n "$TRIPLE" ]; then
     ' && !(aux.is_a?(CallAux) && aux.as(CallAux).fn_type != callee.as(Function).fn_type) # other-type-own-convention' \
     '' \
     back_end_differs 1 10 release
-  if [ "$HOST_ID" = linux-x86_64 ]; then
-    broken 'a proc takes the halves of an i128 where a register is left' native/amd64/isel.iyi \
-      '    elsif c_signature?(types)' \
-      '    elsif false && c_signature?(types)' \
-      back_end_differs 1 40 default
-  fi
   if [ "$HOST_ARCH" = arm64 ]; then
     broken 'every argument on the stack takes eight bytes on darwin' native/lower.iyi \
       '    own = desc.darwin && !variadic # apple-packs-named-arguments' \

@@ -1020,8 +1020,8 @@ prove_mutation "indirect call: the call goes through rcx, which the argument set
   '      m.uses << phys(@desc.integer_args[0]) # indirect-call-target' \
   check_indirect
 prove_mutation "internal convention: a call of scalars through a pointer takes the internal walk, and a proc that holds a C function hands it its fifth argument in the shadow space" "$ISEL" \
-  '      return win64_assign_call(@layout, @desc, types, sret_first) if types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c' \
-  '      return win64_assign_call(@layout, @desc, types, sret_first) if false && types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c' \
+  '    if win64? && types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c' \
+  '    if false && win64? && types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c' \
   check_indirect
 prove_mutation "unwind data: an allocation over 512 KiB is stated in two slots, as its size over 8 in 16 bits" "$FRAME" \
   '  if size <= 524280_i64' \

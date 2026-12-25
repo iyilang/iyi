@@ -372,6 +372,62 @@ def drop_flag_tests(block : MBlock) : Int32
   removed
 end
 
+# A compare a block begins with, when the one block that leads here has branched on the same compare: its flags still say it, as neither
+# a jump nor a move writes them. `case a <=> b` asks twice. Runs on the function as it is laid out: a prologue or a frame
+# made here would have written the flags.
+pub def drop_repeated_tests(fn : MFunction) : Int32
+  n = fn.blocks.size
+  from = int_row(n, -1)
+  b = 0
+  while b < n
+    block_successors(fn, b).each do |s|
+      from[s] = from[s] == -1 || from[s] == b ? b : -2 if s >= 0 && s < n
+    end
+    b = b + 1
+  end
+  removed = 0
+  b = 1
+  while b < n
+    if from[b] >= 0 && from[b] != b # repeated-one-way
+      insts = fn.blocks[b].insts
+      k = 0
+      while k < insts.size && insts[k].asm.nil? && !writes_flags?(amd64_op(insts[k].opcode))
+        k = k + 1
+      end
+      if k < insts.size && asks_again?(fn.blocks[from[b]].insts, insts, k)
+        fn.blocks[b].insts = insts[0, k] + insts[k + 1, insts.size - k - 1]
+        removed = removed + 1
+      end
+    end
+    b = b + 1
+  end
+  removed
+end
+
+def asks_again?(before : Array(MInst), insts : Array(MInst), k : Int32) : Bool
+  test = insts[k]
+  op = amd64_op(test.opcode)
+  return false unless test.asm.nil? && (op == XOp::Cmp || op == XOp::CmpImm || op == XOp::Test || op == XOp::TestImm)
+  return false unless test.uses.all? { |use| use.kind == OperandKind::Physical }
+  asked = 0_u64
+  test.uses.each { |use| asked = asked | bit_of(use.reg) }
+  j = 0
+  while j < k
+    return false if (writes_of(insts[j]) & asked) != 0_u64 # repeated-kept-here
+    j = j + 1
+  end
+  j = before.size - 1
+  while j >= 0 && before[j].asm.nil? && !writes_flags?(amd64_op(before[j].opcode))
+    return false if (writes_of(before[j]) & asked) != 0_u64 # repeated-kept
+    j = j - 1
+  end
+  return false if j < 0
+  other = before[j]
+  return false unless other.asm.nil? && other.opcode == test.opcode && other.size == test.size && other.imm == test.imm && other.sym == test.sym && other.uses.size == test.uses.size # repeated-same
+  other.uses.each_with_index { |use, u| return false unless use.kind == OperandKind::Physical && use.reg == test.uses[u].reg }
+  true
+end
+
 # `mov a, t; and $c, t` whose result nothing reads, only its flags, is `test $c, a`, and so with a register in place of the number.
 def fold_bit_tests(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts
@@ -897,7 +953,7 @@ def memory_form(load : MInst, lop : XOp, user : MInst, uop : XOp, r : Int32, zer
     return nil unless !load.fp && user.size == load.size && user.uses.size == 2 && user.uses[0].reg != user.uses[1].reg # memory-compare-width
     left = user.uses[0].reg == r
   elsif digit >= 0
-    return nil unless !load.fp && user.size == 64 && load.size == 64 && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r
+    return nil unless !load.fp && user.size == load.size && load.size >= 32 && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r
   else
     return nil
   end

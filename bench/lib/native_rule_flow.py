@@ -950,6 +950,194 @@ class RuleFunction(code.Function):
             self.jump(end)
         self.start(end)
 
+    def word_places(self):
+        """Memory reached through a whole number: a checked sum with a number, read and written in other blocks than the one it is made in,
+        a place, a number and an index, and compares and flags that another block branches on."""
+        rng = self.rng
+        base = self.make("ptrtoint ptr %m to i64")
+        w = self.make(f"add i64 {base}, {self.make(f'and i64 {self.integer(64, 1)}, 63')}")
+        by = rng.choice([1, 8, 16, 40, 64])
+        name, start = rng.choice([("uadd", w), ("usub", self.make(f"add i64 {w}, 64"))])
+        pair = self.make(f"intrinsic llvm.{name}.with.overflow.i64(i64 {start}, i64 {by})")
+        at, wraps = self.make(f"extractvalue {{ i64, i1 }} {pair}, 0"), self.make(f"extractvalue {{ i64, i1 }} {pair}, 1")
+        plain = self.make(f"add i64 {w}, {rng.choice([8, 24, -8 + 64])}")
+        n = rng.choice([8, 32, 64])
+        x, most = self.integer(n, 0), rng.choice([1, 8, 40, 100])
+        kind = rng.choice(["uadd", "usub"])
+        far = self.make(f"intrinsic llvm.{kind}.with.overflow.i{n}(i{n} {rng.choice([x, x, '-1', f'{most}', f'-{most}'])}, i{n} {most})")
+        sum_, over = self.make(f"extractvalue {{ i{n}, i1 }} {far}, 0"), self.make(f"extractvalue {{ i{n}, i1 }} {far}, 1")
+        asked = self.make(f"icmp {rng.choice(ORDERS + ['eq', 'ne'])} i{n} {x}, {rng.choice(['0', '1', '-1', str(most)])}")
+        one, two, end = [self.label() for _ in range(3)]
+        self.emit(f"br i1 {self.truth()}, label %{one}, label %{two}")
+        for arm in (one, two):
+            self.start(arm)
+            for _ in range(rng.randint(1, 3)):
+                p = self.make(f"inttoptr i64 {rng.choice([at, at, plain])} to ptr")
+                size = rng.choice(INTS)
+                if rng.random() < .5:
+                    self.emit(f"store i{size} {self.integer(size, 0)}, ptr {p}, align 1")
+                if rng.random() < .7:
+                    self.keep(f"i{size}", self.make(f"load i{size}, ptr {p}, align 1"))
+            if rng.random() < .5:
+                few, k = self.make(f"and i64 {self.integer(64, 1)}, 7"), rng.randint(0, 3)
+                parts = [self.make(f"add i64 {w}, {rng.choice([8, 32])}"), self.make(f"shl i64 {few}, {k}") if k else few]
+                if rng.random() < .3:
+                    parts[1] = self.make(f"add i64 {parts[1]}, 3")
+                if rng.random() < .5:
+                    parts.reverse()
+                p = self.make(f"inttoptr i64 {self.make(f'add i64 {parts[0]}, {parts[1]}')} to ptr")
+                self.keep("i32", self.make(f"load i32, ptr {p}, align 1"))
+            for flag in rng.sample([wraps, over, asked], rng.randint(1, 3)):
+                yes, no, join = [self.label() for _ in range(3)]
+                if rng.random() < .3:
+                    flag = self.make(f"intrinsic llvm.expect.i1(i1 {flag}, i1 {rng.choice(['true', 'false'])})")
+                self.emit(f"br i1 {flag}, label %{yes}, label %{no}")
+                ways = []
+                for side in (yes, no):
+                    self.start(side)
+                    ways.append((self.integer(32, 1), self.here()))
+                    self.jump(join)
+                self.start(join)
+                self.keep("i32", self.phi("i32", ways))
+            self.jump(end)
+        self.start(end)
+        if rng.random() < .3:
+            self.keep("i64", self.make(f"sub i64 {rng.choice([at, plain])}, {base}"))
+        if rng.random() < .4:
+            self.keep(f"i{n}", sum_)
+        if rng.random() < .2:
+            self.keep("i1", rng.choice([over, asked]))
+
+    def low_halves(self):
+        """Sums, shifts and masks of 32 bits that wrap, chosen and carried round a loop, and read whole somewhere behind."""
+        rng = self.rng
+        values = [self.integer(32, 0), self.variable("i32"), self.make(f"add i32 {self.integer(32, 0)}, 2147483000")]
+
+        def more(times):
+            for _ in range(times):
+                a, b = rng.choice(values), rng.choice(values)
+                what = rng.randrange(9)
+                if what < 5:
+                    b = rng.choice([b, b, "255", "-256", "65535", "7", "-1", "2147483647"])
+                    values.append(self.make(f"{rng.choice(['add', 'sub', 'mul', 'and', 'or', 'xor', 'xor', 'add'])} i32 {a}, {b}"))
+                elif what < 6:
+                    values.append(self.make(f"{rng.choice(['shl', 'lshr', 'ashr'])} i32 {a}, {rng.choice([1, 3, 8, 24, 31])}"))
+                elif what < 8:
+                    k = rng.randrange(1, 32)
+                    values.append(self.make(f"or i32 {self.make(f'shl i32 {a}, {k}')}, {self.make(f'lshr i32 {a}, {32 - k}')}"))
+                else:
+                    values.append(self.make(f"select i1 {self.truth()}, i32 {a}, i32 {b}"))
+
+        more(rng.randint(3, 8))
+        if rng.random() < .5:  # carried round a loop
+            head, body, out = [self.label() for _ in range(3)]
+            start, first = self.here(), rng.choice(values)
+            self.jump(head)
+            self.start(head)
+            i, i2, v, v2 = [f"%{c}{self.seed}.{self.names}" for c in "jnvs"]
+            self.names += 1
+            self.emit(f"{i} = phi i32 [ 0, label %{start} ], [ {i2}, label %{body} ]")
+            self.emit(f"{v} = phi i32 [ {first}, label %{start} ], [ {v2}, label %{body} ]")
+            self.emit(f"br i1 {self.make(f'icmp slt i32 {i}, {rng.randint(1, 6)}')}, label %{body}, label %{out}")
+            self.start(body)
+            self.emit(f"{v2} = {rng.choice(['add', 'xor', 'mul', 'sub'])} i32 {self.make(f'shl i32 {v}, {rng.choice([1, 5, 16])}')}, {rng.choice(values)}")
+            self.emit(f"{i2} = add i32 {i}, 1")
+            self.jump(head)
+            self.start(out)
+            values.append(v)
+            more(rng.randint(1, 4))
+        for _ in range(rng.randint(1, 3)):
+            v, how = rng.choice(values[-4:]), rng.randrange(7)
+            if how < 2:
+                self.keep("i64", self.make(f"{['sext', 'zext'][how]} i32 {v} to i64"))
+            elif how == 2:
+                self.keep("i1", self.make(f"icmp {rng.choice(ORDERS + ['eq', 'ne'])} i32 {v}, {rng.choice(['0', '0', '5', rng.choice(values)])}"))
+            elif how == 3:
+                self.keep("i8", self.make(f"trunc i32 {self.make(f'and i32 {v}, 127') if rng.random() < .5 else v} to i8"))
+            elif how == 4:
+                self.keep("i32", self.make(f"{rng.choice(['udiv', 'urem', 'sdiv', 'srem'])} i32 {v}, {rng.choice([3, 8, 10])}"))
+            elif how == 5:
+                self.keep("i32", self.make(f"call i32 (i32, i64) @narrow32(i32 {v}, i64 {self.integer(64, 0)})"))
+            else:
+                self.keep("i32", v)
+
+    def fits_behind(self):
+        """A product or a sum that wraps, cut to fewer bits behind branches that say that it fits."""
+        rng, n = self.rng, self.rng.choice([8, 8, 16])
+        a, b = self.make(f"or i32 {self.make(f'and i32 {self.integer(32, 1)}, -65536')}, {rng.choice([1, 9])}"), self.make(f"and i32 {self.integer(32, 1)}, 3")
+        c = self.make(f"or i32 {self.make(f'and i32 {self.integer(32, 1)}, -65536')}, {rng.choice([5, 11])}")
+        v = self.make(f"mul i32 {a}, {self.make(f'mul i32 {c}, 65536')}") if rng.random() < .2 else self.make(f"add i32 {self.make(f'mul i32 {self.make(f"and i32 {a}, -65536")}, 65536')}, {rng.choice([b, '60', '1'])}")
+        low, high, one, two, end = rng.choice([-1, 0, 5]), rng.choice([100, 127, 90]), self.label(), self.label(), self.label()
+        self.emit(f"br i1 {self.make(f'icmp sgt i32 {v}, {low}')}, label %{one}, label %{end}")
+        self.start(one)
+        self.emit(f"br i1 {self.make(f'icmp slt i32 {v}, {high}')}, label %{two}, label %{end}")
+        self.start(two)
+        cut = self.make(f"trunc i32 {v} to i{n}")
+        self.keep("i64", self.make(f"{rng.choice(['sext', 'zext'])} i{n} {cut} to i64"))
+        self.jump(end)
+        self.start(end)
+
+    def chosen_bits(self):
+        """One of two words by the bits of a third, or nearly that."""
+        rng, n = self.rng, self.rng.choice([8, 32, 32, 64])
+        e, f, g = [self.integer(n, 0) for _ in range(3)]
+        opposite = self.make(f"xor i{n} {rng.choice([e, e, e, f])}, {rng.choice(['-1', '-1', '-1', '-2'])}")
+        halves = [[e, f], [opposite, g]]
+        for half in halves:
+            rng.shuffle(half)
+        rng.shuffle(halves)
+        first, second = [self.make(f"and i{n} {a}, {b}") for a, b in halves]
+        self.keep(f"i{n}", self.make(f"{rng.choice(['xor', 'or', 'add'])} i{n} {first}, {second}"))
+        if rng.random() < .3:
+            self.keep(f"i{n}", rng.choice([first, second, opposite]))
+
+    def shared_index(self):
+        """One sum of a place and a number that is the index of several addresses."""
+        rng = self.rng
+        by = rng.choice([1, 2, 5, -1, -3])
+        if rng.random() < .6:
+            x = self.make(f"and i32 {self.integer(32, 1)}, 7")
+            x = self.make(f"or i32 {x}, 8")
+            total = self.make(f"{rng.choice(['add', 'sub'])} nsw i32 {x}, {by}")
+            index = self.make(f"sext i32 {total} to i64")
+        else:
+            x = self.make(f"or i64 {self.make(f'and i64 {self.integer(64, 1)}, 7')}, 8")
+            total = index = self.make(f"add i64 {x}, {by}")
+        for _ in range(rng.randint(2, 4)):
+            n = rng.choice([8, 16, 32, 64])
+            p = self.make(f"getelementptr {rng.choice(['inbounds ', ''])}i{n}, ptr %m, i64 {index}")
+            if rng.random() < .4:
+                self.emit(f"store i{n} {self.integer(n, 0)}, ptr {p}, align 1")
+            if rng.random() < .8:
+                old = self.make(f"load i{n}, ptr {p}, align 1")
+                self.keep(f"i{n}", self.make(f"{rng.choice(['add', 'xor', 'sub', 'and'])} i{n} {', '.join(rng.sample([old, self.integer(n, 0)], 2))}"))
+        if rng.random() < .3:
+            self.keep("i64", index)
+
+    def three_ways(self):
+        """One pair of numbers compared once and again behind the first answer."""
+        rng, n = self.rng, self.rng.choice([8, 16, 32, 64])
+        a, b = self.integer(n, 0), rng.choice([self.integer(n, 0), "0", "7", "-1"])
+        first, second = rng.choice(["eq", "ne"] + ORDERS), rng.choice(ORDERS)
+        same, on, less, more, end = [self.label() for _ in range(5)]
+        self.emit(f"br i1 {self.make(f'icmp {first} i{n} {a}, {b}')}, label %{same}, label %{on}")
+        ways = []
+        self.start(on)
+        if rng.random() < .3:
+            self.assign()
+        pair = (b, a) if rng.random() < .2 else (a, b)
+        self.emit(f"br i1 {self.make(f'icmp {second} i{n} {pair[0]}, {pair[1]}')}, label %{less}, label %{more}")
+        joins = rng.random() < .2  # the first answer leads to the second question too
+        for arm in (same, less, more):
+            self.start(arm)
+            if joins and arm == same:
+                self.jump(on)
+                continue
+            ways.append((self.integer(32, 1), self.here()))
+            self.jump(end)
+        self.start(end)
+        self.keep("i32", self.phi("i32", ways))
+
     def narrow_calls(self):
         """A call that takes and gives back a narrow number, with anything in the rest of its register."""
         rng, n = self.rng, self.rng.choice([1, 8, 16, 32])
@@ -1360,7 +1548,7 @@ class RuleFunction(code.Function):
         rng.choice([self.choices, self.choices, self.compare_choice, self.wraps, self.ranges, self.tags, self.tags, self.again, self.again, self.words,
                     self.words, self.slot_phis, self.structs, self.narrow, self.narrow, self.neutral, self.floats, self.list_loop, self.list_loop, self.runs,
                     self.updates, self.updates, self.wide_updates, self.casts, self.address_kept, self.carried, self.allocate, self.allocate, self.flag_loop, self.word_loop, self.wraps, self.twins, self.recurring, self.recurring,
-                    self.own_halves, self.narrow_calls, self.addresses, self.widened_loads, self.moves, self.turns_back,
+                    self.own_halves, self.narrow_calls, self.addresses, self.word_places, self.word_places, self.three_ways, self.low_halves, self.low_halves, self.low_halves, self.chosen_bits, self.shared_index, self.shared_index, self.fits_behind, self.widened_loads, self.moves, self.turns_back,
                     self.clamps, self.clamps, self.bump, self.type_ends, self.widened_pair, self.element_loop])()
 
     def finish(self):

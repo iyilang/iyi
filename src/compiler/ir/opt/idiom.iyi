@@ -12,6 +12,7 @@ import compiler/ir/builder::{Builder}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/effects::{opaque?}
+import compiler/ir/opt/analysis::{DefUse, KeptTables}
 
 # Loop idioms: a loop that copies or fills elements one index at a time is a call of memcpy or memset.
 #
@@ -425,7 +426,72 @@ end
 # Whether the function has a loop of the shape above. Each rewrite adds a block after the ones it came from, and the
 # search goes on over them: they are no loops. The routines the call lands in keep their own loops: a copy loop that
 # became a call of itself would never end.
+# `(e & f) ^ (~e & g)`, one of two words by the bits of a third, is `((f ^ g) & e) ^ g`: no bit is in both halves, so `^`, `|` and `+`
+# join them alike.
+def choose_by_bits(fn : Function) : Bool
+  uses = nil.as(DefUse?)
+  instead = Hash(Value, Inst).new
+  fn.blocks.each do |block|
+    k = 0
+    while k < block.insts.size
+      inst = block.insts[k]
+      k = k + 1
+      next unless (inst.op == Op::Xor || inst.op == Op::Or || inst.op == Op::Add) && inst.type.int? && inst.args.size == 2
+      next unless and?(inst.args[0]) && and?(inst.args[1])
+      uses = KeptTables.uses(fn) if uses.nil?
+      # A row of new instructions: what they read has the uses it had.
+      next unless uses.use_count(inst.args[0]) == 1 && uses.use_count(inst.args[1]) == 1 # choose-read-once
+      made = choice(inst, inst.args[0].as(Inst), inst.args[1].as(Inst)) || choice(inst, inst.args[1].as(Inst), inst.args[0].as(Inst))
+      next if made.nil?
+      either = new_inst(Op::Xor, inst.type, [made[1], made[2]] of Value)
+      masked = new_inst(Op::And, inst.type, [either, made[0]] of Value)
+      chosen = new_inst(Op::Xor, inst.type, [masked, made[2]] of Value)
+      block.insts[k - 1] = chosen
+      block.insts.insert(k - 1, masked)
+      block.insts.insert(k - 1, either)
+      k = k + 2
+      chosen.loc = inst.loc
+      instead[inst] = chosen
+    end
+  end
+  return false if instead.empty?
+  fn.blocks.each do |block|
+    block.insts.each do |user|
+      at = 0
+      while at < user.args.size
+        user.args[at] = instead[user.args[at]]? || user.args[at]
+        at = at + 1
+      end
+    end
+  end
+  fn.relink
+  KeptTables.forget
+  true
+end
+
+def and?(value : Value) : Bool
+  value.is_a?(Inst) && value.as(Inst).op == Op::And
+end
+
+# The mask, what is taken where it is set and what where it is clear, when `clear` masks with the opposite of a word `set` masks with.
+def choice(whole : Inst, set : Inst, clear : Inst) : {Value, Value, Value}?
+  2.times do |c|
+    other = clear.args[c]
+    next unless other.is_a?(Inst) && other.as(Inst).op == Op::Xor && int_value(other.as(Inst).args[1]) == -1_i64 # choose-opposite
+    mask = other.as(Inst).args[0]
+    2.times do |s|
+      return {mask, set.args[1 - s], clear.args[1 - c]} if set.args[s] == mask # choose-same-mask
+    end
+  end
+  nil
+end
+
 pub def run_idiom(mod : Module, fn : Function) : Bool
+  chosen = fn.declaration? ? false : choose_by_bits(fn)
+  copies_made(mod, fn) || chosen
+end
+
+def copies_made(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || fn.blocks.size < 3
   return run_word_runs(mod, fn) if fn.name == "memcpy"        # word-run-routine
   return false if fn.name == "memmove" || fn.name == "memset" # idiom-skip-routines

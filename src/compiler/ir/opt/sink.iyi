@@ -11,6 +11,8 @@ import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse, KeptTables}
 import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/dce::{run_dce}
+import compiler/ir/builder::{Builder}
 
 # What only a raise reads, made where it raises.
 #
@@ -29,6 +31,7 @@ class Sink
     @uses = KeptTables.uses(@fn)
     @homes = ValueInts.new
     @changed = false
+    @asked = false
     # The way looked at: the block it leaves, the block it leads to, and the one on it when that is entered from elsewhere too.
     @from = 0
     @to = 0
@@ -41,8 +44,17 @@ class Sink
     @changed
   end
 
+  def asked? : Bool
+    @asked
+  end
+
   def run : Nil
     count = @cfg.size
+    b = 0
+    while b < count
+      ask_here(b) if @cfg.reachable?(b)
+      b = b + 1
+    end
     b = 0
     while b < count
       if @cfg.reachable?(b)
@@ -51,6 +63,56 @@ class Sink
       end
       b = b + 1
     end
+  end
+
+  # A compare with a number that another block makes, for this one's branch alone: it is asked ahead of the branch, which reads the flags.
+  # What it compares lives in its place. So is the flag of a checked sum with a number, which wraps when the value is above what is left.
+  def ask_here(b : Int32) : Nil
+    term = @cfg.block(b).terminator
+    return unless term.op == Op::CondBr
+    hint = term.args[0]
+    asked = hint
+    if hint.is_a?(Inst) && hint.as(Inst).op == Op::Intrinsic && hint.as(Inst).aux.is_a?(IntrinsicAux) && hint.as(Inst).aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+      asked = hint.as(Inst).args[0]
+    end
+    return unless asked.is_a?(Inst) && (@homes[asked]? || b) != b # ask-elsewhere
+    made = asked_again(asked.as(Inst))
+    return if made.nil?
+    test = made.as(Inst)
+    insts = @cfg.block(b).insts
+    insts.insert(insts.size - 1, test)
+    @homes[test] = b
+    if hint == asked
+      term.args[0] = test
+    else
+      told = new_inst(Op::Intrinsic, hint.type, [test, hint.as(Inst).args[1]] of Value, 0_i64, hint.as(Inst).aux)
+      insts.insert(insts.size - 1, told)
+      @homes[told] = b
+      term.args[0] = told
+    end
+    @changed = true
+    @asked = true
+  end
+
+  def asked_again(test : Inst) : Inst?
+    if test.op == Op::ICmp
+      return nil unless test.args[0].type.int? && test.args[0].type.bits <= 64 && !int_value(test.args[1]).nil? # ask-number
+      return new_inst(Op::ICmp, test.type, [test.args[0], test.args[1]] of Value, test.aux_int)
+    end
+    return nil unless test.op == Op::ExtractValue && test.aux_int == 1_i64 && test.args[0].is_a?(Inst)
+    pair = test.args[0].as(Inst)
+    return nil unless pair.op == Op::Intrinsic && pair.aux.is_a?(IntrinsicAux)
+    id = pair.aux.as(IntrinsicAux).id
+    by = int_value(pair.args[1])
+    type = pair.args[0].type
+    return nil if by.nil? || by.as(Int64) < 1_i64 || !type.int? || type.bits > 64
+    if id == IntrinsicId::UAddOverflow
+      left = Builder.new(@mod).const_int(type, -1_i64 - by.as(Int64)) # ask-what-is-left
+      return new_inst(Op::ICmp, test.type, [pair.args[0], left] of Value, IntPredicate::UGT.value.to_i64)
+    elsif id == IntrinsicId::USubOverflow
+      return new_inst(Op::ICmp, test.type, [pair.args[0], pair.args[1]] of Value, IntPredicate::ULT.value.to_i64)
+    end
+    nil
   end
 
   # The way of a branch that ends the program, or that the program says is not the one, or behind which an index has turned out not to fit
@@ -199,12 +261,51 @@ class Sink
   end
 end
 
+# A checked sum whose flag nobody reads any more is a sum.
+def plain_sums(fn : Function) : Nil
+  flagged = Hash(Value, Bool).new
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.args.each { |arg| flagged[arg.as(Inst).args[0]] = true if arg.is_a?(Inst) && arg.as(Inst).op == Op::ExtractValue && arg.as(Inst).aux_int == 1_i64 } # plain-flag-read
+    end
+  end
+  plain = Hash(Value, Inst).new
+  fn.blocks.each do |block|
+    k = 0
+    while k < block.insts.size
+      inst = block.insts[k]
+      k = k + 1
+      next unless inst.op == Op::ExtractValue && inst.aux_int == 0_i64 && inst.args[0].is_a?(Inst) && !flagged.has_key?(inst.args[0])
+      pair = inst.args[0].as(Inst)
+      next unless pair.op == Op::Intrinsic && pair.aux.is_a?(IntrinsicAux)
+      id = pair.aux.as(IntrinsicAux).id
+      next unless id == IntrinsicId::UAddOverflow || id == IntrinsicId::USubOverflow
+      sum = new_inst(id == IntrinsicId::UAddOverflow ? Op::Add : Op::Sub, inst.type, [pair.args[0], pair.args[1]] of Value)
+      plain[inst] = sum
+      block.insts[k - 1] = sum
+    end
+  end
+  return if plain.empty?
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      k = 0
+      while k < inst.args.size
+        inst.args[k] = plain[inst.args[k]]? || inst.args[k]
+        k = k + 1
+      end
+    end
+  end
+  nil
+end
+
 pub def run_sink(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || fn.blocks.size < 3
   sink = Sink.new(mod, fn)
   sink.run
   return false unless sink.changed?
+  plain_sums(fn) if sink.asked?
   fn.relink
   KeptTables.forget
+  run_dce(mod, fn) if sink.asked?
   true
 end

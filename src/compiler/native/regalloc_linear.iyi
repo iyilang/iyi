@@ -2078,7 +2078,7 @@ class LinearScan
       residents[reg].each do |u|
         break if cost >= limit
         next unless overlap?(u, v)
-        cost = @fn.vreg_wide[u] ? limit : cost + @weights[u]
+        cost = @fn.vreg_wide[u] ? limit : cost + moving_cost(u)
       end
       next if cost >= limit
       limit = cost
@@ -2100,6 +2100,20 @@ class LinearScan
     settle_in(v, found)
     residents[found] << v
     gone
+  end
+
+  # What putting a value out costs: its spill, or the saves around its calls where a caller-saved register is free for it.
+  def moving_cost(u : Int32) : Int64
+    return @weights[u] unless @crossing[u] && !@saver[u] && savable?(u)
+    saves = 2_i64 * @cross_cost[u]
+    return @weights[u] if saves >= @weights[u] # moved-aside
+    caller = @fn.vreg_classes[u] == RegClass::Fpr ? fp_allocatable_pool(regs_of(@fn)) : @caller_pool
+    pick(u, caller, false) >= 0 ? saves : @weights[u]
+  end
+
+  # Whether a value may stay in a caller-saved register across its calls, saved ahead of each and read again behind it.
+  def savable?(v : Int32) : Bool
+    @fn.eh.nil? && !@asm_cross[v] && !@fn.vreg_rematerializable[v] && @cross_cost[v] > 0_i64
   end
 
   # Whether the spans of two values meet: both lists are in position order.
@@ -2136,7 +2150,7 @@ class LinearScan
     if @crossing[iv]
       return if fp ? @pointer[iv] : @fn.vreg_rematerializable[iv]
       reg = pick(iv, callee, true)
-      savable = @fn.eh.nil? && !@asm_cross[iv] && !@fn.vreg_rematerializable[iv] && @cross_cost[iv] > 0_i64
+      savable = savable?(iv)
       saves = savable ? 2_i64 * @cross_cost[iv] : spill_weight_limit
       if reg < 0 && saves < @weights[iv] && saves < fresh # cheap-caller-save
         reg = pick(iv, caller, false)

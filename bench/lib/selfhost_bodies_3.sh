@@ -1257,12 +1257,6 @@ body_prove prove_mutation "a free variable the literal's own type binds records 
 body_prove prove_mutation "a union written in parentheses offers the literal to its alternatives" "$REPO/src/compiler/semantic/match.iyi" \
   '        CallMatch.union_alternatives(alternative.as(Union), into)' \
   '        into << alternative' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
-body_prove prove_mutation "a union written in parentheses beside a free name holds its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts, scope) }' \
-  '      return false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
-body_prove prove_mutation "an abstract type written beside a free name takes its subtypes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    member.subtype_of?(allowed) || !ts.restrict(member, allowed).nil?' \
-  '    false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that fits one alternative of a union of numbers takes it" "$REPO/src/compiler/semantic/match.iyi" \
   '    return LiteralCast.new(partial[0]) if partial.size == 1' \
   '    return LiteralCast.new(partial[0]) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1

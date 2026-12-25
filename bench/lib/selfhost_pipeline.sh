@@ -5331,7 +5331,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a free name in a union restriction does not take a Nil that the union also writes" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      elsif FreeBindings.bind(alternative, arg_type, free, bound, ts, scope, owner, self_type)' '      elsif arg_type.is_a?(NilType) || FreeBindings.bind(alternative, arg_type, free, bound, ts, scope, owner, self_type)' -- \
+    '      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' \
+    $'      next if arg_type.is_a?(NilType) && FreeBindings.bare_free_name(alternative, all_free)\n      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' -- \
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a bare free name in a union restriction is matched in written order, before the generic that names it, for a union argument" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \

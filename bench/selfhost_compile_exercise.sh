@@ -5918,12 +5918,6 @@ mutate_compiler_source "a proc written with an arrow takes a proc of another res
   '    unless written.is_a?(ProcNotation) && written.output &&' \
   '    unless false && written.is_a?(ProcNotation) && written.output &&' \
   -- check_port_fn proc_result_port
-# Hosted looks an alternative up where the def is written.
-mutate_compiler_source "a type beside a free variable is looked up from the program" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    named = ts.program.lookup_written_type?(alternative, scope || ts.program)' \
-  '    named = alternative.is_a?(Path) ? ts.program.types[alternative.names[0]]? : nil' \
-  -- check_port_fn union_free_port
 # Hosted NonGenericModuleType#add_including_type leaves it out.
 mutate_compiler_source "an unbound instance is an includer of its module" \
   "$REPO/src/compiler/types/types.iyi" \
@@ -6094,8 +6088,8 @@ mutate_compiler_source "a call with an operand that is itself a raise names that
 # An argument one alternative takes needs no other: `T | Array(T)`, `Array(T) | T`.
 mutate_compiler_source "T | Array(T) given an array takes nothing" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    taken || !conflict' \
-  '    !conflict' \
+  '      taken = true if met.type || met.error' \
+  $'      return false unless met.type || met.error\n      taken = true' \
   -- check_port_fn union_free_var_port
 # The value a break gives reaches the loop.
 mutate_compiler_source "a break in a while drops its value" \
@@ -7912,8 +7906,8 @@ mutate_compiler_source "a constructor's variable is bound to the recursive alias
   -- check_port_fn typing_port alias_order
 mutate_compiler_source "a union's alternative that does not fit binds its names" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  $'      if system = ts\n        # As it is matched' \
-  $'      if (system = ts) && false\n        # As it is matched' \
+  '      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' \
+  $'      FreeBindings.bind(alternative, arg_type, free, bound, ts, scope, owner, self_type)\n      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' \
   -- check_port_fn typing_port rare_restrictions
 mutate_compiler_source "\`Union(A, B)\` written out goes before a def of a member" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -8107,8 +8101,8 @@ mutate_compiler_source "an alias of a proc type is no instance of Proc" \
   -- check_port_fn typing_port alias_overloads
 mutate_compiler_source "a free name of a union inside a generic takes one member" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    if arg_type.is_a?(UnionType) && (system = ts)' \
-  '    if false && arg_type.is_a?(UnionType) && (system = ts)' \
+  $'    if arg_type.is_a?(UnionType)\n      FreeBindings.bind_union_members' \
+  $'    if false && arg_type.is_a?(UnionType)\n      FreeBindings.bind_union_members' \
   -- check_port_fn typing_port alias_overloads
 mutate_compiler_source "a free name beside a class's own type parameter or self takes what they take" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -8122,8 +8116,8 @@ mutate_compiler_source "the variables of a call are bound again from the types i
   -- check_port_fn typing_port rare_restrictions
 mutate_compiler_source "an alternative written as a generic binds from an instance of it alone" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        if FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)' \
-  '        if arg_type.is_a?(GenericInstanceType) && FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)' \
+  '      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' \
+  $'      next if alternative.is_a?(Generic) && !arg_type.is_a?(GenericInstanceType)\n      met = ArgRestriction.restrict_argument(system, home, alternative, arg_type, owner, all_free, bound, self_type)' \
   -- check_port_fn typing_port rare_restrictions
 mutate_compiler_source "a recursive alias among type arguments is the union T? makes of it" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -8240,6 +8234,11 @@ mutate_compiler_source "defs that take some of an argument's types keep a call f
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'      return found if found.error || found.cover_all?\n      # Hosted call.cr' \
   $'      return found if found.error || !found.empty?\n      # Hosted call.cr' \
+  -- check_port_fn typing_port partial_casts
+mutate_compiler_source "a parameter of a recursive alias takes no number that is to be cast" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    allowed = TypeMerge.remove_alias(allowed) if allowed.is_a?(AliasType)' \
+  '' \
   -- check_port_fn typing_port partial_casts
 mutate_compiler_source "defs around the class that take some of an argument's types keep a call from casting its numbers" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

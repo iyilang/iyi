@@ -254,9 +254,11 @@ pub class Compiler
     @late_runs = 1
     @late_first = nil
     result = compile_once(root_filename)
-    while !@refusal.nil? && !@config.keep_going && !ClosuredHints.endless? && @closured_runs < CLOSURED_RUNS && @late_runs < LATE_RUNS
+    while !@refusal.nil? && !@config.keep_going && @closured_runs < CLOSURED_RUNS && @late_runs < LATE_RUNS
       break if @typed_through
       first = @refusal
+      # Another run does not take back a type that grows without end.
+      break if first && (ClosuredHints.endless?(first) || @probe_errors.any? { |said| ClosuredHints.endless?(said) })
       retyped = !first.nil? && first.as(String) == "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
       if ClosuredHints.in_place_used? && ClosuredHints.certain? && !retyped && !LateInstances.discovering? && !LateInstances.unsettled?
         # No body typed on the spot led to what is wrong.

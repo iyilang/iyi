@@ -7870,6 +7870,12 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a class that takes some of a bare call's types keeps the call from the program's def" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '(subtypes.empty? ? base_matches.empty? : !base.abstract? && !base_matches.cover_all?)' '(base_matches.empty? && (subtypes.empty? || !base.abstract?))' \
     -- prelude_mutation pipeline_virtual_bare_call '^expected argument #1 to .Slot#fit. to be Int32, not \(Int32 \| String\)$' || status=1
+  prove_mutation "a bare call the class does not take passes the file's private defs over" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    'node, ArmWalk::Own, infer_class_vars, true, autocast)' 'node, ArmWalk::Own, infer_class_vars, false, autocast)' \
+    -- prelude_mutation pipeline_virtual_bare_call '^expected argument #1 to .Diary#put. to be String, not Int64$' || status=1
+  prove_mutation "a bare call the class does not take casts no number for the defs around it" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      return around if around.cover_all?' '' \
+    -- prelude_mutation pipeline_virtual_bare_call '^expected argument #1 to .Diary#put. to be String, not Int32$' || status=1
   prove_mutation "lowering looks for a subclass's arm in the program" "$REPO/src/compiler/lower/call.iyi" \
     'owner, node.name, node.args, node, ArmWalk::Modules, false, false, converts)' 'owner, node.name, node.args, node, ArmWalk::Modules, false, true, converts)' \
     -- prelude_mutation pipeline_virtual_bare_call '^lower: visit\(a call to .* whose targets miss its subclass' || status=1

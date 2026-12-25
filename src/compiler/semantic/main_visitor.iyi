@@ -9687,20 +9687,16 @@ pub class MainVisitor < TypeNodeHost
       return found if found.error || found.cover_all? || (!converting && !found.empty?)
     end
     program_asked = private_level.nil? || !levels.empty?
+    beyond_class = false
     program_asked = false unless found.empty?
     if program_asked && !literal_pass
       found = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
       return found if found.error || found.cover_all?
       # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the class,
-      # called with three arguments), or not all of the arguments' types, so a receiverless call asks the lexical scopes and
-      # imports next.
-      if call_node.obj.nil? && scope_fallback && !levels.empty?
-        scoped = [] of Def
-        collect_scope_defs(lookup_in, name, scoped, Set(String).new)
-        if !scoped.empty? && (scope_owner = @program.def_owner(scoped[0]))
-          around = lookup_arm_levels([scope_owner] of Type, scope_owner, name, args, call_node, walk, signature)
-          return around if around.error || !around.empty?
-        end
+      # called with three arguments), or not all of the arguments' types, so a receiverless call asks the lexical scopes, the
+      # imports and the file's private defs next.
+      if (beyond_class = call_node.obj.nil? && scope_fallback && !levels.empty? && walk != ArmWalk::Own) && (around = scope_matches(call_node, lookup_in, infer_class_vars, false))
+        return around if around.error || !around.empty?
       end
       return found if !converting && !found.empty?
     end
@@ -9716,6 +9712,9 @@ pub class MainVisitor < TypeNodeHost
     end
     signature.autocast_nodes = nil
     signature.named_autocast_nodes = nil
+    if beyond_class && widened.error.nil? && !widened.cover_all? && (around = scope_matches(call_node, lookup_in, infer_class_vars, true))
+      return around if around.cover_all?
+    end
     # Defs that take some of the types an argument has, and none more with its numbers cast: what the lookup without found.
     return found if !found.empty? && !widened.cover_all?
     if !signature.splatted && widened.error.nil? && (considered = widened.considered)
@@ -15227,7 +15226,7 @@ pub class MainVisitor < TypeNodeHost
     trace_arg_dispatch(base, node.name, node.args, node, base_matches, nil)
     subtypes = TypeQueries.all_subclasses(base)
     if base_matches.error.nil? && (subtypes.empty? ? base_matches.empty? : !base.abstract? && !base_matches.cover_all?)
-      if (scoped = scope_matches(node, virtual_owner, infer_class_vars, first_pass)) && !scoped.empty?
+      if (scoped = scope_matches(node, virtual_owner, infer_class_vars, !first_pass)) && !scoped.empty?
         return scoped.matches if scoped.cover_all?
         base_matches = scoped
       end
@@ -15279,7 +15278,7 @@ pub class MainVisitor < TypeNodeHost
       end
       if !subtype.abstract? && !base_matches.cover_all? && !found.cover_all?
         unless virtual_superclass_covered?(subtype, base, covered)
-          if (scoped = scope_matches(node, virtual_owner, infer_class_vars, first_pass)) && scoped.cover_all?
+          if (scoped = scope_matches(node, virtual_owner, infer_class_vars, !first_pass)) && scoped.cover_all?
             return scoped.matches
           end
           refuse_uncovered(node, lookup_subtype, node.name, node.args, found.matches) unless first_pass
@@ -15298,7 +15297,7 @@ pub class MainVisitor < TypeNodeHost
     end
     base_matches.matches.each { |match| result << match }
     if result.empty?
-      if (scoped = scope_matches(node, virtual_owner, infer_class_vars, first_pass)) && scoped.cover_all?
+      if (scoped = scope_matches(node, virtual_owner, infer_class_vars, !first_pass)) && scoped.cover_all?
         return scoped.matches
       end
       refuse_uncovered(node, receiver, node.name, node.args, result) unless first_pass
@@ -15309,13 +15308,13 @@ pub class MainVisitor < TypeNodeHost
 
   # What the scope around a call with no receiver has for it, the class *owner* it is on aside: the enclosing modules, the
   # imports, the file's own defs and the program's. Nil for a call on a receiver.
-  private def scope_matches(node : Call, owner : Type, infer_class_vars : Bool, first_pass : Bool) : Matches?
+  private def scope_matches(node : Call, owner : Type, infer_class_vars : Bool, autocast : Bool) : Matches?
     return nil unless node.obj.nil?
     scoped = [] of Def
     collect_scope_defs(owner, node.name, scoped, Set(String).new)
     around : Type = @program
     around = @program.def_owner(scoped[0]) || around unless scoped.empty?
-    lookup_call_arms(around, around, node.name, node.args, node, ArmWalk::Own, infer_class_vars, true, !first_pass)
+    lookup_call_arms(around, around, node.name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
   end
 
   # The `initialize`s of *type* or, when it writes none, of a module it includes (hosted lookup_defs_with_modules).

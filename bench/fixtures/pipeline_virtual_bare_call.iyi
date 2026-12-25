@@ -195,3 +195,45 @@ end
 puts [Slot.new, Groove.new, Notch.new].map { |slot| slot.try_fit("s") }.join(", ")
 puts [Groove.new].map { |slot| slot.try_fit(1) }.join(", ")
 puts [Jack, Socket].map { |plug| plug.title }.join(", ")
+
+# The class's own def takes none of what is passed: the file's private def, before one of the prelude, and with the number
+# cast where that is what it takes.
+private def puts(value : Int32) : Nil
+  print "private #{value}\n"
+end
+
+private def put(value : Int64) : Nil
+  print "private put #{value}\n"
+end
+
+def lone(value : Int64) : String
+  "lone #{value}"
+end
+
+class Diary
+  def puts(value : String) : Nil
+    print "diary #{value}\n"
+  end
+
+  def put(value : String) : Nil
+    print "diary put #{value}\n"
+  end
+
+  def lone(value : String) : String
+    "own #{value}"
+  end
+
+  def go : Nil
+    puts("a")
+    puts(1)
+    put(2_i64)
+    put(3)
+    print lone(4) + "\n"
+  end
+end
+
+class Ledger < Diary
+end
+
+Diary.new.go
+[Diary.new, Ledger.new].each { |diary| diary.go }

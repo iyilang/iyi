@@ -200,6 +200,36 @@ struct UInt64
   end
 end
 
+# Two numbers of different types compare where one of the prelude's or of
+# `std/int`'s and `std/float`'s methods takes the pair. Any other pair was
+# `Object#==`'s, which answers false: `x == 1` was false for an `x` of `1_u32`.
+struct Number
+  def ==(other : Number) : Bool
+    IyiNumberPair.refuse(self, other)
+  end
+end
+
+module IyiNumberPair
+  # Refuses the program that compares an `A` with a `B` neither module is
+  # loaded for. A pair with a method of its own is here too, when *b* is a
+  # union the method takes one part of; that method is the one that runs.
+  # `popcount` is `std/int`'s and `nan?` `std/float`'s, which loads the other.
+  def self.refuse(a : A, b : B) : Bool forall A, B
+    {% begin %}
+      {% prelude = %w(Int32 Int64 UInt8 UInt64 Float64 UInt16) %}
+      {% for other in B.union_types %}
+        {% single = A == Float32 || other == Float32 %}
+        {% wide = A == UInt16 && other == Float64 || A == Float64 && other == UInt16 %}
+        {% unless A == other || prelude.includes?(A.stringify) && prelude.includes?(other.stringify) && !wide || (single ? Float32.has_method?("nan?") : Int32.has_method?("popcount")) %}
+          {% home = single ? "std/float" : "std/int" %}
+          {% raise "`==` of #{A} and #{other} is in `#{home.id}`: `import #{home.id}`" %}
+        {% end %}
+      {% end %}
+    {% end %}
+    false
+  end
+end
+
 # A hash for the numbers whose arithmetic is `std/int`'s and `std/float`'s, so
 # that they are keys without either: `Object#hash` put each at its type.
 {% for num in %w(Int8 Int16 UInt16) %}

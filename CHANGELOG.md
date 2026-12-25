@@ -3004,6 +3004,12 @@
   loaded; a hash never found such a key. `==` and `hash` of every number are
   the prelude's now, with the answers those modules gave.
 
+- **Comparing two types of number that nothing compares is a compile
+  error.** For an `x` of `1_u32`, `x == 1` was false, `case x when 1` took
+  the `else`, and so for every pair outside `Int32`, `Int64`, `UInt8`,
+  `UInt16`, `UInt64` and `Float64`. The error names the module that has the
+  comparison, `std/int` or `std/float`.
+
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
   refused and ended the install.

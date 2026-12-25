@@ -261,6 +261,194 @@ EOF
       fi
     fi
 
+    # 2a'+. What an arena's tables cost, and what bounds the mark. An
+    # arena is one thread's and one class's, and it committed its tables
+    # whole when it was mapped: four bytes for every chunk 16 MiB could
+    # hold, 4 MiB for the 16-byte class, charged from the arena's first
+    # object. Sixteen threads with 36 MB live held 510 MB of arena commit,
+    # 364 MB of it tables (iyilang/iyi#390). The tables are committed with
+    # the slabs now (`IyiHeap.commit_tables`), and the mark and the write
+    # barrier refuse a word past them (`OFF_TABLE_END`).
+    #
+    # One program for both halves. Thirty-two tasks on sixteen threads
+    # allocate in many classes, keep words that land in every arena past
+    # its bump region - in a buffer the mark scans and in their frames -
+    # and hand them to the write barrier, while another thread collects a
+    # hundred times. Then it counts, by `VirtualQuery`, what stands
+    # committed ahead of each arena's grid: 14 to 15 KB an arena, on
+    # sixteen cores and pinned to four alike, where the whole tables read
+    # 598 to 684 KB. The bar is 64 KB an arena. Private bytes would not do
+    # for a bar: they follow the cores the tasks ran on, and master on
+    # four cores read under this change on sixteen.
+    #
+    # Three copies of the prelude have to fail it: tables committed whole
+    # again, over the bar; the mark's bound taken out, and the write
+    # barrier's, a memory fault each (ten runs of ten, each).
+    echo
+    echo "== An arena's tables are committed with its slabs, and the mark stops at them =="
+    cat > "$WORK/tables.iyi" <<'EOF'
+@[Unsafe("reads the collector's arenas through raw pointers and VirtualQuery, and hands the mark words that are no object's")]
+module tables
+import std/gc::{GC}
+
+CAP = 4096
+
+# Words into every arena that no chunk stands behind: at and past its
+# bump region's end, a megabyte on, the mapping's last word, its middle,
+# its header. Under the heap's lock, so the list holds still.
+def stray(buf : Pointer(UInt64)) : Int32
+  n = 0
+  IyiHeap.lock
+  arena = IyiHeap.first_arena
+  while arena != 0_u64 && n + 10 <= CAP
+    stop = IyiHeap.read64(arena + IyiHeap::OFF_BUMP_END)
+    chunk = IyiHeap.arena_chunk(arena)
+    top = arena + IyiHeap::MAP
+    buf[n] = stop
+    buf[n + 1] = stop + 8_u64
+    buf[n + 2] = stop + chunk
+    buf[n + 3] = stop + 65536_u64
+    buf[n + 4] = stop + 1048576_u64
+    buf[n + 5] = top - 8_u64
+    buf[n + 6] = top - chunk
+    buf[n + 7] = arena + IyiHeap::MAP // 2_u64
+    buf[n + 8] = arena + 8_u64
+    buf[n + 9] = IyiHeap.arena_first(arena) - 8_u64
+    i = 0
+    while i < 10
+      buf[n + i] = top - 8_u64 if buf[n + i] >= top
+      i += 1
+    end
+    n += 10
+    arena = IyiHeap.arena_next(arena)
+  end
+  IyiHeap.unlock
+  n
+end
+
+# A task that allocates in many classes, keeps the stray words in a
+# buffer the mark scans word by word and in its own frame, and hands
+# them to the write barrier, while another thread collects.
+def worker(task : Int64) : Int64
+  buf = GC.malloc(CAP * 8).as(Pointer(UInt64))
+  kept = [] of String
+  seen = 0_i64
+  i = 0_i64
+  while i < 60000_i64
+    text = "x" * (((i &+ task) % 900_i64).to_i32 + 1)
+    kept << text if i % 16_i64 == 0_i64
+    if i % 1000_i64 == 0_i64
+      n = stray(buf)
+      a = buf[0]
+      b = buf[n - 6]
+      IyiMark.barrier(buf.address, n.to_u64)
+      seen = seen &+ n.to_i64 &+ ((a ^ b) & 0_u64).to_i64
+    end
+    i = i &+ 1_i64
+  end
+  seen &* 0_i64 &+ kept.size.to_i64
+end
+
+# Committed bytes in [low, high), by VirtualQuery.
+def committed(info : Pointer(UInt64), low : UInt64, high : UInt64) : UInt64
+  total = 0_u64
+  address = low
+  while address < high
+    LibC.VirtualQuery(Pointer(Void).new(address), info.as(Void*), 48_u64)
+    stop = info[0] + info[3]
+    stop = high if stop > high
+    total = total + (stop - address) if info[4] & 0xFFFFFFFF_u64 == 0x1000_u64
+    address = stop
+  end
+  total
+end
+
+IyiWorkers.count = 16
+total = 0_i64
+collects = 0_i64
+group do |g|
+  handles = [] of IyiTask(Int64)
+  32.times { |t| handles << g.spawn(unit: :new) { worker(t.to_i64) } }
+  collector = g.spawn(unit: :new) do
+    c = 0_i64
+    while c < 100_i64
+      GC.collect
+      c = c &+ 1_i64
+    end
+    c
+  end
+  handles.each do |handle|
+    got = handle.value
+    total = total &+ got if got.is_a?(Int64)
+  end
+  got = collector.value
+  collects = got if got.is_a?(Int64)
+end
+raise "stray words: #{total} strings kept, not 120000" unless total == 120000_i64
+puts "stray words: the mark and the barrier refused them through #{collects} collections"
+
+# What stands committed ahead of each arena's grid: its header page and
+# its tables. A count of bytes per arena, whatever the machine's cores.
+info = Pointer(UInt64).malloc(6_u64)
+arenas = 0_u64
+ahead = 0_u64
+IyiHeap.lock
+arena = IyiHeap.first_arena
+while arena != 0_u64
+  arenas = arenas + 1_u64
+  ahead = ahead + committed(info, arena, IyiHeap.arena_first(arena))
+  arena = IyiHeap.arena_next(arena)
+end
+IyiHeap.unlock
+each = ahead // arenas // 1024_u64
+raise "tables: #{arenas} arenas hold #{ahead // 1048576_u64} MB of header and tables, #{each} KB each, over the 64 KB bar" if each >= 64_u64
+puts "tables: #{arenas} arenas hold #{each} KB of header and tables each"
+puts "tables and done"
+EOF
+    BOUND='return if \(word &- first\) >= IyiHeap.read64\(arena &\+ IyiHeap::OFF_TABLE_END\)'
+    if ! "$IYI" build --release -o "$WORK/tables.exe" "$WORK/tables.iyi" > "$WORK/tables.log" 2>&1; then
+      echo "  the arena-table probe did not build"
+      tail -5 "$WORK/tables.log"
+      status=1
+    elif ! "$WORK/tables.exe" > "$WORK/tables.out" 2>&1 || ! grep -q "tables and done" "$WORK/tables.out"; then
+      echo "  the arena-table probe failed:"
+      sed -n '1,4p' "$WORK/tables.out"
+      status=1
+    else
+      sed -n 's/^\(stray words\|tables\): /  &/p' "$WORK/tables.out" | tr -d '\r'
+      # tables_broken LABEL DIR WANTED AWK: the probe against a copy of the
+      # prelude the awk script changed has to fail, with WANTED in what it
+      # says.
+      tables_broken() {
+        mkdir -p "$WORK/$2/iyi"
+        cp -R "$REPO/src/iyi/." "$WORK/$2/iyi/"
+        awk "$4" "$REPO/src/iyi/prelude.iyi" > "$WORK/$2/iyi/prelude.iyi"
+        if cmp -s "$REPO/src/iyi/prelude.iyi" "$WORK/$2/iyi/prelude.iyi"; then
+          echo "  $1: the patch changed nothing"
+          status=1
+        elif ! IYI_PATH="$WORK/$2${PSEP}$REPO/src" "$IYI" build --release -o "$WORK/$2/tables.exe" "$WORK/tables.iyi" > "$WORK/$2/build.log" 2>&1; then
+          echo "  $1: the patched prelude did not build"
+          sed -n '1,12p' "$WORK/$2/build.log"
+          status=1
+        elif "$WORK/$2/tables.exe" > "$WORK/$2/out" 2>&1; then
+          echo "  $1: the probe still passed, so it does not test this"
+          status=1
+        elif ! grep -q "$3" "$WORK/$2/out"; then
+          echo "  $1: the probe failed some other way:"
+          sed -n '1,4p' "$WORK/$2/out"
+          status=1
+        else
+          echo "  failure proof: $1"
+        fi
+      }
+      tables_broken "tables committed whole are over the bar" tables-whole "over the 64 KB bar" \
+        '{ if ($0 ~ /^ +high = to\.unsafe_div\(chunk\)$/) sub(/to\.unsafe_div\(chunk\)/, "(MAP - HEAD).unsafe_div(chunk)"); print }'
+      tables_broken "a write barrier without its bound reads past the tables" tables-nobarrier "memory fault" \
+        "{ if (\$0 ~ /$BOUND/ && ++seen == 1) sub(/return if .*/, \"return if word < first\"); print }"
+      tables_broken "a mark without its bound reads past the tables" tables-noshade "memory fault" \
+        "{ if (\$0 ~ /$BOUND/ && ++seen == 2) sub(/return if .*/, \"return if word < first\"); print }"
+    fi
+
     # 2a''. A program past its job's memory limit ends. A failed arena
     # commit was retried whatever its error, and the reservation before it
     # still succeeds once the commit charge is spent: under a 300 MB job

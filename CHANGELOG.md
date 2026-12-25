@@ -2828,6 +2828,30 @@
 
 ### Fixed
 
+- **Windows: an arena's tables are committed with its slabs, not whole
+  (#390).** An arena committed four bytes for every chunk its 16 MiB could
+  hold when it was mapped - 4 MiB for the 16-byte class - because the mark
+  reads the entry of any word that lands in an arena, and Windows charges a
+  committed page whether it is touched or not. An arena is one thread's and
+  one class's, so the charge grew with threads times classes and not with
+  what the program kept. The entries and colour bytes are committed with
+  the slab they stand behind now (`IyiHeap.commit_tables`), and the mark
+  and the write barrier refuse a word past them by a word of the arena's
+  header (`OFF_TABLE_END`) that they read from a line they had already
+  read. Measured on Windows 10 x86_64, 16 cores, release: sixteen threads
+  with 36 MB live, private bytes 534 MB to 182; two threads with 1 MB
+  live, 93 MB to 34; a program before its first allocation, 28 MB to 17.
+  `bench/parallel_mark.iyi`'s mark reads the same before and after (21.5
+  and 20.8 ms alone, 8.0 and 7.8 with helpers, medians of ten).
+  `bench/windows_exercise.sh` counts what stands committed ahead of each
+  arena's grid, by `VirtualQuery`: 14 to 16 KB an arena, where the whole
+  tables read 598 to 696 KB, on sixteen cores and on four alike, and the
+  bar is 64 KB. The same program hands the mark and the write barrier
+  words that land past an arena's tables, and a copy of the prelude
+  without either bound dies of a memory fault there. A partition's arena
+  (`-Dheap_partitions`) keeps its tables whole. Linux and macOS charge
+  nothing for an untouched page and compile the code they did.
+
 - **The self-hosted compiler places what a generated `new` does where the
   `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
   needs `@[Unsafe]` was refused at the parameter, a generic made over a
@@ -33392,7 +33416,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,491-line library and nothing else. Every other
+  written against iyi's own 37,569-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

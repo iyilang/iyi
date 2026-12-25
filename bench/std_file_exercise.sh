@@ -563,6 +563,13 @@ exercise_broken "a close? that drops its flush's refusal" close_swallowed std \
     taken_refusal
     nil' \
   "close? answers its flush's refusal"
+exercise_broken "a delete? that drops the refusal" delete_swallowed std \
+  '    return Std::File::IOError.last("delete", p, result) if result < 0_i64' '' \
+  "delete? of a missing file answers its refusal"
+exercise_broken "a delete? that panics" delete_panics std \
+  '    return Std::File::IOError.last("delete", p, result) if result < 0_i64' \
+  '    raise "cannot delete #{p}" if result < 0_i64' \
+  "panic: cannot delete "
 case "$(uname -s)" in
   Linux) number_site='      (0_i64 - result).to_i32' ;;
   Darwin) number_site='      Std::File::LibC.__error.value' ;;

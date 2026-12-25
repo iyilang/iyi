@@ -28,6 +28,7 @@ end
 
 import std/file::{File, FileIO, IOError}
 import std/dir::{Dir}
+import std/path::{Path}
 import std/gc::{GC}
 # Temporary directory precedence and missing-variable handling.
 import std/env::{ENV}
@@ -787,6 +788,23 @@ end
 File.delete(fren)
 assert_true !File.exists?(fren), "fren deleted"
 puts "  file deletion verified"
+
+# `delete?` answers what `delete` panics on, and why.
+unmade = refused(File.delete?(f1), "delete? of a missing file answers its refusal")
+assert_true unmade.not_found? && unmade.operation == "delete" && unmade.path == f1, "delete?'s refusal is a delete's, naming the path"
+assert_str "cannot delete #{f1}: #{unmade.reason}", unmade.message, "delete?'s refusal names the path and why"
+kept_dir = sandbox + "/std_file_ex_delete_dir"
+Dir.mkdir(kept_dir)
+undeleted = refused(File.delete?(kept_dir), "delete? of a directory answers its refusal")
+# EISDIR on Linux, EPERM on darwin, ERROR_ACCESS_DENIED on Windows.
+assert_true undeleted.code == {% if flag?(:win32) %} 5 {% elsif flag?(:darwin) %} 1 {% else %} 21 {% end %}, "delete? of a directory answers why, not #{undeleted.code}"
+assert_true Dir.exists?(kept_dir), "a refused delete? leaves the directory"
+Dir.delete(kept_dir)
+File.write(f1, "x")
+File.chmod(f1, 0o444)
+assert_true File.delete?(Path.new(f1)).nil?, "delete? of a read-only file answers nil"
+assert_true !File.exists?(f1), "delete? removed the read-only file"
+puts "  delete? answers what the system refuses"
 Dir.delete(sandbox) if scratch && Dir.exists?(sandbox)
 
 puts "\nALL CHECKS PASSED"

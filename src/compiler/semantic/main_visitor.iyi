@@ -13,13 +13,14 @@ import compiler/macros/engine::{MacroEngine}
 import std/levenshtein
 import std/digest
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
+import compiler/macros/strings::{MacroStrings}
 import compiler/macros/trace::{MacroTrace}
 import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeDefType, UnionType, UnresolvedType, WrittenRestriction}
 import compiler/semantic/top_level::{InstanceVarInitializer, TypeDefType}
-import compiler/semantic/top_level::{NoReturnType, symbol_enum_target, underscore}
+import compiler/semantic/top_level::{NoReturnType, symbol_enum_target}
 import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{FileModule, VoidType}
 import compiler/semantic/top_level::{TypeParameterType}
@@ -3291,7 +3292,7 @@ pub class MainVisitor < TypeNodeHost
       call = when_cond.as(Call)
       obj = call.obj
       if obj.is_a?(ImplicitObj) && call.name.ends_with?("?")
-        return ExhaustivePattern.of_member_name(call.name[0, call.name.size - 1])
+        return ExhaustivePattern.of_member_name(call.name[0, call.name.bytesize - 1])
       end
       if (obj.is_a?(Path) || obj.is_a?(Generic)) && call.name == "class"
         obj_type = type_of?(obj.as(ASTNode))
@@ -10453,8 +10454,8 @@ pub class MainVisitor < TypeNodeHost
   # The member of *enum_type* a symbol that names none is near to, or the members when they are few (hosted
   # raise_argument_type_mismatch, call_error.cr 707-716).
   private def enum_member_hint(name : String, enum_type : EnumType) : String
-    options = enum_type.members.keys.map { |member| underscore(member) }
-    if near = Levenshtein.find(underscore(name), options)
+    options = enum_type.members.keys.map { |member| MacroStrings.underscore(member) }
+    if near = Levenshtein.find(MacroStrings.underscore(name), options)
       return "Did you mean :#{near}?"
     end
     return "" if options.size > 10
@@ -10718,7 +10719,7 @@ pub class MainVisitor < TypeNodeHost
     end
     named = call_node.named_args
     return nil if named.nil?
-    wanted = key[1, key.size - 2]
+    wanted = key[1, key.bytesize - 2]
     named.find { |entry| entry.name == wanted && !@double_splat_entries.includes?(entry.object_id) }
   end
 
@@ -13558,7 +13559,7 @@ pub class MainVisitor < TypeNodeHost
     message = CallFailure.first_line(@program, ts, lib_fun.name, types, [definition], true)
     hint = OverloadsHint.new(node, lib_fun.name, @program, [definition], node.args)
     named_place = "expected argument "
-    hint.argument = keyed_argument(node, node.args, message[named_place.size, message.size - named_place.size].split(' ')[0]) if message.starts_with?(named_place)
+    hint.argument = keyed_argument(node, node.args, message[named_place.bytesize, message.bytesize - named_place.bytesize].split(' ')[0]) if message.starts_with?(named_place)
     told_overloads(node, message, hint)
     false
   end

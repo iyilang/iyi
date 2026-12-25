@@ -104,7 +104,7 @@ pub class Analysis
   private def self.emitted_object(opts : CompilerOptions, target : Target) : String
     program = opts.output_filename.as(String)
     extension = File.extname(program)
-    program[0, program.size - extension.size] + target.object_extension
+    program[0, program.bytesize - extension.bytesize] + target.object_extension
   end
 
   # Where a project keeps the artifacts of modules it has no source for.

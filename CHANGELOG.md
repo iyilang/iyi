@@ -98,7 +98,9 @@
   `T.class` and `T -> U`, an instance answers `type_vars` and `instance` as
   itself, and the `id` of `f(a: 1)` is `f`. A def a macro writes out again
   keeps a block it never reads, and one written in `{% verbatim do %}` has
-  no line breaks of its own around `{{ }}`.
+  no line breaks of its own around `{{ }}`. Names and text outside ASCII
+  are no longer cut short: `gsub` with a block, a setter a macro writes
+  again, `in .éa?`, and `é_test.iyi`, which `iyi test` passed over.
 - **The self-hosted compiler finds the macro a call names.** `::name` took
   the enclosing type's macro, a type's body ran the top level's where the
   type has a method of that name, a macro that writes `i += 1` for a local

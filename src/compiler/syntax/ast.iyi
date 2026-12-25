@@ -3825,7 +3825,7 @@ def print_command(written : ASTNode, sb : StringBuilder) : Nil
     held = StringBuilder.new
     written.to_s(held)
     text = held.to_s
-    sb << text[1, text.size - 2].gsub("`", "\\`")
+    sb << text[1, text.bytesize - 2].gsub("`", "\\`")
   else
     sb << "#" << "{"
     written.to_s(sb)
@@ -4072,7 +4072,7 @@ pub class Call < ASTNode
 
   def write_name_and_args(sb : StringBuilder, short_block_call : Call?) : Nil
     if @name.size > 1 && @name.ends_with?("=") && call_name_ident?(@name)
-      sb << @name[0, @name.size - 1]
+      sb << @name[0, @name.bytesize - 1]
       sb << " = "
       i = 0
       while i < @args.size

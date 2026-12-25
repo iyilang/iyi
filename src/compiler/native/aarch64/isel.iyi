@@ -32,7 +32,7 @@ import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_m
 import compiler/native/target::{TargetDesc, TlsForm}
 import compiler/native/aarch64/abi::{aarch64_target}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
-import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic}
+import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic, signed_magic}
 import compiler/native/aarch64/peephole::{fold_peepholes}
 
 import compiler/native/asm/constraints::{parse_operand, parse_clobber, digits?, ConstraintClass, ConstraintError, OperandConstraint}
@@ -1635,27 +1635,31 @@ class Isel
         return true
       end
     end
-    magic = division_magic(divisor)
-    dividend = zext(dividend, i.type) unless signed
-    magnitude = dividend
-    sign = -1
-    if signed
-      sign = immediate_shift(MOp::AsrImm, dividend, 63)
-      magnitude = binop(MOp::Sub, binop(MOp::Eor, dividend, sign), sign)
-    end
-    if magic.multiplier == 0_i64
-      quotient = immediate_shift(MOp::LsrImm, magnitude, magic.shift)
+    if signed && raw > 1_i64
+      quotient = signed_quotient(dividend, divisor)
     else
-      quotient = binop(MOp::Umulh, magnitude, const_gpr(magic.multiplier))
-      if magic.adjust
-        correction = immediate_shift(MOp::LsrImm, binop(MOp::Sub, magnitude, quotient), 1)
-        quotient = binop(MOp::Add, quotient, correction)
+      magic = division_magic(divisor)
+      dividend = zext(dividend, i.type) unless signed
+      magnitude = dividend
+      sign = -1
+      if signed
+        sign = immediate_shift(MOp::AsrImm, dividend, 63)
+        magnitude = binop(MOp::Sub, binop(MOp::Eor, dividend, sign), sign)
       end
-      quotient = immediate_shift(MOp::LsrImm, quotient, magic.shift)
-    end
-    if signed
-      sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64
-      quotient = binop(MOp::Sub, binop(MOp::Eor, quotient, sign), sign)
+      if magic.multiplier == 0_i64
+        quotient = immediate_shift(MOp::LsrImm, magnitude, magic.shift)
+      else
+        quotient = binop(MOp::Umulh, magnitude, const_gpr(magic.multiplier))
+        if magic.adjust
+          correction = immediate_shift(MOp::LsrImm, binop(MOp::Sub, magnitude, quotient), 1)
+          quotient = binop(MOp::Add, quotient, correction)
+        end
+        quotient = immediate_shift(MOp::LsrImm, quotient, magic.shift)
+      end
+      if signed
+        sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64
+        quotient = binop(MOp::Sub, binop(MOp::Eor, quotient, sign), sign)
+      end
     end
     if op == Op::SRem || op == Op::URem
       result = gpr
@@ -1677,6 +1681,15 @@ class Isel
     end
     bind_result(i, [small ? quotient : canon(quotient, i.type)])
     true
+  end
+
+  # A positive divisor that is not a power of two: a signed reciprocal needs no magnitude and no sign restoring.
+  def signed_quotient(dividend : Int32, divisor : UInt64) : Int32
+    magic = signed_magic(divisor)
+    quotient = binop(MOp::Smulh, dividend, const_gpr(magic.multiplier))
+    quotient = binop(MOp::Add, quotient, dividend) if magic.adjust # signed-magic-adjust
+    quotient = immediate_shift(MOp::AsrImm, quotient, magic.shift)
+    binop(MOp::Add, quotient, immediate_shift(MOp::LsrImm, quotient, 63)) # signed-magic-sign
   end
 
   def lower_mul_add(i : Inst) : Bool

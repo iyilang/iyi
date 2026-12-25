@@ -3047,6 +3047,10 @@
   program of the self-hosted compiler, one passed in a branch and read
   again after it was read from a register that only the branch had written.
 
+- **An `Int128` or `UInt128` converts to a float on arm64 macOS and
+  Windows.** The self-hosted compiler refused it there, and with it
+  programs that divide such a number or compare it with a `Float64`.
+
 - **The self-hosted compiler adds to an atomic float.** The atomic
   primitives add to, subtract from, swap and compare a `Float32` or
   `Float64`; it lowered none of them for x86_64.

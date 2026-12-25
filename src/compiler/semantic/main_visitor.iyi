@@ -16585,7 +16585,9 @@ pub class MainVisitor < TypeNodeHost
     # The overloads are tried in the order any call tries them, and what the one taken makes of the arguments is the
     # match's; an `initialize` is looked for in the type itself only (hosted lookup_matches_without_parents).
     walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents
-    arms = lookup_call_arms(lookup_in, scope.as(Type), name, node.args, node, walk, false, false)
+    # `self` in what a def there takes is the type it is looked up in, not the receiver (hosted Type#lookup_matches, whose
+    # owner is the ancestor `super` asks).
+    arms = lookup_call_arms(lookup_in, lookup_in, name, node.args, node, walk, false, false)
     if arms.cover_all?
       if arms.matches.size > 1
         @super_arms = arms.matches

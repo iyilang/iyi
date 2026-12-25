@@ -21,6 +21,7 @@ import tempfile
 import threading
 import queue
 import time
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures", "lsp")
@@ -125,6 +126,10 @@ TEMPORARY = re.compile(r"__temp_\d+")
 LIBRARY = re.compile(r"/[^\" :]*/share/iyi/src/")
 
 
+# The answers that point at the name of a def or of its call.
+NAMED = ("references", "rename", "documentHighlight", "prepareCallHierarchy", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls")
+
+
 def shaped(answer, root):
     if isinstance(answer, dict):
         kept = {}
@@ -144,6 +149,34 @@ def shaped(answer, root):
     if isinstance(answer, str):
         return TEMPORARY.sub("__temp_", answer.replace(root, "ROOT"))
     return answer
+
+
+def utf16(text, start, end):
+    return text.encode("utf-16-le")[start * 2:end * 2].decode("utf-16-le", "ignore")
+
+
+def at_names(answer, path):
+    """Hosted's *answer* about a file with a def it shows at the `def` keyword shown at the name it has there, and a setter's name at
+    a call without the `=` it is not written with: hosted takes the def that fills a default in, or a splat, as written at
+    the keyword, and its rename writes there."""
+    if isinstance(answer, list):
+        return [at_names(item, path) for item in answer]
+    if not isinstance(answer, dict):
+        return answer
+    path = answer.get("uri", path)
+    kept = {key: at_names(value, key if key.startswith("file:") else path) for key, value in answer.items()}
+    key = "selectionRange" if "selectionRange" in kept else "range"
+    if path and isinstance(kept.get(key), dict) and kept[key]["start"]["line"] == kept[key]["end"]["line"]:
+        with open(urllib.parse.unquote(path.removeprefix("file://")), encoding="utf-8") as source:
+            line = (source.read().split("\n") + [""] * (kept[key]["start"]["line"] + 1))[kept[key]["start"]["line"]]
+        start, end = kept[key]["start"]["character"], kept[key]["end"]["character"]
+        met = re.match(r"def (self\.)?(?=\w)", utf16(line, start, len(line) * 2))
+        if met and utf16(line, start + met.end(), len(line) * 2).startswith(kept.get("name", "")):
+            start, end = start + met.end(), end + met.end()
+        if re.fullmatch(r"\w+[ =]", utf16(line, start, end)) and re.match(r" ?=", utf16(line, end - 1, len(line) * 2)):
+            end -= 1
+        kept[key] = {"start": {"line": kept[key]["start"]["line"], "character": start}, "end": {"line": kept[key]["end"]["line"], "character": end}}
+    return kept
 
 
 def places(text):
@@ -213,7 +246,8 @@ class Report:
         self.root, self.rows, self.differences = root, {}, []
 
     def met(self, request, name, hosted, port, times):
-        one, other = plain(hosted, self.root), plain(port, self.root)
+        named = request in NAMED and hosted and "error" not in hosted
+        one, other = plain(at_names(hosted, os.path.join(self.root, name.split(":")[0])) if named else hosted, self.root), plain(port, self.root)
         row = self.rows.setdefault(request, {"asked": 0, "more": 0, "differ": 0, "hosted": [], "port": []})
         row["asked"] += 1
         row["hosted"].append(times[0])

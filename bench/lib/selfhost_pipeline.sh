@@ -2038,8 +2038,8 @@ prove_mutation "a closured variable's type is its last assignment, not the merge
   builds_mutation_check pipeline_closure_widen "not ported: variable 'z' is captured" || status=1
 prove_mutation "a closured variable's union is the unfolded merge of its assignments" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
-  '    merged = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, @types))' \
-  '    merged = program.type_merge(@types)' -- \
+  '    merged = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, @values.values))' \
+  '    merged = program.type_merge(@values.values)' -- \
   builds_mutation_check pipeline_closure_fold "$CLOSURE_ANY" || status=1
 prove_mutation "a declared local's closured type is its declared type, not the union of its values" \
   "$REPO/src/compiler/semantic/closures.iyi" \

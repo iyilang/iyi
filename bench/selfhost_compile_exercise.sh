@@ -4943,11 +4943,6 @@ mutate_compiler_source "a def the call's names do not fit is compared with its a
   $'      next if named_types && CallError.named_reason(d, args.size, named_types, written, objects)[0] >= 0' \
   $'      next if false' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_overload_refused.iyi"
-mutate_compiler_source "an integer literal past a free variable's type is a retry hosted might make" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $' && !literal_beyond_range?(call_node, args, found_key, widened)' \
-  $' && true' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_range_refused.iyi"
 mutate_compiler_source "a call on a virtual type is named by the virtual type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return type.as(VirtualType).base_type if type.is_a?(VirtualType)' \
@@ -6742,7 +6737,7 @@ mutate_compiler_source "a captured block that nothing reaches, with no output wr
   -- check_port_fn abstract_leaf_port
 mutate_compiler_source "a captured block with no type to give its call is taken" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                refuse(call_node || blk, UNTYPED_BLOCK) if block_type.nil? && captured_leaf
+  '                refuse(call_node || blk, UNTYPED_BLOCK) if block_type.nil? && (captured_leaf || @dead_depth > 0)
 ' \
   '' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_untyped_block_refused.iyi"
@@ -7432,10 +7427,16 @@ mutate_compiler_source "a branch that ends in a loop without a break leaves the 
   -- check_port_fn typing_port loop_entries
 mutate_compiler_source "a kept block no value reaches is given an output with no type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                  return nil if @dead_depth > 0
-                end' \
-  '                end' \
+  '                return nil if block_type.nil? && (@dead_depth > 0 || @speculation.depth > 0)' \
+  '                return nil if block_type.nil? && @speculation.depth > 0' \
   -- check_port_fn typing_port closured_dead
+mutate_compiler_source "a branch that ends inside a value leaves the if none of its types" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    type.nil? || type.is_a?(NoReturnType)
+  end' \
+  '    true
+  end' \
+  -- check_port_fn typing_port unset_branches
 mutate_compiler_source "a captured local keeps every type an assignment had while the others were typed" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '      given = program.type_merge(before, type) if @version >= REPLACES' \

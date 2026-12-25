@@ -3073,9 +3073,24 @@
   (`Array(Int32) | Array(Int32 | String)`). A `return [x]` in a loop that
   widens `x` had the same extra types.
 
-- **An `if` branch that ends in `while true` in the self-hosted
-  compiler.** What the branch gave a variable was left out of its type
-  after the `if`: `typeof(x)` said `Int32` where the shipped compiler says
+- **A `rescue` or `ensure` in an untyped def nothing calls is no error in the
+  self-hosted compiler**, as in the shipped one, and one written after an
+  expression is told at its keyword. A class may declare an instance
+  variable again with another type.
+
+- **What the self-hosted compiler says of a wrong program.** An error in a
+  block that also closes over a variable it assigns (`group do |g| ... n +=
+  1 ... end`) was told as `undefined constant U` at the def the block is
+  given to; `@b : Int32 = @a + 1` and `puts @a` in a class's body ended in
+  `BUG: instance variable @a is read with no self`; and type arguments given
+  to a type that takes none (`@rows : Array(Row(Int32))`), or a class that
+  writes its parent's type parameter (`class Pair(T) < Cell(E | T)`), were
+  taken. `pair(a: 1, b: wide)` of an `a : T, b : T` was refused as not
+  ported, and a block's written output (`-> Int32?`) was told as its type. All are told as the shipped compiler tells them.
+
+- **An `if` branch that ends in `while true`, or inside a value
+  (`{1, return}`), in the self-hosted compiler.** What the branch gave a
+  variable was left out of its type after the `if`: `typeof(x)` said `Int32` where the shipped compiler says
   `Int32 | String`.
 
 - **A tuple read by a range in the self-hosted compiler.** `"#{t[1..]}"`,

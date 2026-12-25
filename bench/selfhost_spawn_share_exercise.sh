@@ -713,9 +713,11 @@ prove_mutation 'a proc a field keeps hands self on' "$REPO/src/compiler/semantic
 prove_mutation 'a value behind a lock may be module state too' "$REPO/src/compiler/semantic/spawn_notes.iyi" \
   '    refuse_shared_value(visitor, root, analysis)' '    nil' -- \
   check_boundary_mutation m-shared-value mutex_module_state unit_module_state_kept mutex_module_state_stored || exit 1
-prove_mutation 'what a block behind a lock answers becomes its value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  "      answers = metaclass || definition.name.split(':').first == \"update\"" '      answers = true' -- \
-  check_boundary_mutation m-lock-answer mutex_module_state_copied || exit 1
+prove_mutation 'what a block behind a lock answers is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        if why = proven.reason
+          answer = ' '        if why = (false ? proven.reason : nil)
+          answer = ' -- \
+  check_boundary_mutation m-lock-answer get_answer_box || exit 1
 prove_mutation 'every constant is made before the first task' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '    @root.accept(walk)
     @late = walk.found' '    @late = walk.found' -- \
@@ -738,9 +740,6 @@ prove_mutation "a trusted type's own methods are anyone's" "$REPO/src/compiler/s
   '    each_target(node) { |target| calls_in(node, target) if kept_method?(target) }
 ' '' -- \
   check_boundary_mutation m-own-method list_adopts_in_impl || exit 1
-prove_mutation 'an object is made without its initialize from any module' "$REPO/src/compiler/semantic/unsafe_check.iyi" \
-  '    if node.name == "allocate" && node.location' '    if node.name == "none" && node.location' -- \
-  check_boundary_mutation m-allocate allocate_without_initialize || exit 1
 prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        if why = assigned_once_reason(walk, capture, proc_def, start, boundary)' '        if why = (false ? assigned_once_reason(walk, capture, proc_def, start, boundary) : nil)' -- \
   check_boundary_mutation m-assigned new_assigned_after new_assigned_inside new_in_loop thread_assigned_after thread_assigned_inside sdef_assigned_inside || exit 1

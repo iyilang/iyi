@@ -29,7 +29,7 @@ import compiler/semantic/error_sites::{ErrorSites}
 import compiler/foundation/error_text::{ErrorEdit}
 import compiler/foundation/location::{Location}
 import compiler/foundation/port_warnings::{PortWarnings}
-import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Assign, Call, Cast, ClassVar, Def, Expressions, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, Primitive, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var, Visibility}
+import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Assign, Call, Cast, ClassVar, Def, Expressions, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var, Visibility}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{AliasType, ClassType, MetaclassType, ModuleType, SemanticProgram, TopLevelVisitor, Type, TypeDefType, UnionType, normalize_path}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType}
@@ -300,9 +300,6 @@ pub class UnsafeCheck < Visitor
       end
     end
     each_target(node) { |target| calls_in(node, target) if kept_method?(target) }
-    if node.name == "allocate" && node.location && target_made?(node) && told_place(node)
-      note(node, "`#{snippet(node)}` makes an object no `initialize` has run on, whose fields are read before anything writes them", "use `new`, ", "makes an object without its `initialize`")
-    end
     if (named = node.named_args) && named.any? { |argument| argument.name == "pinned" }
       each_target(node) do |target|
         if call = pinnable_call(target)
@@ -400,16 +397,6 @@ pub class UnsafeCheck < Visitor
     else
       note(node, "`#{snippet(node)}` is assigned outside the module of `#{shown}`, which measures its raw memory by it", "", "assigns `#{snippet(node)}` of `#{shown}`")
     end
-  end
-
-  # Whether the call is the compiler's `allocate`, and not a method of the program's of that name.
-  private def target_made?(node : Call) : Bool
-    made = false
-    each_target(node) do |target|
-      body = target.body
-      made = true if body.is_a?(Primitive) && body.name == "allocate"
-    end
-    made
   end
 
   # Written `private` or `protected`, which a typed instance does not say itself.

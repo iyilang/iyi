@@ -24,12 +24,20 @@ TIER_FLAGS = {"default": [], "O0": ["-O0"], "release": ["--release"]}
 
 def run(path, limit):
     try:
-        result = subprocess.run([path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                timeout=limit, cwd=os.path.dirname(path))
-    except (subprocess.TimeoutExpired, OSError):
+        process = subprocess.Popen([path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                   cwd=os.path.dirname(path))
+    except OSError:
         return None
-    err = result.stderr.decode("utf-8", "replace").splitlines()
-    return result.stdout, (err[0] if err else ""), result.returncode
+    with process:
+        if JOB:
+            JOB(process)
+        try:
+            out, err = process.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            return None
+    err = err.decode("utf-8", "replace").splitlines()
+    return out, (err[0] if err else ""), process.returncode
 
 
 def process(task):
@@ -120,6 +128,9 @@ def main():
             k += 1
     if not TARGET:
         sys.exit("native_release_diff.py: --target names the triple the tool builds for")
+    if os.name == "nt":
+        global JOB
+        JOB = memory_job()
     os.makedirs(work, exist_ok=True)
     counts = {"equal": 0, "differs": 0, "port-refuses": 0, "set-aside": 0}
     programs_equal = 0

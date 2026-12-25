@@ -33,6 +33,19 @@
 
 ### Fixed
 
+- **The self-hosted compiler gives the value of a branch beside a loop.**
+  `x = if c; while ..; end; else make(7); end` read a random number where
+  `make` returns a struct, a tuple or a union of them.
+- **The self-hosted compiler reads a member of the call that ran.**
+  `shape.pair[0]`, a tuple or a named tuple read straight off a call that
+  subclasses or overloads answer, was read from the last one's result,
+  whichever ran. `x = shape.pair; x[0]` was right.
+- **A proc in an instance variable's initializer shares the initializer's
+  locals in the self-hosted compiler.** `@n : Int32 = (x = 3; f = -> { x += 1
+  }; f.call; x)` was 3, and the proc wrote a variable of its own.
+- **The self-hosted compiler takes a local of more than one type in an
+  initializer.** `N = (y = 1; y = "s" if ready?; y.to_s)`, in a constant, a
+  class or instance variable or a `fun`, was refused as not ported.
 - **The self-hosted compiler keeps a loop variable that only a rescue reads
   (x86_64 Windows).** Where the loop writes it after the call that raises,
   its register was taken for free ahead of the loop, and the rescue read

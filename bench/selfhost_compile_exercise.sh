@@ -1040,6 +1040,11 @@ late_narrowing_port() {
   printf 'tagged Marked(Char)\nplain Cell(Char)\nplain Ring\ntagged Round\ntagged Spot\nplain Nil\nmarked Marked(Bool)\ncell\nspot\nmark Marked(Char)\nbare Cell(Char)\nbare Int32\n' > "$WORK/out_cr_late_narrowing.txt"
   prelude_port late_narrowing "$REPO/bench/fixtures/compile_late_narrowing" main.iyi
 }
+# The locals of an instance variable's initializer that a proc in it closes over: hosted's compiler dies on one.
+initializer_closures_port() {
+  printf '5\n0\n0\n11\n12\n22\n24\n5\n8\n9\n0\n0\n11\n22\n5\n0\n0\n11\n12\n22\n24\n5\n8\n9\n0\n0\n11\n22\n' > "$WORK/out_cr_initializer_closures.txt"
+  prelude_port initializer_closures "$REPO/bench/fixtures/compile_initializer_closures" main.iyi
+}
 # An `if` that ends in code the type tests left unreachable ends the flow.
 dead_ends_port() {
   prelude_port dead_ends "$REPO/bench/fixtures/compile_dead_ends" main.iyi
@@ -1410,8 +1415,9 @@ free_union_virtual_port() {
 # starts with, a value held as a module where a generic is written, a tuple read by a range in a literal or a constant, what each
 # of a def's yields and the exits of its block are typed by the others, the types a proc's assignments leave a local once all of
 # them are known, a number that meets the type parameter an argument before it bound, and restrictions few programs write
-# (a union written as a generic, an alias of a generic or of itself, a generic module's instance, a lib's typedef).
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions"
+# (a union written as a generic, an alias of a generic or of itself, a generic module's instance, a lib's typedef); the value
+# of a branch beside one that is a loop, members read straight off a dispatched call, and the locals of initializers.
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches dispatched_tuples initializer_locals"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -2138,6 +2144,12 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if initializer_closures_port; then
+  echo "  compile_initializer_closures: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_initializer_closures.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_initializer_closures: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
 if late_narrowing_port; then
   echo "  compile_late_narrowing: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_late_narrowing.txt" | tr '\n' ' '))"
 else
@@ -7775,6 +7787,37 @@ mutate_compiler_source "a local of a branch that ends keeps its type beside one 
   '          dropped << i # dropped-by-the-merge' \
   '          nil' \
   -- check_port_fn typing_port unset_branches
+mutate_compiler_source "a branch beside one that is a loop is lowered as if nothing read its value" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  codegen_node_of_kind(low, node)
+  low.needs_value = wants' \
+  '  codegen_node_of_kind(low, node)' \
+  -- check_port_fn typing_port loop_branches
+mutate_compiler_source "a proc in an instance variable's initializer has a local of its own for the one it closes over" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '      prepare_initializer(low, init.value)' \
+  '      preallocate_locals(low, init.value, [] of String)' \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  'import compiler/lower/locals::{prepare_initializer}' \
+  'import compiler/lower/locals::{preallocate_locals}' \
+  -- check_port_fn initializer_closures_port
+mutate_compiler_source "a local of an initializer is stored as the first value it is given" \
+  "$REPO/src/compiler/lower/locals.iyi" \
+  '  low.current_context.var_unions = low.analysed.def_var_unions[value]?' \
+  '  low.current_context.var_unions = nil' \
+  -- check_port_fn typing_port initializer_locals
+mutate_compiler_source "a local an initializer reads where nothing gave it a value is not nil" \
+  "$REPO/src/compiler/lower/locals.iyi" \
+  '  low.current_context.nil_resets = low.analysed.def_nil_resets[value]?' \
+  '  low.current_context.nil_resets = nil' \
+  -- check_port_fn typing_port initializer_locals
+mutate_compiler_source "a dispatched call is worth nothing to what reads it" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '      store_aligned(low, inst, temp)
+      low.last = temp' \
+  '      store_aligned(low, inst, temp)
+      low.last = low.analysed.dispatch_targets?(node).nil? ? temp.as(Value) : low.alloca(ir, "").as(Value)' \
+  -- check_port_fn typing_port dispatched_tuples
 mutate_compiler_source "a variable given its value in a branch that ends is unset after the if" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        elsif !else_unreachable && !else_untyped.has_key?(name)

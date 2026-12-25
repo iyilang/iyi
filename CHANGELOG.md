@@ -3137,6 +3137,8 @@
 - **A constant declared after a task has started is read as made by the
   task** (self-hosted compiler): the module state its initializer writes is
   the task's to answer for.
+- **`g.spawn(in: u)` asks that `u` is `Share`** (self-hosted compiler), as a
+  `Unit` is. A subclass with a method that lends the value is not.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

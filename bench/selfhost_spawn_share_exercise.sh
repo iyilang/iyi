@@ -718,6 +718,9 @@ prove_mutation 'every constant may be made by a task' "$REPO/src/compiler/semant
   @constants' '  @started : Bool = true
   @constants' -- \
   check_boundary_mutation m-early-constant new_early_constant || exit 1
+prove_mutation "a Unit's subclass is a Unit" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      return owner if owner.reason || owner.uncertain' '      nil' -- \
+  check_boundary_mutation m-unit-subclass in_unit_subclass || exit 1
 prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        if why = assigned_once_reason(walk, capture, proc_def, start, boundary)' '        if why = (false ? assigned_once_reason(walk, capture, proc_def, start, boundary) : nil)' -- \
   check_boundary_mutation m-assigned new_assigned_after new_assigned_inside new_in_loop thread_assigned_after thread_assigned_inside sdef_assigned_inside || exit 1

@@ -720,6 +720,11 @@ class Iyi::CodeGenVisitor
 
     setup_context_fun(mangled_name, target_def, llvm_args_types, llvm_return_type)
 
+    # A proc that closes over nothing may be called by C, which reads a narrow result extended.
+    if is_fun_literal && !is_closure && (attr = narrow_integer_attribute(target_def.type))
+      context.fun.add_attribute(attr, LLVM::AttributeIndex::ReturnIndex)
+    end
+
     if indirect_return
       # The caller's own slot, made for the call: nothing else reaches it.
       return_param = context.fun.params[llvm_args_types.size - 1]
@@ -833,9 +838,13 @@ class Iyi::CodeGenVisitor
       i += 1 unless abi_arg_type.kind == ABI::ArgKind::Ignore
     end
 
-    # This is for sret
-    if (attr = abi_info.return_type.attr) && attr == LLVM::Attribute::StructRet
-      context.fun.add_attribute(attr, 1, abi_info.return_type.type)
+    # This is for sret, and for a narrow result, which the caller reads extended
+    if attr = abi_info.return_type.attr
+      if attr == LLVM::Attribute::StructRet
+        context.fun.add_attribute(attr, 1, abi_info.return_type.type)
+      else
+        context.fun.add_attribute(attr, LLVM::AttributeIndex::ReturnIndex)
+      end
     end
 
     args
@@ -846,7 +855,8 @@ class Iyi::CodeGenVisitor
 
     llvm_args_types = external.args.map { |arg| llvm_c_type(arg.type) }
     llvm_return_type = llvm_c_return_type(external.type)
-    @abi.abi_info(llvm_args_types, llvm_return_type, !llvm_return_type.void?, llvm_context)
+    info = @abi.abi_info(llvm_args_types, llvm_return_type, !llvm_return_type.void?, llvm_context)
+    extend_narrow_integers(info, external)
   end
 
   def abi_info(external : Def, node : Call)
@@ -854,7 +864,36 @@ class Iyi::CodeGenVisitor
       llvm_c_type((external.args[i]? || arg).type)
     end
     llvm_return_type = llvm_c_return_type(external.type)
-    @abi.abi_info(llvm_args_types, llvm_return_type, !llvm_return_type.void?, llvm_context)
+    info = @abi.abi_info(llvm_args_types, llvm_return_type, !llvm_return_type.void?, llvm_context)
+    extend_narrow_integers(info, external)
+  end
+
+  # iyi: `ABI#abi_info` sees LLVM's types, which have no sign: what it says of an integer narrower than an `int` is
+  # completed here. A `short` of -7 went to C without its sign above it, and a function clang had compiled, which reads
+  # the whole 32 bits, took it for 65529.
+  private def extend_narrow_integers(info, external)
+    arg_types = info.arg_types.map_with_index do |passed, i|
+      arg = external.args[i]?
+      arg ? extended(passed, arg.type) : passed
+    end
+    ABI::FunctionType.new(arg_types, extended(info.return_type, external.type))
+  end
+
+  private def extended(passed, type)
+    return passed if !passed.kind.direct? || passed.cast || passed.attr
+
+    attr = narrow_integer_attribute(type)
+    attr ? ABI::ArgType.direct(passed.type, attr: attr) : passed
+  end
+
+  # The attribute that has a number of *type* extended to 32 bits for C, or nil if it needs none.
+  def narrow_integer_attribute(type) : LLVM::Attribute?
+    type = type.remove_indirection
+    type = type.base_type if type.is_a?(EnumType)
+    return LLVM::Attribute::ZExt if type.is_a?(BoolType)
+    return unless type.is_a?(IntegerType) && type.bytes < 4 && @abi.extends_narrow_integers?
+
+    type.signed? ? LLVM::Attribute::SExt : LLVM::Attribute::ZExt
   end
 
   def setup_context_fun(mangled_name, target_def, llvm_args_types, llvm_return_type) : Nil

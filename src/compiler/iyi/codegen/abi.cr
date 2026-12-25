@@ -49,6 +49,13 @@ abstract class Iyi::ABI
   abstract def size(type : LLVM::Type)
   abstract def align(type : LLVM::Type)
 
+  # iyi: whether the caller fills what lies above an integer narrower than an `int` in its register, with zeros or with
+  # copies of the sign. Every C ABI here says so but Win64's, whose callee extends for itself; on AVR an `int` is 16
+  # bits, and its functions read what they were declared to.
+  def extends_narrow_integers? : Bool
+    true
+  end
+
   def size(type : LLVM::Type, pointer_size) : Int32
     case type.kind
     when LLVM::Type::Kind::Integer

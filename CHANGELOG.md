@@ -33,6 +33,12 @@
 
 ### Fixed
 
+- **A negative `Int8` or `Int16` reaches a C function as it is.** What lies
+  above a narrow number in its register was left as it stood, and a C
+  function compiled by clang reads 32 bits of it: -7 arrived as 65529. Such
+  a number is extended now, as clang does it, in a call to a lib's function
+  and through a proc, and so is what a program's own `fun` returns. Windows
+  asks for none of it.
 - **A name is resolved on a Windows machine that once had another adapter
   (#384).** An adapter that is gone keeps its last lease in the registry, and
   its three name servers filled the resolver's list, so the machine's own

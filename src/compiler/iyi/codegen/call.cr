@@ -665,6 +665,7 @@ class Iyi::CodeGenVisitor
     end
 
     set_call_attributes node, target_def, self_type, is_closure, fun_type
+    extend_narrow_arguments(fun_type) if fun_type && !is_closure && !external
 
     if external && (external.type.proc? || external.type.is_a?(NilableProcType))
       fun_ptr = cast_to_void_pointer(@last)
@@ -721,6 +722,15 @@ class Iyi::CodeGenVisitor
       set_call_attributes_external(node, external)
     else
       keep_call_out_of_main(target_def)
+    end
+  end
+
+  # iyi: a proc that closes over nothing may be a C function, which reads a narrow number extended (`ABI`).
+  private def extend_narrow_arguments(proc_type)
+    proc_type.arg_types.each_with_index do |arg_type, i|
+      if attr = narrow_integer_attribute(arg_type)
+        @last.add_instruction_attribute(i + 1, attr, llvm_context)
+      end
     end
   end
 

@@ -25,6 +25,10 @@ class Iyi::ABI::AVR < Iyi::ABI
     end
   end
 
+  def extends_narrow_integers? : Bool
+    false
+  end
+
   def align(type : LLVM::Type) : Int32
     target_data.abi_alignment(type).to_i32
   end

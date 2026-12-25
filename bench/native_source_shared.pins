@@ -104,7 +104,10 @@ compile_probe_loop iyi-compile-native: bodies: undefined method 'puts' for top-l
 compile_probe_many_refused iyi-compile-native: bodies: undefined method 'missing0' for Int32
 compile_probe_raise_refused iyi-compile-native: bodies: private constant Outer::Hidden referenced
 compile_proc_covariant_refused iyi-compile-native: bodies: type must be Proc(Animal), not Proc(Dog)
+compile_proc_declares_refused iyi-compile-native: bodies: declaring the type of an instance variable must be done at the class level
+compile_proc_metaclass_ivar_refused iyi-compile-native: bodies: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
 compile_proc_pointer_c_refused iyi-compile-native: bodies: can't send closure to C function (closured vars: order)
+compile_proc_self_assign_refused iyi-compile-native: bodies: expression has no effect
 compile_raise_norescue iyi-compile-native: bodies: undefined method 'raise' for top-level
 compile_refusal_late_refused iyi-compile-native: bodies: undefined constant T
 compile_refusal_once_refused iyi-compile-native: bodies: undefined method 'nope' for Int32

@@ -9,8 +9,13 @@ def chosen(value, &block : String -> Nil) : Nil
   block.call("any")
 end
 
+# Nothing but the side of a Tile.
+def tile_side(s : Shape)
+  loop { return s.side if s.is_a?(Tile) }
+end
+
 def answer(s : Shape) : Nil
-  chosen(side(s)) { |held| puts held - 1 }
+  chosen(tile_side(s)) { |held| puts held - 1 }
 end
 
 answer(Tile.new(3))

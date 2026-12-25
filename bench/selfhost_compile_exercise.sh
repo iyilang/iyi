@@ -7753,7 +7753,7 @@ mutate_compiler_source "a variable given its value in a branch that ends is unse
   -- check_port_fn typing_port unset_branches
 mutate_compiler_source "every number among an instance's arguments is met by any other" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    number == found.as(Type) ? RestrictResult.matched(number) : RestrictResult.no_match' \
+  '    number == argument ? RestrictResult.matched(number) : RestrictResult.no_match' \
   '    RestrictResult.matched(number)' \
   -- check_port_fn typing_port number_arguments
 mutate_compiler_source "an arrow with a _ in it takes no proc" \
@@ -8003,6 +8003,42 @@ mutate_compiler_source "an alternative written as a generic binds from an instan
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '        if FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)' \
   '        if arg_type.is_a?(GenericInstanceType) && FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a recursive alias among type arguments is the union T? makes of it" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        return RestrictResult.no_match if node.type_vars[i].is_a?(Union)' \
+  '        nil' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "the metaclass of a union against an arrow is refused" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return RestrictResult.no_match if node.is_a?(Generic) || node.is_a?(ProcNotation)' \
+  '    return RestrictResult.no_match if node.is_a?(Generic)' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a number is no restriction of the constant that names it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return names_number?(second, first, owner) if first.is_a?(NumberLiteral) && second.is_a?(Path)
+    if first.is_a?(Generic)' \
+  '    if first.is_a?(Generic)' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a constant is no restriction of the number it names" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return !first_free && second.is_a?(NumberLiteral) && names_number?(path, second, owner)' \
+  '      return false' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a constant is a type argument of its own beside its number" \
+  "$REPO/src/compiler/types/type_system.iyi" \
+  '(t.is_a?(Const) ? lookup.constant_argument(t) : TypeQueries.virtual_type(t))' \
+  'TypeQueries.virtual_type(t)' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a restriction written with a computed constant takes its number" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    type.is_a?(Const) && !type.value.is_a?(NumberLiteral)' \
+  '    false' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a restriction with a computed constant and no free name is met by the type it names" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return false unless ArgRestriction.holds_number?(allowed)' \
+  '    return false' \
   -- check_port_fn typing_port rare_restrictions
 mutate_compiler_source "an operator of a lib's typedef has no code" \
   "$REPO/src/compiler/lower/primitives.iyi" \

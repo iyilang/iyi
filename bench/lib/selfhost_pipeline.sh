@@ -7537,7 +7537,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '    return NumberLiteral.new(binding.printed) if binding.kind == "number"' '    return NumberLiteral.new(binding.printed) if false && binding.kind == "number"' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "two parameters writing one free size take arrays of any sizes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).literal == static.size_literal' '            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).literal != static.size_literal' \
+    '      return prior.nil? || number == prior ? RestrictResult.matched(number)' '      return prior.nil? || number != prior ? RestrictResult.matched(number)' \
     -- prelude_mutation pipeline_static_array_free_size_same || status=1
   # The nesting of instantiations the port refuses is bounded at 1024, above hosted's stack (near 900 defs); at 512
   # the chain of 600 is refused with "instantiation depth exceeded".

@@ -1,0 +1,39 @@
+# Variables a proc writes, found one after another: what is read of the second is known once the first has all its types, and
+# each has a name of its own.
+def chain(flag : Bool) : String
+  first = 1
+  write_first = -> { first = "one"; nil }
+  write_first.call if flag
+  second = first
+  write_second = -> { second = 2.5; nil }
+  before = second.to_s
+  write_second.call if flag
+  third = second
+  write_third = -> { third = 'c'; nil }
+  middle = third.to_s
+  write_third.call if flag
+  fourth = third
+  "#{before} #{middle} #{fourth} #{first}"
+end
+
+# The same behind a call, where the second def is typed after the first has settled.
+def held(start : Int32 | String | Float64) : String
+  kept = start
+  change = -> { kept = nil; nil }
+  text = kept.to_s
+  change.call
+  last = kept
+  "#{text} then #{last.nil? ? "nothing" : last.to_s}"
+end
+
+def through(flag : Bool) : String
+  value = 7
+  write = -> { value = "seven"; nil }
+  write.call if flag
+  held(value) + ", " + held(2.5)
+end
+
+puts chain(false)
+puts chain(true)
+puts through(false)
+puts through(true)

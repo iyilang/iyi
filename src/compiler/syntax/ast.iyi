@@ -1815,6 +1815,10 @@ pub class Global < ASTNode
   end
 end
 
+# What a path named where it was last looked up (semantic PathAnswer).
+pub abstract class PathMemo
+end
+
 pub class Path < ASTNode
   property names : Array(String)
   property global : Bool
@@ -1822,6 +1826,9 @@ pub class Path < ASTNode
   # The written type a macro's `resolve` asks for in place of the name, which the lookup of the names a macro reads answers
   # (SemanticProgram#macro_path_lookup). Set only on the path made for the question.
   property written_type : ASTNode? = nil
+  # Set by the first lookup, and what the later ones found. A clone has neither.
+  property looked_up : Bool = false
+  property memo : PathMemo? = nil
 
   def initialize(@names : Array(String) = [] of String, @global : Bool = false)
   end
@@ -2183,6 +2190,8 @@ pub class Expressions < ASTNode
   property keyword : Keyword
   # Nothing in the list declares a local with a value, and no macro is written in it (semantic PlainLists): a clone has it too.
   property plain : Bool = false
+  # A bit for each variable named in it (LocalTable.name_bit), told with *plain*; every bit where it was not.
+  property var_bits : UInt64 = 0xFFFF_FFFF_FFFF_FFFF_u64
 
   def initialize(@expressions : Array(ASTNode) = [] of ASTNode, @keyword : Keyword = Keyword::None)
   end
@@ -2229,6 +2238,7 @@ pub class Expressions < ASTNode
   def clone_without_location : self
     copy = Expressions.new(clone_nodes(@expressions), @keyword)
     copy.plain = @plain
+    copy.var_bits = @var_bits
     copy
   end
 

@@ -145,3 +145,29 @@ makers = [Maker, Silent, Loud, Named] of Maker.class
 puts makers.map { |maker| maker.word }.join(", ")
 makers << Late(Int32)
 puts makers.map { |maker| maker.word }.join(", ")
+
+# With no generic below it the class keeps what it read, for its instances and for itself.
+class Coin
+  def self.face : String
+    "coin"
+  end
+
+  def face : String
+    "one coin"
+  end
+end
+
+class Cent < Coin
+  def face : String
+    "one cent"
+  end
+end
+
+class Dime < Coin
+  def self.face : String
+    "dime"
+  end
+end
+
+puts [Coin.new, Cent.new, Dime.new].map { |coin| coin.face }.join(", ")
+puts [Coin, Cent, Dime].map { |coin| coin.face }.join(", ")

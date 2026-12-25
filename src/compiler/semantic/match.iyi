@@ -570,7 +570,6 @@ pub class CallMatch
 
   def self.attempt_in_order(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil, preset : Hash(String, Type)? = nil) : MatchAttempt
     free_names = definition.free_vars || NO_NAMES
-    bound = Hash(String, Type).new
     count = definition.args.size
     splat = definition.splat_index
     splat_restriction = CallMatch.splat_restriction_of(definition, splat)
@@ -615,6 +614,7 @@ pub class CallMatch
       end
     end
     match_free = free_names
+    bound = Hash(String, Type).new
     if vars = class_vars
       copied = false
       vars.each do |name|

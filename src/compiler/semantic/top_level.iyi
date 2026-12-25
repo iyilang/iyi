@@ -8,7 +8,7 @@ import compiler/foundation/errors::{raise, refuse_port, ErrorTelling}
 import compiler/semantic/error_sites::{raise_at, ErrorHint, ErrorSites}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
-import compiler/syntax/ast::{AnnotationDef, UsingDecl}
+import compiler/syntax/ast::{AnnotationDef, PathMemo, UsingDecl}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, Splat, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, TypeOf, Union, Var, Visibility, VisibilityModifier}
 import compiler/syntax/ast::{NamedArgument, Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
 import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
@@ -4753,6 +4753,18 @@ pub class ArmLevels
   end
 end
 
+# What a path names in *scope* with the names of *imports*, found with nothing private or walled off in its way.
+pub class PathAnswer < PathMemo
+  getter found : Type
+  getter scope : ModuleType
+  getter imports : Hash(String, Type)
+  getter import_count : Int32
+  getter shape : Int64
+
+  def initialize(@found : Type, @scope : ModuleType, @imports : Hash(String, Type), @import_count : Int32, @shape : Int64)
+  end
+end
+
 # The subclasses of one class, and which of them declare a name themselves or in a module of their own: a call on the class's
 # virtual type looks the name up in those, and there are few (100 classes of nodes, three with a `clone` of their own). It
 # goes with the ArmLevels it is in when the program's shape changes, which is: a def, a type or an include added, whether
@@ -5647,12 +5659,18 @@ pub class SemanticProgram < NonGenericModuleType
     @int32_type.as(ClassType)
   end
 
+  # The types asked for at every other expression, kept from the first question on.
+  @nil_type : Type? = nil
+  @bool_type : Type? = nil
+  @string_type : Type? = nil
+  @no_return_type : Type? = nil
+
   def nil_type : Type
-    @types["Nil"]
+    @nil_type ||= @types["Nil"]
   end
 
   def bool_type : Type
-    @types["Bool"]
+    @bool_type ||= @types["Bool"]
   end
 
   def char_type : Type
@@ -5660,7 +5678,7 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   def string_type : Type
-    @types["String"]
+    @string_type ||= @types["String"]
   end
 
   def symbol_type : Type
@@ -5668,7 +5686,7 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   def no_return_type : Type
-    @types["NoReturn"]
+    @no_return_type ||= @types["NoReturn"]
   end
 
   def proc_type : Type
@@ -7681,7 +7699,26 @@ pub class SemanticProgram < NonGenericModuleType
   # that is private, and every type position then refuses the path (Path#raise_undefined_constant,
   # call_error.cr:51-63), so a path the program wrote that reaches one is refused here, once for every position
   # (`private_path_error?`). A path the compiler made (no location, or a definition probe's) is not checked.
+  #
+  # The restrictions and the return type of a def are looked up at every call of it: with the declarations read, what a path
+  # named stands for the scope and the imports it was read with until the program's shape changes.
   def lookup_type_path?(path : Path, current_type : ModuleType, walled : Bool = true) : Type?
+    return find_type_path?(path, current_type, walled) unless @declarations_resolved
+    imports = @reopen_imports || @current_imports
+    if memo = path.memo
+      known = memo.as(PathAnswer)
+      return known.found if known.shape == @shape_epoch && known.scope.object_id == current_type.object_id && known.imports.object_id == imports.object_id && known.import_count == imports.size
+    end
+    found = find_type_path?(path, current_type, walled)
+    # Most paths are looked up once.
+    if path.looked_up && found && walled && !@total_mode && !@private_paths_unresolved
+      path.memo = PathAnswer.new(found, current_type, imports, imports.size, @shape_epoch)
+    end
+    path.looked_up = true
+    found
+  end
+
+  private def find_type_path?(path : Path, current_type : ModuleType, walled : Bool) : Type?
     found = lookup_type_path_any?(path, current_type)
     return nil if found.nil?
     return nil if file_private_elsewhere?(found, path, current_type)

@@ -47,7 +47,7 @@ import compiler/types/types::{VirtualMetaclassType, StaticArrayInstanceType, Num
 import compiler/types/to_restriction::{TypeToRestriction}
 import compiler/types/rendering::{TypeRenderer}
 import compiler/syntax/ast::{Visibility}
-import compiler/types/filters::{TypeFilter, TypeFilterSpec}
+import compiler/types/filters::{FilterTable, TypeFilter, TypeFilterSpec}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/filtering::{TypeFiltering}
 import compiler/types/indirection::{TypeIndirection}
@@ -296,6 +296,7 @@ end
 # instance there now, or none, without reading the key.
 pub class InstanceTable
   @places : Hash(String, Int32) = Hash(String, Int32).new
+  @keys : Array(String) = [] of String
   @instances : Array(DefInstance?) = [] of DefInstance?
 
   # The place of *key*, made when there is none.
@@ -305,8 +306,18 @@ pub class InstanceTable
     end
     place = @instances.size
     @places[key] = place
+    @keys << key
     @instances << nil
     place
+  end
+
+  def key_at(place : Int32) : String
+    @keys[place]
+  end
+
+  def put(place : Int32, instance : DefInstance) : Nil
+    @instances[place] = instance
+    nil
   end
 
   # The place of *key*, -1 when there is none.
@@ -632,16 +643,26 @@ pub class DeclaredWrites < Visitor
 end
 
 # Tells each list of a def whether it is plain: DeclaredWrites finds no declaration with a value in it, and no macro that could
-# write one where the list is typed.
+# write one where the list is typed. And which variables it names: a call of a name alone counts, as a macro may write the text
+# of its block where the name is a variable.
 class PlainLists < Visitor
   @kept : Int32 = 0
+  @bits : UInt64 = 0_u64
 
   def visit_any(node : ASTNode) : Bool
     if node.is_a?(Expressions)
       before = @kept
+      around = @bits
+      @bits = 0_u64
       node.expressions.each { |statement| statement.accept(self) }
       node.plain = @kept == before
+      node.var_bits = @bits
+      @bits = @bits | around
       return false
+    end
+    if node.is_a?(Var)
+      @bits = @bits | LocalTable.name_bit(node.name)
+      return true
     end
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
     if node.is_a?(ProcLiteral)
@@ -652,6 +673,9 @@ class PlainLists < Visitor
       @kept += 1 if node.var.is_a?(Var) && node.value
     elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || (node.is_a?(Call) && node.expanded)
       @kept += 1
+      @bits = 0xFFFF_FFFF_FFFF_FFFF_u64
+    elsif node.is_a?(Call) && node.obj.nil?
+      @bits = @bits | LocalTable.name_bit(node.name)
     end
     true
   end
@@ -900,7 +924,7 @@ pub class SpeculationLedger
   getter entries : Array(SpeculativeEntry) = [] of SpeculativeEntry
   getter dirty_keys : Hash(String, Bool) = Hash(String, Bool).new
   getter recursive_frames : Array(RecursiveFrame) = [] of RecursiveFrame
-  getter recursive_cache_writes : Array(String) = [] of String
+  getter recursive_cache_writes : Array(Int32) = [] of Int32
   # While visit(Expressions) settles (MainVisitor#settle_depth > 0): each key's instances typed with a block, one per
   # entry of the block's flow, the latest last (MainVisitor#held_variant), and the TypedInstance of each clone typed
   # with a block, which a call typing that clone again keeps (MainVisitor#reusable_clone).
@@ -1177,6 +1201,11 @@ pub class RebindFrame
     (names = @names) ? names.includes?(name) : false
   end
 
+  # Whether the branch neither filtered nor rebound any variable.
+  def quiet? : Bool
+    !@all && @names_bits == 0_u64 && @start_bits == 0_u64
+  end
+
   # Whether the branch left *name* bound as its filter bound it: hosted `then_var.same?(before_then_vars[name]?)`.
   def kept?(name : String, var : Type, cond_var : Type) : Bool
     return false if rebound?(name)
@@ -1192,10 +1221,10 @@ end
 # Port of src/compiler/iyi/semantic/filters.cr: TypeFilters maps each variable
 # name to its positive (then) and negative (else) TypeFilterSpec.
 pub class TypeFilters
-  getter pos : Hash(String, TypeFilterSpec)
-  getter neg : Hash(String, TypeFilterSpec)
+  getter pos : FilterTable
+  getter neg : FilterTable
 
-  def initialize(@pos : Hash(String, TypeFilterSpec) = Hash(String, TypeFilterSpec).new, @neg : Hash(String, TypeFilterSpec) = Hash(String, TypeFilterSpec).new)
+  def initialize(@pos : FilterTable = FilterTable.new, @neg : FilterTable = FilterTable.new)
   end
 
   def self.single(name : String, spec : TypeFilterSpec) : TypeFilters
@@ -1206,7 +1235,7 @@ pub class TypeFilters
   end
 
   def self.truthy(name : String) : TypeFilters
-    single(name, TypeFilterSpec.new("truthy"))
+    single(name, TypeFilterSpec::TRUTHY)
   end
 
   def self.and_spec(s1 : TypeFilterSpec?, s2 : TypeFilterSpec?) : TypeFilterSpec?
@@ -1273,7 +1302,7 @@ pub class TypeFilters
 
   def self.assign_var(filters : TypeFilters?, name : String) : TypeFilters
     return truthy(name) if filters.nil?
-    spec = TypeFilterSpec.new("truthy")
+    spec = TypeFilterSpec::TRUTHY
     nf = filters.as(TypeFilters).dup
     if pf = and_spec(nf.pos[name]?, spec)
       nf.pos[name] = pf
@@ -5437,7 +5466,7 @@ pub class MainVisitor < TypeNodeHost
   # The union a hinted read of a mutably closured variable takes, its flow type joined to it; nil when not hinted.
   def closured_read(node : Var, flow : Type?, cleanup : Bool) : Type?
     hints = ClosuredHints.active
-    return nil if hints.empty?
+    return nil if hints.empty? || !hints.names?(node.name)
     if key = ClosuredHints.key(node, node.name)
       # A read inside a `defer` cleanup's proc is hinted by its own key, the scope's inline copy of the cleanup by the
       # plain one (ClosuredHints.cleanup_key).
@@ -5450,7 +5479,7 @@ pub class MainVisitor < TypeNodeHost
   # A hinted assignment's value joins the variable's union; the union its entry takes when hosted binds that entry.
   def closured_assign(target : Var, value : Type) : Type?
     hints = ClosuredHints.active
-    return nil if hints.empty? || value.is_a?(NoReturnType)
+    return nil if hints.empty? || value.is_a?(NoReturnType) || !hints.names?(target.name)
     if key = ClosuredHints.key(target, target.name)
       return hints.assign_type(key, value, @program, typing_def, param_type?(target.name))
     end
@@ -6906,7 +6935,7 @@ pub class MainVisitor < TypeNodeHost
 
   def closured_settle_index(node : Expressions, from : Int32) : Int32
     hints = ClosuredHints.active
-    return -1 if hints.empty?
+    return -1 if hints.empty? || hints.none_named?(node.var_bits)
     if cached = @closured_settle_from[node]?
       return cached
     end
@@ -7195,6 +7224,13 @@ pub class MainVisitor < TypeNodeHost
   def merge_if_vars(cond_vars : LocalTable, then_vars : LocalTable, else_vars : LocalTable, then_untyped : Hash(String, String), else_untyped : Hash(String, String), then_unreachable : Bool, else_unreachable : Bool, then_frame : RebindFrame, else_frame : RebindFrame) : Nil
     merged_vars = then_vars
     merged_untyped = Hash(String, String).new
+    # Most branches bind and filter nothing: what was before the `if` stands.
+    quiet = then_frame.quiet? && else_frame.quiet?
+    if quiet && then_vars.same_table?(cond_vars) && else_vars.same_table?(cond_vars) && then_untyped.empty? && else_untyped.empty?
+      @vars = merged_vars
+      @untyped_locals = merged_untyped
+      return nil
+    end
     # The then branch as it ended: the merge is written into its table.
     then_vars = merged_vars.dup
     cond_count = cond_vars.size
@@ -7205,6 +7241,10 @@ pub class MainVisitor < TypeNodeHost
         name = then_vars.name_at(i)
         then_value = then_vars.type_at(i)
         else_value = i < cond_count ? else_vars.type_at(i) : else_vars[name]?
+        if quiet && i < cond_count && then_value.object_id == else_vars.type_at(i).object_id && then_value.object_id == cond_vars.type_at(i).object_id
+          i = i + 1
+          next
+        end
         merged = merge_if_var(name, then_value, else_value, i < cond_count ? cond_vars.type_at(i) : nil, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
         if merged.nil?
           dropped << i # dropped-by-the-merge
@@ -7828,12 +7868,13 @@ pub class MainVisitor < TypeNodeHost
     kept = cache_mark
     index = cache_mark
     while index < writes.size
-      key = writes[index]
+      place = writes[index]
+      key = @def_instances.key_at(place)
       index += 1
-      instance = @def_instances[key]?
+      instance = @def_instances.at(place)
       if instance && instance.lean == SpeculationLedger::SETTLED && instance.alone && !instance.late_noted && (instance.failed.nil? || leave_untold(key))
         stays.add(instance.definition.object_id)
-        writes[kept] = key
+        writes[kept] = place
         kept += 1
       else
         @def_instances.delete(key)
@@ -7898,7 +7939,7 @@ pub class MainVisitor < TypeNodeHost
       writes = @speculation.recursive_cache_writes
       index = cache_mark
       while index < writes.size
-        if instance = @def_instances[writes[index]]?
+        if instance = @def_instances.at(writes[index])
           instance.lean = lean if instance.lean != SpeculationLedger::SETTLED && (instance.lean > lean || lean == SpeculationLedger::SETTLED)
         end
         index += 1
@@ -11411,11 +11452,10 @@ pub class MainVisitor < TypeNodeHost
   # return type. Its recorded refusals remain attached to the cached definition.
   def remember_def_instance(key : String?, definition : Def, return_type : Type?, block_flow : BlockFlow? = nil) : Nil
     if k = key
-      unless @speculation.recursive_frames.empty? || @def_instances.has_key?(k)
-        @speculation.recursive_cache_writes << k
-      end
+      place = @def_instances.slot(k)
+      @speculation.recursive_cache_writes << place unless @speculation.recursive_frames.empty? || @def_instances.at(place)
       instance = DefInstance.new(definition, return_type, block_flow)
-      @def_instances[k] = instance
+      @def_instances.put(place, instance)
       # Each instance typed with a block while visit(Expressions) settles is one of its key's variants (held_variant).
       if block_flow && @settle_depth > 0
         if list = @speculation.variants[k]?
@@ -15054,7 +15094,7 @@ pub class MainVisitor < TypeNodeHost
     if matches.size > 1 || (!node.expansion && (rec_type.is_a?(UnionType) || rec_type.is_a?(VirtualType) || rec_type.is_a?(VirtualMetaclassType)) && !scope_function_call?(node, matches))
       # A trait receiver is kept above, over the trait whose implementers it reads.
       if !trait_receiver && !node.expansion && virtual_receiver?(rec_type)
-        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, virtual_subclass_count(rec_type, nil), caller_scope)
+        @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, virtual_subclass_count(rec_type), caller_scope)
       end
       return dispatch_call(node, matches)
     end
@@ -15914,7 +15954,6 @@ pub class MainVisitor < TypeNodeHost
     while changed
       changed = false
       seen = Set(UInt64).new
-      counts = Hash(UInt64, Int32).new
       # The first live site of each call on a generic class: a module narrowing gives the call a virtual site too
       # (`(GB | GB(Int32)+ | ...)`), whose late arms hosted misses the same way (generic_notice_missed). A site typed
       # only where no live code reaches (a definition probe's `show<Base+>` when every call passes a concrete
@@ -15941,7 +15980,6 @@ pub class MainVisitor < TypeNodeHost
           end
           if recalculate_subclass_call(site.call, receiver, module_type, site.caller, notices[site.call.object_id]?)
             changed = true
-            counts.clear
           end
         elsif written = site.generic_receiver
           LateInstances.note(written, @program.type_clock)
@@ -15951,16 +15989,14 @@ pub class MainVisitor < TypeNodeHost
           site.receiver = receiver
           if recalculate_subclass_call(site.call, receiver, nil, site.caller, notices[site.call.object_id]?)
             changed = true
-            counts.clear
           end
         else
-          count = virtual_subclass_count(site.receiver, counts)
+          count = virtual_subclass_count(site.receiver)
           next if count == site.subclasses
           seen.add(site.call.object_id)
           site.subclasses = count
           if recalculate_subclass_call(site.call, site.receiver, nil, site.caller, notices[site.call.object_id]?)
             changed = true
-            counts.clear
           end
         end
       end
@@ -16174,23 +16210,13 @@ pub class MainVisitor < TypeNodeHost
     receiver.is_a?(VirtualType) || receiver.is_a?(VirtualMetaclassType)
   end
 
-  # The subclasses of every virtual member of *receiver*, counted; *counts* keeps a base's
-  # count while no instance is made.
-  def virtual_subclass_count(receiver : Type, counts : Hash(UInt64, Int32)?) : Int32
+  # The subclasses of every virtual member of *receiver*, counted.
+  def virtual_subclass_count(receiver : Type) : Int32
     members = receiver.is_a?(UnionType) ? receiver.as(UnionType).union_types : [receiver]
     total = 0
     members.each do |member|
       virtual = member.is_a?(VirtualMetaclassType) ? member.as(VirtualMetaclassType).instance_type : member
-      next unless virtual.is_a?(VirtualType)
-      base = virtual.as(VirtualType).base_type
-      if cache = counts
-        unless cache.has_key?(base.object_id)
-          cache[base.object_id] = TypeQueries.all_subclasses(base).size
-        end
-        total += cache[base.object_id]
-      else
-        total += TypeQueries.all_subclasses(base).size
-      end
+      total += virtual_reach(virtual.as(VirtualType).base_type).subclasses.size if virtual.is_a?(VirtualType)
     end
     total
   end
@@ -18316,7 +18342,10 @@ class ClosuredHintScan < Visitor
       node.as(ProcLiteral).def.body.accept(self)
       return false
     end
-    @lists << node if node.is_a?(Expressions)
+    if node.is_a?(Expressions)
+      return false if @hints.none_named?(node.var_bits)
+      @lists << node
+    end
     if node.is_a?(Var) && @hints.names?(node.name)
       name = node.name
       if key = ClosuredHints.key(node, name)

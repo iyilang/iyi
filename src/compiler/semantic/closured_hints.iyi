@@ -361,12 +361,20 @@ pub class ClosuredHints
 
   # Whether a read or an assignment of a variable of this name is hinted anywhere: most names are none, and need no position key.
   def names?(name : String) : Bool
-    gather_names if @reads.size + @assigns.size + @pointers.size != @named
+    gather_names
     @name_bits & LocalTable.name_bit(name) != 0_u64 && @names.has_key?(name)
   end
 
+  # Whether no variable of *bits*, a list's (Expressions#var_bits), has a hinted name.
+  def none_named?(bits : UInt64) : Bool
+    gather_names
+    @name_bits & bits == 0_u64
+  end
+
   private def gather_names : Nil
-    @named = @reads.size + @assigns.size + @pointers.size
+    hinted = @reads.size + @assigns.size + @pointers.size
+    return nil if hinted == @named
+    @named = hinted
     @reads.each_key { |key| gather_name(key) }
     @assigns.each_key { |key| gather_name(key) }
     @pointers.each_key { |key| gather_name(key) }

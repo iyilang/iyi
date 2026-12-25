@@ -139,3 +139,18 @@ kept(def unread(value : Int32, &block) : Int32
   value
 end)
 puts unread(1) { 2 }
+
+# A macro written in a `verbatim` is the text it is written as.
+macro writing
+  {% verbatim do %}
+    macro written(value)
+      puts {{value}} * 2, {{value.stringify}}
+      {% for item in [1, 2] %}
+        puts {{item}} + 1
+      {% end %}
+    end
+  {% end %}
+end
+
+writing
+written 4

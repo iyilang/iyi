@@ -8655,6 +8655,13 @@ mutate_compiler_source "a def a macro writes out again loses the block it never 
         res.block_arg = nil
         res.macro_yields = true' \
   -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "each piece of a verbatim text is a line" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      if written.is_a?(Expressions)
+        written.expressions.each { |piece| piece.to_s(@str) }' \
+  '      if false && written.is_a?(Expressions)
+        written.expressions.each { |piece| piece.to_s(@str) }' \
+  -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "the id of a call keeps its named arguments" \
   "$REPO/src/compiler/macros/strings.iyi" \
   '    elsif node.is_a?(Call) && node.obj.nil? && node.block.nil? && node.args.empty?' \

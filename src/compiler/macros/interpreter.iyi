@@ -2375,8 +2375,13 @@ pub class MacroInterpreter
     end
 
     if node.is_a?(MacroVerbatim)
-      mv = node.as(MacroVerbatim)
-      mv.exp.to_s(@str)
+      written = node.exp
+      # Piece by piece: a list of nodes prints each on a line of its own.
+      if written.is_a?(Expressions)
+        written.expressions.each { |piece| piece.to_s(@str) }
+      else
+        written.to_s(@str)
+      end
       @last = Nop.new
       return @last
     end

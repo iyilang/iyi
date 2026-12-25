@@ -1554,8 +1554,6 @@ pub class MainVisitor < TypeNodeHost
   # A proc literal's body keeps its own: a discarded pass takes the literal's type back, and the next types it anew.
   property settle_undo : Array(SettleUndo)
   property settle_depth : Int32
-  # How many of those lists belong to the def body being typed (an instance's body starts at none).
-  property own_settle_depth : Int32 = 0
   # Every instantiation whose body typing started with all its parameters typed,
   # in order (see TypedInstance). Shared with a fun body's visitor.
   property typed_instances : Array(TypedInstance)
@@ -6491,7 +6489,6 @@ pub class MainVisitor < TypeNodeHost
             settle = started
             @speculation.depth = @speculation.depth + 1
             @settle_depth = @settle_depth + 1
-            @own_settle_depth = @own_settle_depth + 1
             settle_dead_mark = @dead_refusal_nodes.size
           end
           if @flow_dead && !dead_here
@@ -6591,7 +6588,6 @@ pub class MainVisitor < TypeNodeHost
         truncate_refusals(kept_to) if kept_to < @refusals.size
         @speculation.fresh = pass.fresh_before
         @settle_depth = @settle_depth - 1
-        @own_settle_depth = @own_settle_depth - 1
         if @settle_depth == 0
           @settle_undo.truncate(0, 0)
           @speculation.variants.clear
@@ -6766,7 +6762,6 @@ pub class MainVisitor < TypeNodeHost
     inner.scope = nil
     inner.total = false
     inner.settle_depth = 0
-    inner.own_settle_depth = 0
     inner.typing_stack = [] of String
     inner.call_frame = nil
     inner.typing_keys = Hash(String, Int32).new
@@ -8605,10 +8600,8 @@ pub class MainVisitor < TypeNodeHost
                       end
           new_arg_t = hinted_param(blk, i, arg_t, new_arg_t)
           blk_vars[b_arg.name] = new_arg_t
-          # A yield the pass's own body makes is typed again with the wider local, and hosted binds the parameter
-          # to the yielded value; a yield in an instance a call made with the local's earlier type is hosted's
-          # earlier instantiation, whose type the parameter keeps.
-          note_settle_type(b_arg) if @own_settle_depth > 0
+          # What the yields of a pass thrown away gave is taken back with the pass (restore_blocks); a yield in an instance
+          # a call made with the local's earlier type is hosted's earlier instantiation, whose type the parameter keeps.
           set_type(b_arg, new_arg_t)
         end
       end
@@ -11388,8 +11381,6 @@ pub class MainVisitor < TypeNodeHost
     entry_mark = @speculation.entries.size
     taint_mark = @speculation.taint
     undo_mark = @settle_undo.size
-    own_settle = @own_settle_depth
-    @own_settle_depth = 0
     refusals_before = @refusals.size
     late_notes = LateInstances.notes
     outer_met = @speculation.met
@@ -11412,7 +11403,6 @@ pub class MainVisitor < TypeNodeHost
     own_typed = @own_typed
     # The body's own lists judged its declarations: one a refusal left unsettled is no fault of the lists around the call.
     @declared_log.truncate(0, declared_mark)
-    @own_settle_depth = own_settle
     if (k = cache_key) && LateInstances.notes > late_notes && (made = @def_instances[k]?)
       made.late_noted = true
     end
@@ -17187,7 +17177,6 @@ pub class MainVisitor < TypeNodeHost
     inner.total = @total
     inner.probe_collect = @probe_collect
     inner.settle_depth = @settle_depth
-    inner.own_settle_depth = @own_settle_depth
     # A closure in the closure is typed again with it (typed_in_passes?).
     inner.loop_hint_depth = @loop_hint_depth
     inner.typing_stack = @typing_stack

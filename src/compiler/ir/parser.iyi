@@ -1141,10 +1141,15 @@ class IrParser
         shape.set(Op::FCmp, types.int1, real_predicate_ordinal(pred, c), nil)
       end
     when "trunc", "zext", "sext", "fptrunc", "fpext", "fptosi", "fptoui", "sitofp", "uitofp", "ptrtoint", "inttoptr", "bitcast", "addrspacecast"
+      flags = 0_i64
+      if op_word == "trunc" && c.ident?("nsw")
+        c.take
+        flags = 2_i64
+      end
       operand(c, types, resolve, shape, nil, true)
       c.expect_ident("to")
       t = parse_type(c, types)
-      shape.set(cast_op(op_word), t, 0_i64, nil)
+      shape.set(cast_op(op_word), t, flags, nil)
     when "extractvalue"
       agg = peek_type(c, types)
       operand(c, types, resolve, shape, nil, true)
@@ -1186,6 +1191,20 @@ class IrParser
       t = peek_type(c, types)
       operand(c, types, resolve, shape, nil, true)
       shape.set(Op::Freeze, t, 0_i64, nil)
+    when "splat"
+      operand(c, types, resolve, shape, nil, true)
+      c.expect_ident("to")
+      t = parse_type(c, types)
+      shape.set(Op::Splat, t, 0_i64, nil)
+    when "fold"
+      word = c.take.text
+      t = peek_type(c, types)
+      operand(c, types, resolve, shape, nil, true)
+      unless t.vector?
+        c.fail("fold needs a vector, not #{t}")
+        return shape
+      end
+      shape.set(Op::Fold, t.element_type, binop_op(word).value.to_i64, nil)
     when "call"
       walk_call(c, mod, resolve, shape, tail, false)
     when "invoke"
@@ -1569,6 +1588,15 @@ class IrParser
       element = parse_type(c, types)
       c.expect_punct("]")
       return types.array_of(element, count)
+    end
+    if tok_is_punct?(t, "<")
+      c.take
+      count = c.take.num
+      c.expect_ident("x")
+      element = parse_type(c, types)
+      c.expect_punct(">")
+      return types.vector_of(element, count.to_i32) if count > 1 && count <= 16 && (element.int? || element.float?) && element.bits >= 8 && element.bits.to_i64 * count <= 128_i64
+      c.fail("no vector of #{count} x #{element}")
     end
     c.fail("expected a type but found #{c.describe(t)}")
     types.void

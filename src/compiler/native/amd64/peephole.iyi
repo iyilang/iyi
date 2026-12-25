@@ -24,13 +24,13 @@ import compiler/ir/rows::{bool_row, int_row, word_row}
 def free_use_mask(op : XOp) : Int32
   case op
   when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::Load, XOp::CmpImm,
-       XOp::FSqrt, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::StoreFrame, XOp::StoreOutgoing, XOp::StoreImm, XOp::StoreSym, XOp::StoreTpOff
+       XOp::FSqrt, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::PackedShuffle, XOp::StoreFrame, XOp::StoreOutgoing, XOp::StoreImm, XOp::StoreSym, XOp::StoreTpOff
     1
   when XOp::LeaIdx, XOp::LoadIdx, XOp::Store, XOp::Cmp, XOp::Test, XOp::Bt, XOp::Ucomi
     3
   when XOp::StoreIdx
     7
-  when XOp::Add, XOp::Sub, XOp::And, XOp::Or, XOp::Xor, XOp::Imul, XOp::Cmov, XOp::FAdd, XOp::FSub, XOp::FMul, XOp::FDiv
+  when XOp::Add, XOp::Sub, XOp::And, XOp::Or, XOp::Xor, XOp::Imul, XOp::Cmov, XOp::FAdd, XOp::FSub, XOp::FMul, XOp::FDiv, XOp::Packed
     2
   else
     0
@@ -421,7 +421,7 @@ end
 def renamable_output?(op : XOp, inst : MInst) : Bool
   return false unless inst.asm.nil? && !inst.call && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Physical
   case op
-  when XOp::Movsx, XOp::Movzx, XOp::Load, XOp::LoadIdx, XOp::LoadSym, XOp::LoadTpOff, XOp::Lea, XOp::LeaIdx, XOp::MovImm, XOp::MovFromF, XOp::MovToF, XOp::Mov, XOp::MovF, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::FSqrt
+  when XOp::Movsx, XOp::Movzx, XOp::Load, XOp::LoadIdx, XOp::LoadSym, XOp::LoadTpOff, XOp::Lea, XOp::LeaIdx, XOp::MovImm, XOp::MovFromF, XOp::MovToF, XOp::Mov, XOp::MovF, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::FSqrt, XOp::PackedShuffle
     true
   else
     false
@@ -625,7 +625,7 @@ def memory_free?(op : XOp, inst : MInst) : Bool
   case op
   when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::MovImm, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::LeaIdx, XOp::LeaSym,
        XOp::Add, XOp::Sub, XOp::And, XOp::Or, XOp::Xor, XOp::AddImm, XOp::SubImm, XOp::AndImm, XOp::OrImm, XOp::XorImm,
-       XOp::ShlImm, XOp::ShrImm, XOp::SarImm, XOp::Imul, XOp::ImulImm, XOp::FAdd, XOp::FSub, XOp::FMul, XOp::FDiv, XOp::FSqrt
+       XOp::ShlImm, XOp::ShrImm, XOp::SarImm, XOp::Imul, XOp::ImulImm, XOp::FAdd, XOp::FSub, XOp::FMul, XOp::FDiv, XOp::FSqrt, XOp::Packed, XOp::PackedShift, XOp::PackedShuffle
     true
   else
     false
@@ -968,7 +968,7 @@ def writes_flags?(op : XOp) : Bool
   case op
   when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::MovImm, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::LeaIdx, XOp::LeaSym, XOp::LeaFrame,
        XOp::Load, XOp::LoadIdx, XOp::LoadSym, XOp::LoadFrame, XOp::LoadTpOff, XOp::Store, XOp::StoreIdx, XOp::StoreSym, XOp::StoreFrame,
-       XOp::StoreTpOff, XOp::StoreImm, XOp::StoreImmIdx, XOp::Setcc, XOp::Cmov, XOp::Jcc, XOp::Jmp
+       XOp::StoreTpOff, XOp::StoreImm, XOp::StoreImmIdx, XOp::Setcc, XOp::Cmov, XOp::Jcc, XOp::Jmp, XOp::Packed, XOp::PackedShift, XOp::PackedShuffle
     false
   else
     true

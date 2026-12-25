@@ -263,7 +263,7 @@ pub def typed_fpr_value?(isa : Int32, inst : MInst) : Bool
     return op == MOp::FAdd || op == MOp::FSub || op == MOp::FMul || op == MOp::FDiv ||
       op == MOp::FNeg || op == MOp::FAbs || op == MOp::FSqrt || op == MOp::FRint ||
       op == MOp::FMinNm || op == MOp::FMaxNm || op == MOp::FMAdd || op == MOp::FCvt ||
-      op == MOp::Scvtf || op == MOp::Ucvtf
+      op == MOp::Scvtf || op == MOp::Ucvtf || op == MOp::Packed || op == MOp::PackedOne
   end
   if isa == isa_amd64
     return amd64_typed_fpr_value?(inst)

@@ -69,6 +69,8 @@ pub enum Op
   Select
   Phi
   Freeze
+  Splat # every lane of a vector is the operand
+  Fold  # one number of a vector's lanes: their sum, or what an And, Or or Xor of them all is. aux_int is that Op's value
   # calls
   Call
   Intrinsic

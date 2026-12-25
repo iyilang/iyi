@@ -16,9 +16,9 @@ module compiler/native/amd64/encode_fn
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, FrameInfo}
 import compiler/native/obj/object::{Reloc, RelocKind, FrameEvent, FrameOp}
 import compiler/native/emit::{EncodedFunction, EncodeError}
-import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name, store_imm_value, store_imm_disp}
+import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name, packed_plain, store_imm_value, store_imm_disp}
 import compiler/native/amd64/regs::{rsp, rbp}
-import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, bt_rr, test_mask, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
+import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, bt_rr, test_mask, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse, packed_digit, with_imm, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att}
 
 # A rel32 field the encoder must write once the target block is placed.
@@ -407,6 +407,12 @@ pub class FnEncoder
       put(sse_arith(inst.size == 64, 0x59, reg(inst.defs[0]), reg(inst.uses[1])))
     elsif op == XOp::FDiv
       put(sse_arith(inst.size == 64, 0x5E, reg(inst.defs[0]), reg(inst.uses[1])))
+    elsif op == XOp::Packed
+      put(sse(inst.imm >= packed_plain ? 0 : 0x66, (inst.imm & 255_i64).to_i32, false, reg(inst.defs[0]), reg(inst.uses[1])))
+    elsif op == XOp::PackedShift
+      put(with_imm(packed_digit(((inst.imm >> 16) & 255_i64).to_i32, ((inst.imm >> 8) & 255_i64).to_i32, reg(inst.defs[0])), inst.imm & 255_i64, 1))
+    elsif op == XOp::PackedShuffle
+      put(with_imm(sse(0x66, 0x70, false, reg(inst.defs[0]), reg(inst.uses[0])), inst.imm, 1))
     elsif op == XOp::FSqrt
       put(sse_arith(inst.size == 64, 0x51, reg(inst.defs[0]), reg(inst.uses[0])))
     elsif op == XOp::Ucomi

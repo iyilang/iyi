@@ -582,6 +582,65 @@ def forms : Array(Form)
   m.uses << reg(1)
   m.imm = 63_i64
   acc << Form.new("tbnz x1, #63, .", m)
+  # The lanes of 128 bits (ir/opt/pack.iyi).
+  acc << Form.new("add v1.16b, v2.16b, v3.16b", lanes_two(0x4E208400_i64))
+  acc << Form.new("sub v1.16b, v2.16b, v3.16b", lanes_two(0x6E208400_i64))
+  acc << Form.new("mul v1.16b, v2.16b, v3.16b", lanes_two(0x4E209C00_i64))
+  acc << Form.new("add v1.8h, v2.8h, v3.8h", lanes_two(0x4E608400_i64))
+  acc << Form.new("sub v1.8h, v2.8h, v3.8h", lanes_two(0x6E608400_i64))
+  acc << Form.new("mul v1.8h, v2.8h, v3.8h", lanes_two(0x4E609C00_i64))
+  acc << Form.new("add v1.4s, v2.4s, v3.4s", lanes_two(0x4EA08400_i64))
+  acc << Form.new("sub v1.4s, v2.4s, v3.4s", lanes_two(0x6EA08400_i64))
+  acc << Form.new("mul v1.4s, v2.4s, v3.4s", lanes_two(0x4EA09C00_i64))
+  acc << Form.new("add v1.2d, v2.2d, v3.2d", lanes_two(0x4EE08400_i64))
+  acc << Form.new("sub v1.2d, v2.2d, v3.2d", lanes_two(0x6EE08400_i64))
+  acc << Form.new("fadd v1.4s, v2.4s, v3.4s", lanes_two(0x4E20D400_i64))
+  acc << Form.new("fsub v1.4s, v2.4s, v3.4s", lanes_two(0x4EA0D400_i64))
+  acc << Form.new("fmul v1.4s, v2.4s, v3.4s", lanes_two(0x6E20DC00_i64))
+  acc << Form.new("fdiv v1.4s, v2.4s, v3.4s", lanes_two(0x6E20FC00_i64))
+  acc << Form.new("fadd v1.2d, v2.2d, v3.2d", lanes_two(0x4E60D400_i64))
+  acc << Form.new("fsub v1.2d, v2.2d, v3.2d", lanes_two(0x4EE0D400_i64))
+  acc << Form.new("fmul v1.2d, v2.2d, v3.2d", lanes_two(0x6E60DC00_i64))
+  acc << Form.new("fdiv v1.2d, v2.2d, v3.2d", lanes_two(0x6E60FC00_i64))
+  acc << Form.new("and v1.16b, v2.16b, v3.16b", lanes_two(0x4E201C00_i64))
+  acc << Form.new("orr v1.16b, v2.16b, v3.16b", lanes_two(0x4EA01C00_i64))
+  acc << Form.new("eor v1.16b, v2.16b, v3.16b", lanes_two(0x6E201C00_i64))
+  acc << Form.new("ext v1.16b, v2.16b, v3.16b, #8", lanes_two(0x6E004000_i64))
+  acc << Form.new("shl v1.16b, v2.16b, #3", lanes_one(0x4F0B5400_i64, 34))
+  acc << Form.new("ushr v1.16b, v2.16b, #3", lanes_one(0x6F0D0400_i64, 34))
+  acc << Form.new("sshr v1.16b, v2.16b, #3", lanes_one(0x4F0D0400_i64, 34))
+  acc << Form.new("dup v1.16b, w2", lanes_one(0x4E010C00_i64, 2))
+  acc << Form.new("sshll v1.8h, v2.8b, #0", lanes_one(0x0F08A400_i64, 34))
+  acc << Form.new("ushll v1.8h, v2.8b, #0", lanes_one(0x2F08A400_i64, 34))
+  acc << Form.new("xtn v1.8b, v2.8h", lanes_one(0x0E212800_i64, 34))
+  acc << Form.new("shl v1.8h, v2.8h, #3", lanes_one(0x4F135400_i64, 34))
+  acc << Form.new("ushr v1.8h, v2.8h, #3", lanes_one(0x6F1D0400_i64, 34))
+  acc << Form.new("sshr v1.8h, v2.8h, #3", lanes_one(0x4F1D0400_i64, 34))
+  acc << Form.new("dup v1.8h, w2", lanes_one(0x4E020C00_i64, 2))
+  acc << Form.new("sshll v1.4s, v2.4h, #0", lanes_one(0x0F10A400_i64, 34))
+  acc << Form.new("ushll v1.4s, v2.4h, #0", lanes_one(0x2F10A400_i64, 34))
+  acc << Form.new("xtn v1.4h, v2.4s", lanes_one(0x0E612800_i64, 34))
+  acc << Form.new("shl v1.4s, v2.4s, #3", lanes_one(0x4F235400_i64, 34))
+  acc << Form.new("ushr v1.4s, v2.4s, #3", lanes_one(0x6F3D0400_i64, 34))
+  acc << Form.new("sshr v1.4s, v2.4s, #3", lanes_one(0x4F3D0400_i64, 34))
+  acc << Form.new("dup v1.4s, w2", lanes_one(0x4E040C00_i64, 2))
+  acc << Form.new("sshll v1.2d, v2.2s, #0", lanes_one(0x0F20A400_i64, 34))
+  acc << Form.new("ushll v1.2d, v2.2s, #0", lanes_one(0x2F20A400_i64, 34))
+  acc << Form.new("xtn v1.2s, v2.2d", lanes_one(0x0EA12800_i64, 34))
+  acc << Form.new("shl v1.2d, v2.2d, #3", lanes_one(0x4F435400_i64, 34))
+  acc << Form.new("ushr v1.2d, v2.2d, #3", lanes_one(0x6F7D0400_i64, 34))
+  acc << Form.new("sshr v1.2d, v2.2d, #3", lanes_one(0x4F7D0400_i64, 34))
+  acc << Form.new("dup v1.2d, x2", lanes_one(0x4E080C00_i64, 2))
+  acc << Form.new("dup v1.4s, v2.s[0]", lanes_one(0x4E040400_i64, 34))
+  acc << Form.new("dup v1.2d, v2.d[0]", lanes_one(0x4E080400_i64, 34))
+  m = mk(MOp::FMov)
+  m.fp = true
+  m.size = 128
+  m.defs << reg(33)
+  m.uses << reg(34)
+  acc << Form.new("mov v1.16b, v2.16b", m)
+  acc << Form.new("ldr q1, [x2, #32]", mem(MOp::Ldr, 128, false, true, 33, 2, 32_i64))
+  acc << Form.new("str q1, [x2, #32]", mem(MOp::Str, 128, false, true, 33, 2, 32_i64))
   acc
 end
 
@@ -636,6 +695,24 @@ end
 def arith_w(op : MOp, d : Int32, a : Int32, b : Int32) : MInst
   m = arith(op, d, a, b)
   m.size = 32
+  m
+end
+
+# d1 of v2 and v3, and of v2 or a general register alone: the word without them.
+def lanes_two(word : Int64) : MInst
+  m = lanes_one(word, 34)
+  m.opcode = MOp::Packed.value.to_i32
+  m.uses << reg(35)
+  m
+end
+
+def lanes_one(word : Int64, from : Int32) : MInst
+  m = mk(MOp::PackedOne)
+  m.fp = true
+  m.size = 128
+  m.imm = word
+  m.defs << reg(33)
+  m.uses << reg(from)
   m
 end
 

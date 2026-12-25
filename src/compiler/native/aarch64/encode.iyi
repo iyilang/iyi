@@ -173,6 +173,12 @@ pub class Encoder
       return
     elsif op == MOp::Mov
       word(0xAA0003E0_i64 | (field(inst.uses[0].reg) << 16) | field(inst.defs[0].reg))
+    elsif op == MOp::FMov && inst.size == 128 # packed-whole-copy
+      word(0x4EA01C00_i64 | (field(inst.uses[0].reg) << 16) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::Packed
+      word(inst.imm | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::PackedOne
+      word(inst.imm | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::FMov
       word(fp_word(inst.size == 64, 0x1E204000_i64, 0x1E604000_i64) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::FMovToFp
@@ -532,7 +538,9 @@ pub class Encoder
   # Integer loads and stores. A load of `size` bits into a register is zero-extended unless `signed`.
   def load_store(inst : MInst, rt : Int32, rn : Int32, off : Int64, is_load : Bool) : Nil
     if inst.fp
-      if inst.size == 64
+      if inst.size == 128
+        mem_access(is_load ? 0x3DC00000_i64 : 0x3D800000_i64, rt, rn, off, 16_i64)
+      elsif inst.size == 64
         base = is_load ? 0xFD400000_i64 : 0xFD000000_i64
         mem_access(base, rt, rn, off, 8_i64)
       else

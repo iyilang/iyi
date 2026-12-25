@@ -323,10 +323,10 @@ class Verifier
     case i.op
     when Op::Add, Op::Sub, Op::Mul, Op::SDiv, Op::UDiv, Op::SRem, Op::URem, Op::Shl, Op::LShr, Op::AShr, Op::And, Op::Or, Op::Xor
       same_types(f, i)
-      report("types", "#{i.op} needs integer operands, not #{i.type}", f) unless i.type.int?
+      report("types", "#{i.op} needs integer operands, not #{i.type}", f) unless lane(i.type).int?
     when Op::FAdd, Op::FSub, Op::FMul, Op::FDiv, Op::FRem
       same_types(f, i)
-      report("types", "#{i.op} needs floating-point operands, not #{i.type}", f) unless i.type.float?
+      report("types", "#{i.op} needs floating-point operands, not #{i.type}", f) unless lane(i.type).float?
     when Op::ICmp
       report("types", "icmp compares #{i.args[0].type} with #{operand_type(i.args[1])}", f) unless operand_type(i.args[0]) == operand_type(i.args[1])
       report("types", "icmp needs an integer or pointer operand", f) unless operand_type(i.args[0]).int? || operand_type(i.args[0]).pointer?
@@ -355,14 +355,28 @@ class Verifier
     when Op::Intrinsic
       check_intrinsic(f, i)
     when Op::Trunc
-      report("types", "trunc must narrow an integer", f) unless operand_type(i.args[0]).int? && i.type.int? && i.type.bits < operand_type(i.args[0]).bits
+      report("types", "trunc must narrow an integer", f) unless converts?(operand_type(i.args[0]), i.type) && i.type.bits < operand_type(i.args[0]).bits
     when Op::ZExt, Op::SExt
-      report("types", "an extension must widen an integer", f) unless operand_type(i.args[0]).int? && i.type.int? && i.type.bits > operand_type(i.args[0]).bits
+      report("types", "an extension must widen an integer", f) unless converts?(operand_type(i.args[0]), i.type) && i.type.bits > operand_type(i.args[0]).bits
+    when Op::Splat
+      report("types", "a splat of #{operand_type(i.args[0])} is no #{i.type}", f) unless i.type.vector? && i.type.element_type == operand_type(i.args[0])
+    when Op::Fold
+      report("types", "a fold of #{operand_type(i.args[0])} is no #{i.type}", f) unless operand_type(i.args[0]).vector? && operand_type(i.args[0]).element_type == i.type && i.type.int?
     when Op::PtrToInt
       unless operand_type(i.args[0]).pointer? && i.type.int?
         report("types", "ptrtoint needs a pointer operand and integer result", f)
       end
     end
+  end
+
+  # What the lanes of a vector are, or the type itself.
+  def lane(t : IrType) : IrType
+    t.vector? ? t.element_type : t
+  end
+
+  # Whether one is a number and so is the other, or both are as many numbers.
+  def converts?(from : IrType, to : IrType) : Bool
+    lane(from).int? && lane(to).int? && from.vector? == to.vector? && (!to.vector? || from.count == to.count)
   end
 
   def same_types(f : Function, i : Inst) : Nil

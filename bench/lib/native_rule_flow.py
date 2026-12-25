@@ -884,7 +884,8 @@ class RuleFunction(code.Function):
             else:
                 self.keep(f"i{n}", self.make(f"load i{n}, ptr {at}, align 1"))
         if rng.random() < .25:  # a sum of 32 bits that has wrapped: the index is its number, not the sum's
-            most = self.make(f"or i32 {self.integer(32, 1)}, 2147483640")
+            few = self.make(f"and i32 {self.integer(32, 1)}, 7")
+            most = self.make(f"or i32 {few}, 2147483640")
             wrapped = self.make(f"sext i32 {self.make(f'add i32 {most}, {rng.choice([8, 8, 12])}')} to i64")
             back = self.make("getelementptr i8, ptr %m, i64 2147483648")
             self.keep("i8", self.make(f"load i8, ptr {self.make(f'getelementptr i8, ptr {back}, i64 {wrapped}')}, align 1"))

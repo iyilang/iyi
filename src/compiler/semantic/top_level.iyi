@@ -1858,7 +1858,11 @@ pub class DeclarationOrder
   # Whether a generic has `_` for an argument, at any depth: such a one names no type to look up.
   def self.writes_underscore?(node : ASTNode) : Bool
     return true if node.is_a?(Underscore)
-    node.is_a?(Generic) && node.type_vars.any? { |argument| writes_underscore?(argument) }
+    return node.types.any? { |member| writes_underscore?(member) } if node.is_a?(Union)
+    return writes_underscore?(node.name) if node.is_a?(Metaclass)
+    return false unless node.is_a?(Generic)
+    return true if node.type_vars.any? { |argument| writes_underscore?(argument) }
+    (named = node.named_args) ? named.any? { |entry| writes_underscore?(entry.value) } : false
   end
 
   def self.free_flag(path : Path, names : Array(String)?) : Bool?
@@ -2022,6 +2026,10 @@ pub class DeclarationOrder
         first_type = resolver.node(generic, owner, nil, true, false)
         if first_type
           if second_type = resolver.path(other, owner)
+            # An alias is itself there: a hierarchy's class is no restriction of an alias of it (as in restriction_of?).
+            if first_type.virtual && second_type.plain? && !second_type.virtual && path_lookup(other, owner).is_a?(AliasType)
+              return first_type.base.object_id != second_type.base.object_id && first_type.base.implements?(second_type.base)
+            end
             return resolver.compare(first_type, second_type)
           end
         end
@@ -2156,9 +2164,9 @@ pub class DeclarationOrder
           return true if generic.to_s == other.to_s && first_vars == second_vars
           return false unless generic.name == other.name && generic.type_vars.size == other.type_vars.size
           # Hosted resolves each (`owner.lookup_type?`) before it compares, which refuses a member that cannot be stored; a
-          # tuple that writes a free variable names no type to resolve.
-          first_free = writes_free?(generic, first_vars)
-          second_free = writes_free?(other, second_vars)
+          # tuple that writes a free variable or a `_` names no type to resolve.
+          first_free = writes_free?(generic, first_vars) || writes_underscore?(generic)
+          second_free = writes_free?(other, second_vars) || writes_underscore?(other)
           if !first_free && (message = named_member_refusal(generic, owner))
             raise message
           end
@@ -2204,8 +2212,8 @@ pub class DeclarationOrder
             base = path_type(base_node.as(Path), owner)
             other_type = path_type(other, owner)
             # An instance of a class is a restriction of its own generic alone (GenericClassInstanceType#restriction_of?):
-            # `Sub(Int32)` keeps its place after a `Base` written before it. `Sub(T)` names no instance and goes first.
-            if base.is_a?(GenericClassType) && other_type.is_a?(GenericClassType) && !writes_free?(generic, first_vars)
+            # `Sub(Int32)` keeps its place after a `Base` written before it. `Sub(T)` and `Sub(_)` name no instance and go first.
+            if base.is_a?(GenericClassType) && other_type.is_a?(GenericClassType) && !writes_free?(generic, first_vars) && !writes_underscore?(generic)
               return base == other_type
             end
             if base && other_type && (base.is_a?(GenericClassType) || base.is_a?(GenericModuleType) || base.is_a?(GenericTraitType))
@@ -2444,9 +2452,11 @@ pub class RestrictionResolver
       args = generic_args(base.base, generic, scope, subst, roots, written)
       return nil if args.nil?
       if base.base.is_a?(GenericClassType) && base.base.full_name == "Union"
-        # Union(Int32, String) is Int32 | String (type_lookup.cr GenericUnionType#instantiate).
+        # Union(Int32, String) is Int32 | String (type_lookup.cr GenericUnionType#instantiate), but that two classes under
+        # one are its hierarchy (Program#type_merge), which a written `A | B` is not.
         members = [] of ResolvedRestriction
         args.each { |arg| add_member(members, arg) }
+        members = merged_classes(members)
         return members.first if members.size == 1
         return ResolvedRestriction.new(ResolvedRestriction::Kind::Members, nil, members)
       end
@@ -2539,6 +2549,55 @@ pub class RestrictionResolver
       args << virtualize(resolved)
     end
     args
+  end
+
+  # Hosted Program#type_combine: a member that has a class above both in common with an earlier one stands with it for that
+  # class's hierarchy.
+  private def merged_classes(members : Array(ResolvedRestriction)) : Array(ResolvedRestriction)
+    merged = [] of ResolvedRestriction
+    members.each do |member|
+      shared : Type? = nil
+      at = 0
+      while at < merged.size && shared.nil?
+        shared = shared_class(merged[at], member)
+        at += 1 if shared.nil?
+      end
+      if above = shared
+        merged.delete_at(at)
+        merged << ResolvedRestriction.plain(above).with_virtual(true)
+      else
+        merged << member
+      end
+    end
+    merged
+  end
+
+  # The class two members descend from, none of the ones every class or number is under (Type#virtual_root?).
+  private def shared_class(a : ResolvedRestriction, b : ResolvedRestriction) : Type?
+    return nil unless a.plain? && b.plain?
+    above = superclasses(a.base)
+    holder : Type? = b.base
+    while found = holder
+      return nil unless found.is_a?(NonGenericClassType)
+      if at = above.index { |known| known.object_id == found.object_id }
+        return nil if above.size - at <= 2 || ["Struct", "Number", "Int", "Float"].includes?(found.full_name)
+        return found
+      end
+      holder = found.superclass
+    end
+    nil
+  end
+
+  # *type* and the classes above it, the nearest first; none for a type that is no class.
+  private def superclasses(type : Type) : Array(Type)
+    found = [] of Type
+    holder : Type? = type
+    while held = holder
+      break unless held.is_a?(ClassType) && !held.is_a?(MetaclassType)
+      found << held
+      holder = held.superclass
+    end
+    found
   end
 
   # Union members flattened and each type once, as hosted type_merge makes the union.
@@ -7356,7 +7415,7 @@ pub class SemanticProgram < NonGenericModuleType
         raise_at(node, "#{base.to_s} doesn't have a metaclass")
       end
     elsif node.is_a?(Self)
-      current_type
+      own_type(node, current_type)
     elsif node.is_a?(ProcNotation)
       # Hosted type_lookup.cr 394-442: `A, B -> R` is Proc(A, B, R), each member virtual (instantiate_type
       # virtualizes), a missing output Nil as in lookup.iyi lookup_proc. A splatted input or a member
@@ -7386,6 +7445,14 @@ pub class SemanticProgram < NonGenericModuleType
     else
       raise_at(node, node.is_a?(TypeOf) ? "can't use 'typeof' here" : "expected type, got #{node.to_s}")
     end
+  end
+
+  # What `self` names in *current_type* (hosted lookup(Self), type_lookup.cr:444-463): a generic's is its instance over its
+  # own parameters, `Node(T)`, once instances are made.
+  private def own_type(node : ASTNode, current_type : ModuleType) : Type
+    hook = @merge_hook
+    return current_type if hook.nil? || !(current_type.is_a?(GenericClassType) || current_type.is_a?(GenericModuleType))
+    hook.resolve_node?(node, current_type) || current_type
   end
 
   # A generic the type system instantiates here: a plain class or module, with the arity written and
@@ -7513,14 +7580,13 @@ pub class SemanticProgram < NonGenericModuleType
           base.as(TypeParameterType).metaclass
         elsif base.is_a?(UnionType)
           base.as(UnionType).metaclass
-        else
-          nil
+        elsif hook = @merge_hook
+          # A generic instance's (`self.class` in a generic class) is the type system's to make.
+          hook.resolve_node?(node, current_type)
         end
-      else
-        nil
       end
     elsif node.is_a?(Self)
-      current_type
+      own_type(node, current_type)
     elsif node.is_a?(ProcNotation)
       if hook = @merge_hook
         notation = node.as(ProcNotation)

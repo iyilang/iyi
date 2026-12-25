@@ -234,3 +234,19 @@ macro shown
 end
 
 shown
+
+# A range in macro code is the code written: its ends are read where something walks it or cuts by it.
+macro ranges(first, last)
+  puts {{(first..last).stringify}}, {{(first..last).end.class_name}}, {{ {first, first...last}.stringify }}
+  {% kept = (first + 1)..last %}
+  puts {{kept.stringify}}, {{kept.begin.stringify}}, {{kept.to_a.stringify}}, {{[1, 2, 3, 4, 5][kept].stringify}}, {{"abcdef"[kept]}}, {{"abcdef".id[kept].stringify}}
+  {% to = 1 %}
+  {% late = 0..to %}
+  {% to = 3 %}
+  {% for number in late %}
+    puts {{number}}
+  {% end %}
+  puts {{late.map { |number| number * 2 }.stringify}}, {{(unknown..1).excludes_end?}}
+end
+
+ranges(1, 3)

@@ -470,6 +470,16 @@ pub class TypeLookup
       end
       return @instances.instantiate_generic(generic, params)
     end
+    if scope.is_a?(GenericModuleType)
+      own_module = scope.as(GenericModuleType)
+      written = [] of Type
+      own_module.type_vars.each do |type_var|
+        if param = own_module.lookup_type(type_var)
+          written << param
+        end
+      end
+      return @instances.instantiate_generic_module(own_module, written)
+    end
     TypeQueries.virtual_type(scope)
   end
 

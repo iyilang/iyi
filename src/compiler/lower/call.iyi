@@ -61,7 +61,7 @@ import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, metaclass_class_owner, target_def_fun, visit_node}
-import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned}
+import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_raises_itself?, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned}
 import compiler/lower/const::{fun_const_mark, replay_folded_read, symbol_enum_member_value, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
@@ -1189,11 +1189,12 @@ end
 # Emit the call after its receiver, arguments and optional captured block are evaluated. A target that raises marks the
 # caller, and inside an MSVC handler's body it is invoked (hosted codegen_call_or_invoke with `target_def.raises?`).
 pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target : Def, func : Function, self_value : Value?, values : Array(Value), ret : Type) : Nil
+  own = def_raises?(low, target)
   set_debug_location(low, node) # hosted codegen_call_or_invoke (call.cr:638)
   mark = 0
   if low.marks
     mark = fun_raises(low, target, func.name)
-    if def_raises?(low, target) || !low.stub_defs[func.name]?.nil?
+    if own || !low.stub_defs[func.name]?.nil?
       note_raises(low, mark)
     else
       note_read(low, func.name, mark)
@@ -1208,7 +1209,8 @@ pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target 
     args << slot
     return_slot = slot
   end
-  inst = call_or_invoke(low, function_aux(func), func, args, !low.rescue_block.nil? && invoke_target?(low, mark, "the def #{target.name}", func.name))
+  # A mark of the def's own (`@[Raises]`, a cast) was there before the cleanup walked anything: no order settles it.
+  inst = call_or_invoke(low, function_aux(func), func, args, !low.rescue_block.nil? && (own || invoke_target?(low, mark, "the def #{target.name}", func.name)))
   if slot = return_slot
     # As a by-value result's spill below: the slot is the call's value only when it is wanted.
     if low.needs_value
@@ -1684,7 +1686,7 @@ def close_block_marks(low : Lowerer, block : Block, window : MarkWindow?) : Nil
   return if window.nil?
   low.mark_steps.pop
   low.mark_windows.pop
-  if !window.as(MarkWindow).block_seen && block_marks?(low, block.body)
+  if !window.as(MarkWindow).block_seen && low.held_to_hosted && block_marks?(low, block.body)
     refuse_port("lower: a block its def never yields to, on an MSVC target, whose calls the hosted cleanup walks before the def's body (cleanup_transformer.cr:656-660) and whose @[Raises] marks (an invoke or a call in an MSVC handler's body, hosted call.cr:651) reach its caller in an order this lowering does not follow")
   end
   if low.mark_windows.empty?
@@ -1706,6 +1708,7 @@ def replay_block_marks(low : Lowerer, rec : MarkRecord) : Nil
   low.raise_calls[rec.owner] = replay.marks[rec.owner]
   rec.decided.each do |decision|
     mark = replay.marks[decision.name]
+    next if decision.invoked && !low.held_to_hosted
     if mark == 2 || (mark == 1) != decision.invoked
       refuse_unsettled_call(decision.what, "a function first lowered inside a call with a block, whose mark the cleanup's walk (the block, then the def's body: cleanup_transformer.cr:656-660, 767-784) settles after this call was lowered")
     end
@@ -2142,7 +2145,7 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
     # already defines, as `__iyi_main` with the root expression's result (codegen.cr:315-316), is called as it is
     # defined, not as the lib declares it.
     aux = CallAux.new(func.fn_type, func.call_convention, false, [] of Attribute, signature.param_attributes, signature.result_attributes)
-    called = call_or_invoke(low, aux, func, arguments, !low.rescue_block.nil? && invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real))
+    called = call_or_invoke(low, aux, func, arguments, !low.rescue_block.nil? && (lib_fun_raises_itself?(low, lib_fun) || invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real)))
     inst = c_call_result(low, signature, ret, called, room)
   end
   if ret.is_a?(NoReturnType)

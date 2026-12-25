@@ -313,10 +313,9 @@ pub class CallMatch
     # matches is the match. The first argument restricted binds a bare free name to its own type; each later argument
     # for that name must equal it or be cast to it (`Math.gcd(4, wide)` takes T from `wide`, `Math.max(2, 2.5)` from
     # 2.5). A cast argument is given the bound type, which is what the def is then matched with.
-    # The written order casts the named arguments too, so a call with no positional one has that order to try.
+    # A call with named arguments only has one order, the first attempt's.
     rotation = 0
     count = signature.arg_types.size
-    count = 1 if count == 0 && signature.named_args
     while rotation < count
       cast = CallMatch.cast_to_free_names(ts, defining, owner, self_type, signature, definition, free.as(Array(String)), nodes.as(Array(ASTNode)), rotation)
       unless cast.nil?

@@ -10,6 +10,7 @@ import compiler/command/affected_check::{AffectedCheck}
 import compiler/command/analysis::{Analysis}
 import compiler/command/context::{ContextCommand}
 import compiler/command/doc::{DocCommand}
+import compiler/command/endings::{Endings}
 import compiler/command/environment::{EnvironmentCommand}
 import compiler/command/fix::{FixCommand}
 import compiler/command/get::{GetCommand}
@@ -40,7 +41,7 @@ import compiler/platform/linker::{LinkAnnotation, Linker}
 import compiler/platform/target::{Target}
 import compiler/native/driver::{native_program_targets, native_target?}
 import std/random::{Random}
-import std/process::{Process, ProcessResult, ProcessError, ProcessStatus}
+import std/process::{ChildProcess, Process, ProcessError, ProcessStatus}
 import std/file
 import std/dir::{Dir}
 import std/time::{Time}
@@ -390,26 +391,27 @@ pub class CommandExecutor
     STDERR.flush
     StageClock.start("Execute")
     began = Time.monotonic
-    child = Process.run(temp, opts.arguments, capture: false)
+    Endings.share
+    child = Process.spawn(temp, opts.arguments)
+    ended = child.is_a?(ChildProcess) ? Endings.of(child) : nil
     took = Time.monotonic - began
     remove_temporary(temp)
     StageClock.finish
     puts "Execute: #{took}" if opts.time && !opts.stats
-    if child.is_a?(ProcessResult)
-      return child.exit_code if application_code?(child)
-      sentence = TestRunner.death_sentence(ProcessStatus.new(child.exit_code, child.signal), compiler.unsafe_modules)
-      return child.exit_code if sentence.nil?
+    return fail(child.message) if child.is_a?(ProcessError)
+    if ended
+      return ended.exit_code if application_code?(ended)
+      sentence = TestRunner.death_sentence(ended, compiler.unsafe_modules)
+      return ended.exit_code if sentence.nil?
       STDERR.puts "#{CommandDriver.program_name}: #{sentence}"
       return 1
-    elsif child.is_a?(ProcessError)
-      return fail(child.message)
     end
     fail("the program was cancelled")
   end
 
   # Whether a program chose the exit code it ended with, though the top bits read as a system's error (hosted
   # Command.application_code?, command.cr): Windows leaves bit 29 clear in a status of its own.
-  private def self.application_code?(ended : ProcessResult) : Bool
+  private def self.application_code?(ended : ProcessStatus) : Bool
     {% if flag?(:win32) %}
       ended.exit_code & 0x20000000 != 0
     {% else %}

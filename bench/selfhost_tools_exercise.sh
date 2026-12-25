@@ -159,13 +159,23 @@ prove_mutation "an unknown command ends as a success" "$COMMAND/front.iyi" \
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a memory fault names no unsafe module" "$COMMAND/execute.iyi" \
-  'child.signal), compiler.unsafe_modules)' 'child.signal))' \
+  'TestRunner.death_sentence(ended, compiler.unsafe_modules)' 'TestRunner.death_sentence(ended)' \
   -- asks "run fault.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a program ended by a signal ends as if it had exited" "$COMMAND/execute.iyi" \
-  'return child.exit_code if sentence.nil?' 'return child.exit_code' \
+  'return ended.exit_code if sentence.nil?' 'return ended.exit_code' \
   -- asks "run ends.iyi -- 0 KILL" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a run told to end leaves its program running" "$COMMAND/endings.iyi" \
+  'Signal.each(Signal::TERM, Signal::HUP) { child.terminate }' 'nil' \
+  -- asks "a run told to end ends its program" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a test run told to end leaves its tests running" "$COMMAND/test_runner.iyi" \
+  '@running.each { |child| child.kill }' 'nil' \
+  -- asks "a test run told to end ends its tests" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an error offers no edit" "$REPO/src/compiler/foundation/suggestions.iyi" \

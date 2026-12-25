@@ -1035,6 +1035,8 @@ pub class CallMatch
           end
           deferred = true unless FreeNameFinder.mentioned_in?(definition, free_names[j])
           deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])
+          # So is one a splat names that the call gives nothing, a name written for a parameter before it (`f(x: 1)`).
+          deferred = true if splat && given < splat.as(Int32) && splat_restriction && FreeBindings.mentions?(splat_restriction, [free_names[j]])
           unless deferred
             message = "undefined constant #{free_names[j]}"
             # One only the return type names fails the call that got this far, whatever another overload takes.

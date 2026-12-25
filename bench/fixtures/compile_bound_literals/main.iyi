@@ -45,3 +45,10 @@ end
 
 word = "s"
 puts beside([1_i64, "a"], 1, word)
+
+# A splat that takes nothing leaves the variable it names unbound: a name written for the parameter before it.
+def named_before(first, *rest : V, last) : String forall V
+  "#{typeof(first)} #{typeof(rest)} #{typeof(last)}"
+end
+
+puts named_before(first: 'z', last: 1)

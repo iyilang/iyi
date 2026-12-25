@@ -233,13 +233,16 @@ class LoopFunction(rule.RuleFunction):
             behind.append(("i32", j))
         sums = []
         cross = rng.random() < .05 and rng.choice(["i32", "i64"])  # two sums that each go on from the other, one of them near the end of its type
-        for _ in range(2 if cross else rng.choice([0, 1, 1, 2])):
-            kind = cross or rng.choice(["i32", "i64", "i64"] + [k for k in kinds if k not in ("float",)])
+        bytes_ = not cross and rng.random() < .05 and rng.choice(["low", "high"])  # a sum of bytes, whose sign they have or not, near an end of its type
+        for _ in range(2 if cross else 1 if bytes_ else rng.choice([0, 1, 1, 2])):
+            kind = cross or bytes_ and "i32" or rng.choice(["i32", "i64", "i64"] + [k for k in kinds if k not in ("float",)])
             s = self.fresh()
             sums.append([kind, s, f"%s{self.seed}.{self.names}", None])
             start = rng.choice(["0", "0", str(rng.randint(-9, 9)), rng.choice(["9223372036854775000", "4611686018427387904", "-9223372036854775800", "4611686018427387000"]) if kind == "i64" else rng.choice(["2147483600", "2147482000", "2147480000", "-2147483640", loop["small"], "120"]) if kind == "i32" else "100", begun[kind]]) if kind != "double" else rng.choice(["0.0", loop["real"]])
             if cross:
                 start = str(rng.randint(-9, 9)) if len(sums) == 2 else "2147483600" if cross == "i32" else "9223372036854775780"
+            if bytes_:
+                start = str(-2147483648 + rng.choice([0, 90])) if bytes_ == "low" else str(2147483647 - rng.choice([300, 700, 1500]))
             self.emit(f"{s} = phi {kind} [ {start}, label %{before} ], [ {sums[-1][2]}, label %{latch} ]")
             behind.append((kind, s))
             if kind in ("i32", "i64"):
@@ -319,6 +322,15 @@ class LoopFunction(rule.RuleFunction):
                 array = f"@{rng.choice(kinds)}_{rng.randrange(MANY)}"
                 less = rng.choice([self.make(f"and i32 {rng.choice([small, i])}, 31"), "5"])
                 self.emit(f"store i32 {less}, ptr {self.field(array, 0)}, align 4")
+        if bytes_:
+            v = self.make(f"mul i32 {i}, {rng.choice([37, 150, 203])}")
+            if bytes_ == "low":
+                low = self.make(f"and i32 {v}, 255")
+                v = self.make(f"sext i8 {self.make(f'trunc i32 {low} to i8')} to i32")
+            else:
+                low = self.make(f"trunc i32 {v} to i8")
+                v = self.make(f"zext i8 {self.make(f'or i8 {low}, -128')} to i32")
+            sums[0][3] = self.checked_sum(32, "sadd", sums[0][1], v, loop["made"])
         for s in sums:
             if cross:
                 s[3] = self.checked_sum(int(cross[1:]), "sadd", s[1], rng.choice(["1", "3", "9"]), loop["made"])

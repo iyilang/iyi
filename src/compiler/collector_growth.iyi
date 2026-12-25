@@ -213,8 +213,8 @@ pub def settle_growth : Nil
     live = IyiStat.get(IyiStat::LAST_MARKED)
     return if live < (CollectorGrowth.optimizing? ? CollectorGrowth::SMALL_LIVE : CollectorGrowth::LARGE_LIVE)
     growth = CollectorGrowth.growth_for(live, CollectorGrowth.large?)
-    return if growth >= IyiMark.growth
-    IyiMark.growth = growth
+    IyiMark.growth = growth if growth < IyiMark.growth
+    # A phase that began since the collection has set the growth, and the budget is the old one's still.
     budget = live // 100_u64 * growth
     IyiStat.set(IyiStat::BUDGET, budget) if budget < IyiStat.get(IyiStat::BUDGET)
   {% end %}

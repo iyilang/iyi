@@ -220,11 +220,14 @@ class LoopFunction(rule.RuleFunction):
             loop["other"], loop["by"] = (j, j2), by
             behind.append(("i32", j))
         sums = []
-        for _ in range(rng.choice([0, 1, 1, 2])):
-            kind = rng.choice(["i32", "i64", "i64"] + [k for k in kinds if k not in ("float",)])
+        cross = rng.random() < .05 and rng.choice(["i32", "i64"])  # two sums that each go on from the other, one of them near the end of its type
+        for _ in range(2 if cross else rng.choice([0, 1, 1, 2])):
+            kind = cross or rng.choice(["i32", "i64", "i64"] + [k for k in kinds if k not in ("float",)])
             s = self.fresh()
             sums.append([kind, s, f"%s{self.seed}.{self.names}", None])
             start = rng.choice(["0", "0", str(rng.randint(-9, 9)), rng.choice(["9223372036854775000", "4611686018427387904", "-9223372036854775800", "4611686018427387000"]) if kind == "i64" else rng.choice(["2147483600", "-2147483640", loop["small"], "120"]) if kind == "i32" else "100", begun[kind]]) if kind != "double" else rng.choice(["0.0", loop["real"]])
+            if cross:
+                start = str(rng.randint(-9, 9)) if len(sums) == 2 else "2147483600" if cross == "i32" else "9223372036854775780"
             self.emit(f"{s} = phi {kind} [ {start}, label %{before} ], [ {sums[-1][2]}, label %{latch} ]")
             behind.append((kind, s))
             if kind in ("i32", "i64"):
@@ -250,7 +253,7 @@ class LoopFunction(rule.RuleFunction):
             self.start(on)
         if depth == 0 and rng.random() < .15:
             self.assign()
-        for _ in range(rng.choice([1, 1, 1, 2, 3])):
+        for _ in range(0 if wraps and rng.random() < .5 else rng.choice([1, 1, 1, 2, 3])):  # an element's check would end it first
             roll = rng.random()
             if roll < .5:
                 v, kind = self.read(loop)
@@ -291,6 +294,8 @@ class LoopFunction(rule.RuleFunction):
                 array = f"@{rng.choice(kinds)}_{rng.randrange(MANY)}"
                 self.emit(f"store i32 {rng.choice([small, i, '5'])}, ptr {self.field(array, 0)}, align 4")
         for s in sums:
+            if cross:
+                s[3] = self.checked_sum(int(cross[1:]), "sadd", s[1], rng.choice(["1", "3", "9"]), loop["made"])
             s[3] = s[3] or (self.gather(loop, s, "i32", i) if s[0] in ("i32", "i64") else s[1])
         if rng.random() < .1:
             self.keep("i32", self.total("add", i, "1", loop["made"]))
@@ -298,7 +303,7 @@ class LoopFunction(rule.RuleFunction):
         self.start(latch)
         if second:
             self.emit(f"{second[1]} = add i32 {second[0]}, {loop['by']}")
-        if len(sums) == 2 and sums[0][0] == sums[1][0] and rng.random() < .4:  # each goes on from the other
+        if cross or len(sums) == 2 and sums[0][0] == sums[1][0] and rng.random() < .4:  # each goes on from the other
             sums[0][3], sums[1][3] = sums[1][3], sums[0][3]
         for kind, _, s2, v in sums:
             self.emit(f"{s2} = {'fadd double' if kind == 'double' else f'add {kind}'} {v}, {'-0.0' if kind == 'double' else 0}")
@@ -350,6 +355,9 @@ class LoopFunction(rule.RuleFunction):
         if n != m:
             v = self.make(f"{rng.choice(['sext', 'sext', 'zext']) if m < n else 'trunc'} {kind} {v} to {to}")
         roll = rng.random()
+        if n >= 32 and rng.random() < .06:  # there and back: the sum on the way may wrap, and then the other does too
+            far = rng.choice([100, 1000, 60000])
+            return self.checked_sum(n, "ssub", self.make(f"add i{n} {s}, {far}"), str(far - rng.choice([0, 1, -1])), loop["made"])
         if n >= 32 and rng.random() < .35:  # little on every turn: a count, a byte's sum
             v = self.make(f"zext i1 {self.make(f'icmp {rng.choice(rule.ORDERS)} i{n} {v}, {rng.choice([0, 3, 9])}')} to i{n}") if rng.random() < .5 else self.make(f"and i{n} {v}, {rng.choice([1, 15, 255])}")
             if rng.random() < .2:

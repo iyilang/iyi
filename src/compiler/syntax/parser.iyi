@@ -1607,6 +1607,7 @@ pub class Parser < Lexer
         @wants_regex = false
         next_token_skip_space
         res = Call.new(res, "[]").at(location)
+        res.args_in_brackets = true
         res.name_location = name_location
         res.end_location = end_location
       when TokenKind::OP_LSQUARE

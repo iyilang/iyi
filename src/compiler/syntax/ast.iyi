@@ -3933,6 +3933,7 @@ pub class Call < ASTNode
       @iyi_group,
       clone_node(@expanded),
     )
+    copy.args_in_brackets = @args_in_brackets
     copy.iyi_synthetic = @iyi_synthetic
     copy.with_scope_receiver = @with_scope_receiver
     copy.expansion = @expansion

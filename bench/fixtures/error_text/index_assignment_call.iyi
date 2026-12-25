@@ -1,0 +1,8 @@
+# The calls an index's operator assignment stands for are underlined by their names.
+class Table
+  def [](k : String) : Int32
+    1
+  end
+end
+
+Table.new["a"] ||= 5

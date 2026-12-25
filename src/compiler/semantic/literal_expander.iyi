@@ -76,7 +76,7 @@ pub class ExpansionPlacer < Visitor
 end
 
 pub class LiteralExpander < Transformer
-  # The node the body typer is expanding. Set, an exhaustive `case`, an array and a hash literal inside it are left as
+  # The node the body typer is expanding. Set, an exhaustive `case`, an array, a hash and a range literal inside it are left as
   # written, for the typer's own visit (visited_apart?).
   property root : ASTNode? = nil
 
@@ -198,7 +198,9 @@ pub class LiteralExpander < Transformer
     node
   end
 
+  # `t[1..]` in a literal, an interpolation or a `when` reads a tuple by the range as it is written.
   def transform(node : RangeLiteral) : ASTNode
+    return node if visited_apart?(node)
     path = Path.global(["Range"] of String)
     bool = BoolLiteral.new(node.exclusive)
     call = Call.new(path, "new", [node.from, node.to, bool] of ASTNode)

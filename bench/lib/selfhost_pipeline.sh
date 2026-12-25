@@ -6012,7 +6012,7 @@ fi
 # pipeline_macro_type_instance_vars).
 PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_pragma pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
+pipeline_abstract_def_generics pipeline_recursion_ring pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
 pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds pipeline_reference_storage pipeline_reference_storage_param pipeline_reference_storage_dead_restriction pipeline_macro_type_instance_vars pipeline_cover_union_args pipeline_regalloc_copies"
@@ -6937,7 +6937,21 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "block_nest_17_refused:recursive block expansion" \
             "nest_runaway_splat_refused:recursive splat expansion" \
             "nest_runaway_splat_double_refused:recursive splat expansion" \
-            "nest_runaway_mixed_refused:type too nested"; do
+            "nest_runaway_mixed_refused:type too nested" \
+            "nest_grows_loop_refused:generic type too nested" \
+            "nest_grows_block_refused:generic type too nested" \
+            "nest_grows_closure_refused:type too nested" \
+            "nest_grows_beside_refused:2 errors, one per definition that does not type" \
+            "nest_grows_return_refused:tuple type too nested" \
+            "nest_grows_ring_refused:generic type too nested" \
+            "recursion_ring_refused:undefined method 'nope' for Int32" \
+            "failed_chain_refused:undefined method 'nope' for Int32" \
+            "plain_type_args_refused:String is not a generic type, it's a class" \
+            "plain_type_args_local_refused:Int32 is not a generic type, it's a struct" \
+            "recursion_failed_call_refused:expected argument #1 to 'third' to be Nil, not Int32" \
+            "recursion_failed_loop_refused:expected argument #1 to 'Int32#+' to be" \
+            "recursion_declared_refused:method ::second must return Shape but it is returning (Shape | Nil)" \
+            "forall_block_refused:method ::first_text must return Array(Int32) but it is returning String"; do
   bad="pipeline_${pair%%:*}"
   expected="${pair#*:}"
   if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
@@ -7022,6 +7036,98 @@ prove_mutation "a splat def's recursion with growing types is not bounded" "$REP
 prove_mutation "a splat def's recursion is bounded whatever its types" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return false unless TypeQueries.has_in_type_vars?(expansions[i], expansions[i - 1])' '      return false if false' -- \
   prelude_mutation pipeline_splat_nest_builds || status=1
+prove_mutation "a type that takes no arguments is written with some" "$TOP_LEVEL" \
+  '      return "#{base.to_s} is not a generic type, it'"'"'s a #{base.type_desc}"' '      return nil' -- \
+  refuses_with_mutation_check pipeline_plain_type_args_refused "String is not a generic type, it's a class" || status=1
+prove_mutation "a generic without arguments takes none of its instances" "$TOP_LEVEL" \
+  '      return 1 if other.starts_with?("U")' '      return -1 if other.starts_with?("U")' -- \
+  prelude_mutation pipeline_abstract_def_generics || status=1
+# A loop, a block, a closed over variable or a recursion whose types nest deeper in every pass is refused when the depth has
+# grown in more passes than there are names to hand a type on (NestGrowth): hosted goes on to 300 levels, and the text of
+# such a type, by which the port knows it, doubles in each. pipeline_recursion_ring has one that grows for four passes and is settled.
+prove_mutation "a type that nests deeper in every pass is never too nested" "$REPO/src/compiler/types/types.iyi" \
+  '    return nil unless @passes > @nests.size + 1' '    return nil' -- \
+  refuses_with_mutation_check pipeline_nest_grows_return_refused "tuple type too nested" || status=1
+prove_mutation "a type that nests deeper in three passes is too nested" "$REPO/src/compiler/types/types.iyi" \
+  '    return nil unless @passes > @nests.size + 1' '    return nil unless @passes > 2' -- \
+  prelude_mutation pipeline_recursion_ring || status=1
+prove_mutation "a loop's growing type is typed until its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      endless = growth.endless
+      @vars = next_vars' '      break if pass == 12
+      @vars = next_vars' -- \
+  refuses_with_mutation_check pipeline_nest_grows_loop_refused "generic type too nested" || status=1
+prove_mutation "a block's growing type is typed until its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      endless = growth.endless
+      entry_now = blk_vars.dup' '      entry_now = blk_vars.dup' -- \
+  refuses_with_mutation_check pipeline_nest_grows_block_refused "generic type too nested" || status=1
+prove_mutation "a closed over variable's growing type is typed until its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        endless = closured_widened ? ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) : nil' '        endless = closured_widened && pass.passes > 4 ? "it does not settle" : nil' -- \
+  refuses_with_mutation_check pipeline_nest_grows_closure_refused "type too nested" || status=1
+prove_mutation "a closure that settles is refused with one that does not" "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '      return meta.endless if meta.endless' '      return @@endless if @@endless' -- \
+  refuses_with_mutation_check pipeline_nest_grows_beside_refused "2 errors, one per definition that does not type" || status=1
+# What the first error of a body with a block is: the block's own, not that the name it was to bind stands for nothing.
+prove_mutation "a free variable a block gives no type is an undefined constant" "$TOP_LEVEL" \
+  '    unless @total_mode || untold' '    unless @total_mode' -- \
+  refuses_with_mutation_check pipeline_forall_block_refused "method ::first_text must return Array(Int32) but it is returning String" || status=1
+# The defs of a recursion are settled by passes of the outermost of them over all of them, and one that failed is not typed
+# again. The ring and the chain are typed in a second; with either rule off the work doubles with every def, and it does not end.
+RING_SECONDS=45
+# ring_time_check TOOL FIXTURE: 1 when TOOL is not done with it within the bound.
+ring_time_check() {
+  local rc=0
+  timeout -k 5 "$RING_SECONDS" "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/ring.ll" --pipeline typed --prelude --emit ir \
+    > "$WORK/ring.log" 2>&1 || rc=$?
+  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    echo "decisive: $2.iyi: not typed within ${RING_SECONDS}s"
+    return 1
+  fi
+  if [ "$rc" -gt 1 ]; then
+    cat "$WORK/ring.log"
+    return 2
+  fi
+  return 0
+}
+ring_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/ring_tool" || return 2
+  ring_time_check "$WORK/ring_tool$EXE" "$1"
+}
+prove_mutation "each def of a recursion settles by itself" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    leans = @speculation.lean < frame_place && !@speculation.ring_final && block.nil? && !cache_key.nil?' '    leans = false' -- \
+  ring_mutation_check pipeline_recursion_ring || status=1
+prove_mutation "a def that failed is typed again by each pass that reaches it" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    unless instance.untold
+      instance.untold = true' '    return false if key.bytesize > 0
+    unless instance.untold
+      instance.untold = true' -- \
+  ring_mutation_check pipeline_failed_chain_refused || status=1
+prove_mutation "a def that failed is typed again by the next call of it" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        @def_instances[made_key] = DefInstance.new(target_def, nil) if met && block.nil? && own_typed' '        nil' -- \
+  ring_mutation_check pipeline_failed_chain_refused || status=1
+prove_mutation "what a kept def refused is not told in the pass that settles" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      raise_refusal(again) if @speculation.depth == 0 && (!@total || probe_live?)' '      nil' -- \
+  refuses_with_mutation_check pipeline_recursion_failed_call_refused "expected argument #1 to 'third' to be Nil, not Int32" || status=1
+prove_mutation "a def whose loop kept its first error is not known to have failed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @speculation.met = refusal if @speculation.met.nil?
+    nil
+  end
+
+  # The type a declared type names' '    nil
+  end
+
+  # The type a declared type names' -- \
+  refuses_with_mutation_check pipeline_recursion_failed_loop_refused "expected argument #1 to 'Int32#+' to be" || status=1
+prove_mutation "a ring left to a def with a declared type is settled where that def ends" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          leave_settling if recursive_frame.held > 0' '          nil' -- \
+  prelude_mutation pipeline_recursion_ring || status=1
+prove_mutation "what a def with a declared type met before the passes of the one around it is typed again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          @speculation.unsettled = true if recursive_frame.answers.any? { |read| read.full_name != final.full_name }' '          leave_settling if recursive_frame.answers.any? { |read| read.full_name != final.full_name }' -- \
+  refuses_with_mutation_check pipeline_recursion_declared_refused "method ::second must return Shape but it is returning (Shape | Nil)" || status=1
+prove_mutation "what a def of a recursion met before its passes is an error" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil if frame.cyclic
+    frame.held' '    return nil
+    frame.held' -- \
+  prelude_mutation pipeline_recursion_ring || status=1
 # Hosted bounds the tuples a program builds (TupleLiteral#update, NamedTupleLiteral#update): at most 300 elements, in a
 # literal and in the splat parameter a call's arguments make (hosted expands the parameter into a literal), so `def f(*a); f(*a, 1); end` is refused
 # at its 301st argument in a second (it ran for minutes, and gigabytes, before the port counted). The type a program writes

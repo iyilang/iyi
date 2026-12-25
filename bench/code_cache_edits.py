@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Random edits of a program, each built over the machine code the builds before it left, and alone.
 
-    code_cache_edits.py --iyi IYI [--iyi-path PATH] [--edits N] [--seed S] [--work DIR] [--damage P] [PROGRAM ...]
+    code_cache_edits.py --iyi IYI [--iyi-path PATH] [--edits N] [--seed S] --work DIR [--damage P] [--library] [--other IYI]
+                        [--cache DIR [--full]] [PROGRAM ...]
 
 Every edit is made to one of the program's own files: a number, a string, a line of its own, a comment, two lines the
 other way round, a line twice, a line gone, a parameter or a definition more, a field more or one of another type, an
@@ -13,6 +14,12 @@ Then
 
 must write the same bytes, every file of them. With --damage, the kept code is spoiled before one warm build in P: a byte
 changed, its end cut off, emptied, or another program's put in its place. One in 25 edits is built by two compilers at once.
+The variables a macro of the program asks for, and now and then a switch of the back end, change from one turn to the next.
+
+  --library        the programs are built with a copy of the library, and one edit in 6 is made to a file of it
+  --other IYI      one turn in 8 another compiler builds the program over the same cache first (--other-path: its library)
+  --cache DIR      the shared cache directory; with --full a file system of its own and of a few megabytes, which is filled
+                   before one warm build in 4 to where the code finds little room or none: every build succeeds all the same
 Prints the kinds of edits that were compared and how much was reused; the exit status is 1 when that is under half, and for a
 build that differs, which stays in the work directory with its sources.
 """
@@ -259,8 +266,51 @@ pub def area_of(shape : Shape) : Int32
 end
 ''',
     },
+    "asked": {
+        "main.iyi": '''module app/main
+
+import app/words::{word, WORDS}
+
+macro said(name)
+  def {{name.id}} : String
+    {{ env("SPARE_WORD") || "no word" }}
+  end
+end
+
+said(first)
+
+def counted(n : Int32) : Int32
+  {% if env("SPARE_COUNT") == "2" %}
+    n * 2 + 1
+  {% else %}
+    n + 40
+  {% end %}
+end
+
+puts first
+puts counted(3)
+WORDS.each_with_index { |given, k| puts "#{k} #{given} #{word(k)}" }
+{% if flag?(:spare) %}
+  puts "spare " + first
+{% end %}
+''',
+        "app/words.iyi": '''module app/words
+
+pub WORDS = [{{ env("SPARE_WORD") || "one" }}, "two", "three"]
+
+# The word at a place, as long as the environment says.
+pub def word(at : Int32) : String
+  WORDS[at % WORDS.size] * {{ (env("SPARE_COUNT") || "1").to_i }}
+end
+''',
+    },
 }
 FLAGS = [[], [], [], [], ["--no-debug"], ["-Dspare"], ["--release"]]
+# What a turn's builds have in their environment beside the work's own.
+WORDS = [{}, {}, {"SPARE_WORD": ""}, {"SPARE_WORD": "a word"}, {"SPARE_WORD": "z" * 300}]
+COUNTS = [{}, {}, {"SPARE_COUNT": "2"}, {"SPARE_COUNT": "3"}]
+SWITCHES = [{}] * 15 + [{"IYI_NATIVE_REGALLOC": "pin"}]
+LIBRARY = ["iyi/array.iyi", "iyi/string.iyi", "iyi/hash.iyi", "iyi/range.iyi", "iyi/atomic.iyi", "std/int.iyi", "std/base64.iyi", "std/random.iyi"]
 IMPORTS = ["import std/base64::{Base64}", "import std/time::{Time}", "import std/random::{Random}", "import std/json::{Json}"]
 
 
@@ -362,6 +412,10 @@ def imported(text, rng):
 KINDS = [number, number, string, statement, statement, comment, comment, blank, gone, twice, swapped, operator, operator, parameter, definition, field, imported]
 
 
+# The edits of a library file: what is written there is in every program, and at its end stands no statement.
+LIBRARY_KINDS = [number, number, comment, blank, operator, parameter]
+
+
 def written(directory):
     return {p.name: p.read_bytes() for p in sorted(directory.iterdir()) if p.is_file()}
 
@@ -374,6 +428,11 @@ def main():
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--damage", type=int, default=9, metavar="P")
     parser.add_argument("--work", required=True)
+    parser.add_argument("--library", action="store_true")
+    parser.add_argument("--other")
+    parser.add_argument("--other-path", default="")
+    parser.add_argument("--cache")
+    parser.add_argument("--full", action="store_true")
     parser.add_argument("programs", nargs="*", default=[])
     options = parser.parse_args()
     rng = random.Random(options.seed)
@@ -387,21 +446,29 @@ def main():
             root = pathlib.Path(name)
             programs[root.name] = {str(p.relative_to(root)): p.read_text() for p in root.rglob("*.iyi")}
     out = work / "out"
-    cache = work / "cache"
-    cache.mkdir()
+    cache = pathlib.Path(options.cache).resolve() if options.cache else work / "cache"
+    cache.mkdir(exist_ok=True)
+    asked = {}
+    library = {}
+    if options.library:
+        for part in ("iyi", "std"):
+            shutil.copytree(pathlib.Path(options.iyi_path) / part, work / "library" / part)
+        library = {path: (work / "library" / path).read_text() for path in LIBRARY if (work / "library" / path).exists()}
+        pristine_library = dict(library)
+        options.iyi_path = str(work / "library")
     compared = collections.Counter()
     refused = 0
     taken = [0, 0]
 
-    def build(name, warm, flags, into=out):
+    def build(name, warm, flags, into=out, compiler=iyi, path=None):
         shutil.rmtree(into, ignore_errors=True)
         into.mkdir()
         # Dot-less names: a Windows build names its .pdb after the program.
-        command = [iyi, "build", "--force", "--stats", *flags, "-o", str(into / "program"), "main.iyi"]
+        command = [compiler, "build", "--force", "--stats", *flags, "-o", str(into / "program"), "main.iyi"]
         # The record of an up-to-date check is no part of this.
-        env = dict(os.environ, IYI_CACHE_DIR=str(cache), IYI_DISABLE_BUILD_RECORD="1")
-        if options.iyi_path:
-            env["IYI_PATH"] = options.iyi_path
+        env = dict(os.environ, IYI_CACHE_DIR=str(cache), IYI_DISABLE_BUILD_RECORD="1", **asked)
+        if path or options.iyi_path:
+            env["IYI_PATH"] = path or options.iyi_path
         env.pop("IYI_DISABLE_CODE_CACHE", None)
         if not warm:
             env["IYI_DISABLE_CODE_CACHE"] = "1"
@@ -437,6 +504,19 @@ def main():
             pack.write_bytes(data)
         return how
 
+    filler = cache / "filler"
+
+    # Leaves little of the cache's file system, or nothing: a pack is some hundred kilobytes.
+    def fill():
+        room = shutil.disk_usage(cache).free
+        left = rng.choice([0, 0, 4096, 65536, 300000])
+        with open(filler, "wb", buffering=0) as to:
+            try:
+                while room > left:
+                    room -= to.write(bytes(min(65536, room - left)))
+            except OSError:
+                pass
+
     for name, files in programs.items():
         for path, text in files.items():
             target = work / name / path
@@ -457,9 +537,14 @@ def main():
     while done < options.edits:
         turn += 1
         name = rng.choice(names)
-        path = rng.choice(sorted(state[name]))
-        before = state[name][path]
-        if len(history[name]) > 3 and rng.random() < 0.08:
+        in_library = bool(library) and rng.randrange(6) == 0
+        path = rng.choice(sorted(library if in_library else state[name]))
+        before = library[path] if in_library else state[name][path]
+        if in_library:
+            pristine = pristine_library[path]
+            made = rng.choice(LIBRARY_KINDS)
+            kind, after = ("library: undone", pristine) if before != pristine and rng.random() < 0.6 else ("library: " + made.__name__, made(before, rng))
+        elif len(history[name]) > 3 and rng.random() < 0.08:
             kind, after = "undone", rng.choice(history[name][-12:])[path]
         elif rng.random() < 0.03:
             kind, after = "nothing", before
@@ -468,13 +553,21 @@ def main():
             kind, after = made.__name__, made(before, rng)
         if after is None:
             continue
-        target = work / name / path
+        target = work / ("library" if in_library else name) / path
         target.write_text(after)
+        asked = {**rng.choice(WORDS), **rng.choice(COUNTS), **rng.choice(SWITCHES)}
         flags = rng.choice(FLAGS)
         damaged = options.damage and rng.randrange(options.damage) == 0
         if damaged:
             compared["spoiled: " + spoil()] += 1
         together = rng.randrange(25) == 0
+        if options.other and rng.randrange(8) == 0:
+            build(name, True, flags, work / "out3", str(pathlib.Path(options.other).resolve()), options.other_path or None).communicate()
+            compared["after another compiler"] += 1
+        full = options.full and rng.randrange(4) == 0
+        if full:
+            fill()
+            compared["full"] += 1
         first = build(name, True, flags)
         second = build(name, True, flags, work / "out2") if together else None
         told = first.communicate()[0]
@@ -484,6 +577,8 @@ def main():
             second.communicate()
             compared["two at once"] += 1
             twin = written(work / "out2")
+        if full:
+            filler.unlink()
         cold_run = build(name, False, flags)
         cold_told = cold_run.communicate()[0]
         cold = written(out)
@@ -507,8 +602,11 @@ def main():
         if reused:
             taken[0] += int(reused[1])
             taken[1] += int(reused[2])
-        state[name][path] = after
-        history[name].append(dict(state[name]))
+        if in_library:
+            library[path] = after
+        else:
+            state[name][path] = after
+            history[name].append(dict(state[name]))
         compared[kind] += 1
         done += 1
         # A program that has grown much is begun again.
@@ -517,7 +615,7 @@ def main():
             for file, text in state[name].items():
                 (work / name / file).write_text(text)
     share = 100 * taken[0] // max(taken[1], 1)
-    if share < 50:
+    if share < (50 if not options.full and not options.library else 20):
         print("only %d %% of the functions came from the kept code" % share)
         return 1
     left = [p.name for p in cache.iterdir() if p.name.endswith(".tmp")]

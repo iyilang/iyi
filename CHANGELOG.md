@@ -3063,6 +3063,12 @@
   when the block was to give a `forall` variable its type.** In a loop the
   error was "undefined constant R", at the method in the library.
 
+- **The self-hosted compiler's memory does not depend on how busy the
+  machine is.** The compiler's own source took 5.4 to 5.7 GB without
+  `--release`, and up to 8.8 when a collection fell into the lowering; it
+  takes 4.3 to 4.5. An iyi-web program built with `--release` took 0.82 to
+  1.25 GB and takes 0.79.
+
 - **A derive macro in the self-hosted compiler can ask for the defs it
   wrote itself.** `{% unless @type.methods.any? { |m| m.name == "link" }
   %}` further down in the same derive was refused, or the def it guards

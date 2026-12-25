@@ -234,3 +234,18 @@ macro shown
 end
 
 shown
+
+# A `for` and a `verbatim` in a macro's text stand nowhere; the same two in a program's code stand where they are.
+macro places(d, &b)
+  {% for node in d.body.expressions + b.body.expressions %}
+    puts {{node.class_name}}, {{node.line_number}}.inspect, {{node.end_column_number}}
+  {% end %}
+end
+
+places(macro written
+  {% for a in [1] %} {{a}} {% end %}
+  {% verbatim do %} 4 {% end %}
+end) do
+  {% for a in [1] %} {{a}} {% end %}
+  {% verbatim do %} 4 {% end %}
+end

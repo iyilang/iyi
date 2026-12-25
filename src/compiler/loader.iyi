@@ -1536,8 +1536,9 @@ pub class Loader
   end
 
   # The loader entries a top-level macro call's expansion writes, none when the macro cannot be expanded here (it reads
-  # what only the declarations pass knows, calls a macro method not ported, or ends the file): the declarations pass
-  # expands the call itself and refuses a `require` the loader never saw.
+  # what only the declarations pass knows, calls a macro method not ported, or ends the file) or its text does not parse
+  # here, where no local of the file is known (`i += 1`): the declarations pass expands the call itself and refuses a
+  # `require` the loader never saw.
   private def expand_macro_call(a_macro : Macro, call : Call, filename : String, user_imports : Array(String)) : Array(ImportEntry)
     written = [] of ImportEntry
     report = @macro_engine.report(a_macro, call)
@@ -1552,8 +1553,12 @@ pub class Loader
       written_parser.macro_site_column = site.expanded_column
       written_parser.macro_text = MacroTexts.add(a_macro.name, report.output, a_macro.location, site)
     end
-    parsed = written_parser.parse
-    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports)
+    written_parser.quiet_refusal = true
+    parsed = group do |g|
+      task = g.spawn { written_parser.parse }
+      task.value
+    end
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports) unless parsed.is_a?(Panicked)
     written
   end
 

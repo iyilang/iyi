@@ -1,0 +1,364 @@
+; iyi-ir 1
+source_filename = "bounds-walk"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external i64 @sum(ptr %buffer, i32 %size, i32 %n) {
+entry:
+  %count = sext i32 %size to i64
+  %0 = sext i32 %n to i64
+  %1 = sext i32 %size to i64
+  %2 = icmp slt i64 %1, %0
+  %3 = select i1 %2, i64 %1, i64 %0
+  br label %bounds.head
+head:
+  %i = phi i32 [ %6, label %bounds.rest ], [ %4, label %next ]
+  %s = phi i64 [ %7, label %bounds.rest ], [ %t, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %in = icmp ult i64 %w, %count
+  br i1 %in, label %fine, label %bad
+fine:
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  %v = load i32, ptr %p, align 4
+  %wide = sext i32 %v to i64
+  %t = add i64 %s, %wide
+  %step = intrinsic llvm.sadd.with.overflow.i32(i32 %i, i32 1)
+  %4 = add nsw i32 %i, 1
+  br i1 false, label %wraps, label %next
+next:
+  br label %head
+bad:
+  call void (i32) @told(i32 %i)
+  unreachable
+wraps:
+  call void () @raise()
+  unreachable
+done:
+  %5 = phi i64 [ %7, label %bounds.rest ], [ %s, label %head ]
+  ret i64 %5
+bounds.head:
+  %6 = phi i32 [ 0, label %entry ], [ %17, label %bounds.turn3 ]
+  %7 = phi i64 [ 0, label %entry ], [ %15, label %bounds.turn3 ]
+  %8 = sext i32 %6 to i64
+  %9 = icmp slt i64 %8, %3
+  br i1 %9, label %bounds.turn, label %bounds.rest
+bounds.rest:
+  %10 = icmp slt i32 %6, %n
+  %11 = intrinsic llvm.expect.i1(i1 %10, i1 false)
+  br i1 %11, label %head, label %done
+bounds.turn:
+  br label %bounds.turn1
+bounds.turn1:
+  br label %bounds.turn2
+bounds.turn2:
+  %12 = getelementptr inbounds i32, ptr %buffer, i64 %8
+  %13 = load i32, ptr %12, align 4
+  %14 = sext i32 %13 to i64
+  %15 = add i64 %7, %14
+  %16 = intrinsic llvm.sadd.with.overflow.i32(i32 %6, i32 1)
+  %17 = add nsw i32 %6, 1
+  br label %bounds.turn3
+bounds.turn3:
+  br label %bounds.head
+}
+
+define external void @swap(ptr %buffer, i32 %size, i32 %half) {
+entry:
+  %0 = sext i32 %half to i64
+  %1 = sext i32 %size to i64
+  %2 = icmp slt i64 %1, %0
+  %3 = select i1 %2, i64 %1, i64 %0
+  %4 = icmp slt i64 -2147483648, %1
+  %5 = select i1 %4, i64 %3, i64 -9223372036854775808
+  br label %bounds.head
+head:
+  %i = phi i32 [ %6, label %bounds.rest ], [ %j, label %next ]
+  %more = icmp slt i32 %i, %half
+  br i1 %more, label %body, label %done
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %low, label %bad
+low:
+  %last = intrinsic llvm.ssub.with.overflow.i32(i32 %size, i32 1)
+  %last.v = extractvalue { i32, i1 } %last, 0
+  %last.o = extractvalue { i32, i1 } %last, 1
+  br i1 %last.o, label %bad, label %back
+back:
+  %from = intrinsic llvm.ssub.with.overflow.i32(i32 %last.v, i32 %i)
+  %from.v = extractvalue { i32, i1 } %from, 0
+  %from.o = extractvalue { i32, i1 } %from, 1
+  br i1 %from.o, label %bad, label %there
+there:
+  %in.too = icmp ult i32 %from.v, %size
+  br i1 %in.too, label %next, label %bad
+next:
+  %a.w = sext i32 %i to i64
+  %b.w = sext i32 %from.v to i64
+  %a = getelementptr inbounds i32, ptr %buffer, i64 %a.w
+  %b = getelementptr inbounds i32, ptr %buffer, i64 %b.w
+  %x = load i32, ptr %a, align 4
+  %y = load i32, ptr %b, align 4
+  store i32 %y, ptr %a, align 4
+  store i32 %x, ptr %b, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  ret void
+bounds.head:
+  %6 = phi i32 [ 0, label %entry ], [ %21, label %bounds.turn5 ]
+  %7 = sext i32 %6 to i64
+  %8 = icmp slt i64 %7, %5
+  br i1 %8, label %bounds.turn, label %bounds.rest
+bounds.rest:
+  %9 = icmp slt i32 %6, %half
+  %10 = intrinsic llvm.expect.i1(i1 %9, i1 false)
+  br i1 %10, label %head, label %done
+bounds.turn:
+  br label %bounds.turn1
+bounds.turn1:
+  br label %bounds.turn2
+bounds.turn2:
+  %11 = intrinsic llvm.ssub.with.overflow.i32(i32 %size, i32 1)
+  %12 = sub nsw i32 %size, 1
+  br label %bounds.turn3
+bounds.turn3:
+  %13 = intrinsic llvm.ssub.with.overflow.i32(i32 %12, i32 %6)
+  %14 = sub nsw i32 %12, %6
+  br label %bounds.turn4
+bounds.turn4:
+  br label %bounds.turn5
+bounds.turn5:
+  %15 = sext i32 %6 to i64
+  %16 = sext i32 %14 to i64
+  %17 = getelementptr inbounds i32, ptr %buffer, i64 %15
+  %18 = getelementptr inbounds i32, ptr %buffer, i64 %16
+  %19 = load i32, ptr %17, align 4
+  %20 = load i32, ptr %18, align 4
+  store i32 %20, ptr %17, align 4
+  store i32 %19, ptr %18, align 4
+  %21 = add nsw i32 %6, 1
+  br label %bounds.head
+}
+
+define external i32 @down(ptr %buffer, i32 %size, i32 %from) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ %from, label %entry ], [ %j, label %next ]
+  %c = phi i32 [ 0, label %entry ], [ %d, label %next ]
+  %more = icmp sge i32 %i, 0
+  br i1 %more, label %body, label %done
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %fine, label %bad
+fine:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  %v = load i32, ptr %p, align 4
+  %odd = and i32 %v, 1
+  %sum = intrinsic llvm.sadd.with.overflow.i32(i32 %c, i32 %odd)
+  %d = extractvalue { i32, i1 } %sum, 0
+  %over = extractvalue { i32, i1 } %sum, 1
+  br i1 %over, label %bad, label %next
+next:
+  %j = add nsw i32 %i, -1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  ret i32 %c
+}
+
+define external i32 @up_to(ptr %buffer, i32 %most, i32 %n) {
+entry:
+  %0 = sext i32 %n to i64
+  %1 = sext i32 %most to i64
+  %2 = add nsw i64 %1, 1
+  %3 = icmp slt i64 %2, %0
+  %4 = select i1 %3, i64 %2, i64 %0
+  br label %bounds.head
+head:
+  %i = phi i32 [ %6, label %bounds.rest ], [ %j, label %next ]
+  %s = phi i32 [ %7, label %bounds.rest ], [ %t, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %past = icmp sgt i32 %i, %most
+  br i1 %past, label %bad, label %next
+next:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  %v = load i32, ptr %p, align 4
+  %t = add i32 %s, %v
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  %5 = phi i32 [ %7, label %bounds.rest ], [ %s, label %head ]
+  ret i32 %5
+bounds.head:
+  %6 = phi i32 [ 0, label %entry ], [ %16, label %bounds.turn2 ]
+  %7 = phi i32 [ 0, label %entry ], [ %15, label %bounds.turn2 ]
+  %8 = sext i32 %6 to i64
+  %9 = icmp slt i64 %8, %4
+  br i1 %9, label %bounds.turn, label %bounds.rest
+bounds.rest:
+  %10 = icmp slt i32 %6, %n
+  %11 = intrinsic llvm.expect.i1(i1 %10, i1 false)
+  br i1 %11, label %head, label %done
+bounds.turn:
+  br label %bounds.turn1
+bounds.turn1:
+  br label %bounds.turn2
+bounds.turn2:
+  %12 = sext i32 %6 to i64
+  %13 = getelementptr inbounds i32, ptr %buffer, i64 %12
+  %14 = load i32, ptr %13, align 4
+  %15 = add i32 %7, %14
+  %16 = add nsw i32 %6, 1
+  br label %bounds.head
+}
+
+define external i32 @counted(ptr %buffer, i32 %size, i32 %n, i32 %before) {
+entry:
+  %0 = sext i32 %n to i64
+  %1 = sext i32 %size to i64
+  %2 = icmp slt i64 %1, %0
+  %3 = select i1 %2, i64 %1, i64 %0
+  %4 = sext i32 %before to i64
+  %5 = sub nsw i64 2147483647, %4
+  %6 = icmp slt i64 %5, %3
+  %7 = select i1 %6, i64 %5, i64 %3
+  br label %bounds.head
+head:
+  %i = phi i32 [ %9, label %bounds.rest ], [ %j, label %next ]
+  %c = phi i32 [ %10, label %bounds.rest ], [ %d, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %fine, label %bad
+fine:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  %v = load i32, ptr %p, align 4
+  %odd = and i32 %v, 1
+  %sum = intrinsic llvm.sadd.with.overflow.i32(i32 %c, i32 %odd)
+  %d = extractvalue { i32, i1 } %sum, 0
+  %over = extractvalue { i32, i1 } %sum, 1
+  br i1 %over, label %bad, label %next
+next:
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  %8 = phi i32 [ %10, label %bounds.rest ], [ %c, label %head ]
+  ret i32 %8
+bounds.head:
+  %9 = phi i32 [ 0, label %entry ], [ %21, label %bounds.turn3 ]
+  %10 = phi i32 [ %before, label %entry ], [ %20, label %bounds.turn3 ]
+  %11 = sext i32 %9 to i64
+  %12 = icmp slt i64 %11, %7
+  br i1 %12, label %bounds.turn, label %bounds.rest
+bounds.rest:
+  %13 = icmp slt i32 %9, %n
+  %14 = intrinsic llvm.expect.i1(i1 %13, i1 false)
+  br i1 %14, label %head, label %done
+bounds.turn:
+  br label %bounds.turn1
+bounds.turn1:
+  br label %bounds.turn2
+bounds.turn2:
+  %15 = sext i32 %9 to i64
+  %16 = getelementptr inbounds i32, ptr %buffer, i64 %15
+  %17 = load i32, ptr %16, align 4
+  %18 = and i32 %17, 1
+  %19 = intrinsic llvm.sadd.with.overflow.i32(i32 %10, i32 %18)
+  %20 = add nsw i32 %10, %18
+  br label %bounds.turn3
+bounds.turn3:
+  %21 = add nsw i32 %9, 1
+  br label %bounds.head
+}
+
+define external i32 @search(ptr %a, ptr %b, i32 %size, i32 %other, i32 %n) {
+entry:
+  %0 = sext i32 %n to i64
+  %1 = sext i32 %size to i64
+  %2 = icmp slt i64 %1, %0
+  %3 = select i1 %2, i64 %1, i64 %0
+  %4 = sext i32 %other to i64
+  %5 = icmp slt i64 %4, %3
+  %6 = select i1 %5, i64 %4, i64 %3
+  br label %bounds.head
+head:
+  %i = phi i32 [ %8, label %bounds.rest ], [ %7, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %one, label %bad
+one:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %a, i64 %w
+  %v = load i32, ptr %p, align 4
+  %in.b = icmp ult i32 %i, %other
+  br i1 %in.b, label %two, label %bad
+two:
+  %q = getelementptr inbounds i32, ptr %b, i64 %w
+  %u = load i32, ptr %q, align 4
+  store i32 %v, ptr %q, align 4
+  switch i32 %u, label %next [ i32 3, label %done, i32 5, label %done, i32 9, label %done ]
+next:
+  %step = intrinsic llvm.sadd.with.overflow.i32(i32 %i, i32 1)
+  %7 = add nsw i32 %i, 1
+  br i1 false, label %bad, label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  %at = phi i32 [ -1, label %head ], [ %i, label %two ], [ -1, label %bounds.rest ], [ %8, label %bounds.turn3 ]
+  ret i32 %at
+bounds.head:
+  %8 = phi i32 [ 0, label %entry ], [ %19, label %bounds.turn4 ]
+  %9 = sext i32 %8 to i64
+  %10 = icmp slt i64 %9, %6
+  br i1 %10, label %bounds.turn, label %bounds.rest
+bounds.rest:
+  %11 = icmp slt i32 %8, %n
+  %12 = intrinsic llvm.expect.i1(i1 %11, i1 false)
+  br i1 %12, label %head, label %done
+bounds.turn:
+  br label %bounds.turn1
+bounds.turn1:
+  br label %bounds.turn2
+bounds.turn2:
+  %13 = sext i32 %8 to i64
+  %14 = getelementptr inbounds i32, ptr %a, i64 %13
+  %15 = load i32, ptr %14, align 4
+  br label %bounds.turn3
+bounds.turn3:
+  %16 = getelementptr inbounds i32, ptr %b, i64 %13
+  %17 = load i32, ptr %16, align 4
+  store i32 %15, ptr %16, align 4
+  switch i32 %17, label %bounds.turn4 [ i32 3, label %done, i32 5, label %done, i32 9, label %done ]
+bounds.turn4:
+  %18 = intrinsic llvm.sadd.with.overflow.i32(i32 %8, i32 1)
+  %19 = add nsw i32 %8, 1
+  br label %bounds.head
+}
+
+declare external void @raise()
+
+declare external void @told(i32)
+

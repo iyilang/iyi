@@ -80,6 +80,7 @@ src/compiler/ir/module.iyi verify
 src/compiler/ir/numbering.iyi verify
 src/compiler/ir/opt/analysis.iyi verify
 src/compiler/ir/opt/barrier.iyi verify
+src/compiler/ir/opt/bounds.iyi verify
 src/compiler/ir/opt/callgraph.iyi verify
 src/compiler/ir/opt/cfg_simplify.iyi verify
 src/compiler/ir/opt/cse.iyi verify

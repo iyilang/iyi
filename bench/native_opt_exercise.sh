@@ -717,6 +717,16 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global.ir"
 fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
+echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
+for pass in bounds; do
+  for file in "$FIXTURES/$pass/"*.ir; do
+    case "$file" in *.out.ir) continue ;; esac
+    name=$(basename "$file" .ir)
+    if [ -f "$FIXTURES/$pass/$name.out.ir" ]; then fixture_check "$pass" "$name" changed; else fixture_check "$pass" "$name" keep; fi
+    fixture_stats "$pass" "$file"
+  done
+done
+
 echo '== 2g. allocation escape'
 for file in "$FIXTURES/escape/"*.ir; do
   case "$file" in *.out.ir) continue ;; esac
@@ -776,7 +786,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -3089,6 +3099,36 @@ prove_mutation 'TH14: all behind the block a copied side is entered from is behi
   '    nil # thread-behind-a-copy' \
   -- mutation_check TH14 thread run_behind_copy || fail 'TH14 was not caught'
 mutation_result TH14
+prove_mutation 'LB1: a loop down to zero stops a turn too early or late' src/compiler/ir/opt/bounds.iyi \
+  '    need(apart, 1_i64, or_same ? -1_i64 : 0_i64) # bounds-or-same' \
+  '    need(apart, 1_i64, or_same ? -2_i64 : 0_i64) # bounds-or-same' \
+  -- mutation_check LB1 bounds walk || fail 'LB1 was not caught'
+mutation_result LB1
+prove_mutation 'LB2: of two limits the farther one is taken' src/compiler/ir/opt/bounds.iyi \
+  '        nearer = ahead(Op::ICmp, i1, [one, total] of Value, order) # bounds-nearest' \
+  '        nearer = ahead(Op::ICmp, i1, [total, one] of Value, order) # bounds-nearest' \
+  -- mutation_check LB2 bounds walk || fail 'LB2 was not caught'
+mutation_result LB2
+prove_mutation 'LB3: a loop that has to run as it was runs its copy to the end' src/compiler/ir/opt/bounds.iyi \
+  '      total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none' \
+  '      total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(!up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none' \
+  -- mutation_check LB3 bounds walk || fail 'LB3 was not caught'
+mutation_result LB3
+prove_mutation 'LB4: the loop behind its copy begins again' src/compiler/ir/opt/bounds.iyi \
+  '      pair[0].args[at] = value(pair[0]) # bounds-goes-on' \
+  '      pair[0].args[at] = pair[0].args[at] # bounds-goes-on' \
+  -- mutation_check LB4 bounds walk || fail 'LB4 was not caught'
+mutation_result LB4
+prove_mutation 'LB5: a sum that may wrap on its way is taken for one that does not' src/compiler/ir/opt/bounds.iyi \
+  '      return false if grown.nil? || !need(grown, 1_i64, side == 0 ? -2147483648_i64 : -2147483649_i64) # bounds-gathers-room' \
+  '      return false if grown.nil? || !need(grown, 1_i64, side == 0 ? -2147483700_i64 : -2147483701_i64) # bounds-gathers-room' \
+  -- mutation_check LB5 bounds walk || fail 'LB5 was not caught'
+mutation_result LB5
+prove_mutation 'LB6: a block that several cases of a switch leave for takes a value from each' src/compiler/ir/opt/bounds.iyi \
+  '        join(target, from, into) unless joined.includes?(target) # bounds-joins-once' \
+  '        join(target, from, into) # bounds-joins-once' \
+  -- mutation_check LB6 bounds walk || fail 'LB6 was not caught'
+mutation_result LB6
 # The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
 # and the programs print other bytes.
 optimized_mutation_check() {

@@ -2181,6 +2181,8 @@ pub class Expressions < ASTNode
 
   property expressions : Array(ASTNode)
   property keyword : Keyword
+  # Nothing in the list declares a local with a value, and no macro is written in it (semantic PlainLists): a clone has it too.
+  property plain : Bool = false
 
   def initialize(@expressions : Array(ASTNode) = [] of ASTNode, @keyword : Keyword = Keyword::None)
   end
@@ -2225,7 +2227,9 @@ pub class Expressions < ASTNode
   end
 
   def clone_without_location : self
-    Expressions.new(clone_nodes(@expressions), @keyword)
+    copy = Expressions.new(clone_nodes(@expressions), @keyword)
+    copy.plain = @plain
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -4421,6 +4425,8 @@ pub class Def < ASTNode
   # The body CallMatch.yields? walked last and what it found there. A clone does not carry them.
   property yields_walked : ASTNode? = nil
   property yields_found : Bool = false
+  # Its lists say whether they are plain (Expressions#plain).
+  property lists_told : Bool = false
   # The body holds a `yield`, written or in macro text (hosted block_arity on a def without a block parameter).
   property yields : Bool = false
   # The bounds of `forall T : Greet` and of `where Elem : Cmp`, as written.

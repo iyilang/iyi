@@ -2,6 +2,7 @@
 # Cases of the Share boundary (hosted cleanup_transformer.cr check_share_boundary), one program each, split at the
 # `#=== name: expectation` lines by bench/selfhost_spawn_share_exercise.sh with this section in front of each:
 #   builds                  hosted compiles the case, and so must the native compiler
+#   port refuses <words>    hosted compiles the case, which races, and the native compiler refuses it with these words
 #   refuses <words>         hosted refuses the case with a message holding <words>, and the native compiler must refuse
 #                           it with a message holding the same words
 # A case opening with `@[Unsafe(...)]` and/or `module name` lines has them above the common section, as the program's
@@ -143,7 +144,7 @@ class Svc
 end
 Svc.new.go
 
-#=== new_self_keyword: builds
+#=== new_self_keyword: port refuses captures `self : Svc`, which is not Share
 class Svc
   @items = [] of Int32
 
@@ -1090,4 +1091,118 @@ end
 @[Share(1)]
 def each_shared(&block : -> Nil) : Nil
   block.call
+end
+
+#=== new_made_initializer: port refuses reaches `ITEMS : Array(Int32)` (not Share) through `Numbered.new` → `Numbered.fresh`
+class Numbered
+  def self.fresh : Int32
+    ITEMS[0] += 1
+  end
+
+  @id : Int32 = Numbered.fresh
+end
+
+group do |g|
+  4.times { g.spawn(unit: :new) { Numbered.new; nil } }
+end
+
+#=== new_cell_written: port refuses reaches the class variable `@@n` through `Hits.bump` → `@@n`, which is written after its initializer (in `bump`)
+class Hits
+  @@n = 0
+
+  def self.bump : Nil
+    @@n += 1
+  end
+end
+
+group do |g|
+  4.times { g.spawn(unit: :new) { Hits.bump } }
+end
+
+#=== new_cell_locked: builds
+class Hits
+  LOCK = Mutex.new
+  @@n = 0
+
+  def self.bump : Nil
+    LOCK.lock { @@n += 1 }
+    nil
+  end
+end
+
+group do |g|
+  4.times { g.spawn(unit: :new) { Hits.bump } }
+end
+
+#=== new_cell_set_before: builds
+class Settings
+  @@level = 0
+
+  def self.level=(value : Int32) : Int32
+    @@level = value
+  end
+
+  def self.level : Int32
+    @@level
+  end
+end
+
+Settings.level = 3
+group do |g|
+  4.times { g.spawn(unit: :new) { Settings.level } }
+end
+
+#=== new_cell_pointer: builds
+@[Unsafe("a word tasks read by atomics alone")]
+class Halt
+  @@word = 0
+
+  def self.word : Pointer(Atomic(Int32))
+    Pointer(Atomic(Int32)).new(pointerof(@@word).address)
+  end
+end
+
+group do |g|
+  g.spawn(unit: :new) { Halt.word.value.get }
+  Halt.word.value.set(1)
+end
+
+#=== claim_other_name: port refuses nothing proves every thread may reach it safely
+SOURCE = [0]
+@[SafeReach("only read")]
+TABLE = SOURCE
+
+group do |g|
+  g.spawn { TABLE[0] }
+  SOURCE[0] = 5
+  nil
+end
+
+#=== claim_class_var_name: port refuses nothing proves every thread may reach it safely
+class Pool
+  @@rows = [1, 2]
+
+  def self.rows : Array(Int32)
+    @@rows
+  end
+end
+
+@[SafeReach("only read")]
+TABLE = Pool.rows
+
+group do |g|
+  g.spawn { TABLE[0] }
+  Pool.rows[0] = 5
+  nil
+end
+
+#=== claim_name_only_read: builds
+SOURCE = [0]
+@[SafeReach("only read")]
+TABLE = SOURCE
+SOURCE[0] = 5
+
+group do |g|
+  g.spawn { TABLE[0] }
+  nil
 end

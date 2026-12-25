@@ -3051,6 +3051,29 @@
   beside a variable `a` wrote the row's value into that variable, or was
   refused when the types differed; the block has an `a` of its own.
 
+- **A def in the self-hosted compiler may yield values of different types
+  to one block and use what each yield answers.** `a = yield 1; b = yield
+  "s"` with `{ |x| x }` was refused with "union into a non-mixed target",
+  `show(yield 1)` ran the overload of the first value alone, and what such
+  a block assigned, returned or broke with was typed once for each yield
+  (`Array(Int32) | Array(Int32 | String)`). A `return [x]` in a loop that
+  widens `x` had the same extra types.
+
+- **An `if` branch that ends in `while true` in the self-hosted
+  compiler.** What the branch gave a variable was left out of its type
+  after the `if`: `typeof(x)` said `Int32` where the shipped compiler says
+  `Int32 | String`.
+
+- **A tuple read by a range in the self-hosted compiler.** `"#{t[1..]}"`,
+  `[t[1..]]` and a `when` branch with `t[1..]` were refused as an index of
+  the wrong type, and a constant range (`R = 0..1`, `t[R]`) built a program
+  that crashed.
+
+- **Numbers beside a type parameter in the self-hosted compiler.**
+  `Pair.new(1, 2_i64)` of a `class Pair(T)` with two `T`s was refused, and
+  so was a number next to an array of a union, `f(1, [n])` for `x : T, y :
+  Array(T)`.
+
 - **The self-hosted compiler takes a tuple apart for a block kept as a
   proc.** `Iterator.of(pairs).map { |k, v| ... }` and any block given to a
   `&block : {A, B} -> C` parameter were refused with "read before assignment

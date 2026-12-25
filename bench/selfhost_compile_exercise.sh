@@ -1343,8 +1343,10 @@ free_union_virtual_port() {
 # a proc, the type parameters a local variable and a proc write, what a task's block names without reading it, a captured
 # local in a branch whose test leaves it no type, two defs written alike, the metaclass of a union as a restriction, overloads
 # that write an alias of a proc type or a free variable in a union, what a loop inside a loop
-# starts with, and a value held as a module where a generic is written.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics"
+# starts with, a value held as a module where a generic is written, a tuple read by a range in a literal or a constant, what each
+# of a def's yields and the exits of its block are typed by the others, the types a proc's assignments leave a local once all of
+# them are known, and a number that meets the type parameter an argument before it bound.
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -7395,6 +7397,62 @@ mutate_compiler_source "a constant as a type argument is the type of its value" 
   '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
   '    number = arg.is_a?(NumberLiteral) ? arg : nil' \
   -- check_port_fn typing_port number_arguments
+mutate_compiler_source "a range in a literal is a Range before the tuple it reads is asked" \
+  "$REPO/src/compiler/semantic/literal_expander.iyi" \
+  '  def transform(node : RangeLiteral) : ASTNode
+    return node if visited_apart?(node)' \
+  '  def transform(node : RangeLiteral) : ASTNode' \
+  -- check_port_fn typing_port tuple_ranges
+mutate_compiler_source "a tuple read by a constant range gives one member" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  if primitive.tuple_range
+    range_type' \
+  '  if primitive.tuple_range && node.args[0].is_a?(Call)
+    range_type' \
+  -- check_port_fn typing_port tuple_ranges
+mutate_compiler_source "a yield keeps the type its block had at that yield" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return nil if owner.nil? || !owner.widened_at.nil? || !yields_widened?(block)' \
+  '    return nil if owner.nil? || !owner.widened_at.nil? || true' \
+  -- check_port_fn typing_port yield_answers
+mutate_compiler_source "a later yield that gives the block more leaves what the block did at the first" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return true if type_of?(block.args[index]) != type' \
+  '        return false if type_of?(block.args[index]) != type' \
+  -- check_port_fn typing_port yield_answers
+mutate_compiler_source "a loop typed again keeps what its last pass returned" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      returned.truncate(0, mark) if returned.size > mark' \
+  '      nil' \
+  -- check_port_fn typing_port yield_answers
+mutate_compiler_source "a branch that ends in a loop without a break leaves the if none of its types" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        @unreachable = body_unreachable' \
+  '        @unreachable = true' \
+  -- check_port_fn typing_port loop_entries
+mutate_compiler_source "a kept block no value reaches is given an output with no type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                  return nil if @dead_depth > 0
+                end' \
+  '                end' \
+  -- check_port_fn typing_port closured_dead
+mutate_compiler_source "a captured local keeps every type an assignment had while the others were typed" \
+  "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '      given = program.type_merge(before, type) if @version >= REPLACES' \
+  '      given = program.type_merge(before, type)' \
+  -- check_port_fn typing_port captured_values
+mutate_compiler_source "a generic class binds its variable to each argument's own type" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    if signature.infer_class_vars && (generic = CallMatch.inferable_generic(ts.program, owner, defining, definition))
+      free = FreeBindings' \
+  '    if false && (generic = CallMatch.inferable_generic(ts.program, owner, defining, definition))
+      free = FreeBindings' \
+  -- check_port_fn typing_port bound_literals
+mutate_compiler_source "a number beside a list of a union has to be the whole union" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        return type if existing.full_name == type.full_name || ts.restrict(type, existing)' \
+  '        return type if existing.full_name == type.full_name' \
+  -- check_port_fn typing_port bound_literals
 mutate_compiler_source "a splat among type arguments is asked for its number" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
   '    known = arg.is_a?(Splat) || visitor.child_type(arg)' \

@@ -33,6 +33,14 @@
 
 ### Fixed
 
+- **The self-hosted compiler prints what a def's `{% puts %}` says once.** It
+  printed it again for every time the def was typed. A macro's warning about a
+  value that stands nowhere, `x.id.warning`, is told, and the warnings of a
+  file that does not parse stand before its syntax error.
+- **The self-hosted compiler's errors name calls and classes as they are
+  written.** A def called with named arguments was `double:a`, a struct under
+  `G(Int32)` stood under `G(T)`, and a macro's message that ends a line left
+  an empty one.
 - **The self-hosted compiler keeps the type of a large abstract struct's
   value in a union.** Where an `if`, a `case`, a block or a `break` gives such
   a value (over 128 bytes) or an object, a number or nil, a call on it trapped

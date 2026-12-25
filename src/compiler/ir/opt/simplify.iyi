@@ -394,6 +394,20 @@ class Simplifier
     shorter
   end
 
+  # The pointer of an address and a constant is the address's own pointer moved on: a load or a store names the constant itself,
+  # wherever it stands, and two of them tell their places apart. An address that is a sum of its own stays: the access adds the three.
+  def place_behind(inst : Inst, sum : Inst) : Value?
+    offset = int_value(sum.args[1])
+    from = sum.args[0]
+    return nil if offset.nil? || inst.type.address_space != 0 || !int_value(from).nil? || (from.is_a?(Inst) && from.as(Inst).op == Op::Add) # place-sum-stays
+    return nil unless offset.as(Int64) > -1073741824_i64 && offset.as(Int64) < 1073741824_i64
+    base = new_inst(Op::IntToPtr, inst.type, [from] of Value)
+    insert_before(inst, base)
+    place = new_inst(Op::Gep, inst.type, [base.as(Value), @builder.const_int(sum.type, offset.as(Int64))] of Value, 0_i64, GepAux.new(@mod.types.int8)) # place-offset
+    insert_before(inst, place)
+    place
+  end
+
   def insert_before(anchor : Inst, inst : Inst) : Nil
     @made = true
     list = @before[anchor]?
@@ -757,7 +771,13 @@ class Simplifier
         opposite = (inst.op == Op::BitCast && back == Op::BitCast) || (inst.op == Op::IntToPtr && back == Op::PtrToInt) || (inst.op == Op::PtrToInt && back == Op::IntToPtr)
         # An integer narrower than a pointer keeps a part of it alone.
         whole = inst.op == Op::BitCast || (from.type.int? ? from.type.bits : inst.type.bits) == @mod.layout.pointer_size(0) * 8 # cast-back-width
-        replace(inst, from.as(Inst).args[0]) if opposite && whole && from.as(Inst).args[0].type == inst.type
+        if opposite && whole && from.as(Inst).args[0].type == inst.type
+          replace(inst, from.as(Inst).args[0])
+        elsif inst.op == Op::IntToPtr && whole && back == Op::Add
+          if place = place_behind(inst, from.as(Inst))
+            replace(inst, place)
+          end
+        end
       end
     when Op::Intrinsic
       aux = inst.aux

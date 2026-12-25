@@ -345,6 +345,8 @@ fixture_check simplify overflow_neutral_keep keep
 # A checked narrowing's range check, `x < -2^(n-1) | x > 2^(n-1) - 1`, is one compare of x with its truncation and extension.
 fixture_check simplify narrow_range changed
 fixture_check simplify narrow_range_keep keep
+fixture_check simplify place_behind changed
+fixture_check simplify place_behind_keep keep
 # An unsigned compare of a value whose own instruction bounds it (a logical shift right, an and with a constant, a zero
 # extension) against a constant that settles it is that constant.
 fixture_check simplify fold_bounded changed
@@ -1461,6 +1463,16 @@ prove_mutation 'GZ1: any constant index is zero' src/compiler/ir/opt/simplify.iy
   '      return false if int_value(gep.args[k]).nil?' \
   -- mutation_check GZ1 simplify gep_nonzero_keep || fail 'GZ1 was not caught'
 mutation_result GZ1
+prove_mutation 'PB1: a sum of a base and an index loses its constant to a second one' src/compiler/ir/opt/simplify.iyi \
+  ' || (from.is_a?(Inst) && from.as(Inst).op == Op::Add) # place-sum-stays' \
+  ' # place-sum-stays' \
+  -- mutation_check PB1 simplify place_behind_keep || fail 'PB1 was not caught'
+mutation_result PB1
+prove_mutation 'PB2: a pointer is moved on the wrong way' src/compiler/ir/opt/simplify.iyi \
+  '@builder.const_int(sum.type, offset.as(Int64))]' \
+  '@builder.const_int(sum.type, 0_i64 - offset.as(Int64))]' \
+  -- mutation_check PB2 simplify place_behind || fail 'PB2 was not caught'
+mutation_result PB2
 prove_mutation 'NR1: the range check one past the upper edge is taken for the narrowing check' src/compiler/ir/opt/simplify.iyi \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range' \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) # narrow-range' \
@@ -2170,6 +2182,11 @@ prove_mutation 'EN8: the word before an object may be below zero' src/compiler/i
   '      inst.aux_int == 0_i64 ? args[0] : @builder.const_int(inst.type, 1_i64) # entry-difference' \
   -- mutation_check EN8 entry headed || fail 'EN8 was not caught'
 mutation_result EN8
+prove_mutation 'EN10: the number is written over the lower half' src/compiler/ir/opt/entry.iyi \
+  '@builder.const_int(less.type, 4_i64 - bytes)]' \
+  '@builder.const_int(less.type, 0_i64 - bytes)]' \
+  -- mutation_check EN10 entry headed || fail 'EN10 was not caught'
+mutation_result EN10
 prove_mutation 'EN9: a word is put together at the call' src/compiler/ir/opt/entry.iyi \
   '        return @left.size <= ENTRY_LEFT # entry-left' \
   '        return true # entry-left' \

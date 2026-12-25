@@ -1,0 +1,30 @@
+; iyi-ir 1
+source_filename = "place_behind_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The access adds a base, an index and a constant at once.
+define external i64 @element(i64 %table, i64 %k) {
+entry:
+  %by = shl i64 %k, 3
+  %row = add i64 %table, %by
+  %at = add i64 %row, 8
+  %p = inttoptr i64 %at to ptr
+  %v = load i64, ptr %p, align 8
+  ret i64 %v
+}
+; Further than an access reaches.
+define external i64 @far(i64 %base) {
+entry:
+  %at = add i64 %base, 1099511627776
+  %p = inttoptr i64 %at to ptr
+  %v = load i64, ptr %p, align 8
+  ret i64 %v
+}
+; Four bytes are no address here.
+define external i64 @narrow(i32 %base) {
+entry:
+  %at = add i32 %base, 8
+  %p = inttoptr i32 %at to ptr
+  %v = load i64, ptr %p, align 8
+  ret i64 %v
+}

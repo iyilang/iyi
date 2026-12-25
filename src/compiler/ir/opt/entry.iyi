@@ -1,7 +1,7 @@
 module compiler/ir/opt/entry
 
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block, CallAux, IntrinsicAux, MemAux}
+import compiler/ir/inst::{Op, Inst, Block, CallAux, GepAux, IntrinsicAux, MemAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -183,11 +183,11 @@ class EntryCall
     bytes = int_value(less.args[1]).as(Int64)
     return false if bytes < 4_i64
     at = @left.index(store).as(Int32)
-    half = new_inst(Op::Sub, less.type, [less.args[0], @builder.const_int(less.type, bytes - 4_i64)] of Value)
-    place = new_inst(Op::IntToPtr, address.type, [half] of Value)
+    whole = new_inst(Op::IntToPtr, address.type, [less.args[0]] of Value)
+    place = new_inst(Op::Gep, address.type, [whole.as(Value), @builder.const_int(less.type, 4_i64 - bytes)] of Value, 0_i64, GepAux.new(@mod.types.int8)) # entry-half-place
     written = new_inst(Op::Store, store.as(Inst).type, [@builder.const_int(@mod.types.int32, upper.as(Int64) >> 32), place] of Value, 0_i64, MemAux.plain(4))
     @left.delete_at(at)
-    [written, place, half].each do |inst|
+    [written, place, whole].each do |inst|
       inst.loc = @call.loc
       @left.insert(at, inst)
     end

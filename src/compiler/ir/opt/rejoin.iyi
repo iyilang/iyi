@@ -120,7 +120,7 @@ class Rejoin
     at = from
     while blocks < MOST_BLOCKS && at != b
       insts = @cfg.block(at).insts
-      k = insts.size - 2
+      k = insts.size - 1 # an invoke that ends a block writes as a call does
       while k >= 0 && seen < MOST_INSTRUCTIONS
         inst = insts[k]
         return inst if inst.op == Op::Load && inst.args[0] == load.args[0] && inst.type == load.type && !opaque?(inst)

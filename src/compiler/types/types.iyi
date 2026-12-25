@@ -7,7 +7,7 @@ import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibil
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
-import compiler/semantic/top_level::{NonGenericModuleType, UnionMetaclassType}
+import compiler/semantic/top_level::{MacroTypeLinks, NonGenericModuleType, UnionMetaclassType}
 
 pub class VirtualType < Type
   property base_type : Type
@@ -773,6 +773,19 @@ pub class GenericClassInstanceMetaclassType < MetaclassType
 
   def type_desc : String
     "metaclass"
+  end
+
+  def macro_ancestry : Array(Type)
+    @parents[0].macro_ancestry
+  end
+
+  def macro_methods(top_site : Bool) : Array(Def)
+    MacroTypeLinks.allocated(super)
+  end
+
+  def macro_superclass : Type?
+    above = generic_instance_type.superclass
+    above ? MacroTypeLinks.metaclass_type(above) : super
   end
 
   # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in

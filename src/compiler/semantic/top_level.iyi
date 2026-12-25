@@ -640,6 +640,11 @@ pub abstract class Type
     [] of Type
   end
 
+  # The parents whose own follow in the type's ancestors.
+  def macro_ancestry : Array(Type)
+    macro_parents
+  end
+
   # A virtual type's base type; nil for any other type.
   def macro_virtual_base : Type?
     nil
@@ -4126,6 +4131,15 @@ pub class UnionMetaclassType < MetaclassType
   def defs : Hash(String, Array(Def))
     @program.types["Union"].as(ModuleType).metaclass.defs
   end
+
+  # Hosted's have the parents of the generic's metaclass, and the `allocate` of it.
+  def macro_ancestry : Array(Type)
+    @parents[0].macro_ancestry
+  end
+
+  def macro_methods(top_site : Bool) : Array(Def)
+    MacroTypeLinks.allocated(super)
+  end
 end
 
 # Resolves written types and merges types for the semantic program. The type
@@ -4375,6 +4389,7 @@ pub class MacroTypeKeys
       # neither (hosted types.cr: VirtualType has no class?); every other answer is the devirtualized type's.
       attached.is_class = false
       attached.is_struct = false
+      attached.annotation_of = ->(other : UInt64) : Array(Annotation)? { [] of Annotation }
     end
     attached
   end
@@ -4469,7 +4484,47 @@ pub class MacroTypeLinks
       facts.methods_lookup = ->(top_site : Bool) : Array(Def) { holder.macro_methods(top_site) }
       return add(type, facts, holder)
     end
+    if generic = type.generic_base.as?(ModuleType)
+      facts.methods_lookup = ->(top_site : Bool) : Array(Def) { generic.macro_methods(top_site) }
+    end
     add(type, facts)
+  end
+
+  # *facts* of `A+`, what a class with subclasses is to a value's type: its relatives and variables are the class's, and it
+  # has no def, no annotation and no table of its own (hosted types.cr VirtualType, which leaves Type#defs and #parents nil).
+  def self.virtual(base : Type, facts : MacroTypeFacts) : Nil
+    facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) { [] of Def }
+    facts.methods_lookup = ->(top_site : Bool) : Array(Def) { [] of Def }
+    facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { add_inherited_methods(base, [] of Def, top_site) }
+    facts.all_annotations_of = -> : Array(Annotation) { [] of Annotation }
+    facts.constant_names = nil
+    facts.constant_of = nil
+    facts.metaclass_of = -> : ASTNode? { virtual_metaclass_node(base) }
+    nil
+  end
+
+  # The class of `A+` has the defs of the class above A alone, and is no class with a superclass.
+  private def self.virtual_metaclass_node(base : Type) : ASTNode?
+    found = metaclass_node(base, nil)
+    return found unless found.is_a?(TypeNode) && (facts = found.facts)
+    above = base.macro_superclass
+    above = metaclass_type(above) if above
+    facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) do
+      held = [] of Def
+      above.macro_defs_named(name, held) if above
+      held
+    end
+    facts.methods_lookup = ->(top_site : Bool) : Array(Def) { [] of Def }
+    if meta = metaclass_type(base)
+      facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { add_inherited_methods(meta, [] of Def, top_site) }
+    end
+    facts.superclass_of = -> : ASTNode? { NilLiteral.new }
+    found
+  end
+
+  # The defs of the metaclass of a generic class's instance: the port makes `allocate` for no generic.
+  def self.allocated(defs : Array(Def)) : Array(Def)
+    [Def.new("allocate", [] of Arg, Primitive.new("allocate"))] + defs
   end
 
   def self.add(type : Type, facts : MacroTypeFacts, scope : ModuleType? = nil) : MacroTypeFacts
@@ -4482,6 +4537,12 @@ pub class MacroTypeLinks
         facts.abstract = false
         base = type.program.types["Value"]
         facts.superclass_of = -> : ASTNode? { node(base, scope) }
+        facts.subclasses_of = ->(all : Bool) : Array(ASTNode)? { [] of ASTNode }
+        facts.includers_of = -> : Array(ASTNode)? { [] of ASTNode }
+        facts.methods_lookup = ->(top_site : Bool) : Array(Def) { [] of Def }
+        facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { all_methods(base, top_site) }
+        facts.all_annotations_of = -> : Array(Annotation) { [] of Annotation }
+        facts.instance_of = -> : ASTNode? { node(type, scope) }
         facts.ancestors_of = -> : Array(ASTNode)? { ([node(base, scope)] of ASTNode).concat(ancestor_nodes(base, scope) || [] of ASTNode) }
         facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) do
           found = [] of Def
@@ -4714,20 +4775,24 @@ pub class MacroTypeLinks
 
   # The defs of the type then of each ancestor, as hosted `all_methods`.
   def self.all_methods(type : Type, top_site : Bool) : Array(Def)?
-    return nil unless type.is_a?(ModuleType)
-    defs = type.as(ModuleType).macro_methods(top_site)
+    holder = type.generic_base || type
+    return nil unless holder.is_a?(ModuleType)
+    add_inherited_methods(type, holder.as(ModuleType).macro_methods(top_site), top_site)
+  end
+
+  def self.add_inherited_methods(type : Type, defs : Array(Def), top_site : Bool) : Array(Def)?
     ancestors = [] of Type
     collect_ancestors(type, ancestors)
     ancestors.each do |ancestor|
       holder = ancestor.generic_base || ancestor
       return nil unless holder.is_a?(ModuleType)
-      defs = defs + holder.as(ModuleType).macro_methods(top_site)
+      defs.concat(holder.as(ModuleType).macro_methods(top_site))
     end
     defs
   end
 
   def self.collect_ancestors(type : Type, found : Array(Type)) : Nil
-    type.macro_parents.each do |parent|
+    type.macro_ancestry.each do |parent|
       found << parent
       collect_ancestors(parent, found)
     end
@@ -4758,14 +4823,15 @@ pub class MacroTypeLinks
   end
 
   def self.metaclass_node(type : Type, scope : ModuleType?) : ASTNode?
-    # An instance of a generic class or module (`Array(Int32)`, a tuple) has its own metaclass.
-    if instance_metaclass = type.macro_instance_metaclass
-      return node(instance_metaclass, scope)
-    end
-    return nil unless type.is_a?(ModuleType)
     # A generic's metaclass holds hosted's `allocate`, which the port does not make for one.
     return nil if type.is_a?(GenericClassType)
-    node(type.as(ModuleType).metaclass, scope)
+    meta = metaclass_type(type)
+    meta ? node(meta, scope) : nil
+  end
+
+  # An instance of a generic class or module (`Array(Int32)`, a tuple) has its own metaclass.
+  def self.metaclass_type(type : Type) : Type?
+    type.macro_instance_metaclass || (type.is_a?(ModuleType) ? type.metaclass : nil)
   end
 end
 

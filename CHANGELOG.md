@@ -137,6 +137,12 @@
   setter's over its `=`. Hover, completion after a dot, signature help and
   rename find names beyond ASCII. What has no name of its own to change, an
   operator or the `red?` of an enum's member, is refused.
+- **A macro of the self-hosted compiler asks a value's type what it is.**
+  Where `T` is a class with subclasses, `T.has_method?`, `T.annotation` and
+  the values of `T.instance_vars` answered for the class alone, so `{% if
+  T.has_method?("x") %}` took the other branch than with the hosted compiler.
+  The methods, superclass and ancestors of the class of a union or of a
+  generic's instance are the hosted ones, and none is refused.
 - **Macros of the self-hosted compiler read the program's own node.**
   `@top_level` answers `methods`, `has_method?`, `constant` and its other
   questions, `type_vars` those of a named tuple, a proc, a pointer and a

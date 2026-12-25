@@ -49,12 +49,13 @@ for number, line in enumerate(lines, 1):
         if kind in ('corpus', 'branch', 'names', 'reach', 'cleanup'):
             # `gap: why` is a site the port leaves unproven (refused) where hosted gave a verdict: the NEEDS list.
             # *why* is words of the native reason, so the site is unproven for the cause the list names.
-            match = re.search(r'# hosted: (stays|parallel|own|unit|none)(?:; gap: ([^;]+))?', line)
+            # `port: stays` is a race hosted does not see: it runs the spawn in parallel, the port keeps it in its unit.
+            match = re.search(r'# hosted: (stays|parallel|own|unit|none)(?:; gap: ([^;]+))?(?:; port: (stays))?', line)
             if not match:
                 raise SystemExit(f'FAIL {source.name}:{number}: missing hosted annotation')
-            sites[number] = (match.group(1), (match.group(2) or '').strip())
+            sites[number] = (match.group(1), (match.group(2) or '').strip(), match.group(3))
         else:
-            sites[number] = ('stays', '')
+            sites[number] = ('stays', '', None)
 if not sites:
     raise SystemExit(f'FAIL {source}: no spawn sites found')
 notes = {}
@@ -72,7 +73,7 @@ for line in native_path.read_text().splitlines():
     match = re.match(r'^(.*):(\d+):(\d+)$', cols[1])
     if match and pathlib.Path(match.group(1)).name == source.name:
         verdicts.setdefault(int(match.group(2)), []).append((cols[2], cols[4]))
-for number, (expected, gap) in sites.items():
+for number, (expected, gap, alone) in sites.items():
     host = notes.get(number, [])
     native = verdicts.get(number, [])
     if expected == 'none':
@@ -95,7 +96,7 @@ for number, (expected, gap) in sites.items():
         raise SystemExit(f'FAIL {source.name}:{number}: hosted did not run in parallel: {host!r}')
     # A plain spawn hosted runs in parallel is pooled, one asking for `unit: :new` too; one hosted keeps is kept
     # as written. A verdict the port cannot reach exactly is unproven, a refusal, and only where `gap:` says so.
-    wanted = 'unproven' if gap else {'own': 'pooled', 'parallel': 'pooled', 'stays': 'as-written', 'unit': 'as-written'}.get(expected)
+    wanted = 'unproven' if gap else 'as-written' if alone else {'own': 'pooled', 'parallel': 'pooled', 'stays': 'as-written', 'unit': 'as-written'}.get(expected)
     if wanted is None:
         raise SystemExit(f'FAIL {source.name}:{number}: hosted={expected} has no native placement; mark the site with `; gap: why`')
     for placement, reason in native:
@@ -103,13 +104,13 @@ for number, (expected, gap) in sites.items():
             raise SystemExit(f'FAIL {source.name}:{number}: native {placement}, expected {wanted}: {reason}')
         if gap and gap not in reason:
             raise SystemExit(f'FAIL {source.name}:{number}: unproven for another cause than `{gap}`: {reason}')
-        if wanted == 'as-written':
+        if wanted == 'as-written' and not alone:
             without_module = [re.sub(r' \(module `[^`]+`\)', '', note) for note in host]
             if not any(reason in note for note in without_module):
                 raise SystemExit(f'FAIL {source.name}:{number}: native reason absent from hosted: {reason!r}, {host!r}')
             if kind == 'process' and 'the block captures `child : ' not in reason:
                 raise SystemExit(f'FAIL {source.name}:{number}: expected child capture: {reason}')
-    print(f'{source.name}:{number}: hosted={expected} native={wanted}' + (' (gap)' if gap else ''))
+    print(f'{source.name}:{number}: hosted={expected} native={wanted}' + (' (gap)' if gap else ' (the port alone)' if alone else ''))
 PY
 }
 
@@ -256,7 +257,7 @@ PY
 prove_mutation 'constants the block names go unasked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    walk.constants.each do |constant|' '    ([] of SpawnConstant).each do |constant|' -- check_site_mutation named_constant pooled m-const || exit 1
 prove_mutation 'a class variable written after its initializer reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      if where = written(cvar)' '      if where = (false ? written(cvar) : nil)' -- check_site_mutation class_var_written pooled m-cvar || exit 1
+  '      if where = @reach.written(cvar.object_id)' '      if where = (false ? @reach.written(cvar.object_id) : nil)' -- check_site_mutation class_var_written pooled m-cvar || exit 1
 prove_mutation 'a receiverless call of a self method captures nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    capture_self if receiverless_self?(node)' '    nil' -- check_site_mutation receiverless_self pooled m-self || exit 1
 prove_mutation "a macro of the type does not answer the program's own call of its name" "$REPO/src/compiler/semantic/share.iyi" \
@@ -284,7 +285,7 @@ prove_mutation 'a claim is dropped by a call a macro expanded' "$REPO/src/compil
   '    return if node.is_a?(Call) && node.as(Call).expanded' '    nil' -- check_site_mutation claim_macro_call as-written m-claim-expanded || exit 1
 prove_mutation 'a claim is dropped by macro code' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(MacroExpression) || node.is_a?(MacroIf) || node.is_a?(MacroFor)' '    nil' -- check_site_mutation claim_macro_if as-written m-claim-macro || exit 1
-prove_mutation 'a class variable written in a class body reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+prove_mutation 'a class variable written in a class body reads as unwritten' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '        found[write.var.object_id] = "at line #{write.line}" unless found.has_key?(write.var.object_id)' '        nil' -- check_site_mutation class_body_write pooled m-root || exit 1
 prove_mutation 'a splat handing on a proc is read as no hand' "$REPO/src/compiler/semantic/share_reach.iyi" \
   "          unsure(\"a splat at #{arg.location} hands on a proc, which hosted's cleaned call matches to a parameter\") if type.to_s.includes?(\"Proc(\")" \
@@ -301,7 +302,7 @@ prove_mutation 'a class variable an is_a? folds away is a kept name' "$REPO/src/
 # No site of the corpora does since macros have TypeNode#methods, so no broken copy shows here.
 prove_mutation 'a virtual type is its base alone' "$REPO/src/compiler/semantic/share.iyi" \
   '      TypeQueries.all_subclasses(base).each do |subclass|' '      ([] of Type).each do |subclass|' -- check_site_mutation virtual_self pooled m-virtual || exit 1
-prove_mutation 'a class variable written in a proc literal reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+prove_mutation 'a class variable written in a proc literal reads as unwritten' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '    @in_proc += 1
     node.def.body.accept(self)' '    @in_proc += 1' -- check_site_mutation class_var_proc_write pooled m-cvar-proc || exit 1
 prove_mutation 'an is_a? its operand always passes is left to the value' "$REPO/src/compiler/types/indirection.iyi" \
@@ -400,13 +401,12 @@ prove_mutation 'what a typeof names is not met in a block that closes over anoth
   '      node.as(TypeOf).expressions.each { |exp| walk(exp) }' '      nil' -- check_site_mutation typeof_beside pooled m-typeof-beside "$cleanup" || exit 1
 prove_mutation "a tuple literal's elements are not walked" "$SP" \
   '      elements = node.as(TupleLiteral).elements' '      elements = [] of ASTNode' -- check_site_mutation tuple_capture pooled m-tuple "$cleanup" || exit 1
-prove_mutation 'the keyword self written in a plain spawn block captures self' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '    return if node.name == "self"
-    return unless @proc_frame.closure' '    if node.name == "self"
-      capture_self
-      return
-    end
-    return unless @proc_frame.closure' -- check_site_mutation self_keyword as-written m-self-kw "$cleanup" || exit 1
+prove_mutation 'the keyword self written in a plain spawn block captures nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      capture_self if @typeof_depth == 0' '      nil' -- check_site_mutation self_keyword pooled m-self-kw "$cleanup" || exit 1
+prove_mutation "what an object's instance variables start with reaches nothing" "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '      made(node) if body.is_a?(Primitive) && body.as(Primitive).name == "allocate"' '      nil' -- check_site_mutation made_initializer pooled m-made || exit 1
+prove_mutation 'a class variable of a Share type is no cell' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    return nil if named.constant || named.claim || written(named.key).nil?' '    return nil if named.constant || true' -- check_site_mutation written_cell pooled m-cell || exit 1
 prove_mutation 'a generic type written in the block is not known' "$SP" \
   '    elsif node.is_a?(Generic)' '    elsif false && node.is_a?(Generic)' -- check_site_mutation generic_path 'unproven:Generic' m-generic "$cleanup" || exit 1
 
@@ -560,6 +560,9 @@ tag = 'native-' + os.path.basename(compiler).replace('.exe', '')
 hosted = [iyi] if os.name != 'nt' or iyi.lower().endswith(('.exe', '.bat', '.cmd')) else [os.environ['IYI_GATE_BASH'], iyi]
 def words_of(expect):
     return expect[len('refuses '):] if expect.startswith('refuses ') else None
+# `port refuses <words>`: a race hosted does not see, and builds.
+def port_words_of(expect):
+    return expect[len('port refuses '):] if expect.startswith('port refuses ') else None
 def run(case):
     name, expect, body = case
     path = os.path.join(work, name + '.iyi')
@@ -581,14 +584,16 @@ def run(case):
     n = subprocess.run([compiler, path, '-o', os.path.join(work, name + '.' + tag), '--pipeline', 'typed', '--prelude'], capture_output=True, text=True, cwd=work, timeout=900)
     ntext = n.stdout + n.stderr
     words = words_of(expect)
+    alone = port_words_of(expect)
     if words is None:
         hosted_ok = hrc == '0'
-        native_ok = n.returncode == 0
+        native_ok = n.returncode == 0 if alone is None else n.returncode != 0 and alone in ntext
     else:
         hosted_ok = hrc != '0' and words in htext
         native_ok = n.returncode != 0 and words in ntext
     return name, hosted_ok, native_ok, hrc, htext, n.returncode, ntext
 selected = [case for case in cases if not only or case[0] in only]
+expects = {name: expect for name, expect, _ in cases}
 invalid = failed = False
 with concurrent.futures.ThreadPoolExecutor(int(os.environ.get('BOUNDARY_PAR', '4'))) as pool:
     for name, hosted_ok, native_ok, hrc, htext, nrc, ntext in pool.map(run, selected):
@@ -599,7 +604,7 @@ with concurrent.futures.ThreadPoolExecutor(int(os.environ.get('BOUNDARY_PAR', '4
             print(f'FAIL {name}: native rc {nrc}: ' + re.sub(r'\s+', ' ', ntext)[:300])
             failed = True
         else:
-            print(f'{name}: hosted and native agree')
+            print(f'{name}: ' + ('the port alone refuses it' if port_words_of(expects[name]) else 'hosted and native agree'))
 print(f'{len(selected)} cases')
 sys.exit(2 if invalid else 1 if failed else 0)
 PY
@@ -669,14 +674,16 @@ prove_mutation 'a block parameter the def assigns is still its own block' "$REPO
   definition.body.accept(assigned)
   !assigned.names.includes?(name)' '  kept || crossed' -- \
   check_boundary_mutation m-trusted sdef_block_reassigned || exit 1
-prove_mutation 'the keyword self written in a block captures self' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '    return if node.name == "self"
-    return unless @proc_frame.closure' '    if node.name == "self"
-      capture_self
-      return
-    end
-    return unless @proc_frame.closure' -- \
-  check_boundary_mutation m-self-keyword new_self_keyword plain_self_keyword || exit 1
+prove_mutation 'the keyword self written in a block captures nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      capture_self if @typeof_depth == 0' '      nil' -- \
+  check_boundary_mutation m-self-keyword new_self_keyword || exit 1
+prove_mutation 'a constant that is another constant is a state of its own' "$REPO/src/compiler/semantic/reach_proof.iyi" \
+  '    join_other_names
+    walk' '    walk' -- \
+  check_boundary_mutation m-other-names claim_other_name claim_class_var_name || exit 1
+prove_mutation 'a cell only a pointer writes is raced on' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '      @written_cells << write unless write.by_pointer || ' '      @written_cells << write unless ' -- \
+  check_boundary_mutation m-pointer-cell new_cell_pointer || exit 1
 prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        if why = assigned_once_reason(walk, capture, proc_def, start, boundary)' '        if why = (false ? assigned_once_reason(walk, capture, proc_def, start, boundary) : nil)' -- \
   check_boundary_mutation m-assigned new_assigned_after new_assigned_inside new_in_loop thread_assigned_after thread_assigned_inside sdef_assigned_inside || exit 1

@@ -94,6 +94,10 @@ def beside(x : Named(T) | U) forall T, U
   "#{T} #{U} #{shown(x)}"
 end
 
+def named_or_nil(x : Named(T)?) forall T
+  "#{T} #{shown(x)}"
+end
+
 def first_list(x : Array(Int32) | Array(T)) forall T
   "#{T} #{shown(x)}"
 end
@@ -178,6 +182,7 @@ holder = Holder(Int32).new(1)
 puts holder.put([1, "s"][0]), holder.list([[1], "s"][0]), holder.same([holder, "s"][0])
 puts class_of([Int32, "s"][0]), result([->(x : Int32) { 'c' }, "s"][0])
 puts beside([Beagle.new, Tabby.new][0])
+puts named_or_nil(Tabby.new)
 puts first_list([1]), first_list([[1], ["s"]][0])
 puts unbound(nil), unbound([1]), unbound(1)
 puts aliased([1]), aliased({1 => 'c'}), aliased({a: 1}), aliased(1)

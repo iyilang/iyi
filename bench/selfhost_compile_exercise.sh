@@ -5974,13 +5974,7 @@ mutate_compiler_source "a call with an operand that is itself a raise names that
   '  if untyped_operand(low, values).nil? && values.any?' \
   '  if false && values.any?' \
   -- check_port_fn untyped_reached_port
-# The free variable an earlier alternative of the union bound stays bound to it.
-mutate_compiler_source "Array(T) | T given an array takes nothing" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      next if bare_name && bound.has_key?(bare_name)' \
-  '      nil' \
-  -- check_port_fn union_free_var_port
-# A bare variable takes the argument though a later alternative binds otherwise.
+# An argument one alternative takes needs no other: `T | Array(T)`, `Array(T) | T`.
 mutate_compiler_source "T | Array(T) given an array takes nothing" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    taken || !conflict' \
@@ -7871,6 +7865,11 @@ mutate_compiler_source "the variables of a call are bound again from the types i
   "$REPO/src/compiler/semantic/match.iyi" \
   '          narrowed = true if answered.as(Type) != arg_type' \
   '          nil' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "an alternative written as a generic binds from an instance of it alone" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        if FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)' \
+  '        if arg_type.is_a?(GenericInstanceType) && FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)' \
   -- check_port_fn typing_port rare_restrictions
 mutate_compiler_source "an operator of a lib's typedef has no code" \
   "$REPO/src/compiler/lower/primitives.iyi" \

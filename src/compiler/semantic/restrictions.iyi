@@ -1574,9 +1574,6 @@ pub class FreeBindings
         taken = true if FreeBindings.writes?(alternative, arg_type, ts, scope)
         next
       end
-      bare_name = FreeBindings.bare_free_name(alternative, free)
-      # An earlier alternative bound it (`Array(T) | T` given `[1]`): the argument needs no other.
-      next if bare_name && bound.has_key?(bare_name)
       if alternative.is_a?(Generic) && ArgRestriction.written_union?(alternative).nil?
         # By the same walk as a single argument (`Named(T)?` takes T from a Kid that includes Named(Int32)).
         if FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)

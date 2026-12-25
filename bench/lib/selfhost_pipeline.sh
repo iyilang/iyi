@@ -6705,10 +6705,6 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      restricted = ArgRestriction.restrict_generic_or_parents(ts, scope, node, parent, owner, free, bound, self_type)' \
     '      restricted = ArgRestriction.restrict_argument(ts, scope, node.as(ASTNode), parent, owner, free, bound, self_type)' \
     -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
-  prove_mutation "a union restriction's generic alternative binds only from an instance of it" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '        if FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)' \
-    '        if arg_type.is_a?(GenericInstanceType) && FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)' \
-    -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
   # A metaclass id under a virtual metaclass member of a mixed union keeps its own id (hosted store_value).
   prove_mutation "a metaclass under a virtual metaclass member is not stored into a mixed union" "$REPO/src/compiler/lower/cast.iyi" \
     '  TypeQueries.instance_type(value_type).implements?(member.as(VirtualMetaclassType).instance_type.base_type)' \

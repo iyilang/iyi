@@ -1617,9 +1617,10 @@
   argument types, until a definition is added; a node holds its type and a
   call its target; a def is compared once with each overload of its name. The
   files a program names are parsed side by side before the loader reads them,
-  a long one in pieces. `bench/selfhost_parse_ahead_exercise.sh` compares every tree of
-  the prelude and the standard library with a whole parse's, and catches
-  seven broken copies.
+  a long one in pieces; the members of a long type and what an inline macro of
+  the top level writes, the prelude's heap among them, are pieces too.
+  `bench/selfhost_parse_ahead_exercise.sh` compares every tree of the prelude and
+  the standard library with a whole parse's, and catches fifteen broken copies.
 
 - **The self-hosted compiler makes native code while it lowers the program**
   (train 22). A build with no optimizer pass no longer waits for the last

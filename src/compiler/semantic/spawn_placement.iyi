@@ -131,30 +131,10 @@ def call_target(visitor : MainVisitor, call : Call) : Def?
   nil
 end
 
-def literal_truthiness(node : ASTNode) : Int32
-  if node.is_a?(BoolLiteral)
-    return node.as(BoolLiteral).value ? 1 : -1
-  elsif node.is_a?(NilLiteral) || node.is_a?(Nop)
-    return -1
-  elsif node.is_a?(Not)
-    return 0 - literal_truthiness(node.as(Not).exp)
-  end
-  0
-end
-
-# Hosted cleanup and native lowering both discard the then arm when the
-# condition's value is exactly Nil. Assignment conditions take their value's
-# truthiness, not the assignment node's type.
+# The branch hosted cleanup leaves out of an `if` on this condition: 1 takes the then arm, -1 the else, 0 keeps both.
 def static_truthiness(visitor : MainVisitor, node : ASTNode) : Int32
-  literal = literal_truthiness(node)
-  return literal unless literal == 0
-  if node.is_a?(Assign)
-    return static_truthiness(visitor, node.as(Assign).value)
-  end
-  if type = visitor.type_of?(node)
-    return -1 if type.is_a?(NilType)
-  end
-  0
+  status = cleanup_status(visitor, node)
+  status == 2 ? 0 : status
 end
 
 # Whether the typed program decides a type test as hosted cleanup does (transform_is_a_or_responds_to,
@@ -1882,7 +1862,7 @@ class SpawnWitnessWalk
     end
   end
 
-  def walk_call(node : Call) : Nil
+  def walk_call(node : Call, macro_call : Bool = false) : Nil
     unless @visitor.type_of?(node)
       untyped("untyped Call `#{node.name}` at #{node.location}")
       return unless @untransformed
@@ -1948,7 +1928,7 @@ class SpawnWitnessWalk
     targets = @visitor.dispatch_targets?(node)
     return unless @untransformed || @visitor.target_def?(node) || (targets && !targets.empty?) || @visitor.lib_call_target?(node)
     if block = node.block
-      walk_block(block, !operands_untyped)
+      walk_block(block, !operands_untyped && !macro_call)
     end
   end
 
@@ -1963,10 +1943,11 @@ class SpawnWitnessWalk
     end
     if node.is_a?(Call)
       if expanded = node.as(Call).expanded
-        unless @untransformed
-          walk(expanded)
+        # In a branch left as written a macro's call is met as the call it was, its arguments and block untyped.
+        if @untransformed
+          walk_call(node.as(Call), true)
         else
-          unavailable("conditionally retained call expansion")
+          walk(expanded)
         end
         return
       end
@@ -1994,30 +1975,21 @@ class SpawnWitnessWalk
         return
       end
       unless no_return?(branch.cond)
-        truth = literal_truthiness(branch.cond)
-        if truth == 1
+        status = cleanup_status(@visitor, branch.cond)
+        if status == 0
+          # Hosted cleanup folds no branch here: both are transformed, their expansions in place.
           walk(branch.then)
-          unavailable("literal-dead If branch") unless branch.else.is_a?(Nop)
-        elsif truth == -1
           walk(branch.else)
-          unavailable("literal-dead If branch") unless branch.then.is_a?(Nop)
+        elsif status == 1
+          walk(branch.then)
+          walk_untransformed(branch.else)
+        elsif status == -1
+          walk_untransformed(branch.then)
+          walk(branch.else)
         else
-          status = cleanup_status(@visitor, branch.cond)
-          if status == 0
-            # Hosted cleanup folds no branch here: both are transformed, their expansions in place.
-            walk(branch.then)
-            walk(branch.else)
-          elsif status == 1
-            walk(branch.then)
-            walk_untransformed(branch.else)
-          elsif status == -1
-            walk_untransformed(branch.then)
-            walk(branch.else)
-          else
-            # A condition whose fold this port cannot answer (a `responds_to?`, an untyped `is_a?`): which branch
-            # hosted keeps as written is not known.
-            unavailable("an If condition hosted cleanup may fold")
-          end
+          # A condition whose fold this port cannot answer (an `is_a?` or `responds_to?` of an untyped operand): which branch
+          # hosted keeps as written is not known.
+          unavailable("an If condition hosted cleanup may fold")
         end
       end
     elsif node.is_a?(While)
@@ -2143,7 +2115,8 @@ class SpawnWitnessWalk
         break if no_return?(entry.value)
       end
     elsif node.is_a?(ClassVar)
-      note_class_var(node.as(ClassVar))
+      # One nobody typed, a macro's argument, names no variable hosted looks up.
+      note_class_var(node.as(ClassVar)) if !@untransformed || @visitor.type_of?(node)
     elsif node.is_a?(IsA)
       # Hosted transform(IsA) (cleanup_transformer.cr:2547-2596) folds a test it can answer to a literal, and drops a
       # variable operand with it; one in a branch it left untransformed stays as written.

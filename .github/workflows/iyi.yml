@@ -105,7 +105,7 @@ on:
       # Seconds a self-host gate may take (bench/selfhost_gates.sh): a number for every gate, or `gate=seconds,gate=seconds`
       # for those gates; empty: each gate's own limit.
       gate_limit:
-        description: "Seconds a self-host gate may take: N, or gate=N,gate=N; empty: twice its weight, no more than the job has left"
+        description: "Seconds a self-host gate may take: N, or gate=N,gate=N; empty: three times its weight, no more than the job has left"
         type: string
         default: ""
   schedule:
@@ -6527,8 +6527,10 @@ jobs:
     # nine gates left (job 152448546150 of run 49474354729). Seven gates took
     # 107 minutes, the pipeline gate 4,803 s where
     # bench/selfhost_gates.weights had 2,427 for a median runner. The limit is
-    # 180; the comment above the Linux job has the measurements.
-    timeout-minutes: 180
+    # 240, as on Windows: these jobs run one gate at a time while the shards
+    # are dealt for two, and by the seconds of run 51672095643 the longest
+    # shard needs 150 minutes on the Mac; it was 180.
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:

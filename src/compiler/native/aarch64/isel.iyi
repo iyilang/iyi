@@ -3119,30 +3119,31 @@ class Isel
       j = 0
       while j < locs.size
         loc = locs[j]
+        v = vals[j] # the value's own registers stay as they are: it may be read again where this block does not lead
         if cc_aux && k < cc_aux.param_attrs.size && loc.leaf_type.int?
           if cc_aux.param_attrs[k].any? { |attr| attr.name == "zeroext" }
-            vals[j] = zext(vals[j], loc.leaf_type)
+            v = zext(v, loc.leaf_type)
           elsif cc_aux.param_attrs[k].any? { |attr| attr.name == "signext" }
-            vals[j] = signed_value(vals[j], loc.leaf_type)
+            v = signed_value(v, loc.leaf_type)
           end
         end
         if loc.kind == 0
           m = mop(MOp::Mov)
           m.defs << pop(loc.reg)
-          m.uses << vop(vals[j])
+          m.uses << vop(v)
           emit(m)
         elsif loc.kind == 1
           m = mop(MOp::FMov)
           m.fp = true
           m.defs << pop(loc.reg)
-          m.uses << vop(vals[j])
+          m.uses << vop(v)
           emit(m)
         else
           m = mop(MOp::StrOutgoing)
           m.size = loc.fp ? loc.bits : 64
           m.fp = loc.fp
           m.imm = loc.offset
-          m.uses << vop(vals[j])
+          m.uses << vop(v)
           emit(m)
         end
         j = j + 1

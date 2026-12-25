@@ -3039,6 +3039,10 @@
   waits longer than that for its pages. The collector looks every ten
   seconds now and says a mark that did nothing since the last look.
 
+- **A Bool passed to a C function on arm64 macOS keeps its value.** In a
+  program of the self-hosted compiler, one passed in a branch and read
+  again after it was read from a register that only the branch had written.
+
 - **The self-hosted compiler places what a generated `new` does where the
   `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
   needs `@[Unsafe]` was refused at the parameter, a generic made over a

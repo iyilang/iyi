@@ -212,7 +212,7 @@ record_executable() {
 
 # Emit the complete corpus before any runtime-only branch.
 echo "== 3. emit every Darwin-target fixture"
-for base in narrow_signext narrow_argext narrow_asm narrow_cmpxchg narrow_switch narrow_call narrow_i1 narrow_param; do
+for base in narrow_signext narrow_argext narrow_argreuse narrow_asm narrow_cmpxchg narrow_switch narrow_call narrow_i1 narrow_param; do
   [ -f "$FIX/$base.ir" ] && [ -f "$FIX/$base.iyi" ] || fail "$base: required fixture pair is missing"
 done
 fixture_total=0
@@ -1017,6 +1017,7 @@ check_narrow_i1() { check_fixture "$1" narrow_i1; }
 check_narrow_param() { check_fixture "$1" narrow_param; }
 check_narrow_asm() { check_fixture "$1" narrow_asm; }
 check_narrow_argext() { check_fixture "$1" narrow_argext; }
+check_narrow_argreuse() { check_fixture "$1" narrow_argreuse; }
 check_narrow_signext() { check_fixture "$1" narrow_signext; }
 # Use the shared mutation helper while refusing compiler or detector setup failures.
 check_shared_codegen_mutant() {
@@ -1077,14 +1078,19 @@ prove_shared_codegen_mutation "frame: round stack size to 8 instead of 16 bytes"
   check_frame_alignment
 prove_mutation "call: do not sign-extend an attributed i1 argument" \
   src/compiler/native/aarch64/isel.iyi \
-  '            vals[j] = signed_value(vals[j], loc.leaf_type)' \
-  '            vals[j] = signed_value(vals[j], loc.leaf_type) if false' \
+  '            v = signed_value(v, loc.leaf_type)' \
+  '            v = signed_value(v, loc.leaf_type) if false' \
   check_narrow_signext
 prove_mutation "call: do not zero-extend an attributed narrow argument" \
   src/compiler/native/aarch64/isel.iyi \
-  '            vals[j] = zext(vals[j], loc.leaf_type)' \
-  '            vals[j] = zext(vals[j], loc.leaf_type) if false' \
+  '            v = zext(v, loc.leaf_type)' \
+  '            v = zext(v, loc.leaf_type) if false' \
   check_narrow_argext
+prove_mutation "call: an argument widened for one call stays widened where that call is not on the way" \
+  src/compiler/native/aarch64/isel.iyi \
+  '            v = zext(v, loc.leaf_type)' \
+  $'            v = zext(v, loc.leaf_type)\n            vals[j] = v' \
+  check_narrow_argreuse
 prove_mutation "asm: leave a narrow result uncanonicalised" \
   src/compiler/native/aarch64/isel.iyi \
   '      out_regs[k] = canon(out_regs[k], out_types[k])' \
@@ -1295,15 +1301,15 @@ else
   fail "the proof helper accepted a mutation that changes nothing"
 fi
 if [ "$HOST_ID" = darwin-arm64 ]; then
-  expected_checked=41
+  expected_checked=42
   expected_limited=0
 else
   expected_checked=14
-  expected_limited=27
+  expected_limited=28
 fi
 printf 'mutations: %s total, %s checked, %s caught, %s host-limited\n' \
   "$mutation_total" "$mutation_checked" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 41 ] || fail "the mutation inventory is not 41"
+[ "$mutation_total" -eq 42 ] || fail "the mutation inventory is not 42"
 [ "$mutation_checked" -eq "$expected_checked" ] || fail "the expected mutations were not all checked"
 [ "$mutation_caught" -eq "$expected_checked" ] || fail "not every checked mutation was caught"
 [ "$mutation_limited" -eq "$expected_limited" ] || fail "the host-limited mutation inventory is incomplete"

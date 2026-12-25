@@ -29,6 +29,7 @@ src/compiler/command/diagnostic.iyi declarations
 src/compiler/command/doc.iyi verify
 src/compiler/command/doctor.iyi verify
 src/compiler/command/driver.iyi verify
+src/compiler/command/endings.iyi verify
 src/compiler/command/environment.iyi verify
 src/compiler/command/execute.iyi verify
 src/compiler/command/fix.iyi verify

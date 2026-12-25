@@ -45,6 +45,10 @@
 - **The self-hosted compiler gives the value of a branch beside a loop.**
   `x = if c; while ..; end; else make(7); end` read a random number where
   `make` returns a struct, a tuple or a union of them.
+- **A struct of more than 128 bytes given back to its variable keeps its
+  value with `--release` in the self-hosted compiler.** `row = ready? ? row :
+  row` or `row = row || other` read zeros where the def had another large
+  value: the optimizer put both in one place on the stack.
 - **The self-hosted compiler reads a member of the call that ran.**
   `shape.pair[0]`, a tuple or a named tuple read straight off a call that
   subclasses or overloads answer, was read from the last one's result,

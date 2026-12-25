@@ -143,7 +143,8 @@ import sys
 work, *files = sys.argv[1:]
 for k, name in enumerate(files):
     with open(name, encoding='utf-8', newline='') as text:
-        lines = text.read().split('\n')
+        # No file but the runtime's own may call a def `group`.
+        lines = text.read().replace('def group', 'def grouped').split('\n')
     with open(f'{work}/site{k}.iyi', 'w', encoding='utf-8', newline='\n') as out:
         out.write('\n'.join('  ' + line if line else line for line in lines))
 PY

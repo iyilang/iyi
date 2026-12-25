@@ -112,15 +112,17 @@ pub class AheadFile
         runs << AheadPiece.new(self, run, last, run_line, nil, last_line) if run >= 0 && last - run >= RUN
         in_type = false
       end
+      # An `end`, which begins nothing.
+      closing = stop - at == 3 && first == 101_u8 && bytes[at + 1] == 110_u8 && bytes[at + 2] == 100_u8
       # A statement may start at a `#`, an `@` or a word.
-      if at - start == margin && ended && depth == 0 && start - piece >= PIECE && !whole && (first == 35_u8 || first == 64_u8 || (first >= 97_u8 && first <= 122_u8))
+      if at - start == margin && ended && !closing && depth == 0 && start - piece >= PIECE && !whole && (first == 35_u8 || first == 64_u8 || (first >= 97_u8 && first <= 122_u8))
         @pieces << AheadPiece.new(self, piece, start, piece_line, runs)
         runs = [] of AheadPiece
         piece = start
         piece_line = line
       end
       if in_type
-        if at - start == margin + 2 && member_ended && depth == 0 && (first == 35_u8 || first == 64_u8 || (first >= 97_u8 && first <= 122_u8))
+        if at - start == margin + 2 && member_ended && !closing && depth == 0 && (first == 35_u8 || first == 64_u8 || (first >= 97_u8 && first <= 122_u8))
           if run < 0
             if start - opened >= RUN
               run = start
@@ -134,15 +136,15 @@ pub class AheadFile
           last = start
           last_line = line
         end
-        member_ended = at == stop || (at - start == margin + 2 && stop - at == 3 && first == 101_u8 && bytes[at + 1] == 110_u8 && bytes[at + 2] == 100_u8)
-      elsif at - start == margin && depth == 0 && !whole && opens_type?(bytes + at, stop - at)
+        member_ended = at == stop || (at - start == margin + 2 && closing)
+      elsif at - start == margin && depth == 0 && !whole && opens_type?(bytes + at, size - at)
         in_type = true
         run = -1
         opened = start
         member_ended = false
       end
       # A blank line, or an `end` at the margin.
-      ended = at == stop || (at - start == margin && stop - at == 3 && first == 101_u8 && bytes[at + 1] == 110_u8 && bytes[at + 2] == 100_u8)
+      ended = at == stop || (at - start == margin && closing)
       # `{%`, `req`, and an `i` or a `p` at the margin.
       if first == 123_u8 && stop - at > 5 && bytes[at + 1] == 37_u8
         written = text[at, stop - at]
@@ -160,9 +162,10 @@ pub class AheadFile
     nil
   end
 
-  # Whether a line is `class `, `struct ` or `module ` and a name, or one of these after `pub `: a type whose body follows.
-  private def opens_type?(at : Pointer(UInt8), count : Int32) : Bool
-    return false unless count > 12
+  # Whether a line, with *left* bytes of the text from it on, is `class `, `struct ` or `module ` and a name, or one of these
+  # after `pub `: a type whose body follows.
+  private def opens_type?(at : Pointer(UInt8), left : Int32) : Bool
+    return false unless left > 12
     # The bytes of "pub ", then of "class ", "struct " and "module ", little end first.
     at = at + 4 if at.as(Pointer(UInt32)).value == 0x20627570_u32
     word = at.as(Pointer(UInt64)).value

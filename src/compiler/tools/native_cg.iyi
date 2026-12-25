@@ -16,6 +16,7 @@ import compiler/native/mir::{MFunction}
 
 import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/module::{Module}
+import compiler/collector_growth::{adapt_collector_growth, note_lowered_heap}
 import compiler/ir/function::{Function}
 import compiler/platform/target::{Target}
 import compiler/native/driver::{compile_module, function_mir, macho_bytes, dump_mfunction, symbol_table}
@@ -701,6 +702,9 @@ module NativeCg
     command = args[0]
     if command == "obj"
       mod = load(args[1])
+      # The module is most of the heap from here on. One of the compiler's own size is held to what `iyi build` may take for it.
+      note_lowered_heap
+      adapt_collector_growth
       darwin = mod.target.darwin?
       result = compile_module(mod, darwin)
       if result.is_a?(String)

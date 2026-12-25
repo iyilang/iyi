@@ -179,7 +179,7 @@ class RuleFunction(code.Function):
         slot = self.slot(kind)
         n = code.bits(kind) // 8
         old = self.make(f"load {kind}, ptr {slot}, align {n}")
-        self.emit(f"store {kind} {self.make(f'{rng.choice(['add', 'xor'])} {kind} {self.make(f'mul {kind} {old}, 5')}, {v}')}, ptr {slot}, align {n}")
+        self.emit(f"""store {kind} {self.make(f"{rng.choice(['add', 'xor'])} {kind} {self.make(f'mul {kind} {old}, 5')}, {v}")}, ptr {slot}, align {n}""")
 
     def branch(self, cond, yes, no):
         if self.rng.random() < .15 and cond[0] == "%":
@@ -341,7 +341,7 @@ class RuleFunction(code.Function):
         self.jump(head)
         self.start(head)
         self.emit(f"{i} = phi {kind} [ 0, label %{before} ], [ {i2}, label %{copy} ]")
-        self.emit(f"br i1 {self.make(f'icmp {rng.choice(['slt', 'ult', 'ult'])} {kind} {i}, {bound}')}, label %{inner if checked else copy}, label %{end}")
+        self.emit(f"""br i1 {self.make(f"icmp {rng.choice(['slt', 'ult', 'ult'])} {kind} {i}, {bound}")}, label %{inner if checked else copy}, label %{end}""")
         if checked:
             self.start(inner)
             self.emit(f"br i1 {self.make(f'icmp ugt {kind} {i}, {limit}')}, label %{bad}, label %{copy}")
@@ -349,7 +349,7 @@ class RuleFunction(code.Function):
         wide = self.make(f"{rng.choice(['sext', 'zext'])} i32 {i} to i64") if n == 32 else i
         to = self.make(f"getelementptr inbounds i{element}, ptr {there}, i64 {wide}")
         if rng.random() < .7:
-            self.emit(f"store i{element} {self.make(f'load i{element}, ptr {self.make(f'getelementptr inbounds i{element}, ptr {here}, i64 {wide}')}, align 1')}, ptr {to}, align 1")
+            self.emit(f"""store i{element} {self.make(f"load i{element}, ptr {self.make(f'getelementptr inbounds i{element}, ptr {here}, i64 {wide}')}, align 1")}, ptr {to}, align 1""")
         else:
             self.emit(f"store i{element} {rng.choice(['0', '-1', '7'])}, ptr {to}, align 1")
         self.emit(f"{i2} = add {kind} {i}, 1")
@@ -813,7 +813,7 @@ class RuleFunction(code.Function):
             x = self.value(f"i{w}")
             k = str(rng.randrange(w)) if rng.random() < .5 else self.make(f"and i{w} {self.value(f'i{w}', 0)}, {rng.choice([w - 1, w - 1, w - 1, w // 2 - 1, 3])}")
             if rng.random() < .5:
-                v = self.make(f"and i{w} {self.make(f'{rng.choice(['lshr', 'ashr'])} i{w} {x}, {k}')}, 1")
+                v = self.make(f"""and i{w} {self.make(f"{rng.choice(['lshr', 'ashr'])} i{w} {x}, {k}")}, 1""")
             else:
                 v = self.make(f"and i{w} {x}, {self.make(f'shl i{w} 1, {k}')}")
             test = self.make(f"icmp {rng.choice(['eq', 'ne'])} i{w} {v}, {rng.choice(['0', '0', '1'])}")
@@ -1032,7 +1032,7 @@ class RuleFunction(code.Function):
         size = self.make(f"load i32, ptr {field(0)}, align 4") if by_size else many
         if rng.random() < .1:
             self.assign()
-        self.emit(f"br i1 {self.make(f'icmp {rng.choice(['slt', 'slt', 'ult', 'ne'] if begin == 0 else ['slt'])} i32 {i}, {size}')}, label %{inner}, label %{leave}")
+        self.emit(f"""br i1 {self.make(f"icmp {rng.choice(['slt', 'slt', 'ult', 'ne'] if begin == 0 else ['slt'])} i32 {i}, {size}")}, label %{inner}, label %{leave}""")
         self.start(inner)
         wide = self.make(f"sext i32 {i} to i64")
         sum64 = self.make(f"sext i32 {total} to i64")
@@ -1273,7 +1273,7 @@ class RuleFunction(code.Function):
         self.emit(f"{i} = phi i32 [ 0, label %{before} ], [ {i2}, label %{latch} ]")
         self.emit(f"{v} = phi i64 [ 7, label %{before} ], [ {v2}, label %{latch} ]")
         self.emit(f"{t} = phi {kind} [ {'true' if kind == 'i1' else rng.choice(['1', '0', '85'])}, label %{before} ], [ {t2}, label %{latch} ]")
-        self.emit(f"br i1 {self.make(f'icmp ne {kind} {t}, {"false" if kind == "i1" else "0"}')}, label %{inner}, label %{end}")
+        self.emit(f"""br i1 {self.make(f"icmp ne {kind} {t}, {'false' if kind == 'i1' else '0'}")}, label %{inner}, label %{end}""")
         self.start(inner)
         made = self.make(f"add i64 {self.make(f'mul i64 {v}, 5')}, {self.integer(64, 0)}")
         if rng.random() < .3:
@@ -1378,7 +1378,9 @@ class RuleFunction(code.Function):
             elif kind == "ptr":
                 v = make(f"load i64, ptr {p}, align 1")
             elif kind == "i128":
-                v = make(f"xor i64 {make(f'trunc i128 {p} to i64')}, {make(f'mul i64 {make(f'trunc i128 {make(f'lshr i128 {p}, 64')} to i64')}, 7')}")
+                low = make(f"trunc i128 {p} to i64")
+                high = make(f"trunc i128 {make(f'lshr i128 {p}, 64')} to i64")
+                v = make(f"xor i64 {low}, {make(f'mul i64 {high}, 7')}")
             elif kind == "i64":
                 v = p
             else:

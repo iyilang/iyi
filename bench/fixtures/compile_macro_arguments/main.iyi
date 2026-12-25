@@ -154,3 +154,11 @@ end
 
 writing
 written 4
+
+# A symbol answers as the string it writes, which stands nowhere; so does an id, where it stands.
+macro standing(symbol, name)
+  puts {{symbol.line_number}}.nil?, {{symbol.filename}}.nil?, {{symbol.doc.class_name}}
+  puts {{name.doc.class_name}}, {{name.id.doc.class_name}}, {{name.filename.class_name}}, {{name.line_number}} == __LINE__
+end
+
+standing :here, there

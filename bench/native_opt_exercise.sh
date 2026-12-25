@@ -359,6 +359,8 @@ for name in copy_bytes copy_bytes_words copy_words copy_exit_phi copy_unsigned c
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
 fixture_check entry constant changed
 fixture_check entry keep keep
+fixture_check entry headed changed
+fixture_check entry headed_keep keep
 fixture_check release entry_after_escape changed
 for name in dead_arith dead_phi_cycle dead_plain_load; do fixture_check dce "$name" changed; done
 for name in keep_store keep_call keep_volatile_load keep_marking_load_used keep_call_unreachable keep_atomic; do fixture_check dce "$name" keep; done
@@ -2128,8 +2130,8 @@ prove_mutation 'EN1: an entry that calls twice is written at its call' src/compi
   -- mutation_check EN1 entry keep || fail 'EN1 was not caught'
 mutation_result EN1
 prove_mutation 'EN2: an entry that counts is written at its call' src/compiler/ir/opt/entry.iyi \
-  '    return false unless inst.op == Op::Call || pure?(inst) # entry-touches-memory' \
-  '    nil # entry-touches-memory' \
+  '      return false if @given.nil? # entry-touches-memory' \
+  '      nil # entry-touches-memory' \
   -- mutation_check EN2 entry keep || fail 'EN2 was not caught'
 mutation_result EN2
 prove_mutation 'EN3: an unknown way is the second one' src/compiler/ir/opt/entry.iyi \
@@ -2154,6 +2156,16 @@ prove_mutation 'EN6: the first way in answers every phi' src/compiler/ir/opt/ent
 ' \
   -- mutation_check EN6 entry constant || fail 'EN6 was not caught'
 mutation_result EN6
+prove_mutation 'EN8: the word before an object may be below zero' src/compiler/ir/opt/entry.iyi \
+  '      inst.aux_int == 0_i64 ? args[0] : @builder.const_int(inst.type, 0_i64) # entry-difference' \
+  '      inst.aux_int == 0_i64 ? args[0] : @builder.const_int(inst.type, 1_i64) # entry-difference' \
+  -- mutation_check EN8 entry headed || fail 'EN8 was not caught'
+mutation_result EN8
+prove_mutation 'EN9: a word is put together at the call' src/compiler/ir/opt/entry.iyi \
+  '        return @left.size <= ENTRY_LEFT # entry-left' \
+  '        return true # entry-left' \
+  -- mutation_check EN9 entry headed_keep || fail 'EN9 was not caught'
+mutation_result EN9
 prove_mutation 'EN7: the entries are written out before escape analysis' src/compiler/ir/opt/pipeline.iyi \
   '            PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \
   '            PassId::Entry, PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \

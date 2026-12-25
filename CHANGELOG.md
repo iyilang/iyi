@@ -1702,6 +1702,14 @@
   and the memory of the first is collected before it starts. A def that calls
   one that did not type is refused for what it says itself, as hosted does.
 
+- **An error in a program that calls into generic classes no longer has the
+  self-hosted compiler type it four times.** A wrong name in a handler of an
+  iyi-web program with dependencies was put off, for a generic instance made
+  later may cure a refusal, and three more passes asked for one. A refused
+  call that uses nothing such an instance answers, in its receiver, its
+  arguments, the calls it stands inside and the locals they read, is the
+  program's error and ends the first pass: 3.5 s where it took 11.8.
+
 - **The self-hosted compiler's own source compiles in a third less memory,
   and nested `map`s no longer take time that doubles with their depth.**
   The typed program was still reachable when the native back end ran, so the

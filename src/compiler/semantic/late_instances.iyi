@@ -21,6 +21,9 @@ import compiler/types/types::{GenericClassInstanceType}
 # declared types of the variables it reads, so what a definition probe refuses depends on the calls typed in that probe,
 # and in the instances and constants it took already typed: with no call on a generic class among them the refusal is the
 # program's, and it is raised where it is met. The program's own statements are one flow, from its first such call on.
+# Nor is a refusal put off that stands on nothing such a call answered (MainVisitor#late_here?): the receiver and the arguments of the
+# refused call, those of each call it is typed inside, and the locals they read. Types only grow with an instance more, so
+# that refusal is the program's too, whatever the calls before it answer.
 # A run that put its refusals off and reached the end found the instances itself, so it is not run again to find them,
 # and when none of them was made after the first call on its class every such call saw them all: the refusals stand.
 pub class LateInstances
@@ -35,6 +38,8 @@ pub class LateInstances
   # refusal put off; whether the run reached the end, and found an instance made after a call that could dispatch to it.
   @@noted_at = Hash(String, Int32).new
   @@notes = 0
+  # The same count with each read of a local that may hold what such a call answered (read_late).
+  @@flow = 0
   @@root_mark = 0
   @@noted_consts = Set(UInt64).new
   @@deferred : String? = nil
@@ -55,6 +60,7 @@ pub class LateInstances
   def self.begin_run : Nil
     @@noted_at = Hash(String, Int32).new
     @@notes = 0
+    @@flow = 0
     @@root_mark = 0
     @@noted_consts = Set(UInt64).new
     @@deferred = nil
@@ -79,7 +85,7 @@ pub class LateInstances
     generic = member.as(GenericClassInstanceType).generic_type if member.is_a?(GenericClassInstanceType)
     return nil unless generic.is_a?(GenericClassType)
     name = generic.full_name
-    @@notes += 1
+    take_noted
     unless @@noted_at.has_key?(name)
       @@noted_at[name] = clock
       @@relevant.add(name)
@@ -95,6 +101,16 @@ pub class LateInstances
   # Typing took an instance that holds such a call.
   def self.take_noted : Nil
     @@notes += 1
+    @@flow += 1
+    nil
+  end
+
+  def self.flow : Int32
+    @@flow
+  end
+
+  def self.read_late : Nil
+    @@flow += 1
     nil
   end
 
@@ -105,7 +121,7 @@ pub class LateInstances
 
   # Typing took a constant typed before.
   def self.take_const(id : UInt64) : Nil
-    @@notes += 1 if !@@noted_consts.empty? && @@noted_consts.includes?(id)
+    take_noted if !@@noted_consts.empty? && @@noted_consts.includes?(id)
     nil
   end
 

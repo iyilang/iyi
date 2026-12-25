@@ -385,7 +385,7 @@ port_refusal() {
   text="$(awk -v n="${site##*:}" 'NR == n { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); print; exit }' "$REPO/${site%:*}")"
   # Raised where it is met, kept from a pass until the types settle, met in the typing thrown away, or a probe's.
   case "$text" in
-    'raise(message) unless LateInstances.defer?' | 'raise(kept.reason)' | 'raise(reason)' | 'raise(collect.messages[0])') return 0 ;;
+    'raise(message)' | 'raise(kept.reason)' | 'raise(reason)' | 'raise(collect.messages[0])') return 0 ;;
     *) return 1 ;;
   esac
 }

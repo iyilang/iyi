@@ -1,0 +1,10 @@
+require "./shapes"
+
+# A def yields the answer.
+def answer(s : Shape) : Int32
+  sum = 0
+  yielding(s) { |held| sum = held * 5 }
+  sum
+end
+
+puts answer(Tile.new(3))

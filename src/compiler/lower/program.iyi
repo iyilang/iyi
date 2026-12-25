@@ -192,6 +192,7 @@ pub def type_bodies(typed : TypedProgram) : Nil
   typed.root.accept(typed.visitor)
   # A call typed again here is any the program has, a probe's too.
   LateInstances.join_roots
+  typed.visitor.begin_late_root(true)
   typed.visitor.recalculate_subclass_calls
   typed.visitor.type_unallocated_instance_initializers
   typed.visitor.check_leaf_calls

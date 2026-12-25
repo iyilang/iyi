@@ -1176,6 +1176,18 @@ refusal_typed_once_port() {
 refusal_typed_twice_port() {
   refusal_typings_port bench/fixtures/compile_refusal_late_refused.iyi 2
 }
+# The program's own error is told at the first typing although calls on a generic class stand before it: it uses no answer of theirs.
+refusal_typed_apart_port() {
+  refusal_typings_port bench/fixtures/compile_refusal_apart_refused.iyi 1
+}
+# A def refused for want of a generic instance is no error, whatever way the answer it was refused for came.
+LATE_ROUTES="receiver locals argument around parameter handed"
+late_answers_port() {
+  local route
+  for route in $LATE_ROUTES; do
+    prelude_port "late_$route" "$REPO/bench/fixtures/compile_late_answers" "$route.iyi" || return 1
+  done
+}
 # Thirty defs that call one that does not type are typed in the one run hosted takes, not in one run for each.
 probe_loop_port() {
   refusal_typings_port bench/fixtures/compile_probe_loop.iyi 1
@@ -2293,6 +2305,16 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+late_shipped=1
+for route in $LATE_ROUTES; do
+  prelude_shipped "late_$route" "$REPO/bench/fixtures/compile_late_answers" "$route.iyi" || late_shipped=0
+done
+if [ "$late_shipped" -eq 1 ] && late_answers_port; then
+  echo "  compile_late_answers: identical stdout for $LATE_ROUTES"
+else
+  echo "  FAIL: compile_late_answers: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
 if class_var_pointer_port; then
   echo "  compile_class_var_pointer: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_class_var_pointer.txt" | tr '\n' ' '))"
 else
@@ -3404,7 +3426,7 @@ probe_errors_parity "three defs that do not type" bench/fixtures/compile_probe_e
 probe_errors_parity "a def that does not type, called by another" bench/fixtures/compile_probe_errors_once_refused.iyi
 probe_errors_parity "defs that call one that does not type" bench/fixtures/compile_probe_errors_called_refused.iyi
 rm -f "$WORK/why"
-for typings in refusal_typed_once_port refusal_typed_twice_port probe_loop_port probe_raise_port probe_many_port; do
+for typings in refusal_typed_once_port refusal_typed_twice_port refusal_typed_apart_port probe_loop_port probe_raise_port probe_many_port; do
   if "$typings"; then
     echo "  properly refused: $typings, hosted's errors ($(grep -c '^\[phase\] bodies: start' "$WORK/typings.log") typings)"
     refusals=$((refusals + 1))
@@ -6392,6 +6414,26 @@ mutate_compiler_source "every refusal after a call on a generic class is put off
   '    @@root_mark = @@notes' \
   '    @@root_mark = 0' \
   -- check_port_fn refusal_typed_once_port
+mutate_compiler_source "every refusal in the code after such a call is put off, whatever it stands on" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    LateInstances.defer? && (refusal.late || !LateInstances.deferred.nil?)' \
+  '    LateInstances.defer?' \
+  -- check_port_fn refusal_typed_apart_port
+mutate_compiler_source "a refused call does not look at its receiver and arguments" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @late_around || (@late_mark >= 0 && LateInstances.flow > @late_mark)' \
+  '    @late_around' \
+  -- check_port_fn late_answers_port
+mutate_compiler_source "a refused call does not look at the calls around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @late_around = late_here?' \
+  '    @late_around = false' \
+  -- check_port_fn late_answers_port
+mutate_compiler_source "a local forgets where its value came from" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    LateInstances.read_late if !@late_locals.empty? && @late_locals.includes?(node.name)
+' '' \
+  -- check_port_fn late_answers_port
 mutate_compiler_source "an instance typed with a call on a generic class does not say so" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        LateInstances.take_noted if latest.late_noted' \

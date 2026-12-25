@@ -98,6 +98,8 @@ pub class Refusal
   property call_frame : CallFrame? = nil
   # A definition probe met it, not the program's own code.
   property probe : Bool = false
+  # Whether an instance made later may change what it says (MainVisitor#late_here?).
+  property late : Bool = true
 
   def initialize(@reason : String, @file : String?, @line : Int32, @column : Int32, @def_name : String?, @node : ASTNode)
   end
@@ -1327,6 +1329,32 @@ pub class MainVisitor < TypeNodeHost
   # The probe being typed met a missing name an earlier probe was told of (ProbeCollect#told_name?).
   @told_name_met : Bool = false
 
+  # What a call on a generic class answered, and may answer otherwise once the class has another instance (LateInstances), is
+  # followed to where a refusal stands on it. The call being typed, LateInstances.flow where its typing began (-1 outside of any
+  # call), whether what it is typed inside of stands on such an answer, and the locals of the root that may hold one.
+  # Nothing is known of code that is typed on its own (a fun's body, what is typed again at the end): all of it is late.
+  @late_call : UInt64 = 0_u64
+  @late_mark : Int32 = -1
+  property late_around : Bool = true
+  @late_locals : Set(String) = Set(String).new
+
+  # A root starts whose types stand on nothing typed before.
+  def begin_late_root(late : Bool) : Nil
+    @late_mark = -1
+    @late_around = late
+    @late_locals = Set(String).new
+  end
+
+  # Whether what is typed here stands on such an answer: one met so far by a call it is typed inside of counts.
+  def late_here? : Bool
+    @late_around || (@late_mark >= 0 && LateInstances.flow > @late_mark)
+  end
+
+  # Whether *refusal* is put off: it, or one before it, may be cured.
+  def puts_off?(refusal : Refusal) : Bool
+    LateInstances.defer? && (refusal.late || !LateInstances.deferred.nil?)
+  end
+
   # Whether a definition probe is being typed in total mode: a refusal there is kept, not raised.
   def probe_live? : Bool
     if collect = @probe_collect
@@ -1341,7 +1369,8 @@ pub class MainVisitor < TypeNodeHost
     return nil unless collect.live
     return nil if @speculation.depth > 0 || @dead_depth > 0
     collect.note_missing(@program.take_probe_missing, @program.probe_missing_at)
-    collect.note(@refusals[@refusals.size - 1], LateInstances.defer?)
+    told = @refusals[@refusals.size - 1]
+    collect.note(told, puts_off?(told))
     nil
   end
 
@@ -1350,15 +1379,16 @@ pub class MainVisitor < TypeNodeHost
     if collect = @probe_collect
       if collect.live
         collect.note_missing(@program.take_probe_missing, @program.probe_missing_at)
-        collect.note(kept, LateInstances.defer?)
+        collect.note(kept, puts_off?(kept))
         collect.settle(@refusals)
         return nil
       end
     end
-    if LateInstances.defer?
+    if puts_off?(kept)
       LateInstances.defer(kept.reason)
       return nil
     end
+    LateInstances.begin_root if LateInstances.deferred.nil?
     raise(kept.reason)
   end
 
@@ -1937,7 +1967,10 @@ pub class MainVisitor < TypeNodeHost
     record_refusal(node, message)
     note_probe_refusal
     unless @total || @speculation.depth > 0
-      raise(message) unless LateInstances.defer?
+      unless puts_off?(@refusals[@refusals.size - 1])
+        LateInstances.begin_root if LateInstances.deferred.nil?
+        raise(message)
+      end
       LateInstances.defer(message)
     end
     @untyped_reasons[node] = message
@@ -2008,6 +2041,8 @@ pub class MainVisitor < TypeNodeHost
     refusal = Refusal.new(reason, file, line, column, def_name, node)
     refusal.call_frame = @call_frame
     refusal.probe = (collect = @probe_collect) ? collect.live : false
+    # What the port alone refuses says nothing of the program.
+    refusal.late = @late_call != node.object_id || late_here? || reason.starts_with?("not ported")
     @refusals << refusal
     @speculation.taint = @speculation.taint + 1
     nil
@@ -3941,6 +3976,7 @@ pub class MainVisitor < TypeNodeHost
     end
     cleanup = cleanup_outer?(node.name)
     note_cleanup_read(node) if cleanup
+    LateInstances.read_late if !@late_locals.empty? && @late_locals.includes?(node.name)
     if t = @vars[node.name]?
       # Hosted binds a read of a mutably closured variable to its MetaVar (check_mutably_closured): it, and the entry
       # it reads, hold every value the variable is assigned (ClosuredHints).
@@ -4793,7 +4829,11 @@ pub class MainVisitor < TypeNodeHost
 
   # Hosted visit(Assign): `@a = self` in an `initialize` hands `self` out before the variables it assigns after.
   def visit(node : Assign) : Bool
+    flow = LateInstances.flow
     result = visit_assign(node)
+    if (target = node.target).is_a?(Var) && (late_here? || LateInstances.flow > flow)
+      @late_locals.add(target.name)
+    end
     @misread_vars.delete(node.target.as(Var).name) if node.target.is_a?(Var) && !@misread_vars.empty?
     if !@init_found_self
       value = node.value
@@ -6271,6 +6311,7 @@ pub class MainVisitor < TypeNodeHost
           end
         end
         LateInstances.deferred ? LateInstances.join_roots : LateInstances.begin_root
+        begin_late_root(!LateInstances.deferred.nil?)
         @var_unions.delete_places(@var_unions.places_where { |name| name.starts_with?("__iyi_dt_") })
         @untyped_locals.keys.each { |name| @untyped_locals.delete(name) if name.starts_with?("__iyi_dt_") }
         @nil_candidates.to_a.each { |name| @nil_candidates.delete(name) if name.starts_with?("__iyi_dt_") }
@@ -6533,6 +6574,7 @@ pub class MainVisitor < TypeNodeHost
       enter_frame(nil)
       @told_name_met = false
       LateInstances.begin_root
+      begin_late_root(false)
       if live = collect
         live.begin_probe(i)
         @total = true
@@ -14008,7 +14050,16 @@ pub class MainVisitor < TypeNodeHost
     written = node.args
     written_named = node.named_args
     @call_depth = @call_depth + 1
+    late_call = @late_call
+    late_mark = @late_mark
+    late_around = @late_around
+    @late_around = late_here?
+    @late_call = node.object_id
+    @late_mark = LateInstances.flow
     result = visit_call(node)
+    @late_call = late_call
+    @late_mark = late_mark
+    @late_around = late_around
     @call_depth = @call_depth - 1
     renew_cleanup_entries if node.block || node.block_arg
     written.each { |arg| cleanup_refuse(arg, "passing Void return value of lib fun call has no effect") if void_lib_call?(arg) }

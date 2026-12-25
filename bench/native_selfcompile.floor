@@ -1,5 +1,7 @@
 # native self-compile floor: <repo file> <reached phase>. A phase may only rise.
 # Raise with NATIVE_SELFCOMPILE_RAISE=1 bash bench/native_selfcompile_exercise.sh (keeps the higher phase).
+# src/iyi/concurrency.iyi stands at declarations since train 22, verify before: alone, the file names LibC.GetStdHandle, which
+# prelude.iyi declares, and hosted refuses it with the same words (undefined fun 'GetStdHandle' for LibC).
 src/compiler/artifact/collect.iyi verify
 src/compiler/artifact/declarations.iyi verify
 src/compiler/artifact/iyimod.iyi verify

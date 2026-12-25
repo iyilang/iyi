@@ -3051,6 +3051,9 @@
   Windows.** The self-hosted compiler refused it there, and with it
   programs that divide such a number or compare it with a `Float64`.
 
+- **`Math.fma` builds on arm64 macOS** with the self-hosted compiler, and
+  with it what uses it in `std/math` and `std/complex`.
+
 - **The self-hosted compiler adds to an atomic float.** The atomic
   primitives add to, subtract from, swap and compare a `Float32` or
   `Float64`; it lowered none of them for x86_64.

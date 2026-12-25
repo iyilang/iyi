@@ -16,7 +16,7 @@ bench/std_bit_array_exercise.iyi	passes
 bench/std_bzip2_exercise.iyi	passes	without generated compression fixtures
 bench/std_capsule_exercise.iyi	passes
 bench/std_colorize_exercise.iyi	passes
-bench/std_complex_exercise.iyi	refused	Error: *Std::Math::Math::fma<Float64, Float64, Float64>:Float64: intrinsic fma is not lowered in this slice
+bench/std_complex_exercise.iyi	passes
 bench/std_compress_exercise.iyi	passes	without generated compression fixtures
 bench/std_cookie_exercise.iyi	passes
 bench/std_crypto_exercise.iyi	passes
@@ -55,7 +55,7 @@ bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
 bench/std_log_exercise.iyi	passes
 bench/std_mail_exercise.iyi	passes
-bench/std_math_exercise.iyi	refused	Error: *Std::Math::Math::fma<Float64, Float64, Float64>:Float64: intrinsic fma is not lowered in this slice
+bench/std_math_exercise.iyi	passes
 bench/std_mime_exercise.iyi	passes
 bench/std_mlkem_exercise.iyi	passes
 bench/std_mutex_exercise.iyi	passes

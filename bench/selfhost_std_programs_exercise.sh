@@ -399,7 +399,7 @@ def matrix_verdict(source, tag):
 
 # The call matrix: the standard library's methods by the shapes people call them in (bench/call_matrix, one program for each
 # group of methods). Both compilers build each program, and stage one's must print what hosted's prints. A program it refuses
-# with a line the floor has for one of this host's std programs (on darwin, `fma` in std_math) is that gap and no other.
+# with a line the floor has for one of this host's std programs is that gap and no other.
 def check_matrix():
     sources = sorted((repo / 'bench' / 'call_matrix').glob('*.iyi'))
     if not sources:

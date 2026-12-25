@@ -3409,6 +3409,15 @@ class Isel
       fp_unary(i, MOp::FRint, 6_i64)
     elsif id == IntrinsicId::Minnum || id == IntrinsicId::Maxnum
       bind_result(i, [fbinop(id == IntrinsicId::Minnum ? MOp::FMinNm : MOp::FMaxNm, first_leaf(i.args[0]), first_leaf(i.args[1]), i.type.bits)])
+    elsif id == IntrinsicId::Fma
+      d = @mf.new_vreg(RegClass::Fpr)
+      m = mop(MOp::FMAdd)
+      m.fp = true
+      m.size = i.type.bits
+      m.defs << vop(d)
+      i.args.each { |arg| m.uses << vop(first_leaf(arg)) }
+      emit(m)
+      bind_result(i, [d])
     elsif id == IntrinsicId::Copysign
       lower_copysign(i)
     elsif id == IntrinsicId::FPToSISat || id == IntrinsicId::FPToUISat

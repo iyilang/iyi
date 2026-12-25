@@ -203,6 +203,15 @@ pub class LateNarrowing
   end
 end
 
+# A call typed when no value of its receiver's type, *owner*, existed (MainVisitor#leaf_call_untyped?).
+pub class LeafCall
+  getter call : Call
+  getter owner : Type
+
+  def initialize(@call : Call, @owner : Type)
+  end
+end
+
 # Where a call is written, as hosted Call#check_visibility reads it (call_error.cr:2050-2089):
 # *scope* is the instance type of the call's scope (`@scope || current_type.metaclass`,
 # main_visitor.cr:1680), and *in_new* says that the def being typed was instantiated by a
@@ -1411,7 +1420,7 @@ pub class MainVisitor < TypeNodeHost
   getter deferred_refusal : String? = nil
   # The calls typed with no concrete receiver (leaf_call_untyped?): one whose abstract receiver got a concrete class since was
   # not typed again as hosted types it (check_leaf_calls). Shared with a fun body's visitor.
-  property leaf_calls : Array(Call) = [] of Call
+  property leaf_calls : Array(LeafCall) = [] of LeafCall
   # The variables of the scope a `defer` cleanup's proc is written in, nil in any other code.
   property cleanup_scope : LocalTable? = nil
   # Those the cleanup has narrowed or assigned itself where it is being typed (hosted iyi_defer_entries): they are typed from
@@ -7554,11 +7563,11 @@ pub class MainVisitor < TypeNodeHost
   # it flows into (Call#on_new_subclass). The program is typed again with the generic instances made first, as for any
   # call typed before them (LateInstances).
   def check_leaf_calls : Nil
-    @leaf_calls.each do |call|
+    @leaf_calls.each do |leaf|
+      call = leaf.call
       next unless leaf_call?(call)
-      receiver = call.obj
-      next if receiver.nil?
-      owner = type_of?(receiver.as(ASTNode))
+      # A bare call's is the self of the def it is in.
+      owner = (receiver = call.obj) ? type_of?(receiver) : leaf.owner
       next if owner.nil? || valueless?(owner.as(Type))
       refuse(call, "not ported: a call on #{owner.as(Type).full_name} was typed with no concrete receiver, and one was made after (hosted semantic/call.cr Call#on_new_subclass types the call again)")
     end
@@ -15127,7 +15136,7 @@ pub class MainVisitor < TypeNodeHost
     return false unless valueless?(rec_type)
     @node_types.delete(node)
     @untyped_reasons[node] = LEAF_CALL_REASON
-    @leaf_calls << node if @dead_depth == 0
+    @leaf_calls << LeafCall.new(node, rec_type) if @dead_depth == 0
     true
   end
 

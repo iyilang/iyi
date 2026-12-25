@@ -1,5 +1,6 @@
 module compiler/semantic/top_level
 
+import compiler/artifact/iyimod::{Artifact, ReachRecord}
 import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
@@ -5265,6 +5266,28 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted Program#iyi_module_paths (program.cr): the module path each imported file was first named by, keyed by the
   # file's expanded name (`expanded_source`). R-3 names a module's definition by it (TopLevelVisitor#override_refusal).
   getter module_paths : Hash(String, String) = Hash(String, String).new
+
+  # What the functions of the modules read from artifacts reach of module state, by the function (ShareReach#reach_key), and
+  # the modules whose artifacts do not say, by the artifact's loaded name (hosted Program#iyi_artifact_reaches,
+  # #iyi_artifacts_without_reaches).
+  getter artifact_reaches : Hash(String, Array(ReachRecord)) = Hash(String, Array(ReachRecord)).new
+  getter artifacts_without_reaches : Hash(String, String) = Hash(String, String).new
+
+  # Records what *artifact*, read as *file*, says its functions reach.
+  def note_artifact_reaches(file : String, artifact : Artifact) : Nil
+    records = artifact.reaches
+    if records.nil?
+      @artifacts_without_reaches[file] = artifact.module_name
+      return
+    end
+    records.each do |record|
+      # A record of what a pin's walk finds is no state a block reaches.
+      next unless record.owning.empty?
+      list = @artifact_reaches[record.function]? || [] of ReachRecord
+      list << record
+      @artifact_reaches[record.function] = list
+    end
+  end
 
   # The source each artifact read in place of a module was written from, by the artifact's loaded name.
   getter artifact_sources : Hash(String, String) = Hash(String, String).new

@@ -216,9 +216,10 @@ pub class SpawnNotes < Visitor
   # make the one edit that is safe there: a claim that would be proven (hosted report_share_reach).
   def refuse_reached : Nil
     return if @gathered.empty?
-    states = @gathered.map { |refusal| ReachState.new(refusal.state.named.key, refusal.state.named.label, refusal.state.named.type, nil) }
+    declared = @gathered.select { |refusal| refusal.state.record.nil? }
+    states = declared.map { |refusal| ReachState.new(refusal.state.named.key, refusal.state.named.label, refusal.state.named.type, nil) }
     verdicts = ReachProof.provable(@visitor, @root, @analysis, states)
-    fixable = @gathered.find { |refusal| !verdicts.has_key?(refusal.state.named.key) && !fix_edit(refusal).nil? }
+    fixable = declared.find { |refusal| !verdicts.has_key?(refusal.state.named.key) && !fix_edit(refusal).nil? }
     chosen = fixable || @gathered[0]
     named = chosen.state.named
     others = chosen.blocks.size - 1
@@ -226,7 +227,9 @@ pub class SpawnNotes < Visitor
     message = "#{chosen.state.head}#{count}#{owned_tail(chosen)}"
     refusal = verdicts[named.key]?
     edit = refusal ? nil : fix_edit(chosen)
-    if refusal
+    if chosen.state.record
+      # The declaration is in the module the artifact is of, and so is the claim.
+    elsif refusal
       message += ". A claim here would not be proven, so `iyi fix` leaves it to a hand: #{refusal}"
     elsif edit
       message += ". Nothing writes it once a parallel task may start, so a claim is proven: `iyi fix` adds `#{SAFE_REACH_FIX}`"
@@ -236,6 +239,9 @@ pub class SpawnNotes < Visitor
     rest = @gathered.reject { |other| other.state.named.key == named.key }
     unless rest.empty?
       listed = rest.map do |other|
+        if record = other.state.record
+          next "`#{record.label} : #{record.type}`"
+        end
         label = "`#{other.state.named.label} : #{other.state.named.type}`"
         !verdicts.has_key?(other.state.named.key) && fix_edit(other) ? "#{label} (`iyi fix` claims it)" : label
       end

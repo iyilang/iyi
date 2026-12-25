@@ -1,0 +1,16 @@
+module app/races_own
+
+import app/tally::{Tally, count}
+import app/relay::{relayed}
+
+MINE = ["q"]
+
+def mine : Int32
+  MINE << "x"
+  MINE.size
+end
+
+group do |g|
+  g.spawn(unit: :new) { puts mine }
+  g.spawn(unit: :new) { puts Tally.add("a") }
+end

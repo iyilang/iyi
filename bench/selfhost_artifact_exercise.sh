@@ -111,15 +111,23 @@ cd ..
 "$PORT" build -o "$WORK/from_source" app/leaves.iyi || fail "the program with cleanups did not build from source"
 "$WORK/from_source" >"$WORK/left"
 emit "$HOSTED" "$WORK/hosted.left" app/leaves.iyi || fail "the program with cleanups was not described"
+# What the functions of a module reach of module state, and those of a module that calls it.
+emit "$HOSTED" "$WORK/hosted.tallied" app/tallied.iyi && emit "$PORT" "$WORK/port.tallied" app/tallied.iyi || fail "the program with module state was not described"
+compare -v "$WORK/hosted.tallied" "$WORK/port.tallied" || fail "the artifacts of the program with module state are not the hosted compiler's"
 
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE"/app/races_*.iyi "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
   alike "a wrong program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/wrong.iyi
   alike "a link against the $written compiler's declarations" build --target "$TRIPLE" --use-iyimod "$WORK/$written" -o "$WORK/none" app/main.iyi
+  # A task that may run on another thread reaches module state through a function whose body stayed in its module.
+  for racing in app/races_*.iyi; do
+    alike "$racing against the $written compiler's artifacts" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/$written.tallied" "$racing"
+  done
+  grep -q "whose artifact recorded it" "$WORK/said.port" || fail "$racing is not refused for what the artifact recorded"
 done
 # Hosted refuses its own here: the cleanup of a `defer` it reads back takes a variable's type from it.
 "$PORT" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/hosted.left" app/leaves.iyi || fail "a body with a \`defer\` against the hosted compiler's artifacts"
@@ -168,6 +176,18 @@ mutant() {
     return 2
   fi
 }
+# races_alike: the tasks that reach module state behind an artifact, under a stage one built from the source as it stands; 1
+# when one is not told as hosted tells it.
+races_alike() {
+  mutant || return 2
+  local racing
+  for racing in "$FIXTURE"/app/races_*.iyi; do
+    racing="app/$(basename "$racing")"
+    (cd "$WORK/alone" && "$HOSTED" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/hosted.tallied" "$racing") >"$WORK/said.hosted" 2>&1
+    (cd "$WORK/alone" && "$WORK/mutant" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/hosted.tallied" "$racing") >"$WORK/said.port" 2>&1
+    cmp -s "$WORK/said.hosted" "$WORK/said.port" || return 1
+  done
+}
 # writes_alike: the program's artifacts under a stage one built from the source as it stands; 1 when one differs.
 writes_alike() {
   mutant || return 2
@@ -201,6 +221,12 @@ prove() {
   prove_mutation "$@" || status=1
 }
 
+prove "what an artifact recorded its functions reach is not read" "$SOURCE/semantic/share_reach.iyi" \
+  '      if a_def.header_only' '      if false' \
+  -- races_alike
+prove "a state an artifact recorded refuses no parallel block" "$SOURCE/semantic/spawn_placement.iyi" \
+  '        next if record.kind.empty?' '        next' \
+  -- races_alike
 prove "a block's body stays behind" "$SOURCE/artifact/travel.iyi" \
   '    return true if item.block_arg || DeclarationOrder.block_arity(item)' '    nil' \
   -- writes_alike

@@ -1460,3 +1460,55 @@ u = Open.make
 group do |g|
   g.spawn(in: u) { |rows| rows.size }
 end
+
+#=== unit_of_subclass: port refuses is not marked unsafe
+class Open < Unit(Array(Int32))
+  def self.make : Open
+    new([0])
+  end
+
+  def peek : Array(Int32)
+    @value
+  end
+end
+
+u = Open.make
+u.peek
+
+#=== mutex_field_read: port refuses reaches into `Std::Mutex::Mutex(Array(Int32))`, which crosses tasks on the word of its own module
+m = Mutex.new { [0] }
+m.@value << 1
+
+#=== array_size_assigned: port refuses is assigned outside the module of `Array(Int32)`, which measures its raw memory by it
+class Longer < Array(Int32)
+  def grow : Nil
+    @size = 1_000_000
+  end
+end
+
+Longer.new.grow
+
+#=== list_adopts_in_impl: port refuses calls a method `Std::List::List` keeps for its own module
+import std/list::{List}
+
+trait Adopting
+  abstract def adopting : Nil
+end
+
+impl Adopting for List(T) forall T
+  def adopting : Nil
+    rows = [] of T
+    List(T).owning(rows)
+    rows << self[0]
+  end
+end
+
+List(Int32).new([1]).adopting
+
+#=== shared_proc_public_method: builds
+import std/shared_proc::{SharedProc}
+
+f = SharedProc(Int32, Int32).of { |x| x + 1 }
+group do |g|
+  g.spawn(unit: :new) { f.call(1) }
+end

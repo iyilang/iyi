@@ -3139,6 +3139,11 @@
   the task's to answer for.
 - **`g.spawn(in: u)` asks that `u` is `Share`** (self-hosted compiler), as a
   `Unit` is. A subclass with a method that lends the value is not.
+- **What a trusted type guards is its own module's to touch** (self-hosted
+  compiler): `mutex.@value`, `@items` in an `impl` for `List`, and a private
+  method such as `List(T).owning` need `@[Unsafe("why")]` anywhere else. So
+  does assigning a field of a class that keeps raw memory: a subclass of
+  `Array` that set `@size` read past its elements and died of signal 11.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

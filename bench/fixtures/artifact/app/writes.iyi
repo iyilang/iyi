@@ -1,0 +1,16 @@
+import app/known::{Tally}
+
+trait Bump
+  abstract def bump : Nil
+end
+
+impl Bump for Tally
+  def bump : Nil
+    @n += 1
+  end
+end
+
+tally = Tally.new
+group do |g|
+  4.times { g.spawn(unit: :new) { tally.bump } }
+end

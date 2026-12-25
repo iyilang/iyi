@@ -1,0 +1,16 @@
+import app/known::{Holder, Shape}
+
+class Counter
+  @n = 0
+end
+
+impl Shape for Counter
+  def up : Nil
+    @n += 1
+  end
+end
+
+holder = Holder.new(Counter.new)
+group do |g|
+  4.times { g.spawn(unit: :new) { holder.up } }
+end

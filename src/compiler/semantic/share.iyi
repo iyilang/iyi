@@ -63,6 +63,18 @@ pub class ShareFacts
     ShareWitness.new(self).witness(type)
   end
 
+  # Whether the `@[Share]` on *type* is a person's word, which only a module marked `@[Unsafe]` may give (SPEC.md III.13).
+  # On any other it is what a producer found and wrote into the module's artifact (III.4.4), of the types it knew: this
+  # program may add a subclass, or an `impl` that writes a field, so its fields are read again.
+  def vouched?(type : Type) : Bool
+    places = type.locations
+    return true if places.nil? || places.empty?
+    marked = type.program.unsafe_files
+    places.any? do |place|
+      marked.has_key?(place.filename) || marked.has_key?(TopLevelVisitor.expanded_source(place.filename))
+    end
+  end
+
   # The program's built-in value types hosted types as IntegerType, FloatType, CharType, BoolType, SymbolType and
   # UInt64x2Type (share.cr:57), which this port declares as plain struct types.
   def builtin_value?(type : Type) : Bool
@@ -684,7 +696,7 @@ class ShareWitness
     elsif type.is_a?(GenericClassInstanceType)
       instance = type.as(GenericClassInstanceType)
       generic = instance.generic_type
-      if generic.share_trusted
+      if generic.share_trusted && @facts.vouched?(generic)
         return nil if generic.share_owns
         instance.type_vars.each do |name, argument|
           if why = witness(argument)
@@ -696,9 +708,10 @@ class ShareWitness
       end
     elsif type.is_a?(GenericClassType)
       # A producer's question about its own generic: the parameters stand for what a consumer's instance checks.
-      return type.share_trusted ? nil : structural(type)
+      return type.share_trusted && @facts.vouched?(type) ? nil : structural(type)
     elsif type.is_a?(NonGenericClassType)
-      return nil if type.share_trusted || type.object_id == type.program.string_type.object_id
+      return nil if type.share_trusted && @facts.vouched?(type)
+      return nil if type.object_id == type.program.string_type.object_id
       return nil if @facts.builtin_value?(type)
       return structural(type)
     elsif type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType) || type.is_a?(ModuleType)

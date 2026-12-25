@@ -1,0 +1,8 @@
+import app/known::{Holder, Still, Tally}
+
+holder = Holder.new(Still.new)
+tally = Tally.new
+group do |g|
+  4.times { g.spawn(unit: :new) { holder.up; tally.n } }
+end
+puts tally.n

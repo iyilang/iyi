@@ -3125,6 +3125,10 @@
   field mutable** (self-hosted compiler): one run again by a method, one that
   assigns in a block or a proc it hands on, and one that assigns after it has
   handed `self` to other code. The hosted compiler reads no `initialize`.
+- **A dependency's class that its `.iyimod` says is `Share` is asked again**
+  (self-hosted compiler), since the program may add an includer, a subclass
+  or an `impl` that writes a field. Built from artifacts such a program ran in
+  parallel and lost additions; built from source it was refused.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

@@ -3278,6 +3278,14 @@
   `def go(a = 1, *rest : V) forall V` was no match for `go(a: 3)`: the
   superclass's `go` ran instead, or the call was refused.
 
+- **Restrictions few programs write choose the right overload in the self-hosted
+  compiler.** An argument typed by a recursive alias (`alias Tree = Hash(String,
+  Tree) | String | Nil`, given `{"a" => "b"}`) or a nil for `Union(List(T), Nil)`
+  took another overload. `Union(T, String)` joined what it does not take into
+  `T`, an alias of a generic (`alias List = Array`, `x : List(T)`) bound no
+  variable, and a value held as a lib's `type` had no `typeof` and no place in a
+  union.
+
 - **A `rescue` or `ensure` in an untyped def nothing calls is no error in the
   self-hosted compiler**, as in the shipped one, and one written after an
   expression is told at its keyword. A class may declare an instance

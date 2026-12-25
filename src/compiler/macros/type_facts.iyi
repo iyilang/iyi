@@ -117,6 +117,9 @@ pub class MacroTypeFacts
   # table lacks). Both answer nil when the port cannot answer as hosted does: an entry declared after a top-level site,
   # a type with no table.
   property constant_names : Proc(Array(String)?)? = nil
+  # Hosted TypeNode#has_inner_pointers? and #overrides?(type, name), the type by its key.
+  property inner_pointers_of : Proc(Bool)? = nil
+  property overrides_of : Proc(UInt64, String, Bool?)? = nil
   property constant_of : Proc(String, ASTNode?)? = nil
   # Hosted TypeNode#all_methods and #has_method? (methods.cr:2791-2806): the defs of the type and of every ancestor
   # (the argument is whether the site stands in top-level code), and the defs by a name the type or an ancestor holds.

@@ -1937,6 +1937,7 @@ pub class MainVisitor < TypeNodeHost
     end
     @literal_expander = LiteralExpander.new(@program.normalizer)
     @program.macro_fields = ->(type : Type) : Proc(Array(MacroInstanceVarFact))? { MacroBindings.fields_lookup(type) }
+    @program.macro_pointers = ->(type : Type) : Bool { MacroBindings.pointers?(type) }
     # The generated `new` methods are completed before any body is typed: the
     # declarations pass has recorded the expansions, and this consumes them. It returns
     # at once when the program's shape has not changed since its last run.

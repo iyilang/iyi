@@ -272,3 +272,15 @@ end
 
 Kept.new.told
 KeptBelow.new.told
+
+def compared(value : T) : Nil forall T
+  puts {{T.overrides?(Kept, "told")}}, {{T.overrides?(Object, "to_s")}}, {{T.overrides?(Kept, "inspect")}}, {{T.has_inner_pointers?}}, {{T.class_vars.size}}
+end
+
+compared(KeptBelow.new)
+compared(Kept.new)
+compared([1])
+compared({1, 'a'})
+compared({1, "a"})
+compared(1 > 0 ? 1 : nil)
+compared(StaticArray(Int32, 2).new)

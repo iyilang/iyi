@@ -557,6 +557,20 @@ pub class MacroMethods
           return node_list(found_includers)
         end
       end
+    when "has_inner_pointers?"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if (answer_pointers = facts.inner_pointers_of) && !@@site
+        return BoolLiteral.new(answer_pointers.call)
+      end
+    when "overrides?"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 2, 2)
+      target = args[0]
+      return refuse("TypeNode#overrides? expects TypeNode as a first argument, not #{node_class_name(target)}") unless target.is_a?(TypeNode)
+      return nil unless args[1].is_a?(StringLiteral) || args[1].is_a?(SymbolLiteral) || args[1].is_a?(MacroId)
+      if (answer_overrides = facts.overrides_of) && !@@site && (over = target.facts) && over.type_key != 0_u64
+        known_overrides = answer_overrides.call(over.type_key, MacroStrings.macro_id(args[1]))
+        return known_overrides.nil? ? nil : BoolLiteral.new(known_overrides)
+      end
     when "class_vars"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
       if answer_class_vars = facts.class_vars_of

@@ -124,6 +124,7 @@ selfhost_captured_yield_exercise 4213
 selfhost_closures_exercise 7257
 selfhost_command_exercise 7110
 selfhost_compile_2_exercise 4500
+selfhost_compile_3_exercise 4500
 selfhost_compile_exercise 4500
 selfhost_daemon_exercise 6367
 selfhost_default_values_exercise 4275

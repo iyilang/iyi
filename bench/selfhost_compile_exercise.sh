@@ -10,15 +10,16 @@
 # Compares execution exit codes and stdout, the executables' dependency floor and the refusals against the shipped
 # compiler across the compile fixtures.
 #
-# Its 199 mutation proofs are two gates': this one makes the first half and bench/selfhost_compile_2_exercise.sh the
-# second (bench/lib/mutation.sh deals each proof to a part by its label); both compile and compare every fixture. As one gate
-# it did not fit a CI job: run 51317740171's Windows shard 7 ended it after 11,657 s with 172 proofs made. MUTATION_PART=1/1
-# makes them all.
+# Its mutation proofs are three gates': this one makes the first third, bench/selfhost_compile_2_exercise.sh and
+# bench/selfhost_compile_3_exercise.sh the others (bench/lib/mutation.sh deals each proof to a part by its label); each compiles
+# and compares every fixture. As one gate it did not fit a CI job: run 51317740171's Windows shard 7 ended it after 11,657 s
+# with 172 proofs made. As two, with 600 proofs, a half took 9,864 s on Windows (run 51702480524). MUTATION_PART=1/1 makes them
+# all.
 #
 #   bash bench/selfhost_compile_exercise.sh
 #
 set -u
-export MUTATION_PART="${MUTATION_PART:-1/2}"
+export MUTATION_PART="${MUTATION_PART:-1/3}"
 status=0
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/bench/lib/host.sh" || exit 1

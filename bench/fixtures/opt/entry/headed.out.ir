@@ -43,8 +43,8 @@ overflow:
 define external ptr @with_header() {
 entry:
   %0 = call i64 (i64, i1, i64, i64) @take(i64 16, i1 true, i64 32, i64 73)
-  %1 = sub i64 %0, 4
-  %2 = inttoptr i64 %1 to ptr
+  %1 = inttoptr i64 %0 to ptr
+  %2 = getelementptr i8, ptr %1, i64 -4
   store i32 73, ptr %2, align 4
   %3 = inttoptr i64 %0 to ptr
   ret ptr %3
@@ -53,8 +53,8 @@ entry:
 define external ptr @large(ptr %v) {
 entry:
   %0 = call i64 (i64, i1, i64, i64) @take(i64 2097152, i1 true, i64 32, i64 74)
-  %1 = sub i64 %0, 4
-  %2 = inttoptr i64 %1 to ptr
+  %1 = inttoptr i64 %0 to ptr
+  %2 = getelementptr i8, ptr %1, i64 -4
   store i32 74, ptr %2, align 4
   %3 = inttoptr i64 %0 to ptr
   store ptr %v, ptr %3, align 8

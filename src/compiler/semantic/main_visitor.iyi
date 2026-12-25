@@ -13110,30 +13110,30 @@ pub class MainVisitor < TypeNodeHost
     result
   end
 
-  def defaults_bind_splat(definition : Def, instantiated : Def, args : Array(ASTNode), node : Call? = nil) : Nil
-    if (definition.splat_index || definition.double_splat) && definition.free_vars
+  def defaults_bind_splat(definition : Def, instantiated : Def, args : Array(ASTNode), node : Call, receiver : Type) : Nil
+    return unless definition.splat_index || definition.double_splat
+    # A class method called on the bare generic binds the class's own variables its arguments name (`Pair.first(1)`).
+    generic = CallMatch.inferable_generic(@program, receiver, @program.def_owner(definition), definition)
+    class_vars = generic ? generic.type_vars : nil
+    if definition.free_vars || class_vars
       # The types the match gave the arguments: a literal it cast has the free name's (`f(1, 2_i64)` for `*x : T`).
       arg_types = [] of Type
-      given = node ? @matched_call_args[node]? : nil
+      given = @matched_call_args[node]?
       args.each_with_index do |arg, index|
         if arg_type = (given ? given[index]? : nil) || child_type(arg)
           arg_types << arg_type
         end
       end
       # The named arguments, with the types the match gave them.
-      named_types : Array(NamedArgumentType)? = nil
-      if node
-        collected = [] of NamedArgumentType
-        if (written = node.named_args) && (matched = @matched_call_args[node]?)
-          written.each_with_index do |named, index|
-            at = args.size + index
-            collected << NamedArgumentType.new(named.name, matched[at]) if at < matched.size
-          end
+      named_types = [] of NamedArgumentType
+      if (written = node.named_args) && given
+        written.each_with_index do |named, index|
+          at = args.size + index
+          named_types << NamedArgumentType.new(named.name, given[at]) if at < given.size
         end
-        named_types = collected
       end
       if arg_types.size == args.size
-        if free_types = FreeBindings.of_def(definition, arg_types, type_node_system(@program), nil, named_types)
+        if free_types = FreeBindings.of_def(definition, arg_types, type_node_system(@program), class_vars, named_types)
           target_def = instantiated
           @def_free_types[target_def] = free_types unless free_types.empty?
         end
@@ -14931,7 +14931,7 @@ pub class MainVisitor < TypeNodeHost
         # Hosted semantic Def#clone_without_location keeps previous (semantic/ast.cr:246-247), which a default-argument
         # expansion does not have: enclosing_def in a proc literal reads it from the instance.
         instantiated_def.previous = target_def.previous
-        defaults_bind_splat(original_def, instantiated_def, supplied_args, node)
+        defaults_bind_splat(original_def, instantiated_def, supplied_args, node, union_instance_owner)
         @program.copy_def_owner(target_def, instantiated_def)
         if lookup = @super_lookups[node]?
           @super_owners[instantiated_def] = lookup
@@ -15801,7 +15801,7 @@ pub class MainVisitor < TypeNodeHost
       else
         instantiated_def = target_def.clone
         instantiated_def.origin = original_def
-        defaults_bind_splat(original_def, instantiated_def, node.args, node)
+        defaults_bind_splat(original_def, instantiated_def, node.args, node, instance_owner)
         instantiated_def.previous = target_def.previous
         @program.copy_def_owner(target_def, instantiated_def)
         @program.forget_private_def_scope(instantiated_def) if program_instance

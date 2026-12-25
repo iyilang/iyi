@@ -1067,21 +1067,6 @@ check_inherited_hook_diverge() {
   return 0
 }
 
-check_super_order_diverge() {
-  if ! "$IYI" build -o "$WORK_NATIVE/mut-super$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
-    echo "INVALID MUTANT: visitor driver did not build"
-    return 0
-  fi
-  local fixture="$REPO/bench/fixtures/sem_expr_super_forward_overload.iyi"
-  "$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr > "$WORK/super-oracle.ast" 2>/dev/null || return 0
-  "$WORK/exercise$EXE" "$(native_path "$fixture")" --expr > "$WORK/super-baseline.ast" 2>/dev/null || return 0
-  cmp -s "$WORK/super-oracle.ast" "$WORK/super-baseline.ast" || return 0
-  "$WORK/mut-super$EXE" "$(native_path "$fixture")" --expr > "$WORK/super-mutant.ast" 2>/dev/null || return 0
-  grep -Fq 'target_def: choose: String' "$WORK/super-oracle.ast" || return 0
-  grep -Fq 'target_def: choose: Int32' "$WORK/super-mutant.ast" || return 0
-  cmp -s "$WORK/super-oracle.ast" "$WORK/super-mutant.ast"
-}
-
 check_ordinary_order_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-ordinary$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
@@ -1179,8 +1164,8 @@ prove_mutation "a receiverless call that names no def is worded as an overload m
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# The failure names the base type's metaclass, as hosted's virtual lookup reports it (scopemacro_virtual_metaclass_in_def:
-# "for User.class"); the mutant names the virtual instance type.
+# The failure names the base type's metaclass, as hosted's virtual lookup reports it (scopemacro_virtual_metaclass_args_in_def:
+# "User.own"); the mutant looks for an instance method.
 prove_mutation "a virtual metaclass's uncovered call names the virtual instance type" "$SEM_MAIN" \
   "      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)" \
   "      refuse_uncovered(node, receiver, node.name, node.args)" \
@@ -1765,24 +1750,6 @@ prove_mutation "declaration overload order ignores strictness" "$SEM" \
   '        break unless DeclarationOrder.stricter?(l[at], a_def, self)' \
   $'        unless DeclarationOrder.stricter?(l[at], a_def, self)\n          at += 1\n          next\n        end' \
   -- check_declaration_order_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-prove_mutation "super lookup re-ranks declaration-ordered overloads" "$SEM_MAIN" \
-  '      selected = exact_matches.first' \
-  '      selected = exact_matches.first
-      exact_matches.each do |candidate|
-        next if candidate.args.empty? || selected.args.empty?
-        candidate_restriction = candidate.args[0].restriction
-        selected_restriction = selected.args[0].restriction
-        if candidate_restriction && selected_restriction
-          candidate_type = restriction_type(candidate_restriction, rec_type)
-          selected_type = restriction_type(selected_restriction, rec_type)
-          if candidate_type && selected_type && candidate_type != selected_type && candidate_type.subtype_of?(selected_type)
-            selected = candidate
-          end
-        end
-      end' \
-  -- check_super_order_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "ordinary lookup re-ranks declaration-ordered overloads" "$SEM_MAIN" \

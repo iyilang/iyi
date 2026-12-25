@@ -1255,7 +1255,7 @@ prove_mutation "total mode raises on an unresolved superclass instead of carryin
   -- check_pins_diverge src/compiler/semantic/top_level.iyi "^<unresolved [^>]*> is not a class, it's a unresolved\$" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a metaclass scope does not look names up in its instance type" "$MUT_SEM" \
-  "        return lookup_type_path_any?(path, instance.as(ModuleType), walled)" \
+  "        return lookup_type_path_any?(path, instance.as(ModuleType))" \
   "        return nil" \
   -- check_pins_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

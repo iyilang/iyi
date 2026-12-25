@@ -19,7 +19,8 @@ module compiler/native/link/pe_imports
 # `puts`, `strchr`, `memset`, `memcmp`, `abs` and `labs` (C `long` is 32 bits on Windows, and ucrtbase's labs is
 # its abs), so a program with no prelude that allocates, prints or exits through C runs on Windows as on Linux. The
 # subset's `getpid` and `time` have no export of that name in ucrtbase (`_getpid`, `_time64`), and stay refused by
-# name. `_write` is the one a diagnostic build's stub of a refused def writes its message with (lower/fun.iyi
+# name. `memcpy` and `memmove` are the prelude's own functions, which a lib that declares them takes the place of.
+# `_write` is the one a diagnostic build's stub of a refused def writes its message with (lower/fun.iyi
 # emit_refused_stub): ucrtbase has no POSIX `write`. Measured on Windows 10.0.26200.9974 (ucrtbase.dll
 # 10.0.26100.9711): the export directory is RVA 0x128a20 to 0x135f2f, and every name listed here lies outside it
 # (`_CxxThrowException` RVA 0xae7a0, `__CxxFrameHandler3` 0xae640, `fflush` 0x1c0a0, `exit` 0x91700, `malloc`
@@ -190,6 +191,8 @@ pub def pe_floor_names(dll : Int32) : Array(String)
     names << "labs"
     names << "malloc"
     names << "memcmp"
+    names << "memcpy"
+    names << "memmove"
     names << "memset"
     names << "putchar"
     names << "puts"

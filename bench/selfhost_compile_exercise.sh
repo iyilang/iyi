@@ -8143,6 +8143,11 @@ mutate_compiler_source "a block that reads a variable a loop's condition leaves 
   'if bt.nil? && reads_untyped_local?(low, block.body)' \
   'if false' \
   -- check_port_fn typing_port emptied_values
+mutate_compiler_source "a variable a block nothing reaches gives its parameter is no longer there" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          blk_vars[name] = base' \
+  '          nil' \
+  -- check_port_fn typing_port emptied_values
 mutate_compiler_source "a block's jump says nothing beside a value a test leaves no type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    partial = @speculation.depth > 0 || @dead_depth > 0' \

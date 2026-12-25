@@ -8963,6 +8963,9 @@ pub class MainVisitor < TypeNodeHost
         base = passes <= SHRINKING_PASSES ? before : entry_now[name]? || before
         if after = @vars[name]?
           blk_vars[name] = @program.type_merge(base, after)
+        else
+          # What the block assigns has no type there (a parameter nothing reaches): the entry is what came before.
+          blk_vars[name] = base
         end
         @block_next_states.each do |state|
           if after = state[name]?

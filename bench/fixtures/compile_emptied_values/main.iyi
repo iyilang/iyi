@@ -61,6 +61,25 @@ def looped(x : Int32) : Nil
   puts i
 end
 
+# A block nothing yields to that gives a variable its parameter, and another one a new type.
+def empty_yield(x : Int32, &) : Nil
+  if x.is_a?(String)
+    yield x
+  end
+end
+
+def unreached : Nil
+  v = 1
+  w = "a"
+  v = empty_yield(3) do |b|
+    puts typeof(w)
+    w = b
+    v = 5_u32
+  end
+  puts w, v
+end
+
 puts typeof(named(1)), typeof(listed(1)), typeof(kept([1])), typeof(cleaned(1)), named(1)
 flows(0)
 looped(3)
+unreached

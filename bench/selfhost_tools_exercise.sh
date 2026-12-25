@@ -158,6 +158,16 @@ prove_mutation "an unknown command ends as a success" "$COMMAND/front.iyi" \
   -- asks "nonesuch" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a memory fault names no unsafe module" "$COMMAND/execute.iyi" \
+  'child.signal), compiler.unsafe_modules)' 'child.signal))' \
+  -- asks "run fault.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a program ended by a signal ends as if it had exited" "$COMMAND/execute.iyi" \
+  'return child.exit_code if sentence.nil?' 'return child.exit_code' \
+  -- asks "run ends.iyi -- 0 KILL" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an error offers no edit" "$REPO/src/compiler/foundation/suggestions.iyi" \
   '    return nil if size < 1' '    return nil if size < 1000' \
   -- asks "check -f json typo.iyi" || status=1

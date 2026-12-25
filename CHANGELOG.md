@@ -5,10 +5,11 @@
 ### Changed
 
 - **Concurrent marking asks for fewer helper threads.** A single-threaded
-  program now asks for two marking helpers, three once the last mark reached
-  1 MiB, instead of the whole pool. The compiler compiling itself uses 26 to
-  31% less CPU time and binary trees 15 to 23% less, with wall time unchanged.
-  A program running threads of its own still gets the whole pool.
+  program now asks for two marking helpers and one more for every 8 MiB of
+  live data, instead of the whole pool. Three programs that allocate took 11
+  to 12% less CPU time on an eight-thread Windows machine, with wall time
+  unchanged. A program running threads of its own still gets the whole pool
+  (#430, @jwaldrip).
 
 ### Removed
 
@@ -33665,7 +33666,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,742-line library and nothing else. Every other
+  written against iyi's own 37,743-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

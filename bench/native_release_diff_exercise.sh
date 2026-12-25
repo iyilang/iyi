@@ -543,7 +543,7 @@ X86_PRESSURE=1 mutation 'regalloc: a store to a spill slot is dropped though the
   'pending[slot] = -1 if slot >= 0 && slot <= top' \
   'nil' default,release coalesce_spill
 # spill-end
-mutation 'regalloc: how often a block runs is not held to a number that can be added up' "$RA" \
+X86_PRESSURE=1 mutation 'regalloc: how often a block runs is not held to a number that can be added up' "$RA" \
   '      while d > 0 && factor < most_frequent # deep-loops-saturate' '      while d > 0 && factor < limit # deep-loops-saturate' release deep_loops
 
 echo "mutations run: $MUTATIONS_RUN ($HOST_ID)"

@@ -5042,14 +5042,12 @@ pub class SemanticProgram < NonGenericModuleType
   # Where that name is written; it stays after the message is taken.
   getter probe_missing_at : Location? = nil
 
-  # The free variables of the def whose signature is being resolved. One of them stands for nothing only when a block that
-  # gives it its type has none, and what that block refused is what hosted says: *probe_missing* holds such a name for a probe
-  # that refused nothing.
+  # The free variables of the def whose signature is being resolved, when something was refused before. One of them stands
+  # for nothing only when a block that gives it its type has none, and what that block refused is what hosted says.
   property signature_free_vars : Array(String)? = nil
-  @probe_missing_free : Bool = false
 
   def probe_missing? : Bool
-    !@probe_missing.nil? && !@probe_missing_free
+    !@probe_missing.nil?
   end
 
   def take_probe_missing : String?
@@ -7777,7 +7775,9 @@ pub class SemanticProgram < NonGenericModuleType
   # are recorded untyped with the reason and the pass goes on.
   def refuse_constant(path : Path, scope : Type) : Type
     message = "undefined constant #{path.to_s}"
-    unless @total_mode
+    names = @signature_free_vars
+    untold = !names.nil? && path.names.size == 1 && !path.global && names.includes?(path.names[0])
+    unless @total_mode || untold
       if ErrorTelling.on?
         ErrorSites.at(path, message, UndefinedConstantHint.new(path, scope))
       elsif loc = path.location
@@ -7787,10 +7787,8 @@ pub class SemanticProgram < NonGenericModuleType
       end
       refuse_port(message) unless @probing
       # The probe ends here for hosted, which types the next one (visit_definition_probe); this run goes on through it.
-      free = path.names.size == 1 && !path.global && ((names = @signature_free_vars) ? names.includes?(path.names[0]) : false)
-      if @probe_missing.nil? || (@probe_missing_free && !free)
+      if @probe_missing.nil?
         @probe_missing = message
-        @probe_missing_free = free
         @probe_missing_at = path.location
       end
     end

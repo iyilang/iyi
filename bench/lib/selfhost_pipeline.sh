@@ -6927,6 +6927,7 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_grows_return_refused:tuple type too nested" \
             "nest_grows_ring_refused:generic type too nested" \
             "recursion_ring_refused:undefined method 'nope' for Int32" \
+            "failed_chain_refused:undefined method 'nope' for Int32" \
             "forall_block_refused:method ::first_text must return Array(Int32) but it is returning String"; do
   bad="pipeline_${pair%%:*}"
   expected="${pair#*:}"
@@ -7035,10 +7036,10 @@ prove_mutation "a closed over variable's growing type is typed until its passes 
   refuses_with_mutation_check pipeline_nest_grows_closure_refused "type too nested" || status=1
 # What the first error of a body with a block is: the block's own, not that the name it was to bind stands for nothing.
 prove_mutation "a free variable a block gives no type is an undefined constant" "$TOP_LEVEL" \
-  '        @probe_missing_free = free' '        @probe_missing_free = false' -- \
+  '    unless @total_mode || untold' '    unless @total_mode' -- \
   refuses_with_mutation_check pipeline_forall_block_refused "method ::first_text must return Array(Int32) but it is returning String" || status=1
 # The defs of a recursion are settled by passes of the outermost of them over all of them, and one that failed is not typed
-# again. Each of the two rings is typed in a second; with either rule off the work doubles with every def, and neither ends.
+# again. The ring and the chain are typed in a second; with either rule off the work doubles with every def, and it does not end.
 RING_SECONDS=45
 # ring_time_check TOOL FIXTURE: 1 when TOOL is not done with it within the bound.
 ring_time_check() {
@@ -7063,8 +7064,14 @@ prove_mutation "each def of a recursion settles by itself" "$REPO/src/compiler/s
   '    leans = @speculation.lean < frame_place && !@speculation.ring_final && block.nil? && !cache_key.nil?' '    leans = false' -- \
   ring_mutation_check pipeline_recursion_ring || status=1
 prove_mutation "a def that failed is typed again by each pass that reaches it" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return false if instance.nil? || instance.failed.nil? || instance.alone.nil? || instance.late_noted' '    return false if true' -- \
-  ring_mutation_check pipeline_recursion_ring_refused || status=1
+  '    unless instance.untold
+      instance.untold = true' '    return false if key.bytesize > 0
+    unless instance.untold
+      instance.untold = true' -- \
+  ring_mutation_check pipeline_failed_chain_refused || status=1
+prove_mutation "a def that failed is typed again by the next call of it" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        @def_instances[made_key] = DefInstance.new(target_def, nil) if met && block.nil? && own_typed' '        nil' -- \
+  ring_mutation_check pipeline_failed_chain_refused || status=1
 prove_mutation "what a def of a recursion met before its passes is an error" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return nil if frame.cyclic
     frame.held' '    return nil

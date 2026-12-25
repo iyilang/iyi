@@ -1,4 +1,5 @@
-# The block is what gives `R` its type. Its mistake is the error, not that `R` stands for nothing.
+# The block is what gives `R` its type. Its mistake is the error, not that `R` stands for nothing: the loop's body is speculative while the
+# program is typed in passes there. `first_text` is typed by the call alone: its second parameter has no type.
 class Shelf
   def initialize(@items : Array(Int32))
   end
@@ -9,12 +10,12 @@ class Shelf
   end
 end
 
-def first_text(items : Array(Int32)) : Array(Int32)
+def first_text(items : Array(Int32), times) : Array(Int32)
   items.first.to_s
 end
 
 i = 0
 while i < 2
-  puts Shelf.new([1]).get { |items| first_text(items) }
+  puts Shelf.new([1]).get { |items| first_text(items, i) }
   i += 1
 end

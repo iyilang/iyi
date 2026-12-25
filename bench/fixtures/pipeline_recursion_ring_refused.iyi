@@ -1,5 +1,4 @@
-# The ring of pipeline_recursion_ring with a mistake in one def: every def that calls it fails with it, and no pass types one
-# of them again for that.
+# The ring of pipeline_recursion_ring with a mistake in one def: every def that calls it fails with it, and it is told once.
 {% for i in (0...16) %}
 def ring{{i}}(x : Int32)
   k = 0

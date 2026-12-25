@@ -11731,7 +11731,7 @@ pub class MainVisitor < TypeNodeHost
     saved_def = @current_def
     @current_def = definition
     saved_names = @program.signature_free_vars
-    @program.signature_free_vars = definition.free_vars
+    @program.signature_free_vars = @refusals.empty? ? nil : definition.free_vars
     result = lookup_under(node, owner)
     @program.signature_free_vars = saved_names
     @current_def = saved_def

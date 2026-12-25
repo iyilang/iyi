@@ -22,7 +22,7 @@ prints a prelude type's.
 | `std/regex` | regular expressions, linear time |
 | `std/json`, `std/yaml`, `std/toml`, `std/csv`, `std/ini`, `std/xml` | formats |
 | `std/string_scanner`, `std/shlex`, `std/unicode`, `std/levenshtein` | parsing and text tools |
-| `std/base64`, `std/base32`, `std/html`, `std/uri`, `std/idna` | encodings |
+| `std/base64`, `std/base32`, `std/html`, `std/html5_entities`, `std/uri`, `std/idna` | encodings |
 | `std/eiy` | templates compiled in |
 | `std/number_format`, `std/semantic_version`, `std/uuid`, `std/colorize` | small formats |
 
@@ -54,6 +54,7 @@ prints a prelude type's.
 | `std/mutex`, `std/atomic`, `std/unit`, `std/shared_proc`, `std/lazy` | shared state |
 | `std/gc`, `std/weak_ref`, `std/box`, `std/reference_storage`, `std/annotations`, `std/derives` | memory and compile time |
 | `std/debug`, `std/observe` | backtraces with lines; test receipts |
+| `std/property`, `std/budget` | property tests; a bound on what a block allocates |
 
 ## Network
 

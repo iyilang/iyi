@@ -1,6 +1,6 @@
 module compiler/semantic/share
 
-import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, MultiAssign, NodeMap, OpAssign, PointerOf}
+import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, Expressions, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, MultiAssign, NodeMap, OpAssign, PointerOf, ProcLiteral, Return, TypeOf, Var, While}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/syntax/visitor::{Visitor}
 import compiler/macros/engine::{MacroEngine}
@@ -29,6 +29,8 @@ pub class ShareFacts
   @unexpanded : Hash(UInt64, String)
   # The types proven Share, by address and held, so that none of them gives its address to another.
   @proven : Hash(UInt64, Type)
+  # The typed instances of each `initialize`, by the type that declares it; read once.
+  @initializers : Hash(UInt64, Array(Def))? = nil
   # The file of the code asking, when a field whose type another module declares is to be said with that module.
   property from : String? = nil
 
@@ -104,8 +106,11 @@ pub class ShareFacts
     owners = [] of Type
     collect_owners(type, owners, Set(UInt64).new)
     found = Hash(String, String).new
+    again : String? = nil
     owners.each do |owner|
       if module_owner = definition_owner(owner)
+        late_writes(type, module_owner, found) unless type.struct?
+        again = @visitor.program.initialized_again[module_owner.object_id]? if again.nil?
         module_owner.defs.each do |name, list|
           list.each do |definition|
             if name.ends_with?("=") && name != "==" && name != "!=" && name != "[]=" && name != "<=" && name != ">="
@@ -135,11 +140,55 @@ pub class ShareFacts
             scanner.addressed.each do |field|
               found[field] = "given out by `pointerof` in `#{name}`" unless found.has_key?(field)
             end
+            again = name if scanner.initializes && again.nil?
           end
         end
       end
     end
+    if name = again
+      each_initializer(owners) do |definition|
+        writes = InitializeWrites.new(@visitor)
+        definition.body.accept(writes)
+        writes.fields.each { |field| found[field] = "assigned in `initialize`, which `#{name}` runs again" unless found.has_key?(field) }
+      end
+    end
     @mutations[id] = found
+    found
+  end
+
+  # The fields an `initialize` that *owner* declares assigns when the object may already be known elsewhere: in a block or a
+  # proc it hands on, or after it has handed `self` to other code.
+  private def late_writes(type : Type, owner : ModuleType, found : Hash(String, String)) : Nil
+    return unless list = initializers[owner.object_id]?
+    list.each do |definition|
+      scan = InitializeScan.new(@visitor)
+      definition.body.accept(scan)
+      scan.late.each { |field, how| found[field] = how unless found.has_key?(field) }
+    end
+  end
+
+  private def each_initializer(owners : Array(Type), & : Def ->) : Nil
+    owners.each do |owner|
+      if (module_owner = definition_owner(owner)) && (list = initializers[module_owner.object_id]?)
+        list.each { |definition| yield definition }
+      end
+    end
+  end
+
+  private def initializers : Hash(UInt64, Array(Def))
+    if known = @initializers
+      return known
+    end
+    found = Hash(UInt64, Array(Def)).new
+    @visitor.typed_instances.each do |instance|
+      definition = instance.definition
+      next unless definition.name == "initialize" || definition.name.starts_with?("initialize:")
+      next unless owner = @visitor.program.def_owner(definition)
+      list = found[owner.object_id]? || [] of Def
+      list << definition
+      found[owner.object_id] = list
+    end
+    @initializers = found
     found
   end
 
@@ -195,6 +244,8 @@ class MutationScanner < Visitor
   # An expansion failed in a def with no `forall` variable to blame: the engine's refusal of what hosted expands (a
   # macro method it does not port) is not told apart from hosted's own failure, so the answer is not exact.
   getter unsure : Bool = false
+  # It runs `initialize` of the object again: what that assigns is assigned here.
+  getter initializes : Bool = false
   # Why the first expansion that did not read stopped.
   getter stopped_by : String? = nil
 
@@ -257,6 +308,7 @@ class MutationScanner < Visitor
       expanded.accept(self)
       return false
     end
+    @initializes = true if node.name == "initialize" && @definition.receiver.nil?
     if node.obj.nil? && !node.super? && !node.previous_def?
       scope = @scope
       scope = scope.as(GenericInstanceType).generic_type if scope.is_a?(GenericInstanceType)
@@ -336,6 +388,230 @@ class MutationScanner < Visitor
     result.accept(self)
     @nesting -= 1
     nil
+  end
+end
+
+# A typed body read as it runs: what a node expands to in its place.
+class TypedBody < Visitor
+  def initialize(@visitor : MainVisitor)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Call) && (written = node.expanded)
+      written.accept(self)
+      return false
+    end
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : Macro) : Bool
+    false
+  end
+
+  def visit(node : TypeOf) : Bool
+    false
+  end
+end
+
+# The instance variables a typed body assigns, those of its blocks and procs among them.
+class InitializeWrites < TypedBody
+  getter fields : Set(String) = Set(String).new
+
+  def visit(node : Assign) : Bool
+    target = node.target
+    @fields.add(target.name) if target.is_a?(InstanceVar)
+    true
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    node.def.body.accept(self)
+    false
+  end
+end
+
+# What an `initialize` assigns once the object it makes may be known to other code. A Share value is written by nobody after
+# it is made, and it is made when nobody else has it: a block kept by another object runs later, and a task handed `self`
+# reads the fields while the rest of `initialize` assigns them. The body is read in the order it runs, a loop's twice.
+class InitializeScan < TypedBody
+  # Each field and how it is written.
+  getter late : Hash(String, String) = Hash(String, String).new
+  # Whether `self` left it: as an argument, a value stored or answered into another, or what a kept block closes over.
+  getter leaked : Bool = false
+  @kept : Int32 = 0
+  # The defs being asked whether they hand `self` on, innermost last: a recursion hands on what its first call does.
+  @asked : Array(UInt64)
+  @known : Hash(UInt64, Bool)
+
+  def initialize(@visitor : MainVisitor, @asked : Array(UInt64) = [] of UInt64, @known : Hash(UInt64, Bool) = Hash(UInt64, Bool).new)
+  end
+
+  private def assigned(name : String) : Nil
+    return if @late.has_key?(name)
+    if @kept > 0
+      @late[name] = "assigned in a block or a proc that `initialize` hands on"
+    elsif @leaked
+      @late[name] = "assigned in `initialize` after it has handed `self` to other code"
+    end
+  end
+
+  def visit(node : Assign) : Bool
+    value(node.value)
+    target = node.target
+    if target.is_a?(InstanceVar)
+      assigned(target.name)
+    else
+      target.accept(self)
+    end
+    false
+  end
+
+  # A value something else is given: `self`, or a call that answers it, leaves the object's own code.
+  private def value(node : ASTNode) : Nil
+    node.accept(self)
+    @leaked = true if answers_self?(node)
+  end
+
+  # A statement whose value nothing takes, and what the body answers to the `new` that made the object.
+  def visit(node : Expressions) : Bool
+    node.expressions.each { |child| child.accept(self) unless self?(child) }
+    false
+  end
+
+  def visit(node : Return) : Bool
+    exp = node.exp
+    exp.accept(self) if exp && !self?(exp)
+    false
+  end
+
+  def visit(node : Var) : Bool
+    @leaked = true if node.name == "self"
+    false
+  end
+
+  def visit(node : InstanceVar) : Bool
+    @leaked = true if @kept > 0
+    false
+  end
+
+  def visit(node : While) : Bool
+    2.times do
+      node.cond.accept(self)
+      node.body.accept(self)
+    end
+    false
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    kept(node.def.body)
+    false
+  end
+
+  private def kept(body : ASTNode) : Nil
+    @kept += 1
+    body.accept(self)
+    @kept -= 1
+  end
+
+  def visit(node : Call) : Bool
+    obj = node.obj
+    own = obj.nil? || self?(obj)
+    obj.accept(self) if obj && !own
+    node.args.each { |arg| value(arg) }
+    if named = node.named_args
+      named.each { |arg| value(arg.value) }
+    end
+    if forwarded = node.block_arg
+      forwarded.accept(self)
+    end
+    if block = node.block
+      literal = block.fun_literal
+      if !literal.is_a?(ProcLiteral)
+        2.times { block.body.accept(self) }
+      elsif runs_now?(node)
+        literal.def.body.accept(self)
+      else
+        kept(literal.def.body)
+      end
+    end
+    each_target(node) { |target| own_call(node, target) } if own
+    false
+  end
+
+  # A method of the object itself: it may hand `self` on, and an `initialize` run from here assigns what it assigns.
+  private def own_call(node : Call, target : Def) : Nil
+    owner = @visitor.program.def_owner(target)
+    return if owner.nil? || owner.is_a?(SemanticProgram) || owner.iyi_unit || target.receiver
+    # A method called where the object is known elsewhere reads or writes it there.
+    @leaked = true if @kept > 0
+    if node.super? || node.previous_def? || node.name == "initialize"
+      writes = InitializeWrites.new(@visitor)
+      target.body.accept(writes)
+      writes.fields.each { |field| assigned(field) }
+    end
+    @leaked = true if hands_on?(target)
+  end
+
+  private def hands_on?(target : Def) : Bool
+    id = target.node_id
+    known = @known[id]?
+    return known unless known.nil?
+    return false if @asked.includes?(id)
+    @asked << id
+    scan = InitializeScan.new(@visitor, @asked, @known)
+    target.body.accept(scan)
+    @asked.pop
+    @known[id] = scan.leaked
+  end
+
+  private def self?(node : ASTNode) : Bool
+    node.is_a?(Var) && node.name == "self"
+  end
+
+  # `self` or a call on it whose def answers it, as a method that is chained does.
+  private def answers_self?(node : ASTNode, depth : Int32 = 0) : Bool
+    return true if self?(node)
+    return false unless node.is_a?(Call) && depth < 8
+    obj = node.obj
+    return false unless obj.nil? || answers_self?(obj, depth + 1)
+    found = false
+    each_target(node) do |target|
+      body = target.body
+      body = body.expressions.last? if body.is_a?(Expressions)
+      found = true if body && target.receiver.nil? && answers_self?(body, depth + 1)
+    end
+    found
+  end
+
+  private def each_target(node : Call, & : Def ->) : Nil
+    if target = @visitor.target_def?(node)
+      yield target
+    end
+    if targets = @visitor.dispatch_targets?(node)
+      targets.each { |target| yield target.definition }
+    end
+    nil
+  end
+
+  # The block an owning type (`Mutex.new`, `Mutex#lock`) is given runs in the call and is not kept.
+  private def runs_now?(node : Call) : Bool
+    found = false
+    each_target(node) do |target|
+      if owner = @visitor.program.def_owner(target)
+        type : Type = owner
+        type = type.instance_type if type.is_a?(MetaclassType)
+        type = type.generic_type if type.is_a?(GenericClassInstanceType)
+        found = true if type.share_owns
+      end
+    end
+    found
   end
 end
 

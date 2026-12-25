@@ -1288,3 +1288,92 @@ ch.send(Counter.new)
 group do |g|
   g.spawn(unit: :new) { ch.receive; nil }
 end
+
+#=== new_initialize_again: port refuses captures `c : Counter`, which is not Share: Counter's field @n is assigned in `initialize`, which `up` runs again
+class Counter
+  def initialize(@n : Int32 = 0)
+  end
+
+  def up : Nil
+    initialize(@n + 1)
+  end
+end
+
+c = Counter.new
+group do |g|
+  4.times { g.spawn(unit: :new) { c.up } }
+end
+
+#=== new_initialize_by_another: port refuses captures `c : Counter`, which is not Share: Counter's field @n is assigned in `initialize`, which `reset` runs again
+class Counter
+  def initialize(@n : Int32 = 0)
+  end
+end
+
+class Resetter < Counter
+  def reset(c : Counter) : Nil
+    c.initialize(5)
+  end
+end
+
+c = Counter.new
+Resetter.new.reset(c)
+group do |g|
+  4.times { g.spawn(unit: :new) { c; nil } }
+end
+
+#=== new_initialize_kept_block: port refuses captures `c : Counter`, which is not Share: Counter's field @n is assigned in a block or a proc that `initialize` hands on
+class Counter
+  getter n = 0
+
+  def initialize(hooks : Array(Proc(Nil)))
+    hooks << -> { @n += 1; nil }
+  end
+end
+
+hooks = [] of Proc(Nil)
+c = Counter.new(hooks)
+group do |g|
+  g.spawn(unit: :new) { c.n }
+  hooks[0].call
+end
+
+#=== new_initialize_self_left: port refuses captures `self : Counter`, which is not Share: Counter's field @n is assigned in `initialize` after it has handed `self` to other code
+class Counter
+  getter n = 0
+
+  def initialize(g : IyiGroup)
+    g.spawn(unit: :new) { @n }
+    100.times { @n += 1 }
+  end
+end
+
+group { |g| Counter.new(g) }
+
+#=== new_initialize_whole: builds
+class Registry
+  getter total : Int32
+  @tag : String
+  @rows : Mutex(Array(Int32))
+
+  def initialize(name : String, @capacity : Int32)
+    @rows = Mutex.new { Array(Int32).new(@capacity) }
+    @tag = tagged(name)
+    sum = 0
+    3.times { |i| sum += i + @capacity }
+    @total = sum
+  end
+
+  def tagged(name : String) : String
+    "#{name}:#{@capacity}"
+  end
+
+  def add(x : Int32) : Nil
+    @rows.lock { |rows| rows << x }
+  end
+end
+
+r = Registry.new("a", 3)
+group do |g|
+  4.times { g.spawn(unit: :new) { r.add(r.total) } }
+end

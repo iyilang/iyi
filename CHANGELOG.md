@@ -3121,6 +3121,10 @@
   through `box.shape.up` lost up to half of their additions. It is `Share`
   now when every includer is, as a class typed as its base is when every
   subclass is. The hosted compiler takes them all for `Share`.
+- **An `initialize` that writes a field when others have the object makes the
+  field mutable** (self-hosted compiler): one run again by a method, one that
+  assigns in a block or a proc it hands on, and one that assigns after it has
+  handed `self` to other code. The hosted compiler reads no `initialize`.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

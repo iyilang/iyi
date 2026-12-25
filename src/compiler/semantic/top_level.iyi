@@ -5042,6 +5042,8 @@ pub class SemanticProgram < NonGenericModuleType
   # whose body declares it (hosted MetaTypeVar#iyi_safe_reach, set by iyi_mark_class_var_reach).
   getter class_var_claims : Hash(String, Array(ClassVarClaim)) = Hash(String, Array(ClassVarClaim)).new
 
+  # The types whose `initialize` a def runs on an object already made, `o.initialize(1)`, by the def that does.
+  getter initialized_again : Hash(UInt64, String) = Hash(UInt64, String).new
   # The state whose claim holds in every program that imports its module, by identity (hosted Program#iyi_reach_robust).
   getter reach_robust : Set(UInt64) = Set(UInt64).new
   # Every reach claim written, in the order the declarations were met (hosted Program#iyi_reach_claims).

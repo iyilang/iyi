@@ -4397,14 +4397,18 @@ require "./file"
       @@arena_dir : UInt64 = 0_u64
 
       @[Effect(:collector)]; def self.arena_dir : UInt64
-        if @@arena_dir == 0
-          @@arena_dir = __iyi_mmap(DIR_SLOTS).address
-          {% if flag?(:linux) %}
-            # A byte touched in it is a page committed, not a huge page:
-            # the directory was 2 MB resident of every program's set.
-            __iyi_madvise_nohuge(@@arena_dir, DIR_SLOTS)
-          {% end %}
-        end
+        return map_arena_dir if @@arena_dir == 0
+        @@arena_dir
+      end
+
+      @[NoInline]
+      @[Effect(:collector)]; def self.map_arena_dir : UInt64
+        @@arena_dir = __iyi_mmap(DIR_SLOTS).address
+        {% if flag?(:linux) %}
+          # A byte touched in it is a page committed, not a huge page:
+          # the directory was 2 MB resident of every program's set.
+          __iyi_madvise_nohuge(@@arena_dir, DIR_SLOTS)
+        {% end %}
         @@arena_dir
       end
 
@@ -6081,8 +6085,9 @@ require "./file"
       # cached address), and fifteen of them per object doubled the mark.
       #   +0   the stack's mapping     +8   its length in entries
       #   +16  bytes this worker blackened
-      #   +24  the arena its pending live count is for   +32  the count
-      #   +40  the type id whose layout entry is cached   +48  the entry
+      #   +24  a bit for each of the live counts below that is in use
+      #   +1024  the live counts it holds back, LIVE_SLOTS pairs of an arena
+      #        and its count (`count_live`)
       #   +88  the stack's capacity in entries
       @[ThreadLocal]
       @@worker : UInt64 = 0_u64
@@ -6090,10 +6095,9 @@ require "./file"
       W_STACK = 0_u64
       W_LEN = 8_u64
       W_BYTES = 16_u64
-      W_LIVE_ARENA = 24_u64
-      W_LIVE_PENDING = 32_u64
-      W_LAST_TYPE = 40_u64
-      W_LAST_ENTRY = 48_u64
+      W_LIVE_USED = 24_u64
+      W_LIVE = 1024_u64
+      LIVE_SLOTS = 64_u64
       W_BLACK = 56_u64
       W_SINCE = 64_u64
 
@@ -6170,6 +6174,8 @@ require "./file"
       POOL_OVERDUE_AT = 1280_u64
       # What the mark had done at the last look (`mark_work`).
       POOL_WORK_SEEN = 1344_u64
+      # The layout table by type id, once made (`index_layouts`).
+      POOL_LAYOUTS = 1408_u64
       NO_PERMIT = 0xFFFFFFFFFFFFFFFF_u64
 
       # A mark's permit, or NO_PERMIT: the slot is the order of taking,
@@ -6335,7 +6341,13 @@ require "./file"
       # the first concurrent collection hung that way, its helpers ready
       # on a page the collector never read.
       @[Effect(:collector)]; def self.pool : UInt64
-        @@pool = __iyi_mmap(4096_u64).address if @@pool == 0
+        return map_pool if @@pool == 0
+        @@pool
+      end
+
+      @[NoInline]
+      @[Effect(:collector)]; def self.map_pool : UInt64
+        @@pool = __iyi_mmap(4096_u64).address
         @@pool
       end
 
@@ -6675,7 +6687,10 @@ require "./file"
 
       DONATE_EVERY = 256_u64
 
-      # BATCH entries off the top of this stack into the pool.
+      # BATCH entries off the top of this stack into the pool. Out of line,
+      # as is all a push does seldom: inlined, their loops and system calls
+      # took the registers of the loop that reads an object's words.
+      @[NoInline]
       @[Effect(:collector)]; def self.spill(w : UInt64) : Nil
         stack = IyiHeap.read64(w + W_STACK)
         len = IyiHeap.read64(w + W_LEN) - BATCH
@@ -6684,6 +6699,7 @@ require "./file"
       end
 
       # The bottom half of this stack into the pool, the rest shifted down.
+      @[NoInline]
       def self.donate(w : UInt64) : Nil
         stack = IyiHeap.read64(w + W_STACK)
         len = IyiHeap.read64(w + W_LEN)
@@ -6836,14 +6852,39 @@ require "./file"
 
       # The entry's address for a type id, or zero: zero id, no table, and
       # an id the table does not carry all answer zero, and every zero means
-      # the same thing to `scan` — word-scan conservatively.
-      def self.layout_entry(w : UInt64, type_id : UInt64) : UInt64
+      # the same thing to `scan` - word-scan conservatively.
+      #
+      # By the index when it is made: a load for the entry's place. A search
+      # of the table took up to twelve steps among the 3,100 types of the
+      # compiler, for each object of another type than the one before.
+      def self.layout_entry(type_id : UInt64) : UInt64
         return 0_u64 if type_id == 0
-        return IyiHeap.read64(w + W_LAST_ENTRY) if type_id == IyiHeap.read64(w + W_LAST_TYPE)
-        entry = layout_search(type_id)
-        IyiHeap.write64(w + W_LAST_TYPE, type_id)
-        IyiHeap.write64(w + W_LAST_ENTRY, entry)
-        entry
+        index = IyiHeap.read64(pool &+ POOL_LAYOUTS)
+        return layout_search(type_id) if index == 0
+        return 0_u64 if type_id > IyiHeap.read64(index)
+        place = Pointer(Int32).new(index &+ 8_u64 &+ type_id &* 4_u64).value.to_u64
+        place == 0 ? 0_u64 : layouts_table &+ place
+      end
+
+      # The index `layout_entry` reads: the last type id in its first word,
+      # then four bytes an id, its entry's distance from the table's start,
+      # 0 for an id with none. Made in the stop that begins the first mark,
+      # before a helper wakes, and stored behind what it holds, so whoever
+      # reads its address reads it whole.
+      def self.index_layouts : Nil
+        table = layouts_table
+        return if table == 0 || IyiHeap.read64(table) == 0 || pool_word(POOL_LAYOUTS).value.get != 0
+        count = IyiHeap.read64(table)
+        last = IyiHeap.read64(table &+ 8_u64 &+ (count &- 1_u64) &* ENTRY)
+        index = __iyi_mmap(8_u64 &+ (last &+ 1_u64) &* 4_u64).address
+        IyiHeap.write64(index, last)
+        place = 8_u64
+        while count > 0
+          Pointer(Int32).new(index &+ 8_u64 &+ IyiHeap.read64(table &+ place) &* 4_u64).value = place.to_i32
+          place = place &+ ENTRY
+          count = count &- 1_u64
+        end
+        pool_word(POOL_LAYOUTS).value.set(index)
       end
 
       def self.layout_search(type_id : UInt64) : UInt64
@@ -6902,7 +6943,7 @@ require "./file"
             entry = 0_u64
           else
             type_id = bits & IyiHeap::HEADED_FLAG != 0 || byte == 0 ? IyiHeap.read64(base - 8_u64).unsafe_shr(IyiHeap::TYPE_SHIFT) : IyiHeap.read16(byte &+ 1_u64)
-            entry = layout_entry(w, type_id)
+            entry = layout_entry(type_id)
           end
           size = byte == 0 ? IyiHeap.size_of(base) : (bits & IyiHeap::HEADED_FLAG != 0 ? IyiHeap.arena_chunk(arena) - IyiHeap::HEADER : IyiHeap.arena_chunk(arena))
           if entry == 0
@@ -6940,26 +6981,43 @@ require "./file"
         count_live(w, arena)
       end
 
-      # One more live object in its arena, folded per worker: consecutive
-      # objects are mostly one arena's, so the shared add happens on the
-      # arena change rather than per object.
+      # One more live object in its arena, held back per worker: an arena
+      # is one size class's, so consecutive objects are seldom one arena's,
+      # and an atomic add for each was one for nine objects in ten. The
+      # counts of LIVE_SLOTS arenas wait side by side, each at its arena's
+      # number, and one is added when another arena wants its place or the
+      # worker is done.
       def self.count_live(w : UInt64, arena : UInt64) : Nil
         return if arena == 0
-        if arena != IyiHeap.read64(w + W_LIVE_ARENA)
-          flush_live(w)
-          IyiHeap.write64(w + W_LIVE_ARENA, arena)
+        slot = arena.unsafe_div(IyiHeap::MAP) & (LIVE_SLOTS &- 1_u64)
+        place = w &+ W_LIVE &+ slot &* 16_u64
+        if IyiHeap.read64(place) != arena
+          add_live(place)
+          IyiHeap.write64(place, arena)
+          IyiHeap.write64(w &+ W_LIVE_USED, IyiHeap.read64(w &+ W_LIVE_USED) | 1_u64.unsafe_shl(slot))
         end
-        IyiHeap.write64(w + W_LIVE_PENDING, IyiHeap.read64(w + W_LIVE_PENDING) + 1_u64)
+        IyiHeap.write64(place &+ 8_u64, IyiHeap.read64(place &+ 8_u64) &+ 1_u64)
+      end
+
+      # One count into its arena, and its place empty.
+      def self.add_live(place : UInt64) : Nil
+        arena = IyiHeap.read64(place)
+        return if arena == 0
+        Pointer(Atomic(UInt64)).new(arena &+ IyiHeap::OFF_LIVE).value.add(IyiHeap.read64(place &+ 8_u64))
+        IyiHeap.write64(place, 0_u64)
+        IyiHeap.write64(place &+ 8_u64, 0_u64)
       end
 
       def self.flush_live(w : UInt64) : Nil
-        arena = IyiHeap.read64(w + W_LIVE_ARENA)
-        pending = IyiHeap.read64(w + W_LIVE_PENDING)
-        if arena != 0 && pending != 0
-          Pointer(Atomic(UInt64)).new(arena + IyiHeap::OFF_LIVE).value.add(pending)
+        used = IyiHeap.read64(w &+ W_LIVE_USED)
+        return if used == 0
+        IyiHeap.write64(w &+ W_LIVE_USED, 0_u64)
+        place = w &+ W_LIVE
+        while used != 0
+          add_live(place) if used & 1_u64 != 0
+          used = used.unsafe_shr(1_u64)
+          place = place &+ 16_u64
         end
-        IyiHeap.write64(w + W_LIVE_PENDING, 0_u64)
-        IyiHeap.write64(w + W_LIVE_ARENA, 0_u64)
       end
 
       # One mark phase. Returns how many objects came out black, which is the
@@ -7166,6 +7224,7 @@ require "./file"
 
       # A mark's clock started, inside the stop that begins it.
       def self.mark_begins : Nil
+        index_layouts
         began = now_ns
         IyiStat.set(IyiStat::MARK_BEGAN_NS, began)
         # No work is all ones, so the first look only remembers.
@@ -7944,9 +8003,9 @@ require "./file"
       # `start_concurrent`): the arena's dead chunks go to the centre as
       # one batch, as 0.21.0 handed them. These batches are what the
       # threads allocate from while a mark runs beside them, and every
-      # allocation under a mark is counted live in its arena by an atomic
-      # add each time the thread's arena changes (`count_live`) - about one
-      # an allocation in bench/alloc_scaling.iyi, 15-16 million a run at 8
+      # allocation under a mark was then counted live in its arena by an
+      # atomic add each time the thread's arena changed - about one an
+      # allocation in bench/alloc_scaling.iyi, 15-16 million a run at 8
       # workers. Handed over a slice at a time, an arena the stop found a
       # walker in went out to every thread at once, and on macOS 26.6,
       # Apple M2 Pro, 10 cores (the user's machine), that bench ran 628-650

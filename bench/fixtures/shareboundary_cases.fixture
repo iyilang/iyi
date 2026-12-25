@@ -1533,3 +1533,66 @@ end
 
 puts typeof(Named.allocate.@name)
 puts Named.new("a").name
+
+#=== new_initialize_child: builds
+class Child
+  def initialize(@parent : Parent)
+  end
+end
+
+class Parent
+  getter n = 0
+  @child : Child?
+
+  def initialize
+    @child = nil
+    @child = Child.new(self)
+    @n = 4
+  end
+end
+
+parent = Parent.new
+group do |g|
+  g.spawn(unit: :new) { parent.n }
+end
+
+#=== new_initialize_child_handed_on: port refuses Parent's field @n is assigned in `initialize` after it has handed `self` to other code
+PARENTS = Channel(Child).new(1)
+
+class Child
+  getter parent : Parent
+
+  def initialize(@parent : Parent)
+  end
+end
+
+class Parent
+  getter n = 0
+
+  def initialize
+    PARENTS.send(Child.new(self))
+    @n = 4
+  end
+end
+
+group do |g|
+  g.spawn(unit: :new) { PARENTS.receive; nil }
+  Parent.new
+  nil
+end
+
+#=== new_initialize_shared_proc: builds
+import std/shared_proc::{SharedProc}
+
+class Adder
+  getter add : SharedProc(Int32, Int32)
+
+  def initialize(@base : Int32)
+    @add = SharedProc(Int32, Int32).of { |x| x + @base }
+  end
+end
+
+adder = Adder.new(1)
+group do |g|
+  4.times { g.spawn(unit: :new) { adder.add.call(1) } }
+end

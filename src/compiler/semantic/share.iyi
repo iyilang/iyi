@@ -449,6 +449,46 @@ class InitializeWrites < TypedBody
   end
 end
 
+# The `initialize` a generated `new` calls.
+class InitializeCall < TypedBody
+  getter found : Def? = nil
+
+  def visit(node : Call) : Bool
+    @found = @visitor.target_def?(node) if node.name == "initialize" && @found.nil?
+    true
+  end
+end
+
+# Whether a body does nothing with the parameter *name* but store it in the object's own fields.
+class ParameterKept < TypedBody
+  getter only : Bool = true
+
+  def initialize(@visitor : MainVisitor, @name : String)
+  end
+
+  def visit(node : Assign) : Bool
+    return true unless node.target.is_a?(InstanceVar)
+    value = node.value
+    !(value.is_a?(Var) && value.name == @name)
+  end
+
+  def visit(node : Var) : Bool
+    @only = false if node.name == @name || node.name == "self"
+    false
+  end
+
+  # A method the object calls on itself has the field, and may hand it on.
+  def visit(node : Call) : Bool
+    @only = false if node.obj.nil? && (target = @visitor.target_def?(node)) && (owner = @visitor.program.def_owner(target)) && !owner.is_a?(SemanticProgram) && !owner.iyi_unit
+    true
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    node.def.body.accept(self)
+    false
+  end
+end
+
 # What an `initialize` assigns once the object it makes may be known to other code. A Share value is written by nobody after
 # it is made, and it is made when nobody else has it: a block kept by another object runs later, and a task handed `self`
 # reads the fields while the rest of `initialize` assigns them. The body is read in the order it runs, a loop's twice.
@@ -458,6 +498,8 @@ class InitializeScan < TypedBody
   # Whether `self` left it: as an argument, a value stored or answered into another, or what a kept block closes over.
   getter leaked : Bool = false
   @kept : Int32 = 0
+  # Whether a field holds something that was given `self` and only keeps it: `@child = Child.new(self)`, a proc, a SharedProc.
+  @held : Bool = false
   # The defs being asked whether they hand `self` on, innermost last: a recursion hands on what its first call does.
   @asked : Array(UInt64)
   @known : Hash(UInt64, Bool)
@@ -475,8 +517,18 @@ class InitializeScan < TypedBody
   end
 
   def visit(node : Assign) : Bool
-    value(node.value)
     target = node.target
+    made = node.value
+    if target.is_a?(InstanceVar) && made.is_a?(Call) && keeps_self?(made)
+      made.args.each { |arg| value(arg) unless self?(arg) }
+      @held = true
+    elsif target.is_a?(InstanceVar) && !@leaked && (made.is_a?(ProcLiteral) || (made.is_a?(Call) && made.block && owning_new?(made)))
+      value(made)
+      @held = true if @leaked
+      @leaked = false
+    else
+      value(made)
+    end
     if target.is_a?(InstanceVar)
       assigned(target.name)
     else
@@ -488,7 +540,28 @@ class InitializeScan < TypedBody
   # A value something else is given: `self`, or a call that answers it, leaves the object's own code.
   private def value(node : ASTNode) : Nil
     node.accept(self)
-    @leaked = true if answers_self?(node)
+    @leaked = true if answers_self?(node) || (@held && node.is_a?(InstanceVar))
+  end
+
+  # A `new` that is given `self` and whose `initialize` stores it in the made object and does no more with it.
+  private def keeps_self?(node : Call) : Bool
+    return false unless node.name == "new" && node.block.nil? && node.block_arg.nil? && node.named_args.nil?
+    kept = false
+    node.args.each_with_index do |arg, index|
+      next unless self?(arg)
+      kept = false
+      each_target(node) do |target|
+        finder = InitializeCall.new(@visitor)
+        target.body.accept(finder)
+        return false unless (init = finder.found) && (param = init.args[index]?)
+        keeps = ParameterKept.new(@visitor, param.name)
+        init.body.accept(keeps)
+        return false unless keeps.only
+        kept = true
+      end
+      return false unless kept
+    end
+    kept
   end
 
   # A statement whose value nothing takes, and what the body answers to the `new` that made the object.
@@ -536,6 +609,8 @@ class InitializeScan < TypedBody
     obj = node.obj
     own = obj.nil? || self?(obj)
     obj.accept(self) if obj && !own
+    # What a field holds may hand on the `self` it keeps.
+    @leaked = true if @held && obj.is_a?(InstanceVar)
     node.args.each { |arg| value(arg) }
     if named = node.named_args
       named.each { |arg| value(arg.value) }
@@ -612,18 +687,27 @@ class InitializeScan < TypedBody
     nil
   end
 
-  # The block an owning type (`Mutex.new`, `Mutex#lock`) is given runs in the call and is not kept.
+  # The block an owning type (`Mutex.new`, `Mutex#lock`) is given runs in the call and is not kept; one that a `@[Share]` def
+  # takes (`SharedProc.of`) is.
   private def runs_now?(node : Call) : Bool
     found = false
-    each_target(node) do |target|
-      if owner = @visitor.program.def_owner(target)
-        type : Type = owner
-        type = type.instance_type if type.is_a?(MetaclassType)
-        type = type.generic_type if type.is_a?(GenericClassInstanceType)
-        found = true if type.share_owns
-      end
-    end
+    each_target(node) { |target| found = true if owning?(target) && !target.share_annotated }
     found
+  end
+
+  # A call that answers an owning type made of its block (`SharedProc.of`), which has it from there alone.
+  private def owning_new?(node : Call) : Bool
+    found = false
+    each_target(node) { |target| found = true if target.receiver && owning?(target) }
+    found
+  end
+
+  private def owning?(target : Def) : Bool
+    return false unless owner = @visitor.program.def_owner(target)
+    type : Type = owner
+    type = type.instance_type if type.is_a?(MetaclassType)
+    type = type.generic_type if type.is_a?(GenericClassInstanceType)
+    type.share_owns
   end
 end
 

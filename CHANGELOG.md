@@ -3219,6 +3219,11 @@
   refused a value typed as the module, though every value it can have is a
   subclass the def takes.
 
+- **A recursion through a block with a free type builds in the self-hosted
+  compiler.** `synchronize { visit(child) }` in an untyped `visit`, with
+  `def synchronize(& : -> T) : T forall T`, stopped with "undefined constant
+  T".
+
 - **The self-hosted compiler no longer refuses some spawns below a recursion.**
   A def with a default argument that is called with it and without it in one
   recursion left a body of an earlier pass in the program, and a spawn in it

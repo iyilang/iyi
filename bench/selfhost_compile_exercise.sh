@@ -7720,7 +7720,7 @@ mutate_compiler_source "a branch that ends in a loop without a break leaves the 
   -- check_port_fn typing_port loop_entries
 mutate_compiler_source "a kept block no value reaches is given an output with no type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                return nil if block_type.nil? && @dead_depth > 0' \
+  '                return nil if block_type.nil? && (@dead_depth > 0 || @speculation.blanks != captured_blanks)' \
   '                nil' \
   -- check_port_fn typing_port closured_dead
 mutate_compiler_source "a branch that ends inside a value leaves the if none of its types" \

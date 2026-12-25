@@ -28,7 +28,6 @@ import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/share_reach::{ShareReach}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, cleanup_status, group_type?}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, ReachMark, SemanticProgram, TopLevelVisitor, Type, UnionType, VoidType, normalize_path}
-import compiler/semantic/unsafe_check::{UnsafeCheck}
 import compiler/syntax/ast::{Alias, Annotation, AnnotationDef, Arg, ASTNode, Assign, Block, BoolLiteral, Break, Call, Cast, ClassDef, ClassVar, Def, EnumDef, ExceptionHandler, Expressions, FunDef, If, ImplDef, InstanceVar, LibDef, Macro, ModuleDef, NamedTupleLiteral, Next, NilableCast, Nop, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, Return, TraitDef, TupleLiteral, TypeDeclaration, TypeOf, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PrimitiveType, ProcInstanceType, TupleInstanceType, VirtualMetaclassType}
@@ -1240,7 +1239,7 @@ pub class ReachProof
   # A place as the error's own header spells it; what a macro wrote is where the macro was called.
   private def show(at : Location?) : String
     return "an unknown place" if at.nil? || at.filename.empty?
-    "#{UnsafeCheck.relative_filename(File.expand_path(at.filename))}:#{at.expanded_line}:#{at.expanded_column}"
+    "#{TopLevelVisitor.imported_file_name(at.filename)}:#{at.expanded_line}:#{at.expanded_column}"
   end
 
   def self.compare(a : Location?, b : Location?) : Int32

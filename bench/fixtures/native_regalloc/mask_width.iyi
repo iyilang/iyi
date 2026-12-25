@@ -1,0 +1,12 @@
+module mask_width
+
+import compiler/native/amd64/encode::{test_mask}
+
+# The immediate bytes and the operand width of `test $mask, rcx`, whose sign flag may be asked for as well: a mask with the top bit
+# of the narrower form would answer with a bit that is no sign of the wider value.
+def form(mask : Int64) : String
+  made = test_mask(64, 1, mask)
+  "#{made.imm_size}#{made.rex_w ? "w" : ""}"
+end
+
+puts [1_i64, 127_i64, 128_i64, 255_i64, 2147483647_i64, -1_i64, -128_i64, -2147483648_i64].map { |mask| form(mask) }.join(" ")

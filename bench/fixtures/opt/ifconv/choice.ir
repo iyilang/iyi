@@ -1,0 +1,154 @@
+; iyi-ir 1
+source_filename = "ifconv-choice"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; A branch that only picks one of two constants: a flag in place, its complement, and any two.
+define external i64 @flag(i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i64 [ 32, label %yes ], [ 0, label %no ]
+  ret i64 %out
+}
+
+define external i64 @no_flag(i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i64 [ 0, label %yes ], [ 8, label %no ]
+  ret i64 %out
+}
+
+define external i32 @one(i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i32 [ 1, label %yes ], [ 0, label %no ]
+  ret i32 %out
+}
+
+define external i32 @two(i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i32 [ 7, label %yes ], [ -3, label %no ]
+  ret i32 %out
+}
+
+; One way goes straight to the meeting point.
+define external i64 @straight(i64 %x, i64 %n) {
+entry:
+  %c = icmp ugt i64 %x, %n
+  br i1 %c, label %yes, label %join
+yes:
+  br label %join
+join:
+  %out = phi i64 [ 16, label %yes ], [ 0, label %entry ]
+  %r = or i64 %x, %out
+  ret i64 %r
+}
+
+define external i64 @straight_true(i64 %x, i64 %n) {
+entry:
+  %c = icmp ugt i64 %x, %n
+  br i1 %c, label %join, label %no
+no:
+  br label %join
+join:
+  %out = phi i64 [ 5, label %entry ], [ 9, label %no ]
+  %r = or i64 %x, %out
+  ret i64 %r
+}
+
+; One of two truth values is known: an or, an and, each with the condition or its complement.
+define external i1 @true_or(i1 %c, i64 %x) {
+entry:
+  %small = icmp ult i64 %x, 10
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i1 [ true, label %yes ], [ %small, label %no ]
+  ret i1 %out
+}
+
+define external i1 @and_false(i1 %c, i64 %x) {
+entry:
+  %small = icmp ult i64 %x, 10
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i1 [ %small, label %yes ], [ false, label %no ]
+  ret i1 %out
+}
+
+define external i1 @false_or_not(i1 %c, i64 %x) {
+entry:
+  %small = icmp ult i64 %x, 10
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i1 [ false, label %yes ], [ %small, label %no ]
+  ret i1 %out
+}
+
+define external i1 @or_not(i1 %c, i64 %x) {
+entry:
+  %small = icmp ult i64 %x, 10
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i1 [ %small, label %yes ], [ true, label %no ]
+  ret i1 %out
+}
+
+; A choice reads one made in a block that stands behind it.
+define external i32 @choice_of_choice(i32 %a, i32 %b) {
+entry:
+  br label %first
+second:
+  br i1 %p, label %low, label %high
+low:
+  br label %end
+high:
+  br label %end
+end:
+  %r = phi i32 [ 65, label %low ], [ 97, label %high ]
+  ret i32 %r
+first:
+  %f = icmp slt i32 %a, 10
+  %g = icmp ugt i32 %b, 3
+  br i1 %f, label %asked, label %met
+asked:
+  br label %met
+met:
+  %p = phi i1 [ true, label %asked ], [ %g, label %first ]
+  br label %second
+}

@@ -39,6 +39,7 @@ def run(count : Int32, staged : Bool = false) : String
     m.uses << Operand.new(OperandKind::Virtual, v)
     block.insts << m
   end
+  block.insts << MInst.new(XOp::Ret.value.to_i32)
   allocate_linear(fn)
   scratch = regs_of(fn).scratch_gprs.to_a
   spilled = false

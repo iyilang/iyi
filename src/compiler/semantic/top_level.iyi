@@ -6976,9 +6976,8 @@ pub class SemanticProgram < NonGenericModuleType
     remove_alias_if_simple(type)
   end
 
-  # The type a class, module or trait definition names, looked up again where its node is met a second time: an
-  # inline macro site's expansion makes new nodes, which the declarations pass never saw. The declaration's own
-  # lookup, making nothing; nil when no type is there.
+  # The type a class, module or trait definition names, for a node the declarations pass noted no type of: the wrapper the
+  # compiler makes of an enum. The declaration's own lookup, making nothing; nil when no type is there.
   def declared_type_of?(path : Path, current_type : ModuleType) : ModuleType?
     base : Type = path.global ? self : current_type
     scope : Type? = base

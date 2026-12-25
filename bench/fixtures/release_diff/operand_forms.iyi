@@ -1,0 +1,296 @@
+@[Unsafe("operands in memory are read through raw pointers, all within the blocks this module allocates")]
+module operand_forms
+
+import std/int
+import std/float
+
+# The forms the amd64 backend picks by what is read of a value: a bit test for a mask of one bit, a select that reads its
+# compare's flags, a compare at the width of its operands, an operand read from memory by the instruction that uses it, a
+# sum made beside a copy, and an i32 result left unextended when only its low half is read. Every result is printed; the
+# hosted compiler's run is the reference.
+
+@[NoInline]
+def bit64(x : Int64, n : Int32) : Int64
+  r = 0_i64
+  r += 1 if (x & 1_i64.unsafe_shl(n & 63)) != 0
+  r += 2 if (x & 1_i64.unsafe_shl(n & 63)) == 0
+  r += 4 if (x & 1_i64.unsafe_shl(n & 31)) != 0
+  r += 8 if (1_i64.unsafe_shl(n & 31) & x) == 0
+  r
+end
+
+@[NoInline]
+def bit32(x : Int32, n : Int32) : Int32
+  r = 0
+  r += 1 if (x & 1.unsafe_shl(n & 31)) != 0
+  r += 2 if (x & 1.unsafe_shl(n & 15)) == 0
+  r
+end
+
+@[NoInline]
+def pick_signed(a : Int32, b : Int32, x : Int64, y : Int64) : Int64
+  low = a < b ? x : y
+  high = a >= b ? x &* 3_i64 : y &* 5_i64
+  low &+ high
+end
+
+@[NoInline]
+def pick_unsigned(a : UInt8, b : UInt8, x : Int32, y : Int32) : Int32
+  a > b ? x : y
+end
+
+@[NoInline]
+def pick_float(a : Float64, b : Float64, x : Int32, y : Int32) : Int32
+  a < b ? x : y
+end
+
+@[NoInline]
+def widened(a : Int8, b : Int16, c : Int16) : Int32
+  r = 0
+  r += 1 if a.to_i64 < b.to_i64
+  r += 2 if b.to_i64 < c.to_i64
+  r += 4 if a.to_i64 >= c.to_i64
+  r
+end
+
+@[NoInline]
+def compared32(a : Int32, b : Int32, c : UInt32, d : UInt32) : Int32
+  r = 0
+  r += 1 if a < b
+  r += 2 if c < d
+  r += 4 if a < 1000
+  r += 8 if c < 3000000000_u32
+  r += 16 if a == b
+  r
+end
+
+@[NoInline]
+def divided(a : UInt32, b : Int32, c : UInt8, d : Int8) : Int64
+  r = (a % 3000000000_u32).unsafe_to_i32.to_i64
+  r = r &* 7_i64 &+ (a // 3_u32).unsafe_to_i32.to_i64
+  r = r &* 7_i64 &+ (a // 1_u32).unsafe_to_i32.to_i64
+  r = r &* 7_i64 &+ (b // 5).to_i64
+  r = r &* 7_i64 &+ (b % 13).to_i64
+  r = r &* 7_i64 &+ (c % 200_u8).unsafe_to_i8.to_i64
+  r = r &* 7_i64 &+ (c // 3_u8).to_i64
+  r = r &* 7_i64 &+ (d // 3_i8).to_i64
+  r
+end
+
+@[NoInline]
+def narrowed(x : Int64, y : UInt32) : Int64
+  a = (x & 4095).unsafe_to_i32.to_i64
+  b = x.unsafe_to_i32.to_i64
+  c = y.to_i64
+  d = (y >> 4).to_i64
+  a &+ b &* 3_i64 &+ c &* 5_i64 &+ d &* 7_i64
+end
+
+@[NoInline]
+def low_half(a : Int32, b : Int32, kept : Pointer(Int32)) : Int64
+  masked = ((a &+ b) & 255).to_i64
+  kept_sign = ((a &+ b) & -2).to_i64
+  kept.value = a &- b
+  zero = (a &+ b) == 0 ? 1_i64 : 0_i64
+  below = (a &* b) < 0 ? 2_i64 : 0_i64
+  wide = (a &* 3).to_i64
+  shifted = (a << 7).to_i64
+  masked &+ kept_sign &* 3_i64 &+ zero &* 5_i64 &+ below &* 7_i64 &+ wide &* 11_i64 &+ shifted &* 13_i64
+end
+
+@[NoInline]
+def checked(a : Int32, b : Int32) : Int64
+  sum = a + b
+  difference = sum - 5
+  sum.to_i64 &* 3_i64 &+ difference.to_i64
+end
+
+@[NoInline]
+def memory_compares(p : Pointer(Int32), q : Pointer(UInt8), n : Int32, limit : Int32, wide : Int64) : Int32
+  r = 0
+  i = 0
+  while i < n
+    r = r &+ 1 if p[i] < limit
+    r = r &+ 3 if limit <= p[i]
+    r = r &+ 7 if p[i].to_i64 < wide
+    r = r &+ 11 if q[i].to_i32 > 0
+    r = r &+ 13 if q[i] == 0_u8
+    r = r &+ 17 if q[i] < 128_u8
+    r = r &+ 19 if p[i] == 0
+    i = i &+ 1
+  end
+  r
+end
+
+@[NoInline]
+def sign_kept(a : Int32, b : Int32) : Int64
+  ((a &+ b) & -2).to_i64
+end
+
+# One compare for each load, so that the load may go into the compare.
+@[NoInline]
+def counted_below(p : Pointer(Int32), n : Int32, limit : Int32) : Int32
+  r = 0
+  i = 0
+  while i < n
+    r = r &+ 1 if p[i] < limit
+    i = i &+ 1
+  end
+  r
+end
+
+@[NoInline]
+def counted_not_over(p : Pointer(Int32), n : Int32, limit : Int32) : Int32
+  r = 0
+  i = 0
+  while i < n
+    r = r &+ 1 if limit >= p[i]
+    i = i &+ 1
+  end
+  r
+end
+
+@[NoInline]
+def counted_wide(p : Pointer(Int32), n : Int32, limit : Int64) : Int32
+  r = 0
+  i = 0
+  while i < n
+    r = r &+ 1 if p[i].to_i64 < limit
+    i = i &+ 1
+  end
+  r
+end
+
+@[NoInline]
+def counted_positive(q : Pointer(UInt8), n : Int32) : Int32
+  r = 0
+  i = 0
+  while i < n
+    r = r &+ 1 if q[i].to_i32 > 0
+    i = i &+ 1
+  end
+  r
+end
+
+@[NoInline]
+def memory_sums(p : Pointer(Int64), n : Int32) : Int64
+  sum = 0_i64
+  mixed = 1_i64
+  i = 0
+  while i < n
+    x = p[i]
+    sum = sum &+ x
+    mixed = mixed ^ p[i]
+    mixed = mixed &+ x
+    sum = sum &- p[n &- 1 &- i]
+    i = i &+ 1
+  end
+  sum &* 31_i64 &+ mixed
+end
+
+@[NoInline]
+def taken_before_store(p : Pointer(Int64), v : Int64, w : Int64) : Int64
+  old = p[0]
+  p[0] = v
+  w &+ old
+end
+
+@[NoInline]
+def walked(p : Pointer(Int64), n : Int64) : Int64
+  sum = 0_i64
+  at = p
+  left = n
+  while left > 0
+    x = at.value
+    at = at + 1
+    sum = sum &+ x
+    left = left &- 1
+  end
+  sum
+end
+
+@[NoInline]
+def float_sums(p : Pointer(Float64), n : Int32, scale : Float64) : Float64
+  sum = 0.5
+  i = 0
+  while i < n
+    sum = sum + p[i]
+    sum = sum * scale - p[i]
+    sum = sum / p[i]
+    i = i &+ 1
+  end
+  sum
+end
+
+@[NoInline]
+def copied_sums(a : Int64, b : Int64) : Int64
+  c = a &+ b
+  d = a &+ 40
+  e = b &- 9
+  f = a + b
+  g = a - 3
+  (a ^ c) &+ (b ^ d) &+ (a ^ e) &+ (b ^ f) &+ g &+ (a | b)
+end
+
+@[NoInline]
+def quotient128(a : Int128, b : Int128) : Int128
+  a // b
+end
+
+values = [0_i64, 1_i64, -1_i64, 255_i64, 4095_i64, -4096_i64, 2147483647_i64, -2147483648_i64, 4294967296_i64, 9223372036854775807_i64, -9223372036854775807_i64, 1311768467463790320_i64]
+counts = [0, 1, 5, 12, 31, 33, 40, 62, 63]
+values.each do |x|
+  counts.each do |n|
+    puts bit64(x, n)
+    puts bit32(x.unsafe_to_i32, n)
+  end
+  puts narrowed(x, x.unsafe_to_u32)
+end
+
+small = [0, 1, -1, 7, -8, 100, 255, 65535, -65536, 1431655765, 2147483647, -2147483647, 1073741824, -1073741824]
+cell = Pointer(Int32).malloc(1_u64)
+small.each do |a|
+  small.each do |b|
+    puts pick_signed(a, b, 11_i64, -13_i64)
+    puts pick_unsigned(a.unsafe_to_u8, b.unsafe_to_u8, 3, 4)
+    puts pick_float(a.to_f64, b.to_f64, 5, 6)
+    puts widened(a.unsafe_to_i8, b.unsafe_to_i16, (a &+ b).unsafe_to_i16)
+    puts compared32(a, b, a.unsafe_to_u32, b.unsafe_to_u32)
+    puts low_half(a, b, cell)
+    puts cell.value
+    puts divided(a.unsafe_to_u32, b, a.unsafe_to_u8, b.unsafe_to_i8)
+    puts copied_sums(a.to_i64, b.to_i64)
+    puts checked(a // 4, b // 4)
+    puts sign_kept(a, b)
+  end
+end
+puts low_half(-2147483647 &- 1, -2147483647 &- 1, cell)
+
+n = 24
+ints = Pointer(Int32).malloc(24_u64)
+bytes = Pointer(UInt8).malloc(24_u64)
+longs = Pointer(Int64).malloc(24_u64)
+floats = Pointer(Float64).malloc(24_u64)
+k = 0
+while k < n
+  ints[k] = (k &- 9) &* 268435456
+  ints[k] = 0 if k % 5 == 0
+  bytes[k] = (k &* 37).unsafe_to_u8
+  longs[k] = values[k % values.size]
+  floats[k] = k.to_f64 - 7.25
+  k += 1
+end
+small.each do |a|
+  puts memory_compares(ints, bytes, n, a, a.to_i64 &* 4096_i64)
+  puts counted_below(ints, n, a)
+  puts counted_not_over(ints, n, a)
+  puts counted_wide(ints, n, a.to_i64 &* 4096_i64 &+ 5_i64)
+end
+puts counted_positive(bytes, n)
+puts memory_sums(longs, n)
+puts taken_before_store(longs, 77_i64, n.to_i64)
+puts taken_before_store(longs, n.to_i64 &* 3_i64, 5_i64)
+puts longs[0]
+puts walked(longs, n.to_i64)
+puts float_sums(floats, n, 1.5)
+puts quotient128(170141183460469231731687303715884105727_i128, 12345678901_i128)

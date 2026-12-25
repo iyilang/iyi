@@ -2530,7 +2530,7 @@ pub class MainVisitor < TypeNodeHost
     rest
   end
 
-  # The expansion the declarations pass made of a site written inside a top-level expression (SemanticProgram#nested_site_expansions).
+  # The expansion the declarations pass made of a site (SemanticProgram#nested_site_expansions).
   def nested_expansion(node : ASTNode) : ASTNode?
     @program.nested_site_expansions[node.object_id]?
   end
@@ -4388,8 +4388,11 @@ pub class MainVisitor < TypeNodeHost
       @program.class_var_initializer_values[value.object_id] = true
       @program.class_var_last_initializer["#{owner.full_name} #{name}"] = value
       if at = entries.index { |entry| entry[0] == name }
-        # Hosted keeps the last value of a name and never types the one it replaces.
-        @program.replaced_initializers[entries[at][1].object_id] = value
+        # Hosted keeps the last value of a name and never types the one it replaces. A file compiled as the program and
+        # required by it has one tree, met twice: the value met now is the last again, whatever replaced it before.
+        replaced = entries[at][1]
+        @program.replaced_initializers.delete(value.object_id)
+        @program.replaced_initializers[replaced.object_id] = value unless replaced.object_id == value.object_id
         entries[at] = {name, value}
       else
         entries << {name, value}
@@ -4976,11 +4979,6 @@ pub class MainVisitor < TypeNodeHost
             return refuse(node, class_var_mismatch(node.value, cvar_node.name, mod_type, cvar.type, val_type))
           end
           set_type(cvar_node, cvar.type)
-          # A nested type a macro site writes is expanded again here (nested_site_expansions holds top-level sites only): the
-          # guess kept the value of the declarations pass's expansion, which nothing types, and this is that value's copy.
-          if @scope.nil? && @body_cvar_assigns.includes?(node.object_id) && (own = mod_type.class_vars[cvar_node.name]?) && (kept = own.initializer)
-            own.initializer = node.value if kept.object_id != node.value.object_id && type_of?(kept).nil? && !@program.class_var_initializer_values.has_key?(kept.object_id)
-          end
         else
           # Hosted declares a class variable only from a written type or a guess (class_vars_initializer_visitor.cr
           # 95-97, lookup_class_var): no guess reads this value, so hosted refuses the assignment.
@@ -6916,7 +6914,7 @@ pub class MainVisitor < TypeNodeHost
     # leaves unbound) keeps none: hosted binds nothing to it there, and a later read of it is no error.
     then_untyped.each do |name, reason|
       next if then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name)
-      if !then_unreachable && !else_unreachable && !else_untyped.has_key?(name)
+      if !else_unreachable && !else_untyped.has_key?(name)
         # Assigned a value with no type in one branch only, the other path never assigning it (hosted merge_if_var 2545-2551): the
         # variable is bound to Nil there, nil if read, and the untyped assignment adds nothing.
         merged_vars[name] = @program.nil_type
@@ -6930,7 +6928,7 @@ pub class MainVisitor < TypeNodeHost
       else_untyped.each do |name, reason|
         merged_untyped[name] = reason unless then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name)
       end
-    elsif !then_unreachable && !else_unreachable
+    elsif !then_unreachable
       else_untyped.each do |name, reason|
         next if then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name) || then_untyped.has_key?(name)
         merged_vars[name] = @program.nil_type
@@ -6969,6 +6967,9 @@ pub class MainVisitor < TypeNodeHost
           # Narrowed to empty in else; keep nothing here
         elsif cond_var
           merged = cond_var
+        elsif !else_unreachable && !else_untyped.has_key?(name)
+          merged = @program.nil_type
+          merge_nil_if_read(name)
         end
       else
         # The else branch's filter left the variable no type (hosted: a filtered MetaVar of no type); when neither
@@ -6993,6 +6994,9 @@ pub class MainVisitor < TypeNodeHost
           # Narrowed to empty in then
         elsif cond_var
           merged = cond_var
+        elsif !then_unreachable && !then_untyped.has_key?(name)
+          merged = @program.nil_type
+          merge_nil_if_read(name)
         end
       else
         if cond_var && !then_unreachable && !then_frame.rebound?(name) && else_frame.kept?(name, else_var, cond_var)
@@ -7724,9 +7728,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The type a class, module or trait definition declares or reopens (hosted `node.resolved_type`): what the
-  # declarations pass recorded for its name node, and for a definition in an inline macro site, which is expanded
-  # again here into nodes it never saw, the declaration's own lookup made again. Not the lookup a type position
-  # makes, which walks the namespaces around.
+  # declarations pass recorded for its name node, and for a wrapper it made no note of, the declaration's own lookup made
+  # again. Not the lookup a type position makes, which walks the namespaces around.
   def declared_scope(name : Path, owner : ModuleType) : ModuleType?
     @program.declared_scopes[name]? || @program.declared_type_of?(name, owner)
   end
@@ -7795,7 +7798,7 @@ pub class MainVisitor < TypeNodeHost
       cls = t.as(ModuleType)
       cls.class_vars.each_value do |cvar|
         if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{cls.full_name} #{cvar.name}")) && !cvar.uninitialized && !cvar.type.nilable?
-          return refuse(node, unset_class_var(node, cvar, cls))
+          return refuse(node, unset_class_var(cvar, cls))
         end
       end
     end
@@ -7812,10 +7815,10 @@ pub class MainVisitor < TypeNodeHost
     ErrorSites.at(value, "class variable '#{name}' of #{owner} must be #{shown_name(expected)}, not #{shown_name(got)}")
   end
 
-  # Hosted check_class_var_initializers tells it at the variable's declaration.
-  private def unset_class_var(node : ASTNode, variable : MetaTypeVar, owner : ModuleType) : String
+  # Hosted check_class_var_initializers tells it at the variable's declaration, and with no place for a guessed one.
+  private def unset_class_var(variable : MetaTypeVar, owner : ModuleType) : String
     message = "class variable '#{variable.name}' of #{owner.to_s} is not nilable (it's #{variable.type.to_s}) so it must have an initializer"
-    variable.location.nil? ? ErrorSites.at(node, message) : ErrorSites.at_place(variable.location, message, variable.name.size)
+    ErrorSites.at_place(variable.location, message, variable.name.size)
   end
 
   def visit(node : ModuleDef) : Bool
@@ -7831,7 +7834,7 @@ pub class MainVisitor < TypeNodeHost
       mod = t.as(ModuleType)
       mod.class_vars.each_value do |cvar|
         if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{mod.full_name} #{cvar.name}")) && !cvar.uninitialized && !cvar.type.nilable?
-          return refuse(node, unset_class_var(node, cvar, mod))
+          return refuse(node, unset_class_var(cvar, mod))
         end
       end
     end

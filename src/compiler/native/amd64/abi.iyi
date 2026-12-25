@@ -24,7 +24,7 @@ module compiler/native/amd64/abi
 #   - a result that is not 1, 2, 4 or 8 bytes comes back through an sret pointer in rcx (returned in rax)
 #   - callee-saved: rbx, rbp, rdi, rsi, r12..r15, and xmm6..xmm15 (their low 128 bits)
 
-import compiler/native/target::{TargetDesc, TlsForm, isa_amd64}
+import compiler/native/target::{TargetDesc, TlsForm, isa_amd64, reg_file}
 import compiler/native/obj/object::{ObjFormat}
 import compiler/native/amd64/regs::{rax, rcx, rdx, rbx, rsp, rbp, rsi, rdi, r8, r9, r10, r11, r12, r13, r14, r15, xmm}
 import compiler/ir/types::{IrType}
@@ -134,7 +134,11 @@ pub def x86_64_target(windows : Bool) : TargetDesc
   if windows
     return TargetDesc.new(name, false, format, 64, 16_i64, win64_integer_args, win64_sse_args, rcx, 8_i64, 0, false, win64_callee_saved, win64_caller_saved, scratch_gprs, win64_scratch_fprs, rbp, -1, tls, isa_amd64, win64_integer_results, win64_sse_results, rax, reserved_regs, 16_i64)
   end
-  TargetDesc.new(name, false, format, 64, 16_i64, sysv_integer_args, sysv_sse_args, rdi, 16_i64, 0, false, sysv_callee_saved, sysv_caller_saved, scratch_gprs, sysv_scratch_fprs, rbp, -1, tls, isa_amd64, sysv_integer_results, sysv_sse_results, rax, reserved_regs, 16_i64)
+  desc = TargetDesc.new(name, false, format, 64, 16_i64, sysv_integer_args, sysv_sse_args, rdi, 16_i64, 0, false, sysv_callee_saved, sysv_caller_saved, scratch_gprs, sysv_scratch_fprs, rbp, -1, tls, isa_amd64, sysv_integer_results, sysv_sse_results, rax, reserved_regs, 16_i64)
+  # A System V function whose arguments all arrive in registers addresses its frame from rsp alone and its unwind table
+  # is measured from rsp: it keeps no frame record, and rbp is the last of its callee-saved registers.
+  desc.recordless = reg_file(sysv_integer_args, sysv_sse_args, [rbx, r12, r13, r14, r15, rbp], sysv_caller_saved, scratch_gprs, sysv_scratch_fprs, [rsp], -1)
+  desc
 end
 
 # One scalar leaf of an aggregate: its byte offset and whether it is floating-point.

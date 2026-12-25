@@ -262,7 +262,7 @@ Hosted is wrong in these programs and the port is right, so the gates hold the p
 
 In these the port is wrong:
 
-- A class nobody makes whose `initialize` names a type that does not exist is refused by name; hosted builds it.
+- A class nobody makes whose `initialize` takes an `Array(Int32, Int32)` is accepted; hosted refuses the second argument.
 - The body of a loop whose condition can never hold (`while t.is_a?(C)`, where no value of t is a C) is not checked: an
   undefined method called there is refused by hosted and built by the port. The body never runs.
 

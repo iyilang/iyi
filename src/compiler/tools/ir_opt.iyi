@@ -90,7 +90,7 @@ module IrOpt
     command = args[0]
     if command == "passes"
       usage unless args.size == 1
-      passes = [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::Sroa, PassId::Inline, PassId::DeadFn, PassId::Cse, PassId::Prove, PassId::IfConv, PassId::Licm, PassId::Layout, PassId::Escape, PassId::Barrier, PassId::BarrierStack, PassId::Switch, PassId::Idiom, PassId::StackShare]
+      passes = [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::Sroa, PassId::Inline, PassId::DeadFn, PassId::Cse, PassId::Prove, PassId::IfConv, PassId::Licm, PassId::Layout, PassId::Escape, PassId::Barrier, PassId::BarrierStack, PassId::Switch, PassId::Idiom, PassId::StackShare, PassId::Entry, PassId::Thread, PassId::Divide, PassId::FixedParams]
       k = 0
       while k < passes.size
         tiers = k < 4 ? "default,release" : "release"

@@ -1,0 +1,110 @@
+; iyi-ir 1
+source_filename = "check_stays"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external void @out_of_range(i64)
+
+declare external i64 @other(i64)
+
+define internal i64 @may_not_enter(i64 %i, i64 %n, i64 %size, ptr %p) {
+entry:
+  %ok = icmp ult i64 %i, %size
+  br label %head
+head:
+  %k = phi i64 [ 1, label %entry ], [ %next, label %inside ]
+  %more = icmp sle i64 %k, %n
+  br i1 %more, label %body, label %done
+body:
+  br i1 %ok, label %inside, label %bad
+inside:
+  %next = add i64 %k, 1
+  br label %head
+bad:
+  call void (i64) @out_of_range(i64 %i)
+  unreachable
+done:
+  ret i64 %k
+}
+
+define internal i64 @after_a_call(i64 %i, i64 %n, i64 %size, ptr %p) {
+entry:
+  %ok = icmp ult i64 %i, %size
+  br label %head
+head:
+  %k = phi i64 [ 1, label %entry ], [ %next, label %inside ]
+  %more = icmp sle i64 %k, 8
+  br i1 %more, label %body, label %done
+body:
+  %x = call i64 (i64) @other(i64 %i)
+  br i1 %ok, label %inside, label %bad
+inside:
+  %next = add i64 %k, 1
+  br label %head
+bad:
+  call void (i64) @out_of_range(i64 %i)
+  unreachable
+done:
+  ret i64 %k
+}
+
+define internal i64 @after_a_store(i64 %i, i64 %n, i64 %size, ptr %p) {
+entry:
+  %ok = icmp ult i64 %i, %size
+  br label %head
+head:
+  %k = phi i64 [ 1, label %entry ], [ %next, label %inside ]
+  %more = icmp sle i64 %k, 8
+  br i1 %more, label %body, label %done
+body:
+  store i64 %k, ptr %p, align 8
+  br i1 %ok, label %inside, label %bad
+inside:
+  %next = add i64 %k, 1
+  br label %head
+bad:
+  call void (i64) @out_of_range(i64 %i)
+  unreachable
+done:
+  ret i64 %k
+}
+
+define internal i64 @tells_the_turn(i64 %i, i64 %n, i64 %size, ptr %p) {
+entry:
+  %ok = icmp ult i64 %i, %size
+  br label %head
+head:
+  %k = phi i64 [ 1, label %entry ], [ %next, label %inside ]
+  %more = icmp sle i64 %k, 8
+  br i1 %more, label %body, label %done
+body:
+  br i1 %ok, label %inside, label %bad
+inside:
+  %next = add i64 %k, 1
+  br label %head
+bad:
+  call void (i64) @out_of_range(i64 %k)
+  unreachable
+done:
+  ret i64 %k
+}
+
+define internal i64 @changes(i64 %i, i64 %n, i64 %size, ptr %p) {
+entry:
+  br label %head
+head:
+  %k = phi i64 [ 1, label %entry ], [ %next, label %inside ]
+  %more = icmp sle i64 %k, 8
+  br i1 %more, label %body, label %done
+body:
+  %ok = icmp ult i64 %k, %size
+  br i1 %ok, label %inside, label %bad
+inside:
+  %next = add i64 %k, 1
+  br label %head
+bad:
+  call void (i64) @out_of_range(i64 %i)
+  unreachable
+done:
+  ret i64 %k
+}
+

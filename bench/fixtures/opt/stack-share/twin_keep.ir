@@ -1,0 +1,42 @@
+; iyi-ir 1
+source_filename = "stack-share-twin_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; One is written while the other is still to be read.
+define external i32 @parted(i64 %k) {
+entry:
+  %a = alloca [48 x i32], align 4
+  %b = alloca [48 x i32], align 4
+  intrinsic llvm.memset.p0.i64(ptr %a, i8 1, i64 192, i1 false)
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %b, ptr %a, i64 192, i1 false)
+  %p = getelementptr inbounds i32, ptr %b, i64 %k
+  store i32 3, ptr %p, align 4
+  %q = getelementptr inbounds i32, ptr %a, i64 %k
+  %v = load i32, ptr %q, align 4
+  ret i32 %v
+}
+
+; What is copied is not all of the second one: its end is what it was before.
+define external i32 @a_part(ptr %m, i64 %k) {
+entry:
+  %a = alloca [48 x i32], align 4
+  %b = alloca [48 x i32], align 4
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %b, ptr %m, i64 192, i1 false)
+  intrinsic llvm.memset.p0.i64(ptr %a, i8 1, i64 192, i1 false)
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %b, ptr %a, i64 96, i1 false)
+  %p = getelementptr inbounds i32, ptr %b, i64 %k
+  %v = load i32, ptr %p, align 4
+  ret i32 %v
+}
+
+; The end of the second one is nobody's: a copy of a part makes no twins.
+define external i32 @part_alone() {
+entry:
+  %a = alloca [48 x i32], align 4
+  %b = alloca [48 x i32], align 4
+  intrinsic llvm.memset.p0.i64(ptr %a, i8 1, i64 192, i1 false)
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %b, ptr %a, i64 96, i1 false)
+  %p = getelementptr inbounds i32, ptr %b, i64 5
+  %v = load i32, ptr %p, align 4
+  ret i32 %v
+}

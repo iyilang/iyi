@@ -119,15 +119,16 @@ pub class Module
 
   # Remove a set in one traversal while keeping the name index and emission order in sync.
   def remove_functions(dead : Hash(Function, Bool)) : Nil
-    kept = [] of Function
+    kept = Array(Function).new(@functions.size)
+    # A table keeps the value of a key taken out of it, and with it the function's whole body: the names go into a new one.
+    index = Hash(String, Function).new
     @functions.each do |fn|
-      if dead.has_key?(fn)
-        @function_index.delete(fn.name)
-      else
-        kept << fn
-      end
+      next if dead.has_key?(fn)
+      kept << fn
+      index[fn.name] = fn
     end
     @functions = kept
+    @function_index = index
     nil
   end
 

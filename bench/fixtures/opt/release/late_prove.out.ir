@@ -1,0 +1,24 @@
+; iyi-ir 1
+source_filename = "late_prove"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external void @out_of_range(i32)
+
+define external void @read_then_write(ptr %data, i32 %size, i32 %k) {
+entry:
+  %i = and i32 %k, 1023
+  %wide = sext i32 %i to i64
+  %wide_size = sext i32 %size to i64
+  %inside = icmp ult i64 %wide, %wide_size
+  br i1 %inside, label %read, label %outside
+read:
+  %from = getelementptr inbounds i64, ptr %data, i64 %wide
+  %fast = load i64, ptr %from, align 8
+  %more = mul i64 %fast, 3
+  store i64 %more, ptr %from, align 8
+  ret void
+outside:
+  call void (i32) @out_of_range(i32 %i)
+  unreachable
+}
+

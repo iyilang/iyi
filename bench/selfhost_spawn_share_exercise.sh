@@ -388,16 +388,16 @@ prove_mutation "a def's scope is not walked for the capture's assignments" "$SP"
       body = node.as(Def).body' '    if false
       body = node.as(Def).body' -- check_site_mutation assign_def 'as-written:which is assigned again after the capture' m-assign-def "$cleanup" || exit 1
 prove_mutation 'an if hosted keeps whole reads as one it may fold' "$SP" \
-  '          if status == 0' '          if false' -- check_site_mutation fold_none 'unproven:may fold' m-fold-none "$cleanup" || exit 1
+  '        if status == 0' '        if false' -- check_site_mutation fold_none 'unproven:may fold' m-fold-none "$cleanup" || exit 1
 prove_mutation "a folded if's dead branch is not walked" "$SP" \
-  '            walk(branch.then)
-            walk_untransformed(branch.else)' '            walk(branch.then)' -- check_site_mutation fold_dead_capture pooled m-fold-dead "$cleanup" || exit 1
+  '          walk(branch.then)
+          walk_untransformed(branch.else)' '          walk(branch.then)' -- check_site_mutation fold_dead_capture pooled m-fold-dead "$cleanup" || exit 1
 prove_mutation "an is_a? in a folded if's dead branch folds too" "$SP" \
   '      unless @untransformed
         unless @visitor.type_of?(is_a.obj) && @visitor.type_of?(is_a.const)' '      if true
         unless @visitor.type_of?(is_a.obj) && @visitor.type_of?(is_a.const)' -- check_site_mutation fold_dead_class_var pooled m-fold-cvar "$cleanup" || exit 1
 prove_mutation 'a nil condition folds to its then branch' "$SP" \
-  '  type.is_a?(NilType) ? -1 : 0' '  type.is_a?(NilType) ? 1 : 0' -- check_site_mutation fold_nil 'unproven:conditionally retained' m-fold-nil "$cleanup" || exit 1
+  '  type.is_a?(NilType) ? -1 : 0' '  type.is_a?(NilType) ? 1 : 0' -- check_site_mutation fold_nil pooled m-fold-nil "$cleanup" || exit 1
 prove_mutation 'a local named only in a typeof is closed over' "$REPO/src/compiler/semantic/closures.iyi" \
   '        return binding if @in_typeof' '        nil' -- check_site_mutation typeof_only as-written m-typeof "$cleanup" || exit 1
 prove_mutation 'what a typeof names is not met in a block that closes over another local' "$SP" \
@@ -784,7 +784,7 @@ prove_mutation 'a parameter of a block nobody typed does not shadow the enclosin
   '    return if @shadowed.includes?(node.name)' '    nil' -- \
   check_boundary_mutation m-param-shadow untyped_parent_block_param || exit 1
 prove_mutation 'the block of a call with an untyped operand is as typed as a call with all typed' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      walk_block(block, !operands_untyped)' '      walk_block(block, true)' -- \
+  '      walk_block(block, !operands_untyped && !macro_call)' '      walk_block(block, true)' -- \
   check_boundary_mutation m-operand-inlined untyped_operand_block || exit 1
 prove_mutation 'the parameters of an untyped block in a folded branch are no names hosted meets' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    names.each { |name| variable(Var.new(name)) }' '    nil' -- \

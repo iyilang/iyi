@@ -502,13 +502,6 @@ pub class ArgRestriction
           size : NumberLiteral? = nil
           if number = bound[size_node.as(Path).names[0]]?
             size = number.literal if number.is_a?(NumberValueType)
-          elsif size_node.as(Path).names[0] == base_type.as(GenericClassType).type_vars[1]
-            # StaticArray's own N, written beside a free variable the match bound (`map(&block : T -> U) : StaticArray(U, N)
-            # forall U`): the size of the instance the def runs on (static_array_in, which has no free variables).
-            receiver = ArgRestriction.defining_instance(scope, owner) || owner
-            if receiver.is_a?(StaticArrayInstanceType) && receiver.as(StaticArrayInstanceType).generic_type.object_id == base_type.object_id
-              size = receiver.as(StaticArrayInstanceType).size_literal
-            end
           end
           if found_size = size
             element = ArgRestriction.lookup_free(ts, scope, generic_node.type_vars[0], owner, bound, self_type)

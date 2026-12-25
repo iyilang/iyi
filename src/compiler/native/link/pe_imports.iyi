@@ -78,6 +78,7 @@ pub def pe_floor_names(dll : Int32) : Array(String)
     names << "FindClose"
     names << "FindFirstFileW"
     names << "FindNextFileW"
+    names << "FlushFileBuffers"
     names << "FormatMessageW"
     names << "FreeEnvironmentStringsW"
     names << "GetActiveProcessorCount"

@@ -1,0 +1,67 @@
+; iyi-ir 1
+source_filename = "cfg-simplify-tags_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The head of a loop, whose first turn is known: it stays the head.
+define external i32 @loop(i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %more = icmp slt i32 %i, 10
+  br i1 %more, label %body, label %done
+body:
+  %next = add i32 %i, %n
+  br label %head
+done:
+  ret i32 %i
+}
+
+; What the block holds is read where neither side alone leads.
+define external i64 @behind_both(i1 %c, i64 %x) {
+entry:
+  br i1 %c, label %a, label %b
+a:
+  br label %join
+b:
+  br label %join
+join:
+  %tag = phi i32 [ 1, label %a ], [ 0, label %b ]
+  %value = phi i64 [ %x, label %a ], [ 7, label %b ]
+  %is = icmp eq i32 %tag, 1
+  br i1 %is, label %then, label %else
+then:
+  store i64 1, ptr null, align 8
+  br label %end
+else:
+  store i64 2, ptr null, align 8
+  br label %end
+end:
+  ret i64 %value
+}
+
+; A side that is entered from elsewhere too.
+define external i64 @entered_twice(i32 %n, i64 %x, ptr %p) {
+entry:
+  %many = icmp ugt i32 %n, 9
+  br i1 %many, label %a, label %none
+none:
+  %zero = icmp eq i32 %n, 0
+  br i1 %zero, label %b, label %then
+a:
+  store i64 1, ptr %p, align 8
+  br label %join
+b:
+  store i64 2, ptr %p, align 8
+  br label %join
+join:
+  %tag = phi i32 [ 1, label %a ], [ 0, label %b ]
+  %is = icmp eq i32 %tag, 1
+  br i1 %is, label %then, label %else
+then:
+  store i64 3, ptr %p, align 8
+  ret i64 1
+else:
+  store i64 4, ptr %p, align 8
+  ret i64 %x
+}

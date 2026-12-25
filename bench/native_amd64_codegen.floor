@@ -15,6 +15,7 @@ asm_tied refused addthree: inline asm statement 'add %rax, %rax, #3' is not asse
 asm_yield refused spin: inline asm statement 'yield' is not assembled for x86_64
 atomics run-equal
 byval run-equal
+callee_saved run-equal
 calls run-equal-libc
 constexpr run-equal
 constexpr_mul run-equal

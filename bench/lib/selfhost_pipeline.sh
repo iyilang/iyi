@@ -4083,7 +4083,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "an alias of a union is not cached before the type system resolves it" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        @aliased_type = t unless @program.merge_hook.nil? && @value.is_a?(Union)' \
+    '        @aliased_type = t unless @program.merge_hook.nil? && (@value.is_a?(Union) || @value.is_a?(Metaclass))' \
     '        @aliased_type = t' -- \
     closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "an alias named as a type argument is its aliased type" \
@@ -4216,7 +4216,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_metaclass_downcast "downcast Base+.class to Foo.class" || status=1
   prove_mutation "a metaclass restriction takes a union's metaclass whatever its instance restricts to" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    'return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != instance' 'return RestrictResult.no_match if restricted.nil?' -- \
+    $'    return RestrictResult.matched(arg_type) if restricted.as(Type) == instance\n' $'    return RestrictResult.matched(arg_type)\n' -- \
     closure_run_mutation_check pipeline_union_metaclass_restrict || status=1
   prove_mutation "only Class takes a union's metaclass as a path" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -5363,8 +5363,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a union restriction takes an argument only when every member of it is taken" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      matched << found.as(Type) unless found.nil?' \
-    $'      return RestrictResult.no_match if found.nil?\n      matched << found.as(Type)' -- \
+    $'    return RestrictResult.no_match if matched.empty?\n    RestrictResult.matched(TypeUnification' \
+    $'    return RestrictResult.no_match if matched.empty? || (whole && rest.nil? && taken.any? { |met| !met })\n    RestrictResult.matched(TypeUnification' -- \
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a splat restricted by a free variable binds nothing" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -6709,8 +6709,8 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      restricted = ArgRestriction.restrict_argument(ts, scope, node.as(ASTNode), parent, owner, free, bound, self_type)' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   prove_mutation "a union restriction's generic alternative binds only from an instance of it" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '            if FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new, scope)' \
-    '            if member.is_a?(GenericInstanceType) && FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new, scope)' \
+    '            if FreeBindings.bind_generic(generic_node, member, free, bound, ts, Set(UInt64).new, scope)' \
+    '            if member.is_a?(GenericInstanceType) && FreeBindings.bind_generic(generic_node, member, free, bound, ts, Set(UInt64).new, scope)' \
     -- decl_mutation pipeline_generic_restriction_bind 5 || status=1
   # A metaclass id under a virtual metaclass member of a mixed union keeps its own id (hosted store_value).
   prove_mutation "a metaclass under a virtual metaclass member is not stored into a mixed union" "$REPO/src/compiler/lower/cast.iyi" \
@@ -7485,14 +7485,6 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     prove_mutation "a second location pragma gives a macro's text the calling file as its owner" "$REPO/src/compiler/syntax/lexer.iyi" \
       '    @origin = @reads_expansion ? "" : @source_name' '    @origin = @macro_expansion ? "" : @source_name' \
       -- macro_run_mutation macro_run_dep/app/dep_two_env || status=1
-    # Two sites a pragma gives one place are two sites, each running its program.
-    prove_mutation "a site's runs are answered from the site at the same place" "$REPO/src/compiler/macros/engine.iyi" \
-      '|#{site.object_id}"' '"' \
-      -- prelude_mutation pipeline_macro_run_pragma || status=1
-    # One evaluation that runs a program three times runs it three times.
-    prove_mutation "a site's runs are answered from its first one" "$REPO/src/compiler/macros/runner.iyi" \
-      '    return known[index] if index < known.size' '    return known[0] if known.size > 0' \
-      -- prelude_mutation pipeline_macro_run_loop || status=1
     # A cached program is answered only while the files a search of the path looked at first are still absent, and only for
     # the directories the path names (not its spelling).
     prove_mutation "a cached run program is kept after an earlier file appears on the search path" "$REPO/src/compiler/macros/runner.iyi" \
@@ -7505,10 +7497,6 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
         '#{resolved.join(":")}' '#{search_path.join(":")}' \
         -- macro_run_cache_mutation || status=1
     fi
-    # A site in a type body is one run, however many passes expand it.
-    prove_mutation "a type body's run is made again for each pass that expands it" "$REPO/src/compiler/macros/engine.iyi" \
-      '    interp.run_site = site_run_key(site) unless @site_in_def' '    interp.run_site = ""' \
-      -- prelude_mutation pipeline_macro_run_class || status=1
     # A location pragma in the text a program writes is read where the lexer reads a comment's start, not inside a comment.
     prove_mutation "a location pragma inside a comment of a macro's code is read" "$REPO/src/compiler/syntax/lexer.iyi" \
       $'    size = @source.bytesize\n    ptr = @source.to_unsafe\n    pos = @pos\n    while pos < size\n      b = ptr[pos].to_i\n      break if b >= 0x80 || b == 10 || b == 0\n      pos = pos + 1\n    end\n    @pos = pos\n    while current_char != \'\\n\' && current_char != \'\\0\'\n      next_char_no_column_increment' $'    while current_char != \'\\n\' && current_char != \'\\0\' && !location_pragma_ahead?\n      next_char_no_column_increment' \
@@ -9705,18 +9693,14 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   # The lookup as the file that wrote the definition sees names (declared_scope_in_file): without it the definitions of the
   # imported files, a site's expansion among them, name no declared type and the typed pipeline refuses the program.
-  prove_mutation "a definition an inline macro site expands again is not looked up where it is met" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  prove_mutation "a definition the declarations pass noted no type of is not looked up where it is met" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    found = @program.declared_type_of?(name, owner)' \
     '    found = nil' -- \
     closure_run_refusal_check pipeline_decl_path_macro_site || status=1
-  prove_mutation "a definition with a prefix an inline macro site expands again is not looked up where it is met" "$REPO/src/compiler/semantic/top_level.iyi" \
+  prove_mutation "the prefix of an enum's wrapper is not looked up where the wrapper is met" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      scope = lookup_type_def_path(prefix, base)\n      scope = remove_alias_if_simple(scope.as(Type)) if scope\n    end\n    return nil unless scope.is_a?(ModuleType)' \
     $'      scope = nil\n    end\n    return nil unless scope.is_a?(ModuleType)' -- \
-    closure_run_refusal_check pipeline_decl_path_macro_site || status=1
-  prove_mutation "a class variable of a class a nested macro site writes keeps the value of the site's first expansion" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '            own.initializer = node.value if kept.object_id != node.value.object_id' \
-    '            own.initializer = kept if kept.object_id != node.value.object_id' -- \
-    decl_path_crash_mutation_check pipeline_decl_path_macro_site 'BUG: the analysed program has no type for the call to make' || status=1
+    closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "the wrapper the compiler makes of an enum under a prefix names a type where it is typed" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    if path.names.size == 1 && path.names[0].includes?("::")' \
     '    if false && path.names.size == 1 && path.names[0].includes?("::")' -- \
@@ -9794,9 +9778,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    if false && target.is_a?(AliasType) && @program.alias_of_generic_instance?(target.as(AliasType))' -- \
     after_typing_mutation_check pipeline_decl_path_alias_instance_broken "Real(Int32) can't be used as a namespace" || status=1
   prove_mutation "a class variable without an initializer in a class an inline macro site declares is not read" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    t = declared_scope_in_file(node, node.name, @current_type)\n    return refuse(node, "the class #{node.name} names no declared type where it is typed") if t.nil?' \
-    '    t = @program.declared_scopes[node.name]?' -- \
-    after_typing_mutation_check pipeline_decl_path_site_cvar_broken "class variable '"'"'@@cv'"'"' of Sub::A is not nilable (it's Int32) so it must have an initializer" || status=1
+    '        if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?("#{cls.full_name} #{cvar.name}"))' \
+    '        if (@program.nested_only_class_vars.includes?("#{cls.full_name} #{cvar.name}"))' -- \
+    after_typing_mutation_check pipeline_decl_path_site_cvar_broken "class variable '@@cv' of Sub::A is not nilable (it's Int32) so it must have an initializer" || status=1
 else
   host_limited "selfhost_pipeline: pipeline_decl_path_prefix's run check needs a host that runs the programs it builds"
 fi

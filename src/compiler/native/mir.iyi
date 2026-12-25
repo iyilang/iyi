@@ -270,6 +270,7 @@ pub class MInst
   property fp : Bool      # operates on the floating-point register file
   property signed : Bool  # loads: sign-extending
   property cond : Int32   # aarch64 condition code 0..15
+  property scale : Int32  # x86_64, an indexed access: what the index is multiplied by, 0 for the width of the access
   property imm : Int64
   property defs : Array(Operand)
   property uses : Array(Operand)
@@ -289,9 +290,11 @@ pub class MInst
     @fp = false
     @signed = false
     @cond = 0
+    @scale = 0
     @imm = 0_i64
-    @defs = [] of Operand
-    @uses = [] of Operand
+    # The room most instructions need: a list that begins empty takes room for four at its first operand.
+    @defs = Array(Operand).new(1)
+    @uses = Array(Operand).new(2)
     @clobbers = RegList.new
     @sym = -1
     @reloc = nil
@@ -423,8 +426,10 @@ pub class MFunction
   property vreg_home : Array(Int32)   # regalloc: physical register, or -1 for a spill slot
   property vreg_slot : Array(Int32)   # regalloc: spill slot index when vreg_home is -1
   property vreg_pointer : Array(Bool) # the vreg holds a pointer or a copy of one's bits; see mark_pointer
+  property vreg_wide : Array(Bool)    # the vreg holds 16 bytes, in a floating-point register; its spill slot is as wide
   property naked : Bool               # a naked body: no prologue, epilogue, probe or callee-saved save
   property omit_frame_pointer : Bool  # the prologue saves the frame record and leaves the frame pointer as it was
+  property no_frame_record : Bool     # the prologue saves no frame record: the frame pointer is a register like any other
   property isa : Int32                # the target whose opcode enum MInst#opcode holds (target.iyi)
   property regs : RegFile?            # the target's register sets, set by the selector (target.iyi: regs_of)
   property eh : EhInfo?               # Windows exception funclets and their tables, or nil
@@ -444,8 +449,10 @@ pub class MFunction
     @vreg_home = [] of Int32
     @vreg_slot = [] of Int32
     @vreg_pointer = [] of Bool
+    @vreg_wide = [] of Bool
     @naked = false
     @omit_frame_pointer = false
+    @no_frame_record = false
     @isa = 0
     @regs = nil
     @vreg_remat = [] of Int64
@@ -463,9 +470,17 @@ pub class MFunction
   def new_vreg(cls : RegClass) : Int32
     @vreg_classes << cls
     @vreg_pointer << false
+    @vreg_wide << false
     @vreg_remat << 0_i64
     @vreg_rematerializable << false
     @vreg_classes.size - 1
+  end
+
+  # A vreg of 16 bytes.
+  def new_wide_vreg : Int32
+    v = new_vreg(RegClass::Fpr)
+    @vreg_wide[v] = true
+    v
   end
 
   # Flags a vreg as holding a pointer, or a copy of one's bits. The collector's constraint is checked on the flag.

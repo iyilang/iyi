@@ -1,9 +1,9 @@
 @[Unsafe("a row is counted in at its full size before an element of it is written: the heap hands it out zeroed, and a fill of anything else writes every element through the row's pointer")]
-module compiler/native/rows
+module compiler/ir/rows
 
 import std/slice::{Slice}
 
-# The tables the native back end makes for each function and block: an element a virtual register, a block or a physical
+# The tables the optimizer and the native back end make for each function and block: an element a value, a virtual register, a block or a physical
 # register. Each is one allocation at its size, already zero; filled an element at a time, the rows of one allocation were
 # half a million pushes for hello world.
 
@@ -60,8 +60,57 @@ pub def int_row(n : Int32, value : Int32) : Array(Int32)
   row
 end
 
+# A row of *n* zeroes in the place of *row*, which was made for *room* elements and which nobody reads any more: the same row when
+# they fit, and a new one when not.
+pub def int_row_again(row : Array(Int32), room : Int32, n : Int32) : Array(Int32)
+  return int_row(n, 0) if n > room
+  row.unsafe_set_size(n)
+  ptr = row.to_unsafe
+  k = 0
+  while k < n
+    ptr[k] = 0
+    k = k + 1
+  end
+  row
+end
+
+# The words of *from* in the place of those of *into*, as many.
+pub def copy_words(into : Array(UInt64), from : Array(UInt64)) : Nil
+  k = 0
+  while k < into.size
+    into[k] = from[k]
+    k = k + 1
+  end
+end
+
 pub def long_row(n : Int32) : Array(Int64)
   Array(Int64).unsafe_build(n)
+end
+
+# Cuts *list* to its first *n* elements and clears the places of the others. `pop` and a shorter `[0, size] =` leave what they take
+# out where it was, and the collector reads a buffer to its end: each instruction and block the optimizer dropped was kept that
+# way, with all it names.
+pub def cut(list : Array(T), n : Int32) : Nil forall T
+  had = list.size
+  return if n >= had
+  list.unsafe_set_size(n)
+  clear_places(list, n, had)
+end
+
+# Puts what *from* holds in the place of what *list* held.
+pub def refill(list : Array(T), from : Array(T)) : Nil forall T
+  had = list.size
+  list[0, had] = from
+  clear_places(list, from.size, had)
+end
+
+# The elements are references: a place that holds none is a zero word.
+private def clear_places(list : Array(T), first : Int32, stop : Int32) : Nil forall T
+  words = Pointer(UInt64).new(list.to_unsafe.address)
+  while first < stop
+    words[first] = 0_u64
+    first = first + 1
+  end
 end
 
 # *n* names for one list, until each is given its own.
@@ -74,6 +123,16 @@ pub def list_row(n : Int32, value : Array(Int32)) : Array(Array(Int32))
     k = k + 1
   end
   row
+end
+
+# Adds to a list of *lists*, which has the shared empty one until then.
+pub def add_to(lists : Array(Array(Int32)), at : Int32, value : Int32) : Nil
+  if lists[at].empty?
+    lists[at] = [value]
+  else
+    lists[at] << value
+  end
+  nil
 end
 
 # A copy of the bytes of *data*.

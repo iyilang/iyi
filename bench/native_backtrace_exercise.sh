@@ -18,7 +18,7 @@
 #      search table that is unsorted, short, or names a description that is not where its row says.
 #   2. The program database: bench/lib/pdb_lines.py walks it as PdbReader does (the GUID, the DBI stream, the module's
 #      procedure records and line blocks) and answers for each address what a Windows backtrace would print.
-#   3. Six broken copies of the writers, each caught by the check above that reads what it wrote.
+#   3. Seven broken copies of the writers, each caught by the check above that reads what it wrote.
 #   4. On Linux x86_64 and macOS arm64 (the frames of a macOS one compared without the address and the binary's name
 #      libc's backtrace prints): programs whose panic the hosted compiler and the native one print the same (stdout, stderr and
 #      status), through nested calls, blocks, generics, macros, a required file, a task, primitives and procs,
@@ -108,6 +108,8 @@ prove_mutation 'a stack adjustment moves the CFA by the wrong amount' "$REPO/src
   '      w.put_le(0x0e_i64, 1) # DW_CFA_def_cfa_offset
       put_uleb(w, e.value)' '      w.put_le(0x0e_i64, 1) # DW_CFA_def_cfa_offset
       put_uleb(w, e.value + 8_i64)' -- check_tables_quiet || status=1
+prove_mutation 'the place rbp is saved at is a word off' "$REPO/src/compiler/native/obj/dwarf.iyi" \
+  'put_uleb(w, e.value // 8_i64)' 'put_uleb(w, e.value // 8_i64 + 1_i64)' -- check_tables_quiet || status=1
 prove_mutation 'a call row has the wrong column' "$REPO/src/compiler/native/obj/dwarf.iyi" \
   'put_uleb(w, row.column.to_i64)' 'put_uleb(w, row.column.to_i64 + 1_i64)' -- check_tables_quiet || status=1
 prove_mutation 'the search index is not sorted' "$REPO/src/compiler/native/link/elf_exe.iyi" \
@@ -186,7 +188,29 @@ else
   fail 'a native build prints other frames than the hosted one'
 fi
 
+# A System V function has rbp for a register like any other, and saves it where its unwind row says: a frame of C's under
+# it may be measured from rbp. The rows of the stack pointer and of rbp are held to the code at every instruction.
+rows_hold() { # rows_hold <native tool>
+  local name
+  for name in bt_nested bt_late; do
+    "$1" "$FXN/$name.iyi" -o "$WORK_NATIVE/rbp" $TARGET_ARGS --pipeline typed --prelude --release > "$WORK/rbp.build" 2>&1 || { cat "$WORK/rbp.build"; return 2; }
+    "$PY" "$(native_path "$REPO/bench/native_frame_flow.py")" "$WORK_NATIVE/rbp" 2>&1 || return 1
+  done
+}
+if [ "$HOST_ID" = linux-x86_64 ]; then
+  if rows_hold "$TOOL" > "$WORK/rbp.log"; then
+    sed 's/^/  /' "$WORK/rbp.log"
+  else
+    cat "$WORK/rbp.log"
+    fail 'the unwind table does not say where the frame is'
+  fi
+fi
+
 # A broken copy of the compiler is a tool built again, and the programs run against it.
+check_rows_mutant() { # as check_mutant, by the unwind rows
+  "$IYI" build -o "$WORK_NATIVE/mutant$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mutant.build" 2>&1 || return 2
+  rows_hold "$WORK/mutant$EXE" > "$WORK/mutant.log"
+}
 mutant_tool_fails() {
   "$IYI" build -o "$WORK_NATIVE/mutant$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mutant.build" 2>&1 || return 2
   programs_equal "$WORK/mutant$EXE" > "$WORK/mutant.log" 2>&1
@@ -200,6 +224,10 @@ check_mutant() { # 1 when the programs catch it, 2 when the broken compiler did 
   esac
 }
 if [ "$HOST_ID" = linux-x86_64 ]; then
+prove_mutation 'a saved rbp has no unwind row' "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
+  '        events << FrameEvent.new(enc.here.to_i32, FrameOp::SaveReg, 0, cfa - inst.imm)' '        nil' -- check_rows_mutant || status=1
+prove_mutation 'the save of rbp waits for a later block' "$REPO/src/compiler/native/frame.iyi" \
+  '    next if reg == at_entry # rbp-saved-at-entry' '    nil # rbp-saved-at-entry' -- check_rows_mutant || status=1
 prove_mutation 'a call row is written at the end of the call' "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
   'rows << {start.to_i32, inst.loc} if inst.loc >= 0' 'rows << {enc.here.to_i32, inst.loc} if inst.loc >= 0' -- check_mutant || status=1
 else

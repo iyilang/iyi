@@ -148,6 +148,16 @@ pub def identifier_byte?(b : UInt8) : Bool
   (b >= 48_u8 && b <= 57_u8) || (b >= 65_u8 && b <= 90_u8) || (b >= 97_u8 && b <= 122_u8) || b == 95_u8
 end
 
+# Whether every byte of the name is one of those marked.
+def bytes_held?(held : Array(Bool), name : String) : Bool
+  i = 0
+  while i < name.bytesize
+    return false unless held[name.byte_at(i).to_i32]
+    i = i + 1
+  end
+  true
+end
+
 # Whether *form* occurs in an assembly template as a whole symbol.
 def whole_symbol_in?(text : String, form : String) : Bool
   return false if form.bytesize == 0
@@ -251,7 +261,10 @@ pub def asm_named_functions(mod : Module) : Hash(Function, Bool)
         end
       end
     end
+    held = Array(Bool).new(256, false)
+    text.bytesize.times { |at| held[text.byte_at(at).to_i32] = true }
     unusual.each do |fn|
+      next unless bytes_held?(held, fn.name) # most names have a byte no template has
       if whole_symbol_in?(text, fn.name) || whole_symbol_in?(text, "_" + fn.name)
         named[fn] = true
       end

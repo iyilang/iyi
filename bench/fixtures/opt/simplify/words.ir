@@ -1,0 +1,49 @@
+; iyi-ir 1
+source_filename = "simplify-words"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; What is read of a word put together from parts, and what is left of a widened value.
+define external i32 @low_part(i32 %x, i64 %old) {
+entry:
+  %w = zext i32 %x to i64
+  %kept = and i64 %old, -4294967296
+  %word = or i64 %kept, %w
+  %r = trunc i64 %word to i32
+  ret i32 %r
+}
+
+define external i64 @mask(i32 %x) {
+entry:
+  %a = zext i32 %x to i64
+  %r = and i64 %a, 4294967295
+  ret i64 %r
+}
+
+; The part that is read may be of both.
+define external i32 @both(i32 %x, i64 %old) {
+entry:
+  %w = zext i32 %x to i64
+  %word = or i64 %old, %w
+  %r = trunc i64 %word to i32
+  ret i32 %r
+}
+
+define external i32 @inserted(i32 %x, i32 %y) {
+entry:
+  %a = insertvalue { i32, i32 } zeroinitializer, i32 %x, 0
+  %b = insertvalue { i32, i32 } %a, i32 %y, 1
+  %p = extractvalue { i32, i32 } %b, 0
+  %q = extractvalue { i32, i32 } %b, 1
+  %r = sub i32 %p, %q
+  ret i32 %r
+}
+
+; What stands above the byte that is read was shifted there.
+define external i8 @low_byte(i64 %x, i64 %y) {
+entry:
+  %a = and i64 %x, 255
+  %b = shl i64 %a, 8
+  %word = or i64 %b, %y
+  %r = trunc i64 %word to i8
+  ret i8 %r
+}

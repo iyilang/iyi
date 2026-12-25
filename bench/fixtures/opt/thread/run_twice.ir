@@ -1,0 +1,32 @@
+; iyi-ir 1
+source_filename = "thread-run-twice"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The run between the first join and the second test is copied, and the third test is behind the second: the copy the first test goes
+; to where %d is false says nothing of what is behind the side where it is true.
+define external i32 @twice(i32 %x, i32 %y, i1 %d, ptr %p) {
+entry:
+  %s = add i32 %x, %y
+  br i1 %d, label %b6, label %b7
+b6:
+  br label %b7
+b7:
+  br label %b8
+b8:
+  store i32 %s, ptr %p, align 4
+  br i1 %d, label %b10, label %b11
+b10:
+  %small = icmp ult i32 %y, 10
+  br i1 %small, label %b13, label %b12
+b11:
+  store i32 1, ptr %p, align 4
+  br label %b12
+b12:
+  store i32 %y, ptr %p, align 4
+  br i1 %d, label %b13, label %b15
+b13:
+  store i32 2, ptr %p, align 4
+  br label %b15
+b15:
+  ret i32 %s
+}

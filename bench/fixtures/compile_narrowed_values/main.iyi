@@ -15,22 +15,22 @@ end
 def blocks(no : Bool) : Nil
   held = no ? nil : {1 => 2}
   a = if held.is_a?(String)
-    give(2.5) do |x|
-      next false if no
-      held
-    end
-  else
-    1
-  end
+        give(2.5) do |x|
+          next false if no
+          held
+        end
+      else
+        1
+      end
   puts typeof(a), a
   b = if held.is_a?(String)
-    hand(2.5) do |x|
-      next 'c' if no
-      held
-    end
-  else
-    1
-  end
+        hand(2.5) do |x|
+          next 'c' if no
+          held
+        end
+      else
+        1
+      end
   puts typeof(b), b
   c = held.is_a?(String) ? typeof([1].map { |x| next false if no; held }) : 1
   puts typeof(c), c

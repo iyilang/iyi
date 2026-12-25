@@ -904,9 +904,6 @@ body_prove prove_mutation "a class variable of any type declared without a value
 body_prove prove_mutation "StaticArray(U, N).new written in a StaticArray method reads the instance's own N beside a free U" "$REPO/src/compiler/types/types.iyi" \
   $'      bound[names[1]] = @size_parameter || NumberValueType.new(program, @size_literal) if names.size == 2' \
   $'      nil' -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
-body_prove prove_mutation "a StaticArray method's written return type reads the instance's own N beside a free U" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  $'          elsif size_node.as(Path).names[0] == base_type.as(GenericClassType).type_vars[1]' \
-  $'          elsif false' -- dead_untyped_literals_at_expected bodies_static_array_map || status=1
 body_prove prove_mutation "a symbol literal matches a parameter that is an enum with a member of its name" "$REPO/src/compiler/semantic/match.iyi" \
   $'      return target.is_a?(EnumType) && !target.as(EnumType).find_member(node.as(SymbolLiteral).value).nil?' \
   $'      return false' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
@@ -1154,7 +1151,7 @@ body_prove prove_mutation "a narrowed-out block a callee yields from its own blo
 strict_fixture="$REPO/bench/fixtures/sem_bodies_digest_reach.iyi"
 body_prove prove_mutation "an unnameable virtual Self probe stays caller-typed" "$REPO/src/compiler/semantic/definition_typing.iyi" \
   "    written.is_a?(Self) && TypeQueries.virtual_type(scope).is_a?(VirtualType)" \
-  "    false" -- strict_typing_at_expected "^no overload matches 'BodiesDigestReachHelper::ConcreteDigest\.new'$" \
+  "    false" -- strict_typing_at_expected "^wrong number of arguments for 'BodiesDigestReachHelper::DigestBase#initialize' \\(given 0, expected 1\\)$" \
   '^bodies: refused at .*bodies_digest_reach_helper\.iyi:8:12 in BodiesDigestReachHelper::DigestBase\+#dup$' || status=1
 # A union restriction of one hierarchy's classes resolves to a virtual type, whose name (with its +) the hosted
 # definition probe cannot parse: hosted leaves the def to its callers. Probed with the virtual value, which the union

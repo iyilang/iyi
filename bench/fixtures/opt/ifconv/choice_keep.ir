@@ -1,0 +1,93 @@
+; iyi-ir 1
+source_filename = "ifconv-choice-keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; A value that is no constant, two values, a third way in, an arm that works, a branch whose way is known.
+define external i64 @variable(i1 %c, i64 %x) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i64 [ %x, label %yes ], [ 0, label %no ]
+  ret i64 %out
+}
+
+define external i64 @two_values(i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %a = phi i64 [ 1, label %yes ], [ 2, label %no ]
+  %b = phi i64 [ 3, label %yes ], [ 4, label %no ]
+  %r = add i64 %a, %b
+  ret i64 %r
+}
+
+define external i64 @third_way(i1 %c, i1 %d) {
+entry:
+  br i1 %d, label %head, label %join
+head:
+  br i1 %c, label %yes, label %join
+yes:
+  br label %join
+join:
+  %a = phi i64 [ 1, label %yes ], [ 2, label %head ], [ 3, label %entry ]
+  ret i64 %a
+}
+
+define external i64 @third_way_unknown(i1 %c, i1 %d, i64 %x) {
+entry:
+  br i1 %d, label %head, label %join
+head:
+  br i1 %c, label %yes, label %join
+yes:
+  br label %join
+join:
+  %a = phi i64 [ 1, label %yes ], [ 2, label %head ], [ %x, label %entry ]
+  ret i64 %a
+}
+
+define external i64 @works(i1 %c, ptr %p) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  store i64 1, ptr %p, align 8
+  br label %join
+no:
+  br label %join
+join:
+  %a = phi i64 [ 1, label %yes ], [ 2, label %no ]
+  ret i64 %a
+}
+
+define external i64 @expected(i1 %c) {
+entry:
+  %h = intrinsic llvm.expect.i1(i1 %c, i1 false)
+  br i1 %h, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i64 [ 1, label %yes ], [ 2, label %no ]
+  ret i64 %out
+}
+
+; A truth value that no compare made may be anything where the program does not ask for it.
+define external i1 @unknown_flag(i1 %c, i1 %x) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %out = phi i1 [ true, label %yes ], [ %x, label %no ]
+  ret i1 %out
+}

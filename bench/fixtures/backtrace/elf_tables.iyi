@@ -23,7 +23,13 @@ def object(target : Target, base : UInt8, names : Array(String), reverse : Bool)
              [FrameEvent.new(4, FrameOp::PushFrameRecord, 0, 0_i64), FrameEvent.new(8, FrameOp::SetFramePointer, 0, 0_i64), FrameEvent.new(28, FrameOp::EpilogueStart, 0, 0_i64), FrameEvent.new(32, FrameOp::PopFrameRecord, 0, 0_i64), FrameEvent.new(36, FrameOp::EpilogueEnd, 0, 0_i64)]
            end
   big = FrameDesc.new(0, 40, events)
-  small = FrameDesc.new(1, 24, [] of FrameEvent)
+  # An x86_64 function that keeps no frame record, and rbp in its frame like any register.
+  plain = if target.architecture == "x86_64"
+            [FrameEvent.new(4, FrameOp::AllocStack, 0, 32_i64), FrameEvent.new(9, FrameOp::SaveReg, 0, 24_i64), FrameEvent.new(18, FrameOp::EpilogueStart, 0, 0_i64), FrameEvent.new(22, FrameOp::AllocStack, 0, 8_i64), FrameEvent.new(23, FrameOp::EpilogueEnd, 0, 0_i64)]
+          else
+            [] of FrameEvent
+          end
+  small = FrameDesc.new(1, 24, plain)
   if reverse
     obj.frame_descs << small
     obj.frame_descs << big

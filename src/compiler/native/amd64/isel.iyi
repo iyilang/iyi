@@ -2134,7 +2134,8 @@ class X64Isel
     if c == 0_i64
       bind_result(i, [const_gpr(0_i64)])
     elsif c == 1_i64
-      bind_result(i, [a])
+      # The operand's own register: its high half was not asked for.
+      bind_result(i, [fits ? a : canon_result(i, a, t)]) # multiply-by-one
     elsif c > 1_i64 && (c & (c - 1_i64)) == 0_i64
       shift = 0
       while (1_i64 << shift) < c

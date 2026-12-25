@@ -184,6 +184,9 @@ pub class CommandExecutor
       seed = options["chaos_seed"]?
       asked.chaos_seed = (seed ? seed.to_u64? : nil) || (Random.rand(9999999998_i64) + 1_i64).to_u64
     end
+    if seed = result.test_seed
+      ENV["IYI_TEST_SEED"] = seed
+    end
     TestRunner.new(asked).run
   end
 

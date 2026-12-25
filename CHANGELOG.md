@@ -203,6 +203,13 @@
   and no source tree, plus `iyi guide skill`, a skill file for coding agents.
   The self-hosted compiler prints the same bytes, `iyi mcp` serves the pages as
   a `guide` tool, and `bench/guide.py` compiles and runs every example in them.
+- **Property tests: `std/property`.** `for_all "name", Gen.array(Gen.int32) do
+  |xs| ... end` is a named test case run on generated values; a failing one is
+  shrunk to the smallest value that still fails and printed with the
+  `iyi test --seed N FILE` that reproduces it. Values come from a seed derived
+  from the property's name, so a run repeats and its pass can be reused by
+  `--cached`. `counterexample` answers that value instead of failing. `iyi
+  test --seed N|random` picks another seed, in both compilers.
 
 - **A program the self-hosted compiler builds prints a panic's backtrace as
   hosted's does.** Lowering stamps each call with its place as hosted sets
@@ -33784,6 +33791,7 @@ the same flags.
   scanner, a parser and an evaluator — reading a program from standard input,
   written against iyi's own 37,887-line library and nothing else. Every other
   written against iyi's own 37,743-line library and nothing else. Every other
+  written against iyi's own 37,416-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

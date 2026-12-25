@@ -191,6 +191,7 @@ pub class CommandResult
   property test_files : Array(String) = [] of String
   property test_build_flags : Array(String) = [] of String
   property test_run : String? = nil
+  property test_seed : String? = nil
   property test_unsupported : Array(String) = [] of String
   property test_timeout : Float64 = 60.0
   property format_paths : FormatPaths? = nil
@@ -400,7 +401,8 @@ pub class CommandDriver
 
   def self.test_usage : String
     <<-USAGE
-    Usage: #{CommandDriver.program_name} test [--json] [-v] [--timeout SECONDS] [-p N] [--run TEXT] [--release] [-D FLAG]...
+    Usage: #{CommandDriver.program_name} test [--json] [-v] [--timeout SECONDS] [-p N] [--run TEXT] [--seed N|random]
+                                        [--release] [-D FLAG]...
                                         [--affected FILE]... [--cached | --fresh] [--explain] [--shard K/N]
                                         [--import-index NS=FILE]... [--export-index NS=FILE]...
                                         [--list-imports | --clear-imports]
@@ -425,6 +427,10 @@ pub class CommandDriver
 
     A named case written `test "name", skip: "why" do ... end` does not
     run, and says `skip - name: why`.
+
+    `--seed N` draws every `std/property` property's values from seed N, the
+    one a failure prints; `--seed random` draws fresh ones. Unless given,
+    each property's seed comes from its name, so a run is the same every time.
 
     `--affected FILE` (repeatable) runs only the tests whose transitive
     import closure contains a named file: name every file you changed.
@@ -956,6 +962,7 @@ pub class CommandDriver
   @test_files : Array(String) = [] of String
   @test_build_flags : Array(String) = [] of String
   @test_run : String? = nil
+  @test_seed : String? = nil
   @test_unsupported : Array(String) = [] of String
   @test_timeout : Float64 = 60.0
   @format_paths : FormatPaths? = nil
@@ -988,6 +995,7 @@ pub class CommandDriver
     result.test_files = @test_files
     result.test_build_flags = @test_build_flags
     result.test_run = @test_run
+    result.test_seed = @test_seed
     result.test_unsupported = @test_unsupported
     result.test_timeout = @test_timeout
     result.format_paths = @format_paths
@@ -1479,6 +1487,17 @@ pub class CommandDriver
   # The seeds `--chaos` runs a test under when not told (test.cr CHAOS_RUNS).
   TEST_CHAOS_RUNS = 100
 
+  # A seed as a failing property prints it: digits, below 2^64.
+  private def decimal_seed?(value : String) : Bool
+    return false if value.empty? || value.size > 20
+    index = 0
+    while index < value.size
+      return false unless value[index] >= '0' && value[index] <= '9'
+      index = index + 1
+    end
+    value.size < 20 || value < "18446744073709551616"
+  end
+
   private def test : Nil
     return if @exit_code
     as_json = false
@@ -1616,6 +1635,17 @@ pub class CommandDriver
           return
         end
         only = value
+      when option == "--seed"
+        value = @options.shift?
+        unless value
+          abort "--seed takes a seed, a decimal number below 2^64, or `random`", Exit::USAGE_ERROR
+          return
+        end
+        unless value == "random" || decimal_seed?(value)
+          abort "--seed takes a seed, a decimal number below 2^64, or `random`, not '#{value}'", Exit::USAGE_ERROR
+          return
+        end
+        @test_seed = value
       when option == "-v", option == "--verbose"
         verbose = true
       when option == "--release"
@@ -1673,6 +1703,8 @@ pub class CommandDriver
                 "--affected"
               elsif only
                 "--run"
+              elsif @test_seed
+                "--seed"
               elsif verbose
                 "-v"
               elsif !build_flags.empty?
@@ -1703,6 +1735,9 @@ pub class CommandDriver
     if receipts
       if only
         abort "cannot pass both --run and #{receipts}: a receipt is for a test's every named case", Exit::USAGE_ERROR
+        return
+      elsif @test_seed
+        abort "cannot pass both --seed and #{receipts}: a receipt is for a test's default seed", Exit::USAGE_ERROR
         return
       elsif !build_flags.empty?
         abort "cannot pass both #{build_flags[0]} and #{receipts}: a receipt's build is the runner's own", Exit::USAGE_ERROR

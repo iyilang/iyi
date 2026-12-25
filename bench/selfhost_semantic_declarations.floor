@@ -552,6 +552,7 @@ src/std/path.iyi 74
 src/std/png.iyi 130
 src/std/process.iyi 118
 src/std/process.iyi@windows 120
+src/std/property.iyi 42
 src/std/qpack.iyi 0
 src/std/quic.iyi 0
 src/std/random.iyi 72

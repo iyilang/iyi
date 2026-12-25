@@ -1669,11 +1669,12 @@ else
 fi
 # The dead-call fixture: the trap's call sits inside each loop value's interval hull, but it never returns and no value
 # is live after it. The loop values take caller-saved registers, so the function saves no callee-saved register and
-# spills nothing. A save or a frame operation here means the hull decided the crossing, not liveness.
+# spills nothing. A save or a frame operation here means the hull decided the crossing, not liveness. In the second function
+# a value is read for the last time ahead of a call every run makes, in the block of the call: it crosses nothing either.
 check_dead_call_crossing() {
   local drv=$1 out="$WORK/dead_call_hull.mir"
   [ -x "$drv" ] || return 2
-  if ! "$drv" mir "$FIX_RA/dead_call_hull.ir" sum_to >"$out" 2>&1; then
+  if ! { "$drv" mir "$FIX_RA/dead_call_hull.ir" sum_to && "$drv" mir "$FIX_RA/dead_call_hull.ir" read_ahead; } >"$out" 2>&1; then
     echo "could not emit the dead-call fixture"
     return 2
   fi
@@ -1683,14 +1684,14 @@ import sys
 from pathlib import Path
 
 text = Path(sys.argv[1]).read_text()
-if not text.startswith("function sum_to\n"):
+if not text.startswith("function sum_to\n") or "\nfunction read_ahead\n" not in text:
     print("invalid MIR for the dead-call fixture")
     sys.exit(2)
 bad = re.findall(r"^  (?:SpStore|SpLoad|StrFrame|LdrFrame)/", text, re.M)
 if bad:
-    print(f"a value crosses a call that never returns: {len(bad)} callee-saved or frame operation(s)")
+    print(f"a value crosses a call it is not read behind: {len(bad)} callee-saved or frame operation(s)")
     sys.exit(1)
-print("dead call crossing: loop values use caller-saved registers, with no save and no frame slot")
+print("dead call crossing: values nothing reads behind the call use caller-saved registers, with no save and no frame slot")
 PY
 }
 if check_dead_call_crossing "$DRV" >"$WORK/dead_call.pristine.log" 2>&1; then

@@ -9322,7 +9322,7 @@ require "./file"
         @@collecting = true
         make_holder_bell
         {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
-          start_helpers(wanted)
+          start_helpers(helpers_asked(wanted))
           close_sweep_round
           if wanted > 0_u64
             # The mark starts stopped and goes beside the program if the
@@ -9636,6 +9636,22 @@ require "./file"
         # bound's scanning once - not the estimate's whole mark.
         STW_MARK_SMALL = 8192_u64
 
+        # How many of `most` helpers a mark beside the program asks for. For
+        # a single program thread, two and one more for every 8 MiB the last
+        # mark found live: held at three, a program with 100 MiB live ran a
+        # tenth longer on eight cores. A multithreaded program may need the
+        # whole pool to keep up with allocation and barrier work.
+        #
+        # And no more are started: a mark's wake reaches every helper there
+        # is, and one without a permit spins before it parks again. With
+        # fifteen started and two asked, binary trees took a fifth more of
+        # the processor than with two started.
+        def self.helpers_asked(most : UInt64) : UInt64
+          return most if IyiThread.program_threads > 1_u64
+          asked = 2_u64 &+ IyiStat.get(IyiStat::LAST_MARKED).unsafe_div(8388608_u64)
+          asked > most ? most : asked
+        end
+
         # The first stop, on the triggering thread, under the runtime lock.
         # The helpers are started before it: their first spawn is half a
         # millisecond, which is no part of a stop. Answers whether the
@@ -9701,17 +9717,8 @@ require "./file"
             finish_stopped(started, others)
             return false
           end
-          # A mark beyond the bound goes beside the program. For a single
-          # program thread, ask for two helpers and one more for every 8 MiB
-          # the last mark found live: held at three, a program with 100 MiB
-          # live ran a tenth longer on eight cores. A multithreaded program
-          # may need the whole pool to keep up with allocation and barrier
-          # work.
-          helpers = @@helpers
-          if IyiThread.program_threads <= 1_u64
-            helpers = 2_u64 &+ IyiStat.get(IyiStat::LAST_MARKED).unsafe_div(8388608_u64)
-            helpers = @@helpers if helpers > @@helpers
-          end
+          # A mark beyond the bound goes beside the program.
+          helpers = helpers_asked(@@helpers)
           {% if flag?(:win32) %}
             # Do not ask for more helpers than there are cores available:
             # a program running threads of its own has

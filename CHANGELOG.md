@@ -75,7 +75,7 @@
   lie in the cache directory and take 256 MiB at the most; `--stats` says
   how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds
   without them. `bench/native_code_cache_exercise.sh` changes a function in
-  74 ways and catches 77 broken copies.
+  74 ways and catches 78 broken copies.
 
 - **`iyi check` in the self-hosted compiler reads a program once.** A
   program that passed with no warning passes again in milliseconds while

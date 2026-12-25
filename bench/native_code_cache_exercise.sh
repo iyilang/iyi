@@ -226,21 +226,24 @@ left_out "an attribute's type" '        type(stated)
 ' '        word(0_u64)
 '
 left_out "whether a block may be vectorized" ' | flag(block.no_vectorize)' ''
-left_out "the opcode" '    word(inst.op.value.to_u64 | inst' '    word(inst'
+left_out "the opcode" '    word(inst.op.value.to_u64 | parts' '    word(parts'
 left_out "an instruction's type" '    type(inst.type)
 ' ''
 left_out "an instruction's number" '    word(inst.aux_int.unsafe_to_u64)
 ' ''
-left_out "which calls are at one place" '      word(known.to_u64 + 1_u64)
-' '      word(1_u64)
+left_out "which calls are at one place" '    word(place_met(loc)) if loc
+' '    word(1_u64) if loc
 ' shared
-left_out "a branch's targets" '    inst.each_target { |block| word(block.number.to_u64) }
+left_out "that another place came between" '    return @last_place if @last_loc == loc.object_id
+' '    return @last_place if @last_loc != 0_u64
+' shared
+left_out "a branch's targets" '      inst.each_target { |block| word(block.number.to_u64) }
 ' ''
-left_out "a switch's cases" '    longs(inst.stored_cases)
+left_out "a switch's cases" '    longs(cases) if cases
 ' ''
 left_out "the words of a wide constant" '      longs(value.stored_aux_words)
 ' ''
-left_out "a value's name" '    @mix.text(inst.name)
+left_out "a value's name" '    @mix.text(name) unless name.empty?
 ' ''
 left_out "which value an operand is" '      word(1_u64 | value.number.to_u64.unsafe_shl(8_u64))
     elsif' '      word(1_u64)

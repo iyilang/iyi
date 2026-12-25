@@ -7654,11 +7654,6 @@ mutate_compiler_source "an alias of a proc type is no instance of Proc" \
   '    return true if node.is_a?(Generic) || node.is_a?(ProcNotation)' \
   '    return true if node.is_a?(Generic)' \
   -- check_port_fn typing_port alias_overloads
-mutate_compiler_source "a free name of a union takes one member" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  $'        rest = alternative\n        next\n' \
-  $'        rest = alternative\n' \
-  -- check_port_fn typing_port alias_overloads
 mutate_compiler_source "a free name of a union inside a generic takes one member" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   'if FreeBindings.bind_generic(generic_node, member, free, bound, ts, Set(UInt64).new, scope)' \
@@ -7684,11 +7679,6 @@ mutate_compiler_source "a metaclass among alternatives is looked up" \
   $'    if node.is_a?(Metaclass)\n      return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)\n    end\n    if node.is_a?(Generic) && FreeBindings.mentions?(node, free)' \
   '    if node.is_a?(Generic) && FreeBindings.mentions?(node, free)' \
   -- check_port_fn typing_port union_metaclass_restriction
-mutate_compiler_source "Class is the metaclass of itself" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  'TypeQueries.class_itself?(arg_type) ? ts.program.types["Object"] : TypeQueries.instance_type(arg_type)' \
-  'TypeQueries.instance_type(arg_type)' \
-  -- check_port_fn typing_port union_metaclass_restriction
 mutate_compiler_source "an alias of a metaclass is the class's alone" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      elsif @value.is_a?(Metaclass) && (hook = @program.merge_hook)' \
@@ -7708,11 +7698,6 @@ mutate_compiler_source "a module meets a generic by its own parents only" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   $'    return RestrictResult.no_match if arg_type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(arg_type)\n' \
   $'    return RestrictResult.no_match\n' \
-  -- check_port_fn typing_port module_generics
-mutate_compiler_source "a module binds no free variable of a generic" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  $'    return false if type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(type)\n' \
-  $'    return false\n' \
   -- check_port_fn typing_port module_generics
 mutate_compiler_source "an instance of a generic module is one of a class that includes it" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \

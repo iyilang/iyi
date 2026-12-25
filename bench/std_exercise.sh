@@ -355,7 +355,9 @@ echo "== the library is iyi all the way down"
 # `LibObserveC` is `std/observe`'s: the libc calls (`getenv`, `getcwd`, `stat`,
 # `realpath`) the test recorder makes about the process it records. Only a
 # `-Diyi_observe` build reaches them, and that build is run, never shipped.
-PLATFORM_LIBS='LibC|LibSystem|LibKernel32|LibWasi|LibLLVMMath|LibAdvapi32|LibWs2_32|LibCrypt32|LibSecurity|LibCoreFoundation|LibObserveC'
+# `LibSystemTime` is `std/socket`'s one kernel32 call beside the prelude's,
+# `GetSystemTimeAsFileTime`: when a DHCP lease in the registry ran out.
+PLATFORM_LIBS='LibC|LibSystem|LibSystemTime|LibKernel32|LibWasi|LibLLVMMath|LibAdvapi32|LibWs2_32|LibCrypt32|LibSecurity|LibCoreFoundation|LibObserveC'
 # The `@[Link]`s an exempt module may carry: the DLLs Windows itself ships,
 # named in SPEC.md III.10's inventory. `std/random` is here for `advapi32` —
 # the OS entropy `Random::Secure` reads is `RtlGenRandom`, and Windows has

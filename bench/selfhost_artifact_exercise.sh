@@ -245,8 +245,8 @@ prove "an impl written in a struct is asked where it lives" "$SOURCE/artifact/de
 prove "a macro that travelled runs the program beside the artifact" "$SOURCE/macros/confinement.iyi" \
   '    @@sources[file]? || file' '    file' \
   -- cleans_alone
-prove "a block's type in parentheses is not the type inside them" "$SOURCE/semantic/normalizer.iyi" \
-  '    normalize_written_type(res.block_arg) # block-type-in-parentheses' '    nil' \
+prove "a block's type in parentheses is not the type inside them" "$SOURCE/syntax/transformer.iyi" \
+  '    block_arg.transform(self) if block_arg' '    nil' \
   -- reads_alone
 prove "an artifact is read whatever its module's source says" "$SOURCE/artifact/shelf.iyi" \
   'unless IyiMod.digest(File.read(source)) == summary.hashes.source' 'unless true' \

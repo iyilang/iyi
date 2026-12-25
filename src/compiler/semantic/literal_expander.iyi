@@ -51,7 +51,7 @@ import compiler/foundation/errors::{raise}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/syntax/ast::{ASTNode, Arg, And, ArrayLiteral, Assign, BoolLiteral, Block, Call, Case, Cast, CharLiteral, ClassVar, Def, EnumDef, Expressions, Generic, HashLiteral, If, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Metaclass, MultiAssign, NilLiteral, Nop, Not, NumberLiteral, Or, Path, RangeLiteral, Select, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeOf, Underscore, Var, When}
 import compiler/syntax/ast::{ImplicitObj, NilableCast, ProcLiteral, ProcPointer, RespondsTo, Unreachable}
-import compiler/syntax/transformer::{Transformer}
+import compiler/syntax/transformer::{SourceTransformer, Transformer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/foundation/location::{Location}
 
@@ -1087,7 +1087,7 @@ pub class LiteralExpander < Transformer
 end
 
 # Points every `it` in a copied branch at the temporary the branch binds it to.
-class ItRenamer < Transformer
+class ItRenamer < SourceTransformer
   def initialize(@name : String)
   end
 

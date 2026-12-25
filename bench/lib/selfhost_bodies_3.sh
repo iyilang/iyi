@@ -1205,8 +1205,8 @@ body_prove prove_mutation "an underscore in a restriction takes no type" "$REPO/
   '    return RestrictResult.matched(arg_type) if node.is_a?(Underscore)' \
   '' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "a free variable written in a NamedTuple restriction is bound from the argument" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope)' \
-  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts, scope)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope, owner, self_type)' \
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts, scope, owner, self_type)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
   '          return true if first_free || second_free' \
   '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1

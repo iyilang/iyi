@@ -1554,8 +1554,6 @@ pub class MainVisitor < TypeNodeHost
   # A proc literal's body keeps its own: a discarded pass takes the literal's type back, and the next types it anew.
   property settle_undo : Array(SettleUndo)
   property settle_depth : Int32
-  # How many of those lists belong to the def body being typed (an instance's body starts at none).
-  property own_settle_depth : Int32 = 0
   # Every instantiation whose body typing started with all its parameters typed,
   # in order (see TypedInstance). Shared with a fun body's visitor.
   property typed_instances : Array(TypedInstance)
@@ -6491,7 +6489,6 @@ pub class MainVisitor < TypeNodeHost
             settle = started
             @speculation.depth = @speculation.depth + 1
             @settle_depth = @settle_depth + 1
-            @own_settle_depth = @own_settle_depth + 1
             settle_dead_mark = @dead_refusal_nodes.size
           end
           if @flow_dead && !dead_here
@@ -6591,7 +6588,6 @@ pub class MainVisitor < TypeNodeHost
         truncate_refusals(kept_to) if kept_to < @refusals.size
         @speculation.fresh = pass.fresh_before
         @settle_depth = @settle_depth - 1
-        @own_settle_depth = @own_settle_depth - 1
         if @settle_depth == 0
           @settle_undo.truncate(0, 0)
           @speculation.variants.clear
@@ -6766,7 +6762,6 @@ pub class MainVisitor < TypeNodeHost
     inner.scope = nil
     inner.total = false
     inner.settle_depth = 0
-    inner.own_settle_depth = 0
     inner.typing_stack = [] of String
     inner.call_frame = nil
     inner.typing_keys = Hash(String, Int32).new
@@ -8605,10 +8600,8 @@ pub class MainVisitor < TypeNodeHost
                       end
           new_arg_t = hinted_param(blk, i, arg_t, new_arg_t)
           blk_vars[b_arg.name] = new_arg_t
-          # A yield the pass's own body makes is typed again with the wider local, and hosted binds the parameter
-          # to the yielded value; a yield in an instance a call made with the local's earlier type is hosted's
-          # earlier instantiation, whose type the parameter keeps.
-          note_settle_type(b_arg) if @own_settle_depth > 0
+          # What the yields of a pass thrown away gave is taken back with the pass (restore_blocks); a yield in an instance
+          # a call made with the local's earlier type is hosted's earlier instantiation, whose type the parameter keeps.
           set_type(b_arg, new_arg_t)
         end
       end
@@ -8991,7 +8984,7 @@ pub class MainVisitor < TypeNodeHost
                   if free_names = cd.free_vars
                     if FreeBindings.mentions?(out_node, free_names)
                       bound = @def_free_types[cd]? || Hash(String, Type).new
-                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.def_owner(cd))
+                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.def_owner(cd), @scope)
                         return refuse_yielding_call(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")
                       end
                       @def_free_types[cd] = bound
@@ -9696,7 +9689,8 @@ pub class MainVisitor < TypeNodeHost
       # called with three arguments), or not all of the arguments' types, so a receiverless call asks the lexical scopes, the
       # imports and the file's private defs next.
       if (beyond_class = call_node.obj.nil? && scope_fallback && !levels.empty? && walk != ArmWalk::Own) && (around = scope_matches(call_node, lookup_in, infer_class_vars, false))
-        return around if around.error || !around.empty?
+        return around if around.error || around.cover_all?
+        found = around unless around.empty?
       end
       return found if !converting && !found.empty?
     end
@@ -9713,6 +9707,12 @@ pub class MainVisitor < TypeNodeHost
     signature.autocast_nodes = nil
     signature.named_autocast_nodes = nil
     if beyond_class && widened.error.nil? && !widened.cover_all? && (around = scope_matches(call_node, lookup_in, infer_class_vars, true))
+      # A number the class's defs and the scope's take as different types is ambiguous: hosted records both.
+      if around.cover_all? && !signature.splatted && (own = widened.considered) && !own.empty? && (outer = around.considered)
+        if error = arm_cast_ambiguity(own + outer, args, named_nodes)
+          return Matches.new([] of Match, false, error)
+        end
+      end
       return around if around.cover_all?
     end
     # Defs that take some of the types an argument has, and none more with its numbers cast: what the lookup without found.
@@ -10201,7 +10201,7 @@ pub class MainVisitor < TypeNodeHost
             if defining = @program.def_owner(d)
               ArgRestriction.restrict_argument(ts, defining, r, arg_t, rec_type, free_names, told)
             end
-            met = FreeBindings.bind(r, arg_t, free_names, free_bound, type_node_system(@program), @program.def_owner(d))
+            met = FreeBindings.bind(r, arg_t, free_names, free_bound, type_node_system(@program), @program.def_owner(d), rec_type)
             # A restriction the argument is no instance of binds nothing and says nothing: hosted asks what it leaves of the type.
             partly = false
             if met && (!r.is_a?(Path) || !told_before.empty?) && (defining = @program.def_owner(d))
@@ -11389,8 +11389,6 @@ pub class MainVisitor < TypeNodeHost
     entry_mark = @speculation.entries.size
     taint_mark = @speculation.taint
     undo_mark = @settle_undo.size
-    own_settle = @own_settle_depth
-    @own_settle_depth = 0
     refusals_before = @refusals.size
     late_notes = LateInstances.notes
     outer_met = @speculation.met
@@ -11413,7 +11411,6 @@ pub class MainVisitor < TypeNodeHost
     own_typed = @own_typed
     # The body's own lists judged its declarations: one a refusal left unsettled is no fault of the lists around the call.
     @declared_log.truncate(0, declared_mark)
-    @own_settle_depth = own_settle
     if (k = cache_key) && LateInstances.notes > late_notes && (made = @def_instances[k]?)
       made.late_noted = true
     end
@@ -11697,7 +11694,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if call_arg_types.size == args.size
       kept = call_node ? @kept_free_bound[call_node]? : nil
-      if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
+      if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program), nil, nil, rec_type))
         # What the splat of a call with defaults or names bound stays (defaults_bind_splat): its elements are one argument here.
         if known = @def_free_types[target_def]?
           free_types = free_types.dup if kept
@@ -11744,7 +11741,7 @@ pub class MainVisitor < TypeNodeHost
         # in `Pair(A, B)`) infers no instance, but hosted binds the variables its arguments name as the match's free
         # variables, and the body reads those.
         if (defining = @program.def_owner(target_def)) && (generic = CallMatch.inferable_generic(@program, rec_type, defining, target_def))
-          if partial = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program), generic.type_vars)
+          if partial = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program), generic.type_vars, nil, rec_type)
             unless partial.empty?
               bound = @def_free_types[target_def]? || Hash(String, Type).new
               partial.each { |name, type| bound[name] = type unless bound.has_key?(name) }
@@ -11817,7 +11814,7 @@ pub class MainVisitor < TypeNodeHost
                   if output = notation.output
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
+                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
                         refuse(call_node || blk, "expected block to return #{block_output_name(output, bound)}, not #{captured_block_type.as(ProcInstanceType).return_type.to_s}")
                         return nil
                       end
@@ -12074,7 +12071,7 @@ pub class MainVisitor < TypeNodeHost
                     end
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
+                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
                         @def_free_types[target_def] = bound unless bound.empty?
                       elsif unbound_output
                         refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}")
@@ -13155,7 +13152,7 @@ pub class MainVisitor < TypeNodeHost
       end
       return true
     end
-    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.def_owner(target_def))
+    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
       refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.to_s}")
       return false
     end
@@ -13839,7 +13836,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       if arg_types.size == args.size
-        if free_types = FreeBindings.of_def(definition, arg_types, type_node_system(@program), class_vars, named_types)
+        if free_types = FreeBindings.of_def(definition, arg_types, type_node_system(@program), class_vars, named_types, receiver)
           target_def = instantiated
           @def_free_types[target_def] = free_types unless free_types.empty?
         end
@@ -13872,10 +13869,10 @@ pub class MainVisitor < TypeNodeHost
       named_types = [] of NamedArgumentType
     end
     ts = type_node_system(@program)
-    bound = FreeBindings.of_def(definition, arg_types, ts, generic.as(GenericClassType).type_vars, named_types)
+    bound = FreeBindings.of_def(definition, arg_types, ts, generic.as(GenericClassType).type_vars, named_types, owner)
     if bound.nil? && match
       named_types = match.named_arg_types if named_types
-      bound = FreeBindings.of_def(definition, match.arg_types, ts, generic.as(GenericClassType).type_vars, named_types)
+      bound = FreeBindings.of_def(definition, match.arg_types, ts, generic.as(GenericClassType).type_vars, named_types, owner)
     end
     return nil if bound.nil?
     # Hosted Type#restrict(Path) binds a type variable of an uninstantiated
@@ -13896,7 +13893,7 @@ pub class MainVisitor < TypeNodeHost
               end
               block_type = type_block_before_body(blk, inputs, @current_type)
               return nil if block_type.nil?
-              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program), @program.def_owner(definition))
+              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program), @program.def_owner(definition), owner)
               set_type(blk, block_type.as(Type))
             end
           end
@@ -17208,7 +17205,6 @@ pub class MainVisitor < TypeNodeHost
     inner.total = @total
     inner.probe_collect = @probe_collect
     inner.settle_depth = @settle_depth
-    inner.own_settle_depth = @own_settle_depth
     # A closure in the closure is typed again with it (typed_in_passes?).
     inner.loop_hint_depth = @loop_hint_depth
     inner.typing_stack = @typing_stack

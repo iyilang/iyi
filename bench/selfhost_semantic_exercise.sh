@@ -2268,7 +2268,7 @@ prove_mutation "a pass thrown away leaves its writes in block parameters, storag
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a yield in a pass thrown away keeps its argument in the block's parameter" "$SEM_MAIN" \
-  "          note_settle_type(b_arg) if @own_settle_depth > 0" \
+  "          restore_blocks(pass.held_blocks)" \
   "          nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -2276,8 +2276,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A yield in an instance typed with the local's earlier type is hosted's earlier instantiation: the block parameter
 # keeps its type (sem_expr_declared_block_param: (Box(Int32 | String) | Box(Int32))).
 prove_mutation "a pass thrown away takes back what a callee's yield gave a block parameter" "$SEM_MAIN" \
-  "          note_settle_type(b_arg) if @own_settle_depth > 0" \
-  "          note_settle_type(b_arg) if @settle_depth > 0" \
+  "          set_type(b_arg, new_arg_t)" \
+  "          note_settle_type(b_arg)"$'\n'"          set_type(b_arg, new_arg_t)" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

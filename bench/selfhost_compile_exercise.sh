@@ -1409,8 +1409,9 @@ free_union_virtual_port() {
 # that write an alias of a proc type or a free variable in a union, what a loop inside a loop
 # starts with, a value held as a module where a generic is written, a tuple read by a range in a literal or a constant, what each
 # of a def's yields and the exits of its block are typed by the others, the types a proc's assignments leave a local once all of
-# them are known, and a number that meets the type parameter an argument before it bound.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals"
+# them are known, a number that meets the type parameter an argument before it bound, and restrictions few programs write
+# (a union written as a generic, an alias of a generic or of itself, a generic module's instance, a lib's typedef).
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -3493,6 +3494,7 @@ refusal_parity "a method of NoReturn.class" bench/fixtures/compile_noreturn_clas
 refusal_parity "an initializer of another type, joined to the declared nilable" bench/fixtures/compile_ivar_union_refused.iyi --prelude=empty
 refusal_parity "a require that finds no file" bench/fixtures/compile_require_missing_refused.iyi --prelude=empty
 refusal_parity "an implicit cast of a value that is no literal matches several overloads" bench/fixtures/compile_ambiguous_value_refused.iyi --prelude=empty
+refusal_parity "a number the class's def and the file's take as different types" bench/fixtures/compile_ambiguous_scope_refused.iyi
 refusal_parity "include of a class" bench/fixtures/compile_include_class_refused.iyi --prelude=empty
 refusal_parity "include of an enum" bench/fixtures/compile_include_enum_refused.iyi --prelude=empty
 refusal_parity "a module that includes itself" bench/fixtures/compile_include_self_refused.iyi --prelude=empty
@@ -5459,7 +5461,7 @@ mutate_compiler_source "a proc literal's written type is the alias written" \
 # A block's output binds the free variable beside a nil, through the type system (a union's rest is bound as a whole).
 mutate_compiler_source "a captured block's output binds without the type system" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def))' \
+  '                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)' \
   '                      if FreeBindings.bind(output, bt, free_names, bound)' \
   -- check_port_fn free_block_output_port
 # An alias is read with the imports of its own file; a block parameter written with an alias is the type it names.
@@ -5477,7 +5479,7 @@ mutate_compiler_source "an alias is read with the imports of the file that asks 
 # A receiverless call the receiver's own defs do not take asks the imports next (two lookups: the arms and the pinned one).
 mutate_compiler_source "a receiverless call that the receiver's defs do not take is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        return around if around.error || !around.empty?' \
+  $'        return around if around.error || around.cover_all?\n        found = around unless around.empty?' \
   '' \
   -- check_port_fn scope_fallthrough_port
 mutate_compiler_source "a call with no receiver on a virtual self asks no imports" \
@@ -6086,17 +6088,11 @@ mutate_compiler_source "a call with an operand that is itself a raise names that
   '  if untyped_operand(low, values).nil? && values.any?' \
   '  if false && values.any?' \
   -- check_port_fn untyped_reached_port
-# The free variable an earlier alternative of the union bound stays bound to it.
-mutate_compiler_source "Array(T) | T given an array takes nothing" \
-  "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        if bare_name && bound.has_key?(bare_name)' \
-  '        if bare && bare_name && bound.has_key?(bare_name)' \
-  -- check_port_fn union_free_var_port
-# A bare variable takes the argument though a later alternative binds otherwise.
+# An argument one alternative takes needs no other: `T | Array(T)`, `Array(T) | T`.
 mutate_compiler_source "T | Array(T) given an array takes nothing" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '          return false if conflict && !met && !(single' \
-  '          return false if conflict && !met && !(false' \
+  '    taken || !conflict' \
+  '    !conflict' \
   -- check_port_fn union_free_var_port
 # The value a break gives reaches the loop.
 mutate_compiler_source "a break in a while drops its value" \
@@ -6197,7 +6193,7 @@ mutate_compiler_source "a def replaces one whose named parameters have other nam
 # Each alternative of a written union restricts by itself.
 mutate_compiler_source "a named argument restricted by B | C takes any class under the one both come from" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  $'    if union.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg, owner, bound, free, self_type)\n    end\n' \
+  $'    if written.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, written, arg, owner, bound, free, self_type)\n    end\n' \
   '' \
   -- check_port_fn restriction_kinds_port
 # A literal is cast to the alternative of a union it fits.
@@ -7466,8 +7462,8 @@ mutate_compiler_source "a trait with associated types written with its arguments
   -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
 mutate_compiler_source "a trait with associated types written with its arguments is no generic type, in the declaration pass" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)' \
-  $'        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)' \
+  '      return nil if base.is_a?(GenericTraitType) || base.is_a?(AliasType)' \
+  '      return nil if base.is_a?(AliasType)' \
   -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
 mutate_compiler_source "an array of Object is a guess" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
@@ -7646,6 +7642,51 @@ mutate_compiler_source "a typeof in a proc literal's type is looked up as a name
   'lookup_under(written, @scope)) unless TypeOfFinder.within?(written)' \
   'lookup_under(written, @scope)) if true' \
   -- check_port_fn typing_port proc_results
+mutate_compiler_source "a member of the argument that Union(T, String) leaves is joined into T" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return FreeBindings.bind_written_union(union, arg_type, free, bound, ts, scope, owner, self_type)' \
+  '      return FreeBindings.bind_union(union, arg_type, free, bound, ts, scope, owner, self_type)' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a class with subclasses is restricted by each alternative of a written Union" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        return ArgRestriction.restrict_written_union(ts, scope, union, arg, owner, free, bound, self_type)' \
+  '        return ArgRestriction.restrict_alternatives(ts, scope, union, arg, owner, bound, free, self_type)' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a variable only a written Union names needs a binding" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  ' || (written.is_a?(Generic) && ArgRestriction.written_union?(written))' \
+  '' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "an alias of a generic binds no variable" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    named.is_a?(AliasType) && TypeMerge.remove_alias(named) == generic' \
+  '    false' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "an alias of NamedTuple takes a named tuple" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return RestrictResult.no_match if ts.program.lookup_written_type?(node.name, scope).is_a?(AliasType)' \
+  '      nil' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a recursive alias among type arguments takes nothing" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    if allowed.is_a?(AliasType) && arg != allowed' \
+  '    if false && allowed.is_a?(AliasType)' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a value held as a generic module's instance is narrowed by the module" \
+  "$REPO/src/compiler/types/intersect.iyi" \
+  '      return t1 if t1.is_a?(GenericModuleInstanceType) && t1.generic_type == t2' \
+  '      nil' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a lib's typedef has no class value" \
+  "$REPO/src/compiler/types/unification.iyi" \
+  '    return type.as(TypeDefType).metaclass if type.is_a?(TypeDefType)' \
+  '    nil' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a lib's typedef has no place in a union" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  return store_in_union(low, union_type, union_pointer, value_type.typedef, value, fresh) if value_type.is_a?(TypeDefType)' \
+  '  nil' \
+  -- check_port_fn typing_port rare_restrictions
 mutate_compiler_source "a list typed again keeps what its yields gave the block before" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          restore_blocks(pass.held_blocks)' \
@@ -7740,7 +7781,7 @@ mutate_compiler_source "a variable given its value in a branch that ends is unse
   -- check_port_fn typing_port unset_branches
 mutate_compiler_source "every number among an instance's arguments is met by any other" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    number == found.as(Type) ? RestrictResult.matched(number) : RestrictResult.no_match' \
+  '    number == argument ? RestrictResult.matched(number) : RestrictResult.no_match' \
   '    RestrictResult.matched(number)' \
   -- check_port_fn typing_port number_arguments
 mutate_compiler_source "an arrow with a _ in it takes no proc" \
@@ -7973,9 +8014,65 @@ mutate_compiler_source "an alias of a proc type is no instance of Proc" \
   -- check_port_fn typing_port alias_overloads
 mutate_compiler_source "a free name of a union inside a generic takes one member" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  'if FreeBindings.bind_generic(generic_node, member, free, bound, ts, Set(UInt64).new, scope)' \
-  'if FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new, scope)' \
+  '    if arg_type.is_a?(UnionType) && (system = ts)' \
+  '    if false && arg_type.is_a?(UnionType) && (system = ts)' \
   -- check_port_fn typing_port alias_overloads
+mutate_compiler_source "a free name beside a class's own type parameter or self takes what they take" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  'alternative, member, owner, free, bound, self_type).type.nil? }' \
+  'alternative, member, nil, free, bound, nil).type.nil? }' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "the variables of a call are bound again from the types its match made" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '          narrowed = true if answered.as(Type) != arg_type' \
+  '          nil' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "an alternative written as a generic binds from an instance of it alone" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        if FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)' \
+  '        if arg_type.is_a?(GenericInstanceType) && FreeBindings.bind_generic(alternative, arg_type, free, bound, ts, Set(UInt64).new, scope, owner, self_type)' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a recursive alias among type arguments is the union T? makes of it" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '        return RestrictResult.no_match if node.type_vars[i].is_a?(Union)' \
+  '        nil' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "the metaclass of a union against an arrow is refused" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return RestrictResult.no_match if node.is_a?(Generic) || node.is_a?(ProcNotation)' \
+  '    return RestrictResult.no_match if node.is_a?(Generic)' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a number is no restriction of the constant that names it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return names_number?(second, first, owner) if first.is_a?(NumberLiteral) && second.is_a?(Path)
+    if first.is_a?(Generic)' \
+  '    if first.is_a?(Generic)' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a constant is no restriction of the number it names" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return !first_free && second.is_a?(NumberLiteral) && names_number?(path, second, owner)' \
+  '      return false' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a constant is a type argument of its own beside its number" \
+  "$REPO/src/compiler/types/type_system.iyi" \
+  '(t.is_a?(Const) ? lookup.constant_argument(t) : TypeQueries.virtual_type(t))' \
+  'TypeQueries.virtual_type(t)' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a restriction written with a computed constant takes its number" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    type.is_a?(Const) && !type.value.is_a?(NumberLiteral)' \
+  '    false' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a restriction with a computed constant and no free name is met by the type it names" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return false unless ArgRestriction.holds_number?(allowed)' \
+  '    return false' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "an operator of a lib's typedef has no code" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  ' if t1.is_a?(TypeDefType) || t2.is_a?(TypeDefType)' \
+  ' if false' \
+  -- check_port_fn typing_port rare_restrictions
 mutate_compiler_source "self in a def of the program is an error" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   $'    return RestrictResult.no_match if node.is_a?(Self) && (owner.nil? || owner.is_a?(SemanticProgram)) && self_type.nil?\n' \
@@ -8051,6 +8148,16 @@ mutate_compiler_source "defs that take some of an argument's types keep a call f
   $'      return found if found.error || found.cover_all?\n      # Hosted call.cr' \
   $'      return found if found.error || !found.empty?\n      # Hosted call.cr' \
   -- check_port_fn typing_port partial_casts
+mutate_compiler_source "defs around the class that take some of an argument's types keep a call from casting its numbers" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return around if around.error || around.cover_all?' \
+  '        return around if around.error || !around.empty?' \
+  -- check_port_fn typing_port partial_casts
+mutate_compiler_source "a number the class's defs and the file's take as different types is cast for the file's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if error = arm_cast_ambiguity(own + outer, args, named_nodes)' \
+  '        if error = nil.as(String?)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ambiguous_scope_refused.iyi" --prelude
 mutate_compiler_source "a call that splats a value is asked for an ambiguous cast" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    signature.splatted = @written_args.has_key?(call_node.object_id)' \

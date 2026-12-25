@@ -3002,6 +3002,12 @@
 
 ### Fixed
 
+- **The self-hosted compiler keeps a kept block's parameters apart from the
+  variables around it.** `b = "outer"; on { |(a, b)| ... }` left the
+  block's `b` in the outer one; the hosted compiler still does. A kept
+  block may have a splat parameter, `{ |first, *rest| ... }`, and a proc
+  or a `defer` may read a class variable in a method that subclasses share.
+
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
   refused and ended the install.

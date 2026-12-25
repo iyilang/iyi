@@ -1950,7 +1950,7 @@ prove_mutation "a captured block parameter with no output returns the block's va
   builds_mutation_check pipeline_block_forward "only_nil" || status=1
 prove_mutation "a captured block may name more parameters than its inputs" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                elsif blk.args.size > input_types.size' '                elsif false' -- \
+  '                elsif splat_names.nil? && blk.args.size > input_types.size' '                elsif false' -- \
   refuses_with_mutation_check pipeline_block_forward_arity_broken "wrong number of block parameters (given 2, expected 1)" || status=1
 prove_mutation "a generated new forwards an unread typed block parameter" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      new_def.block_arg = node.block_arg if node.uses_block_arg?' '      new_def.block_arg = node.block_arg' -- \

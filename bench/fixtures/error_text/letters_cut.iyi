@@ -1,0 +1,3 @@
+# A long call is shown up to a character, not into the middle of one, and the mark the fix writes keeps the first one.
+çok_uzun_şşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşş = 1
+puts pointerof(çok_uzun_şşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşşş).value

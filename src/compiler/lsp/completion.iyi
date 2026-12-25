@@ -3,6 +3,8 @@
 
 module compiler/lsp/completion
 
+import compiler/syntax/lexer::{Lexer}
+import std/unicode::{Unicode}
 import compiler/command/cursor::{ContextTool, Cursor}
 import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
@@ -128,9 +130,9 @@ pub class Completion
   # The characters of *query* in their order somewhere in *name*, in either case.
   def self.fuzzy?(query : String, name : String) : Bool
     return true if query.empty?
-    wanted = query.downcase.chars
+    wanted = Unicode.downcase(query).chars
     met = 0
-    name.downcase.each_char { |char| met += 1 if met < wanted.size && char == wanted[met] }
+    Unicode.downcase(name).each_char { |char| met += 1 if met < wanted.size && char == wanted[met] }
     met == wanted.size
   end
 
@@ -539,7 +541,7 @@ class OpenCall
     end
     name = String.build { |io| chars[from + 1, last - from].each { |char| io << char } }
     # A capital before a `(` names a generic's instance.
-    return nil if name.empty? || !(name[0].ascii_lowercase? || name[0] == '_')
+    return nil if name.empty? || WireText.capital?(name) || !Lexer.ident_start?(name[0])
     receiver : String? = nil
     if from >= 0 && chars[from] == '.'
       start = from - 1

@@ -3,6 +3,7 @@
 
 module compiler/lsp/text
 
+import compiler/syntax/lexer::{Lexer}
 import std/json::{Any}
 
 pub class WireText
@@ -174,7 +175,7 @@ pub class WireText
   end
 
   def self.name_char?(char : Char) : Bool
-    char.alphanumeric? || char == '_'
+    Lexer.ident_part?(char)
   end
 
   # The first and last character of the name at *column* of a line, from 0: the letters of a name, the `@` before it and a
@@ -209,6 +210,6 @@ pub class WireText
   end
 
   def self.capital?(word : String) : Bool
-    !word.empty? && word[0].ascii_uppercase?
+    !word.empty? && Lexer.constant_start?(word.chars[0])
   end
 end

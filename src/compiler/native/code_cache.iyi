@@ -668,24 +668,21 @@ pub class CodePack
     end
   end
 
-  # The bytes of a pack of *kept*, some of them entries of *from*.
-  def self.bytes_of(kept : Array(CodeEntry), from : CodePack?, stamp : String) : Array(UInt8)
+  # What `write` puts together before it hands it to the file: the code of a large program is not held a second time.
+  PART = 1048576
+
+  # Writes a pack of *kept*, some of them entries of *from*, to *file*; false when it could not be written.
+  def self.write(file : ::Std::File::FileIO, kept : Array(CodeEntry), from : CodePack?, stamp : String) : Bool
     slots = 2
     while slots < kept.size * 2
       slots = slots * 2
     end
     size = kept.sum { |entry| entry.size.to_i64 }
     entries = HEADER + slots * SLOT
-    row = Array(UInt8).unsafe_build((entries.to_i64 + size).to_i32)
-    base = row.to_unsafe
+    front = Array(UInt8).new(entries, 0_u8)
+    base = front.to_unsafe
     offset = 0
     kept.each do |entry|
-      to = base + entries + offset
-      if own = entry.row
-        to.copy_from(own.to_unsafe + entry.offset, entry.size)
-      elsif from
-        to.copy_from(from.entries + entry.offset, entry.size)
-      end
       at = (entry.low & (slots - 1).to_u64).to_i32
       place = (base + HEADER + at * SLOT).as(Pointer(Int32))
       while place[5] != 0
@@ -710,7 +707,23 @@ pub class CodePack
     head[4] = size.to_u64
     head[5] = table.high
     head[6] = table.low
-    row
+    return false unless file.write?(base, entries).nil?
+    part = Array(UInt8).unsafe_build(size < PART ? size.to_i32 : PART)
+    used = 0
+    kept.each do |entry|
+      at = (own = entry.row) ? own.to_unsafe + entry.offset : from ? from.entries + entry.offset : return false
+      if used + entry.size > part.size
+        return false unless file.write?(part.to_unsafe, used).nil?
+        used = 0
+      end
+      if entry.size > part.size
+        return false unless file.write?(at, entry.size).nil?
+      else
+        (part.to_unsafe + used).copy_from(at, entry.size)
+        used = used + entry.size
+      end
+    end
+    file.write?(part.to_unsafe, used).nil?
   end
 end
 
@@ -826,14 +839,13 @@ pub class CodeCache
     kept = entries.select { |entry| seen.add(entry.low ^ entry.high) }
     return nil if kept.sum { |entry| entry.size.to_i64 } > LARGE
     dir = File.dirname(@path)
-    row = CodePack.bytes_of(kept, @pack, @stamp)
     temp = "#{@path}.#{Process.pid}.tmp"
     opened = File.open_new?(temp)
     return nil if opened.is_a?(::Std::File::IOError)
     file = opened.as(::Std::File::FileIO)
-    written = file.write?(row.to_unsafe, row.size)
+    written = CodePack.write(file, kept, @pack, @stamp)
     closed = file.close?
-    placed = written.nil? && closed.nil?
+    placed = written && closed.nil?
     if placed && File.rename_new?(temp, @path)
       # The pack read is replaced. Another build of the program that was quicker in between leaves its own.
       File.delete?(@path)

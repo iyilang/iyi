@@ -379,7 +379,7 @@ STREAM_TABLES = 1073741824
 # A few functions of a stream, and what the thread that took them made of each: the rules it breaks, its MIR and its code,
 # whose symbols are the thread's (StreamSymbols). What could not be made is nil, and compile_module's loop makes it.
 @[Share]
-class NativePiece < ParallelPiece
+pub class NativePiece < ParallelPiece
   getter functions : Array(Function)
   getter errors : Array(Array(IrError)?)
   getter mfs : Array(MFunction?)
@@ -400,9 +400,9 @@ class NativePiece < ParallelPiece
 
   def run(worker : Int32) : Nil
     @worker = worker
-    pace_collector(task: true) if worker == 0 && @stream.paces # one-thread-paces-pieces
     cache = @stream.cache
     @functions.each_with_index do |fn, at|
+      @stream.pace
       digest = cache ? @stream.digests[worker] : nil
       digest = nil if digest && !digest.read(fn)
       next if cache && digest && kept?(cache, digest, fn, at)
@@ -535,8 +535,16 @@ pub class NativeStream < FunctionSink
     made
   end
 
-  # Whether the thread numbered 0 runs the collections of the compile (`pace_collector`).
+  # Whether the threads run the collections of the compile, as NativeWork's do: beside a lowering that thread does.
   property paces : Bool = false
+  @pacing : Atomic(Int32) = Atomic(Int32).new(0)
+
+  protected def pace : Nil
+    return nil unless @paces && @pacing.compare_and_set(0, 1)[1]
+    pace_collector(task: true)
+    @pacing.set(0)
+    nil
+  end
 
   protected def compile_all(fns : Array(Function)) : Nil
     @whole = true

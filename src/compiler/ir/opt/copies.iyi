@@ -17,6 +17,7 @@ import compiler/ir/opt/edit::{new_inst}
 #   s = {load p.a, load p.b, load p.c}; store s, q        =>  memmove(q, p, the size of s)
 #
 # The two places may be one. A struct with bytes between its fields is left alone: the store leaves those of the other place as they were.
+# So is one with a reference in it: half over its own place, the copy holds it in a vector register alone, where no collection looks.
 # Between the first field read and the store nothing may write: the copy reads where the store was.
 LEAST_COPY = 16_i64
 MOST_COPY  = 64_i64
@@ -58,7 +59,7 @@ end
 def copied_from(whole : Inst, uses : DefUse, block : Block, at : Int32) : Value?
   fields = whole.type.struct_element_types
   count = fields.size
-  return nil if fields.any? { |field| !(field.int? || field.float? || field.pointer?) || (field.int? && (field.bits < 8 || field.bits > 64)) }
+  return nil if fields.any? { |field| !(field.int? || field.float?) || (field.int? && (field.bits < 8 || field.bits > 64)) }
   loads = [] of Inst
   taken = Array(Bool).new(count, false)
   place = nil.as(Value?)

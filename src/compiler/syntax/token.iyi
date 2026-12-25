@@ -649,9 +649,16 @@ pub class Token
   end
 
   def location : Location
+    find_place if @file_index < 0 || @extra_index < 0
+    Location.new(@file_index, @line_number, @column_number, @extra_index)
+  end
+
+  # Apart, since every level of the expressions asks the token for its location and few find it without a place.
+  @[NoInline]
+  private def find_place : Nil
     @file_index = LocationTable.file_index(@filename, @macro_origin, @pragma_file) if @file_index < 0
     @extra_index = Location.extra_of(@macro_expansion, @macro_site_line, @origin_line, @macro_site_column, @macro_text) if @extra_index < 0
-    Location.new(@file_index, @line_number, @column_number, @extra_index)
+    nil
   end
 
   def keyword? : Bool

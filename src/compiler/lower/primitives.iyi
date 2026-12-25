@@ -590,24 +590,10 @@ pub def lower_tuple_indexer(low : Lowerer, node : Call, target : Def) : Nil
   if value.nil?
     wants = low.needs_value
     low.needs_value = true
-    # Hosted codegen_call leaves a passed-by-value result as its spill pointer
-    # (call.cr:707-711). Asking the call not to reload that struct keeps the gep base a pointer.
-    prev_unused = low.receiver_unused
-    if receiver.is_a?(Call)
-      low.receiver_unused = receiver.as(Call).object_id
-    end
     # Hosted reads the element where the tuple lives: `@pair[1].bump`, `pair[1].x = 1` through a getter and `h.pair[1].bump`
     # change the element inside the tuple, not one of a loaded copy.
     visit_node_address(low, receiver)
-    low.receiver_unused = prev_unused
-    if receiver.is_a?(Call) && low.spill_node == receiver.as(Call).object_id
-      if slot = low.spill_slot
-        value = slot
-      end
-    end
-    if value.nil?
-      value = low.last
-    end
+    value = low.last
     low.needs_value = wants
   end
   raise "BUG: tuple indexer receiver left no value" if value.nil?

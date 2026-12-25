@@ -33,6 +33,11 @@
 
 ### Fixed
 
+- **The self-hosted compiler gives each file its own top-level variables.**
+  Two files whose top-level code used one name for a variable shared it once
+  a proc, a kept block, a spawn or a `defer` closed over it: the proc one
+  file kept printed what the other had written. Where the two had different
+  types, or were declared with a type, the program was refused.
 - **The self-hosted compiler keeps a loop variable that only a rescue reads
   (x86_64 Windows).** Where the loop writes it after the call that raises,
   its register was taken for free ahead of the loop, and the rescue read

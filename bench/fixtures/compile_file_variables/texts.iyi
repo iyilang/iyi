@@ -1,0 +1,20 @@
+module texts
+
+import kept::{Kept}
+import numbers
+
+n = "a"
+Kept.add(-> { "texts #{n}" })
+n += "b"
+
+value = ["kept", "by", "one", "file"]
+size : String? = nil
+Kept.add(-> { "#{value.join("-")} #{size.inspect}" })
+size = "set"
+
+count = 1.5
+step = -> { count += 1.0; count.to_s }
+Kept.add(step)
+
+only = "texts" if n.size > 5
+puts only.inspect

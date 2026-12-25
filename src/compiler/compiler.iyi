@@ -1009,7 +1009,7 @@ pub class Compiler
           next if dep.nil?
           moved[fn] = true
           taken = dep.ast.is_a?(Expressions) ? dep.ast.as(Expressions).expressions : [dep.ast]
-          expand_body_requires(Expressions.new(taken), dep, by_file, moved, true).as(Expressions).expressions.each { |inner| nodes << inner }
+          nodes << Expressions.of_file(expand_body_requires(Expressions.new(taken), dep, by_file, moved, true).as(Expressions).expressions, fn)
           dep.ast = Expressions.new([] of ASTNode)
         end
       else
@@ -1222,7 +1222,7 @@ pub class Compiler
 
   # Flatten unit-level expression groups without entering a declaration's scope.
   def self.unit_tops(node : ASTNode, tops : Array(ASTNode)) : Nil
-    if node.is_a?(Expressions)
+    if node.is_a?(Expressions) && node.code_of.nil?
       node.as(Expressions).expressions.each { |child| Compiler.unit_tops(child, tops) }
     elsif !node.is_a?(Nop)
       tops << node
@@ -1265,6 +1265,13 @@ pub class Compiler
     children.each do |child|
       if child.is_a?(Annotation)
         annotations << child
+        next
+      end
+      # A file required in the body: what it declares is the module's, and its code has variables of its own.
+      if child.is_a?(Expressions) && (file = child.code_of)
+        parts = Compiler.module_parts(ModuleDef.new(md.name, Expressions.new(child.expressions)), flags, host_flags)
+        declarations.concat(parts[0])
+        runtime << Expressions.of_file(parts[1], file) unless parts[1].empty?
         next
       end
       # A `require` written below a header's first code loads nothing (a file already loaded) or is refused by name

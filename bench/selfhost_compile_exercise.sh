@@ -7461,8 +7461,8 @@ mutate_compiler_source "a trait with associated types written with its arguments
   -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
 mutate_compiler_source "a trait with associated types written with its arguments is no generic type, in the declaration pass" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      return nil if base.is_a?(GenericTraitType) || base.is_a?(AliasType)' \
-  '      return nil if base.is_a?(AliasType)' \
+  $'        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)' \
+  $'        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)' \
   -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
 mutate_compiler_source "an array of Object is a guess" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \

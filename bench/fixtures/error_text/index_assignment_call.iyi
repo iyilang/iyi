@@ -5,4 +5,8 @@ class Table
   end
 end
 
-Table.new["a"] ||= 5
+def fill(t : Table) : Nil
+  t["a"] ||= 5
+end
+
+fill(Table.new)

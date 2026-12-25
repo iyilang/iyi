@@ -1236,6 +1236,8 @@ class Isel
       bind_result(i, [d])
     elsif op == Op::FPToSI || op == Op::FPToUI
       lower_fp_to_int(i, op == Op::FPToSI, false)
+    elsif (op == Op::SIToFP || op == Op::UIToFP) && i128?(i.args[0].type)
+      bind_result(i, [wide_to_fp(materialize(i.args[0]), i.type.bits, op == Op::SIToFP)])
     elsif op == Op::SIToFP || op == Op::UIToFP
       src = first_leaf(i.args[0])
       if op == Op::UIToFP
@@ -1779,13 +1781,10 @@ class Isel
     t.int? && t.bits == 128
   end
 
-  # Operations on i128 not lowered here: integer-to-float conversions, casts
-  # other than extensions and truncation, switches, and atomic accesses.
+  # Operations on i128 not lowered here: casts other than extensions, truncation and a conversion to a float,
+  # switches, and atomic accesses.
   def wide_unsupported?(i : Inst) : Bool
     op = i.op
-    if op == Op::SIToFP || op == Op::UIToFP
-      return i128?(i.args[0].type)
-    end
     if op == Op::Trunc || op == Op::ZExt || op == Op::SExt || op == Op::PtrToInt || op == Op::IntToPtr || op == Op::BitCast || op == Op::AddrSpaceCast
       return true if i128?(i.type) && op != Op::ZExt && op != Op::SExt
       return i128?(i.args[0].type) && op != Op::Trunc
@@ -3526,6 +3525,35 @@ class Isel
     m1.uses << pop(1)
     emit(m1)
     [lo, hi]
+  end
+
+  # An i128 to a float or a double, rounded once by a runtime helper (compiler-rt's __floattidf and its siblings) that
+  # takes it in x0:x1 and answers in d0.
+  def wide_to_fp(a : Array(Int32), bits : Int32, signed : Bool) : Int32
+    name = signed ? "__iyi_native_floattidf" : "__iyi_native_floatuntidf"
+    if bits == 32
+      name = signed ? "__iyi_native_floattisf" : "__iyi_native_floatuntisf"
+    end
+    @mf.frame.has_calls = true
+    a.each_with_index do |half, index|
+      m = mop(MOp::Mov)
+      m.defs << pop(@desc.integer_args[index])
+      m.uses << vop(half)
+      emit(m)
+    end
+    call = mop(MOp::Bl)
+    call.sym = symbol_index(name)
+    call.reloc = RelocKind::A64Call26
+    call.call = true
+    call.clobbers = @desc.caller_saved
+    emit(call)
+    result = @mf.new_vreg(RegClass::Fpr)
+    m = mop(MOp::FMov)
+    m.fp = true
+    m.defs << vop(result)
+    m.uses << pop(@desc.fp_results[0])
+    emit(m)
+    result
   end
 
   # The overflow family: the value and a flag. Narrow widths compute in 64 bits and compare the result with

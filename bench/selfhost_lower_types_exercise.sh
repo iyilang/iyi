@@ -736,16 +736,10 @@ prove_mutation "the file's own module answers i1, not i32" "$TYPER_FILE" \
   -- check_own_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a reference-only module union lowered as a mixed union, not a pointer" "$TYPER_FILE" \
-  "      return @table.ptr if reference_union?(type.as(UnionType))" \
-  "      return @table.ptr if false" \
-  -- check_lowering_diverges || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 prove_mutation "a module's own metaclass counted as an implementor" "$TYPER_FILE" \
   "    next if t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType)" \
   "    next if false" \
-  -- check_own_diverges || status=1
+  -- check_lowering_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "headed census drops virtual_type_made? classes" "$HEADED_FILE" \

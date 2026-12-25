@@ -7516,6 +7516,7 @@ pub class MainVisitor < TypeNodeHost
     after_cond_vars = before_cond_vars_copy
     body_vars = before_cond_vars_copy
     break_vars_list = [] of LocalTable
+    body_unreachable = false
 
     # Hosted types the body once and widens its variables through bindings, raising the first error any
     # intermediate type meets (a `return [x]` checked while `x` is still Int32). A pass this loop discards
@@ -7564,6 +7565,7 @@ pub class MainVisitor < TypeNodeHost
       @handler_direct_exit = false
       @dead_depth = @dead_depth + 1 if body_dead
       node.body.accept(self)
+      body_unreachable = @unreachable
       @dead_depth = @dead_depth - 1 if body_dead
       @jump_whiles.pop
       @handler_direct_exit = old_handler_direct_exit
@@ -7678,7 +7680,9 @@ pub class MainVisitor < TypeNodeHost
     if break_vars_list.empty?
       if endless_while
         set_type(node, @program.no_return_type)
-        @unreachable = true
+        # Hosted's flag is what the body's last statement left: a variable the branch around the loop assigned keeps the branch's
+        # type after it unless the body ends in a jump.
+        @unreachable = body_unreachable
         return false
       end
       filter_vars(TypeFilters.invert(cond_type_filters))

@@ -198,6 +198,48 @@ def ending_test(c : Int32) : Nil
   end
 end
 
+# A branch that ends in a loop without a `break` still gives the `if` its variables' types, unless the loop's body ends in a jump.
+def endless_branch(c : Int32)
+  x = 1
+  if c > 0
+    x = "s"
+    while true
+      return x if c == 1
+      c -= 1
+    end
+  end
+  puts typeof(x), x
+  x
+end
+
+def endless_new(c : Int32) : Nil
+  if c > 0
+    y = "s"
+    while true
+      return if c == 1
+      c -= 1
+    end
+  else
+    z = 'c'
+  end
+  puts typeof(y), typeof(z)
+end
+
+def endless_jump(c : Int32) : Nil
+  x = 1
+  if c > 0
+    x = "s"
+    while true
+      c -= 1
+      return
+    end
+  end
+  puts typeof(x)
+end
+
+puts endless_branch(0), endless_branch(2), typeof(endless_branch(0))
+endless_new(0)
+endless_jump(0)
 tested_inside(2)
 left_inside(3)
 loop_held(1)

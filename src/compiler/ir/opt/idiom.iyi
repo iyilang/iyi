@@ -12,6 +12,8 @@ import compiler/ir/builder::{Builder}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/effects::{opaque?}
+import compiler/ir/opt/analysis::{DefUse, KeptTables}
+import compiler/ir/opt/bytes::{words_from_bytes}
 
 # Loop idioms: a loop that copies or fills elements one index at a time is a call of memcpy or memset.
 #
@@ -425,7 +427,145 @@ end
 # Whether the function has a loop of the shape above. Each rewrite adds a block after the ones it came from, and the
 # search goes on over them: they are no loops. The routines the call lands in keep their own loops: a copy loop that
 # became a call of itself would never end.
+# `(e & f) ^ (~e & g)`, one of two words by the bits of a third, is `((f ^ g) & e) ^ g`: no bit is in both halves, so `^`, `|` and `+`
+# join them alike. `(a & b) ^ (a & c) ^ (b & c)`, what most of three words say, is `((a ^ b) & (b ^ c)) ^ b`: where a and c both differ from
+# b they agree on the other answer.
+def choose_by_bits(fn : Function) : Bool
+  uses = nil.as(DefUse?)
+  instead = Hash(Value, Inst).new
+  fn.blocks.each do |block|
+    k = 0
+    while k < block.insts.size
+      inst = block.insts[k]
+      k = k + 1
+      if inst.op == Op::Add && inst.type.int? && inst.type.bits >= 32 && inst.type.bits <= 64 && (add?(inst.args[0]) || add?(inst.args[1]))
+        uses = KeptTables.uses(fn) if uses.nil?
+        split = apart(inst, uses)
+        next if split.nil?
+        first = new_inst(Op::Add, inst.type, [split[0], split[1]] of Value)
+        first.loc = inst.loc
+        block.insts[k - 1] = new_inst(Op::Add, inst.type, [first, split[2]] of Value)
+        instead[inst] = block.insts[k - 1]
+        block.insts.insert(k - 1, first)
+        k = k + 1
+        next
+      end
+      next unless (inst.op == Op::Xor || inst.op == Op::Or || inst.op == Op::Add) && inst.type.int? && inst.args.size == 2
+      next unless and?(inst.args[0]) || and?(inst.args[1])
+      uses = KeptTables.uses(fn) if uses.nil?
+      row = [] of Inst
+      if and?(inst.args[0]) && and?(inst.args[1])
+        # What the new instructions read has the uses it had.
+        next unless uses.use_count(inst.args[0]) == 1 && uses.use_count(inst.args[1]) == 1 # choose-read-once
+        made = choice(inst.args[0].as(Inst), inst.args[1].as(Inst)) || choice(inst.args[1].as(Inst), inst.args[0].as(Inst))
+        next if made.nil?
+        row << new_inst(Op::Xor, inst.type, [made[1], made[2]] of Value)
+        row << new_inst(Op::And, inst.type, [row[0], made[0]] of Value)
+        row << new_inst(Op::Xor, inst.type, [row[1], made[2]] of Value)
+      elsif inst.op == Op::Xor
+        words = most_of_three(inst, uses)
+        next if words.nil?
+        row << new_inst(Op::Xor, inst.type, [words[0], words[1]] of Value)
+        row << new_inst(Op::Xor, inst.type, [words[1], words[2]] of Value)
+        row << new_inst(Op::And, inst.type, [row[0], row[1]] of Value)
+        row << new_inst(Op::Xor, inst.type, [row[2], words[1]] of Value)
+      else
+        next
+      end
+      chosen = row.pop
+      block.insts[k - 1] = chosen
+      row.each do |new_one|
+        block.insts.insert(k - 1, new_one)
+        k = k + 1
+      end
+      chosen.loc = inst.loc
+      instead[inst] = chosen
+    end
+  end
+  return false if instead.empty?
+  fn.blocks.each do |block|
+    block.insts.each do |user|
+      at = 0
+      while at < user.args.size
+        user.args[at] = instead[user.args[at]]? || user.args[at]
+        at = at + 1
+      end
+    end
+  end
+  fn.relink
+  KeptTables.forget
+  true
+end
+
+# A sum of two numbers from memory added to another is each of them added to it in turn: the operation takes them from memory itself.
+def apart(sum : Inst, uses : DefUse) : {Value, Value, Value}?
+  2.times do |k|
+    pair = sum.args[k]
+    next unless add?(pair) && uses.use_count(pair) == 1 && sum.args[1 - k] != pair
+    one = pair.as(Inst).args[0]
+    other = pair.as(Inst).args[1]
+    next unless one.is_a?(Inst) && other.is_a?(Inst) && one.as(Inst).op == Op::Load && other.as(Inst).op == Op::Load
+    next unless uses.use_count(one) == 1 && uses.use_count(other) == 1
+    return {sum.args[1 - k], one, other} # sum-apart
+  end
+  nil
+end
+
+def add?(value : Value) : Bool
+  value.is_a?(Inst) && value.as(Inst).op == Op::Add
+end
+
+def and?(value : Value) : Bool
+  value.is_a?(Inst) && value.as(Inst).op == Op::And
+end
+
+# The mask, what is taken where it is set and what where it is clear, when `clear` masks with the opposite of a word `set` masks with.
+def choice(set : Inst, clear : Inst) : {Value, Value, Value}?
+  2.times do |c|
+    other = clear.args[c]
+    next unless other.is_a?(Inst) && other.as(Inst).op == Op::Xor && int_value(other.as(Inst).args[1]) == -1_i64 # choose-opposite
+    mask = other.as(Inst).args[0]
+    2.times do |s|
+      return {mask, set.args[1 - s], clear.args[1 - c]} if set.args[s] == mask # choose-same-mask
+    end
+  end
+  nil
+end
+
+# a, b and c of `(a & b) ^ (a & c) ^ (b & c)`, b the one the outermost shares with the first: the next round of a hash asks for the same with
+# a new word ahead of a and b, whose `a ^ b` is this one's.
+def most_of_three(whole : Inst, uses : DefUse) : {Value, Value, Value}?
+  last = whole.args[and?(whole.args[1]) ? 1 : 0]
+  inner = whole.args[and?(whole.args[1]) ? 0 : 1]
+  return nil unless inner.is_a?(Inst) && inner.as(Inst).op == Op::Xor && uses.use_count(inner) == 1 # most-read-once
+  first = inner.as(Inst).args[0]
+  second = inner.as(Inst).args[1]
+  return nil unless and?(first) && and?(second)
+  {last, first, second}.each { |pair| return nil if uses.uses(pair).any? { |use| use.user.op != Op::Xor } } # most-joined-alone
+  b = shared(first.as(Inst), last.as(Inst))
+  return nil if b.nil?
+  a = first.as(Inst).args[first.as(Inst).args[0] == b ? 1 : 0]
+  c = last.as(Inst).args[last.as(Inst).args[0] == b ? 1 : 0]
+  pair = second.as(Inst).args
+  return nil unless (pair[0] == a && pair[1] == c) || (pair[0] == c && pair[1] == a) # most-same-three
+  {a, b.as(Value), c}
+end
+
+# The operand two instructions of two operands have in common, or nil.
+def shared(one : Inst, other : Inst) : Value?
+  return one.args[0] if one.args[0] == other.args[0] || one.args[0] == other.args[1]
+  return one.args[1] if one.args[1] == other.args[0] || one.args[1] == other.args[1]
+  nil
+end
+
 pub def run_idiom(mod : Module, fn : Function) : Bool
+  return false if fn.declaration?
+  chosen = choose_by_bits(fn)
+  chosen = true if words_from_bytes(mod, fn)
+  copies_made(mod, fn) || chosen
+end
+
+def copies_made(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || fn.blocks.size < 3
   return run_word_runs(mod, fn) if fn.name == "memcpy"        # word-run-routine
   return false if fn.name == "memmove" || fn.name == "memset" # idiom-skip-routines

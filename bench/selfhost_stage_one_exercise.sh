@@ -537,7 +537,7 @@ check_accepted_options() {
   invoke_stage1 build -o "$WORK/out/accepted$EXE" --no-debug --frame-pointers always \
     --single-module --threads 2 --no-color --error-trace --force --verbose \
     -O 0 --warnings none -f text --target "$NATIVE_TARGET" ${static_option[@]+"${static_option[@]}"} "$REPO/samples/iyi/hello.iyi"
-  [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
+  [ "$RC" -eq 0 ] && [ "$(tr -d '\r' <"$WORK/stdout")" = "Up-to-date check: rebuilding: --force" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "accepted options exited $RC"; return 1; }
   execute_native "$WORK/out/accepted$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1

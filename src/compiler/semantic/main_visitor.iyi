@@ -8991,7 +8991,7 @@ pub class MainVisitor < TypeNodeHost
                   if free_names = cd.free_vars
                     if FreeBindings.mentions?(out_node, free_names)
                       bound = @def_free_types[cd]? || Hash(String, Type).new
-                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.def_owner(cd))
+                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.def_owner(cd), @scope)
                         return refuse_yielding_call(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")
                       end
                       @def_free_types[cd] = bound
@@ -10200,7 +10200,7 @@ pub class MainVisitor < TypeNodeHost
             if defining = @program.def_owner(d)
               ArgRestriction.restrict_argument(ts, defining, r, arg_t, rec_type, free_names, told)
             end
-            met = FreeBindings.bind(r, arg_t, free_names, free_bound, type_node_system(@program), @program.def_owner(d))
+            met = FreeBindings.bind(r, arg_t, free_names, free_bound, type_node_system(@program), @program.def_owner(d), rec_type)
             # A restriction the argument is no instance of binds nothing and says nothing: hosted asks what it leaves of the type.
             partly = false
             if met && (!r.is_a?(Path) || !told_before.empty?) && (defining = @program.def_owner(d))
@@ -11696,7 +11696,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if call_arg_types.size == args.size
       kept = call_node ? @kept_free_bound[call_node]? : nil
-      if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
+      if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program), nil, nil, rec_type))
         # What the splat of a call with defaults or names bound stays (defaults_bind_splat): its elements are one argument here.
         if known = @def_free_types[target_def]?
           free_types = free_types.dup if kept
@@ -11743,7 +11743,7 @@ pub class MainVisitor < TypeNodeHost
         # in `Pair(A, B)`) infers no instance, but hosted binds the variables its arguments name as the match's free
         # variables, and the body reads those.
         if (defining = @program.def_owner(target_def)) && (generic = CallMatch.inferable_generic(@program, rec_type, defining, target_def))
-          if partial = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program), generic.type_vars)
+          if partial = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program), generic.type_vars, nil, rec_type)
             unless partial.empty?
               bound = @def_free_types[target_def]? || Hash(String, Type).new
               partial.each { |name, type| bound[name] = type unless bound.has_key?(name) }
@@ -11816,7 +11816,7 @@ pub class MainVisitor < TypeNodeHost
                   if output = notation.output
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
+                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
                         refuse(call_node || blk, "expected block to return #{block_output_name(output, bound)}, not #{captured_block_type.as(ProcInstanceType).return_type.to_s}")
                         return nil
                       end
@@ -12073,7 +12073,7 @@ pub class MainVisitor < TypeNodeHost
                     end
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
+                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
                         @def_free_types[target_def] = bound unless bound.empty?
                       elsif unbound_output
                         refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}")
@@ -13151,7 +13151,7 @@ pub class MainVisitor < TypeNodeHost
       end
       return true
     end
-    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.def_owner(target_def))
+    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
       refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.to_s}")
       return false
     end
@@ -13835,7 +13835,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       if arg_types.size == args.size
-        if free_types = FreeBindings.of_def(definition, arg_types, type_node_system(@program), class_vars, named_types)
+        if free_types = FreeBindings.of_def(definition, arg_types, type_node_system(@program), class_vars, named_types, receiver)
           target_def = instantiated
           @def_free_types[target_def] = free_types unless free_types.empty?
         end
@@ -13868,10 +13868,10 @@ pub class MainVisitor < TypeNodeHost
       named_types = [] of NamedArgumentType
     end
     ts = type_node_system(@program)
-    bound = FreeBindings.of_def(definition, arg_types, ts, generic.as(GenericClassType).type_vars, named_types)
+    bound = FreeBindings.of_def(definition, arg_types, ts, generic.as(GenericClassType).type_vars, named_types, owner)
     if bound.nil? && match
       named_types = match.named_arg_types if named_types
-      bound = FreeBindings.of_def(definition, match.arg_types, ts, generic.as(GenericClassType).type_vars, named_types)
+      bound = FreeBindings.of_def(definition, match.arg_types, ts, generic.as(GenericClassType).type_vars, named_types, owner)
     end
     return nil if bound.nil?
     # Hosted Type#restrict(Path) binds a type variable of an uninstantiated
@@ -13892,7 +13892,7 @@ pub class MainVisitor < TypeNodeHost
               end
               block_type = type_block_before_body(blk, inputs, @current_type)
               return nil if block_type.nil?
-              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program), @program.def_owner(definition))
+              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program), @program.def_owner(definition), owner)
               set_type(blk, block_type.as(Type))
             end
           end

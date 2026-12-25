@@ -1,0 +1,194 @@
+# Restrictions few programs write: a union written as a generic, an alias of a generic, a recursive alias, a value held as
+# an instance of a generic module, and a value held as a lib's typedef.
+@[Unsafe("the process id of the C library")]
+lib LibRare
+  type Pid = Int32
+  fun getpid : Pid
+end
+
+module Named(T)
+end
+
+class Cat
+  include Named(Int32)
+end
+
+struct Tag
+  include Named(Int32)
+end
+
+alias Json = Int32 | Array(Json)
+alias Tree = Hash(String, Tree) | String | Nil
+alias List = Array
+alias Table = Hash
+alias Record = NamedTuple
+
+class Pet
+end
+
+class Dog < Pet
+end
+
+class Fox < Pet
+end
+
+# One of the two classes under it includes Named(Int32).
+class Animal
+end
+
+class Beagle < Animal
+end
+
+class Tabby < Animal
+  include Named(Int32)
+end
+
+def shown(x) : String
+  "#{typeof(x)}"
+end
+
+def written(x : Union(T, String)) forall T
+  "union #{T} #{shown(x)}"
+end
+
+def written(x)
+  "other #{shown(x)}"
+end
+
+# Nothing binds T for a nil, which the Nil beside it takes.
+def unbound(x : Union(List(T), Nil)) forall T
+  "unbound #{shown(x)}"
+end
+
+def unbound(x)
+  "no list #{shown(x)}"
+end
+
+# A free name takes what the alternatives beside it leave: a class's own type parameter, `self`, a metaclass, a proc.
+class Holder(T)
+  def initialize(@held : T)
+  end
+
+  def put(x : T | U) forall U
+    "#{U} #{shown(x)}"
+  end
+
+  def list(x : Array(T) | U) forall U
+    "#{U} #{shown(x)}"
+  end
+
+  def same(x : self | U) forall U
+    "#{U} #{shown(x)}"
+  end
+end
+
+def class_of(x : T.class | U) forall T, U
+  "#{T} #{U} #{shown(x)}"
+end
+
+def result(x : (Int32 -> T) | U) forall T, U
+  "#{T} #{U} #{shown(x)}"
+end
+
+def beside(x : Named(T) | U) forall T, U
+  "#{T} #{U} #{shown(x)}"
+end
+
+def first_list(x : Array(Int32) | Array(T)) forall T
+  "#{T} #{shown(x)}"
+end
+
+def both(x : Union(Int32, String))
+  "both #{shown(x)}"
+end
+
+def both(x)
+  "neither #{shown(x)}"
+end
+
+def pet(x : Union(Pet, Dog))
+  "pet #{shown(x)}"
+end
+
+def pet(x)
+  "no pet #{shown(x)}"
+end
+
+def kid(x : Union(Dog, Int32))
+  "kid #{shown(x)}"
+end
+
+def kid(x)
+  "no kid #{shown(x)}"
+end
+
+def aliased(x : List(T)) forall T
+  "list #{T}"
+end
+
+def aliased(x : Table(K, V)) forall K, V
+  "table #{K} #{V}"
+end
+
+def aliased(x : Record(a: T)) forall T
+  "record #{T}"
+end
+
+def aliased(x)
+  "no alias #{shown(x)}"
+end
+
+def json(x : Json)
+  "json #{shown(x)}"
+end
+
+def json(x)
+  "no json #{shown(x)}"
+end
+
+def tree(x : Tree)
+  "tree #{shown(x)}"
+end
+
+def tree(x)
+  "no tree #{shown(x)}"
+end
+
+def held(x : Named)
+  shown(x)
+end
+
+def met(x)
+  x.is_a?(Named) ? shown(x) : "no #{shown(x)}"
+end
+
+def pid(x : LibRare::Pid)
+  "pid #{shown(x)}"
+end
+
+def pid(x)
+  "no pid #{shown(x)}"
+end
+
+[1, nil].each { |x| puts written(x), both(x) }
+["s", nil].each { |x| puts written(x), both(x) }
+[1, "s"].each { |x| puts written(x), both(x) }
+[Dog.new, Fox.new].each { |x| puts pet(x), kid(x), written(x) }
+holder = Holder(Int32).new(1)
+puts holder.put([1, "s"][0]), holder.list([[1], "s"][0]), holder.same([holder, "s"][0])
+puts class_of([Int32, "s"][0]), result([->(x : Int32) { 'c' }, "s"][0])
+puts beside([Beagle.new, Tabby.new][0])
+puts first_list([1]), first_list([[1], ["s"]][0])
+puts unbound(nil), unbound([1]), unbound(1)
+puts aliased([1]), aliased({1 => 'c'}), aliased({a: 1}), aliased(1)
+puts json(1), json([1]), json([[1]]), json(["a"])
+[[1], ["a"]].each { |x| puts json(x) }
+puts tree({"a" => "b"}), tree({"a" => {"b" => "c"}}), tree({"a" => 1}), tree(nil)
+[{"a" => "b"}, {"a" => 1}, nil].each { |x| puts tree(x) }
+named = ([Cat.new, Tag.new] of Named(Int32))[0]
+puts held(named), met(named)
+mixed = ([Cat.new, Tag.new, 1] of Named(Int32) | Int32)[0]
+puts met(mixed)
+puts pid(LibRare.getpid), pid(1), typeof(LibRare.getpid)
+maybe = [LibRare.getpid, nil][0]
+puts pid(maybe), maybe.is_a?(LibRare::Pid), typeof(maybe), LibRare.getpid == LibRare.getpid

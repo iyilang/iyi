@@ -1,0 +1,33 @@
+# A program whose descriptors run out while its pool still grows: the workers it has go on, and nothing panics.
+# Run with a low limit (`ulimit -n 64`); prints 2001, the number taken, and 420100 ten times.
+@[Unsafe("opens descriptors by hand")]
+module descriptors_gone
+
+lib LibOpen
+  fun open(path : UInt8*, oflag : Int32, ...) : Int32
+end
+
+def work(tasks_wanted : Int32) : Int32
+  sum = 0
+  group do |g|
+    tasks = (1..tasks_wanted).map do |i|
+      g.spawn(unit: :new) do
+        texts = [] of String
+        2000.times { |n| texts << n.to_s }
+        sleep(20)
+        i + texts.size
+      end
+    end
+    tasks.each { |task| value = task.value; sum += value if value.is_a?(Int32) }
+  end
+  sum
+end
+
+puts work(1)
+taken = 0
+while LibOpen.open("/dev/null", 0) >= 0
+  taken += 1
+end
+puts taken
+STDOUT.flush
+10.times { puts work(200) }

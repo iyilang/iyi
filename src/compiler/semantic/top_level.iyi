@@ -1563,25 +1563,33 @@ end
 
 # A written restriction as the hosted TypeLookup reads it inside an impl check: one key
 # for each member of the type it names, and the type itself where it is a plain one (a
-# class, struct, module or enum that is not generic), which subtyping can compare.
+# class, struct, module or enum that is not generic), which subtyping can compare, or the
+# generic it is an instance of.
 class ImplTerm
   getter keys : Array(String)
   getter plains : Array(ModuleType?)
+  getter bases : Array(ModuleType?)
+  # A tuple's elements.
+  getter elements : Array(Array(ImplTerm)?)
 
   def initialize
     @keys = [] of String
     @plains = [] of ModuleType?
+    @bases = [] of ModuleType?
+    @elements = [] of Array(ImplTerm)?
   end
 
-  def add(key : String, plain : ModuleType?) : Nil
+  def add(key : String, plain : ModuleType?, base : ModuleType? = nil, elements : Array(ImplTerm)? = nil) : Nil
     return nil if @keys.includes?(key)
     @keys << key
     @plains << plain
+    @bases << base
+    @elements << elements
     nil
   end
 
   def merge(other : ImplTerm) : Nil
-    other.keys.each_with_index { |key, index| add(key, other.plains[index]) }
+    other.keys.each_with_index { |key, index| add(key, other.plains[index], other.bases[index], other.elements[index]) }
     nil
   end
 
@@ -5055,6 +5063,14 @@ pub class SemanticProgram < NonGenericModuleType
   # Where that name is written; it stays after the message is taken.
   getter probe_missing_at : Location? = nil
 
+  # The free variables of the def whose signature is being resolved, when something was refused before. One of them stands
+  # for nothing only when a block that gives it its type has none, and what that block refused is what hosted says.
+  property signature_free_vars : Array(String)? = nil
+
+  def probe_missing? : Bool
+    !@probe_missing.nil?
+  end
+
   def take_probe_missing : String?
     missing = @probe_missing
     @probe_missing = nil
@@ -6276,8 +6292,8 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
-  # The refusal of a written generic whose arguments are fewer or more than its type takes; nil when they may be right (a splat
-  # on either side takes any number).
+  # The refusal of a written generic whose arguments are fewer or more than its type takes, or whose type takes none; nil when
+  # they may be right (a splat on either side takes any number).
   def wrong_argument_count?(written : Generic, base : Type) : String?
     return nil if written.named_args || written.type_vars.any? { |arg| arg.is_a?(Splat) }
     wanted = 0
@@ -6288,7 +6304,9 @@ pub class SemanticProgram < NonGenericModuleType
       return nil unless base.as(GenericModuleType).splat_index.nil?
       wanted = base.as(GenericModuleType).type_vars.size
     else
-      return nil
+      # Hosted type_lookup.cr:310, for a class, a module, an enum or a trait that takes no arguments.
+      return nil if base.is_a?(GenericTraitType) || base.is_a?(AliasType) || !base.is_a?(ModuleType)
+      return "#{base.to_s} is not a generic type, it's a #{base.type_desc}"
     end
     return nil if wanted == written.type_vars.size
     "wrong number of type vars for #{base.to_s} (given #{written.type_vars.size}, expected #{wanted})"
@@ -7161,6 +7179,9 @@ pub class SemanticProgram < NonGenericModuleType
         end
         # An instance of a generic trait is made by the hook's own lookup (`@t : Tr(Int32)`).
         return hook.resolve_node(node, current_type) if base_type.is_a?(GenericTraitType)
+        if message = wrong_argument_count?(g, base_type)
+          raise_at(node, message)
+        end
       end
       base_type
     elsif node.is_a?(Union)
@@ -7317,10 +7338,8 @@ pub class SemanticProgram < NonGenericModuleType
           if resolved = hook.resolve_node?(node, current_type)
             return resolved
           end
-        end
-        # Hosted lookup(Generic) raises for the arguments of a type that takes none whether or not the lookup is the raising one.
-        if message = not_generic_error?(node, current_type)
-          raise_at(node, message)
+        elsif wrong_argument_count?(g, base_type)
+          return nil
         end
       end
       base_type
@@ -7805,7 +7824,9 @@ pub class SemanticProgram < NonGenericModuleType
   # are recorded untyped with the reason and the pass goes on.
   def refuse_constant(path : Path, scope : Type) : Type
     message = "undefined constant #{path.to_s}"
-    unless @total_mode
+    names = @signature_free_vars
+    untold = !names.nil? && path.names.size == 1 && !path.global && names.includes?(path.names[0])
+    unless @total_mode || untold
       if ErrorTelling.on?
         ErrorSites.at(path, message, UndefinedConstantHint.new(path, scope))
       elsif loc = path.location
@@ -10612,8 +10633,39 @@ pub class TopLevelVisitor < Visitor
     end
     rt1 = impl_term(r1, t1, impl_root(t1, target), own_self, 0)
     rt2 = impl_term(r2, t2, impl_root(t2, target), implementer, 0)
-    return -1 if rt1.nil? || rt2.nil?
+    if rt1.nil? || rt2.nil?
+      return 1 if impl_names_nothing?(r1, t1, impl_root(t1, target)) || impl_names_nothing?(r2, t2, impl_root(t2, target))
+      return -1
+    end
     impl_term_implements(rt2, rt1)
+  end
+
+  # Whether *restriction* writes a name that stands for no type, which the hosted lookup raises on: the def that writes it is
+  # told so where it is typed.
+  def impl_names_nothing?(restriction : ASTNode, owner : ModuleType, root : ModuleType?) : Bool
+    if written = @impl_scopes[restriction]?
+      owner = written.owner
+      root = written.root
+    end
+    if restriction.is_a?(Path)
+      if root && !restriction.global && restriction.names.size == 1 && (vars = root.generic_type_vars)
+        return false if vars.includes?(restriction.names.first)
+      end
+      return @program.lookup_written_type?(restriction, owner).nil?
+    end
+    return restriction.types.any? { |member| impl_names_nothing?(member, owner, root) } if restriction.is_a?(Union)
+    return impl_names_nothing?(restriction.name, owner, root) if restriction.is_a?(Metaclass)
+    if restriction.is_a?(ProcNotation)
+      inputs = restriction.inputs
+      return true if inputs && inputs.any? { |input| impl_names_nothing?(input, owner, root) }
+      output = restriction.output
+      return !output.nil? && impl_names_nothing?(output, owner, root)
+    end
+    if restriction.is_a?(Generic)
+      return true if @program.lookup_written_type?(restriction.name, owner, restriction).nil?
+      return restriction.type_vars.any? { |arg| impl_names_nothing?(arg, owner, root) }
+    end
+    false
   end
 
   # Whether *restriction* names one of *names*, a def's `forall` names, where the hosted
@@ -10667,7 +10719,7 @@ pub class TopLevelVisitor < Visitor
     args = [] of String
     vars.each { |name| args << impl_param_key(target, name) }
     term = ImplTerm.new
-    term.add("G#{target.object_id}(#{args.join(",")})", nil)
+    term.add("G#{target.object_id}(#{args.join(",")})", nil, target)
     term
   end
 
@@ -10704,7 +10756,7 @@ pub class TopLevelVisitor < Visitor
       mod = type.as(ModuleType)
       term = ImplTerm.new
       if mod.generic_type_vars
-        term.add("U#{mod.object_id}", nil)
+        term.add("U#{mod.object_id}", nil, mod)
       else
         term.add("T#{mod.object_id}", mod)
       end
@@ -10747,7 +10799,7 @@ pub class TopLevelVisitor < Visitor
           fields << "#{field.name.inspect}:#{part.key}"
         end
         term = ImplTerm.new
-        term.add("S#{base.object_id}(#{fields.join(",")})", nil)
+        term.add("S#{base.object_id}(#{fields.join(",")})", nil, base.is_a?(ModuleType) ? base : nil)
         return term
       end
       return nil unless generic.name.is_a?(Path)
@@ -10756,17 +10808,19 @@ pub class TopLevelVisitor < Visitor
       vars = base.as(ModuleType).generic_type_vars.as(Array(String))
       return nil unless impl_splat_index(base) || vars.size == generic.type_vars.size
       args = [] of String
+      elements : Array(ImplTerm)? = base.object_id == @program.types["Tuple"].object_id ? [] of ImplTerm : nil
       generic.type_vars.each do |arg|
         return nil if arg.is_a?(Splat)
         part = impl_term(arg, owner, root, self_term, depth + 1)
         return nil if part.nil?
         args << part.key
+        elements << part if elements
       end
       term = ImplTerm.new
       # A splat generic (Tuple) compares its arguments covariantly (types.cr:2885), so
       # its instances are keyed apart from the invariant ones.
       kind = impl_splat_index(base) ? "S" : "G"
-      term.add("#{kind}#{base.object_id}(#{args.join(",")})", nil)
+      term.add("#{kind}#{base.object_id}(#{args.join(",")})", nil, base, elements)
       return term
     end
     nil
@@ -10780,7 +10834,7 @@ pub class TopLevelVisitor < Visitor
     sub.keys.each_with_index do |key, index|
       verdict = 0
       sup.keys.each_with_index do |other, at|
-        pair = impl_atom_implements(key, sub.plains[index], other, sup.plains[at])
+        pair = impl_atom_implements(sub, index, sup, at)
         verdict = pair if pair == 1 || (pair < 0 && verdict == 0)
       end
       next if verdict == 1
@@ -10793,17 +10847,56 @@ pub class TopLevelVisitor < Visitor
   # One member against one: the same type; two plain types by their ancestors; a type
   # parameter, which has no ancestors and is no type's ancestor; two instances of one
   # generic with other arguments, which are invariant, where a generic is never its own
-  # ancestor (types.cr:2440-2455).
-  def impl_atom_implements(key : String, plain : ModuleType?, other : String, other_plain : ModuleType?) : Int32
+  # ancestor (types.cr:2440-2455), but for a tuple's elements; a plain type or a generic
+  # with no arguments by the ancestors of the other's generic; a metaclass, which is a Class.
+  def impl_atom_implements(sub : ImplTerm, index : Int32, sup : ImplTerm, at : Int32) : Int32
+    key = sub.keys[index]
+    other = sup.keys[at]
     return 1 if key == other
-    if plain && other_plain
-      return plain.implements?(other_plain) ? 1 : 0
-    end
     return 0 if key.starts_with?("P") || other.starts_with?("P")
-    if key.starts_with?("G") && other.starts_with?("G")
-      return 0 if key.split("(").first == other.split("(").first
+    plain = sub.plains[index]
+    other_plain = sup.plains[at]
+    if key.starts_with?("M") || other.starts_with?("M")
+      return -1 if key.starts_with?("M") && other.starts_with?("M")
+      return 0 if other_plain.nil? || !key.starts_with?("M")
+      plain = @program.types["Class"].as(ModuleType)
     end
-    -1
+    return plain.implements?(other_plain) ? 1 : 0 if plain && other_plain
+    below = plain || sub.bases[index]
+    return -1 if below.nil?
+    return impl_has_ancestor?(below, other_plain, Set(UInt64).new) ? 1 : 0 if other_plain
+    above = sup.bases[at]
+    return -1 if above.nil?
+    if below.object_id == above.object_id
+      return 1 if other.starts_with?("U")
+      return 0 if key.starts_with?("U") || key.starts_with?("G")
+      return impl_elements_implement(sub.elements[index], sup.elements[at])
+    end
+    return 0 unless impl_has_ancestor?(below, above, Set(UInt64).new)
+    other.starts_with?("U") ? 1 : -1
+  end
+
+  # A tuple against a tuple, element by element (types.cr:2885); -1 for what is no tuple.
+  def impl_elements_implement(sub : Array(ImplTerm)?, sup : Array(ImplTerm)?) : Int32
+    return -1 if sub.nil? || sup.nil?
+    return 0 unless sub.size == sup.size
+    verdict = 1
+    sub.each_with_index do |element, index|
+      one = impl_term_implements(element, sup[index])
+      return 0 if one == 0
+      verdict = -1 if one < 0
+    end
+    verdict
+  end
+
+  # Whether *wanted*, or an instance of it, is an ancestor of *type* or of its instances.
+  def impl_has_ancestor?(type : ModuleType, wanted : ModuleType, seen : Set(UInt64)) : Bool
+    type.parents.any? do |parent|
+      holder = parent.generic_base || parent
+      next false if seen.includes?(holder.object_id)
+      seen.add(holder.object_id)
+      holder.object_id == wanted.object_id || (holder.is_a?(ModuleType) && impl_has_ancestor?(holder, wanted, seen))
+    end
   end
 
   # Hosted iyi_refuse_impl_collision (1854-1865): an impl's method that takes the place of
@@ -10887,7 +10980,7 @@ pub class TopLevelVisitor < Visitor
     return nil if owner.generic_type_vars
     return impl_plain_term(target) if target.generic_type_vars.nil?
     term = ImplTerm.new
-    term.add("U#{target.object_id}", nil)
+    term.add("U#{target.object_id}", nil, target)
     term
   end
 

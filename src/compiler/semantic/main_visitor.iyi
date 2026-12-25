@@ -41,7 +41,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/semantic/type_node_host::{TypeNodeHost}
 import compiler/semantic/type_nodes::{visit_offset_of, visit_generic, visit_union, visit_proc_notation, visit_metaclass, visit_fun_def, visit_self, visit_cast, visit_nilable_cast, visit_type_of, visit_size_of, visit_align_of, visit_instance_size_of, visit_instance_align_of, visit_enum_def, visit_uninitialized_var}
 import compiler/semantic/type_nodes::{tuple_type_of, named_tuple_type_of, type_node_system, type_node_metaclass, generic_type_too_nested?, set_pointer_of_type}
-import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, TupleInstanceType, VirtualType}
+import compiler/types/types::{NamedArgumentType, GenericInstanceType, GenericClassInstanceType, PointerInstanceType, ProcInstanceType, TypeQueries, NamedTupleInstanceType, NestGrowth, TupleInstanceType, VirtualType}
 import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType}
 import compiler/types/types::{VirtualMetaclassType, StaticArrayInstanceType, NumberValueType, GenericClassInstanceMetaclassType}
 import compiler/types/to_restriction::{TypeToRestriction}
@@ -98,6 +98,10 @@ pub class Refusal
   property call_frame : CallFrame? = nil
   # A definition probe met it, not the program's own code.
   property probe : Bool = false
+  # A body typed on the spot (ClosuredHints.adopt_in_place) may have led to it: typed from source the program may not meet it.
+  property unsure : Bool = false
+  # The probe had written no name the program could not resolve when it met this: hosted stops here, not at such a name after it.
+  property before_missing : Bool = false
 
   def initialize(@reason : String, @file : String?, @line : Int32, @column : Int32, @def_name : String?, @node : ASTNode)
   end
@@ -123,8 +127,10 @@ pub class TypedInstance
   # Whether hosted keeps the instance on its receiver's type (call.cr use_cache: a call without a block, or to a def
   # that takes its block as `&block`); a block-taking instance is kept by its call site.
   getter kept_by_type : Bool
+  # The instance whose body it was first typed in, by its definition's object id, 0 for none.
+  getter within : UInt64
 
-  def initialize(@definition : Def, @self_type : Type?, @arg_types : Array(Type), @kept_by_type : Bool = true)
+  def initialize(@definition : Def, @self_type : Type?, @arg_types : Array(Type), @kept_by_type : Bool = true, @within : UInt64 = 0_u64)
   end
 end
 
@@ -253,6 +259,20 @@ pub class DefInstance
   property redo : Array(SettleRedo)? = nil
   # Whether its typing met a call on a generic class (LateInstances): what takes the instance depends on that call.
   property late_noted : Bool = false
+  # The refusal its typing met first, nil when it met none. A call that takes it is not told it again, but for one after a
+  # pass that was thrown away with what it refused (*untold*, MainVisitor#tell_failure).
+  property failed : Refusal? = nil
+  property untold : Bool = false
+  # The outermost recursive frame whose provisional type its typing read, by its place on the stack
+  # (SpeculationLedger#lean); SETTLED when it read none.
+  property lean : Int32 = SpeculationLedger::SETTLED
+  # Whether a body typed on the spot may have led to the type it returns (SpeculationLedger#unsure).
+  property unsure : Bool = false
+  # The clock of generic instances it was typed at, when a call in it is on a type the next instance may join, else -1.
+  property clock : Int32 = -1
+  # Its place among the typed instances, when it was typed without a block: such an instance wrote to its own body only, and
+  # a pass thrown away need not take it along.
+  property alone : TypedInstance? = nil
 
   def initialize(@definition : Def, @return_type : Type?, @block_flow : BlockFlow? = nil)
   end
@@ -331,6 +351,11 @@ pub class RecursiveFrame
   property returns : Array(Type?)? = nil
   # How many refusals were recorded when its body started: one after them is met in it (MainVisitor#keep_raised_probe).
   getter refusal_mark : Int32
+  # Whether a call in its body reached it again.
+  property reached : Bool = false
+  # How many frames inside it left their types for its passes to settle while it had begun none: until then what its body
+  # meets is speculative (MainVisitor#leave_settling).
+  property held : Int32 = 0
 
   def initialize(@key : String?, @definition : Def, @stack_key : String, @refusal_mark : Int32)
   end
@@ -679,6 +704,8 @@ pub class ProbeCollect
   # The number of the probe being typed, or of the last one typed, and whether one raised.
   getter number : Int32 = -1
   property raised : Bool = false
+  # Whether a body typed on the spot may have led to what some probe said (Refusal#unsure).
+  getter unsure : Bool = false
   # The probes that did not type, in order: what each said, and whether it is put off.
   getter messages : Array(String) = [] of String
   getter deferrals : Array(Bool) = [] of Bool
@@ -716,6 +743,7 @@ pub class ProbeCollect
 
   def note(refusal : Refusal, deferred : Bool) : Nil
     return nil unless @first.nil?
+    @unsure = true if refusal.unsure
     @first = refusal.reason
     @first_deferred = deferred
     @told.add(refusal.origin.object_id)
@@ -723,8 +751,9 @@ pub class ProbeCollect
   end
 
   # The probe wrote *missing*, a name the program could not resolve, before anything it refused: hosted stopped there.
-  def note_missing(missing : String?, at : Location?) : Nil
+  def note_missing(missing : String?, at : Location?, unsure : Bool) : Nil
     return nil if missing.nil? || !@first.nil?
+    @unsure = true if unsure
     @first = missing
     @told_names << at unless at.nil?
     # The instance that wrote the name failed with it, and the probe tells it.
@@ -796,14 +825,24 @@ pub class ProbeCollect
   end
 
   # *missing* is the first name the probe wrote that the program could not resolve, met after its first refusal or with none.
-  def end_probe(missing : String?, at : Location?) : Nil
+  def end_probe(missing : String?, at : Location?, unsure : Bool) : Nil
     @live = false
-    note_missing(missing, at)
+    note_missing(missing, at, unsure)
     if said = @first
       @messages << said
       @deferrals << @first_deferred
       @first = nil
     end
+  end
+end
+
+# A def of a recursion whose outermost frame settles it (SpeculationLedger#ring): what it was found to return so far, and
+# the outermost frame its typing read, by its place on the stack.
+pub class RingMember
+  property type : Type?
+  property lean : Int32
+
+  def initialize(@type : Type?, @lean : Int32)
   end
 end
 
@@ -830,6 +869,31 @@ pub class SpeculationLedger
   # pass that took one is being typed again with neither reuse (visit(Expressions)).
   property stale_hits : Int32 = 0
   property fresh : Bool = false
+
+  # No recursive frame: what was typed read no type that may still grow.
+  SETTLED = 2147483647
+
+  # Of the instance being typed: the refusal it met first; the outermost recursive frame, by its place on the stack, whose
+  # provisional type it read; and whether a call in it is on a type the next generic instance may join.
+  property met : Refusal? = nil
+  property lean : Int32 = SETTLED
+  property grows : Bool = false
+  # The defs without a declared type that reached themselves in the body of a def they reach too (RingMember), and their
+  # keys in order. The outermost frame of such a ring types all of its bodies again, one pass for the whole ring, until
+  # none of the types grows (*unsettled*), and once more with the types that stand (*ring_final*). Passes of its own for
+  # each frame, inside each pass of the frame around it, would double the work at every level.
+  getter ring : Hash(String, RingMember) = Hash(String, RingMember).new
+  getter ring_keys : Array(String) = [] of String
+  property unsettled : Bool = false
+  # How the types of the recursion whose passes run now are nested.
+  property growth : NestGrowth? = nil
+  property ring_final : Bool = false
+  # Whether a body typed on the spot (ClosuredHints.adopt_in_place) may have led to what the body being typed holds so far, and
+  # whether one may have led to its being typed.
+  property unsure : Bool = false
+  property unsure_around : Bool = false
+  # The failed instances a thrown-away pass left for the next one to tell (DefInstance#untold).
+  getter untold : Array(String) = [] of String
 
   # The type a declared def settled at when an enclosing recursive frame's pass typed it; that frame's
   # next pass instantiates it again and its recursive calls read this (see recursive_answer).
@@ -982,6 +1046,7 @@ pub class DeclaredSettle
   property closured : Bool = false
   # The list is a whole body that may close over a variable it assigns again (ClosuredCandidates).
   property in_place : Bool = false
+  getter growth : NestGrowth = NestGrowth.new
 
   def initialize(@vars : LocalTable, @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
     @passes = 1
@@ -1398,6 +1463,8 @@ pub class MainVisitor < TypeNodeHost
   property probe_collect : ProbeCollect? = nil
   # The probe being typed met a missing name an earlier probe was told of (ProbeCollect#told_name?).
   @told_name_met : Bool = false
+  # The instance whose body was typed last, for the call that had it typed (type_method_body).
+  @own_typed : TypedInstance? = nil
 
   # Whether a definition probe is being typed in total mode: a refusal there is kept, not raised.
   def probe_live? : Bool
@@ -1407,13 +1474,20 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Whether a body typed on the spot may have led to what is typed now.
+  def unsure_now? : Bool
+    @speculation.unsure || @speculation.unsure_around || ClosuredHints.unsure_consts?
+  end
+
   # The refusal strict mode raises at a live node, the last one recorded: kept while a probe is collected.
   def note_probe_refusal : Nil
     return nil unless collect = @probe_collect
     return nil unless collect.live
     return nil if @speculation.depth > 0 || @dead_depth > 0
-    collect.note_missing(@program.take_probe_missing, @program.probe_missing_at)
-    collect.note(@refusals[@refusals.size - 1], LateInstances.defer?)
+    met = @refusals[@refusals.size - 1]
+    collect.note(met, LateInstances.defer?) if met.before_missing
+    collect.note_missing(@program.take_probe_missing, @program.probe_missing_at, unsure_now?)
+    collect.note(met, LateInstances.defer?)
     nil
   end
 
@@ -1421,7 +1495,8 @@ pub class MainVisitor < TypeNodeHost
   def raise_refusal(kept : Refusal) : Nil
     if collect = @probe_collect
       if collect.live
-        collect.note_missing(@program.take_probe_missing, @program.probe_missing_at)
+        collect.note(kept, LateInstances.defer?) if kept.before_missing
+        collect.note_missing(@program.take_probe_missing, @program.probe_missing_at, unsure_now?)
         collect.note(kept, LateInstances.defer?)
         collect.settle(@refusals)
         return nil
@@ -1431,6 +1506,7 @@ pub class MainVisitor < TypeNodeHost
       LateInstances.defer(kept.reason)
       return nil
     end
+    ClosuredHints.certain = !kept.unsure
     raise(kept.reason)
   end
 
@@ -2013,7 +2089,10 @@ pub class MainVisitor < TypeNodeHost
     record_refusal(node, message)
     note_probe_refusal
     unless @total || @speculation.depth > 0
-      raise(message) unless LateInstances.defer?
+      unless LateInstances.defer?
+        ClosuredHints.certain = !unsure_now?
+        raise(message)
+      end
       LateInstances.defer(message)
     end
     @untyped_reasons[node] = message
@@ -2084,8 +2163,11 @@ pub class MainVisitor < TypeNodeHost
     refusal = Refusal.new(reason, file, line, column, def_name, node)
     refusal.call_frame = @call_frame
     refusal.probe = (collect = @probe_collect) ? collect.live : false
+    refusal.unsure = unsure_now?
+    refusal.before_missing = !@program.probe_missing?
     @refusals << refusal
     @speculation.taint = @speculation.taint + 1
+    @speculation.met = refusal if @speculation.met.nil?
     nil
   end
 
@@ -2097,6 +2179,9 @@ pub class MainVisitor < TypeNodeHost
       stream.flush
     end
     @refusals.truncate(0, mark)
+    if met = @speculation.met
+      @speculation.met = nil if @refusals.none? { |refusal| refusal.object_id == met.object_id }
+    end
     nil
   end
 
@@ -2109,6 +2194,7 @@ pub class MainVisitor < TypeNodeHost
     end
     @refusals << refusal
     @speculation.taint = @speculation.taint + 1
+    @speculation.met = refusal if @speculation.met.nil?
     nil
   end
 
@@ -5614,6 +5700,7 @@ pub class MainVisitor < TypeNodeHost
         if missing.is_a?(LookupError) && missing.as(LookupError).message.starts_with?("undefined constant ")
           return refuse(node, missing.as(LookupError).message)
         end
+        @program.check_written_arguments(node.declared_type, @current_type)
         return refuse(node, "undefined constant #{declared_base_name(node.declared_type)}")
       end
     end
@@ -6059,7 +6146,11 @@ pub class MainVisitor < TypeNodeHost
         c.typing = true
         inner.splice_const_value(c)
         late_notes = LateInstances.notes
+        was_unsure = @speculation.unsure
+        @speculation.unsure = false
         c.value.accept(inner)
+        ClosuredHints.unsure_consts = true if @speculation.unsure
+        @speculation.unsure = was_unsure
         inner.check_const_type(c)
         c.typing = false
         LateInstances.keep_noted_const(c.object_id) if LateInstances.notes > late_notes
@@ -6347,6 +6438,7 @@ pub class MainVisitor < TypeNodeHost
           LateInstances.defer(collect.messages[0]) if collect.deferred?
           if !collect.messages.empty? && (collect.raised || !collect.deferred?)
             LateInstances.begin_root
+            ClosuredHints.certain = !collect.unsure
             raise(collect.messages[0])
           end
         end
@@ -6375,6 +6467,7 @@ pub class MainVisitor < TypeNodeHost
       # Hosted binds the reads of a mutably closured variable to its MetaVar too (ClosuredHints): from the first
       # statement that reads or assigns a hinted one, the list is typed in passes until no union widens after a read.
       closured_from = closured_settle_index(node, i)
+      @speculation.unsure = true if closured_from >= 0
       settle_from = closured_from if closured_from >= 0 && (settle_from < 0 || closured_from < settle_from)
       # Which reads those are is known once the body is typed. A body that may have some is typed in passes from the first
       # statement with such a variable, so its own analysis can have it typed again here and not the program from source.
@@ -6463,7 +6556,8 @@ pub class MainVisitor < TypeNodeHost
         # A pass that settled but took an instance its clone was last typed for with another entry of its block's flow
         # (held_variant) left the clone that typing's node types: it is typed again, each call typing a clone of its own.
         retype_stale = !widened && !closured_widened && !@speculation.fresh && @speculation.stale_hits > pass.stale_mark
-        if ((widened || closured_widened) && !settled_refusal && pass.passes < (@declared_settle_limit[node]? || SETTLE_PASSES)) || retype_stale
+        endless = closured_widened ? ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) : nil
+        if ((widened || closured_widened) && !settled_refusal && endless.nil? && pass.passes < (@declared_settle_limit[node]? || SETTLE_PASSES)) || retype_stale
           # The pass is thrown away with what it added to storage, returns, breaks and nexts. The instances it typed
           # are kept, so a callee is typed once: the next pass's call reuses one typed with a block when the block's
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
@@ -6513,8 +6607,9 @@ pub class MainVisitor < TypeNodeHost
         if widened && !settled_refusal
           refuse(widened.node, "the types of the locals declared from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
         elsif closured_widened
-          refuse(node, "the types of the mutably closured locals read from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
+          refuse(node, endless || "the types of the mutably closured locals read from here did not settle after #{@declared_settle_limit[node]? || SETTLE_PASSES} passes")
         elsif @speculation.depth == 0
+          forget_untold
           raise_refusal(@refusals[pass.refusal_mark]) if (!@total || probe_live?) && @refusals.size > pass.refusal_mark
           @speculation.entries.each { |entry| @speculation.dirty_keys.delete(entry.key) }
           @speculation.entries.truncate(0, 0)
@@ -6617,6 +6712,7 @@ pub class MainVisitor < TypeNodeHost
       enter_frame(nil)
       @told_name_met = false
       LateInstances.begin_root
+      @speculation.unsure = false
       if live = collect
         live.begin_probe(i)
         @total = true
@@ -6626,7 +6722,7 @@ pub class MainVisitor < TypeNodeHost
       if live = collect
         @total = false
         @program.probing = false
-        live.end_probe(@program.take_probe_missing, @program.probe_missing_at)
+        live.end_probe(@program.take_probe_missing, @program.probe_missing_at, unsure_now?)
       end
       @in_definition_probe = false
       @reach_probing = false
@@ -6640,8 +6736,9 @@ pub class MainVisitor < TypeNodeHost
   # The probe being typed raised *message*. The instances it was typing when it met its first error are what hosted's error
   # leaves: kept with the type they declare. One started after that error hosted never typed, and the next call does.
   def keep_raised_probe(collect : ProbeCollect, message : String) : Nil
-    collect.note_missing(@program.take_probe_missing, @program.probe_missing_at)
+    collect.note_missing(@program.take_probe_missing, @program.probe_missing_at, unsure_now?)
     raised = Refusal.new(message, nil, 0, 0, nil, Nop.new)
+    raised.unsure = true
     first = collect.first?
     collect.note(raised, LateInstances.defer?)
     @speculation.recursive_frames.each do |frame|
@@ -6655,7 +6752,7 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     @speculation.entries.each { |entry| @def_instances.delete(entry.key) if entry.dirty }
-    collect.end_probe(nil, nil)
+    collect.end_probe(nil, nil, true)
     collect.raised = true
     @program.probing = false
     nil
@@ -6741,6 +6838,7 @@ pub class MainVisitor < TypeNodeHost
     owner = nil if owner.is_a?(SemanticProgram)
     return false unless ClosuredHints.adopt_in_place(@current_def, owner, node)
     @closured_settle_from.clear
+    @speculation.unsure = true
     true
   end
 
@@ -7577,6 +7675,11 @@ pub class MainVisitor < TypeNodeHost
     through = entry_mark
     while i < entries.size
       entry = entries[i]
+      if leave_untold(entry.key)
+        # What it typed stays with it.
+        i = entry.window_end > i ? entry.window_end : i + 1
+        next
+      end
       if entry.dirty && entry.window_end > through
         through = entry.window_end
       end
@@ -7603,6 +7706,167 @@ pub class MainVisitor < TypeNodeHost
     end
     entries.truncate(0, entry_mark)
     truncate_refusals(refusal_mark)
+    nil
+  end
+
+  # Keeps the failed instance of *key* through a pass thrown away: its typing depends on nothing the next pass changes, so
+  # the call that takes it next is told what it refused (tell_failure) and its body is not typed again. Typed again by each
+  # pass, a def that does not type is typed twice as often for every loop on the way to it. False when it is no such one.
+  def leave_untold(key : String) : Bool
+    instance = @def_instances[key]?
+    return false if instance.nil? || instance.failed.nil? || instance.alone.nil? || instance.late_noted
+    unless instance.untold
+      instance.untold = true
+      @speculation.untold << key
+    end
+    @speculation.dirty_keys.delete(key)
+    true
+  end
+
+  # The pass that settled is done, and nothing is speculative: a failed instance it did not take is one the program does not
+  # have, unless a later call asks for it, which types it then.
+  def forget_untold : Nil
+    return nil if @speculation.untold.empty?
+    gone = Set(UInt64).new
+    @speculation.untold.each do |key|
+      if instance = @def_instances[key]?
+        next unless instance.untold
+        gone.add(instance.alone.as(TypedInstance).object_id)
+        @def_instances.delete(key)
+      end
+    end
+    @speculation.untold.clear
+    kept = 0
+    @typed_instances.each do |instance|
+      next if gone.includes?(instance.object_id)
+      @typed_instances[kept] = instance
+      kept += 1
+    end
+    @typed_instances.truncate(0, kept)
+    nil
+  end
+
+  # Throws away what a pass over a recursion typed, but the instances that read no type of it: a recursion they hold has
+  # settled, and typing it again in every pass of the one around it would double the work at every level.
+  def discard_recursive_pass(cache_mark : Int32, instance_mark : Int32) : Nil
+    writes = @speculation.recursive_cache_writes
+    stays = Set(UInt64).new
+    kept = cache_mark
+    index = cache_mark
+    while index < writes.size
+      key = writes[index]
+      index += 1
+      instance = @def_instances[key]?
+      if instance && instance.lean == SpeculationLedger::SETTLED && instance.alone && !instance.late_noted && (instance.failed.nil? || leave_untold(key))
+        stays.add(instance.definition.object_id)
+        writes[kept] = key
+        kept += 1
+      else
+        @def_instances.delete(key)
+        @speculation.variants.delete(key)
+        @speculation.dirty_keys.delete(key)
+      end
+    end
+    writes.truncate(0, kept)
+    kept = instance_mark
+    index = instance_mark
+    while index < @typed_instances.size
+      instance = @typed_instances[index]
+      index += 1
+      id = instance.definition.object_id
+      next unless stays.includes?(id) || stays.includes?(instance.within)
+      stays.add(id)
+      @typed_instances[kept] = instance
+      kept += 1
+    end
+    @typed_instances.truncate(0, kept)
+    nil
+  end
+
+  # The frame being typed leaves a type to the passes of the outermost frame its body read. When that one has begun none, it and
+  # the frames between take what they meet as speculative from here on.
+  private def leave_settling : Nil
+    @speculation.unsettled = true
+    frame = @speculation.recursive_frames[@speculation.lean]
+    return nil if frame.cyclic
+    frame.held = frame.held + 1
+    @speculation.depth = @speculation.depth + 1
+    nil
+  end
+
+  # A body of the ring was typed in a pass over it: the member's type grows by what it returned, or stands in the last pass.
+  private def settle_ring_member(key : String, found : Type?) : Nil
+    member = @speculation.ring[key]
+    held = member.type
+    @speculation.lean = member.lean if member.lean < @speculation.lean
+    if @speculation.ring_final
+      same = found && held && found.as(Type).full_name == held.as(Type).full_name
+      @speculation.unsettled = true unless same || @speculation.met
+      return nil
+    end
+    return nil if found.nil?
+    grown = held ? merge_flow(held, found) : found
+    return nil if held && held.as(Type).full_name == grown.full_name
+    if held && (growth = @speculation.growth)
+      growth.note(key, held, grown)
+    end
+    member.type = grown
+    @speculation.unsettled = true
+    nil
+  end
+
+  # The frame at *place* ends. What read its type read it as it stands now, when the frame read none of a frame around it;
+  # else it reads that one's through this.
+  private def close_recursive_frame(frame : RecursiveFrame, place : Int32, cache_mark : Int32, ring_mark : Int32, outer_unsettled : Bool) : Nil
+    lean = @speculation.lean < place ? @speculation.lean : SpeculationLedger::SETTLED
+    @speculation.lean = lean
+    if frame.reached
+      writes = @speculation.recursive_cache_writes
+      index = cache_mark
+      while index < writes.size
+        if instance = @def_instances[writes[index]]?
+          instance.lean = lean if instance.lean != SpeculationLedger::SETTLED && (instance.lean > lean || lean == SpeculationLedger::SETTLED)
+        end
+        index += 1
+      end
+      keys = @speculation.ring_keys
+      index = ring_mark
+      while index < keys.size
+        member = @speculation.ring[keys[index]]
+        member.lean = lean if member.lean > lean
+        @speculation.ring.delete(keys[index]) if lean == SpeculationLedger::SETTLED
+        index += 1
+      end
+      keys.truncate(0, ring_mark) if lean == SpeculationLedger::SETTLED
+    end
+    @speculation.unsettled = outer_unsettled || (@speculation.unsettled && lean != SpeculationLedger::SETTLED)
+    nil
+  end
+
+  # A call takes the failed *instance*. In the pass that typed it nothing more is told; after a pass thrown away, *node*'s
+  # call is told what typing it again would.
+  def tell_failure(key : String, instance : DefInstance, node : ASTNode) : Nil
+    said = instance.failed.as(Refusal)
+    if instance.untold
+      instance.untold = false
+      again = Refusal.new(said.reason, said.file, said.line, said.column, said.def_name, node)
+      again.source = said.origin
+      again.call_frame = calls_from(said, instance, node)
+      again.probe = said.probe
+      again.unsure = said.unsure || unsure_now?
+      again.before_missing = !@program.probe_missing?
+      instance.failed = again
+      restore_refusal(again)
+      entries = @speculation.entries
+      entries << SpeculativeEntry.new(key, instance.alone.as(TypedInstance), entries.size + 1, true)
+      @speculation.dirty_keys[key] = true
+      said = again
+      # With no pass to settle around the call it is told here.
+      raise_refusal(again) if @speculation.depth == 0 && (!@total || probe_live?)
+    else
+      @speculation.taint = @speculation.taint + 1
+    end
+    @speculation.met = said if @speculation.met.nil?
     nil
   end
 
@@ -7647,7 +7911,9 @@ pub class MainVisitor < TypeNodeHost
     kept_unfalsy = false
     held_blocks = hold_blocks
     yields_mark = (nodes = @current_yield_nodes) ? nodes.size : 0
-    while pass < 32
+    growth = NestGrowth.new
+    endless : String? = nil
+    while pass < 32 && endless.nil?
       pass = pass + 1
       @kept_unfalsy = false
       refusal_mark = @refusals.size
@@ -7751,6 +8017,7 @@ pub class MainVisitor < TypeNodeHost
           end
           @speculation.entries.each { |entry| @speculation.dirty_keys.delete(entry.key) }
           @speculation.entries.truncate(0, 0)
+          forget_untold
         end
         break
       end
@@ -7767,6 +8034,11 @@ pub class MainVisitor < TypeNodeHost
         exits.truncate(0, exits_mark) if exits.size > exits_mark
       end
       truncate_returns(returns_mark)
+      pass_start_vars.each do |name, start_t|
+        now = next_vars[name]
+        growth.note(name, start_t, now) unless now.object_id == start_t.object_id
+      end
+      endless = growth.endless
       @vars = next_vars
       @untyped_locals = before_cond_untyped.dup
     end
@@ -7784,7 +8056,7 @@ pub class MainVisitor < TypeNodeHost
       drop_dead_refusals(loop_dead_mark)
       @vars = before_cond_vars_copy
       @untyped_locals = before_cond_untyped
-      return refuse(node, "the types of this loop's variables did not settle after 32 passes")
+      return refuse(node, endless || "the types of this loop's variables did not settle after 32 passes")
     end
     if loop_outer_dead == 0
       keep_first_dead_refusals(loop_dead_mark)
@@ -8556,7 +8828,9 @@ pub class MainVisitor < TypeNodeHost
     # pass adds a member to some entry's union, so the passes are bounded.
     passes = 0
     entry_now = block_entry
-    while revisit && (ctx = callee_context_vars) && passes < ctx.size * 4 + 4
+    growth = NestGrowth.new
+    endless : String? = nil
+    while revisit && (ctx = callee_context_vars) && passes < ctx.size * 4 + 4 && endless.nil?
       passes += 1
       ctx.each do |name, before|
         base = passes <= SHRINKING_PASSES ? before : entry_now[name]? || before
@@ -8575,6 +8849,11 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       unpacked.each { |name| blk_vars.delete(name) }
+      blk_vars.each do |name, now|
+        was = entry_now[name]?
+        growth.note(name, was, now) unless was.nil? || now.object_id == was.object_id
+      end
+      endless = growth.endless
       entry_now = blk_vars.dup
       @vars = blk_vars
       @untyped_locals = entry_untyped_locals.dup
@@ -8691,6 +8970,11 @@ pub class MainVisitor < TypeNodeHost
     @vars = old_vars
     @scope = old_scope
     @with_scope = old_with_scope
+
+    if revisit
+      # What the last pass typed read narrower types than the block leaves.
+      return refuse(node, endless || "the types of the variables this yield's block writes did not settle after #{passes} passes")
+    end
 
     if bt = blk_type
       if cd = @current_def
@@ -9293,6 +9577,22 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Whether an instance of a generic made later is a subclass or an includer of *type*, so that a call on it may find then what
+  # it does not now.
+  private def may_grow?(type : Type) : Bool
+    return false if CallMemo.steady_receiver?(type)
+    return type.as(UnionType).union_types.any? { |member| may_grow?(member) } if type.is_a?(UnionType)
+    held = type.is_a?(MetaclassType) ? type.as(MetaclassType).instance_type : type.is_a?(VirtualMetaclassType) ? type.as(VirtualMetaclassType).instance_type : type
+    held = held.as(VirtualType).base_type if held.is_a?(VirtualType)
+    return true unless held.is_a?(NonGenericClassType)
+    known = @growing_types[held.object_id]?
+    return known unless known.nil?
+    @growing_types[held.object_id] = TypeQueries.all_subclasses(held).any? { |sub| sub.is_a?(GenericClassType) }
+  end
+
+  # What may_grow? found of the classes, whose subclasses are all declared before a body is typed.
+  @growing_types : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
+
   def lookup_call_arms(lookup_in : Type, owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, infer_class_vars : Bool = false, scope_fallback : Bool = true, autocast : Bool = true) : Matches
     asked = @asked_types
     asked.clear
@@ -9301,6 +9601,7 @@ pub class MainVisitor < TypeNodeHost
       return Matches.new([] of Match, false, "argument has no analysed type (`#{arg}` of the call `#{name}` at #{call_node.location})") if found.nil?
       asked << found.as(Type)
     end
+    @speculation.grows = true if @speculation.depth > 0 && !@speculation.grows && (may_grow?(lookup_in) || asked.any? { |type| may_grow?(type) })
     indexer = CallRecalculation.check_tuple_indexer(lookup_in, name, args, type_node_system(@program), @current_type)
     # A pass over the literals (@literal_pass) notes every def that would cast one, exact match or not.
     unless indexer.nil? && call_node.named_args.nil? && @self_restrictions.empty? && !@literal_pass
@@ -10599,9 +10900,11 @@ pub class MainVisitor < TypeNodeHost
   # *slot* is the key's place in the instance table where the caller knows it, else -1.
   def cached_instance(key : String?, node : ASTNode, slot : Int32 = -1) : DefInstance?
     if k = key
+      told = false
       if collect = @probe_collect
         if collect.live && @dead_depth == 0 && !collect.told_instance?(k)
           if said = collect.failed[k]?
+            told = true
             around = calls_from(said, @def_instances[k]?, node)
             # Told now, by this probe: hosted, which types the instance here for the first time, tells it inside these calls.
             said.origin.call_frame = around if collect.first?
@@ -10614,16 +10917,26 @@ pub class MainVisitor < TypeNodeHost
               again.call_frame = around
               @refusals << again
               @speculation.taint = @speculation.taint + 1
+              @speculation.met = again if @speculation.met.nil?
             end
           end
         end
       end
       if latest = (slot < 0 ? @def_instances[k]? : @def_instances.at(slot))
+        if latest.untold && !told && latest.clock >= 0 && latest.clock != @program.type_clock
+          # A generic instance made since may have what the call found missing.
+          @def_instances.delete(k)
+          return nil
+        end
         LateInstances.take_noted if latest.late_noted
         instance : DefInstance = latest
         answer : Type? = nil
-        @speculation.recursive_frames.each do |frame|
+        active = false
+        @speculation.recursive_frames.each_with_index do |frame, place|
           if frame.key == k
+            active = true
+            frame.reached = true
+            @speculation.lean = place if place < @speculation.lean
             if frame.definition.return_type.nil?
               unless frame.cyclic
                 frame.cyclic = true
@@ -10644,7 +10957,18 @@ pub class MainVisitor < TypeNodeHost
             @speculation.stale_hits = @speculation.stale_hits + 1
           end
         end
-        if !@speculation.dirty_keys.empty? && @speculation.dirty_keys[k]?
+        unless active
+          @speculation.lean = instance.lean if instance.lean < @speculation.lean
+          @speculation.grows = true if instance.clock >= 0
+          @speculation.unsure = true if instance.unsure
+        end
+        if !active && (said = instance.failed)
+          if told
+            @speculation.met = said if @speculation.met.nil?
+          else
+            tell_failure(k, instance, node)
+          end
+        elsif !@speculation.dirty_keys.empty? && @speculation.dirty_keys[k]?
           @speculation.taint = @speculation.taint + 1
         end
         if flow = instance.block_flow
@@ -11068,31 +11392,74 @@ pub class MainVisitor < TypeNodeHost
     @own_settle_depth = 0
     refusals_before = @refusals.size
     late_notes = LateInstances.notes
+    outer_met = @speculation.met
+    outer_lean = @speculation.lean
+    outer_grows = @speculation.grows
+    @speculation.met = nil
+    @speculation.lean = SpeculationLedger::SETTLED
+    @speculation.grows = false
+    outer_unsure = @speculation.unsure
+    unsure_around = @speculation.unsure_around
+    @speculation.unsure = false
+    @speculation.unsure_around = unsure_around || outer_unsure
     live_probe : ProbeCollect? = nil
     if collect = @probe_collect
       live_probe = collect if collect.live
     end
+    @own_typed = nil
+    declared_mark = @declared_log.size
     result = type_method_body_in_file(target_def, body_receiver, args, block, site, cache_key, old_current_type, call_node, retyping)
+    own_typed = @own_typed
+    # The body's own lists judged its declarations: one a refusal left unsettled is no fault of the lists around the call.
+    @declared_log.truncate(0, declared_mark)
     @own_settle_depth = own_settle
     if (k = cache_key) && LateInstances.notes > late_notes && (made = @def_instances[k]?)
       made.late_noted = true
     end
-    if (collect = live_probe) && @refusals.size > refusals_before && (k = cache_key) && @dead_depth == 0
-      if @speculation.depth == 0
-        collect.fail(k, @refusals[refusals_before])
-      else
-        collect.pend(k, refusals_before, @refusals[refusals_before])
+    met = @speculation.met
+    lean = @speculation.lean
+    grows = @speculation.grows
+    @speculation.met = outer_met if outer_met
+    @speculation.lean = outer_lean if outer_lean < lean
+    @speculation.grows = grows || outer_grows
+    # A block's writes and a type found from the body come out of it; of a body with neither, what it declares.
+    unsure = @speculation.unsure && !(block.nil? && result && target_def.return_type && (result == @program.nil_type || (result.is_a?(NonGenericClassType) && result.as(NonGenericClassType).struct?)))
+    @speculation.unsure = unsure || outer_unsure
+    @speculation.unsure_around = unsure_around
+    if (collect = live_probe) && (k = cache_key) && @dead_depth == 0
+      if @refusals.size > refusals_before
+        if @speculation.depth == 0
+          collect.fail(k, @refusals[refusals_before])
+        else
+          collect.pend(k, refusals_before, @refusals[refusals_before])
+        end
+      elsif met
+        # What it met was told before it, by the call that typed the failed instance it takes.
+        if @speculation.depth == 0
+          collect.fail(k, met)
+        elsif place = @refusals.rindex { |refusal| refusal.object_id == met.object_id }
+          collect.pend(k, place, met)
+        end
       end
     end
     # An instance typed without a block wrote only to its own body: a pass of visit(Expressions) thrown away keeps the
     # instance (it is keyed by its argument types), so the pass must not take those writes back.
     @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark
-    # A failed inference must not leave the recursive seed in the cache.
-    if result.nil? && target_def.return_type.nil?
-      if abandoned = cache_key
-        @def_instances.delete(abandoned)
-        @speculation.variants.delete(abandoned)
-        @speculation.dirty_keys.delete(abandoned)
+    if made_key = cache_key
+      # A failed inference must not leave the recursive seed in the cache. One that met a refusal leaves that it failed:
+      # each call of it would type it again, and each of those the failed defs below it.
+      if result.nil? && target_def.return_type.nil?
+        @def_instances.delete(made_key)
+        @speculation.variants.delete(made_key)
+        @speculation.dirty_keys.delete(made_key)
+        @def_instances[made_key] = DefInstance.new(target_def, nil) if met && block.nil? && own_typed
+      end
+      if made = @def_instances[made_key]?
+        made.failed = met
+        made.lean = lean
+        made.clock = grows ? @program.type_clock : -1
+        made.unsure = unsure
+        made.alone = own_typed if block.nil?
       end
     end
     if k = cache_key
@@ -11288,7 +11655,10 @@ pub class MainVisitor < TypeNodeHost
   def lookup_def_return(node : ASTNode, owner : Type?, definition : Def) : Type
     saved_def = @current_def
     @current_def = definition
+    saved_names = @program.signature_free_vars
+    @program.signature_free_vars = @refusals.empty? ? nil : definition.free_vars
     result = lookup_under(node, owner)
+    @program.signature_free_vars = saved_names
     @current_def = saved_def
     result
   end
@@ -12054,6 +12424,7 @@ pub class MainVisitor < TypeNodeHost
     enter_frame(CallFrame.new(old_call_frame, call_node || site || target_def, target_def, args))
     @typing_stack << key
     @typing_keys[key] = (@typing_keys[key]? || 0) + 1
+    own_typed : TypedInstance? = nil
     if params_typed
       self_t : Type? = nil
       unless rec_type.is_a?(SemanticProgram)
@@ -12062,11 +12433,13 @@ pub class MainVisitor < TypeNodeHost
       # A clone typed again in place (reusable_clone) keeps its TypedInstance and its place among them.
       typed_instance = block ? @speculation.block_records[target_def]? : nil
       if typed_instance.nil?
-        made = TypedInstance.new(target_def, self_t, inst_args, block.nil? || !target_def.block_arg.nil?)
+        within = @speculation.recursive_frames.empty? ? 0_u64 : @speculation.recursive_frames.last.definition.object_id
+        made = TypedInstance.new(target_def, self_t, inst_args, block.nil? || !target_def.block_arg.nil?, within)
         @typed_instances << made unless retyping
         @speculation.block_records[target_def] = made if block && cache_key && @settle_depth > 0 && !retyping
         typed_instance = made
       end
+      own_typed = typed_instance
       # Hosted Call#instantiate registers the typed def before visiting its body
       # (semantic/call.cr 628-630, body at 714). A recursive call must target this
       # object, whose parameters already carry their instantiated types, not a fresh clone.
@@ -12087,6 +12460,19 @@ pub class MainVisitor < TypeNodeHost
     target_def.body = body.as(ASTNode)
     recursive_frame = RecursiveFrame.new(cache_key, target_def, key, @refusals.size)
     recursive_frame.returns = @return_types
+    frame_place = @speculation.recursive_frames.size
+    ring_mark = @speculation.ring_keys.size
+    outer_unsettled = @speculation.unsettled
+    @speculation.unsettled = false
+    in_ring = false
+    if (k = cache_key) && (member = @speculation.ring[k]?)
+      # The body is typed once, its calls reading what the ring holds.
+      in_ring = true
+      recursive_frame.cyclic = true
+      recursive_frame.estimating = true
+      recursive_frame.estimate = member.type
+      remember_def_instance(cache_key, target_def, member.type)
+    end
     @speculation.recursive_frames << recursive_frame
     context_at_start = if ctx = @current_block_context_vars
                          ctx.dup
@@ -12110,10 +12496,17 @@ pub class MainVisitor < TypeNodeHost
     @literal_enclosing = saved_literal_enclosing
     @fun_literal_context = saved_fun_literal_context
     passes = 0
+    growth = NestGrowth.new
+    given = Hash(String, Type).new
     while refusals_before = (hinted ? end_hinted(block, recursive_frame, start) : take_widened(block))
       hinted = false
       break if refusals_before > start.refusal_mark
       passes += 1
+      endless = block ? note_block_growth(block, given, growth) : nil
+      if endless && passes > ((nodes = @current_yield_nodes) ? nodes.size : 0)
+        refuse(call_node || site || target_def, endless)
+        break
+      end
       if passes > 32
         refuse(call_node || site || target_def, "the types of what the block of '#{target_def.name}' answers did not settle after 32 passes")
         break
@@ -12140,20 +12533,45 @@ pub class MainVisitor < TypeNodeHost
     # undeclared cycle does.
     declared_contract : Type? = nil
     contract_retype = false
-    if !recursive_frame.answers.empty? && !recursive_frame.cyclic
+    # Whether a frame around this one types it again.
+    leans = @speculation.lean < frame_place && !@speculation.ring_final && block.nil? && !cache_key.nil?
+    if in_ring
+      settle_ring_member(cache_key.as(String), body_type)
+      body_type = @speculation.ring[cache_key.as(String)].type unless @speculation.ring_final
+      recursive_frame.cyclic = false
+    elsif leans && recursive_frame.cyclic
+      leave_settling
+      @speculation.depth = @speculation.depth - 1
+      @speculation.ring[cache_key.as(String)] = RingMember.new(body_type, @speculation.lean)
+      @speculation.ring_keys << cache_key.as(String)
+      recursive_frame.cyclic = false
+    elsif leans && !recursive_frame.answers.empty?
+      if rt = target_def.return_type
+        settled_as = return_contract(rt, rec_type, target_def)
+        if first = body_type
+          settled_as = return_fits?(first, settled_as) ? retained_return(first, settled_as) : nil
+        end
+        if final = settled_as
+          # What it met stands, as in hosted, which types a declared def once: its calls had a type to read. But a def without one
+          # that left itself to this frame is as unsettled in the frame around it.
+          @speculation.unsettled = true if recursive_frame.answers.any? { |read| read.full_name != final.full_name }
+          leave_settling if recursive_frame.held > 0
+        end
+      end
+    elsif (!recursive_frame.answers.empty? || @speculation.unsettled) && !recursive_frame.cyclic
       if rt = target_def.return_type
         contract = return_contract(rt, rec_type, target_def)
         if first = body_type
           if return_fits?(first, contract)
             answered = retained_return(first, contract)
-            if recursive_frame.answers.any? { |read| read.full_name != answered.full_name }
+            if @speculation.unsettled || recursive_frame.answers.any? { |read| read.full_name != answered.full_name }
               declared_contract = contract
               body_type = answered
               recursive_frame.cyclic = true
               @speculation.depth = @speculation.depth + 1
             end
           end
-        elsif recursive_frame.answers.any? { |read| read.full_name != contract.full_name }
+        elsif @speculation.unsettled || recursive_frame.answers.any? { |read| read.full_name != contract.full_name }
           # A body the port cannot type (an untyped `return` value, which hosted's bindings skip) leaves the
           # def its declared type below, so a call that read the values returned so far would name another
           # instance: the body is typed once more with every recursive call reading the declared type.
@@ -12161,22 +12579,34 @@ pub class MainVisitor < TypeNodeHost
           body_type = contract
           recursive_frame.cyclic = true
           contract_retype = true
+          @speculation.depth = @speculation.depth + 1 if @speculation.unsettled
         end
       end
+    end
+    if recursive_frame.held > 0
+      # What was left to it is left to the frame around it, or settles in the passes that start here.
+      @speculation.depth = @speculation.depth - recursive_frame.held
+      recursive_frame.held = 0
     end
     if recursive_frame.cyclic
       # Hosted call.cr installs the instance before visiting its body, and
       # bindings.cr propagates the inferred type to dependent calls. Revisit
       # against growing estimates rather than retaining the seed's bindings.
       estimate = body_type
-      settled = contract_retype
-      commit_pass = contract_retype
+      settled = contract_retype && !@speculation.unsettled
+      commit_pass = settled
       passes = 0
       committed = false
       recursive_frame.estimating = true
-      while passes < 10
+      outer_final = @speculation.ring_final
+      outer_growth = @speculation.growth
+      growth = NestGrowth.new
+      @speculation.growth = growth
+      # Each pass but the last two makes some type of the ring larger.
+      while passes < 10 * (1 + @speculation.ring_keys.size - ring_mark)
         passes += 1
         restart_body(body.as(ASTNode), target_def, block, recursive_frame, start)
+        @speculation.ring_final = commit_pass
         assumed = estimate || @program.no_return_type
         remember_def_instance(cache_key, target_def, commit_pass ? assumed : estimate)
         recursive_frame.estimate = commit_pass ? assumed : estimate
@@ -12201,14 +12631,16 @@ pub class MainVisitor < TypeNodeHost
         if commit_pass
           committed = true
           body_type = next_type
-          unless contract_retype || (next_type && next_type.full_name == assumed.full_name)
+          unless contract_retype || (next_type && next_type.full_name == assumed.full_name && !@speculation.unsettled)
             recursive_error = "recursive return type of '#{target_def.name}' changed in the final pass"
           end
           break
         end
         merged = if old = estimate
                    if current = next_type
-                     merge_flow(old, current)
+                     wider = merge_flow(old, current)
+                     growth.note("", old, wider)
+                     wider
                    else
                      old
                    end
@@ -12217,21 +12649,27 @@ pub class MainVisitor < TypeNodeHost
                  end
         if widened
           estimate = merged
-        elsif (estimate.nil? && merged.nil?) || (estimate && merged && estimate.as(Type).full_name == merged.as(Type).full_name)
+        elsif !@speculation.unsettled && ((estimate.nil? && merged.nil?) || (estimate && merged && estimate.as(Type).full_name == merged.as(Type).full_name))
           estimate = merged
           settled = true
           commit_pass = true
           @speculation.depth = @speculation.depth - 1
         else
           estimate = merged
+          recursive_error = growth.endless
+          break if recursive_error
         end
       end
       unless committed
         @speculation.depth = @speculation.depth - 1 unless settled
-        recursive_error = "recursive return type of '#{target_def.name}' did not settle"
+        recursive_error ||= "recursive return type of '#{target_def.name}' did not settle"
       end
+      @speculation.growth = outer_growth
+      @speculation.ring_final = outer_final
     end
     @speculation.recursive_frames.pop
+    @own_typed = own_typed
+    close_recursive_frame(recursive_frame, frame_place, start.cache_mark, ring_mark, outer_unsettled)
     if @speculation.recursive_frames.empty?
       @speculation.recursive_cache_writes.truncate(0, 0)
       @speculation.recursive_seeds.clear
@@ -12439,16 +12877,9 @@ pub class MainVisitor < TypeNodeHost
   # the block it yields to keep their types.
   def restart_body(body : ASTNode, target_def : Def, block : Block?, frame : RecursiveFrame, start : BodyStart) : Nil
     body.accept(RecursiveClear.new(self))
-    writes = @speculation.recursive_cache_writes
-    index = start.cache_mark
-    while index < writes.size
-      @def_instances.delete(writes[index])
-      @speculation.variants.delete(writes[index])
-      @speculation.dirty_keys.delete(writes[index])
-      index += 1
-    end
-    writes.truncate(0, start.cache_mark)
-    @typed_instances.truncate(0, start.instance_mark)
+    discard_recursive_pass(start.cache_mark, start.instance_mark)
+    @speculation.lean = SpeculationLedger::SETTLED
+    @speculation.unsettled = false
     @speculation.entries.truncate(0, start.entry_mark)
     truncate_refusals(start.refusal_mark)
     @vars = start.vars.dup
@@ -12516,6 +12947,17 @@ pub class MainVisitor < TypeNodeHost
     before = owner.given[index]
     owner.given[index] = before ? @program.type_merge(before, given) : given
     @program.type_merge(hint[index], merged)
+  end
+
+  # Tells *growth* what a pass over a def's body left the parameters of its *block*, which were *given* before. The answer is
+  # NestGrowth#endless.
+  def note_block_growth(block : Block, given : Hash(String, Type), growth : NestGrowth) : String?
+    block.args.each do |arg|
+      next unless type = type_of?(arg)
+      growth.note(arg.name, given[arg.name]? || type, type)
+      given[arg.name] = type
+    end
+    growth.endless
   end
 
   # Nil when the pass that started with an earlier one's types is the one to keep; else its types are taken back, and how many
@@ -15782,10 +16224,7 @@ pub class MainVisitor < TypeNodeHost
     @current_type = old_type
     @program.current_imports = old_imports
     @program.current_import_defs = old_defs
-    match = attempt.match
-    return nil if match.nil?
-    return match if match.owner == scope
-    Match.new(match.definition, match.arg_types, scope, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
+    attempt.match
   end
 
   # The ancestors `super` searches, nearest first. A generic class instance among them (`class K < P(Int32)`) is

@@ -341,10 +341,6 @@ prove_mutation "a class writes its parent's type parameter" "$SEMANTIC/top_level
   '      refuse_parent_parameter(node, base, owner)' \
   '      nil' \
   -- told_only parent_parameter parent_parameter_include parent_parameter_super || status=1
-prove_mutation "a type that takes no arguments is given some" "$SEMANTIC/top_level.iyi" \
-  '        if message = not_generic_error?(node, current_type)' \
-  '        if false && (message = not_generic_error?(node, current_type))' \
-  -- told_only plain_type_arguments plain_type_arguments plain_type_result || status=1
 prove_mutation "a block's output is told as the type it is" "$SEMANTIC/main_visitor.iyi" \
   '    output.is_a?(Path) || output.is_a?(Self) ? @program.remove_alias(type).to_s : output.to_s' \
   '    type.to_s' \

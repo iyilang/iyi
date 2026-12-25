@@ -6442,15 +6442,11 @@ mutate_compiler_source "a default's restriction binds no free variable for the b
   '      bound.each { |name, type| recorded[name] = type if false }' \
   -- check_port_fn free_metaclass_named_port
 # A free variable under `.class` binds from a named argument.
-# The matcher restricts a named argument by the written type, which reads the binding itself: the check switches that rule off.
 mutate_compiler_source "a metaclass restriction with a bound variable is looked up without the binding" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)' \
   '      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)' \
-  -- mutation_with_line "$REPO/src/compiler/semantic/match.iyi" \
-  '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
-  '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
-  check_port_fn free_metaclass_named_port
+  -- check_port_fn free_metaclass_named_port
 # The requirements of an iyi.mod: a package reads only its own checkout and the standard library; a short name is the package's
 # own inside it; MVS takes the highest minimum; a module lives under its package's name; the tree hash is the whole file list; a
 # replaced module builds from its directory; an import resolves in the package it is written in; a file reaches the names it

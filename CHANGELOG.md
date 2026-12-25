@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- **The self-hosted AArch64 back end selects rotates.** A pair of opposite
+  shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
+  fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).
+- **The self-hosted AArch64 back end divides a signed value by a positive
+  constant with a signed reciprocal.** It took the magnitude, divided it and
+  put the sign back. A loop of signed divisions runs 40% fewer instructions
+  and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`)
+  (#434, @jwaldrip).
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`
@@ -3070,6 +3081,40 @@
   needs `@[Unsafe]` was refused at the parameter, a generic made over a
   `Pointer` was not refused, and `UInt64x2.new(1_u64)` counted arguments
   where hosted finds no method.
+
+- **A wrong program ends in its errors in the self-hosted compiler.** One
+  with a mistake in a visitor class ran for minutes and past 9 GB: defs that
+  call one another without a declared type were typed twice as often for each
+  def of the ring, a def that failed was typed again by every loop on the way
+  to it, and a program with a closed over variable was compiled again from
+  its source for an error that had nothing to do with it.
+
+- **A type that grows without end is refused in the self-hosted
+  compiler.** `a = [a]` in a loop, a hash that holds itself in a block, a
+  proc that wraps the variable it closes over, and defs that return one
+  another's values in arrays or tuples are "too nested", as they are in the
+  hosted compiler. They ran out of memory or time, and a block that did not
+  settle was compiled with the types of its last pass.
+
+- **A mistake in a block is told where it is in the self-hosted compiler
+  when the block was to give a `forall` variable its type.** In a loop the
+  error was "undefined constant R", at the method in the library.
+
+- **The self-hosted compiler's memory does not depend on how busy the
+  machine is.** The compiler's own source took 5.4 to 5.7 GB without
+  `--release`, and up to 8.8 when a collection fell into the lowering; it
+  takes 4.3 to 4.5. An iyi-web program built with `--release` took 0.82 to
+  1.25 GB and takes 0.79.
+
+- **The self-hosted compiler says when a method does not implement an
+  abstract def for a generic or a tuple parameter.** `def pick(client :
+  Array(Int32))` where the abstract def takes a `String` was "not ported:
+  whether ... implements", and so was a parameter type with a typing error in
+  its name and one that takes any instance of a generic, which is right.
+
+- **The self-hosted compiler refuses a type that takes no arguments and is
+  written with some.** `getter title : String(UInt8)` was read as `String`,
+  and so was an instance or class variable, a local and a return type.
 
 - **A derive macro in the self-hosted compiler can ask for the defs it
   wrote itself.** `{% unless @type.methods.any? { |m| m.name == "link" }
@@ -33735,7 +33780,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,742-line library and nothing else. Every other
+  written against iyi's own 37,745-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

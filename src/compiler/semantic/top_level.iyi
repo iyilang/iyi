@@ -9516,14 +9516,7 @@ pub class TopLevelVisitor < Visitor
     if created_new_type && (inherited_from = superclass)
       inherited_nodes = run_inherited_hooks(inherited_from, node, type)
     end
-    # A body that is one inline `{% if %}`, `{% for %}` or `{% begin %}` site is visited, and kept for the
-    # instance-variable pass, in an Expressions that visit(Expressions) rewrites with the site's expansion, as a body
-    # of several statements is: the wrapper visit(MacroIf) makes would lose it, and that pass would read the
-    # unexpanded site. The node's own body stays the site, as the later passes and the typed dump have it.
-    body = node.body
-    if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
-      body = Expressions.new([body] of ASTNode)
-    end
+    body = visited_type_body(node.body)
     entry = TypeBody.new(type, body, @program.current_imports)
     @program.type_bodies << entry
     @derive_owners << node
@@ -9536,6 +9529,16 @@ pub class TopLevelVisitor < Visitor
     attach_hook_nodes(node, body, entry, inherited_nodes, hook_nodes.take_from(mark))
     @current_type = old_type
     false
+  end
+
+  # The body of a class or module as it is visited and kept for the instance-variable pass. A body that is one inline
+  # `{% if %}`, `{% for %}` or `{% begin %}` site goes into an Expressions that visit(Expressions) rewrites with the
+  # site's expansion, as a body of several statements is: the wrapper visit(MacroIf) makes would lose it, and that
+  # pass would read the unexpanded site. The node's own body stays the site, as the later passes and the typed dump
+  # have it.
+  def visited_type_body(body : ASTNode) : ASTNode
+    return body unless body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
+    Expressions.new([body] of ASTNode)
   end
 
   # The annotation type a written annotation names, nil when the path names none the declarations know.
@@ -9802,14 +9805,7 @@ pub class TopLevelVisitor < Visitor
     @program.declared_scopes[node.name] = type
     old_type = @current_type
     @current_type = type
-    # A body that is one inline `{% if %}`, `{% for %}` or `{% begin %}` site is visited, and kept for the
-    # instance-variable pass, in an Expressions that visit(Expressions) rewrites with the site's expansion, as a body
-    # of several statements is: the wrapper visit(MacroIf) makes would lose it, and that pass would read the
-    # unexpanded site. The node's own body stays the site, as the later passes and the typed dump have it.
-    body = node.body
-    if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
-      body = Expressions.new([body] of ASTNode)
-    end
+    body = visited_type_body(node.body)
     entry = TypeBody.new(type, body, @program.current_imports)
     @program.type_bodies << entry
     mark = hook_nodes.size

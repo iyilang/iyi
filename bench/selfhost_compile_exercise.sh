@@ -2211,7 +2211,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped hooked_macro_bodies "$REPO/bench/fixtures/compile_hooked_macro_bodies" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_hooked_macro_bodies.txt")" = "$(printf 'Made\na\nb\n3\n[]\n5\n1\n2')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_hooked_macro_bodies.txt")" = "$(printf 'Made\na\nb\n3\n[]\n5\n1\n2\n3\n4\ny')" ] \
    && hooked_macro_bodies_port; then
   echo "  compile_hooked_macro_bodies: identical stdout ($(tr -d '\r' < "$WORK/out_cr_hooked_macro_bodies.txt" | tr '\n' ' '))"
 else
@@ -6263,6 +6263,11 @@ mutate_compiler_source "a macro called in a generic type knows no parameters" \
   'inside_type: call_in_type, bindings: bindings)' \
   'inside_type: call_in_type)' \
   -- check_port_fn macro_parameters_port
+mutate_compiler_source "the body of a class or module that is one inline macro site loses its expansion" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    Expressions.new([body] of ASTNode)' \
+  '    body' \
+  -- check_port_fn hooked_macro_bodies_port
 mutate_compiler_source "a body that is one macro site loses what a hook writes" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    entry.body = lone_site ? Expressions.new(before + body.as(Expressions).expressions + after) : wrapped' \

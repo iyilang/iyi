@@ -48,6 +48,16 @@ def other(x : Int32 | String | Nil) : Nil
   end
 end
 
+def over_five(n : Int32) : Int32?
+  n > 5 ? n : nil
+end
+
+def neither(x : Int32?) : Nil
+  unless x.nil? || (x = over_five(x))
+    puts "neither #{typeof(x)} #{x.inspect}"
+  end
+end
+
 def kept(x : Array(Int32)?, y : Int32?) : Nil
   if x && x.any? { |i| y = i; i > 1 }
     puts "kept #{typeof(x)} #{x.size} #{typeof(y)} #{y.inspect}"
@@ -74,6 +84,8 @@ swap(B.new, A.new)
 other(1)
 other("s")
 other(nil)
+neither(4)
+neither(6)
 kept([1, 2], nil)
 kept([1, 2], 3)
 itself(4)

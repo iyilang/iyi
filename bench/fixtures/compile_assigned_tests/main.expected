@@ -12,6 +12,7 @@ a
 or (Int32 | String) 1
 or String new
 or String new
+neither Nil nil
 kept Array(Int32) 2 (Int32 | Nil) 2
 gone (Int32 | Nil) nil
 kept Array(Int32) 2 Int32 2

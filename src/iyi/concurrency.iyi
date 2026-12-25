@@ -7354,6 +7354,7 @@ def __iyi_flush_std : Nil
   {% end %}
   STDOUT.flush
   STDERR.flush
+  {% if flag?(:iyi_count_allocs) %} IyiAllocations.finish {% end %}
 end
 
 # The program ends here, with *status* as its exit code. What this task

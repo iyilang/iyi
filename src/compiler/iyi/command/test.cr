@@ -78,6 +78,33 @@ class Iyi::Command
 
   private alias TestResult = {file: String, status: String, seconds: Float64, output: String, seed: UInt64?, run: Int32, cases: Array(TestCase)}
 
+  # Whether the test *file*, or a project module it imports, imports
+  # std/budget, whose counters are built only under -Diyi_count_allocs. A
+  # false yes only counts for nothing and a missed one panics in std/budget,
+  # so it reads import lines rather than parsing.
+  def self.counts_allocations?(file : String) : Bool
+    entry = File.expand_path(file)
+    root = Compiler.entry_root_of(entry, File.read(entry))
+    queue = [entry]
+    seen = Set{entry}
+    while path = queue.pop?
+      File.each_line(path) do |line|
+        line = line.lstrip.lchop("pub ").lstrip
+        next unless line.starts_with?("import ")
+        # No regex: the compiler links no pcre2 (bench/dependency_floor.sh).
+        written = line.lchop("import ").lstrip
+        written = written.each_char.take_while { |char| !char.whitespace? && !char.in?(':', ';', '#') }.join
+        return true if written == "std/budget"
+        target = File.join(root, "#{written}.iyi")
+        target = File.join(File.dirname(entry), "#{written}.iyi") unless File.file?(target)
+        queue << target if File.file?(target) && seen.add?(target)
+      end
+    end
+    false
+  rescue IO::Error
+    false
+  end
+
   private def test
     as_json = false
     timeout = 60.0
@@ -712,6 +739,7 @@ class Iyi::Command
     begin
       arguments = ["build", file, "-o", binary] + build_flags
       arguments << "-Diyi_chaos" if chaos
+      arguments << "-Diyi_count_allocs" if Command.counts_allocations?(file)
       build_status = Process.run(
         Process.executable_path.not_nil!,
         arguments,

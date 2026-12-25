@@ -476,6 +476,7 @@ src/std/benchmark.iyi 65
 src/std/big.iyi 323
 src/std/bit_array.iyi 48
 src/std/bool.iyi 10
+src/std/budget.iyi 10
 src/std/box.iyi 8
 src/std/bzip2.iyi 86
 src/std/capsule.iyi 83

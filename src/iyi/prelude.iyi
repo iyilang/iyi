@@ -1903,6 +1903,39 @@ require "./file"
 # library has it. There are four call sites and all of them are in this file,
 # so the module would buy nothing but a frame on every allocation of a build
 # that is not optimised.
+{% if flag?(:iyi_count_allocs) %}
+  # Every block the allocator hands out, counted for std/budget. Built in only
+  # when asked: without the flag no allocation pays for it.
+  class IyiAllocations
+    @@count = Atomic(UInt64).new(0_u64)
+    @@bytes = Atomic(UInt64).new(0_u64)
+
+    def self.record(size : UInt64) : Nil
+      @@count.add(1_u64)
+      @@bytes.add(size)
+    end
+
+    def self.count : UInt64
+      @@count.get
+    end
+
+    def self.bytes : UInt64
+      @@bytes.get
+    end
+
+    # The totals as the program ends, in the file IYI_ALLOC_REPORT names
+    # (`iyi perf` reads it). The last write wins.
+    def self.finish : Nil
+      count = @@count.get
+      bytes = @@bytes.get
+      path = Program.env("IYI_ALLOC_REPORT")
+      return unless path.is_a?(String)
+      File.open(path, "w") do |io|
+        io.write(count.to_s + " " + bytes.to_s + "\n")
+      end
+    end
+  end
+{% end %}
 {% if flag?(:gc_boehm) %}
   # `pkg_config: "bdw-gc"` is how Crystal's own `gc/boehm.cr` names the
   # library, and it is what lets a homebrew-installed collector link on
@@ -1940,15 +1973,18 @@ require "./file"
   # block libgc handed out; the program's pointer is an interior one, which
   # libgc follows by default.
   fun __iyi_malloc64(size : UInt64) : Void*
+    {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
     LibGC.malloc(size + 8_u64) + 8_i64
   end
 
   fun __iyi_malloc_atomic64(size : UInt64) : Void*
+    {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
     LibGC.malloc_atomic(size + 8_u64) + 8_i64
   end
 
   fun __iyi_realloc64(pointer : Void*, size : UInt64) : Void*
     return __iyi_malloc64(size) if pointer.address == 0
+    {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
     LibGC.realloc(Pointer(Void).new(pointer.address - 8_u64), size + 8_u64) + 8_i64
   end
 {% else %}
@@ -3321,6 +3357,7 @@ require "./file"
       # copies into; atomicity is the `bits`' to say, `alloc_atomic`
       # clearing too.
       @[Effect(:collector)]; def self.take(size : UInt64, clear : Bool, bits : UInt64, type_id : UInt64) : UInt64
+        {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
         table = cache
         # The arithmetic on the way in and out is wrapping, addresses
         # included: a counter on a page cannot overflow, nor can an offset
@@ -10131,6 +10168,7 @@ require "./file"
       @@left : UInt64 = 0_u64
 
       def self.alloc(size : UInt64) : Void*
+        {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
         bytes = size.to_i64
         remainder = bytes % 8
         bytes = bytes + (8 - remainder) if remainder > 0
@@ -10274,16 +10312,19 @@ require "./file"
     # Every mode leaves the object header word under the pointer, for the
     # type id codegen stores in its high half.
     fun __iyi_malloc64(size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       pointer = LibC.malloc(size + 8_u64)
       LibC.memset(pointer, 0, size + 8_u64)
       pointer + 8_i64
     end
 
     fun __iyi_malloc_atomic64(size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       LibC.malloc(size + 8_u64) + 8_i64
     end
 
     fun __iyi_realloc64(pointer : Void*, size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       return __iyi_malloc64(size) if pointer.address == 0
       LibC.realloc(Pointer(Void).new(pointer.address - 8_u64), size + 8_u64) + 8_i64
     end
@@ -10325,14 +10366,17 @@ require "./file"
     # Every mode leaves the object header word under the pointer, for the
     # type id codegen stores in its high half.
     fun __iyi_malloc64(size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       LibC.HeapAlloc(LibC.GetProcessHeap, 0x8_u32, size + 8_u64) + 8_i64
     end
 
     fun __iyi_malloc_atomic64(size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       LibC.HeapAlloc(LibC.GetProcessHeap, 0_u32, size + 8_u64) + 8_i64
     end
 
     fun __iyi_realloc64(pointer : Void*, size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       if pointer.address == 0
         LibC.HeapAlloc(LibC.GetProcessHeap, 0x8_u32, size + 8_u64) + 8_i64
       else
@@ -10549,6 +10593,7 @@ require "./file"
         end
 
         @[Effect(:collector)]; def self.take(size : UInt64, clear : Bool, bits : UInt64, type_id : UInt64) : UInt64
+          {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
           init_if_needed
           size = 8_u64 if size == 0_u64
           remainder = size.to_i64 % 8_i64
@@ -11095,6 +11140,7 @@ require "./file"
         @@left : UInt64 = 0_u64
 
         def self.alloc(size : UInt64) : Void*
+          {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
           bytes = size.to_i64
           remainder = bytes % 8
           bytes = bytes + (8 - remainder) if remainder > 0
@@ -12605,6 +12651,7 @@ end
   def __iyi_flush_std : Nil
     STDOUT.flush
     STDERR.flush
+    {% if flag?(:iyi_count_allocs) %} IyiAllocations.finish {% end %}
   end
 {% end %}
 

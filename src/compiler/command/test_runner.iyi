@@ -4,6 +4,7 @@ import compiler/command/driver::{CommandDriver}
 import compiler/command/endings::{Endings}
 import compiler/command/imports::{SourceImports}
 import compiler/command/receipts::{TestReceipts, TestRecord}
+import compiler/loader::{IyiPath}
 import compiler/macros/runner::{macro_cache_root}
 import compiler/mod/installer::{Installer}
 import compiler/mod/sum::{Sum}
@@ -362,6 +363,7 @@ pub class TestRunner
     File.delete(report)
 
     arguments = ["build", file, "-o", binary] + @options.build_flags
+    arguments << "-Diyi_count_allocs" if TestRunner.counts_allocations?(file)
     arguments << "-Diyi_chaos" if @options.chaos_runs > 0
     building = {"IYI_DISABLE_BUILD_RECORD" => "1"}
     building[TestRecord::VARIABLE] = record if record
@@ -410,6 +412,39 @@ pub class TestRunner
       evidence += sentence + "\n"
     end
     TestVerdict.new(file, "fail", evidence, cases)
+  end
+
+  # test.cr counts_allocations?: whether *file*, or a project module it imports, imports std/budget, whose counters
+  # are built only under -Diyi_count_allocs. A false yes only counts for nothing and a missed one panics in
+  # std/budget, so it reads import lines rather than parsing.
+  def self.counts_allocations?(file : String) : Bool
+    entry = File.expand_path(file)
+    source = File.read?(entry)
+    return false unless source.is_a?(String)
+    root = IyiPath.header_root_of(entry, source) || File.dirname(entry)
+    queue = [entry]
+    seen = [entry]
+    while queue.size > 0
+      text = File.read?(queue.pop)
+      next unless text.is_a?(String)
+      text.each_line do |raw|
+        line = raw.lstrip
+        line = line[4, line.size - 4].lstrip if line.starts_with?("pub ")
+        next unless line.starts_with?("import ")
+        written = line[7, line.size - 7].lstrip
+        ["::", " ", ";", "#"].each do |stop|
+          at = written.index(stop)
+          written = written[0, at] if at
+        end
+        return true if written == "std/budget"
+        target = File.join(root, written + ".iyi")
+        target = File.join(File.dirname(entry), written + ".iyi") unless File.exists?(target)
+        next if !File.exists?(target) || seen.includes?(target)
+        seen << target
+        queue << target
+      end
+    end
+    false
   end
 
   # test.cr:755-770: each record is a line of the verdict and two lengths, then the name and the detail; a record cut

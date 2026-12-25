@@ -8932,6 +8932,20 @@ them, checks each claimed value and error, and checks that every verb, topic
 and std module they name exists. Whether the skill file saves an agent rounds
 is measured in AI_FIRST.md §5; nothing here claims it until that says so.
 
+#### Allocation budgets: **BUILT — `std/budget`, held by `test/std/budget_test.iyi`**
+
+`assert_max_allocs(3) { ... }` fails when a block allocates more than it
+promised, `bytes:` bounds the bytes too, and `count_allocs { ... }` answers
+both numbers. It is a library assertion with no language change: a count
+depends on the inputs, the optimizer tier and escape analysis, so it is a
+fact about one build's run, not about a declaration. The counters are built
+only under `-Diyi_count_allocs`, at the compiler's allocation entries, so no
+other program pays for them; without the flag the calls panic and say how to
+build. `iyi test` adds the flag to a test that imports `std/budget`, directly
+or through a project module. A flagged program writes its totals, `COUNT
+BYTES`, to the file `IYI_ALLOC_REPORT` names as it ends. Allocations of other
+tasks running while the block runs are counted too.
+
 ### III.9 The dependency floor: **MEASURED; the collector decided (B #20): iyi writes its own**
 
 "Zero external dependencies" is two questions that have been asked as one. They

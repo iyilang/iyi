@@ -439,6 +439,10 @@ prove_mutation "Nil has a new" "$SEMANTIC/new.iyi" \
   '"NamedTuple", "Nil", "Bool"' \
   '"NamedTuple", "Bool"' \
   -- told_only nil_new nil_new || status=1
+prove_mutation "a class that hides a library's of its name is not told" "$SEMANTIC/error_report.iyi" \
+  '    return nil unless shadow.as(ModuleType).all_instance_vars.empty?' \
+  '    return nil' \
+  -- told_only shadowing_class shadowing_class || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

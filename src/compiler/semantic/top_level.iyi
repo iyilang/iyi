@@ -6,6 +6,7 @@ import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/location::{Location}
 import compiler/foundation/errors::{raise, refuse_port, ErrorTelling}
+import compiler/foundation/error_text::{KeptNames}
 import compiler/semantic/error_sites::{raise_at, ErrorHint, ErrorSites}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
@@ -5382,6 +5383,49 @@ pub class SemanticProgram < NonGenericModuleType
   # them as its locals, so a name among them is a variable in the expansion and any other name is a call.
   getter top_level_locals : Array(String) = [] of String
 
+  # Hosted keeps a private top-level type in its file's scope, so two files' types of one name are two types. The program
+  # here holds them all: the first under its name and each later one under a name of its own, which no file writes and
+  # KeptNames takes off where a name leaves the compiler. By the written name, the names its types are kept under.
+  getter twin_names : Hash(String, Array(String)) = Hash(String, Array(String)).new
+
+  # The name the top-level type *name*, declared in the file of *location*, is kept under: hosted looks a private one up
+  # in the file's scope and any other in the program's (Program#check_private).
+  def declared_name(name : String, is_private : Bool, location : Location?) : String
+    held = @types[name]?
+    return name if held.nil? || location.nil? || held.locations.nil? || name.includes?(KeptNames::MARK)
+    if known = is_private ? private_twin(name, location) : public_twin(name)
+      return known
+    end
+    kept = @twin_names[name]? || [name]
+    made = "#{name}#{KeptNames::MARK}#{kept.size + 1}#{KeptNames::MARK}"
+    kept << made
+    @twin_names[name] = kept
+    made
+  end
+
+  # The top-level type *name* as the file of *location* reads it (hosted Program#lookup_path_item): its own private one,
+  # then the program's.
+  def type_read_at(name : String, location : Location?) : Type?
+    return lookup_type(name) if @twin_names.empty? || !@twin_names.has_key?(name)
+    own = location ? private_twin(name, location) : nil
+    lookup_type(own || public_twin(name) || name)
+  end
+
+  private def private_twin(name : String, location : Location) : String?
+    (@twin_names[name]? || [name]).each do |key|
+      next unless (type = @types[key]?) && type.private?
+      return key if (places = type.locations) && places.any? { |place| place.filename == location.filename }
+    end
+    nil
+  end
+
+  private def public_twin(name : String) : String?
+    (@twin_names[name]? || [name]).each do |key|
+      return key if (type = @types[key]?) && !type.private?
+    end
+    nil
+  end
+
   # Hosted Program#file_module: the private scope of *filename*, made on first use.
   def file_module(filename : String) : FileModule
     if found = @file_modules[filename]?
@@ -6806,6 +6850,9 @@ pub class SemanticProgram < NonGenericModuleType
     base.is_a?(ModuleType) && base.as(ModuleType).iyi_unit
   end
 
+  # The place of the path whose first name lookup_type_def_path_item looks up.
+  @reading_at : Location? = nil
+
   # Hosted `Type#lookup_path(path)` (path_lookup.cr 36-77) with its defaults, from *base* (the program for a global
   # path): the first name is looked up in the type's own types, its own name, its ancestors, the file's imports and
   # then each namespace around it in turn (a generic's type variable ends the search), every later name in the type
@@ -6815,6 +6862,7 @@ pub class SemanticProgram < NonGenericModuleType
     names = path.names
     curr : Type = start
     file_private : Type? = nil
+    @reading_at = path.location
     i = 0
     while i < names.size
       item = i == 0 ? lookup_reopen_first(curr, names[0]) : lookup_type_def_path_item(curr, names[i], false, false, false)
@@ -6878,6 +6926,7 @@ pub class SemanticProgram < NonGenericModuleType
     imports = declaration_scope_imports?(prefix, base)
     # A global prefix starts at the program, whose imports are the headerless files' (`lookup_global_first`).
     @reopen_imports = headerless_imports if prefix.global
+    @reading_at = prefix.location
     curr : Type = base
     i = 0
     while i < prefix.names.size
@@ -6923,7 +6972,7 @@ pub class SemanticProgram < NonGenericModuleType
     if vars = scope.generic_type_vars
       return nil if vars.includes?(name)
     end
-    if found = scope.lookup_type(name)
+    if found = scope.is_a?(SemanticProgram) ? type_read_at(name, @reading_at) : scope.lookup_type(name)
       return nil if found.private? && !include_private
       return imports ? imported_over_shell(found, name) : found
     end
@@ -7533,7 +7582,7 @@ pub class SemanticProgram < NonGenericModuleType
   # header live in its unit module, which a global path does not reach; a path written in such a file that finds a name
   # here meets the import wall as any other does (import_wall_error?).
   def lookup_global_first(name : String, written : Path) : Type?
-    if found = lookup_type(name)
+    if found = type_read_at(name, nil)
       return found
     end
     if found = lookup_path_item_in_parents(self, name)
@@ -7775,7 +7824,7 @@ pub class SemanticProgram < NonGenericModuleType
     return false if loc.nil? || path.iyi_synthetic || loc.macro_expansion || !loc.filename.ends_with?(".iyi")
     candidate = found
     if path.global || path.names.size > 1
-      first = path.global ? lookup_path_names([path.names[0]], self) : lookup_type_path_any?(Path.new([path.names[0]], false), current_type)
+      first = path.global ? type_read_at(path.names[0], nil) : lookup_type_path_any?(Path.new([path.names[0]], false).at(loc), current_type)
       return false if first.nil?
       candidate = first.as(Type)
     end
@@ -7827,7 +7876,7 @@ pub class SemanticProgram < NonGenericModuleType
     imports_open = true
     while scope
       hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit
-      found = scope.lookup_type(first_name)
+      found = scope.is_a?(SemanticProgram) ? type_read_at(first_name, path.location) : scope.lookup_type(first_name)
       if found
         found = imported_over_shell(found, first_name) if own || (hosts && imports_open)
       elsif own && !scope.is_a?(SemanticProgram) && scope.name == first_name
@@ -7883,7 +7932,7 @@ pub class SemanticProgram < NonGenericModuleType
     i = 1
     while i < path.names.size
       names << path.names[i]
-      item = lookup_type_path_any?(Path.new(names.dup, path.global), current_type)
+      item = lookup_type_path_any?(Path.new(names.dup, path.global).at(path.location), current_type)
       return target if item && item.private?
       i += 1
     end
@@ -9384,11 +9433,20 @@ pub class TopLevelVisitor < Visitor
     named
   end
 
+  # The name the type or constant *path* declares is kept under in *scope* (SemanticProgram#declared_name), which the
+  # declaration's path then holds: the later passes enter the body by it.
+  private def declared_name_in(scope : ModuleType, node : ASTNode, path : Path) : String
+    name = path.names.last
+    return name unless scope.is_a?(SemanticProgram)
+    kept = @program.declared_name(name, node.visibility == Visibility::Private, path.location || node.location)
+    path.names = [kept] unless kept == name
+    kept
+  end
+
   def lookup_type_def(node : ASTNode, path : Path) : Tuple(ModuleType, String, Type?)
     scope = lookup_type_def_scope(node, path)
-    name = path.names.last
-    type = scope.lookup_type(name)
-    {scope, name, type}
+    name = declared_name_in(scope, node, path)
+    {scope, name, scope.lookup_type(name)}
   end
 
   pub def declare_class(node : ClassDef) : Nil
@@ -12635,7 +12693,7 @@ pub class TopLevelVisitor < Visitor
   # declares.
   private def declare_constant(node : ASTNode, path : Path, value : ASTNode, annotations : Array(Annotation), declared_type : ASTNode? = nil) : Nil
     scope = lookup_type_def_scope(node, path)
-    name = path.names.last
+    name = declared_name_in(scope, node, path)
     unsafe_reach_site(annotations, name)
     existing = scope.lookup_type(name)
     if existing

@@ -552,7 +552,7 @@ prove_mutation "a definition probe's call counts as code that runs" "$REPO/src/c
   "    return if @reach_probing && @reach_owner == 0_u64
     @program.note_reach_call(@reach_owner, call)" "    @program.note_reach_call(@reach_owner, call)" -- lowglob_check || status=1
 prove_mutation "a proc literal's body counts as code that runs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "    inner.reach_owner = @reach_owner" "    inner.reach_owner = 0_u64" -- lowglob_check || status=1
+  $'    inner.reach_owner = @reach_owner\n    # Unlike a fun body' $'    inner.reach_owner = 0_u64\n    # Unlike a fun body' -- lowglob_check || status=1
 # A string constant a read typed gets its global at the program's start (hosted initialize_simple_constants walks
 # const_initializers); one nothing reads is never typed and gets none (hosted type_assign(Path) only binds it).
 cat > "$WORK/startup-only.iyi" <<'IYI'

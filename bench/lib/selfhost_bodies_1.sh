@@ -975,14 +975,14 @@ body_prove prove_mutation "a class variable written in a def at the top level is
   '    raise_at target, "can'"'"'t use class variables at the top level" if target.is_a?(ClassVar)' \
   '    nil if target.is_a?(ClassVar)' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a proc literal a narrowed-out block writes still refuses what its body refused" "$MAIN_VISITOR" \
-  "    inner.surface_dead_refusals(0) if @dead_depth > 0" \
-  "    nil" -- dead_refusal_at_expected || status=1
+  $'is the program\'s.\n    inner.surface_dead_refusals(0) if @dead_depth > 0' \
+  $'is the program\'s.\n    nil' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "an untyped typeof leaves its generic untyped, not refused" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   "  return if arg.is_a?(TypeOf)" \
   "  nil" -- dead_untyped_literals_at_expected bodies_dead_while_cond || status=1
 body_prove prove_mutation "a proc literal a narrowed-out branch writes reads its untyped locals as no type" "$MAIN_VISITOR" \
-  "      inner.untyped_locals = @untyped_locals.dup" \
-  "      nil" -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1
+  $'      inner.untyped_locals = @untyped_locals.dup\n    end\n    old_imports' \
+  $'      nil\n    end\n    old_imports' -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1
 body_prove prove_mutation "a narrowed-out branch's proc literal with an untyped body is a NoReturn proc, not refused" "$MAIN_VISITOR" \
   "    body_type = @program.no_return_type if body_type.nil? && (@dead_depth > 0 || inner.leaf_call_below?(body))" \
   "    nil" -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1

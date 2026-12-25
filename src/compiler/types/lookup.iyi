@@ -244,7 +244,7 @@ pub class TypeLookup
       hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit
       # A type of a unit module the file that wrote the path does not reach is no name in scope: the walk goes on outward,
       # and the walled type is the answer only when nothing else is found (hosted path_lookup.cr `iyi_walled_unit?`).
-      found = scope.lookup_type(name)
+      found = scope.is_a?(SemanticProgram) ? program.type_read_at(name, location) : scope.lookup_type(name)
       if found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type))
         walled = found
         found = find_item_beyond_own(scope, name, own)

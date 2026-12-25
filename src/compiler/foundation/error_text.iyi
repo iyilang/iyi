@@ -19,7 +19,8 @@ pub class ErrorTrace
   getter reason : String?
   getter reason_sites : Array(ErrorFrame)
 
-  def initialize(@owner : String, @sites : Array(ErrorFrame), @reason : String? = nil, @reason_sites : Array(ErrorFrame) = [] of ErrorFrame)
+  def initialize(owner : String, @sites : Array(ErrorFrame), @reason : String? = nil, @reason_sites : Array(ErrorFrame) = [] of ErrorFrame)
+    @owner = KeptNames.shown(owner)
   end
 end
 
@@ -35,6 +36,20 @@ pub class ErrorEdit
   end
 end
 
+# The names the program keeps types under where two files have one of the same name (SemanticProgram#declared_name): the
+# written name and a number between two marks, which no file writes.
+pub class KeptNames
+  MARK = "\u{E000}"
+
+  # *text* with such names as their files wrote them.
+  def self.shown(text : String) : String
+    return text unless text.includes?(MARK)
+    String.build do |io|
+      text.split(MARK).each_with_index { |part, i| io << part if i % 2 == 0 }
+    end
+  end
+end
+
 # One frame: a message and the place it is about. A frame with no place (line 0) is written without one.
 pub class ErrorFrame
   getter message : String
@@ -47,7 +62,8 @@ pub class ErrorFrame
   # A syntax error or one with no place in the program, which hosted writes with no word of a trace above it.
   property plain : Bool = false
 
-  def initialize(@message : String, @location : Location?, @size : Int32 = 0)
+  def initialize(message : String, @location : Location?, @size : Int32 = 0)
+    @message = KeptNames.shown(message)
   end
 
   def located? : Bool

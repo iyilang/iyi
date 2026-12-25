@@ -5,7 +5,7 @@ module compiler/semantic/error_report
 
 import std/unicode::{Unicode}
 import compiler/foundation/call_marks::{CallMarks}
-import compiler/foundation/error_text::{ErrorFrame, ErrorTrace}
+import compiler/foundation/error_text::{ErrorFrame, ErrorTrace, KeptNames}
 import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/macros/strings::{MacroStrings}
@@ -17,7 +17,7 @@ import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?}
 import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
@@ -143,10 +143,10 @@ class ConstantHints
   # types around it.
   private def similar_path(path : Path, scope : Type) : String?
     start = path.global ? @program : TypeQueries.instance_type(scope)
-    similar_from(start, path.names, true)
+    similar_from(start, path.names, true, path.location)
   end
 
-  private def similar_from(scope : Type, names : Array(String), outward : Bool) : String?
+  private def similar_from(scope : Type, names : Array(String), outward : Bool, written : Location?) : String?
     type : Type? = scope
     index = 0
     while index < names.size
@@ -154,13 +154,14 @@ class ConstantHints
       break if previous.nil?
       name = names[index]
       type = previous.is_a?(NamedType) ? previous.as(NamedType).types[name]? : nil
+      type = nil if type && index == 0 && private_elsewhere?(type, written)
       break if type && index > 0 && type.private?
       if type.nil?
         near = [] of String
         shown = [] of String
         if previous.is_a?(NamedType)
           previous.as(NamedType).types.each do |type_name, candidate|
-            next if index > 0 && candidate.private?
+            next if index > 0 ? candidate.private? : private_elsewhere?(candidate, written)
             near << Unicode.downcase(type_name)
             shown << type_name
           end
@@ -175,16 +176,22 @@ class ConstantHints
     end
     if scope.is_a?(ModuleType)
       scope.as(ModuleType).parents.each do |parent|
-        if match = similar_from(parent, names, false)
+        if match = similar_from(parent, names, false, written)
           return match
         end
       end
     end
     return nil if !outward || scope.is_a?(SemanticProgram)
     if around = scope.namespace
-      return similar_from(around, names, true)
+      return similar_from(around, names, true, written)
     end
     nil
+  end
+
+  # Whether *type* is another file's private top-level type, which hosted keeps out of the program's names.
+  private def private_elsewhere?(type : Type, written : Location?) : Bool
+    return false unless written && type.private? && type.namespace.is_a?(SemanticProgram)
+    !@program.declared_in_file?(type, TopLevelVisitor.expanded_source(written.filename))
   end
 end
 
@@ -750,11 +757,13 @@ pub class ErrorReport
     type = TypeQueries.instance_type(owner)
     return nil unless type.is_a?(NamedType) && !type.is_a?(SemanticProgram)
     others = [] of Type
-    if other = @program.types[type.name]?
+    # The program's own, not another file's private one.
+    name = KeptNames.shown(type.name)
+    if (other = @program.type_read_at(name, nil)) && !other.private?
       others << other
     end
     @constants.units.each do |unit|
-      if other = unit.types[type.name]?
+      if other = unit.types[name]?
         others << other
       end
     end
@@ -768,8 +777,8 @@ pub class ErrorReport
       shadowed = type
     end
     return nil if shadow.nil? || shadowed.nil?
-    vars = shadow.all_instance_vars?
-    return nil if vars.nil? || !vars.empty?
+    return nil unless shadow.is_a?(NonGenericClassType) || shadow.is_a?(NonGenericModuleType)
+    return nil unless shadow.as(ModuleType).all_instance_vars.empty?
     places = shadow.locations
     return nil if places.nil? || places.empty?
     around = shadowed.namespace

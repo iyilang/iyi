@@ -50,7 +50,7 @@ import compiler/types/types::{VirtualMetaclassType, StaticArrayInstanceType, Num
 import compiler/types/to_restriction::{TypeToRestriction}
 import compiler/types/rendering::{TypeRenderer}
 import compiler/syntax/ast::{Visibility}
-import compiler/types/filters::{TypeFilter, TypeFilterSpec}
+import compiler/types/filters::{FilterTable, TypeFilter, TypeFilterSpec}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/filtering::{TypeFiltering}
 import compiler/types/indirection::{TypeIndirection}
@@ -1203,6 +1203,16 @@ pub class RebindFrame
     (names = @names) ? names.includes?(name) : false
   end
 
+  # Whether the branch surely neither filtered nor rebound *name*: told from its bit alone.
+  def silent?(name : String) : Bool
+    !@all && (@names_bits | @start_bits) & LocalTable.name_bit(name) == 0_u64
+  end
+
+  # Whether the branch neither filtered nor rebound any variable.
+  def quiet? : Bool
+    !@all && @names_bits == 0_u64 && @start_bits == 0_u64
+  end
+
   # Whether the branch left *name* bound as its filter bound it: hosted `then_var.same?(before_then_vars[name]?)`.
   def kept?(name : String, var : Type, cond_var : Type) : Bool
     return false if rebound?(name)
@@ -1218,10 +1228,10 @@ end
 # Port of src/compiler/iyi/semantic/filters.cr: TypeFilters maps each variable
 # name to its positive (then) and negative (else) TypeFilterSpec.
 pub class TypeFilters
-  getter pos : Hash(String, TypeFilterSpec)
-  getter neg : Hash(String, TypeFilterSpec)
+  getter pos : FilterTable
+  getter neg : FilterTable
 
-  def initialize(@pos : Hash(String, TypeFilterSpec) = Hash(String, TypeFilterSpec).new, @neg : Hash(String, TypeFilterSpec) = Hash(String, TypeFilterSpec).new)
+  def initialize(@pos : FilterTable = FilterTable.new, @neg : FilterTable = FilterTable.new)
   end
 
   def self.single(name : String, spec : TypeFilterSpec) : TypeFilters
@@ -1232,7 +1242,7 @@ pub class TypeFilters
   end
 
   def self.truthy(name : String) : TypeFilters
-    single(name, TypeFilterSpec.new("truthy"))
+    single(name, TypeFilterSpec::TRUTHY)
   end
 
   def self.and_spec(s1 : TypeFilterSpec?, s2 : TypeFilterSpec?) : TypeFilterSpec?
@@ -1299,7 +1309,7 @@ pub class TypeFilters
 
   def self.assign_var(filters : TypeFilters?, name : String) : TypeFilters
     return truthy(name) if filters.nil?
-    spec = TypeFilterSpec.new("truthy")
+    spec = TypeFilterSpec::TRUTHY
     nf = filters.as(TypeFilters).dup
     if pf = and_spec(nf.pos[name]?, spec)
       nf.pos[name] = pf
@@ -7291,6 +7301,14 @@ pub class MainVisitor < TypeNodeHost
   def merge_if_vars(cond_vars : LocalTable, then_vars : LocalTable, else_vars : LocalTable, then_untyped : Hash(String, String), else_untyped : Hash(String, String), then_unreachable : Bool, else_unreachable : Bool, then_frame : RebindFrame, else_frame : RebindFrame) : Nil
     merged_vars = then_vars
     merged_untyped = Hash(String, String).new
+    # Most branches leave most variables as they were, and those stand. What a branch bound or filtered is a new binding for
+    # the `if` around this one (note_rebind), unless a loop or a block made it one there already.
+    told = @rebind_frames.empty? || @rebind_frames[-1].all
+    if (told || (then_frame.quiet? && else_frame.quiet?)) && then_vars.same_table?(cond_vars) && else_vars.same_table?(cond_vars) && then_untyped.empty? && else_untyped.empty?
+      @vars = merged_vars
+      @untyped_locals = merged_untyped
+      return nil
+    end
     # The then branch as it ended: the merge is written into its table.
     then_vars = merged_vars.dup
     cond_count = cond_vars.size
@@ -7301,6 +7319,10 @@ pub class MainVisitor < TypeNodeHost
         name = then_vars.name_at(i)
         then_value = then_vars.type_at(i)
         else_value = i < cond_count ? else_vars.type_at(i) : else_vars[name]?
+        if i < cond_count && then_value.object_id == else_vars.type_at(i).object_id && then_value.object_id == cond_vars.type_at(i).object_id && (told || (then_frame.silent?(name) && else_frame.silent?(name)))
+          i = i + 1
+          next
+        end
         merged = merge_if_var(name, then_value, else_value, i < cond_count ? cond_vars.type_at(i) : nil, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
         if merged.nil?
           dropped << i # dropped-by-the-merge

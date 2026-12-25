@@ -24,6 +24,65 @@ pub class TypeFilterSpec
 
   def initialize(@kind : String, @type_arg : Type? = nil, @name : String = "", @left : TypeFilterSpec? = nil, @right : TypeFilterSpec? = nil)
   end
+
+  # The filter of a variable read as a condition, one for all of them (hosted TruthyFilter::INSTANCE), and its negation.
+  TRUTHY = TypeFilterSpec.new("truthy")
+  FALSEY = TypeFilterSpec.new("not", nil, "", TRUTHY)
+end
+
+# The filters of a condition by variable, in the order they were noted: most conditions name one.
+pub class FilterTable
+  @name : String = ""
+  @spec : TypeFilterSpec? = nil
+  @more : Array({String, TypeFilterSpec})? = nil
+
+  def []?(name : String) : TypeFilterSpec?
+    return nil if @spec.nil?
+    return @spec if @name == name
+    if more = @more
+      more.each { |entry| return entry[1] if entry[0] == name }
+    end
+    nil
+  end
+
+  def []=(name : String, spec : TypeFilterSpec) : TypeFilterSpec
+    if @spec.nil? || @name == name
+      @name = name
+      @spec = spec
+      return spec
+    end
+    more = @more ||= [] of {String, TypeFilterSpec}
+    place = 0
+    while place < more.size && more[place][0] != name
+      place += 1
+    end
+    if place < more.size
+      more[place] = {name, spec}
+    else
+      more << {name, spec}
+    end
+    spec
+  end
+
+  def each(& : String, TypeFilterSpec -> Nil) : Nil
+    first = @spec
+    return nil if first.nil?
+    yield @name, first
+    if more = @more
+      more.each { |entry| yield entry[0], entry[1] }
+    end
+    nil
+  end
+
+  def each_key(& : String -> Nil) : Nil
+    each { |name, _spec| yield name }
+  end
+
+  def dup : FilterTable
+    copy = FilterTable.new
+    each { |name, spec| copy[name] = spec }
+    copy
+  end
 end
 
 # Port of src/compiler/iyi/semantic/filters.cr: TypeFilter#apply, and the
@@ -149,6 +208,7 @@ pub class TypeFilter
     if spec.kind == "not"
       return spec.left.as(TypeFilterSpec)
     end
+    return TypeFilterSpec::FALSEY if spec.object_id == TypeFilterSpec::TRUTHY.object_id
     if spec.kind == "and"
       return TypeFilterSpec.new("or", nil, "", negate(spec.left.as(TypeFilterSpec)), negate(spec.right.as(TypeFilterSpec)))
     end

@@ -986,8 +986,8 @@ elif group_check; then
   # (File.expand_path of that name, which collapses whatever the first leaves), so the proof takes away both.
   root_name_uncollapsed() {
     mutation_with_line "$REPO/src/compiler/loader.iyi" \
-      '      named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)' \
-      '      named = clean_fn' \
+      '    named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)' \
+      '    named = clean_fn' \
       group_check
   }
   prove_mutation "the root file keeps its . and .. in its name" "$REPO/src/compiler/loader.iyi" \

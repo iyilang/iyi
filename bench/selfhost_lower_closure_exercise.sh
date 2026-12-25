@@ -615,10 +615,10 @@ else
   echo 'FAIL: recursive-call semantic baseline was not Int32'
   status=1
 fi
-# A callee whose body is refused leaves no instance behind: a later call with the same argument types types it again.
-# Strict mode stops at the first refusal, and a callee first reached from a narrowed-out branch is typed live since
-# gap-e (hosted parity), so only total mode, which goes on past a refusal, shows the second typing: base refuses
-# `missing_method` once per call, a kept abandoned instance answers the second call from the cache.
+# A callee whose body is refused leaves that it failed: a later call with the same argument types has no type either, and
+# neither types it again nor tells what it refused. Strict mode stops at the first refusal, and a callee first reached from
+# a narrowed-out branch is typed live since gap-e (hosted parity), so only total mode, which goes on past a refusal, shows
+# the second call: with the provisional instance left in the cache it is a NoReturn.
 cat > "$WORK/abandoned.iyi" <<'IYI'
 def broken(n : Int32)
   n.missing_method
@@ -629,9 +629,13 @@ broken(2)
 IYI
 cat > "$WORK/abandoned-probe.iyi" <<'IYI'
 import bench/lib/lower_gate::{analyse}
+import compiler/syntax/ast::{Call, Expressions}
 fixture = Program.args[0]
 analysis = analyse(File.read(fixture), fixture, true, nil, true)
 analysis.visitor.refusals.each { |refusal| puts "REFUSED #{refusal.line}:#{refusal.column} #{refusal.reason}" }
+analysis.root.as(Expressions).expressions.each do |node|
+  puts "CALL #{node.to_s} #{analysis.visitor.type_of?(node).to_s}" if node.is_a?(Call) && node.name == "broken"
+end
 IYI
 abandoned_semantic_check() {
   if ! IYI_PATH="$PROBE_IYI_PATH" "$IYI" build -o "$WORK_NATIVE/abandoned-probe$EXE" "$WORK_NATIVE/abandoned-probe.iyi" > "$WORK/abandoned.build.log" 2>&1; then
@@ -641,26 +645,34 @@ abandoned_semantic_check() {
   fi
   local result=0 refused
   "$WORK/abandoned-probe$EXE" "$WORK_NATIVE/abandoned.iyi" > "$WORK/abandoned.out" 2>"$WORK/abandoned.err" || result=$?
-  if [ "$result" -ne 0 ] || [ -s "$WORK/abandoned.err" ] || grep -v "^REFUSED 2:3 undefined method 'missing_method' for Int32$" "$WORK/abandoned.out" | grep -q .; then
+  if [ "$result" -ne 0 ] || [ -s "$WORK/abandoned.err" ] || [ "$(grep -c '^CALL broken' "$WORK/abandoned.out")" -ne 2 ] ||
+     grep -v "^REFUSED 2:3 undefined method 'missing_method' for Int32$" "$WORK/abandoned.out" | grep -v '^CALL ' | grep -q .; then
     echo 'INVALID: abandoned-cache probe did not reach the expected semantic result'
     cat "$WORK/abandoned.out" "$WORK/abandoned.err"
     return 2
   fi
-  refused=$(grep -c . "$WORK/abandoned.out")
-  [ "$refused" -eq 2 ] && return 0
-  if [ -f "$WORK/abandoned.baseline" ] && [ "$refused" -eq 1 ]; then
-    echo 'decisive: the second broken(2) call read the abandoned instance and was not refused again'
+  refused=$(grep -c '^REFUSED ' "$WORK/abandoned.out")
+  if [ "$refused" -eq 1 ] && [ "$(grep -c '^CALL broken([12]) $' "$WORK/abandoned.out")" -eq 2 ]; then
+    return 0
+  fi
+  if [ -f "$WORK/abandoned.baseline" ]; then
+    echo "decisive: broken(2) is $(sed -n 's/^CALL broken(2) //p' "$WORK/abandoned.out"), and missing_method was refused $refused times"
     return 1
   fi
   echo "INVALID: abandoned-cache probe refused missing_method $refused times"
+  cat "$WORK/abandoned.out"
   return 2
 }
 if abandoned_semantic_check; then
   : > "$WORK/abandoned.baseline"
   prove_mutation 'abandoned instance keeps its provisional NoReturn' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '@def_instances.delete(abandoned)' 'nil' -- abandoned_semantic_check || status=1
+    '      if result.nil? && target_def.return_type.nil?
+        @def_instances.delete(made_key)' '      if false
+        @def_instances.delete(made_key)' -- abandoned_semantic_check || status=1
+  prove_mutation 'a callee that failed is typed again by the next call of it' "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        @def_instances[made_key] = DefInstance.new(target_def, nil) if met && block.nil? && own_typed' '        nil' -- abandoned_semantic_check || status=1
 else
-  echo 'FAIL: abandoned-cache semantic baseline did not refuse missing_method at both calls'
+  echo 'FAIL: abandoned-cache semantic baseline did not refuse missing_method once and leave both calls without a type'
   status=1
 fi
 prove_mutation 'call on a NoReturn receiver is looked up' "$REPO/src/compiler/semantic/main_visitor.iyi" \

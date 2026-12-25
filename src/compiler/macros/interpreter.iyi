@@ -973,7 +973,7 @@ pub class MacroInterpreter
   def confined_macro_root(node : ASTNode) : String
     if conf = @confinement
       if !@macro_file.empty?
-        root = conf.macro_root(@macro_file)
+        root = conf.macro_root(MacroConfinement.source_of(@macro_file))
         return root.path if root.resolved?
         fail_at(node, "cannot resolve the package of the compile-time macro at #{confinement_site(node)}: #{root.reason}")
         return ""
@@ -1277,7 +1277,7 @@ pub class MacroInterpreter
     relative_to : String? = nil
     relative_to = @location_file.empty? ? @macro_file : @location_file
     relative_to = nil if relative_to.as(String).empty?
-    found = runner.find(original, relative_to)
+    found = runner.find(original, relative_to ? MacroConfinement.source_of(relative_to) : nil)
     if found.is_a?(MacroRunProblem)
       problem = found.as(MacroRunProblem)
       fail_at(node, problem.wrapped ? "error executing macro 'run': #{problem.message}" : problem.message)

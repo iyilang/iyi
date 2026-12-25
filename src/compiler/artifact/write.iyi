@@ -142,6 +142,7 @@ pub class ArtifactWriter
     artifact.type_ids = collector.type_ids
     artifact.held_bodies = collector.held
     artifact.held_positions = collector.held_positions
+    artifact.held_claims = collector.held_claims
     artifact.reaches = @reach.summarise(file, @share)
     artifact.hashes = IyiMod.hashes_for(artifact, source)
     artifact.spawns = spawns(file)

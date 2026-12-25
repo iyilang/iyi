@@ -5,7 +5,7 @@ module compiler/artifact/declarations
 
 import compiler/artifact/iyimod::{Artifact, ClassVarDecl, IyiMod, Signature, SourcePosition, TypeDecl}
 import compiler/foundation/location::{Location, LocMark}
-import compiler/syntax/ast::{Annotation, ASTNode, Def, Expressions, Nop, VisibilityModifier}
+import compiler/syntax/ast::{Annotation, ASTNode, Call, Def, ExceptionHandler, Expressions, ImplDef, Nop, ProcLiteral, VisibilityModifier}
 import compiler/syntax/visitor::{Visitor}
 import std/text
 
@@ -42,7 +42,7 @@ pub class Declarations
     exports = artifact.exports
     unless exports.class_vars.empty?
       line("")
-      exports.class_vars.each { |class_var| add_class_var(class_var, "") }
+      exports.class_vars.each { |class_var| add_class_var(class_var, "", "") }
     end
     exports.functions.each { |signature| add_function(signature, true) }
     exports.carried_functions.each { |signature| add_function(signature, false) }
@@ -115,7 +115,11 @@ pub class Declarations
     line("#{indent}end")
   end
 
-  private def add_class_var(class_var : ClassVarDecl, indent : String) : Nil
+  # *path* is its type's, as add_type names it.
+  private def add_class_var(class_var : ClassVarDecl, indent : String, path : String) : Nil
+    if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)
+      line("#{indent}#{claim}")
+    end
     class_var.annotations.each { |source| line("#{indent}#{source}") }
     line("#{indent}#{IyiMod.render_class_var(class_var)}")
   end
@@ -137,7 +141,7 @@ pub class Declarations
       name = in_lib ? IyiMod.drop_prefix(field[0], "@") : field[0]
       line("#{inner}#{name} : #{field[1]}#{field[2].empty? ? "" : " = #{field[2]}"}")
     end
-    declaration.class_vars.each { |class_var| add_class_var(class_var, inner) }
+    declaration.class_vars.each { |class_var| add_class_var(class_var, inner, path) }
     declaration.members.each { |member| line("#{inner}#{member[0]} = #{member[1]}") }
     IyiMod.inheritance_order(declaration.types).each { |nested| add_type(nested, inner, "#{path}::#{nested.name}", declaration.kind == "lib") }
     declaration.includes.each { |name| line("#{inner}include #{name}") }
@@ -178,7 +182,8 @@ pub class Declarations
 end
 
 # Marks each def of the declarations whose body stayed behind: it is typed by what it declares (hosted
-# IyiMod::DeclarationMarker). One with a body, or whose body is an instruction, is compiled as any other.
+# IyiMod::DeclarationMarker). One with a body, or whose body is an instruction, is compiled as any other. An impl is marked
+# as read from here.
 pub class HeaderMarker < Visitor
   # An annotation is a sibling of the declaration it is written above.
   @primitive : Bool = false
@@ -189,6 +194,12 @@ pub class HeaderMarker < Visitor
     false
   end
 
+  def visit(node : ImplDef) : Bool
+    node.from_artifact = true
+    @primitive = false
+    true
+  end
+
   def visit(node : Annotation) : Bool
     @primitive = true if node.path.names.last == "Primitive"
     false
@@ -196,6 +207,27 @@ pub class HeaderMarker < Visitor
 
   def visit(node : ASTNode) : Bool
     @primitive = false unless node.is_a?(Expressions) || node.is_a?(VisibilityModifier)
+    true
+  end
+end
+
+# Marks what a `defer` became in the bodies that travel. Their text was written after the `defer`s were lowered
+# (Normalizer#apply_defers), and an iyi module writes no other `ensure`: read back unmarked, the handler is refused as a
+# written one and a variable the cleanup reads loses its narrowing. Not for a Crystal shard, whose handlers are its own.
+pub class DeferMarker < Visitor
+  def visit(node : ExceptionHandler) : Bool
+    node.iyi_defer = true
+    true
+  end
+
+  def visit(node : Call) : Bool
+    if node.name == "__iyi_defer_push" && (args = node.args).size == 1 && (cleanup = args[0]).is_a?(ProcLiteral)
+      cleanup.def.iyi_defer = true
+    end
+    true
+  end
+
+  def visit(node : ASTNode) : Bool
     true
   end
 end

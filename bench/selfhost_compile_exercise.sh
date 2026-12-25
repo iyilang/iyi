@@ -7410,6 +7410,11 @@ mutate_compiler_source "a number passed on after a written one is the written on
   '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
   '    number = lookup.number_argument(visitor.current_type, arg) unless known' \
   -- check_port_fn typing_port number_arguments
+mutate_compiler_source "a local of a branch that ends keeps its type beside one that gives it none" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          dropped << i # dropped-by-the-merge' \
+  '          nil' \
+  -- check_port_fn typing_port unset_branches
 mutate_compiler_source "a variable given its value in a branch that ends is unset after the if" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        elsif !else_unreachable && !else_untyped.has_key?(name)

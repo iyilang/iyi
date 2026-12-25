@@ -61,6 +61,10 @@
 
 ### Fixed
 
+- **`--release` no longer stops on two tests of one condition with a value
+  handed on between them, in the self-hosted compiler.** The optimizer asked
+  a block for a way that does not lead to it, and the build ended with
+  "Cast from Nil to Int32 failed". No program was built wrong.
 - **A local a block sets on one path is nil on the others when the block goes
   through a second one, in the self-hosted compiler.** With `def twice(&)`
   that yields inside `[1, 2].each`, and a proc behind the call that sets two

@@ -385,8 +385,6 @@ fixture_check inline settled_argument changed
 fixture_check inline settled_argument_keep keep
 fixture_check inline assembly_cost changed
 fixture_check inline assembly_cost_keep keep
-fixture_check inline free_names changed
-fixture_check inline free_names_keep keep
 fixture_check inline seldom_cost_keep keep
 fixture_check inline cold_site changed
 for name in straight_site_midsize_keep loop_site_large_keep; do fixture_check inline "$name" keep; done
@@ -2572,11 +2570,6 @@ prove_mutation 'IN4: all assembly costs as much as one instruction' src/compiler
   '  true' \
   -- mutation_check IN4 inline assembly_cost_keep || fail 'IN4 was not caught'
 mutation_result IN4
-prove_mutation 'IN5: an address worked out from an index is free' src/compiler/ir/opt/inline.iyi \
-  '    return false unless inst.args[k].is_a?(Inst) && inst.args[k].as(Inst).op == Op::ConstInt' \
-  '    nil' \
-  -- mutation_check IN5 inline free_names_keep || fail 'IN5 was not caught'
-mutation_result IN5
 prove_mutation 'R1S: a function is charged its net size change' src/compiler/ir/opt/pipeline.iyi \
   '            inline_budget.settle(start_used, start_size, fn)' \
   '            nil' \

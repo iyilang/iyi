@@ -454,6 +454,14 @@ class RuleFunction(code.Function):
     def ranges(self):
         """Two compares of one value, each read again behind both or not, and values the way out picks."""
         rng, kind = self.rng, self.rng.choice(KINDS)
+        if rng.random() < .25:  # a product of two that are known from end to end, one of them less than zero: its least is no product of the leasts
+            n = rng.choice([8, 16, 32])
+            half = {8: 15, 16: 255, 32: 65535}[n]
+            up, down = self.make(f"and i{n} {self.integer(n, 1)}, {rng.choice([half, half, 7])}"), self.make(f"and i{n} {self.integer(n, 1)}, {rng.choice([half, 3])}")
+            down = self.make(f"sub i{n} {down}, {rng.choice([half + 1, 4])}")
+            pair = self.make(f"intrinsic llvm.smul.with.overflow.i{n}(i{n} {up}, i{n} {down})")
+            self.keep("i1", self.make(f"extractvalue {{ i{n}, i1 }} {pair}, 1"))
+            self.keep("i1", self.make(f"icmp slt i{n} {self.make(f'extractvalue {{ i{n}, i1 }} {pair}, 0')}, {rng.choice([-9, -20, -100])}"))
         x = self.small(kind)
         low = rng.randint(-3, 9)
         high = low + rng.randint(-1, 20)

@@ -158,9 +158,9 @@ require "./atomic"
   end
 
   # `IyiPanic.hook` (concurrency.iyi says what it is), which `raise` calls
-  # itself here. One thread, so the program dies once and one flag says it
-  # was told: the hook's own panic does not call it again, nor does one a
-  # defer raises.
+  # itself here. The runtime starts no thread on these targets, so the
+  # program dies once and one flag says it was told: the hook's own panic
+  # does not call it again, nor does one a defer raises.
   class IyiPanic
     {% unless flag?(:wasm32) && !flag?(:wasi) %}
       struct Report
@@ -172,6 +172,9 @@ require "./atomic"
         end
       end
 
+      # A program may declare an `IyiThread.start` of its own, and its block is
+      # checked as a thread's: any `raise` in it reaches this.
+      @[UnsafeReach("set once, by the program before any task starts, then only read")]
       @@hook : Proc(Report, Nil)? = nil
 
       def self.hook=(h : Proc(Report, Nil)?) : Nil

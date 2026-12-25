@@ -410,7 +410,7 @@ prove_mutation 'the keyword self written in a plain spawn block captures nothing
 prove_mutation "what an object's instance variables start with reaches nothing" "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      made(node) if body.is_a?(Primitive) && body.as(Primitive).name == "allocate"' '      nil' -- check_site_mutation made_initializer pooled m-made || exit 1
 prove_mutation 'a class variable of a Share type is no cell' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '    return nil if named.constant || named.claim || written(named.key).nil?' '    return nil if named.constant || true' -- check_site_mutation written_cell pooled m-cell || exit 1
+  '    return nil if named.constant || named.claim || library_place?(named.place)' '    return nil if named.constant || true' -- check_site_mutation written_cell pooled m-cell || exit 1
 prove_mutation 'a generic type written in the block is not known' "$SP" \
   '    elsif node.is_a?(Generic)' '    elsif false && node.is_a?(Generic)' -- check_site_mutation generic_path 'unproven:Generic' m-generic "$cleanup" || exit 1
 
@@ -686,7 +686,7 @@ prove_mutation 'a constant that is another constant is a state of its own' "$REP
     walk' '    walk' -- \
   check_boundary_mutation m-other-names claim_other_name claim_class_var_name || exit 1
 prove_mutation 'a cell only a pointer writes is raced on' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '      @written_cells << write unless write.by_pointer || ' '      @written_cells << write unless ' -- \
+  '      next if write.by_pointer || ' '      next if ' -- \
   check_boundary_mutation m-pointer-cell new_cell_pointer || exit 1
 prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        if why = assigned_once_reason(walk, capture, proc_def, start, boundary)' '        if why = (false ? assigned_once_reason(walk, capture, proc_def, start, boundary) : nil)' -- \

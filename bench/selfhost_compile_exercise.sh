@@ -683,7 +683,8 @@ header_names_port() {
 }
 private_file_port() {
   prelude_port private_ok "$PF_DIR" ok.iyi && prelude_port private_under "$PF_DIR" under_ok.iyi && refusal_port private_class "$PF_DIR" class_refused.iyi prelude \
-    && refusal_port private_const "$PF_DIR" const_refused.iyi prelude && refusal_port private_require "$PF_DIR" require_refused.iyi prelude
+    && refusal_port private_const "$PF_DIR" const_refused.iyi prelude && refusal_port private_require "$PF_DIR" require_refused.iyi prelude \
+    && prelude_port private_two "$PF_DIR" two_files.iyi && refusal_port private_two_error "$PF_DIR" two_refused.iyi prelude
 }
 enum_import_port() {
   prelude_port enum_import "$EI_DIR" main.iyi
@@ -1729,9 +1730,11 @@ if prelude_shipped private_ok "$PF_DIR" ok.iyi && [ "$(tr -d '\r' < "$WORK/out_c
    && prelude_shipped private_under "$PF_DIR" under_ok.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_private_under.txt")" = 4 ] \
    && refusal_shipped private_class "$PF_DIR" class_refused.iyi prelude && refusal_shipped private_const "$PF_DIR" const_refused.iyi prelude \
    && refusal_shipped private_require "$PF_DIR" require_refused.iyi prelude \
+   && prelude_shipped private_two "$PF_DIR" two_files.iyi && [ "$(wc -l < "$WORK/out_cr_private_two.txt")" -eq 12 ] \
+   && refusal_shipped private_two_error "$PF_DIR" two_refused.iyi prelude \
    && [ "$(cat "$WORK/msg_cr_private_class.txt")" = "undefined constant OP" ] && [ "$(cat "$WORK/msg_cr_private_const.txt")" = "undefined constant OQ" ] \
    && private_file_port; then
-  echo "  compile_private_file: identical stdout (own private name, a name declared under another file's) and the same three refusals (undefined constant OP, OQ, OP)"
+  echo "  compile_private_file: identical stdout (own private name, a name declared under another file's) and the same three refusals (undefined constant OP, OQ, OP), and two files' types of one name are two types"
 else
   echo "  FAIL: a private name of another file diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
@@ -4693,7 +4696,7 @@ mutate_compiler_source "a string literal is no external parameter name" \
 mutate_compiler_source "responds_to? with no receiver is an ordinary call" \
   "$REPO/src/compiler/syntax/parser.iyi" \
   '    when Keyword::RESPONDS_TO_QUESTION
-      return parse_responds_to(Var.new("self").at(location))' \
+      return parse_responds_to(Var.new("self").at(location)).at(location)' \
   '    when Keyword::RESPONDS_TO_QUESTION
       nil' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_self_responds_to.iyi" "$WORK/out_cr_compile_self_responds_to.txt"
@@ -5472,6 +5475,32 @@ mutate_compiler_source "a file that declares inside a private type of another fi
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    !declares_inside?(candidate, written_in, 0)' \
   '    true' \
+  -- check_port_fn private_file_port
+# Two files' private types of one name are two types, and so are one file's and the program's.
+mutate_compiler_source "two files' private types of one name are one type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    kept = @program.declared_name(name, node.visibility == Visibility::Private, path.location || node.location)' \
+  '    kept = name' \
+  -- check_port_fn private_file_port
+mutate_compiler_source "a file reads the program's type before its own private one" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    lookup_type(own || public_twin(name) || name)' \
+  '    lookup_type(public_twin(name) || own || name)' \
+  -- check_port_fn private_file_port
+mutate_compiler_source "a file with no private type of a name reads another file's before the program's" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    lookup_type(own || public_twin(name) || name)' \
+  '    lookup_type(own || name)' \
+  -- check_port_fn private_file_port
+mutate_compiler_source "a type of a name two files have prints the name it is kept under" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
+  '  str = low.analysed.program.twin_names.empty? ? text : KeptNames.shown(text)' \
+  '  str = text' \
+  -- check_port_fn private_file_port
+mutate_compiler_source "an error names a type of a name two files have as it is kept" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    (message = @refusal) ? KeptNames.shown(message) : nil' \
+  '    @refusal' \
   -- check_port_fn private_file_port
 # An enum under a path through an imported type (`enum Base::Slot::Extra`): its wrapper stands where the enum is written,
 # and the lookup that meets the wrapper again reads names as that file does.
@@ -6293,12 +6322,12 @@ mutate_compiler_source "a wide class variable's first value is stored as its add
   $'      value_type = low.analysed.type_of?(node).as(Type)\n      assign(low, global, cvar.type, value_type, val)\n    elsif ir.int?' \
   $'      value_type = low.analysed.type_of?(node).as(Type)\n      store_aligned(low, val, global)\n    elsif ir.int?' \
   -- check_port_fn class_var_wide_port
-# A block writes the writer's variable also where the writer's branch narrowed it out.
-mutate_compiler_source "a block's write to a variable its branch narrowed out is its own" \
+# A loop typed again takes back what its last pass returned, and a block it does not type again returns it again.
+mutate_compiler_source "a block a loop does not type again returns nothing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }\n' \
+  '          block_flow.returned = start.returned if old_return_types' \
   '' \
-  -- check_port_fn block_narrowed_out_port
+  -- check_port_fn typing_port yield_answers
 # A proc literal's type stands while the locals it names have the types it was typed with.
 mutate_compiler_source "a proc literal in a yielded block keeps the types of the block's first typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7085,8 +7114,8 @@ mutate_compiler_source "a union looked up with free variables holds plain classe
 # What a macro reads of the type a free variable names: its metaclass and its type arguments.
 mutate_compiler_source "a free variable's type node reads no relatives" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-  '    MacroTypeLinks.add(owner, result.facts.as(MacroTypeFacts))' \
-  '    nil' \
+  '    facts = MacroTypeLinks.named(owner, result.facts.as(MacroTypeFacts))' \
+  '    facts = result.facts.as(MacroTypeFacts)' \
   -- check_port_fn macro_type_class_port
 mutate_compiler_source "a packed struct has space between its fields" \
   "$REPO/src/compiler/lower/typer.iyi" \
@@ -7115,8 +7144,8 @@ mutate_compiler_source "@[Extern(union: 5)] is a union" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_extern_union_refused.iyi" --prelude
 mutate_compiler_source "a free variable's type node has no type arguments" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-  '    if members = type_var_nodes(owner)' \
-  '    if members = (type_var_nodes(owner) if false)' \
+  'type_var_lookup = -> { type_var_nodes(owner) }' \
+  'type_var_lookup = -> { nil.as(Array(MacroMemberNode)?) }' \
   -- check_port_fn macro_type_class_port
 # A block's input types are virtual types.
 mutate_compiler_source "a block's input type is the plain class" \
@@ -8754,6 +8783,16 @@ mutate_compiler_source "a def a macro writes out again loses the block it never 
         res.block_arg = nil
         res.macro_yields = true' \
   -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "the size of a static array is a type to a macro" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '    return NumberLiteral.new(shape.name) if first == 45_u8 || (first >= 48_u8 && first <= 57_u8)' \
+  '    return NumberLiteral.new(shape.name) if first == 45_u8' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a named tuple holds no type parameter" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  '      members = [type.as(Type)]' \
+  '      members = [] of Type' \
+  -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "the name of a setter is cut by characters" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      sb << @name[0, @name.bytesize - 1]' \
@@ -8812,6 +8851,16 @@ mutate_compiler_source "a macro's parameters are locals of what follows it" \
   "$REPO/src/compiler/syntax/parser.iyi" \
   '    with_isolated_var_scope { parse_macro_def }' \
   '    parse_macro_def' \
+  -- check_port_fn typing_port macro_lookup
+mutate_compiler_source "the class of a generic's instance is a subclass of the generic's class to a macro" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    @parents[0].macro_ancestry' \
+  '    @parents' \
+  -- check_port_fn typing_port macro_lookup
+mutate_compiler_source "a class with subclasses answers a macro as the class itself" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  '      MacroTypeLinks.virtual(owner, facts)' \
+  '      nil' \
   -- check_port_fn typing_port macro_lookup
 mutate_compiler_source "a parameter's default stays as it was written" \
   "$REPO/src/compiler/syntax/transformer.iyi" \

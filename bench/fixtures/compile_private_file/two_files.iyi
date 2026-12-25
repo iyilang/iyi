@@ -1,0 +1,18 @@
+# Two files, each with its own private types of one set of names, and this file with a public one of the same name.
+require "./two_one"
+require "./two_two"
+
+struct Item
+  getter wide : Int64 = 3_i64
+end
+
+def show(x) : String
+  "#{typeof(x)} #{x.kept}"
+end
+
+puts one, two, one_more
+item = Item.new
+puts item.wide, sizeof(Item), item.responds_to?(:kept)
+both = [one_item, two_item]
+both.each { |x| puts show(x), x.class }
+puts typeof(both), both.map(&.kept)

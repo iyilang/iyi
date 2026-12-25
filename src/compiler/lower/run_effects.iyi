@@ -135,7 +135,7 @@ pub class RunEffects
   private def self.shown(low : Lowerer, node : ASTNode, file : String) : String
     prelude = low.analysed.program.iyi_prelude_dir
     at = prelude && runtime?(low, node) ? prelude.rindex('/') : nil
-    at ? file[at + 1, file.size] : file
+    at ? file[at + 1, file.bytesize] : file
   end
 
   # Whether *node* is written in the runtime library.
@@ -152,6 +152,6 @@ pub class RunEffects
     at = prelude.rindex('/')
     return false if at.nil?
     file = location.filename
-    file.starts_with?(prelude[0, at + 1]) && file[at + 1, name.size] == name
+    file.starts_with?(prelude[0, at + 1]) && file[at + 1, name.bytesize] == name
   end
 end

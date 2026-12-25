@@ -1,0 +1,81 @@
+# Names beyond ASCII: çay, şeker.
+module app/letters
+
+pub ŞEKER = "ş ığ"
+
+# A named tuple's keys are no types: a capital one, and one in quotes.
+pub ÖLÇÜLER = {Ağırlık: 2, "Boy Ölçüsü": Ölçü.new(3), ş: "ı"}
+
+# Bir çay.
+pub class Çay
+  getter ad : String
+  property ölçü : Ölçü = Ölçü.new(1)
+  @çeşitler : Hash(String, Çeşit(Ölçü))
+  @köy : KöyŞekeri?
+  @adlar : {Kutu: Ölçü, "Çok Ağır": Ölçü} = {Kutu: Ölçü.new(1), "Çok Ağır": Ölçü.new(2)}
+
+  def initialize(@ad : String)
+    @çeşitler = {"ş" => Çeşit(Ölçü).new(Ölçü.new(2))}
+  end
+
+  def büyük?(ş : Int32 = 3) : Bool
+    @ad.size > ş
+  end
+
+  def çeşitler : Array(Çeşit(Ölçü))
+    @çeşitler.values
+  end
+end
+
+pub struct Ölçü
+  getter ı : Int32
+
+  def initialize(@ı : Int32)
+  end
+end
+
+# A capital stands behind letters beyond ASCII.
+pub class KöyŞekeri
+end
+
+pub class Çeşit(Ş)
+  getter ğ : Ş
+
+  def initialize(@ğ : Ş)
+  end
+
+  def çevir(& : Ş -> Ü) : Çeşit(Ü) forall Ü
+    Çeşit(Ü).new(yield @ğ)
+  end
+end
+
+pub enum Renk
+  Kırmızı
+  Yeşil
+  İnci    = 7
+end
+
+pub trait Sesli
+  abstract def ses(ş : Int32) : String
+end
+
+impl Sesli for Çay
+  def ses(ş : Int32) : String
+    "ö" * ş
+  end
+end
+
+pub def demle(ç : Çay, *, renk : Renk = Renk::Yeşil) : String
+  "ö#{ç.ad}#{renk}"
+end
+
+pub def sayı(ı : Int32) : Int32
+  group do |g|
+    "ğüş"; ç = g.spawn { "çöğ".size + ı }; "ı"
+    ç.value
+  end.as(Int32)
+end
+
+pub macro yaz(ş)
+  puts "ığ{{ş}}", {{ş.stringify}}
+end

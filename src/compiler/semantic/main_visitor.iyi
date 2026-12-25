@@ -1,5 +1,7 @@
 module compiler/semantic/main_visitor
 
+import compiler/syntax/lexer::{Lexer}
+import std/unicode::{Unicode}
 import compiler/collector_growth::{settle_growth}
 import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/errors::{raise, ErrorTelling}
@@ -250,6 +252,8 @@ pub class BlockFlow
   getter reads : Array(Tuple(ClosuredMeta, Int32))
   # The hints' epoch it was typed in (ClosuredHints#epoch).
   getter epoch : Int32 = ClosuredHints.active.epoch
+  # What the block's `return`s gave the def it is written in.
+  property returned : Array(Type?)? = nil
 
   def initialize(@storage : LocalTable, @names : Array(String), @entry : LocalTable, @delta : LocalTable, @yield_entry : Array(Type?)? = nil, @writes : LocalTable = LocalTable.new, @reads : Array(Tuple(ClosuredMeta, Int32)) = [] of Tuple(ClosuredMeta, Int32))
   end
@@ -391,6 +395,13 @@ pub class BodyStart
   def keep(list : Array(Type?)?) : Nil
     @jumps << {list, list.size} if list
     nil
+  end
+
+  # What the first list kept has gained since.
+  def returned : Array(Type?)?
+    first = @jumps.first?
+    return nil if first.nil? || first[0].size <= first[1]
+    first[0][first[1], first[0].size - first[1]]
   end
 
   def drop_jumps : Nil
@@ -4827,13 +4838,16 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # A byte of a name: every one beyond ASCII is, in a character of a name or in one no type's text holds.
+  private def word_byte?(byte : UInt8) : Bool
+    byte >= 0x80_u8 || Lexer.ident_part?(byte.unsafe_chr)
+  end
+
   def mentions_word?(text : String, word : String) : Bool
     from = 0
     while found = text.index(word, from)
-      before_ok = found == 0 || !(text[found - 1].alphanumeric? || text[found - 1] == '_')
-      after = found + word.size
-      after_ok = after >= text.size || !(text[after].alphanumeric? || text[after] == '_')
-      return true if before_ok && after_ok
+      after = found + word.bytesize
+      return true unless (found > 0 && word_byte?(text.byte_at(found - 1))) || (after < text.bytesize && word_byte?(text.byte_at(after)))
       from = found + 1
     end
     false
@@ -9372,8 +9386,8 @@ pub class MainVisitor < TypeNodeHost
     names = [] of String
     if suggestable_def_name?(name)
       similar_def_names(rec_type, name, with_block, names, Set(String).new)
-      lower = name.downcase
-      return true if names.any? { |n| n.downcase == lower }
+      lower = Unicode.downcase(name)
+      return true if names.any? { |n| Unicode.downcase(n) == lower }
     end
     unit : Type? = rec_type.is_a?(MetaclassType) ? rec_type.as(MetaclassType).instance_type : rec_type
     while unit.is_a?(ModuleType)
@@ -11299,6 +11313,14 @@ pub class MainVisitor < TypeNodeHost
         handler_block_write(@handler_vars, @handler_writes, name, written, now, @handler_inside_ensure, written)
       end
     end
+    # A pass that is thrown away takes the values of its `return`s back (truncate_returns), these with them.
+    if (returned = flow.returned) && (kept = @return_types)
+      returned.each do |value|
+        next if kept.any? { |known| known == value }
+        note_settle_list(kept)
+        kept << value
+      end
+    end
     nil
   end
 
@@ -12425,8 +12447,6 @@ pub class MainVisitor < TypeNodeHost
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         # A local declared without a value is not in @vars until its first write, which may be the block's.
         old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
-        # Nor is one the branch the block is written in narrowed out, which the block can write.
-        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         writer_owner = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, old_dead_depth, @reach_owner)
         writer_owner.literal_def = @literal_def
         writer_owner.literal_enclosing = @literal_enclosing
@@ -12839,6 +12859,7 @@ pub class MainVisitor < TypeNodeHost
         end
         if cache_key && !target_def.uses_block_arg?
           block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark), old_untyped_locals)
+          block_flow.returned = start.returned if old_return_types
         end
       end
       scan = BlockWrites.new(self)
@@ -14669,8 +14690,7 @@ pub class MainVisitor < TypeNodeHost
     end
     bare = node.is_a?(Expressions)
     if node.is_a?(Call)
-      first = node.as(Call).name[0]
-      bare = first.ascii_letter? || first == '_'
+      bare = Lexer.ident?(node.as(Call).name)
     end
     text.includes?(" ") && !bare ? "(#{text})" : text
   end
@@ -16090,7 +16110,7 @@ pub class MainVisitor < TypeNodeHost
     names.each do |text|
       plain = true
       text.each_char do |ch|
-        plain = false unless ch.alphanumeric? || ch == '_' || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' ' || ch == '|' || ch == '.'
+        plain = false unless Lexer.ident_part?(ch) || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' ' || ch == '|' || ch == '.'
       end
       next unless plain
       # Written as the type of a declaration, which reads a union and a named tuple's keys as types.

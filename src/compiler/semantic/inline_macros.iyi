@@ -302,7 +302,7 @@ pub def expand_inline_macro(site : ASTNode, scope_name : String, filename : Stri
   if owner = in_def
     engine.in_derive = true if owner.from_derive
   end
-  report = engine.site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names, in_def.nil?, macro_def)
+  report = engine.site_report(site, scope_name, bindings, facts, path_lookup, normalizer.program_facts, in_def.nil?, macro_def)
   first = report.sites.first
   kind = first.kind
   line = first.line
@@ -347,7 +347,7 @@ pub def probe_inline_macro(site : ASTNode, scope_name : String, filename : Strin
   engine = MacroEngine.new(normalizer.macro_flags, normalizer.host_flags)
   engine.adopt(normalizer)
   engine.in_derive = InlineMacroLedger.expanding_derive? || in_def.from_derive
-  report = engine.site_report(site, scope_name, bindings, facts, path_lookup, normalizer.top_level_names, false, in_def)
+  report = engine.site_report(site, scope_name, bindings, facts, path_lookup, normalizer.program_facts, false, in_def)
   first = report.sites.first
   if f = report.failure
     return f
@@ -425,7 +425,7 @@ pub def expand_hook_body(hook : Macro, at : ASTNode, file : String, scope_name :
   engine.adopt(normalizer)
   engine.in_derive = InlineMacroLedger.expanding_derive?
   # A hook runs where the node that set it off stands; a `finished` hook once everything is declared.
-  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, finished ? nil : at.location, finished)
+  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.program_facts, true, nil, finished ? nil : at.location, finished)
   if f = report.failure
     return f
   end

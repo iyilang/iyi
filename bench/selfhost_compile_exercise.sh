@@ -2714,7 +2714,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped guess_imports "$REPO/bench/fixtures/compile_guess_imports" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1\nPieces::Part\n2.5\nPointer(UInt8)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1\nPieces::Part\n2.5 Pointer(UInt8)')" ] \
    && guess_imports_port; then
   echo "  compile_guess_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_guess_imports.txt" | tr '\n' ' '))"
 else

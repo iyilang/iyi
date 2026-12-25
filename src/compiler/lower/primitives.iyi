@@ -249,7 +249,7 @@ def passed_operand(low : Lowerer, arg_node : ASTNode, value : Value, arg_type : 
   end
   taken = param
   if param.is_a?(UnionType)
-    return {value, arg_type} if param.as(UnionType).union_types.any? { |own| own == arg_type }
+    return {value, arg_type} if param.as(UnionType).union_types.any? { |own| arg_type.implements?(own) }
     cast = LiteralCast.of(arg_node, arg_type, param, nil).type
     return {value, arg_type} if cast.nil?
     taken = cast.as(Type)

@@ -1,14 +1,14 @@
-# Two defs whose free return variable no argument binds: each attempt fails
-# with its own "undefined constant", and the lookup reports the first def's.
-# Read by bench/selfhost_semantic_calls_exercise.sh; `# call` lines only.
+# Two defs that each name a free variable of their own no argument binds: each
+# attempt fails with its own "undefined constant", and the first def's is the
+# one reported. Read by bench/selfhost_semantic_calls_exercise.sh.
 # (semcall_free_vars covers the single-def shape.)
 
-def pick(x : Int32) : Alpha forall Alpha
-  x
+def pick(x : Int32) : Nil forall Alpha
+  puts [] of Alpha
 end
 
-def pick(x : Number) : Beta forall Beta
-  x
+def pick(x : Number) : Nil forall Beta
+  puts [] of Beta
 end
 
-# call pick(1)
+# error pick(1)

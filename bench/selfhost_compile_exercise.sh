@@ -1337,8 +1337,9 @@ free_union_virtual_port() {
 # fixture a page of them: constants with a written type, restrictions met part by part, procs whose result is dropped, the
 # overloads a literal or an argument chooses, the block parameters an alias or a splat types, a variable a proc widens, numbers as
 # type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
-# the parent's overload a `super` runs, the names a required file imports, and casts where some of an argument's types are met.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs"
+# the parent's overload a `super` runs, the names a required file imports, casts where some of an argument's types are met,
+# and what an `if` leaves of a variable that only a branch that ends there gives a value.
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs unset_branches"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -2866,7 +2867,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped storage_places "$REPO/bench/fixtures/compile_storage_places" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_storage_places.txt" | head -21 | tr '\n' ' ')" = '5 2.5 2 5 true Nil 9 8 6 1 4 2 16 5 five Right 5 5 8 {8, true} 9 ' ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_storage_places.txt" | head -24 | tr '\n' ' ')" = '5 2.5 2 5 true Nil 9 8 6 1 4 2 16 5 five I7 I8 [-3, 1.5] Right 5 5 8 {8, true} 9 ' ] \
    && storage_places_port; then
   echo "  compile_storage_places: identical stdout ($(tr -d '\r' < "$WORK/out_cr_storage_places.txt" | tr '\n' ' '))"
 else
@@ -6625,6 +6626,11 @@ mutate_compiler_source "a macro reads the metaclass of a union" \
 ' \
   '' \
   -- check_port_fn union_class_macro_port
+mutate_compiler_source "a number a union holds through a trait is cast to the number beside it" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '.any? { |own| arg_type.implements?(own) }' \
+  '.any? { |own| own == arg_type }' \
+  -- check_port_fn storage_places_port
 mutate_compiler_source "a symbol written through a pointer is no member of its enum" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   '  if member = symbol_enum_member_value(low, arg_node, param)' \
@@ -7378,9 +7384,26 @@ mutate_compiler_source "a variable a def read before it was given a wider proc k
   -- check_port_fn typing_port widened_fields
 mutate_compiler_source "a constant as a type argument is the type of its value" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  '    number = lookup.number_argument(visitor.current_type, arg) unless visitor.child_type(arg).is_a?(NumberValueType)' \
+  '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
   '    number = arg.is_a?(NumberLiteral) ? arg : nil' \
   -- check_port_fn typing_port number_arguments
+mutate_compiler_source "a splat among type arguments is asked for its number" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '    known = arg.is_a?(Splat) || visitor.child_type(arg)' \
+  '    known = visitor.child_type(arg)' \
+  -- check_port_fn typing_port number_arguments
+mutate_compiler_source "a number passed on after a written one is the written one" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
+  '    number = lookup.number_argument(visitor.current_type, arg) unless known' \
+  -- check_port_fn typing_port number_arguments
+mutate_compiler_source "a variable given its value in a branch that ends is unset after the if" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        elsif !else_unreachable && !else_untyped.has_key?(name)
+          merged = @program.nil_type' \
+  '        elsif false
+          merged = @program.nil_type' \
+  -- check_port_fn typing_port unset_branches
 mutate_compiler_source "every number among an instance's arguments is met by any other" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    number == found.as(Type) ? RestrictResult.matched(number) : RestrictResult.no_match' \

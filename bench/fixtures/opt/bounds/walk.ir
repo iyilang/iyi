@@ -110,5 +110,31 @@ bad:
 done:
   ret i32 %c
 }
+
+; The last one that is allowed, and not the first that is not.
+define external i32 @up_to(ptr %buffer, i32 %most, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %next ]
+  %s = phi i32 [ 0, label %entry ], [ %t, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %past = icmp sgt i32 %i, %most
+  br i1 %past, label %bad, label %next
+next:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  %v = load i32, ptr %p, align 4
+  %t = add i32 %s, %v
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  ret i32 %s
+}
 declare external void @raise()
 declare external void @told(i32)

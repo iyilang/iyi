@@ -297,8 +297,8 @@ class LoopFunction(rule.RuleFunction):
             if cross:
                 s[3] = self.checked_sum(int(cross[1:]), "sadd", s[1], rng.choice(["1", "3", "9"]), loop["made"])
             s[3] = s[3] or (self.gather(loop, s, "i32", i) if s[0] in ("i32", "i64") else s[1])
-        if rng.random() < .1:
-            self.keep("i32", self.total("add", i, "1", loop["made"]))
+        if rng.random() < (.5 if far else .1):
+            self.keep("i32", self.total(rng.choice(["add", "add", "sub"]), i, rng.choice(["1", "3", "7", "-3"]) if far else "1", loop["made"]))
         self.jump(latch)
         self.start(latch)
         if second:

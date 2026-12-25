@@ -23,6 +23,11 @@
 - **`String#strip`, `to_i?` and the other trimming readers skip decoding when
   the ends are printable ASCII.** A loop of `strip` and `to_i?` over short
   lines runs 16% fewer instructions (self-hosted, `--release`, AArch64).
+### Faster integer formatting
+
+- **`to_s` on the integers is 11 to 16% faster.** Decimal digits divide by the constant ten, a multiply, where the
+  radix read from a register was a hardware division per digit, three times over. `Int64` and `UInt64` now share one
+  digit writer, which makes the library 17 lines shorter.
 
 ### Removed
 
@@ -33667,6 +33672,7 @@ the same flags.
   scanner, a parser and an evaluator — reading a program from standard input,
   written against iyi's own 37,705-line library and nothing else. Every other
   written against iyi's own 37,465-line library and nothing else. Every other
+  written against iyi's own 37,388-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

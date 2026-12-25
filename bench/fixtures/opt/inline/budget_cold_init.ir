@@ -7,7 +7,10 @@ entry:
   %a = mul i64 %x, 3
   %b = add i64 %a, 1
   %c = xor i64 %b, 5
-  ret i64 %c
+  %d = mul i64 %c, 11
+  %e = add i64 %d, 6
+  %f = xor i64 %e, 3
+  ret i64 %f
 }
 define external i64 @init00() {
 entry:
@@ -214,7 +217,10 @@ entry:
   %a = mul i64 %x, 7
   %b = add i64 %a, 2
   %c = xor i64 %b, 9
-  ret i64 %c
+  %d = mul i64 %c, 11
+  %e = add i64 %d, 6
+  %f = xor i64 %e, 3
+  ret i64 %f
 }
 define external i64 @user(i64 %n) {
 entry:

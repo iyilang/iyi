@@ -999,8 +999,9 @@ pub abstract class ModuleType < NamedType
       replaced = false
       i = 0
       while i < l.size
-        # Written alike is not enough where hosted finds the def no stricter than itself: both stay, the first one first.
-        if same_def_signature?(l[i], a_def) && DeclarationOrder.replaces_itself?(a_def)
+        # Hosted keeps both, and runs the first, where a parameter is a union with a generic, a proc, a metaclass or a free
+        # variable, or a typed splat stands before a named argument (Union#restriction_of? is none of itself there).
+        if same_def_signature?(l[i], a_def)
           old = l[i]
           a_def.previous = old
           a_def.doc = old.doc if a_def.doc.nil?
@@ -1652,37 +1653,6 @@ pub class DeclarationOrder
       i += 1
     end
     names.sorted_by(&.external_name)
-  end
-
-  # Whether a def written as *definition* takes its place: hosted Def#old_restriction_of? of the def and itself. It is false for
-  # a parameter restricted by a union with a member that is no plain type (restricts_itself?) and for a typed splat before a
-  # named argument the call must write, which the walk of the positional parameters reaches.
-  def self.replaces_itself?(definition : Def) : Bool
-    vars = definition.free_vars
-    splat = definition.splat_index
-    limit = splat ? min_size(definition) : definition.args.size
-    definition.args.each_with_index do |arg, i|
-      written = arg.restriction
-      next if written.nil?
-      return false if i == splat && i < limit
-      # A named argument with a default is not compared.
-      next if splat && i > splat && arg.default_value
-      return false unless restricts_itself?(written, vars)
-    end
-    if (double = definition.double_splat) && (written = double.restriction) && named_args(definition).nil?
-      return restricts_itself?(written, vars)
-    end
-    true
-  end
-
-  # Hosted Union#restriction_of? asks every member, and only a path that names a type is a restriction of a union it is in: a
-  # generic, a proc, a metaclass, `self` or a free variable is none (restrictions.cr:34, 580, 676).
-  def self.restricts_itself?(written : ASTNode, vars : Array(String)?) : Bool
-    return restricts_itself?(written.as(Metaclass).name, vars) if written.is_a?(Metaclass)
-    return true unless written.is_a?(Union)
-    written.as(Union).types.all? do |member|
-      member.is_a?(Union) ? restricts_itself?(member, vars) : member.is_a?(Path) && free_flag(member.as(Path), vars) != true
-    end
   end
 
   def self.stricter?(first : Def, second : Def, owner : ModuleType) : Bool

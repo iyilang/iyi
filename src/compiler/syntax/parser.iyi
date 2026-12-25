@@ -5916,7 +5916,7 @@ pub class Parser < Lexer
           pieces << macro_control
           skip_whitespace = check_macro_skip_whitespace
         else
-          return {Expressions.from(pieces), @token.location}
+          return {macro_text(pieces), @token.location}
         end
       when TokenKind::MACRO_VAR
         macro_var_name = @token.value
@@ -5942,7 +5942,12 @@ pub class Parser < Lexer
     end_location = token_end_location
     next_token
 
-    {Expressions.from(pieces), end_location}
+    {macro_text(pieces), end_location}
+  end
+
+  # An empty text is an `Expressions` with nothing in it, which is what `body` in macro code answers.
+  private def macro_text(pieces : Array(ASTNode)) : ASTNode
+    pieces.empty? ? Expressions.new : Expressions.from(pieces)
   end
 
   def parse_macro_var_exps : Array(ASTNode)

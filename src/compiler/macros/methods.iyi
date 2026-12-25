@@ -609,6 +609,11 @@ pub class MacroMethods
     rec = receiver.as(ASTNode)
 
     case method
+    when "id", "stringify", "class_name", "symbolize", "nil?", "!"
+      return nil unless plain_args?(node_class_name(rec), method, args, named_args, block, 0, 0)
+    end
+
+    case method
     when "id"
       return MacroId.new(MacroStrings.macro_id(rec))
     when "stringify"

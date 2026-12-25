@@ -2777,7 +2777,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
+      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, written_locals, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse_expansion(node, reason)
@@ -2802,7 +2802,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
+      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, written_locals, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse_expansion(node, reason)
@@ -2827,7 +2827,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
+      expanded = nested_expansion(node) || expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, written_locals, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse_expansion(node, reason)
@@ -2853,7 +2853,7 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : MacroVerbatim) : Bool
     expanded = @expansions[node]?
     if expanded.nil?
-      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, @vars.keys, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
+      expanded = expand_inline_macro(node, def_inline_scope_name, def_inline_file, false, @program.normalizer, written_locals, def_inline_bindings, def_inline_facts, def_inline_path_lookup, @current_def, macro_current_def)
       if expanded.nil?
         if reason = InlineMacroLedger.sites.last.reason
           return refuse_expansion(node, reason)
@@ -4024,7 +4024,7 @@ pub class MainVisitor < TypeNodeHost
     if owner = @current_def
       in_derive_def = owner.from_derive
     end
-    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, @vars.keys, @current_def, macro_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)
+    expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope_name, facts, written_locals, @current_def, macro_current_def, in_derive: in_derive_def, inside_type: call_in_type, bindings: bindings)
     if expanded_ast.is_a?(MacroFailure)
       refuse(node, expanded_ast.message)
       return true
@@ -5490,6 +5490,14 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The locals a macro's expansion is parsed with, those with no type here too: `v` in a branch it never enters is still a
+  # variable, not a call.
+  def written_locals : Array(String)
+    names = @vars.keys
+    @untyped_locals.each_key { |name| names << name unless @vars.has_key?(name) }
+    names
+  end
+
   # Hosted visit(TypeDeclaration) of a local (main_visitor.cr 432-434): a name the scope already has, an argument or
   # a local written before, cannot be declared ("variable 'x' already declared"). The declaration typed again is not
   # another one.
@@ -6326,7 +6334,7 @@ pub class MainVisitor < TypeNodeHost
         names << ba.name
       end
     end
-    @vars.keys.each { |name| names << name unless names.includes?(name) }
+    written_locals.each { |name| names << name unless names.includes?(name) }
     names
   end
 

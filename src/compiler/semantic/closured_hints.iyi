@@ -16,6 +16,9 @@ pub class ClosuredMeta
   getter version : Int32
   # The def whose typing the union belongs to, held so that no later def takes its address (ClosuredHints#meta).
   getter instance : Def?
+  # What is said of it once its union was found to nest deeper each time it is read (NestGrowth): no list around the one
+  # that found it settles it.
+  property endless : String? = nil
 
   def initialize(@instance : Def?)
     @types = [] of Type
@@ -78,8 +81,7 @@ pub class ClosuredHints
   # is one none of them can have led to (Refusal#unsure), which stands.
   @@unsure_consts = false
   @@certain = false
-  # What is said of a variable whose union of assignments nests deeper each time it is read (NestGrowth): no list around the
-  # one that found it settles it, and no other run.
+  # What was last said of a variable whose union never settles (ClosuredMeta#endless).
   @@endless : String? = nil
   @@active = ClosuredHints.new
   @@found = ClosuredHints.new
@@ -181,8 +183,12 @@ pub class ClosuredHints
     @@certain = value
   end
 
-  def self.endless? : Bool
-    !@@endless.nil?
+  # Whether *refusal* says that a variable's union never settles: no other run settles it.
+  def self.endless?(refusal : String) : Bool
+    if text = @@endless
+      return refusal.includes?(text)
+    end
+    false
   end
 
   # The body of `def_node` (nil: the top-level code *root*), typed now, met a closure, and its analysis finds reads this run
@@ -481,21 +487,28 @@ pub class ClosuredHints
     false
   end
 
-  # Tells *growth* what a pass left of the variables it read before they widened. The answer is NestGrowth#endless.
+  # Tells *growth* what a pass left of the variables it read before they widened. The answer is NestGrowth#endless, or
+  # what a list in this one was told of such a variable.
   def note_growth(mark : Int32, growth : NestGrowth) : String?
-    return @@endless if @@endless
     seen = Set(UInt64).new
+    widened = [] of ClosuredMeta
     i = mark
     while i < @read_log.size
       meta, version = @read_log[i]
       i += 1
       next if version == meta.version || seen.includes?(meta.object_id)
       seen.add(meta.object_id)
+      return meta.endless if meta.endless
+      widened << meta
       if merged = meta.merged
         growth.note(meta.object_id.to_s, merged, merged)
       end
     end
-    @@endless = growth.endless
+    endless = growth.endless
+    return nil if endless.nil?
+    @@endless = endless
+    widened.each { |meta| meta.endless = endless }
+    endless
   end
 
   def reads_since(mark : Int32) : Array(Tuple(ClosuredMeta, Int32))

@@ -15,6 +15,13 @@
 
 ### Added
 
+- **The self-hosted compiler's Windows link knows C's library and the
+  Win32 functions programs declare.** A lib of a program's own that
+  declares `strlen`, `qsort`, `atoi`, `GetTickCount64` or `FreeConsole`
+  links: 317 names of `ucrtbase.dll` and 292 of `kernel32.dll` where 18
+  and 127 were listed. Every other was `undefined symbol`, where the
+  hosted compiler's link finds it.
+
 - **The release archives carry the compiler written in iyi beside the
   hosted one.** `make iyi-native` builds it. The archives have it as
   `iyi-native`, and `iyi` stays the hosted compiler; with `native=1` it is
@@ -3003,8 +3010,8 @@
   a cast alone, and a `defer` in a def that calls one whose block is never
   yielded to stopped the build with "a call to the def go inside an MSVC
   handler's body". A call whose raising is not known is now made as one
-  that may raise. `std_process_exercise` and `std_tuple_exercise` build
-  for Windows.
+  that may raise. `std_process_exercise`, `std_signal_exercise` and
+  `std_tuple_exercise` build for Windows.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

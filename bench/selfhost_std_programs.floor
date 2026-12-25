@@ -312,7 +312,7 @@ bench/std_semantic_version_exercise.iyi@windows-x86_64	passes
 bench/std_set_exercise.iyi@windows-x86_64	passes
 bench/std_shared_proc_exercise.iyi@windows-x86_64	passes
 bench/std_shlex_exercise.iyi@windows-x86_64	passes	without the generated shell splitting corpus
-bench/std_signal_exercise.iyi@windows-x86_64	refused	Error: undefined symbol FreeConsole, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
+bench/std_signal_exercise.iyi@windows-x86_64	passes	without the external signal process
 bench/std_slice_exercise.iyi@windows-x86_64	passes
 bench/std_smtp_exercise.iyi@windows-x86_64	passes
 bench/std_sse_exercise.iyi@windows-x86_64	passes

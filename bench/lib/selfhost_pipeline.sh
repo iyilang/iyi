@@ -5745,7 +5745,8 @@ echo "== 4k. An MSVC target's link: a library is one of the floor's DLLs, and th
 #   runs     the tool writes the PE executable, and on a Windows host it prints exactly detail.
 MSVC_LINK_CASES="pipeline_link_msvc_library|refused|the program links the library z, and the native linker links no DLL but the floor's (kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll)
 pipeline_link_msvc_crt|writes|
-pipeline_msvc_raise_marks|runs|1o033"
+pipeline_msvc_raise_marks|runs|1o033
+pipeline_msvc_libc|runs|[1, 2, 5, 9] 14 42 65 1.5"
 
 # msvc_link_cases_check TOOL: every case; 2 when one is invalid, else 1 when one is decisive (printed).
 msvc_link_cases_check() {
@@ -5799,7 +5800,7 @@ EOF
 }
 
 if msvc_link_cases_check "$WORK/tool$EXE"; then
-  echo "  every case as expected: z is refused by name, and the C runtime's import libraries link"
+  echo "  every case as expected: z is refused by name, the C runtime's import libraries and C's functions link"
   msvc_link_mutation_check() {
     build_tool "$TOOL_SRC" "$WORK/msvc_link_tool" || return 2
     msvc_link_cases_check "$WORK/msvc_link_tool$EXE"
@@ -5811,6 +5812,8 @@ if msvc_link_cases_check "$WORK/tool$EXE"; then
     '    return "ldflags: #{flags.inspect}"' -- msvc_link_mutation_check || status=1
   prove_mutation "a program compiled to run is refused for a raise mark hosted's order settles" "$PROGRAM_SRC" \
     'typed.spawns, held_to_hosted: false)' 'typed.spawns)' -- msvc_link_mutation_check || status=1
+  prove_mutation "the PE import table leaves C's qsort out" "$REPO/src/compiler/native/link/pe_imports.iyi" \
+    ' "qsort",' '' -- msvc_link_mutation_check || status=1
 else
   echo "  FAIL: an MSVC target's link of the called libs' @[Link] annotations"
   status=1

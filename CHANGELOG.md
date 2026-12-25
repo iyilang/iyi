@@ -9,7 +9,10 @@
   live data, instead of the whole pool. Three programs that allocate took 11
   to 12% less CPU time on an eight-thread Windows machine, with wall time
   unchanged. A program running threads of its own still gets the whole pool
-  (#430, @jwaldrip).
+  (#430, @jwaldrip). The pool now holds no more helpers than a mark has
+  asked for, so none wakes only to find nothing to do. Together, five
+  programs that allocate took 28 to 52% less CPU time on a 24-thread Linux
+  machine and 19 to 47% less on a ten-core Mac, with wall time no longer.
 
 ### Removed
 
@@ -3006,6 +3009,12 @@
   which both formatters leave as written.
 
 ### Fixed
+
+- **A collection no longer starts a helper thread while the program is
+  stopped.** On Linux and macOS a collection the program asked for made its
+  missing helpers inside the pause. In a program with threads in C, a
+  stopped thread could hold the C library's allocator, which starting a
+  thread needs, and the program hung. Windows already started them first.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

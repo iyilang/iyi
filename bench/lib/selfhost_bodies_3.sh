@@ -919,8 +919,8 @@ body_prove prove_mutation "a dispatched call's def instance keeps its written de
   "$(printf '%s\n' '        # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).' '        instantiated_def.origin = original_def')" \
   '        nil' -- typecheck_at_expected bodies_previous_def_dispatch_expansion.iyi || status=1
 body_prove prove_mutation "a call's def instance keeps its written def" "$MAIN_VISITOR" \
-  "$(printf '%s\n' '        instantiated_def.origin = original_def' '        defaults_bind_splat(original_def, instantiated_def, node.args, node)')" \
-  '        defaults_bind_splat(original_def, instantiated_def, node.args, node)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
+  "$(printf '%s\n' '        instantiated_def.origin = original_def' '        defaults_bind_splat(original_def, instantiated_def, node.args, node, instance_owner)')" \
+  '        defaults_bind_splat(original_def, instantiated_def, node.args, node, instance_owner)' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def in a default-argument expansion asks the written def" "$MAIN_VISITOR" \
   '      enclosing = current.origin || current' \
   '      enclosing = current' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1

@@ -76,7 +76,14 @@ else
 fi
 
 echo
-echo "== 5. Mutation proofs"
+echo "== 5. Every place a rename writes to"
+renames() {
+  "$PY" "$REPO/bench/lsp_rename.py" "$1"
+}
+renames "$WORK/instP" || status=1
+
+echo
+echo "== 6. Mutation proofs"
 # asks ARGUMENT...: that part of the comparison under a stage one built from the source as it stands; 1 when it differs.
 mutant() {
   if ! "$REPO/bin/iyi" build -o "$WORK/mutant" "$ENTRY" >"$WORK/mutant.log" 2>&1; then
@@ -94,6 +101,10 @@ asks() {
 answers_from_artifacts() {
   mutant || return 2
   artifacts "$WORK/instM/bin/iyi"
+}
+renames_right() {
+  mutant || return 2
+  renames "$WORK/instM"
 }
 LSP="$REPO/src/compiler/lsp"
 
@@ -126,6 +137,12 @@ prove_mutation "a requirement and its answers are renamed apart" "$LSP/graph.iyi
   $'    link_trait_methods\n    @collecting = true' \
   '    @collecting = true' \
   -- asks --only geo/shape.iyi --request rename --no-sessions || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a def that fills a default in is renamed at its keyword" "$LSP/graph.iyi" \
+  '    return node if node.name_location || place.nil?' \
+  '    return node if node' \
+  -- renames_right || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "references stop at the files that import" "$LSP/programs.iyi" \

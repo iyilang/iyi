@@ -7854,7 +7854,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     -- prelude_mutation pipeline_responds_unbound || status=1
   # A bare call asks the class it is on, then the scope around it (hosted call.cr lookup_matches_in_type).
   prove_mutation "a subclass that declares nothing runs the program's def for a bare call" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      found = lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, false, !first_pass)' \
+    '      found = silent ? @no_arms : lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, false, !first_pass)' \
     '      found = lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, true, !first_pass)' \
     -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "the program's def answers a bare call before the subclasses of an abstract class" "$REPO/src/compiler/semantic/main_visitor.iyi" \

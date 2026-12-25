@@ -169,6 +169,12 @@ pub abstract class Type
     0
   end
 
+  # The type is spelled another way from here on, and so is every one it is a part of.
+  protected def spelled_anew : Nil
+    TypeNameEpoch.changed
+    nil
+  end
+
   # A rename can affect nested types too, so invalidate their cached names.
   def name=(name : String) : String
     @name = name

@@ -556,6 +556,97 @@ pub class DeclaredWrites < Visitor
   end
 end
 
+# The names a loop's or a block's *body* leaves another variable of than it came with, in hosted's sense (MetaVar#same?): the ones it
+# writes, the ones the loop's own condition tests, the ones an `if` with a branch that ends tests, and every one once another
+# loop or a rescue stands inside, or a `break` of the loop, which binds what the loop started with to itself.
+pub class LoopRebinds < DeclaredWrites
+  getter all : Bool = false
+  @blocks : Int32 = 0
+
+  def initialize(@visitor : MainVisitor, @own : ASTNode)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if node.is_a?(While)
+      add_loop(node, node.cond)
+    elsif node.is_a?(Until)
+      add_loop(node, node.cond)
+    elsif node.is_a?(If)
+      add_tested(node.cond, true) if ends?(node.then) || ends?(node.else)
+    elsif node.is_a?(Unless)
+      add_tested(node.cond, true) if ends?(node.then) || ends?(node.else)
+    elsif node.is_a?(Block)
+      @blocks = @blocks + 1
+      node.body.accept(self)
+      @blocks = @blocks - 1
+      return false
+    elsif node.is_a?(Break)
+      @all = true if @blocks == 0 && (@own.is_a?(While) || @own.is_a?(Until))
+    elsif node.is_a?(And)
+      add_tested(node.left, true) if ends?(node.right)
+    elsif node.is_a?(Or)
+      add_tested(node.left, true) if ends?(node.right)
+    elsif node.is_a?(Case)
+      last = node.else
+      if (subject = node.cond) && (node.whens.any? { |branch| ends?(branch.body) } || (last && ends?(last)))
+        add_tested(subject, true)
+      end
+    elsif node.is_a?(ExceptionHandler)
+      @all = true if node.rescues || node.else
+    end
+    super
+  end
+
+  private def add_loop(node : ASTNode, cond : ASTNode) : Nil
+    if node.object_id == @own.object_id
+      add_tested(cond, false)
+    else
+      @all = true
+    end
+  end
+
+  private def ends?(branch : ASTNode) : Bool
+    @visitor.type_of?(branch).is_a?(NoReturnType)
+  end
+
+  # The variables *cond* tells the type of; an `||` only what both of its sides test, unless a branch reads each (*either*).
+  private def add_tested(cond : ASTNode, either : Bool) : Nil
+    if cond.is_a?(Expressions)
+      if last = cond.expressions.last?
+        add_tested(last, either)
+      end
+    elsif cond.is_a?(Not)
+      add_tested(cond.exp, either)
+    elsif cond.is_a?(Or) && !either
+      left = tested(cond.left)
+      tested(cond.right).each { |name| @writes << name if left.includes?(name) }
+    elsif cond.is_a?(And)
+      add_tested(cond.left, either)
+      add_tested(cond.right, either)
+    elsif cond.is_a?(Or)
+      add_tested(cond.left, either)
+      add_tested(cond.right, either)
+    elsif cond.is_a?(Assign)
+      add_tested(cond.value, either)
+    elsif cond.is_a?(IsA)
+      add_target(cond.obj)
+    elsif cond.is_a?(RespondsTo)
+      add_target(cond.obj)
+    else
+      add_target(cond)
+    end
+  end
+
+  private def tested(cond : ASTNode) : Array(String)
+    kept = @writes
+    @writes = [] of String
+    add_tested(cond, false)
+    names = @writes
+    @writes = kept
+    names
+  end
+end
+
 pub class CapturedTyping
   getter names : Array(String)
   getter entry : LocalTable
@@ -7347,25 +7438,25 @@ pub class MainVisitor < TypeNodeHost
 
   # Starts a loop or a block that an enclosing one can type again (*id* is its node's) with the types it settled with the last
   # time: hosted's binding of a variable to itself around the loop keeps a type the enclosing one no longer gives it, as long
-  # as the loop's own body does. One *body* does not write has the type it comes with, and nothing else. Answers whether it was
-  # typed before.
+  # as the loop's own body does. One *body* leaves as it was (LoopRebinds) has the type it comes with, and nothing else. Answers
+  # whether it was typed before.
   def open_loop_hint(id : UInt64, vars : LocalTable, body : ASTNode, block : Block?) : Bool
     @loop_hint_depth += 1
     hint = @loop_hints[id]?
     return false if hint.nil?
-    writes : DeclaredWrites? = nil
+    rebinds : LoopRebinds? = nil
     hint.each do |name, learned|
       next if block && block.declares?(name)
       if current = vars[name]?
         widened = @program.type_merge(current, learned)
         next if widened == current
-        scan = writes
+        scan = rebinds
         if scan.nil?
-          scan = DeclaredWrites.new
+          scan = LoopRebinds.new(self, body)
           body.accept(scan)
-          writes = scan
+          rebinds = scan
         end
-        vars[name] = widened if scan.as(DeclaredWrites).macros || scan.as(DeclaredWrites).written?(name)
+        vars[name] = widened if scan.macros || scan.all || scan.written?(name)
       end
     end
     true

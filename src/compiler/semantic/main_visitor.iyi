@@ -2118,6 +2118,7 @@ pub class MainVisitor < TypeNodeHost
     end
     @refusals << refusal
     @speculation.taint = @speculation.taint + 1
+    @speculation.met = refusal if @speculation.met.nil?
     nil
   end
 
@@ -7675,8 +7676,8 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # The frame being typed, a def without a declared type, leaves it to the passes of the outermost frame its body read. When that
-  # one has begun none, it and the frames between take what they meet as speculative from here on.
+  # The frame being typed leaves a type to the passes of the outermost frame its body read. When that one has begun none, it and
+  # the frames between take what they meet as speculative from here on.
   private def leave_settling : Nil
     @speculation.unsettled = true
     frame = @speculation.recursive_frames[@speculation.lean]
@@ -7753,6 +7754,8 @@ pub class MainVisitor < TypeNodeHost
       entries << SpeculativeEntry.new(key, instance.alone.as(TypedInstance), entries.size + 1, true)
       @speculation.dirty_keys[key] = true
       said = again
+      # With no pass to settle around the call it is told here.
+      raise_refusal(again) if @speculation.depth == 0 && (!@total || probe_live?)
     else
       @speculation.taint = @speculation.taint + 1
     end
@@ -12592,8 +12595,10 @@ pub class MainVisitor < TypeNodeHost
           settled_as = return_fits?(first, settled_as) ? retained_return(first, settled_as) : nil
         end
         if final = settled_as
-          # What it met stands, as in hosted, which types a declared def once: its calls had a type to read.
+          # What it met stands, as in hosted, which types a declared def once: its calls had a type to read. But a def without one
+          # that left itself to this frame is as unsettled in the frame around it.
           @speculation.unsettled = true if recursive_frame.answers.any? { |read| read.full_name != final.full_name }
+          leave_settling if recursive_frame.held > 0
         end
       end
     elsif (!recursive_frame.answers.empty? || @speculation.unsettled) && !recursive_frame.cyclic

@@ -55,3 +55,28 @@ def handed
 end
 
 puts handed.inspect
+
+# `narrow` has no declared type and reads itself and `broad`, which has one and reads `wide`, which has one: what `narrow` met
+# is unsettled until the passes of `wide`.
+def wide(x : Int32) : Bool | Int32 | Nil | String
+  return x if x <= 0
+  broad(x - 2) || "z"
+end
+
+def broad(x : Int32) : Bool | Int32 | Nil | String
+  return nil if x <= 0
+  held = x > 4 ? wide(x - 2) : 3
+  narrow(x - 2)
+end
+
+def narrow(x : Int32)
+  first = narrow(x - 1)
+  if first.is_a?(String)
+    return first
+  end
+  second = broad(x - 1) || "z"
+  second
+end
+
+puts wide(0).inspect
+puts typeof(narrow(1))

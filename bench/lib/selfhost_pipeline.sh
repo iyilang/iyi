@@ -6928,6 +6928,8 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_grows_ring_refused:generic type too nested" \
             "recursion_ring_refused:undefined method 'nope' for Int32" \
             "failed_chain_refused:undefined method 'nope' for Int32" \
+            "recursion_failed_call_refused:expected argument #1 to 'third' to be Nil, not Int32" \
+            "recursion_failed_loop_refused:expected argument #1 to 'Int32#+' to be" \
             "recursion_declared_refused:method ::second must return Shape but it is returning (Shape | Nil)" \
             "forall_block_refused:method ::first_text must return Array(Int32) but it is returning String"; do
   bad="pipeline_${pair%%:*}"
@@ -7073,6 +7075,22 @@ prove_mutation "a def that failed is typed again by each pass that reaches it" "
 prove_mutation "a def that failed is typed again by the next call of it" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        @def_instances[made_key] = DefInstance.new(target_def, nil) if met && block.nil? && own_typed' '        nil' -- \
   ring_mutation_check pipeline_failed_chain_refused || status=1
+prove_mutation "what a kept def refused is not told in the pass that settles" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      raise_refusal(again) if @speculation.depth == 0 && (!@total || probe_live?)' '      nil' -- \
+  refuses_with_mutation_check pipeline_recursion_failed_call_refused "expected argument #1 to 'third' to be Nil, not Int32" || status=1
+prove_mutation "a def whose loop kept its first error is not known to have failed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @speculation.met = refusal if @speculation.met.nil?
+    nil
+  end
+
+  # The type a declared type names' '    nil
+  end
+
+  # The type a declared type names' -- \
+  refuses_with_mutation_check pipeline_recursion_failed_loop_refused "expected argument #1 to 'Int32#+' to be" || status=1
+prove_mutation "a ring left to a def with a declared type is settled where that def ends" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          leave_settling if recursive_frame.held > 0' '          nil' -- \
+  prelude_mutation pipeline_recursion_ring || status=1
 prove_mutation "what a def with a declared type met before the passes of the one around it is typed again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          @speculation.unsettled = true if recursive_frame.answers.any? { |read| read.full_name != final.full_name }' '          leave_settling if recursive_frame.answers.any? { |read| read.full_name != final.full_name }' -- \
   refuses_with_mutation_check pipeline_recursion_declared_refused "method ::second must return Shape but it is returning (Shape | Nil)" || status=1

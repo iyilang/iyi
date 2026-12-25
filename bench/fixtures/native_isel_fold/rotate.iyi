@@ -1,6 +1,6 @@
-module shifted
+module rotate
 
-# The hosted twin of shifted.ir: the same values in 64-bit two's complement,
+# The hosted twin of rotate.ir: the same values in 64-bit two's complement,
 # printed signed.
 def signed(u : UInt64) : String
   u < 0x8000000000000000_u64 ? u.to_s : "-" + (0_u64 &- u).to_s
@@ -16,8 +16,6 @@ end
 
 a = 0_u64 &- 81985529216486895_u64
 m3 = 0_u64 &- 3_u64
-m7 = 0_u64 &- 7_u64
-m12345 = 0_u64 &- 12345_u64
 n = 4275878552_u64
 
 puts signed(rotl(a, 13_u64))
@@ -25,12 +23,3 @@ puts signed(sext32((n.unsafe_shl(5_u64) | n.unsafe_shr(27_u64)) & 0xFFFFFFFF_u64
 puts signed(a.unsafe_shl(9_u64) | a.unsafe_shr(54_u64))
 puts signed(a.unsafe_shl(11_u64) | m3.unsafe_shr(53_u64))
 puts signed(rotl(a, 13_u64) ^ 1234567_u64)
-puts signed(1234567_u64 &+ rotl(a, 13_u64))
-puts signed(100_u64 &+ m7.unsafe_shl(3_u64))
-puts signed(m12345.unsafe_shr(7_u64) & a)
-puts signed(100_u64 | (a.unsafe_shr(9_u64) | 0xFF80000000000000_u64))
-puts signed(100_u64 &- m7.unsafe_shl(1_u64))
-puts signed(m7.unsafe_shl(5_u64) &- 100_u64)
-s = m7.unsafe_shl(17_u64)
-puts signed((100_u64 &+ s) ^ s)
-puts signed(sext32((2000000000_u64 &+ 268435457_u64.unsafe_shl(4_u64)) & 0xFFFFFFFF_u64))

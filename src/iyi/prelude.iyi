@@ -6186,9 +6186,11 @@ require "./file"
       # semaphore per sleeper, and darwin makes no call when there is
       # nobody to wake (`wake_helpers`).
       POOL_SLEEPERS = 1216_u64
-      # When the mark in flight is next reported as overdue, or 0 when no
-      # mark is in flight (`watch_overdue`).
+      # When the mark in flight is next looked at, or 0 when no mark is in
+      # flight (`watch_overdue`).
       POOL_OVERDUE_AT = 1280_u64
+      # What the mark had done at the last look (`mark_work`).
+      POOL_WORK_SEEN = 1344_u64
       NO_PERMIT = 0xFFFFFFFFFFFFFFFF_u64
 
       # A mark's permit, or NO_PERMIT: the slot is the order of taking,
@@ -7164,11 +7166,15 @@ require "./file"
       # again. A round that begins with a worker counted in, or a mark
       # with work in its pool, is a count or a batch the protocol lost:
       # fatal at the stop, before the round can hang on it. And a mark in
-      # flight past MARK_OVERDUE_NS is said, by whichever thread looks
-      # first - an assist every OVERDUE_LOOK assists, a drain every
+      # flight is looked at every MARK_OVERDUE_NS, by whichever thread
+      # comes first - an assist every OVERDUE_LOOK assists, a drain every
       # OVERDUE_SPINS spins with nothing to do, a `collect` waiting for it
-      # - once per doubling of its age, and the mark goes on: a long mark
-      # is not a wrong one, and the line is what shows a stuck one. Ten
+      # - and said when it did nothing between two looks (`mark_work`),
+      # then once per doubling of its age; the mark goes on. Its age alone
+      # said every long mark, and a long mark is not a stuck one: a heap
+      # past the memory the program may use is read back from swap a page
+      # at a time, and the compiler building itself so, or under valgrind,
+      # marked for 10 to 36 s, ended, and printed the line for a bug. Ten
       # seconds is far past a working mark: from first stop to second the
       # longest was 42 ms over bench/mark_stall.iyi's 1,151 collections on
       # twelve workers, and 21 ms in bench/concurrent_mark.iyi, whose
@@ -7183,6 +7189,8 @@ require "./file"
       def self.mark_begins : Nil
         began = now_ns
         IyiStat.set(IyiStat::MARK_BEGAN_NS, began)
+        # No work is all ones, so the first look only remembers.
+        pool_word(POOL_WORK_SEEN).value.set(0xFFFFFFFFFFFFFFFF_u64)
         pool_word(POOL_OVERDUE_AT).value.set(began + MARK_OVERDUE_NS)
       end
 
@@ -7207,20 +7215,41 @@ require "./file"
         say_mark(w, line_text(w, w + W_LINE, "iyi: a round of the mark began with a worker counted in or work in its pool: "), true)
       end
 
-      # The mark in flight, said if it is past its due time: whoever moves
-      # the due time on to twice the mark's age says it, so one line per
-      # doubling, from whichever thread looked.
+      # The mark in flight, looked at if a look is due: whoever moves the
+      # due time on makes the look, and says the mark if it did nothing
+      # since the last one.
       def self.watch_overdue(w : UInt64) : Nil
         due = pool_word(POOL_OVERDUE_AT)
         at = due.value.get
         return if at == 0_u64
         now = now_ns
         return if now < at
+        return unless due.value.compare_and_set(at, now + MARK_OVERDUE_NS)[1]
+        work = mark_work
+        return if pool_word(POOL_WORK_SEEN).value.swap(work) != work
         age = now - IyiStat.get(IyiStat::MARK_BEGAN_NS)
-        return unless due.value.compare_and_set(at, now + age)[1]
+        due.value.compare_and_set(now + MARK_OVERDUE_NS, now + age)
         line = line_text(w, w + W_LINE, "iyi: the collector's mark has run ")
         line = line_number(w, line, age.unsafe_div(1000000_u64))
-        say_mark(w, line_text(w, line, " ms and is not over: "), false)
+        say_mark(w, line_text(w, line, " ms and has done nothing since the last look at it: "), false)
+      end
+
+      # A number that moves when the mark does: every worker's bytes
+      # blackened and stack length, the round, its permits and its helpers
+      # done. The pages are never unmapped and the list only grows at its
+      # head, so it is read with no lock; a word read while its worker
+      # writes it is one value or the other, and either is an answer.
+      def self.mark_work : UInt64
+        work = pool_word(POOL_GENERATION).value.get
+        work = work &* 31_u64 &+ pool_word(POOL_MARK_PERMITS).value.get
+        work = work &* 31_u64 &+ pool_word(POOL_HELPERS_DONE).value.get
+        page = @@worker_pages
+        while page != 0
+          work = work &* 31_u64 &+ IyiHeap.read64(page + W_BYTES)
+          work = work &* 31_u64 &+ IyiHeap.read64(page + W_LEN)
+          page = IyiHeap.read64(page + W_NEXT)
+        end
+        work
       end
 
       # The line begun at `line` on this worker's page, finished with the
@@ -7349,6 +7378,14 @@ require "./file"
             IyiHeap.write64(w + W_BYTES, 0_u64)
             IyiHeap.write64(w + W_BLACK, drain(w))
             fold_helper(w)
+            # Whether this round asks a finish, read before this helper
+            # counts itself done: the round waits for that count, and past
+            # it the flag may be the next mark's. Read after it, the first
+            # taker of a round that asks none - a stopped mark, a second
+            # stop's remainder - held off its core until the next mark had
+            # raised the flag took that mark's finish, before its permits
+            # were open, and the second stop ran beside its helpers.
+            finishes = slot == 0_u64 && pool_word(POOL_FINISH).value.get != 0_u64
             pool_word(POOL_HELPERS_DONE).value.add(1_u64)
             # Beside the program, the drain's end is not the mark's: the
             # first taker closes the round, so that a helper still waking
@@ -7356,7 +7393,7 @@ require "./file"
             # for the helpers that took one - never for a count asked, a
             # promise a missing helper would have to keep - and takes the
             # second stop.
-            if slot == 0_u64 && pool_word(POOL_FINISH).value.get != 0_u64
+            if finishes
               pool_word(POOL_FINISH).value.set(0_u64)
               takers = close_mark_permits
               while pool_word(POOL_HELPERS_DONE).value.get < takers

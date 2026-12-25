@@ -4,12 +4,9 @@
 
 ### Changed
 
-- **The self-hosted AArch64 back end selects rotates and shifted operands.**
-  A pair of opposite shifts of one value is now one `ror`, and a shift by a
-  constant read once folds into the add, subtract or logical instruction that
-  reads it. A string-keyed `Hash` loop runs 19% fewer instructions and 15%
-  fewer cycles (`--release`); a rotate-heavy loop now matches LLVM's count
-  (#432, @jwaldrip).
+- **The self-hosted AArch64 back end selects rotates.** A pair of opposite
+  shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
+  fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).
 - **The self-hosted AArch64 back end divides a signed value by a positive
   constant with a signed reciprocal.** It took the magnitude, divided it and
   put the sign back. A loop of signed divisions runs 40% fewer instructions
@@ -30,8 +27,9 @@
   constant ten, a multiply, where the radix read from a register was a
   hardware division a digit, three times over. `Int64` and `UInt64` share one
   digit writer (#443, @jwaldrip).
-- **A `StaticArray`'s index check is inlined.** Indexing one in a loop runs
-  about 4.5x fewer cycles under `--release` (self-hosted, AArch64)
+- **A `StaticArray`'s index check is written where it is read.** A loop that
+  indexes one takes 42% fewer cycles in a default build and 55% fewer with
+  the hosted compiler (AArch64); `--release` inlined it already
   (#429, @jwaldrip).
 
 ### Removed
@@ -3064,6 +3062,20 @@
   - `StaticArray[...]` builds in a module not marked `@[Unsafe]` (#376;
     #338).
   - A function's signature in a `.iyimod` report has one `pub` (#372; #349).
+
+- **A mark helper no longer takes the next mark's finish.** The first
+  helper to join a mark read whether that mark asks a finish after it had
+  counted itself done. Held off its core there until the next mark had
+  begun, it stopped the program while that mark's helpers were at work,
+  and the program ended with "a round of the mark began with a worker
+  counted in". It needs two helpers and an overloaded machine; no run
+  outside a forced one is known to have met it. 0.22.0 has it too.
+
+- **A long mark is no longer reported as one that does not end.** The line
+  "the collector's mark has run 10003 ms and is not over" came of the
+  mark's age alone, and a program whose heap is past the memory it may use
+  waits longer than that for its pages. The collector looks every ten
+  seconds now and says a mark that did nothing since the last look.
 
 - **The self-hosted compiler places what a generated `new` does where the
   `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
@@ -33701,7 +33713,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,772-line library and nothing else. Every other
+  written against iyi's own 37,809-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

@@ -318,16 +318,6 @@ pub class Encoder
       base = inst.size == 32 ? 0x13800000_i64 : 0x93C00000_i64
       source = field(inst.uses[0].reg)
       word(base | (source << 16) | (shift << 10) | (source << 5) | field(inst.defs[0].reg))
-    elsif op == MOp::AndShift
-      shifted(0x8A000000_i64, inst)
-    elsif op == MOp::OrrShift
-      shifted(0xAA000000_i64, inst)
-    elsif op == MOp::EorShift
-      shifted(0xCA000000_i64, inst)
-    elsif op == MOp::AddShift
-      shifted(0x8B000000_i64, inst)
-    elsif op == MOp::SubShift
-      shifted(0xCB000000_i64, inst)
     elsif op == MOp::LslImm || op == MOp::LsrImm || op == MOp::AsrImm
       shift = inst.imm
       raise "invalid immediate shift #{shift}" if shift < 0_i64 || shift >= 64_i64
@@ -590,13 +580,6 @@ pub class Encoder
 
   def arith(base : Int64, inst : MInst) : Nil
     word(base | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
-  end
-
-  # A data-processing instruction with a shifted second register: imm is the shift kind * 64 + the amount.
-  def shifted(base : Int64, inst : MInst) : Nil
-    kind = inst.imm >> 6
-    amount = inst.imm & 63_i64
-    word(base | (kind << 22) | (field(inst.uses[1].reg) << 16) | (amount << 10) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
   end
 
   # The N, immr and imms fields of a 64-bit logical immediate, packed where the instruction holds them (N at bit

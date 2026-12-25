@@ -104,7 +104,6 @@ enum DeferredKind
   OverflowFlag
   OverflowValue
   Rotate
-  Shifted
 end
 
 class Isel
@@ -139,7 +138,6 @@ class Isel
     @slots = FunctionInts.new(own)
     @overflow_value = Hash(Value, Inst).new
     @rotates = Hash(Value, {Value, Int64}).new
-    @shifted = Hash(Value, {Int32, Int64, Value}).new
     @paired = Hash(Value, Inst).new
     @block_index = Hash(Block, Int32).new
     @edge_count = 0
@@ -351,7 +349,7 @@ class Isel
     if v.is_a?(Inst)
       inst = v.as(Inst)
       kind = @deferred[v]?
-      if kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress || kind == DeferredKind::Multiply || kind == DeferredKind::Compare || kind == DeferredKind::Hint || kind == DeferredKind::BitTest || kind == DeferredKind::SelectCompare || kind == DeferredKind::SelectFloatCompare || kind == DeferredKind::SelectHint || kind == DeferredKind::Rotate || kind == DeferredKind::Shifted
+      if kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress || kind == DeferredKind::Multiply || kind == DeferredKind::Compare || kind == DeferredKind::Hint || kind == DeferredKind::BitTest || kind == DeferredKind::SelectCompare || kind == DeferredKind::SelectFloatCompare || kind == DeferredKind::SelectHint || kind == DeferredKind::Rotate
         @deferred.delete(v)
         lower_inst(inst)
       elsif kind == DeferredKind::Overflow
@@ -775,8 +773,7 @@ class Isel
     block = 0
     @fn.blocks.each do |b|
       b.insts.each do |i|
-        next if i.op == Op::Or && plan_rotate(i, block)
-        plan_shifted(i, block) if i.op == Op::And || i.op == Op::Or || i.op == Op::Xor || i.op == Op::Add || i.op == Op::Sub
+        plan_rotate(i, block) if i.op == Op::Or
       end
       block = block + 1
     end
@@ -883,53 +880,22 @@ class Isel
 
   # `or (shl x, k), (lshr x, w - k)` over 32 or 64 bits, each shift read by this `or` alone, is one rotate right of x
   # by w - k.
-  def plan_rotate(o : Inst, block : Int32) : Bool
+  def plan_rotate(o : Inst, block : Int32) : Nil
     t = o.type
-    return false unless t.int? && (t.bits == 32 || t.bits == 64)
+    return unless t.int? && (t.bits == 32 || t.bits == 64)
     x = o.args[0]
     y = o.args[1]
-    return false unless x.is_a?(Inst) && y.is_a?(Inst) && single_local_use?(x, block) && single_local_use?(y, block)
+    return unless x.is_a?(Inst) && y.is_a?(Inst) && single_local_use?(x, block) && single_local_use?(y, block)
     left = x.as(Inst).op == Op::Shl ? x.as(Inst) : y.as(Inst)
     right = x.as(Inst).op == Op::Shl ? y.as(Inst) : x.as(Inst)
-    return false unless left.op == Op::Shl && right.op == Op::LShr && left.args[0] == right.args[0] # rotate-source
+    return unless left.op == Op::Shl && right.op == Op::LShr && left.args[0] == right.args[0] # rotate-source
     k1 = integer_constant(left.args[1])
     k2 = integer_constant(right.args[1])
-    return false if k1.nil? || k2.nil?
-    return false unless k1.as(Int64) > 0_i64 && k2.as(Int64) > 0_i64 && k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts
+    return if k1.nil? || k2.nil?
+    return unless k1.as(Int64) > 0_i64 && k2.as(Int64) > 0_i64 && k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts
     @deferred[left] = DeferredKind::Rotate
     @deferred[right] = DeferredKind::Rotate
     @rotates[o] = {left.args[0], k2.as(Int64)}
-    true
-  end
-
-  # A 64-bit operand that is a shift by a constant, or a rotate, read by this instruction alone is the shifted second
-  # register of the instruction: one instruction instead of two. Only logical operations rotate, and only the
-  # subtrahend of a subtraction can be shifted.
-  def plan_shifted(i : Inst, block : Int32) : Nil
-    return unless i.type.int? && i.type.bits == 64 && !@deferred.has_key?(i)
-    logical = i.op == Op::And || i.op == Op::Or || i.op == Op::Xor
-    k = i.op == Op::Sub ? 1 : 0
-    while k < 2
-      value = i.args[k]
-      other = i.args[1 - k]
-      k = k + 1
-      next unless value.is_a?(Inst) && single_local_use?(value, block) && !@deferred.has_key?(value)
-      next if other.is_a?(Inst) && (is_const_op?(other.as(Inst).op) || @deferred[other]? == DeferredKind::Multiply)
-      shift = value.as(Inst)
-      if logical && @rotates.has_key?(shift)
-        source, amount = @rotates[shift]
-        @deferred[shift] = DeferredKind::Shifted
-        @shifted[i] = {k - 1, 3_i64 * 64_i64 + amount, source}
-        return
-      end
-      next unless shift.op == Op::Shl || shift.op == Op::LShr || shift.op == Op::AShr
-      amount = integer_constant(shift.args[1])
-      next if amount.nil? || amount.as(Int64) <= 0_i64 || amount.as(Int64) >= 64_i64
-      kind = shift.op == Op::Shl ? 0_i64 : (shift.op == Op::LShr ? 1_i64 : 2_i64)
-      @deferred[shift] = DeferredKind::Shifted
-      @shifted[i] = {k - 1, kind * 64_i64 + amount.as(Int64), shift.args[0]}
-      return
-    end
   end
 
   def lower_rotate(o : Inst) : Nil
@@ -943,30 +909,6 @@ class Isel
     m.uses << vop(a)
     emit(m)
     bind_result(o, [canon(d, o.type)])
-  end
-
-  def lower_shifted(i : Inst) : Nil
-    side, imm, source = @shifted[i]
-    a = first_leaf(i.args[1 - side])
-    b = first_leaf(source)
-    kind = MOp::AddShift
-    if i.op == Op::Sub
-      kind = MOp::SubShift
-    elsif i.op == Op::And
-      kind = MOp::AndShift
-    elsif i.op == Op::Or
-      kind = MOp::OrrShift
-    elsif i.op == Op::Xor
-      kind = MOp::EorShift
-    end
-    d = gpr
-    m = mop(kind)
-    m.imm = imm
-    m.defs << vop(d)
-    m.uses << vop(a)
-    m.uses << vop(b)
-    emit(m)
-    bind_result(i, [d])
   end
 
   def plan_address(v : Value, access : IrType, block : Int32) : Nil
@@ -1832,10 +1774,6 @@ class Isel
     end
     if @rotates.has_key?(i)
       lower_rotate(i)
-      return
-    end
-    if @shifted.has_key?(i)
-      lower_shifted(i)
       return
     end
     return if lower_mul_add(i)

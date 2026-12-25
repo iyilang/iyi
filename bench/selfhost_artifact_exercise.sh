@@ -147,7 +147,7 @@ if leaves_alone "$PORT"; then echo "  and a body that travels keeps its cleanups
 shares_alone() {
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/holds.iyi && [ "$("$WORK/second")" = 0 ]) || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/includes.iyi) 2>&1 |
-    grep -q "Shape may be Counter: Counter's field @n is assigned in \`up\`" || return 1
+    grep -q "Shape may be App::Includes::Counter: App::Includes::Counter's field @n is assigned in \`up\`" || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/writes.iyi) 2>&1 |
     grep -q "Tally's field @n is assigned in \`bump\`"
 }

@@ -1,3 +1,5 @@
+module app/writes
+
 import app/known::{Tally}
 
 trait Bump

@@ -43,7 +43,9 @@ import compiler/lower/cast::{type_id_global}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/lower/c_proc::{call_raise, proc_function_for_c}
+import compiler/lower/c_abi::{c_proc?, c_signature, narrow_extension}
+import compiler/lower/c_call::{c_arguments, c_call_result, c_value}
+import compiler/lower/c_proc::{call_raise, proc_from_c, proc_function_for_c}
 import compiler/lower/context::{Lowerer, LowerVar, LowerVars}
 import compiler/lower/fun::{visit_node, visit_node_address}
 import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name, set_debug_place, set_debug_location, describe_internal_function}
@@ -433,9 +435,13 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   raise "BUG: proc_call argument count mismatch" unless arg_types.size == proc_type.arg_types.size
   args = [] of Value
   params = [] of IrType
+  # A proc of C structs that closes over nothing is a C function (c_proc?).
+  signature = c_proc?(low.typer, proc_type) ? c_signature(low.typer, low.module.target, proc_type.arg_types, proc_type.return_type) : nil
+  given = [] of Value
   arg_types.each_with_index do |arg_type, index|
     expected = proc_type.arg_types[index]
     arg = upcast(low, values[index + 1], arg_type, expected)
+    given << arg
     if low.typer.passed_indirectly?(expected)
       # Hosted: an indirect argument is passed as the storage holding it.
       unless arg.type.pointer?
@@ -466,10 +472,19 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   low.builder.position_at_end(null_block)
   plain_type = low.module.types.func(params, ret_type)
   # Hosted codegen_primitive_proc_call passes `raises = true`: inside an MSVC handler's body both calls are invoked.
-  plain = call_or_invoke(low, CallAux.new(plain_type, CallConv::Iyi), fun_ptr, args, true)
+  if signature
+    c_values = given.map_with_index { |arg, index| c_value(low, arg, proc_type.arg_types[index]) }
+    arguments, room = c_arguments(low, signature, c_values)
+    called = call_or_invoke(low, signature.call_aux, fun_ptr, arguments, true)
+    plain = c_call_result(low, signature, result_type, called, room)
+    plain = proc_from_c(low, result_type, plain) if result_type.is_a?(ProcInstanceType)
+  else
+    narrow = proc_type.arg_types.map { |type| narrow_extension(low.module.target, type) } # proc-narrow-extended
+    plain = call_or_invoke(low, CallAux.new(plain_type, CallConv::Iyi, param_attrs: narrow), fun_ptr, args, true).as(Value)
+  end
   if merge = phi
     plain_value : Value = plain
-    if wants && aggregate
+    if wants && aggregate && signature.nil?
       slot = low.alloca(ret_type, "")
       store_aligned(low, plain, slot)
       plain_value = slot
@@ -752,11 +767,55 @@ pub def lower_atomic_rmw(low : Lowerer, node : Call) : Nil
   raise "BUG: atomic pointer has no value" if ptr.nil?
   raw = atomic_operand(low, node.args[2], elem)
   low.needs_value = wants
+  if primitive_kind(elem) == "float"
+    low.last = lower_atomic_float_rmw(low, op, ptr.as(Value), raw, ordering, flag.as(BoolLiteral).value)
+    return
+  end
   is_bool = primitive_kind(elem) == "bool"
   value = is_bool ? low.builder.zext(raw, low.module.types.int8) : raw
   inst = low.builder.atomicrmw(op, ptr.as(Value), value, ordering, flag.as(BoolLiteral).value)
   inst.alignment = is_bool ? 1 : low.typer.align_of(value.type)
   low.last = is_bool ? low.builder.trunc(inst, low.module.types.int1) : inst
+end
+
+# A read-modify-write of a float, on the integer of its size, which is all a processor exchanges: a swap is one
+# instruction, and an addition or a subtraction goes round until nothing wrote the word while it was made (LLVM expands
+# `atomicrmw fadd` the same way). The answer is the float the word held.
+def lower_atomic_float_rmw(low : Lowerer, op : String, pointer : Value, operand : Value, ordering : Ordering, single_thread : Bool) : Value
+  b = low.builder
+  word = low.module.types.int(operand.type.bits)
+  if op == "xchg"
+    swapped = b.atomicrmw(op, pointer, b.bit_cast(operand, word), ordering, single_thread)
+    swapped.alignment = low.typer.align_of(word)
+    return b.bit_cast(swapped, operand.type)
+  end
+  subtracts = op == "sub" || op == "fsub"
+  unless subtracts || op == "add" || op == "fadd"
+    pending_visit_node("an atomic #{op} of a float, which has no such operation")
+  end
+  failure = case ordering
+            when Ordering::AcqRel  then Ordering::Acquire
+            when Ordering::Release then Ordering::Monotonic
+            else                        ordering
+            end
+  first = b.atomic_load(word, pointer, Ordering::Monotonic)
+  first.alignment = low.typer.align_of(word)
+  before = b.insert_block.as(Block)
+  again = low.new_block("atomic_float")
+  done = low.new_block("atomic_float_done")
+  b.br(again)
+  b.position_at_end(again)
+  held = b.phi(word)
+  old = b.bit_cast(held, operand.type)
+  made = subtracts ? b.fsub(old, operand) : b.fadd(old, operand)
+  tried = b.cmpxchg(pointer, held, b.bit_cast(made, word), ordering, failure)
+  tried.alignment = low.typer.align_of(word)
+  found = b.extract_value(tried, 0)
+  b.cond_br(b.extract_value(tried, 1), done, again)
+  held.add_incoming(first, before)
+  held.add_incoming(found, again)
+  b.position_at_end(done)
+  b.bit_cast(held, operand.type)
 end
 
 # Hosted codegen_primitive_cmpxchg: spill the old value and success bit to the tuple.
@@ -783,7 +842,12 @@ pub def lower_atomic_cmpxchg(low : Lowerer, node : Call) : Nil
   is_bool = primitive_kind(elem) == "bool"
   compare = expected
   replacement = desired
-  if is_bool
+  is_float = primitive_kind(elem) == "float"
+  if is_float
+    # Only an integer is compared and exchanged: two floats are the same when their bits are.
+    compare = low.builder.bit_cast(compare, low.module.types.int(expected.type.bits))
+    replacement = low.builder.bit_cast(replacement, low.module.types.int(expected.type.bits))
+  elsif is_bool
     compare = low.builder.zext(compare, low.module.types.int8)
     replacement = low.builder.zext(replacement, low.module.types.int8)
   end
@@ -794,7 +858,9 @@ pub def lower_atomic_cmpxchg(low : Lowerer, node : Call) : Nil
   zero = low.builder.const_int(low.module.types.int32, 0_i64)
   one = low.builder.const_int(low.module.types.int32, 1_i64)
   first = low.builder.extract_value(result, 0)
-  first_value = is_bool ? low.builder.trunc(first, low.module.types.int1) : first
+  first_value = first
+  first_value = low.builder.trunc(first, low.module.types.int1) if is_bool
+  first_value = low.builder.bit_cast(first, expected.type) if is_float
   first_ptr = low.builder.inbounds_gep(tuple_ir, slot, [zero, zero] of Value)
   store_aligned(low, first_value, first_ptr)
   second = low.builder.extract_value(result, 1)

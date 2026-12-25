@@ -79,6 +79,7 @@ import compiler/lower/asm::{codegen_asm}
 import compiler/semantic/top_level::{LibFun}
 import compiler/ir/inst::{Attribute}
 import compiler/syntax/token::{NumberKind}
+import compiler/lower/c_abi::{c_signature}
 import compiler/lower/fun::{c_result, codegen_fun, return_indirect}
 import compiler/lower/preempt::{back_edge, finish_preemption, pool_reached?, preempt_on?}
 import compiler/semantic/top_level::{NoReturnType}
@@ -287,26 +288,12 @@ pub def codegen_fun_def(low : Lowerer, node : FunDef, well_known : Bool) : Nil
     # Declared here and filled in by the unused-fun pass. A receiverless call lowered before the main code reaches the
     # fun's definition (lowcross_defer_marks' `later_lit`, wait_lowcross_defer_constfunearly) has declared it already:
     # hosted codegen_fun (fun.cr:717-725) reuses that declaration, and so does this.
-    fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))
+    fn = declared_or_defined_fun(low, name, c_signature(low.typer, low.module.target, rec.arg_types, ret).fn_type)
     fn.call_convention = CallConv::C
     low.unused_fun_defs << node
     return
   end
   emit_fun_def(low, node, rec, ret)
-end
-
-# The function type of a fun definition: its record's argument types and its return type, as llvm types.
-pub def fun_def_type(low : Lowerer, rec : LibFun, ret : Type) : IrType
-  params = [] of IrType
-  rec.arg_types.each do |t|
-    params << (t.is_a?(ProcInstanceType) ? low.module.types.ptr(0) : low.typer.llvm_type(t))
-  end
-  low.module.types.func(params, fun_result_type(low, ret))
-end
-
-# A proc goes in and out of a `fun` as C has it, a function pointer.
-def fun_result_type(low : Lowerer, ret : Type) : IrType
-  ret.is_a?(ProcInstanceType) ? low.module.types.ptr(0) : low.typer.llvm_return_type(ret)
 end
 
 # The body of a fun definition, lowered into its function (the hosted codegen_fun of a External).
@@ -318,7 +305,8 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
   # Only the record holds the types of a fun's parameters; the closure analysis binds those whose node has one.
   node.args.each_with_index { |arg, i| low.analysed.set_type(arg, rec.arg_types[i]) }
   # A fun is the hosted External: it never checks for preemption, and its location says whether it is the runtime's.
-  fn = codegen_fun(low, name, target, nil, rec.arg_types, fun_def_type(low, rec, ret), fun_result_type(low, ret), ret, nil, nil, false, true)
+  signature = c_signature(low.typer, low.module.target, rec.arg_types, ret)
+  fn = codegen_fun(low, name, target, nil, rec.arg_types, signature.fn_type, signature.fn_type.return_type, ret, external: true, signature: signature)
   # Hosted fun.cr:842-855 propagates External annotations to the IR function.
   fn.attrs << Attribute.new("naked", 0_u64, nil, nil) if rec.naked
   fn.attrs << Attribute.new("noinline", 0_u64, nil, nil) if rec.no_inline
@@ -2158,7 +2146,7 @@ pub def codegen_return_node(low : Lowerer, node : Return | Next) : Nil
       return
     end
     returned = to_rhs(low, returned, ret_type.as(Type)) if returned.type.pointer?
-    low.builder.ret(returned)
+    low.builder.ret(c_result(low, returned, ret_type.as(Type)))
     return
   end
   wants = low.needs_value
@@ -2184,7 +2172,7 @@ pub def codegen_return_node(low : Lowerer, node : Return | Next) : Nil
     return
   end
   returned = to_rhs(low, returned, ret_type.as(Type)) if returned.type.pointer?
-  low.builder.ret(c_result(low, returned, ret_ir))
+  low.builder.ret(c_result(low, returned, ret_type.as(Type)))
 end
 
 # The hosted `visit(IsA)` (codegen.cr codegen_type_filter): the object is evaluated, and with its value

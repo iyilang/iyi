@@ -16,7 +16,7 @@ bench/std_bit_array_exercise.iyi	passes
 bench/std_bzip2_exercise.iyi	passes	without generated compression fixtures
 bench/std_capsule_exercise.iyi	passes
 bench/std_colorize_exercise.iyi	passes
-bench/std_complex_exercise.iyi	refused	Error: *Std::Math::Math::fma<Float64, Float64, Float64>:Float64: intrinsic fma is not lowered in this slice
+bench/std_complex_exercise.iyi	passes
 bench/std_compress_exercise.iyi	passes	without generated compression fixtures
 bench/std_cookie_exercise.iyi	passes
 bench/std_crypto_exercise.iyi	passes
@@ -34,7 +34,7 @@ bench/std_errno_exercise.iyi	passes
 bench/std_file_exercise.iyi	passes
 bench/std_file_utils_exercise.iyi	passes	without the cross-device fixture
 bench/std_fileserver_exercise.iyi	passes
-bench/std_float_exercise.iyi	refused	Error: *Int128#/<Int128>:Float64: SIToFP on an i128 is not lowered in this slice
+bench/std_float_exercise.iyi	passes
 bench/std_fuzz_exercise.iyi	passes
 bench/std_gc_exercise.iyi	passes
 bench/std_hpack_exercise.iyi	passes
@@ -46,7 +46,7 @@ bench/std_http_proxy_exercise.iyi	passes
 bench/std_idna_exercise.iyi	passes
 bench/std_indexable_exercise.iyi	passes
 bench/std_ini_exercise.iyi	passes
-bench/std_int_exercise.iyi	refused	Error: __iyi_main: SIToFP on an i128 is not lowered in this slice
+bench/std_int_exercise.iyi	passes
 bench/std_io_exercise.iyi	passes
 bench/std_iterator_exercise.iyi	passes
 bench/std_json_exercise.iyi	passes
@@ -55,7 +55,7 @@ bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
 bench/std_log_exercise.iyi	passes
 bench/std_mail_exercise.iyi	passes
-bench/std_math_exercise.iyi	refused	Error: *Std::Math::Math::fma<Float64, Float64, Float64>:Float64: intrinsic fma is not lowered in this slice
+bench/std_math_exercise.iyi	passes
 bench/std_mime_exercise.iyi	passes
 bench/std_mlkem_exercise.iyi	passes
 bench/std_mutex_exercise.iyi	passes
@@ -262,7 +262,7 @@ bench/std_errno_exercise.iyi@windows-x86_64	passes
 bench/std_file_exercise.iyi@windows-x86_64	passes
 bench/std_file_utils_exercise.iyi@windows-x86_64	passes	without the cross-device fixture
 bench/std_fileserver_exercise.iyi@windows-x86_64	passes
-bench/std_float_exercise.iyi@windows-x86_64	refused	Error: .2A.Int128.23..2F..3C.Int128.3E..3A.Float64: SIToFP on an i128 is not lowered for x86_64
+bench/std_float_exercise.iyi@windows-x86_64	passes
 bench/std_fuzz_exercise.iyi@windows-x86_64	passes
 bench/std_gc_exercise.iyi@windows-x86_64	passes
 bench/std_hpack_exercise.iyi@windows-x86_64	passes
@@ -274,7 +274,7 @@ bench/std_http_proxy_exercise.iyi@windows-x86_64	passes
 bench/std_idna_exercise.iyi@windows-x86_64	passes
 bench/std_indexable_exercise.iyi@windows-x86_64	passes
 bench/std_ini_exercise.iyi@windows-x86_64	passes
-bench/std_int_exercise.iyi@windows-x86_64	refused	Error: __iyi_main: SIToFP on an i128 is not lowered for x86_64
+bench/std_int_exercise.iyi@windows-x86_64	passes
 bench/std_io_exercise.iyi@windows-x86_64	passes
 bench/std_iterator_exercise.iyi@windows-x86_64	passes
 bench/std_json_exercise.iyi@windows-x86_64	passes

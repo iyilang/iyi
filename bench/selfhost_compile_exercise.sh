@@ -1328,6 +1328,21 @@ number_pairs_kept() {
 number_pairs_port() {
   prelude_port number_pairs "$NUMBER_PAIRS_DIR" main.iyi && prelude_port number_pairs "$NUMBER_PAIRS_DIR" main.iyi --release && number_pairs_refused port
 }
+# C structs and unions by value: to and from a program's own `fun`, through procs, and to the C library.
+c_struct_values_port() {
+  prelude_port c_struct_values "$REPO/bench/fixtures/compile_c_struct_values" main.iyi \
+    && prelude_port c_struct_values "$REPO/bench/fixtures/compile_c_struct_values" main.iyi --release
+}
+c_struct_libc_port() {
+  prelude_port c_struct_libc "$REPO/bench/fixtures/compile_c_struct_libc" main.iyi \
+    && prelude_port c_struct_libc "$REPO/bench/fixtures/compile_c_struct_libc" main.iyi --release
+}
+# The atomic operations on a float, which hosted does not build.
+atomic_float_port() {
+  printf '1.5\n3.75\n3.75\n3.0\n3.0\n8.5\n8.5\ntrue\n1.0\n1.0\nfalse\n1.0\ntrue\ntrue\ntrue\ntrue\nfalse\n' > "$WORK/out_cr_atomic_float.txt"
+  prelude_port atomic_float "$REPO/bench/fixtures/compile_atomic_float" main.iyi \
+    && prelude_port atomic_float "$REPO/bench/fixtures/compile_atomic_float" main.iyi --release
+}
 # A proc given to C or taken from it is a function pointer, a `fun`'s argument a def's.
 c_procs_port() {
   prelude_port c_procs "$REPO/bench/fixtures/compile_c_procs" main.iyi \
@@ -3015,6 +3030,33 @@ if prelude_shipped number_pairs "$NUMBER_PAIRS_DIR" main.iyi \
   echo "  compile_number_pairs: identical stdout, and five comparisons refused with the module that has them"
 else
   echo "  FAIL: a comparison of two number types diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped c_struct_values "$REPO/bench/fixtures/compile_c_struct_values" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_c_struct_values.txt" | tr '\n' ' ')" = '13 -6 3 4 2.5 7 1.25 3.5 2.5 1.5 1.0 2.0 4.0 4.0 3.0 321 20 300 1 44 7 9 41 4 1065353216 3 43.25 4 13 4 -6934995002749 -6934995002749 1241 4 0 60 ' ] \
+   && c_struct_values_port; then
+  echo "  compile_c_struct_values: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_struct_values.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a C struct by value diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if [ "$HOST_OS" = windows ]; then
+  host_limited "selfhost_compile: compile_c_struct_libc calls div and cabs, which the native linker's import table does not list"
+elif prelude_shipped c_struct_libc "$REPO/bench/fixtures/compile_c_struct_libc" main.iyi \
+   && [ "$(tr '\n' ' ' < "$WORK/out_cr_c_struct_libc.txt")" = '-3 -2 1000000000000 7 49 55 49 5.0 4.0 3.0 10.0 6.0 -8.0 4.0 2 ' ] \
+   && c_struct_libc_port; then
+  echo "  compile_c_struct_libc: identical stdout ($(tr '\n' ' ' < "$WORK/out_cr_c_struct_libc.txt"))"
+else
+  echo "  FAIL: a C struct to or from the C library diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if atomic_float_port; then
+  echo "  compile_atomic_float: $(tr -d '\r' < "$WORK/out_iyi_atomic_float.txt" | tr '\n' ' ')"
+else
+  echo "  FAIL: an atomic operation on a float: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5483,7 +5525,7 @@ mutate_compiler_source "pointerof is an unsupported path of a Share block" \
   -- check_port_fn share_pointerof_port
 [ "$HOST_OS" = windows ] || mutate_compiler_source "a proc passed to a C function is the proc, not its function pointer" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '            values << proc_function_for_c(low, v.as(Value))' \
+  '            values << c_value(low, v.as(Value), arg_t.is_a?(ProcInstanceType) ? arg_t : pt)' \
   '            values << v.as(Value)' \
   -- check_port_fn proc_to_c_port
 mutate_compiler_source "a proc literal takes a value above 128 bytes by value" \
@@ -7051,7 +7093,7 @@ mutate_compiler_source "a lib fun's argument type keeps the alias written" \
   -- check_port_fn lib_alias_port
 mutate_compiler_source "a proc a fun takes keeps the function pointer as a pair" \
   "$REPO/src/compiler/lower/fun.iyi" \
-  $'    param = proc_from_c(low, arg_type, param) if external && arg_type.is_a?(ProcInstanceType)\n' \
+  $'      param = proc_from_c(low, arg_type, param) if arg_type.is_a?(ProcInstanceType)\n' \
   '' \
   -- check_port_fn c_procs_port
 mutate_compiler_source "a literal in a fun does not find the fun's parameter" \
@@ -7066,7 +7108,7 @@ mutate_compiler_source "a proc field of a C struct is read as a pair" \
   -- check_port_fn c_procs_port
 mutate_compiler_source "a number a program's fun takes is not widened" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '            widened = fixed && arg_t' \
+  '            widened = arg_t' \
   '            widened = false && arg_t' \
   -- check_port_fn c_procs_port
 mutate_compiler_source "a pointer to a lib's fun is not ported" \
@@ -7099,6 +7141,21 @@ prove_mutation "a Float32 key is one that every other collides with" \
   '    pointerof(bits).as(Pointer(Float32)).value = self == 0.0_f32 ? 0.0_f32 : self' \
   '    pointerof(bits).as(Pointer(Float32)).value = 0.0_f32' \
   -- number_equality_shipped main || status=1
+mutate_compiler_source "a C struct goes to a call as the variable it was read from" \
+  "$REPO/src/compiler/lower/c_call.iyi" \
+  $'  if value.type.pointer?\n    copy_value(low, room, value, type, true)' \
+  $'  if value.type.pointer?\n    return value' \
+  -- check_port_fn c_struct_values_port
+mutate_compiler_source "a packed C struct ends before the padding of its last field" \
+  "$REPO/src/compiler/ir/layout.iyi" \
+  '      size = off + (t.packed_struct? ? alloc_size(f) : store_size(f)) # packed-keeps-field-padding' \
+  '      size = off + store_size(f)' \
+  -- check_port_fn c_struct_values_port
+mutate_compiler_source "an addition to an atomic float answers what it wrote" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  $'  b.position_at_end(done)\n  b.bit_cast(held, operand.type)' \
+  $'  b.position_at_end(done)\n  made' \
+  -- check_port_fn atomic_float_port
 mutate_compiler_source "a proc pointer on an instance variable is not expanded" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
@@ -7137,8 +7194,8 @@ mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
 # An argument past a lib fun's declared ones is widened as C's `...` takes it.
 [ "$HOST_OS" = windows ] || mutate_compiler_source "a variadic argument goes to C as narrow as it is" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '            values << (fixed ? (widened ? downcast(low, v.as(Value), pt, arg_t, true) : v.as(Value)) : variadic_value(low, v.as(Value), pt))' \
-  '            values << v.as(Value)' \
+  $'            passed << variadic_type(low, pt)\n            values << variadic_value(low, v.as(Value), pt)' \
+  $'            passed << pt\n            values << v.as(Value)' \
   -- check_port_fn lib_varargs_port
 # `T` of `class Pack(*T)` is the tuple of the arguments it takes, not the first of them.
 mutate_compiler_source "a splatted type parameter names its first argument" \

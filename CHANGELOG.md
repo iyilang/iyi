@@ -3142,6 +3142,47 @@
   waits longer than that for its pages. The collector looks every ten
   seconds now and says a mark that did nothing since the last look.
 
+- **A Bool passed to a C function on arm64 macOS keeps its value.** In a
+  program of the self-hosted compiler, one passed in a branch and read
+  again after it was read from a register that only the branch had written.
+
+- **An `Int128` or `UInt128` converts to a float on arm64 macOS and
+  Windows.** The self-hosted compiler refused it there, and with it
+  programs that divide such a number or compare it with a `Float64`.
+
+- **`Math.fma` builds on arm64 macOS** with the self-hosted compiler, and
+  with it what uses it in `std/math` and `std/complex`.
+
+- **The self-hosted compiler adds to an atomic float.** The atomic
+  primitives add to, subtract from, swap and compare a `Float32` or
+  `Float64`; it lowered none of them for x86_64.
+
+- **The self-hosted compiler passes C structs and unions by value.** To a
+  lib's functions, to a program's own `fun`, through a proc that C calls or
+  that holds a C function, and as external variables, by the rules clang
+  has for x86_64 Linux, x86_64 Windows and arm64 macOS. It refused them.
+
+- **A negative `Int8` or `Int16` reaches C as it is.** The self-hosted
+  compiler left what lies above the number in its register, and a C function
+  that clang compiled read -3 as 253. An `Int128` through a proc is C's on
+  Windows too.
+
+- **A C function that returns a large struct writes it where the caller
+  asked on arm64 macOS.** With an argument on the stack beside it, the
+  self-hosted compiler reused the register that holds that address before
+  the call, and the program crashed or wrote elsewhere.
+
+- **A packed C struct has room for all of its last field.** Where that
+  field is a struct that ends in padding, the self-hosted compiler left the
+  padding out, so a C function read an array of such structs, and the
+  arguments after one on the stack, at other places than they were written.
+
+- **A C function of more than eight arguments gets them on arm64 macOS.**
+  The self-hosted compiler wrote each one past the registers eight bytes
+  from the last; Apple's convention gives an `Int32` four and a `Bool` one,
+  so the callee read others. A thread-local's address passed after another
+  argument no longer replaces it either.
+
 - **The self-hosted compiler places what a generated `new` does where the
   `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
   needs `@[Unsafe]` was refused at the parameter, a generic made over a

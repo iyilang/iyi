@@ -48,7 +48,7 @@ import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar, Def, Expressions, FunDef, Generic, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf}
 import compiler/foundation/location::{Location}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
-import compiler/ir/inst::{CallAux, CallConv, Inst, IntPredicate, Op}
+import compiler/ir/inst::{Attribute, CallAux, CallConv, Inst, IntPredicate, Op}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
@@ -65,7 +65,9 @@ import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invo
 import compiler/lower/const::{fun_const_mark, replay_folded_read, symbol_enum_member_value, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
-import compiler/lower/c_proc::{proc_from_c, proc_function_for_c}
+import compiler/lower/c_abi::{CSignature, c_aggregate?, c_signature}
+import compiler/lower/c_call::{c_arguments, c_call_result, c_value}
+import compiler/lower/c_proc::{proc_from_c}
 import compiler/lower/typer::{passed_by_value?, primitive_bytes, primitive_kind}
 import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
@@ -74,7 +76,6 @@ import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, HashL
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
 import compiler/lower/run_effects::{RunEffects}
 import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
-import compiler/lower/abi/aarch64::{check_lib_aggregate}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/lib_call::{LibCallTarget}
@@ -1598,6 +1599,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   end
   block_ctx.return_type = caller.return_type
   block_ctx.indirect_return = caller.indirect_return
+  block_ctx.c_return = caller.c_return
   block_ctx.return_phi = caller.return_phi
   block_ctx.return_target = caller.return_target
   block_ctx.block_node = caller.block_node
@@ -1996,10 +1998,9 @@ pub def declare_lib_var(low : Lowerer, lib_fun : LibFun, node : Compiler::Syntax
   found = lib_fun.resolved_return
   raise "BUG: external variable #{lib_fun.real_name} has no resolved type" if found.nil?
   var_type = found.as(Type)
-  storage = low.typer.llvm_c_return_type(var_type)
-  loaded = low.typer.llvm_embedded_c_type(var_type)
-  if storage.void? || loaded.key != storage.key || storage.key == low.typer.proc_struct.key
-    pending_visit_node("external variable #{lib_fun.real_name} of type #{var_type.full_name}, declared as #{storage} and read as #{loaded} (hosted declare_lib_var, extern_to_lhs; NEEDS.md row 4)")
+  storage = low.typer.llvm_embedded_c_type(var_type)
+  if storage.key == low.typer.proc_struct.key
+    pending_visit_node("external variable #{lib_fun.real_name} of type #{var_type.full_name}, one word to C and two here (hosted declare_lib_var, extern_to_lhs)")
   end
   global = low.module.get_global?(lib_fun.real_name)
   return global.as(Global) unless global.nil?
@@ -2018,10 +2019,13 @@ pub def codegen_lib_var(low : Lowerer, node : Compiler::Syntax::Ast::Call, lib_f
   found = lib_fun.resolved_return
   raise "BUG: external variable #{lib_fun.real_name} has no resolved type" if found.nil?
   var_type = found.as(Type)
-  check_lib_aggregate(var_type, "external variable")
   global = declare_lib_var(low, lib_fun, node)
   ir = low.typer.llvm_embedded_c_type(var_type)
-  if primitive == "external_var_get"
+  if passed_by_value?(var_type)
+    # Hosted extern_to_lhs: a struct or an array is where C keeps it, which a call on it changes.
+    copy_value(low, global, values[0], var_type, true) unless primitive == "external_var_get"
+    low.last = global
+  elsif primitive == "external_var_get"
     value = load_aligned(low, ir, global)
     if var_type.is_a?(ProcInstanceType)
       low.last = proc_from_c(low, var_type, value)
@@ -2055,7 +2059,8 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
   raise "BUG: the lib call record of #{node.name} has no fun (hosted call.cr: codegen_extern_call)" if fun_opt.nil?
   lib_fun = fun_opt.as(LibFun)
   RunEffects.foreign(low, node, "C's #{lib_fun.real_name}") unless lib_fun.real_name.starts_with?("llvm.")
-  params = [] of IrType
+  # What each argument is to C, and its value: the scalar C takes, or the address of a struct's own copy.
+  passed = [] of Type
   values = [] of Value
   wants = low.needs_value
   ended = false
@@ -2082,15 +2087,13 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
         # `out _`: room for a value nothing reads.
         values << low.alloca(low.typer.llvm_type(target.out_type[out_at])).as(Value)
       end
-      check_lib_aggregate(lib_fun.arg_types[i], "argument")
-      params << low.typer.llvm_type(lib_fun.arg_types[i])
+      passed << lib_fun.arg_types[i]
     elsif literal_at >= 0
       lit_t = target.literal_type[literal_at]
       unless arg_node.is_a?(NumberLiteral)
         pending_visit_node("a number argument that is not a literal (hosted Conversions.numeric_argument)")
       end
-      check_lib_aggregate(lit_t, "argument")
-      params << low.typer.llvm_type(lit_t)
+      passed << lit_t
       values << lib_number_value(low, arg_node.as(NumberLiteral), lit_t)
     else
       low.needs_value = true
@@ -2104,32 +2107,28 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
         raise "BUG: the analysed program has no type for argument #{i} of #{node.name} (hosted call.cr: prepare_call_args_external)" if at.nil?
         arg_t = at.as(Type)
         if arg_t.is_a?(NilType)
-          if fixed
-            declared = lib_fun.arg_types[i]
-            check_lib_aggregate(declared, "argument")
-            # A proc parameter is a function pointer, null for nil as a pointer's.
-            passed = declared.is_a?(ProcInstanceType) ? low.module.types.ptr(0) : low.typer.llvm_type(declared)
-            params << passed
-            values << low.builder.const_null(passed).as(Value)
-          else
-            values << low.builder.const_null_pointer.as(Value)
-          end
+          # Null for a pointer, and for a proc, which is a function pointer to C.
+          declared = fixed ? lib_fun.arg_types[i] : arg_t
+          passed << declared
+          values << low.builder.const_null(fixed ? low.typer.llvm_c_type(declared) : low.module.types.ptr(0)).as(Value)
         else
-          pt = arg_t
-          if fixed
-            pt = lib_fun.arg_types[i]
-          end
-          check_lib_aggregate(pt, "argument")
-          if arg_t.is_a?(ProcInstanceType)
+          pt = fixed ? lib_fun.arg_types[i] : arg_t
+          if arg_t.is_a?(ProcInstanceType) || c_aggregate?(pt)
             # Hosted prepare_call_args_external: a proc goes to C as its function pointer (check_proc_is_not_closure).
-            params << low.module.types.ptr(0) if fixed
-            values << proc_function_for_c(low, v.as(Value))
-          else
-            # Extra arguments stay variadic at the call site, outside the declared signature.
-            params << low.typer.llvm_type(pt) if fixed
+            passed << pt
+            values << c_value(low, v.as(Value), arg_t.is_a?(ProcInstanceType) ? arg_t : pt)
+          elsif passed_by_value?(pt)
+            # A static array is passed as its address, as C passes an array.
+            passed << pt
+            values << pointer_of_value(low, arg_node, v.as(Value), pt)
+          elsif fixed
             # A number a program's own `fun` takes at a wider type is converted, as a def's argument is.
-            widened = fixed && arg_t.full_name != pt.full_name && primitive_kind(arg_t) != "" && primitive_kind(pt) != ""
-            values << (fixed ? (widened ? downcast(low, v.as(Value), pt, arg_t, true) : v.as(Value)) : variadic_value(low, v.as(Value), pt))
+            widened = arg_t.full_name != pt.full_name && primitive_kind(arg_t) != "" && primitive_kind(pt) != ""
+            passed << pt
+            values << (widened ? downcast(low, v.as(Value), pt, arg_t, true) : v.as(Value))
+          else
+            passed << variadic_type(low, pt)
+            values << variadic_value(low, v.as(Value), pt)
           end
         end
       end
@@ -2163,14 +2162,18 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
     end
   end
   if real.starts_with?("llvm.")
-    inst = codegen_lib_intrinsic(low, lib_fun, params, values, ret)
+    inst = codegen_lib_intrinsic(low, lib_fun, passed.map { |type| low.typer.llvm_type(type) }, values, ret).as(Value)
   else
-    func = declared_lib_fun(low, node, lib_fun, params, ret)
+    signature = c_signature(low.typer, low.module.target, passed, ret, lib_fun.varargs? ? lib_fun.args.size : nil)
+    func = declared_lib_fun(low, node, lib_fun, signature)
     set_debug_location(low, node) # hosted codegen_call_or_invoke (call.cr:638)
+    arguments, room = c_arguments(low, signature, values)
     # Hosted codegen_call_or_invoke calls the module's function with its own type (`call func`): a fun the module
     # already defines, as `__iyi_main` with the root expression's result (codegen.cr:315-316), is called as it is
     # defined, not as the lib declares it.
-    inst = call_or_invoke(low, CallAux.new(func.fn_type, func.call_convention), func, values, !low.rescue_block.nil? && (lib_fun_raises_itself?(low, lib_fun) || invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real)))
+    aux = CallAux.new(func.fn_type, func.call_convention, false, [] of Attribute, signature.param_attributes, signature.result_attributes)
+    called = call_or_invoke(low, aux, func, arguments, !low.rescue_block.nil? && (lib_fun_raises_itself?(low, lib_fun) || invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real)))
+    inst = c_call_result(low, signature, ret, called, room)
   end
   if ret.is_a?(NoReturnType)
     low.builder.unreachable
@@ -2179,15 +2182,14 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
     low.last = llvm_nil(low)
   elsif ret.is_a?(ProcInstanceType)
     # Hosted codegen_call_or_invoke (call.cr:669): a function pointer C returns is a proc with no context.
-    low.last = proc_from_c(low, ret, inst.as(Value))
+    low.last = proc_from_c(low, ret, inst)
   else
     low.last = inst
   end
 end
 
 # The module's function for a lib's fun, declared with the C convention where nothing declares or defines it yet.
-def declared_lib_fun(low : Lowerer, node : Compiler::Syntax::Ast::Call, lib_fun : LibFun, params : Array(IrType), ret : Type) : Function
-  check_lib_aggregate(ret, "result")
+def declared_lib_fun(low : Lowerer, node : Compiler::Syntax::Ast::Call, lib_fun : LibFun, signature : CSignature) : Function
   import_from = lib_import_library(low, node)
   # Hosted External#mangled_name (semantic/ast.cr, codegen/fun.cr target_def_fun): a fun named `__crystal_main` or
   # `__iyi_main` is the program's own top-level code, whichever prelude's name the lib spelled.
@@ -2196,8 +2198,7 @@ def declared_lib_fun(low : Lowerer, node : Compiler::Syntax::Ast::Call, lib_fun 
   if known = low.module.get_function?(callee)
     return known.as(Function)
   end
-  result = ret.is_a?(ProcInstanceType) ? low.module.types.ptr(0) : low.typer.llvm_return_type(ret)
-  made = low.module.add_function(callee, low.module.types.func(params, result, lib_fun.varargs?), CallConv::C)
+  made = low.module.add_function(callee, signature.fn_type, CallConv::C)
   made.import_library = import_from
   made
 end
@@ -2207,20 +2208,30 @@ end
 pub def codegen_lib_fun_pointer(low : Lowerer, call : Compiler::Syntax::Ast::Call, proc_type : Type) : Nil
   lib_fun = low.analysed.lib_call_target(call).as(LibCallTarget).lib_fun.as(LibFun)
   RunEffects.foreign(low, call, "C's #{lib_fun.real_name}")
-  params = [] of IrType
-  lib_fun.arg_types.each do |type|
-    check_lib_aggregate(type, "argument")
-    params << (type.is_a?(ProcInstanceType) ? low.module.types.ptr(0) : low.typer.llvm_type(type))
-  end
-  func = declared_lib_fun(low, call, lib_fun, params, proc_type.as(ProcInstanceType).return_type)
+  signature = c_signature(low.typer, low.module.target, lib_fun.arg_types, proc_type.as(ProcInstanceType).return_type, lib_fun.varargs? ? lib_fun.args.size : nil)
+  func = declared_lib_fun(low, call, lib_fun, signature)
   low.last = proc_from_c(low, proc_type, func.as(Value))
 end
 
-# An argument past the declared ones as C passes it (hosted prepare_call_args_external): `...` takes no float below a double
-# and no integer below an `int`. An enum goes as its base type.
-def variadic_value(low : Lowerer, value : Value, type : Type) : Value
+# The type an argument of *type* past the declared ones has to C (hosted prepare_call_args_external): `...` takes no float
+# below a double and no integer below an `int`. An enum goes as its base type.
+def variadic_type(low : Lowerer, type : Type) : Type
+  t = variadic_base(type)
+  case primitive_kind(t)
+  when "float" then low.analysed.program.types["Float64"]
+  when "int"   then primitive_bytes(t) < 4 ? low.analysed.program.int32_type : t
+  when "bool"  then low.analysed.program.int32_type
+  else              t
+  end
+end
+
+private def variadic_base(type : Type) : Type
   t = TypeIndirection.remove_indirection(type).remove_typedef
-  t = t.as(EnumType).base_type if t.is_a?(EnumType)
+  t.is_a?(EnumType) ? t.as(EnumType).base_type : t
+end
+
+def variadic_value(low : Lowerer, value : Value, type : Type) : Value
+  t = variadic_base(type)
   case primitive_kind(t)
   when "float" then primitive_bytes(t) < 8 ? low.builder.fp_ext(value, low.module.types.double) : value
   when "int"   then primitive_bytes(t) < 4 ? codegen_primitive_convert(low, t, low.analysed.program.int32_type, value, false) : value

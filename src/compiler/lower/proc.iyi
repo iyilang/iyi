@@ -12,6 +12,7 @@ import compiler/ir/inst::{Attribute}
 import compiler/ir/values::{Value}
 import compiler/lower/run_effects::{RunEffects}
 import compiler/lower/context::{Lowerer}
+import compiler/lower/c_abi::{c_proc?, c_signature, narrow_extension}
 import compiler/lower/c_proc::{make_fun}
 import compiler/lower/closure::{closure_self_type}
 import compiler/lower/fun::{codegen_fun, def_function_type, def_param_type, safe_mangling}
@@ -223,10 +224,12 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
   proc.arg_types.each do |at|
     params << def_param_type(low, at)
   end
-  fn_type = def_function_type(low, params, proc.return_type)
+  signature = !closure && c_proc?(low.typer, proc) ? c_signature(low.typer, low.module.target, proc.arg_types, proc.return_type) : nil
+  fn_type = signature ? signature.fn_type : def_function_type(low, params, proc.return_type)
   ret_ir = fn_type.return_type
   RunEffects.made(low, node.def)
-  fn = codegen_fun(low, name, node.def, nil, proc.arg_types, fn_type, ret_ir, proc.return_type, class_owner, closure ? source : nil)
+  fn = codegen_fun(low, name, node.def, nil, proc.arg_types, fn_type, ret_ir, proc.return_type, class_owner, closure ? source : nil, signature: signature)
+  fn.ret_attrs = narrow_extension(low.module.target, proc.return_type) unless closure || signature
   # Hosted cleanup transforms a proc literal's body as part of the def it is written in (cleanup_transformer.cr:2394,
   # `@current_def` unchanged), so a call there that raises marks that def; its casts mark the literal's own def.
   note_read(low, name, low.raise_calls[name]? || 2) if low.marks

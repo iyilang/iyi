@@ -155,6 +155,8 @@ pub class ShareReach
   @std_dirs : Hash(String, Bool)
   @std_files : Hash(String, Bool)
   @indexed : Bool = false
+  # Every def the program calls, from the index.
+  @called : Array(Def) = [] of Def
   # What was found written after its initializer, by the variable's key; the names written in a def whose owner has no such
   # variable; the first assignment of each outside the library; and which of those cells a parallel task may race on.
   @written : Hash(UInt64, String)? = nil
@@ -210,7 +212,7 @@ pub class ShareReach
       uncertain << why
     end
     enqueue(start, nil, queue)
-    late = late_constants
+    late = late_constants(block_def)
     unless late.empty?
       made = [] of ReachNamed
       start.named.each { |named| initialized_by(named, late, seen, block_def, queue, made) }
@@ -249,38 +251,102 @@ pub class ShareReach
     enqueue(facts, from, queue)
   end
 
-  # The constants whose declaration comes after a statement that may start a parallel task, by identity: such a task may
-  # read one before the declaration runs, and then runs its initializer itself (SPEC.md III.4.4, III.5).
-  @late : Hash(UInt64, Const)? = nil
+  # The program's top level in the order it runs, read once a block that crosses is asked about.
+  @order : ProgramOrder? = nil
 
-  private def late_constants : Hash(UInt64, Const)
-    if known = @late
-      return known
+  # The constants a task that runs *block_def* may read before their declaration runs, and whose initializer it then runs
+  # itself (SPEC.md III.4.4, III.5): those declared after the first statement from the block's own on that starts a task.
+  private def late_constants(block_def : Def) : Hash(UInt64, Const)
+    order = @order
+    if order.nil?
+      order = ProgramOrder.new(self)
+      @root.accept(order)
+      @order = order
     end
-    walk = LateConstants.new(self)
-    @root.accept(walk)
-    @late = walk.found
+    start = order.start_from(made_at(block_def, order))
+    late = Hash(UInt64, Const).new
+    return late if start.nil?
+    order.declared.each { |entry| late[entry[1].object_id] = entry[1] if entry[0] > start }
+    late
   end
 
-  # The defs read so far that start no parallel task.
-  @quiet : Set(UInt64) = Set(UInt64).new
+  # The place in *order* a block or a def is first reached at, 0 when nothing says.
+  private def made_at(block_def : Def, order : ProgramOrder) : Int32
+    if at = order.made[block_def.node_id]? || @first_run[block_def.node_id]?
+      return at
+    end
+    if (made = @literal_home[block_def.node_id]?) && (home = made.home)
+      return @first_run[home.node_id]? || 0
+    end
+    0
+  end
 
-  # Whether running *target* may start a parallel task of the program's own. std's own spawns run no code of the program.
-  def starts?(target : Def) : Bool
+  # Where the top level first runs each def.
+  @first_run : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
+  # The defs that may start a parallel task, themselves or through what they call.
+  @starters : Set(UInt64)? = nil
+  # Whether a thread that no group waits for is started.
+  getter lasting : Bool = false
+
+  # Reads what a call of *target* at the top level's place *at* runs; whether that may start a parallel task of the
+  # program's own.
+  def run_at(target : Def, at : Int32) : Bool
     queue = [target]
-    at = 0
-    while at < queue.size
-      item = queue[at]
-      at += 1
-      next unless @quiet.add(item.node_id)
+    i = 0
+    while i < queue.size
+      item = queue[i]
+      i += 1
+      next if @first_run.has_key?(item.node_id)
+      @first_run[item.node_id] = at
+      facts_of(item).calls.each { |callee| queue << callee }
+    end
+    start?(target) || starters.includes?(target.node_id)
+  end
+
+  private def starters : Set(UInt64)
+    if known = @starters
+      return known
+    end
+    index
+    found = Set(UInt64).new
+    queue = [] of UInt64
+    callers = Hash(UInt64, Array(UInt64)).new
+    defs = @called.dup
+    @literals.each_value { |literals| literals.each { |literal| defs << literal } }
+    defs.each do |item|
+      facts = facts_of(item)
       place = item.location
+      # std's own spawns run no code of the program.
       own = place.nil? || !std_file?(place.filename)
-      facts_of(item).calls.each do |callee|
-        return true if own && start?(callee)
-        queue << callee
+      facts.calls.each do |callee|
+        if own && start?(callee) && found.add(item.node_id)
+          queue << item.node_id
+        end
+        called_by(callee, item, callers)
+      end
+      next unless own
+      facts.procs.each do |call|
+        if literals = @literals[call.type.to_s]?
+          literals.each { |literal| called_by(literal, item, callers) }
+        end
       end
     end
-    false
+    i = 0
+    while i < queue.size
+      if more = callers[queue[i]]?
+        more.each { |caller| queue << caller if found.add(caller) }
+      end
+      i += 1
+    end
+    @starters = found
+  end
+
+  private def called_by(callee : Def, caller : Def, callers : Hash(UInt64, Array(UInt64))) : Nil
+    if known = callers[callee.node_id]?
+      known << caller.node_id
+    else
+      callers[callee.node_id] = [caller.node_id]
+    end
   end
 
   # A group's spawn, `IyiThread.start`, or a def that keeps its block for other threads.
@@ -289,7 +355,9 @@ pub class ShareReach
     owner = @owners[target.node_id]? || @visitor.program.def_owner(target)
     return false if owner.nil?
     if owner.is_a?(MetaclassType)
-      return target.name.starts_with?("start") && owner.instance_type.to_s == "IyiThread"
+      thread = target.name.starts_with?("start") && owner.instance_type.to_s == "IyiThread"
+      @lasting = true if thread
+      return thread
     end
     target.name.starts_with?("spawn") && owner.devirtualize.to_s == "IyiGroup"
   end
@@ -409,6 +477,7 @@ pub class ShareReach
       i += 1
       facts_of(a_def).calls.each { |target| queue << target if seen.add(target.node_id) }
     end
+    @called = queue
     resolve
   end
 
@@ -905,14 +974,26 @@ class RootClassVarWrites < Visitor
   end
 end
 
-# The program's top level in the order it runs, for the constants declared after a parallel task may have started.
-class LateConstants < Visitor
-  getter found : Hash(UInt64, Const) = Hash(UInt64, Const).new
-  @started : Bool = false
+# The program's top level in the order it runs: where each constant is declared, where a parallel task may be started, and
+# where each block that crosses is made.
+class ProgramOrder < Visitor
+  getter declared : Array({Int32, Const}) = [] of {Int32, Const}
+  getter made : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
+  @starts : Array(Int32) = [] of Int32
+  @at : Int32 = 0
+  # How many blocks that are kept to run later the walk is in.
+  @kept : Int32 = 0
   @constants : Hash(UInt64, Const) = Hash(UInt64, Const).new
 
   def initialize(@reach : ShareReach)
     @reach.visitor.target_consts.values.each { |constant| @constants[constant.value.node_id] = constant }
+  end
+
+  # The first place from *at* on where a task may be started; a thread no group waits for runs on past its own.
+  def start_from(at : Int32) : Int32?
+    first = @starts.first?
+    return first && first < at ? at : first if @reach.lasting
+    @starts.find { |start| start >= at }
   end
 
   def visit_any(node : ASTNode) : Bool
@@ -932,24 +1013,44 @@ class LateConstants < Visitor
   end
 
   def visit(node : Assign) : Bool
-    if @started
-      if constant = @constants[node.value.node_id]?
-        @found[constant.object_id] = constant
-      end
-      return false
+    if constant = @constants[node.value.node_id]?
+      @at += 1
+      @declared << {@at, constant}
     end
     true
   end
 
   def visit(node : Call) : Bool
-    return false if @started
+    @at += 1
+    at = @at
+    starts = false
     if target = @reach.visitor.target_def?(node)
-      @started = @reach.start?(target) || @reach.starts?(target)
+      starts = @reach.run_at(target, at)
     end
-    if !@started && (arms = @reach.visitor.dispatch_targets?(node))
-      @started = arms.any? { |arm| @reach.start?(arm.definition) || @reach.starts?(arm.definition) }
+    if arms = @reach.visitor.dispatch_targets?(node)
+      arms.each { |arm| starts = true if @reach.run_at(arm.definition, at) }
     end
-    !@started
+    @starts << at if starts && @kept == 0
+    return true unless (block = node.block) && (literal = block.fun_literal).is_a?(ProcLiteral)
+    # The task may run as soon as the call does.
+    @made[literal.def.node_id] = at
+    if obj = node.obj
+      obj.accept(self)
+    end
+    node.args.each { |arg| arg.accept(self) }
+    if named_args = node.named_args
+      named_args.each { |arg| arg.value.accept(self) }
+    end
+    literal.accept(self)
+    false
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    @made[node.def.node_id] = @at unless @made.has_key?(node.def.node_id)
+    @kept += 1
+    node.def.body.accept(self)
+    @kept -= 1
+    false
   end
 
   def visit(node : Def) : Bool

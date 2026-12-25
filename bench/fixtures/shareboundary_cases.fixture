@@ -1575,3 +1575,44 @@ adder = Adder.new(1)
 group do |g|
   4.times { g.spawn(unit: :new) { adder.add.call(1) } }
 end
+
+#=== new_constant_between: builds
+def fill : Int32
+  ITEMS << 4
+  ITEMS.size
+end
+
+def warm : Nil
+  group do |g|
+    g.spawn { 1 }
+  end
+end
+
+warm
+MIDDLE = fill
+
+def later : Nil
+  group do |g|
+    g.spawn(unit: :new) { MIDDLE }
+  end
+end
+
+later
+group do |g|
+  g.spawn(unit: :new) { MIDDLE }
+end
+
+#=== new_late_through_def: port refuses reaches `ITEMS : Array(Int32)` (not Share) through
+def fill : Int32
+  ITEMS << 4
+  ITEMS.size
+end
+
+def run_all : Nil
+  group do |g|
+    g.spawn(unit: :new) { LATE }
+  end
+end
+
+run_all
+LATE = fill

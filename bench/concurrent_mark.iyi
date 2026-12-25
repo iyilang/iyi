@@ -511,7 +511,12 @@
     # every round's payload was white and the copy whose barrier shades
     # nothing lost round 0's. Zeroed again after the move, so no word
     # `move` or `tail_white?` left keeps the payload for the second stop.
-    {% if flag?(:heap_partitions) %}
+    # The forced copies too (`-Dmove_force`), whose every round must find
+    # the payload white: which dead words a frame keeps is the build's, and
+    # with a compiler on LLVM 21.1 a word still named the chain's tail - the
+    # premise copy of bench/concurrent_mark.sh failed 20 runs of 20 on
+    # three machines, and none with the stack zeroed here.
+    {% if flag?(:heap_partitions) || flag?(:move_force) %}
       scrub_stack
     {% end %}
     {% if flag?(:move_force) %}
@@ -533,7 +538,7 @@
     {% if flag?(:move_force) %}
       IyiMark.release_move
     {% end %}
-    {% if flag?(:heap_partitions) %}
+    {% if flag?(:heap_partitions) || flag?(:move_force) %}
       scrub_stack
     {% end %}
     # The chain is garbage from here; the payload lives in the holder only.

@@ -10,6 +10,7 @@ import compiler/command/surface::{ModuleSurface, SurfaceLine}
 import compiler/command/using_rewrite::{UsingRewrite}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{relative_to}
+import compiler/semantic/top_level::{TopLevelVisitor}
 import compiler/mod/modfile::{mod_fail, ModErrors}
 import compiler/mod/reach::{ModReach}
 import compiler/foundation/port_warnings::{PortWarnings}
@@ -88,7 +89,8 @@ pub class PackageSurface
     found = [] of String
     ModReach.sources(package).each do |file|
       name = relative_to(file, package, true)
-      name = name[0, name.bytesize - 4]
+      # A module is named with `/` wherever it is.
+      name = TopLevelVisitor.posix_spelling(name[0, name.bytesize - 4])
       lines = ModReach.text_of(file).lchop('\u{FEFF}').lines
       next unless lines.any? { |line| (line.split('#').first? || "").split == ["module", name] }
       next unless lines.any? { |line| line.starts_with?("pub") && line.size > 3 && line[3].whitespace? }

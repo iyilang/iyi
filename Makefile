@@ -183,6 +183,12 @@ CRYSTAL_DAEMON_BIN := crystal-daemon$(EXE)
 # `iyi daemon start` looks for a sibling named after the binary that was typed.
 IYI_DAEMON_BIN := iyi-daemon$(EXE)
 IYI_FETCH_BIN := iyi-fetch$(EXE)
+# iyi: the compiler written in iyi, shipped beside the one that builds it. What the two are called where they are installed:
+# `iyi` and `iyi-native`, or with `native=1` `iyi-hosted` and `iyi`. Whichever is written in iyi finds the other by that name.
+IYI_NATIVE_BIN := iyi-native$(EXE)
+native ?=
+IYI_HOSTED_AS := $(if $(native),iyi-hosted,iyi)$(EXE)
+IYI_NATIVE_AS := $(if $(native),iyi,iyi-native)$(EXE)
 
 # iyi: what a downloadable build of iyi is called.
 IYI_VERSION ?= $(shell cat src/IYI_VERSION)
@@ -347,6 +353,9 @@ crystal-daemon: $(O)/$(CRYSTAL_DAEMON_BIN) ## Build the single-threaded build da
 .PHONY: iyi-daemon
 iyi-daemon: $(O)/$(IYI_DAEMON_BIN) ## iyi: build iyi's own single-threaded build daemon
 
+.PHONY: iyi-native
+iyi-native: $(O)/$(IYI_NATIVE_BIN) ## iyi: build the compiler written in iyi
+
 .PHONY: iyi-fetch
 iyi-fetch: $(O)/$(IYI_FETCH_BIN) ## Build the HTTPS fetch helper
 
@@ -406,7 +415,7 @@ uninstall: uninstall_compiler uninstall_man uninstall_completions
 # beside `bin/iyi` is 1,593 KB rather than a standard library.
 .PHONY: install_iyi
 install_iyi: ## iyi: install `iyi` and its prelude at DESTDIR
-install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
+install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_NATIVE_BIN)
 # The library is replaced, not merged into. `cp -R` writes the files it has
 # and leaves the ones a release deleted where they are, and this directory is
 # not a pile of files - `crystal/dwarf.cr` requires `./dwarf/**`, so one stale
@@ -417,7 +426,7 @@ install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
 # it matters.
 	rm -rf "$(DESTDIR)$(DATADIR)/iyi"
 	$(INSTALL) -d -m 0755 "$(DESTDIR)$(BINDIR)/"
-	$(INSTALL) -m 0755 "$(O)/iyi$(EXE)" "$(DESTDIR)$(BINDIR)/iyi$(EXE)"
+	$(INSTALL) -m 0755 "$(O)/iyi$(EXE)" "$(DESTDIR)$(BINDIR)/$(IYI_HOSTED_AS)"
 
 # Beside `iyi`, because that is where `iyi daemon start` looks. Shipped rather
 # than left to be built: the daemon halves a `--crystal` build (SPEC.md IV.1d),
@@ -425,6 +434,10 @@ install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
 # tarball has.
 	$(INSTALL) -m 0755 "$(O)/$(IYI_DAEMON_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)"
 	$(INSTALL) -m 0755 "$(O)/$(IYI_FETCH_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_FETCH_BIN)"
+
+# The compiler written in iyi reads the same `share/iyi/src` and the same cache, and nothing else here: it links no LLVM,
+# and a program it builds needs no C compiler.
+	$(INSTALL) -m 0755 "$(O)/$(IYI_NATIVE_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_NATIVE_AS)"
 
 	$(INSTALL) -d -m 0755 "$(DESTDIR)$(DATADIR)/iyi/src"
 	cp -R -p $(if $(deref_symlinks),-L,-P) src/iyi "$(DESTDIR)$(DATADIR)/iyi/src/iyi"
@@ -478,6 +491,7 @@ uninstall_iyi: ## iyi: remove what install_iyi installed
 	rm -f "$(DESTDIR)$(BINDIR)/iyi$(EXE)"
 	rm -f "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)"
 	rm -f "$(DESTDIR)$(BINDIR)/$(IYI_FETCH_BIN)"
+	rm -f "$(DESTDIR)$(BINDIR)/$(IYI_NATIVE_BIN)" "$(DESTDIR)$(BINDIR)/iyi-hosted$(EXE)"
 	rm -rf "$(DESTDIR)$(DATADIR)/iyi"
 	rm -rf "$(DESTDIR)$(DATADIR)/licenses/iyi"
 
@@ -493,12 +507,12 @@ uninstall_iyi: ## iyi: remove what install_iyi installed
 # So it is asked of the binary rather than of the build: `--version` says which
 # it is.
 .PHONY: check_iyi_is_release
-check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
-	@for bin in $(IYI_FETCH_BIN) iyi$(EXE) $(IYI_DAEMON_BIN); do \
+check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_NATIVE_BIN)
+	@for bin in $(IYI_FETCH_BIN) iyi$(EXE) $(IYI_DAEMON_BIN) $(IYI_NATIVE_BIN); do \
 	   if $(O)/$$bin --version | grep -q "not built in release mode"; then \
 	     echo "$(O)/$$bin is not an optimised build, and a tarball ships what it packages."; \
 	     echo "It is up to date by file times, so make will not rebuild it. Force it:"; \
-	     echo "  make -B iyi iyi-daemon iyi-fetch release=1"; \
+	     echo "  make -B iyi iyi-daemon iyi-fetch iyi-native release=1"; \
 	     exit 1; \
 	   fi; \
 	 done
@@ -509,7 +523,7 @@ check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN
 iyi-tarball: ## iyi: build a relocatable tarball at $(O)
 # bake-format off: Mbake bug with Duplicate target rule https://github.com/EbodShojaei/bake/issues/106
 iyi-tarball: release := 1
-iyi-tarball: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) check_iyi_is_release
+iyi-tarball: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_NATIVE_BIN) check_iyi_is_release
 # bake-format on
 	rm -rf "$(O)/iyi-package"
 # `release=1` again, for the sub-make: `release := 1` above is this goal's
@@ -517,7 +531,7 @@ iyi-tarball: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) check_i
 # `-B`, rebuilds `iyi` for `install_iyi` *after* the guard above passed, and
 # without the word rebuilt it unoptimised — the exact package the guard
 # exists to refuse, found by running the tarball this way once.
-	$(MAKE) install_iyi release=1 DESTDIR="$(CURDIR)/$(O)/iyi-package" PREFIX=""
+	$(MAKE) install_iyi release=1 native=$(native) DESTDIR="$(CURDIR)/$(O)/iyi-package" PREFIX=""
 	$(INSTALL) -m 644 README.md "$(O)/iyi-package/share/iyi/README.md"
 	$(INSTALL) -m 644 SPEC.md "$(O)/iyi-package/share/iyi/SPEC.md"
 	$(INSTALL) -m 644 BENCHMARKS.md "$(O)/iyi-package/share/iyi/BENCHMARKS.md"
@@ -657,6 +671,14 @@ $(O)/$(IYI_DAEMON_BIN): $(DEPS) $(SOURCES)
 $(O)/$(IYI_FETCH_BIN): $(O)/iyi$(EXE) tools/iyi-fetch/fetch.iyi $(shell find src/iyi src/std -name '*.iyi')
 	@mkdir -p $(O)
 	$(O)/iyi$(EXE) build $(if $(release),--release )-o $@ tools/iyi-fetch/fetch.iyi
+
+# iyi: the compiler written in iyi. The paths are read as it is compiled, the way `iyi`'s are, and it has no
+# `share/iyi/crystal` among them: it reads no Crystal.
+$(O)/$(IYI_NATIVE_BIN): $(O)/iyi$(EXE) $(shell find src/compiler src/iyi src/std -name '*.iyi')
+	@mkdir -p $(O)
+	$(EXPORTS) $(EXPORTS_BUILD) IYI_CONFIG_PATH='$$ORIGIN/../share/iyi/src:$$ORIGIN/../src' IYI_PATH="$(CURDIR)/src" \
+	  $(O)/iyi$(EXE) build $(if $(release),--release )-o $@ src/compiler/stage1.iyi
+	@echo "built $@"
 
 # iyi: the front end on its own. Linking libLLVM costs 26 ms of load-time
 # initialisers whether or not anything generates code, and `--no-codegen` never

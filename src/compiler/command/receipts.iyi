@@ -1,0 +1,117 @@
+# What `iyi test --cached` answers with in place of a run: a test's receipt, written when the test passed.
+#
+# A receipt holds everything the build read (BuildInputs: each file, each file looked for and not there, each directory
+# listed) and everything else that could make the run another one: the compiler, the working directory, the environment, the
+# timeout and the limits the system sets. While all of it is as it was, building and running the test again would do what it did
+# then. That is said only of a test that asks nothing else of the world (RunEffects); any other has no receipt, and runs.
+
+module compiler/command/receipts
+
+import compiler/command/build_inputs::{BuildInputs}
+import std/digest::{SHA256}
+import std/dir::{Dir}
+import std/file::{File}
+import std/process::{Process}
+
+# What the build of a test found out for its receipt: what it read, or why the test runs each time.
+pub class TestRecord
+  # The variable that asks `iyi build` for one, a path.
+  VARIABLE = "IYI_TEST_RECORD"
+
+  getter inputs : String
+  getter reason : String?
+
+  def initialize(@inputs : String, @reason : String?)
+  end
+
+  # Writes what the build that just ended read, or that the test must run: *effect*, what its program can be told.
+  def self.write(path : String, inputs : BuildInputs, effect : String?) : Nil
+    read = inputs.trusting ? nil : inputs.observed(false)
+    reason = effect || (read ? nil : "the build ran a program or read what may have changed since")
+    File.write(path, reason ? "run\n#{reason}" : "read\n#{read}")
+    nil
+  end
+
+  def self.read(path : String) : TestRecord
+    text = File.read?(path)
+    if text.is_a?(String)
+      return TestRecord.new(text[5, text.bytesize - 5], nil) if text.starts_with?("read\n")
+      return TestRecord.new("", text[4, text.bytesize - 4]) if text.starts_with?("run\n")
+    end
+    TestRecord.new("", "the build told nothing of what it read")
+  end
+end
+
+pub class TestReceipts
+  FORMAT = "1"
+
+  # What is the same for every test of one run, each under the words that say it changed.
+  @world : Array({String, String})
+  # The stamps taken in this run: most of what two tests are built from is the same.
+  @stamps : Hash(String, String) = Hash(String, String).new
+
+  def initialize(@root : String, timeout : Float64)
+    limits = File.read?("/proc/self/limits")
+    @world = [
+      {"the receipt is another version's", FORMAT},
+      {"the compiler changed", BuildInputs.compiler_stamp || ""},
+      {"the working directory changed", Dir.current},
+      {"the environment changed", BuildInputs.environment},
+      {"the timeout changed", timeout.to_s},
+      {"the system's limits changed", limits.is_a?(String) ? limits : ""},
+    ]
+  end
+
+  # Why the test in *file* has to run, or nil when its receipt answers for it.
+  def stale(file : String) : String?
+    return "the compiler's own file cannot be read" if @world[1][1].empty?
+    text = File.read?(path_of(file))
+    return "fresh run" unless text.is_a?(String)
+    lines = text.lines
+    return "the receipt is damaged" if lines.size < @world.size + 1 || lines[lines.size - 1] != "end"
+    @world.each_with_index { |part, at| return part[0] if lines[at] != SHA256.hexdigest(part[1]) }
+    lines[@world.size, lines.size - @world.size - 1].each do |line|
+      parts = line.split(' ')
+      return "the receipt is damaged" unless parts.size == 3
+      name = BuildInputs.unhex(parts[1])
+      was = BuildInputs.unhex(parts[2])
+      return "the receipt is damaged" if name.nil? || was.nil?
+      now = stamp(parts[0], name)
+      return BuildInputs.changed(name, was, now, parts[0] == "d") unless now == was
+    end
+    nil
+  end
+
+  # Keeps what *record* says for a test that has just passed. A test that must run each time has no receipt.
+  def keep(file : String, record : TestRecord) : Nil
+    return drop(file) if record.reason
+    path = path_of(file)
+    Dir.mkdir_p(File.dirname(path))
+    staged = "#{path}.#{Process.pid}"
+    lines = @world.map { |part| SHA256.hexdigest(part[1]) }.join("\n")
+    File.write(staged, "#{lines}\n#{record.inputs}end\n")
+    File.rename(staged, path)
+    nil
+  end
+
+  # Forgets the pass: the test did not pass this time.
+  def drop(file : String) : Nil
+    path = path_of(file)
+    File.delete(path) if File.exists?(path)
+    nil
+  end
+
+  private def path_of(file : String) : String
+    File.join(@root, "test-receipts", SHA256.hexdigest(File.expand_path(file)))
+  end
+
+  # The stamp of one line's path now, "" when none can be made: no receipt holds that.
+  private def stamp(kind : String, path : String) : String
+    key = kind + path
+    if known = @stamps[key]?
+      return known
+    end
+    made = kind == "d" ? BuildInputs.directory_stamp(path) : BuildInputs.file_stamp(path)
+    @stamps[key] = made || ""
+  end
+end

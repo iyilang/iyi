@@ -154,7 +154,8 @@ main() {
     rm -rf "$prefix/share/iyi" "$prefix/share/licenses/iyi"
   fi
 
-  tar -xzf "$tmp/$asset" -C "$prefix"
+  # -o: the files are the installing user's, which root would otherwise not make them.
+  tar -xzof "$tmp/$asset" -C "$prefix"
 
   # And what this install owns, for the next one to remove. Paths as the
   # archive names them, `./` stripped, so they read as prefix-relative.
@@ -163,8 +164,14 @@ main() {
   "$prefix/bin/iyi" version >/dev/null || die "$prefix/bin/iyi does not start"
 
   say "installed $prefix/bin/iyi"
-  command -v cc >/dev/null 2>&1 ||
-    say "note: no C compiler on PATH; iyi links through cc, so install gcc or clang before building"
+  if ! command -v cc >/dev/null 2>&1; then
+    # Beside `iyi-hosted`, `iyi` is the compiler that links a program itself.
+    if [ -e "$prefix/bin/iyi-hosted" ]; then
+      say "note: no C compiler on PATH; iyi needs none, but --crystal and a program that links a C library do: install gcc or clang for those"
+    else
+      say "note: no C compiler on PATH; iyi links through cc, so install gcc or clang before building"
+    fi
+  fi
 
   case ":$PATH:" in
     *":$prefix/bin:"*) ;;

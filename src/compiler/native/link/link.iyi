@@ -1114,7 +1114,7 @@ class Linker
 end
 
 # The name a Windows executable records for its program database: its own, with `.pdb` for its extension.
-def pdb_name_of(identifier : String) : String
+pub def pdb_name_of(identifier : String) : String
   return identifier[0, identifier.bytesize - 4] + ".pdb" if identifier.ends_with?(".exe")
   identifier + ".pdb"
 end

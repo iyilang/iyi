@@ -12163,6 +12163,7 @@ pub class TopLevelVisitor < Visitor
           unless location && runtime_library_file?(location.filename)
             raise_at(ann, "@[Effect] is only permitted on defs in runtime library files (src/iyi or src/std)")
           end
+          node.effect = ann.args[0].as(SymbolLiteral).value
         end
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["Share"].object_id
           process_def_share(node, ann)
@@ -12285,6 +12286,7 @@ pub class TopLevelVisitor < Visitor
       new_def.unsafe_contract = node.unsafe_contract
       # `@[NoPreempt]` too: an instance variable initialiser's loop is lowered in the `new` and takes its answer.
       new_def.no_preempt = node.no_preempt
+      new_def.effect = node.effect
       target_type.metaclass.add_def(new_def)
       @program.record_generated_new(new_def)
       @program.new_expansions << NewExpansion.new(node, new_def, target_type)

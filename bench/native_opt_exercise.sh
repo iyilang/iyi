@@ -2056,8 +2056,8 @@ prove_mutation 'NW4: an unsigned sum that passes the signed top carries nsw' src
   -- mutation_check NW4 prove nsw_unsigned || fail 'NW4 was not caught'
 mutation_result NW4
 prove_mutation 'SW1: a chain of two tests is a switch' src/compiler/ir/opt/switch.iyi \
-  '  return nil unless links.size >= 3 &&' \
-  '  return nil unless links.size >= 2 &&' \
+  '  return false unless chain.links.size >= 3' \
+  '  return false unless chain.links.size >= 2' \
   -- mutation_check SW1 switch chain_to_switch_keep || fail 'SW1 was not caught'
 mutation_result SW1
 prove_mutation 'SW2: an arm of two tests may read another value from each' src/compiler/ir/opt/switch.iyi \

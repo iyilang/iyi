@@ -259,6 +259,17 @@ pub struct DelimiterState
   def initialize(@kind : DelimiterKind, @nest : String, @the_end : String, @open_count : Int32 = 0, @heredoc_indent : Int32 = 0, @allow_escapes : Bool = true)
   end
 
+  # The character that opens the literal once more inside it, as `(` in `%q(a (b) c)`. A heredoc has none, and no
+  # character ends it: its terminator's own line does.
+  def opener : Char?
+    @kind == DelimiterKind::HEREDOC ? nil : @nest.byte_at(0).unsafe_chr
+  end
+
+  # The character that ends the literal.
+  def closer : Char?
+    @kind == DelimiterKind::HEREDOC ? nil : @the_end.byte_at(0).unsafe_chr
+  end
+
   def self.default : DelimiterState
     DelimiterState.new(DelimiterKind::STRING, "\0", "\0", 0, 0, true)
   end

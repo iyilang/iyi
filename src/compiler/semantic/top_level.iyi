@@ -1968,11 +1968,7 @@ pub class DeclarationOrder
         return false if second_type.nil?
         return resolver.compare(first_type, second_type)
       end
-      if second.is_a?(NumberLiteral)
-        found = path_lookup(path, owner)
-        return false unless found.is_a?(Const) && (value = found.as(Const).value).is_a?(NumberLiteral)
-        return value.as(NumberLiteral) == second.as(NumberLiteral)
-      end
+      return names_number?(path, second, owner) if second.is_a?(NumberLiteral)
       return false
     end
     if first.is_a?(Generic)
@@ -2047,12 +2043,22 @@ pub class DeclarationOrder
     end
     return false if second.is_a?(Self)
     return false if first.is_a?(Underscore)
+    return names_number?(second, first, owner) if first.is_a?(NumberLiteral) && second.is_a?(Path)
     if first.is_a?(NumberLiteral) && second.is_a?(NumberLiteral)
       return first.as(NumberLiteral) == second.as(NumberLiteral)
     end
     return false if first.is_a?(NumberLiteral) || second.is_a?(NumberLiteral)
     # A written proc type or a splat equals only what is written the same.
     first.to_s == second.to_s
+  end
+
+  # Whether *path* names a constant that is *number* (hosted Path#restriction_of?(NumberLiteral) and the other way round):
+  # `Ring(T, LEN)` and `Ring(T, 3)` are each a restriction of the other where `LEN = 3`, so the def written last stays.
+  def self.names_number?(path : Path, number : NumberLiteral, owner : ModuleType) : Bool
+    found = path_lookup(path, owner)
+    return false unless found.is_a?(Const)
+    value = found.as(Const).value
+    value.is_a?(NumberLiteral) && value.as(NumberLiteral) == number
   end
 
   def self.restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?) : Bool
@@ -2118,8 +2124,9 @@ pub class DeclarationOrder
         return false if base.nil? || first_type.is_a?(GenericClassType) || first_type.is_a?(GenericModuleType) || first_type.is_a?(GenericTraitType)
         return first_type.as(Type).subtype_of?(base.as(Type))
       end
-      return false
+      return !first_free && second.is_a?(NumberLiteral) && names_number?(path, second, owner)
     end
+    return names_number?(second, first, owner) if first.is_a?(NumberLiteral) && second.is_a?(Path)
     if first.is_a?(Generic)
       generic = first.as(Generic)
       if second.is_a?(Generic)

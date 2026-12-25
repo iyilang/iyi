@@ -135,6 +135,8 @@ pub def prepare_initializer(low : Lowerer, value : ASTNode) : Nil
   if reason = facts.refusal
     refuse_port(reason)
   end
+  low.current_context.var_unions = low.analysed.def_var_unions[value]?
+  low.current_context.nil_resets = low.analysed.def_nil_resets[value]?
   low.current_context.closure_facts = facts
   captured = frame.closured.map { |var| var.name }
   preallocate_locals(low, value, captured)

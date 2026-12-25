@@ -38,6 +38,22 @@
   a proc, a kept block, a spawn or a `defer` closed over it: the proc one
   file kept printed what the other had written. Where the two had different
   types, or were declared with a type, the program was refused.
+- **The self-hosted compiler gives the value of a branch beside a loop.**
+  `x = if c; while ..; end; else make(7); end` read a random number where
+  `make` returns a struct, a tuple or a union of them.
+- **The self-hosted compiler reads a member of the call that ran.**
+  `shape.pair[0]`, a tuple or a named tuple read straight off a call that
+  subclasses or overloads answer, was read from the last one's result,
+  whichever ran. `x = shape.pair; x[0]` was right.
+- **A proc in an instance variable's initializer shares the initializer's
+  locals in the self-hosted compiler.** `@n : Int32 = (x = 3; f = -> { x += 1
+  }; f.call; x)` was 3, and the proc wrote a variable of its own.
+- **The self-hosted compiler takes a local of more than one type in an
+  initializer.** `N = (y = 1; y = "s" if ready?; y.to_s)`, in a constant, a
+  class or instance variable or a `fun`, was refused as not ported.
+- **The self-hosted compiler builds a function of more than 21,000 blocks.**
+  It stopped with "arithmetic overflow", which named no place. A basic block
+  of 100,000 instructions or more was refused as wrong IR.
 - **The self-hosted compiler keeps a loop variable that only a rescue reads
   (x86_64 Windows).** Where the loop writes it after the call that raises,
   its register was taken for free ahead of the loop, and the rescue read
@@ -56,6 +72,34 @@
   of a memory fault, or left a zero among the elements; `shift?` did so
   before #446 too. `sorted` and `sorted_by` sort a copy and are as they were.
   Sorting in place costs up to 12% more, 5% as a rule.
+- **The self-hosted compiler gives a task group its tasks' answers.** A group
+  whose block holds macro code answered one task too few and dropped the
+  tasks' errors, and one that holds a task with a group of its own under the
+  same name answered that task's handle.
+- **The self-hosted compiler hands a macro its arguments as they are
+  written.** A parameter with a default after the splat took the last
+  argument, `{{*args}}` was written out as `*args`, a call that names the
+  parameter after `**` gave it the named tuple, and `{{ yield a, b }}` was
+  refused. `id(1)` and the like, which take nothing, are refused.
+- **The self-hosted compiler runs a macro on a list once.** What a macro
+  appended to a list of its call or block at the top level was there twice.
+  `resolve?` is no longer nil for a generic of the program, `resolve` takes
+  `T.class` and `T -> U`, an instance answers `type_vars` and `instance` as
+  itself, and the `id` of `f(a: 1)` is `f`.
+- **The self-hosted compiler finds the macro a call names.** `::name` took
+  the enclosing type's macro, a type's body ran the top level's where the
+  type has a method of that name, a macro that writes `i += 1` for a local
+  of the file was refused, and a macro's parameters were locals of the code
+  after it.
+- **A parameter's default may hold any expression with the self-hosted
+  compiler.** `a < b < c`, `||=`, `until`, a block that unpacks and `yield`
+  were refused there, and inside a `typeof` within a type.
+- **The self-hosted compiler reads what stands between brackets as a
+  call's arguments.** `x[&block]` dropped the block, and `x[- 1]` was
+  refused.
+- **A heredoc's name may be one letter or lie outside ASCII with the
+  self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
+  `<<-é` never ended.
 
 ### Removed
 
@@ -3112,6 +3156,11 @@
   `UInt16`, `UInt64` and `Float64`. The error names the module that has the
   comparison, `std/int` or `std/float`.
 
+- **`a[0]?` of an array of an alias that names itself builds again.** With
+  `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method
+  Array(Value)#[]? must return (Array(Value) | String | Nil) but it is
+  returning Value", since `Array#[]?` returns its element before its nil.
+  0.22.0 built it; the driver `iyilang/redis` did not build.
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
   refused and ended the install.
@@ -3216,8 +3265,25 @@
   hosted compiler does: the file's private defs before the program's, with a
   number literal cast if need be, and also where the class takes only some
   of an argument's types. One that goes to several functions of a file with a
-  `module` header is no longer refused.
+  `module` header is no longer refused, nor one of a name a file has a
+  private def of that takes only some of the argument's types.
 
+- **A def takes a module's value in the self-hosted compiler where an
+  abstract class includes the module.** `def weigh(thing : Cube)` was
+  refused a value typed as the module, though every value it can have is a
+  subclass the def takes.
+
+- **A recursion through a block with a free type builds in the self-hosted
+  compiler.** `synchronize { visit(child) }` in an untyped `visit`, with
+  `def synchronize(& : -> T) : T forall T`, stopped with "undefined constant
+  T".
+
+- **A macro in the self-hosted compiler compares types with type
+  arguments.** `{% if T == Array(String) %}` was false for a `T` that is
+  `Array(String)`, and so for a `Hash`, a tuple, a nilable type and an alias
+  that names itself: the branch after it was compiled. `Array(Int32).resolve
+  <= Array(String).resolve` was true. A macro may also write a generic type
+  of the program's own there.
 - **The self-hosted compiler no longer refuses some spawns below a recursion.**
   A def with a default argument that is called with it and without it in one
   recursion left a body of an earlier pass in the program, and a spawn in it
@@ -3290,6 +3356,20 @@
   `T`, an alias of a generic (`alias List = Array`, `x : List(T)`) bound no
   variable, and a value held as a lib's `type` had no `typeof` and no place in a
   union.
+  A def that takes `Union(Int32, String)` ran before a later one that takes
+  `Int32`, and `Box.new(tree)` named the alias where it holds the union.
+
+- **A value of a lib's `type` keeps its type in the self-hosted compiler.**
+  With `type Num = Int32`, `n.class`, `typeof(n + 1)` and the overload chosen
+  for `n + 1` were those of an `Int32`. `n.to_s`, `n.to_i64`, a method of
+  `Num?`, and the fields of a struct with a `type` of its own were refused. A
+  parameter written `Int32*` takes no value of `type Ptr = Int32*`, as in the
+  shipped compiler; one written `Ptr` does.
+
+- **A variable after a `defer` in the self-hosted compiler.** Where the
+  cleanup loops or gives a block to a call, `typeof(v)` after the `defer`'s
+  scope lacked the types `v` had held on the way. A call that answers its
+  block's value, in a `while` whose condition leaves `v` no type, was refused.
 
 - **A `rescue` or `ensure` in an untyped def nothing calls is no error in the
   self-hosted compiler**, as in the shipped one, and one written after an

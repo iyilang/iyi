@@ -1218,8 +1218,12 @@ pub abstract class ModuleType < NamedType
   # A local def stops implicit enclosing macro lookup, including at a parent. From a class method's scope (a
   # metaclass) the macros are the instance type's, as hosted keeps a type's macros on its metaclass (`lookup_macro`,
   # types.cr:641-667): a class method of the name hides them, and the ancestors' follow (`lookup_path_macro_in_scope?`).
-  def lookup_call_macro?(call : Call) : Macro?
-    found = lookup_scope_macro?(call)
+  # *in_body*: the call stands in the type's body, whose scope is the metaclass (hosted `@scope || current_type.metaclass`): a
+  # class method hides the macros of its name there, and an instance method hides none. A `::name` is looked up in the
+  # program alone.
+  def lookup_call_macro?(call : Call, in_body : Bool = false) : Macro?
+    return @program.lookup_call_macro?(call) if call.global && self != @program
+    found = in_body && self != @program ? lookup_path_macro_in_scope?(call) : lookup_scope_macro?(call)
     return found.as(Macro) if found.is_a?(Macro)
     return nil if found == true
     instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
@@ -1606,6 +1610,7 @@ pub class DeclarationOrder
   def self.yields?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
     finder = DeclarationYieldFinder.new
+    definition.args.each { |arg| arg.accept(finder) }
     definition.body.accept(finder)
     finder.found
   end
@@ -1630,6 +1635,7 @@ pub class DeclarationOrder
     end
     arity = 0 if arity.nil? && definition.macro_yields
     finder = DeclarationYieldArity.new
+    definition.args.each { |arg| arg.accept(finder) }
     definition.body.accept(finder)
     if found = finder.arity
       current = arity
@@ -1920,7 +1926,10 @@ pub class DeclarationOrder
     end
     if node.is_a?(Generic)
       generic = node.as(Generic)
-      return true if generic_alias_restriction?(generic.name, owner, vars)
+      name = generic.name
+      # `Union(A, B)` names the union `A | B` does (hosted's lookup_type? of it), which the resolver makes of it.
+      return true if name.is_a?(Path) && name.names.last == "Union" && (found = path_lookup(name, owner)) && found.full_name == "Union"
+      return true if generic_alias_restriction?(name, owner, vars)
       return generic.type_vars.any? { |arg| generic_alias_restriction?(arg, owner, vars) }
     end
     if node.is_a?(Metaclass)
@@ -4406,6 +4415,7 @@ pub class MacroTypeKeys
       facts.is_struct = is_value
     end
     if made = mine.made_type
+      facts.generic_name = made.as(ModuleType).macro_scope_name if made.is_a?(GenericClassType) || made.is_a?(GenericModuleType) || made.is_a?(GenericTraitType)
       facts.is_module = made.is_a?(NonGenericModuleType) || made.is_a?(GenericModuleType) || made.generic_base.is_a?(GenericModuleType) || made.is_a?(TraitType) unless made.is_a?(LibType)
       facts.is_private = made.private?
     end
@@ -9199,7 +9209,7 @@ pub class TopLevelVisitor < Visitor
       end
       path.global ? @program : @current_type
     else
-      prefix = Path.new(path.names[0, path.names.size - 1], path.global)
+      prefix = Path.new(path.names[0, path.names.size - 1], path.global).at(path.location)
       check_not_reopening(node, path, prefix)
       scope = lookup_type_def_name_creating_modules(prefix, path)
       check_type_is_type_container(scope, path)
@@ -9244,10 +9254,7 @@ pub class TopLevelVisitor < Visitor
   # Hosted check_type_is_type_container (top_level_visitor.cr 3276-3282).
   def check_type_is_type_container(scope : Type, path : Path) : ModuleType
     if scope.is_a?(EnumType) || !scope.is_a?(ModuleType)
-      # The caret underlines the names before the last, the ones that lead to the type.
-      size = path.names.size - 2
-      path.names.each_with_index { |name, index| size += name.size if index < path.names.size - 1 }
-      raise(ErrorSites.at_place(path.location, "can't declare type inside #{scope.type_desc} #{scope.to_s}", size))
+      raise_at(path, "can't declare type inside #{scope.type_desc} #{scope.to_s}")
     end
     scope.as(ModuleType)
   end
@@ -9279,7 +9286,7 @@ pub class TopLevelVisitor < Visitor
         if found
           next_type = found
         else
-          container = check_type_is_type_container(base_type, path)
+          container = check_type_is_type_container(base_type, prefix)
           made = NonGenericModuleType.new(@program, container, name)
           if loc = path.location
             made.add_location(loc)
@@ -12358,7 +12365,7 @@ pub class TopLevelVisitor < Visitor
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["NoPreempt"].object_id
           # Hosted top_level_visitor.cr:1725-1729.
           unless ann.args.empty? && ann.named_args.nil?
-            raise("NoPreempt takes no arguments: it says no loop in this def gives its worker up (SPEC.md III.4.13)")
+            raise_at(ann, "NoPreempt takes no arguments: it says no loop in this def gives its worker up (SPEC.md III.4.13)")
           end
           node.no_preempt = true
         end
@@ -12396,6 +12403,7 @@ pub class TopLevelVisitor < Visitor
           end
           rec_type = @program.remove_alias(rec_type)
         end
+        raise_at(rec, "#{rec_type.to_s} is not a type, it's a constant") if rec_type.is_a?(Const)
         target_type = rec_type.as(ModuleType).metaclass
       end
     else
@@ -13687,7 +13695,7 @@ pub class TopLevelVisitor < Visitor
     scope : ModuleType = @current_type
     obj = node.obj
     if obj.nil?
-      a_macro = @current_type.lookup_call_macro?(node)
+      a_macro = @current_type.lookup_call_macro?(node, in_body: true)
     elsif obj.is_a?(Path)
       macro_scope = @program.lookup_type_path?(obj.as(Path), @current_type)
       if macro_scope.is_a?(AliasType)

@@ -1477,8 +1477,8 @@ prove_mutation "macro if condition truthiness inverted" "$INTERP" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "splat argument gathering emits empty tuple" "$INTERP" \
-  "@vars[macro_arg.name] = TupleLiteral.new(splat_elems)" \
-  "@vars[macro_arg.name] = TupleLiteral.new([] of ASTNode)" \
+  "@vars[a_macro.args[splat_index].name] = TupleLiteral.new(splat_elems)" \
+  "@vars[a_macro.args[splat_index].name] = TupleLiteral.new([] of ASTNode)" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1626,8 +1626,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # TypeNode == compares the resolved type (ast.iyi). Always-false makes
 # macro_typenode_eq.iyi expand the wrong branch.
 prove_mutation "TypeNode == ignores the resolved type" "$REPO/src/compiler/macros/ast.iyi" \
-  "return @name == tn.name && @sized == tn.sized && same_args?(tn.type_args)" \
-  "return false && @name == tn.name && @sized == tn.sized && same_args?(tn.type_args)" \
+  "    @name == other.name" \
+  "    false && @name == other.name" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2111,11 +2111,9 @@ check_inline_index_locations() {
   return 1
 }
 if prove_mutation "inline indexing loses its call-name location" "$SYNTAX_PARSER" \
-  '        res = Call.new(res, method_name, args, nil, nil, named_args).at(location)
-        res.name_location = name_location
+  '        res.name_location = name_location
         res.args_in_brackets = true' \
-  '        res = Call.new(res, method_name, args, nil, nil, named_args).at(location)
-        res.args_in_brackets = true' \
+  '        res.args_in_brackets = true' \
   -- check_inline_index_locations; then
   echo "    decisive: Unicode and ASCII inline indexing report the receiver, not the hosted call location"
 else

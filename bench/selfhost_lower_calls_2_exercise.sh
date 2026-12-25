@@ -171,7 +171,7 @@ prove_mutation "an empty (Nop) body is not inlined" "$REPO/src/compiler/lower/ca
 prove_mutation "a def is emitted with the C calling convention (a struct result is then refused)" "$REPO/src/compiler/lower/fun.iyi" \
   'signature ? CallConv::C : CallConv::Iyi # fun-is-c' 'CallConv::C # fun-is-c' -- lower_calls_check || status=1
 prove_mutation "a struct call result is returned as the aggregate, not its spill address (hosted call.cr:707-713)" "$REPO/src/compiler/lower/call.iyi" \
-  '        low.last = temp' '        low.last = inst' -- lower_calls_check || status=1
+  '      low.last = temp' '      low.last = inst' -- lower_calls_check || status=1
 cat > "$WORK/build-filter-probe.iyi" <<'IYI'
 import bench/lib/lower_gate::{build_names, normalised_lines}
 build = %(@"Crystal::BUILD_COMMIT" = internal global ptr null)

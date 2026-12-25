@@ -49,3 +49,21 @@ if v.is_a?(String)
   first, *rest = {1, 2, 3}
   puts first, rest
 end
+
+# What a call answers with its block's value has no type where that reads a variable the condition leaves nothing of.
+def answered(x, &)
+  yield x
+end
+
+def emptied : String
+  v = 2.5
+  i = 0
+  while i < 1 && v.is_a?(String)
+    i += 1
+    answered(2) { |two| puts v }
+    answered(2) { |two| v }
+  end
+  "emptied"
+end
+
+puts emptied

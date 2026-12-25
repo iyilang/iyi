@@ -293,7 +293,7 @@ cross_module_check() {
   CROSS_MODULE=1 cross_core_check "$@"
 }
 prove_mutation "an MSVC target's second proc of a name is counted before the escaping" "$REPO/src/compiler/lower/proc.iyi" \
-  '    return name[0, 5] + count.to_s + name[5, name.size - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
+  '    return name[0, 5] + count.to_s + name[5, name.bytesize - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
 prove_mutation "an MSVC target's exception handler leaves its function without the personality" "$REPO/src/compiler/lower/ensure.iyi" \
   '    low.current_context.fun.personality = windows_personality_fun(low)' '    windows_personality_fun(low)' -- cross_core_check $msvc_handlers || status=1
 prove_mutation "an MSVC target's exception handler writes only its normal exits" "$REPO/src/compiler/lower/ensure.iyi" \

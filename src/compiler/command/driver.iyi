@@ -1769,9 +1769,9 @@ pub class CommandDriver
   # `*_test.iyi` in any case of the extension, so that `x_test.IYI` is found
   # and refused by name (`iyi_miscased?`) rather than walked past.
   private def test_source_name?(entry : String) : Bool
-    return false if entry.size < 9
-    return false unless entry[entry.size - 4, 4].downcase == ".iyi"
-    entry[0..entry.size - 5].ends_with?("_test")
+    return false if entry.bytesize < 9
+    return false unless entry[entry.bytesize - 4, 4].downcase == ".iyi"
+    entry[0..entry.bytesize - 5].ends_with?("_test")
   end
 
   # lexer.cr `iyi_miscased?`: a name whose extension is `.iyi` in another case.

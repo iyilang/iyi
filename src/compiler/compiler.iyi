@@ -1440,7 +1440,7 @@ pub class Compiler
              fn
            end
     if base.ends_with?(".iyi")
-      base[0, base.size - 4]
+      base[0, base.bytesize - 4]
     else
       base
     end

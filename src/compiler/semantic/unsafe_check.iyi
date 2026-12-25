@@ -841,7 +841,7 @@ pub class UnsafeCheck < Visitor
       next if line.empty? || line.starts_with?('#')
       next if (line == "@[Unsafe]" || line.starts_with?("@[Unsafe(")) && !line.includes?("call:")
       return nil unless line.starts_with?("module ")
-      module_path = line[7, line.size - 7].strip
+      module_path = line[7, line.bytesize - 7].strip
       return nil if module_path.empty? || module_path.includes?(" ")
       return module_path
     end
@@ -853,7 +853,7 @@ pub class UnsafeCheck < Visitor
   def self.relative_filename(file : String) : String
     base = UnsafeCheck.working_dir
     if file.starts_with?(base + "/")
-      return file[base.size + 1, file.size - base.size - 1]
+      return file[base.bytesize + 1, file.bytesize - base.bytesize - 1]
     end
     file
   end

@@ -8,6 +8,7 @@ import compiler/foundation/error_text::{ErrorFrame, ErrorTrace}
 import compiler/foundation/location::{Location}
 import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/working_dir::{HostNames}
+import compiler/macros/strings::{MacroStrings}
 import compiler/semantic/arrival_hints::{ArrivalHints}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, VariableTypeHint}
 import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites, MacroTextHint}
@@ -16,7 +17,7 @@ import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?, underscore}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?}
 import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, DoubleSplat, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, Splat, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, NamedTupleInstanceType, TupleInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
@@ -85,7 +86,7 @@ class ConstantHints
 
   # `App::Greeter` as an import writes it, `app/greeter`.
   def written_path(type : Type) : String
-    type.to_s.split("::").map { |part| underscore(part) }.join("/")
+    type.to_s.split("::").map { |part| MacroStrings.underscore(part) }.join("/")
   end
 
   private def package_module(name : String) : String?
@@ -133,7 +134,7 @@ class ConstantHints
   private def unimported_module(path : Path) : String?
     place = path.location
     return nil if place.nil? || !place.filename.ends_with?(".iyi")
-    written = path.names.map { |part| underscore(part) }.join("/")
+    written = path.names.map { |part| MacroStrings.underscore(part) }.join("/")
     return nil unless StdHints.module_file?(written)
     "`#{path}` is module `#{written}`, which this file has not imported: `import #{written}` (SPEC.md R-2b)"
   end

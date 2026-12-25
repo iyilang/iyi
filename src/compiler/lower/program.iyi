@@ -33,6 +33,7 @@ import compiler/semantic/match::{YieldFinder}
 import compiler/semantic/late_instances::{LateInstances}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
+import compiler/semantic/closures::{ClosureFacts}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
 import compiler/semantic/lib_checks::{LibChecks}
@@ -68,6 +69,8 @@ pub class TypedProgram
   getter visitor : MainVisitor
   # Where the program's spawns run, once settled.
   property spawns : SpawnAnalysis? = nil
+  # The closures of the top level, once they are looked for.
+  property top_facts : ClosureFacts? = nil
 
   def initialize(@root : ASTNode, @prog : SemanticProgram, @visitor : MainVisitor)
   end

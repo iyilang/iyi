@@ -316,12 +316,15 @@ pub class BuildInputs
   # A name is stored in hex so a newline or space in a path cannot change the
   # record's structure.
   def self.hex(text : String) : String
-    digits = "0123456789abcdef"
-    out = ""
-    text.each_byte do |byte|
-      out = out + digits[byte.to_i32 // 16, 1] + digits[byte.to_i32 % 16, 1]
+    String.build(text.bytesize * 2) do |io|
+      text.each_byte do |byte|
+        io << hex_digit(byte.unsafe_shr(4_u8)) << hex_digit(byte & 15_u8)
+      end
     end
-    out
+  end
+
+  private def self.hex_digit(value : UInt8) : Char
+    (value < 10_u8 ? value + 48_u8 : value + 87_u8).unsafe_chr
   end
 
   def self.unhex(text : String) : String?

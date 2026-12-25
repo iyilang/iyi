@@ -396,8 +396,10 @@ pub class SpawnAnalysis
     end
   end
 
-  def self.analyse(visitor : MainVisitor, root : ASTNode) : SpawnAnalysis
+  # *top_facts*: the closure analysis of *root*, where it was made.
+  def self.analyse(visitor : MainVisitor, root : ASTNode, top_facts : ClosureFacts? = nil) : SpawnAnalysis
     analysis = SpawnAnalysis.new
+    analysis.root_facts = top_facts
     share = SpawnProofs.new(visitor, root)
     threads = false
     if group = visitor.program.types["IyiGroup"]?
@@ -685,6 +687,10 @@ class SpawnSiteCollector < Visitor
 
   def closure_facts : ClosureFacts
     facts = @facts
+    if facts.nil? && @in_def.nil? && @root.object_id == @share.root.object_id
+      facts = @analysis.root_facts
+      @facts = facts
+    end
     if facts.nil?
       facts = ClosureFacts.new(@visitor)
       if definition = @in_def

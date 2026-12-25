@@ -429,7 +429,12 @@ pub class Compiler
     return true if ClosuredHints.found_new?
     return false unless ClosuredHints.closures?
     facts = ClosureFacts.new(typed.visitor)
-    facts.analyse_program(typed.root) if ClosuredHints.closure_top?
+    if ClosuredHints.closure_top?
+      # The top level's own, which the spawn analysis and the lowering read again.
+      top = ClosureFacts.new(typed.visitor)
+      top.analyse_program(typed.root)
+      typed.top_facts = top
+    end
     typed.visitor.typed_instances.each do |instance|
       facts.analyse_def(instance.definition, instance.self_type) if ClosuredHints.closure_def?(instance.definition)
     end
@@ -860,7 +865,7 @@ pub class Compiler
     return if @config.keep_going
     own = File.expand_path(@loader.project_root || File.dirname(root_filename))
     std = @loader.iyi_path.entries.select { |dir| File.file?(File.join(dir, "iyi", "prelude.iyi")) }.map { |dir| File.expand_path(dir) }
-    typed.spawns = SpawnNotes.settle(typed.visitor, typed.root, @config.explain_spawn, own, std, @config.quiet_paths.map { |path| File.expand_path(path) }, @loader.mod_table)
+    typed.spawns = SpawnNotes.settle(typed.visitor, typed.root, typed.top_facts, @config.explain_spawn, own, std, @config.quiet_paths.map { |path| File.expand_path(path) }, @loader.mod_table)
   end
 
   # Writes the refusal as hosted does, while the typed program that names its types is alive: *messages*, one per

@@ -1426,8 +1426,9 @@ free_union_virtual_port() {
 # them are known, a number that meets the type parameter an argument before it bound, and restrictions few programs write
 # (a union written as a generic, an alias of a generic or of itself, a generic module's instance, a lib's typedef); the value
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
-# generic class, the locals of initializers, and a large value of an abstract struct given to a union.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances"
+# generic class, the locals of initializers, the room a module's values take, and a large value of an abstract struct given
+# to a union.
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -7861,6 +7862,21 @@ mutate_compiler_source "a getter of a value narrowed to a generic class is read 
   '  owner = TypeIndirection.remove_indirection(owner) if owner.is_a?(GenericClassType)' \
   '' \
   -- check_port_fn typing_port generic_narrowing
+mutate_compiler_source "a module's values take the room of the abstract struct that includes it, not of its subclasses" \
+  "$REPO/src/compiler/lower/typer.iyi" \
+  '      whole = TypeQueries.virtual_type(t)' \
+  '      whole = t' \
+  -- check_port_fn typing_port module_layouts
+mutate_compiler_source "a value of a module one abstract struct includes is the abstract struct itself" \
+  "$REPO/src/compiler/types/indirection.iyi" \
+  '        return including.is_a?(VirtualType) ? remove_indirection(including) : including' \
+  '        return including' \
+  -- check_port_fn typing_port module_layouts
+mutate_compiler_source "the class of a value of a module one abstract class includes is the module's" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    t1 = TypeIndirection.includers_value_type(t1)' \
+  '' \
+  -- check_port_fn typing_port module_layouts
 mutate_compiler_source "a wide value of an abstract struct is widened as a reference is, its type id read ahead of it" \
   "$REPO/src/compiler/lower/cast.iyi" \
   '  value_type = TypeIndirection.remove_indirection(value_type)

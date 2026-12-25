@@ -778,7 +778,7 @@ end
 def check_receiver_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, rt : Type, dispatch : Array(DispatchTarget)?) : Nil
   trait_type : Type? = nil
   trait_type = rt if TypeIndirection.includer_dispatch?(rt)
-  layout = TypeIndirection.remove_indirection(rt)
+  layout = trait_type.nil? ? TypeIndirection.remove_indirection(rt) : TypeIndirection.includers_value_type(rt)
   return if !trait_type.nil? && layout.object_id == rt.object_id
   members = layout.is_a?(UnionType) ? layout.as(UnionType).union_types : [layout]
   members.each do |member|
@@ -1216,7 +1216,7 @@ def dispatch_receiver_storage(low : Lowerer, obj : ASTNode, runtime_type : Type)
   return nil if slot.nil?
   lv = slot.as(LowerVar)
   return nil if lv.already_loaded
-  return nil if TypeIndirection.includers_value_type(lv.type).full_name != runtime_type.full_name
+  return nil if TypeIndirection.remove_indirection(lv.type).full_name != runtime_type.full_name
   lv.pointer
 end
 

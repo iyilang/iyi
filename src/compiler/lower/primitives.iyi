@@ -359,6 +359,8 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     return
   end
   if name == "class"
+    # A module one class with subclasses includes is that class, whose values tell theirs.
+    t1 = TypeIndirection.includers_value_type(t1)
     if t1.is_a?(VirtualType)
       tid = type_id_of_value(low, obj || node, recv, t1)
       low.last = primitive_metaclass_id(low, tid)

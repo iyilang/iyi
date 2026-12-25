@@ -1660,39 +1660,30 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # Hosted clones a range without visiting its ends (interpreter.cr:787; macro_range_proc_end.iyi). Evaluating a
 # proc literal end refuses the expansion hosted pastes.
-prove_mutation "a range's ends are executed" "$INTERP" \
-  "      if failure.message.starts_with?(\"can't execute \")" \
-  "      if false" \
+prove_mutation "a range's ends are executed where it is written" "$INTERP" \
+  "      return RangeLiteral.new(rng.from, rng.to, rng.exclusive)" \
+  "      return RangeLiteral.new(evaluate(rng.from), evaluate(rng.to), rng.exclusive)" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # Hosted reads a range's ends where it iterates it and refuses there an end it cannot execute
-# (macro_range_read_for.iyi, macro_range_read_map.iyi, at the proc literal). Skipping the read expands
-# `for` over the range and reports `map`'s as a range of the wrong kinds.
-prove_mutation "a range iterated by for keeps an end hosted cannot execute" "$INTERP" \
-  "      return Nop.new unless range_ends_read(rng)" \
-  "      nil" \
+# (macro_range_read_for.iyi, macro_range_read_map.iyi, at the proc literal).
+prove_mutation "a range iterated by for keeps its ends as written" "$INTERP" \
+  "      rng = read_range(exp_val.as(RangeLiteral))" \
+  "      rng = exp_val.as?(RangeLiteral)" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "a range iterated by map keeps an end hosted cannot execute" "$INTERP" \
-  "    unless range_ends_read(range)" \
-  "    if false" \
+prove_mutation "a range iterated by map keeps its ends as written" "$INTERP" \
+  "    range = read_range(written)" \
+  "    range = written.as?(RangeLiteral)" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a failure while map reads its range is reported at the end, not the call" "$INTERP" \
-  "        fail_at(call, failure.message)" \
+  "        fail_at(call, failure.message, placed: false)" \
   "        @failure = failure" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-# Hosted reads each end once, where it iterates the range (methods.cr interpret_to_range): an end bound to a
-# call stays the call and the range is refused for its kinds (macro_range_value_end_map.iyi,
-# macro_range_value_end_for.iyi). Reading every non-number end again evaluates the call and reports
-# `undefined macro variable 'n'`.
-prove_mutation "a range end that is already a value is read again" "$INTERP" \
-  "      evaluate(e) if @unread_ends.includes?(e.object_id) && !halted?" \
-  "      evaluate(e) unless e.is_a?(NumberLiteral) || e.is_a?(CharLiteral) || halted?" \
-  -- check_macros_still_match || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 # Hosted's refusal names the kinds it found (`, not NumberLiteral..Call`).
 prove_mutation "a range of the wrong kinds is refused without the kinds found" "$INTERP" \
   '    "range begin and end must be both NumberLiteral or both CharLiteral, not #{MacroMethods.node_class_name(first)}..#{MacroMethods.node_class_name(last)}"' \

@@ -51,6 +51,9 @@ port_compile() {
   "$COMPILE" "$2" -o "$1" --target "$PORT_TARGET" "${@:3}"
 }
 
+# Why a check failed, for the line that says so.
+set_why() { printf '%s\n' "$*" > "$WORK/why"; }
+
 # The message of the port's refusal in a build log: the tool's last line names the phase, and a refusal made before
 # the phases (rescue, ensure) is the hosted form's Error line.
 port_message() {
@@ -1429,7 +1432,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts extended_program"
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts extended_program"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -3691,7 +3694,6 @@ echo "== 6. Guarded mutation proofs"
 echo "  Build failures and crashes invalidate a proof; only observed semantic differences count."
 
 # A check writes its reason here; mutate_compiler_source prints it after the verdict.
-set_why() { printf '%s\n' "$*" > "$WORK/why"; }
 
 # Rebuilds the pure compiler from the sources as they are now.
 rebuild_mutated_compile() {
@@ -7922,6 +7924,23 @@ mutate_compiler_source "a call on a generic class no instance is made of is type
   '        return false if rec_type.is_a?(GenericClassType) && leaf_call_untyped?(node, rec_type)' \
   '' \
   -- check_port_fn typing_port extended_program
+mutate_compiler_source "a call typed again loses the variables its block's breaks leave it with" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          writer_owner.exits = former.exits' \
+  '          nil' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a call typed again loses the values of its block's breaks" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if @settle_depth > 0 && (held = @block_breaks[block]?)' \
+  '    if false && (held = @block_breaks[block]?)' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a def of one statement is typed once" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    hinted = block && start_hinted(block)
+    accept_settled_body(body.as(ASTNode))' \
+  '    hinted = block && start_hinted(block)
+    body.as(ASTNode).accept(self)' \
+  -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a loop left with a value that has no type yet is nil" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if given.empty? && (@speculation.depth > 0 || @dead_depth > 0)' \
@@ -8277,6 +8296,31 @@ mutate_compiler_source "a typed splat before a named argument replaces itself" \
   $'      return false if i == splat && i < limit\n' \
   '' \
   -- check_port_fn typing_port defs_alike
+mutate_compiler_source "Union(A, B) of two classes under one is not that one's hierarchy" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        members = merged_classes(members)' \
+  '' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "Union(A, B) among type arguments takes the class they share" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    !ArgRestriction.written_union?(argument).nil? || ArgRestriction.reads_written_arguments?(argument)' \
+  '    ArgRestriction.reads_written_arguments?(argument)' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a generic with a _ in it is an instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' && !writes_free?(generic, first_vars) && !writes_underscore?(generic)' \
+  ' && !writes_free?(generic, first_vars)' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a named tuple with a _ in it names a type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    (named = node.named_args) ? named.any? { |entry| writes_underscore?(entry.value) } : false' \
+  '    false' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "self in a field of a generic class is the bare generic" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    hook.resolve_node?(node, current_type) || current_type' \
+  '    current_type' \
+  -- check_port_fn typing_port widened_fields
 mutate_compiler_source "a free variable restricts a union it is in" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' && free_flag(member.as(Path), vars) != true' \

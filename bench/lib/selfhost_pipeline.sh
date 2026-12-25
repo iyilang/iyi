@@ -7147,13 +7147,16 @@ prove_mutation "a def reached again under its other spelling is no part of the r
   prelude_mutation pipeline_recursion_default_spelling || status=1
 # A macro compares a type it was given with one it writes (pipeline_macro_type_equal): by what the program says of the two, and
 # by how they print where it knows one of them by its generic only.
-prove_mutation "a type a macro was given is compared as the node it is" "$REPO/src/compiler/macros/collections.iyi" \
-  '    return a.as(TypeNode).same_type?(b.as(TypeNode)) if a.is_a?(TypeNode) && b.is_a?(TypeNode)' \
-  '    return a.as(TypeNode).same_type?(b.as(TypeNode)) && a.as(TypeNode).type_args == b.as(TypeNode).type_args if a.is_a?(TypeNode) && b.is_a?(TypeNode)' -- \
-  prelude_mutation pipeline_macro_type_equal || status=1
-prove_mutation "a written instance is compared as its generic" "$REPO/src/compiler/macros/ast.iyi" \
-  '      return @name != generic' '      return false' -- \
-  prelude_mutation pipeline_macro_type_equal || status=1
+# Both broken copies compile the fixture and only its output tells: they are proven where a program of it runs.
+if [ "$prelude_runs_baseline" -eq 1 ]; then
+  prove_mutation "a type a macro was given is compared as the node it is" "$REPO/src/compiler/macros/collections.iyi" \
+    '    return a.as(TypeNode).same_type?(b.as(TypeNode)) if a.is_a?(TypeNode) && b.is_a?(TypeNode)' \
+    '    return a.as(TypeNode).same_type?(b.as(TypeNode)) && a.as(TypeNode).type_args == b.as(TypeNode).type_args if a.is_a?(TypeNode) && b.is_a?(TypeNode)' -- \
+    prelude_mutation pipeline_macro_type_equal || status=1
+  prove_mutation "a written instance is compared as its generic" "$REPO/src/compiler/macros/ast.iyi" \
+    '      return @name != generic' '      return false' -- \
+    prelude_mutation pipeline_macro_type_equal || status=1
+fi
 prove_mutation "a macro names the alias a type parameter is bound to" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
   '    type ? type.program.remove_alias(type) : nil' '    type' -- \
   prelude_mutation pipeline_macro_type_equal || status=1

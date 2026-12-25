@@ -418,6 +418,9 @@ class LoopFunction(rule.RuleFunction):
             begin, end, step, order = rng.choice(["0", "0", some, "-2", "9223372036854775800"]), rng.choice(ends), rng.choice([1, 1, 2]), "slt"
         else:
             begin, end, step, order = rng.choice([some, sizes[0], self.make(f"sub i64 {sizes[0]}, 1"), "-9223372036854775800"]), rng.choice(["0", "0", "-9223372036854775808", wild]), -1, rng.choice(["sge", "sgt"])
+        most = None
+        if up and begin != "9223372036854775800" and rng.random() < .3:  # the counter and a number, below one that may be the least there is
+            most = rng.choice([wild, self.make(f"or i64 {self.make(f'and i64 {wild}, 3')}, -9223372036854775808")])
         before = self.here()
         head, inner, latch, leave = [self.label() for _ in range(4)]
         self.bad = []
@@ -428,6 +431,10 @@ class LoopFunction(rule.RuleFunction):
         self.way(self.make(f"icmp {order} i64 {i}, {end}"), inner, leave)
         self.start(inner)
         v = "1" if kind != "double" else "1.0"
+        if most:
+            on = self.label()
+            self.way(self.make(f"icmp slt i64 {self.make(f'add nsw i64 {i}, 3')}, {most}"), on, self.stop([]))
+            self.start(on)
         for array, size in zip(arrays, sizes):
             at = i
             if rng.random() < .5:

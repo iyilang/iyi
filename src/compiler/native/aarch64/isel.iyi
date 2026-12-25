@@ -32,7 +32,7 @@ import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_m
 import compiler/native/target::{TargetDesc, TlsForm, undecided_routine}
 import compiler/native/aarch64/abi::{aarch64_target}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
-import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic}
+import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic, signed_magic}
 import compiler/native/aarch64/peephole::{fold_peepholes}
 
 import compiler/native/asm/constraints::{parse_operand, parse_clobber, digits?, ConstraintClass, ConstraintError, OperandConstraint}
@@ -103,6 +103,7 @@ enum DeferredKind
   Overflow
   OverflowFlag
   OverflowValue
+  Rotate
 end
 
 class Isel
@@ -136,6 +137,7 @@ class Isel
     @deferred = FunctionMap(DeferredKind).new(own)
     @slots = FunctionInts.new(own)
     @overflow_value = Hash(Value, Inst).new
+    @rotates = Hash(Value, {Value, Int64}).new
     @paired = Hash(Value, Inst).new
     @block_index = Hash(Block, Int32).new
     @edge_count = 0
@@ -347,7 +349,7 @@ class Isel
     if v.is_a?(Inst)
       inst = v.as(Inst)
       kind = @deferred[v]?
-      if kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress || kind == DeferredKind::Multiply || kind == DeferredKind::Compare || kind == DeferredKind::Hint || kind == DeferredKind::BitTest || kind == DeferredKind::SelectCompare || kind == DeferredKind::SelectFloatCompare || kind == DeferredKind::SelectHint
+      if kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress || kind == DeferredKind::Multiply || kind == DeferredKind::Compare || kind == DeferredKind::Hint || kind == DeferredKind::BitTest || kind == DeferredKind::SelectCompare || kind == DeferredKind::SelectFloatCompare || kind == DeferredKind::SelectHint || kind == DeferredKind::Rotate
         @deferred.delete(v)
         lower_inst(inst)
       elsif kind == DeferredKind::Overflow
@@ -767,6 +769,14 @@ class Isel
       end
       block = block + 1
     end
+    # After the folds above: an operand one of them takes is left to it.
+    block = 0
+    @fn.blocks.each do |b|
+      b.insts.each do |i|
+        plan_rotate(i, block) if i.op == Op::Or
+      end
+      block = block + 1
+    end
     @fn.blocks.each do |b|
       k = 0
       while k < b.insts.size
@@ -866,6 +876,39 @@ class Isel
       end
       k = k + 1
     end
+  end
+
+  # `or (shl x, k), (lshr x, w - k)` over 32 or 64 bits, each shift read by this `or` alone, is one rotate right of x
+  # by w - k.
+  def plan_rotate(o : Inst, block : Int32) : Nil
+    t = o.type
+    return unless t.int? && (t.bits == 32 || t.bits == 64)
+    x = o.args[0]
+    y = o.args[1]
+    return unless x.is_a?(Inst) && y.is_a?(Inst) && single_local_use?(x, block) && single_local_use?(y, block)
+    left = x.as(Inst).op == Op::Shl ? x.as(Inst) : y.as(Inst)
+    right = x.as(Inst).op == Op::Shl ? y.as(Inst) : x.as(Inst)
+    return unless left.op == Op::Shl && right.op == Op::LShr && left.args[0] == right.args[0] # rotate-source
+    k1 = integer_constant(left.args[1])
+    k2 = integer_constant(right.args[1])
+    return if k1.nil? || k2.nil?
+    return unless k1.as(Int64) > 0_i64 && k2.as(Int64) > 0_i64 && k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts
+    @deferred[left] = DeferredKind::Rotate
+    @deferred[right] = DeferredKind::Rotate
+    @rotates[o] = {left.args[0], k2.as(Int64)}
+  end
+
+  def lower_rotate(o : Inst) : Nil
+    source, amount = @rotates[o]
+    a = first_leaf(source)
+    d = gpr
+    m = mop(MOp::RorImm)
+    m.size = o.type.bits
+    m.imm = amount
+    m.defs << vop(d)
+    m.uses << vop(a)
+    emit(m)
+    bind_result(o, [canon(d, o.type)])
   end
 
   def plan_address(v : Value, access : IrType, block : Int32) : Nil
@@ -1635,27 +1678,31 @@ class Isel
         return true
       end
     end
-    magic = division_magic(divisor)
-    dividend = zext(dividend, i.type) unless signed
-    magnitude = dividend
-    sign = -1
-    if signed
-      sign = immediate_shift(MOp::AsrImm, dividend, 63)
-      magnitude = binop(MOp::Sub, binop(MOp::Eor, dividend, sign), sign)
-    end
-    if magic.multiplier == 0_i64
-      quotient = immediate_shift(MOp::LsrImm, magnitude, magic.shift)
+    if signed && raw > 1_i64
+      quotient = signed_quotient(dividend, divisor)
     else
-      quotient = binop(MOp::Umulh, magnitude, const_gpr(magic.multiplier))
-      if magic.adjust
-        correction = immediate_shift(MOp::LsrImm, binop(MOp::Sub, magnitude, quotient), 1)
-        quotient = binop(MOp::Add, quotient, correction)
+      magic = division_magic(divisor)
+      dividend = zext(dividend, i.type) unless signed
+      magnitude = dividend
+      sign = -1
+      if signed
+        sign = immediate_shift(MOp::AsrImm, dividend, 63)
+        magnitude = binop(MOp::Sub, binop(MOp::Eor, dividend, sign), sign)
       end
-      quotient = immediate_shift(MOp::LsrImm, quotient, magic.shift)
-    end
-    if signed
-      sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64
-      quotient = binop(MOp::Sub, binop(MOp::Eor, quotient, sign), sign)
+      if magic.multiplier == 0_i64
+        quotient = immediate_shift(MOp::LsrImm, magnitude, magic.shift)
+      else
+        quotient = binop(MOp::Umulh, magnitude, const_gpr(magic.multiplier))
+        if magic.adjust
+          correction = immediate_shift(MOp::LsrImm, binop(MOp::Sub, magnitude, quotient), 1)
+          quotient = binop(MOp::Add, quotient, correction)
+        end
+        quotient = immediate_shift(MOp::LsrImm, quotient, magic.shift)
+      end
+      if signed
+        sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64
+        quotient = binop(MOp::Sub, binop(MOp::Eor, quotient, sign), sign)
+      end
     end
     if op == Op::SRem || op == Op::URem
       result = gpr
@@ -1677,6 +1724,15 @@ class Isel
     end
     bind_result(i, [small ? quotient : canon(quotient, i.type)])
     true
+  end
+
+  # A positive divisor that is not a power of two: a signed reciprocal needs no magnitude and no sign restoring.
+  def signed_quotient(dividend : Int32, divisor : UInt64) : Int32
+    magic = signed_magic(divisor)
+    quotient = binop(MOp::Smulh, dividend, const_gpr(magic.multiplier))
+    quotient = binop(MOp::Add, quotient, dividend) if magic.adjust # signed-magic-adjust
+    quotient = immediate_shift(MOp::AsrImm, quotient, magic.shift)
+    binop(MOp::Add, quotient, immediate_shift(MOp::LsrImm, quotient, 63)) # signed-magic-sign
   end
 
   def lower_mul_add(i : Inst) : Bool
@@ -1714,6 +1770,10 @@ class Isel
     t = i.type
     if i128?(t)
       wide_binop(i)
+      return
+    end
+    if @rotates.has_key?(i)
+      lower_rotate(i)
       return
     end
     return if lower_mul_add(i)

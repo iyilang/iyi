@@ -2320,7 +2320,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped trait_nobody "$REPO/bench/fixtures/compile_trait_nobody" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt")" = "$(printf '0\nnone\nnobody\n4\nfive\nnil\n[]\ntrue\nno shape\nnone\n')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt")" = "$(printf '0\nnone\nnobody\n4\nfive\nnil\n[]\ntrue\nno shape\nnone\n9\n9\n9\n9\n9\n')" ] \
    && trait_nobody_port; then
   echo "  compile_trait_nobody: identical stdout ($(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt" | tr '\n' ' '))"
 else
@@ -5544,6 +5544,16 @@ mutate_compiler_source "a cast of what a value nothing implements answers has no
   '  return true if node.is_a?(Var) || low.analysed.leaf_call?(node)' \
   '  return true if node.is_a?(Var)' \
   -- check_port_fn trait_nobody_port
+mutate_compiler_source "a proc whose body a value nothing descends from leaves with no type is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'body_type.nil? && (@dead_depth > 0 || inner.leaf_call_below?(body))' \
+  'body_type.nil? && @dead_depth > 0' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a block that a value nothing descends from leaves with no type is a BUG" \
+  "$REPO/src/compiler/lower/block.iyi" \
+  '  bt = low.analysed.program.no_return_type if bt.nil? && low.analysed.leaf_call_below?(block.body)' \
+  '  nil' \
+  -- check_port_fn trait_nobody_port
 mutate_compiler_source "a dispatch keeps the arm of a trait nothing implements" \
   "$REPO/src/compiler/lower/call.iyi" \
   '  targets = targets.reject { |arm| TypeIndirection.nothing_includes?(arm.receiver) }' \
@@ -6160,7 +6170,7 @@ mutate_compiler_source "a closure refused in a pass thrown away is taken as it w
 # A pass thrown away leaves its refusal behind: the next one may type the block.
 mutate_compiler_source "an untyped block in unreachable code is refused in the last pass only" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      if @dead_depth > 0\n        refuse(anchor, UNTYPED_BLOCK)' \
+  $'      if @dead_depth > 0 || leaf_call_below?(blk.body)\n        refuse(anchor, UNTYPED_BLOCK)' \
   $'      if @dead_depth > 0 && @speculation.depth == 0\n        refuse(anchor, UNTYPED_BLOCK)' \
   -- check_port_fn dead_block_closured_port
 # A closure in a closure.

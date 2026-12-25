@@ -254,6 +254,8 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   end
 
   bt = low.analysed.type_of?(block.as(ASTNode))
+  # A block that a call on an abstract type no concrete class descends from left with no type ends in that call's trap.
+  bt = low.analysed.program.no_return_type if bt.nil? && low.analysed.leaf_call_below?(block.body)
   raise "BUG: the analysed program has no type for a block (hosted codegen.cr: visit(Yield))" if bt.nil?
   noreturn = bt.as(Type).is_a?(NoReturnType)
   merge : IrType? = nil

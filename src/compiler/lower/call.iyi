@@ -70,7 +70,7 @@ import compiler/lower/typer::{passed_by_value?, primitive_bytes, primitive_kind}
 import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{codegen_pointerof_instance_var, instance_var_pointer, self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
-import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, HashLiteral, If, NamedArgument, NamedTupleLiteral, Not, StringInterpolation, TupleLiteral}
+import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, HashLiteral, If, NamedArgument, NamedTupleLiteral, Not, RangeLiteral, StringInterpolation, TupleLiteral}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
 import compiler/lower/run_effects::{RunEffects}
 import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
@@ -275,6 +275,8 @@ private def untyped_operands(node : ASTNode) : Array(ASTNode)
   when Generic                     then node.type_vars
   when Expressions                 then node.expressions
   when Not                         then [node.exp] of ASTNode
+  when Splat                       then [node.exp] of ASTNode
+  when RangeLiteral                then [node.from, node.to] of ASTNode
   else                                  [] of ASTNode
   end
 end

@@ -64,3 +64,10 @@ end
 
 shape = ([] of Shape)[0]?
 puts shape ? shape.size.as(Int32) : "no shape", shape ? shape.size.as?(Int32).nil? : "none"
+
+# What is made of such an answer: a tuple, a range, a block's value and a proc's. A branch each, for a trap ends one.
+puts shape ? {1, {*{2, shape.size}, 3}, {a: shape.size}} : 9
+puts shape ? (shape.size..5).size : 9
+puts shape ? [1, 2].select { |i| i == shape.size }.size : 9
+puts shape ? -> { shape.size }.call : 9
+puts shape ? ->(i : Int32) { {i, shape.size} }.call(1)[0] : 9

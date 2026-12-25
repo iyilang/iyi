@@ -5776,8 +5776,8 @@ mutate_compiler_source "a class answers a generic's abstract def only with its p
   -- check_port_fn abstract_generic_port
 mutate_compiler_source "an argument put in place of a parameter is read where the abstract def is written" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    if written = @impl_scopes[restriction]?' \
-  '    if false && (written = @impl_scopes[restriction]?)' \
+  $'    if written = @impl_scopes[restriction]?\n      owner = written.owner\n      root = written.root\n    end\n    return self_term if' \
+  '    return self_term if' \
   -- check_port_fn abstract_generic_port
 # Hosted binds the block to the def's type (bindings.cr).
 mutate_compiler_source "a captured block keeps the type of the pass that found its def untyped" \

@@ -65,6 +65,12 @@ class Idiom
     size * 4_i64 < 8_i64 ? 8_i64 : size * 4_i64
   end
 
+  # Whether the target's back end moves sixteen bytes at once (the vectors of ir/types.iyi).
+  def wide_registers? : Bool
+    arch = @mod.target.architecture
+    arch == "x86_64" || arch == "aarch64"
+  end
+
   # A value no instruction of the loop defines.
   def invariant?(v : Value, loop_insts : ValueSet) : Bool
     return true unless v.is_a?(Inst)
@@ -239,38 +245,49 @@ class Idiom
     end
   end
 
-  # The copy of `last` + 8 bytes between ranges that are apart and lie anywhere: whole words from the start while more than
-  # eight bytes are left, then the last eight, some of which the last word may have moved already. Leaves the builder at the
-  # end of the block it returns.
-  def copy_unaligned(before : Block, words : Block, dest : Value, source : Value, last : Value) : Block
+  # The copy of `last` + `size` bytes between ranges that are apart and lie anywhere: a word a turn from the start, or two
+  # registers of 16 bytes, while more than `size` bytes are left, then the last `size`, some of which the last turn may have
+  # moved already. Leaves the builder at the end of the block it returns.
+  def copy_unaligned(before : Block, words : Block, dest : Value, source : Value, last : Value, size : Int64) : Block
     i64 = @mod.types.int64
     @builder.position_at_end(words)
     at = @builder.phi(i64)
-    copy_word(words, dest, source, at)
-    following = @builder.add(at, @builder.const_int(i64, 8_i64))
+    copy_piece(words, dest, source, at, size)
+    following = @builder.add(at, @builder.const_int(i64, size))
     at.add_incoming(@builder.const_int(i64, 0_i64), before)
     at.add_incoming(following, words)
     tail = @fn.append_basic_block("idiom.tail")
     @builder.cond_br(@builder.icmp(IntPredicate::ULT, following, last), words, tail) # idiom-words-left
     @builder.position_at_end(tail)
-    copy_word(tail, dest, source, last) # idiom-tail
+    copy_piece(tail, dest, source, last, size) # idiom-tail
     tail
   end
 
-  def copy_word(into : Block, dest : Value, source : Value, offset : Value) : Nil
+  def copy_piece(into : Block, dest : Value, source : Value, offset : Value, size : Int64) : Nil
     byte = @mod.types.int8
+    i64 = @mod.types.int64
     from = @builder.gep(byte, source, [offset] of Value)
     to = @builder.gep(byte, dest, [offset] of Value)
-    word = new_inst(Op::Load, @mod.types.int64, [from] of Value, 0_i64, MemAux.new(1))
-    into.insts << word
-    into.insts << new_inst(Op::Store, @mod.types.void, [word, to] of Value, 0_i64, MemAux.new(1))
+    unit = size == 8_i64 ? i64 : @mod.types.vector_of(i64, 2)
+    moved = 0_i64
+    while moved < size
+      if moved > 0_i64
+        from = @builder.gep(byte, from, [@builder.const_int(i64, moved)] of Value)
+        to = @builder.gep(byte, to, [@builder.const_int(i64, moved)] of Value)
+      end
+      word = new_inst(Op::Load, unit, [from] of Value, 0_i64, MemAux.new(1))
+      into.insts << word
+      into.insts << new_inst(Op::Store, @mod.types.void, [word, to] of Value, 0_i64, MemAux.new(1))
+      moved = moved + (unit.bits // 8).to_i64
+    end
   end
 
   def rewrite(pre : Block, header : Block, leave : Block, phi : Inst, bound : Value, dest : Value, source : Value?, size : Int64, copy : Bool, fill_value : Value?, fill : Int64) : Nil
     types = @mod.types
     i64 = types.int64
     check = copy ? @fn.append_basic_block("idiom.check") : nil
-    done = @fn.append_basic_block("idiom")
+    called = !copy || size >= 8_i64 || !wide_registers? # idiom-called
+    done = called ? @fn.append_basic_block("idiom") : check.as(Block)
     pre.insts.pop
     # A run too short to be worth the call, which is most runs, costs one compare and one branch.
     @builder.position_at_end(pre)
@@ -286,33 +303,46 @@ class Idiom
       gap = @builder.sub(@builder.ptr_to_int(dest, i64), @builder.ptr_to_int(source.as(Value), i64))
       room = @builder.sub(@builder.const_int(i64, 0_i64), @builder.shl(bytes, @builder.const_int(i64, 1_i64)))
       apart = @builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart
-      # Between addresses that are not both words' the call moves a byte at a time too, as slowly as the loop does: such a
-      # run is copied here, a word at a time.
+      # Between addresses that are not both words' the call may move a byte at a time too, as slowly as the loop does: such a
+      # run is copied here, a word at a time. Where a register holds sixteen bytes every run is, 32 at a time when it is long.
       if size < 8_i64
-        either = @builder.build_or(@builder.ptr_to_int(dest, i64), @builder.ptr_to_int(source.as(Value), i64))
-        aligned = @builder.icmp(IntPredicate::EQ, @builder.build_and(either, @builder.const_int(i64, 7_i64)), @builder.const_int(i64, 0_i64)) # idiom-aligned
         way = @fn.append_basic_block("idiom.way")
-        @builder.cond_br(apart, way, header)
         words = @fn.append_basic_block("idiom.words")
+        @builder.cond_br(apart, way, header)
         @builder.position_at_end(way)
         last = @builder.sub(bytes, @builder.const_int(i64, 8_i64)) # idiom-last-word
-        @builder.cond_br(aligned, done, words)
-        tail = copy_unaligned(way, words, dest, source.as(Value), last)
+        if called
+          either = @builder.build_or(@builder.ptr_to_int(dest, i64), @builder.ptr_to_int(source.as(Value), i64))
+          aligned = @builder.icmp(IntPredicate::EQ, @builder.build_and(either, @builder.const_int(i64, 7_i64)), @builder.const_int(i64, 0_i64)) # idiom-aligned
+          @builder.cond_br(aligned, done, words)
+        else
+          wide = @fn.append_basic_block("idiom.wide")
+          far = @builder.sub(bytes, @builder.const_int(i64, 32_i64))                                           # idiom-last-wide
+          @builder.cond_br(@builder.icmp(IntPredicate::SGE, far, @builder.const_int(i64, 0_i64)), wide, words) # idiom-wide-run
+          tail = copy_unaligned(way, wide, dest, source.as(Value), far, 32_i64)
+          @builder.br(leave)
+          patch_exit_phis(leave, header, tail, phi, bound)
+        end
+        tail = copy_unaligned(way, words, dest, source.as(Value), last, 8_i64)
         @builder.br(leave)
-        patch_exit_phis(leave, header, tail, phi, bound)
+        patch_exit_phis(leave, header, tail, phi, bound) # idiom-exit-index
       else
         @builder.cond_br(apart, done, header)
       end
-      @builder.position_at_end(done)
-      @builder.intrinsic(IntrinsicId::Memcpy, [types.ptr, types.ptr, i64], [dest, source.as(Value), bytes, @builder.const_int(types.int1, 0_i64)] of Value)
       # The loop is entered from the test as well, with the index at its start.
       phi.add_incoming(phi.targets[0] == pre ? phi.args[0] : phi.args[1], checked)
+      if called
+        @builder.position_at_end(done)
+        @builder.intrinsic(IntrinsicId::Memcpy, [types.ptr, types.ptr, i64], [dest, source.as(Value), bytes, @builder.const_int(types.int1, 0_i64)] of Value)
+      end
     else
       byte = fill_value.nil? ? @builder.const_int(types.int8, fill) : fill_value.as(Value)
       @builder.intrinsic(IntrinsicId::Memset, [types.ptr, i64], [dest, byte, bytes, @builder.const_int(types.int1, 0_i64)] of Value)
     end
-    @builder.br(leave)
-    patch_exit_phis(leave, header, done, phi, bound)
+    if called
+      @builder.br(leave)
+      patch_exit_phis(leave, header, done, phi, bound)
+    end
     @fn.relink
     @changed = true
   end

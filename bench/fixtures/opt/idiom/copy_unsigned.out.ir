@@ -31,32 +31,49 @@ idiom.check:
   %6 = sub i64 0, %5
   %7 = sub i64 %4, %1
   %8 = icmp ule i64 %7, %6
-  %9 = ptrtoint ptr %dst to i64
-  %10 = ptrtoint ptr %src to i64
-  %11 = or i64 %9, %10
-  %12 = and i64 %11, 7
-  %13 = icmp eq i64 %12, 0
   br i1 %8, label %idiom.way, label %while
-idiom:
-  intrinsic llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %1, i1 false)
-  br label %fail
 idiom.way:
-  %14 = sub i64 %1, 8
-  br i1 %13, label %idiom, label %idiom.words
+  %9 = sub i64 %1, 8
+  %10 = sub i64 %1, 32
+  %11 = icmp sge i64 %10, 0
+  br i1 %11, label %idiom.wide, label %idiom.words
 idiom.words:
-  %15 = phi i64 [ 0, label %idiom.way ], [ %19, label %idiom.words ]
-  %16 = getelementptr i8, ptr %src, i64 %15
-  %17 = getelementptr i8, ptr %dst, i64 %15
-  %18 = load i64, ptr %16, align 1
-  store i64 %18, ptr %17, align 1
-  %19 = add i64 %15, 8
-  %20 = icmp ult i64 %19, %14
-  br i1 %20, label %idiom.words, label %idiom.tail
+  %12 = phi i64 [ 0, label %idiom.way ], [ %16, label %idiom.words ]
+  %13 = getelementptr i8, ptr %src, i64 %12
+  %14 = getelementptr i8, ptr %dst, i64 %12
+  %15 = load i64, ptr %13, align 1
+  store i64 %15, ptr %14, align 1
+  %16 = add i64 %12, 8
+  %17 = icmp ult i64 %16, %9
+  br i1 %17, label %idiom.words, label %idiom.tail1
+idiom.wide:
+  %18 = phi i64 [ 0, label %idiom.way ], [ %25, label %idiom.wide ]
+  %19 = getelementptr i8, ptr %src, i64 %18
+  %20 = getelementptr i8, ptr %dst, i64 %18
+  %21 = load <2 x i64>, ptr %19, align 1
+  store <2 x i64> %21, ptr %20, align 1
+  %22 = getelementptr i8, ptr %19, i64 16
+  %23 = getelementptr i8, ptr %20, i64 16
+  %24 = load <2 x i64>, ptr %22, align 1
+  store <2 x i64> %24, ptr %23, align 1
+  %25 = add i64 %18, 32
+  %26 = icmp ult i64 %25, %10
+  br i1 %26, label %idiom.wide, label %idiom.tail
 idiom.tail:
-  %21 = getelementptr i8, ptr %src, i64 %14
-  %22 = getelementptr i8, ptr %dst, i64 %14
-  %23 = load i64, ptr %21, align 1
-  store i64 %23, ptr %22, align 1
+  %27 = getelementptr i8, ptr %src, i64 %10
+  %28 = getelementptr i8, ptr %dst, i64 %10
+  %29 = load <2 x i64>, ptr %27, align 1
+  store <2 x i64> %29, ptr %28, align 1
+  %30 = getelementptr i8, ptr %27, i64 16
+  %31 = getelementptr i8, ptr %28, i64 16
+  %32 = load <2 x i64>, ptr %30, align 1
+  store <2 x i64> %32, ptr %31, align 1
+  br label %fail
+idiom.tail1:
+  %33 = getelementptr i8, ptr %src, i64 %9
+  %34 = getelementptr i8, ptr %dst, i64 %9
+  %35 = load i64, ptr %33, align 1
+  store i64 %35, ptr %34, align 1
   br label %fail
 }
 

@@ -443,7 +443,7 @@ mutation 'idiom: an unaligned copy is one word and the last one' src/compiler/ir
   '@builder.icmp(IntPredicate::ULT, following, last), words, tail) # idiom-words-left' \
   '@builder.icmp(IntPredicate::UGT, following, last), words, tail) # idiom-words-left' release idiom_overlap
 mutation 'idiom: an unaligned copy leaves out its last bytes' src/compiler/ir/opt/idiom.iyi \
-  '    copy_word(tail, dest, source, last) # idiom-tail' \
+  '    copy_piece(tail, dest, source, last, size) # idiom-tail' \
   '    nil # idiom-tail' release idiom_overlap
 # References are copied with the collector's barrier, which keeps their loop a loop: a round of gc_idiom that lost the barrier
 # loses the payload it moved under a mark.

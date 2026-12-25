@@ -1512,3 +1512,24 @@ f = SharedProc(Int32, Int32).of { |x| x + 1 }
 group do |g|
   g.spawn(unit: :new) { f.call(1) }
 end
+
+#=== allocate_without_initialize: port refuses makes an object no `initialize` has run on
+class Named
+  getter name : String
+
+  def initialize(@name : String)
+  end
+end
+
+Named.allocate.name
+
+#=== allocate_in_typeof: builds
+class Named
+  getter name : String
+
+  def initialize(@name : String)
+  end
+end
+
+puts typeof(Named.allocate.@name)
+puts Named.new("a").name

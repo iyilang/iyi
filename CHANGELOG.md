@@ -3144,6 +3144,9 @@
   method such as `List(T).owning` need `@[Unsafe("why")]` anywhere else. So
   does assigning a field of a class that keeps raw memory: a subclass of
   `Array` that set `@size` read past its elements and died of signal 11.
+- **`C.allocate` written in a program is unsafe code** (self-hosted compiler):
+  no `initialize` has run on what it answers, and reading a field of it died
+  of signal 11. In a `typeof` it runs nothing and stays as it was.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

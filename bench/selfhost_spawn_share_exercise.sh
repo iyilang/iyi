@@ -731,6 +731,9 @@ prove_mutation "a trusted type's own methods are anyone's" "$REPO/src/compiler/s
   '    each_target(node) { |target| calls_in(node, target) if kept_method?(target) }
 ' '' -- \
   check_boundary_mutation m-own-method list_adopts_in_impl || exit 1
+prove_mutation 'an object is made without its initialize from any module' "$REPO/src/compiler/semantic/unsafe_check.iyi" \
+  '    if node.name == "allocate" && node.location' '    if node.name == "none" && node.location' -- \
+  check_boundary_mutation m-allocate allocate_without_initialize || exit 1
 prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        if why = assigned_once_reason(walk, capture, proc_def, start, boundary)' '        if why = (false ? assigned_once_reason(walk, capture, proc_def, start, boundary) : nil)' -- \
   check_boundary_mutation m-assigned new_assigned_after new_assigned_inside new_in_loop thread_assigned_after thread_assigned_inside sdef_assigned_inside || exit 1

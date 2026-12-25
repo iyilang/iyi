@@ -61,6 +61,7 @@ import compiler/lower/gc_table::{define_gc_layouts}
 import compiler/lower/proc::{lower_proc_literal}
 import compiler/lower/closure::{allocate_closure}
 import compiler/semantic/closures::{ClosureFacts}
+import compiler/semantic/reach_proof::{ReachCells}
 import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?, spawn_retarget}
 import compiler/lower/cast::{aggregate_field, aggregate_pointer, assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
@@ -171,7 +172,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
     low.stubbed_defs = emitted
   end
   low.body_visitor = CoreBody.new
-  low.spawn_analysis = spawns || SpawnAnalysis.analyse(analysed, root)
+  low.spawn_analysis = spawns || SpawnAnalysis.analyse(analysed, root, ReachCells.new)
   i32 = m.types.int32
   ptr = m.types.ptr(0)
 

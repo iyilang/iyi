@@ -1410,15 +1410,15 @@ entry:
 """
 
 
-def module(first, last):
+def module(first, last, maker=RuleFunction, header=HEADER):
     leaves, parts = [], []
     for seed in range(first, last):
-        made = RuleFunction(seed, leaves[-6:])
+        made = maker(seed, leaves[-6:])
         if not made.calls:
             leaves.append(seed)
         parts.append(made.text())
     entry = ENTRY.replace("HEADED", HEADED if first // 50 % 4 != 2 else "").replace("TAKEN", TAKEN_APART if first // 50 % 8 == 2 else TAKEN).replace("ONCE", ONCE if first // 50 % 4 == 1 else "").replace("TWICE", TWICE if first // 50 % 4 == 3 else "")
-    return HEADER + entry + copy_text(first // 50) + "\n".join(parts)
+    return header + entry + copy_text(first // 50) + "\n".join(parts)
 
 
 def for_target(text, target):

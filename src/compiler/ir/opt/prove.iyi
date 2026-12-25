@@ -63,7 +63,7 @@ def same?(a : Value, b : Value) : Bool
   !x.nil? && !y.nil? && x == y
 end
 
-def inverse(pred : Int64) : Int64
+pub def inverse(pred : Int64) : Int64
   return IntPredicate::NE.value.to_i64 if pred == IntPredicate::EQ.value.to_i64
   return IntPredicate::EQ.value.to_i64 if pred == IntPredicate::NE.value.to_i64
   return IntPredicate::UGE.value.to_i64 if pred == IntPredicate::ULT.value.to_i64

@@ -15,6 +15,8 @@ pub class BuildInputs
   RECORD = "up-to-date-"
   # The switches that change what a build prints and not what it builds (hosted UpToDate::DISPLAY_ONLY).
   DISPLAY_ONLY = ["-s", "--stats", "-p", "--progress", "-t", "--time", "--verbose", "--no-color", "--error-trace", "--force"]
+  # The options that take no value. One that is missing here costs a build that was not needed, no more.
+  VALUELESS = ["--release", "-d", "--debug", "--no-debug", "--static", "--single-module", "--error-on-warnings"]
 
   @@current : BuildInputs? = nil
   @compiler : String?
@@ -36,7 +38,7 @@ pub class BuildInputs
     @output_digest = nil
     @compiler = BuildInputs.compiler_stamp
     @cacheable = !@compiler.nil?
-    @arguments = Program.args.reject { |arg| DISPLAY_ONLY.includes?(arg) }.map { |arg| BuildInputs.hex(arg) }.join(" ")
+    @arguments = BuildInputs.settled(Program.args).map { |arg| BuildInputs.hex(arg) }.join(" ")
     @record = File.join(cache_root, "#{RECORD}#{SHA256.hexdigest(File.expand_path(output))}")
   end
 
@@ -252,6 +254,19 @@ pub class BuildInputs
 
   private def head : Array(String)
     [SHA256.hexdigest(@compiler || ""), "w #{BuildInputs.hex(Dir.current)}", "a #{@arguments}", "e #{BuildInputs.environment}"]
+  end
+
+  # The arguments a program is made of: without the ones that say how the build is told, or that it is made at all. After an
+  # option that may take a value, such a word is that value (`-D --force`), and stays.
+  def self.settled(arguments : Array(String)) : Array(String)
+    kept = [] of String
+    before = ""
+    arguments.each do |argument|
+      value = before.starts_with?("-") && !DISPLAY_ONLY.includes?(before) && !VALUELESS.includes?(before)
+      kept << argument if value || !DISPLAY_ONLY.includes?(argument)
+      before = value ? "" : argument
+    end
+    kept
   end
 
   # *argument* as a shell reads it back.

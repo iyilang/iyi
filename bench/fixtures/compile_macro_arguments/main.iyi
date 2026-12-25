@@ -249,3 +249,26 @@ end) do
   {% for a in [1] %} {{a}} {% end %}
   {% verbatim do %} 4 {% end %}
 end
+
+# The class variables of a type stand before those it inherits; a site outside a def is read before any is declared.
+class Kept
+  @@count = 1
+  @@name : String = "a" + "b"
+  @@none : Int32? = nil
+  @field = 1
+  puts {{@type.class_vars.size}}
+
+  def told : Nil
+    {% for var in @type.class_vars + @type.instance_vars %}
+      puts {{var.class_name}}, {{var.name.stringify}}, {{var.type.stringify}}, {{var.default_value.stringify}}, {{var.has_default_value?}}
+    {% end %}
+  end
+end
+
+class KeptBelow < Kept
+  @@list = [1, 2]
+  @@count = 2
+end
+
+Kept.new.told
+KeptBelow.new.told

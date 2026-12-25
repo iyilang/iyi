@@ -4515,7 +4515,37 @@ pub class MacroTypeLinks
     if fields = type.program.macro_fields
       facts.instance_vars_lookup = fields.call(type)
     end
+    facts.class_vars_of = -> : Array(MacroInstanceVarFact) { class_var_facts(type) }
     facts
+  end
+
+  # Hosted TypeNode.class_vars (methods.cr): none before the program's class variables are declared, which is after every
+  # site outside a def, and none of a type that is no ClassVarContainer.
+  private def self.class_var_facts(type : Type) : Array(MacroInstanceVarFact)
+    found = Hash(String, MetaTypeVar).new
+    collect_class_vars(type, found) unless MacroMethods.top_site?
+    found.map do |name, var|
+      held = var.type?
+      value = var.initializer
+      # A `nil` is what the variable has without one.
+      value = nil if value.is_a?(NilLiteral)
+      fact = MacroInstanceVarFact.new(name[2, name.bytesize - 2], held ? held.devirtualize.to_s : nil, [] of Annotation, value)
+      if held
+        fact.type_shape = -> : MacroMemberNode do
+          shape = node(held)
+          MacroMemberNode.new(shape.name, shape.type_args, shape.sized, shape.facts || MacroTypeFacts.new, shape.member_facts)
+        end
+      end
+      fact
+    end
+  end
+
+  # Hosted all_class_vars (types.cr): the type's own, then those of its parents, a name met again keeping its place.
+  private def self.collect_class_vars(type : Type, found : Hash(String, MetaTypeVar)) : Nil
+    return unless type.is_a?(ModuleType) && !type.is_a?(MetaclassType)
+    type.class_vars.each { |name, var| found[name] = var }
+    type.parents.each { |parent| collect_class_vars(parent, found) }
+    nil
   end
 
   # Whether hosted, which reads a top-level site where it stands, has not yet seen the declaration of *type*.

@@ -29,6 +29,8 @@ pub class MacroTypeFacts
   # supplies none.
   property instance_vars_lookup : Proc(Array(MacroInstanceVarFact))? = nil
   getter instance_vars : Array(MacroInstanceVarFact)
+  # The class variables of the type and of what it inherits, worked out when the macro asks.
+  property class_vars_of : Proc(Array(MacroInstanceVarFact))? = nil
   property ancestors_known : Bool = false
   property methods_known : Bool = false
   getter ancestors : Array(MacroAncestorFact)

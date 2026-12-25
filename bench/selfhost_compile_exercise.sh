@@ -8692,6 +8692,11 @@ mutate_compiler_source "a for in a macro's text stands where it is written" \
   '      return MacroFor.new(vars, exp, body).at_end(token_end_location)' \
   '      return MacroFor.new(vars, exp, body).at(location).at_end(token_end_location)' \
   -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a type's class variables leave out the ones it inherits" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    type.parents.each { |parent| collect_class_vars(parent, found) }' \
+  '    nil' \
+  -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "a macro's for in a program's code stands nowhere" \
   "$REPO/src/compiler/syntax/parser.iyi" \
   '      macro_control.at(location)' \

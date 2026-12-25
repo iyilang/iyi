@@ -3198,6 +3198,16 @@
   to it, and a program with a closed over variable was compiled again from
   its source for an error that had nothing to do with it.
 
+- **A class with subclasses calls its own method in the self-hosted
+  compiler, whatever the program has of the same name.** A call written
+  without a receiver ran the program's def for every subclass that did not
+  define the method itself: a class with a `puts` of its own printed to the
+  terminal from its other methods as soon as it had a subclass. Such a call
+  now asks the class, its subclasses and then the scope around it, as the
+  hosted compiler does: the file's private defs before the program's, with a
+  number literal cast if need be, and also where the class takes only some
+  of an argument's types.
+
 - **The self-hosted compiler no longer refuses some spawns below a recursion.**
   A def with a default argument that is called with it and without it in one
   recursion left a body of an earlier pass in the program, and a spawn in it

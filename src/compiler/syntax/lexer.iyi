@@ -770,7 +770,7 @@ pub class Lexer
   end
 
   # A constant's name starts with a capital or a title-case letter of any script: `Ünder` is one.
-  private def constant_start?(char : Char) : Bool
+  def self.constant_start?(char : Char) : Bool
     char.ascii_uppercase? || (char.ord > 0x9F && (Unicode.uppercase?(char) || Unicode.titlecase?(char)))
   end
 
@@ -1709,7 +1709,7 @@ pub class Lexer
       end
       scan_ident(start_pos)
     else
-      if constant_start?(ch)
+      if Lexer.constant_start?(ch)
         skip_ascii { |b| ident_byte?(b) }
         while Lexer.ident_part?(current_char)
           next_char

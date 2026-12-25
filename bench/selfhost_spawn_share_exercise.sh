@@ -259,6 +259,8 @@ prove_mutation 'a class variable written after its initializer reads as unwritte
   '      if where = written(cvar)' '      if where = (false ? written(cvar) : nil)' -- check_site_mutation class_var_written pooled m-cvar || exit 1
 prove_mutation 'a receiverless call of a self method captures nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    capture_self if receiverless_self?(node)' '    nil' -- check_site_mutation receiverless_self pooled m-self || exit 1
+prove_mutation "a macro of the type does not answer the program's own call of its name" "$REPO/src/compiler/semantic/share.iyi" \
+  '        asked = node.global ?' '        asked = false ?' -- check_site_mutation normalized_raise pooled m-global || exit 1
 prove_mutation 'the reach walk follows no call' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      @calls << target if @defs.add(target.node_id)' '      @defs.add(target.node_id)' -- check_site_mutation reached_constant pooled m-calls || exit 1
 # A claim is the proof's to hold or to refuse (ReachProof, bench/selfhost_error_text_exercise.sh): the state it covers keeps
@@ -345,10 +347,10 @@ prove_mutation 'an expansion that failed with no variable to blame is read as ex
 prove_mutation 'an expansion that failed in a forall def is unsure' "$REPO/src/compiler/semantic/share.iyi" \
   '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    @unsure = true' -- check_site_mutation forall_uncalled 'unproven:holds macro code' m-unsure-forall || exit 1
 prove_mutation 'a site names no def for @def' "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  'normalizer.top_level_names, false, in_def)
+  'normalizer.program_facts, false, in_def)
   first = report.sites.first
   if f = report.failure
-    return f' 'normalizer.top_level_names, false)
+    return f' 'normalizer.program_facts, false)
   first = report.sites.first
   if f = report.failure
     return f' -- check_site_mutation names_args 'unproven:holds macro code' m-site-def || exit 1

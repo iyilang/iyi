@@ -1,5 +1,7 @@
 module compiler/semantic/main_visitor
 
+import compiler/syntax/lexer::{Lexer}
+import std/unicode::{Unicode}
 import compiler/collector_growth::{settle_growth}
 import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/errors::{raise, ErrorTelling}
@@ -4868,13 +4870,16 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # A byte of a name: every one beyond ASCII is, in a character of a name or in one no type's text holds.
+  private def word_byte?(byte : UInt8) : Bool
+    byte >= 0x80_u8 || Lexer.ident_part?(byte.unsafe_chr)
+  end
+
   def mentions_word?(text : String, word : String) : Bool
     from = 0
     while found = text.index(word, from)
-      before_ok = found == 0 || !(text[found - 1].alphanumeric? || text[found - 1] == '_')
-      after = found + word.size
-      after_ok = after >= text.size || !(text[after].alphanumeric? || text[after] == '_')
-      return true if before_ok && after_ok
+      after = found + word.bytesize
+      return true unless (found > 0 && word_byte?(text.byte_at(found - 1))) || (after < text.bytesize && word_byte?(text.byte_at(after)))
       from = found + 1
     end
     false
@@ -9428,8 +9433,8 @@ pub class MainVisitor < TypeNodeHost
     names = [] of String
     if suggestable_def_name?(name)
       similar_def_names(rec_type, name, with_block, names, Set(String).new)
-      lower = name.downcase
-      return true if names.any? { |n| n.downcase == lower }
+      lower = Unicode.downcase(name)
+      return true if names.any? { |n| Unicode.downcase(n) == lower }
     end
     unit : Type? = rec_type.is_a?(MetaclassType) ? rec_type.as(MetaclassType).instance_type : rec_type
     while unit.is_a?(ModuleType)
@@ -14748,8 +14753,7 @@ pub class MainVisitor < TypeNodeHost
     end
     bare = node.is_a?(Expressions)
     if node.is_a?(Call)
-      first = node.as(Call).name[0]
-      bare = first.ascii_letter? || first == '_'
+      bare = Lexer.ident?(node.as(Call).name)
     end
     text.includes?(" ") && !bare ? "(#{text})" : text
   end
@@ -16175,7 +16179,7 @@ pub class MainVisitor < TypeNodeHost
     names.each do |text|
       plain = true
       text.each_char do |ch|
-        plain = false unless ch.alphanumeric? || ch == '_' || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' ' || ch == '|' || ch == '.'
+        plain = false unless Lexer.ident_part?(ch) || ch == ':' || ch == '(' || ch == ')' || ch == ',' || ch == ' ' || ch == '|' || ch == '.'
       end
       next unless plain
       # Written as the type of a declaration, which reads a union and a named tuple's keys as types.

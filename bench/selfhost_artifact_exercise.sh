@@ -204,6 +204,18 @@ prove() {
 prove "a block's body stays behind" "$SOURCE/artifact/travel.iyi" \
   '    return true if item.block_arg || DeclarationOrder.block_arity(item)' '    nil' \
   -- writes_alike
+prove "a type's name is letters of ASCII" "$SOURCE/artifact/iyimod.iyi" \
+  '            if Lexer.ident_part?(chars[ending])' '            if chars[ending].ascii_alphanumeric?' \
+  -- writes_alike
+prove "a named tuple's key is taken for a type" "$SOURCE/artifact/iyimod.iyi" \
+  " && chars[ending]? != ':'" '' \
+  -- writes_alike
+prove "a named tuple's key in quotes is read for types" "$SOURCE/artifact/iyimod.iyi" \
+  "        if chars[at] == '\"'" "        if chars[at] == '\\0'" \
+  -- writes_alike
+prove "a spawn's block is hashed from a byte, not a character" "$SOURCE/artifact/write.iyi" \
+  'ErrorText.first_chars(line, start.expanded_column - 1)' 'line[0, start.expanded_column - 1]' \
+  -- writes_alike
 prove "a body that asks an open set stays behind" "$SOURCE/artifact/travel.iyi" \
   '      if facts.open_dispatch' '      if false' \
   -- writes_alike
@@ -227,6 +239,9 @@ prove "a claim proven for this program holds for every importer" "$SOURCE/semant
 prove "a comment is lost" "$SOURCE/syntax/lexer.iyi" \
   '      @token.doc = line_doc' '      @token.doc = nil' \
   -- writes_alike
+prove "a member that came with an artifact has no value" "$SOURCE/lower/const.iyi" \
+  ' || literal_of_type(low, member.value, enum_type.as(EnumType).base_type)' '' \
+  -- reads_alone
 prove "a module's own bodies are not in a build's artifact" "$SOURCE/artifact/declarations.iyi" \
   '    if @whole && body.nil?' '    if false && body.nil?' \
   -- reads_alone

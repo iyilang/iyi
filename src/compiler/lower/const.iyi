@@ -174,7 +174,8 @@ pub def symbol_enum_member_value(low : Lowerer, node : ASTNode, target : Type) :
   enum_type = symbol_enum_target(node, target)
   return nil if enum_type.nil?
   member = enum_type.as(EnumType).find_member(node.as(SymbolLiteral).value).as(Compiler::Semantic::TopLevel::Const)
-  value = literal_value(low, member)
+  # A member that came with an artifact is read by its declaration alone, and its value is not typed.
+  value = literal_value(low, member) || literal_of_type(low, member.value, enum_type.as(EnumType).base_type)
   pending_visit_node("a symbol autocast to the member #{member.name} of #{enum_type.as(EnumType).full_name}, whose value is not folded (hosted cast.cr downcast_distinct)") if value.nil?
   value
 end

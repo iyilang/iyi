@@ -13,6 +13,7 @@ import compiler/semantic/error_sites::{ErrorSites, MacroTextHint}
 import compiler/foundation/working_dir::{HostNames, hosted_current_dir}
 import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/ast::{MacroId, TypeNode}
+import compiler/tools/formatter::{Formatter}
 import compiler/macros/type_facts::{MacroLayout, MacroMemberNode, MacroTypeFacts}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
@@ -100,9 +101,8 @@ pub class MacroInterpreter
   property type_facts : MacroTypeFacts? = nil
   # Whether this expands a `{% %}` written in place (hosted: not `in_macro`), not a call of a macro def.
   property inline_site : Bool = false
-  # Whether the program's types table has a name (`@top_level.has_constant?`). Nil
-  # when the embedder knows no program; `@top_level` is then a bare MacroId.
-  property top_level_names : Proc(String, Bool)? = nil
+  # What `@top_level` answers. Nil when the embedder knows no program.
+  property program_facts : Proc(MacroTypeFacts)? = nil
   # `@def`: the def the macro runs in. nil reads as nil.
   property macro_def : Def? = nil
   # The paths this expansion's file methods and `env` may use. Nil when the
@@ -1172,21 +1172,18 @@ pub class MacroInterpreter
       format = true
       if node.args.size > 0
         format = MacroMethods.truthy?(evaluate(node.args[0]))
+      elsif named = node.named_args
+        given = named.find { |arg| arg.name == "format" }
+        format = MacroMethods.truthy?(evaluate(given.value)) if given
       end
-      if named = node.named_args
-        named.each do |named_arg|
-          if named_arg.name == "format"
-            format = MacroMethods.truthy?(evaluate(named_arg.value))
-          end
-        end
-      end
+      return Nop.new if halted? || @silent
+      text = @str.to_s
       if format
-        # The hosted compiler prints the expansion formatted. This engine has
-        # no formatter, so a formatted debug would print different text.
-        fail_at(node, "debug with formatting is not ported: write debug(format: false)")
-        return Nop.new
+        # In the language of the file the macro expands in; text that does not parse is printed as it is.
+        formatted = Formatter.format?(text, (place = node.location) ? place.filename : "")
+        text = formatted if formatted.is_a?(String)
       end
-      MacroInterpreter.say(@str.to_s, true) unless @silent
+      MacroInterpreter.say(text, true)
       return Nop.new
     end
     if name == "puts" || name == "print"
@@ -1321,6 +1318,7 @@ pub class MacroInterpreter
       if val = @vars[v.name]?
         return val
       end
+      return evaluate(Call.new(nil, "debug").at(v)) if v.name == "debug"
       # The parser reads a bare `skip_file` (`{% skip_file %}`, `{% skip_file unless ... %}`) as a variable; hosted
       # calls the macro method (macros.cr `def skip_file`).
       if v.name == "skip_file"
@@ -1764,10 +1762,11 @@ pub class MacroInterpreter
   # `has_constant?`, from the program's types table, when the embedder supplied it (a semantic program's expansions do).
   def program_type_node : TypeNode
     program_node = TypeNode.new("<Program>")
-    if names = @top_level_names
-      program_facts = MacroTypeFacts.new
-      program_facts.has_type = names
-      program_node.facts = program_facts
+    if known = @program_facts
+      facts = known.call
+      facts.metaclass_of = -> : ASTNode? { program_node }
+      facts.instance_of = facts.metaclass_of
+      program_node.facts = facts
     end
     program_node
   end
@@ -1864,7 +1863,7 @@ pub class MacroInterpreter
       first = 0
       after = 1
     elsif base != "Tuple" && (open = generic.index("(")) && generic.includes?("*")
-      params = generic[open + 1, generic.size - open - 2].split(", ")
+      params = generic[open + 1, generic.bytesize - open - 2].split(", ")
       first = params.index { |param| param.starts_with?("*") }
       after = params.size - first - 1 if first
     end
@@ -2074,7 +2073,11 @@ pub class MacroInterpreter
       if (lookup = @path_lookup) && ["Pointer", "Tuple", "NamedTuple", "StaticArray", "Proc"].includes?(base)
         facts.superclass_of = -> : ASTNode? { lookup.call(Path.global("Struct")) }
       end
-      facts.type_var_members = written_type_members(base, found ? found.name : "", g.type_vars) if g.named_args.nil? && facts.type_var_members.nil?
+      if g.named_args
+        facts.type_var_members = [MacroMemberNode.new(node.name, node.type_args, node.sized, facts, node.member_facts)]
+      elsif facts.type_var_members.nil?
+        facts.type_var_members = written_type_members(base, found ? found.name : "", g.type_vars)
+      end
     end
     node
   end

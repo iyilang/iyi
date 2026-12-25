@@ -207,3 +207,89 @@ puts m17(x: 3)
 puts m18(3) { 1 }
 puts P(Int32).k(3)
 puts Q.new(3).f(3)
+
+# `Union(B, C)` names what B and C descend from, so it stands in the place of that class's def and of an array of it, where
+# `B | C` stands before both; an alias of the class stays first.
+class Animal
+end
+
+class Dog < Animal
+end
+
+class Cat < Animal
+end
+
+alias Beast = Animal
+
+def by_class(x : Animal) : String
+  "class"
+end
+
+def by_class(x : Union(Dog, Cat)) : String
+  "union"
+end
+
+def by_class(x) : String
+  "rest"
+end
+
+def by_alias(x : Beast) : String
+  "alias"
+end
+
+def by_alias(x : Union(Dog, Cat)) : String
+  "union"
+end
+
+def by_list(x : Array(Animal)) : String
+  "class"
+end
+
+def by_list(x : Array(Union(Dog, Cat))) : String
+  "union"
+end
+
+def by_list(x) : String
+  "rest"
+end
+
+def by_meta(x : Animal.class) : String
+  "class"
+end
+
+def by_meta(x : Union(Dog, Cat).class) : String
+  "union"
+end
+
+def by_meta(x) : String
+  "rest"
+end
+
+puts by_class(Animal.new), by_class(Dog.new), by_alias(Dog.new), by_alias(Animal.new)
+puts by_list([Animal.new]), by_list([Dog.new, Cat.new]), by_list([Dog.new]), by_meta(Animal), by_meta(Dog)
+
+# A `_` in a generic or a named tuple names no type: the def goes before the bare generic's parent, and takes the place of a
+# tuple of the same size.
+class Cell(T)
+end
+
+class Kid(T) < Cell(T)
+end
+
+def by_kid(x : Cell) : String
+  "Cell"
+end
+
+def by_kid(x : Kid(_)) : String
+  "Kid"
+end
+
+def by_entry(x : {a: Int32}) : String
+  "Int32"
+end
+
+def by_entry(x : {a: _}) : String
+  "any"
+end
+
+puts by_kid(Kid(Int32).new), by_kid(Cell(Int32).new), by_entry({a: 1}), by_entry({a: "s"})

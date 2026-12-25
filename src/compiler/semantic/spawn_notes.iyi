@@ -8,7 +8,7 @@ module compiler/semantic/spawn_notes
 
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/location::{Location}
-import compiler/foundation/error_text::{ErrorEdit}
+import compiler/foundation/error_text::{ErrorEdit, ErrorText}
 import compiler/foundation/errors::{raise}
 import compiler/loader::{IyiPath}
 import compiler/lower/proc::{relative_filename}
@@ -275,7 +275,7 @@ pub class SpawnNotes < Visitor
     stripped = line.lstrip
     return nil if stripped.empty?
     indent = line.bytesize - stripped.bytesize
-    ErrorEdit.new(at.line_number, indent + 1, 1, "#{SAFE_REACH_FIX}\n#{line[0, indent]}#{stripped[0]}")
+    ErrorEdit.new(at.line_number, indent + 1, 1, "#{SAFE_REACH_FIX}\n#{line[0, indent]}#{ErrorText.first_chars(stripped, 1)}")
   end
 
   private def reach(target : Def) : Nil

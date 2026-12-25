@@ -2794,7 +2794,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return type.macro_class? if type.is_a?(NonGenericClassType)' -- \
     closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
   prove_mutation "a tuple, a union, a pointer or a proc has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    if owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(StaticArrayInstanceType) || owner.is_a?(UnionType)' \
+    '    if owner.is_a?(EnumType) || owner.is_a?(MetaclassType) || owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(UnionType)' \
     '    if false' -- \
     closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
 else
@@ -3167,11 +3167,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        return BoolLiteral.new(seen_has_method.empty?)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "all_methods leaves out the ancestors' defs" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      defs = defs + holder.as(ModuleType).macro_methods(top_site)' \
+    '      defs.concat(holder.as(ModuleType).macro_methods(top_site))' \
     '      nil' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a type's class is the type" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    node(type.as(ModuleType).metaclass, scope)' \
+    '    meta ? node(meta, scope) : nil' \
     '    node(type, scope)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "the defs typing adds are listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -3207,8 +3207,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      else\n        names << name\n' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a hook's site is the macro's own place" "$REPO/src/compiler/semantic/inline_macros.iyi" \
-    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, finished ? nil : at.location, finished)' \
-    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, nil, finished)' -- \
+    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.program_facts, true, nil, finished ? nil : at.location, finished)' \
+    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.program_facts, true, nil, nil, finished)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a symbol that is not a plain name is written bare" "$REPO/src/compiler/syntax/ast.iyi" \
     $'    return true if value.bytesize == 0\n' \
@@ -7151,13 +7151,16 @@ prove_mutation "a def reached again under its other spelling is no part of the r
   prelude_mutation pipeline_recursion_default_spelling || status=1
 # A macro compares a type it was given with one it writes (pipeline_macro_type_equal): by what the program says of the two, and
 # by how they print where it knows one of them by its generic only.
-prove_mutation "a type a macro was given is compared as the node it is" "$REPO/src/compiler/macros/collections.iyi" \
-  '    return a.as(TypeNode).same_type?(b.as(TypeNode)) if a.is_a?(TypeNode) && b.is_a?(TypeNode)' \
-  '    return a.as(TypeNode).same_type?(b.as(TypeNode)) && a.as(TypeNode).type_args == b.as(TypeNode).type_args if a.is_a?(TypeNode) && b.is_a?(TypeNode)' -- \
-  prelude_mutation pipeline_macro_type_equal || status=1
-prove_mutation "a written instance is compared as its generic" "$REPO/src/compiler/macros/ast.iyi" \
-  '      return @name != generic' '      return false' -- \
-  prelude_mutation pipeline_macro_type_equal || status=1
+# Both broken copies compile the fixture and only its output tells: they are proven where a program of it runs.
+if [ "$prelude_runs_baseline" -eq 1 ]; then
+  prove_mutation "a type a macro was given is compared as the node it is" "$REPO/src/compiler/macros/collections.iyi" \
+    '    return a.as(TypeNode).same_type?(b.as(TypeNode)) if a.is_a?(TypeNode) && b.is_a?(TypeNode)' \
+    '    return a.as(TypeNode).same_type?(b.as(TypeNode)) && a.as(TypeNode).type_args == b.as(TypeNode).type_args if a.is_a?(TypeNode) && b.is_a?(TypeNode)' -- \
+    prelude_mutation pipeline_macro_type_equal || status=1
+  prove_mutation "a written instance is compared as its generic" "$REPO/src/compiler/macros/ast.iyi" \
+    '      return @name != generic' '      return false' -- \
+    prelude_mutation pipeline_macro_type_equal || status=1
+fi
 prove_mutation "a macro names the alias a type parameter is bound to" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
   '    type ? type.program.remove_alias(type) : nil' '    type' -- \
   prelude_mutation pipeline_macro_type_equal || status=1

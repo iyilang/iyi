@@ -8,6 +8,7 @@ import compiler/foundation/location::{Location, MacroText}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 import std/colorize::{Colorize}
 import std/file
+import std/text
 
 # Where a type came from, below an undefined method's message in a full trace (hosted MethodTraceException): the type, as
 # hosted prints it, and the places it passed. *reason* says why an instance variable can be nil, which is written
@@ -275,12 +276,8 @@ pub class ErrorText
     end
     return named if place.line_number < 1 || place.line_number > lines.size
     line = lines[place.line_number - 1]
-    indent = 0
-    while indent < line.bytesize && line[indent].whitespace?
-      indent += 1
-    end
-    kept = line[indent, line.bytesize - indent]
-    column = place.column_number - indent
+    kept = line.lstrip
+    column = place.column_number - (line.size - kept.size)
     column = 0 if column < 0
     before = column - 1
     before = 0 if before < 0
@@ -345,7 +342,7 @@ pub class ErrorText
         shown = "#{shown}#{underline("#{shown_name(defined.filename)}:#{defined.line_number}:#{defined.column_number}")}"
       end
       if (lines = site_lines(defined)) && defined.line_number <= lines.size
-        shown = "#{shown}\n\n#{paint(" #{defined.line_number} | ", "2")}#{ErrorText.lstrip(lines[defined.line_number - 1])}"
+        shown = "#{shown}\n\n#{paint(" #{defined.line_number} | ", "2")}#{lines[defined.line_number - 1].lstrip}"
       end
     end
     "#{shown}\n\nWhich expanded to:\n\n#{expanded_macro(place, size, text.source)}"
@@ -356,14 +353,6 @@ pub class ErrorText
       return ErrorText.split_lines(text.source)
     end
     source_lines(site.filename)
-  end
-
-  def self.lstrip(line : String) : String
-    indent = 0
-    while indent < line.bytesize && line[indent].whitespace?
-      indent += 1
-    end
-    line[indent, line.bytesize - indent]
   end
 
   private def expanded_macro(place : Location, size : Int32, source : String) : String
@@ -403,11 +392,8 @@ pub class ErrorText
   def self.minimize_indentation(lines : Array(String)) : Tuple(Array(String), Int32)
     least = -1
     lines.each do |line|
-      count = 0
-      while count < line.bytesize && line[count].whitespace?
-        count += 1
-      end
-      count = 0 if count == line.bytesize
+      kept = line.lstrip
+      count = kept.empty? ? 0 : line.size - kept.size
       least = count if least < 0 || count < least
     end
     return {lines, 0} if least <= 0

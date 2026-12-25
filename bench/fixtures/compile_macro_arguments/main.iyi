@@ -162,3 +162,7 @@ macro standing(symbol, name)
 end
 
 standing :here, there
+
+# `gsub` with a block over text that is not ASCII.
+puts {{ "héllo ß".gsub(/[a-z](o)?/) { |all, groups| groups[1] ? "<#{groups[1].id}>" : all.upcase } }}
+puts {{ "ééa".gsub(/a/) { |all| all + "x" } }}

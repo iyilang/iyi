@@ -8610,6 +8610,11 @@ mutate_compiler_source "a def a macro writes out again loses the block it never 
         res.block_arg = nil
         res.macro_yields = true' \
   -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "gsub with a block counts characters where the text counts bytes" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      at = match.byte_end(0)' \
+  '      at = match.end(0)' \
+  -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "a symbol answers a doc comment and a place of its own" \
   "$REPO/src/compiler/macros/methods.iyi" \
   '      return forwarded(flags, rec, method, args, named_args, block) if rec.is_a?(MacroId) || rec.is_a?(SymbolLiteral)

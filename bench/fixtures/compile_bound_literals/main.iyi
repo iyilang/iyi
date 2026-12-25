@@ -1,0 +1,39 @@
+# A number meets the type an argument before it bound a type parameter to: the class's own as well as a def's.
+class Pair(T)
+  getter v : T
+  getter w : T
+
+  def initialize(@v : T, @w : T)
+  end
+
+  def self.make(v : T, w : T) : Pair(T)
+    Pair(T).new(v, w)
+  end
+
+  def self.last(v : T, w : T, x : T = w) : String
+    "#{typeof(v)} #{typeof(w)} #{typeof(x)} #{x}"
+  end
+end
+
+class Keyed(K, V)
+  def initialize(@k : K, @v : V, @rest : V)
+  end
+
+  def shown : String
+    "#{K} #{V} #{@k} #{@v} #{@rest}"
+  end
+end
+
+def told(p : Pair(T)) : String forall T
+  "#{T} #{p.v} #{p.w}"
+end
+
+puts told(Pair.new(1, 2_i64)), told(Pair.new(2_i64, 1)), told(Pair.new(v: 1, w: 2_i64)), told(Pair.new(2.5, 1))
+puts told(Pair.make(1, 2_i64)), Pair.last(1, 2_i64), Pair.last(3_u8, 4, 5)
+puts Keyed.new("k", 1_i64, 2).shown, Keyed.new(1, 2_u8, 3).shown
+
+def among(x : T, list : Array(T)) : String forall T
+  "#{T} #{typeof(x)} #{x}"
+end
+
+puts among(1, [1]), among(1, [1.as(Int32 | String)]), among(2, [1_i64.as(Int64 | String)])

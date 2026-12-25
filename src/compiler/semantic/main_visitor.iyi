@@ -13265,7 +13265,8 @@ pub class MainVisitor < TypeNodeHost
     end
   end
 
-  def infer_constructor_receiver(node : Call, owner : Type, definition : Def) : Type?
+  # *match* is what the call matched, when a literal was cast to what an argument before it bound a variable to.
+  def infer_constructor_receiver(node : Call, owner : Type, definition : Def, match : Match? = nil) : Type?
     defining = @program.def_owner(definition)
     return nil if defining.nil?
     generic = CallMatch.inferable_generic(@program, owner, defining, definition)
@@ -13290,6 +13291,10 @@ pub class MainVisitor < TypeNodeHost
     end
     ts = type_node_system(@program)
     bound = FreeBindings.of_def(definition, arg_types, ts, generic.as(GenericClassType).type_vars, named_types)
+    if bound.nil? && match
+      named_types = match.named_arg_types if named_types
+      bound = FreeBindings.of_def(definition, match.arg_types, ts, generic.as(GenericClassType).type_vars, named_types)
+    end
     return nil if bound.nil?
     # Hosted Type#restrict(Path) binds a type variable of an uninstantiated
     # generic from the block output (restrictions.cr:917-933, call.cr:1472-1493).
@@ -14351,10 +14356,10 @@ pub class MainVisitor < TypeNodeHost
     return false if arms.nil?
     matches = arms.as(Array(Match))
     if matches.size > 1
-      if infer_class_vars && (chosen = infer_constructor_receiver(node, rec_type, matches[0].definition))
+      if infer_class_vars && (chosen = infer_constructor_receiver(node, rec_type, matches[0].definition, matches[0]))
         # `Box.new(3, v)`: the constructors an argument chooses between, all of one instance, dispatch on that instance.
         one = matches.all? do |match|
-          inferred = @program.generated_new?(match.definition) ? infer_constructor_receiver(node, rec_type, match.definition) : nil
+          inferred = @program.generated_new?(match.definition) ? infer_constructor_receiver(node, rec_type, match.definition, match) : nil
           !inferred.nil? && inferred.full_name == chosen.full_name
         end
         unless one
@@ -14386,7 +14391,7 @@ pub class MainVisitor < TypeNodeHost
     # The named arguments' types are read from it where the receiver's variables are inferred.
     take_match(node, matches[0]) if node.named_args
     if infer_class_vars
-      if receiver = infer_constructor_receiver(node, rec_type, original_def)
+      if receiver = infer_constructor_receiver(node, rec_type, original_def, matches[0])
         @call_receivers[node] = receiver
         # A `new` the class writes is typed on the bare class, as hosted types it: its `self` is the uninstantiated
         # `Box(T).class` and the class's type variables are free variables of the def, bound by the call

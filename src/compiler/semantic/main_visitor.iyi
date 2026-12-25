@@ -13205,14 +13205,14 @@ pub class MainVisitor < TypeNodeHost
     members = body.is_a?(UnionType) ? body.as(UnionType).union_types : [body]
     extra = members.reject { |member| held.includes?(member) }
     reference = if owner.is_a?(MetaclassType)
-                  "#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"
+                  "#{shown_name(owner.as(MetaclassType).instance_type)}.#{definition.name}"
                 elsif owner.is_a?(VirtualMetaclassType)
                   "#{owner.as(VirtualMetaclassType).instance_type.full_name}.#{definition.name}"
                 elsif owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit
                   # A def in a `module x` file is the unit module's own method (hosted `D07h.helper`).
                   "#{owner.full_name}.#{definition.name}"
                 elsif !owner.nil? && owner != @program
-                  "#{owner.full_name}##{definition.name}"
+                  "#{shown_name(owner)}##{definition.name}"
                 elsif definition.visibility == Visibility::Private && (loc = definition.location)
                   # A private top-level def belongs to its file's module, which hosted names by the file's path.
                   "#{File.expand_path(loc.filename)}.#{definition.name}"
@@ -13221,7 +13221,7 @@ pub class MainVisitor < TypeNodeHost
                 end
     message = "method #{reference} must return #{mismatch_type_name(held)} but it is returning #{mismatch_type_name(members)}"
     unless extra.empty?
-      message += "\n#{extra.map(&.full_name).join(" and ")} #{extra.size == 1 ? "is" : "are"} not in the declared type"
+      message += "\n#{extra.map { |member| shown_name(member) }.join(" and ")} #{extra.size == 1 ? "is" : "are"} not in the declared type"
       if extra.any? { |member| member.full_name == "Panicked" }
         message += ". `Panicked` is what a task answers when it panics (SPEC.md III.1.4): a def that returns a typed group lists it"
       end
@@ -16458,6 +16458,7 @@ pub class MainVisitor < TypeNodeHost
       fun_vars[arg.name] = t
       i = i + 1
     end
+    declared : Type? = nil
     if rt_node = def_node.return_type
       written = literal_written_type?(rt_node)
       return false if written.nil? || !proc_argument_allowed?(node, written)

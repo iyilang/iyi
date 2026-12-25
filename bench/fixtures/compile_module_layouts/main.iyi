@@ -8,6 +8,7 @@ abstract struct Extent
   include Measured
 
   abstract def total : Int64
+  abstract def grow : Nil
 end
 
 struct Narrow < Extent
@@ -16,6 +17,10 @@ struct Narrow < Extent
 
   def total : Int64
     @one
+  end
+
+  def grow : Nil
+    @one += 1
   end
 end
 
@@ -28,6 +33,10 @@ struct Wide < Extent
 
   def total : Int64
     @six[0] + @six[1] + @six[2] + @six[3] + @six[4] + @six[5]
+  end
+
+  def grow : Nil
+    @six = {@six[0], @six[1], @six[2], @six[3], @six[4], @six[5] + 100}
   end
 end
 
@@ -97,6 +106,10 @@ holder.held = measured(true)
 puts holder.before, holder.after, holder.held.total
 puts both(measured(false), measured(true)), both(measured(true), measured(false))
 [measured(false), measured(true), measured(false)].each { |one| puts one.total }
+local = measured(true)
+local.grow
+holder.held.grow
+puts local.total, holder.held.total, holder.after, holder.held.class
 puts sizeof(Measured), sizeof(Kept(Int32))
 puts named(true).is_a?(Dog), named(false).is_a?(Stone)
 [kept(false), kept(true), kept(false)].each { |one| puts one.sum }

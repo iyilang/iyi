@@ -24,25 +24,54 @@ pub class ClosureVar
   end
 end
 
-# One write of a local, or the making of the closure a read of it stands in: when the walk met it, and the loops and yielded
-# blocks around it there, each with the depth of the frame it repeats in.
+# A loop or a yielded block the walk is in, with the depth of the frame it repeats in.
+pub class ClosureRegion
+  getter outer : ClosureRegion?
+  getter depth : Int32
+
+  def initialize(@outer : ClosureRegion?, @depth : Int32)
+  end
+
+  def inside?(other : ClosureRegion) : Bool
+    current : ClosureRegion? = self
+    while region = current
+      return true if region.object_id == other.object_id
+      current = region.outer
+    end
+    false
+  end
+end
+
+# One write of a local, or the making of the closure a read of it stands in: when the walk met it, and the innermost loop or
+# yielded block around it there.
 pub class ClosureMoment
   # The write's or the read's position; nil where a macro wrote it.
   getter key : String?
   getter type : Type
   getter order : Int32
-  getter regions : Array(Tuple(Int32, Int32))
+  getter region : ClosureRegion?
   # The position of the closure a read stands in.
   getter closure : String?
   # For a write, whether it stands in a closure; for a read, whether it runs, not only named by a `typeof`.
   getter closed : Bool
 
-  def initialize(@key : String?, @type : Type, @order : Int32, @regions : Array(Tuple(Int32, Int32)), @closed : Bool, @closure : String? = nil)
+  def initialize(@key : String?, @type : Type, @order : Int32, @region : ClosureRegion?, @closed : Bool, @closure : String? = nil)
   end
 
   # Whether this write may run once *made*, a closure over the variable that lives in a frame *depth* deep, is made.
   def after?(made : ClosureMoment, depth : Int32) : Bool
-    @closed || @order > made.order || @regions.any? { |region| region[1] >= depth && made.regions.includes?(region) }
+    @closed || @order > made.order || repeats_with?(made, depth)
+  end
+
+  # Whether a loop or block in the variable's frame, *depth* deep or deeper, runs both again.
+  private def repeats_with?(made : ClosureMoment, depth : Int32) : Bool
+    around = made.region
+    current = @region
+    while around && (region = current)
+      return true if region.depth >= depth && around.inside?(region)
+      current = region.outer
+    end
+    false
   end
 end
 
@@ -83,9 +112,9 @@ pub class ClosureBinding
   getter untyped_reads : Array(String) = [] of String
   # The reads and assignments the hints of this run typed with the union (ClosuredHints.active).
   getter hinted : Array(String)
-  # Every write, and every read an ordinary closure makes.
-  getter writes : Array(ClosureMoment) = [] of ClosureMoment
-  getter closure_reads : Array(ClosureMoment) = [] of ClosureMoment
+  # Every write that may run once a closure is made, and every read an ordinary closure makes.
+  property writes : Array(ClosureMoment)? = nil
+  property closure_reads : Array(ClosureMoment)? = nil
 
   def initialize(@variable : ClosureVar)
     @assigned_types = [@variable.type] of Type
@@ -197,9 +226,9 @@ pub class ClosureFrame
   # The names a yielded block's parameters take a tuple apart into (Block#unpacked_names): its own, though its body
   # assigns them.
   property unpacked : Array(String)? = nil
-  # For a proc literal or a kept block: when the walk met it, and the loops and blocks around it (ClosureMoment).
+  # For a proc literal or a kept block: when the walk met it, and the innermost loop or block around it (ClosureMoment).
   property made_order : Int32 = 0
-  property made_regions : Array(Tuple(Int32, Int32)) = [] of Tuple(Int32, Int32)
+  property made_region : ClosureRegion? = nil
   # Why the port refuses this frame's closures (see finish), or nil.
   getter refusal : String? = nil
 
@@ -272,8 +301,8 @@ pub class ClosureFrame
     @closured.clear
     visible_bindings.each do |binding|
       name = binding.variable.name
-      if !binding.closure_reads.empty? && (home = binding.home)
-        record_late(binding, program) if home.node.node_id == @node.node_id
+      if (reads = binding.closure_reads) && (writes = binding.writes) && (home = binding.home)
+        record_late(binding, reads, writes, program) if home.node.node_id == @node.node_id
       end
       if binding.captured
         @closured << binding.variable
@@ -349,11 +378,11 @@ pub class ClosureFrame
   # that left. Hosted gives such a read every value only where a closure writes the variable, or a loop's body does: one
   # written by a yielded block (`p = -> { x }; m { x = "s" }`) or a loop's condition (`while line = gets`) is read with the
   # type it had where the closure was made, whatever the memory holds. Those reads take the writes that may come after.
-  def record_late(binding : ClosureBinding, program : SemanticProgram) : Nil
-    binding.closure_reads.each do |read|
+  def record_late(binding : ClosureBinding, reads : Array(ClosureMoment), writes : Array(ClosureMoment), program : SemanticProgram) : Nil
+    reads.each do |read|
       next if (key = read.key) && binding.bound.has_key?("R|#{key}")
-      next unless read.closed || binding.closure_reads.any? { |other| other.closed && other.closure == read.closure }
-      late = binding.writes.select { |write| write.after?(read, @depth) }
+      next unless read.closed || reads.any? { |other| other.closed && other.closure == read.closure }
+      late = writes.select { |write| write.after?(read, @depth) }
       next if late.empty?
       held = [read.type] of Type
       late.each { |write| held << write.type }
@@ -612,7 +641,11 @@ pub class ClosureWalk < Visitor
 
   def note_write(binding : ClosureBinding, target : Var, value : Type?) : Nil
     return if value.nil? || value.is_a?(NoReturnType)
-    binding.writes << ClosureMoment.new(ClosuredHints.key(target, target.name), value.as(Type), @facts.order, @facts.regions.dup, !home_context?(binding))
+    # In no loop and before any closure: it has run when one is made.
+    return if @facts.region.nil? && !@facts.closure_made
+    writes = binding.writes || [] of ClosureMoment
+    writes << ClosureMoment.new(ClosuredHints.key(target, target.name), value.as(Type), @facts.order, @facts.region, !home_context?(binding))
+    binding.writes = writes
     nil
   end
 
@@ -632,7 +665,9 @@ pub class ClosureWalk < Visitor
     end
     return if made.nil?
     closure = ClosuredHints.key(made.node, node.name)
-    binding.closure_reads << ClosureMoment.new(ClosuredHints.key(node, node.name), type, made.made_order, made.made_regions, !@in_typeof, closure)
+    reads = binding.closure_reads || [] of ClosureMoment
+    reads << ClosureMoment.new(ClosuredHints.key(node, node.name), type, made.made_order, made.made_region, !@in_typeof, closure)
+    binding.closure_reads = reads
     nil
   end
 
@@ -983,7 +1018,8 @@ pub class ClosureWalk < Visitor
     proc_def = node.def
     frame = @facts.add_frame(FrameKind::Proc, proc_def, @frame)
     frame.made_order = @facts.tick
-    frame.made_regions = @facts.regions.dup
+    frame.made_region = @facts.region
+    @facts.closure_made = true
     if proc_def.iyi_defer?
       scan = NarrowScan.new
       proc_def.body.accept(scan)
@@ -1070,22 +1106,24 @@ pub class ClosureFacts
     frame
   end
 
-  # The walk's clock, and the loops and yielded blocks it is in: a number of its own for each, and the depth of the frame it
-  # stands in.
+  # The walk's clock, the innermost loop or yielded block it is in, and whether the def it walks has made a closure yet.
   getter order : Int32 = 0
-  getter regions : Array(Tuple(Int32, Int32)) = [] of Tuple(Int32, Int32)
+  getter region : ClosureRegion? = nil
+  property closure_made : Bool = false
 
   def tick : Int32
     @order += 1
   end
 
   def enter_region(depth : Int32) : Nil
-    @regions << {tick, depth}
+    @region = ClosureRegion.new(@region, depth)
     nil
   end
 
   def leave_region : Nil
-    @regions.pop
+    if region = @region
+      @region = region.outer
+    end
     nil
   end
 
@@ -1102,6 +1140,7 @@ pub class ClosureFacts
       return frame
     end
     frame = add_frame(FrameKind::Def, def_node, nil)
+    @closure_made = false
     unless @visitor.program.def_owner(def_node).is_a?(SemanticProgram)
       frame.self_type = self_type
     end

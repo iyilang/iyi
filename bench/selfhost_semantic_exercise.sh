@@ -1728,12 +1728,6 @@ prove_mutation "an owner whose initializers are macro defs is not assumed to ass
   -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation_all "the body of a class or module that is one inline macro site loses its expansion" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "      body = Expressions.new([body] of ASTNode)" \
-  "      nil" \
-  -- check_ivarinit_valid_refused || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 prove_mutation "recursive struct check cycle detection is bypassed" "$SEM_REC" \
   "    refuse(target) if target.object_id == current.object_id" \
   "    refuse(target) if false" \

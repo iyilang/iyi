@@ -100,3 +100,55 @@ def told(value) : String
 end
 
 puts Teller.new.tell(Lower.new.as(Twice)), Teller.new.tell(Lower.new)
+
+# Hosted counts a generic subclass as it is written among an abstract class's values, and a def that takes the class has only its
+# subtypes: it does not cover them. A def that takes a union of the class and another that includes the module does.
+module Carried
+end
+
+module Stacked
+end
+
+abstract class Load
+  include Carried
+  include Stacked
+end
+
+class Crate(T) < Load
+end
+
+class Sack < Load
+end
+
+class Pallet
+  include Stacked
+end
+
+class Truck
+  def load(value : Load) : String
+    "truck"
+  end
+
+  def heap(value : Load | Pallet) : String
+    "truck heap"
+  end
+
+  def take(value : Carried) : String
+    load(value)
+  end
+
+  def pile(value : Stacked) : String
+    heap(value)
+  end
+end
+
+def load(value) : String
+  "program"
+end
+
+def heap(value) : String
+  "program heap"
+end
+
+puts Truck.new.take(Sack.new.as(Carried)), Truck.new.take(Crate(Int32).new.as(Carried)), Truck.new.take(Sack.new)
+puts Truck.new.pile(Sack.new.as(Stacked)), Truck.new.pile(Pallet.new.as(Stacked))

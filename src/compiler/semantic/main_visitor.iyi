@@ -13783,6 +13783,10 @@ pub class MainVisitor < TypeNodeHost
                 else
                   "::#{definition.name}"
                 end
+    # A def expanded for a call's named arguments is named after them too, `double:a`: told as it is written.
+    if expanded = definition.name.index(':')
+      reference = reference[0, reference.size - definition.name.size + expanded]
+    end
     message = "method #{reference} must return #{mismatch_type_name(held)} but it is returning #{mismatch_type_name(members)}"
     unless extra.empty?
       message += "\n#{extra.map { |member| shown_name(member) }.join(" and ")} #{extra.size == 1 ? "is" : "are"} not in the declared type"

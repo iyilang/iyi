@@ -9580,7 +9580,7 @@ pub class TopLevelVisitor < Visitor
     if superclass && (created_new_type || type.superclass.nil?)
       sc_cls = superclass
       if node.struct != sc_cls.struct?
-        raise("can't make #{node.struct ? "struct" : "class"} '#{node.name.names.last}' inherit #{sc_cls.type_desc} '#{sc_cls.to_s}'")
+        raise("can't make #{node.struct ? "struct" : "class"} '#{node.name.names.last}' inherit #{sc_cls.type_desc} '#{(node.superclass.is_a?(Generic) ? node.superclass : sc_cls).to_s}'")
       end
 
       if sc_cls.struct? && !sc_cls.abstract?

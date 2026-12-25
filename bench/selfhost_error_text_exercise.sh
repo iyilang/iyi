@@ -162,6 +162,34 @@ prove_mutation "a token put back after a look ahead has lost its macro" "$REPO/s
   '    @macro_text = other.macro_text' \
   '    @macro_text = 0' \
   -- told_the_same expansion_colon || status=1
+prove_mutation "a full trace tells a call with what its def is given" "$SEMANTIC/error_report.iyi" \
+  '    given = site.as(Call).args if site.is_a?(Call)' \
+  '    given = site.as(Call).args if false' \
+  -- told_the_same named_arguments_return || status=1
+prove_mutation "the call that fills a default in stands nowhere" "$SEMANTIC/default_arguments.iyi" \
+  'call_args).at(rec_def.location)' \
+  'call_args)' \
+  -- told_the_same filled_default || status=1
+prove_mutation "a warning without a place is dropped" "$REPO/src/compiler/foundation/port_warnings.iyi" \
+  '    return if @@silent' \
+  '    return if @@silent || location.nil?' \
+  -- told_the_same accept_placeless_warnings || status=1
+prove_mutation "a message's last line end opens a line" "$REPO/src/compiler/foundation/error_text.iyi" \
+  '    lines = ErrorText.split_lines(message)' \
+  "    lines = message.split('\\n')" \
+  -- told_the_same message_line_end || status=1
+prove_mutation "a def is told under the name its named arguments give it" "$SEMANTIC/main_visitor.iyi" \
+  "    if expanded = definition.name.index(':')" \
+  "    if false && (expanded = definition.name.index(':'))" \
+  -- told_the_same named_arguments_return || status=1
+prove_mutation "a struct's generic class is told with its parameters" "$SEMANTIC/top_level.iyi" \
+  '(node.superclass.is_a?(Generic) ? node.superclass : sc_cls).to_s' \
+  'sc_cls.to_s' \
+  -- told_the_same struct_under_class_instance || status=1
+prove_mutation "a macro site that writes nothing is expanded again" "$SEMANTIC/inline_macros.iyi" \
+  '        out << Nop.new.at(n) if keep_empty' \
+  '        out << n if keep_empty' \
+  -- told_the_same accept_macro_output || status=1
 prove_mutation "a stray break is taken" "$SEMANTIC/main_visitor.iyi" \
   '      return refuse(node, "invalid break")' \
   '      return false' \

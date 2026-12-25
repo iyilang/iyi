@@ -1051,9 +1051,8 @@ pub class MacroInterpreter
   private def warn(node : ASTNode, call : Call) : Nil
     said = raise_message(call.args)
     return if @silent || halted?
-    if place = node.location
-      PortWarnings.add(place, 1, said)
-    end
+    # The string a symbol is warned about as stands nowhere.
+    PortWarnings.add(node.is_a?(SymbolLiteral) ? nil : node.location, 1, said)
   end
 
   # The macro methods a call with no receiver names. Nil for any other name,

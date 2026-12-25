@@ -2998,6 +2998,10 @@
 
 ### Fixed
 
+- **`install.sh` run by root gives the files to root.** They belonged to the
+  user who packed the archive, and in a container that has no such user `tar`
+  refused and ended the install.
+
 - **`ZipReader#extract` refuses a path through a symbolic link** (#357,
   @canermastan). A link already on disk could carry an entry outside the
   target directory; `std/tar` refused it already.

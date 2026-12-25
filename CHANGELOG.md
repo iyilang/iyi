@@ -3002,6 +3002,11 @@
 
 ### Fixed
 
+- **The self-hosted compiler starts a `@[ThreadLocal]` class variable on
+  every thread.** `@@name : String = "a" + "b"` was worked out on the first
+  thread alone, and any other thread that read it crashed. The hosted
+  compiler still does so.
+
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
   refused and ended the install.

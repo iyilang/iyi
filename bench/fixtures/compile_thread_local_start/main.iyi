@@ -1,0 +1,54 @@
+# A thread-local class variable starts on each thread with its own first value, worked out at the thread's first read of it. The
+# shipped compiler works it out on the first thread alone, and the others read null or 0.
+class Tally
+  @[ThreadLocal]
+  @@name : String = "a" + "b"
+
+  @[ThreadLocal]
+  @@seen : Array(Int32) = [1]
+
+  @[ThreadLocal]
+  @@limit : Int32 = "12345".size
+
+  @[ThreadLocal]
+  @@pair : Tuple(Int32, String) = {3, "p".upcase}
+
+  @[ThreadLocal]
+  @@maybe : Array(Int32)? = [7]
+
+  @[ThreadLocal]
+  @@plain : Int32 = 4
+
+  def self.name : String
+    @@name
+  end
+
+  def self.add(x : Int32) : Int32
+    @@seen << x
+    @@seen.size
+  end
+
+  def self.limit : Int32
+    @@limit += 1
+  end
+
+  def self.show : String
+    "#{@@name} #{@@seen} #{@@limit} #{@@pair} #{@@maybe.inspect} #{@@plain}"
+  end
+
+  def self.rename(x : String) : Nil
+    @@name = x
+  end
+end
+
+class Sub < Tally
+end
+
+puts Tally.show
+Tally.rename("main")
+puts Tally.add(2), Tally.limit
+out = [] of String
+t = IyiThread.start { puts Tally.name; puts Tally.add(9), Tally.limit; puts Tally.show; puts Sub.show; Tally.rename("t") }
+t.join
+puts Tally.show
+2.times { |i| IyiThread.start { Tally.rename("set #{i}"); puts Tally.show }.join }

@@ -63,7 +63,7 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 37,887 lines, of which 4,906 are the library held to the 4,857 ceiling (7,879 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| iyi's own prelude | 37,887 lines, of which 4,906 are the library held to the 4,906 ceiling (7,879 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
 | hosted compiler | 159,145 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
@@ -613,6 +613,14 @@ them in: 4,829.
 pair into a new table one by one, hashing each key again; a table nothing
 was deleted from is copied array by array now, under the index it has, in
 the same order. The owner chose the number, as measured with it in: 4,857.
+
+**And to 4,906, owner approved 2026-12-25, for the number comparisons.**
+Without `std/int`, `1_u32 == 1_u32` was false, and so for `Int8`, `Int16`
+and the 128-bit integers, and for `Float32` without `std/float`: `==` was
+`Object`'s, and `hash` was the type's. Both are the prelude's now, and `==`
+of two types of number that only those modules compare is refused with the
+name of the import, where it answered false. The owner chose the number, as
+measured with them in: 4,906.
 
 What the rule does *not* forgive: a `pub def` a program calls is API and
 counts wherever it is written, macro arm or not — the exclusion is for the

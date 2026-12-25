@@ -1,9 +1,9 @@
 module compiler/semantic/closures
 
-import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, ClassVar, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type, UnionType}
-import compiler/types/types::{ProcInstanceType}
+import compiler/types/types::{ProcInstanceType, VirtualType}
 import compiler/types/merge::{TypeMerge}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/closured_hints::{ClosureAnalysis, ClosuredHints}
@@ -766,6 +766,18 @@ pub class ClosureWalk < Visitor
     false
   end
 
+  # A class variable whose method the class's subclasses share is the copy of the class self is, so the proc keeps self to
+  # tell (hosted keeps none and stops with "BUG: called type_id for Base+").
+  def visit(node : ClassVar) : Bool
+    frame : ClosureFrame? = @frame
+    while current = frame
+      break if current.kind == FrameKind::Def
+      frame = current.parent
+    end
+    capture_self if frame && frame.self_type.is_a?(VirtualType)
+    false
+  end
+
   def capture_self : Nil
     return nil if @in_typeof
     current : ClosureFrame? = @frame
@@ -860,6 +872,7 @@ pub class ClosureWalk < Visitor
       # what the written one does (hosted Block#fun_literal, the call's clone).
       if @visitor.type_of?(node) || @visitor.type_of?(node.body)
         frame = @facts.add_frame(FrameKind::Block, node, @frame)
+        frame.unpacked = node.unpacked_names if node.unpacks
         if @visitor.type_of?(node.body)
           node.args.each do |arg|
             if type = @visitor.type_of?(arg)
@@ -889,6 +902,7 @@ pub class ClosureWalk < Visitor
   def visit(node : ProcLiteral) : Bool
     proc_def = node.def
     frame = @facts.add_frame(FrameKind::Proc, proc_def, @frame)
+    frame.unpacked = proc_def.unpacked
     if proc_def.iyi_defer?
       scan = NarrowScan.new
       proc_def.body.accept(scan)

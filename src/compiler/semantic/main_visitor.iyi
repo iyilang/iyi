@@ -12008,17 +12008,21 @@ pub class MainVisitor < TypeNodeHost
                   end
                 end
               else
-                # Hosted call.cr 1724-1731: a splat parameter takes the inputs the others leave as one tuple.
-                if blk.splat_index
+                block_body = blk.body
+                # Hosted call.cr 1724-1731: a splat parameter takes the inputs the others leave as one tuple. The proc still takes
+                # the inputs one by one, as its caller hands them over, and its body starts with the tuple (hosted makes the proc
+                # take the tuple, and the call of it is refused).
+                splat_names : Array(String)? = nil
+                if splat_index = blk.splat_index
                   if input_types.size < blk.args.size - 1
                     refuse(blk, "too many block parameters (given #{blk.args.size - 1}+, expected maximum #{input_types.size})")
                     return nil
                   end
-                  input_types = block_parameter_types(blk, input_types)
+                  splat_names = splat_input_names(blk, splat_index, input_types.size)
+                  block_body = splat_block_body(blk, splat_index, splat_names)
                 end
                 # Hosted call.cr 1758-1768, 1813-1860: a lone tuple input goes to several parameters. The proc takes the
                 # tuple, and its body starts with an assignment of each member to the parameter's name.
-                block_body = blk.body
                 tuple_name : String? = nil
                 if input_types.size == 1 && blk.args.size > 1 && blk.splat_index.nil? && (lone = input_types[0]).is_a?(TupleInstanceType)
                   members = lone.as(TupleInstanceType).tuple_types
@@ -12028,7 +12032,7 @@ pub class MainVisitor < TypeNodeHost
                   end
                   tuple_name = @program.normalizer.new_temp_var_name
                   block_body = unpacked_block_body(blk, tuple_name)
-                elsif blk.args.size > input_types.size
+                elsif splat_names.nil? && blk.args.size > input_types.size
                   refuse(call_node || blk, "wrong number of block parameters (given #{blk.args.size}, expected #{input_types.size})")
                   return nil
                 end
@@ -12039,11 +12043,22 @@ pub class MainVisitor < TypeNodeHost
                 saved_untyped = @untyped_locals
                 @vars = @vars.dup
                 @untyped_locals = saved_untyped.dup
+                # The parameters a tuple is taken apart into are the block's own, as the others are and as a yielded block's:
+                # hosted assigns them in the body, and the write went to the writer's variable of the name.
+                own_names = tuple_name || splat_names ? blk.args.map { |arg| arg.name } : [] of String
+                own_names += blk.unpacked_names
+                own_names.each do |name|
+                  @vars.delete(name)
+                  @untyped_locals.delete(name)
+                end
                 if tuple_name
                   @vars[tuple_name] = input_types[0]
                   input_types[0].as(TupleInstanceType).tuple_types.each_with_index do |member, index|
                     set_type(blk.args[index], member) if index < blk.args.size
                   end
+                elsif names = splat_names
+                  names.each_with_index { |name, index| @vars[name] = input_types[index] }
+                  block_parameter_types(blk, input_types).each_with_index { |type, index| set_type(blk.args[index], type) }
                 else
                   blk.args.each_with_index do |arg, index|
                     if index < input_types.size
@@ -12061,13 +12076,14 @@ pub class MainVisitor < TypeNodeHost
                 literal_args = [] of Arg
                 input_types.each_with_index do |input_type, index|
                   # A name of its own: `&.abs` calls its parameter `__arg0`, `__arg1` and so on through the file.
-                  name = tuple_name || (index < blk.args.size ? blk.args[index].name : @program.normalizer.new_temp_var_name)
+                  name = tuple_name || (splat_names ? splat_names[index] : index < blk.args.size ? blk.args[index].name : @program.normalizer.new_temp_var_name)
                   literal_arg = Arg.new(name)
                   set_type(literal_arg, input_type)
                   literal_args << literal_arg
                 end
                 literal_def = Def.new("->", literal_args, block_body).at(blk)
                 literal_def.captured_block = true
+                literal_def.unpacked = own_names unless own_names.empty?
                 # Hosted types a captured block as a proc literal (main_visitor.cr:1451-1457).
                 @literal_enclosing = @literal_enclosing || @current_def
                 @literal_def = literal_def
@@ -12095,15 +12111,17 @@ pub class MainVisitor < TypeNodeHost
                 @jump_block = nil
                 # The parameters are this proc's own, whatever variables of their names a block around it routes to its writer.
                 saved_proc_var_owners = @var_owners
-                if literal_args.any? { |arg| saved_proc_var_owners.has_key?(arg.name) }
+                if literal_args.any? { |arg| saved_proc_var_owners.has_key?(arg.name) } || own_names.any? { |name| saved_proc_var_owners.has_key?(name) }
                   @var_owners = saved_proc_var_owners.dup
                   literal_args.each { |arg| @var_owners.delete(arg.name) }
+                  own_names.each { |name| @var_owners.delete(name) }
                 end
                 @var_unions = LocalTable.new
                 @nil_candidates = Set(String).new
                 @nil_resets = Set(String).new
                 # Hosted visit(ProcLiteral) types the body with `@meta_vars.dup`.
                 @var_declared = @var_declared.dup
+                own_names.each { |name| @var_declared.delete(name) }
                 @jump_whiles = [] of While
                 @next_types = proc_nexts
                 @break_types = nil
@@ -13388,6 +13406,25 @@ pub class MainVisitor < TypeNodeHost
       return lone.as(TupleInstanceType).tuple_types
     end
     inputs
+  end
+
+  # The names a kept block with a splat parameter gives its proc's inputs: the parameters' own, and one of its own for each
+  # input the splat takes.
+  def splat_input_names(blk : Block, splat_index : Int32, inputs : Int32) : Array(String)
+    packed = inputs - (blk.args.size - 1)
+    names = blk.args[0, splat_index].map { |arg| arg.name }
+    packed.times { |_| names << @program.normalizer.new_temp_var_name }
+    blk.args[splat_index + 1, blk.args.size - splat_index - 1].each { |arg| names << arg.name }
+    names
+  end
+
+  # The body of a kept block whose splat parameter takes the inputs in the variables *names* of its place as one tuple.
+  def splat_block_body(blk : Block, splat_index : Int32, names : Array(String)) : ASTNode
+    splat = blk.args[splat_index]
+    members = [] of ASTNode
+    names[splat_index, names.size - (blk.args.size - 1)].each { |name| members << Var.new(name).at(splat) }
+    whole = Assign.new(Var.new(splat.name).at(splat), TupleLiteral.new(members).at(splat)).at(splat)
+    Expressions.new([whole, blk.body] of ASTNode).at(blk.body)
   end
 
   # The body of a captured block whose parameters take the tuple in the variable *tuple_name* apart: an assignment of each

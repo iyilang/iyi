@@ -33,6 +33,34 @@
 
 ### Fixed
 
+- **The self-hosted compiler gives each file its own top-level variables.**
+  Two files whose top-level code used one name for a variable shared it once
+  a proc, a kept block, a spawn or a `defer` closed over it: the proc one
+  file kept printed what the other had written. Where the two had different
+  types, or were declared with a type, the program was refused.
+- **The self-hosted compiler gives the value of a branch beside a loop.**
+  `x = if c; while ..; end; else make(7); end` read a random number where
+  `make` returns a struct, a tuple or a union of them.
+- **The self-hosted compiler reads a member of the call that ran.**
+  `shape.pair[0]`, a tuple or a named tuple read straight off a call that
+  subclasses or overloads answer, was read from the last one's result,
+  whichever ran. `x = shape.pair; x[0]` was right.
+- **A method called straight on what several classes' getters give reads the
+  value in the self-hosted compiler.** `owner.side.to_s`, `owner.side == 3`,
+  where one class's `side` is a number and another's is of another type, read
+  the address of the number.
+- **The self-hosted compiler reads a getter of a value narrowed to a generic
+  class with one instance.** `shape.side if shape.is_a?(Tile)` ended it with
+  "llvm_struct_type of Tile is not ported yet".
+- **A proc in an instance variable's initializer shares the initializer's
+  locals in the self-hosted compiler.** `@n : Int32 = (x = 3; f = -> { x += 1
+  }; f.call; x)` was 3, and the proc wrote a variable of its own.
+- **The self-hosted compiler takes a local of more than one type in an
+  initializer.** `N = (y = 1; y = "s" if ready?; y.to_s)`, in a constant, a
+  class or instance variable or a `fun`, was refused as not ported.
+- **The self-hosted compiler builds a function of more than 21,000 blocks.**
+  It stopped with "arithmetic overflow", which named no place. A basic block
+  of 100,000 instructions or more was refused as wrong IR.
 - **The self-hosted compiler keeps a loop variable that only a rescue reads
   (x86_64 Windows).** Where the loop writes it after the call that raises,
   its register was taken for free ahead of the loop, and the rescue read
@@ -60,6 +88,13 @@
   argument, `{{*args}}` was written out as `*args`, a call that names the
   parameter after `**` gave it the named tuple, and `{{ yield a, b }}` was
   refused. `id(1)` and the like, which take nothing, are refused.
+- **The self-hosted compiler runs a macro on a list once.** What a macro
+  appended to a list of its call or block at the top level was there twice.
+  `resolve?` is no longer nil for a generic of the program, `resolve` takes
+  `T.class` and `T -> U`, an instance answers `type_vars` and `instance` as
+  itself, and the `id` of `f(a: 1)` is `f`. A def a macro writes out again
+  keeps a block it never reads, and one written in `{% verbatim do %}` has
+  no line breaks of its own around `{{ }}`.
 - **The self-hosted compiler finds the macro a call names.** `::name` took
   the enclosing type's macro, a type's body ran the top level's where the
   type has a method of that name, a macro that writes `i += 1` for a local

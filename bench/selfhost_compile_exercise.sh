@@ -612,8 +612,12 @@ FR_DIR="$REPO/bench/fixtures/compile_finished_require"
 prelude_shipped() {
   local tag=$1 cwd=$2 entry=$3 rc=0
   rm -f "$WORK/cr_$tag$EXE"
-  (cd "$cwd" && "$IYI" build -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || return 1
+  (cd "$cwd" && "$IYI" build -o "$WORK_NATIVE/cr_$tag$EXE" "$entry") > "$WORK/cr_$tag.log" 2>&1 || {
+    printf '%s\n' "the shipped compiler does not build it: $(tail -n 5 "$WORK/cr_$tag.log")" > "$WORK/why"
+    return 1
+  }
   "$WORK/cr_$tag$EXE" > "$WORK/out_cr_$tag.txt" 2> /dev/null || rc=$?
+  [ "$rc" -eq 0 ] || printf '%s\n' "the shipped build ends with $rc" > "$WORK/why"
   [ "$rc" -eq 0 ]
 }
 prelude_port() {
@@ -743,6 +747,11 @@ proc_to_c_port() {
 # A value above 128 bytes through a proc literal and a proc call travels through memory, as a def's does.
 proc_indirect_port() {
   prelude_port proc_indirect "$REPO/bench/fixtures/compile_proc_indirect" main.iyi
+}
+# The variables of a file's own code are that file's, whatever another file calls its own and whatever closes over them.
+file_variables_port() {
+  prelude_port file_variables "$REPO/bench/fixtures/compile_file_variables" main.iyi \
+    && prelude_port file_variables "$REPO/bench/fixtures/compile_file_variables" main.iyi --release
 }
 # What reads a parenthesised expression that ends in a leaf call is untyped, not refused.
 leaf_paren_port() {
@@ -1039,6 +1048,11 @@ loop_redispatch_port() {
 late_narrowing_port() {
   printf 'tagged Marked(Char)\nplain Cell(Char)\nplain Ring\ntagged Round\ntagged Spot\nplain Nil\nmarked Marked(Bool)\ncell\nspot\nmark Marked(Char)\nbare Cell(Char)\nbare Int32\n' > "$WORK/out_cr_late_narrowing.txt"
   prelude_port late_narrowing "$REPO/bench/fixtures/compile_late_narrowing" main.iyi
+}
+# The locals of an instance variable's initializer that a proc in it closes over: hosted's compiler dies on one.
+initializer_closures_port() {
+  printf '5\n0\n0\n11\n12\n22\n24\n5\n8\n9\n0\n0\n11\n22\n5\n0\n0\n11\n12\n22\n24\n5\n8\n9\n0\n0\n11\n22\n' > "$WORK/out_cr_initializer_closures.txt"
+  prelude_port initializer_closures "$REPO/bench/fixtures/compile_initializer_closures" main.iyi
 }
 # An `if` that ends in code the type tests left unreachable ends the flow.
 dead_ends_port() {
@@ -1410,8 +1424,10 @@ free_union_virtual_port() {
 # starts with, a value held as a module where a generic is written, a tuple read by a range in a literal or a constant, what each
 # of a def's yields and the exits of its block are typed by the others, the types a proc's assignments leave a local once all of
 # them are known, a number that meets the type parameter an argument before it bound, and restrictions few programs write
-# (a union written as a generic, an alias of a generic or of itself, a generic module's instance, a lib's typedef).
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions typedef_self previous_arguments cleanup_entries cleanup_names inherited_includes module_instances"
+# (a union written as a generic, an alias of a generic or of itself, a generic module's instance, a lib's typedef); the value
+# of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
+# generic class, and the locals of initializers.
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing cleanup_names inherited_includes module_instances"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -1875,6 +1891,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped file_variables "$REPO/bench/fixtures/compile_file_variables" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_file_variables.txt" | sed -n 4,6p)" = "$(printf 'one: numbers 2 6 7 one (Int32 | String) 2/2 1 texts ab kept-by-one-file "set" c (Char | Float64) 2.5\n6\n2 x')" ] \
+   && file_variables_port; then
+  echo "  compile_file_variables: identical stdout, default and --release"
+else
+  echo "  FAIL: compile_file_variables diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped leaf_paren "$REPO/bench/fixtures/compile_leaf_paren" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_paren.txt")" = "$(printf 'ok\nbelow')" ] \
    && leaf_paren_port; then
@@ -2138,6 +2163,12 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if initializer_closures_port; then
+  echo "  compile_initializer_closures: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_initializer_closures.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_initializer_closures: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
 if late_narrowing_port; then
   echo "  compile_late_narrowing: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_late_narrowing.txt" | tr '\n' ' '))"
 else
@@ -5545,6 +5576,26 @@ mutate_compiler_source "pointerof is an unsupported path of a Share block" \
   '            values << c_value(low, v.as(Value), arg_t.is_a?(ProcInstanceType) ? arg_t : pt)' \
   '            values << v.as(Value)' \
   -- check_port_fn proc_to_c_port
+mutate_compiler_source "the code of every file is the program's one list" \
+  "$REPO/src/compiler/loader.iyi" \
+  '    into << Expressions.of_file(nodes, info.filename) unless nodes.empty?' \
+  '    nodes.each { |node| into << node }' \
+  -- check_port_fn file_variables_port
+mutate_compiler_source "a file's code is typed over the variables of the one before it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return visit_file_code(node) if node.code_of && ((own' \
+  '    return visit_file_code(node) if node.code_of && false && ((own' \
+  -- check_port_fn file_variables_port
+mutate_compiler_source "what a file's variables are given is told by their name alone" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    return "program|#{binding.variable.name}" if frame.kind == FrameKind::Program && !(node.is_a?(Expressions) && node.code_of)' \
+  '    return "program|#{binding.variable.name}" if frame.kind == FrameKind::Program' \
+  -- check_port_fn file_variables_port
+mutate_compiler_source "a file's code closes over the variables of the whole program" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    if node.is_a?(Expressions) && node.code_of && node.object_id != @frame.node.object_id' \
+  '    if node.is_a?(Expressions) && node.code_of && false' \
+  -- check_port_fn file_variables_port
 mutate_compiler_source "a proc literal takes a value above 128 bytes by value" \
   "$REPO/src/compiler/lower/proc.iyi" \
   '    params << def_param_type(low, at)' \
@@ -6015,8 +6066,8 @@ mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" 
   -- check_port_fn print_expression_port
 mutate_compiler_source "a macro does not know the union a parameter is written with" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  'receiver.is_a?(Union) && (union = written_union_node(' \
-  'receiver.is_a?(Union) && false && (union = written_union_node(' \
+  '      return written_union_node(node.types) || evaluate(node)' \
+  '      return evaluate(node)' \
   -- check_port_fn macro_written_types_port
 # Hosted iyi_unit_file.
 mutate_compiler_source "a module stands where a nested one's file was read first" \
@@ -6918,14 +6969,14 @@ mutate_compiler_source "the metaclass of a generic class instance is written as 
   -- check_port_fn generic_metaclass_restriction_port
 mutate_compiler_source "a macro resolves a written path to its type" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '      if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && (receiver.is_a?(Path) || receiver.is_a?(Generic))
+  '      if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && written_type?(receiver)
 ' \
-  '      if false && (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && (receiver.is_a?(Path) || receiver.is_a?(Generic))
+  '      if false && (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && written_type?(receiver)
 ' \
   -- check_port_fn macro_resolve_type_port
 mutate_compiler_source "a macro's resolve? of a name that is no type is nil" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '        return NilLiteral.new unless known
+  '        return NilLiteral.new if cl.name == "resolve?" && !resolves?(receiver)
 ' \
   '' \
   -- check_port_fn macro_resolve_type_port
@@ -7769,6 +7820,47 @@ mutate_compiler_source "a local of a branch that ends keeps its type beside one 
   '          dropped << i # dropped-by-the-merge' \
   '          nil' \
   -- check_port_fn typing_port unset_branches
+mutate_compiler_source "a branch beside one that is a loop is lowered as if nothing read its value" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  codegen_node_of_kind(low, node)
+  low.needs_value = wants' \
+  '  codegen_node_of_kind(low, node)' \
+  -- check_port_fn typing_port loop_branches
+mutate_compiler_source "a proc in an instance variable's initializer has a local of its own for the one it closes over" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '      prepare_initializer(low, init.value)' \
+  '      preallocate_locals(low, init.value, [] of String)' \
+  -- mutation_with_line "$REPO/src/compiler/lower/primitives.iyi" \
+  'import compiler/lower/locals::{prepare_initializer}' \
+  'import compiler/lower/locals::{preallocate_locals}' \
+  check_port_fn initializer_closures_port
+mutate_compiler_source "a local of an initializer is stored as the first value it is given" \
+  "$REPO/src/compiler/lower/locals.iyi" \
+  '  low.current_context.var_unions = low.analysed.def_var_unions[value]?' \
+  '  low.current_context.var_unions = nil' \
+  -- check_port_fn typing_port initializer_locals
+mutate_compiler_source "a local an initializer reads where nothing gave it a value is not nil" \
+  "$REPO/src/compiler/lower/locals.iyi" \
+  '  low.current_context.nil_resets = low.analysed.def_nil_resets[value]?' \
+  '  low.current_context.nil_resets = nil' \
+  -- check_port_fn typing_port initializer_locals
+mutate_compiler_source "a dispatched call is worth nothing to what reads it" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '      store_aligned(low, inst, temp)
+      low.last = temp' \
+  '      store_aligned(low, inst, temp)
+      low.last = low.analysed.dispatch_targets?(node).nil? ? temp.as(Value) : low.alloca(ir, "").as(Value)' \
+  -- check_port_fn typing_port dispatched_tuples
+mutate_compiler_source "a dispatched getter of a number leaves the address of the field" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    arm_address = address && passed_by_value?(arm_ret)' \
+  '    arm_address = address' \
+  -- check_port_fn typing_port dispatched_results
+mutate_compiler_source "a getter of a value narrowed to a generic class is read off the class no instance is" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  owner = TypeIndirection.remove_indirection(owner) if owner.is_a?(GenericClassType)' \
+  '' \
+  -- check_port_fn typing_port generic_narrowing
 mutate_compiler_source "a variable given its value in a branch that ends is unset after the if" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        elsif !else_unreachable && !else_untyped.has_key?(name)
@@ -8583,6 +8675,53 @@ mutate_compiler_source "a macro's text knows no local that has no type where it 
   '    @untyped_locals.each_key { |name| names << name unless @vars.has_key?(name) }' \
   '' \
   -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "the loader's run of a macro appends to the program's own lists" \
+  "$REPO/src/compiler/loader.iyi" \
+  '    report = @macro_engine.report(a_macro, call.clone.as(Call))' \
+  '    report = @macro_engine.report(a_macro, call)' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "resolve? knows no generic of the program" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return false unless resolves?(node.name) && node.type_vars.all? { |written| resolves?(written) }' \
+  '      return false unless MacroAnswers.builtin_type?(node.name.to_s) && node.type_vars.all? { |written| resolves?(written) }' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "resolve? takes a generic with too many arguments" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return false if wrong_argument_count(node)' \
+  '' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a def a macro writes out again loses the block it never reads" \
+  "$REPO/src/compiler/semantic/normalizer.iyi" \
+  '      elsif block_arg_restriction.nil?
+        res.block_arg = nil
+        res.macro_yields = true
+        res.yields = true' \
+  '      elsif block_arg_restriction.nil?
+        res.block_arg = nil
+        res.macro_yields = true' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "each piece of a verbatim text is a line" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      if written.is_a?(Expressions)
+        written.expressions.each { |piece| piece.to_s(@str) }' \
+  '      if false && written.is_a?(Expressions)
+        written.expressions.each { |piece| piece.to_s(@str) }' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "the id of a call keeps its named arguments" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  '    elsif node.is_a?(Call) && node.obj.nil? && node.block.nil? && node.args.empty?' \
+  '    elsif node.is_a?(Call) && node.obj.nil? && node.block.nil? && node.args.empty? && node.named_args.nil?' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "an instance written in macro code is its generic" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      facts.instance_of = -> : ASTNode? { node }' \
+  '' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "the splat of an instance written in macro code holds its first argument" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    if first && written.size >= first + after' \
+  '    if false && first && written.size >= first + after' \
+  -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "a call of ::name takes the class's macro" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return @program.lookup_call_macro?(call) if call.global && self != @program' \
@@ -8630,10 +8769,8 @@ mutate_compiler_source "a macro sees a yield without its parentheses" \
   -- check_port_fn typing_port written_forms
 mutate_compiler_source "{{*args}} writes the name, not the arguments" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
-  '    if node.is_a?(Splat) || node.is_a?(DoubleSplat)
-      splatted' \
-  '    if node.is_a?(Splat) && node.is_a?(DoubleSplat)
-      splatted' \
+  '    return written_splat(node, node.exp, "splat", "") if node.is_a?(Splat)' \
+  '    return node if node.is_a?(Splat)' \
   -- check_port_fn typing_port written_forms
 # The values a block returns while the def it is written in is typed again go to that def's list.
 mutate_compiler_source "a clone typed again keeps its returned values in a new list" \

@@ -51,13 +51,14 @@ pub class CallCover
     nil
   end
 
-  # each_cover on a virtual restriction visits every subtype; ordinary cover
-  # of a concrete-base virtual type contains only that base.
+  # What a def that takes *type* accepts of a cover (hosted each_cover, then the cover of each). The ordinary cover of an
+  # abstract class holds a generic subclass as it is written, which is no subtype: a def that takes the class covers it in a
+  # union alone, whose members are taken by their ordinary covers.
   def self.append_match(type : Type, result : Array(Type)) : Nil
     if type.is_a?(VirtualType)
-      type.as(VirtualType).subtypes.each { |member| append(member, result) }
+      type.as(VirtualType).hosted_subtypes.each { |member| append(member, result) }
     elsif type.is_a?(UnionType)
-      type.as(UnionType).union_types.each { |member| append_match(member, result) }
+      type.as(UnionType).union_types.each { |member| append(member, result) }
     else
       append(type, result)
     end

@@ -1,9 +1,9 @@
 # Restrictions few programs write: a union written as a generic, an alias of a generic, a recursive alias, a value held as
 # an instance of a generic module, and a value held as a lib's typedef.
-@[Unsafe("the process id of the C library")]
+@[Unsafe("the absolute value of the C library")]
 lib LibRare
   type Pid = Int32
-  fun getpid : Pid
+  fun abs(n : Int32) : Pid
 end
 
 module Named(T)
@@ -348,9 +348,9 @@ named = ([Cat.new, Tag.new] of Named(Int32))[0]
 puts held(named), met(named)
 mixed = ([Cat.new, Tag.new, 1] of Named(Int32) | Int32)[0]
 puts met(mixed)
-puts pid(LibRare.getpid), pid(1), typeof(LibRare.getpid)
-maybe = [LibRare.getpid, nil][0]
-puts pid(maybe), maybe.is_a?(LibRare::Pid), typeof(maybe), LibRare.getpid == LibRare.getpid
+puts pid(LibRare.abs(5)), pid(1), typeof(LibRare.abs(5))
+maybe = [LibRare.abs(5), nil][0]
+puts pid(maybe), maybe.is_a?(LibRare::Pid), typeof(maybe), LibRare.abs(5) == LibRare.abs(5)
 
 # An alternative that does not fit leaves its variable to the one beside it, which takes the whole.
 def fitted(x : {Int64, V} | V) : String forall V

@@ -250,6 +250,8 @@ pub class BlockFlow
   getter reads : Array(Tuple(ClosuredMeta, Int32))
   # The hints' epoch it was typed in (ClosuredHints#epoch).
   getter epoch : Int32 = ClosuredHints.active.epoch
+  # What the block's `return`s gave the def it is written in.
+  property returned : Array(Type?)? = nil
 
   def initialize(@storage : LocalTable, @names : Array(String), @entry : LocalTable, @delta : LocalTable, @yield_entry : Array(Type?)? = nil, @writes : LocalTable = LocalTable.new, @reads : Array(Tuple(ClosuredMeta, Int32)) = [] of Tuple(ClosuredMeta, Int32))
   end
@@ -391,6 +393,13 @@ pub class BodyStart
   def keep(list : Array(Type?)?) : Nil
     @jumps << {list, list.size} if list
     nil
+  end
+
+  # What the first list kept has gained since.
+  def returned : Array(Type?)?
+    first = @jumps.first?
+    return nil if first.nil? || first[0].size <= first[1]
+    first[0][first[1], first[0].size - first[1]]
   end
 
   def drop_jumps : Nil
@@ -11287,6 +11296,14 @@ pub class MainVisitor < TypeNodeHost
         handler_block_write(@handler_vars, @handler_writes, name, written, now, @handler_inside_ensure, written)
       end
     end
+    # A pass that is thrown away takes the values of its `return`s back (truncate_returns), these with them.
+    if (returned = flow.returned) && (kept = @return_types)
+      returned.each do |value|
+        next if kept.any? { |known| known == value }
+        note_settle_list(kept)
+        kept << value
+      end
+    end
     nil
   end
 
@@ -12413,8 +12430,6 @@ pub class MainVisitor < TypeNodeHost
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         # A local declared without a value is not in @vars until its first write, which may be the block's.
         old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
-        # Nor is one the branch the block is written in narrowed out, which the block can write.
-        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         writer_owner = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, old_dead_depth, @reach_owner)
         writer_owner.literal_def = @literal_def
         writer_owner.literal_enclosing = @literal_enclosing
@@ -12821,6 +12836,7 @@ pub class MainVisitor < TypeNodeHost
         end
         if cache_key && !target_def.uses_block_arg?
           block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark), old_untyped_locals)
+          block_flow.returned = start.returned if old_return_types
         end
       end
       scan = BlockWrites.new(self)

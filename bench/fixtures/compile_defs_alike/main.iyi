@@ -1,5 +1,5 @@
-# A def written again takes the first one's place, except where hosted finds a parameter no stricter than itself: a union with a
-# member that is no plain type, and a typed splat before a named argument the call must write. There the first one stays.
+# A def written again takes the first one's place, whatever its parameters say. The shipped compiler keeps both, and runs the
+# first, where a parameter is a union with a member that is no plain type or a typed splat stands before a named argument.
 def m0(x : Int32 | String)
   "first"
 end

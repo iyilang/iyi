@@ -1702,7 +1702,9 @@
   to 64 times.** Every def that does not type is found in one pass; a second
   one runs only when a generic instance made late may have caused the refusal,
   and the memory of the first is collected before it starts. A def that calls
-  one that did not type is refused for what it says itself, as hosted does.
+  one that did not type is refused for what it says itself, as hosted does. A
+  program that types and is refused for what a spawn or a handler on every
+  worker may not take is typed as often as one that is built.
 
 - **The self-hosted compiler's own source compiles in a third less memory,
   and nested `map`s no longer take time that doubles with their depth.**

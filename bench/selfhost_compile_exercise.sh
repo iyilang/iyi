@@ -1181,6 +1181,11 @@ refusal_typed_once_port() {
 refusal_typed_twice_port() {
   refusal_typings_port bench/fixtures/compile_refusal_late_refused.iyi 2
 }
+# What a spawn may not take, in a program that types: a build would lower it as it was typed, so it is not typed once more
+# than one that is built, which the variable a block assigns has typed twice here.
+refusal_spawn_port() {
+  refusal_typings_port bench/fixtures/compile_refusal_spawn_refused.iyi 2
+}
 # Thirty defs that call one that does not type are typed in the one run hosted takes, not in one run for each.
 probe_loop_port() {
   refusal_typings_port bench/fixtures/compile_probe_loop.iyi 1
@@ -3418,7 +3423,7 @@ probe_errors_parity "three defs that do not type" bench/fixtures/compile_probe_e
 probe_errors_parity "a def that does not type, called by another" bench/fixtures/compile_probe_errors_once_refused.iyi
 probe_errors_parity "defs that call one that does not type" bench/fixtures/compile_probe_errors_called_refused.iyi
 rm -f "$WORK/why"
-for typings in refusal_typed_once_port refusal_typed_twice_port probe_loop_port probe_raise_port probe_many_port; do
+for typings in refusal_typed_once_port refusal_typed_twice_port refusal_spawn_port probe_loop_port probe_raise_port probe_many_port; do
   if "$typings"; then
     echo "  properly refused: $typings, hosted's errors ($(grep -c '^\[phase\] bodies: start' "$WORK/typings.log") typings)"
     refusals=$((refusals + 1))
@@ -6432,6 +6437,11 @@ mutate_compiler_source "an instance typed with a call on a generic class does no
   '        LateInstances.take_noted if latest.late_noted' \
   '        LateInstances.take_noted if false && latest.late_noted' \
   -- check_port_fn refusal_typed_twice_port
+mutate_compiler_source "a program that typed is typed again for what its spawns may not take" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      break if @typed_through' \
+  '      nil' \
+  -- check_port_fn refusal_spawn_port
 mutate_compiler_source "a run that reached the end does not say what instances it found" \
   "$REPO/src/compiler/semantic/late_instances.iyi" \
   '    @@harvested = true' \

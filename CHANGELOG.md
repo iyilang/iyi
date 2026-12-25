@@ -1629,7 +1629,7 @@
   a long one in pieces; the members of a long type and what an inline macro of
   the top level writes, the prelude's heap among them, are pieces too.
   `bench/selfhost_parse_ahead_exercise.sh` compares every tree of the prelude and
-  the standard library with a whole parse's, and catches twenty-three broken copies.
+  the standard library with a whole parse's, and catches twenty-four broken copies.
 
 - **The self-hosted compiler makes native code while it lowers the program**
   (train 22). A build with no optimizer pass no longer waits for the last

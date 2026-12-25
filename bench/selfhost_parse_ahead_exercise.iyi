@@ -93,7 +93,7 @@ def read_sites(names : Array(String)) : Nil
 end
 
 # What the comments say instead: whatever a reader that takes them for code would stumble over.
-COMMENTS = [" end", "\"", "", " '", " \#{", " %}", " {{ x", " )]}", " <<-A", " do |x|", " =begin", "\\", " é", " {% if", " `", "#<loc:\"a\",1,1>", " /"]
+COMMENTS = [" end", "\"", "", " '", " \#{", " %}", " {{ x", " )]}", " <<-A", " do |x|", " =begin", "\\", " é", " `", "#<loc:\"a\",1,1>", " /"]
 
 # The parser's marks for *text*, read whole, whose tree's rows go to *rows*.
 def marks_of(name : String, text : String, rows : Array(String)) : Array(Int32)
@@ -103,14 +103,16 @@ def marks_of(name : String, text : String, rows : Array(String)) : Array(Int32)
   parser.comment_marks || [] of Int32
 end
 
-# *text* with another comment at each of *marks* that begins a line or stands after a blank, and is no `#<`.
+# *text* with another comment at each of *marks* that begins a line or stands after a blank, is no `#<` and holds no `{%`.
 def recommented(text : String, marks : Array(Int32), turn : Int32) : String
   made = String::Builder.new
   taken = 0
   marks.sorted.each_with_index do |mark, index|
     next if mark < taken || (mark > 0 && !" \t\n".includes?(text[mark - 1, 1])) || text[mark + 1, 1] == "<"
+    stop = text.byte_index("\n", mark) || text.bytesize
+    next if text[mark, stop - mark].includes?("{%")
     made << text[taken, mark + 1 - taken] << COMMENTS[(index + turn) % COMMENTS.size]
-    taken = text.byte_index("\n", mark) || text.bytesize
+    taken = stop
   end
   made << text[taken, text.bytesize - taken]
   made.to_s
@@ -154,7 +156,7 @@ def ask_codes : Nil
   others = [
     text.gsub("x = 1", "x = 2"), text.gsub("y = 2", "y = 2 # b"), text.gsub(" # a", ""), text.gsub(" # a", "  # a"),
     text.gsub("\n\n", "\n"), text.gsub("y = 2", "\ny = 2"), text.gsub("# last\n", ""), text.gsub("# last\n", "# last"),
-    text.gsub("# a", "#<loc:\"b.iyi\",7,1>"), text.gsub("# a", "# \u0000"), text.gsub("# a", "# " + String.new([0xff_u8])), text + "# more\n", "",
+    text.gsub("# a", "#<loc:\"b.iyi\",7,1>"), text.gsub("# a", "# \u0000"), text.gsub("# a", "# {% a"), text.gsub("# a", "# " + String.new([0xff_u8])), text + "# more\n", "",
   ]
   others.each { |other| print "differs: #{other.inspect} is said to be the same code\n" if SourceCode.same?(other, stamp) }
   # What names the file to who reads its first line is no comment there.

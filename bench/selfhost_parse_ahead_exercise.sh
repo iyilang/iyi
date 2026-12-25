@@ -190,7 +190,7 @@ comments_check() {
   local threads
   read_ahead "$1" 1 --codes || return 1
   grep '^differs' "$WORK/run.out" && return 1
-  grep -q '^asked 17 texts' "$WORK/run.out" || { cat "$WORK/run.out"; return 1; }
+  grep -q '^asked 18 texts' "$WORK/run.out" || { cat "$WORK/run.out"; return 1; }
   for threads in 1 8; do
     read_ahead "$1" "$threads" --comments "$(native_path "$WORK/hashes.iyi")" src/iyi/*.iyi || return 1
     grep '^differs' "$WORK/run.out" && return 1
@@ -247,6 +247,8 @@ proof "the comments of a run of members are not the file's" "$AHEAD" \
 INPUTS=src/compiler/command/build_inputs.iyi
 proof "a comment may become a place" "$INPUTS" \
   '    return false if mark + 1 < text.bytesize && text.byte_at(mark + 1) == 60_u8' '    nil' -- mutant_check comments_check "$MUTANT"
+proof "a comment may hold what a macro begins with" "$INPUTS" \
+  $'    return false if text[mark, stop - mark].includes?("{%")\n' '' -- mutant_check comments_check "$MUTANT"
 proof "a header's word is a comment" "$INPUTS" \
   '    before == 32_u8 || before == 9_u8' '    true' -- mutant_check comments_check "$MUTANT"
 proof "a NUL is a word of a comment" "$INPUTS" \

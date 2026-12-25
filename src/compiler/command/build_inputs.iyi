@@ -34,9 +34,10 @@ pub class SourceCode
         row = stop + 1
         lines += 1
       end
-      next unless comment_at?(text, row, mark)
+      stop = line_end(text, mark)
+      next unless comment_at?(text, row, mark, stop)
       kept << text[taken, mark + 1 - taken]
-      taken = line_end(text, mark)
+      taken = stop
       places << ',' unless places.empty?
       places << lines << '.' << mark - row
       lines = 0
@@ -64,7 +65,7 @@ pub class SourceCode
       end
       mark = row + at
       stop = line_end(text, row)
-      return false unless mark < stop && text.byte_at(mark) == 35_u8 && comment_at?(text, row, mark)
+      return false unless mark < stop && text.byte_at(mark) == 35_u8 && comment_at?(text, row, mark, stop)
       # A NUL ends a comment, and is refused there.
       return false if text[mark, stop - mark].includes?("\0")
       kept << text[taken, mark + 1 - taken]
@@ -85,10 +86,12 @@ pub class SourceCode
     at
   end
 
-  # Whether the `#` at *mark*, in the line from *row* on, begins a comment that no one but the lexer reads: `#<` may begin a
-  # place (`#<loc:`), and what stands right before a `#` is a word to those who look for a file's header by its line.
-  private def self.comment_at?(text : String, row : Int32, mark : Int32) : Bool
+  # Whether the `#` at *mark*, in the line from *row* to *stop*, begins a comment that no one but the lexer reads: `#<` may
+  # begin a place (`#<loc:`), a file with a `{%` anywhere is not told that its `@[Unsafe]` mark is idle, and what stands
+  # right before a `#` is a word to those who look for a file's header by its line.
+  private def self.comment_at?(text : String, row : Int32, mark : Int32, stop : Int32) : Bool
     return false if mark + 1 < text.bytesize && text.byte_at(mark + 1) == 60_u8
+    return false if text[mark, stop - mark].includes?("{%")
     return true if mark == row
     before = text.byte_at(mark - 1)
     before == 32_u8 || before == 9_u8

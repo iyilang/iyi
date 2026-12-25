@@ -1,0 +1,66 @@
+# After `return 5 if x.is_a?(Int32)` of an Int32 the variable has no value, and is a NoReturn: a call it is given to has no type
+# and ends no flow, as one given `raise "x"` does.
+def keep(&b : -> T) : T forall T
+  b.call
+end
+
+def given(x)
+  1
+end
+
+def named(x : Int32)
+  return 5 if x.is_a?(Int32)
+  typeof(x)
+end
+
+def listed(x : Int32)
+  return 5 if x.is_a?(Int32)
+  [typeof(x)]
+end
+
+def kept(x : Array(Int32))
+  return 5 if !x.is_a?(Nil)
+  y = keep { x }
+  y.size
+end
+
+def cleaned(x : Int32)
+  return 5 if x.is_a?(Int32)
+  defer puts x
+  "a"
+end
+
+def flows(k : Int32) : Nil
+  y = 1
+  if k == 1
+    y = "s"
+    given(raise "x")
+  end
+  puts typeof(y)
+  if k == 2
+    y = 2.5
+    z = raise "y"
+    given(z)
+  end
+  puts typeof(y)
+  if k == 3
+    y = 'c'
+    given(raise "x") + 1
+  end
+  puts typeof(y)
+end
+
+# A block that reads the variable a loop's condition leaves no value.
+def looped(x : Int32) : Nil
+  i = 0
+  while i < 3 && x.is_a?(String)
+    i += 1
+    [{"a", 1}].each { |a| puts typeof(x) }
+    [1].each { |a| puts "#{x}", {x, a} }
+  end
+  puts i
+end
+
+puts typeof(named(1)), typeof(listed(1)), typeof(kept([1])), typeof(cleaned(1)), named(1)
+flows(0)
+looped(3)

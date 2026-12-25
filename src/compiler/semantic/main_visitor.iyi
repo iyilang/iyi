@@ -7172,7 +7172,7 @@ pub class MainVisitor < TypeNodeHost
       # handler NoReturn whatever its body's type.
       if cleanup = node.ensure
         cleanup_type = child_type(cleanup)
-        type = cleanup_type if cleanup_type.is_a?(NoReturnType)
+        type = cleanup_type if cleanup_type.is_a?(NoReturnType) && !untyped_in_hosted?(cleanup)
       end
       set_type(node, type)
     end
@@ -7287,7 +7287,8 @@ pub class MainVisitor < TypeNodeHost
     elsif then_var
       if then_unreachable
         if cond_var && !else_unreachable
-          # Narrowed to empty in else; keep nothing here
+          # Hosted binds the variable to the end of the other branch, which has no value (conditional_no_return).
+          merged = @program.no_return_type
         elsif cond_var
           merged = cond_var
         elsif !else_unreachable && !else_untyped.has_key?(name)
@@ -7314,7 +7315,8 @@ pub class MainVisitor < TypeNodeHost
     elsif else_var
       if else_unreachable
         if cond_var && !then_unreachable
-          # Narrowed to empty in then
+          # Hosted binds the variable to the end of the other branch, which has no value (conditional_no_return).
+          merged = @program.no_return_type
         elsif cond_var
           merged = cond_var
         elsif !then_unreachable && !then_untyped.has_key?(name)
@@ -12113,6 +12115,11 @@ pub class MainVisitor < TypeNodeHost
                 # So does one that ends in a call on an abstract type no concrete class descends from, whose literal has no
                 # type either (match_block_arg: the block is the output written, or returns nothing).
                 captured_leaf = block_type.nil? && @dead_depth == 0 && leaf_call_below?(block_body)
+                # Nor has one that ends in a call with an operand that never returns, which hosted does not look up (call.cr:113-114).
+                if block_type.is_a?(NoReturnType) && untyped_in_hosted?(block_body)
+                  block_type = nil
+                  captured_leaf = true
+                end
                 if block_type.nil? && (@dead_depth > 0 || captured_leaf)
                   block_type = @program.nil_type if notation.output.nil?
                   if (output = notation.output) && !output.is_a?(Underscore)
@@ -14826,8 +14833,9 @@ pub class MainVisitor < TypeNodeHost
       @call_receivers.delete(node)
       @call_target_defs.delete(node)
       @call_dispatch_targets.delete(node)
+      # The flow is what the operand visited last left (visit_any): `f(raise "x")` ends it, `f(z)` with a `z` that never got a
+      # value does not, nor `f(raise "x") + 1`.
       set_type(node, @program.no_return_type)
-      @unreachable = true
       @type_filters = nil
       return false
     end

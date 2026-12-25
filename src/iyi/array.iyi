@@ -141,7 +141,7 @@ class Array(T)
   end
 
   def []?(index : Int32) : T?
-    return @buffer.array_at(index) if index.to_i64.unsafe_to_u64 < @size.to_i64.unsafe_to_u64
+    return @buffer.array_at(index).as(T?) if index.to_i64.unsafe_to_u64 < @size.to_i64.unsafe_to_u64
     at = index < 0 ? @size &+ index : index
     return nil if at < 0 || at >= @size
     @buffer.array_at(at)

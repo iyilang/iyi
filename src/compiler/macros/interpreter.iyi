@@ -1988,7 +1988,7 @@ pub class MacroInterpreter
     shown = declared.name
     open = shown.index("(")
     return nil if open.nil? || shown.starts_with?("NamedTuple") || shown.starts_with?("Proc")
-    params = shown[open + 1, shown.size - open - 2].split(", ")
+    params = shown[open + 1, shown.bytesize - open - 2].split(", ")
     given = g.type_vars.size
     if params.any? { |param| param.starts_with?("*") }
       return nil if given >= params.size - 1
@@ -2123,7 +2123,7 @@ pub class MacroInterpreter
     resolved = written_type?(node) ? resolve_written_type(node) : evaluate(node)
     text = resolved.to_s
     # A union among a type's arguments stands without its parentheses: `Box(Int32 | Nil)`.
-    node.is_a?(Union) && text.starts_with?("(") ? text[1, text.size - 2] : text
+    node.is_a?(Union) && text.starts_with?("(") ? text[1, text.bytesize - 2] : text
   end
 
   # Runs a `for` body once per element. `firsts`, `seconds` and `thirds` hold

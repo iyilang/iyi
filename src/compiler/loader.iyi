@@ -275,7 +275,7 @@ pub class IyiPath
       next unless Dir.exists?(dir)
       Dir.children(dir).each do |name|
         next unless name.ends_with?(".iyi")
-        module_name = "#{prefix}#{name[0, name.size - 4]}"
+        module_name = "#{prefix}#{name[0, name.bytesize - 4]}"
         names << module_name unless names.includes?(module_name)
       end
     end

@@ -8610,6 +8610,16 @@ mutate_compiler_source "a def a macro writes out again loses the block it never 
         res.block_arg = nil
         res.macro_yields = true' \
   -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "the name of a setter is cut by characters" \
+  "$REPO/src/compiler/syntax/ast.iyi" \
+  '      sb << @name[0, @name.bytesize - 1]' \
+  '      sb << @name[0, @name.size - 1]' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "the member an exhaustive case names is cut by characters" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'of_member_name(call.name[0, call.name.bytesize - 1])' \
+  'of_member_name(call.name[0, call.name.size - 1])' \
+  -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "gsub with a block counts characters where the text counts bytes" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '      at = match.byte_end(0)' \

@@ -166,3 +166,33 @@ standing :here, there
 # `gsub` with a block over text that is not ASCII.
 puts {{ "héllo ß".gsub(/[a-z](o)?/) { |all, groups| groups[1] ? "<#{groups[1].id}>" : all.upcase } }}
 puts {{ "ééa".gsub(/a/) { |all| all + "x" } }}
+
+# Names and text that are not ASCII: a setter, a command, a pattern of an enum's member.
+class Çay
+  property ölçü = 1
+end
+
+enum Renk
+  Kır
+  Éa
+  Yeşil
+end
+
+def ölçü_of(renk : Renk)
+  case renk
+  in .kır?   then 1
+  in .éa?    then 2
+  in .yeşil? then 3
+  end
+end
+
+macro written_as(node)
+  puts {{node.stringify}}
+end
+
+written_as Çay.new.ölçü = 3
+written_as `yaz ş #{1} é`
+çay = Çay.new
+çay.ölçü += 4
+puts çay.ölçü, ölçü_of(Renk::Éa), ölçü_of(Renk::Yeşil), Renk::Kır.kır?
+puts {{ Hash(Çay | Int32, Renk?).stringify }}

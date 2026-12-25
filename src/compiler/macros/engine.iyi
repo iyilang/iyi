@@ -199,7 +199,7 @@ pub class MacroEngine
       end
       i = i + 1
     end
-    MacroCoverage.expanded(call, !interp.failure.nil?)
+    MacroCoverage.expanded(call, !interp.failure.nil?, @silent)
 
     rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
     rep.marks = interp.marks
@@ -252,7 +252,7 @@ pub class MacroEngine
       interp.bind_free_vars(bound)
     end
     interp.interpret(site)
-    MacroCoverage.expanded(site, !interp.failure.nil?)
+    MacroCoverage.expanded(site, !interp.failure.nil?, @silent)
 
     line = 0
     column = 0

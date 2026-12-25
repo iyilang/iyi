@@ -76,7 +76,7 @@ end
 
 puts left_with(1, "a"), left_as(1, "a"), one_statement(1, "a")
 
-# A local the callee sets on one path only, read in a block of its own.
+# A local the callee sets on one path only, read in a block of its own that yields nothing.
 def seen_on(n : Int32, &) : Int32
   i = 0
   while i < n
@@ -86,8 +86,9 @@ def seen_on(n : Int32, &) : Int32
     end
     times(1) do |a|
       puts seen.inspect
-      yield a
+      a
     end
+    yield i
   end
   i
 end
@@ -109,7 +110,10 @@ def own_locals(k : Int32) : Int32
       puts set.inspect
       n
     end
-    seen_on(3) { |n| n }
+    seen_on(3) do |n|
+      puts wide.inspect
+      n
+    end
     wide = "wide"
     g
   end

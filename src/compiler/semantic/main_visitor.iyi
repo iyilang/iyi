@@ -885,8 +885,6 @@ pub class SpeculationLedger
   # The list each such clone's returned values are kept in: a clone typed again keeps it, as it keeps its storage, since the
   # instances the blocks in it were typed for make their `return`s again there (DefInstance#redo).
   getter block_returns : NodeMap(Array(Type?)) = NodeMap(Array(Type?)).new
-  # The locals each such clone declares with a type, which those instances write to as well.
-  getter block_declared : NodeMap(Hash(String, DeclaredLocal)) = NodeMap(Hash(String, DeclaredLocal)).new
   getter captured : NodeMap(CapturedTyping) = NodeMap(CapturedTyping).new
   # The keys of calls to a def without a block parameter given a block, which are keyed only while visit(Expressions)
   # settles (MainVisitor#def_instance_key): their instances are forgotten when the settle ends.
@@ -6686,7 +6684,6 @@ pub class MainVisitor < TypeNodeHost
           @speculation.variants.clear
           @speculation.block_records.clear
           @speculation.block_returns.clear
-          @speculation.block_declared.clear
           # The calls keyed only while settling (def_instance_key) are typed again from here, as hosted types each.
           @speculation.settle_keys.each_key do |settled_key|
             @def_instances.delete(settled_key)
@@ -11193,18 +11190,6 @@ pub class MainVisitor < TypeNodeHost
     made
   end
 
-  # The table of the locals *definition* declares with a type: a clone typed again finds what its first typing knew was written to
-  # them (declare_local), as a pass typed again does.
-  def held_declared(definition : Def, block : Block?) : Hash(String, DeclaredLocal)
-    return Hash(String, DeclaredLocal).new if block.nil? || @settle_depth == 0
-    held = @speculation.block_declared[definition]?
-    if held.nil?
-      held = Hash(String, DeclaredLocal).new
-      @speculation.block_declared[definition] = held
-    end
-    held
-  end
-
   # The empty list the values of *block*'s `break`s are kept in. While visit(Expressions) settles, a call typed again keeps the
   # list it had, as a clone typed again keeps its returns (fresh_returns): an instance the callee's own blocks were typed for,
   # taken again as it is, leaves the `break`s of this block in the list it knows (DefInstance#redo).
@@ -12422,7 +12407,7 @@ pub class MainVisitor < TypeNodeHost
     @nil_candidates = Set(String).new
     reused_resets = reused_unions ? @def_nil_resets[target_def]? : nil
     @nil_resets = reused_resets || Set(String).new
-    @var_declared = held_declared(target_def, block)
+    @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
     old_break_types = @break_types
     old_next_types = @next_types
@@ -12478,7 +12463,7 @@ pub class MainVisitor < TypeNodeHost
           writer_owner.exits = former.exits
           held_locals = former.local_storage
           held_locals.unions.clear
-          writer_owner.local_storage = LocalStorage.new(held_locals.unions, Set(String).new, held_locals.nil_resets, held_locals.declared)
+          writer_owner.local_storage = LocalStorage.new(held_locals.unions, Set(String).new, held_locals.nil_resets, Hash(String, DeclaredLocal).new)
         end
         @block_owners[blk] = writer_owner
         enter_block_path(blk, target_def)

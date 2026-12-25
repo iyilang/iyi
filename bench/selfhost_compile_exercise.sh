@@ -7116,8 +7116,8 @@ mutate_compiler_source "a union looked up with free variables holds plain classe
 # What a macro reads of the type a free variable names: its metaclass and its type arguments.
 mutate_compiler_source "a free variable's type node reads no relatives" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-  '    MacroTypeLinks.add(owner, result.facts.as(MacroTypeFacts))' \
-  '    nil' \
+  '    facts = MacroTypeLinks.named(owner, result.facts.as(MacroTypeFacts))' \
+  '    facts = result.facts.as(MacroTypeFacts)' \
   -- check_port_fn macro_type_class_port
 mutate_compiler_source "a packed struct has space between its fields" \
   "$REPO/src/compiler/lower/typer.iyi" \
@@ -7146,8 +7146,8 @@ mutate_compiler_source "@[Extern(union: 5)] is a union" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_extern_union_refused.iyi" --prelude
 mutate_compiler_source "a free variable's type node has no type arguments" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-  '    if members = type_var_nodes(owner)' \
-  '    if members = (type_var_nodes(owner) if false)' \
+  'type_var_lookup = -> { type_var_nodes(owner) }' \
+  'type_var_lookup = -> { nil.as(Array(MacroMemberNode)?) }' \
   -- check_port_fn macro_type_class_port
 # A block's input types are virtual types.
 mutate_compiler_source "a block's input type is the plain class" \
@@ -8793,6 +8793,16 @@ mutate_compiler_source "a def a macro writes out again loses the block it never 
         res.block_arg = nil
         res.macro_yields = true' \
   -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "the size of a static array is a type to a macro" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '    return NumberLiteral.new(shape.name) if first == 45_u8 || (first >= 48_u8 && first <= 57_u8)' \
+  '    return NumberLiteral.new(shape.name) if first == 45_u8' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a named tuple holds no type parameter" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  '      members = [type.as(Type)]' \
+  '      members = [] of Type' \
+  -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "the name of a setter is cut by characters" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      sb << @name[0, @name.bytesize - 1]' \
@@ -8851,6 +8861,16 @@ mutate_compiler_source "a macro's parameters are locals of what follows it" \
   "$REPO/src/compiler/syntax/parser.iyi" \
   '    with_isolated_var_scope { parse_macro_def }' \
   '    parse_macro_def' \
+  -- check_port_fn typing_port macro_lookup
+mutate_compiler_source "the class of a generic's instance is a subclass of the generic's class to a macro" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    @parents[0].macro_ancestry' \
+  '    @parents' \
+  -- check_port_fn typing_port macro_lookup
+mutate_compiler_source "a class with subclasses answers a macro as the class itself" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  '      MacroTypeLinks.virtual(owner, facts)' \
+  '      nil' \
   -- check_port_fn typing_port macro_lookup
 mutate_compiler_source "a parameter's default stays as it was written" \
   "$REPO/src/compiler/syntax/transformer.iyi" \

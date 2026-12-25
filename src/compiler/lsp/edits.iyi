@@ -203,7 +203,7 @@ pub class Edits
   end
 
   def self.variable?(name : String) : Bool
-    return false if name.empty? || Completion::KEYWORDS.includes?(name) || !Lexer.ident_start?(name[0]) || name[0].upcase == name[0] && name[0].downcase != name[0]
+    return false if name.empty? || Completion::KEYWORDS.includes?(name) || !Lexer.ident_start?(name[0]) || WireText.capital?(name)
     name.chars.all? { |char| Lexer.ident_part?(char) }
   end
 

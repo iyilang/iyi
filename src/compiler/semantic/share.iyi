@@ -260,7 +260,9 @@ class MutationScanner < Visitor
       scope = @scope
       scope = scope.as(GenericInstanceType).generic_type if scope.is_a?(GenericInstanceType)
       if scope.is_a?(ModuleType)
-        if the_macro = scope.as(ModuleType).lookup_call_macro?(node)
+        # Hosted's walk asks by the name alone: the `raise` of `.or_panic` is the program's, and a macro of the type all the same.
+        asked = node.global ? Call.new(nil, node.name, node.args, nil, nil, node.named_args).at(node) : node
+        if the_macro = scope.as(ModuleType).lookup_call_macro?(asked)
           read_call(the_macro, node, scope.as(ModuleType))
           return false
         end

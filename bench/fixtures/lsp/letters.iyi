@@ -1,0 +1,28 @@
+module letters
+
+import geo/shape::{Square}
+
+# Çay, *demli*.
+class Çay
+  getter adı : String
+  property ölçü = 1
+
+  def initialize(@adı : String)
+  end
+
+  # Şu kadar demler.
+  def demle(süre : Int32, ısı : String) : String
+    "😀"; "#{süre}#{ısı}" + @adı
+  end
+end
+
+def ş_ekle(öğe : Int32, ğ : Int32) : Int32
+  "ı"; öğe + ğ
+end
+
+"😀ığ"; çay = Çay.new("ş"); "日本"; puts çay.demle(3, "ı"), çay.ölçü
+[1, 2].each { |öğe| "ğ"; puts ş_ekle(öğe, Square.new(öğe).side) }
+kısa = çay.adı.size > 1 ? "ü" : nil
+if kısa
+  puts kısa.size, çay.adı
+end

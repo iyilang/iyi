@@ -257,7 +257,10 @@ end
 pub def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
   return false unless low.analysed.type_of?(node).nil?
   return true if node.is_a?(Var) || low.analysed.leaf_call?(node)
-  untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
+  return true if untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
+  # A call that answers what its block does: `twice(2) { v }`.
+  block = node.is_a?(Compiler::Syntax::Ast::Call) ? node.block : nil
+  !block.nil? && reads_untyped_local?(low, block.body)
 end
 
 # What decides whether *node* has a type: the values it is made of, for the nodes a branch a type filter emptied leaves

@@ -377,8 +377,8 @@ pub class SpawnAnalysis
     end
   end
 
-  # Without *cells* a class variable of a Share type that a def the block calls writes is not asked about.
-  def self.analyse(visitor : MainVisitor, root : ASTNode, cells : CellProof? = nil) : SpawnAnalysis
+  # *cells* answers whether a class variable a def the block calls writes is raced on.
+  def self.analyse(visitor : MainVisitor, root : ASTNode, cells : CellProof) : SpawnAnalysis
     analysis = SpawnAnalysis.new
     share = SpawnProofs.new(visitor, root, cells)
     threads = false
@@ -1115,7 +1115,7 @@ pub class SpawnProofs
   # The module state the last reason given is about (SpawnVerdict#reached).
   property reached : Array(ReachedState)? = nil
 
-  def initialize(@visitor : MainVisitor, @root : ASTNode, cells : CellProof? = nil)
+  def initialize(@visitor : MainVisitor, @root : ASTNode, cells : CellProof)
     @share = ShareFacts.new(@visitor)
     @reach = ShareReach.new(@visitor, @root)
     @reach.cell_proof = cells

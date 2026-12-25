@@ -81,7 +81,8 @@
   `resolve?` is no longer nil for a generic of the program, `resolve` takes
   `T.class` and `T -> U`, an instance answers `type_vars` and `instance` as
   itself, and the `id` of `f(a: 1)` is `f`. A def a macro writes out again
-  keeps a block it never reads.
+  keeps a block it never reads, and one written in `{% verbatim do %}` has
+  no line breaks of its own around `{{ }}`.
 - **The self-hosted compiler finds the macro a call names.** `::name` took
   the enclosing type's macro, a type's body ran the top level's where the
   type has a method of that name, a macro that writes `i += 1` for a local

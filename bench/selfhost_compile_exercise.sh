@@ -3494,6 +3494,7 @@ refusal_parity "a method of NoReturn.class" bench/fixtures/compile_noreturn_clas
 refusal_parity "an initializer of another type, joined to the declared nilable" bench/fixtures/compile_ivar_union_refused.iyi --prelude=empty
 refusal_parity "a require that finds no file" bench/fixtures/compile_require_missing_refused.iyi --prelude=empty
 refusal_parity "an implicit cast of a value that is no literal matches several overloads" bench/fixtures/compile_ambiguous_value_refused.iyi --prelude=empty
+refusal_parity "a number the class's def and the file's take as different types" bench/fixtures/compile_ambiguous_scope_refused.iyi
 refusal_parity "include of a class" bench/fixtures/compile_include_class_refused.iyi --prelude=empty
 refusal_parity "include of an enum" bench/fixtures/compile_include_enum_refused.iyi --prelude=empty
 refusal_parity "a module that includes itself" bench/fixtures/compile_include_self_refused.iyi --prelude=empty
@@ -5478,7 +5479,7 @@ mutate_compiler_source "an alias is read with the imports of the file that asks 
 # A receiverless call the receiver's own defs do not take asks the imports next (two lookups: the arms and the pinned one).
 mutate_compiler_source "a receiverless call that the receiver's defs do not take is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        return around if around.error || !around.empty?' \
+  $'        return around if around.error || around.cover_all?\n        found = around unless around.empty?' \
   '' \
   -- check_port_fn scope_fallthrough_port
 mutate_compiler_source "a call with no receiver on a virtual self asks no imports" \
@@ -8147,6 +8148,16 @@ mutate_compiler_source "defs that take some of an argument's types keep a call f
   $'      return found if found.error || found.cover_all?\n      # Hosted call.cr' \
   $'      return found if found.error || !found.empty?\n      # Hosted call.cr' \
   -- check_port_fn typing_port partial_casts
+mutate_compiler_source "defs around the class that take some of an argument's types keep a call from casting its numbers" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return around if around.error || around.cover_all?' \
+  '        return around if around.error || !around.empty?' \
+  -- check_port_fn typing_port partial_casts
+mutate_compiler_source "a number the class's defs and the file's take as different types is cast for the file's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if error = arm_cast_ambiguity(own + outer, args, named_nodes)' \
+  '        if error = nil.as(String?)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_ambiguous_scope_refused.iyi" --prelude
 mutate_compiler_source "a call that splats a value is asked for an ambiguous cast" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    signature.splatted = @written_args.has_key?(call_node.object_id)' \

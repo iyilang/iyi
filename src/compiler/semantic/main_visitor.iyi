@@ -9689,7 +9689,8 @@ pub class MainVisitor < TypeNodeHost
       # called with three arguments), or not all of the arguments' types, so a receiverless call asks the lexical scopes, the
       # imports and the file's private defs next.
       if (beyond_class = call_node.obj.nil? && scope_fallback && !levels.empty? && walk != ArmWalk::Own) && (around = scope_matches(call_node, lookup_in, infer_class_vars, false))
-        return around if around.error || !around.empty?
+        return around if around.error || around.cover_all?
+        found = around unless around.empty?
       end
       return found if !converting && !found.empty?
     end
@@ -9706,6 +9707,12 @@ pub class MainVisitor < TypeNodeHost
     signature.autocast_nodes = nil
     signature.named_autocast_nodes = nil
     if beyond_class && widened.error.nil? && !widened.cover_all? && (around = scope_matches(call_node, lookup_in, infer_class_vars, true))
+      # A number the class's defs and the scope's take as different types is ambiguous: hosted records both.
+      if around.cover_all? && !signature.splatted && (own = widened.considered) && !own.empty? && (outer = around.considered)
+        if error = arm_cast_ambiguity(own + outer, args, named_nodes)
+          return Matches.new([] of Match, false, error)
+        end
+      end
       return around if around.cover_all?
     end
     # Defs that take some of the types an argument has, and none more with its numbers cast: what the lookup without found.

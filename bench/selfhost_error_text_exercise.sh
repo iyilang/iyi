@@ -239,6 +239,10 @@ prove_mutation "a macro's raise of an argument is told at the macro's call alone
   '          ErrorSites.macro_raised(receiver, said, true) if ErrorTelling.on?' \
   '          ErrorSites.macro_raised(receiver, said) if ErrorTelling.on?' \
   -- told_the_same macro_raise_node || status=1
+prove_mutation "a range's end that fails is told at the walk" "$REPO/src/compiler/macros/interpreter.iyi" \
+  'fail_at(call, failure.message, placed: false)' \
+  'fail_at(call, failure.message)' \
+  -- told_the_same range_end_refused || status=1
 prove_mutation "a macro method's error is told in the macro alone" "$REPO/src/compiler/macros/interpreter.iyi" \
   '          ErrorSites.at(read, message, MacroTextHint.new(node))' \
   '          ErrorSites.at(node, message, MacroTextHint.new(node))' \

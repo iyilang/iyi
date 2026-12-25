@@ -1509,6 +1509,19 @@ class DeriveMarker < Visitor
   end
 end
 
+# The paths of one name in a written type that are one of *names*.
+class NamedPathFinder < Visitor
+  getter found : Array(Path) = [] of Path
+
+  def initialize(@names : Array(String))
+  end
+
+  def visit(node : Path) : Bool
+    @found << node if !node.global && node.names.size == 1 && @names.includes?(node.names[0])
+    false
+  end
+end
+
 # The metadata recorded by the hosted DefWithMetadata at declaration time.
 class DeclarationYieldFinder < Visitor
   getter found : Bool = false
@@ -7022,6 +7035,7 @@ pub class SemanticProgram < NonGenericModuleType
   # subclass, where that class's type parameters are visible.
   def lookup_generic_superclass(node : Generic, base : Type, owner : ModuleType, entry : PendingGenericInclude? = nil) : Type
     if hook = @merge_hook
+      refuse_parent_parameter(node, base, owner)
       if plain_generic?(node, base)
         args = node.type_vars.map { |arg| remove_alias_if_simple(parent_argument_type?(arg, owner, node, entry) || lookup_type_node(arg, parent_argument_scope(arg, owner, node))) }
         return hook.instantiate_type(base, args)
@@ -7029,6 +7043,22 @@ pub class SemanticProgram < NonGenericModuleType
       return lookup_superclass_node(node, owner)
     end
     base
+  end
+
+  # An argument that names a type parameter of the parent itself (`class Box(U) < Cell(Array(T))` of a `Cell(T)`) names nothing:
+  # *owner* answers it through the parent, which hosted has not given it yet.
+  def refuse_parent_parameter(node : Generic, base : Type, owner : ModuleType) : Nil
+    params = base.is_a?(GenericClassType) ? base.type_vars : base.is_a?(GenericModuleType) ? base.type_vars : nil
+    return nil if params.nil?
+    if own = owner.generic_type_vars
+      params = params.reject { |name| own.includes?(name) }
+    end
+    finder = NamedPathFinder.new(params)
+    node.type_vars.each { |arg| arg.accept(finder) }
+    finder.found.each do |path|
+      refuse_constant(path, owner) if owner.lookup_type(path.names[0]).nil? && lookup_type_path?(path, owner.namespace || self).nil?
+    end
+    nil
   end
 
   # The scope an argument of a generic parent is looked up in, `Foo` of `class FooBox < Box(Foo)` or `include Mo(Foo)`:
@@ -7283,6 +7313,10 @@ pub class SemanticProgram < NonGenericModuleType
           if resolved = hook.resolve_node?(node, current_type)
             return resolved
           end
+        end
+        # Hosted lookup(Generic) raises for the arguments of a type that takes none whether or not the lookup is the raising one.
+        if message = not_generic_error?(node, current_type)
+          raise_at(node, message)
         end
       end
       base_type

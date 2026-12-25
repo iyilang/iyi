@@ -1,0 +1,7 @@
+class Cell(E)
+end
+
+class Pair(T) < Cell(E | T)
+end
+
+puts Pair(Int32).new

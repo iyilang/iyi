@@ -1,5 +1,5 @@
-# Twenty defs that do not type, beside `show`, which is typed before any Tile exists and again with Tile(Int32) made first:
-# the two typings one such def takes are what twenty take, and hosted's errors are all told
+# Twenty defs that do not type, the last after a call that is typed before any Tile exists, so the program is typed again
+# with Tile(Int32) made first: the two typings one such def takes are what twenty take, and hosted's errors are all told
 # (bench/selfhost_compile_exercise.sh).
 abstract class Shape
   abstract def area : Int32
@@ -101,7 +101,8 @@ def victim18(x : Int32) : Int32
   x.missing18
 end
 
-def victim19(x : Int32) : Int32
+def victim19(x : Int32, s : Shape) : Int32
+  side(s)
   x.missing19
 end
 

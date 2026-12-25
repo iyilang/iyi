@@ -51,6 +51,9 @@ port_compile() {
   "$COMPILE" "$2" -o "$1" --target "$PORT_TARGET" "${@:3}"
 }
 
+# Why a check failed, for the line that says so.
+set_why() { printf '%s\n' "$*" > "$WORK/why"; }
+
 # The message of the port's refusal in a build log: the tool's last line names the phase, and a refusal made before
 # the phases (rescue, ensure) is the hosted form's Error line.
 port_message() {
@@ -3691,7 +3694,6 @@ echo "== 6. Guarded mutation proofs"
 echo "  Build failures and crashes invalidate a proof; only observed semantic differences count."
 
 # A check writes its reason here; mutate_compiler_source prints it after the verdict.
-set_why() { printf '%s\n' "$*" > "$WORK/why"; }
 
 # Rebuilds the pure compiler from the sources as they are now.
 rebuild_mutated_compile() {
@@ -8294,6 +8296,31 @@ mutate_compiler_source "a typed splat before a named argument replaces itself" \
   $'      return false if i == splat && i < limit\n' \
   '' \
   -- check_port_fn typing_port defs_alike
+mutate_compiler_source "Union(A, B) of two classes under one is not that one's hierarchy" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        members = merged_classes(members)' \
+  '' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "Union(A, B) among type arguments takes the class they share" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    !ArgRestriction.written_union?(argument).nil? || ArgRestriction.reads_written_arguments?(argument)' \
+  '    ArgRestriction.reads_written_arguments?(argument)' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a generic with a _ in it is an instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' && !writes_free?(generic, first_vars) && !writes_underscore?(generic)' \
+  ' && !writes_free?(generic, first_vars)' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a named tuple with a _ in it names a type" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    (named = node.named_args) ? named.any? { |entry| writes_underscore?(entry.value) } : false' \
+  '    false' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "self in a field of a generic class is the bare generic" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    hook.resolve_node?(node, current_type) || current_type' \
+  '    current_type' \
+  -- check_port_fn typing_port widened_fields
 mutate_compiler_source "a free variable restricts a union it is in" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' && free_flag(member.as(Path), vars) != true' \

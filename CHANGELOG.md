@@ -3114,6 +3114,11 @@
   self-hosted compiler reused the register that holds that address before
   the call, and the program crashed or wrote elsewhere.
 
+- **A packed C struct has room for all of its last field.** Where that
+  field is a struct that ends in padding, the self-hosted compiler left the
+  padding out, so a C function read an array of such structs, and the
+  arguments after one on the stack, at other places than they were written.
+
 - **A C function of more than eight arguments gets them on arm64 macOS.**
   The self-hosted compiler wrote each one past the registers eight bytes
   from the last; Apple's convention gives an `Int32` four and a `Bool` one,

@@ -2978,7 +2978,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped c_struct_values "$REPO/bench/fixtures/compile_c_struct_values" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_c_struct_values.txt" | tr '\n' ' ')" = '13 -6 3 4 2.5 7 1.25 3.5 2.5 1.5 1.0 2.0 4.0 4.0 3.0 321 20 300 1 44 7 9 41 4 1065353216 3 43.25 4 13 4 -6934995002749 -6934995002749 1241 4 0 ' ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_c_struct_values.txt" | tr '\n' ' ')" = '13 -6 3 4 2.5 7 1.25 3.5 2.5 1.5 1.0 2.0 4.0 4.0 3.0 321 20 300 1 44 7 9 41 4 1065353216 3 43.25 4 13 4 -6934995002749 -6934995002749 1241 4 0 60 ' ] \
    && c_struct_values_port; then
   echo "  compile_c_struct_values: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_struct_values.txt" | tr '\n' ' '))"
 else
@@ -7064,6 +7064,11 @@ mutate_compiler_source "a C struct goes to a call as the variable it was read fr
   "$REPO/src/compiler/lower/c_call.iyi" \
   $'  if value.type.pointer?\n    copy_value(low, room, value, type, true)' \
   $'  if value.type.pointer?\n    return value' \
+  -- check_port_fn c_struct_values_port
+mutate_compiler_source "a packed C struct ends before the padding of its last field" \
+  "$REPO/src/compiler/ir/layout.iyi" \
+  '      size = off + (t.packed_struct? ? alloc_size(f) : store_size(f)) # packed-keeps-field-padding' \
+  '      size = off + store_size(f)' \
   -- check_port_fn c_struct_values_port
 mutate_compiler_source "an addition to an atomic float answers what it wrote" \
   "$REPO/src/compiler/lower/primitives.iyi" \

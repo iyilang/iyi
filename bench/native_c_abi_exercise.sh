@@ -92,6 +92,8 @@ if [ -z "$TRIPLE" ]; then
   host_limited 'native_c_abi: the programs run on Linux x86_64, macOS arm64 and Windows x86_64'
 else
   programs "$TOOL" "$DRIVER" 1 30 || fail 'a program and its C half disagree'
+  # A packed struct whose last field is a padded one, on the stack.
+  programs "$TOOL" "$DRIVER" 65 65 || fail 'a program with a packed struct on the stack and its C half disagree'
 fi
 
 echo '== 4. broken copies'
@@ -153,6 +155,12 @@ if [ -n "$TRIPLE" ]; then
     ' && !(aux.is_a?(CallAux) && aux.as(CallAux).fn_type != callee.as(Function).fn_type) # other-type-own-convention' \
     '' \
     back_end_differs 1 10 release
+  if [ "$HOST_ID" = linux-x86_64 ]; then
+    broken 'a packed struct ends before the padding of its last field' ir/layout.iyi \
+      '(t.packed_struct? ? alloc_size(f) : store_size(f)) # packed-keeps-field-padding' \
+      'store_size(f)' \
+      back_end_differs 65 65 default
+  fi
   if [ "$HOST_ARCH" = arm64 ]; then
     broken 'every argument on the stack takes eight bytes on darwin' native/lower.iyi \
       '    own = desc.darwin && !variadic # apple-packs-named-arguments' \

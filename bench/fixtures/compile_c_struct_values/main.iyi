@@ -7,6 +7,17 @@ import std/int
 import std/static_array
 
 lib LibValues
+  struct Padded
+    long : Float64
+    short : Int32
+  end
+
+  @[Packed]
+  struct Tight
+    head : Int32
+    tail : Padded
+  end
+
   struct Point
     x : Int32
     y : Int32
@@ -202,3 +213,6 @@ def moved(at : Pointer(LibValues::Point)) : Int32
 end
 
 puts values_point(p, moved(pointerof(p))).x, p.x
+
+# The padding of a packed struct's last field is part of it.
+puts sizeof(StaticArray(LibValues::Tight, 3))

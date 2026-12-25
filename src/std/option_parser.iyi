@@ -75,7 +75,7 @@ module std/option_parser
 # ```
 pub class OptionParser
   # What a flag does with the argument after it: `--name VALUE` needs one,
-  # `--color [WHEN]` takes one unless it is missing or is a flag itself,
+  # `--color [WHEN]` takes one unless it is missing or written as a flag,
   # and `--verbose` takes none.
   enum Value
     None
@@ -262,9 +262,9 @@ pub class OptionParser
   # * `-n NAME`, `-nNAME`, `--name NAME` or `--name=NAME`: a flag that needs a
   #   value, which *block* gets;
   # * `--color [WHEN]`, `-c [WHEN]` or `-c[WHEN]`: a flag whose value may be
-  #   left out; it takes the next argument unless that is missing or is a
-  #   flag registered here (spelled exactly), and *block* gets `""` without
-  #   one;
+  #   left out; it takes the next argument unless that is missing or is
+  #   written as a flag (it starts with `-` and is more than that), and
+  #   *block* gets `""` without one;
   # * `deploy`, no dash: a command, run when it is the first operand.
   #
   # A short flag is one character, which may be more than one byte (`-é`).
@@ -356,10 +356,11 @@ pub class OptionParser
     text.bytesize >= 3 && text.starts_with?("[") && text.ends_with?("]")
   end
 
-  # Whether *arg* is a flag this parser knows, which an optional value
-  # never takes as its own, as the other library leaves it to run.
-  private def known?(arg : String) : Bool
-    @long.has_key?(arg) || @short.has_key?(arg)
+  # Whether *arg* is written as a flag (`-x`, `-qx`, `--name=x`) or is `--`,
+  # which an optional value never takes as its own: known or not, it is for
+  # the next step of `parse` to read. A lone `-` is an operand, so a value.
+  private def flag_like?(arg : String) : Bool
+    arg.starts_with?("-") && arg.bytesize >= 2
   end
 
   # Where the character starting at byte *at* ends: a short flag is `-`
@@ -452,7 +453,7 @@ pub class OptionParser
             invalid(a, "unknown flag: #{a}")
           elsif spec[0].none?
             spec[1].call("")
-          elsif i + 1 < n && (spec[0].required? || !known?(args[i + 1]))
+          elsif i + 1 < n && (spec[0].required? || !flag_like?(args[i + 1]))
             i = i + 1
             spec[1].call(args[i])
           elsif spec[0].required?
@@ -470,7 +471,7 @@ pub class OptionParser
         elsif !spec[0].none?
           if a.bytesize > at
             spec[1].call(a[at, a.bytesize - at])
-          elsif i + 1 < n && (spec[0].required? || !known?(args[i + 1]))
+          elsif i + 1 < n && (spec[0].required? || !flag_like?(args[i + 1]))
             i = i + 1
             spec[1].call(args[i])
           elsif spec[0].required?

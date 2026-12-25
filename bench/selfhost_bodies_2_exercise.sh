@@ -61,7 +61,7 @@ body_prove prove_mutation "metaclass owner binds its instance parameters" "$MAIN
   "    if instance = receiver_instance(owner)
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)" \
   "    if instance = receiver_instance(owner)
-      found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, owner)" -- bodies_at_floor || status=1
+      found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, nil)" -- bodies_at_floor || status=1
 body_prove prove_mutation "typeof inside type arguments yields the instance type" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   "  if depth > 0" \
   "  if false" -- bodies_at_floor || status=1

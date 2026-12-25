@@ -225,7 +225,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       return nil
     end
     elem_type = elem_t.as(Type)
-    unless lookup.type_arg_stored?(visitor.current_type, elem_node, elem_type)
+    unless lookup.can_be_stored?(elem_type)
       visitor.refuse(elem_node, "can't use #{lookup.shown(elem_type)} as generic type argument yet, use a more specific type")
       return nil
     end
@@ -281,7 +281,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
         return nil
       end
       arg_type = t.as(Type)
-      unless lookup.type_arg_stored?(visitor.current_type, arg, arg_type)
+      unless lookup.can_be_stored?(arg_type)
         visitor.refuse(arg, "can't use #{lookup.shown(arg_type)} as generic type argument yet, use a more specific type")
         return nil
       end
@@ -339,7 +339,7 @@ def named_tuple_of_typed_args(visitor : TypeNodeHost, lookup : TypeLookup, node 
         return nil
       end
       arg_type = t.as(Type)
-      unless lookup.type_arg_stored?(visitor.current_type, named[i].value, arg_type)
+      unless lookup.can_be_stored?(arg_type)
         visitor.refuse(arg, "can't use #{lookup.shown(arg_type)} as generic type argument yet, use a more specific type")
         return nil
       end

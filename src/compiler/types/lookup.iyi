@@ -466,18 +466,6 @@ pub class TypeLookup
     TypeQueries.virtual_type(scope)
   end
 
-  # `can_be_stored?` for the type a type argument's node names. Hosted stores `alias A = Class.class` as a type
-  # argument although it refuses `Class` and `Class.class` written out: the alias's type is not the class type itself.
-  def type_arg_stored?(scope : ModuleType, node : ASTNode, type : Type) : Bool
-    if type.is_a?(MetaclassType) && node.is_a?(Path)
-      found = find_path(instance_scope(scope), node.as(Path), false)
-      if found && found.as(Type).is_a?(AliasType) && found.as(Type).as(AliasType).value.is_a?(Metaclass)
-        return true
-      end
-    end
-    can_be_stored?(type)
-  end
-
   # Whether a type may be written in a union or a type argument (hosted
   # `Type#can_be_stored?`): an unbound generic may not, nor the abstract roots the program marks
   # (program.cr 1492-1571: Object, Reference, Value, Number, Int, Float, Struct, Enum and Class).

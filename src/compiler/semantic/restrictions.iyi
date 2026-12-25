@@ -697,8 +697,7 @@ pub class ArgRestriction
       return RestrictResult.matched(TypeMerge.merge_all(ts.program, matched))
     end
     return RestrictResult.no_match unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
-    # `Class` is the metaclass of Object (hosted Program#class_type).
-    instance = TypeQueries.class_itself?(arg_type) ? ts.program.types["Object"] : TypeQueries.instance_type(arg_type)
+    instance = TypeQueries.instance_type(arg_type)
     inner = ArgRestriction.restrict_argument(ts, scope, node.name, instance, owner, free, bound, self_type)
     return inner if inner.error
     restricted = inner.type
@@ -1443,10 +1442,7 @@ pub class FreeBindings
       next if parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
       return true if FreeBindings.bind_generic(node, parent, free, bound, ts, seen, scope)
     end
-    return false if type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(type)
-    includers = [] of Type
-    TypeIntersect.add_including_types(type, includers)
-    includers.any? { |includer| FreeBindings.bind_generic(node, includer, free, bound, ts, seen, scope) }
+    false
   end
 
   # Whether the generic *node* writes names *generic*: its full name, or a suffix of it after `::`.

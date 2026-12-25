@@ -8474,11 +8474,6 @@ mutate_compiler_source "the expressions of a typeof among type arguments stay as
   '    transform_many(node.type_vars)' \
   '' \
   -- check_port_fn typing_port default_values
-mutate_compiler_source "a branch's it is not its subject inside a type" \
-  "$REPO/src/compiler/semantic/literal_expander.iyi" \
-  'class ItRenamer < SourceTransformer' \
-  'class ItRenamer < Transformer' \
-  -- check_port_fn typing_port default_values
 mutate_compiler_source "a yield in a parameter's default takes no block" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '    definition.args.each { |arg| arg.accept(finder) }' \

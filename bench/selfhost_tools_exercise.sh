@@ -5,7 +5,12 @@
 # flag of `iyi help`, with right and wrong uses, in a project and outside one, with standard input, the IYI_* variables
 # and package requirements from a local mirror (bench/lib/selfhost_tools_cases.py), runs under both in a fresh copy of one
 # fixture tree, and must print the same on both streams, end with the same status and leave the same files. What is not the
-# same yet is a line of bench/selfhost_tools.floor, which only shrinks.
+# same is a line of bench/selfhost_tools.floor, which only shrinks: the port leaves it to iyi-hosted beside it, or does it
+# another way. With a hosted compiler there, each line it leaves is the same too.
+#
+# What the hand-over itself does (a missing file, another version, the arguments, the status, a signal) is asked with a stand-in
+# (bench/lib/selfhost_handover.py), and `test --cached`, whose receipts are the port's own, with a test for each thing a run can
+# be told (bench/lib/selfhost_receipts.py): a pass that is answered must be one a run would give.
 #
 # Module downloads run under both too (bench/lib/selfhost_mod_cases.py): a proxy that serves what no honest one does, sums
 # that do not match and the patterns that keep a private module from the proxy. All of them are the same.
@@ -61,7 +66,19 @@ echo "== 2. Every command line under both compilers"
 compare --port "$WORK/instP" --floor "$REPO/bench/selfhost_tools.floor" || status=1
 
 echo
-echo "== 3. Module downloads under both compilers"
+echo "== 3. What is left to iyi-hosted, with one beside the port"
+install_iyi "$WORK/instB" "$WORK/stage1" && cp "$REPO/.build/iyi" "$WORK/instB/bin/iyi-hosted" || exit 1
+compare --port "$WORK/instB" --floor "$REPO/bench/selfhost_tools.floor" --handed || status=1
+handover() { "$PY" "$REPO/bench/lib/selfhost_handover.py" --work "$WORK" "$@"; }
+handover --port "$WORK/instP" || status=1
+
+echo
+echo "== 4. Receipts of tests that passed"
+receipts() { "$PY" "$REPO/bench/lib/selfhost_receipts.py" --work "$WORK" "$@"; }
+receipts --port "$WORK/instP" || status=1
+
+echo
+echo "== 5. Module downloads under both compilers"
 downloads() {
   mkdir -p "$WORK/downloads"
   "$PY" "$REPO/bench/lib/selfhost_mod_cases.py" --hosted "$WORK/instH/bin/iyi" --work "$WORK/downloads" "$@"
@@ -69,7 +86,7 @@ downloads() {
 downloads --port "$WORK/instP/bin/iyi" || status=1
 
 echo
-echo "== 4. Mutation proofs"
+echo "== 6. Mutation proofs"
 # asks NAME...: the cases of those names under a stage one built from the source as it stands; 1 when one differs.
 asks() {
   local names=() one
@@ -80,14 +97,27 @@ asks() {
   fi
   install_iyi "$WORK/instM" "$WORK/mutant" || return 2
   for one in "$@"; do names+=(--only "$one"); done
-  if [ "${ASKED:-lines}" = downloads ]; then
-    downloads --port "$WORK/instM/bin/iyi" "${names[@]}"
-  else
-    compare --port "$WORK/instM" "${names[@]}"
-  fi
+  case "${ASKED:-lines}" in
+    downloads) downloads --port "$WORK/instM/bin/iyi" "${names[@]}" ;;
+    handover) handover --port "$WORK/instM" "${names[@]}" ;;
+    receipts) receipts --port "$WORK/instM" "${names[@]}" ;;
+    *) compare --port "$WORK/instM" "${names[@]}" ;;
+  esac
 }
 # asks_downloads NAME...: as asks, of the module downloads.
 asks_downloads() { ASKED=downloads asks "$@"; }
+asks_handover() { ASKED=handover asks "$@"; }
+asks_receipts() { ASKED=receipts asks "$@"; }
+# asks_each NAME...: as asks_receipts, and 1 only when every one of them fails: a mutation that breaks many is to be caught by each.
+asks_each() {
+  local said code
+  said="$(asks_receipts "$@")"; code=$?
+  printf '%s\n' "$said"
+  [ "$code" -eq 1 ] || return "$code"
+  [ "$(printf '%s\n' "$said" | grep -c '^  FAILED: ')" -eq "$#" ] && return 1
+  echo "  NOT EACH: one of the $# was not caught"
+  return 0
+}
 COMMAND="$REPO/src/compiler/command"
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -286,6 +316,81 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "two expansions of a macro count as one place" "$REPO/src/compiler/semantic/deprecations.iyi" \
   '"#{place}:#{place.text_index}"' '"#{place}"' \
   -- asks "each expansion of a macro is told" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "another version is not named" "$COMMAND/hosted.iyi" \
+  'said != "iyi #{version}"' 'said.empty?' \
+  -- asks_handover "another version" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "what stands for iyi-hosted is not asked" "$COMMAND/hosted.iyi" \
+  '    found = File.file?(path) ? unfit(path, version) : nil' '    found = nil' \
+  -- asks_handover "another version" "one that fails" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "the port gives a line to itself" "$COMMAND/front.iyi" \
+  'if Program.env("IYI_HOSTED_ASKED")' 'if false' \
+  -- asks_handover "the port under that name" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "standard input is read before a line is handed over" "$COMMAND/execute.iyi" \
+  $'    if reason = unsupported(opts)\n      return refuse(reason, opts.specified_output ? opts.output_filename : nil)\n    end\n    read_stdin(opts)\n    if opts.specified_output' $'    read_stdin(opts)\n    if reason = unsupported(opts)\n      return refuse(reason, opts.specified_output ? opts.output_filename : nil)\n    end\n    if opts.specified_output' \
+  -- asks_handover "handed: run --stdin-filename s.cr" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "no class of effect counts" "$REPO/src/compiler/lower/run_effects.iyi" \
+  'HELD = ["cwd",' 'HELD = ["clock", "timer", "entropy", "file_read", "file_stat", "file_write", "dir_list", "network", "process", "signal", "host", "runtime_timing", "cwd",' \
+  -- asks_each "clock" "timer" "entropy" "file_read" "file_stat" "file_write" "dir_list" "network" "process" "signal" "host" "runtime_timing" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "code that is not iyi's does not count" "$REPO/src/compiler/lower/run_effects.iyi" \
+  '    tell(low, what, node) if @@asked' '    nil' \
+  -- asks_each "a C function" "an instruction" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an address does not count" "$REPO/src/compiler/lower/run_effects.iyi" \
+  'primitive == "object_id") && !runtime?' 'primitive == "object_id") && false && !runtime?' \
+  -- asks_receipts "an address" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a hash's seed does not count" "$REPO/src/compiler/lower/run_effects.iyi" \
+  '(placing ? nil : @@hashes[id]?)' 'nil' \
+  -- asks_receipts "a hash of a table" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a call in a proc does not count" "$REPO/src/compiler/lower/proc.iyi" \
+  '  RunEffects.made(low, node.def)' '  nil' \
+  -- asks_receipts "through a proc" "in a named case" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a dispatched call does not count" "$REPO/src/compiler/lower/call.iyi" \
+  '    RunEffects.call(low, node, arm.definition, ret, primitive_name(arm.definition.body))' '    nil' \
+  -- asks_receipts "through a dispatch" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a table's key is not asked what its hash does" "$REPO/src/compiler/lower/run_effects.iyi" \
+  'if effect = walk(table, true, seen)' 'if effect = nil' \
+  -- asks_receipts "in a key's hash" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "the environment is no part of a receipt" "$COMMAND/receipts.iyi" \
+  'BuildInputs.environment}' '""}' \
+  -- asks_receipts "the environment is another" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a receipt holds whatever its files say" "$COMMAND/receipts.iyi" \
+  ' unless now == was' ' if now.empty?' \
+  -- asks_each "the test is edited" "an import is edited" "a file a macro read is edited" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a program a macro ran does not count" "$COMMAND/receipts.iyi" \
+  $'    reason = effect ||' $'    read = read || \"\"\n    reason = effect ||' \
+  -- asks_receipts "a program a macro ran" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a test that fails keeps its receipt" "$COMMAND/test_runner.iyi" \
+  'receipts.keep(file, record) : receipts.drop(file)' 'receipts.keep(file, record) : nil' \
+  -- asks_receipts "a pass is forgotten when the test fails" || status=1
 
 echo "  $MUTATIONS_RUN mutations tried"
 echo

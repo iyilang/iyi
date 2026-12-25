@@ -4440,6 +4440,8 @@ pub class Def < ASTNode
   # `@[NoPreempt]` (hosted Program#no_preempt_annotation, read by `iyi_preemptible?` and the inlining of a block call):
   # no loop of this def gives its worker up.
   property no_preempt : Bool = false
+  # The kind `@[Effect(:kind)]` names: what a call of the def reads or does outside the program (lower/run_effects).
+  property effect : String? = nil
   # Declared by an artifact that does not hold its body (hosted `Def#iyi_from_artifact?`): a call is typed by what it
   # declares, and no build that generates code has one. A clone keeps it.
   property header_only : Bool = false
@@ -4553,6 +4555,7 @@ pub class Def < ASTNode
     d.share_elements = @share_elements
     d.raises = @raises
     d.no_preempt = @no_preempt
+    d.effect = @effect
     d.header_only = @header_only
     d.from_derive = @from_derive
     # Hosted syntax Def#clone_without_location does not copy previous or next.

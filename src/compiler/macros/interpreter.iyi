@@ -1119,12 +1119,10 @@ pub class MacroInterpreter
         fail_at(node.args[0], "expected argument to '#{name}' to be a StringLiteral, SymbolLiteral or MacroId, not #{MacroMethods.node_class_name(path_node)}")
         return Nop.new
       end
-      # File existence and read failures depend on permissions and the precise
-      # result of the operation, so they are not reusable observations here.
-      BuildInputs.cannot
       path = MacroStrings.macro_id(path_node)
       resolved = confined_path(node, name, path, true)
       return Nop.new if resolved.empty?
+      # Its bytes, or that nothing is there; a build that met a file it could not read keeps no record.
       BuildInputs.observe(resolved)
       if name == "file_exists?"
         return BoolLiteral.new(File.exists?(resolved))
@@ -1252,7 +1250,6 @@ pub class MacroInterpreter
     end
 
     if name == "run"
-      BuildInputs.cannot
       return run_program(node)
     end
 
@@ -1296,6 +1293,7 @@ pub class MacroInterpreter
       i = i + 1
     end
     ran = runner.run(path, run_args)
+    runner.observe(path, ran)
     if ran.is_a?(MacroRunProblem)
       fail_at(node, ran.as(MacroRunProblem).message)
       return Nop.new

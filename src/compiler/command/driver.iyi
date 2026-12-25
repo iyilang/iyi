@@ -1608,10 +1608,8 @@ pub class CommandDriver
       else
         paths << option
       end
-      # What reads or writes a receipt, a test's stored verdict, is not in this compiler. `--fresh`, which reads none, is
-      # what every run here is.
-      if option.in?("--cached", "--explain", "--import-index", "--export-index",
-           "--list-imports", "--clear-imports")
+      # Receipts of another machine's runs are not in this compiler.
+      if option.in?("--import-index", "--export-index", "--list-imports", "--clear-imports")
         @test_unsupported << option
       end
     end

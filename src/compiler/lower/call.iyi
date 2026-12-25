@@ -72,6 +72,7 @@ import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, Gene
 import compiler/lower/instance_var::{codegen_pointerof_instance_var, instance_var_pointer, self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, If, NamedArgument, NamedTupleLiteral, Not, StringInterpolation, TupleLiteral}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
+import compiler/lower/run_effects::{RunEffects}
 import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
@@ -380,6 +381,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   # Proc#call's splat is the primitive's argument list, validated against the
   # Proc type by codegen_primitive_proc_call. Other unexpanded calls still refuse.
   primitive = primitive_name(def_node.body)
+  RunEffects.call(low, node, def_node, ret, primitive)
   if node.obj.nil? && node.super? && !primitive.nil?
     pending_visit_node("super to the primitive #{primitive} (hosted call.cr: codegen_primitive with the scope as owner)")
   end
@@ -898,6 +900,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         checked_dispatch_receiver(low, node, arm.receiver, arm.definition)
       end
     end
+    RunEffects.call(low, node, arm.definition, ret, primitive_name(arm.definition.body))
     if arm.definition.abstract
       pending_visit_node("a dispatched abstract def #{arm.definition.name} on #{arm.receiver.full_name}")
     end
@@ -1556,6 +1559,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
     raise "BUG: block passed to #{def_node.name} at #{place} has no recorded writer variables"
   end
   block_ctx = LowerContext.new(caller.fun, caller.fun_type, caller.type, block_vars)
+  block_ctx.definition = caller.definition
   block_ctx.top_level = caller.top_level
   block_ctx.inherit_preempt(caller)
   if owner = low.analysed.block_owners[block]?
@@ -1598,6 +1602,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   # block's own code keeps the caller's answer through its context.
   frame.inherit_preempt(caller)
   frame.iyi_preempt = false if def_node.no_preempt
+  frame.definition = def_node
   frame.block_context = block_ctx
   frame.return_target = node
   frame.var_unions = low.analysed.def_var_unions[def_node]?
@@ -2018,6 +2023,7 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
   fun_opt = target.lib_fun
   raise "BUG: the lib call record of #{node.name} has no fun (hosted call.cr: codegen_extern_call)" if fun_opt.nil?
   lib_fun = fun_opt.as(LibFun)
+  RunEffects.foreign(low, node, "C's #{lib_fun.real_name}") unless lib_fun.real_name.starts_with?("llvm.")
   params = [] of IrType
   values = [] of Value
   wants = low.needs_value
@@ -2169,6 +2175,7 @@ end
 # call typing checked it with.
 pub def codegen_lib_fun_pointer(low : Lowerer, call : Compiler::Syntax::Ast::Call, proc_type : Type) : Nil
   lib_fun = low.analysed.lib_call_target(call).as(LibCallTarget).lib_fun.as(LibFun)
+  RunEffects.foreign(low, call, "C's #{lib_fun.real_name}")
   params = [] of IrType
   lib_fun.arg_types.each do |type|
     check_lib_aggregate(type, "argument")

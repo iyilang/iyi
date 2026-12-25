@@ -1,0 +1,157 @@
+# What a run of a program can be told by something the record of its build does not hold: the clock, a file, the network.
+# `iyi test --cached` asks before it answers with an earlier pass.
+#
+# Every call that is lowered is one the program can make, through a proc or a dispatch too. The runtime makes calls of its own,
+# which read the clock in every program, so what counts is what the program's code reaches: the calls are kept as they are
+# lowered, by the def they are written in, and walked from the program's own code. `@[Effect]` on a def of the runtime
+# library says what the def does, and the walk goes no further there.
+
+module compiler/lower/run_effects
+
+import compiler/lower/context::{Lowerer}
+import compiler/semantic/top_level::{NilType, NoReturnType, Type}
+import compiler/syntax/ast::{ASTNode, Def}
+
+pub class RunEffects
+  # What gives every run the same answer: the working directory and the environment are part of a test's receipt, a test's
+  # standard input is empty, and what a program prints or ends with is its own. A kind that is in neither list is an effect.
+  HELD = ["cwd", "env_all", "env_get", "exit", "stdio"]
+  # The runtime's own work. What it hands a program can differ from run to run.
+  INTERNAL = ["collector", "console", "memory", "observation_channel", "panic_backtrace", "primitive", "scheduler", "self_image", "temp_name", "threads"]
+
+  # The program's own code, and what initialises a constant or a class variable, whoever reads it.
+  PROGRAM = 0_u64
+
+  @@asked : Bool = false
+  # The defs each def's code calls, and the first effect in it, by the def's object id.
+  @@calls : Hash(UInt64, Array(UInt64)) = Hash(UInt64, Array(UInt64)).new
+  @@effects : Hash(UInt64, String) = Hash(UInt64, String).new
+  # The defs of the library that ask a String for its hash, whose seed is another in every run, and the ones that use it only
+  # to find a key's place in a table: a table hands its keys on in the order they were added.
+  @@hashes : Hash(UInt64, String) = Hash(UInt64, String).new
+  @@tables : Set(UInt64) = Set(UInt64).new
+
+  # Looks at what is lowered from now on.
+  def self.ask : Nil
+    @@asked = true
+    @@calls = Hash(UInt64, Array(UInt64)).new
+    @@effects = Hash(UInt64, String).new
+    @@hashes = Hash(UInt64, String).new
+    @@tables = Set(UInt64).new
+  end
+
+  # An effect the program reaches and its place, or nil.
+  def self.found : String?
+    walk(PROGRAM, false, Set(UInt64).new) || begin
+      seen = Set(UInt64).new
+      @@tables.each do |table|
+        if effect = walk(table, true, seen)
+          return effect
+        end
+      end
+      nil
+    end
+  end
+
+  # The first effect met from the def *from* on. Below a table (*placing*) a hash finds a place and nothing else.
+  private def self.walk(from : UInt64, placing : Bool, seen : Set(UInt64)) : String?
+    waiting = [from]
+    while id = waiting.pop?
+      next if seen.includes?(id)
+      seen.add(id)
+      if effect = @@effects[id]? || (placing ? nil : @@hashes[id]?)
+        return effect
+      end
+      if called = @@calls[id]?
+        waiting.concat(placing ? called : called.reject { |one| @@tables.includes?(one) })
+      end
+    end
+    nil
+  end
+
+  # A call of *target* at *node*, whose value is a *ret*. *primitive* is the operation a def without a body stands for.
+  def self.call(low : Lowerer, node : ASTNode, target : Def, ret : Type, primitive : String?) : Nil
+    return unless @@asked
+    kind = target.effect
+    if kind.nil?
+      if primitive.nil?
+        made(low, target)
+      elsif (primitive == "pointer_new" || primitive == "pointer_address" || primitive == "object_id") && !runtime?(low, node)
+        tell(low, "an address as a number", node)
+      end
+    elsif INTERNAL.includes?(kind)
+      tell(low, "the runtime's #{target.name}", node) unless ret.is_a?(NilType) || ret.is_a?(NoReturnType) || runtime?(low, node)
+    elsif target.name == "hash" && runtime?(low, node)
+      note(@@hashes, low, kind, node)
+    elsif !HELD.includes?(kind) && !console?(low, target)
+      tell(low, kind, node)
+    end
+  end
+
+  # On Windows a stream asks its handle whether it is the console before it is written or read. A test's are a pipe and the
+  # null device, and it opens no other without an effect of its own.
+  private def self.console?(low : Lowerer, target : Def) : Bool
+    (target.name == "windows_console_mode?" || target.name == "read_into") && library?(low, target, "iyi/")
+  end
+
+  # The def being lowered calls *target*, or makes a proc of it.
+  def self.made(low : Lowerer, target : Def) : Nil
+    return unless @@asked
+    # What runs a named case is a task of its own and writes the runner's report. The case itself is a proc the program made.
+    return if (target.name == "test" || target.name == "assert_panics") && library?(low, target, "iyi/testing.iyi") # harness
+    @@tables.add(target.object_id) if target.name == "slot_for" && library?(low, target, "iyi/hash.iyi")
+    caller = here(low)
+    if called = @@calls[caller]?
+      called << target.object_id
+    else
+      @@calls[caller] = [target.object_id]
+    end
+    nil
+  end
+
+  # Code that is not iyi's: *what* is a C function, a C variable or an instruction.
+  def self.foreign(low : Lowerer, node : ASTNode, what : String) : Nil
+    tell(low, what, node) if @@asked
+  end
+
+  private def self.here(low : Lowerer) : UInt64
+    definition = low.current_context.definition
+    definition ? definition.object_id : PROGRAM
+  end
+
+  private def self.tell(low : Lowerer, what : String, node : ASTNode) : Nil
+    note(@@effects, low, what, node)
+  end
+
+  private def self.note(told : Hash(UInt64, String), low : Lowerer, what : String, node : ASTNode) : Nil
+    caller = here(low)
+    return if told.has_key?(caller)
+    location = node.location
+    told[caller] = location ? "#{what} at #{shown(low, node, location.filename)}:#{location.magic_line}" : what
+    nil
+  end
+
+  # *file*, of a node of the runtime library from its directory on.
+  private def self.shown(low : Lowerer, node : ASTNode, file : String) : String
+    prelude = low.analysed.program.iyi_prelude_dir
+    at = prelude && runtime?(low, node) ? prelude.rindex('/') : nil
+    at ? file[at + 1, file.size] : file
+  end
+
+  # Whether *node* is written in the runtime library.
+  private def self.runtime?(low : Lowerer, node : ASTNode) : Bool
+    library?(low, node, "iyi/") || library?(low, node, "std/")
+  end
+
+  # Whether *node* is written in a file whose path starts with *name* below the directory that holds the prelude's. A place
+  # that is not known, or that a pragma names, is taken for the program's.
+  private def self.library?(low : Lowerer, node : ASTNode, name : String) : Bool
+    location = node.location
+    prelude = low.analysed.program.iyi_prelude_dir
+    return false if location.nil? || location.pragma_file || prelude.nil?
+    at = prelude.rindex('/')
+    return false if at.nil?
+    file = location.filename
+    file.starts_with?(prelude[0, at + 1]) && file[at + 1, name.size] == name
+  end
+end

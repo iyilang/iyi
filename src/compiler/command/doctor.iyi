@@ -4,6 +4,7 @@ module compiler/command/doctor
 
 import compiler/command/analysis::{Analysis}
 import compiler/command/driver::{CommandDriver}
+import compiler/foundation/working_dir::{HostNames}
 import compiler/mod/cache::{ModCache}
 import std/dir::{Dir}
 import std/file::{File}
@@ -16,7 +17,7 @@ pub class DoctorCommand
     preludes = Analysis.search_path(config_path).entries.map { |entry| File.join(entry, "iyi", "prelude.iyi") }
     prelude = preludes.find { |path| File.file?(path) }
     return fail("cannot find iyi/prelude.iyi. Check IYI_PATH.") if prelude.nil?
-    STDOUT.puts "Prelude: #{prelude}"
+    STDOUT.puts "Prelude: #{HostNames.native(prelude)}"
     STDOUT.puts "Cache: #{ModCache.dir}"
     compiler = Process.executable
     return fail("cannot locate compiler") if compiler.nil?

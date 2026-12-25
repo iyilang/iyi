@@ -11,7 +11,7 @@ import compiler/command/mod_commands::{ModCommands}
 import compiler/command/surface::{ModuleSurface}
 import compiler/command/surface_build::{PackageSurface, SurfaceBuild}
 import compiler/foundation/location::{Location}
-import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
+import compiler/foundation/working_dir::{HostNames, hosted_current_dir, relative_to}
 import compiler/loader::{IyiPath, Loader}
 import compiler/mod/fetcher::{Fetcher}
 import compiler/mod/installer::{Installer}
@@ -76,7 +76,7 @@ pub class DocCommand
     roots << artifacts if File.directory?(artifacts)
     packages = File.file?(File.join(@here, Installer::MANIFEST)) ? ", and through this project's #{Installer::MANIFEST}" : ""
     "can't find module '#{name}'. A module's path is its file's path, so this one is `#{name}.iyi` (or `#{name}.iyimod` in " \
-    "#{Analysis::WORKSPACE}), looked for under #{roots.join(", ")}#{packages}"
+    "#{Analysis::WORKSPACE}), looked for under #{roots.map { |root| HostNames.native(root) }.join(", ")}#{packages}"
   end
 
   # The file the module path *path* names, as a build resolves an import of it - the project's requirements, its root, the

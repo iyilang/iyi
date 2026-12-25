@@ -162,6 +162,7 @@ pub class MethodLookup
       made.double_splat = init.double_splat
       made.free_vars = init.free_vars
       made.no_preempt = init.no_preempt
+      made.effect = init.effect
       out << made
     end
     return nil if out.empty?

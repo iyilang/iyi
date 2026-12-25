@@ -1,11 +1,10 @@
 module compiler/ir/opt/copies
 
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block, GepAux, IntrinsicAux}
+import compiler/ir/inst::{Op, Inst, Block, GepAux, MemAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/builder::{Builder}
-import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/opt/analysis::{DefUse, KeptTables}
 import compiler/ir/opt/effects::{opaque?, writes_memory?}
@@ -14,7 +13,7 @@ import compiler/ir/opt/edit::{new_inst}
 
 # A struct read field by field from one place, put together and stored in another is a copy of its bytes.
 #
-#   s = {load p.a, load p.b, load p.c}; store s, q        =>  memmove(q, p, the size of s)
+#   s = {load p.a, load p.b, load p.c}; store s, q        =>  v = load 16 bytes at p, w = ...; store v, q; ...
 #
 # The two places may be one. A struct with bytes between its fields is left alone: the store leaves those of the other place as they were.
 # So is one with a reference in it: half over its own place, the copy holds it in a vector register alone, where no collection looks.
@@ -43,9 +42,13 @@ pub def copy_structs(mod : Module, fn : Function) : Bool
       uses = KeptTables.uses(fn) if uses.nil?
       place = copied_from(whole.as(Inst), uses, block, k - 1)
       next if place.nil?
-      types = mod.types
-      build = Builder.new(mod)
-      block.insts[k - 1] = new_inst(Op::Intrinsic, types.void, [store.args[1], place, build.const_int(types.int64, size), build.const_int(types.int1, 0_i64)] of Value, 0_i64, IntrinsicAux.new(IntrinsicId::Memmove, [types.ptr, types.ptr, types.int64]))
+      row = copy_of(mod, place, store.args[1], size)
+      block.insts.delete_at(k - 1)
+      row.each do |inst|
+        block.insts.insert(k - 1, inst)
+        k = k + 1
+      end
+      k = k - 1
       changed = true
     end
   end
@@ -53,6 +56,32 @@ pub def copy_structs(mod : Module, fn : Function) : Bool
   fn.relink
   KeptTables.forget
   true
+end
+
+# The reads and the writes of `size` bytes, 16 at a time and then what is left. All is read before anything is written: the two places may
+# lie half over each other.
+def copy_of(mod : Module, from : Value, to : Value, size : Int64) : Array(Inst)
+  types = mod.types
+  build = Builder.new(mod)
+  ahead = [] of Inst
+  behind = [] of Inst
+  off = 0_i64
+  while off < size
+    left = size - off
+    unit = left >= 16_i64 ? types.vector_of(types.int64, 2) : (left >= 8_i64 ? types.int64 : (left >= 4_i64 ? types.int32 : (left >= 2_i64 ? types.int16 : types.int8)))
+    source = from
+    target = to
+    if off > 0_i64
+      source = new_inst(Op::Gep, types.ptr, [from, build.const_int(types.int64, off)] of Value, 0_i64, GepAux.new(types.int8)) # copy-source
+      target = new_inst(Op::Gep, types.ptr, [to, build.const_int(types.int64, off)] of Value, 0_i64, GepAux.new(types.int8))
+      ahead << source.as(Inst) << target.as(Inst)
+    end
+    load = new_inst(Op::Load, unit, [source] of Value, 0_i64, MemAux.new(1))
+    ahead << load
+    behind << new_inst(Op::Store, types.void, [load, target] of Value, 0_i64, MemAux.new(1))
+    off = off + (left >= 16_i64 ? 16_i64 : (left >= 8_i64 ? 8_i64 : (left >= 4_i64 ? 4_i64 : (left >= 2_i64 ? 2_i64 : 1_i64))))
+  end
+  ahead + behind # copy-loaded-first
 end
 
 # The place all fields of `whole` are read from, each once and for it alone, or nil.

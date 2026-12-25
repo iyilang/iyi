@@ -4805,22 +4805,6 @@ class X64Isel
     end
   end
 
-  # Copies 16 to 64 bytes between ranges that may be one: all is loaded before anything is stored.
-  def move_wide(src : Int32, dst : Int32, n : Int64) : Nil
-    chunks = [] of Int32
-    offsets = [] of Int64
-    off = 0_i64
-    while off < n
-      off = n - 16_i64 if off + 16_i64 > n # wide-move-tail
-      chunk = @mf.new_wide_vreg
-      wide_access(false, chunk, src, off)
-      chunks << chunk
-      offsets << off
-      off = off + 16_i64
-    end
-    chunks.each_with_index { |chunk, k| wide_access(true, chunk, dst, offsets[k]) } # wide-move-loaded-first
-  end
-
   # Moves n bytes from the address in src to the address in dst. Every chunk is loaded before any is stored, so the
   # ranges may overlap (memmove). Chunks are 8, 4, 2 or 1 bytes wide.
   def move_bytes(src : Int32, dst : Int32, n : Int64) : Nil
@@ -4975,10 +4959,6 @@ class X64Isel
     n = const_len(i.args[2])
     if !overlap && n >= 16_i64 && n <= inline_copy_limit && (n > 64_i64 || @fn.name == "memcpy") # wide-copy-apart
       copy_wide(src, dst, n)
-      return
-    end
-    if overlap && n >= 16_i64 && n <= 64_i64
-      move_wide(src, dst, n)
       return
     end
     if n >= 0_i64 && n <= 64_i64

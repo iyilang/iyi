@@ -40,6 +40,10 @@
   `shape.pair[0]`, a tuple or a named tuple read straight off a call that
   subclasses or overloads answer, was read from the last one's result,
   whichever ran. `x = shape.pair; x[0]` was right.
+- **A method called straight on what several classes' getters give reads the
+  value in the self-hosted compiler.** `owner.side.to_s`, `owner.side == 3`,
+  where one class's `side` is a number and another's is of another type, read
+  the address of the number.
 - **A proc in an instance variable's initializer shares the initializer's
   locals in the self-hosted compiler.** `@n : Int32 = (x = 3; f = -> { x += 1
   }; f.call; x)` was 3, and the proc wrote a variable of its own.

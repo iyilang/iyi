@@ -1131,6 +1131,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     arm_type = low.analysed.call_result(node, arm.return_type)
     raise "BUG: a dispatched arm of #{node.name} has no call type (hosted call.cr: codegen_dispatch)" if arm_type.nil?
     arm_ret = arm_type.as(Type)
+    # A getter of a number or an object leaves its value: only one held in memory is worth its address.
+    arm_address = address && passed_by_value?(arm_ret)
     if prim = primitive_name(arm.definition.body)
       unless node.block.nil?
         pending_visit_node("a block passed to a dispatched primitive (hosted call.cr: codegen_call, Primitive body)")
@@ -1163,11 +1165,11 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
           emit_def_call(low, node, arm.definition, func, passed_self, arm_values, arm_ret)
         end
       else
-        codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, passed_self, params, arm_values, arm_class_owner, address)
+        codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, passed_self, params, arm_values, arm_class_owner, arm_address)
       end
     else
       self_type = passed_self.nil? ? nil : arm.receiver
-      emit_single_call(low, node, arm.definition, arm_ret, self_type, passed_self, arm_class_owner, params, arm_values, address)
+      emit_single_call(low, node, arm.definition, arm_ret, self_type, passed_self, arm_class_owner, params, arm_values, arm_address)
     end
     unless block_ended?(low)
       if phi_wants

@@ -28,6 +28,8 @@
 - **`to_s` on the integers is 11 to 16% faster.** Decimal digits divide by the constant ten, a multiply, where the
   radix read from a register was a hardware division per digit, three times over. `Int64` and `UInt64` now share one
   digit writer, which makes the library 17 lines shorter.
+- **A `StaticArray`'s index check is inlined.** Indexing one in a loop runs
+  about 4.5x fewer cycles under `--release` (self-hosted, AArch64).
 
 ### Removed
 

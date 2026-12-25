@@ -3066,6 +3066,10 @@
   variable, holds for both names or for neither. A plain `g.spawn` stays in
   its unit then, `unit: :new` and `IyiThread.start` are refused. The hosted
   compiler runs these in parallel.
+- **The self-hosted compiler starts a `@[ThreadLocal]` class variable on
+  every thread.** `@@name : String = "a" + "b"` was worked out on the first
+  thread alone, and any other thread that read it crashed. The hosted
+  compiler still does so.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

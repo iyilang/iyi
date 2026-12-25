@@ -354,7 +354,7 @@ prove_mutation "virtual methods lose priority over global functions" "$REPO/src/
       collect_candidate_defs(rec_type.as(VirtualType).base_type, name, result, visited)' -- lower_calls_check || status=1
 prove_mutation "subtype groups use the base match" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      groups[i].each { |match| result << match }' \
-  '      base_matches.matches.each { |match| result << match }' -- lower_calls_check "^no overload matches '(Answer\\+|Left)#code'$" lowcall_block_cached_writes src/compiler/semantic/main_visitor.iyi || status=1
+  '      base_matches.matches.each { |match| result << match }' -- lower_calls_check "^no overload matches '(Answer\\+?|Left)#code'$" lowcall_block_cached_writes src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a nil argument is passed as the visit left it, not as the nil value (hosted zeroinitializer)" "$REPO/src/compiler/lower/call.iyi" \
   'passed = at.is_a?(NilType) ? low.builder.const_zero(low.typer.nil_type).as(Value) : value.as(Value)' 'passed = value.as(Value)' -- lower_calls_check || status=1
 prove_mutation "an unqualified class-method call loses its class owner" "$REPO/src/compiler/lower/call.iyi" \

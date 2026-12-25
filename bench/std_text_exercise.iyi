@@ -50,22 +50,28 @@ module StringEqualityExercise
   end
 
   {% if flag?(:darwin) || flag?(:linux) %}
-    lib LibStringEqualityPages
-      fun getpagesize : Int32
-      fun mprotect(address : Void*, length : UInt64, protection : Int32) : Int32
+    # The largest page of either: 64 KiB, of an aarch64 Linux.
+    PAGE = 65536
+
+    # No access to the page at *address*. Linux is asked by a system call: a function of libc is not on the library's floor.
+    private def self.close_page(address : UInt64) : Nil
+      {% if flag?(:darwin) %}
+        result = LibC.mprotect(Pointer(Void).new(address), PAGE.to_u64, 0)
+      {% else %}
+        result = __iyi_conc_syscall3(IYI_SYS_MPROTECT, address.to_i64, PAGE.to_i64, 0_i64)
+      {% end %}
+      raise "string equality: protect" unless result == 0
     end
 
     def self.page_boundary
-      page = LibStringEqualityPages.getpagesize
-      raise "string equality: page size" if page < 128
-      a_map = __iyi_mmap(page.to_u64 * 2_u64)
-      b_map = __iyi_mmap(page.to_u64 * 2_u64)
-      raise "string equality: protect" unless LibStringEqualityPages.mprotect((a_map.as(UInt8*) + page).as(Void*), page.to_u64, 0) == 0
-      raise "string equality: protect" unless LibStringEqualityPages.mprotect((b_map.as(UInt8*) + page).as(Void*), page.to_u64, 0) == 0
+      a_map = __iyi_mmap(PAGE.to_u64 * 2_u64)
+      b_map = __iyi_mmap(PAGE.to_u64 * 2_u64)
+      close_page(a_map.address + PAGE.to_u64)
+      close_page(b_map.address + PAGE.to_u64)
       length = 0
       while length <= 80
-        a_header = a_map.as(UInt8*) + (page - length - 8)
-        b_header = b_map.as(UInt8*) + (page - length - 8)
+        a_header = a_map.as(UInt8*) + (PAGE - length - 8)
+        b_header = b_map.as(UInt8*) + (PAGE - length - 8)
         a_header.as(Int32*)[0] = length
         a_header.as(Int32*)[1] = 0
         b_header.as(Int32*)[0] = length
@@ -81,8 +87,8 @@ module StringEqualityExercise
         check(a, b, length)
         length = length + 1
       end
-      __iyi_munmap(a_map.address, page.to_u64 * 2_u64)
-      __iyi_munmap(b_map.address, page.to_u64 * 2_u64)
+      __iyi_munmap(a_map.address, PAGE.to_u64 * 2_u64)
+      __iyi_munmap(b_map.address, PAGE.to_u64 * 2_u64)
     end
   {% end %}
 end

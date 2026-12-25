@@ -44,6 +44,16 @@ enum Side
   Right
 end
 
+trait Named
+  abstract def label : String
+end
+
+impl Named for Int32
+  def label : String
+    "I#{self}"
+  end
+end
+
 struct Flat
   @value = 3
 
@@ -75,6 +85,15 @@ mixed.value = 5
 puts mixed.value
 mixed.value = "five"
 puts mixed.value
+named = Pointer(Float64 | Named).malloc(2)
+named.value = 7
+count = 8
+(named + 1).value = count
+2.times do |i|
+  held = (named + i).value
+  puts held.is_a?(Float64) ? held : held.label
+end
+puts [-3, 1.5] of Float64 | Named
 side = Pointer(Side).malloc(1)
 side.value = :right
 puts side.value

@@ -129,12 +129,12 @@ if ! untyped_call_arguments_safe; then
   status=1
 fi
 body_prove prove_mutation "a local assigned an untyped value in one branch only is Nil after the if" "$MAIN_VISITOR" \
-  '      if !then_unreachable && !else_unreachable && !else_untyped.has_key?(name)' \
-  '      if false && !then_unreachable && !else_unreachable && !else_untyped.has_key?(name)' -- untyped_call_arguments_safe || status=1
+  '      if !else_unreachable && !else_untyped.has_key?(name)' \
+  '      if false && !else_unreachable && !else_untyped.has_key?(name)' -- untyped_call_arguments_safe || status=1
 body_prove prove_mutation "a local assigned an untyped value in the else branch only is Nil after the if" "$MAIN_VISITOR" \
-  '    elsif !then_unreachable && !else_unreachable
+  '    elsif !then_unreachable
       else_untyped.each do |name, reason|' \
-  '    elsif false && !then_unreachable && !else_unreachable
+  '    elsif false && !then_unreachable
       else_untyped.each do |name, reason|' -- untyped_call_arguments_safe || status=1
 generic_alias_restriction_safe() {
   if ! "$IYI" build -o "$WORK_NATIVE/alias_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/alias_build.log" 2>&1; then

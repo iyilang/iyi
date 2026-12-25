@@ -6873,7 +6873,7 @@ pub class MainVisitor < TypeNodeHost
     # leaves unbound) keeps none: hosted binds nothing to it there, and a later read of it is no error.
     then_untyped.each do |name, reason|
       next if then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name)
-      if !then_unreachable && !else_unreachable && !else_untyped.has_key?(name)
+      if !else_unreachable && !else_untyped.has_key?(name)
         # Assigned a value with no type in one branch only, the other path never assigning it (hosted merge_if_var 2545-2551): the
         # variable is bound to Nil there, nil if read, and the untyped assignment adds nothing.
         merged_vars[name] = @program.nil_type
@@ -6887,7 +6887,7 @@ pub class MainVisitor < TypeNodeHost
       else_untyped.each do |name, reason|
         merged_untyped[name] = reason unless then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name)
       end
-    elsif !then_unreachable && !else_unreachable
+    elsif !then_unreachable
       else_untyped.each do |name, reason|
         next if then_vars.has_key?(name) || else_vars.has_key?(name) || cond_vars.has_key?(name) || then_untyped.has_key?(name)
         merged_vars[name] = @program.nil_type
@@ -6926,6 +6926,9 @@ pub class MainVisitor < TypeNodeHost
           # Narrowed to empty in else; keep nothing here
         elsif cond_var
           merged = cond_var
+        elsif !else_unreachable && !else_untyped.has_key?(name)
+          merged = @program.nil_type
+          merge_nil_if_read(name)
         end
       else
         # The else branch's filter left the variable no type (hosted: a filtered MetaVar of no type); when neither
@@ -6950,6 +6953,9 @@ pub class MainVisitor < TypeNodeHost
           # Narrowed to empty in then
         elsif cond_var
           merged = cond_var
+        elsif !then_unreachable && !then_untyped.has_key?(name)
+          merged = @program.nil_type
+          merge_nil_if_read(name)
         end
       else
         if cond_var && !then_unreachable && !then_frame.rebound?(name) && else_frame.kept?(name, else_var, cond_var)

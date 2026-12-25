@@ -142,6 +142,34 @@ def turned(w : UInt64) : UInt64
   six ^ four.unsafe_to_i32.to_i64.unsafe_to_u64
 end
 
+# A struct read from one place, field by field or whole, and stored in another; and one whose source is written meanwhile.
+struct Quad
+  getter a : Int64
+  getter b : Int64
+  getter c : Int32
+  getter d : Int32
+
+  def initialize(@a : Int64, @b : Int64, @c : Int32, @d : Int32)
+  end
+end
+
+@[NoInline]
+def moved(p : Pointer(Quad), i : Int32, j : Int32) : Int64
+  p[i] = Quad.new(p[j].a, p[j].b, p[j].c, p[j].d)
+  q = p[i + 1]
+  a = q.a
+  b = q.b
+  p[i + 1] = Quad.new(b, a, q.d, q.c)
+  p[j + 1] = Quad.new(a, b, q.c, q.d)
+  e = p[j].a
+  f = p[j].b
+  g = p[j].c
+  h = p[j].d
+  p[j] = Quad.new(a, 1_i64, 2, 3)
+  p[i] = Quad.new(e, f, g, h)
+  p[i].a &* 3 &+ p[i + 1].b &* 5 &+ p[j + 1].c.to_i64 &* 7 &+ p[i].d.to_i64
+end
+
 # Set up where it is asked for first, and read again behind that.
 class Table
   @[UnsafeReach("one thread")]
@@ -205,3 +233,7 @@ puts looked_up(23)
 bytes = Pointer(UInt8).malloc(32)
 32.times { |i| bytes[i] = (i &* 77 &+ 130).unsafe_to_u8 }
 8.times { |i| puts from_bytes(bytes, i), turned(0x8192a3b4c5d6e7f8_u64 &* (i &+ 1).to_u64) }
+quads = Pointer(Quad).malloc(8)
+8.times { |i| quads[i] = Quad.new(i.to_i64 &* 1000003, i.to_i64 &- 5, i &* 77, i &* 91 &+ 1) }
+[[0, 3], [3, 3], [2, 4], [4, 2], [5, 6]].each { |pair| puts moved(quads, pair[0], pair[1]) }
+8.times { |i| puts quads[i].a, quads[i].b, quads[i].c, quads[i].d }

@@ -572,6 +572,9 @@ mutation 'bytes: bytes read with a write between them are one word' src/compiler
 mutation 'bytes: a word turned round is one byte off' src/compiler/ir/opt/bytes.iyi \
   '    result = put(new_inst(Op::LShr, wide, [result, number(wide, off)] of Value)) if off > 0    # bytes-low' \
   '    result = put(new_inst(Op::LShr, wide, [result, number(wide, off - 8)] of Value)) if off > 0    # bytes-low' release word_forms
+mutation 'copies: a struct written since it was read is copied' src/compiler/ir/opt/copies.iyi \
+  '    return nil if writes_memory?(inst) || opaque?(inst) # copy-unwritten' \
+  '    nil # copy-unwritten' release word_forms
 mutation 'rejoin: a field written since is taken to be what was read' src/compiler/ir/opt/rejoin.iyi \
   '        return nil if writes_memory?(inst) || opaque?(inst) # rejoin-written-since' \
   '        nil # rejoin-written-since' release word_forms

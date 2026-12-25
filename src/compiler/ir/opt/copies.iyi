@@ -1,0 +1,98 @@
+module compiler/ir/opt/copies
+
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, GepAux, IntrinsicAux}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/builder::{Builder}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/layout::{DataLayout}
+import compiler/ir/opt/analysis::{DefUse, KeptTables}
+import compiler/ir/opt/effects::{opaque?, writes_memory?}
+import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/edit::{new_inst}
+
+# A struct read field by field from one place, put together and stored in another is a copy of its bytes.
+#
+#   s = {load p.a, load p.b, load p.c}; store s, q        =>  memmove(q, p, the size of s)
+#
+# The two places may be one. A struct with bytes between its fields is left alone: the store leaves those of the other place as they were.
+# Between the first field read and the store nothing may write: the copy reads where the store was.
+LEAST_COPY = 16_i64
+MOST_COPY  = 64_i64
+
+pub def copy_structs(mod : Module, fn : Function) : Bool
+  layout = nil.as(DataLayout?)
+  uses = nil.as(DefUse?)
+  changed = false
+  fn.blocks.each do |block|
+    k = 0
+    while k < block.insts.size
+      store = block.insts[k]
+      k = k + 1
+      next unless store.op == Op::Store && store.args[0].type.struct? && !opaque?(store)
+      whole = store.args[0]
+      next unless whole.is_a?(Inst) && whole.as(Inst).op == Op::InsertValue
+      layout = DataLayout.for(mod.target).as(DataLayout) if layout.nil?
+      size = layout.store_size(whole.type)
+      next if size < LEAST_COPY || size > MOST_COPY
+      held = 0_i64
+      whole.type.struct_element_types.each { |field| held = held + layout.store_size(field) }
+      next unless held == size # copy-no-holes
+      uses = KeptTables.uses(fn) if uses.nil?
+      place = copied_from(whole.as(Inst), uses, block, k - 1)
+      next if place.nil?
+      types = mod.types
+      build = Builder.new(mod)
+      block.insts[k - 1] = new_inst(Op::Intrinsic, types.void, [store.args[1], place, build.const_int(types.int64, size), build.const_int(types.int1, 0_i64)] of Value, 0_i64, IntrinsicAux.new(IntrinsicId::Memmove, [types.ptr, types.ptr, types.int64]))
+      changed = true
+    end
+  end
+  return false unless changed
+  fn.relink
+  KeptTables.forget
+  true
+end
+
+# The place all fields of `whole` are read from, each once and for it alone, or nil.
+def copied_from(whole : Inst, uses : DefUse, block : Block, at : Int32) : Value?
+  fields = whole.type.struct_element_types
+  count = fields.size
+  return nil if fields.any? { |field| !(field.int? || field.float? || field.pointer?) || (field.int? && (field.bits < 8 || field.bits > 64)) }
+  loads = [] of Inst
+  taken = Array(Bool).new(count, false)
+  place = nil.as(Value?)
+  part = whole.as(Value)
+  while part.is_a?(Inst) && part.as(Inst).op == Op::InsertValue
+    put = part.as(Inst)
+    return nil unless uses.use_count(put) == 1 # copy-made-for-it
+    k = put.aux_int.to_i32
+    load = put.args[1]
+    return nil unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && !opaque?(load.as(Inst)) && uses.use_count(load) == 1
+    return nil if k < 0 || k >= count || taken[k] # copy-each-field
+    taken[k] = true
+    from = field_of(load.as(Inst).args[0], whole, k)
+    return nil if from.nil? || !(place.nil? || place == from) # copy-one-place
+    place = from
+    loads << load.as(Inst)
+    part = put.args[0]
+  end
+  return nil unless loads.size == count # copy-all-fields
+  left = count
+  k = at - 1
+  while k >= 0 && left > 0
+    inst = block.insts[k]
+    return nil if writes_memory?(inst) || opaque?(inst) # copy-unwritten
+    left = left - 1 if inst.op == Op::Load && loads.includes?(inst)
+    k = k - 1
+  end
+  left == 0 ? place : nil
+end
+
+# The struct whose field `k` a pointer names, when it is one of the type of `whole`.
+def field_of(pointer : Value, whole : Inst, k : Int32) : Value?
+  return nil unless pointer.is_a?(Inst) && pointer.as(Inst).op == Op::Gep && pointer.as(Inst).aux.is_a?(GepAux)
+  gep = pointer.as(Inst)
+  return nil unless gep.args.size == 3 && gep.aux.as(GepAux).source_type == whole.type
+  int_value(gep.args[1]) == 0_i64 && int_value(gep.args[2]) == k.to_i64 ? gep.args[0] : nil # copy-same-field
+end

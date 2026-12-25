@@ -12,6 +12,7 @@ import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/dce::{run_dce}
+import compiler/ir/opt/copies::{copy_structs}
 import compiler/ir/builder::{Builder}
 
 # What only a raise reads, made where it raises.
@@ -358,7 +359,9 @@ end
 
 pub def run_sink(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
-  late = read_late(fn)
+  late = copy_structs(mod, fn)
+  run_dce(mod, fn) if late
+  late = true if read_late(fn)
   return late if fn.blocks.size < 3
   sink = Sink.new(mod, fn)
   sink.run

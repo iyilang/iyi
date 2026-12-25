@@ -1248,6 +1248,39 @@ class RuleFunction(code.Function):
         self.raising(self.phi("i64", told))
         self.start(out)
 
+    def struct_copies(self):
+        """A struct read field by field and stored whole elsewhere, over itself or half over it, or nearly that."""
+        rng = self.rng
+        fields = [rng.choice(["i64", "i64", "i64", "double", "i32", "i16", "i8"]) for _ in range(rng.randint(2, 7))]
+        if rng.random() < .7:  # without a hole between two fields
+            fields = ["i64"] * rng.randint(1, 5) + rng.choice([[], ["double"], ["i32", "i32"], ["i32", "i16", "i8", "i8"]])
+        kind = f"{{ {', '.join(fields)} }}"
+        a = rng.randrange(0, 9) * 8
+        b = rng.choice([a, a + 8, max(0, a - 8), a + 16, a + 64, rng.randrange(0, 17) * 8])
+        there, here = [self.make(f"getelementptr inbounds i8, ptr %m, i64 {k}") for k in (b, a)]
+        parts, order = {}, list(range(len(fields)))
+        if rng.random() < .5:
+            rng.shuffle(order)
+        for k in order:
+            of = rng.choice([k, (k + 1) % len(fields)]) if rng.random() < .05 else k
+            if fields[of] != fields[k]:
+                of = k
+            parts[k] = self.make(f"load {fields[k]}, ptr {self.make(f'getelementptr inbounds {kind}, ptr {there if rng.random() < .02 else here}, i64 0, i32 {of}')}, align 1")
+            if rng.random() < .04:
+                self.emit(f"store i8 77, ptr {self.make(f'getelementptr inbounds i8, ptr %m, i64 {rng.choice([a, b]) + rng.randrange(16)}')}, align 1")
+        whole = "zeroinitializer"
+        if rng.random() < .3:
+            rng.shuffle(order)
+        for k in order:
+            if rng.random() < .03 and fields[k] != "double":
+                parts[k] = self.integer(int(fields[k][1:]), 0)
+            whole = self.make(f"insertvalue {kind} {whole}, {fields[k]} {parts[k]}, {k}")
+        self.emit(f"store {kind} {whole}, ptr {there}, align 1")
+        if rng.random() < .15:
+            k = rng.randrange(len(fields))
+            self.keep(fields[k], parts[k])
+        self.keep("i64", self.make(f"load i64, ptr {there}, align 1"))
+
     def chosen_bits(self):
         """One of two words by the bits of a third, or nearly that."""
         rng, n = self.rng, self.rng.choice([8, 32, 32, 64])
@@ -1730,7 +1763,7 @@ class RuleFunction(code.Function):
         rng.choice([self.choices, self.choices, self.compare_choice, self.wraps, self.ranges, self.tags, self.tags, self.again, self.again, self.words,
                     self.words, self.slot_phis, self.structs, self.narrow, self.narrow, self.neutral, self.floats, self.list_loop, self.list_loop, self.runs,
                     self.updates, self.updates, self.wide_updates, self.casts, self.address_kept, self.carried, self.allocate, self.allocate, self.flag_loop, self.word_loop, self.wraps, self.twins, self.recurring, self.recurring,
-                    self.own_halves, self.narrow_calls, self.addresses, self.word_places, self.word_places, self.three_ways, self.low_halves, self.low_halves, self.low_halves, self.chosen_bits, self.one_raise, self.read_far, self.read_far, self.word_of_bytes, self.word_of_bytes, self.wide_words, self.wide_words, self.set_up_once, self.set_up_once, self.shared_index, self.shared_index, self.fits_behind, self.widened_loads, self.moves, self.turns_back,
+                    self.own_halves, self.narrow_calls, self.addresses, self.word_places, self.word_places, self.three_ways, self.low_halves, self.low_halves, self.low_halves, self.chosen_bits, self.struct_copies, self.struct_copies, self.one_raise, self.read_far, self.read_far, self.word_of_bytes, self.word_of_bytes, self.wide_words, self.wide_words, self.set_up_once, self.set_up_once, self.shared_index, self.shared_index, self.fits_behind, self.widened_loads, self.moves, self.turns_back,
                     self.clamps, self.clamps, self.bump, self.type_ends, self.widened_pair, self.element_loop])()
 
     def finish(self):

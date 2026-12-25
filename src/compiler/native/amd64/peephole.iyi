@@ -441,7 +441,8 @@ pub def drop_repeated_tests(fn : MFunction) : Int32
   b = 0
   while b < n
     block_successors(fn, b).each do |s|
-      from[s] = from[s] == -1 || from[s] == b ? b : -2 if s >= 0 && s < n
+      # Two ways from one block may leave it on different compares.
+      from[s] = from[s] == -1 ? b : -2 if s >= 0 && s < n
     end
     b = b + 1
   end
@@ -454,7 +455,7 @@ pub def drop_repeated_tests(fn : MFunction) : Int32
       while k < insts.size && insts[k].asm.nil? && !writes_flags?(amd64_op(insts[k].opcode))
         k = k + 1
       end
-      if k < insts.size && asks_again?(fn.blocks[from[b]].insts, insts, k)
+      if k < insts.size && asks_again?(fn.blocks[from[b]].insts, insts, k, b)
         fn.blocks[b].insts = insts[0, k] + insts[k + 1, insts.size - k - 1]
         removed = removed + 1
       end
@@ -464,7 +465,9 @@ pub def drop_repeated_tests(fn : MFunction) : Int32
   removed
 end
 
-def asks_again?(before : Array(MInst), insts : Array(MInst), k : Int32) : Bool
+# `before` leads to block `to` once, by a branch or by its end. The branch need not be among the last: the test of a loop may stand behind it
+# (copy_loop_tests).
+def asks_again?(before : Array(MInst), insts : Array(MInst), k : Int32, to : Int32) : Bool
   test = insts[k]
   op = amd64_op(test.opcode)
   return false unless test.asm.nil? && (op == XOp::Cmp || op == XOp::CmpImm || op == XOp::Test || op == XOp::TestImm)
@@ -477,6 +480,7 @@ def asks_again?(before : Array(MInst), insts : Array(MInst), k : Int32) : Bool
     j = j + 1
   end
   j = before.size - 1
+  before.each_with_index { |inst, at| j = at if inst.target == to } # repeated-from-branch
   while j >= 0 && before[j].asm.nil? && !writes_flags?(amd64_op(before[j].opcode))
     return false if (writes_of(before[j]) & asked) != 0_u64 # repeated-kept
     j = j - 1

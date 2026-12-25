@@ -336,6 +336,34 @@ pub class RecursiveFrame
   end
 end
 
+# What a def's body started from, for typing it once more (MainVisitor#restart_body).
+pub class BodyStart
+  getter vars : LocalTable
+  getter dead_depth : Int32
+  # The writer's variables, when the body yields to a block.
+  getter context : LocalTable?
+  getter cache_mark : Int32
+  getter instance_mark : Int32
+  getter entry_mark : Int32
+  getter refusal_mark : Int32
+  # What the block's `return`s and `break`s had left before it, each list with its size.
+  @jumps : Array(Tuple(Array(Type?), Int32))
+
+  def initialize(@vars : LocalTable, @dead_depth : Int32, @context : LocalTable?, @cache_mark : Int32, @instance_mark : Int32, @entry_mark : Int32, @refusal_mark : Int32)
+    @jumps = [] of Tuple(Array(Type?), Int32)
+  end
+
+  def keep(list : Array(Type?)?) : Nil
+    @jumps << {list, list.size} if list
+    nil
+  end
+
+  def drop_jumps : Nil
+    @jumps.each { |kept| kept[0].truncate(0, kept[1]) if kept[0].size > kept[1] }
+    nil
+  end
+end
+
 # The calls of a literal and of its expansion (MainVisitor#carry_late_macro_calls). A macro call's first-pass expansion
 # is read too: the literal's copy of the call carries a copy of it, whose calls the main pass expands in its place.
 pub class LateCallCollector < Visitor
@@ -836,6 +864,10 @@ pub class BlockOwner
   getter local_storage : LocalStorage
   # Break flow joins the caller only after every yield has been typed.
   getter exits : Array(LocalTable)
+  # The types the first `yield` to type the block gave its parameters (MainVisitor#yields_widened?).
+  property first_types : Array(Type?)? = nil
+  # How many refusals there were when a `yield` was found to widen the block (MainVisitor#note_widened), or nil.
+  property widened_at : Int32? = nil
   # The writer's def was instantiated by a call named `new` (CallerScope#in_new).
   getter in_new : Bool
   # How deep in branches a type filter narrowed out the block is written: the callee that yields it is typed
@@ -7458,6 +7490,14 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Takes back what the `return`s of a loop's or a block's pass that is typed again left.
+  def truncate_returns(mark : Int32) : Nil
+    if returned = @return_types
+      returned.truncate(0, mark) if returned.size > mark
+    end
+    nil
+  end
+
   # Discard dirty instances and their descendants without replacing the shared array.
   def discard_loop_pass(entry_mark : Int32, refusal_mark : Int32) : Nil
     @scratch_block_types.clear
@@ -7536,6 +7576,7 @@ pub class MainVisitor < TypeNodeHost
     # The flows the caller's block leaves the call with (its `break`s), when this loop yields to it.
     block_exits = (called = @current_call_block) && (owner = @block_owners[called]?) ? owner.exits : nil
     exits_mark = block_exits ? block_exits.size : 0
+    returns_mark = (returned = @return_types) ? returned.size : 0
     while pass < 32
       pass = pass + 1
       refusal_mark = @refusals.size
@@ -7648,6 +7689,7 @@ pub class MainVisitor < TypeNodeHost
       if exits = block_exits
         exits.truncate(0, exits_mark) if exits.size > exits_mark
       end
+      truncate_returns(returns_mark)
       @vars = next_vars
       @untyped_locals = before_cond_untyped.dup
     end
@@ -8156,6 +8198,7 @@ pub class MainVisitor < TypeNodeHost
         end
       else
         type_yielded_block(node, blk, yielded)
+        note_widened(blk)
         # A block that ends in a call on an abstract type no concrete class descends from has no value (leaf_call_untyped?):
         # the yield that runs it is untyped too, and what reads it is not a refusal (hosted binds nothing there).
         if type_of?(node).nil? && @untyped_reasons[node]?.nil? && leaf_call_below?(blk.body)
@@ -8220,6 +8263,9 @@ pub class MainVisitor < TypeNodeHost
       i = i + 1
     end
     @vars = blk_vars
+    if binds && (owner = @block_owners[blk]?) && owner.first_types.nil?
+      owner.first_types = blk.args.map { |arg| type_of?(arg).as(Type?) }
+    end
 
     # The block's `break`s bind to the call that owns it, its `next`s to the block, and a `return`
     # leaves the def the block is written in (hosted Break, Next, Return).
@@ -8393,6 +8439,7 @@ pub class MainVisitor < TypeNodeHost
     @init_block_depth = @init_block_depth + 1
     exits_mark = (exits = @jump_block_exits) ? exits.size : 0
     breaks_mark = (breaks = @break_types) ? breaks.size : 0
+    returns_mark = (returned = @return_types) ? returned.size : 0
     closured_params(blk, blk.args)
     accept_settled_body(blk.body)
     # A yield in a loop can observe writes made by earlier invocations of
@@ -8454,6 +8501,7 @@ pub class MainVisitor < TypeNodeHost
       # The jumps of the pass before are typed again with the rest of it.
       @next_types = [] of Type?
       truncate_exits(exits_mark, breaks_mark)
+      truncate_returns(returns_mark)
       accept_settled_body(blk.body)
       revisit = false
       ctx.each do |name, before|
@@ -12168,17 +12216,16 @@ pub class MainVisitor < TypeNodeHost
     recursive_frame = RecursiveFrame.new(cache_key, target_def, key, @refusals.size)
     recursive_frame.returns = @return_types
     @speculation.recursive_frames << recursive_frame
-    recursive_cache_mark = @speculation.recursive_cache_writes.size
-    recursive_instance_mark = @typed_instances.size
-    recursive_entry_mark = @speculation.entries.size
-    recursive_refusal_mark = @refusals.size
-    recursive_start_vars = @vars.dup
-    recursive_start_dead_depth = @dead_depth
-    recursive_start_context = if ctx = @current_block_context_vars
-                                ctx.dup
-                              else
-                                nil
-                              end
+    context_at_start = if ctx = @current_block_context_vars
+                         ctx.dup
+                       else
+                         nil
+                       end
+    start = BodyStart.new(@vars.dup, @dead_depth, context_at_start, @speculation.recursive_cache_writes.size, @typed_instances.size, @speculation.entries.size, @refusals.size)
+    if block
+      start.keep(old_return_types)
+      start.keep(@block_breaks[block]?)
+    end
     saved_literal_def = @literal_def
     saved_literal_enclosing = @literal_enclosing
     saved_fun_literal_context = @fun_literal_context
@@ -12189,6 +12236,24 @@ pub class MainVisitor < TypeNodeHost
     @literal_def = saved_literal_def
     @literal_enclosing = saved_literal_enclosing
     @fun_literal_context = saved_fun_literal_context
+    passes = 0
+    while refusals_before = take_widened(block)
+      break if refusals_before > start.refusal_mark
+      passes += 1
+      if passes > 32
+        refuse(call_node || site || target_def, "the types of what the block of '#{target_def.name}' answers did not settle after 32 passes")
+        break
+      end
+      restart_body(body.as(ASTNode), target_def, block, recursive_frame, start)
+      recursive_frame.answers.clear
+      @literal_def = nil
+      @literal_enclosing = nil
+      @fun_literal_context = nil
+      body.as(ASTNode).accept(self)
+      @literal_def = saved_literal_def
+      @literal_enclosing = saved_literal_enclosing
+      @fun_literal_context = saved_fun_literal_context
+    end
     ClosuredHints.note_typed(target_def)
     body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
     recursive_error : String? = nil
@@ -12236,47 +12301,7 @@ pub class MainVisitor < TypeNodeHost
       recursive_frame.estimating = true
       while passes < 10
         passes += 1
-        body.as(ASTNode).accept(RecursiveClear.new(self))
-        writes = @speculation.recursive_cache_writes
-        index = recursive_cache_mark
-        while index < writes.size
-          @def_instances.delete(writes[index])
-          @speculation.variants.delete(writes[index])
-          @speculation.dirty_keys.delete(writes[index])
-          index += 1
-        end
-        writes.truncate(0, recursive_cache_mark)
-        @typed_instances.truncate(0, recursive_instance_mark)
-        @speculation.entries.truncate(0, recursive_entry_mark)
-        truncate_refusals(recursive_refusal_mark)
-        @vars = recursive_start_vars.dup
-        @var_unions = LocalTable.new
-        @nil_candidates = Set(String).new
-        @nil_resets = Set(String).new
-        @var_declared = Hash(String, DeclaredLocal).new
-        @var_owners = Hash(String, LocalStorage).new
-        @untyped_locals = Hash(String, String).new
-        @return_types = fresh_returns(target_def, block)
-        recursive_frame.returns = @return_types
-        @type_filters = nil
-        @needs_type_filters = 0
-        @unreachable = false
-        @flow_dead = false
-        @dead_depth = recursive_start_dead_depth
-        @while_break_vars = [] of Array(LocalTable)
-        @while_next_vars = [] of Array(LocalTable)
-        @jump_whiles = [] of While
-        @current_block_context_vars = if ctx = recursive_start_context
-                                        ctx.dup
-                                      else
-                                        nil
-                                      end
-        @current_yield_nodes = [] of Yield if block
-        if blk = block
-          if exit_owner = @block_owners[blk]?
-            exit_owner.exits.truncate(0, 0)
-          end
-        end
+        restart_body(body.as(ASTNode), target_def, block, recursive_frame, start)
         assumed = estimate || @program.no_return_type
         remember_def_instance(cache_key, target_def, commit_pass ? assumed : estimate)
         recursive_frame.estimate = commit_pass ? assumed : estimate
@@ -12290,6 +12315,13 @@ pub class MainVisitor < TypeNodeHost
         next_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
         if (contract = declared_contract) && (typed = next_type) && return_fits?(typed, contract)
           next_type = retained_return(typed, contract)
+        end
+        widened = !take_widened(block).nil?
+        if commit_pass && widened
+          # The block has just been given more: the estimate is one of a narrower one.
+          commit_pass = false
+          settled = false
+          @speculation.depth = @speculation.depth + 1
         end
         if commit_pass
           committed = true
@@ -12308,7 +12340,9 @@ pub class MainVisitor < TypeNodeHost
                  else
                    next_type
                  end
-        if (estimate.nil? && merged.nil?) || (estimate && merged && estimate.as(Type).full_name == merged.as(Type).full_name)
+        if widened
+          estimate = merged
+        elsif (estimate.nil? && merged.nil?) || (estimate && merged && estimate.as(Type).full_name == merged.as(Type).full_name)
           estimate = merged
           settled = true
           commit_pass = true
@@ -12523,6 +12557,92 @@ pub class MainVisitor < TypeNodeHost
       remember_def_instance(cache_key, target_def, bt, block_flow)
       bt
     end
+  end
+
+  # Takes back what typing *body*, the body of *target_def*, left since *start*, so that it is typed once more. The parameters of
+  # the block it yields to keep their types.
+  def restart_body(body : ASTNode, target_def : Def, block : Block?, frame : RecursiveFrame, start : BodyStart) : Nil
+    body.accept(RecursiveClear.new(self))
+    writes = @speculation.recursive_cache_writes
+    index = start.cache_mark
+    while index < writes.size
+      @def_instances.delete(writes[index])
+      @speculation.variants.delete(writes[index])
+      @speculation.dirty_keys.delete(writes[index])
+      index += 1
+    end
+    writes.truncate(0, start.cache_mark)
+    @typed_instances.truncate(0, start.instance_mark)
+    @speculation.entries.truncate(0, start.entry_mark)
+    truncate_refusals(start.refusal_mark)
+    @vars = start.vars.dup
+    @var_unions = LocalTable.new
+    @nil_candidates = Set(String).new
+    @nil_resets = Set(String).new
+    @var_declared = Hash(String, DeclaredLocal).new
+    @var_owners = Hash(String, LocalStorage).new
+    @untyped_locals = Hash(String, String).new
+    @return_types = fresh_returns(target_def, block)
+    frame.returns = @return_types
+    @type_filters = nil
+    @needs_type_filters = 0
+    @unreachable = false
+    @flow_dead = false
+    @dead_depth = start.dead_depth
+    @while_break_vars = [] of Array(LocalTable)
+    @while_next_vars = [] of Array(LocalTable)
+    @jump_whiles = [] of While
+    context = start.context
+    @current_block_context_vars = context ? context.dup : nil
+    if block
+      @current_yield_nodes = [] of Yield
+      if exit_owner = @block_owners[block]?
+        exit_owner.exits.truncate(0, 0)
+        exit_owner.first_types = nil
+      end
+      start.drop_jumps
+    end
+    nil
+  end
+
+  # Whether the body just typed read a `yield` as less than *block* answers, or a later `yield` gave the block's parameters more
+  # than the first. Hosted types the block once: its parameters take what every yield gives, and each yield is bound to it
+  # (`a = yield 1; b = yield "s"` makes both an Int32 or a String for `{ |x| x }`, and `r = [x]` in the block one array type).
+  def yields_widened?(block : Block) : Bool
+    if first = (owner = @block_owners[block]?) ? owner.first_types : nil
+      first.each_with_index do |type, index|
+        return true if type_of?(block.args[index]) != type
+      end
+    end
+    nodes = @current_yield_nodes
+    answered = type_of?(block)
+    return false if nodes.nil? || answered.nil?
+    nodes.any? do |node|
+      read = type_of?(node)
+      !read.nil? && read != answered
+    end
+  end
+
+  # The pass that typed a `yield` as less than the block answers now is thrown away: hosted has bound the rest already where the
+  # port goes on, so what is refused from here on is the pass's own to drop, and the body is typed once more.
+  def note_widened(block : Block) : Nil
+    owner = @block_owners[block]?
+    return nil if owner.nil? || !owner.widened_at.nil? || !yields_widened?(block)
+    owner.widened_at = @refusals.size
+    @speculation.depth = @speculation.depth + 1
+    nil
+  end
+
+  # How many refusals there were when a `yield` widened *block* in the pass just made, or nil when none did.
+  def take_widened(block : Block?) : Int32?
+    return nil if block.nil?
+    owner = @block_owners[block]?
+    return nil if owner.nil?
+    noted = owner.widened_at
+    return nil if noted.nil?
+    owner.widened_at = nil
+    @speculation.depth = @speculation.depth - 1
+    noted
   end
 
   # Hosted Call#match_block_arg types a yielded block where it is written, before

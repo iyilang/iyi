@@ -1,0 +1,112 @@
+# A block is typed once for all the `yield`s that run it: each of them reads every type the block answers one with.
+def pair(&)
+  a = yield 1
+  b = yield "s"
+  {a, b}
+end
+
+def told(x : T) : String forall T
+  "#{T} #{x}"
+end
+
+def each_told(&) : Nil
+  puts told(yield 1), told(yield nil), told([yield 2.5])
+end
+
+def chain(&)
+  a = yield 1
+  b = yield a
+  c = yield b
+  puts typeof(a), typeof(c)
+  c
+end
+
+def early(&)
+  a = yield 1
+  return a if a.is_a?(Int32)
+  defer puts("left with #{typeof(a)}")
+  yield "s"
+end
+
+def outer(&)
+  pair { |x| yield x }
+end
+
+class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def each(&) : Nil
+    yield @v
+  end
+
+  def both(other : Box(U), &) forall U
+    kept = [yield @v]
+    other.each { |v| kept << yield v }
+    kept
+  end
+end
+
+def walk(n : Int32, &)
+  a = yield n
+  b = n > 0 ? walk(n - 1) { |x| yield x.to_s } : nil
+  puts typeof(a)
+  a || b
+end
+
+puts pair { |x| x }, typeof(pair { |x| x }), typeof(pair { |x| x.is_a?(Int32) ? x + 1 : nil })
+each_told { |x| x }
+puts chain { |x| x.is_a?(Int32) ? "a" : x.is_a?(String) ? 'c' : 1.5 }
+puts early { |x| x }, early { |x| x.is_a?(Int32) ? 'c' : x }
+puts outer { |x| {x} }
+puts Box.new(1).both(Box.new("t")) { |x| x }
+
+seen = nil
+r = pair { |x| was = seen; seen = x; was }
+puts typeof(r), r, typeof(seen)
+
+# What the block leaves behind is made of the same types, whichever yield it was first typed at.
+def spread(&) : Nil
+  yield 1
+  yield "s"
+end
+
+def left(k : Int32)
+  last = nil
+  spread do |x|
+    break [x] if k == 0
+    return {x} if k == 1
+    last = [x]
+  end
+  last
+end
+
+def steps(&) : Nil
+  given = nil
+  3.times do |i|
+    yield given
+    given = i
+  end
+end
+
+def first(k : Int32)
+  steps { |x| return [x] if x == k }
+  "none"
+end
+
+def turned(k : Int32)
+  given = nil
+  i = 0
+  while i < 3
+    return [given] if i == k
+    given = i
+    i += 1
+  end
+  0
+end
+
+puts typeof(left(0)), left(0), left(1), left(2)
+puts typeof(first(1)), first(1), first(7)
+puts typeof(turned(0)), turned(0), turned(2)

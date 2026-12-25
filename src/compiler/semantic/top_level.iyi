@@ -32,6 +32,7 @@ import compiler/mod/resolution::{ImportResolution}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 import std/levenshtein
 
+import std/text
 pub class TypeException
   getter message : String
 
@@ -8709,23 +8710,13 @@ pub class TopLevelVisitor < Visitor
     return if written_in.nil? || !written_in.as(String).ends_with?(".iyi")
     own = @program.search_path.any? do |entry|
       candidate = "#{entry}/std/#{name}.iyi"
-      at = TopLevelVisitor.last_index_of(candidate, "/std/")
+      at = candidate.rindex("/std/")
       File.file?(candidate) && !at.nil? && File.file?("#{candidate[0, at.as(Int32)]}/iyi/prelude.iyi")
     end
     if own
       raise("iyi has no `require`: iyi's own `#{name}` is a module of its standard library, reached with `import std/#{name}` (SPEC.md R-1). `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal")
     end
     raise("iyi has no `require`. A module is reached with `import #{name}`, and it is a path to a file rather than a library name (SPEC.md R-1). There is no standard library to require: the prelude is what a program gets, and README.md says what is in it. `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal")
-  end
-
-  # The place of the last *needle* in *text*, or nil.
-  def self.last_index_of(text : String, needle : String) : Int32?
-    i = text.bytesize - needle.bytesize
-    while i >= 0
-      return i if text[i, needle.bytesize] == needle
-      i = i - 1
-    end
-    nil
   end
 
   # The file a `macro finished` hook was written in, while its expansion is declared: a require it writes is read as the
@@ -12934,13 +12925,13 @@ pub class TopLevelVisitor < Visitor
       return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(dir)}/")
       return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(Loader.dirname(dir))}/std/")
     end
-    if std_at = TopLevelVisitor.last_index_of_text(posix, "/std/")
+    if std_at = posix.rindex("/std/")
       return true if File.file?("#{posix[0, std_at]}/iyi/prelude.iyi")
     end
-    if iyi_at = TopLevelVisitor.last_index_of_text(posix, "/iyi/")
+    if iyi_at = posix.rindex("/iyi/")
       return true if File.file?("#{posix[0, iyi_at]}/iyi/prelude.iyi")
     end
-    if overlay_at = TopLevelVisitor.last_index_of_text(posix, "/std/")
+    if overlay_at = posix.rindex("/std/")
       subpath = posix[overlay_at + 5, posix.bytesize - overlay_at - 5]
       root = TopLevelVisitor.real_posix(posix[0, overlay_at])
       if @program.search_path.any? { |entry| TopLevelVisitor.real_posix(entry) == root }
@@ -13013,20 +13004,6 @@ pub class TopLevelVisitor < Visitor
       spelled = spelled[0, spelled.bytesize - 1]
     end
     spelled
-  end
-
-  # The start of the last occurrence of *needle* in *text*.
-  def self.last_index_of_text(text : String, needle : String) : Int32?
-    i = text.size - needle.size
-    while i >= 0
-      k = 0
-      while k < needle.size && text[i + k] == needle[k]
-        k = k + 1
-      end
-      return i if k == needle.size
-      i = i - 1
-    end
-    nil
   end
 
   # An expanded name with the working directory as hosted reads it, uncollapsed, and its separator taken off its front

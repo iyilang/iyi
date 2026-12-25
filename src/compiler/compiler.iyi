@@ -1430,22 +1430,8 @@ pub class Compiler
 
   # --- Helper utilities ---
 
-  def self.last_index_of(s : String, char : Char) : Int32?
-    i = s.size - 1
-    while i >= 0
-      return i if s[i] == char
-      i = i - 1
-    end
-    nil
-  end
-
   def self.module_name_from_path(fn : String) : String
-    idx = last_index_of(fn, '/')
-    base = if i = idx
-             fn[i + 1, fn.size - i - 1]
-           else
-             fn
-           end
+    base = Loader.basename(fn)
     if base.ends_with?(".iyi")
       base[0, base.bytesize - 4]
     else

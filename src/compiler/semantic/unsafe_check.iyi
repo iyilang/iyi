@@ -16,6 +16,10 @@ module compiler/semantic/unsafe_check
 # `Pointer` its caller handed it - a generic instantiated with one, a parameter written without a
 # type or with a free variable - is the caller's raw memory and refused nothing itself.
 #
+# A field whose value a mark vouches for is its module's too: what a `@[Share]` type guards (`mutex.@value`, `@items` in an
+# `impl` for `List`), and the fields a type measures raw memory by, written outside its module (`@size` in a subclass of
+# `Array`). Hosted refuses none of these.
+#
 # Not ported: one refusal per module (the port raises the first: the entry's, else the first
 # file's, as hosted lists them).
 
@@ -25,12 +29,13 @@ import compiler/semantic/error_sites::{ErrorSites}
 import compiler/foundation/error_text::{ErrorEdit, ErrorText}
 import compiler/foundation/location::{Location}
 import compiler/foundation/port_warnings::{PortWarnings}
-import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Assign, Call, Cast, ClassVar, Def, Expressions, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var}
+import compiler/syntax/ast::{ASTNode, AnnotationDef, Arg, ArrayLiteral, Asm, Assign, Call, Cast, ClassVar, Def, Expressions, Extend, FunDef, Generic, Global, If, Include, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, NilableCast, Path, PointerOf, ProcLiteral, ProcNotation, ReadInstanceVar, TypeDeclaration, TypeOf, UninitializedVar, Union, Var, Visibility}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{AliasType, MetaclassType, ModuleType, SemanticProgram, TopLevelVisitor, Type, TypeDefType, UnionType, normalize_path}
+import compiler/semantic/top_level::{AliasType, ClassType, MetaclassType, ModuleType, SemanticProgram, TopLevelVisitor, Type, TypeDefType, UnionType, normalize_path}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/abstract_def_checker::{AbstractDefChecker}
+import compiler/semantic/share::{ShareFacts}
 import std/file
 import compiler/foundation/working_dir::{hosted_current_dir}
 
@@ -46,6 +51,20 @@ class UnsafeFinding
   getter size : Int32
 
   def initialize(@line : Int32, @column : Int32, @what : String, @hint : String, @reason : String, @place : Location, @size : Int32)
+  end
+end
+
+# A field only the module that declares it may touch: *trusted* when its type is `@[Share]` by a mark, which vouches for that
+# module's own methods; else the type keeps raw memory, and the field may be what measures it.
+class GuardedField
+  getter holder : Type
+  getter trusted : Bool
+  # The files that declare the type.
+  getter files : Array(String)
+  # Whether reading it is refused too: what a trusted type guards.
+  getter kept : Bool
+
+  def initialize(@holder : Type, @trusted : Bool, @files : Array(String), @kept : Bool)
   end
 end
 
@@ -99,6 +118,11 @@ pub class UnsafeCheck < Visitor
   @borrowed : Bool
   # Where the macro expansion being walked was written (hosted Location#expanded_location).
   @site : Location?
+  # The guarded fields of the type the def being walked is a method of, when another file declares them; and those of each
+  # type asked.
+  @guards : Hash(String, GuardedField)? = nil
+  @guarded : Hash(UInt64, Hash(String, GuardedField)) = Hash(UInt64, Hash(String, GuardedField)).new
+  @share : ShareFacts
   # Where the `new` being walked was generated from: its `initialize`, or the type that has none. What its body says is
   # placed there (hosted new.cr writes every node `at(self)`), as this port's nodes of it carry no place.
   @generated : Location? = nil
@@ -125,6 +149,7 @@ pub class UnsafeCheck < Visitor
     @borrowed = false
     @site = nil
     @ancestry = AbstractDefChecker.new(@program)
+    @share = ShareFacts.new(@visitor)
     @visitor.typed_instances.each do |instance|
       if owner = instance.self_type
         @instance_owner[instance.definition.object_id] = owner
@@ -274,6 +299,7 @@ pub class UnsafeCheck < Visitor
         note(node, "`#{owner_name(target)}##{target.name}` promises \"#{contract}\", and its caller keeps that promise", contract_hint(target), "calls `#{target.name}`, whose caller keeps `#{contract}`")
       end
     end
+    each_target(node) { |target| calls_in(node, target) if kept_method?(target) }
     if (named = node.named_args) && named.any? { |argument| argument.name == "pinned" }
       each_target(node) do |target|
         if call = pinnable_call(target)
@@ -335,12 +361,102 @@ pub class UnsafeCheck < Visitor
 
   def visit(node : InstanceVar) : Bool
     pointer_typed(node)
+    if (guards = @guards) && (field = guards[node.name]?) && field.kept
+      reaches_in(node, field)
+    end
+    true
+  end
+
+  def visit(node : Assign) : Bool
+    target = node.target
+    if target.is_a?(InstanceVar) && (guards = @guards) && (field = guards[target.name]?)
+      reaches_in(target, field)
+    end
     true
   end
 
   def visit(node : ReadInstanceVar) : Bool
     pointer_typed(node)
+    if typed = @visitor.type_of?(node.obj)
+      members = typed.is_a?(UnionType) ? typed.union_types : [typed]
+      members.each do |member|
+        field = guarded_fields(member)[node.name]?
+        reaches_in(node, field) if field && field.kept
+      end
+    end
     true
+  end
+
+  # A field touched outside the module it is guarded by.
+  private def reaches_in(node : ASTNode, field : GuardedField) : Nil
+    at = written_at(node)
+    return if at.nil? || field.files.includes?(canonical(at.filename)) || told_place(node).nil?
+    shown = field.holder.full_name
+    if field.trusted
+      note(node, "`#{snippet(node)}` reaches into `#{shown}`, which crosses tasks on the word of its own module", "use the methods it gives, ", "reaches into `#{shown}` through `#{snippet(node)}`")
+    else
+      note(node, "`#{snippet(node)}` is assigned outside the module of `#{shown}`, which measures its raw memory by it", "", "assigns `#{snippet(node)}` of `#{shown}`")
+    end
+  end
+
+  # Written `private` or `protected`, which a typed instance does not say itself.
+  private def kept_method?(target : Def) : Bool
+    visibility = (target.origin || target).visibility
+    visibility == Visibility::Private || visibility == Visibility::Protected
+  end
+
+  # A private or protected method of a trusted type called from another module: `List(T).owning(items)`, which takes an array
+  # without the copy its callers are promised, in an `impl` for `List`.
+  private def calls_in(node : Call, target : Def) : Nil
+    return if target.name.starts_with?("initialize") || target.name.starts_with?("new")
+    owner : Type? = @program.def_owner(target)
+    owner = owner.instance_type if owner.is_a?(MetaclassType)
+    return unless owner && owner.share_trusted
+    files = files_of(owner)
+    at = written_at(node)
+    return if at.nil? || files.includes?(canonical(at.filename)) || !files.any? { |file| @marked.includes?(file) } || told_place(node).nil?
+    note(node, "`#{snippet(node)}` calls a method `#{owner.full_name}` keeps for its own module, which crosses tasks on that module's word", "use the methods it gives, ", "calls `#{target.name.split(':').first}`, which `#{owner.full_name}` keeps for its own module")
+  end
+
+  # The fields of *type* that only the modules declaring them may touch, by name: those a `@[Share]` of an unsafe module
+  # vouches for, its superclasses' included, and those of a class that keeps a `Pointer` in one.
+  private def guarded_fields(type : Type) : Hash(String, GuardedField)
+    known = @guarded[type.object_id]?
+    return known unless known.nil?
+    found = Hash(String, GuardedField).new
+    trusted = false
+    # A subclass's word is its superclass's: `Unit` vouches for the `@value` it inherits.
+    vouching = [] of String
+    owner : Type? = type.devirtualize
+    while owner
+      instance = owner.is_a?(GenericClassInstanceType) ? owner : nil
+      plain : Type = instance ? instance.generic_type : owner
+      break unless plain.is_a?(ClassType)
+      files = files_of(plain)
+      if plain.share_trusted && files.any? { |file| @marked.includes?(file) }
+        trusted = true
+        vouching.concat(files)
+      end
+      owns = plain.share_owns
+      fields = instance ? instance.instance_vars : plain.instance_vars
+      raw = plain.object_id == @program.string_type.object_id || fields.values.any? { |var| (held = var.type?) ? pointer_in?(held) : false }
+      if trusted || raw
+        fields.each do |name, var|
+          next if found.has_key?(name)
+          held = var.type?
+          kept = trusted && (owns || (held ? !@share.witness(held).nil? : false))
+          found[name] = GuardedField.new(owner, trusted, trusted ? files + vouching : files, kept)
+        end
+      end
+      owner = instance ? instance.superclass : plain.superclass
+    end
+    @guarded[type.object_id] = found
+    found
+  end
+
+  private def files_of(type : Type) : Array(String)
+    places = type.locations || [] of Location
+    places.map { |place| canonical(TopLevelVisitor.expanded_source(place.filename)) }
   end
 
   def visit(node : ClassVar) : Bool
@@ -399,6 +515,8 @@ pub class UnsafeCheck < Visitor
       @exempt = 1 if owner.full_name.starts_with?("IyiDefTypeWitness_")
     end
     @borrowed = borrowed?(target)
+    guards = @guards
+    @guards = foreign_guards(target)
     @site = nil
     generated = @generated
     @generated = nil
@@ -419,9 +537,22 @@ pub class UnsafeCheck < Visitor
     target.body.accept(self)
     @exempt = exempt
     @borrowed = borrowed
+    @guards = guards
     @site = site
     @generated = generated
     nil
+  end
+
+  # The guarded fields a method written outside the modules that declare them names: a subclass's, an `impl`'s, one added to
+  # the type. Nil for the others, which are nearly all.
+  private def foreign_guards(target : Def) : Hash(String, GuardedField)?
+    owner = @instance_owner[target.object_id]?
+    return nil if owner.nil? || owner.is_a?(MetaclassType)
+    fields = guarded_fields(owner)
+    return nil if fields.empty?
+    return fields unless place = target.location
+    file = canonical(TopLevelVisitor.expanded_source(place.filename))
+    fields.values.any? { |field| !field.files.includes?(file) } ? fields : nil
   end
 
   # Whether *target* is a `new` the compiler generated (new.iyi): it starts with an `allocate` written nowhere.

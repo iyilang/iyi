@@ -3356,6 +3356,11 @@
   the task's to answer for.
 - **`g.spawn(in: u)` asks that `u` is `Share`** (self-hosted compiler), as a
   `Unit` is. A subclass with a method that lends the value is not.
+- **What a trusted type guards is its own module's to touch** (self-hosted
+  compiler): `mutex.@value`, `@items` in an `impl` for `List`, and a private
+  method such as `List(T).owning` need `@[Unsafe("why")]` anywhere else. So
+  does assigning a field of a class that keeps raw memory: a subclass of
+  `Array` that set `@size` read past its elements and died of signal 11.
 
 - **`a[0]?` of an array of an alias that names itself builds again.** With
   `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method

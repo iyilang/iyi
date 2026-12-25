@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- **Concurrent marking asks for fewer helper threads.** A single-threaded
+  program now asks for two marking helpers, three once the last mark reached
+  1 MiB, instead of the whole pool. The compiler compiling itself uses 26 to
+  31% less CPU time and binary trees 15 to 23% less, with wall time unchanged.
+  A program running threads of its own still gets the whole pool.
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`

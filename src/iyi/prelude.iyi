@@ -9696,19 +9696,19 @@ require "./file"
             finish_stopped(started, others)
             return false
           end
-          # A large live set. Every helper there is, and the reason is the
-          # opposite of the stop's: a mark inside a pause pays for waking
-          # and for detecting its end on the critical path, so fifteen
-          # helpers over a three-megabyte heap cost twice what three did;
-          # beside the program the mark's length is what the mutator pays
-          # for - in barrier work, in assists and in a budget it cannot
-          # reset - and the cores are otherwise idle. Sized by the last
-          # mark's live bytes here, binary trees ran a tenth slower than
-          # with all of them.
+          # A mark beyond the bound goes beside the program. For a single
+          # program thread, ask for two helpers, or three once the last mark
+          # reached one MiB. A multithreaded program may need the whole pool
+          # to keep up with allocation and barrier work.
           helpers = @@helpers
+          if IyiThread.program_threads <= 1_u64
+            helpers = 2_u64 &+ IyiStat.get(IyiStat::LAST_MARKED).unsafe_div(1048576_u64)
+            helpers = 3_u64 if helpers > 3_u64
+            helpers = @@helpers if helpers > @@helpers
+          end
           {% if flag?(:win32) %}
-            # Every helper there is, while the cores are otherwise idle -
-            # and not past them: a program running threads of its own has
+            # Do not ask for more helpers than there are cores available:
+            # a program running threads of its own has
             # them on those cores, and each helper beyond the cores it
             # leaves took one from a thread of the program's. Measured on
             # twelve cores with eleven helpers, four threads allocating

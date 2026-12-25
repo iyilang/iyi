@@ -8296,8 +8296,8 @@ mutate_compiler_source "a generic with a _ in it is an instance" \
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a named tuple with a _ in it names a type" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          second_free = writes_free?(other, second_vars) || writes_underscore?(other)' \
-  '          second_free = writes_free?(other, second_vars)' \
+  '          first_free = writes_free?(generic, first_vars) || writes_underscore?(generic)' \
+  '          first_free = writes_free?(generic, first_vars)' \
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "self in a field of a generic class is the bare generic" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

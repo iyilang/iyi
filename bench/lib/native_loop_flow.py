@@ -487,10 +487,15 @@ class LoopFunction(rule.RuleFunction):
                 at = self.make(f"load ptr, ptr {self.field(f'@{kind}_{rng.randrange(MANY)}', 2)}, align 8")
             bases.append((at, kind))
         same = {kind: self.variable(kind) if kind != "float" else self.make(f"fptrunc double {self.variable('double')} to float") for kind in dict.fromkeys(kinds + ["i32", "i64"])}
+        many = held = []
+        if wide and rng.random() < .15:  # more read at once than there are registers for
+            kinds, many = ["i32"], [self.make(f"xor i32 {same['i32']}, {k}") for k in (1, 6, 9, 77, 300)]
+            whole = self.make(f"load ptr, ptr {self.field(f'@i32_{rng.randrange(MANY)}', 2)}, align 8")
+            held = [self.make(f"getelementptr inbounds i32, ptr {whole}, i64 {k}") for k in rng.sample(range(-9, 9), 10)]
         shift, far = self.make(f"sext i32 {small} to i64"), False
         begun, sums = {}, []
         for kind in kinds:
-            if kind[0] == "i" and rng.random() < .5:
+            if many or kind[0] == "i" and rng.random() < .5:
                 sums.append([kind, self.fresh(), f"%s{self.seed}.{self.names}", rng.choice(["add", "add", "add", "xor", "or", "and"])])
                 begun[sums[-1][1]] = rng.choice([same[kind], "0", "-1"])
         if wide:
@@ -539,7 +544,7 @@ class LoopFunction(rule.RuleFunction):
             return self.make(f"{rng.choice(['sext', 'zext']) if n < m else 'trunc'} {kind} {v} to {to}")
 
         had = [(same[kind], kind) for kind in kinds]
-        for step in range(rng.choice([1, 2, 3, 3, 4, 5, 6])):
+        for step in range(0 if many else rng.choice([1, 2, 3, 3, 4, 5, 6])):
             base, kind = rng.choice(bases)
             if step == 0 or rng.random() < .45:
                 had.append((self.make(f"load {kind}, ptr {place(base, kind)}, align 1"), kind))
@@ -558,6 +563,11 @@ class LoopFunction(rule.RuleFunction):
                 had.append((v, kind))
             if rng.random() < .6:
                 self.emit(f"store {kind} {v}, ptr {place(rng.choice([b for b in bases if b[1] == kind])[0], kind)}, align 1")
+        if many:
+            v, *read = [self.make(f"load i32, ptr {self.make(f'getelementptr inbounds i32, ptr {one}, i64 {at}')}, align 1") for one in held]
+            for k, one in enumerate(rng.sample(read, len(read)) + many):
+                v = self.make(f"{('add', 'mul', 'xor')[k % 3]} i32 {v}, {one}")
+            had = [(v, "i32")]
         for kind, s, s2, name in sums:
             v, had_kind = rng.choice(had[-3:])
             v = turned(v, had_kind, kind)

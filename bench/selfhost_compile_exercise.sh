@@ -7830,10 +7830,10 @@ mutate_compiler_source "a proc in an instance variable's initializer has a local
   "$REPO/src/compiler/lower/primitives.iyi" \
   '      prepare_initializer(low, init.value)' \
   '      preallocate_locals(low, init.value, [] of String)' \
-  "$REPO/src/compiler/lower/primitives.iyi" \
+  -- mutation_with_line "$REPO/src/compiler/lower/primitives.iyi" \
   'import compiler/lower/locals::{prepare_initializer}' \
   'import compiler/lower/locals::{preallocate_locals}' \
-  -- check_port_fn initializer_closures_port
+  check_port_fn initializer_closures_port
 mutate_compiler_source "a local of an initializer is stored as the first value it is given" \
   "$REPO/src/compiler/lower/locals.iyi" \
   '  low.current_context.var_unions = low.analysed.def_var_unions[value]?' \

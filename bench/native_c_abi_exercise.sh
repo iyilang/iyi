@@ -166,12 +166,15 @@ if [ -n "$TRIPLE" ]; then
       back_end_differs 1 20 default
     broken 'a struct that found no registers leaves them to a later argument' native/lower.iyi \
       '          fpr_next = desc.fp_args.size # floats-exhausted' \
-      '          fpr_next = fpr_next' \
+      '          fpr_next = fpr_next + 0' \
       back_end_differs 1 30 default
     broken 'a narrow argument widened for one call stays widened in blocks the call is not on the way to' native/aarch64/isel.iyi \
       $'            v = zext(v, loc.leaf_type)\n' \
       $'            v = zext(v, loc.leaf_type)\n            vals[j] = v\n' \
       back_end_differs 15 21 default
+    broken 'the register of a result by address is free again before the call' native/aarch64/isel.iyi \
+      '      m.uses << pop(@desc.indirect_result) if room # call-reads-result-room' '' \
+      back_end_differs 11 11 default
   fi
 fi
 

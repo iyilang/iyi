@@ -502,7 +502,7 @@ mutation 'isel: an indexed float store is written as an integer store' "$ISEL" \
   'm.fp = true # store-idx-fp' \
   'm.fp = false # store-idx-fp' default,release addr_fold
 # Each selector has the conversion of its own: this host's is the one broken.
-mutation 'the sign of a 128-bit integer is lost on its way to a float' "$REPO/src/compiler/native/$([ "$HOST_ARCH" = arm64 ] && echo aarch64 || echo amd64)/isel.iyi" \
+mutation 'the sign of a 128-bit integer is lost on its way to a float' "src/compiler/native/$([ "$HOST_ARCH" = arm64 ] && echo aarch64 || echo amd64)/isel.iyi" \
   '    name = signed ? "__iyi_native_floattidf" : "__iyi_native_floatuntidf"' \
   '    name = "__iyi_native_floatuntidf"' \
   default wide_float

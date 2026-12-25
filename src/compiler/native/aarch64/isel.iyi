@@ -3241,11 +3241,14 @@ class Isel
       m.uses << vop(buffer)
       emit(m)
     end
+    # The callee reads the address of its result, so nothing may take that register between the move above and the call.
+    room = sret_first || result_slot >= 0
     callee = i.args[0]
     if callee.is_a?(Function)
       m = mop(MOp::Bl)
       m.sym = symbol_index(callee.as(Function).name)
       m.reloc = RelocKind::A64Call26
+      m.uses << pop(@desc.indirect_result) if room # call-reads-result-room
       m.call = true
       m.clobbers = @desc.caller_saved
       emit(m)
@@ -3253,6 +3256,7 @@ class Isel
       target = first_leaf(callee)
       m = mop(MOp::Blr)
       m.uses << vop(target)
+      m.uses << pop(@desc.indirect_result) if room
       m.call = true
       m.clobbers = @desc.caller_saved
       emit(m)

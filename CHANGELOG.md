@@ -3101,6 +3101,11 @@
   that clang compiled read -3 as 253. An `Int128` through a proc is C's on
   Windows too.
 
+- **A C function that returns a large struct writes it where the caller
+  asked on arm64 macOS.** With an argument on the stack beside it, the
+  self-hosted compiler reused the register that holds that address before
+  the call, and the program crashed or wrote elsewhere.
+
 - **A C function of more than eight arguments gets them on arm64 macOS.**
   The self-hosted compiler wrote each one past the registers eight bytes
   from the last; Apple's convention gives an `Int32` four and a `Bool` one,

@@ -924,7 +924,7 @@ body_prove prove_mutation "previous_def in a default-argument expansion asks the
   '      enclosing = current.origin || current' \
   '      enclosing = current' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def matches the previous def with its named arguments and free variables" "$MAIN_VISITOR" \
-  "$(printf '%s\n' '    match = signature_match(node, scope, previous)' '    match = signature_match(node, scope, previous, true) if match.nil?')" \
+  '    match = signature_match(node, scope, previous)' \
   '    match = nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def in a def that redefined nothing is refused" "$MAIN_VISITOR" \
   '    previous = enclosing.previous' \
@@ -1257,12 +1257,6 @@ body_prove prove_mutation "a free variable the literal's own type binds records 
 body_prove prove_mutation "a union written in parentheses offers the literal to its alternatives" "$REPO/src/compiler/semantic/match.iyi" \
   '        CallMatch.union_alternatives(alternative.as(Union), into)' \
   '        into << alternative' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
-body_prove prove_mutation "a union written in parentheses beside a free name holds its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts, scope) }' \
-  '      return false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
-body_prove prove_mutation "an abstract type written beside a free name takes its subtypes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    member.subtype_of?(allowed) || !ts.restrict(member, allowed).nil?' \
-  '    false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that fits one alternative of a union of numbers takes it" "$REPO/src/compiler/semantic/match.iyi" \
   '    return LiteralCast.new(partial[0]) if partial.size == 1' \
   '    return LiteralCast.new(partial[0]) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1

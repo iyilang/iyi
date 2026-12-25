@@ -1,0 +1,43 @@
+# A def with no written type calls itself in a block whose value is a free variable of the def that takes the block: what the
+# variable stands for is known once the recursion has a type.
+def keep(& : -> T) : T forall T
+  yield
+end
+
+def held(&block : -> T) : T forall T
+  block.call
+end
+
+def pair(& : -> T) : {T, Int32} forall T
+  {yield, 1}
+end
+
+def down(n : Int32)
+  return 0 if n <= 0
+  keep { down(n - 1) + 1 }
+end
+
+def sums(n : Int32)
+  return [n] if n <= 0
+  list = held { sums(n - 1) }
+  list << n
+  list
+end
+
+def first(n : Int32)
+  return "s" if n <= 0
+  pair { first(n - 1) }[0]
+end
+
+def even(n : Int32)
+  return true if n <= 0
+  keep { held { odd(n - 1) } }
+end
+
+def odd(n : Int32)
+  return false if n <= 0
+  keep { even(n - 1) }
+end
+
+puts down(3), sums(3), first(2), even(6), odd(6)
+puts typeof(down(1)), typeof(sums(1)), typeof(first(1)), typeof(even(1))

@@ -351,3 +351,14 @@ puts met(mixed)
 puts pid(LibRare.getpid), pid(1), typeof(LibRare.getpid)
 maybe = [LibRare.getpid, nil][0]
 puts pid(maybe), maybe.is_a?(LibRare::Pid), typeof(maybe), LibRare.getpid == LibRare.getpid
+
+# An alternative that does not fit leaves its variable to the one beside it, which takes the whole.
+def fitted(x : {Int64, V} | V) : String forall V
+  "#{V}"
+end
+
+def fitted(*x) : String
+  "all"
+end
+
+puts fitted({1, 2}), fitted({1_i64, 2}), fitted('c')

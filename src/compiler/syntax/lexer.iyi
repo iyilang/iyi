@@ -156,6 +156,9 @@ pub class Lexer
 
   # For an inline macro's expansion, the line each of its lines was written on (LocMark.line_origins).
   property line_origins : Array(Int32)? = nil
+  # What a place on each line of that text has beside its file, line and column (its index in the table of extras), when
+  # nothing in the text moves a place: the lexer then asks the table nothing, and expansions are read side by side.
+  property line_extras : Array(Int32)? = nil
   # For an expansion, its location pragmas (hosted macro_expansion_pragmas), and the next one to fire: a cursor,
   # so that a lookahead can put back the ones it read (location_place).
   property location_marks : Array(LocMark)? = nil
@@ -562,6 +565,9 @@ pub class Lexer
 
   # The place *line*, *column* of the text being read.
   def place_at(line : Int32, column : Int32) : Location
+    if extras = @line_extras
+      return Location.new(source_place, line, column, extra_here(extras))
+    end
     return Location.new(source_place, line, column, 0) if in_source?
     if @place_told && line == @line_number
       if @extra_line != line
@@ -571,6 +577,15 @@ pub class Lexer
       return Location.new(LocationTable.file_index(@filename, @origin, @pragma_file), line, column, @extra_here)
     end
     Location.new(@filename, line, column, @macro_expansion, @macro_site_line, origin_line_here, @origin, @pragma_file, @macro_site_column, @macro_text)
+  end
+
+  private def extra_here(extras : Array(Int32)) : Int32
+    extras[@line_number < extras.size ? @line_number : 0]
+  end
+
+  # The extras of the lines of an expansion whose lines were written on *origins*.
+  def self.extras_of(origins : Array(Int32), site_line : Int32, site_column : Int32, text : Int32) : Array(Int32)
+    origins.map { |line| Location.extra_of(true, site_line, line, site_column, text) }
   end
 
   # Fires the location pragmas at or before *start*, the byte the next token starts at (hosted next_token: one that
@@ -731,6 +746,9 @@ pub class Lexer
       @token.origin_line = origin_line_here
     else
       sync_token_place
+    end
+    if extras = @line_extras
+      @token.in_text(source_place, extra_here(extras))
     end
     @token.passed_backslash_newline = false
     @token.invalid_escape = false

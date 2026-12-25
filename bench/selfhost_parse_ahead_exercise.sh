@@ -6,8 +6,11 @@
 # 2. The prelude and the standard library: every tree is a whole parse's, node by node with its place, at 2 and 8 threads,
 #    and all but the few files that ask for what only the loader's own parse knows have one.
 # 3. Long files written for the cuts: one that a cut would open inside a text, one with blocks named in every piece, one
-#    whose later pieces read a local of the first, one refused in the middle, one with a byte that is no character.
-# 4. Mutation proofs.
+#    whose later pieces read a local of the first, one refused in the middle, one with a byte that is no character. The same
+#    in a long type, whose members are cut into runs.
+# 4. The same texts as an inline macro writes them, each place with its site and the line it was written on, at the margin
+#    and two further in.
+# 5. Mutation proofs.
 #
 #   bench/selfhost_parse_ahead_exercise.sh
 set -uo pipefail
@@ -83,12 +86,19 @@ work = sys.argv[1]
 def run(name, count=300):
     return ''.join(f'def {name}{k}(list : Array(Int32)) : Array(String)\n  list.map(&.succ).map(&.to_s)\nend\n\n' for k in range(count))
 
+def inside(text):
+    return ''.join('  ' + line if line.strip() else line for line in text.splitlines(True))
+
 texts = {
     'blocks': run('a') + run('b') + run('c'),
     # A cut falls on `def inner`, a line of the text, and what follows it reads as statements too.
     'text': run('a', 150) + 'TEXT = <<-DONE\n' + 'a line of the text\n' * 600 + 'end\n\ndef inner\nend\n\nDONE\n\n' + run('b'),
     'local': 'found = 1\n\n' + run('a') + 'puts found -1\n\n' + run('b'),
     'refused': run('a') + 'def broken(\nend\n\n' + run('b'),
+    'members': run('a', 20) + 'class Long(T)\n  @held : T\n\n' + inside(run('b', 1500)) + 'end\n\nstruct Short\nend\n\npub struct Longer\n' + inside(run('c', 1500)) + 'end\n\n' + run('d', 20),
+    # The lines of a text in a type look like members, and a run ends among them.
+    'membertext': 'class Long\n' + inside(run('a', 500) + 'TEXT = <<-DONE\n' + 'a line of the text\n\n' * 1000 + 'def inner\nend\n\n' * 1500 + 'DONE\n\n' + run('b', 500)) + 'end\n',
+    'memberlocal': 'class Long\n' + inside('found = 1\n\n' + run('a', 1000) + 'COUNT = found -1\n\n' + run('b', 1000)) + 'end\n',
     'late': run('a') + 'class Span\n  def initialize(@end : Int32)\n  end\nend\n\n' + run('b'),
 }
 for name, text in texts.items():
@@ -98,16 +108,20 @@ with open(f'{work}/byte.iyi', 'wb') as out:
     out.write(run('a').encode() + b'# \xff\n\n' + run('b').encode())
 PY
 [ $? -eq 0 ] || { echo "the files could not be written"; exit 1; }
+MEMBER_PIECES=9
 cuts_check() {
   local drv=$1 name threads left
   local files=()
-  for name in blocks text local late refused byte; do files+=("$(native_path "$WORK/$name.iyi")"); done
+  for name in blocks members text local membertext memberlocal late refused byte; do files+=("$(native_path "$WORK/$name.iyi")"); done
   for threads in 2 8; do
     read_ahead "$drv" "$threads" "${files[@]}" || return 1
     grep '^differs' "$WORK/run.out" && return 1
     left=$(tr -d '\r' <"$WORK/run.out" | sed -n 's/^left .*[\/\\]\([a-z]*\)\.iyi$/\1/p' | tr '\n' ' ')
-    [ "$left" = "text local late refused byte " ] || { echo "at $threads threads the loader is left: $left"; return 1; }
+    [ "$left" = "text local membertext memberlocal late refused byte " ] || { echo "at $threads threads the loader is left: $left"; return 1; }
   done
+  # The two long types are cut, and only they: a blocks file in 5 pieces, the members file in 3 and 4 runs of each type.
+  read_ahead "$drv" 8 "$(native_path "$WORK/members.iyi")" || return 1
+  grep -q "^read 1 files in $MEMBER_PIECES pieces" "$WORK/run.out" || { cat "$WORK/run.out"; return 1; }
 }
 cuts_check "$DRV" || fail "the cuts"
 # One worker reads on after the pieces that end in a refusal.
@@ -122,7 +136,32 @@ refused_check() {
 }
 refused_check "$DRV" || fail "a refused piece"
 
-echo "== 4. mutation proofs"
+echo "== 4. what an inline macro writes"
+"$PY" - "$(native_path "$WORK")" src/iyi/prelude.iyi src/iyi/concurrency.iyi <<'PY'
+import sys
+
+work, *files = sys.argv[1:]
+for k, name in enumerate(files):
+    with open(name, encoding='utf-8', newline='') as text:
+        lines = text.read().split('\n')
+    with open(f'{work}/site{k}.iyi', 'w', encoding='utf-8', newline='\n') as out:
+        out.write('\n'.join('  ' + line if line else line for line in lines))
+PY
+[ $? -eq 0 ] || { echo "the texts could not be written"; exit 1; }
+sites_check() {
+  local threads left
+  for threads in 2 8; do
+    read_ahead "$1" "$threads" --site "$(native_path "$WORK/site0.iyi")" "$(native_path "$WORK/site1.iyi")" "$(native_path "$WORK/blocks.iyi")" \
+      "$(native_path "$WORK/members.iyi")" "$(native_path "$WORK/refused.iyi")" "$(native_path "$WORK/local.iyi")" || return 1
+    grep '^differs' "$WORK/run.out" && return 1
+    left=$(tr -d '\r' <"$WORK/run.out" | sed -n 's/^left .*[\/\\]\([a-z0-9]*\)\.iyi$/\1/p' | tr '\n' ' ')
+    [ "$left" = "refused local " ] || { echo "at $threads threads these have no tree: $left"; return 1; }
+    grep -q '^read 6 sites' "$WORK/run.out" || return 1
+  done
+}
+sites_check "$DRV" || fail "an inline macro's text"
+
+echo "== 5. mutation proofs"
 MUTANT="$WORK/mutant$EXE"
 mutant_check() {
   build_driver "$MUTANT" || { cat "$MUTANT.log"; echo "the mutant does not build"; return 2; }
@@ -131,6 +170,7 @@ mutant_check() {
 proof() { prove_mutation "$@" || failed=1; }
 AHEAD=src/compiler/parse_ahead.iyi
 PARSER=src/compiler/syntax/parser.iyi
+LEXER=src/compiler/syntax/lexer.iyi
 proof "two pieces are joined that do not meet" "$PARSER" \
   '      return nil unless parsers[i - 1].piece_after == parsers[i].piece_first' '      nil' -- mutant_check cuts_check "$MUTANT"
 proof "the blocks' own names count from one in every piece" "$PARSER" \
@@ -144,6 +184,22 @@ proof "a piece's lines count from the file's first" "$PARSER" \
   $'    @pos = start\n    @line_number = line' '    @pos = start' -- mutant_check cuts_check "$MUTANT"
 proof "a text with a byte that is no character is parsed ahead" "$AHEAD" \
   '    return nil unless well_formed?' '    nil' -- mutant_check cuts_check "$MUTANT"
+proof "a piece of an expansion has the places of a file" "$AHEAD" \
+  '    parser.line_extras = @extras' '    parser.line_extras = @origins.map { |_| 0 }' -- mutant_check sites_check "$MUTANT"
+proof "a place in an expansion is on the line before it" "$LEXER" \
+  '    extras[@line_number < extras.size ? @line_number : 0]' '    extras[@line_number < extras.size ? @line_number - 1 : 0]' -- mutant_check sites_check "$MUTANT"
+proof "every expansion's places name the first one" "$AHEAD" \
+  '    @extras = Lexer.extras_of(@origins, @line, @column, @number)' '    @extras = Lexer.extras_of(@origins, @line, @column, 1)' -- mutant_check sites_check "$MUTANT"
+proof "a run of members is put in that does not meet what is around it" "$PARSER" \
+  '      return false unless gap.first == runs[i].piece_first && gap.after == runs[i].piece_after' '      nil' -- mutant_check cuts_check "$MUTANT"
+proof "the blocks' own names in a run count beside those around it" "$PARSER" \
+  '      vars.concat(runs[i].temp_vars)' '      nil' -- mutant_check cuts_check "$MUTANT"
+proof "a run goes after the member that follows it" "$PARSER" \
+  '    gap.index = among.size' '    gap.index = among.size + 1' -- mutant_check cuts_check "$MUTANT"
+proof "a run of members is read without the local before it" "$PARSER" \
+  '    @var_scopes.last.each { |name| leave_apart("a local") if @source.byte_index(name, gap.start) }' '    nil' -- mutant_check cuts_check "$MUTANT"
+proof "the lines after a run count from its start" "$PARSER" \
+  '    @line_number = gap.line' '    nil' -- mutant_check cuts_check "$MUTANT"
 proof "a refused piece ends its worker" "$AHEAD" \
   $'    group do |g|\n      task = g.spawn { piece.parse }\n      task.value\n    end' '    piece.parse' -- mutant_check refused_check "$MUTANT"
 

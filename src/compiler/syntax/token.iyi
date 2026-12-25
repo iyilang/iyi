@@ -582,6 +582,13 @@ pub class Token
     nil
   end
 
+  # The same on a line of a macro's expansion, whose extra is *extra* (Lexer#line_extras).
+  def in_text(index : Int32, extra : Int32) : Nil
+    @file_index = index
+    @extra_index = extra
+    nil
+  end
+
   def filename=(value : String) : String
     @file_index = -1
     @filename = value

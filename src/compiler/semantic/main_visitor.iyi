@@ -12151,9 +12151,12 @@ pub class MainVisitor < TypeNodeHost
     key = instance_key(rec_type, target_def, args, block, call_node)
     if @typing_keys.has_key?(key)
       active : RecursiveFrame? = nil
-      @speculation.recursive_frames.each do |frame|
+      @speculation.recursive_frames.each_with_index do |frame, place|
         if frame.stack_key == key
           active = frame
+          # As where cached_instance finds the frame: what is typed around this call goes with the passes over it.
+          frame.reached = true
+          @speculation.lean = place if place < @speculation.lean
           break
         end
       end

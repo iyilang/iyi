@@ -16194,7 +16194,6 @@ pub class MainVisitor < TypeNodeHost
     scope = @scope || @program
     target_def = previous
     match = signature_match(node, scope, previous)
-    match = signature_match(node, scope, previous, true) if match.nil?
     if match.nil?
       refuse_uncovered(node, scope, previous.name, node.args, [] of Match)
       return false
@@ -16209,9 +16208,9 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Hosted lookup_previous_def_matches and lookup_super_matches (call.cr:1066-1141): the call's signature, named arguments included, matched
-  # against the previous def alone, with that def's free variables. *autocast* is hosted's second pass, where a number takes
-  # a wider parameter's type. Nil when it does not match.
-  def signature_match(node : Call, scope : Type, previous : Def, autocast : Bool = false) : Match?
+  # against the previous def alone, with that def's free variables. A number takes a wider parameter's type too (hosted's
+  # second pass). Nil when it does not match.
+  def signature_match(node : Call, scope : Type, previous : Def) : Match?
     arg_types = [] of Type
     node.args.each do |arg|
       found = child_type(arg)
@@ -16229,11 +16228,9 @@ pub class MainVisitor < TypeNodeHost
       named_types = collected
     end
     signature = CallSignature.new(previous.name, arg_types, named_types, !node.block.nil?)
-    if autocast
-      signature.autocast_nodes = node.args
-      if named = node.named_args
-        signature.named_autocast_nodes = named.map { |arg| arg.value }
-      end
+    signature.autocast_nodes = node.args
+    if named = node.named_args
+      signature.named_autocast_nodes = named.map { |arg| arg.value }
     end
     defining = @program.def_owner(previous) || @program
     old_imports = @program.current_imports
@@ -16245,7 +16242,12 @@ pub class MainVisitor < TypeNodeHost
     @current_type = old_type
     @program.current_imports = old_imports
     @program.current_import_defs = old_defs
-    attempt.match
+    match = attempt.match
+    return nil if match.nil?
+    # The def's body has the arguments' own types: hosted's Match is made of them ahead of the matching, which casts no number.
+    given = Match.new(match.definition, arg_types, match.owner, match.defining, match.exact, named_types || match.named_arg_types, match.declared, match.bound)
+    given.kept_bound = match.kept_bound
+    given
   end
 
   # The ancestors `super` searches, nearest first. A generic class instance among them (`class K < P(Int32)`) is

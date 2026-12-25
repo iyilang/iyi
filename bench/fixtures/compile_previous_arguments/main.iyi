@@ -1,0 +1,27 @@
+# The def a `previous_def` runs has the arguments as they were passed: a number its parameter's type takes is not cast, as one
+# given to `super` is.
+class Counter
+  def step(by : Int64) : String
+    "#{by}:#{by.class}"
+  end
+
+  def step(by : Int64) : String
+    previous_def(5) + " " + previous_def(5_u8) + " " + previous_def(by)
+  end
+
+  def far(by : Int64, *, to : Int64 = 1) : String
+    "#{by.class} #{to.class}"
+  end
+
+  def far(by : Int64, *, to : Int64 = 1) : String
+    previous_def(5, to: 3) + " " + previous_def(5)
+  end
+end
+
+class Wide < Counter
+  def step(by : Int64) : String
+    super(5)
+  end
+end
+
+puts Counter.new.step(1), Counter.new.far(1), Wide.new.step(1)

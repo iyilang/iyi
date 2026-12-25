@@ -327,9 +327,9 @@ pub class ClosureFrame
     binding.assign_keys.each { |key| found.assigns[key] = group.as(String) }
     binding.bound.each_key do |key|
       if key.starts_with?("R|")
-        found.reads[key[2, key.size - 2]] = group.as(String)
+        found.reads[key[2, key.bytesize - 2]] = group.as(String)
       elsif key.starts_with?("A|")
-        found.bound_assigns[key[2, key.size - 2]] = true
+        found.bound_assigns[key[2, key.bytesize - 2]] = true
       end
     end
     true
@@ -368,7 +368,7 @@ pub class ClosureFrame
     active = ClosuredHints.active
     binding.hinted.each do |entry|
       return false unless binding.bound.has_key?(entry)
-      key = entry[2, entry.size - 2]
+      key = entry[2, entry.bytesize - 2]
       if entry.starts_with?("R|")
         return false unless active.reads[key]? == group
       elsif active.assigns[key]? != group

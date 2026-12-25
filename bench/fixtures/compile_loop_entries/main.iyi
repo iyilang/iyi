@@ -1,0 +1,58 @@
+# A loop or a block inside a loop starts with the type its variables come with. A type an earlier pass of the loop around it saw
+# there and that its own body does not write is not one of them.
+def on(&)
+  yield
+end
+
+def block_inside : Nil
+  x = 12_i64
+  k = 0
+  while k < 2
+    k += 1
+    if x
+      x = 'c'
+    else
+      on { puts typeof(x) }
+    end
+    puts typeof(x)
+    x = nil
+  end
+end
+
+def loop_inside : Nil
+  x = 12_i64
+  k = 0
+  while k < 2
+    k += 1
+    if x
+      x = 'c'
+    else
+      j = 0
+      while j < 1
+        j += 1
+        puts typeof(x)
+      end
+    end
+    puts typeof(x)
+    x = nil
+  end
+end
+
+def written_inside : Nil
+  x = 12_i64
+  k = 0
+  while k < 2
+    k += 1
+    if x
+      x = 'c'
+    else
+      on { x = 3 if k > 8 }
+    end
+    puts typeof(x)
+    x = nil
+  end
+end
+
+block_inside
+loop_inside
+written_inside

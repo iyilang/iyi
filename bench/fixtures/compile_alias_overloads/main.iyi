@@ -1,0 +1,133 @@
+# Overloads one of which is an alias of a proc type: written alone it is an instance of Proc, neither before nor behind a Proc
+# of free variables, so the one written first is tried first; Proc alone comes after it.
+alias Fn = Int32 -> String
+
+def splat(x : Fn)
+  "alias"
+end
+
+def splat(x : Proc(*T)) forall T
+  "free"
+end
+
+def splat_first(x : Proc(*T)) forall T
+  "free"
+end
+
+def splat_first(x : Fn)
+  "alias"
+end
+
+def named(x : Fn)
+  "alias"
+end
+
+def named(x : Proc(T, U)) forall T, U
+  "free"
+end
+
+def bare(x : Fn)
+  "alias"
+end
+
+def bare(x : Proc)
+  "bare"
+end
+
+f = ->(x : Int32) { "s" }
+puts splat(f), splat_first(f), named(f), bare(f)
+
+# A free variable among the alternatives of a union takes all that the others leave, wherever it stands in the restriction.
+def element(x : Array(T?) | Int32) forall T
+  T.to_s
+end
+
+def element(x)
+  "none"
+end
+
+def other(x : T | Array(String)) forall T
+  T.to_s
+end
+
+def pair(x : {T | Nil, Int32}) forall T
+  T.to_s
+end
+
+puts element([1, "s"]), element([1, nil]), element([1]), element("s")
+puts other([1, "s"]), other([1.as(Int32 | String | Array(String)), 2][0])
+puts pair({1.as(Int32 | String | Nil), 2})
+
+# `self` in a def of the program is what no value is; the other alternative still takes its own.
+def own(x : self | Int32)
+  "number"
+end
+
+def own(x)
+  "none"
+end
+
+puts own(3), own("s")
+
+# An alias of a class goes before an alias of all its subclasses, which is the class too, whichever is written first.
+class Animal
+end
+
+class Dog < Animal
+end
+
+class Cat < Animal
+end
+
+alias One = Animal
+alias Kids = Dog | Cat
+
+def kids_last(x : One)
+  "one"
+end
+
+def kids_last(x : Kids)
+  "kids"
+end
+
+def kids_first(x : Kids)
+  "kids"
+end
+
+def kids_first(x : One)
+  "one"
+end
+
+puts kids_last(Dog.new), kids_first(Dog.new)
+
+# A module some of whose includers an alias of a union takes is taken whole; the union written out takes those alone.
+module Tame
+end
+
+class Fox < Animal
+  include Tame
+end
+
+class Hen
+  include Tame
+end
+
+alias Maybe = Animal?
+
+def by_alias(x : Maybe)
+  "taken #{typeof(x)}"
+end
+
+def by_alias(x)
+  "left"
+end
+
+def by_hand(x : Animal?)
+  "taken"
+end
+
+def by_hand(x)
+  "left"
+end
+
+puts by_alias(Hen.new.as(Tame | Nil)), by_alias(Fox.new.as(Tame | Nil)), by_hand(Hen.new.as(Tame | Nil)), by_hand(Fox.new.as(Tame | Nil))

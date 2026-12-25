@@ -1,0 +1,22 @@
+# A number a trait of the union takes as it is stays what it is: it is not cast to the Float64 beside the trait.
+trait Shown
+  abstract def shown : String
+end
+
+impl Shown for Int32
+  def shown : String
+    "Int32 #{self}"
+  end
+end
+
+numbers = [-3, 1.5] of Float64 | Shown
+numbers << 4
+numbers.push(5)
+puts numbers.inspect, typeof(numbers)
+numbers.each { |n| puts n.is_a?(Float64) ? "Float64 #{n}" : n.shown }
+by_name = {"a" => 2.5} of String => Float64 | Shown
+by_name["b"] = 7
+puts by_name["b"].class
+wide = [1.5] of Float64 | String
+wide << 4
+puts wide[1].class

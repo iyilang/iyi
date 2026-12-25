@@ -1,0 +1,51 @@
+# What reads a variable a test leaves no type has none itself: the `next` beside it says what the block returns, and a hash of
+# it is as dead as an array of it.
+def give(x : T, & : T -> U) : U forall T, U
+  yield x
+end
+
+def hand(x : T, &b : T -> U) : U forall T, U
+  b.call(x)
+end
+
+def yes : Bool
+  true
+end
+
+def blocks(no : Bool) : Nil
+  held = no ? nil : {1 => 2}
+  a = if held.is_a?(String)
+        give(2.5) do |x|
+          next false if no
+          held
+        end
+      else
+        1
+      end
+  puts typeof(a), a
+  b = if held.is_a?(String)
+        hand(2.5) do |x|
+          next 'c' if no
+          held
+        end
+      else
+        1
+      end
+  puts typeof(b), b
+  c = held.is_a?(String) ? typeof([1].map { |x| next false if no; held }) : 1
+  puts typeof(c), c
+end
+
+blocks(false)
+v = yes ? 4 : 'c'
+d = (yes && v.is_a?(String)) ? {1 => v}[2]? : 2_i64
+puts typeof(d), d
+e = (yes && v.is_a?(String)) ? {v => 1} : 3_i64
+puts typeof(e), e
+puts({1 => v}.size) if yes && v.is_a?(String)
+
+# The value a splat target takes is checked where the program goes only.
+if v.is_a?(String)
+  first, *rest = {1, 2, 3}
+  puts first, rest
+end

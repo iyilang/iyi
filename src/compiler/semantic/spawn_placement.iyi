@@ -1,6 +1,6 @@
 module compiler/semantic/spawn_placement
 
-import compiler/syntax/ast::{ASTNode, PointerOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, ExceptionHandler, Expressions, FunDef, Generic, If, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, Metaclass, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilableCast, NilLiteral, NodeMap, Nop, Not, NumberLiteral, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ProcPointer, ReadInstanceVar, RespondsTo, Return, Self, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, Unreachable, Union, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, AlignOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, ExceptionHandler, Expressions, FunDef, Generic, If, InstanceAlignOf, InstanceSizeOf, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, Metaclass, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilLiteral, NilableCast, NodeMap, Nop, Not, NumberLiteral, OffsetOf, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ProcNotation, ProcPointer, ReadInstanceVar, RespondsTo, Return, Self, SizeOf, Splat, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, UnaryExpression, Union, Unreachable, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type}
@@ -131,30 +131,10 @@ def call_target(visitor : MainVisitor, call : Call) : Def?
   nil
 end
 
-def literal_truthiness(node : ASTNode) : Int32
-  if node.is_a?(BoolLiteral)
-    return node.as(BoolLiteral).value ? 1 : -1
-  elsif node.is_a?(NilLiteral) || node.is_a?(Nop)
-    return -1
-  elsif node.is_a?(Not)
-    return 0 - literal_truthiness(node.as(Not).exp)
-  end
-  0
-end
-
-# Hosted cleanup and native lowering both discard the then arm when the
-# condition's value is exactly Nil. Assignment conditions take their value's
-# truthiness, not the assignment node's type.
+# The branch hosted cleanup leaves out of an `if` on this condition: 1 takes the then arm, -1 the else, 0 keeps both.
 def static_truthiness(visitor : MainVisitor, node : ASTNode) : Int32
-  literal = literal_truthiness(node)
-  return literal unless literal == 0
-  if node.is_a?(Assign)
-    return static_truthiness(visitor, node.as(Assign).value)
-  end
-  if type = visitor.type_of?(node)
-    return -1 if type.is_a?(NilType)
-  end
-  0
+  status = cleanup_status(visitor, node)
+  status == 2 ? 0 : status
 end
 
 # Whether the typed program decides a type test as hosted cleanup does (transform_is_a_or_responds_to,
@@ -169,7 +149,7 @@ end
 
 # The truthiness hosted cleanup knows of an expression once it has transformed it (cleanup_transformer.cr:231-274
 # after_transform, 2489-2545 transform(If)): 1 truthy, -1 falsey, 0 neither, so an `if` on it keeps both branches.
-# 2 is a status this port cannot answer: an `is_a?` or `responds_to?` hosted folds by filtering the operand's type.
+# 2 is a status this port cannot answer: an `is_a?` or `responds_to?` of an operand with no type.
 pub def cleanup_status(visitor : MainVisitor, node : ASTNode) : Int32
   inner = 0
   expanded = visitor.expansions[node]?
@@ -192,7 +172,8 @@ pub def cleanup_status(visitor : MainVisitor, node : ASTNode) : Int32
     return 0 if decided.nil?
     return decided.as(Bool) ? 1 : -1
   elsif node.is_a?(RespondsTo)
-    return 2
+    return 2 unless visitor.type_of?(node.as(RespondsTo).obj)
+    return visitor.cleanup_truth(node)
   elsif node.is_a?(Assign)
     return cleanup_status(visitor, node.as(Assign).value)
   elsif node.is_a?(If)
@@ -1881,7 +1862,7 @@ class SpawnWitnessWalk
     end
   end
 
-  def walk_call(node : Call) : Nil
+  def walk_call(node : Call, macro_call : Bool = false) : Nil
     unless @visitor.type_of?(node)
       untyped("untyped Call `#{node.name}` at #{node.location}")
       return unless @untransformed
@@ -1947,7 +1928,7 @@ class SpawnWitnessWalk
     targets = @visitor.dispatch_targets?(node)
     return unless @untransformed || @visitor.target_def?(node) || (targets && !targets.empty?) || @visitor.lib_call_target?(node)
     if block = node.block
-      walk_block(block, !operands_untyped)
+      walk_block(block, !operands_untyped && !macro_call)
     end
   end
 
@@ -1962,10 +1943,11 @@ class SpawnWitnessWalk
     end
     if node.is_a?(Call)
       if expanded = node.as(Call).expanded
-        unless @untransformed
-          walk(expanded)
+        # In a branch left as written a macro's call is met as the call it was, its arguments and block untyped.
+        if @untransformed
+          walk_call(node.as(Call), true)
         else
-          unavailable("conditionally retained call expansion")
+          walk(expanded)
         end
         return
       end
@@ -1993,30 +1975,21 @@ class SpawnWitnessWalk
         return
       end
       unless no_return?(branch.cond)
-        truth = literal_truthiness(branch.cond)
-        if truth == 1
+        status = cleanup_status(@visitor, branch.cond)
+        if status == 0
+          # Hosted cleanup folds no branch here: both are transformed, their expansions in place.
           walk(branch.then)
-          unavailable("literal-dead If branch") unless branch.else.is_a?(Nop)
-        elsif truth == -1
           walk(branch.else)
-          unavailable("literal-dead If branch") unless branch.then.is_a?(Nop)
+        elsif status == 1
+          walk(branch.then)
+          walk_untransformed(branch.else)
+        elsif status == -1
+          walk_untransformed(branch.then)
+          walk(branch.else)
         else
-          status = cleanup_status(@visitor, branch.cond)
-          if status == 0
-            # Hosted cleanup folds no branch here: both are transformed, their expansions in place.
-            walk(branch.then)
-            walk(branch.else)
-          elsif status == 1
-            walk(branch.then)
-            walk_untransformed(branch.else)
-          elsif status == -1
-            walk_untransformed(branch.then)
-            walk(branch.else)
-          else
-            # A condition whose fold this port cannot answer (a `responds_to?`, an untyped `is_a?`): which branch
-            # hosted keeps as written is not known.
-            unavailable("an If condition hosted cleanup may fold")
-          end
+          # A condition whose fold this port cannot answer (an `is_a?` or `responds_to?` of an untyped operand): which branch
+          # hosted keeps as written is not known.
+          unavailable("an If condition hosted cleanup may fold")
         end
       end
     elsif node.is_a?(While)
@@ -2104,6 +2077,15 @@ class SpawnWitnessWalk
       # A union type written in the block (`{} of Int32 | String => Bool` expands to `Hash(Int32 | String, Bool)`): the
       # types it joins, as a generic's arguments are.
       node.as(Union).types.each { |member| walk(member) }
+    elsif node.is_a?(ProcNotation)
+      # A proc type written in the block (`[] of Int32 -> Nil`): the types it takes and answers, likewise.
+      notation = node.as(ProcNotation)
+      if inputs = notation.inputs
+        inputs.each { |input| walk(input) }
+      end
+      if output = notation.output
+        walk(output)
+      end
     elsif node.is_a?(TypeOf)
       # `typeof(...)` written in the block, or in a literal's expansion (`{k => v}` is `Hash(typeof(k), typeof(v))`):
       # hosted's walks meet the constants, calls and instance variables inside it, and a local another block closes over
@@ -2133,7 +2115,8 @@ class SpawnWitnessWalk
         break if no_return?(entry.value)
       end
     elsif node.is_a?(ClassVar)
-      note_class_var(node.as(ClassVar))
+      # One nobody typed, a macro's argument, names no variable hosted looks up.
+      note_class_var(node.as(ClassVar)) if !@untransformed || @visitor.type_of?(node)
     elsif node.is_a?(IsA)
       # Hosted transform(IsA) (cleanup_transformer.cr:2547-2596) folds a test it can answer to a literal, and drops a
       # variable operand with it; one in a branch it left untransformed stays as written.
@@ -2146,6 +2129,23 @@ class SpawnWitnessWalk
         return if var_like?(is_a.obj) && !spawn_static_is_a(@visitor, is_a).nil?
       end
       walk(is_a.obj)
+    elsif node.is_a?(RespondsTo)
+      # Hosted folds and drops as for an `is_a?`.
+      unless @untransformed
+        unless @visitor.type_of?(node.as(RespondsTo).obj)
+          unavailable("untyped responds_to?")
+          return
+        end
+        return if var_like?(node.as(RespondsTo).obj) && @visitor.cleanup_truth(node) != 0
+      end
+      walk(node.as(RespondsTo).obj)
+    elsif node.is_a?(SizeOf) || node.is_a?(AlignOf) || node.is_a?(InstanceSizeOf) || node.is_a?(InstanceAlignOf)
+      walk(node.as(UnaryExpression).exp)
+    elsif node.is_a?(OffsetOf)
+      # The instance variable it names is no read of one.
+      walk(node.as(OffsetOf).offsetof_type)
+    elsif node.is_a?(Splat)
+      walk(node.as(Splat).exp)
     elsif node.is_a?(Var)
       variable(node.as(Var))
     elsif node.is_a?(ReadInstanceVar)

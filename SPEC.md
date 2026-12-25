@@ -63,7 +63,7 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 37,491 lines, of which 4,857 are the library held to the 4,857 ceiling (7,766 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| iyi's own prelude | 37,591 lines, of which 4,857 are the library held to the 4,857 ceiling (7,805 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
 | hosted compiler | 158,081 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
@@ -88,7 +88,7 @@ shape.
 > is a library and the rules are the language, so a program can keep one and
 > change the other: `--crystal` builds against Crystal's standard library, and
 > there `require` reaches the ecosystem while every rule stays where it was.
-> "No standard library worth the name" is still true of iyi's own 37,491 lines
+> "No standard library worth the name" is still true of iyi's own 37,591 lines
 > and no longer true of what a program can have. Part V item 12a is the
 > measurement, nine shards wide.
 
@@ -270,7 +270,7 @@ of binary. It is not made the default on that trade, and the middle needs the
 initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
-**3. A deliberately tiny prelude, written in iyi. Done: 37,491 lines,
+**3. A deliberately tiny prelude, written in iyi. Done: 37,591 lines,
 primitives included, of which the library is 4,857.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
@@ -304,9 +304,9 @@ the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
 **4,857 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
-floor of 2,909 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
+floor of 2,948 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
-below settles and explains. Opening `src/iyi/` counts 7,766 with the floor
+below settles and explains. Opening `src/iyi/` counts 7,805 with the floor
 still in it, and the whole-prelude figure is stated beside both because a
 reader sees the whole file, and a "tiny prelude" claim that hid 9,000 lines
 of runtime would be a claim about the wrong number.
@@ -495,7 +495,7 @@ where most of the 1,040 lines are.
 by hand.** Counting the lines inside a macro conditional whose condition
 names an OS, architecture or ABI flag — every arm of it, `else` included,
 since an `else` under `flag?(:linux)` is what the other platforms take and
-exists for the same reason, the platform floor measures **2,909 lines**
+exists for the same reason, the platform floor measures **2,948 lines**
 today (1,871 of the 4,803 that day), and Windows is the largest arm of it
 by a wide margin, which is what a platform whose every path, console byte
 and integer division needs its own answer costs.
@@ -1180,7 +1180,7 @@ Checking it moved two things and left the shape alone.
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 158,081 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 37,491-line own prelude + 154,182 in std |
+| Library | 8,161 lines (3,551 of it core) | 37,591-line own prelude + 154,182 in std |
 | Specs | 21,146 lines | 19,677 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -2386,6 +2386,18 @@ language already had:
   no libgcc — the dependency floor does not move, which is what III.10's
   "own the walk" row turns out to cost: nothing, because III.1 left
   only panics to unwind and a list is a walk you can own outright.
+- **A program may ask to be told.** `IyiPanic.hook`, a proc set once
+  before any task starts, is called with an `IyiPanic::Report` - the
+  message and the `raise`'s file and line - on the task that panicked,
+  after the report is printed and before the defers. It may run on any
+  thread, so what it writes is held to III.4.5 as a parallel task's is.
+  It is for recording - a crash report, a log -
+  and never for resuming: it answers nothing, and the task dies all the
+  same. It hears the library's own site, which the report leaves out. It
+  is called once for each task that dies, so a panic no one reads is
+  heard again as its owner's `a task panicked: ...`. A panic inside it is
+  printed, does not call it again, and leaves the unwind and the task's
+  message as they were. A stack overflow unwinds nothing and is not told.
 - **A panicking task dies alone.** Its defers run, its group is told on
   the child's own stack, the siblings are cancelled — the same policy a
   returned error triggers (III.4.3) — and the fiber is never scheduled
@@ -14559,7 +14571,7 @@ Named honestly, so nobody mistakes this draft for complete.
     shards exist and none of them is written to iyi's rules, so "run them
     directly" is not a compatibility problem, it is the four rules: `require`
     against R-1, inference against R-2, monkey patching against R-3, and
-    Crystal's 8,161-line standard library against iyi's own 37,491-line prelude.
+    Crystal's 8,161-line standard library against iyi's own 37,591-line prelude.
 
     What is measurable is narrower and better than that framing suggests, and
     it was measured on **Kemal 1.12.0**, which compiles under this compiler

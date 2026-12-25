@@ -376,11 +376,11 @@ src/iyi/array.iyi 108
 src/iyi/atomic.iyi 11
 src/iyi/chaos.iyi 79
 src/iyi/chaos_points.iyi 7
-src/iyi/concurrency.iyi 612
+src/iyi/concurrency.iyi 623
 # Windows takes the `{% if flag?(:win32) %}` arm of IyiSchedulerState that declares
 # `@deadline_timer` and `stdin_waiter`: two more instance variables, both agreeing.
-# A Windows host (x86-64) measures 614 of 614 (tssh, 5df79f79e4).
-src/iyi/concurrency.iyi@windows 614
+# A Windows host (x86-64) measures 625 of 625 (windows-2025, run 51766242023).
+src/iyi/concurrency.iyi@windows 625
 src/iyi/enum.iyi 16
 src/iyi/file.iyi 9
 src/iyi/float.iyi 74

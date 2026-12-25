@@ -15,6 +15,18 @@
 
 ### Added
 
+- **`IyiPanic.hook`: a program is told of its own panics (#382).** A proc
+  set once, before any task starts, and called with a panic's message,
+  file and line on the task that panicked, after the report is printed
+  and before the task's defers, so a program can record a crash without a
+  second process reading its error stream. It is called once for each
+  task that dies and cannot resume one. A panic inside it is printed,
+  does not call it again, and changes neither the unwind nor the message
+  `Panicked` carries. On every target; a stack overflow, which unwinds
+  nothing, is not told. `bench/panics.sh` holds what it hears and when,
+  and proves a copy that takes the hook's own panic for the task's is
+  caught.
+
 - **The self-hosted compiler answers the command line as hosted does.**
   `iyi help` and every verb's help, the version line, `init`, `env`,
   `clear_cache`, `check` (with `--affected`), `vet`, `fix`, `get`, `mod
@@ -33392,7 +33404,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,491-line library and nothing else. Every other
+  written against iyi's own 37,591-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

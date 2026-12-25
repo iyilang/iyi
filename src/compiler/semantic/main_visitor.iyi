@@ -890,6 +890,35 @@ pub class BlockOwner
   end
 end
 
+# What the yields before a pass gave a def's block and left of it (MainVisitor#hold_blocks). Hosted types a yield once and its
+# value's binding widens, so what the yields of a pass the port throws away gave the block is none of its parameters' types.
+pub class HeldBlock
+  getter block : Block
+  getter owner : BlockOwner
+  getter types : Array(Type?)
+  getter first_types : Array(Type?)?
+  getter given : Array(Type?)
+  getter widened : Bool
+  getter exits : Int32
+  # The values of its `return`s and `break`s, and the variables it writes.
+  getter jumps : Array(Tuple(Array(Type?), Int32)) = [] of Tuple(Array(Type?), Int32)
+  getter written : LocalTable?
+  getter before : LocalTable?
+
+  def initialize(@block : Block, @owner : BlockOwner, @types : Array(Type?), @written : LocalTable?)
+    @first_types = @owner.first_types
+    @given = @owner.given.dup
+    @widened = !@owner.widened_at.nil?
+    @exits = @owner.exits.size
+    @before = (table = @written) ? table.dup : nil
+  end
+
+  def keep(list : Array(Type?)?) : Nil
+    @jumps << {list, list.size} if list
+    nil
+  end
+end
+
 pub class LocalStorage
   getter unions : LocalTable
   getter nil_candidates : Set(String)
@@ -947,6 +976,9 @@ pub class DeclaredSettle
   property closured_mark : Int32 = 0
   # The cleanup's own entries where the pass starts (MainVisitor#cleanup_entries_after).
   property cleanup_entries : Array(String) = [] of String
+  property held_blocks : Array(HeldBlock)? = nil
+  # How many of the def's yields had been typed (MainVisitor#yields_widened?).
+  property yields : Int32 = 0
   property closured : Bool = false
   # The list is a whole body that may close over a variable it assigns again (ClosuredCandidates).
   property in_place : Bool = false
@@ -6359,6 +6391,8 @@ pub class MainVisitor < TypeNodeHost
             started.in_place = in_place_from >= 0
             started.closured_mark = ClosuredHints.active.read_log.size
             started.cleanup_entries = @cleanup_entries
+            started.held_blocks = hold_blocks
+            started.yields = (nodes = @current_yield_nodes) ? nodes.size : 0
             settle = started
             @speculation.depth = @speculation.depth + 1
             @settle_depth = @settle_depth + 1
@@ -6433,6 +6467,8 @@ pub class MainVisitor < TypeNodeHost
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           undo_settle_writes(pass.undo_mark)
+          restore_blocks(pass.held_blocks)
+          truncate_yields(pass.yields)
           # What the thrown-away pass met while unreachable is met again by the next pass.
           while @dead_refusal_nodes.size > settle_dead_mark
             @dead_refusal_nodes.pop
@@ -7607,6 +7643,8 @@ pub class MainVisitor < TypeNodeHost
     returns_mark = (returned = @return_types) ? returned.size : 0
     outer_kept_unfalsy = @kept_unfalsy
     kept_unfalsy = false
+    held_blocks = hold_blocks
+    yields_mark = (nodes = @current_yield_nodes) ? nodes.size : 0
     while pass < 32
       pass = pass + 1
       @kept_unfalsy = false
@@ -7721,6 +7759,8 @@ pub class MainVisitor < TypeNodeHost
         i = i + 1
       end
       discard_loop_pass(entry_mark, refusal_mark)
+      restore_blocks(held_blocks)
+      truncate_yields(yields_mark)
       if exits = block_exits
         exits.truncate(0, exits_mark) if exits.size > exits_mark
       end
@@ -8475,6 +8515,8 @@ pub class MainVisitor < TypeNodeHost
     @init_found_self = nil
     @init_used_ivars = nil
     @init_block_depth = @init_block_depth + 1
+    held_blocks = hold_blocks
+    yields_mark = (nodes = @current_yield_nodes) ? nodes.size : 0
     exits_mark = (exits = @jump_block_exits) ? exits.size : 0
     breaks_mark = (breaks = @break_types) ? breaks.size : 0
     returns_mark = (returned = @return_types) ? returned.size : 0
@@ -8540,6 +8582,8 @@ pub class MainVisitor < TypeNodeHost
       @next_types = [] of Type?
       truncate_exits(exits_mark, breaks_mark)
       truncate_returns(returns_mark)
+      restore_blocks(held_blocks)
+      truncate_yields(yields_mark)
       accept_settled_body(blk.body)
       revisit = false
       ctx.each do |name, before|
@@ -10948,6 +10992,8 @@ pub class MainVisitor < TypeNodeHost
         end
         entry << held
       end
+      # What its yields left the parameters of a block they give more to is a part of what typing them did.
+      b.args.each { |arg| entry << type_of?(arg) }
       blk = nil
       if walk.yields
         if owner = @block_owners[b]?
@@ -12714,6 +12760,62 @@ pub class MainVisitor < TypeNodeHost
     return nil if owner.nil? || !owner.widened_at.nil? || !yields_widened?(block)
     owner.widened_at = @refusals.size
     @speculation.depth = @speculation.depth + 1
+    nil
+  end
+
+  # The state of the block the code being typed yields to, before a pass over that code, and of the blocks around that one, which
+  # it yields to.
+  def hold_blocks : Array(HeldBlock)?
+    around = @current_call_block
+    return nil if around.nil?
+    held = [] of HeldBlock
+    written = @current_block_context_vars
+    while around && (owner = @block_owners[around]?)
+      kept = HeldBlock.new(around, owner, around.args.map { |arg| type_of?(arg).as(Type?) }, written)
+      kept.keep(owner.return_types)
+      kept.keep(@block_breaks[around]?)
+      held << kept
+      written = owner.context_vars
+      around = owner.call_block
+    end
+    held
+  end
+
+  def truncate_yields(mark : Int32) : Nil
+    if nodes = @current_yield_nodes
+      nodes.truncate(0, mark) if nodes.size > mark
+    end
+    nil
+  end
+
+  # Takes back what the yields of a pass thrown away gave the blocks and left of them.
+  def restore_blocks(held : Array(HeldBlock)?) : Nil
+    return nil if held.nil?
+    held.each { |kept| restore_block(kept) }
+    nil
+  end
+
+  private def restore_block(held : HeldBlock) : Nil
+    held.block.args.each_with_index do |arg, index|
+      if type = held.types[index]
+        set_type(arg, type)
+      else
+        @node_types.delete(arg)
+      end
+    end
+    held.jumps.each { |kept| kept[0].truncate(0, kept[1]) if kept[0].size > kept[1] }
+    if (written = held.written) && (before = held.before)
+      written.clear
+      before.each { |name, type| written[name] = type }
+    end
+    owner = held.owner
+    owner.exits.truncate(0, held.exits) if owner.exits.size > held.exits
+    owner.first_types = held.first_types
+    held.given.each_with_index { |type, index| owner.given[index] = type }
+    if !held.widened && !owner.widened_at.nil?
+      owner.widened_at = nil
+      @speculation.depth = @speculation.depth - 1
+    end
     nil
   end
 

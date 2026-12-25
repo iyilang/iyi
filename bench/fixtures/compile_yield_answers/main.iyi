@@ -147,3 +147,78 @@ r = five(1) { |x| x }
 puts typeof(r), r
 r = five(1) { |x| x.is_a?(Int32) ? nil : x }
 puts typeof(r), r
+
+# What a yield gives before a later write of its local widens it is no type of the block's parameter: hosted types the yield
+# once, with the widened local.
+def declared_later(&)
+  c : Int32 | String = 1
+  a = yield [c]
+  puts typeof(a)
+  c = "s"
+end
+
+def widened_in_loop(&)
+  c = 1
+  i = 0
+  while i < 2
+    a = yield [c]
+    puts typeof(a)
+    c = a.size > 0 ? "s" : 2
+    i += 1
+  end
+end
+
+def widened_in_block(&)
+  c = 1
+  2.times do
+    a = yield [c]
+    puts typeof(a)
+    c = "s"
+  end
+end
+
+def two_yields(&)
+  c : Int32 | String = 1
+  a = yield [c]
+  puts typeof(a)
+  c = "s"
+  b = yield 5
+  puts typeof(b)
+end
+
+declared_later { |b| puts typeof(b); b }
+widened_in_loop { |b| puts typeof(b); b }
+widened_in_block { |b| puts typeof(b); b }
+two_yields { |b| puts typeof(b); b }
+
+def once(&)
+  yield 1
+end
+
+# The yield in the inner block gives the outer one's parameter its Int32 in each typing of the list.
+def through_a_block(&)
+  c : Int32 | String = 1
+  puts typeof(yield "s")
+  puts typeof(once { |z| yield z })
+  c = "s"
+end
+
+def chained(&)
+  given = nil
+  i = 0
+  while i < 2
+    once { |z| yield [given] }
+    given = i
+    i += 1
+  end
+end
+
+def kept_of
+  last = nil
+  chained { |x| last = {x} }
+  puts typeof(last)
+  last
+end
+
+through_a_block { |b| b }
+puts kept_of

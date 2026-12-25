@@ -12,6 +12,14 @@ pub class Item
     nil
   end
 
+  # A variable assigned again keeps its type through a cleanup, which a closure would take from it.
+  def self.sized(value : String?, &block : Int32 -> R) : R forall R
+    kept = value
+    defer puts kept.inspect
+    kept = "none" if kept.nil?
+    block.call(kept.size)
+  end
+
   # Two cleanups in one list, and a loop that is left early.
   def self.each_until(values : Array(String), &block : String -> Bool) : Int32
     seen = 0

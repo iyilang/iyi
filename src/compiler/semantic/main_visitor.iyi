@@ -7298,7 +7298,7 @@ pub class MainVisitor < TypeNodeHost
       receiver = call.obj
       next if receiver.nil?
       owner = type_of?(receiver.as(ASTNode))
-      next if owner.nil? || TypeQueries.abstract_leaf?(owner.as(Type))
+      next if owner.nil? || valueless?(owner.as(Type))
       refuse(call, "not ported: a call on #{owner.as(Type).full_name} was typed with no concrete receiver, and one was made after (hosted semantic/call.cr Call#on_new_subclass types the call again)")
     end
     nil
@@ -14428,11 +14428,17 @@ pub class MainVisitor < TypeNodeHost
 
   def leaf_call_untyped?(node : Call, rec_type : Type) : Bool
     return false if node.name == "new" || rec_type.is_a?(UnionType) || TypeQueries.metaclass?(rec_type)
-    return false unless TypeQueries.abstract_leaf?(rec_type)
+    return false unless valueless?(rec_type)
     @node_types.delete(node)
     @untyped_reasons[node] = LEAF_CALL_REASON
     @leaf_calls << node if @dead_depth == 0
     true
+  end
+
+  # Whether no value of *type* exists: an abstract type no concrete class descends from, or a trait nothing implements,
+  # over whose including types hosted looks a call up, and finds none to miss a def of.
+  def valueless?(type : Type) : Bool
+    TypeQueries.abstract_leaf?(type) || TypeIndirection.nothing_includes?(type)
   end
 
   def leaf_call?(node : ASTNode) : Bool

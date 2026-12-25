@@ -5,3 +5,4 @@ import app/cleanup::{Item}
 puts Item.with("abc") { |x| x + "!" }
 puts Item.with(nil) { |x| 1 }.inspect
 puts Item.each_until(["a", "b", "c"]) { |x| x != "b" }
+puts Item.sized(nil) { |size| size + 1 }

@@ -52,3 +52,15 @@ puts host.total, host.first_label
 first = ([] of Source)[0]?
 puts first ? first.twice : "nobody"
 puts told(4), told("five")
+kept = [] of Source
+puts kept.first?.inspect, kept.to_s, kept.find { |source| source.ready? }.nil?
+if first.is_a?(Source)
+  puts first.as(Source).inspect
+end
+
+# So has an abstract class nothing descends from none, and a cast of what it answers is as dead.
+abstract class Shape
+end
+
+shape = ([] of Shape)[0]?
+puts shape ? shape.size.as(Int32) : "no shape", shape ? shape.size.as?(Int32).nil? : "none"

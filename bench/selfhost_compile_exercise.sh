@@ -2320,7 +2320,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped trait_nobody "$REPO/bench/fixtures/compile_trait_nobody" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt")" = "$(printf '0\nnone\nnobody\n4\nfive\n')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt")" = "$(printf '0\nnone\nnobody\n4\nfive\nnil\n[]\ntrue\nno shape\nnone\n')" ] \
    && trait_nobody_port; then
   echo "  compile_trait_nobody: identical stdout ($(tr -d '\r' < "$WORK/out_cr_trait_nobody.txt" | tr '\n' ' '))"
 else
@@ -5534,6 +5534,16 @@ mutate_compiler_source "a call on a trait nothing implements is refused" \
   '  if (obj = node.obj) && TypeIndirection.nothing_includes?(low.analysed.type_of?(obj))' \
   '  if false && (obj = node.obj)' \
   -- check_port_fn trait_nobody_port
+mutate_compiler_source "a trait nothing implements lacks the defs every type has" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    TypeQueries.abstract_leaf?(type) || TypeIndirection.nothing_includes?(type)' \
+  '    TypeQueries.abstract_leaf?(type)' \
+  -- check_port_fn trait_nobody_port
+mutate_compiler_source "a cast of what a value nothing implements answers has no operand" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  return true if node.is_a?(Var) || low.analysed.leaf_call?(node)' \
+  '  return true if node.is_a?(Var)' \
+  -- check_port_fn trait_nobody_port
 mutate_compiler_source "a dispatch keeps the arm of a trait nothing implements" \
   "$REPO/src/compiler/lower/call.iyi" \
   '  targets = targets.reject { |arm| TypeIndirection.nothing_includes?(arm.receiver) }' \
@@ -6551,7 +6561,7 @@ mutate_compiler_source "a fetch ignores the mirror" \
 # A call on an abstract leaf (no concrete class descends from it) has no type and no refusal.
 mutate_compiler_source "a call on an abstract leaf is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return false unless TypeQueries.abstract_leaf?(rec_type)' \
+  '    return false unless valueless?(rec_type)' \
   '    return false' \
   -- check_port_fn abstract_leaf_port
 mutate_compiler_source "an untyped call on an abstract leaf is a node with no type" \

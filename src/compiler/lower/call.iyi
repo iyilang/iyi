@@ -252,9 +252,10 @@ end
 # True when the expression has no type and reads a local that has none. A local read in code that can run
 # always has a type, or its def is refused, so this is the witness of a branch a type filter emptied:
 # `t1 == t2` under `if t2.is_a?(AliasType)` in the instance where `t2` is a VirtualType.
+# So is a call typing left with no type, for its receiver has no value (MainVisitor#leaf_call_untyped?).
 pub def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
   return false unless low.analysed.type_of?(node).nil?
-  return true if node.is_a?(Var)
+  return true if node.is_a?(Var) || low.analysed.leaf_call?(node)
   untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
 end
 
@@ -351,7 +352,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   ret_type = low.analysed.type_of?(node)
   if ret_type.nil?
     refuse_untyped_call_probe(low, node)
-    if reads_untyped_local?(low, node) || low.analysed.leaf_call?(node)
+    if reads_untyped_local?(low, node)
       lower_untyped_expression(low, node)
       return
     end

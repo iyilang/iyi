@@ -4693,7 +4693,7 @@ mutate_compiler_source "a string literal is no external parameter name" \
 mutate_compiler_source "responds_to? with no receiver is an ordinary call" \
   "$REPO/src/compiler/syntax/parser.iyi" \
   '    when Keyword::RESPONDS_TO_QUESTION
-      return parse_responds_to(Var.new("self").at(location))' \
+      return parse_responds_to(Var.new("self").at(location)).at(location)' \
   '    when Keyword::RESPONDS_TO_QUESTION
       nil' \
   -- check_compiler_stdout_or_refusal "$REPO/bench/fixtures/compile_self_responds_to.iyi" "$WORK/out_cr_compile_self_responds_to.txt"

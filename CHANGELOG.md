@@ -3323,6 +3323,9 @@
   the `else`, and so for every pair outside `Int32`, `Int64`, `UInt8`,
   `UInt16`, `UInt64` and `Float64`. The error names the module that has the
   comparison, `std/int` or `std/float`.
+- **A def written again replaces the first in the self-hosted compiler,
+  whatever its parameters say.** With `x : Int32 | Array(Int32)`, `T | Nil`
+  or `*x : Int32, k : Int32` the hosted compiler keeps running the first.
 
 - **`a[0]?` of an array of an alias that names itself builds again.** With
   `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method

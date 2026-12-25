@@ -416,10 +416,22 @@ class Array(T)
   # is `sort!` and `sort`, so a plain `sort` that mutated here would be one
   # call with two meanings under `--crystal`, and no error. A stable merge
   # sort over runs of SORT_RUN, equal elements keep their order, and a NaN
-  # sorts after every number.
+  # sorts after every number. A block that changes the array is stopped: the
+  # slot of an element taken out holds none.
+  def sort_in_place(& : T, T -> Int32) : self
+    size, buffer = @size, @buffer
+    merge_sort do |a, b|
+      order = yield a, b
+      raise "the block of a sort changed the array it sorts" if @size != size || @buffer.address != buffer.address
+      order
+    end
+  end
+
   SORT_RUN = 16
 
-  def sort_in_place(& : T, T -> Int32) : self
+  # :nodoc:
+  @[Unsafe(call: "the block does not change this array's size or its buffer")]
+  def merge_sort(& : T, T -> Int32) : self
     return self if @size < 2
     start = 0
     while start < @size
@@ -476,7 +488,7 @@ class Array(T)
   # `yield`, not captured: a captured block is kept to call later, and `!` in
   # it was refused as "maybe by a task" although the sort runs it here.
   def sorted(& : T, T -> Int32) : Array(T)
-    dup.sort_in_place { |a, b| yield a, b }
+    dup.merge_sort { |a, b| yield a, b }
   end
 
   # Sorted on a key each element answers, ascending, a NaN key last: the
@@ -485,7 +497,7 @@ class Array(T)
   def sort_in_place_by(& : T -> U) : self forall U
     keyed = Array(Tuple(U, T)).new(@size)
     each { |value| keyed << {(yield value), value} }
-    keyed.sort_in_place { |a, b| compare(a[0], b[0]) }
+    keyed.merge_sort { |a, b| compare(a[0], b[0]) }
     index = 0
     while index < @size
       @buffer.array_put(index, keyed[index][1])
@@ -756,7 +768,7 @@ class Array(T)
   end
 
   def sorted : Array(T)
-    dup.sort_in_place
+    dup.merge_sort { |a, b| compare(a, b) }
   end
 
   # `<` orders two values, with NaN after every number and equal to NaN.

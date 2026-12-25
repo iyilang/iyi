@@ -41,6 +41,14 @@
   (#384).** Some networks drop port 53's datagrams and pass its connections.
   A server that answers neither costs a lookup up to one more `timeout_ms`.
 
+### Fixed
+
+- **A block that changes the array `sort_in_place` sorts is stopped with a
+  panic.** One that took an element out read a slot that holds none and died
+  of a memory fault, or left a zero among the elements; `shift?` did so
+  before #446 too. `sorted` and `sorted_by` sort a copy and are as they were.
+  Sorting in place costs up to 12% more, 5% as a rule.
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`
@@ -33754,7 +33762,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,809-line library and nothing else. Every other
+  written against iyi's own 37,821-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

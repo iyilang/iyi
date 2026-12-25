@@ -69,3 +69,22 @@ out:
   %r = phi i32 [ 1, label %entry ], [ 1, label %test2 ], [ 1, label %out2 ], [ 0, label %own ]
   ret i32 %r
 }
+; 2 is met again with work to do, where it never got: the second test goes with the first.
+define internal i32 @met_again(i32 %kind) {
+entry:
+  %is0 = icmp eq i32 %kind, 2
+  br i1 %is0, label %out, label %test1
+test1:
+  %is1 = icmp eq i32 %kind, 1
+  br i1 %is1, label %out, label %test2
+test2:
+  %is2 = icmp eq i32 2, %kind
+  br i1 %is2, label %own, label %out2
+out2:
+  br label %out
+own:
+  call void (i32) @work(i32 %kind)
+  br label %out
+out:
+  ret i32 1
+}

@@ -104,16 +104,18 @@ def incoming(phi : Inst, from : Block) : Value?
 end
 
 # A chain of tests: `links` in order, `from` the block each test is in, `rest` where a value equal to none of the constants
-# goes and `last` the block it comes from.
+# goes and `last` the block it comes from. `again` are the blocks that test a constant a link before them tests.
 class TestChain
   getter links : Array(CompareLink)
   getter from : Array(Block)
+  getter again : Array(Block)
   getter rest : Block
   getter last : Block
 
   def initialize(first : CompareLink, head : Block)
     @links = [first] of CompareLink
     @from = [head] of Block
+    @again = [] of Block
     @rest = first.other
     @last = head
   end
@@ -150,6 +152,7 @@ def chain_at(head : Block, uses : ValueInts) : TestChain?
     break if next_link.equal == next_link.other || next_link.equal == head || next_link.equal == candidate || next_link.other == head
     break unless (uses[next_link.compare]? || 0) == 1 # a chain test read elsewhere stays
     if seen_values.includes?(next_link.constant)      # chain-constant-again
+      chain.again << candidate
       chain.pass(next_link, candidate)
       next
     end
@@ -259,6 +262,17 @@ def form_switch(mod : Module, head : Block, chain : TestChain) : Nil
     k = k + 1
   end
   move_phi_sources(chain.rest, chain.last, head)
+  nil
+end
+
+# Makes the test at the end of a block the way on it takes when unequal.
+def drop_test(mod : Module, from : Block) : Nil
+  test = from.terminator
+  test.targets[0].insts.each do |phi|
+    break unless phi.op == Op::Phi
+    drop_phi_source(phi, from)
+  end
+  from.insts[from.insts.size - 1] = new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [test.targets[1]] of Block)
   nil
 end
 
@@ -497,14 +511,10 @@ pub def run_switch(mod : Module, fn : Function) : Bool
     stop = chain.rest
     heads << stop if stop.preds.size == 1 && stop != block && !compare_link(stop).nil? && !heads.includes?(stop) # chain-behind-a-chain
     settled = settled_tests(chain)
-    settled.each do |k|
-      from = chain.from[k]
-      link = chain.links[k]
-      link.equal.insts.each do |phi|
-        break unless phi.op == Op::Phi
-        drop_phi_source(phi, from)
-      end
-      from.insts[from.insts.size - 1] = new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [from.terminator.targets[1]] of Block)
+    settled.each { |k| drop_test(mod, chain.from[k]) }
+    unless settled.empty?
+      # A test that never saw its constant would see it now.
+      chain.again.each { |from| drop_test(mod, from) } # settled-again
       changed = true
     end
     if settled.empty? && switch_chain?(chain)

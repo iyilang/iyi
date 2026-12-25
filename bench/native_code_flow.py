@@ -245,8 +245,8 @@ class Function:
             return self.make(f"fcmp {self.rng.choice(['oeq', 'une', 'olt', 'ole', 'ogt', 'oge', 'ult', 'uge'])} double {self.variable('double')}, {self.double(1)}")
         n = self.rng.choice(INTS)
         if roll < .52:
-            mask = self.make(f"shl i{n} 1, {self.make(f'and i{n} {self.variable(f'i{n}')}, {n - 1}')}")
-            return self.make(f"icmp {self.rng.choice(['eq', 'ne'])} i{n} {self.make(f'and i{n} {self.variable(f'i{n}')}, {mask}')}, 0")
+            mask = self.make(f"""shl i{n} 1, {self.make(f"and i{n} {self.variable(f'i{n}')}, {n - 1}")}""")
+            return self.make(f"""icmp {self.rng.choice(["eq", "ne"])} i{n} {self.make(f"and i{n} {self.variable(f'i{n}')}, {mask}")}, 0""")
         order = self.rng.choice(["eq", "ne", "ult", "ule", "ugt", "uge", "slt", "sle", "sgt", "sge"])
         return self.make(f"icmp {order} i{n} {self.integer(n, 1)}, {self.integer(n, 1)}")
 
@@ -377,12 +377,12 @@ class Function:
         self.jump(head)
         self.start(head)
         at = self.make(f"load i{n}, ptr {i}, align {n // 8}")
-        self.emit(f"br i1 {self.make(f'icmp {rng.choice(['slt', 'slt', 'ult'])} i{n} {at}, {bound}')}, label %{inner}, label %{end}")
+        self.emit(f"""br i1 {self.make(f"icmp {rng.choice(['slt', 'slt', 'ult'])} i{n} {at}, {bound}")}, label %{inner}, label %{end}""")
         self.start(inner)
         self.loops.append((step, end))
         self.body(depth + 1, 5)
         if rng.random() < .4:
-            self.emit(f"store i{n} {self.make(f'add i{n} {self.variable(f'i{n}')}, {at}')}, ptr {self.slot(f'i{n}')}, align {n // 8}")
+            self.emit(f"""store i{n} {self.make(f"add i{n} {self.variable(f'i{n}')}, {at}")}, ptr {self.slot(f"i{n}")}, align {n // 8}""")
         self.loops.pop()
         self.jump(step)
         self.start(step)
@@ -401,16 +401,16 @@ class Function:
         self.jump(head)
         self.start(head)
         at = self.make(f"load i{w}, ptr {i}, align {w // 8}")
-        self.emit(f"br i1 {self.make(f'icmp slt i{w} {at}, {self.make(f'load i{w}, ptr {size}, align {w // 8}')}')}, label %{inner}, label %{end}")
+        self.emit(f"""br i1 {self.make(f"icmp slt i{w} {at}, {self.make(f'load i{w}, ptr {size}, align {w // 8}')}")}, label %{inner}, label %{end}""")
         self.start(inner)
-        self.emit(f"br i1 {self.make(f'icmp ult i{w} {at}, {self.make(f'load i{w}, ptr {size}, align {w // 8}')}')}, label %{fine}, label %{out}")
+        self.emit(f"""br i1 {self.make(f"icmp ult i{w} {at}, {self.make(f'load i{w}, ptr {size}, align {w // 8}')}")}, label %{fine}, label %{out}""")
         self.start(out)
         self.emit("ret i64 -7")
         self.start(fine)
         index = self.make(f"and i64 {self.make(f'sext i32 {at} to i64') if w == 32 else at}, 15")
         place = self.make(f"getelementptr inbounds i{n}, ptr %m, i64 {self.make(f'add i64 {index}, {rng.randrange(0, 33)}')}")
         v, total = self.make(f"load i{n}, ptr {place}, align 1"), self.slot(f"i{n}")
-        self.emit(f"store i{n} {self.make(f'{rng.choice(['add', 'xor', 'sub'])} i{n} {self.make(f'load i{n}, ptr {total}, align {n // 8}')}, {v}')}, ptr {total}, align {n // 8}")
+        self.emit(f"""store i{n} {self.make(f"{rng.choice(['add', 'xor', 'sub'])} i{n} {self.make(f'load i{n}, ptr {total}, align {n // 8}')}, {v}")}, ptr {total}, align {n // 8}""")
         if rng.random() < .5:
             self.emit(f"store i{n} {self.make(f'add i{n} {v}, {rng.randint(1, 9)}')}, ptr {place}, align 1")
         self.loops.append((head + "s", end))
@@ -472,7 +472,7 @@ class Function:
         self.start(fine)
         index = self.make(f"and {kind} {self.make(f'udiv {kind} {v}, {rng.choice([1, 3, 10])}')}, {BLOCK - 8}")
         place = self.make(f"getelementptr inbounds i8, ptr %m, i64 {self.make(f'zext i32 {index} to i64') if n == 32 else index}")
-        self.emit(f"store i32 {self.make(f'add i32 {self.make(f'load i32, ptr {place}, align 1')}, {at}')}, ptr {place}, align 1")
+        self.emit(f"""store i32 {self.make(f"add i32 {self.make(f'load i32, ptr {place}, align 1')}, {at}")}, ptr {place}, align 1""")
         self.emit(f"store i32 {self.make(f'add nsw i32 {at}, 1')}, ptr {i}, align 4")
         self.jump(head)
         self.start(end)
@@ -499,7 +499,7 @@ class Function:
         for one in rng.choice([[second], [second, second], [first, second]]):
             v = self.make(f"load i32, ptr {self.element(one, count)}, align 4")
             slot = self.slot("i32")
-            self.emit(f"store i32 {self.make(f'xor i32 {self.make(f'load i32, ptr {slot}, align 4')}, {v}')}, ptr {slot}, align 4")
+            self.emit(f"""store i32 {self.make(f"xor i32 {self.make(f'load i32, ptr {slot}, align 4')}, {v}")}, ptr {slot}, align 4""")
 
     def element(self, array, count):
         """The address of an element of a frame array, the index checked as the library checks one."""
@@ -627,7 +627,7 @@ class Function:
         self.jump(head)
         self.start(head)
         at = self.make(f"load i{w}, ptr {i}, align {w // 8}")
-        self.emit(f"br i1 {self.make(f'icmp {rng.choice(['slt', 'ult'])} i{w} {at}, {bound}')}, label %{inner}, label %{end}")
+        self.emit(f"""br i1 {self.make(f"icmp {rng.choice(['slt', 'ult'])} i{w} {at}, {bound}")}, label %{inner}, label %{end}""")
         self.start(inner)
         index = self.make(f"sext i32 {at} to i64") if w == 32 else at
         v = fill or self.make(f"load i{n}, ptr {self.make(f'getelementptr inbounds i{n}, ptr {source}, i64 {index}')}, align 1")
@@ -667,7 +667,7 @@ class Function:
         self.allocas, self.flags, rng = [], [], self.rng
         x = self.make(f"{rng.choice(['add', 'xor', 'mul'])} i64 %a, {rng.choice(['%b', '7', '-3'])}")
         y = self.make("sext i32 %c to i64")
-        self.emit(f"br i1 {self.make(f'icmp {rng.choice(['slt', 'ult', 'eq'])} i32 %d, {rng.randint(0, 9)}')}, label %yes, label %no")
+        self.emit(f"""br i1 {self.make(f"icmp {rng.choice(['slt', 'ult', 'eq'])} i32 %d, {rng.randint(0, 9)}")}, label %yes, label %no""")
         self.start("yes")
         if rng.random() < .5:
             self.emit(f"store i64 {x}, ptr {self.make(f'getelementptr inbounds i8, ptr %m, i64 {rng.randrange(0, 64) * 8}')}, align 1")
@@ -697,7 +697,7 @@ class Function:
                     v = self.make(f"xor {kind} {v}, {rng.randint(0, 100)}")
             self.emit(f"store {kind} {v}, ptr {name}, align {bits(kind) // 8}")
         for name in self.flags:
-            self.emit(f"store i1 {self.make(f'icmp slt i32 {rng.choice(['%c', '%d'])}, {rng.randint(-5, 20)}')}, ptr {name}, align 1")
+            self.emit(f"""store i1 {self.make(f"icmp slt i32 {rng.choice(['%c', '%d'])}, {rng.randint(-5, 20)}")}, ptr {name}, align 1""")
         if rng.random() < .45:
             self.graph()
         while self.budget > 0:

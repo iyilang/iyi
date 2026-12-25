@@ -6945,6 +6945,8 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_grows_ring_refused:generic type too nested" \
             "recursion_ring_refused:undefined method 'nope' for Int32" \
             "failed_chain_refused:undefined method 'nope' for Int32" \
+            "plain_type_args_refused:String is not a generic type, it's a class" \
+            "plain_type_args_local_refused:Int32 is not a generic type, it's a struct" \
             "recursion_failed_call_refused:expected argument #1 to 'third' to be Nil, not Int32" \
             "recursion_failed_loop_refused:expected argument #1 to 'Int32#+' to be" \
             "recursion_declared_refused:method ::second must return Shape but it is returning (Shape | Nil)" \
@@ -7033,6 +7035,9 @@ prove_mutation "a splat def's recursion with growing types is not bounded" "$REP
 prove_mutation "a splat def's recursion is bounded whatever its types" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return false unless TypeQueries.has_in_type_vars?(expansions[i], expansions[i - 1])' '      return false if false' -- \
   prelude_mutation pipeline_splat_nest_builds || status=1
+prove_mutation "a type that takes no arguments is written with some" "$TOP_LEVEL" \
+  '      return "#{base.to_s} is not a generic type, it'"'"'s a #{base.type_desc}"' '      return nil' -- \
+  refuses_with_mutation_check pipeline_plain_type_args_refused "String is not a generic type, it's a class" || status=1
 prove_mutation "a generic without arguments takes none of its instances" "$TOP_LEVEL" \
   '      return 1 if other.starts_with?("U")' '      return -1 if other.starts_with?("U")' -- \
   prelude_mutation pipeline_abstract_def_generics || status=1

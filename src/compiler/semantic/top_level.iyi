@@ -6279,8 +6279,8 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
-  # The refusal of a written generic whose arguments are fewer or more than its type takes; nil when they may be right (a splat
-  # on either side takes any number).
+  # The refusal of a written generic whose arguments are fewer or more than its type takes, or whose type takes none; nil when
+  # they may be right (a splat on either side takes any number).
   def wrong_argument_count?(written : Generic, base : Type) : String?
     return nil if written.named_args || written.type_vars.any? { |arg| arg.is_a?(Splat) }
     wanted = 0
@@ -6291,7 +6291,9 @@ pub class SemanticProgram < NonGenericModuleType
       return nil unless base.as(GenericModuleType).splat_index.nil?
       wanted = base.as(GenericModuleType).type_vars.size
     else
-      return nil
+      # Hosted type_lookup.cr:310, for a class, a module, an enum or a trait that takes no arguments.
+      return nil if base.is_a?(GenericTraitType) || base.is_a?(AliasType) || !base.is_a?(ModuleType)
+      return "#{base.to_s} is not a generic type, it's a #{base.type_desc}"
     end
     return nil if wanted == written.type_vars.size
     "wrong number of type vars for #{base.to_s} (given #{written.type_vars.size}, expected #{wanted})"
@@ -7147,6 +7149,9 @@ pub class SemanticProgram < NonGenericModuleType
         end
         # An instance of a generic trait is made by the hook's own lookup (`@t : Tr(Int32)`).
         return hook.resolve_node(node, current_type) if base_type.is_a?(GenericTraitType)
+        if message = wrong_argument_count?(g, base_type)
+          raise_at(node, message)
+        end
       end
       base_type
     elsif node.is_a?(Union)
@@ -7303,6 +7308,8 @@ pub class SemanticProgram < NonGenericModuleType
           if resolved = hook.resolve_node?(node, current_type)
             return resolved
           end
+        elsif wrong_argument_count?(g, base_type)
+          return nil
         end
       end
       base_type

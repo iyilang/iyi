@@ -3112,6 +3112,10 @@
   whether ... implements", and so was a parameter type with a typing error in
   its name and one that takes any instance of a generic, which is right.
 
+- **The self-hosted compiler refuses a type that takes no arguments and is
+  written with some.** `getter title : String(UInt8)` was read as `String`,
+  and so was an instance or class variable, a local and a return type.
+
 - **A derive macro in the self-hosted compiler can ask for the defs it
   wrote itself.** `{% unless @type.methods.any? { |m| m.name == "link" }
   %}` further down in the same derive was refused, or the def it guards

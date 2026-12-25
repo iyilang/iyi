@@ -5620,6 +5620,7 @@ pub class MainVisitor < TypeNodeHost
         if missing.is_a?(LookupError) && missing.as(LookupError).message.starts_with?("undefined constant ")
           return refuse(node, missing.as(LookupError).message)
         end
+        @program.check_written_arguments(node.declared_type, @current_type)
         return refuse(node, "undefined constant #{declared_base_name(node.declared_type)}")
       end
     end

@@ -6926,6 +6926,7 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_grows_ring_refused:generic type too nested" \
             "recursion_ring_refused:undefined method 'nope' for Int32" \
             "failed_chain_refused:undefined method 'nope' for Int32" \
+            "closure_once_refused:undefined method 'nope' for Int32" \
             "plain_type_args_refused:String is not a generic type, it's a class" \
             "plain_type_args_local_refused:Int32 is not a generic type, it's a struct" \
             "recursion_failed_call_refused:expected argument #1 to 'third' to be Nil, not Int32" \
@@ -7050,6 +7051,28 @@ prove_mutation "a closure that settles is refused with one that does not" "$REPO
 prove_mutation "a free variable a block gives no type is an undefined constant" "$TOP_LEVEL" \
   '    unless @total_mode || untold' '    unless @total_mode' -- \
   refuses_with_mutation_check pipeline_forall_block_refused "method ::first_text must return Array(Int32) but it is returning String" || status=1
+# compiled_once_check TOOL FIXTURE MESSAGE: 1 when TOOL typed the program from source more than once before it refused it. The
+# phases of each typing are printed after those of the one before.
+compiled_once_check() {
+  local runs
+  port_refuses_with "$@" || return
+  runs=$(grep -c '^\[phase\] parse: start' "$WORK/$2.with.log")
+  [ "$runs" -eq 1 ] && return 0
+  echo "decisive: $2.iyi is compiled $runs times before it is refused"
+  return 1
+}
+compiled_once_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/once_tool" || return 2
+  compiled_once_check "$WORK/once_tool$EXE" "$@"
+}
+if compiled_once_check "$WORK/tool$EXE" pipeline_closure_once_refused "undefined method 'nope' for Int32"; then
+  echo "  pipeline_closure_once_refused: one typing of the program, though a body of it was typed again on the spot"
+else
+  echo "  FAIL: a refusal nothing takes back is followed by another typing"; status=1
+fi
+prove_mutation "a refusal no other typing takes back is followed by one" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            ClosuredHints.certain = !collect.unsure' '            nil' -- \
+  compiled_once_mutation_check pipeline_closure_once_refused "undefined method 'nope' for Int32" || status=1
 # The defs of a recursion are settled by passes of the outermost of them over all of them, and one that failed is not typed
 # again. The ring and the chain are typed in a second; with either rule off the work doubles with every def, and it does not end.
 RING_SECONDS=45

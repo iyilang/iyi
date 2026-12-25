@@ -1068,6 +1068,7 @@ pub class Compiler
     loader.artifacts.each do |file, artifact|
       source = artifact.source_path.empty? ? file : artifact.source_path
       prog.artifact_sources[normalize_path(file)] = source
+      prog.note_artifact_reaches(normalize_path(file), artifact)
       prog.unsafe_files[source] = artifact.unsafe unless artifact.unsafe.empty?
     end
     loader.file_packages.each { |file, prefix| prog.file_packages[normalize_path(file)] = prefix }

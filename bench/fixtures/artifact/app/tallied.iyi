@@ -1,0 +1,5 @@
+module app/tallied
+
+import app/tally::{Tally, count}
+import app/relay::{relayed}
+puts Tally.add("x"), Tally.sum("y"), Tally.limit, Tally.plain(2), Tally.new.through, count("z"), relayed("r")

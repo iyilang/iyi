@@ -32,11 +32,14 @@ pub class ReachNamed
 end
 
 # A named thing the walk found and the defs leading to it from the block (hosted ShareReach::Found).
+# Or what a function read from an artifact without its body reaches, as the artifact recorded it (*record*), the last def of
+# *path* being that function; a record with an empty kind says the artifact recorded nothing.
 pub class ReachFound
   getter named : ReachNamed
   getter path : Array(Def)
+  getter record : ReachRecord?
 
-  def initialize(@named : ReachNamed, @path : Array(Def))
+  def initialize(@named : ReachNamed, @path : Array(Def), @record : ReachRecord? = nil)
   end
 end
 
@@ -138,9 +141,8 @@ pub abstract class CellProof
 end
 
 # Hosted ShareReach (share_reach.cr), the reach rule's walk: the module state a block reaches through
-# the typed defs it calls, each piece once, by the shortest path. Not ported: artifacts' reach records
-# (this compiler reads no artifact), pins, IYI_SPAWN_BROKEN, and the class variable initializers'
-# share of the bindings index.
+# the typed defs it calls, each piece once, by the shortest path. Not ported: pins, IYI_SPAWN_BROKEN, and the class
+# variable initializers' share of the bindings index.
 pub class ShareReach
   @facts : Hash(UInt64, ReachFacts)
   @literals : Hash(String, Array(Def))
@@ -196,12 +198,12 @@ pub class ShareReach
   # first fact the walk could not read as hosted does.
   def reach(block_def : Def, uncertain : Array(String)) : Array(ReachFound)
     found = [] of ReachFound
-    each_reached(block_def, uncertain) { |named, from| found << ReachFound.new(named, path_to(from)) }
+    each_reached(block_def, uncertain) { |named, from, record| found << ReachFound.new(named, path_to(from), record) }
     found
   end
 
   # The same one at a time, with the def that names it: `path_to` answers how the walk came there until the next walk.
-  private def each_reached(block_def : Def, uncertain : Array(String), & : ReachNamed, Def ->) : Nil
+  private def each_reached(block_def : Def, uncertain : Array(String), & : ReachNamed, Def, ReachRecord? ->) : Nil
     index
     start = facts_of(block_def)
     seen = Set(UInt64).new
@@ -218,25 +220,33 @@ pub class ShareReach
       late ||= late_constants(block_def)
       made = [] of ReachNamed
       initialized_by(named, late, seen, block_def, queue, made)
-      made.each { |found| yield found, block_def }
+      made.each { |found| yield found, block_def, nil }
     end
     i = 0
     while i < queue.size
       a_def = queue[i]
       i += 1
+      if a_def.header_only
+        # Its body stayed in its module, and what it reaches is what the artifact recorded: the walk does not go past it.
+        remote_of(a_def).each do |record|
+          named = remote_state(record)
+          yield named, a_def, record if seen.add(named.key)
+        end
+        next
+      end
       facts = facts_of(a_def)
       if why = facts.uncertain
         uncertain << why
       end
       facts.named.each do |named|
         next unless seen.add(named.key)
-        yield named, a_def
+        yield named, a_def, nil
         next unless program_constant?(named)
         late ||= late_constants(block_def)
         next unless late.has_key?(named.key)
         made = [] of ReachNamed
         initialized_by(named, late, seen, a_def, queue, made)
-        made.each { |found| yield found, a_def }
+        made.each { |found| yield found, a_def, nil }
       end
       enqueue(facts, a_def, queue)
     end
@@ -371,6 +381,28 @@ pub class ShareReach
       return thread
     end
     target.name.starts_with?("spawn") && owner.devirtualize.to_s == "IyiGroup"
+  end
+
+  # What *a_def*, read from an artifact without its body, reaches as the artifact says: nothing when the artifact records
+  # other functions and not this one, and one record that names the module, with no kind, when it records none (hosted
+  # ShareReach#remote_of).
+  private def remote_of(a_def : Def) : Array(ReachRecord)
+    program = @visitor.program
+    place = a_def.location
+    if place && (module_name = program.artifacts_without_reaches[place.filename]?)
+      return [ReachRecord.new(called(a_def), "", "", "", "", [] of String, "", module_name)]
+    end
+    program.artifact_reaches[reach_key(a_def)]? || [] of ReachRecord
+  end
+
+  # The number each state a record names stands under, counted down from the largest: a state of the program has its object's.
+  @remote_keys : Hash(String, UInt64) = Hash(String, UInt64).new
+
+  # The state a record names, one for every function that reaches it.
+  private def remote_state(record : ReachRecord) : ReachNamed
+    name = "#{record.module_name}\n#{record.label}\n#{record.kind}"
+    key = @remote_keys[name]? || (@remote_keys[name] = 18446744073709551615_u64 - @remote_keys.size.to_i64.to_u64)
+    ReachNamed.new(key, record.label, @visitor.program.nil_type, record.use, record.kind == "the constant", nil, nil, nil)
   end
 
   def path_to(a_def : Def) : Array(Def)
@@ -654,8 +686,11 @@ pub class ShareReach
           add_record(records, recorded, key, named, [] of Def, why)
         end
       end
-      each_reached(item, [] of String) do |named, from|
-        if why = unsafe_state(named, share, known)
+      each_reached(item, [] of String) do |named, from, record|
+        if record
+          # What another module's artifact recorded is recorded here too: a consumer of this one calls into it.
+          pass_record(records, recorded, key, record, path_to(from))
+        elsif why = unsafe_state(named, share, known)
           add_record(records, recorded, key, named, path_to(from), why)
         end
       end
@@ -819,6 +854,13 @@ pub class ShareReach
       @cell_refusals = refused
     end
     refused[named.key]?
+  end
+
+  # A record another artifact made of a state, as this module's function *key* reaches it, by way of *path*.
+  private def pass_record(records : Array(ReachRecord), recorded : Set(String), key : String, record : ReachRecord, path : Array(Def)) : Nil
+    return unless recorded.add("#{key}\n#{record.module_name}\n#{record.label}")
+    steps = path.map { |step| called(step) }
+    records << ReachRecord.new(key, record.label, record.type, record.kind, record.use, steps.concat(record.path), record.why, record.module_name)
   end
 
   # The def as a path names it (hosted ShareReach.called): `ask`, `Model.find`, `Pool#checkout`.

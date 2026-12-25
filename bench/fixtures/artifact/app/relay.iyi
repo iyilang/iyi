@@ -1,0 +1,7 @@
+module app/relay
+
+import app/tally::{Tally, count}
+
+pub def relayed(name : String) : Int32
+  count(name) + Tally.plain(1)
+end

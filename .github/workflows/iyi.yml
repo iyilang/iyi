@@ -317,7 +317,7 @@ jobs:
           fi
           # Resolve the installed library path before tracing the formatter or build.
           ./bin/crystal --version
-      - uses: jwaldrip/stoop@a98ed5828cb791edc5b4ddafe2349e114331fa63 # v0.14.1
+      - uses: jwaldrip/stoop@e8b351314ca785efaaa5ee60b8d9654432150019 # v0.21.23
         with:
           scope: format
       - run: make format check=1
@@ -365,7 +365,7 @@ jobs:
           fi
           # Resolve the installed library path before tracing the formatter or build.
           ./bin/crystal --version
-      - uses: jwaldrip/stoop@a98ed5828cb791edc5b4ddafe2349e114331fa63 # v0.14.1
+      - uses: jwaldrip/stoop@e8b351314ca785efaaa5ee60b8d9654432150019 # v0.21.23
         with:
           scope: iyi-tests
       - run: make -o .build/crystal iyi

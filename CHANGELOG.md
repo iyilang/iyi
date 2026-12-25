@@ -37,10 +37,16 @@
   printed it again for every time the def was typed. A macro's warning about a
   value that stands nowhere, `x.id.warning`, is told, and the warnings of a
   file that does not parse stand before its syntax error.
+- **`TypeNode#class_vars` is ported to the self-hosted compiler.** It lists a
+  type's class variables and those it inherits, with type and value.
 - **The self-hosted compiler's errors name calls and classes as they are
   written.** A def called with named arguments was `double:a`, a struct under
   `G(Int32)` stood under `G(T)`, and a macro's message that ends a line left
   an empty one.
+- **The self-hosted compiler keeps two files' private types of one name
+  apart.** `private struct Item` in two files a program requires was one type
+  with the fields of both, or was refused where both have a method of one
+  name. The same holds for a private type beside a public one.
 - **The self-hosted compiler keeps the type of a large abstract struct's
   value in a union.** Where an `if`, a `case`, a block or a `break` gives such
   a value (over 128 bytes) or an object, a number or nil, a call on it trapped
@@ -141,6 +147,12 @@
   setter's over its `=`. Hover, completion after a dot, signature help and
   rename find names beyond ASCII. What has no name of its own to change, an
   operator or the `red?` of an enum's member, is refused.
+- **A macro of the self-hosted compiler asks a value's type what it is.**
+  Where `T` is a class with subclasses, `T.has_method?`, `T.annotation` and
+  the values of `T.instance_vars` answered for the class alone, so `{% if
+  T.has_method?("x") %}` took the other branch than with the hosted compiler.
+  The methods, superclass and ancestors of the class of a union or of a
+  generic's instance are the hosted ones, and none is refused.
 - **Macros of the self-hosted compiler read the program's own node.**
   `@top_level` answers `methods`, `has_method?`, `constant` and its other
   questions, `type_vars` those of a named tuple, a proc, a pointer and a

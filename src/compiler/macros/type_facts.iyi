@@ -18,6 +18,13 @@ pub class MacroInstanceVarFact
 
   def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil, @certain : Bool = true)
   end
+
+  # The variable as a virtual type holds it: the values are its class's.
+  def without_value : MacroInstanceVarFact
+    held = MacroInstanceVarFact.new(@name, @type_name, @annotations, nil, @certain)
+    held.type_shape = @type_shape
+    held
+  end
 end
 
 # Declaration facts supplied by semantic analysis to an inline macro site.

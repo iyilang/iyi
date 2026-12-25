@@ -2794,7 +2794,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return type.macro_class? if type.is_a?(NonGenericClassType)' -- \
     closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
   prove_mutation "a tuple, a union, a pointer or a proc has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    if owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(StaticArrayInstanceType) || owner.is_a?(UnionType)' \
+    '    if owner.is_a?(EnumType) || owner.is_a?(MetaclassType) || owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(UnionType)' \
     '    if false' -- \
     closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
 else
@@ -3167,11 +3167,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        return BoolLiteral.new(seen_has_method.empty?)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "all_methods leaves out the ancestors' defs" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      defs = defs + holder.as(ModuleType).macro_methods(top_site)' \
+    '      defs.concat(holder.as(ModuleType).macro_methods(top_site))' \
     '      nil' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a type's class is the type" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    node(type.as(ModuleType).metaclass, scope)' \
+    '    meta ? node(meta, scope) : nil' \
     '    node(type, scope)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "the defs typing adds are listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -4957,8 +4957,9 @@ prove_mutation "a metaclass restriction's private instance is evaluated for an a
 # A captured block that its unbound output cannot take (pipeline_block_free_unmatched) or that binds the output's free
 # variable to two types (pipeline_block_free_conflict) is refused by both, with hosted's sentence.
 BLOCK_UNMATCHED_REFUSAL="expected block to return Array(R) | ::Nil, not Int32"
+BLOCK_GENERIC_REFUSAL="expected block to return Array(R), not Int32"
 BLOCK_CONFLICT_REFUSAL="expected block to return Tuple(R, R) | ::Nil, not Tuple(Int32, String)"
-for pair in "pipeline_block_free_unmatched|$BLOCK_UNMATCHED_REFUSAL" "pipeline_block_free_conflict|$BLOCK_CONFLICT_REFUSAL"; do
+for pair in "pipeline_block_free_unmatched|$BLOCK_UNMATCHED_REFUSAL" "pipeline_block_free_generic|$BLOCK_GENERIC_REFUSAL" "pipeline_block_free_conflict|$BLOCK_CONFLICT_REFUSAL"; do
   stem=${pair%%|*}
   refusal=${pair#*|}
   if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
@@ -5129,11 +5130,11 @@ for pair in \
     status=1
   fi
 done
-prove_mutation "a captured block that no alternative of its unbound output takes is accepted" \
+prove_mutation "a captured block that its unbound output does not take is accepted" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                        unless unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)' \
   '                        unless true' -- \
-  refuses_with_mutation_check pipeline_block_free_unmatched "$BLOCK_UNMATCHED_REFUSAL" || status=1
+  refuses_with_mutation_check pipeline_block_free_generic "$BLOCK_GENERIC_REFUSAL" || status=1
 prove_mutation "a captured block that binds its output's free variable to two types is accepted" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                      elsif unbound_output' '                      elsif false' -- \
@@ -9880,8 +9881,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        found = @program.lookup_type_def_path_item(base_type, name, i == 0, true, i == 0 && imports)' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a type variable of a generic is a name a prefix finds" "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'    if vars = scope.generic_type_vars\n      return nil if vars.includes?(name)\n    end\n    if found = scope.lookup_type(name)' \
-    '    if found = scope.lookup_type(name)' -- \
+    $'    if vars = scope.generic_type_vars\n      return nil if vars.includes?(name)\n    end\n    if found = scope.is_a?(SemanticProgram)' \
+    '    if found = scope.is_a?(SemanticProgram)' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "an alias in a prefix is not followed" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'    if owner.is_a?(AliasType)\n      aliased = remove_alias_if_simple(owner)' \

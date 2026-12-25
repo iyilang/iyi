@@ -1,0 +1,4 @@
+require "./two_one"
+require "./two_two"
+
+puts two_item.missing

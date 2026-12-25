@@ -2066,7 +2066,7 @@ prove_mutation 'SW2: an arm of two tests may read another value from each' src/c
   -- mutation_check SW2 switch chain_to_switch_keep || fail 'SW2 was not caught'
 mutation_result SW2
 prove_mutation 'SW8: a constant tested twice goes to its second arm' src/compiler/ir/opt/switch.iyi \
-  '    if seen_values.includes?(next_link.constant) # chain-constant-again' \
+  '    if seen_values.includes?(next_link.constant)      # chain-constant-again' \
   '    if false # chain-constant-again' \
   -- mutation_check SW8 switch chain_again || fail 'SW8 was not caught'
 mutation_result SW8

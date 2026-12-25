@@ -149,7 +149,7 @@ def chain_at(head : Block, uses : ValueInts) : TestChain?
     break unless next_link.value == value
     break if next_link.equal == next_link.other || next_link.equal == head || next_link.equal == candidate || next_link.other == head
     break unless (uses[next_link.compare]? || 0) == 1 # a chain test read elsewhere stays
-    if seen_values.includes?(next_link.constant) # chain-constant-again
+    if seen_values.includes?(next_link.constant)      # chain-constant-again
       chain.pass(next_link, candidate)
       next
     end

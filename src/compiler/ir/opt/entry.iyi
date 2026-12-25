@@ -173,7 +173,7 @@ class EntryCall
     return false unless word.is_a?(Inst) && word.as(Inst).op == Op::Or
     low = word.as(Inst).args[0]
     upper = int_value(word.as(Inst).args[1])
-    return false if upper.nil? || upper.as(Int64) & 0xFFFFFFFF_i64 != 0_i64 # entry-upper-half
+    return false if upper.nil? || upper.as(Int64) & 0xFFFFFFFF_i64 != 0_i64                                                # entry-upper-half
     return false unless low.is_a?(Inst) && low.as(Inst).op == Op::And && int_value(low.as(Inst).args[1]) == 0xFFFFFFFF_i64 # entry-lower-half
     load = low.as(Inst).args[0]
     return false unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.as(Inst).args[0] == address && plain_word?(load.as(Inst), 64)

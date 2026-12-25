@@ -3214,6 +3214,11 @@
   `module` header is no longer refused, nor one of a name a file has a
   private def of that takes only some of the argument's types.
 
+- **A def takes a module's value in the self-hosted compiler where an
+  abstract class includes the module.** `def weigh(thing : Cube)` was
+  refused a value typed as the module, though every value it can have is a
+  subclass the def takes.
+
 - **The self-hosted compiler no longer refuses some spawns below a recursion.**
   A def with a default argument that is called with it and without it in one
   recursion left a body of an earlier pass in the program, and a spawn in it

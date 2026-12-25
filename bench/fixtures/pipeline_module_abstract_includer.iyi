@@ -1,0 +1,102 @@
+# A value of a module that an abstract class includes is one of the class's subclasses: a def that takes them takes it.
+module Marked
+end
+
+abstract class Shape
+  include Marked
+
+  def fit(value : Dot) : String
+    "class #{typeof(value)}"
+  end
+
+  def go : String
+    fit(Dot.new.as(Marked))
+  end
+end
+
+class Dot < Shape
+end
+
+def fit(value) : String
+  "program"
+end
+
+puts Dot.new.go
+
+# Two levels of abstract classes, and a class with a subclass of its own.
+module Placed
+end
+
+abstract class Thing
+  include Placed
+end
+
+abstract class Solid < Thing
+end
+
+class Cube < Solid
+end
+
+class Ball < Thing
+end
+
+class Marble < Ball
+end
+
+def weigh(thing : Cube) : String
+  "cube"
+end
+
+def weigh(thing : Ball) : String
+  "ball"
+end
+
+[Cube.new, Ball.new, Marble.new].each { |thing| puts weigh(thing.as(Placed)) }
+
+module Boxed
+end
+
+class Box(T)
+  include Boxed
+
+  def initialize(@value : T)
+  end
+end
+
+def open(box : Box(Int32)) : String
+  "number"
+end
+
+def open(box : Box(String)) : String
+  "text"
+end
+
+puts open(Box.new(1).as(Boxed)), open(Box.new("a").as(Boxed))
+
+# A class that includes the module itself and through its superclass is in it twice, and hosted has no def cover it.
+module Twice
+end
+
+abstract class Upper
+  include Twice
+end
+
+class Lower < Upper
+  include Twice
+end
+
+class Teller
+  def told(value : Lower) : String
+    "teller"
+  end
+
+  def tell(value : Twice) : String
+    told(value)
+  end
+end
+
+def told(value) : String
+  "program"
+end
+
+puts Teller.new.tell(Lower.new.as(Twice)), Teller.new.tell(Lower.new)

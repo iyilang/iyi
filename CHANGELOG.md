@@ -1637,6 +1637,13 @@
   it begins. Over 28 programs 11% fewer instructions
   on x86_64: a matrix product 71%, `Array#<<` 33%, a virtual call in a loop
   27%. An executable grows by 1 to 3%.
+- **Hashes, elliptic curves and words made of bytes are faster with
+  `--release`** (train 23). On x86_64 a 32-bit result is extended only where
+  something reads all of it, and a product of 64-bit numbers in `UInt128`
+  is one instruction; bytes put together with shifts are read as one word,
+  turned round where they have to be. In instructions X25519 takes half of
+  what it took, SHA-256 two thirds, SHA-512 and Base64 a tenth to a third
+  less.
 
 - **The self-hosted optimizer and the amd64 back end do more** (train 19).
   The IR optimizer collapses a branch whose arms forward to one block, folds a

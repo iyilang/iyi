@@ -502,7 +502,8 @@ src/std/file.iyi 187
 # more than the Darwin arm. CI's Linux host (x86-64) matches 181 of 191 (run 46435058220).
 src/std/file_utils.iyi 40
 src/std/fileserver.iyi 23
-src/std/float.iyi 22
+# Float32#hash left the file for the prelude (number equality): measured 21 of 22, 22 of 23 before; the one unmatched is the top-level {% for %}
+src/std/float.iyi 21
 src/std/format.iyi 47
 src/std/gc.iyi 23
 src/std/heap.iyi 18

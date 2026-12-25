@@ -621,6 +621,11 @@ check_targets() {
     [ "$RC" -eq 0 ] && [ ! -s "$WORK/stderr" ] && grep -Fq "$triple" "$WORK/stdout" && has_magic "$WORK/targets/$triple$obj" "$magic" ||
       { show_failure "the object for $triple (exit $RC)"; return 1; }
   done
+  # Nor does the program hold the directory it was written in, which Windows may spell with either separator.
+  [ "$HOST_OS" = windows ] || return 0
+  invoke_stage1 build -o "$(cygpath -w "$WORK/targets/named/probe.exe")" "$WORK/probe.iyi"
+  [ "$RC" -eq 0 ] && cmp -s "$WORK/targets/own/probe.exe" "$WORK/targets/named/probe.exe" ||
+    { show_failure "a program written at a path with backslashes is another one (exit $RC)"; return 1; }
 }
 
 has_magic() {

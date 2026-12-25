@@ -5992,7 +5992,7 @@ fi
 # pipeline_macro_type_instance_vars).
 PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_pragma pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_abstract_def_generics pipeline_recursion_ring pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
+pipeline_abstract_def_generics pipeline_recursion_ring pipeline_recursion_default_spelling pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
 pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds pipeline_reference_storage pipeline_reference_storage_param pipeline_reference_storage_dead_restriction pipeline_macro_type_instance_vars pipeline_cover_union_args pipeline_regalloc_copies"
@@ -6922,6 +6922,7 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_grows_ring_refused:generic type too nested" \
             "recursion_ring_refused:undefined method 'nope' for Int32" \
             "failed_chain_refused:undefined method 'nope' for Int32" \
+            "closure_once_refused:undefined method 'nope' for Int32" \
             "plain_type_args_refused:String is not a generic type, it's a class" \
             "plain_type_args_local_refused:Int32 is not a generic type, it's a struct" \
             "recursion_failed_call_refused:expected argument #1 to 'third' to be Nil, not Int32" \
@@ -7046,6 +7047,28 @@ prove_mutation "a closure that settles is refused with one that does not" "$REPO
 prove_mutation "a free variable a block gives no type is an undefined constant" "$TOP_LEVEL" \
   '    unless @total_mode || untold' '    unless @total_mode' -- \
   refuses_with_mutation_check pipeline_forall_block_refused "method ::first_text must return Array(Int32) but it is returning String" || status=1
+# compiled_once_check TOOL FIXTURE MESSAGE: 1 when TOOL typed the program from source more than once before it refused it. The
+# phases of each typing are printed after those of the one before.
+compiled_once_check() {
+  local runs
+  port_refuses_with "$@" || return
+  runs=$(grep -c '^\[phase\] parse: start' "$WORK/$2.with.log")
+  [ "$runs" -eq 1 ] && return 0
+  echo "decisive: $2.iyi is compiled $runs times before it is refused"
+  return 1
+}
+compiled_once_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/once_tool" || return 2
+  compiled_once_check "$WORK/once_tool$EXE" "$@"
+}
+if compiled_once_check "$WORK/tool$EXE" pipeline_closure_once_refused "undefined method 'nope' for Int32"; then
+  echo "  pipeline_closure_once_refused: one typing of the program, though a body of it was typed again on the spot"
+else
+  echo "  FAIL: a refusal nothing takes back is followed by another typing"; status=1
+fi
+prove_mutation "a refusal no other typing takes back is followed by one" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            ClosuredHints.certain = !collect.unsure' '            nil' -- \
+  compiled_once_mutation_check pipeline_closure_once_refused "undefined method 'nope' for Int32" || status=1
 # The defs of a recursion are settled by passes of the outermost of them over all of them, and one that failed is not typed
 # again. The ring and the chain are typed in a second; with either rule off the work doubles with every def, and it does not end.
 RING_SECONDS=45
@@ -7104,6 +7127,10 @@ prove_mutation "what a def of a recursion met before its passes is an error" "$R
     frame.held' '    return nil
     frame.held' -- \
   prelude_mutation pipeline_recursion_ring || status=1
+prove_mutation "a def reached again under its other spelling is no part of the recursion around it" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          @speculation.lean = place if place < @speculation.lean
+          break' '          break' -- \
+  prelude_mutation pipeline_recursion_default_spelling || status=1
 # Hosted bounds the tuples a program builds (TupleLiteral#update, NamedTupleLiteral#update): at most 300 elements, in a
 # literal and in the splat parameter a call's arguments make (hosted expands the parameter into a literal), so `def f(*a); f(*a, 1); end` is refused
 # at its 301st argument in a second (it ran for minutes, and gigabytes, before the port counted). The type a program writes

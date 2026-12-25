@@ -1423,6 +1423,16 @@ free_nil_default_port() {
   prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
     && refusal_port free_metaclass "$REPO/bench/fixtures/compile_free_nil_default" metaclass_refused.iyi prelude
 }
+# The entry is parsed before the prelude: beside a prelude that does not parse either, its own syntax error is told.
+entry_first_port() {
+  local rc=0 told
+  (cd "$REPO/bench/fixtures/compile_entry_first" && IYI_PATH="$WORK_NATIVE/broken_prelude" "$COMPILE" main_refused.iyi -o "$WORK_NATIVE/iyi_entry_first$EXE" --target "$PORT_TARGET" --prelude) \
+    > "$WORK/iyi_entry_first.log" 2>&1 || rc=$?
+  told=$(port_message "$WORK/iyi_entry_first.log")
+  [ "$rc" -eq 1 ] && [ "$told" = "Syntax error in main_refused.iyi:3:1: $(cat "$WORK/msg_cr_entry_first.txt")" ] && return 0
+  echo "a syntax error in the entry beside one in the prelude (rc=$rc): $told" > "$WORK/why"
+  return 1
+}
 # A variable guessed from what a parameter's method answers: the answer's type is looked up with the imports of the class's file.
 guess_imports_port() {
   prelude_port guess_imports "$REPO/bench/fixtures/compile_guess_imports" main.iyi
@@ -2791,6 +2801,16 @@ if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_defau
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a nil argument of a union restriction with a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+mkdir -p "$WORK/broken_prelude/iyi"
+printf 'def of_prelude(\nend\n' > "$WORK/broken_prelude/iyi/prelude.iyi"
+if IYI_PATH="$WORK_NATIVE/broken_prelude" refusal_shipped entry_first "$REPO/bench/fixtures/compile_entry_first" main_refused.iyi prelude \
+   && grep -q "expecting token ']'" "$WORK/msg_cr_entry_first.txt" && entry_first_port; then
+  echo "  compile_entry_first: the entry's syntax error, not the prelude's ($(cat "$WORK/msg_cr_entry_first.txt"))"
+else
+  echo "  FAIL: a syntax error in the entry beside one in the prelude: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5757,8 +5777,8 @@ mutate_compiler_source "a class answers a generic's abstract def only with its p
   -- check_port_fn abstract_generic_port
 mutate_compiler_source "an argument put in place of a parameter is read where the abstract def is written" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    if written = @impl_scopes[restriction]?' \
-  '    if false && (written = @impl_scopes[restriction]?)' \
+  $'    if written = @impl_scopes[restriction]?\n      owner = written.owner\n      root = written.root\n    end\n    return self_term if' \
+  '    return self_term if' \
   -- check_port_fn abstract_generic_port
 # Hosted binds the block to the def's type (bindings.cr).
 mutate_compiler_source "a captured block keeps the type of the pass that found its def untyped" \
@@ -6984,6 +7004,8 @@ mutate_compiler_source "a union restriction's free variable the argument did not
   '          deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])' \
   '          deferred = true if false' \
   -- check_port_fn free_nil_default_port
+mutate_compiler_source "the entry is parsed after the prelude" "$REPO/src/compiler/loader.iyi" \
+  '      parse_entry(cleaned_root)' '      nil' -- check_port_fn entry_first_port
 mutate_compiler_source "a guessed method's return type is looked up with the imports of the call" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \
   '      if imports = @program.written_imports(declared)' \
@@ -7434,8 +7456,8 @@ mutate_compiler_source "a trait with associated types written with its arguments
   -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
 mutate_compiler_source "a trait with associated types written with its arguments is no generic type, in the declaration pass" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)' \
-  $'        unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)' \
+  '      return nil if base.is_a?(GenericTraitType) || base.is_a?(AliasType)' \
+  '      return nil if base.is_a?(AliasType)' \
   -- check_trait_generic_ok "$REPO/bench/fixtures/compile_trait_generic_ok.iyi"
 mutate_compiler_source "an array of Object is a guess" \
   "$REPO/src/compiler/semantic/instance_vars.iyi" \

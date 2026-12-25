@@ -14203,11 +14203,11 @@ end
 
 pub def dump_type(t : Type, io : String::Builder, indent : String, entry : String? = nil, expansions : Bool = false) : Nil
   # iyi: the kind a dump prints follows the class, as the hosted dump does (a MetaclassType is a ClassType there, and an
-  # annotation has no kind of its own).
+  # annotation, Void and NoReturn have no kind of their own).
   kind = t.type_desc
   if t.is_a?(ClassType)
     kind = t.as(ClassType).struct? ? "struct" : "class"
-  elsif t.is_a?(AnnotationType)
+  elsif t.is_a?(AnnotationType) || t.is_a?(VoidType) || t.is_a?(NoReturnType)
     kind = "type"
   end
   io << indent << "Type: " << t.full_name << " (" << kind << ")\n"

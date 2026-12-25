@@ -1,0 +1,2 @@
+# A syntax error in the entry, beside a prelude that has one: hosted parses the entry first, and tells this one.
+puts [1, 2

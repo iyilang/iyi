@@ -326,7 +326,7 @@ prove_mutation "a handler whose ensure never returns keeps its body's type" "$RE
 prove_mutation "an MSVC target's call to a def that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
   'invoke_target?(low, mark, "the def #{target.name}", func.name)' 'false' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "an MSVC target's call to a fun that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
-  'invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real)' 'false' -- cross_core_check lowens_invoke || status=1
+  '(lib_fun_raises_itself?(low, lib_fun) || invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real))' 'false' -- cross_core_check lowens_invoke || status=1
 prove_mutation "a call to a target that raises does not mark its caller" "$REPO/src/compiler/lower/helpers.iyi" \
   '  return if mark == 0 || !low.marks
   record_step(' '  return

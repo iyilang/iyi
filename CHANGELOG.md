@@ -3196,6 +3196,11 @@
   to it, and a program with a closed over variable was compiled again from
   its source for an error that had nothing to do with it.
 
+- **The self-hosted compiler no longer refuses some spawns below a recursion.**
+  A def with a default argument that is called with it and without it in one
+  recursion left a body of an earlier pass in the program, and a spawn in it
+  stopped the build with "spawn classification of ... is not ported".
+
 - **A type that grows without end is refused in the self-hosted
   compiler.** `a = [a]` in a loop, a hash that holds itself in a block, a
   proc that wraps the variable it closes over, and defs that return one

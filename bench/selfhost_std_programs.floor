@@ -301,7 +301,7 @@ bench/std_parallel_exercise.iyi@windows-x86_64	passes
 bench/std_password_exercise.iyi@windows-x86_64	passes
 bench/std_path_exercise.iyi@windows-x86_64	passes
 bench/std_png_exercise.iyi@windows-x86_64	passes	without generated image fixtures
-bench/std_process_exercise.iyi@windows-x86_64	refused	Error: lower: a call to the def stdout inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)
+bench/std_process_exercise.iyi@windows-x86_64	passes
 bench/std_random_exercise.iyi@windows-x86_64	passes
 bench/std_reference_storage_exercise.iyi@windows-x86_64	passes
 bench/std_regex_exercise.iyi@windows-x86_64	passes	without generated regular expression corpora
@@ -312,7 +312,7 @@ bench/std_semantic_version_exercise.iyi@windows-x86_64	passes
 bench/std_set_exercise.iyi@windows-x86_64	passes
 bench/std_shared_proc_exercise.iyi@windows-x86_64	passes
 bench/std_shlex_exercise.iyi@windows-x86_64	passes	without the generated shell splitting corpus
-bench/std_signal_exercise.iyi@windows-x86_64	refused	Error: undefined symbol FreeConsole, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
+bench/std_signal_exercise.iyi@windows-x86_64	passes	without the external signal process
 bench/std_slice_exercise.iyi@windows-x86_64	passes
 bench/std_smtp_exercise.iyi@windows-x86_64	passes
 bench/std_sse_exercise.iyi@windows-x86_64	passes
@@ -329,7 +329,7 @@ bench/std_text_scale_exercise.iyi@windows-x86_64	passes
 bench/std_time_exercise.iyi@windows-x86_64	passes
 bench/std_tls_exercise.iyi@windows-x86_64	passes
 bench/std_toml_exercise.iyi@windows-x86_64	passes
-bench/std_tuple_exercise.iyi@windows-x86_64	refused	Error: lower: a block its def never yields to, on an MSVC target, whose calls the hosted cleanup walks before the def's body (cleanup_transformer.cr:656-660) and whose @[Raises] marks (an invoke or a call in an MSVC handler's body, hosted call.cr:651) reach its caller in an order this lowering does not follow
+bench/std_tuple_exercise.iyi@windows-x86_64	passes
 bench/std_udp_exercise.iyi@windows-x86_64	passes
 bench/std_unicode_exercise.iyi@windows-x86_64	passes
 bench/std_unit_exercise.iyi@windows-x86_64	passes

@@ -154,6 +154,7 @@ MUTANTS = {
 }
 
 ALIKE = {
+    "bounds-not-met": "cost: a loop that has gone past the number does not meet it either, and the copy runs there alone",
     "bounds-worth": "cost: a copy of a loop is right however few turns it runs",
     "coldness-seldom": "cost: which value is worth a register",
     "coldness-goes-on": "cost: which value is worth a register",

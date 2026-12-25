@@ -86,7 +86,7 @@ class LoopFunction(rule.RuleFunction):
         if roll < .2 and narrow:
             return wide
         if roll < .6:
-            return self.make(f"and i32 {wide}, {rng.choice([3, 7, 15, 31, 12])}")
+            return self.make(f"and i32 {wide}, {rng.choice([3, 7, 15, 31, 12, -4, -8])}")
         if roll < .75:
             return self.make(f"lshr i32 {wide}, {rng.choice([27, 28, 30, 4])}")
         if roll < .9:
@@ -218,7 +218,8 @@ class LoopFunction(rule.RuleFunction):
         if rng.random() < .15:  # another counter, up or down with it
             j, j2 = self.fresh(), f"%n{self.seed}.{self.names}"
             by = rng.choice([1, -1, -1, 2])
-            self.emit(f"{j} = phi i32 [ {near if by < 0 else small}, label %{before} ], [ {j2}, label %{latch} ]")
+            ends = rng.random() < .25  # it wraps, and the body asks for its sign
+            self.emit(f"{j} = phi i32 [ {(-2147483640 if by < 0 else 2147483640) if ends else near if by < 0 else small}, label %{before} ], [ {j2}, label %{latch} ]")
             loop["other"], loop["by"] = (j, j2), by
             behind.append(("i32", j))
         sums = []
@@ -234,12 +235,14 @@ class LoopFunction(rule.RuleFunction):
             behind.append((kind, s))
             if kind in ("i32", "i64"):
                 loop["made"].append(s if kind == "i32" else i)
-        second = None
+        second = turned = None
         if loop["other"]:
             second, loop["other"] = loop["other"], loop["other"][0]
+            if ends:
+                turned, loop["other"] = second[0], None
         if rng.random() < .3 and end == size:  # the size is asked again every turn
             end = self.make(f"load i32, ptr {self.field(measure, 0)}, align 4")
-        if second and rng.random() < .3 and loop["by"] < 0:
+        if loop["other"] and rng.random() < .3 and loop["by"] < 0:
             order, end = "slt", second[0]
             if step < 0:
                 order = "sgt"
@@ -249,6 +252,10 @@ class LoopFunction(rule.RuleFunction):
             self.emit(f"store i32 {self.make(f'add i32 {old}, 1')}, ptr {at}, align 1")
         self.head_test(order, i, end, inner, leave)
         self.start(inner)
+        if turned:
+            on = self.label()
+            self.way(self.make(f"icmp {'slt' if by > 0 else 'sgt'} i32 {turned}, 0"), self.stop(loop["made"]), on)
+            self.start(on)
         if wraps:
             on = self.label()
             self.way(self.make(f"icmp {'slt' if step > 0 else 'sgt'} i32 {i}, 0"), self.stop(loop["made"]), on)

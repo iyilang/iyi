@@ -909,8 +909,6 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   expanded = call_args(low, node)
   arguments = expanded[0, expanded.size - (targets[0].magic || [] of ASTNode).size]
   receiver_dynamic = runtime_type.is_a?(UnionType) || runtime_type.is_a?(VirtualType)
-  # No value takes the arm of a trait nothing implements.
-  targets = targets.reject { |arm| TypeIndirection.nothing_includes?(arm.receiver) }
   arg_types = [] of Type
   arguments.each do |arg|
     t = low.analysed.type_of?(arg)

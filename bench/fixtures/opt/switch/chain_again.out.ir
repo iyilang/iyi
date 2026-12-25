@@ -1,0 +1,57 @@
+; iyi-ir 1
+source_filename = "chain_again"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define internal i32 @tested_twice(i32 %kind) {
+entry:
+  switch i32 %kind, label %other [ i32 10, label %arm0, i32 20, label %arm1, i32 30, label %arm2 ]
+arm0:
+  ret i32 1
+arm1:
+  ret i32 2
+arm2:
+  ret i32 3
+other:
+  ret i32 4
+}
+
+define internal i32 @one_arm(i32 %kind, i32 %x) {
+entry:
+  %is0 = icmp eq i32 %kind, 10
+  %is1 = icmp eq i32 20, %kind
+  br i1 %is1, label %other, label %test2
+test2:
+  %is2 = icmp eq i32 %kind, 30
+  %is3 = icmp eq i32 %kind, 40
+  br i1 %is3, label %last, label %arm
+arm:
+  %r = phi i32 [ 7, label %test2 ]
+  %s = phi i32 [ %x, label %test2 ]
+  %t = add i32 %r, %s
+  ret i32 %t
+other:
+  ret i32 2
+last:
+  ret i32 3
+}
+
+define internal i32 @two_chains(i32 %kind) {
+entry:
+  switch i32 %kind, label %test3 [ i32 10, label %arm0, i32 20, label %arm1, i32 30, label %arm2 ]
+test3:
+  switch i32 %kind, label %other [ i32 40, label %arm0, i32 50, label %arm4, i32 60, label %arm5 ]
+arm0:
+  %r = phi i32 [ 1, label %entry ], [ 2, label %test3 ]
+  ret i32 %r
+arm1:
+  ret i32 3
+arm2:
+  ret i32 4
+arm4:
+  ret i32 5
+arm5:
+  ret i32 6
+other:
+  ret i32 7
+}
+

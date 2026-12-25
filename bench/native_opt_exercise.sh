@@ -2014,11 +2014,41 @@ prove_mutation 'SW1: a chain of two tests is a switch' src/compiler/ir/opt/switc
   '  return nil unless links.size >= 2 &&' \
   -- mutation_check SW1 switch chain_to_switch_keep || fail 'SW1 was not caught'
 mutation_result SW1
-prove_mutation 'SW2: two arms of a chain may share a block' src/compiler/ir/opt/switch.iyi \
-  '    break if seen_values.includes?(next_link.constant) || seen_targets.includes?(next_link.equal)' \
-  '    break if seen_values.includes?(next_link.constant)' \
+prove_mutation 'SW2: an arm of two tests may read another value from each' src/compiler/ir/opt/switch.iyi \
+  '    return false if known.nil? || known != int_value(second) # chain-phis-alike' \
+  '    nil # chain-phis-alike' \
   -- mutation_check SW2 switch chain_to_switch_keep || fail 'SW2 was not caught'
 mutation_result SW2
+prove_mutation 'SW8: a constant tested twice goes to its second arm' src/compiler/ir/opt/switch.iyi \
+  '    if seen_values.includes?(next_link.constant) # chain-constant-again' \
+  '    if false # chain-constant-again' \
+  -- mutation_check SW8 switch chain_again || fail 'SW8 was not caught'
+mutation_result SW8
+prove_mutation 'SW9: what stops a chain begins none' src/compiler/ir/opt/switch.iyi \
+  '    heads << stop if stop.preds.size == 1 && stop != block && !compare_link(stop).nil? && !heads.includes?(stop) # chain-behind-a-chain' \
+  '    nil # chain-behind-a-chain' \
+  -- mutation_check SW9 switch chain_again || fail 'SW9 was not caught'
+mutation_result SW9
+prove_mutation 'SW10: a test is settled whatever the end reads for its constant' src/compiler/ir/opt/switch.iyi \
+  '    return arm_from == from || reads_alike?(arm, arm_from, from) if block == arm # settled-reads-alike' \
+  '    return true if block == arm # settled-reads-alike' \
+  -- mutation_check SW10 switch settled_keep || fail 'SW10 was not caught'
+mutation_result SW10
+prove_mutation 'SW11: a test is settled past work done behind it' src/compiler/ir/opt/switch.iyi \
+  '    return false unless block.insts.all? { |inst| inst == block.insts[-1] || pure?(inst) } # settled-quiet' \
+  '    nil # settled-quiet' \
+  -- mutation_check SW11 switch settled_keep || fail 'SW11 was not caught'
+mutation_result SW11
+prove_mutation 'SW12: the ways of the end are exchanged' src/compiler/ir/opt/switch.iyi \
+  '      block = block.terminator.targets[way == 0_i64 ? 1 : 0] # settled-way' \
+  '      block = block.terminator.targets[way == 0_i64 ? 0 : 1] # settled-way' \
+  -- mutation_check SW12 switch settled_keep || fail 'SW12 was not caught'
+mutation_result SW12
+prove_mutation 'SW13: settled tests go where a table is left' src/compiler/ir/opt/switch.iyi \
+  '  chain.links.size - settled.size < 4 ? settled : [] of Int32 # settled-few-left' \
+  '  settled # settled-few-left' \
+  -- mutation_check SW13 switch settled_table || fail 'SW13 was not caught'
+mutation_result SW13
 prove_mutation 'SW3: a chain test read elsewhere is a switch case' src/compiler/ir/opt/switch.iyi \
   '    break unless (uses[next_link.compare]? || 0) == 1 # a chain test read elsewhere stays' \
   '    break unless true # a chain test read elsewhere stays' \

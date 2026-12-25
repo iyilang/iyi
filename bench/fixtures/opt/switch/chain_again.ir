@@ -1,0 +1,87 @@
+; iyi-ir 1
+source_filename = "chain_again"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; A constant tested a second time never gets there: the chain goes on past it.
+define internal i32 @tested_twice(i32 %kind) {
+entry:
+  %is0 = icmp eq i32 %kind, 10
+  br i1 %is0, label %arm0, label %test1
+test1:
+  %is1 = icmp eq i32 %kind, 20
+  br i1 %is1, label %arm1, label %again
+again:
+  %is0b = icmp eq i32 %kind, 10
+  br i1 %is0b, label %never, label %test2
+test2:
+  %is2 = icmp eq i32 %kind, 30
+  br i1 %is2, label %arm2, label %other
+arm0:
+  ret i32 1
+arm1:
+  ret i32 2
+never:
+  ret i32 9
+arm2:
+  ret i32 3
+other:
+  ret i32 4
+}
+; Two tests go to one block that reads the same from both, and so does the end.
+define internal i32 @one_arm(i32 %kind, i32 %x) {
+entry:
+  %is0 = icmp eq i32 %kind, 10
+  br i1 %is0, label %arm, label %test1
+test1:
+  %is1 = icmp eq i32 20, %kind
+  br i1 %is1, label %other, label %test2
+test2:
+  %is2 = icmp eq i32 %kind, 30
+  br i1 %is2, label %arm, label %test3
+test3:
+  %is3 = icmp eq i32 %kind, 40
+  br i1 %is3, label %last, label %arm
+arm:
+  %r = phi i32 [ 7, label %entry ], [ 7, label %test2 ], [ 7, label %test3 ]
+  %s = phi i32 [ %x, label %entry ], [ %x, label %test2 ], [ %x, label %test3 ]
+  %t = add i32 %r, %s
+  ret i32 %t
+other:
+  ret i32 2
+last:
+  ret i32 3
+}
+; The fourth test goes to the first one's arm and reads another value there: it ends one chain and begins the next.
+define internal i32 @two_chains(i32 %kind) {
+entry:
+  %is0 = icmp eq i32 %kind, 10
+  br i1 %is0, label %arm0, label %test1
+test1:
+  %is1 = icmp eq i32 %kind, 20
+  br i1 %is1, label %arm1, label %test2
+test2:
+  %is2 = icmp eq i32 %kind, 30
+  br i1 %is2, label %arm2, label %test3
+test3:
+  %is3 = icmp eq i32 %kind, 40
+  br i1 %is3, label %arm0, label %test4
+test4:
+  %is4 = icmp eq i32 %kind, 50
+  br i1 %is4, label %arm4, label %test5
+test5:
+  %is5 = icmp eq i32 %kind, 60
+  br i1 %is5, label %arm5, label %other
+arm0:
+  %r = phi i32 [ 1, label %entry ], [ 2, label %test3 ]
+  ret i32 %r
+arm1:
+  ret i32 3
+arm2:
+  ret i32 4
+arm4:
+  ret i32 5
+arm5:
+  ret i32 6
+other:
+  ret i32 7
+}

@@ -7040,8 +7040,8 @@ prove_mutation "a block's growing type is typed until its passes end" "$REPO/src
   '      endless = growth.endless
       entry_now = blk_vars.dup' '      entry_now = blk_vars.dup' -- \
   refuses_with_mutation_check pipeline_nest_grows_block_refused "generic type too nested" || status=1
-prove_mutation "a closed over variable's growing type is typed until its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        endless = closured_widened ? ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) : nil' '        endless = closured_widened && pass.passes > 4 ? "it does not settle" : nil' -- \
+prove_mutation "a closed over variable's growing type is not named where its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        endless = closured_widened ? ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) : nil' '        endless = closured_widened && ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) ? "it does not settle" : nil' -- \
   refuses_with_mutation_check pipeline_nest_grows_closure_refused "type too nested" || status=1
 prove_mutation "a closure that settles is refused with one that does not" "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '      return meta.endless if meta.endless' '      return @@endless if @@endless' -- \

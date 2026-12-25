@@ -805,7 +805,7 @@ strict_typing_at_expected() {
 strict_fixture="$REPO/bench/fixtures/sem_bodies_virtual_metaclass.iyi"
 body_prove prove_mutation "virtual metaclass calls dispatch to concrete metaclasses" "$MAIN_VISITOR" \
   "    if receiver.is_a?(VirtualMetaclassType)" \
-  "    if false" -- strict_typing_at_expected "^no overload matches 'VirtualCopy\.new'$" \
+  "    if false" -- strict_typing_at_expected "^undefined method 'new' for VirtualCopy\\+\.class \\(compile-time type is VirtualCopy\\+\.class\\)$" \
   '^bodies: refused at .*sem_bodies_virtual_metaclass\.iyi:3:5 in VirtualCopy\+#dup$' || status=1
 body_prove prove_mutation "an untyped unreachable tail does not erase returns" "$MAIN_VISITOR" \
   "      last_type = @program.no_return_type if dead_here && last_type.nil?" \

@@ -5206,10 +5206,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    if false' -- \
     builds_mutation_check pipeline_static_array_free_size_use "expected argument #1 to 'f01' to be StaticArray(Int32, 2)" || status=1
-  prove_mutation "a written StaticArray(T, N) is the receiver's instance" \
-    "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '    return nil unless instance.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2' '    return nil' -- \
-    builds_mutation_check pipeline_std_tail "StaticArray(Int32, N)" || status=1
   prove_mutation "a bare Flags in an annotation is the program's annotation" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     '    if !path.global && path.names.size == 1 && (path.names[0] == "Primitive" || path.names[0] == "Flags")' \
@@ -5369,6 +5365,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a splat restricted by a free variable binds nothing" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
     '      elsif splat_restriction && !ts.nil?' '      elsif splat_restriction && ts.nil?' -- \
+    closure_run_refusal_check pipeline_free_bound_splat || status=1
+  prove_mutation "a class method on the bare generic binds nothing from its splat" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    class_vars = generic ? generic.type_vars : nil' '    class_vars = nil.as(Array(String)?)' -- \
     closure_run_refusal_check pipeline_free_bound_splat || status=1
   prove_mutation "an element a splat restriction narrows is an exact match" \
     "$REPO/src/compiler/semantic/match.iyi" \

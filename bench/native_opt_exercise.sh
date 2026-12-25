@@ -381,6 +381,7 @@ fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
 fixture_check inline settled_argument changed
 fixture_check inline settled_argument_keep keep
+fixture_check inline seldom_cost_keep keep
 fixture_check inline cold_site changed
 for name in straight_site_midsize_keep loop_site_large_keep; do fixture_check inline "$name" keep; done
 # A recursive callee is copied once per run, so a second run may copy it again: these check the golden and
@@ -422,6 +423,7 @@ unroll_fixture_check inline loop_site_deep inline
 unroll_fixture_check inline loop_site_large inline
 # A function that only makes one call takes the callee in place of it.
 unroll_fixture_check inline wrapper inline
+unroll_fixture_check inline seldom_cost inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
 # A function named only by an expression or an array inside another constant is still named.
@@ -851,7 +853,7 @@ binary, work = sys.argv[1:]
 header = ('; iyi-ir 1\nsource_filename = "inline-budgets"\n'
           'target triple = "aarch64-apple-darwin"\n'
           'target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"\n')
-def check(name, required_work, caller_work):
+def check(name, required_work, caller_work, ordinary_work=8):
     path = os.path.join(work, name + '.ir')
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(header)
@@ -861,7 +863,12 @@ def check(name, required_work, caller_work):
             f.write('  %%r%d = add i64 %s, 1\n' % (i, value))
             value = '%%r%d' % i
         f.write('  ret i64 %s\n}\n' % value)
-        f.write('define internal i64 @ordinary(i64 %x) {\nentry:\n  ret i64 %x\n}\n')
+        f.write('define internal i64 @ordinary(i64 %x) {\nentry:\n')
+        value = '%x'
+        for i in range(ordinary_work):
+            f.write('  %%o%d = xor i64 %s, 7\n' % (i, value))
+            value = '%%o%d' % i
+        f.write('  ret i64 %s\n}\n' % value)
         f.write('define external i64 @caller(i64 %x) {\nentry:\n')
         f.write('  %forced = call i64 (i64) @required(i64 %x)\n')
         f.write('  %kept = call i64 (i64) @ordinary(i64 %forced)\n')
@@ -879,11 +886,13 @@ def check(name, required_work, caller_work):
         raise RuntimeError('%s failed (%d): %s' %
                            (name, result.returncode, result.stderr.decode('utf-8', 'replace')))
     output = result.stdout.decode('utf-8')
-    if 'call i64 (i64) @required(' in output or 'call i64 (i64) @ordinary(' not in output:
+    # A body no longer than its call is copied into a caller of any size, a longer one is not.
+    if 'call i64 (i64) @required(' in output or ('call i64 (i64) @ordinary(' in output) != (ordinary_work > 5):
         raise RuntimeError('%s did not inline the required call and retain the ordinary call' % name)
     print('  ok: %s' % name)
 try:
     check('caller-over-3000', 0, 3001)
+    check('tiny-into-caller-over-3000', 0, 3001, 4)
     check('mandatory-growth-exhausts-module-budget', 9, 0)
 except RuntimeError as exc:
     print(str(exc), file=sys.stderr)
@@ -2527,6 +2536,11 @@ prove_mutation 'S6P3: count earlier dispatch starts' src/compiler/ir/opt/inline.
   '        return true if length + 1 > 5 # mutation S6P3: earlier chain starts also count' \
   -- generated_mutation_check S6P3 inline dispatch5 || fail 'S6P3 was not caught'
 mutation_result S6P3
+prove_mutation 'IN1: every call costs as much as one of the write barrier' src/compiler/ir/opt/inline.iyi \
+  '          cost = cost + (seldom_call?(inst) ? 2 : 10) # inline-seldom-cost' \
+  '          cost = cost + 2 # inline-seldom-cost' \
+  -- mutation_check IN1 inline seldom_cost_keep || fail 'IN1 was not caught'
+mutation_result IN1
 prove_mutation 'R1S: a function is charged its net size change' src/compiler/ir/opt/pipeline.iyi \
   '            inline_budget.settle(start_used, start_size, fn)' \
   '            nil' \

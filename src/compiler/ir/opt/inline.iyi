@@ -209,7 +209,7 @@ def inline_cost(fn : Function) : Int32
     else
       cfg.block(k).insts.each do |inst|
         if inst.op == Op::Call
-          cost = cost + 10
+          cost = cost + (seldom_call?(inst) ? 2 : 10) # inline-seldom-cost
         elsif inst.op == Op::Alloca || inst.op == Op::Phi
           # Free in the cost model.
         elsif inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
@@ -224,6 +224,18 @@ def inline_cost(fn : Function) : Int32
     k = k + 1
   end
   cost
+end
+
+# A call that stands behind a test of a flag which is seldom set: the write barrier's while no mark runs, and the stop asked of a
+# loop.
+def seldom_call?(inst : Inst) : Bool
+  return false unless inst.args[0].is_a?(Function)
+  case inst.args[0].as(Function).name
+  when "__iyi_write_barrier_begin", "__iyi_write_barrier", "__iyi_preempt"
+    true
+  else
+    false
+  end
 end
 
 def top_level?(fn : Function) : Bool
@@ -372,6 +384,9 @@ def only_calls?(fn : Function) : Bool
   fn.blocks[0].insts.count { |inst| inst.op == Op::Call } == 1
 end
 
+# The instructions of a body that takes no more room than its call: the arguments put in place, the call, the return.
+INLINE_TINY = 6
+
 # `home` is the index of the block the call was in when the caller's sites were collected.
 def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops, call : Inst, callee : Function, graph : CallGraph, budget : InlineBudget) : Bool
   return false unless call.aux.is_a?(CallAux)
@@ -406,6 +421,8 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   # Removing the call and adding the entry branch cancel; cloning preserves
   # the body's instruction count, plus a result phi for non-void calls.
   growth = instruction_count(callee) + (call.type.void? ? 0 : 1)
+  # A body no longer than the call of it makes the caller shorter, however long that is.
+  return true if callee.blocks.size == 1 && growth <= INLINE_TINY # inline-tiny
   return false if instruction_count(fn) + growth > 3000
   if !match_helper && cost > 64 && !only_site
     return false if budget.large_used + growth > budget.limit // 6

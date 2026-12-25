@@ -13,24 +13,24 @@
   and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`)
   (#434, @jwaldrip).
 - **The runtime's `memcpy`, `memmove` and `memset` are faster on AArch64.**
-  They move register pairs, 32 bytes a turn, at any alignment. A copy with
-  either end off a word boundary ran a byte at a time: 100,000 copies of
-  4 KiB between odd offsets went from 458 M to 41 M cycles (self-hosted
-  `--release`, Apple silicon), and `bench/fixtures/native_speed`'s `copy256`
-  runs 22% fewer cycles. No libc symbol is added; the dependency floor gates are
-  unchanged (#427, @jwaldrip).
+  They move register pairs, 32 bytes a turn, at any alignment.
+  `bench/fixtures/native_speed`'s `copy256` runs 24% fewer cycles
+  (self-hosted `--release`, Apple silicon). No libc symbol is added; the
+  dependency floor gates are unchanged (#427, @jwaldrip).
 - **`String#strip`, `to_i?` and the other trimming readers skip decoding when
   the ends are printable ASCII.** A loop of `strip` and `to_i?` over short
   lines runs 16% fewer instructions (self-hosted, `--release`, AArch64)
   (#433, @jwaldrip).
-- **`to_s` on the integers is 11 to 16% faster.** Base ten divides by the
-  constant ten, a multiply, where the radix read from a register was a
-  hardware division a digit, three times over. `Int64` and `UInt64` share one
-  digit writer (#443, @jwaldrip).
+- **`to_s` on the integers is faster.** Base ten divides by the constant
+  ten, a multiply, where the radix read from a register was a hardware
+  division a digit, three times over: a loop of it takes 40% less time on
+  x86_64 Linux and 21% fewer cycles on an M2 (`--release`). `Int64` and
+  `UInt64` share one digit writer (#443, @jwaldrip).
 - **A `StaticArray`'s index check is written where it is read.** A loop that
   indexes one takes 42% fewer cycles in a default build and 55% fewer with
   the hosted compiler (AArch64); `--release` inlined it already
   (#429, @jwaldrip).
+
 ### Fixed
 
 - **A name is resolved on a Windows machine that once had another adapter

@@ -748,6 +748,11 @@ proc_to_c_port() {
 proc_indirect_port() {
   prelude_port proc_indirect "$REPO/bench/fixtures/compile_proc_indirect" main.iyi
 }
+# The variables of a file's own code are that file's, whatever another file calls its own and whatever closes over them.
+file_variables_port() {
+  prelude_port file_variables "$REPO/bench/fixtures/compile_file_variables" main.iyi \
+    && prelude_port file_variables "$REPO/bench/fixtures/compile_file_variables" main.iyi --release
+}
 # What reads a parenthesised expression that ends in a leaf call is untyped, not refused.
 leaf_paren_port() {
   prelude_port leaf_paren "$REPO/bench/fixtures/compile_leaf_paren" main.iyi
@@ -1882,6 +1887,15 @@ if prelude_shipped proc_indirect "$REPO/bench/fixtures/compile_proc_indirect" ma
   echo "  compile_proc_indirect: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_indirect.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_proc_indirect diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped file_variables "$REPO/bench/fixtures/compile_file_variables" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_file_variables.txt" | sed -n 4,6p)" = "$(printf 'one: numbers 2 6 7 one (Int32 | String) 2/2 1 texts ab kept-by-one-file "set" c (Char | Float64) 2.5\n6\n2 x')" ] \
+   && file_variables_port; then
+  echo "  compile_file_variables: identical stdout, default and --release"
+else
+  echo "  FAIL: compile_file_variables diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5561,6 +5575,26 @@ mutate_compiler_source "pointerof is an unsupported path of a Share block" \
   '            values << c_value(low, v.as(Value), arg_t.is_a?(ProcInstanceType) ? arg_t : pt)' \
   '            values << v.as(Value)' \
   -- check_port_fn proc_to_c_port
+mutate_compiler_source "the code of every file is the program's one list" \
+  "$REPO/src/compiler/loader.iyi" \
+  '    into << Expressions.of_file(nodes, info.filename) unless nodes.empty?' \
+  '    nodes.each { |node| into << node }' \
+  -- check_port_fn file_variables_port
+mutate_compiler_source "a file's code is typed over the variables of the one before it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return visit_file_code(node) if node.code_of && ((own' \
+  '    return visit_file_code(node) if node.code_of && false && ((own' \
+  -- check_port_fn file_variables_port
+mutate_compiler_source "what a file's variables are given is told by their name alone" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    return "program|#{binding.variable.name}" if frame.kind == FrameKind::Program && !(node.is_a?(Expressions) && node.code_of)' \
+  '    return "program|#{binding.variable.name}" if frame.kind == FrameKind::Program' \
+  -- check_port_fn file_variables_port
+mutate_compiler_source "a file's code closes over the variables of the whole program" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    if node.is_a?(Expressions) && node.code_of && node.object_id != @frame.node.object_id' \
+  '    if node.is_a?(Expressions) && node.code_of && false' \
+  -- check_port_fn file_variables_port
 mutate_compiler_source "a proc literal takes a value above 128 bytes by value" \
   "$REPO/src/compiler/lower/proc.iyi" \
   '    params << def_param_type(low, at)' \

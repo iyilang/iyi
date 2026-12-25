@@ -58,8 +58,9 @@ pub class Cursor
     !(@line > last.line_number || (@line == last.line_number && @column > last.column_number))
   end
 
-  # Whether *node* may hold the cursor: one with no place, and one whose ends are in two files, may.
+  # Whether *node* may hold the cursor: one with no place, one whose ends are in two files, and the code of a file, may.
   def inside?(node : ASTNode) : Bool
+    return true if node.is_a?(Expressions) && node.code_of
     first = node.location
     return true if first.nil?
     last = node.end_location || first

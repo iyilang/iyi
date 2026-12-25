@@ -33,6 +33,11 @@
 
 ### Fixed
 
+- **The self-hosted compiler gives each file its own top-level variables.**
+  Two files whose top-level code used one name for a variable shared it once
+  a proc, a kept block, a spawn or a `defer` closed over it: the proc one
+  file kept printed what the other had written. Where the two had different
+  types, or were declared with a type, the program was refused.
 - **The self-hosted compiler gives the value of a branch beside a loop.**
   `x = if c; while ..; end; else make(7); end` read a random number where
   `make` returns a struct, a tuple or a union of them.

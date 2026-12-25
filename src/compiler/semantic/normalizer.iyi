@@ -504,16 +504,19 @@ pub class Normalizer < SourceTransformer
 
     # Hosted normalizer.cr 500-507 drops a block parameter the body never reads and whose restriction gives no
     # types; the def still takes a block (the parser's block_arity stays 0, parser.cr 5720-5724), so a call
-    # with a block matches it and one without does not. macro_yields carries that, as for a generated new.
+    # with a block matches it and one without does not. macro_yields carries that, as for a generated new, and `yields`
+    # prints its `&` where a macro writes the def out again.
     block_arg = res.block_arg
     if !res.uses_block_arg? && block_arg
       block_arg_restriction = block_arg.restriction
       if block_arg_restriction.is_a?(ProcNotation) && block_arg_restriction.inputs.nil? && block_arg_restriction.output.nil?
         res.block_arg = nil
         res.macro_yields = true
+        res.yields = true
       elsif block_arg_restriction.nil?
         res.block_arg = nil
         res.macro_yields = true
+        res.yields = true
       end
     end
 

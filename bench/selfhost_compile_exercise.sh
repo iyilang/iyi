@@ -8591,6 +8591,21 @@ mutate_compiler_source "resolve? knows no generic of the program" \
   '      return false unless resolves?(node.name) && node.type_vars.all? { |written| resolves?(written) }' \
   '      return false unless MacroAnswers.builtin_type?(node.name.to_s) && node.type_vars.all? { |written| resolves?(written) }' \
   -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "resolve? takes a generic with too many arguments" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      return false if wrong_argument_count(node)' \
+  '' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a def a macro writes out again loses the block it never reads" \
+  "$REPO/src/compiler/semantic/normalizer.iyi" \
+  '      elsif block_arg_restriction.nil?
+        res.block_arg = nil
+        res.macro_yields = true
+        res.yields = true' \
+  '      elsif block_arg_restriction.nil?
+        res.block_arg = nil
+        res.macro_yields = true' \
+  -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "the id of a call keeps its named arguments" \
   "$REPO/src/compiler/macros/strings.iyi" \
   '    elsif node.is_a?(Call) && node.obj.nil? && node.block.nil? && node.args.empty?' \

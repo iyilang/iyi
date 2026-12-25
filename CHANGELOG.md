@@ -3202,8 +3202,9 @@
   define the method itself: a class with a `puts` of its own printed to the
   terminal from its other methods as soon as it had a subclass. Such a call
   now asks the class, its subclasses and then the scope around it, as the
-  hosted compiler does, and no longer stops the build where the class takes
-  only some of an argument's types and the program's def takes them all.
+  hosted compiler does: the file's private defs before the program's, with a
+  number literal cast if need be, and also where the class takes only some
+  of an argument's types.
 
 - **The self-hosted compiler no longer refuses some spawns below a recursion.**
   A def with a default argument that is called with it and without it in one

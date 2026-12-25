@@ -5477,8 +5477,8 @@ mutate_compiler_source "an alias is read with the imports of the file that asks 
 # A receiverless call the receiver's own defs do not take asks the imports next (two lookups: the arms and the pinned one).
 mutate_compiler_source "a receiverless call that the receiver's defs do not take is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if call_node.obj.nil? && scope_fallback && !levels.empty?' \
-  '      if false && call_node.obj.nil? && scope_fallback && !levels.empty?' \
+  '        return around if around.error || !around.empty?' \
+  '' \
   -- check_port_fn scope_fallthrough_port
 mutate_compiler_source "a call with no receiver on a virtual self asks no imports" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

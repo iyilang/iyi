@@ -50,7 +50,7 @@ src/compiler/codegen/codegen.iyi 258
 src/compiler/collector_growth.iyi 33
 src/compiler/command/affected_check.iyi 26
 src/compiler/command/analysis.iyi 13
-src/compiler/command/build_inputs.iyi 61
+src/compiler/command/build_inputs.iyi 63
 src/compiler/command/clean.iyi 3
 src/compiler/command/context.iyi 34
 src/compiler/command/coverage_report.iyi 21
@@ -86,7 +86,7 @@ src/compiler/command/tool_commands.iyi 7
 src/compiler/command/unreachable.iyi 39
 src/compiler/command/using_rewrite.iyi 36
 # file shrank: the file holds 80 declarations and every one agrees; this row was 84 while the file held more
-src/compiler/compiler.iyi 107
+src/compiler/compiler.iyi 112
 src/compiler/exception_handlers.iyi 13
 src/compiler/foundation/call_marks.iyi 7
 src/compiler/foundation/entry_source.iyi 9

@@ -42,7 +42,7 @@ src/compiler/codegen/codegen.iyi 291
 src/compiler/collector_growth.iyi 45
 src/compiler/command/affected_check.iyi 52
 src/compiler/command/analysis.iyi 42
-src/compiler/command/build_inputs.iyi 82
+src/compiler/command/build_inputs.iyi 84
 src/compiler/command/clean.iyi 17
 src/compiler/command/cursor.iyi 139
 src/compiler/command/daemon.iyi 87
@@ -74,7 +74,7 @@ src/compiler/command/unreachable.iyi 78
 src/compiler/command/using_rewrite.iyi 55
 # t20-refuse deleted the retries probe by probe: of the 149 matches 14 were in the deleted lines and 3 in lines written anew,
 # which match as written now; 10 are new. The 8 of 150 nodes that do not match are `@x : T` declarations, as the 11 of 160 were
-src/compiler/compiler.iyi 192
+src/compiler/compiler.iyi 225
 src/compiler/exception_handlers.iyi 24
 src/compiler/foundation/call_marks.iyi 23
 src/compiler/foundation/entry_source.iyi 14

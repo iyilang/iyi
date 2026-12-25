@@ -1,0 +1,4 @@
+# A recursive alias is a struct where it is not behind a pointer.
+alias Tree = Int32 | Array(Tree) | Tuple(Int32, Tree)
+
+puts 1.as(Tree)

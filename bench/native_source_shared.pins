@@ -12,6 +12,7 @@
 # Seven rows for the refusals of parts that never return, of a def thirty others call, of a method a typedef's value does not
 # have and of macro numbers that overflow or divide by zero, measured on linux-x86_64 at 7add23d2f. The port builds without
 # the prelude here: the compile gate holds the same programs to hosted's sentence with it.
+# Four rows for the refusal fixtures new in train21, and one whose phase moved, measured on linux-x86_64 at f44de3273.
 cg_exceptions Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
 cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (SPEC.md III.1.4). Write `defer`, which runs on return, on `!` and on a panic
 cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
@@ -19,6 +20,7 @@ compile_ambiguous_value_refused iyi-compile-native: bodies: ambiguous call, impl
 compile_cfield_unsafe_refused iyi-compile-native: bodies: field 'count' of struct LibC::Pair has type Int32, not String
 compile_class_method_ivar_read_refused iyi-compile-native: bodies: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
 compile_class_method_ivar_refused iyi-compile-native: declarations: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
+compile_closure_refused_again iyi-compile-native: bodies: undefined method 'puts' for top-level
 compile_cvar_nested_value_refused iyi-compile-native: bodies: class variable '@@x' of K is not nilable (it's Int32) so it must have an initializer
 compile_cvar_opassign_refused iyi-compile-native: bodies: can't infer the type of class variable '@@y' of K
 compile_cvar_typed_value_refused iyi-compile-native: bodies: can't infer the type of class variable '@@x' of K
@@ -36,6 +38,7 @@ compile_enum_alias_refused iyi-compile-native: declarations: enum base type must
 compile_enum_base iyi-compile-native: declarations: enum Color's base type is UInt8, not Int32
 compile_enum_reopen iyi-compile-native: declarations: can't reopen enum and add more constants to it
 compile_enum_reopen_macro iyi-compile-native: declarations: can't reopen enum and add more constants to it
+compile_export_untyped_refused iyi-compile-native: declarations: `total` is exported and does not say what it returns
 compile_forall_unbound_refused iyi-compile-native: bodies: undefined constant T
 compile_generic_guess_refused iyi-compile-native: bodies: can't infer the type of instance variable '@value' of GuessIncluder
 compile_generic_nested_new_refused iyi-compile-native: bodies: wrong number of arguments for 'Holder(Int32).new' (given 0, expected 1)
@@ -112,7 +115,9 @@ compile_union_object_alias_refused iyi-compile-native: declarations: can't use O
 compile_union_object_ivar_refused iyi-compile-native: declarations: can't use Object in unions yet, use a more specific type
 compile_union_object_local_refused iyi-compile-native: bodies: can't use Reference in unions yet, use a more specific type
 compile_union_object_nilable_refused iyi-compile-native: bodies: can't use Value in unions yet, use a more specific type
-compile_union_object_return_refused iyi-compile-native: declarations: can't use Object in unions yet, use a more specific type
+compile_union_object_return_refused iyi-compile-native: bodies: can't use Object in unions yet, use a more specific type
+compile_unit_reach_refused iyi-compile-native: declarations: impl Std::Enumerable::Enumerable for Array(T) is missing a method required by the trait: each
+compile_untyped_block_refused iyi-compile-native: bodies: can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says
 compile_virtual_abstract_refused iyi-compile-native: bodies: expected argument #1 to 'K#a' to be Int32, not String
 compile_virtual_concrete_refused iyi-compile-native: bodies: expected argument #1 to 'B#a' to be Int32, not String
 compile_virtual_meta_refused iyi-compile-native: bodies: undefined method 'zzz' for K.class (compile-time type is B+.class)

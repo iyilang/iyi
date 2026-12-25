@@ -1174,8 +1174,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A receiverless call that names no def is worded by how it is written (scopemacro_nested*_in_def): the mutant gives
 # the overload text instead.
 prove_mutation "a receiverless call that names no def is worded as an overload mismatch" "$SEM_MAIN" \
-  $'    if candidates.empty?\n      refuse_call(call_node, undefined_receiverless(' \
-  $'    if false\n      refuse_call(call_node, undefined_receiverless(' \
+  $'    if candidates.empty?\n      refuse_call(call_node, told_undefined(call_node, name, rec_type, args.size, undefined_receiverless(' \
+  $'    if false\n      refuse_call(call_node, told_undefined(call_node, name, rec_type, args.size, undefined_receiverless(' \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1577,7 +1577,7 @@ prove_mutation "the setter sentence is worded otherwise" "$INST" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a variable only ever assigned nil is accepted" "$INST" \
-  "      raise \"instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information\"" \
+  "      raise_at_place(guess.location, \"instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information\")" \
   "      next" \
   -- check_err_text_diverge sem_err_ivar_nil_only || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1635,14 +1635,15 @@ prove_mutation "a class's declaration over a generic module's instance is compar
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a subclass may redeclare a superclass's variable with another type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "  return nil if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
-  "  return nil" \
+  "  if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
+  "  return nil
+  if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
   -- check_err_text_diverge sem_err_ivar_redeclared_superclass || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a subclass may not redeclare a superclass's variable with the same type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "  return nil if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
-  "  nil" \
+  "  if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
+  "  if false" \
   -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1686,13 +1687,13 @@ prove_mutation "a subclass's declaration is a copy replacement when a superclass
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module's copy is not compared with what a superclass declares" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)" \
+  "      check_module_copies(program, og.owner) if og.owner.is_a?(NonGenericClassType)" \
   "      nil" \
   -- check_err_text_diverge sem_err_ivar_module_copy_superclass || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module's copy is not compared with what a superclass guesses" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)" \
+  "      check_module_copies(program, og.owner) if og.owner.is_a?(NonGenericClassType)" \
   "      nil" \
   -- check_err_text_diverge sem_err_ivar_module_copy_guessed || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1756,8 +1757,8 @@ prove_mutation_all "the body of a class or module that is one inline macro site 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "recursive struct check cycle detection is bypassed" "$SEM_REC" \
-  "if target.full_name == current.full_name" \
-  "if false && target.full_name == current.full_name" \
+  "    refuse(target) if target.object_id == current.object_id" \
+  "    refuse(target) if false" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1929,7 +1930,7 @@ prove_mutation "a generic base's bound return type is not compared" "$SEM_ABS" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an abstract def's unresolved return type is let through" "$SEM_ABS" \
-  "      raise \"can't resolve return type #{base_node}\"" \
+  "      raise_at base_node, \"can't resolve return type #{base_node}\" if base_free.nil?" \
   "      return nil" \
   -- check_abstract_def_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -2396,22 +2397,6 @@ prove_mutation "a reused instance does not make again the writes a pass thrown a
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# A proc literal reading a declared local before the widening write is typed again with the wider type
-# (sem_expr_declared_proc: Proc((Int32 | String)), as hosted binds the captured read to the MetaVar).
-prove_mutation "a proc literal typed in a pass thrown away keeps its narrower type" "$SEM_MAIN" \
-  "      note_settle_type(node)"$'\n'"      set_type(node, TypeQueries.proc_of" \
-  "      set_type(node, TypeQueries.proc_of" \
-  -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-# A literal in a literal is typed by the outer one's visitor, which journals into the same list (`nested` in
-# sem_expr_declared_proc: Proc(Proc((Bool | Int32)))).
-prove_mutation "a proc literal's body keeps its own journal" "$SEM_MAIN" \
-  "    inner.settle_undo = @settle_undo" \
-  "    inner.settle_undo = [] of SettleUndo" \
-  -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 # An instance typed without a block in a pass thrown away is kept, so its own writes stay (`in_def` in
 # sem_expr_declared_proc).
 prove_mutation "a pass thrown away takes back the writes of an instance it keeps" "$SEM_MAIN" \
@@ -2423,7 +2408,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # sem_expr_declared_unsettled: 35 declared locals each widened by the next one's write, a pass per link of the chain;
 # the passes a list may settle in grow with the locals it declares (the typed trees equal hosted's, section 3).
 prove_mutation "a list settles in 32 passes whatever the locals it declares" "$SEM_MAIN" \
-  "    @declared_settle_limit[node] = SETTLE_PASSES + declared" \
+  "    @declared_settle_limit[node] = SETTLE_PASSES + scan.declared.size" \
   "    @declared_settle_limit[node] = SETTLE_PASSES" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

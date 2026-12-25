@@ -1,0 +1,8 @@
+module samples/calc
+
+# The root calc/lexer must not resolve through the samples/calc module.
+import calc/lexer::*
+
+pub def result : Int32
+  scan
+end

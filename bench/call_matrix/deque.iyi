@@ -1,0 +1,167 @@
+# Calls of the standard library: deque. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/indexable
+import std/deque::{Deque}
+import std/traits::{Comparable}
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Deque#+
+say(Deque.new([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]) + Deque.new([{name: "pear", n: 3}, {name: "fig", n: 1}]))
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]) + Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]))
+
+# Deque#<<
+say(Deque.new(["pear", "fig", "apple"]) << "apple")
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]) << Item.new("a", 1))
+
+# Deque#==
+say(Deque.new([[3, 1, 2], [3, 1], [2]]) == Deque.new([3, 1]))
+say(Deque.new([[3, 1, 2], [3, 1], [2]]) == Deque.new([3, 1, 2]))
+
+# Deque#[]=
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)])[2] = Item.new("c", 3))
+say(Deque.new([3, 1, 2])[1] = 1)
+
+# Deque#clear
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).clear)
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).clear)
+
+# Deque#concat
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).concat(items: [Sq.new(2), Ci.new(1), Sq.new(3)] of Shape))
+say(Deque.new([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).concat([{name: "apple", n: 2}]))
+
+# Deque#delete_at
+say(Deque.new([3, 1, 2]).delete_at(2))
+
+# Deque#dup
+say(Deque.new(["pear", "fig", "apple"]).dup)
+say(Deque.new([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).dup)
+
+# Deque#insert
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).insert(index: 3, value: {"pear", 3}))
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).insert(2, Sq.new(3)))
+
+# Deque#inspect
+say(Deque.new([[3, 1, 2], [3, 1], [2]]).inspect)
+say(Deque.new(["pear", "fig", "apple"]).inspect)
+
+# Deque#pop
+say(Deque.new([[3, 1, 2], [3, 1], [2]]).pop)
+say(Deque.new(["pear", "fig", "apple"]).pop)
+
+# Deque#pop
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).pop(n: 3))
+say(Deque.new([[3, 1, 2], [3, 1], [2]]).pop(2))
+
+# Deque#pop?
+say(Deque.new([[3, 1, 2], [3, 1], [2]]).pop?)
+say(Deque.new(["pear", "fig", "apple"]).pop?)
+
+# Deque#push
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).push(value: {"pear", 3}))
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).push({"apple", 2}))
+
+# Deque#rotate_in_place
+say(Deque.new([3, 1, 2]).rotate_in_place(3))
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).rotate_in_place(n: 2))
+
+# Deque#rotated
+say((Deque.new([3, nil, 1] of Int32?)).rotated(n: 2))
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).rotated(3))
+
+# Deque#shift
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).shift)
+say((Deque.new([3, nil, 1] of Int32?)).shift)
+
+# Deque#shift
+say((Deque.new([3, nil, 1] of Int32?)).shift(n: 3))
+say(Deque.new(["pear", "fig", "apple"]).shift(2))
+
+# Deque#shift?
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).shift?)
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).shift?)
+
+# Deque#size
+say(Deque.new([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).size)
+say(Deque.new(["pear", "fig", "apple"]).size)
+
+# Deque#to_s
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).to_s)
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).to_s)
+
+# Deque#unshift
+say(Deque.new([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).unshift(value: {name: "pear", n: 3}))
+say(Deque.new([3, 1, 2]).unshift(2))

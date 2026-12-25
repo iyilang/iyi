@@ -1,0 +1,5 @@
+module class1/x
+
+pub def value : Int32
+  4
+end

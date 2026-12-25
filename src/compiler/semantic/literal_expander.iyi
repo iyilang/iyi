@@ -47,65 +47,103 @@ module compiler/semantic/literal_expander
 # written, which is the non-generic branch. The generic branch is not ported.
 # Named tuples have no expansion in the hosted expander either, so none here.
 
+import compiler/foundation/errors::{raise}
 import compiler/semantic/normalizer::{NormalizerProgram}
-import compiler/syntax/ast::{ASTNode, Arg, And, ArrayLiteral, Assign, BoolLiteral, Block, Call, Case, Cast, CharLiteral, ClassVar, Def, EnumDef, Expressions, Generic, HashLiteral, If, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, Metaclass, MultiAssign, NilLiteral, Nop, Not, NumberLiteral, Or, Path, RangeLiteral, Select, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeOf, Underscore, Var, When}
+import compiler/syntax/ast::{ASTNode, Arg, And, ArrayLiteral, Assign, BoolLiteral, Block, Call, Case, Cast, CharLiteral, ClassVar, Def, EnumDef, Expressions, Generic, HashLiteral, If, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Metaclass, MultiAssign, NilLiteral, Nop, Not, NumberLiteral, Or, Path, RangeLiteral, Select, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeOf, Underscore, Var, When}
 import compiler/syntax/ast::{ImplicitObj, NilableCast, ProcLiteral, ProcPointer, RespondsTo, Unreachable}
 import compiler/syntax/transformer::{Transformer}
+import compiler/syntax/visitor::{Visitor}
+import compiler/foundation/location::{Location}
+
+# Gives the nodes an expansion made the place of the literal they stand for, as hosted's `.at(node)` on each. A node the
+# program wrote has its own place, and what is under it too, so the walk ends there.
+pub class ExpansionPlacer < Visitor
+  def initialize(@place : Location, @end_place : Location?)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    # A temporary stays without a place: it is no variable of the program's.
+    return false if !node.location.nil? || node.is_a?(Var)
+    node.at(@place).at_end(@end_place)
+    # The compiler wrote it: no export wall and no `@[Unsafe]` rule judges its names.
+    if node.is_a?(Call)
+      node.as(Call).iyi_synthetic = true
+    elsif node.is_a?(Path)
+      node.as(Path).iyi_synthetic = true
+    end
+    true
+  end
+end
 
 pub class LiteralExpander < Transformer
-  # The node the body typer is expanding. Set, an exhaustive `case` inside it is left as
-  # written, for the typer's own visit to check (MainVisitor#visit(Case)).
+  # The node the body typer is expanding. Set, an exhaustive `case`, an array and a hash literal inside it are left as
+  # written, for the typer's own visit (visited_apart?).
   property root : ASTNode? = nil
 
   def initialize(@program : NormalizerProgram)
   end
 
+  # *expanded*, its new nodes placed at *node*.
+  def placed(expanded : ASTNode, node : ASTNode) : ASTNode
+    if place = node.location
+      expanded.accept(ExpansionPlacer.new(place, node.end_location))
+    end
+    expanded
+  end
+
+  # Whether *node* is inside the node the body typer is expanding: its own visit expands it, as hosted expands one node at a
+  # time, and asks there what an array or a hash literal is asked (MainVisitor#refuse_noreturn_entry).
+  def visited_apart?(node : ASTNode) : Bool
+    if root = @root
+      return root.object_id != node.object_id
+    end
+    false
+  end
+
   def transform(node : ArrayLiteral) : ASTNode
+    return node if visited_apart?(node)
     if name = node.name
       expanded = expand_named_array(node, name, nil)
     else
       expanded = expand_array(node)
     end
-    expanded.transform(self)
+    placed(expanded, node).transform(self)
   end
 
   def transform(node : HashLiteral) : ASTNode
+    return node if visited_apart?(node)
     expanded = expand_hash(node, node.name)
-    expanded.transform(self)
+    placed(expanded, node).transform(self)
   end
 
   def transform(node : Case) : ASTNode
-    if node.exhaustive
-      if root = @root
-        return node unless root.object_id == node.object_id
-      end
-    end
+    return node if node.exhaustive && visited_apart?(node)
     expanded = expand_case(node)
-    expanded.transform(self)
+    placed(expanded, node).transform(self)
   end
 
   # Multiple assignment: the hosted expansion, then the walk continues into it.
   def transform(node : MultiAssign) : ASTNode
     expanded = expand_multi_assign(node)
-    expanded.transform(self)
+    placed(expanded, node).transform(self)
   end
 
   # `select`: one channel `select` over every arm's operation, then a `case`
   # on the index it answers with.
   def transform(node : Select) : ASTNode
     expanded = expand_select(node)
-    expanded.transform(self)
+    placed(expanded, node).transform(self)
   end
 
   # `a && b` and `a || b`: the hosted expansion, then the walk continues into it.
   def transform(node : And) : ASTNode
     expanded = expand_and(node)
-    expanded.transform(self)
+    placed(expanded, node).transform(self)
   end
 
   def transform(node : Or) : ASTNode
     expanded = expand_or(node)
-    expanded.transform(self)
+    placed(expanded, node).transform(self)
   end
 
   # Macros are expanded before literal lowering, and the hosted walk never
@@ -164,7 +202,7 @@ pub class LiteralExpander < Transformer
     path = Path.global(["Range"] of String)
     bool = BoolLiteral.new(node.exclusive)
     call = Call.new(path, "new", [node.from, node.to, bool] of ASTNode)
-    call.transform(self)
+    placed(call, node).transform(self)
   end
 
   # Hosted expand(StringInterpolation) (literal_expander.cr:529-537) combines the pieces in the node's own array
@@ -175,7 +213,7 @@ pub class LiteralExpander < Transformer
     pieces = combine_contiguous_string_literals(node.expressions)
     node.expressions = pieces
     call = Call.new(Path.global(["String"] of String), "interpolation", pieces)
-    call.transform(self)
+    placed(call, node).transform(self)
   end
 
   # The hosted expander merges each literal piece into the piece after it when
@@ -299,7 +337,7 @@ pub class LiteralExpander < Transformer
   # `{} of K => V` is `Hash(K, V).new`. `{a => b}` with no name is
   # `Hash(typeof(keys), typeof(values)).new`. `T{a => b}` builds with `T.new`.
   # Every key is bound to a temporary before any value, as the hosted pass does.
-  def expand_hash(node : HashLiteral, name : ASTNode?) : ASTNode
+  def expand_hash(node : HashLiteral, name : ASTNode?, instance : Bool = false) : ASTNode
     keys = [] of ASTNode
     values = [] of ASTNode
     i = 0
@@ -314,12 +352,12 @@ pub class LiteralExpander < Transformer
 
     if of = node.of
       generic = Generic.new(Path.global(["Hash"] of String), [of.key, of.value] of ASTNode)
-    elsif n = name
+    elsif (n = name) && !instance
       generic = n
     else
       typeof_key = TypeOf.new(temp_values(keys, key_temps))
       typeof_value = TypeOf.new(temp_values(values, value_temps))
-      generic = Generic.new(Path.global(["Hash"] of String), [typeof_key, typeof_value] of ASTNode)
+      generic = Generic.new(name || Path.global(["Hash"] of String), [typeof_key, typeof_value] of ASTNode)
     end
     constructor = Call.new(generic, "new")
     if node.entries.empty?
@@ -759,7 +797,7 @@ pub class LiteralExpander < Transformer
     checked = @program.has_flag?("strict_multi_assign") || middle_splat
     tv = temp_var
     assigns = [] of ASTNode
-    assigns << Assign.new(tv.clone, value)
+    assigns << placed(Assign.new(tv.clone, value), value)
     if checked
       size_call = Call.new(tv.clone, "size")
       if middle_splat
@@ -768,7 +806,7 @@ pub class LiteralExpander < Transformer
         size_comp = Call.new(size_call, "!=", [NumberLiteral.new(count.to_s)] of ASTNode)
       end
       index_error = Call.new(Path.global(["IndexError"] of String), "new", [StringLiteral.new("Multiple assignment count mismatch")] of ASTNode)
-      assigns << If.new(size_comp, Call.global("raise", index_error))
+      assigns << placed(If.new(size_comp, Call.global("raise", index_error)), value)
     end
     i = 0
     while i < count
@@ -776,7 +814,7 @@ pub class LiteralExpander < Transformer
       if i == splat_at
         if !splat_underscore
           range = RangeLiteral.new(NumberLiteral.new(i.to_s), NumberLiteral.new((i - count).to_s), false)
-          assigns << transform_multi_assign_target(target, Call.new(tv.clone, "[]", [range] of ASTNode))
+          assigns << transform_multi_assign_target(target, placed(Call.new(tv.clone, "[]", [range] of ASTNode), value))
         end
       else
         index = i
@@ -784,7 +822,7 @@ pub class LiteralExpander < Transformer
           index = i - count
         end
         indexer = NumberLiteral.new(index.to_s)
-        assigns << transform_multi_assign_target(target, Call.new(tv.clone, "[]", [indexer] of ASTNode))
+        assigns << transform_multi_assign_target(target, placed(Call.new(tv.clone, "[]", [indexer] of ASTNode), value))
       end
       i += 1
     end
@@ -1052,6 +1090,49 @@ class ItRenamer < Transformer
     if node.name == "it"
       node.name = @name
     end
+    node
+  end
+
+  # A nested case names its own subject `it` in its arms: only what it tests is this one's (hosted ItRenamer).
+  def transform(node : Case) : ASTNode
+    cond = node.cond
+    return super if cond.nil? || cond.is_a?(TupleLiteral)
+    node.cond = cond.transform(self)
+    node.whens.each { |wh| transform_many(wh.conds) }
+    node
+  end
+
+  # A block's own `it` is renamed with what reads it.
+  def transform(node : Block) : ASTNode
+    node.args.each { |arg| arg.transform(self) }
+    node.body = node.body.transform(self)
+    node
+  end
+
+  def transform(node : ProcLiteral) : ASTNode
+    node.def.transform(self)
+    node
+  end
+
+  def transform(node : Def) : ASTNode
+    return node if node.args.any? { |arg| arg.name == "it" }
+    super
+  end
+
+  # Macro code is text here, and the `it` it writes is the variable the arm keeps.
+  def transform(node : MacroIf) : ASTNode
+    node
+  end
+
+  def transform(node : MacroFor) : ASTNode
+    node
+  end
+
+  def transform(node : MacroExpression) : ASTNode
+    node
+  end
+
+  def transform(node : MacroVerbatim) : ASTNode
     node
   end
 end

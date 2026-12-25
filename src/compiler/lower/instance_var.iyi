@@ -21,6 +21,7 @@ module compiler/lower/instance_var
 # a field, so no element is added in front (hosted `instance_var_ptr`: `index += 1` only for a class
 # under Crystal's layout).
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Global}
 import compiler/ir/types::{IrType}

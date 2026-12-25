@@ -18,6 +18,7 @@ import compiler/native/obj/object::{ObjectFile}
 import compiler/native/obj/elf::{write_object}
 import compiler/native/link/link::{LinkedImage}
 import std/slice::{Slice, Bytes}
+import std/dir::{Dir}
 import std/file
 import std/process::{Process, ProcessResult, ProcessError}
 
@@ -110,13 +111,17 @@ pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), w
   return "#{why}, so it links libc with $CC, which is refused: #{linker.as(String)}" if linker.is_a?(String)
   words = linker.as(Array(String))
   cc = words[0]
+  output = File.tempfile("iyi-link-", "")
+  # The linker writes the last part of an object's path in the executable's symbol table, and its diagnostics name the
+  # path: the random part of it is the directory's.
+  dir = output + ".d"
+  Dir.mkdir(dir)
   paths = [] of String
-  objects.each do |obj|
-    path = File.tempfile("iyi-link-", ".o")
+  objects.each_with_index do |obj, k|
+    path = "#{dir}/iyi-link-#{k}.o" # link-object-name
     paths << path
     File.write(path, String.new(write_object(obj)))
   end
-  output = File.tempfile("iyi-link-", "")
   args = [] of String
   words.each_with_index { |word, k| args << word if k > 0 }
   paths.each { |path| args << path }
@@ -133,8 +138,9 @@ pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), w
   end
   answer = libc_link_answer(cc, ran, output, why)
   paths.each { |path| File.delete(path) if File.exists?(path) }
+  Dir.delete(dir)
   File.delete(output) if File.exists?(output)
-  answer
+  answer.is_a?(String) ? answer.gsub("#{dir}/", "") : answer
 end
 
 # The line of a failed link's output that says why: the linker's first error (an undefined or a multiply defined

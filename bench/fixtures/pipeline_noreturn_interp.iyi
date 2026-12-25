@@ -69,6 +69,13 @@ def case6(run : Bool) : Int32
   0
 end
 
+def case7(run : Bool) : Int32
+  return 0 unless run
+  h = {"a#{raise "x"}" => raise "y"}
+  puts(h.size)
+  0
+end
+
 puts case0(false)
 puts case1(false)
 puts case2(false)
@@ -76,6 +83,7 @@ puts case3(false)
 puts case4(false)
 puts case5(false)
 puts case6(false)
+puts case7(false)
 puts "start"
 puts(foo2("a#{side}#{raise "x"}", side))
 puts "end"

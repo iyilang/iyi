@@ -1,0 +1,11 @@
+# A primitive method called with its argument's name.
+import std/float
+
+half = 7.5.fdiv(other: 2.5)
+puts half, 9.5.fdiv(other: 2), 1.5_f32.fdiv(other: 0.5_f32)
+
+def share(part : Float64, whole : Int32) : Float64
+  part.fdiv(other: whole) * 100
+end
+
+puts share(1.0, 4), share(whole: 8, part: 1.0)

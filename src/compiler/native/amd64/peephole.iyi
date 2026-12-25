@@ -4,6 +4,7 @@ import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind}
 import std/env::{ENV}
 import compiler/native/amd64/opcodes::{XOp, amd64_op}
 import compiler/native/regalloc_linear::{block_successors}
+import compiler/native/rows::{bool_row, int_row, word_row}
 
 # Copies the allocator left in the code, after it has run: a register that holds a copy of another is read through the
 # original where an operand may name any register, and a copy or a constant nothing reads again is dropped.
@@ -84,10 +85,27 @@ def followable?(fn : MFunction) : Bool
   true
 end
 
-# Each block's live-in registers, by the usual backward fixed point.
+# Each block's live-in registers, by the usual backward fixed point. A block's instructions are walked once, for what it
+# reads before it writes and what it writes: its row is a function of what is live after it.
 def live_in_rows(fn : MFunction, succs : Array(Array(Int32))) : Array(UInt64)
-  rows = [] of UInt64
-  fn.blocks.each { |_| rows << 0_u64 }
+  n = fn.blocks.size
+  rows = word_row(n)
+  reads = word_row(n)
+  kept = word_row(n)
+  fn.blocks.each_with_index do |block, b|
+    needed = 0_u64
+    through = ~0_u64
+    k = block.insts.size - 1
+    while k >= 0
+      inst = block.insts[k]
+      past = ~writes_of(inst)
+      needed = (needed & past) | reads_of(inst, amd64_op(inst.opcode))
+      through = through & past
+      k = k - 1
+    end
+    reads[b] = needed
+    kept[b] = through
+  end
   changed = true
   while changed
     changed = false
@@ -95,14 +113,7 @@ def live_in_rows(fn : MFunction, succs : Array(Array(Int32))) : Array(UInt64)
     while b >= 0
       live = 0_u64
       succs[b].each { |s| live = live | rows[s] }
-      insts = fn.blocks[b].insts
-      k = insts.size - 1
-      while k >= 0
-        inst = insts[k]
-        op = amd64_op(inst.opcode)
-        live = (live & ~writes_of(inst)) | reads_of(inst, op)
-        k = k - 1
-      end
+      live = (live & kept[b]) | reads[b]
       if live != rows[b]
         rows[b] = live
         changed = true
@@ -154,9 +165,17 @@ pub def peephole_function(fn : MFunction) : Int32
   return 0 unless peephole_enabled? && followable?(fn)
   removed = 0
   # Pass 1, per block: read copies through their originals.
+  copy_of = int_row(64, -1)
+  involved = 0_u64
   fn.blocks.each do |block|
-    copy_of = Array(Int32).new(64, -1)
-    involved = 0_u64
+    if involved != 0_u64 # peephole-copies-per-block
+      k = 0
+      while k < 64
+        copy_of[k] = -1
+        k = k + 1
+      end
+      involved = 0_u64
+    end
     block.insts.each do |inst|
       op = amd64_op(inst.opcode)
       unless inst.asm.nil?
@@ -201,31 +220,36 @@ pub def peephole_function(fn : MFunction) : Int32
     b = b + 1
   end
   rows = live_in_rows(fn, succs)
+  # The instructions of one block nothing reads, the last first.
+  dropped = [] of Int32
   b = 0
   while b < fn.blocks.size
     live = 0_u64
     succs[b].each { |s| live = live | rows[s] }
     insts = fn.blocks[b].insts
-    keep = [] of Bool
-    insts.each { |_| keep << true }
+    dropped.clear
     k = insts.size - 1
     while k >= 0
       inst = insts[k]
       op = amd64_op(inst.opcode)
       writes = writes_of(inst)
       if pure_write?(op, inst) && writes != 0_u64 && (writes & live) == 0_u64
-        keep[k] = false
+        dropped << k
         removed = removed + 1
       else
         live = (live & ~writes) | reads_of(inst, op)
       end
       k = k - 1
     end
-    if keep.any? { |k| !k }
-      kept = [] of MInst
+    unless dropped.empty?
+      kept = Array(MInst).new(insts.size - dropped.size)
       k = 0
       while k < insts.size
-        kept << insts[k] if keep[k]
+        if !dropped.empty? && dropped.last == k # peephole-dropped
+          dropped.pop
+        else
+          kept << insts[k]
+        end
         k = k + 1
       end
       fn.blocks[b].insts = kept
@@ -243,7 +267,7 @@ end
 def drop_flag_tests(block : MBlock) : Int32
   insts = block.insts
   return 0 if insts.size < 2
-  gone = Array(Bool).new(insts.size, false)
+  gone = [] of Bool
   removed = 0
   k = 1
   while k < insts.size
@@ -253,6 +277,7 @@ def drop_flag_tests(block : MBlock) : Int32
       pop = amd64_op(producer.opcode)
       logical = pop == XOp::And || pop == XOp::AndImm || pop == XOp::Or || pop == XOp::OrImm || pop == XOp::Xor || pop == XOp::XorImm
       if logical && producer.asm.nil? && producer.defs.size == 1 && producer.defs[0].kind == OperandKind::Physical && producer.defs[0].reg == test.uses[0].reg && (producer.size == 32) == (test.size == 32)
+        gone = bool_row(insts.size) if gone.empty?
         gone[k] = true
         removed = removed + 1
       end
@@ -282,23 +307,31 @@ def renamable_output?(op : XOp, inst : MInst) : Bool
   end
 end
 
-# `op a <- x` then `mov b <- a`, where a is read nowhere after the move: the op writes b.
-def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
+# What is live after each instruction of the block.
+def live_after_each(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Array(UInt64)
   insts = block.insts
-  return 0 if insts.size < 2
-  # What is live after each instruction, for the move that follows.
-  live_after = Array(UInt64).new(insts.size, 0_u64)
+  after = word_row(insts.size)
   live = 0_u64
   succs.each { |s| live = live | rows[s] }
   k = insts.size - 1
   while k >= 0
-    live_after[k] = live
+    after[k] = live
     inst = insts[k]
     live = (live & ~writes_of(inst)) | reads_of(inst, amd64_op(inst.opcode))
     k = k - 1
   end
+  after
+end
+
+# `op a <- x` then `mov b <- a`, where a is read nowhere after the move: the op writes b.
+def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
+  insts = block.insts
+  return 0 if insts.size < 2
+  # What is live after each instruction, for the move that follows: walked at the first pair that asks, so before any
+  # pair is changed, and most blocks have none.
+  live_after = [] of UInt64
   removed = 0
-  gone = Array(Bool).new(insts.size, false)
+  gone = [] of Bool
   k = 0
   while k + 1 < insts.size
     producer = insts[k]
@@ -307,12 +340,16 @@ def fold_result_moves(block : MBlock, succs : Array(Int32), rows : Array(UInt64)
     if renamable_output?(pop, producer) && (amd64_op(move.opcode) == XOp::Mov || amd64_op(move.opcode) == XOp::MovF) && move.defs.size == 1 && move.uses.size == 1 && move.defs[0].kind == OperandKind::Physical && move.uses[0].kind == OperandKind::Physical
       a = producer.defs[0].reg
       b = move.defs[0].reg
-      if move.uses[0].reg == a && a != b && b != 4 && b != 5 && a != 4 && a != 5 && (a >= 32) == (b >= 32) && (live_after[k + 1] & bit_of(a)) == 0_u64
-        producer.defs[0] = Operand.new(OperandKind::Physical, b)
-        gone[k + 1] = true
-        removed = removed + 1
-        k = k + 2
-        next
+      if move.uses[0].reg == a && a != b && b != 4 && b != 5 && a != 4 && a != 5 && (a >= 32) == (b >= 32)
+        live_after = live_after_each(block, succs, rows) if live_after.empty?
+        if (live_after[k + 1] & bit_of(a)) == 0_u64
+          gone = bool_row(insts.size) if gone.empty?
+          producer.defs[0] = Operand.new(OperandKind::Physical, b)
+          gone[k + 1] = true
+          removed = removed + 1
+          k = k + 2
+          next
+        end
       end
     end
     k = k + 1
@@ -362,22 +399,18 @@ end
 def fold_frame_ops(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts
   return 0 if insts.size < 2
-  live_after = Array(UInt64).new(insts.size, 0_u64)
-  live = 0_u64
-  succs.each { |s| live = live | rows[s] }
-  k = insts.size - 1
-  while k >= 0
-    live_after[k] = live
-    inst = insts[k]
-    live = (live & ~writes_of(inst)) | reads_of(inst, amd64_op(inst.opcode))
-    k = k - 1
-  end
-  gone = Array(Bool).new(insts.size, false)
+  # Made at the first value loaded from its slot: before any instruction is changed, and most blocks load none.
+  live_after = [] of UInt64
+  gone = [] of Bool
   removed = 0
   k = 0
   while k + 1 < insts.size
     load = insts[k]
     if amd64_op(load.opcode) == XOp::LoadFrame && load.asm.nil? && load.size == 64 && !load.fp && load.defs.size == 1 && load.defs[0].kind == OperandKind::Physical && load.uses.size == 1 && load.uses[0].kind == OperandKind::FrameSlot && load.defs[0].reg >= 0 && load.defs[0].reg < 16
+      if live_after.empty?
+        live_after = live_after_each(block, succs, rows)
+        gone = bool_row(insts.size)
+      end
       r = load.defs[0].reg
       slot = load.uses[0]
       second = insts[k + 1]

@@ -1,0 +1,44 @@
+# The value a class body gives an instance variable is run for a subclass as the class that writes it runs it: its class
+# variables are that class's, whatever the subclass redeclares, and so is the class method it calls.
+class Ticket
+  @@issued = 0
+  @number : Int32 = (@@issued += 1)
+  @kind : String = label
+
+  def self.label : String
+    "ticket"
+  end
+
+  def show : String
+    "#{@kind} #{@number}"
+  end
+end
+
+class Pass < Ticket
+  @@issued = 100
+
+  def self.label : String
+    "pass"
+  end
+
+  def self.issued : Int32
+    @@issued
+  end
+end
+
+puts Pass.new.show, Ticket.new.show, Pass.new.show, Pass.issued
+
+class Pair(T)
+  @@made = 5
+  @order : Int32 = (@@made += 1)
+
+  def order : Int32
+    @order
+  end
+end
+
+class Numbers < Pair(Int32)
+  @@made = 50
+end
+
+puts Numbers.new.order, Pair(String).new.order, Numbers.new.order

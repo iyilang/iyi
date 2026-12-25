@@ -1,0 +1,276 @@
+# Calls of the standard library: slice enumerable. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/slice::{Slice}
+import std/indexable
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Slice#accumulate
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.accumulate(3) { 7 })
+
+# Slice#all?
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.all?(&.even?))
+
+# Slice#any?
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.any?(&.even?))
+
+# Slice#chunk_while
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.chunk_while { |x| (x.to_i) > 2 })
+
+# Slice#compact_map
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.compact_map { |x| x.to_i if (x.to_i) > 2 })
+
+# Slice#count
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.count(&.even?))
+
+# Slice#cycle
+noting do |notes|
+  Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.cycle(1) { |x| notes << "#{x.to_s}" }
+end
+
+# Slice#each_cons
+noting do |notes|
+  Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each_cons(2) { |x| notes << "#{x.inspect}" }
+end
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each_cons(2))
+
+# Slice#each_cons_pair
+noting do |notes|
+  Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each_cons_pair do |x, y|
+    break "early" if x.to_i == 1
+    notes << "#{x.to_s}-#{y.to_s}"
+  end
+end
+
+# Slice#each_slice
+noting do |notes|
+  Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each_slice(n: 3) { |x| notes << "#{x.inspect}" }
+end
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each_slice(2))
+
+# Slice#each_step
+noting do |notes|
+  Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each_step(1) { |x| notes << "#{x.to_s}" }
+end
+
+# Slice#each_with_index
+noting do |notes|
+  Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each_with_index { |x, _| notes << "#{x.to_s}" }
+end
+
+# Slice#each_with_object
+noting do |notes|
+  Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each_with_object(3) { |_, y| notes << "#{y.to_s}" }
+end
+
+# Slice#empty?
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.empty?)
+
+# Slice#find
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.find { |x| (x.to_i) > 2 })
+
+# Slice#find_value
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.find_value do |x|
+  break "early" if x.to_i == 1
+  (x.to_i) > 2 ? "#{x.to_s}" : nil
+end)
+
+# Slice#first
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.first)
+
+# Slice#first
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.first(2))
+
+# Slice#first?
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.first?)
+
+# Slice#flat_map
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.flat_map do |x|
+  break if x.to_i == 1
+  [x, x]
+end)
+
+# Slice#group_by
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.group_by { |x| (x.to_i) > 2 ? 1 : "s" })
+
+# Slice#in_groups_of
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.in_groups_of(n: 3, filler: 65_u8))
+
+# Slice#in_slices_of
+say(Slice.new(3) { |i| [3, 1, 2][i] }.in_slices_of(2))
+
+# Slice#includes?
+say(Slice.new(3) { |i| [3, 1, 2][i] }.includes?(2))
+
+# Slice#index
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.index(&->(x : UInt8) { (x.to_i) > 2 }))
+
+# Slice#index_by
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.index_by do |x|
+  break "early" if x.to_i == 1
+  "#{x.to_s}"
+end)
+
+# Slice#join
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.join(separator: ", "))
+
+# Slice#map
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.map { |x| [x] })
+
+# Slice#map_with_index
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.map_with_index { |x, _| "#{x.to_s}" })
+
+# Slice#max
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.max)
+
+# Slice#max?
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.max?)
+
+# Slice#max_by
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.max_by do |x|
+  next "skip" if x.to_i == 1
+  "#{x.to_s}"
+end)
+
+# Slice#max_by?
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.max_by? do |x|
+  w = "#{x.to_s}"
+  w
+end)
+
+# Slice#max_of
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.max_of(&->(x : UInt8) { "#{x.to_s}" }))
+
+# Slice#max_of?
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.max_of?(&.to_s))
+
+# Slice#min
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.min)
+
+# Slice#min?
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.min?)
+
+# Slice#min_by
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.min_by { |x| x })
+
+# Slice#min_by?
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.min_by? do |x|
+  break if x.to_i == 1
+  "#{x.to_s}"
+end)
+
+# Slice#min_of
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.min_of { |a, _| "#{a}" })
+
+# Slice#min_of?
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.min_of? { "k" })
+
+# Slice#minmax
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.minmax)
+
+# Slice#minmax?
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.minmax?)
+
+# Slice#minmax_by
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.minmax_by do |x|
+  w = "#{x.to_s}"
+  w
+end)
+
+# Slice#minmax_by?
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.minmax_by?(&.last))
+
+# Slice#minmax_of
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.minmax_of do |x|
+  break "early" if x.to_i == 1
+  "#{x.to_s}"
+end)
+
+# Slice#minmax_of?
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.minmax_of?(&->(x : UInt8) { "#{x.to_s}" }))
+
+# Slice#none?
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.none? { |(a, b)| (a.size + b) > 2 })
+
+# Slice#one?
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.one? { |a, _| (a.size) > 2 })
+
+# Slice#partition
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.partition do |x|
+  next false if x.to_i == 1
+  (x.to_i) > 2
+end)
+
+# Slice#present?
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.present?)
+
+# Slice#product
+
+# Slice#reduce
+say(Slice.new(3) { |i| [3, 1, 2][i] }.reduce(1) { |x, y| x })
+
+# Slice#reduce?
+say(Slice.new(3) { |i| [3, 1, 2][i] }.reduce? do |x, y|
+  w = x
+  w
+end)
+
+# Slice#reject
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.reject(&.even?))
+
+# Slice#select
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.select { |_, b| (b) > 2 })
+
+# Slice#size
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.size)
+
+# Slice#skip
+say(Slice.new(3) { |i| [3, 1, 2][i] }.skip(2))
+
+# Slice#skip_while
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.skip_while { |(a, b)| (a.size + b) > 2 })
+
+# Slice#sorted
+say(Slice.new(3) { |i| [3, 1, 2][i] }.sorted)
+
+# Slice#sum
+say(Slice.new(3) { |i| [3, 1, 2][i] }.sum)
+
+# Slice#sum_by
+say(Slice.new(3) { |i| [3, 1, 2][i] }.sum_by(&.abs))
+
+# Slice#take
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.take(2))
+
+# Slice#take_while
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.take_while do |x|
+  w = (x.to_i) > 2
+  w
+end)
+
+# Slice#tally
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.tally)
+
+# Slice#tally_by
+say(Slice.new(3) { |i| [3, 1, 2][i] }.tally_by { |x| {"#{x.to_s}", x} })
+
+# Slice#to_a
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.to_a)
+
+# Slice#to_h
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.to_h do |x|
+  break if x.to_i == 1
+  {"#{x.to_s}", x.to_i}
+end)
+
+# Slice#zip
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.zip(other: [3, 1, 2]))

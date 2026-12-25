@@ -122,9 +122,9 @@ forward_keys_at_expected || status=1
 body_prove prove_mutation "forwarded block uses fresh node identity" "$MAIN_VISITOR" \
   '    if callee.uses_block_arg?' '    if false && callee.uses_block_arg?' -- forward_keys_at_expected || status=1
 body_prove prove_mutation "forwarded stack key uses node identity" "$MAIN_VISITOR" \
-  '      key = key + block_key(target_def, blk, call_node)' '      key = key + "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
+  '        key << proc_key(literal_type)' '        key << "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
 body_prove prove_mutation "forwarded cache key uses node identity" "$MAIN_VISITOR" \
-  '      key = key + block_key(origin, blk, call_node)' '      key = key + "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
+  '      key << block_key(origin, blk, call_node)' '      key << "&#{blk.node_id}"' -- forward_keys_at_expected || status=1
 body_prove prove_mutation "yielding callees share forwarded block identity" "$MAIN_VISITOR" \
   '    if callee.uses_block_arg?' '    if true' -- forward_keys_at_expected || status=1
 body_prove prove_mutation "written captured blocks share identity" "$MAIN_VISITOR" \
@@ -145,22 +145,24 @@ forward_components_at_expected || status=1
 body_prove prove_mutation "a cached block omits its proc-only captures" "$MAIN_VISITOR" \
   '      node.as(ProcLiteral).def.body.accept(self)' '      nil' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc argument type is omitted" "$MAIN_VISITOR" \
-  '                    parts << "#{text.bytesize}:#{text}"' '                    nil' -- forward_components_at_expected || status=1
+  '      text = arg_type.full_name
+      parts << "#{text.bytesize}:#{text}"' '      nil' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc return type is omitted" "$MAIN_VISITOR" \
-  '                  text = proc_type.as(ProcInstanceType).return_type.full_name
-                  parts << "#{text.bytesize}:#{text}"' \
-  '                  text = proc_type.as(ProcInstanceType).return_type.full_name
-                  nil' -- forward_components_at_expected || status=1
+  '    text = type.return_type.full_name
+    parts << "#{text.bytesize}:#{text}"' \
+  '    nil' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc argument type is devirtualized" "$MAIN_VISITOR" \
-  '                    text = arg_type.full_name' '                    text = arg_type.devirtualize.full_name' -- forward_components_at_expected || status=1
+  '      text = arg_type.full_name
+      parts << "#{text.bytesize}:#{text}"' '      text = arg_type.devirtualize.full_name
+      parts << "#{text.bytesize}:#{text}"' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc return type is devirtualized" "$MAIN_VISITOR" \
-  '                  text = proc_type.as(ProcInstanceType).return_type.full_name' '                  text = proc_type.as(ProcInstanceType).return_type.devirtualize.full_name' -- forward_components_at_expected || status=1
+  '    text = type.return_type.full_name' '    text = type.return_type.devirtualize.full_name' -- forward_components_at_expected || status=1
 body_prove prove_mutation "a call with named arguments is not cached" "$MAIN_VISITOR" \
-  '      key = key + "|named(" + entries.join(",") + ")"' \
+  '      key << "|named("' \
   '      return nil' -- named_keys_at_expected || status=1
 body_prove prove_mutation "a named argument key drops its name" "$MAIN_VISITOR" \
-  '        entries << "#{arg_name.bytesize}:#{arg_name}=#{text.bytesize}:#{text}"' \
-  '        entries << "#{text.bytesize}:#{text}"' -- named_keys_at_expected || status=1
+  '        sized_text(key, named[j].name)' \
+  '        nil' -- named_keys_at_expected || status=1
 # A class-variable initializer is typed in number_initializer_symbols' pre-pass (pretype_initializer, hosted
 # visit_class_vars_initializers), so type_class_var_initializer's own metaclass scope only meets values that pass
 # untyped (nil) or are already typed. The pre-pass sets the scope for instance-variable initializers too; the class
@@ -259,14 +261,45 @@ body_prove prove_mutation "while cond narrows its variable in the loop body" "$M
   "      nil" -- bodies_at_floor || status=1
 body_prove prove_mutation "early exit in then branch narrows the rest of the body" "$MAIN_VISITOR" \
   "      elsif then_unreachable
-        merged_vars[name] = else_var" \
+        merged = else_var" \
   "      elsif false
-        merged_vars[name] = else_var" -- bodies_at_floor || status=1
+        merged = else_var" -- bodies_at_floor || status=1
 # A variable no branch of an `if` rebinds keeps its type from before the `if` (hosted merge_if_var): the union
 # `(GMeta | Ty+ | Nil)` a negated `&&` makes reaches ucol_sink_keep and ucol_sink_and whole, where merging the
 # branches' types folds it into `(Ty+ | Nil)`. An assignment, a loop, a call with a block and an inner `if` that
 # cannot reach one branch each rebind it, so ucol_sink_assign/loop/block/early get the merged `(Ty+ | Nil)`.
 union_fixture="$REPO/bench/fixtures/sem_bodies_if_keeps_union.iyi"
+# The branches of an `if` share the table from before it until one of them writes (LocalTable#dup).
+body_prove prove_mutation "a branch writes a local's type in the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
+  "      own_types # locals-copied-on-write" \
+  "      nil" -- typed_fixture_at_floor "$union_fixture" || status=1
+# Here a write to a local that is there copies both lists, so tables that share one share both: their sizes agree and the mutant types on.
+body_prove prove_mutation "a branch adds a local to the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
+  "      own_names
+      own_types
+      if places = @places
+        places[name] = @names.size
+      end
+      @names << name
+      @types << type
+      @bits = @bits | LocalTable.name_bit(name)
+      find_places if @names.size == SCANNED + 1
+    elsif @types[place].object_id != type.object_id
+      own_types # locals-copied-on-write" \
+  "      if places = @places
+        places[name] = @names.size
+      end
+      @names << name
+      @types << type
+      @bits = @bits | LocalTable.name_bit(name)
+      find_places if @names.size == SCANNED + 1
+    elsif @types[place].object_id != type.object_id
+      own_names
+      own_types" -- typed_fixture_at_floor "$union_fixture" || status=1
+# ucol_left: a local the then branch made before it left is gone after the `if`.
+body_prove prove_mutation "a name the then branch dropped keeps its type after the if" "$MAIN_VISITOR" \
+  "          dropped << i # dropped-by-the-merge" \
+  "          nil" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "a variable no branch rebinds keeps its type from before the if" "$MAIN_VISITOR" \
   "      elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
   "      elsif cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1

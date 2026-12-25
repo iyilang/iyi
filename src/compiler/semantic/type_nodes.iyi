@@ -18,13 +18,14 @@ module compiler/semantic/type_nodes
 # Not ported here: the `raises` mark a cast leaves on its method, which the port
 # does not track yet.
 
+import compiler/semantic/local_table::{LocalTable}
 import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, InstanceVar, Metaclass, NamedArgument, NilableCast, NumberLiteral, OffsetOf, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
-import compiler/semantic/top_level::{bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{MetaclassType, bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/unification::{TypeUnification}
 import compiler/types/lookup::{LookupError, StaticSize, TypeLookup}
 
@@ -119,7 +120,7 @@ pub def visit_generic(visitor : TypeNodeHost, node : Generic) : Bool
   end
   meta = type_node_metaclass(instance)
   if meta.nil?
-    return visitor.refuse(node, "#{instance.full_name} doesn't have a metaclass")
+    return visitor.refuse(node, "#{instance.to_s} doesn't have a metaclass")
   end
   visitor.set_type(node, meta.as(Type))
   false
@@ -137,7 +138,7 @@ end
 # type system makes them (TypeQueries.refuse_too_nested), as hosted's GenericType#instantiate refuses them.
 pub def too_nested_generic?(visitor : TypeNodeHost, node : ASTNode, instance : Type) : Bool
   return false unless generic_type_too_nested?(instance.generic_nest)
-  visitor.refuse(node, "generic type too nested: #{instance.full_name}")
+  visitor.refuse(node, "generic type too nested: #{instance.to_s}")
   true
 end
 
@@ -184,7 +185,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     return nil
   end
   unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)
-    visitor.refuse(node, "#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}")
+    visitor.refuse(node, "#{base_type.to_s} is not a generic type, it's a #{base_type.type_desc}")
     return nil
   end
   if base_type.is_a?(GenericClassType) && base_type.full_name == "NamedTuple"
@@ -228,10 +229,18 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     end
     elem_type = elem_t.as(Type)
     unless lookup.type_arg_stored?(visitor.current_type, elem_node, elem_type)
-      visitor.refuse(node, "can't use #{lookup.shown(elem_type)} as generic type argument yet, use a more specific type")
+      visitor.refuse(elem_node, "can't use #{lookup.shown(elem_type)} as generic type argument yet, use a more specific type")
       return nil
     end
     return ts.static_array_of(TypeQueries.virtual_type(elem_type), counted.as(StaticSize).value, counted.as(StaticSize).literal)
+  end
+
+  # Hosted visit(Generic) counts the arguments before it asks what each is; a splat of no known tuple leaves the count open.
+  unless node.type_vars.any? { |arg| arg.is_a?(Splat) }
+    if message = wrong_type_var_count(lookup, base_type, node.type_vars.size)
+      visitor.refuse(node, message)
+      return nil
+    end
   end
 
   args = [] of Type
@@ -239,7 +248,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
   while i < node.type_vars.size
     arg = node.type_vars[i]
     if arg.is_a?(NumberLiteral)
-      visitor.refuse(node, "argument to #{node.name.to_s} must be a type, not #{arg.to_s}")
+      visitor.refuse(arg, "argument to #{node.name.to_s} must be a type, not #{arg.to_s}")
       return nil
     end
     if arg.is_a?(Splat)
@@ -257,7 +266,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       elsif spliced_type.is_a?(TypeParameterType)
         args << TypeSplat.new(visitor.program, spliced_type)
       else
-        visitor.refuse(node, "can only splat tuple type, not #{spliced_type.full_name}")
+        visitor.refuse(arg, "argument to splat must be a tuple type, not #{spliced_type.to_s}")
         return nil
       end
     else
@@ -268,7 +277,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
       end
       arg_type = t.as(Type)
       unless lookup.type_arg_stored?(visitor.current_type, arg, arg_type)
-        visitor.refuse(node, "can't use #{lookup.shown(arg_type)} as generic type argument yet, use a more specific type")
+        visitor.refuse(arg, "can't use #{lookup.shown(arg_type)} as generic type argument yet, use a more specific type")
         return nil
       end
       args << TypeQueries.virtual_type(arg_type)
@@ -281,16 +290,8 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     return TypeIntersect.union_or_nil(visitor.program, args.map { |arg| TypeMerge.devirtualize(arg) })
   end
 
-  type_vars = lookup.generic_type_vars(base_type)
-  given = args.size
-  if lookup.splat_index?(base_type)
-    min_needed = type_vars.size - 1
-    if given < min_needed
-      visitor.refuse(node, "wrong number of type vars for #{lookup.generic_text(base_type)} (given #{given}, expected #{min_needed}+)")
-      return nil
-    end
-  elsif given != type_vars.size
-    visitor.refuse(node, "wrong number of type vars for #{lookup.generic_text(base_type)} (given #{given}, expected #{type_vars.size})")
+  if message = wrong_type_var_count(lookup, base_type, args.size)
+    visitor.refuse(node, message)
     return nil
   end
 
@@ -300,6 +301,17 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
   end
 
   lookup.instantiate(base_type, args)
+end
+
+# The refusal of *given* type arguments for *base_type*, nil when it takes as many.
+def wrong_type_var_count(lookup : TypeLookup, base_type : Type, given : Int32) : String?
+  wanted = lookup.generic_type_vars(base_type).size
+  if lookup.splat_index?(base_type)
+    return nil if given >= wanted - 1
+    return "wrong number of type vars for #{lookup.generic_text(base_type)} (given #{given}, expected #{wanted - 1}+)"
+  end
+  return nil if given == wanted
+  "wrong number of type vars for #{lookup.generic_text(base_type)} (given #{given}, expected #{wanted})"
 end
 
 # `NamedTuple(a: Int32, b: String)` from the types its named arguments were visited to, as hosted `Generic#update`
@@ -358,7 +370,7 @@ pub def visit_union(visitor : TypeNodeHost, node : Union) : Bool
       return false
     end
     stored = t.as(Type)
-    unless lookup.can_be_stored?(stored) && !(member_node.is_a?(Path) && bare_generic_trait?(stored))
+    unless lookup.can_be_stored?(stored)
       return visitor.refuse(node, "can't use #{lookup.shown(stored)} in unions yet, use a more specific type")
     end
     types << TypeQueries.virtual_type(stored)
@@ -409,12 +421,13 @@ pub def visit_proc_notation(visitor : TypeNodeHost, node : ProcNotation) : Bool
         end
         spliced_type = spliced.as(Type)
         unless spliced_type.is_a?(TupleInstanceType)
-          return visitor.refuse(node, "can only splat tuple type, not #{spliced_type.full_name}")
+          return visitor.refuse(node, "can only splat tuple type, not #{spliced_type.to_s}")
         end
         spliced_type.as(TupleInstanceType).tuple_types.each do |tt|
           inputs << tt
         end
       else
+        return visitor.refuse(input, "#{input} is not a type, it's a constant") if visitor.names_constant?(input)
         arg = visitor.child_type(input)
         if arg.nil?
           err = lookup.lookup(visitor.current_type, input)
@@ -423,7 +436,8 @@ pub def visit_proc_notation(visitor : TypeNodeHost, node : ProcNotation) : Bool
         end
         arg_type = arg.as(Type)
         unless lookup.can_be_stored?(arg_type)
-          return visitor.refuse(node, "can't use #{lookup.shown(arg_type)} as proc argument yet, use a more specific type")
+          # Hosted visit(ProcNotation) says it of the input, in words of its own (check_type_allowed_as_proc_argument).
+          return visitor.refuse(input, "can't use #{arg_type.full_name} as a Proc argument type yet, use a more specific type")
         end
         inputs << TypeQueries.virtual_type(arg_type)
       end
@@ -433,6 +447,7 @@ pub def visit_proc_notation(visitor : TypeNodeHost, node : ProcNotation) : Bool
 
   ret : Type = visitor.program.nil_type
   if output_node = node.output
+    return visitor.refuse(output_node, "#{output_node} is not a type, it's a constant") if visitor.names_constant?(output_node)
     result = visitor.child_type(output_node)
     if result.nil?
       err = lookup.lookup(visitor.current_type, output_node)
@@ -441,7 +456,7 @@ pub def visit_proc_notation(visitor : TypeNodeHost, node : ProcNotation) : Bool
     end
     ret_type = result.as(Type)
     unless lookup.can_be_stored?(ret_type)
-      return visitor.refuse(node, "can't use #{lookup.shown(ret_type)} as proc return type yet, use a more specific type")
+      return visitor.refuse(node.output.as(ASTNode), "can't use #{ret_type.full_name} as a Proc argument type yet, use a more specific type")
     end
     ret = TypeQueries.virtual_type(ret_type)
   end
@@ -462,7 +477,7 @@ pub def visit_metaclass(visitor : TypeNodeHost, node : Metaclass) : Bool
   base_type = base.as(Type)
   meta = type_node_metaclass(TypeQueries.virtual_type(base_type))
   if meta.nil?
-    return visitor.refuse(node, "undefined method 'class' for #{base_type.full_name}")
+    return visitor.refuse(node, "undefined method 'class' for #{base_type.to_s}")
   end
   visitor.set_type(node, meta.as(Type))
   false
@@ -622,7 +637,7 @@ pub def visit_fun_def(visitor : TypeNodeHost, node : FunDef) : Bool
     return false
   end
 
-  vars = Hash(String, Type).new
+  vars = LocalTable.new
   i = 0
   while i < node.args.size
     vars[node.args[i].name] = arg_types[i]
@@ -637,7 +652,7 @@ pub def visit_fun_def(visitor : TypeNodeHost, node : FunDef) : Bool
       merged = visitor.program.type_merge(bt, rt_type)
       # Hosted main_visitor.cr:2358 skips this check when the declared return is Nil.
       if !rt_type.nil_type? && merged != rt_type
-        return visitor.refuse(node, "expected fun to return #{rt_type.full_name} but it returned #{merged.full_name}")
+        return visitor.refuse(node, "expected fun to return #{rt_type.to_s} but it returned #{merged.to_s}")
       end
     end
   end
@@ -686,7 +701,7 @@ pub def visit_type_of(visitor : TypeNodeHost, node : TypeOf) : Bool
   end
   meta = type_node_metaclass(merged)
   if meta.nil?
-    return visitor.refuse(node, "#{merged.full_name} doesn't have a metaclass")
+    return visitor.refuse(node, "#{merged.to_s} doesn't have a metaclass")
   end
   visitor.set_type(node, meta.as(Type))
   false
@@ -704,8 +719,8 @@ pub def visit_size_of_node(visitor : TypeNodeHost, node : ASTNode, exp : ASTNode
   t = visitor.child_type(exp)
   return false if t.nil?
   type = t.as(Type)
-  if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
-    return visitor.refuse(node, "can't take #{what} of uninstantiated generic type #{type.full_name}")
+  if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)
+    return visitor.refuse(exp, "can't take #{what} of uninstantiated generic type #{type.to_s}")
   end
   visitor.set_type(node, visitor.program.int32_type)
   false
@@ -745,16 +760,20 @@ pub def visit_offset_of(visitor : TypeNodeHost, node : OffsetOf) : Bool
     end
   elsif type.is_a?(NonGenericClassType) || type.is_a?(GenericClassInstanceType)
     unless offset.is_a?(InstanceVar)
-      return visitor.refuse(offset, "can't take offset element of #{type.full_name} using an index, use an instance variable")
+      return visitor.refuse(offset, "can't take offset element of #{type.to_s} using an index, use an instance variable")
     end
     ivars = type.is_a?(NonGenericClassType) ? type.as(NonGenericClassType).all_instance_vars : type.as(GenericClassInstanceType).all_instance_vars
     unless ivars.has_key?(offset.as(InstanceVar).name)
-      return visitor.refuse(offset, "type #{type.full_name} doesn't have an instance variable called #{offset.as(InstanceVar).name}")
+      return visitor.refuse(offset, "type #{type.to_s} doesn't have an instance variable called #{offset.as(InstanceVar).name}")
     end
-  elsif type.is_a?(GenericClassType)
-    return visitor.refuse(node.offsetof_type, "can't take offsetof element of uninstantiated generic type #{type.full_name}")
+  elsif type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)
+    # Hosted looks the variable up on the generic type before it says that the type has no arguments.
+    named = offset.is_a?(InstanceVar) ? offset.as(InstanceVar).name : offset.to_s
+    declared = type.as(ModuleType).instance_vars.has_key?(named)
+    return visitor.refuse(offset, "type #{type.to_s} doesn't have an instance variable called #{named}") unless declared
+    return visitor.refuse(node.offsetof_type, "can't take offsetof element #{named} of uninstantiated generic type #{type.to_s}")
   else
-    return visitor.refuse(node.offsetof_type, "type #{type.full_name} can't have instance variables neither is a Tuple")
+    return visitor.refuse(node.offsetof_type, "type #{type.to_s} can't have instance variables neither is a Tuple")
   end
   visitor.set_type(node, visitor.program.int32_type)
   false
@@ -762,10 +781,23 @@ end
 
 pub def visit_instance_size_of(visitor : TypeNodeHost, node : InstanceSizeOf) : Bool
   visit_size_of_node(visitor, node, node.exp, "instance size")
+  only_of_a_class(visitor, "instance_sizeof", node.exp)
 end
 
 pub def visit_instance_align_of(visitor : TypeNodeHost, node : InstanceAlignOf) : Bool
   visit_size_of_node(visitor, node, node.exp, "instance alignment")
+  only_of_a_class(visitor, "instance_alignof", node.exp)
+end
+
+# Hosted cleanup's transform(InstanceSizeOf): only a class has an instance apart from the value that names it.
+def only_of_a_class(visitor : TypeNodeHost, what : String, exp : ASTNode) : Bool
+  typed = visitor.child_type(exp)
+  return false if typed.nil?
+  type = typed.devirtualize
+  if type.struct? || type.module? || type.is_a?(MetaclassType) || type.is_a?(GenericClassInstanceMetaclassType) || type.is_a?(UnionType)
+    visitor.refuse(exp, "#{what} can only be used with a class, but #{type.to_s} is a #{type.type_desc}")
+  end
+  false
 end
 
 # `enum Color ... end` in a body: each member is visited, then the enum is typed
@@ -795,8 +827,15 @@ pub def visit_uninitialized_var(visitor : TypeNodeHost, node : UninitializedVar)
   visitor.bracket_type_args(1)
   node.declared_type.accept(visitor)
   visitor.bracket_type_args(-1)
+  if visitor.names_constant?(node.declared_type)
+    return visitor.refuse(node.declared_type, "#{node.declared_type} is not a type, it's a constant")
+  end
   t = visitor.child_type(node.declared_type)
   return false if t.nil?
+  # Hosted check_declare_var_type.
+  if node.declared_type.is_a?(Path) && t.is_a?(GenericClassType)
+    return visitor.refuse(node, "can't declare variable of generic non-instantiated type #{t.to_s}")
+  end
   declared = TypeQueries.virtual_type(t.as(Type))
   visitor.vars[name] = declared
   visitor.set_type(var, declared)

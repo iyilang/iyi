@@ -1,0 +1,17 @@
+module app/consumer
+
+import app/greeter::*
+
+def polite : Bool
+  true
+end
+
+struct User
+  def greet : Bool
+    polite
+  end
+end
+
+pub def result : Bool
+  User.new.greet
+end

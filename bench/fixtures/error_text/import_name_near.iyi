@@ -1,0 +1,2 @@
+import geo/b::{shot}
+puts shot

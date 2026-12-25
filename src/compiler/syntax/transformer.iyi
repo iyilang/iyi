@@ -47,6 +47,9 @@ pub abstract class Transformer
   end
 
   def transform(node : Arg) : ASTNode
+    if default_value = node.default_value
+      node.default_value = default_value.transform(self)
+    end
     node
   end
 
@@ -188,6 +191,7 @@ pub abstract class Transformer
   end
 
   def transform(node : EnumDef) : ASTNode
+    transform_many(node.members)
     node
   end
 
@@ -459,6 +463,9 @@ pub abstract class Transformer
   end
 
   def transform(node : ProcPointer) : ASTNode
+    if obj = node.obj
+      node.obj = obj.transform(self)
+    end
     node
   end
 
@@ -474,6 +481,7 @@ pub abstract class Transformer
   end
 
   def transform(node : ReadInstanceVar) : ASTNode
+    node.obj = node.obj.transform(self)
     node
   end
 
@@ -486,6 +494,7 @@ pub abstract class Transformer
   end
 
   def transform(node : RegexLiteral) : ASTNode
+    node.value = node.value.transform(self)
     node
   end
 

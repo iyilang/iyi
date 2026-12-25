@@ -1,0 +1,6 @@
+# A lib fun takes what C can.
+lib LibFoo
+  fun foo(x : String) : Int32
+end
+
+LibFoo.foo("a")

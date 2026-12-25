@@ -12,7 +12,7 @@ entry:
 define internal i1 @range_mul(i8 %x) {
 entry:
   %m = and i8 %x, 63
-  %p = mul i8 %m, -2
+  %p = mul nsw i8 %m, -2
   ret i1 true
 }
 

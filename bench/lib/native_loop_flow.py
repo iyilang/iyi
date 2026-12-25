@@ -112,6 +112,14 @@ class LoopFunction(rule.RuleFunction):
         elif roll < .9:
             self.way(self.make(f"icmp ult i32 {index}, {size}"), fits, out)
             wide = None
+        elif roll > .96:  # without its sign, first against what no rule knows
+            more, wide = self.label(), self.make(f"zext i32 {index} to i64")
+            i = loop["i"]
+            square = self.make(f"mul i32 {i}, {i}")
+            some = self.make(f"zext i32 {self.make(f'and i32 {square}, 63')} to i64")
+            self.way(self.make(f"icmp slt i64 {wide}, {self.make(f'or i64 {some}, 4096')}"), more, out)
+            self.start(more)
+            self.way(self.make(f"icmp slt i64 {wide}, {self.make(f'sext i32 {size} to i64')}"), fits, out)
         else:  # the two ends asked one after the other
             more = self.label()
             self.way(self.make(f"icmp slt i32 {index}, 0"), out, more)
@@ -377,6 +385,9 @@ class LoopFunction(rule.RuleFunction):
             return self.checked_sum(n, "ssub", self.make(f"add i{n} {s}, {far}"), str(far - rng.choice([0, 1, -1])), loop["made"])
         if n >= 32 and rng.random() < .35:  # little on every turn: a count, a byte's sum
             v = self.make(f"zext i1 {self.make(f'icmp {rng.choice(rule.ORDERS)} i{n} {v}, {rng.choice([0, 3, 9])}')} to i{n}") if rng.random() < .5 else self.make(f"and i{n} {v}, {rng.choice([1, 15, 255])}")
+            if n >= 32 and rng.random() < .12:  # a byte with a sign of what has none
+                low = self.make(f"and i{n} {v}, 255")
+                v = self.make(f"sext i8 {self.make(f'trunc i{n} {low} to i8')} to i{n}")
             if m < n and rng.random() < .15:  # a number less than zero is much without its sign
                 v = self.make(f"lshr i{n} {self.make(f'sext {kind} {was} to {to}')}, {rng.choice([1, 4])}")
             if rng.random() < .2:
@@ -480,7 +491,8 @@ class LoopFunction(rule.RuleFunction):
             end = rng.choice(["-9223372036854775808", "-9223372036854775790"]) if rng.random() < .06 and order != "ult" else self.make(f"sext i32 {end} to i64") if end[0] == "%" else end
             if rng.random() < .1 and order == "slt":  # near the end of its type
                 begin = self.make(f"or i64 {self.make(f'and i64 {shift}, 7')}, 9223372036854775{rng.choice([800, 792, 776])}")
-                end, shift, far = "9223372036854775807", self.make(f"sub i64 0, {begin}"), True
+                end = rng.choice(["9223372036854775807"] * 3 + ["-9223372036854775803", "-9223372036854775790"])
+                shift, far = self.make(f"sub i64 0, {begin}"), True
         of = "i64" if wide else "i32"
         before = self.here()
         head, inner, leave = [self.label() for _ in range(3)]

@@ -1,0 +1,207 @@
+@[Unsafe("words are read through raw pointers, all within the blocks this module allocates")]
+module word_forms
+
+import std/int
+
+# Words cut in half, joined and put together again: what the back end and the optimizer know of a number that is not all read.
+
+EDGES = [0, 1, 2, 5, 60, 99, 127, 128, 255, 65535, 65536, 196609, 327740, 2147483647, -1, -2, -128, -60000, -2147483648, 1431655765]
+
+# A product that wraps, cut to fewer bits behind branches that say that it fits.
+@[NoInline]
+def cut8(a : Int32, b : Int32) : Int64
+  x = a &* b
+  return -1_i64 unless x > 5
+  return -2_i64 unless x < 100
+  x.unsafe_to_i8.to_i64
+end
+
+@[NoInline]
+def cut16(a : Int32, b : Int32) : Int64
+  x = a &* b
+  return -1_i64 unless x > 5
+  return -2_i64 unless x < 30000
+  x.unsafe_to_i16.to_i64 &+ 1_i64
+end
+
+# Sums, shifts and rotates of 32 bits that wrap, chosen and carried round a loop, then read whole.
+@[NoInline]
+def halves(a : Int32, b : Int32, turns : Int32) : Int64
+  v = a &+ b
+  i = 0
+  while i < turns
+    v = (v << 5) &+ (v ^ b) &- (a & v)
+    i = i &+ 1
+  end
+  w = v > 3 ? v &* 7 : v &- b
+  u = w.unsafe_to_u32
+  r = (u << 7) | (u >> 25)
+  s = (w ^ b).to_i64 &+ (r ^ a.unsafe_to_u32).to_i64
+  s = s &+ (w >> 3).to_i64 if w &+ a == 0
+  s ^ (u >> 9).to_i64 ^ (w &* 3).to_i64
+end
+
+@[NoInline]
+def order(a : Int32, b : Int32) : Int32
+  if a == b
+    7
+  elsif a < b
+    b &- a
+  else
+    a &* 3
+  end
+end
+
+@[NoInline]
+def order_far(a : UInt64, b : UInt64) : Int32
+  return 1 if a > b
+  return 2 if a == b
+  a &+ 1_u64 == b ? 3 : 4
+end
+
+@[NoInline]
+def chosen(e : UInt32, f : UInt32, g : UInt32) : UInt32
+  (e & f) ^ (~e & g)
+end
+
+@[NoInline]
+def rounds(a : UInt32, b : UInt32, c : UInt32, words : Pointer(UInt32), keys : Pointer(UInt32)) : UInt32
+  i = 0
+  while i < 8
+    most = (a & b) ^ (a & c) ^ (b & c)
+    d = most &+ chosen(a, b, c) &+ words[i] &+ keys[i]
+    d = d &+ words[i + 2] &+ keys[i + 2]
+    c = b
+    b = a
+    a = (d << 3) | (d >> 29)
+    i = i + 1
+  end
+  a ^ b ^ c
+end
+
+@[NoInline]
+def wide(a : UInt64, b : UInt64, c : UInt64, d : UInt64) : UInt64
+  sum = a.to_u128 &* b.to_u128 &+ c.to_u128 &* d.to_u128 &+ a.to_u128
+  low = sum.unsafe_to_u64 & 2251799813685247_u64
+  high = (sum >> 51).unsafe_to_u64
+  top = (sum >> 64).unsafe_to_u64
+  far = (sum >> 77).unsafe_to_u64
+  up = ((sum << 13) >> 64).unsafe_to_u64
+  low ^ (high &* 19_u64) ^ (top &* 3_u64) ^ far ^ (up &* 5_u64)
+end
+
+@[NoInline]
+def wide_signed(a : Int64, b : Int64) : Int64
+  product = a.to_i128 &* b.to_i128
+  (product >> 64).unsafe_to_i64 ^ (product >> 3).unsafe_to_i64 ^ product.unsafe_to_i64
+end
+
+# Memory reached through a checked sum of an address and a number, in blocks behind the one the sum is made in.
+@[NoInline]
+def fields(at : UInt64, which : Int32) : UInt64
+  second = at + 8_u64
+  before = at - 8_u64
+  if which > 2
+    Pointer(UInt64).new(second).value = Pointer(UInt64).new(second).value &+ 1_u64
+    return Pointer(UInt64).new(before).value if which == 4
+    Pointer(UInt64).new(second).value &* 3_u64
+  else
+    Pointer(UInt64).new(at + 16_u64).value ^ Pointer(UInt64).new(second).value
+  end
+end
+
+@[NoInline]
+def wraps?(at : UInt64, which : Int32) : Int32
+  sum = at &+ 40_u64
+  over = sum < at
+  if which > 1
+    over ? 1 : 2
+  else
+    sum == 7_u64 ? 3 : (over ? 4 : 5)
+  end
+end
+
+# Words put together a byte at a time: from memory either way round, from places that are not in a row, and from another word.
+@[NoInline]
+def from_bytes(p : Pointer(UInt8), i : Int32) : UInt64
+  j = i * 4
+  big = p[j].to_u32.unsafe_shl(24) | p[j + 1].to_u32.unsafe_shl(16) | p[j + 2].to_u32.unsafe_shl(8) | p[j + 3].to_u32
+  small = p[j].to_u32 | p[j + 1].to_u32.unsafe_shl(8) | p[j + 2].to_u32.unsafe_shl(16) | p[j + 3].to_u32.unsafe_shl(24)
+  mixed = p[j].to_u32 | p[j + 2].to_u32.unsafe_shl(8) | p[j + 1].to_u32.unsafe_shl(16) | p[j + 3].to_u32.unsafe_shl(24)
+  first = p[j].to_u32
+  p[j + 1] = p[j + 1] &+ 1_u8
+  written = first | p[j + 1].to_u32.unsafe_shl(8) | p[j + 2].to_u32.unsafe_shl(16) | p[j + 3].to_u32.unsafe_shl(24)
+  big.to_u64 &* 3_u64 ^ small.to_u64 &* 5_u64 ^ mixed.to_u64 &* 7_u64 ^ written.to_u64 &* 11_u64
+end
+
+@[NoInline]
+def turned(w : UInt64) : UInt64
+  six = (w & 0xff_u64).unsafe_shl(40) | (w.unsafe_shr(8) & 0xff_u64).unsafe_shl(32) | (w.unsafe_shr(16) & 0xff_u64).unsafe_shl(24) | (w.unsafe_shr(24) & 0xff_u64).unsafe_shl(16) | (w.unsafe_shr(32) & 0xff_u64).unsafe_shl(8) | (w.unsafe_shr(40) & 0xff_u64)
+  half = w.unsafe_to_u32
+  four = half.unsafe_shl(24) | (half & 0xff00_u32).unsafe_shl(8) | (half.unsafe_shr(8) & 0xff00_u32) | half.unsafe_shr(24)
+  six ^ four.unsafe_to_i32.to_i64.unsafe_to_u64
+end
+
+# Set up where it is asked for first, and read again behind that.
+class Table
+  @[UnsafeReach("one thread")]
+  @@row : UInt64 = 0_u64
+  @[UnsafeReach("one thread")]
+  @@made : Int32 = 0
+
+  def self.row : UInt64
+    if @@row == 0_u64
+      @@made = @@made + 1
+      @@row = 5_u64 &+ @@made.to_u64
+    end
+    @@row
+  end
+
+  def self.forget : Nil
+    @@row = 0_u64
+  end
+end
+
+@[NoInline]
+def looked_up(n : Int32) : UInt64
+  sum = 0_u64
+  i = 0
+  while i < n
+    sum = sum &* 31_u64 &+ Table.row
+    Table.forget if i % 5 == 3
+    sum = sum &+ Table.row
+    i = i + 1
+  end
+  sum
+end
+
+EDGES.each_with_index do |a, i|
+  digest = 0_i64
+  EDGES.each do |b|
+    digest = digest &* 31_i64 &+ cut8(a, b) &+ cut16(a, b) &* 3_i64 &+ halves(a, b, i % 4)
+    digest = digest &* 31_i64 &+ order(a, b).to_i64 &+ order_far(a.unsafe_to_u64, b.unsafe_to_u64).to_i64
+    digest = digest ^ chosen(a.unsafe_to_u32, b.unsafe_to_u32, 0x0f0f1234_u32).to_i64
+    x = a.unsafe_to_u64 &* 0x9e3779b97f4a7c15_u64
+    y = b.unsafe_to_u64 &* 0xc2b2ae3d27d4eb4f_u64
+    digest = digest &+ wide(x, y, x ^ y, y &+ 3_u64).unsafe_to_i64 &+ wide(a.unsafe_to_u64, b.unsafe_to_u64, x, 1_u64).unsafe_to_i64
+    digest = digest &+ wide_signed(x.unsafe_to_i64, b.to_i64) &+ wraps?(b.unsafe_to_u64, i % 3).to_i64 &+ wraps?(33_u64 &- (i % 3).to_u64 &* 40_u64, 2).to_i64
+  end
+  puts "#{a} #{digest}"
+end
+puts cut8(65536 &* 3 + 1, 60 &- 180 &* 65536), cut16(65536 &* 3 + 1, 60 &- 180 &* 65536)
+words = Pointer(UInt32).malloc(16)
+keys = Pointer(UInt32).malloc(16)
+16.times do |i|
+  words[i] = (i &* 766129526 &+ 587603486).unsafe_to_u32
+  keys[i] = (i &* 1431655765 &+ 13).unsafe_to_u32
+end
+puts rounds(1_u32, 0xffffffff_u32, 0x12345678_u32, words, keys)
+puts rounds(0x80000000_u32, 0x7fffffff_u32, 0_u32, keys, words)
+row = Pointer(UInt64).malloc(5)
+5.times { |i| row[i] = i.to_u64 &* 1000_u64 }
+5.times { |i| puts fields((row + 1).address, i) }
+puts wraps?(18446744073709551615_u64, 0), wraps?(18446744073709551576_u64, 2), wraps?(18446744073709551575_u64, 2)
+puts looked_up(23)
+bytes = Pointer(UInt8).malloc(32)
+32.times { |i| bytes[i] = (i &* 77 &+ 130).unsafe_to_u8 }
+8.times { |i| puts from_bytes(bytes, i), turned(0x8192a3b4c5d6e7f8_u64 &* (i &+ 1).to_u64) }

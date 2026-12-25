@@ -71,7 +71,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma word_forms shifted_pairs raise_ways"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -532,6 +532,55 @@ X86_PRESSURE=1 mutation 'peephole: a result goes to its place over a value read 
   '  true # result-move-between' default,release coalesce_spill addr_fold address_forms pressure_frame
 # frame-end
 
+# Words read in part, joined and put together again.
+mutation 'isel: a truncation that keeps its operand is taken to read the low half only' "$ISEL" \
+  '      (user.aux_int & 2_i64) == 0_i64 && !not_negative?(user) # low-half-cut' \
+  '      true # low-half-cut' release word_forms
+mutation 'isel: a chain of i32 results is extended at its end alone' "$ISEL" \
+  '        @whole_reads.count(arg) # low-half-passed' \
+  '        nil # low-half-passed' release word_forms
+mutation 'isel: a sum that is not extended itself is taken to settle its operands' "$ISEL" \
+  '    (i.aux_int & 2_i64) == 0_i64 && !not_negative?(i) # low-half-extends' \
+  '    true # low-half-extends' release word_forms
+mutation 'isel: an address behind a checked difference is ahead of it' "$ISEL" \
+  '    {pair.as(Inst).args[0], form.sub ? 0_i64 - by.as(Int64) : by.as(Int64)} # checked-offset' \
+  '    {pair.as(Inst).args[0], by.as(Int64)} # checked-offset' release word_forms
+mutation 'isel: a checked sum whose value nothing reads wraps one number early' "$ISEL" \
+  '      compare_const(a, form.sub ? immediate.as(Int64) : 0_i64 - immediate.as(Int64)) # checked-flag-alone' \
+  '      compare_const(a, form.sub ? immediate.as(Int64) : 1_i64 - immediate.as(Int64)) # checked-flag-alone' release word_forms
+mutation 'fold: a sign extension to 128 bits is taken to have an empty high word' src/compiler/ir/opt/fold.iyi \
+  '  return source.args[0].type.int? && source.args[0].type.bits <= 64 if source.op == Op::ZExt # wide-high-zero' \
+  '  return source.args[0].type.int? && source.args[0].type.bits <= 64 if (source.op == Op::ZExt || source.op == Op::SExt) # wide-high-zero' release word_forms
+mutation 'isel: a 128-bit shift by over 64 is one short' "$ISEL" \
+  '      return [const_gpr(0_i64), by == 64_i64 ? a[0] : tied_imm(XOp::ShlImm, a[0], by - 64_i64)] if by >= 64_i64 # wide-shift-word' \
+  '      return [const_gpr(0_i64), by == 64_i64 ? a[0] : tied_imm(XOp::ShlImm, a[0], by - 63_i64)] if by >= 64_i64 # wide-shift-word' release word_forms
+mutation 'peephole: a compare is dropped where two ways meet' "$PEEP" \
+  '      from[s] = from[s] == -1 || from[s] == b ? b : -2 if s >= 0 && s < n' \
+  '      from[s] = b if s >= 0 && s < n' release word_forms
+mutation 'idiom: a choice by bits is made with the wrong word' src/compiler/ir/opt/idiom.iyi \
+  '      return {mask, set.args[1 - s], clear.args[1 - c]} if set.args[s] == mask # choose-same-mask' \
+  '      return {mask, set.args[1 - s], clear.args[c]} if set.args[s] == mask # choose-same-mask' release word_forms
+mutation 'sink: the flag of a checked sum is asked one number off' src/compiler/ir/opt/sink.iyi \
+  '      left = Builder.new(@mod).const_int(type, -1_i64 - by.as(Int64)) # ask-what-is-left' \
+  '      left = Builder.new(@mod).const_int(type, 0_i64 - by.as(Int64)) # ask-what-is-left' release word_forms
+mutation 'bytes: bytes read from places that are not in a row are one word' src/compiler/ir/opt/bytes.iyi \
+  '      return nil unless here.base == first.as(Spot).base && here.index == first.as(Spot).index && here.offset == first.as(Spot).offset + step * k.to_i64 # bytes-in-a-row' \
+  '      return nil unless here.base == first.as(Spot).base && here.index == first.as(Spot).index # bytes-in-a-row' release word_forms
+mutation 'bytes: bytes read with a write between them are one word' src/compiler/ir/opt/bytes.iyi \
+  '      return nil if writes_memory?(inst) || opaque?(inst) # bytes-unwritten' \
+  '      nil # bytes-unwritten' release word_forms
+mutation 'bytes: a word turned round is one byte off' src/compiler/ir/opt/bytes.iyi \
+  '    result = put(new_inst(Op::LShr, wide, [result, number(wide, off)] of Value)) if off > 0    # bytes-low' \
+  '    result = put(new_inst(Op::LShr, wide, [result, number(wide, off - 8)] of Value)) if off > 0    # bytes-low' release word_forms
+mutation 'rejoin: a field written since is taken to be what was read' src/compiler/ir/opt/rejoin.iyi \
+  '        return nil if writes_memory?(inst) || opaque?(inst) # rejoin-written-since' \
+  '        nil # rejoin-written-since' release word_forms
+mutation 'thread: a block inside a run is taken to be entered from the way into the run' src/compiler/ir/opt/thread.iyi \
+  '          arg = inst.args[inst.targets.index(n == 0 ? pred : run[n - 1]).as(Int32)] # thread-run-way' \
+  '          arg = inst.args[inst.targets.index(pred).as(Int32)] # thread-run-way' release shifted_pairs
+mutation 'sink: a way through a block of its own is looked up in the graph' src/compiler/ir/opt/sink.iyi \
+  '      return !@put_between.has_key?(from) && @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' \
+  '      return @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' release raise_ways
 # spill-begin
 # The values of a function that has more of them than registers are copied between slots and registers; a copy of a value that
 # lives on beside its source, or one changed while the other lives, keeps its own register.

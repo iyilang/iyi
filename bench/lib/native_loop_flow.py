@@ -93,12 +93,22 @@ class LoopFunction(rule.RuleFunction):
             return self.make(f"{rng.choice(['urem', 'srem'])} i32 {wide}, {rng.choice([5, 8, 21])}")
         return self.make(f"select i1 {self.make(f'icmp slt i32 {wide}, 9')}, i32 {self.make(f'and i32 {wide}, 7')}, i32 {rng.randrange(12)}")
 
-    def element(self, loop, kind=None):
+    def element(self, loop, kind=None, this=None, ends=None, act=None):
         """The address of an element behind its check, and the element's type."""
         rng = self.rng
         kind = kind or rng.choice(loop["kinds"])
         array = f"@{kind}_{rng.randrange(MANY)}"
-        index = self.index(loop)
+        # An element of a few before is asked for again, or its index in another array: what its checks said is known on some ways alone.
+        before = [one for one in loop.get("before", []) if one[0] == kind]
+        if this:
+            array, index = this
+        elif before and rng.random() < .3:
+            index = rng.choice(before)
+            array, index = index[1] if rng.random() < .7 else array, index[2]
+        else:
+            index = self.index(loop)
+            if not loop.get("within"):
+                loop["before"] = loop.get("before", [])[-3:] + [(kind, array, index)]
         known = loop["sizes"].get(array)
         size = known if known and rng.random() < .5 else self.make(f"load i32, ptr {self.field(array, 0)}, align 4")
         fits, out = self.label(), self.label()
@@ -107,6 +117,14 @@ class LoopFunction(rule.RuleFunction):
             less = rng.choice([self.make(f"and i32 {loop['small']}, 31"), "3"])  # and never below zero: all of memory would be below that
             self.emit(f"store i32 {less}, ptr {self.field(array, 0)}, align 4")
         roll = rng.random()
+        direct = roll < .75 and rng.random() < .15
+        if direct:  # the check goes to the raise of several without a block of its own
+            if not loop.get("shared"):
+                loop["shared"] = (self.label(), [])
+            way = self.here()
+            earlier = [one for _, _, one in loop.get("before", [])[:-1]] or [size]
+            loop["shared"][1].append((self.make(f"add i32 {index}, {rng.randint(1, 9)}"), rng.choice([size, *loop["sizes"].values(), *earlier]), way))
+            out = loop["shared"][0]
         if roll < .75:
             wide, count = self.make(f"sext i32 {index} to i64"), self.make(f"sext i32 {size} to i64")
             self.way(self.make(f"icmp ult i64 {wide}, {count}") if rng.random() < .85 else self.make(f"icmp ugt i64 {count}, {wide}"), fits, out)
@@ -127,9 +145,10 @@ class LoopFunction(rule.RuleFunction):
             self.start(more)
             self.way(self.make(f"icmp sge i32 {index}, {size}"), out, fits)
             wide = None
-        self.start(out)
         ways = None
-        if rng.random() < .3:  # an index from the end
+        if direct:
+            pass
+        elif self.start(out) or rng.random() < (ends or .45):  # an index from the end
             again = self.make(f"add i32 {index}, {size}")
             low = self.make(f"icmp slt i32 {index}, 0")
             picked = self.make(f"select i1 {low}, i32 {again}, i32 {index}")
@@ -139,16 +158,24 @@ class LoopFunction(rule.RuleFunction):
             self.way(self.make(f"icmp sge i32 {picked}, {size}"), self.stop(told), last)
             self.start(last)
             join = self.label()
+            done = act(self.place(kind, array, picked)) if act else None
             self.jump(join)
-            ways = (picked, last, join)
+            ways = (picked, last, join, done)
         elif rng.random() < .3:  # one raise for several checks: each hands it what it tells
             if not loop.get("shared"):
                 loop["shared"] = (self.label(), [])
-            loop["shared"][1].append((size, self.here()))
+            loop["shared"][1].append((size, index, self.here()))
             self.jump(loop["shared"][0])
         else:
             self.jump(self.stop(told))
         self.start(fits)
+        if act:  # each way reads or writes the element itself
+            done = act(self.place(kind, array, index))
+            if ways:
+                self.jump(ways[2])
+                self.start(ways[2])
+                done = self.make(f"phi {kind} [ {done}, label %{fits} ], [ {ways[3]}, label %{ways[1]} ]") if done else None
+            return done, kind
         if ways:
             self.jump(ways[2])
             self.start(ways[2])
@@ -158,6 +185,10 @@ class LoopFunction(rule.RuleFunction):
             wide = self.make(f"sext i32 {index} to i64")
         buffer = self.make(f"load ptr, ptr {self.field(array, 2)}, align 8")
         return self.make(f"getelementptr inbounds {kind}, ptr {buffer}, i64 {wide}"), kind
+
+    def place(self, kind, array, index):
+        wide = self.make(f"sext i32 {index} to i64")
+        return self.make(f"getelementptr inbounds {kind}, ptr {self.make(f'load ptr, ptr {self.field(array, 2)}, align 8')}, i64 {wide}")
 
     def read(self, loop, kind=None):
         at, kind = self.element(loop, kind)
@@ -285,6 +316,21 @@ class LoopFunction(rule.RuleFunction):
                 if rng.random() < .4:
                     at, kind = self.element(loop, kind)
                     self.emit(f"store {kind} {v}, ptr {at}, align {ELEMENTS[kind][1]}")
+            elif roll < .56:  # an element written over with itself and one of the array the loop walks, whose own check says nothing
+                kind, k = measure[1:].rsplit("_", 1)[0], rng.choice([i, i, self.total(rng.choice(["add", "sub"]), i, rng.choice(["1", "4"]), loop["made"])])
+                this = (f"@{kind}_{rng.randrange(MANY)}", k)
+                align = ELEMENTS[kind][1]
+
+                def fetch(at):
+                    return self.make(f"load {kind}, ptr {at}, align {align}")
+
+                def put(at):
+                    self.emit(f"store {kind} {v}, ptr {at}, align {align}")
+
+                old = self.element(loop, kind, this, .8, fetch)[0]
+                v = self.element(loop, kind, (measure, i), .9, fetch)[0]
+                v = self.make(f"{'fadd' if kind in ('double', 'float') else rng.choice(['add', 'xor', 'sub'])} {kind} {old}, {v}")
+                self.element(loop, kind, this, .8, put)
             elif roll < .85:  # one element written with what was made of others
                 kind = rng.choice(kinds)
                 v = self.reckon(loop, kind, self.read(loop, kind)[0])
@@ -361,8 +407,8 @@ class LoopFunction(rule.RuleFunction):
             self.raising(*[self.make(f"sext i32 {v} to i64") for v in rng.sample(made, 1)])
         if loop.get("shared"):
             self.start(loop["shared"][0])
-            v = self.make(f"phi i32 {', '.join(f'[ {v}, label %{way} ]' for v, way in loop['shared'][1])}")
-            self.raising(self.make(f"sext i32 {v} to i64"))
+            told = [self.make(f"phi i32 {', '.join(f'[ {one[k]}, label %{one[2]} ]' for one in loop['shared'][1])}") for k in range(2)]
+            self.raising(self.make(f"sext i32 {self.make(f'mul i32 {told[0]}, {told[1]}')} to i64"))
         self.start(leave)
         self.jump(last)
         self.start(last)

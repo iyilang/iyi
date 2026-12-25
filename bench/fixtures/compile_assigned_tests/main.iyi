@@ -1,0 +1,92 @@
+# A variable a condition assigns after testing it holds what was assigned: `x.nil? && (x = compute)` says nothing more of x being
+# nil. The shipped compiler keeps both, and the branch reads x as neither (a panic) or as the old value's type (another value).
+def compute(n : Int32) : Int32
+  n * 2
+end
+
+def fill(x : Int32?) : Nil
+  if x.nil? && (x = compute(4))
+    puts "filled #{typeof(x)} #{x}"
+  else
+    puts "had #{typeof(x)} #{x.inspect}"
+  end
+end
+
+def tail(x : Bool, k : Int32) : Nil
+  if !x && (k > 1 && (x = 'c'))
+    puts "taken"
+  else
+    x = false
+  end
+  puts typeof(x), x
+end
+
+class A
+  def a : String
+    "a"
+  end
+end
+
+class B < A
+  def b : String
+    "b"
+  end
+end
+
+def swap(v : A, o : A | String) : Nil
+  if v.is_a?(B) && (v = o)
+    puts typeof(v), v.is_a?(String) ? v : v.a
+  end
+end
+
+def other(x : Int32 | String | Nil) : Nil
+  if x.is_a?(Int32) || (x = "new")
+    puts "or #{typeof(x)} #{x}"
+  end
+  unless x.is_a?(Int32) || (x = x.nil? ? nil : 5)
+    puts "unless #{typeof(x)} #{x.inspect}"
+  end
+end
+
+def over_five(n : Int32) : Int32?
+  n > 5 ? n : nil
+end
+
+def neither(x : Int32?) : Nil
+  unless x.nil? || (x = over_five(x))
+    puts "neither #{typeof(x)} #{x.inspect}"
+  end
+end
+
+def kept(x : Array(Int32)?, y : Int32?) : Nil
+  if x && x.any? { |i| y = i; i > 1 }
+    puts "kept #{typeof(x)} #{x.size} #{typeof(y)} #{y.inspect}"
+  end
+  if y && [1, 2].any? { |i| y = nil if i == 1; i > 1 }
+    puts "gone #{typeof(y)} #{y.inspect}"
+  end
+end
+
+def itself(x : Int32 | String | Bool) : Nil
+  if x = x.is_a?(Int32)
+    puts "self #{typeof(x)} #{x}"
+  else
+    puts "not #{typeof(x)} #{x}"
+  end
+end
+
+fill(3)
+fill(nil.as(Int32?))
+tail(false, 2)
+tail(true, 2)
+swap(B.new, "s")
+swap(B.new, A.new)
+other(1)
+other("s")
+other(nil)
+neither(4)
+neither(6)
+kept([1, 2], nil)
+kept([1, 2], 3)
+itself(4)
+itself("s")

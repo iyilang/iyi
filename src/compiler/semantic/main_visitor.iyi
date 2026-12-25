@@ -1056,7 +1056,11 @@ pub class RebindFrame
   end
 
   def rebound?(name : String) : Bool
-    return true if @all
+    @all || assigned?(name)
+  end
+
+  # Whether *name* itself was bound anew, not every variable by a loop or a call with a block.
+  def assigned?(name : String) : Bool
     return false if (@names_bits & LocalTable.name_bit(name)) == 0_u64
     (names = @names) ? names.includes?(name) : false
   end
@@ -1159,12 +1163,9 @@ pub class TypeFilters
     return truthy(name) if filters.nil?
     spec = TypeFilterSpec.new("truthy")
     nf = filters.as(TypeFilters).dup
-    if pf = and_spec(nf.pos[name]?, spec)
-      nf.pos[name] = pf
-    end
-    if negf = and_spec(nf.neg[name]?, TypeFilter.negate(spec))
-      nf.neg[name] = negf
-    end
+    # What the value says of *name* it says of what the variable held before (`x = x.is_a?(A)`).
+    nf.pos[name] = spec
+    nf.neg[name] = TypeFilter.negate(spec)
     nf
   end
 
@@ -1729,6 +1730,26 @@ pub class MainVisitor < TypeNodeHost
     end
     @rebind_frames << frame
     frame
+  end
+
+  # What the left side of a `&&` (of a `||`: *negative*) says of its variables where the right side ran too, without those
+  # the right side assigned: it tested the value they held before (`x.nil? && (x = compute)`). Hosted keeps it, and the
+  # branch reads the new value as the old one's type, or as none.
+  def unassigned_filters(filters : TypeFilters?, right : ASTNode, frame : RebindFrame, negative : Bool) : TypeFilters?
+    return filters if filters.nil?
+    sides = filters.as(TypeFilters)
+    tested = negative ? sides.neg : sides.pos
+    gone = [] of String
+    tested.each_key { |name| gone << name if frame.assigned?(name) || (frame.all && assigns_local?(right, name)) }
+    return filters if gone.empty?
+    kept = tested.reject { |name, _| gone.includes?(name) }
+    negative ? TypeFilters.new(sides.pos, kept) : TypeFilters.new(kept, sides.neg)
+  end
+
+  def assigns_local?(node : ASTNode, name : String) : Bool
+    scan = AssignedLocalScan.new(name)
+    node.accept(scan)
+    scan.found
   end
 
   def needs_type_filters? : Bool
@@ -7345,7 +7366,7 @@ pub class MainVisitor < TypeNodeHost
     @type_filters = nil
     if needs_type_filters?
       if node.from_and
-        and_filters = TypeFilters.and_filters(cond_type_filters, then_type_filters)
+        and_filters = TypeFilters.and_filters(unassigned_filters(cond_type_filters, node.then, then_frame, false), then_type_filters)
         then_names.each do |name|
           next if cond_vars.has_key?(name)
           and_filters = TypeFilters.and_filters(and_filters, TypeFilters.truthy(name))
@@ -7357,7 +7378,7 @@ pub class MainVisitor < TypeNodeHost
         end
         @type_filters = and_filters
       elsif node.from_or
-        @type_filters = TypeFilters.or_filters(cond_type_filters, else_type_filters)
+        @type_filters = TypeFilters.or_filters(unassigned_filters(cond_type_filters, node.else, else_frame, true), else_type_filters)
       end
     end
 

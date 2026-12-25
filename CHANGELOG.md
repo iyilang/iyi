@@ -3042,6 +3042,10 @@
   handler's body". A call whose raising is not known is now made as one
   that may raise. `std_process_exercise`, `std_signal_exercise` and
   `std_tuple_exercise` build for Windows.
+- **The self-hosted compiler reads a variable a condition assigned as what
+  was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
+  `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler
+  still does.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

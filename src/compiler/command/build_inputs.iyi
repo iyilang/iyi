@@ -671,21 +671,22 @@ pub class BuildInputs
     text.to_s
   end
 
-  # The outputs a cache keeps a record of: the last built. A record is 10 KB and has a lock beside it, and nothing else
+  # The outputs a cache keeps a record of, and the programs it keeps the check of: the last. A record is 10 KB and has a lock beside it, and nothing else
   # removes one whose output is never built again (`-o` of a name that is new each time).
   KEPT = 256
 
   # Removes the files of every output but the KEPT built last from the cache at *root*. An output that has lost its
   # record is compiled at its next build; a lock another build holds or waits for goes only when 256 outputs were built
   # since that build began.
-  def self.rotate(root : String) : Nil
+  # *kind* is RECORD or CHECKED.
+  def self.rotate(root : String, kind : String) : Nil
     newest = Hash(String, Int64).new
-    files = Dir.children(root).select { |name| name.starts_with?(RECORD) && name.bytesize >= RECORD.bytesize + 64 }
+    files = Dir.children(root).select { |name| name.starts_with?(kind) && name.bytesize >= kind.bytesize + 64 }
     return if files.size <= KEPT
     files.each do |name|
       info = File.info?(File.join(root, name))
       time = info ? info.modification_time : 0_i64
-      record = name[0, RECORD.bytesize + 64]
+      record = name[0, kind.bytesize + 64]
       known = newest[record]?
       newest[record] = time if known.nil? || time > known
     end
@@ -693,7 +694,7 @@ pub class BuildInputs
     old = Set(String).new
     newest.to_a.sorted_by { |entry| entry[1] }.first(newest.size - KEPT).each { |entry| old.add(entry[0]) }
     files.each do |name|
-      next unless old.includes?(name[0, RECORD.bytesize + 64])
+      next unless old.includes?(name[0, kind.bytesize + 64])
       __iyi_unlink((File.join(root, name) + "\u0000").to_unsafe)
     end
   end
@@ -725,7 +726,7 @@ pub class BuildInputs
         closed = io.close?
         File.rename_new?(temp, @record) if written.nil? && closed.nil?
         __iyi_unlink((temp + "\u0000").to_unsafe)
-        BuildInputs.rotate(File.dirname(@record))
+        BuildInputs.rotate(File.dirname(@record), @verdict ? CHECKED : RECORD)
         return nil
       end
       failed = opened.as(Std::File::IOError)

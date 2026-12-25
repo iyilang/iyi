@@ -315,6 +315,16 @@ if old or record(299) not in names or 'up-to-date-' not in names:
 if b' is up to date' not in build('rotated') or b' is up to date' not in build('program'):
     raise SystemExit('FAIL: the rotation dropped the record of a build that had just been made')
 print('PASS: records rotate')
+# So does a cache with the programs that passed `iyi check`.
+for i in range(300):
+    name = 'checked-' + hashlib.sha256(b'%d' % i).hexdigest()
+    (cache / name).write_bytes(b'')
+    os.utime(cache / name, (1000 + i, 1000 + i))
+kept = len(list(cache.glob('up-to-date-*')))
+subprocess.run([sys.argv[1], 'check', '--prelude=empty', '-D', 'rotated', 'main.iyi'], check=True)
+if len(list(cache.glob('checked-*'))) != 256 or len(list(cache.glob('up-to-date-*'))) != kept:
+    raise SystemExit('FAIL: the cache keeps %d checks, not 256' % len(list(cache.glob('checked-*'))))
+print('PASS: checks rotate')
 PY
 python3 - "$STAGE1" "$EXE" <<'PY'
 import statistics, subprocess, sys, time

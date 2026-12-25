@@ -1,0 +1,224 @@
+# A block is typed once for all the `yield`s that run it: each of them reads every type the block answers one with.
+def pair(&)
+  a = yield 1
+  b = yield "s"
+  {a, b}
+end
+
+def told(x : T) : String forall T
+  "#{T} #{x}"
+end
+
+def each_told(&) : Nil
+  puts told(yield 1), told(yield nil), told([yield 2.5])
+end
+
+def chain(&)
+  a = yield 1
+  b = yield a
+  c = yield b
+  puts typeof(a), typeof(c)
+  c
+end
+
+def early(&)
+  a = yield 1
+  return a if a.is_a?(Int32)
+  defer puts("left with #{typeof(a)}")
+  yield "s"
+end
+
+def outer(&)
+  pair { |x| yield x }
+end
+
+class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def each(&) : Nil
+    yield @v
+  end
+
+  def both(other : Box(U), &) forall U
+    kept = [yield @v]
+    other.each { |v| kept << yield v }
+    kept
+  end
+end
+
+def walk(n : Int32, &)
+  a = yield n
+  b = n > 0 ? walk(n - 1) { |x| yield x.to_s } : nil
+  puts typeof(a)
+  a || b
+end
+
+puts pair { |x| x }, typeof(pair { |x| x }), typeof(pair { |x| x.is_a?(Int32) ? x + 1 : nil })
+each_told { |x| x }
+puts chain { |x| x.is_a?(Int32) ? "a" : x.is_a?(String) ? 'c' : 1.5 }
+puts early { |x| x }, early { |x| x.is_a?(Int32) ? 'c' : x }
+puts outer { |x| {x} }
+puts Box.new(1).both(Box.new("t")) { |x| x }
+
+seen = nil
+r = pair { |x| was = seen; seen = x; was }
+puts typeof(r), r, typeof(seen)
+
+# What the block leaves behind is made of the same types, whichever yield it was first typed at.
+def spread(&) : Nil
+  yield 1
+  yield "s"
+end
+
+def left(k : Int32)
+  last = nil
+  spread do |x|
+    break [x] if k == 0
+    return {x} if k == 1
+    last = [x]
+  end
+  last
+end
+
+def steps(&) : Nil
+  given = nil
+  3.times do |i|
+    yield given
+    given = i
+  end
+end
+
+def first(k : Int32)
+  steps { |x| return [x] if x == k }
+  "none"
+end
+
+def turned(k : Int32)
+  given = nil
+  i = 0
+  while i < 3
+    return [given] if i == k
+    given = i
+    i += 1
+  end
+  0
+end
+
+puts typeof(left(0)), left(0), left(1), left(2)
+puts typeof(first(1)), first(1), first(7)
+puts typeof(turned(0)), turned(0), turned(2)
+
+# Defs that hand their block on to each other, each of them typed once more for what the next one's yields give: what is known of a
+# block already is not found again at every step.
+def one(x, &)
+  a = yield x
+  b = yield "s"
+  a || b
+end
+
+def two(x, &)
+  a = one(x) { |v| yield v }
+  b = one('c') { |v| yield v }
+  a || b
+end
+
+def three(x, &)
+  a = two(x) { |v| yield v }
+  b = two(2.5) { |v| yield v }
+  a || b
+end
+
+def four(x, &)
+  a = three(x) { |v| yield v }
+  b = three(nil) { |v| yield v }
+  a || b
+end
+
+def five(x, &)
+  a = four(x) { |v| yield v }
+  b = four([x]) { |v| yield v }
+  a || b
+end
+
+r = five(1) { |x| x }
+puts typeof(r), r
+r = five(1) { |x| x.is_a?(Int32) ? nil : x }
+puts typeof(r), r
+
+# What a yield gives before a later write of its local widens it is no type of the block's parameter: hosted types the yield
+# once, with the widened local.
+def declared_later(&)
+  c : Int32 | String = 1
+  a = yield [c]
+  puts typeof(a)
+  c = "s"
+end
+
+def widened_in_loop(&)
+  c = 1
+  i = 0
+  while i < 2
+    a = yield [c]
+    puts typeof(a)
+    c = a.size > 0 ? "s" : 2
+    i += 1
+  end
+end
+
+def widened_in_block(&)
+  c = 1
+  2.times do
+    a = yield [c]
+    puts typeof(a)
+    c = "s"
+  end
+end
+
+def two_yields(&)
+  c : Int32 | String = 1
+  a = yield [c]
+  puts typeof(a)
+  c = "s"
+  b = yield 5
+  puts typeof(b)
+end
+
+declared_later { |b| puts typeof(b); b }
+widened_in_loop { |b| puts typeof(b); b }
+widened_in_block { |b| puts typeof(b); b }
+two_yields { |b| puts typeof(b); b }
+
+def once(&)
+  yield 1
+end
+
+# The yield in the inner block gives the outer one's parameter its Int32 in each typing of the list.
+def through_a_block(&)
+  c : Int32 | String = 1
+  puts typeof(yield "s")
+  puts typeof(once { |z| yield z })
+  c = "s"
+end
+
+def chained(&)
+  given = nil
+  i = 0
+  while i < 2
+    once { |z| yield [given] }
+    given = i
+    i += 1
+  end
+end
+
+def kept_of
+  last = nil
+  chained { |x| last = {x} }
+  puts typeof(last)
+  last
+end
+
+through_a_block { |b| b }
+puts kept_of

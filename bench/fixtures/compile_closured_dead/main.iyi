@@ -56,8 +56,26 @@ def once(pr) : Nil
   puts typeof(pr), size.call
 end
 
+# The block's value has no type where no value reaches it, so a `_` output is given none.
+def hold_any(&block : -> _)
+  block.call
+end
+
+def unreached(k : Int32) : Nil
+  held = 1
+  while k > 0
+    k -= 1
+    held = "a"
+  end
+  if (held = [k]).is_a?(Char)
+    hold_any { held }
+  end
+  puts k
+end
+
 taken(3)
 taken("a")
+unreached(2)
 before(3)
 once(3)
 kept(3)

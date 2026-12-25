@@ -3243,6 +3243,58 @@
   beside a variable `a` wrote the row's value into that variable, or was
   refused when the types differed; the block has an `a` of its own.
 
+- **A def in the self-hosted compiler may yield values of different types
+  to one block and use what each yield answers.** `a = yield 1; b = yield
+  "s"` with `{ |x| x }` was refused with "union into a non-mixed target",
+  `show(yield 1)` ran the overload of the first value alone, and what such
+  a block assigned, returned or broke with was typed once for each yield
+  (`Array(Int32) | Array(Int32 | String)`). A `return [x]` in a loop that
+  widens `x` had the same extra types. So had a block's parameter where the
+  yielded value widens in a loop or by a later line.
+
+- **A def with `*rest : V` called by name in the self-hosted compiler.**
+  `def go(a = 1, *rest : V) forall V` was no match for `go(a: 3)`: the
+  superclass's `go` ran instead, or the call was refused.
+
+- **A `rescue` or `ensure` in an untyped def nothing calls is no error in the
+  self-hosted compiler**, as in the shipped one, and one written after an
+  expression is told at its keyword. A class may declare an instance
+  variable again with another type.
+
+- **What the self-hosted compiler says of a wrong program.** An error in a
+  block that also closes over a variable it assigns (`group do |g| ... n +=
+  1 ... end`) was told as `undefined constant U` at the def the block is
+  given to; `@b : Int32 = @a + 1` and `puts @a` in a class's body ended in
+  `BUG: instance variable @a is read with no self`; and type arguments given
+  to a type that takes none (`@rows : Array(Row(Int32))`), or a class that
+  writes its parent's type parameter (`class Pair(T) < Cell(E | T)`), were
+  taken. `pair(a: 1, b: wide)` of an `a : T, b : T` was refused as not
+  ported, and a block's written output (`-> Int32?`) was told as its type. A
+  `super` or `previous_def` nothing takes, and a call with a splat, marked
+  another place or named another reason. All are told as the shipped compiler
+  tells them.
+
+- **An `if` branch that ends in `while true`, or inside a value
+  (`{1, return}`), in the self-hosted compiler.** What the branch gave a
+  variable was left out of its type after the `if`: `typeof(x)` said `Int32` where the shipped compiler says
+  `Int32 | String`.
+
+- **A tuple read by a range in the self-hosted compiler.** `"#{t[1..]}"`,
+  `[t[1..]]` and a `when` branch with `t[1..]` were refused as an index of
+  the wrong type, and a constant range (`R = 0..1`, `t[R]`) built a program
+  that crashed.
+
+- **Proc literals in the self-hosted compiler.** A parameter with the name of
+  a local declared with a type (`x : Int32? = 1; ->(x : String) { x = "b" +
+  x }`) was held to that type, and a `typeof` in a literal's types was
+  refused. `->(n : Number) { n }` was taken and is refused, as in the shipped
+  one.
+
+- **Numbers beside a type parameter in the self-hosted compiler.**
+  `Pair.new(1, 2_i64)` of a `class Pair(T)` with two `T`s was refused, and
+  so was a number next to an array of a union, `f(1, [n])` for `x : T, y :
+  Array(T)`.
+
 - **The self-hosted compiler takes a tuple apart for a block kept as a
   proc.** `Iterator.of(pairs).map { |k, v| ... }` and any block given to a
   `&block : {A, B} -> C` parameter were refused with "read before assignment

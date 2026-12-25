@@ -34,7 +34,7 @@ module compiler/lower/primitives
 # the receiver first, then each argument, each requested as a value.
 
 import compiler/foundation/errors::{raise}
-import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, NumberLiteral, Path, Primitive, RangeLiteral, SymbolLiteral, Var}
+import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, NumberLiteral, Path, Primitive, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{IntPredicate, RealPredicate, Attribute, Inst, Op, CallAux, CallConv, Ordering, Block}
 import compiler/types/unification::{TypeUnification}
@@ -612,7 +612,7 @@ pub def lower_tuple_indexer(low : Lowerer, node : Call, target : Def) : Nil
   end
   raise "BUG: tuple indexer receiver left no value" if value.nil?
   range_type : Type? = nil
-  if node.args.size == 1 && node.args[0].is_a?(RangeLiteral)
+  if primitive.tuple_range
     range_type = low.analysed.type_of?(node)
     raise "BUG: tuple range has no result type" if range_type.nil?
   end
@@ -620,7 +620,7 @@ pub def lower_tuple_indexer(low : Lowerer, node : Call, target : Def) : Nil
 end
 
 # The member of the tuple or named tuple *value* (of type *typ*, its address or itself) the *primitive* names, or the tuple
-# *range_type* of those a literal range names.
+# *range_type* of those a range names, written at the index or in a constant.
 def tuple_member(low : Lowerer, typ : Type, value : Value, primitive : Primitive, range_type : Type?) : Value
   elements = [] of Type
   if typ.is_a?(TupleInstanceType)
@@ -669,8 +669,8 @@ pub def lower_dispatched_tuple_indexer(low : Lowerer, node : Call, target : Def,
     low.last = type_id_value(low, arm_type)
     return
   end
-  ranged = node.args.size == 1 && node.args[0].is_a?(RangeLiteral)
-  low.last = tuple_member(low, typ, self_value, target.body.as(Primitive), ranged ? arm_type : nil)
+  primitive = target.body.as(Primitive)
+  low.last = tuple_member(low, typ, self_value, primitive, primitive.tuple_range ? arm_type : nil)
 end
 
 # Hosted codegen_primitive_fence (primitives.cr 1516-1530): the ordering and the singlethread flag are literals, the

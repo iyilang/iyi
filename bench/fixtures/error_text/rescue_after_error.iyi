@@ -1,0 +1,9 @@
+# The first error is the one of the code that runs first, a handler or not.
+def later
+  1
+rescue
+  2
+end
+
+puts missing_name
+puts later

@@ -1,0 +1,7 @@
+def scale(by : Int64, from : Float64)
+end
+
+def scale(by : Nil, from : Nil)
+end
+
+scale(nil, 1)

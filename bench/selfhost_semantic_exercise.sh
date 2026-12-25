@@ -1167,8 +1167,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The failure names the base type's metaclass, as hosted's virtual lookup reports it (scopemacro_virtual_metaclass_args_in_def:
 # "User.own"); the mutant looks for an instance method.
 prove_mutation "a virtual metaclass's uncovered call names the virtual instance type" "$SEM_MAIN" \
-  $'\n      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)' \
-  $'\n      refuse_uncovered(node, receiver, node.name, node.args)' \
+  $'\n      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args, base_matches.matches)' \
+  $'\n      refuse_uncovered(node, receiver, node.name, node.args, base_matches.matches)' \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2246,8 +2246,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Hosted checks a value written to a declared instance variable before binding it, and names the value's type alone
 # (sem_err_local_declared_ivar).
 prove_mutation "an instance variable's refusal names the declared type joined to the value's" "$SEM_MAIN" \
-  "must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
-  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  "must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}\")"$'\n'"          end"$'\n'"          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)" \
+  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)" \
   -- check_err_text_diverge sem_err_local_declared_ivar.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

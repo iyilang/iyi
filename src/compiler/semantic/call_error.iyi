@@ -1,5 +1,6 @@
 module compiler/semantic/call_error
 
+import std/levenshtein
 import compiler/syntax/ast::{ASTNode, Def, Path, Splat}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
 import compiler/types/rendering::{TypeRenderer}
@@ -384,7 +385,10 @@ pub class CallError
     end
     quoted = common.map { |name| "'#{name}'" }
     if kind == 2
-      return quoted.size == 1 ? "no parameter named #{quoted[0]}" : "no parameters named #{quoted.join(", ")}"
+      return "no parameters named #{quoted.join(", ")}" if quoted.size > 1
+      # Hosted compares the name with the parameters that have a default value, when one def alone was tried.
+      near = defs.size == 1 ? Levenshtein.find(common[0], defs[0].args.select { |arg| !arg.default_value.nil? }.map { |arg| arg.external_name }) : nil
+      return "no parameter named #{quoted[0]}#{near ? "\nDid you mean '#{near}'?" : ""}"
     end
     quoted.size == 1 ? "argument for parameter #{quoted[0]} already specified" : "arguments for parameters #{quoted.join(", ")} already specified"
   end

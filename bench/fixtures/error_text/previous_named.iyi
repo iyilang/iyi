@@ -1,0 +1,11 @@
+class Shape
+  def grow(by : Int64)
+    by
+  end
+
+  def grow(by : Int64)
+    previous_def(times: 1)
+  end
+end
+
+puts Shape.new.grow(1_i64)

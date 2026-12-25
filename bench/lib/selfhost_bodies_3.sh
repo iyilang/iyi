@@ -924,7 +924,7 @@ body_prove prove_mutation "previous_def in a default-argument expansion asks the
   '      enclosing = current.origin || current' \
   '      enclosing = current' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def matches the previous def with its named arguments and free variables" "$MAIN_VISITOR" \
-  '    match = signature_match(node, scope, previous)' \
+  "$(printf '%s\n' '    match = signature_match(node, scope, previous)' '    match = signature_match(node, scope, previous, true) if match.nil?')" \
   '    match = nil' -- typecheck_at_expected "$TYPECHECK_ALLOWED" || status=1
 body_prove prove_mutation "previous_def in a def that redefined nothing is refused" "$MAIN_VISITOR" \
   '    previous = enclosing.previous' \

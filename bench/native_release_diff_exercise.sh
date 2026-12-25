@@ -558,7 +558,7 @@ mutation 'isel: a 128-bit shift by over 64 is one short' "$ISEL" \
   '      return [const_gpr(0_i64), by == 64_i64 ? a[0] : tied_imm(XOp::ShlImm, a[0], by - 64_i64)] if by >= 64_i64 # wide-shift-word' \
   '      return [const_gpr(0_i64), by == 64_i64 ? a[0] : tied_imm(XOp::ShlImm, a[0], by - 63_i64)] if by >= 64_i64 # wide-shift-word' release word_forms
 mutation 'peephole: a compare is dropped where two ways meet' "$PEEP" \
-  '      from[s] = from[s] == -1 || from[s] == b ? b : -2 if s >= 0 && s < n' \
+  '      from[s] = from[s] == -1 ? b : -2 if s >= 0 && s < n' \
   '      from[s] = b if s >= 0 && s < n' release word_forms
 mutation 'idiom: a choice by bits is made with the wrong word' src/compiler/ir/opt/idiom.iyi \
   '      return {mask, set.args[1 - s], clear.args[1 - c]} if set.args[s] == mask # choose-same-mask' \

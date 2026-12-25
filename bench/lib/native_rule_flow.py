@@ -1127,8 +1127,9 @@ class RuleFunction(code.Function):
                 self.assign()
             self.jump(join)
         self.start(join)
-        if rng.random() < .25:
-            self.emit(f"store i{n} {self.integer(n, 0)}, ptr {rng.choice([place, other])}, align 8")
+        if rng.random() < .35:  # behind the ways, at a place that may be the field
+            some = self.make(f"getelementptr inbounds {block}, ptr %m, i64 0, i64 {self.make(f'and i64 {self.integer(64, 1)}, 3')}")
+            self.emit(f"store i{n} {self.integer(n, 0)}, ptr {rng.choice([place, other, some, some, some])}, align 8")
         if rng.random() < .15:
             place = self.make(f"getelementptr inbounds {block}, ptr %m, i64 0, i64 {k}")
         self.keep(f"i{n}", self.make(f"load i{n}, ptr {place}, align 8"))

@@ -43,3 +43,9 @@ puts typeof(d), d
 e = (yes && v.is_a?(String)) ? {v => 1} : 3_i64
 puts typeof(e), e
 puts({1 => v}.size) if yes && v.is_a?(String)
+
+# The value a splat target takes is checked where the program goes only.
+if v.is_a?(String)
+  first, *rest = {1, 2, 3}
+  puts first, rest
+end

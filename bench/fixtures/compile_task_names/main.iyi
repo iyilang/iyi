@@ -1,5 +1,5 @@
 # What a task's block may name without reading it: the types of a proc type, of a size, an alignment or an offset, and
-# the receiver a `responds_to?` asks. The task still runs in a unit of its own.
+# the receiver a `responds_to?` asks, a macro's argument in a branch nothing enters. The task still runs in a unit of its own.
 class Kv
   property v : Int32
 
@@ -9,6 +9,10 @@ end
 
 def pick(x : Int32) : Int32 | Kv
   x > 0 ? x : Kv.new(x)
+end
+
+macro double(x)
+  {{ x }} * 2
 end
 
 group do |g|
@@ -31,6 +35,10 @@ group do |g|
       else
         puts "a number"
       end
+    end
+    # A branch the test leaves out keeps a macro's call as the call it is.
+    if k.is_a?(Int32)
+      puts double(k)
     end
     pair = {1, 2}
     puts({*pair, 3})

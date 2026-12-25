@@ -37,6 +37,18 @@ def kept(pr) : Nil
   puts typeof(pr)
 end
 
+def alike(pr) : Nil
+  list = [3, nil]
+  if list.is_a?(Nil)
+    shown = -> { list.class.to_s }
+    pr = list
+    puts shown.call
+  else
+    list = [4, nil]
+  end
+  puts typeof(pr)
+end
+
 def once(pr) : Nil
   list = [3, nil]
   size = -> { typeof(list) }
@@ -49,3 +61,4 @@ taken("a")
 before(3)
 once(3)
 kept(3)
+alike(3)

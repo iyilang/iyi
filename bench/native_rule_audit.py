@@ -28,9 +28,9 @@ NAME = re.compile(r"# ([a-z0-9]+(?:-[a-z0-9]+)+)\s*$")
 DEFAULT_TIER = "cfg-simplify,mem2reg,simplify,dce,cfg-simplify"
 # The checks in the order they are tried: the cheap ones and those that see most come first.
 GRAPHS = ("release", "thread", "ifconv", "cfg-simplify,simplify,cse,licm,prove")
-FUNCTIONS = [("loop", 40001, 40401, "release"), ("rule", 40001, 40201, "release"), ("rule", 40201, 41201, "release"), ("rule", 41201, 44201, "release"),
+FUNCTIONS = [("loop", 40001, 40401, "release"), ("rule", 40001, 40201, "release"), ("loop", 40401, 43001, "release"), ("rule", 40201, 41201, "release"), ("rule", 41201, 44201, "release"),
              ("heap", 140001, 140801, "release"), ("code", 140001, 140801, "release")]
-BACK_END = [("rule", 40001, 40201, "release"), ("rule", 40001, 40201, DEFAULT_TIER), ("rule", 40201, 41201, DEFAULT_TIER), ("rule", 40201, 41201, "")] + FUNCTIONS[1:]
+BACK_END = [("rule", 40001, 40201, "release"), ("rule", 40001, 40201, DEFAULT_TIER), ("rule", 40201, 41201, DEFAULT_TIER), ("rule", 40201, 41201, "")] + FUNCTIONS
 
 # In the rule's line, or in the whole file when it is there once: what is replaced and by what.
 MUTANTS = {

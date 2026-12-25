@@ -2463,6 +2463,11 @@ pub class IyiSocket
       fun RegCloseKey(key : Void*) : Int32
     end
 
+    lib LibSystemTime
+      # 100 ns since 1601, the wall clock a lease's end is held to.
+      fun GetSystemTimeAsFileTime(time : Int64*) : Void
+    end
+
     # The length of an address in the type Winsock's calls want, which is a
     # plain `int`. See the darwin branch's note for why each branch spells
     # its own rather than converting one.
@@ -3026,12 +3031,13 @@ pub class IyiSocket
     end
 
     # HKEY_LOCAL_MACHINE is the LONG 0x80000002 widened to a pointer, so it
-    # is sign-extended; KEY_READ; and the three string types a value the
-    # resolver reads may have.
+    # is sign-extended; KEY_READ; the three string types a value the
+    # resolver reads may have, and the type of a lease's end.
     HKEY_LOCAL_MACHINE = 0xFFFFFFFF80000002_u64
     KEY_READ           =            0x20019_u32
     REG_SZ             =                  1_u32
     REG_EXPAND_SZ      =                  2_u32
+    REG_DWORD          =                  4_u32
     REG_MULTI_SZ       =                  7_u32
 
     TCPIP_PARAMETERS  = "SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters"
@@ -3042,21 +3048,27 @@ pub class IyiSocket
     # - name servers: the TCP/IP service's own `NameServer` (a policy's),
     #   then each IPv4 interface that has an address - `NameServer` when
     #   it was set by hand, else `DhcpNameServer` - then each IPv6
-    #   interface's `NameServer`, without repeats, at most
+    #   interface's `NameServer`, then the `DhcpNameServer` of the leases
+    #   that have run out, without repeats, at most
     #   `ResolvConf::MAX_NAMESERVERS`;
     # - search list: `SearchList`, else the primary DNS suffix (`Domain`,
     #   else `DhcpDomain`).
     #
-    # What it cannot see: which interface is up (a stale DHCP lease on an
-    # unplugged adapter still has an address in the registry), the order
-    # of the interfaces' metrics (they are read in the registry's order),
+    # An adapter that is gone keeps its last lease in the registry, address,
+    # servers and all, and three such servers were the whole list on a
+    # machine whose own two answered (#384): hence the leases that have run
+    # out come last. *root* is the key the paths are read under.
+    #
+    # What it cannot see: which interface is up (an unplugged adapter whose
+    # lease still runs is read as one that is), the order of the
+    # interfaces' metrics (they are read in the registry's order),
     # IPv6 servers learned from router advertisements or DHCPv6 (stored as
     # binary, not read), and per-connection suffixes. Those need
     # iphlpapi; see the `lib` above for why it is not linked.
-    @[Effect(:network)]; def self.__sys_dns_config : ResolvConf
+    @[Effect(:network)]; def self.__sys_dns_config(root : Void* = Pointer(Void).new(HKEY_LOCAL_MACHINE)) : ResolvConf
       servers = [] of String
+      lapsed = [] of String
       search = [] of String
-      root = Pointer(Void).new(HKEY_LOCAL_MACHINE)
       if (params = __sys_reg_open(root, TCPIP_PARAMETERS)).is_a?(Pointer(Void))
         __sys_add_words(servers, __sys_reg_text(params, "NameServer"))
         __sys_add_words(search, __sys_reg_text(params, "SearchList"))
@@ -3067,13 +3079,14 @@ pub class IyiSocket
         end
         LibAdvapi32.RegCloseKey(params)
       end
-      __sys_interface_servers(root, "#{TCPIP_PARAMETERS}\\Interfaces", servers, true)
-      __sys_interface_servers(root, "#{TCPIP6_PARAMETERS}\\Interfaces", servers, false)
+      __sys_interface_servers(root, "#{TCPIP_PARAMETERS}\\Interfaces", servers, lapsed)
+      __sys_interface_servers(root, "#{TCPIP6_PARAMETERS}\\Interfaces", servers, nil)
+      lapsed.each { |server| servers << server unless servers.includes?(server) }
       servers = servers[0, ResolvConf::MAX_NAMESERVERS] if servers.size > ResolvConf::MAX_NAMESERVERS
       ResolvConf.new(servers, search)
     end
 
-    @[Effect(:network)]; private def self.__sys_interface_servers(root : Void*, path : String, servers : Array(String), dhcp : ::Bool) : Nil
+    @[Effect(:network)]; private def self.__sys_interface_servers(root : Void*, path : String, servers : Array(String), lapsed : Array(String)?) : Nil
       interfaces = __sys_reg_open(root, path)
       return unless interfaces.is_a?(Pointer(Void))
       name = Pointer(UInt16).malloc(256_u64)
@@ -3091,8 +3104,8 @@ pub class IyiSocket
         set = __sys_reg_text(key, "NameServer")
         if !set.strip.empty?
           __sys_add_words(servers, set)
-        elsif dhcp && __sys_has_address?(key)
-          __sys_add_words(servers, __sys_reg_text(key, "DhcpNameServer"))
+        elsif lapsed && __sys_has_address?(key)
+          __sys_add_words(__sys_lease_over?(key) ? lapsed : servers, __sys_reg_text(key, "DhcpNameServer"))
         end
         LibAdvapi32.RegCloseKey(key)
       end
@@ -3106,6 +3119,21 @@ pub class IyiSocket
       return true unless leased.empty? || leased == "0.0.0.0"
       fixed = __sys_reg_text(key, "IPAddress").strip
       !fixed.empty? && !fixed.starts_with?("0.0.0.0")
+    end
+
+    # Whether the interface's DHCP lease has run out. `LeaseTerminatesTime`
+    # is in Unix seconds, 0xFFFFFFFF for a lease without an end; an
+    # interface without the value is taken for one whose lease runs.
+    private def self.__sys_lease_over?(key : Void*) : ::Bool
+      wide = __iyi_win_env_wide("LeaseTerminatesTime".to_unsafe, 19)
+      type = 0_u32
+      ends = 0_u32
+      size = 4_u32
+      return false if LibAdvapi32.RegQueryValueExW(key, wide, Pointer(Void).new(0_u64), pointerof(type), pointerof(ends).as(Pointer(UInt8)), pointerof(size)) != 0
+      return false unless type == REG_DWORD && ends != 0xFFFFFFFF_u32
+      now = 0_i64
+      LibSystemTime.GetSystemTimeAsFileTime(pointerof(now))
+      ends.to_i64 * 10000000_i64 + 116444736000000000_i64 < now
     end
 
     # The words of a registry list - Windows separates them with spaces
@@ -3379,10 +3407,11 @@ end
 # datagram that does not carry the ID and the question is ignored and the
 # wait goes on; one from any other address never arrives, because the
 # socket is connected to the server. An answer with TC set is asked again
-# over TCP. SERVFAIL, REFUSED and a server that does not answer move on to
-# the next server; NXDOMAIN is the answer. An answer that cannot be read
-# is ignored like a forgery, and is the failure reported if nothing
-# better arrives before the timeout.
+# over TCP, and so is a server silent over UDP, once a lookup: a network may
+# drop the datagrams and pass the stream. SERVFAIL, REFUSED and a server
+# that answers neither move on to the next; NXDOMAIN is the answer. An
+# answer that cannot be read is ignored like a forgery, and is the failure
+# reported if nothing better arrives before the timeout.
 #
 # Encrypted:
 # `encrypted(upstreams)` is the same resolver - hosts file, search list,
@@ -3855,7 +3884,7 @@ pub class Resolver
       while index < @servers.size
         server = @servers[index]
         index = index + 1
-        got = ask(server, name, type)
+        got = ask(server, name, type, attempt == 0)
         return got if got.is_a?(Cancelled)
         if got.is_a?(DnsError)
           failure = got
@@ -3993,12 +4022,13 @@ pub class Resolver
     end
   end
 
-  # One query to one server over UDP, and the wait for its answer. The
+  # One query to one server over UDP, and the wait for its answer; over
+  # TCP when that says so, or when nothing came and *stream_too*. The
   # socket is closed here on every way out, rather than by a `defer`: a
   # deferred close captured the descriptor in a closure the wasm32 code
   # generator could not lay out ("GEP into unsized type", measured), and
   # the one place to close is as plain.
-  private def ask(server : NameServer, name : String, type : Int32) : DnsMessage | DnsError | Cancelled
+  private def ask(server : NameServer, name : String, type : Int32, stream_too : ::Bool) : DnsMessage | DnsError | Cancelled
     id = (Random::Secure.next_u & 0xFFFF_u32).to_u16
     query = DnsMessage.query(id, name, type)
     fd = IyiSocket.__sys_dgram_socket(server.family)
@@ -4006,6 +4036,10 @@ pub class Resolver
     answer = ask_on(fd, server, query, id, name, type)
     IyiSocket.__sys_close(fd)
     return ask_tcp(server, query, id, name, type) if answer.is_a?(DnsMessage) && answer.truncated?
+    if stream_too && answer.is_a?(DnsError) && answer.timed_out?
+      streamed = ask_tcp(server, query, id, name, type)
+      return streamed unless streamed.is_a?(DnsError)
+    end
     answer
   end
 
@@ -4043,8 +4077,9 @@ pub class Resolver
   end
 
   # The same query over TCP, to the same server and port, for an answer
-  # too large for a datagram: two bytes of length before the message,
-  # each way (RFC 1035 4.2.2), every wait bounded by `timeout_ms`.
+  # too large for a datagram or one that never came: two bytes of length
+  # before the message, each way (RFC 1035 4.2.2), every wait bounded by
+  # `timeout_ms`.
   private def ask_tcp(server : NameServer, query : Bytes, id : UInt16, name : String, type : Int32) : DnsMessage | DnsError | Cancelled
     peer = IyiSocket.connect_to(server.address, server.family, "#{server.label} over TCP", @timeout_ms)
     return peer if peer.is_a?(Cancelled)

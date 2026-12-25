@@ -31,6 +31,15 @@
   indexes one takes 42% fewer cycles in a default build and 55% fewer with
   the hosted compiler (AArch64); `--release` inlined it already
   (#429, @jwaldrip).
+### Fixed
+
+- **A name is resolved on a Windows machine that once had another adapter
+  (#384).** An adapter that is gone keeps its last lease in the registry, and
+  its three name servers filled the resolver's list, so the machine's own
+  were never asked. The servers of leases that have run out now come last.
+- **A name server that does not answer over UDP is asked once over TCP
+  (#384).** Some networks drop port 53's datagrams and pass its connections.
+  A server that answers neither costs a lookup up to one more `timeout_ms`.
 
 ### Removed
 

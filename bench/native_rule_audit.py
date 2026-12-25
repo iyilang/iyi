@@ -158,6 +158,7 @@ ALIKE = {
     "bounds-worth": "cost: a copy of a loop is right however few turns it runs",
     "coldness-seldom": "cost: which value is worth a register",
     "coldness-goes-on": "cost: which value is worth a register",
+    "coldness-turns": "cost: which value is worth a register",
     "pack-fills": "the back end refuses a vector of two bytes: the pack fixture alone",
     "pack-index-wraps": "no two elements a loop reads lie 2^32 of them apart",
     "packed-either-first": "cost: a copy more",

@@ -1,0 +1,17 @@
+# A number that a def of the class takes as one type and the file's as another is ambiguous, as the class's takes the call only
+# for some of the types passed.
+class Desk
+  def placed(x : Int32, y : UInt8) : String
+    "desk #{x} #{y}"
+  end
+
+  def put(x) : String
+    placed(x, 4)
+  end
+end
+
+private def placed(x : Number, y : Int64) : String
+  "file #{x} #{y}"
+end
+
+puts Desk.new.put(Program.args.size > 5 ? 1 : 3_u8)

@@ -1304,10 +1304,14 @@ class LinearScan
     # Every block's row of what it reads before it writes, one after another, and of what it writes.
     uses_b = word_row(nb * words)
     defs_b = word_row(nb * words)
+    # And, of a block whose calls can unwind, of what it writes ahead of the first of them.
+    ahead = @fn.blocks.map { |block| block.eh_succs.empty? ? @no_unwind : bit_row(n) }
     b = 0
     while b < nb
       base = (b * words) << 6
+      called = ahead[b].empty?
       @fn.blocks[b].insts.each do |inst|
+        called = true if inst.call
         inst.uses.each do |op|
           next unless op.kind == OperandKind::Virtual
           bit_set(uses_b, base + op.reg) unless bit?(defs_b, base + op.reg)
@@ -1315,6 +1319,7 @@ class LinearScan
         inst.defs.each do |op|
           next unless op.kind == OperandKind::Virtual
           bit_set(defs_b, base + op.reg)
+          bit_set(ahead[b], op.reg) unless called
         end
       end
       @live_in << bit_row(n)
@@ -1353,10 +1358,13 @@ class LinearScan
           end
         end
         first = b * words
+        unwind = unwind_live(b)
         w = 0
         grew = false
         while w < words
           now = uses_b[first + w] | (out[w] & (defs_b[first + w] ^ 18446744073709551615_u64))
+          # What a call's unwind edge reads came into the block with the values it writes only after that call.
+          now = now | (unwind[w] & (ahead[b][w] ^ 18446744073709551615_u64)) if !unwind.empty? # unwind-live-into-block
           if now != inn[w]
             inn[w] = now
             grew = true
@@ -1407,6 +1415,9 @@ class LinearScan
     # those that enter a block, as lists through one table each.
     row = ((slots + 63) >> 6) << 6
     kills = word_row(nb * (row >> 6))
+    # The slots a block whose calls can unwind writes ahead of the first of them: what its unwind edges read, it has by then.
+    unwinds = @fn.blocks.any? { |block| !block.eh_succs.empty? }
+    ahead = unwinds ? word_row(nb * (row >> 6)) : kills
     reader_head = int_row(slots, -1)
     reader_next = [] of Int32
     reader_block = [] of Int32
@@ -1422,7 +1433,9 @@ class LinearScan
         pred_block << b
       end
       killed = b * row
+      called = !unwinds
       @fn.blocks[b].insts.each do |inst|
+        called = true if inst.call
         inst.uses.each do |op|
           next unless op.kind == OperandKind::Virtual
           slot = slot_of[op.reg]
@@ -1436,7 +1449,9 @@ class LinearScan
         inst.defs.each do |op|
           next unless op.kind == OperandKind::Virtual
           slot = slot_of[op.reg]
-          bit_set(kills, killed + slot) if slot >= 0
+          next if slot < 0
+          bit_set(kills, killed + slot)
+          bit_set(ahead, killed + slot) unless called
         end
       end
       b = b + 1
@@ -1458,7 +1473,8 @@ class LinearScan
         while edge >= 0
           p = pred_block[edge]
           bit_set(@live_out[p], v)
-          if !bit?(kills, p * row + s) && !bit?(@live_in[p], v) # liveness-kill-edge
+          written = unwinds && @fn.blocks[p].eh_succs.includes?(pending[i]) ? ahead : kills # unwind-kill-edge
+          if !bit?(written, p * row + s) && !bit?(@live_in[p], v)                           # liveness-kill-edge
             bit_set(@live_in[p], v)
             pending << p
           end

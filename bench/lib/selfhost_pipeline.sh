@@ -1558,8 +1558,8 @@ pipeline_decl_path_alias_instance_broken|Real(Int32) can't be used as a namespac
 pipeline_decl_path_site_cvar_broken|class variable '@@cv' of Sub::A is not nilable (it's Int32) so it must have an initializer
 pipeline_inherited_recursion_broken|macro expansion nested more than 64 deep
 UNUSED_CHECKS
-prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "          raise_at(node, \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\")" '          nil' -- \
+prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/lower/program.iyi" \
+  '      program.remove_alias(written)' '      nil' -- \
   after_typing_mutation_check pipeline_check_alias_not_generic "Int32 is not a generic type, it's a struct" || status=1
 prove_mutation "a visibility modifier applies to anything" "$REPO/src/compiler/semantic/top_level.iyi" \
   "    raise_at(node, \"can't apply visibility modifier\")" '    false' -- \
@@ -3587,7 +3587,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a hinted variable of a def typed for several argument lists takes one union for all of them" \
     "$REPO/src/compiler/semantic/closured_hints.iyi" \
     '    name = instance ? "#{group}|#{instance.object_id}" : group' '    name = group' -- \
-    closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
+    closure_run_refusal_check pipeline_closure_defer_branch_write || status=1
 else
   host_limited "selfhost_pipeline: the run checks of pipeline_closure_defer_shared need a host that runs the programs it builds"
 fi
@@ -5035,12 +5035,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_double_splat_restricted || status=1
   prove_mutation "a \`**T\` double splat binds no free variable before matching" \
     "$REPO/src/compiler/semantic/match.iyi" \
-    $'        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts, defining)' \
+    $'        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts, defining, owner, self_type)' \
     $'        nil' -- \
     builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
   prove_mutation "a \`**opts : T\` double splat binds no free variable before matching" \
     "$REPO/src/compiler/semantic/match.iyi" \
-    $'            elsif restriction = dsplat_restriction\n              unbound.clear\n              match_free.each { |name| unbound << name unless bound.has_key?(name) }\n              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining)' \
+    $'            elsif restriction = dsplat_restriction\n              unbound.clear\n              match_free.each { |name| unbound << name unless bound.has_key?(name) }\n              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining, owner, self_type)' \
     $'            elsif restriction = dsplat_restriction\n              nil' -- \
     builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
   prove_mutation "a double splat's free variables are not bound in the body" \
@@ -5055,9 +5055,9 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
   prove_mutation "a named parameter binds no free variable of the class it constructs" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    $'          next unless param.external_name == entry.name\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts, scope)' \
-    $'          next unless param.external_name == entry.name + "\\0"\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts, scope)' -- \
-    builds_mutation_check pipeline_double_splat_restricted "can't create instance of generic class Box(T) without specifying its type vars" || status=1
+    $'          next unless param.external_name == entry.name\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts, scope, owner, self_type)' \
+    $'          next unless param.external_name == entry.name + "\\0"\n          if restriction = param.restriction\n            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts, scope, owner, self_type)' -- \
+    builds_mutation_check pipeline_double_splat_restricted 'infer `T` from its arguments' || status=1
   prove_mutation "overloads that differ in a double splat's restriction replace each other" \
     "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      return false unless restrictions_match?(a_double.restriction, b_double.restriction, a.free_vars, b.free_vars)' \
@@ -5092,7 +5092,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    current = current.origin || current unless current.nil? || @literal_def' \
     $'    nil' -- \
-    builds_mutation_check pipeline_named_super "super with named arguments the parent's overloads do not match" || status=1
+    builds_mutation_check pipeline_named_super "undefined method 'key:k' for Object" || status=1
 else
   host_limited "selfhost_pipeline: the double splat fixtures' run checks need a host that runs the programs it builds"
 fi
@@ -5176,7 +5176,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'    current = current.origin || current unless current.nil? || @literal_def' \
     $'    nil' -- \
-    builds_mutation_check pipeline_std_tail "super with named arguments the parent's overloads do not match" || status=1
+    builds_mutation_check pipeline_std_tail "undefined method 'initialize:encoding' for Object" || status=1
   prove_mutation "a receiverless call with no scope is on the current type's metaclass" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)' \
@@ -5328,15 +5328,15 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a free name in a union restriction does not take the union of the members the others leave" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '          elsif remaining.size > 1 && !ts.nil?' '          elsif false' -- \
+    '    return if left.empty?' '    return if left.size != 1' -- \
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a free name in a union restriction does not take a Nil that the union also writes" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '          elsif remaining.empty? && !arg_type.is_a?(UnionType)' '          elsif false' -- \
+    '      elsif FreeBindings.bind(alternative, arg_type, free, bound, ts, scope, owner, self_type)' '      elsif arg_type.is_a?(NilType) || FreeBindings.bind(alternative, arg_type, free, bound, ts, scope, owner, self_type)' -- \
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a bare free name in a union restriction is matched in written order, before the generic that names it, for a union argument" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      bare = !single && !bare_name.nil?' '      bare = false' -- \
+    '      next unless FreeBindings.bare_free_name(alternative, open).nil?' '      nil' -- \
     closure_run_mutation_check pipeline_free_bound_union || status=1
   prove_mutation "a union restriction takes an argument only when every member of it is taken" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -5993,7 +5993,7 @@ fi
 # pipeline_macro_type_instance_vars).
 PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_pragma pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_abstract_def_generics pipeline_recursion_ring pipeline_recursion_default_spelling pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_virtual_bare_call pipeline_virtual_speakers pipeline_closure_names_later pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
+pipeline_abstract_def_generics pipeline_recursion_ring pipeline_recursion_default_spelling pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_virtual_bare_call pipeline_module_bare_dispatch pipeline_virtual_speakers pipeline_closure_names_later pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
 pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds pipeline_reference_storage pipeline_reference_storage_param pipeline_reference_storage_dead_restriction pipeline_macro_type_instance_vars pipeline_cover_union_args pipeline_regalloc_copies"
@@ -6648,11 +6648,11 @@ if [ "$decl_baseline" -eq 1 ]; then
   # argument through its subclasses; `Named(V)` with the owner's V through a type's parents; and a path is no
   # restriction of a generic written with the other def's free variables (Path#restriction_of?(Generic)).
   prove_mutation "a union argument does not bind a generic restriction's free variables" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '        return true if FreeBindings.bind_generic(node, member, free, bound, ts, seen, scope)' '        next' \
+    '        return true if FreeBindings.bind_generic(node, member, free, bound, ts, seen, scope, owner, self_type)' '        next' \
     -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
   prove_mutation "a generic restriction is told from another generic by its last name only" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '    full == written || (!name_node.as(Path).global && full.ends_with?("::" + written))' \
-    '    generic.name == name_node.as(Path).names.last' \
+    '    return true if full == written || (!name_node.as(Path).global && full.ends_with?("::" + written))' \
+    '    return generic.name == name_node.as(Path).names.last' \
     -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
   prove_mutation "a generic restriction's parent walk goes into non-generic modules" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '      next if parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
@@ -6686,18 +6686,18 @@ if [ "$decl_baseline" -eq 1 ]; then
     $'    if node.is_a?(Generic) && FreeBindings.mentions?(node, free)\n      return RestrictResult.no_match' \
     -- decl_mutation lower_generic_module_virtual_call 66 || status=1
   prove_mutation "a free variable of a generic restriction is bound positionally against another generic's instance" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      return FreeBindings.bind_instance(node, inst, free, bound, ts, scope) if FreeBindings.names_generic?(node, inst.generic_type)' \
-    '      return FreeBindings.bind_instance(node, inst, free, bound, ts, scope)' \
+    '      return FreeBindings.bind_instance(node, inst, free, bound, ts, scope, owner, self_type) if FreeBindings.names_generic?(node, inst.generic_type, ts, scope)' \
+    '      return FreeBindings.bind_instance(node, inst, free, bound, ts, scope, owner, self_type)' \
     -- decl_mutation lower_generic_module_virtual_call 66 || status=1
   prove_mutation "a metaclass is not stored into a union" "$REPO/src/compiler/lower/cast.iyi" \
     '  if kind == "int" || kind == "char" || kind == "symbol" || kind == "float" || value_type.is_a?(EnumType) || value_type.is_a?(MetaclassType) || value_type.is_a?(VirtualMetaclassType)' \
     '  if kind == "int" || kind == "char" || kind == "symbol" || kind == "float" || value_type.is_a?(EnumType)' \
     -- decl_mutation lower_generic_module_virtual_call 66 || status=1
   prove_mutation "a generic restriction's instance that fails part way drops what it bound" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '      return FreeBindings.bind_instance(node, inst, free, bound, ts, scope) if FreeBindings.names_generic?(node, inst.generic_type)' \
-    '      if FreeBindings.names_generic?(node, inst.generic_type)
+    '      return FreeBindings.bind_instance(node, inst, free, bound, ts, scope, owner, self_type) if FreeBindings.names_generic?(node, inst.generic_type, ts, scope)' \
+    '      if FreeBindings.names_generic?(node, inst.generic_type, ts, scope)
         trial = bound.dup
-        return false unless FreeBindings.bind_instance(node, inst, free, trial, ts, scope)
+        return false unless FreeBindings.bind_instance(node, inst, free, trial, ts, scope, owner, self_type)
         trial.each { |name, bound_type| bound[name] = bound_type }
         return true
       end' \
@@ -6705,10 +6705,6 @@ if [ "$decl_baseline" -eq 1 ]; then
   prove_mutation "a superclass's parents are read as a lookup of a restriction without free names" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '      restricted = ArgRestriction.restrict_generic_or_parents(ts, scope, node, parent, owner, free, bound, self_type)' \
     '      restricted = ArgRestriction.restrict_argument(ts, scope, node.as(ASTNode), parent, owner, free, bound, self_type)' \
-    -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
-  prove_mutation "a union restriction's generic alternative binds only from an instance of it" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '            if FreeBindings.bind_generic(generic_node, member, free, bound, ts, Set(UInt64).new, scope)' \
-    '            if member.is_a?(GenericInstanceType) && FreeBindings.bind_generic(generic_node, member, free, bound, ts, Set(UInt64).new, scope)' \
     -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
   # A metaclass id under a virtual metaclass member of a mixed union keeps its own id (hosted store_value).
   prove_mutation "a metaclass under a virtual metaclass member is not stored into a mixed union" "$REPO/src/compiler/lower/cast.iyi" \
@@ -7569,7 +7565,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '    return NumberLiteral.new(binding.printed) if binding.kind == "number"' '    return NumberLiteral.new(binding.printed) if false && binding.kind == "number"' \
     -- prelude_mutation pipeline_static_array_free_size_use || status=1
   prove_mutation "two parameters writing one free size take arrays of any sizes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    '            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).literal == static.size_literal' '            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).literal != static.size_literal' \
+    '      return prior.nil? || number == prior ? RestrictResult.matched(number)' '      return prior.nil? || number != prior ? RestrictResult.matched(number)' \
     -- prelude_mutation pipeline_static_array_free_size_same || status=1
   # The nesting of instantiations the port refuses is bounded at 1024, above hosted's stack (near 900 defs); at 512
   # the chain of 600 is refused with "instantiation depth exceeded".
@@ -7880,6 +7876,9 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "lowering looks for a subclass's arm in the program" "$REPO/src/compiler/lower/call.iyi" \
     'owner, node.name, node.args, node, ArmWalk::Modules, false, false, converts)' 'owner, node.name, node.args, node, ArmWalk::Modules, false, true, converts)' \
     -- prelude_mutation pipeline_virtual_bare_call '^lower: visit\(a call to .* whose targets miss its subclass' || status=1
+  prove_mutation "a def of the file's module is asked for the object a bare call is made in" "$REPO/src/compiler/lower/call.iyi" \
+    '  defining = low.analysed.program.def_owner(arm.definition)' '  defining = low.analysed.program' \
+    -- prelude_mutation pipeline_module_bare_dispatch '^lower: visit\(a dispatched call on unsupported receiver PipelineModuleBareDispatch\)' || status=1
   prove_mutation "an abstract class answers a bare call with the program's def" "$REPO/src/compiler/lower/call.iyi" \
     'node.args, node, ArmWalk::Parents, false, false, converts)' 'node.args, node, ArmWalk::Parents, false, true, converts)' \
     -- prelude_mutation pipeline_virtual_bare_call '^lower: visit\(a call to fit on Plug.*whose targets miss its subclass' || status=1

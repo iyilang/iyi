@@ -22,14 +22,64 @@ BUILD_LIMITS = {"bodies_forward_block_key_probe.iyi": 2400}
 TIER_FLAGS = {"default": [], "O0": ["-O0"], "release": ["--release"]}
 
 
+# A broken copy's program may allocate without end until its seconds are up: two of them held 11.5 GB together on Windows (the
+# mutant "a slot compared with a constant is subtracted from"), and beside another gate's compiler that is more than a CI
+# runner has: three Windows shards with this gate lost their runner and every log. A program here needs under 300 MB.
+MEMORY_LIMIT = 2 << 30
+JOB = None
+
+
+def memory_job():
+    """A Windows job object that lets no process in it commit more than MEMORY_LIMIT."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("Basic", Basic), ("IoInfo", ctypes.c_uint64 * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    k.CreateJobObjectW.restype = wintypes.HANDLE
+    k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    job = k.CreateJobObjectW(None, None)
+    limits = Extended()
+    limits.Basic.LimitFlags = 0x100  # JOB_OBJECT_LIMIT_PROCESS_MEMORY
+    limits.ProcessMemoryLimit = MEMORY_LIMIT
+    if not job or not k.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    def hold(process):
+        # One that has ended already needs no limit.
+        if not k.AssignProcessToJobObject(job, int(process._handle)) and process.poll() is None:
+            raise ctypes.WinError(ctypes.get_last_error())
+    return hold
+
+
 def run(path, limit):
     try:
-        result = subprocess.run([path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                timeout=limit, cwd=os.path.dirname(path))
-    except (subprocess.TimeoutExpired, OSError):
+        process = subprocess.Popen([path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                   cwd=os.path.dirname(path))
+    except OSError:
         return None
-    err = result.stderr.decode("utf-8", "replace").splitlines()
-    return result.stdout, (err[0] if err else ""), result.returncode
+    with process:
+        if JOB:
+            JOB(process)
+        try:
+            out, err = process.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            return None
+    err = err.decode("utf-8", "replace").splitlines()
+    return out, (err[0] if err else ""), process.returncode
 
 
 def process(task):
@@ -120,6 +170,9 @@ def main():
             k += 1
     if not TARGET:
         sys.exit("native_release_diff.py: --target names the triple the tool builds for")
+    if os.name == "nt":
+        global JOB
+        JOB = memory_job()
     os.makedirs(work, exist_ok=True)
     counts = {"equal": 0, "differs": 0, "port-refuses": 0, "set-aside": 0}
     programs_equal = 0

@@ -20,6 +20,11 @@ def total(c : Coll(Int32)) : Int32
   c.head &+ 1
 end
 
+# Beside it an overload, which is ordered by the types the two are written with.
+def total(c : Ints) : Int32
+  c.head &+ 1
+end
+
 def aliased(c : Counted) : Int32
   c.head
 end

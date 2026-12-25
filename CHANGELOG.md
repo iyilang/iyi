@@ -33,6 +33,12 @@
 
 ### Fixed
 
+- **The self-hosted compiler keeps a loop variable that only a rescue reads
+  (x86_64 Windows).** Where the loop writes it after the call that raises,
+  its register was taken for free ahead of the loop, and the rescue read
+  another value. No program built from iyi source is known to have had this.
+- **`Pointer(Void)#realloc` compiles with the self-hosted compiler.** It
+  ended the compiler with "a void has no size"; the count is in bytes.
 - **A name is resolved on a Windows machine that once had another adapter
   (#384).** An adapter that is gone keeps its last lease in the registry, and
   its three name servers filled the resolver's list, so the machine's own
@@ -3204,7 +3210,8 @@
   now asks the class, its subclasses and then the scope around it, as the
   hosted compiler does: the file's private defs before the program's, with a
   number literal cast if need be, and also where the class takes only some
-  of an argument's types.
+  of an argument's types. One that goes to several functions of a file with a
+  `module` header is no longer refused.
 
 - **The self-hosted compiler no longer refuses some spawns below a recursion.**
   A def with a default argument that is called with it and without it in one
@@ -3270,6 +3277,14 @@
 - **A def with `*rest : V` called by name in the self-hosted compiler.**
   `def go(a = 1, *rest : V) forall V` was no match for `go(a: 3)`: the
   superclass's `go` ran instead, or the call was refused.
+
+- **Restrictions few programs write choose the right overload in the self-hosted
+  compiler.** An argument typed by a recursive alias (`alias Tree = Hash(String,
+  Tree) | String | Nil`, given `{"a" => "b"}`) or a nil for `Union(List(T), Nil)`
+  took another overload. `Union(T, String)` joined what it does not take into
+  `T`, an alias of a generic (`alias List = Array`, `x : List(T)`) bound no
+  variable, and a value held as a lib's `type` had no `typeof` and no place in a
+  union.
 
 - **A `rescue` or `ensure` in an untyped def nothing calls is no error in the
   self-hosted compiler**, as in the shipped one, and one written after an

@@ -680,6 +680,7 @@ pub class Loader
         refuse_missing_prelude(cleaned_root)
       end
       @ahead = ParseAhead.new(ahead_files(Loader.clean_path(prelude_fn), cleaned_root)) if ParseAhead.possible?
+      refuse_entry_text(cleaned_root)
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
     elsif named = @missing_prelude
       refuse_foreign_prelude(named, cleaned_root)
@@ -873,6 +874,27 @@ pub class Loader
     fn
   end
 
+  private def record_entry_name(clean_fn : String) : Nil
+    named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)
+    {% if flag?(:win32) %}
+      named = HostNames.disk_case(named)
+    {% end %}
+    HostNames.record(clean_fn, named)
+  end
+
+  # An entry *root* that does not parse is refused before the prelude is read, as hosted parses it first.
+  private def refuse_entry_text(root : String) : Nil
+    ahead = @ahead
+    return nil if ahead.nil? || !ahead.refused?(root)
+    source = EntrySource.read?(root)
+    return nil if source.nil? || ModZip.malformed_at(source)
+    record_entry_name(root)
+    parser = Parser.new(source, root)
+    parser.host_paths = true
+    parser.parse
+    nil
+  end
+
   # The files the walk is likely to load, the prelude's and the entry's *root* first: what each names is read from its text
   # (AheadFile) and looked for where the walk looks first. Nothing is recorded and nothing refused here: a file guessed
   # wrong is not asked for, and one that is not guessed is parsed by the walk.
@@ -967,11 +989,7 @@ pub class Loader
     if import_name = found_as
       HostNames.record(clean_fn, HostNames.native(import_name))
     elsif importing_file.nil? && by_import
-      named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)
-      {% if flag?(:win32) %}
-        named = HostNames.disk_case(named)
-      {% end %}
-      HostNames.record(clean_fn, named)
+      record_entry_name(clean_fn)
     else
       HostNames.record(clean_fn, File.expand_path(clean_fn, @working_dir || hosted_current_dir))
     end

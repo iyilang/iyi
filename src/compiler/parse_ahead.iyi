@@ -210,6 +210,12 @@ pub class ParseAhead
     !file.pieces.any? { |piece| piece.parser.nil? }
   end
 
+  # Whether *name* was parsed here and a piece of it was not taken: it may not parse.
+  def refused?(name : String) : Bool
+    file = @files[name]?
+    !file.nil? && file.pieces.any? { |piece| piece.parser.nil? }
+  end
+
   # The tree of *name*, whose text the loader read as *source*, or nil. It is given once.
   def take(name : String, source : String, package : String?) : ASTNode?
     file = @files.delete(name)

@@ -8648,7 +8648,7 @@ pub class MainVisitor < TypeNodeHost
                   expected_ret = lookup_under(out_node, @scope)
                   # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
                   unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.subtype_of?(expected_ret)
-                    return refuse_yielding_call(node, "expected block to return #{expected_ret.to_s}, not #{bt.to_s}")
+                    return refuse_yielding_call(node, "expected block to return #{told_output(out_node, expected_ret)}, not #{bt.to_s}")
                   end
                 end
               end
@@ -8662,6 +8662,12 @@ pub class MainVisitor < TypeNodeHost
 
   # Hosted call.cr 1491-1500 names a block's expected output by the type a free variable or type parameter is
   # bound to (`T` that the call's arguments made Int32), and any other output as written.
+  # How a refused block's *output*, which is *type*, is told: a name and `self` by what they stand for, the rest as written
+  # (hosted call.cr 1947-1956).
+  def told_output(output : ASTNode, type : Type) : String
+    output.is_a?(Path) || output.is_a?(Self) ? @program.remove_alias(type).to_s : output.to_s
+  end
+
   def block_output_name(output : ASTNode, bound : Hash(String, Type)) : String
     if output.is_a?(Path)
       names = output.as(Path).names
@@ -8713,7 +8719,7 @@ pub class MainVisitor < TypeNodeHost
     if (bt = type_of?(blk)) && (written = notation.output)
       output = lookup_def_return(written, rec_type, target_def)
       unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
-        refuse(blk, "expected block to return #{output.to_s}, not #{bt.to_s}")
+        refuse(blk, "expected block to return #{told_output(written, output)}, not #{bt.to_s}")
       end
     end
     nil
@@ -11623,7 +11629,7 @@ pub class MainVisitor < TypeNodeHost
                       unless output.is_a?(Underscore)
                         expected = lookup_def_return(output, rec_type, target_def)
                         unless return_fits?(proc_type.return_type, expected)
-                          refuse(call_node || blk, "expected block to return #{expected.to_s}, not #{proc_type.return_type.to_s}")
+                          refuse(call_node || blk, "expected block to return #{output}, not #{proc_type.return_type.to_s}")
                           return nil
                         end
                       end
@@ -11823,7 +11829,9 @@ pub class MainVisitor < TypeNodeHost
                   unless output.is_a?(Path) && free_names && output.as(Path).names.size == 1 && free_names.includes?(output.as(Path).names[0])
                     expected = lookup_def_return(output, rec_type, target_def)
                     unless expected.is_a?(VoidType) || return_fits?(bt, expected)
-                      refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}")
+                      # Hosted says it once the program is typed, of the type and at the start of the call (cleanup_transformer.cr 737-743).
+                      shown = expected.is_a?(VirtualType) ? expected.as(VirtualType).base_type : expected
+                      refuse(call_node || blk, ErrorSites.at_place((call_node || blk).location, "expected block to return #{shown.to_s}, not #{bt.to_s}"))
                       block_type = nil
                     end
                   end
@@ -12816,7 +12824,7 @@ pub class MainVisitor < TypeNodeHost
     end
     expected = lookup_def_return(output, rec_type, target_def)
     unless expected.nil_type? || expected.is_a?(VoidType) || block_type.subtype_of?(expected)
-      refuse(anchor, "expected block to return #{expected.to_s}, not #{block_type.to_s}")
+      refuse(anchor, "expected block to return #{told_output(output, expected)}, not #{block_type.to_s}")
       return false
     end
     true

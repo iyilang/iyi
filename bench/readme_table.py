@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The figures of README.md's table, for several compilers side by side.
 
-    python3 bench/readme_table.py 0.22.0=OLD/bin/iyi new=NEW/bin/iyi [--runs 7] [--only edit,first,full,hello,run,context] [--json OUT]
+    python3 bench/readme_table.py 0.22.0=OLD/bin/iyi new=NEW/bin/iyi [--runs 7] [--only edit,first,full,front,hello,context] [--json OUT]
 
 Each NAME=COMPILER is the `iyi` of an unpacked archive, which finds its own library. The table's rows and what prints them:
 
@@ -10,9 +10,9 @@ Each NAME=COMPILER is the `iyi` of an unpacked archive, which finds its own libr
   first     the same project's first build, nothing cached, artifacts written
   full      BENCHMARKS.md, "The full build": `hello` and the generated pair, each three ways: with an empty cache (Go then
             compiles its own library too), as a program the compiler has not seen beside a warm cache, and with nothing changed
-  hello     Performance and Efficiency: the front end alone (`--no-codegen`) on `hello`, the compiler's own start, the size of
-            `puts "hello"` built with no flags and the time it runs, and the same program with Crystal's library
-  run       Performance: bench/runtime.py's programs, release, each against Crystal's library built by the first compiler
+  front     Performance: the front end alone (`--no-codegen`) on `hello` with an empty cache, which SPEC.md's 0.05 s target is
+            about, the compiler's own start, and which phase the time goes to
+  hello     Efficiency: the size of `puts "hello"` and the time it runs, and the same program with Crystal's library
   context   Agentic experience: `mod context` against the sources it stands for (bench/context_pack.py's targets)
 
 The compilers take turns within a round, so what the machine does in the meantime falls on all of them. Every program is run
@@ -25,6 +25,7 @@ import json
 import os
 import pathlib
 import platform
+import re
 import shutil
 import statistics
 import subprocess
@@ -36,7 +37,6 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(REPO / "bench"), str(REPO / "bench" / "incremental"), str(REPO / "bench" / "build_speed")]
 import context_pack  # noqa: E402
 import generate_pair  # noqa: E402
-import runtime  # noqa: E402
 from generate_project import write_project  # noqa: E402
 
 PAIR_TYPES = 300
@@ -84,7 +84,7 @@ class Bench:
         took = time.perf_counter() - start
         if ran.returncode != 0:
             sys.exit(f"{' '.join(map(str, argv))} ended {ran.returncode}:\n{(ran.stdout + ran.stderr)[-1500:]}")
-        self.said = ran.stdout
+        self.said, self.told = ran.stdout, ran.stderr
         return took
 
     def rounds(self, sides, runs=None):
@@ -209,11 +209,28 @@ class Bench:
             self.report(f"{row}: the program new, the cache warm", self.rounds(fresh))
             self.report(f"{row}: nothing changed", self.rounds(same))
 
-    def hello(self):
+    def front(self):
         sample = REPO / "samples/iyi/hello.iyi"
-        self.report("the compiler starts (`version`)", self.rounds({name: (lambda number, iyi=iyi: self.call([iyi, "version"], self.work)) for name, iyi in self.compilers.items()}, self.runs * 3), "ms")
-        self.report("hello, the front end alone", self.rounds({name: (lambda number, iyi=iyi, name=name: self.call([iyi, "build", "--force", "--no-codegen", sample], self.work, self.work / f"ch-{name}")) for name, iyi in self.compilers.items()}, self.runs * 3), "ms")
 
+        def once(iyi, name, *flags):
+            cache = self.work / f"front-{name}"
+            shutil.rmtree(cache, ignore_errors=True)
+            return self.call([iyi, "build", "--no-codegen", *flags, sample], self.work, cache)
+
+        self.report("the compiler starts (`version`)", self.rounds({name: (lambda number, iyi=iyi: self.call([iyi, "version"], self.work)) for name, iyi in self.compilers.items()}, 15), "ms")
+        self.report("hello, the front end alone", self.rounds({name: (lambda number, iyi=iyi, name=name: once(iyi, name)) for name, iyi in self.compilers.items()}, 15), "ms")
+        phases = {name: {} for name in self.compilers}
+        for number in range(15):
+            for name, iyi in self.compilers.items():
+                once(iyi, name, "--stats")
+                for phase, seconds in re.findall(r"^([A-Z][^:\n]*): +00:00:(\d\d\.\d+)", self.said + self.told, re.M):
+                    phases[name].setdefault(phase, []).append(float(seconds))
+        for name, took in phases.items():
+            for phase, seconds in took.items():
+                if statistics.median(seconds) >= 0.0005:
+                    self.report(f"  of it, {phase}", {name: seconds}, "ms")
+
+    def hello(self):
         source = self.work / "h.iyi"
         source.write_text('module h\n\nputs "hello"\n')
         programs = {}
@@ -238,34 +255,6 @@ class Bench:
         self.report("the same binary, started and ended", self.rounds({name: (lambda number, name=name, program=program: start(name, program)) for name, program in programs.items()}, 200), "ms")
         self.same("hello", printed)
 
-    def run(self):
-        first = next(iter(self.compilers.values()))
-        for title, body in runtime.PROGRAMS.items():
-            stem = title.replace(" ", "_")
-            source = self.work / f"{stem}.iyi"
-            lines = [line[6:] if line.startswith("      ") else line for line in body.strip("\n").split("\n")]
-            source.write_text("module bench\n\n" + "\n".join(lines) + "\n")
-            programs = {name: (iyi, []) for name, iyi in self.compilers.items()}
-            if self.crystal:
-                programs["Crystal's library"] = (first, ["--crystal"])
-            sides, printed = {}, {}
-            for number, (name, (iyi, flags)) in enumerate(programs.items()):
-                program = self.work / f"{stem}-{number}{EXE}"
-                self.call([iyi, "build", *flags, "--release", "-o", program, source], self.work, self.work / f"cr-{number}")
-
-                def once(_, name=name, program=program):
-                    took = self.call([program], self.work)
-                    printed[name] = self.said
-                    return took
-
-                sides[name] = once
-            took = self.rounds(sides)
-            self.report(title + ", --release", took)
-            self.same(title, printed)
-            if self.crystal:
-                crystal = min(took["Crystal's library"])
-                print("  " + " " * 44 + " against Crystal's library: " + ", ".join(f"{name} {min(took[name]) / crystal:.2f}x" for name in self.compilers))
-
     def context(self):
         for entry, closure in context_pack.TARGETS.items():
             raw = sum((REPO / file).stat().st_size for file in closure)
@@ -275,7 +264,7 @@ class Bench:
 
 
 def main():
-    rows = ["edit", "first", "full", "hello", "run", "context"]
+    rows = ["edit", "first", "full", "front", "hello", "context"]
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("compilers", nargs="+", metavar="NAME=COMPILER")
     parser.add_argument("--runs", type=int, default=7)

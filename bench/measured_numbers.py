@@ -300,7 +300,7 @@ UNCHECKABLE = [
     "the allocator table's seconds and RSS (bench/gc_default.py, needs release builds)",
     "the macro tables' seconds (bench/macro_cost.py, needs a release compiler)",
     "the resident-set band (bench/resident_probe.py, needs a release build)",
-    "the runtime ratios (bench/runtime.py, needs release builds of both libraries)",
+    "the runtime ratios (bench/runtime.py, needs release compilers, Crystal's own, and the programs of iyi-benchmarks and iyi-metric)",
     "the README table's seconds, milliseconds and binary sizes (bench/readme_table.py, needs release compilers and go)",
     "the real-program edit-loop table (bench/edit_loop.py, needs a release compiler)",
     "issue #145's requests a second, CPU and latency (bench/web_cores.py, needs wrk and go)",

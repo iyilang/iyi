@@ -862,6 +862,8 @@ prove_broken "an unknown critical chunk skipped" "an unknown critical chunk" \
   'if p[at + 4] & 0x20_u8 == 0_u8' 'if false'
 prove_broken "IDAT before PLTE taken" "IDAT before PLTE" \
   '        if ctype == 3 && !seen_plte' '        if false'
+prove_broken "a gAMA value past 2^31 - 1 not looked at" "arithmetic overflow" \
+  'if g32 > 0x7fffffff_u32' 'if false'
 prove_broken "no limit on the pixels a header claims" "a 10^10-pixel header" \
   'if width.to_i64 * height.to_i64 > max_pixels' 'if false'
 prove_broken "image data that ends early taken" "image data shorter than the image" \

@@ -8,7 +8,7 @@
 #    line, the caret under it, the sentence, its hints and what follows) is equal, and both refuse. The programs named
 #    accept_* are ones a rule must not catch: both compilers build them.
 #    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: they lack the frames of a
-#    `getter` with a missing type or of the def whose result names type arguments too many (plain_type_result), or have one more, of the call whose block parameter names a private type or whose block
+#    `getter` with a missing type or have one more, of the call whose block parameter names a private type or whose block
 #    assigns a value of the wrong type (private_block_output, ivar_loop_mismatch). One that became equal fails the gate until it leaves the list.
 # 2. Each kind of rule and of text, taken out of the port, is caught by section 1's check.
 #
@@ -33,7 +33,7 @@ exec 9>&1
 status=0
 JOBS="${ERROR_TEXT_JOBS:-4}"
 FIXTURES="$REPO/bench/fixtures/error_text"
-TRACE_OPEN=" field_type_near expansion_getter private_block_output ivar_loop_mismatch plain_type_result "
+TRACE_OPEN=" field_type_near expansion_getter private_block_output ivar_loop_mismatch "
 SEMANTIC="$REPO/src/compiler/semantic"
 
 case "$HOST_ID" in

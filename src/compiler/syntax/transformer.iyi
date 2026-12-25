@@ -23,10 +23,6 @@ pub abstract class Transformer
     end
   end
 
-  def transform(node : Alias) : ASTNode
-    node
-  end
-
   def transform(node : AlignOf) : ASTNode
     node.exp = node.exp.transform(self)
     node
@@ -35,14 +31,6 @@ pub abstract class Transformer
   def transform(node : And) : ASTNode
     node.left = node.left.transform(self)
     node.right = node.right.transform(self)
-    node
-  end
-
-  def transform(node : Annotation) : ASTNode
-    node
-  end
-
-  def transform(node : AnnotationDef) : ASTNode
     node
   end
 
@@ -90,16 +78,8 @@ pub abstract class Transformer
     node
   end
 
-  def transform(node : AssocTypeDecl) : ASTNode
-    node
-  end
-
   def transform(node : Block) : ASTNode
     node.body = node.body.transform(self)
-    node
-  end
-
-  def transform(node : BoolLiteral) : ASTNode
     node
   end
 
@@ -107,10 +87,6 @@ pub abstract class Transformer
     if e = node.exp
       node.exp = e.transform(self)
     end
-    node
-  end
-
-  def transform(node : CStructOrUnionDef) : ASTNode
     node
   end
 
@@ -156,19 +132,11 @@ pub abstract class Transformer
     node
   end
 
-  def transform(node : CharLiteral) : ASTNode
-    node
-  end
-
   def transform(node : ClassDef) : ASTNode
     if sc = node.superclass
       node.superclass = sc.transform(self)
     end
     node.body = node.body.transform(self)
-    node
-  end
-
-  def transform(node : ClassVar) : ASTNode
     node
   end
 
@@ -232,26 +200,10 @@ pub abstract class Transformer
     node
   end
 
-  def transform(node : Extend) : ASTNode
-    node
-  end
-
-  def transform(node : ExternalVar) : ASTNode
-    node
-  end
-
   def transform(node : FunDef) : ASTNode
     if body = node.body
       node.body = body.transform(self)
     end
-    node
-  end
-
-  def transform(node : Generic) : ASTNode
-    node
-  end
-
-  def transform(node : Global) : ASTNode
     node
   end
 
@@ -277,18 +229,6 @@ pub abstract class Transformer
     node
   end
 
-  def transform(node : ImplicitObj) : ASTNode
-    node
-  end
-
-  def transform(node : ImportDecl) : ASTNode
-    node
-  end
-
-  def transform(node : Include) : ASTNode
-    node
-  end
-
   def transform(node : InstanceAlignOf) : ASTNode
     node.exp = node.exp.transform(self)
     node
@@ -299,63 +239,15 @@ pub abstract class Transformer
     node
   end
 
-  def transform(node : InstanceVar) : ASTNode
-    node
-  end
-
   def transform(node : IsA) : ASTNode
     node.obj = node.obj.transform(self)
     node.const = node.const.transform(self)
     node
   end
 
-  def transform(node : LibDef) : ASTNode
-    node
-  end
-
-  def transform(node : Macro) : ASTNode
-    node
-  end
-
   # What a macro's code holds is the interpreter's to read, as it was written (hosted transformer.cr).
-  def transform(node : MacroExpression) : ASTNode
-    node
-  end
-
-  def transform(node : MacroFor) : ASTNode
-    node
-  end
-
-  def transform(node : MacroIf) : ASTNode
-    node
-  end
-
-  def transform(node : MacroLiteral) : ASTNode
-    node
-  end
-
-  def transform(node : MacroVar) : ASTNode
-    node
-  end
-
-  def transform(node : MacroVerbatim) : ASTNode
-    node
-  end
-
-  def transform(node : MagicConstant) : ASTNode
-    node
-  end
-
-  def transform(node : Metaclass) : ASTNode
-    node
-  end
-
   def transform(node : ModuleDef) : ASTNode
     node.body = node.body.transform(self)
-    node
-  end
-
-  def transform(node : ModuleHeader) : ASTNode
     node
   end
 
@@ -387,38 +279,14 @@ pub abstract class Transformer
     node
   end
 
-  def transform(node : NilLiteral) : ASTNode
-    node
-  end
-
   def transform(node : NilableCast) : ASTNode
     node.obj = node.obj.transform(self)
     node.to = node.to.transform(self)
     node
   end
 
-  def transform(node : Nop) : ASTNode
-    node
-  end
-
-  def transform(node : Primitive) : ASTNode
-    node
-  end
-
-  def transform(node : Unreachable) : ASTNode
-    node
-  end
-
   def transform(node : Not) : ASTNode
     node.exp = node.exp.transform(self)
-    node
-  end
-
-  def transform(node : NumberLiteral) : ASTNode
-    node
-  end
-
-  def transform(node : OffsetOf) : ASTNode
     node
   end
 
@@ -439,20 +307,8 @@ pub abstract class Transformer
     node
   end
 
-  def transform(node : Path) : ASTNode
-    node
-  end
-
   def transform(node : PointerOf) : ASTNode
     node.exp = node.exp.transform(self)
-    node
-  end
-
-  def transform(node : ProcLiteral) : ASTNode
-    node
-  end
-
-  def transform(node : ProcNotation) : ASTNode
     node
   end
 
@@ -492,10 +348,6 @@ pub abstract class Transformer
     node
   end
 
-  def transform(node : Require) : ASTNode
-    node
-  end
-
   def transform(node : Rescue) : ASTNode
     node.body = node.body.transform(self)
     node
@@ -525,10 +377,6 @@ pub abstract class Transformer
     node
   end
 
-  def transform(node : Self) : ASTNode
-    node
-  end
-
   def transform(node : SizeOf) : ASTNode
     node.exp = node.exp.transform(self)
     node
@@ -541,14 +389,6 @@ pub abstract class Transformer
 
   def transform(node : StringInterpolation) : ASTNode
     transform_many(node.expressions)
-    node
-  end
-
-  def transform(node : StringLiteral) : ASTNode
-    node
-  end
-
-  def transform(node : SymbolLiteral) : ASTNode
     node
   end
 
@@ -571,26 +411,14 @@ pub abstract class Transformer
     node
   end
 
-  def transform(node : TypeDef) : ASTNode
-    node
-  end
-
   def transform(node : TypeOf) : ASTNode
     transform_many(node.expressions)
-    node
-  end
-
-  def transform(node : Underscore) : ASTNode
     node
   end
 
   def transform(node : UninitializedVar) : ASTNode
     node.var = node.var.transform(self)
     node.declared_type = node.declared_type.transform(self)
-    node
-  end
-
-  def transform(node : Union) : ASTNode
     node
   end
 
@@ -604,14 +432,6 @@ pub abstract class Transformer
   def transform(node : Until) : ASTNode
     node.cond = node.cond.transform(self)
     node.body = node.body.transform(self)
-    node
-  end
-
-  def transform(node : UsingDecl) : ASTNode
-    node
-  end
-
-  def transform(node : Var) : ASTNode
     node
   end
 

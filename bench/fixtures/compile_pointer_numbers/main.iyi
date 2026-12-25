@@ -50,3 +50,8 @@ puts Pointer(Int32).new(place).address, Pointer(Int32).new(16).address
 
 given = (words.value = 5)
 puts given, typeof(given)
+
+# A Pointer(Void) counts bytes.
+three = Pointer(Int32).malloc(1_u64)
+three.value = 3
+puts three.as(Void*).realloc(64_u64).as(Pointer(Int32)).value

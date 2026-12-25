@@ -3133,7 +3133,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped pointer_numbers "$REPO/bench/fixtures/compile_pointer_numbers" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_numbers.txt" | tr '\n' ' ')" = '5 7 -3 1 65535 3.0 2.0 9 8 9 200 6 65000 16 5 Int64 ' ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_numbers.txt" | tr '\n' ' ')" = '5 7 -3 1 65535 3.0 2.0 9 8 9 200 6 65000 16 5 Int64 3 ' ] \
    && pointer_numbers_port; then
   echo "  compile_pointer_numbers: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_numbers.txt" | tr '\n' ' '))"
 else
@@ -5478,13 +5478,13 @@ mutate_compiler_source "an alias is read with the imports of the file that asks 
 # A receiverless call the receiver's own defs do not take asks the imports next (two lookups: the arms and the pinned one).
 mutate_compiler_source "a receiverless call that the receiver's defs do not take is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if found.empty? && call_node.obj.nil? && scope_fallback && !levels.empty?' \
-  '      if false && call_node.obj.nil? && scope_fallback && !levels.empty?' \
+  '        return around if around.error || !around.empty?' \
+  '' \
   -- check_port_fn scope_fallthrough_port
-mutate_compiler_source "an imported function called in a method of a virtual receiver is found once for each subtype" \
+mutate_compiler_source "a call with no receiver on a virtual self asks no imports" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '|| (match.owner.is_a?(ModuleType) && match.owner.as(ModuleType).iyi_unit) }' \
-  '|| false }' \
+  $'    return nil unless node.obj.nil?\n    scoped = [] of Def' \
+  $'    return nil if true || !node.obj.nil?\n    scoped = [] of Def' \
   -- check_port_fn scope_fallthrough_port
 # A tuple that is not a member of a union but implements one is converted to it.
 mutate_compiler_source "a tuple assigned into a union is not converted to its compatible member" \
@@ -7213,6 +7213,11 @@ mutate_compiler_source "a number a pointer's instruction takes keeps its own wid
   '    if param = pointer_primitive_param(low, name, pt.as(Type))' \
   '    if param = nil.as(Type?)' \
   -- check_port_fn pointer_numbers_port
+mutate_compiler_source "a realloc of untyped memory asks the size of a void" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_embedded_type(elem)))' \
+  '  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_type(elem)))' \
+  -- check_port_fn pointer_numbers_port
 mutate_compiler_source "a narrow offset is taken with its top bit as a sign" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   '  when "pointer_add"' \
@@ -8139,7 +8144,7 @@ mutate_compiler_source "a super looks for an initialize in the superclass's modu
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_super_initialize_refused.iyi" --prelude
 mutate_compiler_source "defs that take some of an argument's types keep a call from casting its numbers" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return found if found.error || found.cover_all? || (!converting && !found.empty?)\n      # Hosted call.cr' \
+  $'      return found if found.error || found.cover_all?\n      # Hosted call.cr' \
   $'      return found if found.error || !found.empty?\n      # Hosted call.cr' \
   -- check_port_fn typing_port partial_casts
 mutate_compiler_source "a call that splats a value is asked for an ambiguous cast" \

@@ -882,21 +882,6 @@ pub class CallMatch
           named_i += 1
           next
         end
-        # A restriction that writes a free variable is matched as a positional one is (hosted restricts the argument by the
-        # written type either way): the variable it writes may stay unbound - `args : Array(A)? = nil` given nil - and is
-        # then no lookup.
-        written_param = definition.args[index].restriction
-        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)
-          answer = ArgRestriction.restrict_argument(ts, defining, written_param.as(ASTNode), named_arg.type, owner, match_free, bound, self_type)
-          if answer.error
-            return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, written_param, named_arg.type)
-          end
-          return MatchAttempt.none if answer.type.nil?
-          exact = false unless CallMatch.covers?(named_arg.type, answer.type.as(Type))
-          named_matched << NamedArgumentType.new(named_arg.name, answer.type.as(Type))
-          named_i += 1
-          next
-        end
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
         if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, definition.args[index].restriction, named_arg.type, owner, match_free, bound, self_type))
           return MatchAttempt.none if by_parts.type.nil?

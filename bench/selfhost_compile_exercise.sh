@@ -6855,11 +6855,6 @@ mutate_compiler_source "a guess is looked up with the entry's imports" \
   '    program.current_imports = saved_imports
     owner = owner_guesses_for(owners, body.type)' \
   -- check_port_fn guess_imports_port
-mutate_compiler_source "a named argument's free variable restriction is looked up bound" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
-  '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_named_member_refused.iyi" --prelude
 # The classes of a union a def with free variables answers are virtual types. What holds a union makes its members virtual too
 # (types.iyi virtual_type): the check switches that rule off.
 mutate_compiler_source "a union looked up with free variables holds plain classes" \

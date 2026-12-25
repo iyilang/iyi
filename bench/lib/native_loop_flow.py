@@ -368,6 +368,7 @@ class LoopFunction(rule.RuleFunction):
         if kind in ("double", "float"):
             v, kind = loop["i"], "i32"
         n, m = int(to[1:]), int(kind[1:])
+        was = v
         if n != m:
             v = self.make(f"{rng.choice(['sext', 'sext', 'zext']) if m < n else 'trunc'} {kind} {v} to {to}")
         roll = rng.random()
@@ -376,6 +377,8 @@ class LoopFunction(rule.RuleFunction):
             return self.checked_sum(n, "ssub", self.make(f"add i{n} {s}, {far}"), str(far - rng.choice([0, 1, -1])), loop["made"])
         if n >= 32 and rng.random() < .35:  # little on every turn: a count, a byte's sum
             v = self.make(f"zext i1 {self.make(f'icmp {rng.choice(rule.ORDERS)} i{n} {v}, {rng.choice([0, 3, 9])}')} to i{n}") if rng.random() < .5 else self.make(f"and i{n} {v}, {rng.choice([1, 15, 255])}")
+            if m < n and rng.random() < .15:  # a number less than zero is much without its sign
+                v = self.make(f"lshr i{n} {self.make(f'sext {kind} {was} to {to}')}, {rng.choice([1, 4])}")
             if rng.random() < .2:
                 v = self.make(f"sub i{n} {v}, {rng.choice([1, 9])}")
             roll *= .5

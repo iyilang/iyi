@@ -687,6 +687,18 @@ prove_mutation 'a cell only a pointer writes is raced on' "$REPO/src/compiler/se
 prove_mutation "a module's includers are not asked" "$REPO/src/compiler/semantic/share.iyi" \
   '      TypeIntersect.add_including_types(type, members)' '      nil' -- \
   check_boundary_mutation m-module-members new_module_field new_trait_channel || exit 1
+prove_mutation 'an initialize run again assigns nothing' "$REPO/src/compiler/semantic/share.iyi" \
+  '            again = name if scanner.initializes && again.nil?' '            nil' -- \
+  check_boundary_mutation m-initialize-again new_initialize_again || exit 1
+prove_mutation 'an initialize another object runs assigns nothing' "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      @program.initialized_again[owner.object_id] = by.name.split(':').first" '      nil' -- \
+  check_boundary_mutation m-initialize-by-another new_initialize_by_another || exit 1
+prove_mutation 'what an initialize assigns late is assigned before anyone has the object' "$REPO/src/compiler/semantic/share.iyi" \
+  '        late_writes(type, module_owner, found) unless type.struct?' '        nil' -- \
+  check_boundary_mutation m-initialize-late new_initialize_kept_block new_initialize_self_left || exit 1
+prove_mutation 'every method initialize calls hands self on' "$REPO/src/compiler/semantic/share.iyi" \
+  '    @leaked = true if hands_on?(target)' '    @leaked = true' -- \
+  check_boundary_mutation m-initialize-calls new_initialize_whole || exit 1
 prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        if why = assigned_once_reason(walk, capture, proc_def, start, boundary)' '        if why = (false ? assigned_once_reason(walk, capture, proc_def, start, boundary) : nil)' -- \
   check_boundary_mutation m-assigned new_assigned_after new_assigned_inside new_in_loop thread_assigned_after thread_assigned_inside sdef_assigned_inside || exit 1

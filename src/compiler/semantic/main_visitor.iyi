@@ -16785,6 +16785,9 @@ pub class MainVisitor < TypeNodeHost
     unless protected_access?(caller.scope, visibility_instance_type(owner))
       return refuse(node, "protected method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}")
     end
+    if node.name == "initialize" && !caller.in_new && node.obj && (by = @current_def)
+      @program.initialized_again[owner.object_id] = by.name.split(':').first
+    end
     true
   end
 

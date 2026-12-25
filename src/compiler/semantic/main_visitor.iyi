@@ -9690,17 +9690,19 @@ pub class MainVisitor < TypeNodeHost
     program_asked = false unless found.empty?
     if program_asked && !literal_pass
       found = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
-      return found if found.error || found.cover_all? || (!converting && !found.empty?)
+      return found if found.error || found.cover_all?
       # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the class,
-      # called with three arguments), so a receiverless call asks the lexical scopes and imports next.
-      if found.empty? && call_node.obj.nil? && scope_fallback && !levels.empty?
+      # called with three arguments), or not all of the arguments' types, so a receiverless call asks the lexical scopes and
+      # imports next.
+      if call_node.obj.nil? && scope_fallback && !levels.empty?
         scoped = [] of Def
         collect_scope_defs(lookup_in, name, scoped, Set(String).new)
         if !scoped.empty? && (scope_owner = @program.def_owner(scoped[0]))
-          found = lookup_arm_levels([scope_owner] of Type, scope_owner, name, args, call_node, walk, signature)
-          return found if found.error || !found.empty?
+          around = lookup_arm_levels([scope_owner] of Type, scope_owner, name, args, call_node, walk, signature)
+          return around if around.error || !around.empty?
         end
       end
+      return found if !converting && !found.empty?
     end
     return found unless converting
     signature.autocast_nodes = cast_nodes
@@ -15218,9 +15220,18 @@ pub class MainVisitor < TypeNodeHost
     base = receiver.base_type
     lookup_base = metaclass ? (type_node_metaclass(base) || base) : base
     virtual_owner : Type = metaclass ? receiver.metaclass : receiver
-    base_matches = lookup_call_arms(lookup_base, virtual_owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
+    # A call with no receiver asks the class and its subclasses first, and the scope around it when they have nothing, or no
+    # answer for all of the arguments' types (hosted call.cr lookup_matches_in_type, Matches#empty? of a lookup that failed): a
+    # subclass that declares nothing inherits, whatever the program calls by the name.
+    base_matches = lookup_call_arms(lookup_base, virtual_owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, false, !first_pass)
     trace_arg_dispatch(base, node.name, node.args, node, base_matches, nil)
     subtypes = TypeQueries.all_subclasses(base)
+    if base_matches.error.nil? && (subtypes.empty? ? base_matches.empty? : !base.abstract? && !base_matches.cover_all?)
+      if (scoped = scope_matches(node, virtual_owner, infer_class_vars, first_pass)) && !scoped.empty?
+        return scoped.matches if scoped.cover_all?
+        base_matches = scoped
+      end
+    end
     if subtypes.empty?
       unless base_matches.cover_all?
         refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args, base_matches.matches) unless first_pass
@@ -15252,7 +15263,7 @@ pub class MainVisitor < TypeNodeHost
         owner = type_node_metaclass(owner) || owner
         lookup_subtype = type_node_metaclass(subtype) || subtype
       end
-      found = lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, true, !first_pass)
+      found = lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, false, !first_pass)
       # Hosted method_lookup.cr:516-524: a subtype's incompatible initializer
       # must not inherit a matching constructor from the virtual base.
       if metaclass && node.name == "new" && found.empty? && !own_initializers(subtype).empty?
@@ -15268,6 +15279,9 @@ pub class MainVisitor < TypeNodeHost
       end
       if !subtype.abstract? && !base_matches.cover_all? && !found.cover_all?
         unless virtual_superclass_covered?(subtype, base, covered)
+          if (scoped = scope_matches(node, virtual_owner, infer_class_vars, first_pass)) && scoped.cover_all?
+            return scoped.matches
+          end
           refuse_uncovered(node, lookup_subtype, node.name, node.args, found.matches) unless first_pass
           return nil
         end
@@ -15276,15 +15290,6 @@ pub class MainVisitor < TypeNodeHost
       groups << found.matches unless found.empty?
     end
     copies.each { |copy| copy[0].add_def(copy[1]) }
-    # A receiverless call resolved entirely in the program has no dynamic
-    # receiver. Subtype methods cannot override its lexical global binding.
-    if node.obj.nil? && base_matches.cover_all?
-      global_only = !base_matches.matches.empty?
-      # The program's own defs, and the defs of the module unit the call's scope walk found (an imported function, one of the
-      # enclosing module).
-      base_matches.matches.each { |match| global_only = false unless match.owner.is_a?(SemanticProgram) || (match.owner.is_a?(ModuleType) && match.owner.as(ModuleType).iyi_unit) }
-      return base_matches.matches if global_only
-    end
     result = [] of Match
     i = groups.size
     while i > 0
@@ -15293,10 +15298,24 @@ pub class MainVisitor < TypeNodeHost
     end
     base_matches.matches.each { |match| result << match }
     if result.empty?
+      if (scoped = scope_matches(node, virtual_owner, infer_class_vars, first_pass)) && scoped.cover_all?
+        return scoped.matches
+      end
       refuse_uncovered(node, receiver, node.name, node.args, result) unless first_pass
       return nil
     end
     result
+  end
+
+  # What the scope around a call with no receiver has for it, the class *owner* it is on aside: the enclosing modules, the
+  # imports, the file's own defs and the program's. Nil for a call on a receiver.
+  private def scope_matches(node : Call, owner : Type, infer_class_vars : Bool, first_pass : Bool) : Matches?
+    return nil unless node.obj.nil?
+    scoped = [] of Def
+    collect_scope_defs(owner, node.name, scoped, Set(String).new)
+    around : Type = @program
+    around = @program.def_owner(scoped[0]) || around unless scoped.empty?
+    lookup_call_arms(around, around, node.name, node.args, node, ArmWalk::Own, infer_class_vars, true, !first_pass)
   end
 
   # The `initialize`s of *type* or, when it writes none, of a module it includes (hosted lookup_defs_with_modules).

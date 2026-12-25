@@ -1,0 +1,197 @@
+# A bare call in a class with subclasses, of a method the class has and the program has a def of the same name for: every
+# subclass that declares none of its own runs the inherited method, not the program's def.
+class Base
+  def hi : String
+    "base"
+  end
+
+  def call_hi : String
+    hi
+  end
+
+  def call_other : String
+    other
+  end
+
+  def self.make : Base
+    new
+  end
+
+  def self.made(n : Int32) : Base
+    new
+  end
+end
+
+class Kid < Base
+end
+
+class Loud < Base
+  def hi : String
+    "loud"
+  end
+
+  def other : String
+    "loud other"
+  end
+end
+
+class Wide < Base
+  def initialize(@n : Int32 = 3)
+  end
+
+  def hi : String
+    "wide #{@n}"
+  end
+end
+
+def hi : String
+  "top"
+end
+
+def other : String
+  "top other"
+end
+
+list = [Base.new, Kid.new, Loud.new, Wide.new]
+puts list.map { |x| x.call_hi }.join(", ")
+puts list.map { |x| x.call_other }.join(", ")
+puts hi
+kinds = [Base, Kid, Loud, Wide] of Base.class
+puts kinds.map { |k| k.make.hi }.join(", ")
+puts kinds.map { |k| k.new.hi }.join(", ")
+puts kinds.map { |k| k.made(1).call_hi }.join(", ")
+
+abstract class Root
+  abstract def hi : String
+
+  def call_hi : String
+    hi
+  end
+
+  def low(n : Int32) : String
+    "base low"
+  end
+
+  def call_low : String
+    low(1)
+  end
+
+  def self.name_of : String
+    "base name"
+  end
+
+  def self.call_name : String
+    name_of
+  end
+end
+
+abstract class Mid < Root
+  def hi : String
+    "mid"
+  end
+end
+
+class Leaf < Mid
+end
+
+class Noisy < Mid
+  def hi : String
+    "loud"
+  end
+
+  def low(n : String) : String
+    "loud low"
+  end
+
+  def self.name_of : String
+    "loud name"
+  end
+end
+
+def low(n : Int32) : String
+  "top low"
+end
+
+def name_of : String
+  "top name"
+end
+
+roots = [Leaf.new, Noisy.new] of Root
+puts roots.map { |x| x.call_hi }.join(", ")
+puts roots.map { |x| x.call_low }.join(", ")
+names = [Leaf, Noisy] of Root.class
+puts names.map { |k| k.call_name }.join(", ")
+
+# The same with a name of the prelude's.
+class Page
+  @text : String = ""
+
+  def puts(line : String) : Nil
+    @text = @text + line + ";"
+  end
+
+  def fill : String
+    puts("a")
+    puts("b")
+    @text
+  end
+end
+
+class Sheet < Page
+end
+
+class Slide < Page
+  def puts(line : String) : Nil
+    @text = @text + line.upcase
+  end
+end
+
+pages = [Page.new, Sheet.new, Slide.new]
+puts pages.map { |page| page.fill }.join(", ")
+
+# The class takes only some of the types the argument has: the program's def, which takes them all.
+class Slot
+  def fit(value : Int32) : String
+    "slot"
+  end
+
+  def try_fit(value : Int32 | String) : String
+    fit(value)
+  end
+end
+
+class Groove < Slot
+end
+
+class Notch < Slot
+  def fit(value : Int32) : String
+    "notch"
+  end
+end
+
+# A class method only the subclasses of an abstract class have.
+abstract class Plug
+  def self.title : String
+    fit(1)
+  end
+end
+
+class Jack < Plug
+  def self.fit(value : Int32) : String
+    "jack"
+  end
+end
+
+class Socket < Plug
+  def self.fit(value : Int32) : String
+    "socket"
+  end
+end
+
+def fit(value : Int32 | String) : String
+  "top fit"
+end
+
+puts [Slot.new, Groove.new, Notch.new].map { |slot| slot.try_fit("s") }.join(", ")
+puts [Groove.new].map { |slot| slot.try_fit(1) }.join(", ")
+puts [Jack, Socket].map { |plug| plug.title }.join(", ")

@@ -5477,13 +5477,13 @@ mutate_compiler_source "an alias is read with the imports of the file that asks 
 # A receiverless call the receiver's own defs do not take asks the imports next (two lookups: the arms and the pinned one).
 mutate_compiler_source "a receiverless call that the receiver's defs do not take is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if found.empty? && call_node.obj.nil? && scope_fallback && !levels.empty?' \
+  '      if call_node.obj.nil? && scope_fallback && !levels.empty?' \
   '      if false && call_node.obj.nil? && scope_fallback && !levels.empty?' \
   -- check_port_fn scope_fallthrough_port
-mutate_compiler_source "an imported function called in a method of a virtual receiver is found once for each subtype" \
+mutate_compiler_source "a call with no receiver on a virtual self asks no imports" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '|| (match.owner.is_a?(ModuleType) && match.owner.as(ModuleType).iyi_unit) }' \
-  '|| false }' \
+  $'    return nil unless node.obj.nil?\n    scoped = [] of Def' \
+  $'    return nil if true || !node.obj.nil?\n    scoped = [] of Def' \
   -- check_port_fn scope_fallthrough_port
 # A tuple that is not a member of a union but implements one is converted to it.
 mutate_compiler_source "a tuple assigned into a union is not converted to its compatible member" \
@@ -8043,7 +8043,7 @@ mutate_compiler_source "a super looks for an initialize in the superclass's modu
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_super_initialize_refused.iyi" --prelude
 mutate_compiler_source "defs that take some of an argument's types keep a call from casting its numbers" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return found if found.error || found.cover_all? || (!converting && !found.empty?)\n      # Hosted call.cr' \
+  $'      return found if found.error || found.cover_all?\n      # Hosted call.cr' \
   $'      return found if found.error || !found.empty?\n      # Hosted call.cr' \
   -- check_port_fn typing_port partial_casts
 mutate_compiler_source "a call that splats a value is asked for an ambiguous cast" \

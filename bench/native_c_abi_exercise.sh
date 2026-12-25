@@ -157,7 +157,7 @@ if [ -n "$TRIPLE" ]; then
     broken 'every argument on the stack takes eight bytes on darwin' native/lower.iyi \
       '    own = desc.darwin && !variadic # apple-packs-named-arguments' \
       '    own = false' \
-      back_end_differs 1 20 default
+      back_end_differs 24 28 default
     broken 'a struct that found no registers leaves them to a later argument' native/lower.iyi \
       '          fpr_next = desc.fp_args.size # floats-exhausted' \
       '          fpr_next = fpr_next + 0' \

@@ -592,7 +592,7 @@ echo "== 2c2b. Hosted's return types and names: recursive declared defs, a proc 
 if recursive_declared_check; then
   echo "  lower_recursive_declared_return: parse_if and parse_after are :If, depth stays at the declared Node+"
   prove_mutation "a recursive call keeps the declared type after the body is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '            if recursive_frame.answers.any? { |read| read.full_name != answered.full_name }' \
+    '            if @speculation.unsettled || recursive_frame.answers.any? { |read| read.full_name != answered.full_name }' \
     '            if false' -- recursive_declared_check || status=1
   prove_mutation "a declared def reached again reads its cached declared type and is not retyped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '              answer = recursive_answer(frame, k, instance)' \

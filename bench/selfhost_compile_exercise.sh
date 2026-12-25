@@ -1289,6 +1289,60 @@ macro_type_class_port() {
 macro_collections_port() {
   prelude_port macro_collections "$REPO/bench/fixtures/compile_macro_collections" main.iyi
 }
+# `==` and `hash` of the numbers whose arithmetic is std/int's and std/float's, without either and with both.
+number_equality_shipped() {
+  # A key that is not found ends the program.
+  prelude_shipped number_equality "$REPO/bench/fixtures/compile_number_equality" $1.iyi || { [ -e "$WORK/cr_number_equality$EXE" ] && return 1; return 2; }
+  [ "$(tr -d '\r' < "$WORK/out_cr_number_equality.txt" | tr '\n' ' ')" = "$NUMBER_EQUALITY" ]
+}
+number_equality_port() {
+  local entry
+  for entry in main imported; do
+    prelude_port number_equality "$REPO/bench/fixtures/compile_number_equality" $entry.iyi \
+      && prelude_port number_equality "$REPO/bench/fixtures/compile_number_equality" $entry.iyi --release || return 1
+  done
+}
+# Two numbers of types that no loaded method compares are refused, and the module that has it is named.
+NUMBER_PAIRS_DIR="$REPO/bench/fixtures/compile_number_pairs"
+NUMBER_PAIRS_REFUSED="literal:UInt32:Int32:int case:Int32:Int16:int union:Int32:UInt32:int single:Float32:Float64:float wide_character:UInt16:Float64:int"
+# number_pairs_refused shipped|port: 0 when every entry is refused with its sentence.
+number_pairs_refused() {
+  local row entry left right home
+  for row in $NUMBER_PAIRS_REFUSED; do
+    IFS=: read -r entry left right home <<< "$row"
+    printf '%s\n' "\`==\` of $left and $right is in \`std/$home\`: \`import std/$home\`" > "$WORK/number_pair.txt"
+    if [ "$1" = shipped ]; then
+      refusal_shipped number_pair "$NUMBER_PAIRS_DIR" $entry.iyi prelude || return 1
+      cmp -s "$WORK/msg_cr_number_pair.txt" "$WORK/number_pair.txt" || { set_why "$entry: $(cat "$WORK/msg_cr_number_pair.txt")"; return 1; }
+    else
+      cp "$WORK/number_pair.txt" "$WORK/msg_cr_number_pair.txt"
+      refusal_port number_pair "$NUMBER_PAIRS_DIR" $entry.iyi prelude || return 1
+    fi
+  done
+}
+number_pairs_kept() {
+  prelude_shipped number_pairs "$NUMBER_PAIRS_DIR" main.iyi && return 0
+  set_why "$(grep -m1 '^Error' "$WORK/cr_number_pairs.log")"
+  return 1
+}
+number_pairs_port() {
+  prelude_port number_pairs "$NUMBER_PAIRS_DIR" main.iyi && prelude_port number_pairs "$NUMBER_PAIRS_DIR" main.iyi --release && number_pairs_refused port
+}
+# C structs and unions by value: to and from a program's own `fun`, through procs, and to the C library.
+c_struct_values_port() {
+  prelude_port c_struct_values "$REPO/bench/fixtures/compile_c_struct_values" main.iyi \
+    && prelude_port c_struct_values "$REPO/bench/fixtures/compile_c_struct_values" main.iyi --release
+}
+c_struct_libc_port() {
+  prelude_port c_struct_libc "$REPO/bench/fixtures/compile_c_struct_libc" main.iyi \
+    && prelude_port c_struct_libc "$REPO/bench/fixtures/compile_c_struct_libc" main.iyi --release
+}
+# The atomic operations on a float, which hosted does not build.
+atomic_float_port() {
+  printf '1.5\n3.75\n3.75\n3.0\n3.0\n8.5\n8.5\ntrue\n1.0\n1.0\nfalse\n1.0\ntrue\ntrue\ntrue\ntrue\nfalse\n' > "$WORK/out_cr_atomic_float.txt"
+  prelude_port atomic_float "$REPO/bench/fixtures/compile_atomic_float" main.iyi \
+    && prelude_port atomic_float "$REPO/bench/fixtures/compile_atomic_float" main.iyi --release
+}
 # A proc given to C or taken from it is a function pointer, a `fun`'s argument a def's.
 c_procs_port() {
   prelude_port c_procs "$REPO/bench/fixtures/compile_c_procs" main.iyi \
@@ -2962,6 +3016,50 @@ if prelude_shipped c_procs "$REPO/bench/fixtures/compile_c_procs" main.iyi \
   echo "  compile_c_procs: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_procs.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a proc that goes to C or comes from it diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+NUMBER_EQUALITY='true false false true false false true false false true false true true false false true false false true false false false true false true true true true true true false three a b false 1 2 false 1 2 false 1 2 false 1 2 false 1 -1 -300 60000 2000000001 3 0 2 1 1056964608 1056964609 0 0 '
+if number_equality_shipped imported && number_equality_shipped main && number_equality_port; then
+  echo "  compile_number_equality: identical stdout, with std/int and std/float and without"
+else
+  echo "  FAIL: two equal numbers without std/int: $(tr -d '\r' < "$WORK/out_cr_number_equality.txt" | tr '\n' ' ') $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped number_pairs "$NUMBER_PAIRS_DIR" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_number_pairs.txt" | tr '\n' ' ')" = 'true true false false true true true false false false false true true true true true true true true false true false false true true ' ] \
+   && number_pairs_refused shipped && number_pairs_port; then
+  echo "  compile_number_pairs: identical stdout, and five comparisons refused with the module that has them"
+else
+  echo "  FAIL: a comparison of two number types diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped c_struct_values "$REPO/bench/fixtures/compile_c_struct_values" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_c_struct_values.txt" | tr '\n' ' ')" = '13 -6 3 4 2.5 7 1.25 3.5 2.5 1.5 1.0 2.0 4.0 4.0 3.0 321 20 300 1 44 7 9 41 4 1065353216 3 43.25 4 13 4 -6934995002749 -6934995002749 1241 4 0 60 ' ] \
+   && c_struct_values_port; then
+  echo "  compile_c_struct_values: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_struct_values.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a C struct by value diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if [ "$HOST_OS" = windows ]; then
+  host_limited "selfhost_compile: compile_c_struct_libc calls div and cabs, which the native linker's import table does not list"
+elif prelude_shipped c_struct_libc "$REPO/bench/fixtures/compile_c_struct_libc" main.iyi \
+   && [ "$(tr '\n' ' ' < "$WORK/out_cr_c_struct_libc.txt")" = '-3 -2 1000000000000 7 49 55 49 5.0 4.0 3.0 10.0 6.0 -8.0 4.0 2 ' ] \
+   && c_struct_libc_port; then
+  echo "  compile_c_struct_libc: identical stdout ($(tr '\n' ' ' < "$WORK/out_cr_c_struct_libc.txt"))"
+else
+  echo "  FAIL: a C struct to or from the C library diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if atomic_float_port; then
+  echo "  compile_atomic_float: $(tr -d '\r' < "$WORK/out_iyi_atomic_float.txt" | tr '\n' ' ')"
+else
+  echo "  FAIL: an atomic operation on a float: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5420,7 +5518,7 @@ mutate_compiler_source "pointerof is an unsupported path of a Share block" \
   -- check_port_fn share_pointerof_port
 [ "$HOST_OS" = windows ] || mutate_compiler_source "a proc passed to a C function is the proc, not its function pointer" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '            values << proc_function_for_c(low, v.as(Value))' \
+  '            values << c_value(low, v.as(Value), arg_t.is_a?(ProcInstanceType) ? arg_t : pt)' \
   '            values << v.as(Value)' \
   -- check_port_fn proc_to_c_port
 mutate_compiler_source "a proc literal takes a value above 128 bytes by value" \
@@ -5546,11 +5644,6 @@ mutate_compiler_source "a block that a value nothing descends from leaves with n
   "$REPO/src/compiler/lower/block.iyi" \
   '  bt = low.analysed.program.no_return_type if bt.nil? && low.analysed.leaf_call_below?(block.body)' \
   '  nil' \
-  -- check_port_fn trait_nobody_port
-mutate_compiler_source "a dispatch keeps the arm of a trait nothing implements" \
-  "$REPO/src/compiler/lower/call.iyi" \
-  '  targets = targets.reject { |arm| TypeIndirection.nothing_includes?(arm.receiver) }' \
-  '  targets = targets.dup' \
   -- check_port_fn trait_nobody_port
 mutate_compiler_source "a value of a trait nothing implements is stored in a union" \
   "$REPO/src/compiler/lower/cast.iyi" \
@@ -6982,7 +7075,7 @@ mutate_compiler_source "a lib fun's argument type keeps the alias written" \
   -- check_port_fn lib_alias_port
 mutate_compiler_source "a proc a fun takes keeps the function pointer as a pair" \
   "$REPO/src/compiler/lower/fun.iyi" \
-  $'    param = proc_from_c(low, arg_type, param) if external && arg_type.is_a?(ProcInstanceType)\n' \
+  $'      param = proc_from_c(low, arg_type, param) if arg_type.is_a?(ProcInstanceType)\n' \
   '' \
   -- check_port_fn c_procs_port
 mutate_compiler_source "a literal in a fun does not find the fun's parameter" \
@@ -6997,7 +7090,7 @@ mutate_compiler_source "a proc field of a C struct is read as a pair" \
   -- check_port_fn c_procs_port
 mutate_compiler_source "a number a program's fun takes is not widened" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '            widened = fixed && arg_t' \
+  '            widened = arg_t' \
   '            widened = false && arg_t' \
   -- check_port_fn c_procs_port
 mutate_compiler_source "a pointer to a lib's fun is not ported" \
@@ -7005,6 +7098,46 @@ mutate_compiler_source "a pointer to a lib's fun is not ported" \
   '        return lib_fun_pointer(node, owner.as(LibType))' \
   '        return refuse(node, "not ported")' \
   -- check_port_fn c_procs_port
+prove_mutation "a UInt32 equals nothing without std/int" \
+  "$REPO/src/iyi/primitives.iyi" \
+  '  {% for num in %w(Int8 Int16 UInt32 Int128 UInt128 Float32) %}' \
+  '  {% for num in %w(Int8 Int16 Int128 UInt128 Float32) %}' \
+  -- number_equality_shipped main || status=1
+prove_mutation "two numbers no method compares are unequal" \
+  "$REPO/src/iyi/number.iyi" \
+  '    IyiNumberPair.refuse(self, other)' \
+  '    false' \
+  -- number_pairs_refused shipped || status=1
+prove_mutation "a Float32 is said to be in std/int" \
+  "$REPO/src/iyi/number.iyi" \
+  '{% home = single ? "std/float" : "std/int" %}' \
+  '{% home = "std/int" %}' \
+  -- number_pairs_refused shipped || status=1
+prove_mutation "a union with a part its method takes is refused" \
+  "$REPO/src/iyi/number.iyi" \
+  '{% unless A == other || prelude' \
+  '{% unless prelude' \
+  -- number_pairs_kept || status=1
+prove_mutation "a Float32 key is one that every other collides with" \
+  "$REPO/src/iyi/float.iyi" \
+  '    pointerof(bits).as(Pointer(Float32)).value = self == 0.0_f32 ? 0.0_f32 : self' \
+  '    pointerof(bits).as(Pointer(Float32)).value = 0.0_f32' \
+  -- number_equality_shipped main || status=1
+mutate_compiler_source "a C struct goes to a call as the variable it was read from" \
+  "$REPO/src/compiler/lower/c_call.iyi" \
+  $'  if value.type.pointer?\n    copy_value(low, room, value, type, true)' \
+  $'  if value.type.pointer?\n    return value' \
+  -- check_port_fn c_struct_values_port
+mutate_compiler_source "a packed C struct ends before the padding of its last field" \
+  "$REPO/src/compiler/ir/layout.iyi" \
+  '      size = off + (t.packed_struct? ? alloc_size(f) : store_size(f)) # packed-keeps-field-padding' \
+  '      size = off + store_size(f)' \
+  -- check_port_fn c_struct_values_port
+mutate_compiler_source "an addition to an atomic float answers what it wrote" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  $'  b.position_at_end(done)\n  b.bit_cast(held, operand.type)' \
+  $'  b.position_at_end(done)\n  made' \
+  -- check_port_fn atomic_float_port
 mutate_compiler_source "a proc pointer on an instance variable is not expanded" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \
@@ -7043,8 +7176,8 @@ mutate_compiler_source "a call on a typedef'd pointer looks the typedef up" \
 # An argument past a lib fun's declared ones is widened as C's `...` takes it.
 [ "$HOST_OS" = windows ] || mutate_compiler_source "a variadic argument goes to C as narrow as it is" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '            values << (fixed ? (widened ? downcast(low, v.as(Value), pt, arg_t, true) : v.as(Value)) : variadic_value(low, v.as(Value), pt))' \
-  '            values << v.as(Value)' \
+  $'            passed << variadic_type(low, pt)\n            values << variadic_value(low, v.as(Value), pt)' \
+  $'            passed << pt\n            values << v.as(Value)' \
   -- check_port_fn lib_varargs_port
 # `T` of `class Pack(*T)` is the tuple of the arguments it takes, not the first of them.
 mutate_compiler_source "a splatted type parameter names its first argument" \

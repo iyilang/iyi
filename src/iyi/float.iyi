@@ -100,6 +100,15 @@ end
   end
 {% end %}
 
+struct Float32
+  # As `Float64`'s: `0.0_f32` and `-0.0_f32` hash alike.
+  def hash : Int32
+    bits = 0_u64
+    pointerof(bits).as(Pointer(Float32)).value = self == 0.0_f32 ? 0.0_f32 : self
+    ((bits & 2147483647_u64) ^ bits.unsafe_shr(31)).unsafe_to_i32
+  end
+end
+
 struct Float64
   def to_s : String
     bits = IyiFloatText.bits_of(self)

@@ -3599,7 +3599,7 @@ in_join && /^      each do \|value\|$/ {
   print; print "        IyiWorkers.force_turn(4_u64, object_id, 0_u64, first && @size > 1)"; next
 }
 in_join && /^        io << separator unless first$/ { n_join_body++; at_join_body = NR }
-/^  def sort_in_place\(& : T, T -> Int32\) : self$/ { in_sort = 1; n_sort_def++ }
+/^  def merge_sort\(& : T, T -> Int32\) : self$/ { in_sort = 1; n_sort_def++ }
 in_sort && /^  end$/ { in_sort = 0 }
 in_sort && /^      while index < finish$/ {
   n_sort_loop++; at_sort_loop = NR

@@ -20,7 +20,7 @@ def shown(t : {Int32, String, Int32}, wide : Bool) : String
          else           t[..0]
          end
   ends = t[0..0][0]..t[2..][0]
-  "#{list} #{typeof(list)} #{map} #{part} #{typeof(part)} #{ends} #{->{ t[1..] }.call}"
+  "#{list} #{typeof(list)} #{map} #{part} #{typeof(part)} #{ends} #{-> { t[1..] }.call}"
 end
 
 puts tail(1, "a"), tail('c'), front(1, "b", 2.5)

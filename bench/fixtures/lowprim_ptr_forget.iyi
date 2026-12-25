@@ -1,0 +1,86 @@
+# Pointer's removals (#439): one slot or *count* of them zeroed when the element holds a pointer, by itself, in a struct,
+# a tuple, a union or a row, and nothing written when it holds none. One slot is a store of its type's zero, and a memset
+# where the element travels through memory (a row of 17), as *count* of them are. Status 7: each kind's slot is zero where
+# the one before it is not (1 + 1), each struct's number went with its pointer (0 + 0), and the numbers no pointer stands
+# beside are still there (2 + 3).
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+struct Pointer(T)
+  @[Primitive(:pointer_forget)]
+  def forget_run(count : Int64) : Nil
+  end
+
+  @[Primitive(:pointer_forget)]
+  def forget_one : Nil
+  end
+end
+
+class Leaf
+end
+
+struct Named
+  def initialize(@name : Pointer(UInt8), @size : Int32)
+  end
+
+  def size : Int32
+    @size
+  end
+end
+
+def of_pointers(p : Pointer(Pointer(UInt8)), name : Pointer(UInt8)) : Int32
+  p.value = name
+  (p + 1_i64).value = name
+  p.forget_run(0_i64)
+  (p + 1_i64).forget_run(1_i64)
+  p.value.address == name.address && (p + 1_i64).value.address == 0_u64 ? 1 : 0
+end
+
+def of_objects(p : Pointer(Leaf), leaf : Leaf) : Int32
+  p.value = leaf
+  (p + 1_i64).value = leaf
+  (p + 1_i64).forget_one
+  slots = Pointer(Pointer(UInt8)).new(p.address)
+  slots.value.address != 0_u64 && (slots + 1_i64).value.address == 0_u64 ? 1 : 0
+end
+
+def of_structs(p : Pointer(Named), name : Pointer(UInt8), count : Int64) : Int32
+  p.value = Named.new(name, 4)
+  (p + 1_i64).value = Named.new(name, 8)
+  p.forget_one
+  (p + 1_i64).forget_run(count)
+  p.value.size &+ (p + 1_i64).value.size
+end
+
+def of_tuples(p : Pointer({Int32, Pointer(UInt8)}), count : Int64) : Nil
+  p.forget_one
+  p.forget_run(count)
+end
+
+def of_unions(p : Pointer(Int32 | Pointer(UInt8)), count : Int64) : Nil
+  p.forget_one
+  p.forget_run(count)
+end
+
+def of_rows(p : Pointer(StaticArray(Pointer(UInt8), 17)), count : Int64) : Nil
+  p.forget_one
+  p.forget_run(count)
+end
+
+def of_numbers(p : Pointer(Int32), count : Int64) : Int32
+  p.value = 2
+  (p + 1_i64).value = 3
+  p.forget_run(count)
+  (p + 1_i64).forget_one
+  p.value &+ (p + 1_i64).value
+end
+
+name = Pointer(UInt8).malloc(1_u64)
+of_tuples(Pointer({Int32, Pointer(UInt8)}).malloc(2_u64), 2_i64)
+of_unions(Pointer(Int32 | Pointer(UInt8)).malloc(2_u64), 2_i64)
+of_rows(Pointer(StaticArray(Pointer(UInt8), 17)).malloc(2_u64), 2_i64)
+found = of_pointers(Pointer(Pointer(UInt8)).malloc(2_u64), name)
+found = found &+ of_objects(Pointer(Leaf).malloc(3_u64), Leaf.new)
+found = found &+ of_structs(Pointer(Named).malloc(2_u64), name, 1_i64)
+LibC.exit(found &+ of_numbers(Pointer(Int32).malloc(2_u64), 2_i64))

@@ -12,6 +12,39 @@
   put the sign back. A loop of signed divisions runs 40% fewer instructions
   and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`)
   (#434, @jwaldrip).
+- **The runtime's `memcpy`, `memmove` and `memset` are faster on AArch64.**
+  They move register pairs, 32 bytes a turn, at any alignment.
+  `bench/fixtures/native_speed`'s `copy256` runs 24% fewer cycles
+  (self-hosted `--release`, Apple silicon). No libc symbol is added; the
+  dependency floor gates are unchanged (#427, @jwaldrip).
+- **`String#strip`, `to_i?` and the other trimming readers skip decoding when
+  the ends are printable ASCII.** A loop of `strip` and `to_i?` over short
+  lines runs 16% fewer instructions (self-hosted, `--release`, AArch64)
+  (#433, @jwaldrip).
+- **`to_s` on the integers is faster.** Base ten divides by the constant
+  ten, a multiply, where the radix read from a register was a hardware
+  division a digit, three times over: a loop of it takes 40% less time on
+  x86_64 Linux and 21% fewer cycles on an M2 (`--release`). `Int64` and
+  `UInt64` share one digit writer (#443, @jwaldrip).
+- **A `StaticArray`'s index check is written where it is read.** A loop that
+  indexes one takes 42% fewer cycles in a default build and 55% fewer with
+  the hosted compiler (AArch64); `--release` inlined it already
+  (#429, @jwaldrip).
+
+### Fixed
+
+- **A name is resolved on a Windows machine that once had another adapter
+  (#384).** An adapter that is gone keeps its last lease in the registry, and
+  its three name servers filled the resolver's list, so the machine's own
+  were never asked. The servers of leases that have run out now come last.
+- **A name server that does not answer over UDP is asked once over TCP
+  (#384).** Some networks drop port 53's datagrams and pass its connections.
+  A server that answers neither costs a lookup up to one more `timeout_ms`.
+- **A block that changes the array `sort_in_place` sorts is stopped with a
+  panic.** One that took an element out read a slot that holds none and died
+  of a memory fault, or left a zero among the elements; `shift?` did so
+  before #446 too. `sorted` and `sorted_by` sort a copy and are as they were.
+  Sorting in place costs up to 12% more, 5% as a rule.
 
 ### Removed
 
@@ -3042,6 +3075,31 @@
   handler's body". A call whose raising is not known is now made as one
   that may raise. `std_process_exercise`, `std_signal_exercise` and
   `std_tuple_exercise` build for Windows.
+- **`std/base32` decodes in a parallel unit.** `Base32.decode` and
+  `Base32Hex.decode` read two module tables that made no claim, so a
+  `spawn(unit: :new)` that reached them was refused. The tables are filled
+  before the first task and only read, and say so now (#425, reported by
+  @cihadkocasahan). So do the tables of `std/eiy`, `std/mail`, `std/netip`,
+  `std/number_format`, `std/png`, `std/xz` and `std/zip`, which were refused
+  the same way.
+- **`std/option_parser` leaves what is written as a flag to be read as one
+  (#348).** An optional value (`--color [WHEN]`) took the next argument
+  unless it was exactly a flag the parser knew, so `--color -qx` made `-qx`
+  the colour. Anything that starts with `-` and is more than that is left
+  for the next step now; `--color=-qx` still gives it. A flag that needs a
+  value takes the next argument whatever it is, as before (`--link-flags
+  -lm`). After #371 by @MrSpy00.
+- **Two equal numbers are equal without `import std/int`.** `1_u32 == 1_u32`
+  answered false, and so did `==` between two `Int8`, `Int16`, `Int128`,
+  `UInt128` or `Float32`, unless the program had `std/int` or `std/float`
+  loaded; a hash never found such a key. `==` and `hash` of every number are
+  the prelude's now, with the answers those modules gave.
+
+- **Comparing two types of number that nothing compares is a compile
+  error.** For an `x` of `1_u32`, `x == 1` was false, `case x when 1` took
+  the `else`, and so for every pair outside `Int32`, `Int64`, `UInt8`,
+  `UInt16`, `UInt64` and `Float64`. The error names the module that has the
+  comparison, `std/int` or `std/float`.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
@@ -3083,6 +3141,47 @@
   mark's age alone, and a program whose heap is past the memory it may use
   waits longer than that for its pages. The collector looks every ten
   seconds now and says a mark that did nothing since the last look.
+
+- **A Bool passed to a C function on arm64 macOS keeps its value.** In a
+  program of the self-hosted compiler, one passed in a branch and read
+  again after it was read from a register that only the branch had written.
+
+- **An `Int128` or `UInt128` converts to a float on arm64 macOS and
+  Windows.** The self-hosted compiler refused it there, and with it
+  programs that divide such a number or compare it with a `Float64`.
+
+- **`Math.fma` builds on arm64 macOS** with the self-hosted compiler, and
+  with it what uses it in `std/math` and `std/complex`.
+
+- **The self-hosted compiler adds to an atomic float.** The atomic
+  primitives add to, subtract from, swap and compare a `Float32` or
+  `Float64`; it lowered none of them for x86_64.
+
+- **The self-hosted compiler passes C structs and unions by value.** To a
+  lib's functions, to a program's own `fun`, through a proc that C calls or
+  that holds a C function, and as external variables, by the rules clang
+  has for x86_64 Linux, x86_64 Windows and arm64 macOS. It refused them.
+
+- **A negative `Int8` or `Int16` reaches C as it is.** The self-hosted
+  compiler left what lies above the number in its register, and a C function
+  that clang compiled read -3 as 253. An `Int128` through a proc is C's on
+  Windows too.
+
+- **A C function that returns a large struct writes it where the caller
+  asked on arm64 macOS.** With an argument on the stack beside it, the
+  self-hosted compiler reused the register that holds that address before
+  the call, and the program crashed or wrote elsewhere.
+
+- **A packed C struct has room for all of its last field.** Where that
+  field is a struct that ends in padding, the self-hosted compiler left the
+  padding out, so a C function read an array of such structs, and the
+  arguments after one on the stack, at other places than they were written.
+
+- **A C function of more than eight arguments gets them on arm64 macOS.**
+  The self-hosted compiler wrote each one past the registers eight bytes
+  from the last; Apple's convention gives an `Int32` four and a `Bool` one,
+  so the callee read others. A thread-local's address passed after another
+  argument no longer replaces it either.
 
 - **The self-hosted compiler places what a generated `new` does where the
   `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
@@ -3794,6 +3893,19 @@
   satisfy (an `Array(Int32)` handed to an `Array(Int32 | String)`
   parameter, a return the declared union admits) still builds.
 
+- **An array and a table let go of what was taken out of them (#439).**
+  `Array#pop`, `shift`, `delete`, `truncate` and `clear`, `Hash#delete` and
+  `shift`, and `Set#delete` changed a size or a flag and left the element
+  where it was. The collector scans that memory whole, so a drained queue
+  or a cache that dropped its oldest entry held all it had ever held: the
+  report's program still had 104 MB after five of its six ways of emptying
+  100 MB, and has none now. The slot is zeroed, by a `Pointer` primitive
+  both compilers answer, which writes nothing where the element's type
+  holds no pointer: an `Array(Int32)` does what it did. `Array#reverse_each`,
+  `rindex`, `bsearch`, `bsearch_index`, `equals?`, `delete_if`, `max_by` and
+  `min_by` do not read an element their own block took out;
+  `Deque#reverse_each` ended in a memory fault there.
+
 - **wasm32's mark queue grows past its second page (#271).** The queue of
   objects still to scan starts with room for 7,936. When it filled it took
   one page and called that 8,192 entries; the second time it took one page
@@ -4022,6 +4134,11 @@
   `bench/fixtures/lower_struct_receiver.iyi` lowers to the hosted module and
   runs the same as hosted (exit 68); the lower-core gate catches each of the
   six receiver kinds going back to the copy.
+
+- **`std/png` refuses a gAMA value past 2^31 - 1 (#440).** The value was
+  converted to an `Int32` unchecked, so a file whose gAMA holds 2147483648
+  or more ended the program with "arithmetic overflow". `Png.decode` now
+  answers a `PngError`, as it does for the other malformed chunks.
 
 - **`std/http` bounds what comes beside an answer, and reads a length
   exactly (PR 294).** A client read any number of interim (1xx) answers,
@@ -33796,7 +33913,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,745-line library and nothing else. Every other
+  written against iyi's own 37,887-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

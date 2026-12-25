@@ -765,13 +765,10 @@ class X64Isel
     nil
   end
 
-  # Operations on i128 not lowered here, as on aarch64: integer-to-float conversions under Win64 (elsewhere they call
-  # the runtime helpers), casts other than extensions and truncation, switches, and atomic accesses.
+  # Operations on i128 not lowered here, as on aarch64: casts other than extensions, truncation and a conversion to a
+  # float, switches, and atomic accesses.
   def wide_unsupported?(i : Inst) : Bool
     op = i.op
-    if op == Op::SIToFP || op == Op::UIToFP
-      return i128?(i.args[0].type) && win64?
-    end
     if op == Op::Trunc || op == Op::ZExt || op == Op::SExt || op == Op::PtrToInt || op == Op::IntToPtr || op == Op::BitCast || op == Op::AddrSpaceCast
       return true if i128?(i.type) && op != Op::ZExt && op != Op::SExt
       return i128?(i.args[0].type) && op != Op::Trunc
@@ -1007,8 +1004,8 @@ class X64Isel
   # AcceptEx and ConnectEx into one from WSAIoctl), the IR of a call through it says nothing of which, and the
   # hosted build passes both as C; with one placement for both, no such call can disagree with its callee. Those
   # signatures' results agree already: rax, or xmm0 for a float. An aggregate or an i128 argument keeps the
-  # internal walk, whose leaves travel in registers; a C function takes none through a proc, whose hosted build
-  # passes an aggregate whole as it does a def's.
+  # internal walk, whose leaves travel in registers: a proc of such a signature that may be a C function is called as
+  # one (lower/c_abi.iyi, c_proc?).
   def iyi_assign_call(types : Array(IrType), sret_first : Bool) : CallAssignment | String
     if win64? && types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c
       return win64_assign_call(@layout, @desc, types, sret_first)
@@ -2499,7 +2496,7 @@ class X64Isel
   end
 
   # An i128 to a float or a double, as LLVM lowers it, through a runtime helper (compiler-rt's __floattidf and its
-  # siblings): the value travels in rdi:rsi and the result comes back in xmm0. Not under Win64 (wide_unsupported?).
+  # siblings): the value travels in rdi:rsi, under Win64 by its address in rcx, and the result comes back in xmm0.
   def wide_to_fp(a : Array(Int32), bits : Int32, signed : Bool) : Int32
     name = signed ? "__iyi_native_floattidf" : "__iyi_native_floatuntidf"
     if bits == 32
@@ -2507,11 +2504,18 @@ class X64Isel
     end
     index = symbol_index(name)
     return fpr if failed?
-    move(phys(@desc.integer_args[0]), vop(a[0]), false)
-    move(phys(@desc.integer_args[1]), vop(a[1]), false)
+    given = a
+    if win64?
+      reserve_shadow
+      slot = @mf.frame.add_slot(16_i64, 16)
+      store_word(a[0], slot, 0_i64)
+      store_word(a[1], slot, 8_i64)
+      given = [frame_address(slot, 0_i64)] # win64-wide-to-float-by-address
+    end
+    given.each_with_index { |half, index| move(phys(@desc.integer_args[index]), vop(half), false) }
     @mf.frame.has_calls = true
     m = xop(XOp::Call)
-    reads_arguments(m, 2, false)
+    reads_arguments(m, given.size, false)
     m.sym = index
     m.call = true
     m.clobbers = @desc.caller_saved
@@ -3728,12 +3732,13 @@ class X64Isel
     callee.is_a?(Inst) && callee.as(Inst).aux.is_a?(AsmAux)
   end
 
-  # Whether a call uses the internal convention. A direct call takes its callee's convention; an indirect call
-  # takes the one its call site names.
+  # Whether a call uses the internal convention. A direct call takes its callee's convention; an indirect call takes the one
+  # its call site names, and so does a call of a function by another type: the branch a proc's call takes when it closes over
+  # something, once the function in it is known to be C's, which closes over nothing.
   def callee_iyi?(i : Inst) : Bool
     callee = i.args[0]
-    return callee.as(Function).cc == CallConv::Iyi if callee.is_a?(Function)
     aux = i.aux
+    return callee.as(Function).cc == CallConv::Iyi if callee.is_a?(Function) && !(aux.is_a?(CallAux) && aux.as(CallAux).fn_type != callee.as(Function).fn_type) # other-type-own-convention
     aux.is_a?(CallAux) && aux.as(CallAux).cc == CallConv::Iyi
   end
 

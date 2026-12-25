@@ -1,0 +1,52 @@
+# A 128-bit integer converted to a float: once rounded, of every size, on every target.
+@[Unsafe("the conversions are the compiler's primitives, declared here")]
+
+struct Int128
+  @[Primitive(:unchecked_convert)]
+  def as_double : Float64
+  end
+
+  @[Primitive(:unchecked_convert)]
+  def as_single : Float32
+  end
+end
+
+struct UInt128
+  @[Primitive(:unchecked_convert)]
+  def as_double : Float64
+  end
+
+  @[Primitive(:unchecked_convert)]
+  def as_single : Float32
+  end
+end
+
+def show(x : Float32) : Nil
+  bits = 0_u64
+  pointerof(bits).as(Pointer(Float32)).value = x
+  puts bits
+end
+
+def signed(x : Int128, after : Float64) : Nil
+  puts x.as_double, after
+  show(x.as_single)
+end
+
+def unsigned(x : UInt128, after : Float64) : Nil
+  puts x.as_double, after
+  show(x.as_single)
+end
+
+scale = Program.args.size + 1.5
+signed(0_i128, scale)
+signed(-1_i128, scale * 2.0)
+signed(9007199254740993_i128, scale)
+signed(-9007199254740995_i128, scale)
+signed(18446744073709551617_i128, scale)
+signed(-170141183460469231731687303715884105728_i128, scale)
+signed(170141183460469231731687303715884105727_i128, scale)
+signed(1329227995784915954902944768_i128, scale)
+unsigned(340282366920938463463374607431768211455_u128, scale)
+unsigned(170141183460469231731687303715884105728_u128, scale)
+unsigned(18446744073709549568_u128, scale)
+unsigned(18446744073709549569_u128, scale)

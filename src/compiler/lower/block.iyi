@@ -276,6 +276,7 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   body.inherit_preempt(caller)
   body.return_type = caller.return_type
   body.indirect_return = caller.indirect_return
+  body.c_return = caller.c_return
   body.return_phi = caller.return_phi
   body.break_phi = frame.return_phi
   body.return_target = caller.return_target

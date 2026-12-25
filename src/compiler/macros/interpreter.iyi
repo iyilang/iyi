@@ -1936,7 +1936,15 @@ pub class MacroInterpreter
 
   def evaluate_generic_type(g : Generic) : ASTNode
     base = generic_base_name(g.name)
+    known : TypeNode? = nil
     if base.nil? || !MacroAnswers.builtin_type?(base)
+      # A generic of the program's own, or of a module it reads: the program names it.
+      known = written_type_node(g)
+      if facts = known ? known.facts : nil
+        base = facts.bare_name
+      end
+    end
+    if base.nil? || (known.nil? && !MacroAnswers.builtin_type?(base))
       shown = base || "type"
       fail_at(g, "undefined constant #{shown}")
       return Nop.new
@@ -1951,8 +1959,8 @@ pub class MacroInterpreter
       args << type_arg_text(tv)
     end
     if base == "Union"
-      if known = written_union_node(g.type_vars)
-        return known
+      if union = written_union_node(g.type_vars)
+        return union
       end
       members = args.sorted
       text = StringBuilder.new
@@ -1983,8 +1991,8 @@ pub class MacroInterpreter
     printed << ")"
     node = TypeNode.new(printed.to_s, args, sized)
     # What a macro asks of the type besides its text (`nilable?`, `<=`, `struct?`) is the program's to say.
-    if known = written_type_node(g)
-      node.facts = known.facts
+    if found = known || written_type_node(g)
+      node.facts = found.facts
     end
     if (facts = node.facts) && g.named_args.nil? && facts.type_var_members.nil?
       facts.type_var_members = written_type_members(g.type_vars)

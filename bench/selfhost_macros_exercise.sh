@@ -1626,8 +1626,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # TypeNode == compares the resolved type (ast.iyi). Always-false makes
 # macro_typenode_eq.iyi expand the wrong branch.
 prove_mutation "TypeNode == ignores the resolved type" "$REPO/src/compiler/macros/ast.iyi" \
-  "return @name == tn.name && @sized == tn.sized && same_args?(tn.type_args)" \
-  "return false && @name == tn.name && @sized == tn.sized && same_args?(tn.type_args)" \
+  "    @name == other.name" \
+  "    false && @name == other.name" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

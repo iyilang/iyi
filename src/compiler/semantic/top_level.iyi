@@ -4412,6 +4412,7 @@ pub class MacroTypeKeys
       facts.is_struct = is_value
     end
     if made = mine.made_type
+      facts.generic_name = made.as(ModuleType).macro_scope_name if made.is_a?(GenericClassType) || made.is_a?(GenericModuleType) || made.is_a?(GenericTraitType)
       facts.is_module = made.is_a?(NonGenericModuleType) || made.is_a?(GenericModuleType) || made.generic_base.is_a?(GenericModuleType) || made.is_a?(TraitType) unless made.is_a?(LibType)
       facts.is_private = made.private?
     end

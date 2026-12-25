@@ -7838,7 +7838,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '  codegen_part(low, value_address, node.value)' '  codegen_node(low, node.value)' \
     -- prelude_mutation pipeline_receiver_address || status=1
   prove_mutation "a getter dispatched over a union of owners is a copy" "$REPO/src/compiler/lower/call.iyi" \
-    'params, arm_values, address)' 'params, arm_values, false)' \
+    'params, arm_values, arm_address)' 'params, arm_values, false)' \
     -- prelude_mutation pipeline_receiver_address || status=1
   prove_mutation "a cast receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
     '  cast_address = low.address_node == node.object_id' '  cast_address = false' \

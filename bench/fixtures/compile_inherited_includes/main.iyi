@@ -1,0 +1,53 @@
+# An instance of a generic class includes the instances of generic modules its superclasses include, itself: a value held as such a
+# module and taken as the class that wrote the include is that class or the instance.
+module Holds(T)
+  def kept : String
+    "kept #{self.class}"
+  end
+end
+
+class Plain
+  include Holds(String)
+end
+
+class Cell(T) < Plain
+  def kept : String
+    "cell"
+  end
+end
+
+class Leaf(T) < Cell(T)
+end
+
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+def plain(x : Plain) : String
+  "plain #{typeof(x)}"
+end
+
+def plain(x) : String
+  "any"
+end
+
+def boxed(x : Plain)
+  Box.new(x)
+end
+
+Leaf(Int32).new
+held = [Plain.new, Cell(Char).new, Leaf(Int32).new] of Holds(String)
+held.each do |x|
+  puts x.kept, plain(x)
+end
+one = held[1]
+if one.is_a?(Plain)
+  puts typeof(one), one.kept, boxed(one).class
+end
+puts typeof(one.as?(Leaf))
+
+# One made between two calls is there for the second.
+puts plain(Plain.new.as(Holds(String)))
+Leaf(Bool).new
+puts plain(Plain.new.as(Holds(String)))

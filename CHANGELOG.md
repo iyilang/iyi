@@ -45,6 +45,12 @@
   of a memory fault, or left a zero among the elements; `shift?` did so
   before #446 too. `sorted` and `sorted_by` sort a copy and are as they were.
   Sorting in place costs up to 12% more, 5% as a rule.
+- **Concurrent marking asks for fewer helper threads.** A single-threaded
+  program now asks for two marking helpers and one more for every 8 MiB of
+  live data, instead of the whole pool. Three programs that allocate took 11
+  to 12% less CPU time on an eight-thread Windows machine, with wall time
+  unchanged. A program running threads of its own still gets the whole pool
+  (#430, @jwaldrip).
 
 ### Removed
 
@@ -33771,6 +33777,7 @@ the same flags.
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
   written against iyi's own 37,887-line library and nothing else. Every other
+  written against iyi's own 37,743-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

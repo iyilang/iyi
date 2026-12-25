@@ -94,7 +94,7 @@ if runs_code; then
     -- changes_a_function native_cg rule || fail "the rules' code does not see a width"
   prove_mutation 'optimizer: the loop behind its copy begins again' src/compiler/ir/opt/bounds.iyi \
     '      pair[0].args[at] = value(pair[0]) # bounds-goes-on' \
-    '      pair[0].args[at] = value(@loop.first(pair[0])) # bounds-goes-on' \
+    '      pair[0].args[at] = pair[0].args[at] # bounds-goes-on' \
     -- changes_a_function ir_opt loop || fail "the loops' code does not see a copied loop"
   prove_mutation 'optimizer: a packed loop goes on past its bound' src/compiler/ir/opt/pack.iyi \
     '    more_turns = put(head, Op::ICmp, i1, [at, last_turn] of Value, IntPredicate::SLE.value.to_i64) # pack-goes-on' \

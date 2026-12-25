@@ -3116,7 +3116,7 @@ prove_mutation 'LB3: a loop that has to run as it was runs its copy to the end' 
 mutation_result LB3
 prove_mutation 'LB4: the loop behind its copy begins again' src/compiler/ir/opt/bounds.iyi \
   '      pair[0].args[at] = value(pair[0]) # bounds-goes-on' \
-  '      pair[0].args[at] = value(@loop.first(pair[0])) # bounds-goes-on' \
+  '      pair[0].args[at] = pair[0].args[at] # bounds-goes-on' \
   -- mutation_check LB4 bounds walk || fail 'LB4 was not caught'
 mutation_result LB4
 prove_mutation 'LB5: a sum that may wrap on its way is taken for one that does not' src/compiler/ir/opt/bounds.iyi \

@@ -186,6 +186,8 @@ class LoopFunction(rule.RuleFunction):
         small = self.make(f"sub i32 {self.make(f'and i32 {self.integer(32, 1)}, 7')}, {rng.choice([0, 0, 0, 2])}")
         near = rng.choice([small, size, self.make(f"sub i32 {size}, 1"), self.make(f"add i32 {small}, 30")])
         end = rng.choice([size, size, size, small, near, str(rng.randint(0, 40)), self.make(f"add i32 {size}, 1")])
+        if step > 0 and rng.random() < .04:  # a bound that may have wrapped
+            end = self.make(f"add i32 {self.make(f'or i32 {self.integer(32, 1)}, 2147483640')}, {rng.randint(1, 9)}")
         far = rng.random() < .06  # a counter that runs into the end of its type
         begin = "0" if rng.random() < .55 else rng.choice(["1", "2", small, "-1", "-3"])
         back = "0"
@@ -285,7 +287,14 @@ class LoopFunction(rule.RuleFunction):
             elif roll < .96:  # a way out of its own
                 v, kind = self.read(loop)
                 quit_, on = self.label(), self.label()
-                self.way(self.make(f"{'fcmp ogt' if kind in ('double', 'float') else 'icmp sgt'} {kind} {v}, {'2.0' if kind in ('double', 'float') else '60'}"), quit_, on)
+                if kind[0] == "i" and rng.random() < .5:  # asked for some numbers in turn, as a switch is
+                    for number in rng.sample(range(-4, 9), rng.choice([3, 4])):
+                        ask = self.label()
+                        self.way(self.make(f"icmp eq {kind} {v}, {number}"), quit_, ask)
+                        self.start(ask)
+                    self.jump(on)
+                else:
+                    self.way(self.make(f"{'fcmp ogt' if kind in ('double', 'float') else 'icmp sgt'} {kind} {v}, {'2.0' if kind in ('double', 'float') else '60'}"), quit_, on)
                 self.start(quit_)
                 self.keep("i32", i)
                 self.jump(last)
@@ -441,7 +450,7 @@ class LoopFunction(rule.RuleFunction):
             old = [base for base in bases if base[1] == kind]
             if old and rng.random() < .35:  # the one before it, moved by some elements or bytes
                 near = rng.choice(old)[0]
-                if rng.random() < .6:
+                if rng.random() < .6 or kind in ("double", "float"):
                     at = self.make(f"getelementptr inbounds {kind}, ptr {near}, i64 {rng.choice([1, 2, 3, 4, 5, 8, 17, -1, -2, -4])}")
                 else:
                     by = rng.choice([small, self.make(f"sub i32 0, {small}")])
@@ -490,7 +499,8 @@ class LoopFunction(rule.RuleFunction):
                 index = self.make(f"add nsw i64 {shift}, {at}")
             elif roll < .28:  # not one after the other
                 index = rng.choice([shift, self.make(f"sub nsw i64 {shift}, {at}"), self.make(f"shl nsw i64 {at}, 1")])
-            step = kind if rng.random() < .96 else rng.choice(["i32", "i64", "i16"])
+            # Not a double read across two others: the bits of what is no number are one processor's.
+            step = kind if rng.random() < .96 or kind in ("double", "float") else rng.choice(["i32", "i64", "i16"])
             return self.make(f"getelementptr inbounds {step}, ptr {base}, i64 {index}")
 
         def turned(v, kind, to):

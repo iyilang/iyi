@@ -136,5 +136,36 @@ bad:
 done:
   ret i32 %s
 }
+
+; A sum that begins with any number: it stays in its type when that is far enough from the end.
+define external i32 @counted(ptr %buffer, i32 %size, i32 %n, i32 %before) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %next ]
+  %c = phi i32 [ %before, label %entry ], [ %d, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %fine, label %bad
+fine:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  %v = load i32, ptr %p, align 4
+  %odd = and i32 %v, 1
+  %sum = intrinsic llvm.sadd.with.overflow.i32(i32 %c, i32 %odd)
+  %d = extractvalue { i32, i1 } %sum, 0
+  %over = extractvalue { i32, i1 } %sum, 1
+  br i1 %over, label %bad, label %next
+next:
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  ret i32 %c
+}
 declare external void @raise()
 declare external void @told(i32)

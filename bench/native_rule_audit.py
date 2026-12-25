@@ -109,7 +109,7 @@ MUTANTS = {
     "bounds-none": ("number(up ?", "number(!up ?"),
     "bounds-limit": ("IntPredicate::SLT : IntPredicate::SGT", "IntPredicate::SLE : IntPredicate::SGE"),
     "bounds-rest-quiet": ("asked.all? { |inst| pure?(inst) || (inst.op == Op::Load && !opaque?(inst)) }", "true"),
-    "bounds-goes-on": ("value(pair[0])", "value(@loop.first(pair[0]))"),
+    "bounds-goes-on": ("= value(pair[0])", "= pair[0].args[at]"),
     "bounds-joins-once": (" unless joined.includes?(target)", ""),
     "bounds-index-from": ("[reckon(fixed), wide]", "[wide, reckon(fixed)]"),
     "bounds-way": ("known == 1 ? 0 : 1", "known == 1 ? 1 : 0"),
@@ -156,6 +156,7 @@ MUTANTS = {
 ALIKE = {
     "bounds-worth": "cost: a copy of a loop is right however few turns it runs",
     "coldness-seldom": "cost: which value is worth a register",
+    "coldness-goes-on": "cost: which value is worth a register",
     "pack-fills": "the back end refuses a vector of two bytes: the pack fixture alone",
     "pack-index-wraps": "no two elements a loop reads lie 2^32 of them apart",
     "packed-either-first": "cost: a copy more",

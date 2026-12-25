@@ -1009,9 +1009,9 @@ pub class Compiler
   # is appended, as hosted `top_level_semantic` followed by `semantic_after_top_level` appends none (the typed oracle's
   # sequence, bench/selfhost_typed_oracle.cr).
   pub def self.typed_declare(resolved : Array(ModuleInfo), flags : Array(String), loader : Loader, prelude : Bool, probes : Bool = true) : TypedProgram
-    resolved.each do |mod_info|
-      refuse_exception_handlers(mod_info.ast)
-    end
+    # Under the library the typing refuses the handlers of what it types (MainVisitor#visit(ExceptionHandler)): a def nothing
+    # calls may hold one, as in hosted.
+    resolved.each { |mod_info| refuse_exception_handlers(mod_info.ast) } unless prelude
     unsafe_modules = Compiler.unsafe_modules_listed(resolved)
     TopLevelVisitor.forget_expanded_sources
     prog = SemanticProgram.new

@@ -2661,6 +2661,9 @@ pub class MainVisitor < TypeNodeHost
         tree = @literal_expander.placed(@literal_expander.expand_or(node.as(Or)), node)
       elsif node.is_a?(And)
         tree = @literal_expander.placed(@literal_expander.expand_and(node.as(And)), node)
+      elsif node.is_a?(MultiAssign)
+        # The range a splat target reads a tuple by (`temp[1..-1]`) is a literal where the call is typed.
+        tree = @literal_expander.placed(@literal_expander.expand_multi_assign(node.as(MultiAssign)), node)
       else
         # A nested exhaustive `case` stays a `Case` here, so that its own visit types its
         # subject and checks it, as hosted visits it (main_visitor.cr:3760-3779).
@@ -3124,7 +3127,7 @@ pub class MainVisitor < TypeNodeHost
       end
       # Hosted cleanup_transformer.cr transform(MultiAssign): a value whose elements are named from its end is Indexable.
       if (given = child_type(value)) && !given.is_a?(NoReturnType) && !TypeRestrictions.parent_instantiates?(given, @program.types["Indexable"], 0)
-        return refuse(value, "right-hand side of one-to-many assignment must be an Indexable, not #{shown_name(given)}")
+        cleanup_refuse(value, "right-hand side of one-to-many assignment must be an Indexable, not #{shown_name(given)}")
       end
     end
     expand_literal(node)
@@ -7340,15 +7343,25 @@ pub class MainVisitor < TypeNodeHost
 
   # Starts a loop or a block that an enclosing one can type again (*id* is its node's) with the types it settled with the last
   # time: hosted's binding of a variable to itself around the loop keeps a type the enclosing one no longer gives it, as long
-  # as the loop's own body does. Answers whether it was typed before.
-  def open_loop_hint(id : UInt64, vars : LocalTable, block : Block?) : Bool
+  # as the loop's own body does. One *body* does not write has the type it comes with, and nothing else. Answers whether it was
+  # typed before.
+  def open_loop_hint(id : UInt64, vars : LocalTable, body : ASTNode, block : Block?) : Bool
     @loop_hint_depth += 1
     hint = @loop_hints[id]?
     return false if hint.nil?
+    writes : DeclaredWrites? = nil
     hint.each do |name, learned|
       next if block && block.declares?(name)
       if current = vars[name]?
-        vars[name] = @program.type_merge(current, learned)
+        widened = @program.type_merge(current, learned)
+        next if widened == current
+        scan = writes
+        if scan.nil?
+          scan = DeclaredWrites.new
+          body.accept(scan)
+          writes = scan
+        end
+        vars[name] = widened if scan.as(DeclaredWrites).macros || scan.as(DeclaredWrites).written?(name)
       end
     end
     true
@@ -7438,7 +7451,7 @@ pub class MainVisitor < TypeNodeHost
     pass = 0
     settled = false
     settled_kept : Refusal? = nil
-    open_loop_hint(node.object_id, @vars, nil)
+    open_loop_hint(node.object_id, @vars, node, nil)
     head_vars = @vars
     # What a body the condition narrows a variable out of (unreachable, typed all the same as hosted does) refused on
     # typed values: every pass keeps its own (hosted raises the first error any pass meets, as a live loop's
@@ -8288,7 +8301,7 @@ pub class MainVisitor < TypeNodeHost
     @rebind_frames = [] of RebindFrame
     saved_next_states = @block_next_states
     @block_next_states = [] of LocalTable
-    hinted = open_loop_hint(blk.object_id, blk_vars, blk)
+    hinted = open_loop_hint(blk.object_id, blk_vars, blk.body, blk)
     block_entry = blk_vars.dup
     # Hosted main_visitor.cr 1250-1263: a yield is no longer inside the def it yields from while its block is typed, so
     # that def's block nesting is one less then.

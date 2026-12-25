@@ -6441,7 +6441,7 @@ mutate_compiler_source "a block written in a loop is in that loop" \
   -- check_port_fn loop_captures_port
 mutate_compiler_source "a closure reads what its variable held when it was made" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '        record_late(binding, program) if home.node.node_id == @node.node_id' \
+  '        record_late(binding, reads, writes, program) if home.node.node_id == @node.node_id' \
   '        nil' \
   -- check_port_fn late_closure_reads_port
 mutate_compiler_source "what a loop assigns above a closure in it does not come after the closure" \

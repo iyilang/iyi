@@ -557,8 +557,8 @@ pub class DeclaredWrites < Visitor
 end
 
 # The names a loop's or a block's *body* leaves another variable of than it came with, in hosted's sense (MetaVar#same?): the ones it
-# writes, the ones the loop's own condition tests, the ones an `if` with a branch that ends tests, and every one once another
-# loop or a rescue stands inside, or a `break` of the loop, which binds what the loop started with to itself.
+# writes, the ones an `if` with a branch that ends tests, and every one once another loop or a rescue stands inside, or a `break` of
+# the loop itself (*own*), which binds what the loop started with to itself.
 pub class LoopRebinds < DeclaredWrites
   getter all : Bool = false
   @blocks : Int32 = 0
@@ -567,14 +567,12 @@ pub class LoopRebinds < DeclaredWrites
   end
 
   def visit_any(node : ASTNode) : Bool
-    if node.is_a?(While)
-      add_loop(node, node.cond)
-    elsif node.is_a?(Until)
-      add_loop(node, node.cond)
+    if node.is_a?(While) || node.is_a?(Until)
+      @all = true unless node.object_id == @own.object_id
     elsif node.is_a?(If)
-      add_tested(node.cond, true) if ends?(node.then) || ends?(node.else)
+      add_tested(node.cond) if ends?(node.then) || ends?(node.else)
     elsif node.is_a?(Unless)
-      add_tested(node.cond, true) if ends?(node.then) || ends?(node.else)
+      add_tested(node.cond) if ends?(node.then) || ends?(node.else)
     elsif node.is_a?(Block)
       @blocks = @blocks + 1
       node.body.accept(self)
@@ -583,13 +581,13 @@ pub class LoopRebinds < DeclaredWrites
     elsif node.is_a?(Break)
       @all = true if @blocks == 0 && (@own.is_a?(While) || @own.is_a?(Until))
     elsif node.is_a?(And)
-      add_tested(node.left, true) if ends?(node.right)
+      add_tested(node.left) if ends?(node.right)
     elsif node.is_a?(Or)
-      add_tested(node.left, true) if ends?(node.right)
+      add_tested(node.left) if ends?(node.right)
     elsif node.is_a?(Case)
       last = node.else
       if (subject = node.cond) && (node.whens.any? { |branch| ends?(branch.body) } || (last && ends?(last)))
-        add_tested(subject, true)
+        add_tested(subject)
       end
     elsif node.is_a?(ExceptionHandler)
       @all = true if node.rescues || node.else
@@ -597,37 +595,26 @@ pub class LoopRebinds < DeclaredWrites
     super
   end
 
-  private def add_loop(node : ASTNode, cond : ASTNode) : Nil
-    if node.object_id == @own.object_id
-      add_tested(cond, false)
-    else
-      @all = true
-    end
-  end
-
   private def ends?(branch : ASTNode) : Bool
     @visitor.type_of?(branch).is_a?(NoReturnType)
   end
 
-  # The variables *cond* tells the type of; an `||` only what both of its sides test, unless a branch reads each (*either*).
-  private def add_tested(cond : ASTNode, either : Bool) : Nil
+  # The variables *cond* tells the type of.
+  private def add_tested(cond : ASTNode) : Nil
     if cond.is_a?(Expressions)
       if last = cond.expressions.last?
-        add_tested(last, either)
+        add_tested(last)
       end
     elsif cond.is_a?(Not)
-      add_tested(cond.exp, either)
-    elsif cond.is_a?(Or) && !either
-      left = tested(cond.left)
-      tested(cond.right).each { |name| @writes << name if left.includes?(name) }
+      add_tested(cond.exp)
     elsif cond.is_a?(And)
-      add_tested(cond.left, either)
-      add_tested(cond.right, either)
+      add_tested(cond.left)
+      add_tested(cond.right)
     elsif cond.is_a?(Or)
-      add_tested(cond.left, either)
-      add_tested(cond.right, either)
+      add_tested(cond.left)
+      add_tested(cond.right)
     elsif cond.is_a?(Assign)
-      add_tested(cond.value, either)
+      add_tested(cond.value)
     elsif cond.is_a?(IsA)
       add_target(cond.obj)
     elsif cond.is_a?(RespondsTo)
@@ -635,15 +622,6 @@ pub class LoopRebinds < DeclaredWrites
     else
       add_target(cond)
     end
-  end
-
-  private def tested(cond : ASTNode) : Array(String)
-    kept = @writes
-    @writes = [] of String
-    add_tested(cond, false)
-    names = @writes
-    @writes = kept
-    names
   end
 end
 

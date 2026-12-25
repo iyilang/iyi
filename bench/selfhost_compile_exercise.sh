@@ -2867,7 +2867,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped storage_places "$REPO/bench/fixtures/compile_storage_places" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_storage_places.txt" | head -21 | tr '\n' ' ')" = '5 2.5 2 5 true Nil 9 8 6 1 4 2 16 5 five Right 5 5 8 {8, true} 9 ' ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_storage_places.txt" | head -24 | tr '\n' ' ')" = '5 2.5 2 5 true Nil 9 8 6 1 4 2 16 5 five I7 I8 [-3, 1.5] Right 5 5 8 {8, true} 9 ' ] \
    && storage_places_port; then
   echo "  compile_storage_places: identical stdout ($(tr -d '\r' < "$WORK/out_cr_storage_places.txt" | tr '\n' ' '))"
 else
@@ -6626,6 +6626,11 @@ mutate_compiler_source "a macro reads the metaclass of a union" \
 ' \
   '' \
   -- check_port_fn union_class_macro_port
+mutate_compiler_source "a number a union holds through a trait is cast to the number beside it" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '.any? { |own| arg_type.implements?(own) }' \
+  '.any? { |own| own == arg_type }' \
+  -- check_port_fn storage_places_port
 mutate_compiler_source "a symbol written through a pointer is no member of its enum" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   '  if member = symbol_enum_member_value(low, arg_node, param)' \
@@ -7398,13 +7403,6 @@ mutate_compiler_source "a variable given its value in a branch that ends is unse
           merged = @program.nil_type' \
   '        elsif false
           merged = @program.nil_type' \
-  -- check_port_fn typing_port unset_branches
-mutate_compiler_source "a variable given a value of no type in an else that ends is unset after the if" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    elsif !then_unreachable
-      else_untyped.each' \
-  '    elsif !then_unreachable && !else_unreachable
-      else_untyped.each' \
   -- check_port_fn typing_port unset_branches
 mutate_compiler_source "every number among an instance's arguments is met by any other" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \

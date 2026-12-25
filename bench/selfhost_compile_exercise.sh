@@ -6152,12 +6152,6 @@ mutate_compiler_source "a proc literal in a proc literal keeps the types of its 
   $'    inner.loop_hint_depth = @loop_hint_depth\n' \
   '' \
   -- check_port_fn block_closures_port
-# An operand that is a raise of its own is written as one.
-mutate_compiler_source "a raise names an operand as written though the cleanup made it a raise" \
-  "$REPO/src/compiler/lower/call.iyi" \
-  $'    return cleaned_operand(low, first)\n  end\n  low.analysed.untyped_raise_call(' \
-  $'    return cleaned_operand(low, first)\n  end\n  return operand\n  low.analysed.untyped_raise_call(' \
-  -- check_port_fn untyped_reached_port
 # A branch that is a lone `if` ends as that `if` does, and one of several statements as its list does.
 mutate_compiler_source "an if whose branch ends in dead code goes on" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

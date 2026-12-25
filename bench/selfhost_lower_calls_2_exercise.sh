@@ -224,7 +224,7 @@ noreturn_phi_check() {
     return $?
   fi
   "$WORK/noreturn_phi$EXE" noreturn-phi > "$WORK/noreturn_phi.out" 2>&1
-  driver_assertion_result "$WORK/noreturn_phi.out" "$?" 'NoReturn body left an open block' 99
+  driver_assertion_result "$WORK/noreturn_phi.out" "$?" 'NoReturn body left an open block' 96
 }
 if noreturn_phi_check; then
   prove_mutation "a NoReturn body leaves an open block" "$REPO/src/compiler/lower/call.iyi" \
@@ -268,7 +268,7 @@ nil_phi_check() {
     return $?
   fi
   "$WORK/nil_phi$EXE" nil-phi > "$WORK/nil_phi.out" 2>&1
-  driver_assertion_result "$WORK/nil_phi.out" "$?" 'nil phi collected a value' 82
+  driver_assertion_result "$WORK/nil_phi.out" "$?" 'nil phi collected a value' 79
 }
 if nil_phi_check; then
   prove_mutation "a nil block call collects its body value" "$REPO/src/compiler/lower/phi.iyi" \
@@ -335,7 +335,7 @@ prove_mutation "recursion keys omit the written overload signature" "$REPO/src/c
   '        sized_text(key, restriction.as(ASTNode).to_s)' '        nil' -- lower_calls_check '^lower: visit\(downcast B to A \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_nested_overload || status=1
 prove_mutation "virtual field reads lose their base scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)' \
-  '    target_type = target_type.as(VirtualType).base_type if false' -- lower_calls_check "^can't infer the type of instance variable '@value' of Base\\+$" lowcall_dispatch_virtual_self_fields src/compiler/semantic/main_visitor.iyi || status=1
+  '    target_type = target_type.as(VirtualType).base_type if false' -- lower_calls_check "^can't use instance variables in Base\\+$" lowcall_dispatch_virtual_self_fields src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "virtual field writes lose their base scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)' \
   '      target_type = target_type.as(VirtualType).base_type if false' -- lower_calls_check "^can't use instance variables in Base\\+$" lowcall_dispatch_virtual_self_fields src/compiler/semantic/main_visitor.iyi || status=1
@@ -422,7 +422,7 @@ generic_frame_owner_check() {
     return $?
   fi
   "$WORK/frame_owner$EXE" generic-frame "$REPO_NATIVE/bench/fixtures/lowcall_generic_self_new.iyi" > "$WORK/frame_owner.out" 2>&1
-  driver_assertion_result "$WORK/frame_owner.out" "$?" 'generic owner lost its metaclass context' 124
+  driver_assertion_result "$WORK/frame_owner.out" "$?" 'generic owner lost its metaclass context' 121
 }
 if ! generic_frame_owner_check; then
   echo "  baseline: generic owner lost its metaclass context"

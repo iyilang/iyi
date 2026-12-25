@@ -3673,18 +3673,22 @@ require "./file"
         left = read64(arena + OFF_LEFT)
         count = left if count > left
         if count > 1_u64
-          first_slot = chunk_index(arena, cursor)
+          slot = chunk_index(arena, cursor)
+          entry = byte
+          state = CARVED_FLAG | FREE_FLAG | epoch
           listed = cursor &+ chunk
           table[index] = listed
-          taken = 1_u64
-          while taken < count
-            entry = byte &+ taken &* META_ENTRY
-            write8(entry, CARVED_FLAG | FREE_FLAG | epoch)
-            write64(listed + OFF_LINK, taken &+ 1_u64 < count ? listed &+ chunk : 0_u64)
-            write64(listed + OFF_INDEX, first_slot &+ taken)
-            listed = listed &+ chunk
-            taken = taken &+ 1_u64
+          stop = cursor &+ count &* chunk
+          while listed < stop
+            entry = entry &+ META_ENTRY
+            slot = slot &+ 1_u64
+            following = listed &+ chunk
+            write8(entry, state)
+            write64(listed &+ OFF_LINK, following)
+            write64(listed &+ OFF_INDEX, slot)
+            listed = following
           end
+          write64(stop &- chunk &+ OFF_LINK, 0_u64)
         end
         write64(arena + OFF_CURSOR_BYTE, byte &+ count &* META_ENTRY)
         following = cursor &+ count &* chunk
@@ -4986,11 +4990,19 @@ require "./file"
       end
 
       def self.clear_block(start : UInt64, count : UInt64) : Nil
-        words = Pointer(UInt64).new(start)
+        # Four words at a time: every class above 128 bytes is a multiple
+        # of thirty-two.
         filled = 0_u64
+        while filled &+ 32_u64 <= count
+          block = start &+ filled
+          write64(block, 0_u64)
+          write64(block &+ 8_u64, 0_u64)
+          write64(block &+ 16_u64, 0_u64)
+          write64(block &+ 24_u64, 0_u64)
+          filled = filled &+ 32_u64
+        end
         while filled &+ 8_u64 <= count
-          words.value = 0_u64
-          words = words + 1_i64
+          write64(start &+ filled, 0_u64)
           filled = filled &+ 8_u64
         end
         bytes = Pointer(UInt8).new(start &+ filled)

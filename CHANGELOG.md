@@ -8,28 +8,31 @@
   A pair of opposite shifts of one value is now one `ror`, and a shift by a
   constant read once folds into the add, subtract or logical instruction that
   reads it. A string-keyed `Hash` loop runs 19% fewer instructions and 15%
-  fewer cycles (`--release`); a rotate-heavy loop now matches LLVM's count.
+  fewer cycles (`--release`); a rotate-heavy loop now matches LLVM's count
+  (#432, @jwaldrip).
 - **The self-hosted AArch64 back end divides a signed value by a positive
   constant with a signed reciprocal.** It took the magnitude, divided it and
   put the sign back. A loop of signed divisions runs 40% fewer instructions
-  and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`).
+  and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`)
+  (#434, @jwaldrip).
 - **The runtime's `memcpy`, `memmove` and `memset` are faster on AArch64.**
   They move register pairs, 32 bytes a turn, at any alignment. A copy with
   either end off a word boundary ran a byte at a time: 100,000 copies of
   4 KiB between odd offsets went from 458 M to 41 M cycles (self-hosted
   `--release`, Apple silicon), and `bench/fixtures/native_speed`'s `copy256`
   runs 22% fewer cycles. No libc symbol is added; the dependency floor gates are
-  unchanged.
+  unchanged (#427, @jwaldrip).
 - **`String#strip`, `to_i?` and the other trimming readers skip decoding when
   the ends are printable ASCII.** A loop of `strip` and `to_i?` over short
-  lines runs 16% fewer instructions (self-hosted, `--release`, AArch64).
-### Faster integer formatting
-
-- **`to_s` on the integers is 11 to 16% faster.** Decimal digits divide by the constant ten, a multiply, where the
-  radix read from a register was a hardware division per digit, three times over. `Int64` and `UInt64` now share one
-  digit writer, which makes the library 17 lines shorter.
+  lines runs 16% fewer instructions (self-hosted, `--release`, AArch64)
+  (#433, @jwaldrip).
+- **`to_s` on the integers is 11 to 16% faster.** Base ten divides by the
+  constant ten, a multiply, where the radix read from a register was a
+  hardware division a digit, three times over. `Int64` and `UInt64` share one
+  digit writer (#443, @jwaldrip).
 - **A `StaticArray`'s index check is inlined.** Indexing one in a loop runs
-  about 4.5x fewer cycles under `--release` (self-hosted, AArch64).
+  about 4.5x fewer cycles under `--release` (self-hosted, AArch64)
+  (#429, @jwaldrip).
 
 ### Removed
 
@@ -33698,10 +33701,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,705-line library and nothing else. Every other
-  written against iyi's own 37,465-line library and nothing else. Every other
-  written against iyi's own 37,388-line library and nothing else. Every other
-  written against iyi's own 37,429-line library and nothing else. Every other
+  written against iyi's own 37,772-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

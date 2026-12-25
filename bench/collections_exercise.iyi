@@ -406,6 +406,27 @@ checked = by_checked_key([3, 1, 2])
 assert_true(checked.is_a?(Array(Int32)) && checked == [1, 2, 3], "array: `!` in sorted_by's and sorted's blocks")
 assert_true(by_checked_key([3, -1, 2]).is_a?(BadKey), "array: `!` in a sort's block returns the error")
 
+# A block that changes the array it sorts is stopped. The slot of an element
+# taken out holds none (#439): the sort went on with a text that was a null
+# pointer, or put a zero among the numbers.
+def sort_stopped?(&block : Array(Int32) -> Nil) : Bool
+  stopped = false
+  group do |g|
+    task = g.spawn do
+      xs = [5, 4, 3, 2, 1]
+      xs.sort_in_place { |a, b| block.call(xs); a < b ? -1 : 1 }
+      0
+    end
+    stopped = task.value.is_a?(Panicked)
+  end
+  stopped
+end
+
+assert_true(sort_stopped? { |xs| xs.pop? }, "array: a sort's block may not take the last element out")
+assert_true(sort_stopped? { |xs| xs << 6 }, "array: a sort's block may not put an element in")
+assert_true(sort_stopped? { |xs| xs.shift?; xs << 6 }, "array: a sort's block may not take the first out and put one in")
+assert_true(!sort_stopped? { |xs| xs.size }, "array: a sort's block may read the array")
+
 # Every key type the prelude has spreads its keys: a type without a `hash`
 # of its own hashes to its type id, so all its keys share one slot and a
 # table of them is a list searched from the front - two million `Int64`

@@ -1,0 +1,26 @@
+module app/cleanup
+
+pub class Item
+  # The cleanup reads *kept*, which the body narrows.
+  def self.with(value : String?, &block : String -> R) : R? forall R
+    kept = value
+    defer puts kept.inspect
+    if kept
+      puts kept.size
+      return block.call(kept)
+    end
+    nil
+  end
+
+  # Two cleanups in one list, and a loop that is left early.
+  def self.each_until(values : Array(String), &block : String -> Bool) : Int32
+    seen = 0
+    values.each do |value|
+      defer puts "left #{value}"
+      defer puts "seen #{seen}"
+      seen += 1
+      return seen unless block.call(value)
+    end
+    seen
+  end
+end

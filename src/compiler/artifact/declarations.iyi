@@ -5,7 +5,7 @@ module compiler/artifact/declarations
 
 import compiler/artifact/iyimod::{Artifact, ClassVarDecl, IyiMod, Signature, SourcePosition, TypeDecl}
 import compiler/foundation/location::{Location, LocMark}
-import compiler/syntax/ast::{Annotation, ASTNode, Def, Expressions, Nop, VisibilityModifier}
+import compiler/syntax/ast::{Annotation, ASTNode, Call, Def, ExceptionHandler, Expressions, Nop, ProcLiteral, VisibilityModifier}
 import compiler/syntax/visitor::{Visitor}
 import std/text
 
@@ -196,6 +196,27 @@ pub class HeaderMarker < Visitor
 
   def visit(node : ASTNode) : Bool
     @primitive = false unless node.is_a?(Expressions) || node.is_a?(VisibilityModifier)
+    true
+  end
+end
+
+# Marks what a `defer` became in the bodies that travel. Their text was written after the `defer`s were lowered
+# (Normalizer#apply_defers), and an iyi module writes no other `ensure`: read back unmarked, the handler is refused as a
+# written one and a variable the cleanup reads loses its narrowing. Not for a Crystal shard, whose handlers are its own.
+pub class DeferMarker < Visitor
+  def visit(node : ExceptionHandler) : Bool
+    node.iyi_defer = true
+    true
+  end
+
+  def visit(node : Call) : Bool
+    if node.name == "__iyi_defer_push" && (args = node.args).size == 1 && (cleanup = args[0]).is_a?(ProcLiteral)
+      cleanup.def.iyi_defer = true
+    end
+    true
+  end
+
+  def visit(node : ASTNode) : Bool
     true
   end
 end

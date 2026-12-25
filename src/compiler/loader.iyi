@@ -9,7 +9,7 @@
 @[Unsafe("reads source files through the C library's file calls declared in its lib, which the compiler does not check")]
 module compiler/loader
 
-import compiler/artifact/declarations::{Declarations, HeaderMarker}
+import compiler/artifact/declarations::{Declarations, DeferMarker, HeaderMarker}
 import compiler/artifact/iyimod::{Artifact}
 import compiler/artifact/shelf::{ArtifactShelf}
 import compiler/command/build_inputs::{BuildInputs}
@@ -1440,6 +1440,7 @@ pub class Loader
     @module_packages[artifact.module_name] = artifact.package_name unless artifact.package_name.empty?
     ast = parser.parse
     ast.accept(HeaderMarker.new)
+    ast.accept(DeferMarker.new) unless artifact.crystal_library
     {source, ast}
   end
 

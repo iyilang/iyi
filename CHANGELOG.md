@@ -139,9 +139,11 @@
   hosted's. `iyi check` and `iyi build` note a spawn that changed sides since
   the artifact was written, a def a module exports is told as exported in a
   hint, and `{% unless %}` in a def is printed as written.
+  A body with a `defer` in it is read back as what it was, where it was
+  refused for a written `ensure`.
   `bench/selfhost_artifact_exercise.sh` compares both compilers' artifacts of
   every std module and of a program, reads each with the other, and catches
-  ten broken copies.
+  thirteen broken copies.
 
 - **The self-hosted compiler runs `iyi tool format`, and formats every file
   as hosted does.** Its formatter is the hosted one method for method, over

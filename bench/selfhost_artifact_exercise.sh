@@ -107,16 +107,21 @@ compare -v "$WORK/pack.hosted" "$WORK/pack.port" || fail "the package's artifact
 cd ..
 "$PORT" build -o "$WORK/from_source" app/main.iyi || fail "the program did not build from source"
 "$WORK/from_source" >"$WORK/expected"
+# Its own program: the lowered body names temporaries, which the two compilers number apart.
+"$PORT" build -o "$WORK/from_source" app/leaves.iyi || fail "the program with cleanups did not build from source"
+"$WORK/from_source" >"$WORK/left"
+emit "$HOSTED" "$WORK/hosted.left" app/leaves.iyi || fail "the program with cleanups was not described"
 
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
   alike "a wrong program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/wrong.iyi
   alike "a link against the $written compiler's declarations" build --target "$TRIPLE" --use-iyimod "$WORK/$written" -o "$WORK/none" app/main.iyi
 done
+alike "a body with a \`defer\` against the hosted compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/hosted.left" app/leaves.iyi
 
 echo
 echo "== 4. A build from artifacts alone"
@@ -127,6 +132,13 @@ builds_alone() {
   diff "$WORK/expected" "$WORK/answered"
 }
 if builds_alone; then echo "  the program built from its modules' artifacts prints what it prints from source"; else fail "a build from artifacts"; fi
+(cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/leaves" -o "$WORK/first" app/leaves.iyi) || fail "a build that writes cleanups"
+# leaves_alone TOOL: the program whose module defers, from its artifact.
+leaves_alone() {
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/leaves" -o "$WORK/second" app/leaves.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/left" -
+}
+if leaves_alone "$PORT"; then echo "  and a body that travels keeps its cleanups"; else fail "a build from an artifact whose body defers"; fi
 "$HOSTED" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/coded" app/main.iyi || fail "the hosted compiler reads the declarations of a build's artifacts"
 if "$HOSTED" build --target "$TRIPLE" --use-iyimod "$WORK/coded" -o "$WORK/none" app/main.iyi >"$WORK/refused" 2>&1; then
   fail "the hosted compiler linked an artifact with no machine code"
@@ -166,6 +178,11 @@ reads_alone() {
   mutant || return 2
   (cd "$WORK/alone" && "$WORK/mutant" build --use-iyimod "$WORK/coded" -o "$WORK/second" app/main.iyi) >"$WORK/read.log" 2>&1 || return 1
   "$WORK/second" 2>&1 | diff -q "$WORK/expected" - >/dev/null
+}
+# cleans_alone: a body with a `defer`, from its module's artifact.
+cleans_alone() {
+  mutant || return 2
+  leaves_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # refuses_stale: an artifact of a module whose source changed.
 refuses_stale() {
@@ -212,6 +229,12 @@ prove "a comment is lost" "$SOURCE/syntax/lexer.iyi" \
 prove "a module's own bodies are not in a build's artifact" "$SOURCE/artifact/declarations.iyi" \
   '    if @whole && body.nil?' '    if false && body.nil?' \
   -- reads_alone
+prove "a \`defer\` that travelled is a written \`ensure\`" "$SOURCE/artifact/declarations.iyi" \
+  '    node.iyi_defer = true' '    nil' \
+  -- cleans_alone
+prove "the cleanup of a \`defer\` that travelled is any closure" "$SOURCE/artifact/declarations.iyi" \
+  '      cleanup.def.iyi_defer = true' '      nil' \
+  -- cleans_alone
 prove "a block's type in parentheses is not the type inside them" "$SOURCE/semantic/normalizer.iyi" \
   '    normalize_written_type(res.block_arg) # block-type-in-parentheses' '    nil' \
   -- reads_alone

@@ -1222,6 +1222,14 @@ class LoopCopy
     known = @loop.sums[inst]?
     case inst.op
     when Op::Phi
+      ways = 0
+      only = 0
+      inst.targets.each_with_index do |from, k|
+        next unless @loop.arrives?(@cfg.index(from), b)
+        ways = ways + 1
+        only = k
+      end
+      return value(inst.args[only]) if ways == 1 # bounds-one-way-left
       made = put(into, Op::Phi, inst.type, [] of Value)
       inst.targets.each_with_index do |from, k|
         at = @cfg.index(from)

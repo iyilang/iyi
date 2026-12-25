@@ -295,7 +295,9 @@ class Threading
       block.insts.each do |inst|
         break if inst == block.terminator
         if inst.op == Op::Phi
-          values[inst] = inst.args[inst.targets.index(pred).as(Int32)] # thread-run-way
+          # A block behind the first is entered from the one before it alone.
+          arg = inst.args[inst.targets.index(n == 0 ? pred : run[n - 1]).as(Int32)] # thread-run-way
+          values[inst] = n == 0 ? arg : (values[arg]? || arg)
           next
         end
         same = Inst.new(inst.op, inst.type, inst.args.map { |arg| values[arg]? || arg }, inst.aux_int, inst.aux, [] of Block, [] of Int64, "")

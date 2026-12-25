@@ -3078,8 +3078,8 @@ prove_mutation 'SS12: the source of a copy is written while the copy is read' sr
   -- mutation_check SS12 stack-share twin_keep || fail 'SS12 was not caught'
 mutation_result SS12
 prove_mutation 'TH9: each copy of a run has what the first way in brought' src/compiler/ir/opt/thread.iyi \
-  '          values[inst] = inst.args[inst.targets.index(pred).as(Int32)] # thread-run-way' \
-  '          values[inst] = inst.args[0] # thread-run-way' \
+  '          arg = inst.args[inst.targets.index(n == 0 ? pred : run[n - 1]).as(Int32)] # thread-run-way' \
+  '          arg = inst.args[0] # thread-run-way' \
   -- mutation_check TH9 thread run || fail 'TH9 was not caught'
 mutation_result TH9
 prove_mutation 'TH10: a side entered from elsewhere takes a copy of the run' src/compiler/ir/opt/thread.iyi \

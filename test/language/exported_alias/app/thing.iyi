@@ -1,0 +1,7 @@
+module app/thing
+
+pub alias Money = Int32
+
+pub def owed : Money
+  1
+end

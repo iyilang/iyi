@@ -388,8 +388,12 @@ unroll_fixture_check inline guards inline
 unroll_fixture_check inline budget_settled_across_callers inline
 # A call inside a loop takes a callee up to the loop limit, which two calls outside one do not.
 unroll_fixture_check inline loop_site_midsize inline
+# The same with the call two blocks away from the back-edge.
+unroll_fixture_check inline loop_site_deep inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
+# A function named only by an expression or an array inside another constant is still named.
+fixture_check deadfn nested_constant_keep keep
 # A function called only from a raise path is still called.
 fixture_check deadfn raise_path_callee keep
 fixture_check deadfn asm_keep keep
@@ -1178,7 +1182,10 @@ def scaling(k, tier='default', shape='calls'):
     small_path = prepare(k, tier, shape)
     large_path = prepare(2 * k, tier, shape)
     small = large = None
-    for i in range(ROUNDS):
+    i = 0
+    # Elapsed time takes the neighbours' too (no `resource` on Windows): over the bound, it is told from twice the rounds. A
+    # Windows runner once read 1.563 s against 0.515 s, a 3.035 ratio from loops four runs put at 2.04-2.18.
+    while i < ROUNDS or (not resource and i < 2 * ROUNDS and large > 3.0 * small):
         order = ((k, small_path), (2 * k, large_path))
         for n, path in (order if i % 2 == 0 else order[::-1]):
             spent = run(n, False, 1, tier, shape, path)
@@ -1186,6 +1193,7 @@ def scaling(k, tier='default', shape='calls'):
                 small = spent if small is None else min(small, spent)
             else:
                 large = spent if large is None else min(large, spent)
+        i += 1
     return small, large
 
 def method():
@@ -1322,6 +1330,21 @@ prove_mutation 'M2: stores have side effects' src/compiler/ir/opt/effects.iyi \
   '  return false if i.op == Op::Store # mutation M2: stores have side effects' \
   -- mutation_check M2 dce keep_store || fail 'M2 was not caught'
 mutation_result M2
+prove_mutation 'ILD: a loop holds only the blocks that end in its back-edge' src/compiler/ir/opt/inline.iyi \
+  '      if to != header && !seen[to] # mutation ILD: every block that reaches the back-edge is in the loop' \
+  '      if false # mutation ILD: every block that reaches the back-edge is in the loop' \
+  -- mutation_check ILD inline loop_site_deep || fail 'ILD was not caught'
+mutation_result ILD
+prove_mutation 'SP1: a change leaves the passes before it settled' src/compiler/ir/opt/pipeline.iyi \
+  '  fn.settled = 0_u64 if changed # mutation SP1: a change unsettles every pass' \
+  '  fn.settled = 0_u64 if false # mutation SP1: a change unsettles every pass' \
+  -- mutation_check SP1 release full release || fail 'SP1 was not caught'
+mutation_result SP1
+prove_mutation 'KT1: two keys with the same first slot are one key' src/compiler/ir/opt/cse.iyi \
+  '      return slot if @hashes[id] == hash && same_words?(id, from) # mutation KT1: a slot is taken by its key alone' \
+  '      return slot # mutation KT1: a slot is taken by its key alone' \
+  -- mutation_check KT1 release nested_objects release || fail 'KT1 was not caught'
+mutation_result KT1
 prove_mutation 'M3: replace phi uses' src/compiler/ir/opt/edit.iyi \
   '      set_operand(use.user, use.index, value) # mutation M3: phi uses too' \
   '      set_operand(use.user, use.index, value) unless use.user.op == Op::Phi # mutation M3: phi uses too' \
@@ -1559,6 +1582,16 @@ prove_mutation 'M9: address-taken roots' src/compiler/ir/opt/deadfn.iyi \
   '            nil # mutation S6-address: keep address-taken functions' \
   -- mutation_check M9 deadfn roots || fail 'M9 was not caught'
 mutation_result M9
+prove_mutation 'M9E: a constant expression names its operand' src/compiler/ir/opt/effects.iyi \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate # mutation S6-names: the constants that hold names' \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstAggregate # mutation S6-names: the constants that hold names' \
+  -- mutation_check M9E deadfn nested_constant_keep || fail 'M9E was not caught'
+mutation_result M9E
+prove_mutation 'M9A: a constant aggregate names its elements' src/compiler/ir/opt/effects.iyi \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate # mutation S6-names: the constants that hold names' \
+  '  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr # mutation S6-names: the constants that hold names' \
+  -- mutation_check M9A deadfn nested_constant_keep || fail 'M9A was not caught'
+mutation_result M9A
 prove_mutation 'M10: callees before callers' src/compiler/ir/opt/callgraph.iyi \
   '          pending[own] = pending[own] + 1 # mutation S6-order: caller waits for callee' \
   '          pending[own] = pending[own] + 0 # mutation S6-order: caller waits for callee' \
@@ -2080,8 +2113,8 @@ prove_mutation 'S9E6: headed objects receive a header store' src/compiler/ir/opt
   -- mutation_check S9E6 escape headed || fail 'S9E6 was not caught'
 mutation_result S9E6
 prove_mutation 'S9E7: partition entry uses disable promotion' src/compiler/ir/opt/escape.iyi \
-  '      return true if value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here' \
-  '      return false if value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here' \
+  '    value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here' \
+  '    false # mutation S9-partition: return false here' \
   -- mutation_check S9E7 escape partition_shared_call || fail 'S9E7 was not caught'
 mutation_result S9E7
 prove_mutation 'S9E8: heap pointer slots remain aligned on stack' src/compiler/ir/opt/escape.iyi \
@@ -2267,8 +2300,8 @@ mutation_result S9E29
 for pass in escape barrier barrier-stack; do
   label="S9ASM-$pass"
   prove_mutation "$label: assembly partition use disables $pass" src/compiler/ir/opt/escape.iyi \
-    '        return true if template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")' \
-    '        nil if template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")' \
+    '    template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")' \
+    '    false' \
     -- mutation_check "$label" "$pass" partition_asm_keep release || fail "$label was not caught"
   mutation_result "$label"
 done

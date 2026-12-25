@@ -1,0 +1,42 @@
+module test/language/semantic_binds_it_to_the_value_dcij_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Fails
+    struct IOError
+      def initialize
+      end
+    end
+
+    impl Error for IOError
+      def message : String
+        "boom"
+      end
+    end
+
+    def self.read(missing : Bool) : String | IOError
+      return IOError.new if missing
+      "contents"
+    end
+
+    def self.length(s : String) : Int32
+      1
+    end
+
+    def self.go(missing : Bool) : Int32
+      case read(missing)
+      in String  then length(it)
+      in IOError then length(it.message)
+      end
+    end
+  end
+end
+
+test "binds `it` to the value a case is matching, narrowed per branch" do
+  assert_eq "Int32", static_type(begin
+    App::Fails.go(false)
+  end)
+end

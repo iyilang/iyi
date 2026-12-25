@@ -1,7 +1,7 @@
 module compiler/types/to_restriction
 
 import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Splat, Underscore, Union}
-import compiler/semantic/top_level::{AliasType, EnumType, MetaclassType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type, TypeParameterType, UnionType, VoidType}
+import compiler/semantic/top_level::{bare_generic_trait?, AliasType, EnumType, MetaclassType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionType, VoidType}
 import compiler/types/types::{BoolType, CharType, FloatType, GenericInstanceType, IntegerType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, SymbolType, TupleInstanceType, TypeParameter, TypeSplat, VirtualMetaclassType, VirtualType}
 
 # Turns a type into the restriction AST that names it, from the context of
@@ -36,6 +36,10 @@ pub class TypeToRestriction
       return Path.global(type.name)
     end
     if type.is_a?(NonGenericClassType) || type.is_a?(NonGenericModuleType) || type.is_a?(EnumType) || type.is_a?(AliasType)
+      return type_to_path(type)
+    end
+    # A trait is a NonGenericModuleType in hosted; one with a parameter or an associated type is a generic, written by none.
+    if type.is_a?(TraitType) && !bare_generic_trait?(type)
       return type_to_path(type)
     end
     if type.is_a?(TypeParameterType)

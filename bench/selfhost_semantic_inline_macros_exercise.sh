@@ -767,8 +767,8 @@ prove_mutation "a required file finishes its pending ivars at once, before a lat
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a site inside a lib body is parsed as an ordinary body" "$MUT_INL" \
-  "parsed = in_lib ? parser.parse_lib_body : parser.parse" \
-  "parsed = parser.parse" \
+  "  in_lib ? parser.parse_lib_body : parser.parse" \
+  "  parser.parse" \
   -- check_lib_parser_mode || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1319,7 +1319,7 @@ prove_mutation "type-body macro paths ignore the enclosing type's constants" "$M
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a raise in a taken type-body macro branch is dropped" "$REPO/src/compiler/macros/interpreter.iyi" \
-  "fail_at(node, raise_message(node.args))" \
+  "fail_at(node, raise_message(node.args), noted: false)" \
   "nil" -- check_type_const_mutation raise || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

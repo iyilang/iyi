@@ -1,0 +1,7 @@
+class Safe
+  private def key : Int32
+    1
+  end
+end
+
+puts Safe.new.key

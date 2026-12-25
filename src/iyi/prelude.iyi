@@ -8250,6 +8250,38 @@ require "./file"
         continuing = low > first && (IyiHeap.page_idle?(arena, low - chunk) || IyiHeap.page_listed?(arena, low - chunk))
         page_low = low & (0_u64 &- IyiHeap::PAGE) if continuing
         page_high = high & (0_u64 &- IyiHeap::PAGE)
+        # A whole page inside the run that is idle already is no idle
+        # run's: the walk steps over idle pages, so every chunk it met has
+        # its head on a page that is not, and the bit is one an earlier
+        # epoch left under a chunk longer than a page. A run that
+        # continues no other lists its whole pages from the boundary past
+        # its first chunk's head, that chunk's own pages among them; no
+        # cache took the batch, the pause made them idle, and the chunk
+        # was free on no list with its head on the page before. This walk
+        # links it again by that head. Left set, the bits lay under the
+        # object a refill then made of it, and the idle trim
+        # (`IyiHeap.cool_warm`), which keeps a run's first page for the
+        # chunk that reaches into it, handed back the rest:
+        # `bench/trim_rest.iyi` read 5,109 words of 31 live blocks of
+        # 7,000 bytes as zero after one trim, three collections after
+        # they were freed, every run on Windows 10 x86-64 (the user's
+        # machine). The pages were counted twice besides, listed or
+        # cooled again below with their idle count standing: the
+        # 14,336-byte class's arenas counted 24 pages past their bitmaps
+        # in the pass of three collections and 1,060 in the pass of five. So the
+        # bits come off here, their counts with them, and the pages are
+        # the run's to list or hand back like any other. A slice clears
+        # bits at and above its cursor as it sets them (`set_page_bits`).
+        stale = page_low
+        while stale < page_high
+          if IyiHeap.page_idle?(arena, stale)
+            cold = IyiHeap.page_cold?(arena, stale)
+            IyiHeap.set_idle(arena, stale, stale + IyiHeap::PAGE, false)
+            IyiHeap.set_cold(arena, stale, stale + IyiHeap::PAGE, false) if cold
+            IyiHeap.idle_sub(arena, 1_u64, !cold)
+          end
+          stale = stale + IyiHeap::PAGE
+        end
         return batch_head unless page_low < page_high && (continuing || page_high - page_low >= RELEASE_PAGES * IyiHeap::PAGE)
         pages = (page_high - page_low).unsafe_shr(IyiHeap::PAGE_SHIFT)
         # The run's first pages warm up to the room, the rest cold: a run

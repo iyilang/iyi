@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Runs every command line of selfhost_tools_cases.py under the hosted compiler and under the port, each in a fresh copy of
+one fixture tree, and compares what a person or a script can see: the exit status, both streams and the files left behind.
+
+  selfhost_tools_compare.py --hosted DIR --port DIR --work DIR [--floor FILE] [--only NAME]... [-j N] [-v] [-o TSV]
+
+DIR is an install: DIR/bin/iyi and DIR/share/iyi/src. The floor names each case that is not the same yet, `missing` (the port
+refuses it by name) or `differs`; every other case is the same. A case below its line fails, and so does one above it: the
+line is taken out in the commit that raises it. --only runs the cases of those names and takes no floor: each must be the same.
+"""
+import argparse
+import difflib
+import os
+import re
+import shutil
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+from selfhost_tools_cases import CASES, TREE  # noqa: E402
+
+# What `iyi foo` runs when there is an `iyi-foo` on PATH.
+EXTENSION = '#!/bin/sh\necho "ext $@"\necho "$IYI_EXEC_PATH" | sed "s/.*inst.//"\nexit 4\n'
+RANK = {"missing": 0, "differs": 1, "same": 2}
+
+
+def name(case):
+    if case.get("name"):
+        return case["name"]
+    lines = [" ".join(arg if arg else "''" for arg in argv) for argv in case.get("runs") or [case["argv"]]]
+    text = " ; ".join(lines)
+    if "cwd" in case:
+        text += f" [cwd {case['cwd']}]"
+    if case.get("env"):
+        text += " [" + " ".join(f"{key}={value}" for key, value in case["env"].items()) + "]"
+    return text
+
+
+def content(text):
+    """A file of the tree: its text, or the one that is no UTF-8."""
+    return b'puts "\xe9"\n' if text == "LATIN1" else text.encode()
+
+
+def write_tree(root):
+    for path, text in TREE.items():
+        full = os.path.join(root, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as out:
+            out.write(content(text))
+
+
+def left_behind(root):
+    """The files a run made or changed. A program is named and not read: the two compilers' differ."""
+    found = []
+    for folder, folders, files in os.walk(root):
+        folders[:] = sorted(entry for entry in folders if entry not in ("cache", "cc", "mirror"))
+        for entry in sorted(files):
+            full = os.path.join(folder, entry)
+            shown = os.path.relpath(full, root)
+            data = open(full, "rb").read() if os.path.isfile(full) else b"?"
+            if shown in TREE and content(TREE[shown]) == data:
+                continue
+            if data[:4] == b"\x7fELF":
+                said = "<program>"
+            elif shown.endswith((".o", ".bc", ".ll", ".s")):
+                said = "<object>"
+            else:
+                said = data.decode("utf8", "replace")
+            found.append(f"{shown} {said}")
+    return "\n".join(found)
+
+
+def run_case(index, who, inst, case, options):
+    base = os.path.join(options.work, "w", f"{index}{who}")
+    shutil.rmtree(base, ignore_errors=True)
+    root = os.path.join(base, "p")
+    tmp = os.path.join(base, "tmp")
+    cache = os.path.join(options.work, "cache" + who)
+    os.makedirs(root)
+    os.makedirs(tmp)
+    write_tree(root)
+    env = {key: value for key, value in os.environ.items() if not key.startswith(("IYI_", "CRYSTAL_")) and key != "NO_COLOR"}
+    # PWD stays the caller's: a program that changes directory for a child and leaves it is a caller iyi has.
+    env.update(TMPDIR=tmp, IYI_CACHE_DIR=cache, HOME=os.path.join(options.work, "home"), LC_ALL="C.UTF-8")
+    env["PATH"] = os.pathsep.join([os.path.join(inst, "bin"), os.path.join(options.work, "ext"), "/usr/local/bin", "/usr/bin", "/bin"])
+    for key, value in case.get("env", {}).items():
+        env[key] = value.replace("@ROOT@", root).replace("@INST@", inst)
+
+    def plain(text):
+        text = text.replace(base, "<W>").replace(inst, "<INST>").replace(cache, "<CACHE>")
+        text = re.sub(r"\binst[A-Z]\b", "inst", text)
+        # The other toolchain's library, a directory the port has no program for.
+        text = text.replace("<INST>/bin/../share/iyi/crystal:", "")
+        text = re.sub(r"iyi-(run|test|check)-[\w.-]+", r"iyi-\1-X", text)
+        text = re.sub(r"\d+(\.\d+)?(ms|s)\b", "Ns", text)
+        text = re.sub(r"\d\d:\d\d:\d\d\.\d+", "TIME", text)
+        text = re.sub(r'"seconds":[\d.]+', '"seconds":N', text)
+        text = re.sub(r"after \d+ ms", "after N ms", text)
+        text = re.sub(r"chaos seeds \d+ to \d+", "chaos seeds N to N", text)
+        # The commit, the date and whether the build was a release's are the build's own.
+        text = re.sub(r"(built on \S+ [\w.-]+)( \[\w+\])?( \([\d-]+\))?\)", r"\1)", text)
+        # The default triple's vendor is the LLVM build's.
+        text = text.replace("x86_64-pc-linux-gnu", "x86_64-unknown-linux-gnu")
+        return text.replace("\n\nThe compiler was not built in release mode.", "")
+
+    parts = []
+    for argv in case.get("runs") or [case["argv"]]:
+        argv = [arg.replace("@ROOT@", root) for arg in argv]
+        command = [os.path.join(inst, "bin", "iyi")] + argv
+        if argv and argv[0] == "$":
+            command = ["/bin/sh", "-c", argv[1]]
+        try:
+            ran = subprocess.run(command, cwd=os.path.join(root, case.get("cwd", ".")), env=env, input=case.get("stdin", "").encode(),
+                                 capture_output=True, timeout=600)
+            status, out, err = ran.returncode, ran.stdout, ran.stderr
+        except subprocess.TimeoutExpired as late:
+            status, out, err = "timeout", late.stdout or b"", late.stderr or b""
+        out, err = (plain(stream.decode("utf8", "replace")) for stream in (out, err))
+        parts.append(f"--- status {status}\n--- stdout\n{out}\n--- stderr\n{err}\n")
+    parts.append("--- files\n" + plain(left_behind(root)))
+    parts.append("\n--- tmp\n" + "\n".join(sorted(os.listdir(tmp))))
+    shutil.rmtree(base, ignore_errors=True)
+    return "".join(parts)
+
+
+def verdict(hosted, port):
+    if hosted == port:
+        return "same"
+    if "self-hosted compiler" in port or "native compiler" in port or "native backend" in port:
+        return "missing"
+    return "differs"
+
+
+def main():
+    parser = argparse.ArgumentParser(usage=__doc__)
+    parser.add_argument("--hosted", required=True)
+    parser.add_argument("--port", required=True)
+    parser.add_argument("--work", required=True)
+    parser.add_argument("--floor")
+    parser.add_argument("--only", action="append", default=[])
+    parser.add_argument("--match", nargs="+", default=[], help="the cases whose name holds this text, for work by hand")
+    parser.add_argument("-j", type=int, default=2)
+    parser.add_argument("-n", type=int, default=20, help="lines of a difference to show")
+    parser.add_argument("-v", action="store_true")
+    parser.add_argument("-o")
+    options = parser.parse_args()
+    options.work = os.path.abspath(options.work)
+    hosted, port = os.path.abspath(options.hosted), os.path.abspath(options.port)
+
+    names = [name(case) for case in CASES]
+    twice = sorted({one for one in names if names.count(one) > 1})
+    if twice:
+        sys.exit(f"  FAILED: two cases are named {twice[0]!r}")
+    unknown = [one for one in options.only if one not in names]
+    if unknown:
+        sys.exit(f"  FAILED: no case is named {unknown[0]!r}")
+    # What an earlier run of the same cases cached, a receipt of a test that passed among it, is not this one's.
+    for who in "HP":
+        shutil.rmtree(os.path.join(options.work, "cache" + who), ignore_errors=True)
+    os.makedirs(os.path.join(options.work, "ext"), exist_ok=True)
+    os.makedirs(os.path.join(options.work, "home"), exist_ok=True)
+    extension = os.path.join(options.work, "ext", "iyi-ext")
+    with open(extension, "w") as out:
+        out.write(EXTENSION)
+    os.chmod(extension, 0o755)
+
+    floor = {}
+    if options.floor:
+        for number, line in enumerate(open(options.floor), 1):
+            if line.startswith("#") or not line.strip():
+                continue
+            held, _, case = line.rstrip("\n").partition("\t")
+            if held not in ("missing", "differs") or case not in names:
+                sys.exit(f"  FAILED: {options.floor}:{number}: `missing` or `differs`, a tab and the name of a case: {line.rstrip()!r}")
+            floor[case] = held
+
+    chosen = [(index, case) for index, case in enumerate(CASES)
+              if (not options.only or names[index] in options.only)
+              and (not options.match or any(text in names[index] for text in options.match))]
+
+    def both(item):
+        index, case = item
+        return index, run_case(index, "H", hosted, case, options), run_case(index, "P", port, case, options)
+
+    counts = {"same": 0, "differs": 0, "missing": 0}
+    rows, bad = [], 0
+    with ThreadPoolExecutor(options.j) as pool:
+        for index, one, other in pool.map(both, chosen):
+            found = verdict(one, other)
+            counts[found] += 1
+            rows.append(f"{found}\t{CASES[index]['group']}\t{names[index]}")
+            held = floor.get(names[index], "same")
+            below = RANK[found] < RANK[held]
+            above = options.floor and RANK[found] > RANK[held]
+            if below:
+                print(f"  {'DIFFERS' if options.only else 'BELOW FLOOR'}: iyi {names[index]}: {held} -> {found}")
+            elif above:
+                print(f"  ABOVE FLOOR: iyi {names[index]}: {held} -> {found}; raise it in {options.floor}")
+            if below or above:
+                bad += 1
+            if below or (options.v and found != "same"):
+                if not below:
+                    print(f"  {found.upper()}: iyi {names[index]}")
+                diff = list(difflib.unified_diff(one.splitlines(), other.splitlines(), "hosted", "port", lineterm="", n=0))
+                for line in diff[2:2 + options.n]:
+                    print("      " + line[:240])
+            sys.stdout.flush()
+    print(f"  {counts['same']} same, {counts['differs']} differ, {counts['missing']} missing, of {len(chosen)}")
+    shutil.rmtree(os.path.join(options.work, "w"), ignore_errors=True)
+    if options.o:
+        with open(options.o, "w") as out:
+            out.write("\n".join(rows) + "\n")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

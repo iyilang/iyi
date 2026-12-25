@@ -1,0 +1,75 @@
+# A block's body written back by a macro: what `!` leaves of a call stands in parentheses where one expression is read,
+# and loops, cases, `nil?` and several-line operands print as they were written.
+class Bad
+  def message : String
+    "bad"
+  end
+end
+
+impl Error for Bad
+end
+
+def load(n : Int32) : Array(Int32) | Bad
+  return Bad.new if n > 5
+  [n]
+end
+
+macro runs(name, &block)
+  def {{ name.id }}(n : Int32) : Array(Int32) | Bad
+    {{ block.args[0] }} = n
+    {{ block.body }}
+    [0]
+  end
+end
+
+runs(one) do |x|
+  got = x == 0 ? [] of Int32 : load(x)!
+  got << 3
+  return got
+end
+
+runs(two) do |x|
+  got = load(x)!
+  puts got.size if load(x)!.size > 0
+  return load(x)! + got
+end
+
+puts one(0).inspect, one(3).inspect, two(4).inspect
+r = one(7)
+puts r.is_a?(Bad)
+
+macro shows(&block)
+  puts {{ block.body.stringify }}
+end
+
+shows do
+  case x
+  when 1, 2 then foo
+  when Int32
+    a = 1
+  else
+    3
+  end
+  case y
+  in Int32 then 3
+  in String
+    4
+  end
+  select
+  when a = ch.receive
+    b
+  else
+    d
+  end
+  while x
+    a += 1
+  end
+
+  x.nil?
+  x.responds_to?(:foo)
+  a = b || begin
+    3
+  end
+  x && return 3
+  x ? return : 3
+end

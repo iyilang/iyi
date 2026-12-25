@@ -1,0 +1,7 @@
+# A value where a type is asked: the call is refused by what the parameter writes, not by a name nothing defines.
+def kind(of : T.class) : String forall T
+  "#{T}"
+end
+
+puts kind(of: Int32)
+puts kind(of: 1)

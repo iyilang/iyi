@@ -193,11 +193,19 @@ prove_mutation 'changing captured variable is not refused' "$REPO/src/compiler/s
 prove_mutation 'shadowed parameters lose outer insertion order' "$REPO/src/compiler/semantic/closures.iyi" \
   'frame = @parent' 'frame = (false ? @parent : nil)' -- mutation_check || status=1
 prove_mutation 'loop assignment is not mutable' "$REPO/src/compiler/semantic/closures.iyi" \
-  'binding.variable.mutably = true if @inside_while' 'binding.variable.mutably = false if @inside_while' -- mutation_check || status=1
+  'binding.variable.mutably = true if @h_while' 'binding.variable.mutably = false if @h_while' -- mutation_check || status=1
+prove_mutation 'a block written in a loop is in that loop' "$REPO/src/compiler/semantic/closures.iyi" \
+  $'if node.unpacks\n    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' $'if node.unpacks\n    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while, true))' -- mutation_check || status=1
+prove_mutation 'a proc literal written in a loop is in that loop' "$REPO/src/compiler/semantic/closures.iyi" \
+  'proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))' 'proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @h_while))' -- mutation_check || status=1
+prove_mutation 'an assignment in the condition of a loop is in the loop' "$REPO/src/compiler/semantic/closures.iyi" \
+  '    node.cond.accept(self)
+    @h_while = true' '    @h_while = true
+    node.cond.accept(self)' -- mutation_check || status=1
 prove_mutation 'captured block argument is omitted from its def frame' "$REPO/src/compiler/semantic/closures.iyi" \
   'if block_arg = def_node.block_arg' 'if block_arg = (false ? def_node.block_arg : nil)' -- mutation_check || status=1
 prove_mutation 'block locals are owned by the enclosing frame' "$REPO/src/compiler/semantic/closures.iyi" \
-  'walker = ClosureWalk.new(@facts, @visitor, frame, @inside_while, false, true)' 'walker = ClosureWalk.new(@facts, @visitor, @frame, @inside_while, false, true)' -- mutation_check || status=1
+  $'if node.unpacks\n    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))' $'if node.unpacks\n    node.body.accept(ClosureWalk.new(@facts, @visitor, @frame, false, true))' -- mutation_check || status=1
 prove_mutation 'a proc that captures a variable has no closure context' "$REPO/src/compiler/semantic/closures.iyi" \
   'break if part.node.node_id == owner_context.node.node_id
             part.closure = true if part.kind == FrameKind::Proc' \

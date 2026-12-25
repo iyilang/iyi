@@ -1,6 +1,7 @@
 module compiler/types/types
 
-import compiler/foundation/errors::{refuse_port}
+import compiler/foundation/errors::{raise, refuse_port}
+import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibility}
 import compiler/syntax/token::{NumberKind}
@@ -319,7 +320,7 @@ pub class GenericClassInstanceType < GenericInstanceType
   @included_modules : Array(Type)
   @included_epoch : Int64 = -1_i64
   # Set by the instantiation of a generic class; a tuple, proc or pointer instance is
-  # built elsewhere and keeps the list it was given.
+  # built elsewhere and is no includer its generic's modules record.
   property tracks_includes : Bool = false
   @metaclass : GenericClassInstanceMetaclassType?
   property virtual_type_cache : Type? = nil
@@ -384,14 +385,14 @@ pub class GenericClassInstanceType < GenericInstanceType
   # as an includer.
   def included_modules : Array(Type)
     epoch = @program.shape_epoch
-    return @included_modules if epoch == @included_epoch || !@tracks_includes
+    return @included_modules if epoch == @included_epoch
     @included_epoch = epoch
     fresh = [] of Type
     parents.each do |parent|
       plain = parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
       next unless plain || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
       fresh << parent
-      next unless plain || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
+      next unless @tracks_includes
       known = false
       @included_modules.each { |old| known = true if old.object_id == parent.object_id }
       next if known
@@ -399,7 +400,9 @@ pub class GenericClassInstanceType < GenericInstanceType
         parent.as(GenericModuleInstanceType).add_including_type(self)
       elsif parent.is_a?(GenericTraitInstanceType)
         parent.as(GenericTraitInstanceType).add_including_type(self)
-      else
+      elsif !TypeQueries.unbound?(self)
+        # Hosted NonGenericModuleType#add_including_type (types.cr:1415-1416): an unbound instance is no includer. The
+        # `Shelf(T)` that `Capped(T) < Shelf(T)` names has no type id, so a match over the includers cannot ask for it.
         parent.as(ModuleType).add_including_type(self)
       end
     end
@@ -489,10 +492,20 @@ pub class GenericClassInstanceType < GenericInstanceType
     included_modules.each do |inc|
       return true if inc.subtype_of?(other)
     end
-    if sc = @superclass
+    if sc = parent_class
       return sc.subtype_of?(other)
     end
     false
+  end
+
+  # The class among this instance's parents, which hosted reads from the generic type (GenericInstanceType#parents). Tuple,
+  # NamedTuple, Proc, Pointer and StaticArray are declared under Value, though the superclass of their instances is
+  # Struct: `{1, 2}` is no Struct.
+  def parent_class : Type?
+    sc = @superclass
+    generic = @generic_type
+    return @program.value_type if generic.is_a?(ClassType) && sc == @program.struct_type && generic.superclass == @program.value_type
+    sc
   end
 
   def implements?(other : Type) : Bool
@@ -867,25 +880,6 @@ pub class TupleInstanceType < GenericClassInstanceType
     end
     super
   end
-end
-
-# Hosted Symbol.needs_quotes_for_named_argument? (symbol.cr 81-100): a key or external name is written bare only when
-# it is not empty, not `_`, does not start with a digit and holds only ASCII letters, digits and `_`.
-pub def needs_quotes_for_named_argument?(name : String) : Bool
-  return true if name.empty? || name == "_"
-  first = true
-  name.each_char do |char|
-    return true if first && char.ascii_number?
-    return true unless char.ascii_alphanumeric? || char == '_'
-    first = false
-  end
-  false
-end
-
-# Hosted Symbol.quote_for_named_argument (symbol.cr 114-120): the key as a string literal (`String#inspect`) when it
-# needs quotes, else the key itself.
-pub def quote_for_named_argument(name : String) : String
-  needs_quotes_for_named_argument?(name) ? name.inspect : name
 end
 
 pub class NamedArgumentType
@@ -1385,7 +1379,8 @@ pub class TypeQueries
   # Hosted Type#replace_type_parameters (types.cr): the type with each type parameter replaced by the
   # instance argument of that name, rebuilt only where something changed. A generic instance
   # is rebuilt through the type system's hook, since its arguments may name other instances.
-  # A virtual type is not replaced: its base is the generic's own class, not an argument.
+  # A virtual type is the replaced base's own virtual type, and a metaclass the replaced instance's
+  # metaclass: `property next : Q(T)?` in a `Q(T)` that has a subclass is written `(Q(T)+ | Nil)`.
   def self.replace_type_parameters(type : Type, tv_map : Hash(String, Type)) : Type
     if type.is_a?(TypeParameterType)
       if replacement = tv_map[type.name]?
@@ -1425,7 +1420,40 @@ pub class TypeQueries
         return hook.instantiate_type(instance.generic_type, args)
       end
     end
+    # Hosted VirtualType, MetaclassType and VirtualMetaclassType replace in the type they stand over (types.cr 3915, 3353,
+    # 3958): `@inner : Gen(T)` of a generic with subclasses, `@klass : T.class`.
+    if type.is_a?(VirtualType)
+      base = type.as(VirtualType).base_type
+      replaced = replace_type_parameters(base, tv_map)
+      return type if replaced.object_id == base.object_id
+      return virtual_type(replaced)
+    end
+    if type.is_a?(VirtualMetaclassType) || type.is_a?(MetaclassType)
+      instance_type = type.is_a?(VirtualMetaclassType) ? type.as(VirtualMetaclassType).instance_type : type.as(MetaclassType).instance_type
+      replaced = replace_type_parameters(instance_type, tv_map)
+      return type if replaced.object_id == instance_type.object_id
+      return virtual_type(metaclass_of(replaced))
+    end
     type
+  end
+
+  # The metaclass of a type a `T.class` names once T is known.
+  def self.metaclass_of(type : Type) : Type
+    if type.is_a?(ModuleType)
+      type.as(ModuleType).metaclass
+    elsif type.is_a?(GenericClassInstanceType)
+      type.as(GenericClassInstanceType).metaclass
+    elsif type.is_a?(GenericModuleInstanceType)
+      type.as(GenericModuleInstanceType).metaclass
+    elsif type.is_a?(VirtualType)
+      type.as(VirtualType).metaclass
+    elsif type.is_a?(UnionType)
+      type.as(UnionType).metaclass
+    elsif type.is_a?(TypeParameterType)
+      type.as(TypeParameterType).metaclass
+    else
+      type.program.types["Class"]
+    end
   end
 
   # The arguments of a replaced list, in order.
@@ -1584,7 +1612,7 @@ pub class TypeQueries
   # raises before it caches the instance.
   def self.refuse_too_nested(inst : Type) : Nil
     return if inst.generic_nest <= 300
-    raise("generic type too nested: #{inst.full_name}")
+    raise("generic type too nested: #{inst.to_s}")
   end
 
   def self.record_builtin(generic : GenericClassType, key : String, inst : Type) : Nil
@@ -1826,8 +1854,8 @@ pub class TypeQueries
     false
   end
 
-  # Hosted extern? and extern_union?: a C struct or union (a lib's, or one marked `@[Extern]`). Hosted packed?: one
-  # marked packed, which the port does not build, so it answers false as the hosted base class does.
+  # Hosted extern?, extern_union? and packed?: a C struct or union (a lib's, or one marked `@[Extern]`), and a struct
+  # marked `@[Packed]`.
   def self.extern?(type : Type) : Bool
     type.is_a?(NonGenericClassType) && type.as(NonGenericClassType).extern
   end
@@ -1837,7 +1865,7 @@ pub class TypeQueries
   end
 
   def self.packed?(type : Type) : Bool
-    false
+    type.is_a?(NonGenericClassType) && type.as(NonGenericClassType).packed
   end
 
   # Hosted sizeof_type is computed from layouts, which the port does not build yet.

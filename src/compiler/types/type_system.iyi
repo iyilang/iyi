@@ -1,5 +1,6 @@
 module compiler/types/type_system
 
+import compiler/foundation/errors::{raise}
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Call, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Union}
 import compiler/syntax/token

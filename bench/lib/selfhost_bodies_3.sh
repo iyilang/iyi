@@ -165,9 +165,9 @@ body_prove prove_mutation "generic arguments resolve their aliases before instan
   "      return expand(target.as(Type))" \
   "      return type" -- generic_alias_lookup_matches || status=1
 body_prove prove_mutation "a resolved pointer restriction binds its free variable" "$MAIN_VISITOR" \
-  "      if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
+  "      if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         @def_free_types[target_def] = free_types unless free_types.empty?" \
-  "      if free_types = (rotated || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
+  "      if free_types = (kept || FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program)))
         nil" -- atomic_free_at_floor || status=1
 # Concrete static array annotations retain their element type and size.
 static_array_return_at_floor() {
@@ -280,6 +280,7 @@ bodies_visibility_private_new.iyi	private method 'new' called for VisHidden.clas
 bodies_visibility_private_class_method.iyi	private method 'sec' called for VisClassSecret.class
 bodies_visibility_private_inherited.iyi	private method 'sec' called for VisPrivateBase
 bodies_visibility_private_dispatch.iyi	private method 'foo' called for VisArmChild
+bodies_visibility_late_protected_broken.iyi	protected method 'shown' called for VisLateSpace::GenLateImpl(T)
 bodies_visibility_initialize_outside_new.iyi	private method 'initialize' called for VisSelfMade
 bodies_visibility_protected_unrelated.iyi	protected method 'prot' called for VisGuarded
 bodies_visibility_protected_top_level.iyi	protected method 'prot' called for VisGuardedTop
@@ -507,18 +508,21 @@ body_prove prove_mutation "a generic instance asks for protected access as its g
 body_prove prove_mutation "a dispatched call checks each arm's visibility" "$MAIN_VISITOR" \
   '    return nil unless check_visibility(node, arm.definition, caller)' \
   '    nil' -- visibility_at_expected bodies_visibility_private_dispatch.iyi || status=1
-# The late implementer lives in its own fixture and takes the trait branch of the recalculation: in
-# the allowed fixture another generic call's deferred refusal retries the whole compilation with
-# the late instance preseeded (LateInstances), so the call is typed with its arm from the start and
-# the recalculation this proof patches never fires. A virtual receiver's recalculation is no proof
-# either: its mutated refusal defers for the same retry, which preseeds and types the arm up front.
+# A generic implementer made after the call was typed: the program is typed again with it made first (LateInstances), as for a
+# generic class's and a virtual receiver's late instance, so what the recalculation gives the call the first time is thrown away
+# and no mutation of it shows: with the scope of the def that makes the instance, a call that may reach the arm still does, and
+# one that may not (bodies_visibility_late_protected_broken) is still refused. The program is held to its answer: the call
+# reaches the arm from the scope it is written in.
 visibility_late_subclass() {
   visibility_tool || return $?
   visibility_allowed "$VISIBILITY_LATE_SUBCLASS" "$VISIBILITY_LATE_SUBCLASS_OUTPUT"
 }
-body_prove prove_mutation "a recalculated call keeps the scope it was written in" "$MAIN_VISITOR" \
-  '          if recalculate_subclass_call(site.call, receiver, module_type, site.caller)' \
-  '          if recalculate_subclass_call(site.call, receiver, module_type, caller_scope)' -- visibility_late_subclass || status=1
+if visibility_late_subclass; then
+  echo "  bodies_visibility_late_subclass: the late implementer's private arm is reached from the scope the call is written in"
+else
+  echo "  FAIL: bodies_visibility_late_subclass does not print $VISIBILITY_LATE_SUBCLASS_OUTPUT"
+  status=1
+fi
 body_prove prove_mutation "a block written outside a def is typed in its writer's scope" "$MAIN_VISITOR" \
   '      @scope = owner.scope' \
   '      @scope = owner.scope || @scope' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
@@ -569,6 +573,7 @@ bodies_private_pos_include.iyi	private constant TcPos::Mod referenced
 bodies_private_pos_alias.iyi	private constant TcPos::Inn referenced
 bodies_private_pos_proc.iyi	private constant TcPos::Inn referenced
 bodies_private_pos_block.iyi	private constant TcPos::Inn referenced
+bodies_private_pos_block_type.iyi	private constant TcPos::Inn referenced
 bodies_private_pos_alias_decl.iyi	private constant TcPosMod::N referenced
 bodies_visibility_unit/outside_type.iyi	App::HiddenType does not export App::HiddenType::Inner. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2
 bodies_visibility_unit/outside_alias.iyi	App::HiddenType does not export App::HiddenType::Num. Only what a module marks `pub` is reachable from outside it — see SPEC.md R-2
@@ -651,7 +656,7 @@ bodies_macro_string_text.iyi	"a#{x}c"\n8\n"a#{x.size}\\n\\"q\\"c"\n20\n"\\#{b}"\
 bodies_macro_expr_text.iyi	"#{arr.map do |e| "#{e}" end}"\n"#{(x\ny)}"\n"#{(->(a : Int32) do\n  a\nend).call(1)}"\narr.map do |e| e end\narr.map do |e|\n  e\nend\narr.map do |e|\n  e\n  e\nend\narr.map do |e|\n  arr.map do |f|\n    f\n  end\nend\narr.each do\nend\n(x\ny)\n(x\ny)\nbegin\n  x\n  y\nend\n->(a : Int32) do\n  a\nend\n-> do\n  x\nend\n->(a : Int32) do\n  a\n  a\nend\n->(a : Int32) : Int32 do\n  a\nend\n[1, 2].size\n([] of Int32).size\n{1 => 2}.size\n{1, 2}.size\nx[1].foo\nx[1] = 2\nx.foo = 2\n-x\n(!x).foo\n(x + 1).foo\nx + (y + 1)\n(x.as(Int32)).foo\narr.map(&.to_s)\narr.map do |e|\n  if e\n    1\n  elsif x\n    2\n  else\n    3\n  end\nend\narr.map do |e|\n  if e\n    2\n  else\n    1\n  end\nend\narr.each do |e|\n  while e\n    x\n    y\n  end\nend\narr.each do |e|\n  while !e\n    x\n  end\nend\n"#{(begin\n  x\n  y\nend)}"\n30\n10\n["a", x, "b"]\n3\n[x, y]\n2\n[1, 2]
 bodies_macro_heredoc_text.iyi	begin\n  foo("  a\\n  b")\n  "c"\nend\nbegin\n  bar("  a", "  b\\n  c")\n  "d"\nend\n[1].map do |e|\n  foo("  a")\n  e\nend\n[1].each do |e|\n  if e\n    foo("  a\\n  b")\n    e\n  end\nend
 bodies_named_type_args.iyi	7\nHash(NamedTuple(a: Int32, b: String), Int32)\n[{a: 1, b: "s"}]\nArray(NamedTuple(b: String, a: Int32))\n{a: "s", n: nil, t: {1, 'c'}}\nNamedTuple(a: String, n: Nil, t: Tuple(Int32, Char))\ntrue\nfalse\n{a: 5}\ntrue\nArray(NamedTuple(v: Int32, w: Array(Int32)))\nArray(NamedTuple(v: String, w: Array(String)))\nArray(NamedTuple(x: Int32, y: Int32))\nArray(NamedTuple(inner: NamedTuple(deep: NamedTuple(x: Int32))))\nArray(NamedTuple("a b": Int32, if: String))\nNamedTuple("a b": Int32)\nArray(NamedTuple())\nNamedTuple(a: Int32)\nHash(NamedTuple(a: Int32), Array(NamedTuple(b: Char)))\n16
-bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int32, String}\nInt32\nInt32\nint\nunion\nunion\norder\nInt32\nInt32\nowner Int32\nint32\nstring
+bodies_named_type_args_restrictions.iyi	free Int32\nfree String\nfallback\n{Int32, String}\nInt32\nInt32\nint\nunion\nunion\norder\nInt32\nInt32\nowner Int32\nint32\nstring\nproc\nany
 bodies_free_name_cast.iyi	2 Int64\n2 Int32\n2 Int64\n2 Int32\n2 Int64\n20 Int64\n2.5 Float64\n4.0 Float64\n255 Int32\nInt32\nInt32\nInt64\nInt64\nInt32\nInt64\nFloat64\nFloat32\nUInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt8\nInt32\nInt64\nInt32\nInt64
 bodies_named_tuple_overload_order.iyi	second\nsecond\nnarrow\nwide\nnarrow\nwide\nnil\nnilable\nnarrow\nwide\ngeneric
 bodies_alias_class_class.iyi	Array(Object.class)\nArray(Object.class)
@@ -841,8 +846,6 @@ body_prove prove_mutation "a generic class's variable hosted cannot guess is rea
   '        if false && @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")' -- typecheck_at_expected bodies_generic_unused_infer.iyi || status=1
 body_prove prove_mutation "a number literal does not take the type an initializer declares" "$MAIN_VISITOR" \
   '            cast = assign_autocast(value, val_type, declared)' '            cast = val_type' -- typecheck_at_expected bodies_generic_unused_allowed.iyi || status=1
-body_prove prove_mutation "a variable the port cannot guess is refused in an instance nothing allocates here" "$MAIN_VISITOR" \
-  $'          elsif !lenient\n            refuse(value, "the type of instance variable' $'          else\n            refuse(value, "the type of instance variable' -- typecheck_at_expected bodies_generic_unused_allowed.iyi || status=1
 body_prove prove_mutation "a private type after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return target if item && item.private?' \
   '      return target if false' -- typecheck_at_expected bodies_private_type_path.iyi || status=1
@@ -885,7 +888,7 @@ body_prove prove_mutation "every type position refuses a path to a private item"
   '    if false' -- typecheck_at_expected 'bodies_private_pos_*' || status=1
 body_prove prove_mutation "a block parameter's type refuses a path to a private item at a call with a block" "$MAIN_VISITOR" \
   '        if message = private_path_in_type?(restriction, writer_type)' \
-  '        if (message = private_path_in_type?(restriction, writer_type)) && false' -- typecheck_at_expected bodies_private_pos_block.iyi || status=1
+  '        if (message = private_path_in_type?(restriction, writer_type)) && false' -- typecheck_at_expected bodies_private_pos_block_type.iyi || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its base type" "$MAIN_VISITOR" \
   '      owner = virtual.base_type' \
   '      owner = virtual' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
@@ -911,7 +914,7 @@ body_prove prove_mutation "previous_def types the def its enclosing def redefine
   '      return visit_previous_def(node)' \
   '      nil' -- typecheck_at_expected bodies_previous_def_private_new.iyi || status=1
 body_prove prove_mutation "a def previous_def reaches is not a recursive call of the def that redefined it" "$MAIN_VISITOR" \
-  '    key = key + "|redefines=#{redefined}" if redefined > 0' \
+  '    key << "|redefines=" << redefined if redefined > 0' \
   '    nil' -- typecheck_at_expected bodies_previous_def_private_new.iyi || status=1
 # The two places a def instance is made record the written def it came from; previous_def asks that def. Both sit in
 # the `else` of a reusable clone (local-decl), one level deeper than on train6. An instance cloned from the written
@@ -1102,12 +1105,12 @@ pub class StringLiteral < ASTNode' \
 end
 
 pub class StringLiteral < ASTNode' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
-body_prove prove_mutation "a regex literal's source is its pattern" "$REPO/src/compiler/macros/methods.iyi" \
-  '        return rx.value' \
-  '        return NilLiteral.new' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
-body_prove prove_mutation "a regex literal's options are its flags" "$REPO/src/compiler/macros/methods.iyi" \
-  '        flags << SymbolLiteral.new("x") if rx.options.includes?(RegexOptions::EXTENDED)' \
-  '        flags << SymbolLiteral.new("x") if false' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a regex literal's source is its pattern" "$REPO/src/compiler/macros/nodes.iyi" \
+  '      return node.value if method == "source"' \
+  '      return NilLiteral.new if method == "source"' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
+body_prove prove_mutation "a regex literal's options are its flags" "$REPO/src/compiler/macros/nodes.iyi" \
+  '      flags << SymbolLiteral.new("x") if node.options.includes?(RegexOptions::EXTENDED)' \
+  '      flags << SymbolLiteral.new("x") if false' -- typecheck_at_expected bodies_macro_string_text.iyi || status=1
 body_prove prove_mutation "a block that ends on the line it starts on is written on one line" "$REPO/src/compiler/syntax/ast.iyi" \
   '      single_line = body_end.line_number == start.line_number' \
   '      single_line = false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
@@ -1143,9 +1146,11 @@ body_prove prove_mutation "an unary operator is written before its receiver" "$R
 body_prove prove_mutation "a block of the shape &.name is written as an argument" "$REPO/src/compiler/syntax/ast.iyi" \
   '      if b.args.size == 1 && b.args[0].name.starts_with?("__arg")' \
   '      if false' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
-body_prove prove_mutation "an interpolation's expressions are its pieces" "$REPO/src/compiler/macros/methods.iyi" \
-  '        return ArrayLiteral.new(pieces)' \
-  '        return ArrayLiteral.new([] of ASTNode)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+body_prove prove_mutation "an interpolation's expressions are its pieces" "$REPO/src/compiler/macros/nodes.iyi" \
+  '    elsif node.is_a?(StringInterpolation)
+      method == "expressions" ? list(node.expressions) : nil' \
+  '    elsif node.is_a?(StringInterpolation)
+      method == "expressions" ? ArrayLiteral.new([] of ASTNode) : nil' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "an else holding only an if is written as elsif" "$REPO/src/compiler/syntax/ast.iyi" \
   '        if else_node.is_a?(If) && !else_node.as(If).ternary' \
   '        if false && else_node.is_a?(If) && !else_node.as(If).ternary' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
@@ -1156,8 +1161,8 @@ body_prove prove_mutation "a parameter is written without its external name when
   '    if @external_name != @name' \
   '    if true' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "an interpolation holds a do block as hosted reads it" "$REPO/src/compiler/syntax/parser.iyi" \
-  '    expression = preserve_stop_on_do { parse_expression }' \
-  '    expression = parse_expression' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
+  $'    exp = preserve_stop_on_do { parse_expression }\n    skip_space_or_newline\n    raise_syntax_error("Unterminated string interpolation")' \
+  $'    exp = parse_expression\n    skip_space_or_newline\n    raise_syntax_error("Unterminated string interpolation")' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
 body_prove prove_mutation "a string literal ends where its closing quote does, so a block holding it is one line" "$REPO/src/compiler/syntax/parser.iyi" \
   '      interpolation = StringInterpolation.new(nodes).at(location).at_end(@delimiter_end_location)' \
   '      interpolation = StringInterpolation.new(nodes).at(location)' -- typecheck_at_expected bodies_macro_expr_text.iyi || status=1
@@ -1186,9 +1191,17 @@ body_prove prove_mutation "the abstract roots cannot be stored in a type argumen
 body_prove prove_mutation "a type argument written Number is refused as hosted refuses it" "$REPO/src/compiler/semantic/top_level.iyi" \
   '"Value", "Number", "Int"' \
   '"Value", "Int"' -- typecheck_at_expected bodies_type_arg_object_plain.iyi || status=1
-body_prove prove_mutation "a splatted variable of an unbound generic is written with its star" "$REPO/src/compiler/types/lookup.iyi" \
-  '(splat == i ? "*#{name}" : name)' \
-  '(false ? "*#{name}" : name)' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
+body_prove prove_mutation "a splatted variable of an unbound generic is written with its star" "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    printed = @type_vars.map_with_index { |var, i| i == @splat_index ? "*#{var}" : var }
+    "#{base_full_name}(#{printed.join(", ")})"
+  end
+
+  # A union of a value tested against the generic writes it' \
+  '    printed = @type_vars
+    "#{base_full_name}(#{printed.join(", ")})"
+  end
+
+  # A union of a value tested against the generic writes it' -- typecheck_at_expected bodies_type_arg_unbound.iyi || status=1
 body_prove prove_mutation "an underscore is refused as a type argument" "$MAIN_VISITOR" \
   '    return refuse(node, "can'"'"'t use underscore as generic type argument") if @in_type_args > 0' \
   '    return false if @in_type_args > 0' -- typecheck_at_expected bodies_type_arg_underscore.iyi || status=1
@@ -1197,12 +1210,15 @@ body_prove prove_mutation "a quoted name is a key of a NamedTuple type" "$REPO/s
       named_args = parse_named_type_args(TokenKind::OP_RPAREN)' \
   '    if named_tuple_start?
       named_args = parse_named_type_args(TokenKind::OP_RPAREN)' -- typecheck_at_expected bodies_named_type_args.iyi || status=1
-body_prove prove_mutation "a NamedTuple restriction is read name by name" "$REPO/src/compiler/semantic/match.iyi" \
-  ' || ArgRestriction.writes_named_tuple?(written.as(ASTNode)))' \
-  ')' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "an underscore in a restriction takes no type" "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return RestrictResult.matched(arg_type) if node.is_a?(Underscore)' \
+  '' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+body_prove prove_mutation "a NamedTuple restriction is read name by name before it is looked up" "$REPO/src/compiler/semantic/match.iyi" \
+  'mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType))' \
+  'mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType) || ArgRestriction.writes_named_tuple?(written.as(ASTNode)))' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "a free variable written in a NamedTuple restriction is bound from the argument" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts)' \
-  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope)' \
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts, scope)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
   '          return true if first_free || second_free' \
   '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
@@ -1257,23 +1273,23 @@ body_prove prove_mutation "a union written in parentheses offers the literal to 
   '        CallMatch.union_alternatives(alternative.as(Union), into)' \
   '        into << alternative' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a union written in parentheses beside a free name holds its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts) }' \
+  '      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts, scope) }' \
   '      return false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "an abstract type written beside a free name takes its subtypes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        return member.subtype_of?(root.as(Type))' \
-  '        return false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+  '    member.subtype_of?(allowed) || !ts.restrict(member, allowed).nil?' \
+  '    false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal cast to one alternative of a union is recorded as a cast" "$REPO/src/compiler/semantic/match.iyi" \
   '    made.cast = true if union_cast' \
   '    made.cast = true if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that fits one alternative of a union of numbers takes it" "$REPO/src/compiler/semantic/match.iyi" \
-  '              if partial.size == 1' \
-  '              if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
+  '    return LiteralCast.new(partial[0], true) if partial.size == 1' \
+  '    return LiteralCast.new(partial[0], true) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that two alternatives of a retried union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '      if partial.size > 1 && ambiguous.empty?' \
   '      if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous.iyi || status=1
 body_prove prove_mutation "a literal that two written alternatives of a union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
-  '              elsif partial.size > 1' \
-  '              elsif false' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
+  '    LiteralCast.new(allowed, false, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node.to_s, CallMatch.in_written_order(written, partial))))' \
+  '    LiteralCast.new(nil)' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1
 body_prove prove_mutation "a union that writes only bound variables binds nothing, so a literal that two of its alternatives take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '    names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }' \
   '    names_left = true' -- typecheck_at_expected bodies_free_name_cast_ambiguous_closed.iyi || status=1

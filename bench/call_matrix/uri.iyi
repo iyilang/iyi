@@ -1,0 +1,218 @@
+# Calls of the standard library: uri. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/uri::{URI, Params}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Params#[]
+say(Params.parse("a=1&b=2&a=3")["a"])
+
+# Params#[]=
+say(Params.parse("a=1&b=2&a=3")["a"] = "v w")
+
+# Params#[]?
+say(Params.parse("a=1&b=2&a=3")["a"]?)
+
+# Params#add
+say(Params.parse("a=1&b=2&a=3").add(key: "a", value: "v w"))
+say(Params.parse("a=1&b=2&a=3").add("a", "v w"))
+
+# Params#delete
+say(Params.parse("a=1&b=2&a=3").delete(key: "a"))
+say(Params.parse("a=1&b=2&a=3").delete("a"))
+
+# Params#each
+noting do |notes|
+  Params.parse("a=1&b=2&a=3").each { |x| notes << "#{x}" }
+end
+noting do |notes|
+  Params.parse("a=1&b=2&a=3").each { |_, y| notes << "#{y}" }
+end
+noting do |notes|
+  Params.parse("a=1&b=2&a=3").each { |x, _| notes << "#{x}" }
+end
+
+# Params#empty?
+say(Params.parse("a=1&b=2&a=3").empty?)
+
+# Params#fetch_all
+say(Params.parse("a=1&b=2&a=3").fetch_all(key: "a"))
+say(Params.parse("a=1&b=2&a=3").fetch_all("a"))
+
+# Params#has_key?
+say(Params.parse("a=1&b=2&a=3").has_key?(key: "a"))
+say(Params.parse("a=1&b=2&a=3").has_key?("a"))
+
+# Params#parse
+say(Params.parse(query: "p=1&q"))
+say(Params.parse("p=1&q"))
+
+# Params#size
+say(Params.parse("a=1&b=2&a=3").size)
+
+# Params#to_s
+say(Params.parse("a=1&b=2&a=3").to_s)
+
+# URI#==
+say(URI.parse("/rel") == URI.parse("/rel"))
+say(URI.parse("/rel") == URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f"))
+
+# URI#absolute?
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").absolute?)
+say(URI.parse("/rel").absolute?)
+
+# URI#ascii_host
+say(URI.ascii_host("apple"))
+say(URI.ascii_host("fig"))
+
+# URI#authority
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").authority)
+say(URI.parse("/rel").authority)
+
+# URI#decode
+say(URI.decode("a b&c/é%20", plus_to_space: false))
+say(URI.decode("a b&c/é%20", true))
+
+# URI#decode?
+say(URI.decode?("a b&c/é%20", plus_to_space: false))
+say(URI.decode?("a b&c/é%20", true))
+
+# URI#decode_www_form
+say(URI.decode_www_form("a b&c/é%20", plus_to_space: false))
+say(URI.decode_www_form("a b&c/é%20", true))
+
+# URI#decode_www_form?
+say(URI.decode_www_form?("a b&c/é%20", plus_to_space: false))
+say(URI.decode_www_form?("a b&c/é%20", true))
+
+# URI#default_port
+say(URI.default_port("apple"))
+say(URI.default_port("fig"))
+
+# URI#dup
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").dup)
+say(URI.parse("/rel").dup)
+
+# URI#encode
+say(URI.encode("a b&c/é%20", space_to_plus: false))
+say(URI.encode("a b&c/é%20", true))
+
+# URI#encode_path
+say(URI.encode_path(str: "a b&c/é%20"))
+say(URI.encode_path("a b&c/é%20"))
+
+# URI#encode_path_segment
+say(URI.encode_path_segment(str: "a b&c/é%20"))
+say(URI.encode_path_segment("a b&c/é%20"))
+
+# URI#encode_userinfo
+say(URI.encode_userinfo(str: "a b&c/é%20"))
+say(URI.encode_userinfo("a b&c/é%20"))
+
+# URI#encode_www_form
+say(URI.encode_www_form("a b&c/é%20", space_to_plus: false))
+say(URI.encode_www_form("a b&c/é%20", true))
+
+# URI#gen_delim?
+say(URI.gen_delim?(200_u8))
+say(URI.gen_delim?(1_u8))
+
+# URI#host
+say(URI.parse("/rel").host)
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").host)
+
+# URI#host=
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").host = "fig")
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").host = nil)
+
+# URI#hostname
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").hostname)
+say(URI.parse("/rel").hostname)
+
+# URI#normalize
+say(URI.parse("/rel").normalize)
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").normalize)
+
+# URI#normalize_in_place
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").normalize_in_place)
+say(URI.parse("/rel").normalize_in_place)
+
+# URI#opaque?
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").opaque?)
+say(URI.parse("/rel").opaque?)
+
+# URI#parse
+say(URI.parse(raw_url: "http://ex.com/a?b=1"))
+say(URI.parse("http://ex.com/a?b=1"))
+
+# URI#parse?
+say(URI.parse?(raw_url: "http://ex.com/a?b=1"))
+say(URI.parse?("http://ex.com/a?b=1"))
+
+# URI#password
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").password)
+say(URI.parse("/rel").password)
+
+# URI#password=
+say(URI.parse("/rel").password = "fig")
+say(URI.parse("/rel").password = nil)
+
+# URI#query_params
+say(URI.parse("/rel").query_params)
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").query_params)
+
+# URI#query_params=
+say(URI.parse("/rel").query_params = Params.parse("a=1&b=2&a=3"))
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").query_params = Params.parse("a=1&b=2&a=3"))
+
+# URI#relative?
+say(URI.parse("/rel").relative?)
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").relative?)
+
+# URI#reserved?
+say(URI.reserved?(200_u8))
+say(URI.reserved?(1_u8))
+
+# URI#resolve
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").resolve(URI.parse("/rel")))
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").resolve("pear"))
+
+# URI#sub_delim?
+say(URI.sub_delim?(200_u8))
+say(URI.sub_delim?(1_u8))
+
+# URI#to_s
+say(URI.parse("/rel").to_s)
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").to_s)
+
+# URI#unreserved?
+say(URI.unreserved?(200_u8))
+say(URI.unreserved?(1_u8))
+
+# URI#unwrap_ipv6
+say(URI.unwrap_ipv6("apple"))
+say(URI.unwrap_ipv6("fig"))
+
+# URI#user
+say(URI.parse("/rel").user)
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").user)
+
+# URI#user=
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").user = "fig")
+say(URI.parse("/rel").user = nil)
+
+# URI#userinfo
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").userinfo)
+say(URI.parse("/rel").userinfo)
+
+# URI#userinfo=
+say(URI.parse("/rel").userinfo = "fig")
+say(URI.parse("http://u:p@h.com:80/a/../b?x=1&y=2#f").userinfo = nil)

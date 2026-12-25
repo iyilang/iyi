@@ -10,44 +10,69 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/opt/analysis::{DefUse}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/fold::{int_value}
-import compiler/ir/opt/effects::{function_returns_twice?, asm_named_functions}
+import compiler/ir/opt/effects::{function_returns_twice?, asm_named_functions, names_held?}
 
 # Publication is not a GC barrier. Look for uses rather than definitions:
 # non-partitioned runtimes also define these helpers without calling them.
 # A single module-wide traversal handles direct calls, constant expressions,
 # globals, personalities and inline assembly without recursion.
 pub def partitioned_heap?(mod : Module) : Bool
-  seen = Hash(Value, Bool).new
-  work = [] of Value
+  search = PublicationSearch.new
   mod.globals.each do |global|
     if init = global.initializer
-      work << init
+      return true if search.reached?(init)
     end
   end
   mod.functions.each do |fn|
     if personality = fn.personality
-      work << personality
+      return true if search.reached?(personality)
     end
     fn.blocks.each do |block|
-      block.insts.each { |inst| work << inst }
-    end
-  end
-  while !work.empty?
-    value = work.pop
-    next if seen.has_key?(value)
-    seen[value] = true
-    if value.is_a?(Function) || value.is_a?(Global)
-      return true if value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here
-    elsif value.is_a?(Inst)
-      inst = value.as(Inst)
-      if inst.aux.is_a?(AsmAux)
-        template = inst.aux.as(AsmAux).template
-        return true if template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")
+      block.insts.each do |inst|
+        return true if search.assembly?(inst)
+        inst.each_arg { |arg| return true if search.reached?(arg) }
       end
-      inst.args.each { |arg| work << arg }
     end
   end
   false
+end
+
+# Whether a value names a publication helper itself, through the constants it is made of or in inline assembly. An
+# instruction of a block is not followed as an operand: the caller visits it in its block.
+class PublicationSearch
+  def initialize
+    @seen = Hash(Value, Bool).new
+    @work = [] of Value
+  end
+
+  def reached?(value : Value) : Bool
+    return true if helper?(value)
+    return true if value.is_a?(Inst) && assembly?(value.as(Inst))
+    return false if !names_held?(value) || @seen.has_key?(value)
+    @seen[value] = true
+    @work << value
+    while !@work.empty?
+      @work.pop.as(Inst).each_arg do |arg|
+        return true if helper?(arg)
+        if names_held?(arg) && !@seen.has_key?(arg)
+          @seen[arg] = true
+          @work << arg
+        end
+      end
+    end
+    false
+  end
+
+  def helper?(value : Value) : Bool
+    return false unless value.is_a?(Function) || value.is_a?(Global)
+    value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here
+  end
+
+  def assembly?(inst : Inst) : Bool
+    return false unless inst.aux.is_a?(AsmAux)
+    template = inst.aux.as(AsmAux).template
+    template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")
+  end
 end
 
 pub class TypeSize
@@ -304,7 +329,9 @@ class LongLivedFrames
                 callers[callee] = list
               end
               list << fn
-            else
+            elsif operand.is_a?(Function)
+              @addresses[operand.as(Function)] = true
+            elsif names_held?(operand)
               work << operand
             end
             k = k + 1
@@ -319,11 +346,7 @@ class LongLivedFrames
       if value.is_a?(Function)
         @addresses[value.as(Function)] = true
       elsif value.is_a?(Inst)
-        inst = value.as(Inst)
-        op = inst.op
-        if op == Op::ConstExpr || op == Op::ConstAggregate || op == Op::ConstBytes || op == Op::FunctionAddr || op == Op::GlobalAddr
-          inst.args.each { |arg| work << arg }
-        end
+        value.as(Inst).each_arg { |arg| work << arg } if names_held?(value)
       end
     end
     pending = [] of Function
@@ -1258,7 +1281,7 @@ def run_escape_with_facts(mod : Module, fn : Function, partitioned : Bool, frame
       shift = builder.const_int(mod.types.int64, 32_i64)
       word = new_inst(Op::Shl, mod.types.int64, [candidate.call.args[2], shift] of Value)
       add_before(insertions, site, word)
-      header_store = new_inst(Op::Store, mod.types.void, [word, header] of Value, 0_i64, MemAux.new(8))
+      header_store = new_inst(Op::Store, mod.types.void, [word, header] of Value, 0_i64, MemAux.plain(8))
       add_before(insertions, site, header_store) # mutation S9-header: remove this line
     end
     replacements[site] = pointer

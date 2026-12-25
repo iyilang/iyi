@@ -1,0 +1,93 @@
+# A yielded block starts with what it leaves, so a variable it widens at its end is wide at its start; a closure the block makes
+# there is typed with the wide one too.
+def twice(& : Int32 -> _) : Nil
+  yield 1
+  yield 2
+end
+
+def held(&block : -> String) : String
+  block.call
+end
+
+def literal : Nil
+  last = 2
+  twice do |i|
+    seen = last
+    show = -> { "#{typeof(seen)} #{seen}" }
+    puts show.call
+    last = "w"
+  end
+end
+
+def captured : Nil
+  last = 2
+  twice do |i|
+    seen = last
+    puts held { "#{typeof(seen)} #{seen}" }
+    last = "w"
+  end
+end
+
+def nested : Nil
+  last = nil
+  [1, 2].each do |i|
+    seen = last
+    show = -> do
+      inner = -> { "#{typeof(seen)} #{seen}" }
+      inner.call
+    end
+    puts show.call
+    twice do |z|
+      puts held { "#{seen.nil?} #{z}" }
+    end
+    last = i * 1.5
+  end
+end
+
+def spawned : Nil
+  size = 2
+  group do |g|
+    3.times do |i|
+      now = size
+      task = g.spawn { now.to_s.size }
+      puts task.value
+      size = "wide"
+    end
+  end
+end
+
+def itself : Nil
+  last = 'c'
+  twice do |i|
+    show = -> { "#{typeof(last)} #{last}" }
+    puts show.call
+    last = i
+    puts show.call
+  end
+end
+
+# A list that settles a declared local types the closures in it again, and with them the locals of their own.
+def settled(k : Int32) : Nil
+  wide : Int32 | String = 1
+  show = -> do
+    own = k > 0 ? 1 : nil
+    own = "x" if k > 1
+    "#{typeof(own)} #{own}"
+  end
+  puts show.call
+  puts held {
+    own = k > 0 ? 1 : nil
+    own = "x" if k > 1
+    "#{typeof(own)} #{own}"
+  }
+  wide = "s"
+  puts wide
+end
+
+literal
+captured
+nested
+spawned
+itself
+settled(1)
+settled(2)

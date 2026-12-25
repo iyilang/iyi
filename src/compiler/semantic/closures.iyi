@@ -6,7 +6,7 @@ import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram,
 import compiler/types/types::{ProcInstanceType}
 import compiler/types/merge::{TypeMerge}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/closured_hints::{ClosuredHints}
+import compiler/semantic/closured_hints::{ClosureAnalysis, ClosuredHints}
 
 pub enum FrameKind
   Program
@@ -29,9 +29,6 @@ pub class ClosureBinding
   getter variable : ClosureVar
   property captured : Bool = false
   getter assigned_types : Array(Type)
-  # The types of the values the walk saw assigned to the variable, each once (not what its reads or its declaration entry
-  # were given, which the hints type with their shared union).
-  getter values : Array(Type) = [] of Type
   # The types the variable's reads were given, each once: the scope's and ordinary closures'; those inside a `defer`
   # cleanup proc of a variable from outside it are cleanup_reads (hosted iyi_defer_read?).
   getter read_types : Array(Type)
@@ -40,7 +37,6 @@ pub class ClosureBinding
   # stands where the proc is made, which hosted joins to the MetaVar's type).
   getter cleanup_reads : Array(Tuple(ClosureFrame, Type))
   getter cleanup_first : Hash(UInt64, Type)
-  @cleanup_hosted : Set(UInt64)
   # An ordinary proc or captured block closes over the variable, not only `defer` cleanups (hosted
   # MetaVar#iyi_defer_only? is false).
   property ordinary : Bool = false
@@ -69,7 +65,6 @@ pub class ClosureBinding
     @read_types = [] of Type
     @cleanup_reads = [] of Tuple(ClosureFrame, Type)
     @cleanup_first = Hash(UInt64, Type).new
-    @cleanup_hosted = Set(UInt64).new
     @pending = [] of String
     @pending_defer = [] of String
     @bound = Hash(String, Bool).new
@@ -92,17 +87,6 @@ pub class ClosureBinding
     held
   end
 
-  def record_value(type : Type) : Nil
-    @values << type unless @values.any? { |item| item.full_name == type.full_name }
-    nil
-  end
-
-  # The union of the values assigned, as this instance of its def types it; "" when none was seen.
-  def values_union(program : SemanticProgram) : String
-    return "" if @values.empty?
-    TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, @values)).full_name
-  end
-
   # The variable's type is the merge of its assignments the typing pass uses (program.type_merge), so a union
   # assigned one of its own members stays that union, `(Int32 | Nil)`, not `((Int32 | Nil) | Int32)`.
   def record_type(type : Type, program : SemanticProgram) : Nil
@@ -112,24 +96,14 @@ pub class ClosureBinding
     end
   end
 
-  # The first read in `reader`'s cleanup that is not an entry of its own, once: the one hosted binds of a variable it narrows.
-  def first_cleanup_read?(reader : ClosureFrame) : Bool
-    id = reader.node.node_id
-    return false if @cleanup_hosted.includes?(id)
-    @cleanup_hosted.add(id)
-    true
-  end
-
   def record_read(type : Type, cleanup : Bool, reader : ClosureFrame) : Nil
-    # A read after the cleanup's own write is that write's entry, typed from the value written.
-    return if cleanup && reader.cleanup_written.includes?(@variable.name)
     unless cleanup
       @read_types << type unless @read_types.any? { |item| item.full_name == type.full_name }
       return
     end
     @cleanup_reads << {reader, type} unless @cleanup_reads.any? { |item| item[0].node.node_id == reader.node.node_id && item[1].full_name == type.full_name }
     id = reader.node.node_id
-    if !@cleanup_first.has_key?(id) && !reader.cleanup_written.includes?(@variable.name)
+    if !@cleanup_first.has_key?(id)
       @cleanup_first[id] = type
     end
   end
@@ -142,11 +116,15 @@ pub class ClosureBinding
 
   # The type the first read in a cleanup that narrows the variable was given, when it is not `whole`, the union of all
   # the values assigned: hosted narrows the cleanup's entries from the MetaVar, whatever the flow held at the `defer`.
+  # One this run narrowed from the MetaVar's type already (ClosuredHints#narrows) is not off.
   def narrowing_cleanup_off(whole : String) : Type?
     name = @variable.name
     @cleanup_reads.each do |entry|
       frame = entry[0]
       next unless frame.narrowed.includes?(name)
+      if key = ClosuredHints.key(frame.node, name)
+        next if ClosuredHints.active.narrows.has_key?(key)
+      end
       if first = @cleanup_first[frame.node.node_id]?
         return first if first.full_name != whole
       end
@@ -177,24 +155,21 @@ pub class ClosureFrame
   getter parent : ClosureFrame?
   getter closured : Array(ClosureVar)
   property closure : Bool = false
-  # This def is typed for more than one argument list (the facts' shared defs), which share one ClosuredHints union.
-  property shared : Bool = false
-  # The union of the values each instance of a shared def assigns a hinted variable, by the variable's group, shared by every
-  # frame of the compilation (the lowering analyses each instance with facts of its own): the port's hinted union is one per
-  # group, hosted's one per instance, so they differ only where the instances' unions do.
-  property shared_unions : Hash(String, String)? = nil
   property self_closured : Bool = false
   getter depth : Int32
   # For a `defer` cleanup: the names its conditions mention (NarrowScan), which it may narrow.
   property narrowed : Array(String) = [] of String
-  # For a `defer` cleanup: the outer variables it has assigned so far in the walk, whose later reads in it are its own
-  # entries (iyi_defer_entries).
-  property cleanup_written : Array(String) = [] of String
+  # Those a condition in a block of the cleanup mentions: a block is typed inside the method it is given to, which does not
+  # narrow from the MetaVar (MainVisitor#cleanup_narrowed_from).
+  property narrowed_in_block : Array(String) = [] of String
   @bindings : Array(ClosureBinding)
   @first_index : Hash(String, Int32)
   getter errors : Array(String)
   property generated : Bool = false
   property self_type : Type? = nil
+  # The names a yielded block's parameters take a tuple apart into (Block#unpacked_names): its own, though its body
+  # assigns them.
+  property unpacked : Array(String)? = nil
   # Why the port refuses this frame's closures (see finish), or nil.
   getter refusal : String? = nil
 
@@ -234,10 +209,17 @@ pub class ClosureFrame
     nil
   end
 
+  # Whether *name* is this frame's own though no value is bound to it yet.
+  def owns?(name : String) : Bool
+    names = @unpacked
+    names.nil? ? false : names.includes?(name)
+  end
+
   def resolve?(name : String) : ClosureBinding?
     if found = local?(name)
       return found
     end
+    return nil if owns?(name)
     if parent = @parent
       return parent.resolve?(name)
     end
@@ -296,31 +278,15 @@ pub class ClosureFrame
           # to it (hosted filter_vars with iyi_defer_read?), where the port narrows what the flow holds at the `defer`.
           whole = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.held_types(program))).full_name
           if off = binding.narrowing_cleanup_off(whole)
+            record_narrows(binding)
             @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup, which hosted narrows from every type assigned to it, #{whole}; the port narrowed it from #{off.full_name} (hosted filter_vars, iyi_defer_read?)"
           end
         end
-      end
-      if @refusal.nil? && @shared && !binding.hinted.empty? && shared_union_differs?(binding, program)
-        @refusal = "not ported: variable '#{name}' is closured and assigned again in a def typed for more than one argument list, whose hosted union is its own per instance; the port's hinted union is shared by them (hosted check_mutably_closured)"
       end
       if @refusal.nil? && !binding.hinted.empty? && !hints_hold?(binding)
         @refusal = "not ported: variable '#{name}' was typed as the union of its assignments at a read or assignment hosted does not bind to its closured MetaVar (hosted check_mutably_closured)"
       end
     end
-  end
-
-  # Another instance of this def assigned the hinted variable a union of values other than this one's (the first instance
-  # to be walked sets the one the rest are compared with); true too when the walk cannot tell.
-  def shared_union_differs?(binding : ClosureBinding, program : SemanticProgram) : Bool
-    group = ClosureFrame.hint_group(binding)
-    table = @shared_unions
-    return true if group.nil? || table.nil?
-    mine = binding.values_union(program)
-    if known = table.as(Hash(String, String))[group.as(String)]?
-      return known != mine
-    end
-    table.as(Hash(String, String))[group.as(String)] = mine
-    false
   end
 
   # The group a variable's hints share: the position of the frame that made it, and its name; nil without a position.
@@ -329,11 +295,7 @@ pub class ClosureFrame
     return nil if home.nil?
     frame = home.as(ClosureFrame)
     return "program|#{binding.variable.name}" if frame.kind == FrameKind::Program
-    if where = frame.node.location
-      return nil if where.macro_expansion
-      return "#{where.filename}:#{where.line_number}:#{where.column_number}|#{binding.variable.name}"
-    end
-    nil
+    ClosuredHints.group_of(frame.node, binding.variable.name)
   end
 
   # Records the reads and assignment entries hosted binds to a mutably closured variable's MetaVar, for the next
@@ -363,6 +325,30 @@ pub class ClosureFrame
       end
     end
     true
+  end
+
+  # Records the cleanups that narrow a variable no closure sees assigned again, and its assignments, for the next typing
+  # (ClosuredHints.found): the cleanup narrows it from every value assigned. A block's parameter, whose values are no
+  # assignments, is left out, so its refusal stands.
+  def record_narrows(binding : ClosureBinding) : Nil
+    group = ClosureFrame.hint_group(binding)
+    return nil if group.nil? || binding.unsure
+    name = binding.variable.name
+    if home = binding.home
+      node = home.node
+      return nil if node.is_a?(Block) && node.as(Block).args.any? { |arg| arg.name == name }
+    end
+    found = ClosuredHints.found
+    binding.cleanup_reads.each do |entry|
+      frame = entry[0]
+      next unless frame.narrowed.includes?(name)
+      return nil if frame.narrowed_in_block.includes?(name)
+      if key = ClosuredHints.key(frame.node, name)
+        found.narrows[key] = group.as(String)
+      end
+    end
+    binding.assign_keys.each { |key| found.assigns[key] = group.as(String) }
+    nil
   end
 
   # Every read and assignment this run typed with the union is one hosted binds, of a variable hosted finds mutably
@@ -432,52 +418,11 @@ pub class ClosureWalk < Visitor
   # `h_while` and `h_block` are hosted's visitor state where the walk is: a `while` body of this visitor
   # (MainVisitor#inside_while?; each block and proc literal is typed by a visitor of its own with no loop), and a
   # yielded block's visitor outside any `while` in it (MainVisitor#@block, which visit(While) clears for the body).
-  def initialize(@facts : ClosureFacts, @visitor : MainVisitor, @frame : ClosureFrame, @inside_while : Bool = false, @h_while : Bool = false, @h_block : Bool = false)
+  def initialize(@facts : ClosureFacts, @visitor : MainVisitor, @frame : ClosureFrame, @h_while : Bool = false, @h_block : Bool = false)
   end
 
   # Inside a `typeof` (hosted check_closured returns at once there).
   @in_typeof : Bool = false
-  # In a yielded block's walk: the type each name was first read with, the variables it assigned with their values'
-  # types, and the first variable it read and then assigned a type its read did not hold. The port types a yielded
-  # block's body once per yield, so such a read keeps the narrower type hosted's binding widens
-  # (`m { puts [v1].class; v1 = 2.5 }`, `m { v0 = v1; v1 = 2.5 }`): what the block assigns gets no hints
-  # (mark_stale_writes), and a program typed again with hints is refused by name, as it was before them.
-  @block_reads : Hash(String, Type) = Hash(String, Type).new
-  @block_writes : Array(Tuple(ClosureBinding, Type?)) = [] of Tuple(ClosureBinding, Type?)
-  @block_stale : String? = nil
-
-  def mark_stale_writes : Nil
-    stale = @block_stale
-    return if stale.nil?
-    @block_writes.each { |write| write[0].unsure = true }
-    unless ClosuredHints.active.empty?
-      @facts.stale ||= "not ported: a yielded block reads variable '#{stale}' and then assigns it a wider type; the port types the block's body once per yield, so that read keeps the narrower type hosted's binding widens (hosted bind_to)"
-    end
-  end
-
-  # A yielded block nested in this one: its reads and writes are this block's too.
-  def take_block(inner : ClosureWalk) : Nil
-    return unless @frame.kind == FrameKind::Block
-    inner.block_writes.each { |write| note_block_write(write[0], write[1]) }
-    inner.block_reads.each { |name, type| @block_reads[name] = type unless @block_reads.has_key?(name) }
-  end
-
-  def block_reads : Hash(String, Type)
-    @block_reads
-  end
-
-  def block_writes : Array(Tuple(ClosureBinding, Type?))
-    @block_writes
-  end
-
-  def note_block_write(binding : ClosureBinding, value : Type?) : Nil
-    return unless @frame.kind == FrameKind::Block
-    name = binding.variable.name
-    if (read = @block_reads[name]?) && (written = value)
-      @block_stale ||= name unless written.subtype_of?(read)
-    end
-    @block_writes << {binding, value}
-  end
 
   # Walk the same typed expansion lowering visits, instead of the unexpanded
   # macro call whose children do not contain its captured variables.
@@ -581,20 +526,14 @@ pub class ClosureWalk < Visitor
     if binding = @frame.resolve?(name)
       if type = value
         binding.record_type(type, @visitor.program)
-        binding.record_value(type)
       end
-      binding.variable.mutably = true if @inside_while
+      binding.variable.mutably = true if @h_while
       capture(name, true)
       hosted_assign(binding, target, true)
-      note_block_write(binding, value)
     elsif type = fresh
       bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))
-      if written = value
-        bound.record_value(written)
-      end
-      bound.variable.mutably = true if @inside_while
+      bound.variable.mutably = true if @h_while
       hosted_assign(bound, target, false) if assigns
-      note_block_write(bound, value)
     end
   end
 
@@ -611,13 +550,6 @@ pub class ClosureWalk < Visitor
     entry = "A|#{key}"
     if ClosuredHints.active.bound_assigns.has_key?(key.as(String))
       binding.hinted << entry
-      @facts.hinted = true
-    end
-    # A cleanup's own write makes its later reads of the variable its own entries (iyi_defer_entries), which the walk
-    # does not tell apart (hosted_read).
-    writer = closure_context(@frame)
-    if cleanup?(writer) && !home_context?(binding)
-      writer.cleanup_written << binding.variable.name unless writer.cleanup_written.includes?(binding.variable.name)
     end
     if existed
       binding.h_mutably = true if binding.h_closured
@@ -693,32 +625,26 @@ pub class ClosureWalk < Visitor
   end
 
   # Hosted visit(Var): check_closured, then check_mutably_closured of the read. A read in a `defer` cleanup of a
-  # variable from outside it is the cleanup's own read (iyi_defer_read?), bound to the MetaVar, unless it is an entry
-  # of the cleanup's own (iyi_defer_entries): the variable the cleanup wrote, and what it narrowed, which hosted types
-  # from the variable as it stands. The walk does not follow a narrowing, so only the first read of a variable the
-  # cleanup narrows is bound; the later ones take the type that read leaves in the flow, the narrowed entries' and
-  # (where the branches meet) the union. False for a read that is such an entry: it is not one the union must type.
-  def hosted_read(binding : ClosureBinding, node : Var) : Bool
-    key = read_key(node, binding)
+  # variable from outside it is the cleanup's own read (iyi_defer_read?), bound to the MetaVar, unless the cleanup had
+  # narrowed or assigned the variable (*own*, iyi_defer_entries): that one is an entry as any scope's.
+  def hosted_read(binding : ClosureBinding, node : Var, own : Bool) : Bool
+    key = read_key(node, binding, own)
     if key.nil?
       binding.unsure = true
       return false
     end
     hosted_check_closured(binding, false)
-    cleanup_read = cleanup_read?(binding)
-    if cleanup_read
-      reader = closure_context(@frame)
-      name = binding.variable.name
-      return false if reader.cleanup_written.includes?(name)
-      return false if reader.narrowed.includes?(name) && !binding.first_cleanup_read?(reader)
-    end
     entry = "R|#{key}"
     if ClosuredHints.active.reads.has_key?(key.as(String))
       binding.hinted << entry
-      @facts.hinted = true
     end
-    hosted_entry(binding, entry, cleanup_read)
+    hosted_entry(binding, entry, cleanup_read?(binding) && !own)
     true
+  end
+
+  # A read in a `defer` cleanup's proc of a variable the cleanup has narrowed or assigned (MainVisitor#note_cleanup_read).
+  def own_cleanup_read?(node : Var) : Bool
+    cleanup?(closure_context(@frame)) && ClosuredHints.active.own_reads.has_key?(node)
   end
 
   # The read is inside a `defer` cleanup's proc, of a variable from outside it (hosted iyi_defer_read?).
@@ -728,10 +654,10 @@ pub class ClosureWalk < Visitor
 
   # The position key of a read of `binding`'s variable: a cleanup proc's reads have keys of their own
   # (ClosuredHints.cleanup_key).
-  def read_key(node : Var, binding : ClosureBinding) : String?
+  def read_key(node : Var, binding : ClosureBinding, own : Bool) : String?
     key = ClosuredHints.key(node, binding.variable.name)
     return nil if key.nil?
-    cleanup_read?(binding) ? ClosuredHints.cleanup_key(key.as(String)) : key
+    cleanup_read?(binding) ? ClosuredHints.cleanup_key(key.as(String), own) : key
   end
 
   # The variable belongs to this closure context.
@@ -743,17 +669,14 @@ pub class ClosureWalk < Visitor
   end
 
   def visit(node : While) : Bool
-    previous = @inside_while
     saved_while = @h_while
     saved_block = @h_block
-    @inside_while = true
     node.cond.accept(self)
     @h_while = true
     @h_block = false
     node.body.accept(self)
     @h_while = saved_while
     @h_block = saved_block
-    @inside_while = previous
     false
   end
 
@@ -799,18 +722,14 @@ pub class ClosureWalk < Visitor
       capture_self
     else
       read_type = @visitor.type_of?(node)
-      if @frame.kind == FrameKind::Block && !@block_reads.has_key?(node.name)
-        if first = read_type
-          @block_reads[node.name] = first
-        end
-      end
-      if binding = capture(node.name, false, read_type)
-        counted = hosted_read(binding, node)
+      own = own_cleanup_read?(node)
+      if binding = capture(node.name, false, own ? nil : read_type)
+        counted = hosted_read(binding, node, own)
         if counted && (type = read_type)
           reader = closure_context(@frame)
           unless bound_cleanup_read?(reader, node.name)
-            if key = read_key(node, binding)
-              binding.reads_seen << {key, type, cleanup_read?(binding)}
+            if key = read_key(node, binding, own)
+              binding.reads_seen << {key, type, cleanup_read?(binding) && !own}
             end
           end
         end
@@ -830,6 +749,7 @@ pub class ClosureWalk < Visitor
   end
 
   def capture_self : Nil
+    return nil if @in_typeof
     current : ClosureFrame? = @frame
     seen_proc = false
     while frame = current
@@ -869,6 +789,8 @@ pub class ClosureWalk < Visitor
           binding.record_read(read_type, crossing && cleanup?(reader_context), reader_context)
         end
         binding.variable.mutably = true if assignment && @frame.kind == FrameKind::Block && @frame.node.node_id != current.node.node_id
+        # What a `typeof` names runs nowhere, so it closes over nothing (hosted check_closured under typeof_nest).
+        return binding if @in_typeof
         if crossing
           binding.captured = true
           binding.variable.mutably = true if assignment
@@ -885,6 +807,7 @@ pub class ClosureWalk < Visitor
         end
         return binding
       end
+      return nil if current.owns?(name)
       owner = current.parent
     end
     nil
@@ -915,8 +838,19 @@ pub class ClosureWalk < Visitor
 
   def visit(node : Block) : Bool
     if literal = node.fun_literal
+      # `each(&proc)`: where the method yields, the block's body calls a copy of the proc written, whose own literal captures
+      # what the written one does (hosted Block#fun_literal, the call's clone).
       if @visitor.type_of?(node) || @visitor.type_of?(node.body)
-        @facts.add_frame(FrameKind::Block, node, @frame).finish(@visitor.program)
+        frame = @facts.add_frame(FrameKind::Block, node, @frame)
+        if @visitor.type_of?(node.body)
+          node.args.each do |arg|
+            if type = @visitor.type_of?(arg)
+              frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
+            end
+          end
+          node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))
+        end
+        frame.finish(@visitor.program)
       end
       literal.accept(self)
       return false
@@ -928,10 +862,8 @@ pub class ClosureWalk < Visitor
         frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
-    walker = ClosureWalk.new(@facts, @visitor, frame, @inside_while, false, true)
-    node.body.accept(walker)
-    walker.mark_stale_writes
-    take_block(walker)
+    frame.unpacked = node.unpacked_names if node.unpacks
+    node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))
     frame.finish(@visitor.program)
     false
   end
@@ -939,29 +871,36 @@ pub class ClosureWalk < Visitor
   def visit(node : ProcLiteral) : Bool
     proc_def = node.def
     frame = @facts.add_frame(FrameKind::Proc, proc_def, @frame)
-    frame.narrowed = NarrowScan.names(proc_def.body) if proc_def.iyi_defer?
+    if proc_def.iyi_defer?
+      scan = NarrowScan.new
+      proc_def.body.accept(scan)
+      frame.narrowed = scan.found
+      frame.narrowed_in_block = scan.in_block
+    end
     proc_def.args.each do |arg|
       if type = @visitor.type_of?(arg)
         frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
-    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame, @inside_while, false, false))
+    proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))
     frame.finish(@visitor.program)
     false
   end
 end
 
 # The names the conditions of a body mention (an `if`'s or a loop's condition, both sides of `&&` and `||`, `!`, a
-# `case`): a `defer` cleanup's reads of one may be its own narrowed entries (hosted filter_vars adds them to
-# iyi_defer_entries), which the walk does not follow.
+# `case`): a `defer` cleanup narrows one from every value the scope assigns it (hosted filter_vars).
 class NarrowScan < Visitor
   getter found : Array(String) = [] of String
+  getter in_block : Array(String) = [] of String
   @depth : Int32 = 0
+  @blocks : Int32 = 0
 
-  def self.names(node : ASTNode) : Array(String)
-    scan = NarrowScan.new
-    node.accept(scan)
-    scan.found
+  def visit(node : Block) : Bool
+    @blocks += 1
+    node.body.accept(self)
+    @blocks -= 1
+    false
   end
 
   def visit(node : If) : Bool
@@ -987,6 +926,7 @@ class NarrowScan < Visitor
     if @depth > 0 && node.is_a?(Var)
       name = node.as(Var).name
       @found << name unless @found.includes?(name)
+      @in_block << name if @blocks > 0 && !@in_block.includes?(name)
     end
     true
   end
@@ -1002,10 +942,6 @@ pub class ClosureFacts
   @frames : NodeMap(ClosureFrame)
   @ordered : Array(ClosureFrame)
   @expansion_depth : Int32
-  # The walk typed a read or an assignment with closured hints, and the first yielded block it met that reads a
-  # variable and then widens it (ClosureWalk#mark_stale_writes): together they refuse (refusal).
-  property hinted : Bool = false
-  property stale : String? = nil
 
   def initialize(@visitor : MainVisitor)
     @frames = NodeMap(ClosureFrame).new
@@ -1016,10 +952,6 @@ pub class ClosureFacts
   def add_frame(kind : FrameKind, node : ASTNode, parent : ClosureFrame?) : ClosureFrame
     frame = ClosureFrame.new(kind, node, parent)
     frame.generated = @expansion_depth > 0
-    if inherited = parent
-      frame.shared = inherited.shared
-      frame.shared_unions = inherited.shared_unions
-    end
     @frames[node] = frame
     @ordered << frame
     frame
@@ -1038,8 +970,6 @@ pub class ClosureFacts
       return frame
     end
     frame = add_frame(FrameKind::Def, def_node, nil)
-    frame.shared = @visitor.shared_def_origins.includes?((def_node.origin || def_node).node_id)
-    frame.shared_unions = ClosuredHints.active.shared_unions
     unless @visitor.program.def_owner(def_node).is_a?(SemanticProgram)
       frame.self_type = self_type
     end
@@ -1056,6 +986,13 @@ pub class ClosureFacts
     def_node.body.accept(ClosureWalk.new(self, @visitor, frame))
     frame.finish(@visitor.program)
     frame
+  end
+
+  # The frame a def is lowered with: the one of its analysis, or an empty one where the typing saw that nothing in the def
+  # closes over a variable.
+  def lowered_def(def_node : Def, self_type : Type?) : ClosureFrame
+    return add_frame(FrameKind::Def, def_node, nil) if ClosuredHints.closeless?(def_node) # closeless-def
+    analyse_def(def_node, self_type)
   end
 
   def analyse_program(root : ASTNode) : ClosureFrame
@@ -1078,9 +1015,6 @@ pub class ClosureFacts
       if reason = frame.refusal
         return reason
       end
-    end
-    if @hinted
-      return @stale
     end
     nil
   end
@@ -1150,5 +1084,21 @@ pub class ClosureFacts
       end
     end
     lines.sorted.uniq
+  end
+end
+
+# The closure analysis of one body as soon as it is typed (ClosuredHints.adopt_in_place).
+pub class ClosureProbe < ClosureAnalysis
+  def initialize(@visitor : MainVisitor)
+  end
+
+  def walk(def_node : Def?, self_type : Type?, root : ASTNode) : Nil
+    facts = ClosureFacts.new(@visitor)
+    if d = def_node
+      facts.analyse_def(d, self_type)
+    else
+      facts.analyse_program(root)
+    end
+    nil
   end
 end

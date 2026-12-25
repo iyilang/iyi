@@ -1,0 +1,5 @@
+module app/user
+
+pub def identifier : Int32
+  7
+end

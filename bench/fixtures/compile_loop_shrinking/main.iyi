@@ -1,0 +1,108 @@
+# A variable whose type at the head of a loop is known only once the body is typed: what the first pass over the body leaves can be
+# wider than what the last one does, and the head keeps only what the last one left. The overload each call takes shows it.
+def held(x : Char | Nil) : String
+  "a character or nothing"
+end
+
+def held(x : Char | String | Nil) : String
+  "any"
+end
+
+def held(x : Char | Int32 | String | Nil) : String
+  "a number too"
+end
+
+def in_while(x : Char, k : Int32) : Nil
+  while k > 0
+    k -= 1
+    if k > 1
+      x = "text"
+    end
+    if x
+      x = nil
+    end
+    k = 1 if k == 9
+  end
+  puts "while #{typeof(x)} #{held(x)}"
+end
+
+def with_break(x : Char, k : Int32) : Nil
+  while k > 0
+    k -= 1
+    if k > 1
+      x = "text"
+    end
+    puts "at #{typeof(x)} #{held(x)}"
+    if x
+      x = nil
+    else
+      puts "else #{typeof(x)}"
+    end
+    break if k == 1
+  end
+  puts "break #{typeof(x)} #{held(x)}"
+end
+
+def in_block(x : Char, k : Int32) : Nil
+  2.times do |t|
+    if k > 1
+      x = "text"
+    end
+    if x
+      x = nil
+    end
+    break if t == 1
+  end
+  puts "block #{typeof(x)} #{held(x)}"
+end
+
+def with_next(x : Char, k : Int32) : Nil
+  3.times do |t|
+    puts "head #{typeof(x)}"
+    if k > 1
+      x = "text"
+    end
+    if x
+      x = nil
+    end
+    next if t == 1
+    x = 1
+  end
+  puts "next #{typeof(x)} #{held(x)}"
+end
+
+def once(x : Char, k : Int32) : Nil
+  1.times do |t|
+    puts "once #{typeof(x)}"
+    if k > 1
+      x = "text"
+    end
+    if x
+      x = nil
+    end
+  end
+  puts "once #{typeof(x)} #{held(x)}"
+end
+
+def nested(x : Char | Int32, k : Int32) : Nil
+  2.times do |t|
+    until (k -= 1) > 0 && x
+      break if k < -4
+      x = "text"
+    end
+    if x
+      x = 'n'.as(Char | Nil)
+    end
+    break if t == 1
+  end
+  puts "nested #{typeof(x)}"
+end
+
+in_while('a', 3)
+with_break('a', 3)
+in_block('a', 1)
+in_block('a', 2)
+with_next('a', 1)
+once('a', 2)
+nested('a', 1)
+nested(4, 3)

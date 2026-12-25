@@ -1,0 +1,10 @@
+module accept_import_wall
+
+import shop/front
+import shop/stock::{Item}
+
+# Reached: its own import, a name of it, and a generic holding another module's type.
+puts Shop::Front.sign
+puts Shop::Stock.label("closed")
+puts [Item.new("pen", 2)].first.count
+puts({"a" => Item.new("cup", 1)}["a"].name)

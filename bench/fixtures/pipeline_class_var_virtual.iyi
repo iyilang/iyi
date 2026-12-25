@@ -1,0 +1,62 @@
+# Each class has its own copy of a class variable it inherits. A def several subclasses share has the class above them,
+# virtual, as self, so the copy it reads or writes is the one of the class self's type id names (hosted
+# read_virtual_class_var_ptr). The port refused the read: it looked the variable up in the virtual type.
+def seed(from : Int32) : Int32
+  puts "seed #{from}"
+  from * 10
+end
+
+abstract class Base
+  abstract def step : Int32
+  abstract def many : Array(Int32)
+end
+
+class Mid < Base
+  @@count = 0
+  @@start : Int32 = seed(4)
+  @@list = [] of Int32
+  @@last : String? = nil
+
+  def step : Int32
+    @@count += 1
+    @@list << @@count
+    @@last = "#{self.class} #{@@count}"
+    @@count + @@start
+  end
+
+  def many : Array(Int32)
+    [1, 2].each { |i| @@count += i }
+    @@list
+  end
+
+  def last : String?
+    @@last
+  end
+
+  def self.count : Int32
+    @@count
+  end
+end
+
+class Leaf < Mid
+end
+
+class Deep < Leaf
+end
+
+class Other < Base
+  def step : Int32
+    -1
+  end
+
+  def many : Array(Int32)
+    [0]
+  end
+end
+
+all = [Leaf.new, Mid.new, Deep.new, Leaf.new, Other.new] of Base
+all.each { |item| puts item.step }
+all.each { |item| puts item.many }
+all.each { |item| puts item.last if item.is_a?(Mid) }
+puts Mid.count, Leaf.count, Deep.count
+[Leaf, Mid, Deep].each { |klass| puts klass.count }

@@ -1,0 +1,127 @@
+# `iyi env` and `iyi clear_cache`, ported from src/compiler/iyi/command/env.cr and clear_cache.cr: what this compiler
+# reads from its environment and where it keeps what it built.
+
+module compiler/command/environment
+
+import compiler/command/driver::{CommandDriver}
+import compiler/command/front::{CommandFront}
+import compiler/loader::{IyiPath}
+import compiler/mod/cache::{ModCache}
+import std/file
+import std/file_utils::{FileUtils}
+import std/process::{Process}
+{% if !flag?(:win32) %}
+  import std/shlex::{Shlex}
+{% end %}
+
+pub class EnvironmentCommand
+  # The library directories an install carries beside the executable; the build of this compiler may name others.
+  LIBRARY_PATH = "$ORIGIN/../lib/iyi"
+
+  # Prints every variable as a shell script, or the value of each one *names* names (env.cr). *config_path* and
+  # *config_library* are the search paths baked into this compiler.
+  def self.env(names : Array(String), config_path : String?, config_library : String?) : Int32
+    keys = [] of String
+    values = [] of String
+    origin = EnvironmentCommand.origin
+    add(keys, values, "IYI_CACHE_DIR", ModCache.dir)
+    add(keys, values, "IYI_EXEC_PATH", CommandFront.exec_path || "")
+    add(keys, values, "IYI_PATH", search_path(config_path || IyiPath::CONFIG_PATH, origin))
+    add(keys, values, "CRYSTAL_VERSION", CommandDriver::BASE_VERSION)
+    library = CommandFront.either("LIBRARY_PATH") || config_library || LIBRARY_PATH
+    add(keys, values, "IYI_LIBRARY_PATH", expanded(parts(library), origin))
+    add(keys, values, "IYI_OPTS", CommandFront.either("OPTS") || "")
+    add(keys, values, "IYI_PROXY", Program.env("IYI_PROXY") || "direct")
+    add(keys, values, "IYI_SUMDB", Program.env("IYI_SUMDB") || "off")
+    private_paths = Program.env("IYI_PRIVATE") || ""
+    add(keys, values, "IYI_PRIVATE", private_paths)
+    add(keys, values, "IYI_NOPROXY", present("IYI_NOPROXY") || private_paths)
+    add(keys, values, "IYI_NOSUMDB", present("IYI_NOSUMDB") || private_paths)
+
+    if names.empty?
+      keys.each_with_index { |key, index| STDOUT.puts "#{key}=#{quote(values[index])}" }
+      return 0
+    end
+    names.each do |name|
+      unless keys.includes?(name)
+        STDERR.puts "Error: env: no such variable: #{name}. It prints #{keys.join(", ")}"
+        return 1
+      end
+    end
+    names.each { |name| STDOUT.puts values[keys.index(name).as(Int32)] }
+    0
+  end
+
+  def self.clear_cache(verbose : Bool) : Int32
+    dir = ModCache.dir
+    STDOUT.puts "Clearing compiler cache at #{dir.inspect}" if verbose
+    FileUtils.rm_rf(dir)
+    0
+  end
+
+  def self.origin : String
+    executable = Process.executable
+    executable ? File.dirname(File.real_path(executable)) : ""
+  end
+
+  private def self.present(name : String) : String?
+    value = Program.env(name)
+    value && !value.strip.empty? ? value : nil
+  end
+
+  private def self.parts(list : String) : Array(String)
+    kept = [] of String
+    list.split(IyiPath::PATH_DELIMITER).each { |part| kept << part unless part.empty? }
+    kept
+  end
+
+  # The search path as it is written, `$ORIGIN` replaced (iyi_path.cr default_paths): a path from the environment is
+  # what the author set, and the baked one has `lib` first.
+  private def self.search_path(config : String, origin : String) : String
+    if named = CommandFront.either("PATH")
+      return expanded(parts(named), origin)
+    end
+    entries = parts(config)
+    entries.unshift("lib") unless entries.includes?("lib")
+    expanded(entries, origin)
+  end
+
+  private def self.expanded(entries : Array(String), origin : String) : String
+    whole = entries.map do |entry|
+      if entry == "$ORIGIN"
+        origin
+      elsif entry.starts_with?("$ORIGIN/") || entry.starts_with?("$ORIGIN\\")
+        origin + entry[7, entry.bytesize - 7]
+      else
+        entry
+      end
+    end
+    whole.join(CommandFront.delimiter)
+  end
+
+  private def self.quote(value : String) : String
+    {% if flag?(:win32) %}
+      # Crystal's Process.quote_windows: quotes when there is a blank, and a backslash doubled only before a quote.
+      wrap = value.empty? || value.includes?(" ") || value.includes?("\t")
+      text = wrap ? "\"" : ""
+      slashes = 0
+      value.each_char do |char|
+        if char == '\\'
+          slashes += 1
+        else
+          text += "\\" * (slashes + 1) if char == '"'
+          slashes = 0
+        end
+        text += char.to_s
+      end
+      wrap ? text + "\\" * slashes + "\"" : text
+    {% else %}
+      Shlex.quote(value)
+    {% end %}
+  end
+
+  private def self.add(keys : Array(String), values : Array(String), key : String, value : String) : Nil
+    keys << key
+    values << value
+  end
+end

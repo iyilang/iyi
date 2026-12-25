@@ -1,0 +1,213 @@
+# Calls of the standard library: math. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/math::{Math}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Math#acos
+say(Math.acos(-3.75))
+say(Math.acos(1))
+
+# Math#acosh
+say(Math.acosh(-3.75))
+say(Math.acosh(1.25_f32))
+
+# Math#asin
+say(Math.asin(2))
+say(Math.asin(value: 2.5_f32))
+
+# Math#asinh
+say(Math.asinh(2))
+say(Math.asinh(1))
+
+# Math#atan
+say(Math.atan(value: 2.5))
+say(Math.atan(-3.75))
+
+# Math#atan2
+say(Math.atan2(1.25_f32, 1.25_f32))
+say(Math.atan2(y: 3, x: 3))
+
+# Math#atanh
+say(Math.atanh(2))
+say(Math.atanh(1.25_f32))
+
+# Math#besselj
+say(Math.besselj(order: 3, value: 2.5))
+say(Math.besselj(2, -3.75))
+
+# Math#besselj0
+say(Math.besselj0(1))
+say(Math.besselj0(value: 3))
+
+# Math#besselj1
+say(Math.besselj1(-3.75))
+say(Math.besselj1(1))
+
+# Math#bessely
+say(Math.bessely(order: 3, value: 2.5_f32))
+say(Math.bessely(2, 2))
+
+# Math#bessely0
+say(Math.bessely0(1.25_f32))
+say(Math.bessely0(-3.75))
+
+# Math#bessely1
+say(Math.bessely1(value: 2.5_f32))
+say(Math.bessely1(1))
+
+# Math#cbrt
+say(Math.cbrt(value: 2.5))
+say(Math.cbrt(-3.75))
+
+# Math#copysign
+say(Math.copysign(1, 1))
+say(Math.copysign(2, 2))
+
+# Math#cos
+say(Math.cos(value: 2.5))
+say(Math.cos(1.25))
+
+# Math#cosh
+say(Math.cosh(value: 2.5))
+say(Math.cosh(-3.75))
+
+# Math#erf
+say(Math.erf(1.25_f32))
+say(Math.erf(2))
+
+# Math#erfc
+say(Math.erfc(value: 2.5_f32))
+say(Math.erfc(1.25))
+
+# Math#exp
+say(Math.exp(-3.75))
+say(Math.exp(value: 3))
+
+# Math#exp2
+say(Math.exp2(1.25))
+say(Math.exp2(value: 2.5_f32))
+
+# Math#expm1
+say(Math.expm1(-3.75))
+say(Math.expm1(1))
+
+# Math#fma
+say(Math.fma(a: 2.5_f32, b: 2.5_f32, c: 2.5_f32))
+say(Math.fma(-3.75, -3.75, -3.75))
+
+# Math#frexp
+say(Math.frexp(1.25))
+say(Math.frexp(value: 2.5))
+
+# Math#gamma
+say(Math.gamma(-3.75))
+say(Math.gamma(1.25))
+
+# Math#gcd
+say(Math.gcd(a: 3, b: 3))
+say(Math.gcd(2, 2))
+
+# Math#hypot
+say(Math.hypot(1, 1))
+say(Math.hypot(2, 2))
+
+# Math#ilogb
+say(Math.ilogb(value: 2.5))
+say(Math.ilogb(1))
+
+# Math#isqrt
+say(Math.isqrt(value: 2))
+say(Math.isqrt(1))
+
+# Math#lcm
+say(Math.lcm(2, 2))
+say(Math.lcm(a: 3, b: 3))
+
+# Math#ldexp
+say(Math.ldexp(-3.75, 2))
+say(Math.ldexp(1.25, 1))
+
+# Math#lgamma
+say(Math.lgamma(-3.75))
+say(Math.lgamma(value: 2.5_f32))
+
+# Math#log
+say(Math.log(1.25_f32))
+say(Math.log(value: 2.5_f32))
+
+# Math#log
+say(Math.log(2, 16))
+say(Math.log(1, 16))
+
+# Math#log10
+say(Math.log10(value: 2.5_f32))
+say(Math.log10(2))
+
+# Math#log1p
+say(Math.log1p(1.25_f32))
+say(Math.log1p(2))
+
+# Math#log2
+say(Math.log2(value: 3))
+say(Math.log2(1))
+
+# Math#logb
+say(Math.logb(-3.75))
+say(Math.logb(value: 2.5_f32))
+
+# Math#max
+say(Math.max(1, 1))
+say(Math.max(2, 2))
+
+# Math#min
+say(Math.min(a: 3, b: 3))
+say(Math.min(1, 1))
+
+# Math#pow
+say(Math.pow(base: 16, exp: 3))
+say(Math.pow(-3.75, -3.75))
+
+# Math#pw2ceil
+say(Math.pw2ceil(1))
+say(Math.pw2ceil(v: 2))
+
+# Math#scalbln
+say(Math.scalbln(2, 2))
+say(Math.scalbln(1.25, 1_i64))
+
+# Math#scalbn
+say(Math.scalbn(2, 2))
+say(Math.scalbn(value: 3, exp: 3))
+
+# Math#sin
+say(Math.sin(1.25))
+say(Math.sin(2))
+
+# Math#sinh
+say(Math.sinh(value: 2.5_f32))
+say(Math.sinh(1.25_f32))
+
+# Math#sqrt
+say(Math.sqrt(-3.75))
+say(Math.sqrt(value: 2.5))
+
+# Math#tan
+say(Math.tan(1))
+say(Math.tan(2))
+
+# Math#tanh
+say(Math.tanh(value: 2.5))
+say(Math.tanh(1.25_f32))
+
+# Math#tgamma
+say(Math.tgamma(value: 2.5))
+say(Math.tgamma(-3.75))

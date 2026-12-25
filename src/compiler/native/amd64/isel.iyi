@@ -31,9 +31,10 @@ module compiler/native/amd64/isel
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
+import compiler/ir/inst::{Op, Inst, Block, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
+import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionMap}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
@@ -160,7 +161,7 @@ class X64Isel
   getter desc : TargetDesc
   getter values : Array(Value)
   getter leaves : Array(Array(Int32))
-  getter block_index : Hash(String, Int32)
+  getter block_index : Hash(Block, Int32)
   getter edge_count : Int32
   getter failure : String?
   getter max_outgoing : Int64
@@ -169,29 +170,29 @@ class X64Isel
   property cur_ir_name : String
   property cur_loc : DebugLoc? # the source place of the IR instruction being selected; its calls carry it
 
-  def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @desc : TargetDesc)
+  def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @desc : TargetDesc, @layout : DataLayout)
+    own = FunctionValues.new(@fn)
     @module_ref = module_ref
-    @layout = module_ref.layout
     @mf = MFunction.new(@fn.name)
     @mf.isa = isa_amd64
     @mf.regs = @desc.regs
     @values = [] of Value
     @leaves = [] of Array(Int32)
-    @index = Hash(Value, Int32).new
-    @slots = Hash(Value, Int32).new
-    @uses = Hash(Value, Int32).new
-    @inst_blocks = Hash(Value, Int32).new
-    @deferred = Hash(Value, DeferredKind).new
+    @index = FunctionInts.new(own)
+    @slots = FunctionInts.new(own)
+    @uses = FunctionInts.new(own)
+    @inst_blocks = FunctionInts.new(own)
+    @deferred = FunctionMap(DeferredKind).new(own)
     @rotates = Hash(Value, Inst).new
     @zero_loads = Hash(Value, Bool).new
     @tls_addresses = Hash(Value, {Int32, Int64}).new
-    @mem_uses = Hash(Value, Int32).new
+    @mem_uses = FunctionInts.new(own)
     @int_addresses = Hash(Value, IntAddress).new
     @overflow_cc = Hash(Value, Int32).new
     @fused_overflow = Hash(Value, Bool).new
-    @places = Hash(Value, Int32).new
-    @users = Hash(Value, Array(Inst)).new
-    @block_index = Hash(String, Int32).new
+    @places = FunctionInts.new(own)
+    @users = FunctionMap(Array(Inst)).new(own)
+    @block_index = Hash(Block, Int32).new
     @edge_count = 0
     @failure = nil
     @max_outgoing = 0_i64
@@ -735,7 +736,7 @@ class X64Isel
     @fn.blocks.each do |b|
       b.insts.each do |i|
         carried = long_int?(i.type) ? i.type : nil
-        i.args.each { |a| carried = a.type if long_int?(a.type) }
+        i.each_arg { |a| carried = a.type if long_int?(a.type) }
         next unless carried
         op = i.op
         next if is_const_op?(op) && carried.bits % 64 == 0
@@ -780,7 +781,7 @@ class X64Isel
     end
     # One MIR block per IR block, in order, so block indices agree with the IR's.
     @fn.blocks.each do |b|
-      @block_index[b.name] = @mf.blocks.size
+      @block_index[b] = @mf.blocks.size
       new_block(b.name)
     end
     reachable = reachable_blocks(@fn)
@@ -807,8 +808,8 @@ class X64Isel
     @fn.params.each do |p|
       bind(p, fresh_leaves(p.type))
     end
-    @fn.blocks.each do |b|
-      next unless reachable[@block_index[b.name]]
+    @fn.blocks.each_with_index do |b, at|
+      next unless reachable[at]
       b.insts.each do |i|
         next if i.type.void? || is_const_op?(i.op)
         bind(i, fresh_leaves(i.type))
@@ -818,9 +819,9 @@ class X64Isel
     @cur_ir_name = @fn.blocks[0].name
     plan_folds
     lower_params
-    @fn.blocks.each do |b|
-      next unless reachable[@block_index[b.name]]
-      @cur = @mf.blocks[@block_index[b.name]]
+    @fn.blocks.each_with_index do |b, at|
+      next unless reachable[at]
+      @cur = @mf.blocks[at]
       @cur_ir_name = b.name
       b.insts.each do |i|
         next if i.op == Op::Phi || is_const_op?(i.op)
@@ -1225,7 +1226,7 @@ class X64Isel
     elsif op == Op::Ret
       lower_ret(i)
     elsif op == Op::Br
-      emit_edge_branch(i.targets[0].name)
+      emit_edge_branch(i.targets[0])
     elsif op == Op::CondBr
       lower_condbr(i)
     elsif op == Op::Switch
@@ -1249,7 +1250,7 @@ class X64Isel
       nil
     elsif op == Op::CatchRet && @plan
       m = xop(XOp::CatchRet)
-      m.target = @block_index[i.targets[0].name]
+      m.target = @block_index[i.targets[0]]
       m.terminator = true
       emit(m)
     elsif op == Op::CleanupRet && @plan
@@ -1287,7 +1288,7 @@ class X64Isel
         @cur.eh_succs << b unless @cur.eh_succs.includes?(b)
       end
     end
-    emit_edge_branch(i.targets[0].name)
+    emit_edge_branch(i.targets[0])
   end
 
   # A catchpad emits nothing: its type descriptor, adjectives and catch object are its handler's row of the tables.
@@ -2759,11 +2760,12 @@ class X64Isel
 
   # ---- control flow and phi copies ---------------------------------------------------------------
 
-  # The phi nodes at the start of the IR block named `name`.
-  def phis_of(name : String) : Array(Inst)
+  # The phi nodes at the start of the IR block: the verifier refuses one after any other instruction.
+  def phis_of(block : Block) : Array(Inst)
     acc = [] of Inst
-    @fn.blocks[@block_index[name]].insts.each do |i|
-      acc << i if i.op == Op::Phi
+    block.insts.each do |i|
+      break unless i.op == Op::Phi
+      acc << i
     end
     acc
   end
@@ -2771,7 +2773,7 @@ class X64Isel
   # The MIR block a branch from `pred` to IR block `target` lands in. When the target has phi nodes the copies
   # go into the current block (an unconditional branch) or into a fresh edge block (a conditional branch, so a
   # copy never runs on the path that does not take the edge).
-  def edge_block(pred : String, target : String, split : Bool) : Int32
+  def edge_block(pred : String, target : Block, split : Bool) : Int32
     phis = phis_of(target)
     dest = @block_index[target]
     return dest if phis.empty?
@@ -2822,18 +2824,18 @@ class X64Isel
     end
   end
 
-  def emit_edge_branch(target : String) : Nil
+  def emit_edge_branch(target : Block) : Nil
     dest = edge_block(@cur_ir_name, target, false)
     emit(branch(dest))
   end
 
   def lower_condbr(i : Inst) : Nil
     if i.targets[0] == i.targets[1]
-      emit_edge_branch(i.targets[0].name) # both ways lead to one block: no test
+      emit_edge_branch(i.targets[0]) # both ways lead to one block: no test
       return
     end
-    t_dest = edge_block(@cur_ir_name, i.targets[0].name, true)
-    f_dest = edge_block(@cur_ir_name, i.targets[1].name, true)
+    t_dest = edge_block(@cur_ir_name, i.targets[0], true)
+    f_dest = edge_block(@cur_ir_name, i.targets[1], true)
     cc = fused_condition(i.args[0])
     if cc >= 0
       branch_if(cc, t_dest)
@@ -2857,12 +2859,12 @@ class X64Isel
         @places[i] = place
         place = place + 1
         if i.op == Op::Load && i.args[0].type.address_space == 0
-          @mem_uses[i.args[0]] = (@mem_uses[i.args[0]]? || 0) + 1
+          @mem_uses.count(i.args[0])
         elsif i.op == Op::Store && i.args[1].type.address_space == 0 && i.aux.as(MemAux).ordering != Ordering::SeqCst && i.args[0] != i.args[1]
-          @mem_uses[i.args[1]] = (@mem_uses[i.args[1]]? || 0) + 1
+          @mem_uses.count(i.args[1])
         end
-        i.args.each do |arg|
-          @uses[arg] = (@uses[arg]? || 0) + 1
+        i.each_arg do |arg|
+          @uses.count(arg)
           if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ICmp || arg.as(Inst).op == Op::FCmp)
             users = @users[arg]?
             unless users
@@ -3329,12 +3331,12 @@ class X64Isel
     end
     k = 0
     while k < i.cases.size
-      dest = edge_block(@cur_ir_name, i.targets[k + 1].name, true)
+      dest = edge_block(@cur_ir_name, i.targets[k + 1], true)
       compare_const(v, keys[k])
       branch_if(cc_e, dest)
       k = k + 1
     end
-    emit_edge_branch(i.targets[0].name)
+    emit_edge_branch(i.targets[0])
   end
 
   # A switch of five cases or more that no table takes: a binary search over its keys, as many compares as the tree is deep
@@ -3354,10 +3356,10 @@ class X64Isel
     dests = [] of Int32
     k = 0
     while k < keys.size
-      dests << edge_block(@cur_ir_name, i.targets[k + 1].name, true)
+      dests << edge_block(@cur_ir_name, i.targets[k + 1], true)
       k = k + 1
     end
-    fallback = edge_block(@cur_ir_name, i.targets[0].name, true)
+    fallback = edge_block(@cur_ir_name, i.targets[0], true)
     switch_tree_node(v, keys, order, dests, fallback, 0, order.size - 1)
   end
 
@@ -3393,7 +3395,7 @@ class X64Isel
   #   jmp  [base + index * 8]
   def lower_jump_table(i : Inst, plan : SwitchTable, keys : Array(Int64)) : Nil
     v = first_leaf(i.args[0])
-    default_dest = edge_block(@cur_ir_name, i.targets[0].name, true)
+    default_dest = edge_block(@cur_ir_name, i.targets[0], true)
     entries = [] of Int32
     filled = [] of Bool
     k = 0
@@ -3407,7 +3409,7 @@ class X64Isel
       slot = (keys[k] - plan.low).to_i32
       unless filled[slot]
         filled[slot] = true
-        entries[slot] = edge_block(@cur_ir_name, i.targets[k + 1].name, true)
+        entries[slot] = edge_block(@cur_ir_name, i.targets[k + 1], true)
       end
       k = k + 1
     end
@@ -3569,7 +3571,7 @@ class X64Isel
   def run_naked : MFunction
     @mf.naked = true
     @fn.blocks.each do |b|
-      @block_index[b.name] = @mf.blocks.size
+      @block_index[b] = @mf.blocks.size
       new_block(b.name)
     end
     if @fn.blocks.size != 1
@@ -4528,8 +4530,8 @@ class X64Isel
 end
 
 # Selects the MIR of one function. Returns the reason when a construct is not lowered.
-pub def amd64_select_function(mod : Module, fn : Function, syms : Hash(String, Int32), desc : TargetDesc) : MFunction | String
-  isel = X64Isel.new(mod, fn, syms, desc)
+pub def amd64_select_function(mod : Module, fn : Function, syms : Hash(String, Int32), desc : TargetDesc, layout : DataLayout) : MFunction | String
+  isel = X64Isel.new(mod, fn, syms, desc, layout)
   mf = isel.run
   if msg = isel.failure
     return msg

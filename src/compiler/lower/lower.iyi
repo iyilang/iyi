@@ -16,6 +16,7 @@ module compiler/lower/lower
 # folds it; `!` as an `xor`; `while` with `break` and `next`. Dead code after a `break` or
 # `next` in the same sequence is refused by name.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Alias, And, Assign, BoolLiteral, Break, Cast, CharLiteral, Call, ClassDef, ClassVar, Def, Expressions, If, ImportDecl, InstanceVar, LibDef, Macro, ModuleDef, Next, Nop, Not, NilLiteral, NilableCast, NumberLiteral, Or, Path, PointerOf, Primitive, ProcLiteral, RespondsTo, Return, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, UninitializedVar, Var, While, IsA, Yield}
 import compiler/syntax/ast::{VisibilityModifier, ArrayLiteral, HashLiteral, RangeLiteral, RegexLiteral, MultiAssign, Select, StringInterpolation}
 import compiler/syntax/ast::{NamedTupleLiteral, EnumDef}
@@ -44,12 +45,12 @@ import compiler/lower/instance_var::{OwnerTables}
 import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar}
 import compiler/lower/locals::{preallocate_locals}
-import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun, describe_internal_function, set_debug_place, set_debug_location}
+import compiler/lower/helpers::{abi_name, float_constant, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address}
+import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression, reads_untyped_local?}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
@@ -60,8 +61,9 @@ import compiler/lower/gc_table::{define_gc_layouts}
 import compiler/lower/proc::{lower_proc_literal}
 import compiler/lower/closure::{allocate_closure}
 import compiler/semantic/closures::{ClosureFacts}
+import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?, spawn_retarget}
-import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
+import compiler/lower/cast::{aggregate_field, aggregate_pointer, assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
 import compiler/semantic/top_level::{LibType, VoidType}
@@ -540,11 +542,51 @@ def codegen_named_tuple(low : Lowerer, node : NamedTupleLiteral) : Nil
   low.last = tuple
 end
 
+# The splat arm of visit(TupleLiteral) (codegen.cr:971-992): every element is evaluated, a splat's tuple giving one value per
+# member, before the tuple they fill is allocated.
+def codegen_splatted_tuple(low : Lowerer, node : TupleLiteral, type : TupleInstanceType) : Nil
+  wants = low.needs_value
+  low.needs_value = true
+  values = [] of Value
+  types = [] of Type
+  node.elements.each do |element|
+    written = element.is_a?(Splat) ? element.exp : element
+    codegen_node(low, written)
+    if tuple_literal_ends?(low, written)
+      low.needs_value = wants
+      return
+    end
+    value_type = low.analysed.type_of?(element)
+    raise "BUG: tuple entry has no type" if value_type.nil?
+    if element.is_a?(Splat)
+      spread = value_type.as(TupleInstanceType)
+      from = aggregate_pointer(low, spread, low.last.as(Value))
+      spread.tuple_types.each_with_index do |member, i|
+        values << to_lhs(low, aggregate_field(low, spread, from, i), member)
+        types << member
+      end
+    else
+      values << low.last.as(Value)
+      types << value_type.as(Type)
+    end
+  end
+  ir_type = low.typer.llvm_type(type)
+  tuple = low.alloca(ir_type)
+  zero = low.builder.const_int(low.module.types.int32, 0).as(Value)
+  values.each_with_index do |value, index|
+    ptr = low.builder.inbounds_gep(ir_type, tuple, [zero, low.builder.const_int(low.module.types.int32, index).as(Value)] of Value)
+    assign(low, ptr, type.tuple_types[index], types[index], value)
+  end
+  low.needs_value = wants
+  low.last = tuple
+end
+
 # The non-splat arm of visit(TupleLiteral) and allocate_tuple
-# (codegen.cr:974-979, 2812-2820). Splat typing is not yet available.
+# (codegen.cr:974-979, 2812-2820).
 def codegen_tuple(low : Lowerer, node : TupleLiteral) : Nil
   type = low.analysed.type_of?(node)
   raise "BUG: tuple literal has no type" unless type.is_a?(TupleInstanceType)
+  return codegen_splatted_tuple(low, node, type.as(TupleInstanceType)) if node.elements.any? { |element| element.is_a?(Splat) }
   tuple_type = type.as(TupleInstanceType)
   ir_type = low.typer.llvm_type(tuple_type)
   tuple = low.alloca(ir_type)
@@ -552,9 +594,6 @@ def codegen_tuple(low : Lowerer, node : TupleLiteral) : Nil
   wants = low.needs_value
   low.needs_value = true
   node.elements.each_with_index do |element, index|
-    if element.is_a?(Splat)
-      refuse_port("a splatted tuple literal (hosted visit(TupleLiteral), splat typing not ported)")
-    end
     codegen_node(low, element)
     if tuple_literal_ends?(low, element)
       low.needs_value = wants
@@ -579,6 +618,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       return
     end
     pending_visit_node("an unexpanded #{node_class_name(node)} after body typing")
+    return
+  end
+  if (node.is_a?(TupleLiteral) || node.is_a?(NamedTupleLiteral) || node.is_a?(ArrayLiteral) || node.is_a?(Assign)) && reads_untyped_local?(low, node)
+    lower_untyped_expression(low, node)
     return
   end
   if node.is_a?(TupleLiteral)
@@ -613,6 +656,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     end
     # The literal expander's typed result is the node the hosted cleanup lowers.
     if expanded = low.analysed.expansions[node]?
+      if reads_untyped_local?(low, expanded)
+        lower_untyped_expression(low, expanded, node)
+        return
+      end
       codegen_node(low, expanded)
       return
     end
@@ -841,7 +888,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     if analysis = low.spawn_analysis
       if boundary = analysis.boundaries[call]?
         if boundary.target == SpawnTarget::Refused
-          pending_visit_node("hosted refuses the block or arguments of #{boundary.placement} (cleanup_transformer.cr check_share_boundary): #{boundary.reason}")
+          SpawnNotes.refuse(call, boundary)
         else
           pending_visit_node("the Share boundary of #{boundary.placement} is not settled (hosted cleanup_transformer.cr check_share_boundary): #{boundary.reason}")
         end
@@ -863,8 +910,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
           return
         end
         if verdict.target == SpawnTarget::Refused
-          pending_visit_node("hosted refuses #{verdict.placement} (cleanup_transformer.cr check_spawn_placement, check_share_boundary): #{verdict.reason}")
-          return
+          SpawnNotes.refuse(call, verdict)
         end
         if verdict.target != SpawnTarget::AsWritten
           pending_visit_node("spawn classification of #{verdict.placement} is not ported (hosted cleanup_transformer.cr classify_spawn): #{verdict.reason}")
@@ -1192,7 +1238,7 @@ pub def codegen_number(low : Lowerer, node : NumberLiteral) : Nil
   raise "BUG: the analysed program has no type for a number literal (hosted codegen.cr: visit(NumberLiteral))" if t.nil?
   ir = low.typer.llvm_type(t.as(Type))
   if ir.float? || node.value.includes?(".")
-    low.last = low.builder.const_float(ir, node.value.to_f)
+    low.last = float_constant(low, ir, node.value)
   elsif ir.int? && ir.bits == 128
     wide = literal_of_type(low, node, t.as(Type), ir)
     raise "BUG: a 128-bit number did not lower as a literal" if wide.nil?
@@ -1224,12 +1270,12 @@ pub def codegen_char(low : Lowerer, node : CharLiteral) : Nil
   low.last = low.builder.const_int(low.typer.llvm_type(t.as(Type)), node.value.ord.to_i64)
 end
 
-# The hosted visit(Var) treats an untyped read and a NoReturn slot as unreachable.
+# The hosted visit(Var) treats an untyped read and a NoReturn slot as unreachable. An untyped read is of a branch the
+# typing found never taken; `x.nil? && (x = 1)` is such a condition and can hold, so here the read panics.
 pub def codegen_var(low : Lowerer, node : Var) : Nil
   read_type = low.analysed.type_of?(node)
   if read_type.nil?
-    low.builder.unreachable
-    low.last = nil
+    lower_untyped_expression(low, node)
     return
   end
   var = low.current_context.vars[node.name]?
@@ -1578,6 +1624,8 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   union_join = false
   if wants
     merged = low.analysed.type_of?(node)
+    # Both branches end in a panic (lower_untyped_expression).
+    merged = low.analysed.program.nil_type if merged.nil? && reads_untyped_local?(low, node)
     raise "BUG: the analysed program has no type for a branch (hosted codegen.cr: visit(If))" if merged.nil?
     merged_t = merged.as(Type)
     union_join = joins_by_pointer?(merged_t.as(Type))
@@ -1806,8 +1854,26 @@ end
 # The hosted `visit(While)`. The `while` block tests the condition, the `body` runs and branches
 # back, and `fail` is where the loop leaves. A `break` makes the `exit` block (created at the first
 # break), which `fail` then branches to. `next` branches to the `while` block. The value of a while
-# is nil.
+# is what a `break` gives it, and nil where the condition ends it: a phi merges them when the value is wanted
+# (hosted opens one for every while).
 pub def codegen_while(low : Lowerer, node : While) : Nil
+  saved_phi = low.loop_phi
+  phi = while_phi(low, node)
+  low.loop_phi = phi
+  emit_while(low, node, phi)
+  low.loop_phi = saved_phi
+end
+
+# The phi of a while whose value is wanted and can be other than nil.
+def while_phi(low : Lowerer, node : While) : LowerPhi?
+  return nil unless low.needs_value
+  merged = low.analysed.type_of?(node)
+  return nil if merged.nil? || merged.is_a?(NilType) || merged.is_a?(VoidType) || merged.is_a?(NoReturnType)
+  t = merged.as(Type)
+  LowerPhi.new(true, joins_by_pointer?(t) ? low.module.types.ptr(0) : low.typer.llvm_type(t), t)
+end
+
+def emit_while(low : Lowerer, node : While, phi : LowerPhi?) : Nil
   set_ensure_exception_handler(low, node)
   saved_target = low.loop_target
   low.loop_target = node
@@ -1831,6 +1897,7 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
       low.builder.position_at_end(exit_block.as(Block))
     end
     low.last = llvm_nil(low)
+    phi.close(low) if phi
     low.loop_next = saved_next
     low.loop_break = saved_break
     low.loop_target = saved_target
@@ -1869,13 +1936,20 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
     low.builder.position_at_end(exit_block.as(Block))
   end
   low.last = llvm_nil(low)
+  if phi
+    merged = phi.semantic_join_type.as(Type)
+    nil_type = low.analysed.program.nil_type
+    phi.add(low, joins_by_pointer?(merged) ? union_temp(low, merged, nil_type, llvm_nil(low)) : upcast(low, llvm_nil(low), nil_type, merged), true)
+    phi.close(low)
+  end
 
   low.loop_next = saved_next
   low.loop_break = saved_break
   low.loop_target = saved_target
 end
 
-# The hosted `visit(Break)` without a value: a branch to the loop's exit block, made at the first break.
+# The hosted `visit(Break)`: a branch to the loop's exit block, made at the first break, with the break's value when the
+# loop's is wanted (codegen_while).
 pub def codegen_break(low : Lowerer, node : Break) : Nil
   set_debug_location(low, node) # hosted visit(Break) (codegen.cr:1477)
   if low.loop_next.nil?
@@ -1887,8 +1961,17 @@ pub def codegen_break(low : Lowerer, node : Break) : Nil
     branch_to_phi(low, block_phi.as(BranchPhi), node.exp, jump_target(node, low.current_context.break_target))
     return
   end
-  if node.exp
-    pending_visit_node("break with a value in a while (hosted codegen.cr: visit(Break))")
+  if phi = low.loop_phi
+    branch_to_phi(low, phi, node.exp, jump_target(node, low.loop_target))
+    return
+  end
+  if exp = node.exp
+    # Hosted accept_control_expression computes the value nothing wants.
+    wants = low.needs_value
+    low.needs_value = true
+    codegen_node(low, exp)
+    low.needs_value = wants
+    return if block_ended?(low)
   end
   execute_ensures_until(low, jump_target(node, low.loop_target), nil)
   return if block_ended?(low)
@@ -2116,6 +2199,8 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
   # `b.s.as(SC).bump` changes the field.
   cast_address = low.address_node == node.object_id
   obj_t = low.analysed.type_of?(node.obj)
+  # The operand is a panic (lower_untyped_expression).
+  return codegen_node(low, node.obj) if obj_t.nil? && reads_untyped_local?(low, node.obj)
   raise "BUG: Cast operand has no analysed type (hosted codegen.cr: visit(Cast))" if obj_t.nil?
   obj_type = TypeIndirection.remove_indirection(obj_t.as(Type))
   val_opt = eval_cast_operand(low, node.obj, obj_type, cast_address)
@@ -2186,6 +2271,8 @@ end
 # runtime type-checked downcast into a Phi returning `T | Nil`.
 pub def codegen_nilable_cast(low : Lowerer, node : NilableCast) : Nil
   obj_t = low.analysed.type_of?(node.obj)
+  # The operand is a panic (lower_untyped_expression).
+  return codegen_node(low, node.obj) if obj_t.nil? && reads_untyped_local?(low, node.obj)
   raise "BUG: NilableCast operand has no analysed type (hosted codegen.cr: visit(NilableCast))" if obj_t.nil?
   obj_type = TypeIndirection.remove_indirection(obj_t.as(Type))
   val_opt = eval_cast_operand(low, node.obj, obj_type)

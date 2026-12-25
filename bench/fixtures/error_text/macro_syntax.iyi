@@ -1,0 +1,5 @@
+macro half(name)
+  def {{name.id}}(
+end
+
+half held

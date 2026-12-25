@@ -1,0 +1,150 @@
+# The tools that read a program's text or its typed top level: `iyi tool flags` (src/compiler/iyi/tools/flags.cr) and
+# `iyi tool types` (print_types_visitor.cr).
+
+module compiler/command/source_tools
+
+import compiler/lower/program::{TypedProgram}
+import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, FunDef, Global, Macro, MacroExpression, MacroFor, MacroIf, Path, StringLiteral, SymbolLiteral, TypeDeclaration, UninitializedVar, Var}
+import compiler/syntax/parser::{Parser}
+import compiler/syntax/visitor::{Visitor}
+import std/dir::{Dir}
+import std/file::{File}
+
+# Every flag a macro of the files *paths* name asks `flag?` for.
+pub class FlagsTool < Visitor
+  @in_macro : Bool = false
+  @names : Array(String) = [] of String
+
+  def self.run(paths : Array(String)) : Int32
+    tool = FlagsTool.new
+    paths.each do |path|
+      if path == "-"
+        tool.read(read_input, path)
+      elsif File.file?(path)
+        tool.read(File.read(path), path)
+      elsif Dir.exists?(path)
+        Dir.glob(File.join(path, "**/*.cr")).each { |file| tool.read(File.read(file), file) if File.file?(file) }
+      else
+        STDERR.puts "Error: file or directory does not exist: #{path}"
+        return 1
+      end
+    end
+    tool.names.each { |name| STDOUT.puts name }
+    0
+  end
+
+  def names : Array(String)
+    @names.uniq.sorted
+  end
+
+  def read(text : String, filename : String) : Nil
+    Parser.new(text, filename).parse.accept(self)
+  end
+
+  def visit(node : MacroExpression) : Bool
+    @in_macro = true
+    true
+  end
+
+  def visit(node : MacroIf) : Bool
+    @in_macro = true
+    true
+  end
+
+  def visit(node : MacroFor) : Bool
+    @in_macro = true
+    true
+  end
+
+  def end_visit(node : MacroExpression) : Nil
+    @in_macro = false
+  end
+
+  def end_visit(node : MacroIf) : Nil
+    @in_macro = false
+  end
+
+  def end_visit(node : MacroFor) : Nil
+    @in_macro = false
+  end
+
+  def visit(node : Call) : Bool
+    if @in_macro && node.name == "flag?" && node.obj.nil? && node.block.nil? && node.named_args.nil? && node.args.size == 1
+      arg = node.args[0]
+      if arg.is_a?(StringLiteral)
+        @names << arg.value
+      elsif arg.is_a?(SymbolLiteral)
+        @names << arg.value
+      else
+        @names << arg.to_s
+      end
+    end
+    true
+  end
+end
+
+# The type of each variable of the program's top level, in the order it is met.
+pub class TypesTool < Visitor
+  @seen : Set(String) = Set(String).new
+
+  def initialize(@typed : TypedProgram)
+  end
+
+  def run : Nil
+    @typed.root.accept(self)
+  end
+
+  def visit(node : ClassDef) : Bool
+    false
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : FunDef) : Bool
+    false
+  end
+
+  def visit(node : Macro) : Bool
+    false
+  end
+
+  def visit(node : Assign) : Bool
+    !node.target.is_a?(Path)
+  end
+
+  def visit(node : Var) : Bool
+    show(node, node.name)
+    false
+  end
+
+  def visit(node : Global) : Bool
+    show(node, node.name)
+    false
+  end
+
+  def visit(node : TypeDeclaration) : Bool
+    var = node.var
+    show(var, var.name) if var.is_a?(Var)
+    false
+  end
+
+  def visit(node : UninitializedVar) : Bool
+    var = node.var
+    show(var, var.name) if var.is_a?(Var)
+    false
+  end
+
+  # A name the compiler made up is nobody's (util.cr compiler_variable?).
+  def self.compiler_variable?(name : String) : Bool
+    name.starts_with?("__iyi_") || name.starts_with?("__temp_") || name.starts_with?('#')
+  end
+
+  private def show(node : ASTNode, name : String) : Nil
+    return if TypesTool.compiler_variable?(name) || @seen.includes?(name)
+    @seen.add(name)
+    type = @typed.visitor.type_of?(node)
+    STDOUT.puts "#{name} : #{type ? type.to_s : ""}"
+  end
+end

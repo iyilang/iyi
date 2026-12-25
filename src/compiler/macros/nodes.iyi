@@ -1,0 +1,485 @@
+module compiler/macros/nodes
+
+# What a node says about its own parts in macro code: the methods of hosted's macros/methods.cr that take no argument and
+# answer a field of the node (`if_node.cond`, `call.named_args`, `class_def.superclass`). An absent field is a `Nop`, which
+# prints nothing, where hosted writes `|| Nop.new`, and a nil where it writes `|| NilLiteral.new`.
+
+import compiler/syntax/ast::{ASTNode, Alias, Annotation, AnnotationDef, Arg, ArrayLiteral, Asm, AsmOperand, Assign, BinaryOp, Block, BoolLiteral, CStructOrUnionDef, Call, Case, Cast, CharLiteral, ClassDef, ClassVar, ControlExpression, Def, EnumDef, ExceptionHandler, Expressions, Extend, ExternalVar, FunDef, Generic, Global, If, Include, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, Metaclass, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, NilLiteral, NilableCast, Nop, NumberLiteral, OffsetOf, Path, Primitive, ProcLiteral, ProcNotation, ProcPointer, RangeLiteral, ReadInstanceVar, RegexLiteral, RegexOptions, Require, Rescue, RespondsTo, Select, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeDef, TypeOf, UnaryExpression, UninitializedVar, Union, Var, Visibility, VisibilityModifier, When, While, Yield}
+import compiler/syntax/token::{NumberKind}
+import compiler/macros/ast::{MacroId}
+
+pub class MacroNodes
+  # The answer of *method* on *rec*, or nil when the node has no such field.
+  def self.read(rec : ASTNode, method : String) : ASTNode?
+    if rec.is_a?(Call)
+      call(rec, method)
+    elsif rec.is_a?(Path) || rec.is_a?(Generic) || rec.is_a?(Union) || rec.is_a?(Metaclass) || rec.is_a?(ProcNotation)
+      type_node(rec, method)
+    elsif rec.is_a?(Def) || rec.is_a?(Arg) || rec.is_a?(Macro) || rec.is_a?(FunDef) || rec.is_a?(Block) || rec.is_a?(ProcLiteral) || rec.is_a?(ProcPointer) || rec.is_a?(Primitive)
+      definition(rec, method)
+    elsif rec.is_a?(If) || rec.is_a?(Case) || rec.is_a?(Select) || rec.is_a?(When) || rec.is_a?(While) || rec.is_a?(ExceptionHandler) || rec.is_a?(Rescue) || rec.is_a?(ControlExpression) || rec.is_a?(Yield) || rec.is_a?(Expressions)
+      flow(rec, method)
+    elsif rec.is_a?(ClassDef) || rec.is_a?(ModuleDef) || rec.is_a?(EnumDef) || rec.is_a?(AnnotationDef) || rec.is_a?(LibDef) || rec.is_a?(CStructOrUnionDef) || rec.is_a?(TypeDef) || rec.is_a?(ExternalVar) || rec.is_a?(Alias)
+      type_definition(rec, method)
+    elsif rec.is_a?(MacroExpression) || rec.is_a?(MacroIf) || rec.is_a?(MacroFor) || rec.is_a?(MacroLiteral) || rec.is_a?(MacroVar)
+      macro_code(rec, method)
+    elsif rec.is_a?(Asm) || rec.is_a?(AsmOperand)
+      assembly(rec, method)
+    else
+      expression(rec, method)
+    end
+  end
+
+  def self.list(nodes : Array(T)) : ASTNode forall T
+    items = [] of ASTNode
+    nodes.each { |node| items << node }
+    ArrayLiteral.new(items)
+  end
+
+  def self.or_nop(node : ASTNode?) : ASTNode
+    node || Nop.new
+  end
+
+  def self.or_nil(node : ASTNode?) : ASTNode
+    node || NilLiteral.new
+  end
+
+  def self.number(value : Int32) : ASTNode
+    NumberLiteral.new(value.to_s, NumberKind::I32)
+  end
+
+  def self.index(value : Int32?) : ASTNode
+    value ? number(value) : NilLiteral.new
+  end
+
+  # The names of a list, `[] of ::NoReturn` when it is empty (hosted empty_no_return_array).
+  def self.names(written : Array(String)?) : ASTNode
+    return ArrayLiteral.new([] of ASTNode, Path.global("NoReturn")) if written.nil? || written.empty?
+    items = [] of ASTNode
+    written.each { |name| items << MacroId.new(name) }
+    ArrayLiteral.new(items)
+  end
+
+  # Hosted visibility_to_symbol.
+  def self.visibility(shown : Visibility?) : ASTNode
+    return SymbolLiteral.new("private") if shown == Visibility::Private
+    return SymbolLiteral.new("protected") if shown == Visibility::Protected
+    SymbolLiteral.new("public")
+  end
+
+  def self.named_tuple(arguments : Array(NamedArgument)) : ASTNode
+    entries = [] of NamedTupleLiteral::Entry
+    arguments.each { |argument| entries << NamedTupleLiteral::Entry.new(argument.name, argument.value) }
+    NamedTupleLiteral.new(entries)
+  end
+
+  def self.call(node : Call, method : String) : ASTNode?
+    case method
+    when "name"      then MacroId.new(node.name)
+    when "receiver"  then or_nop(node.obj)
+    when "args"      then list(node.args)
+    when "block"     then or_nop(node.block)
+    when "block_arg" then or_nop(node.block_arg)
+    when "global?"   then BoolLiteral.new(node.global)
+    when "named_args"
+      named = node.named_args
+      named ? list(named) : Nop.new
+    else nil
+    end
+  end
+
+  def self.type_node(node : ASTNode, method : String) : ASTNode?
+    if node.is_a?(Path)
+      case method
+      when "names"             then names(node.names)
+      when "global", "global?" then BoolLiteral.new(node.global)
+      when "types"             then ArrayLiteral.new([node.as(ASTNode)] of ASTNode)
+      else                          nil
+      end
+    elsif node.is_a?(Generic)
+      case method
+      when "name"      then node.name
+      when "type_vars" then list(node.type_vars)
+      when "types"     then ArrayLiteral.new([node.as(ASTNode)] of ASTNode)
+      when "named_args"
+        named = node.named_args
+        named ? named_tuple(named) : NilLiteral.new
+      else nil
+      end
+    elsif node.is_a?(Union)
+      method == "types" ? list(node.types) : nil
+    elsif node.is_a?(Metaclass)
+      method == "instance" ? node.name : nil
+    elsif node.is_a?(ProcNotation)
+      return or_nil(node.output) if method == "output"
+      return nil unless method == "inputs"
+      inputs = node.inputs
+      inputs ? list(inputs) : ArrayLiteral.new
+    end
+  end
+
+  def self.definition(node : ASTNode, method : String) : ASTNode?
+    if node.is_a?(Def)
+      case method
+      when "name"         then MacroId.new(node.name)
+      when "args"         then list(node.args)
+      when "splat_index"  then index(node.splat_index)
+      when "double_splat" then or_nop(node.double_splat)
+      when "block_arg"    then or_nop(node.block_arg)
+      when "return_type"  then or_nop(node.return_type)
+      when "free_vars"    then names(node.free_vars)
+      when "body"         then node.body
+      when "receiver"     then or_nop(node.receiver)
+      when "abstract?"    then BoolLiteral.new(node.abstract)
+      else                     nil
+      end
+    elsif node.is_a?(Arg)
+      case method
+      when "name"          then MacroId.new(node.external_name)
+      when "internal_name" then MacroId.new(node.name)
+      when "default_value" then or_nop(node.default_value)
+      when "restriction"   then or_nop(node.restriction)
+      else                      nil
+      end
+    elsif node.is_a?(Macro)
+      case method
+      when "name"         then MacroId.new(node.name)
+      when "args"         then list(node.args)
+      when "splat_index"  then index(node.splat_index)
+      when "double_splat" then or_nop(node.double_splat)
+      when "block_arg"    then or_nop(node.block_arg)
+      when "body"         then node.body
+      when "visibility"   then visibility(node.visibility)
+      else                     nil
+      end
+    elsif node.is_a?(FunDef)
+      case method
+      when "name"        then MacroId.new(node.name)
+      when "args"        then list(node.args)
+      when "variadic?"   then BoolLiteral.new(node.varargs)
+      when "return_type" then or_nop(node.return_type)
+      when "body"        then or_nop(node.body)
+      when "has_body?"   then BoolLiteral.new(!node.body.nil?)
+      when "real_name"
+        real = node.real_name
+        real && real != node.name ? StringLiteral.new(real) : Nop.new
+      else nil
+      end
+    elsif node.is_a?(Block)
+      case method
+      when "body"        then node.body
+      when "args"        then ArrayLiteral.new(node.args.map { |arg| MacroId.new(arg.name).as(ASTNode) })
+      when "splat_index" then index(node.splat_index)
+      else                    nil
+      end
+    elsif node.is_a?(ProcLiteral)
+      method == "args" || method == "body" || method == "return_type" ? definition(node.def, method) : nil
+    elsif node.is_a?(ProcPointer)
+      case method
+      when "obj"     then or_nil(node.obj)
+      when "name"    then MacroId.new(node.name)
+      when "args"    then list(node.args)
+      when "global?" then BoolLiteral.new(node.global)
+      else                nil
+      end
+    elsif node.is_a?(Primitive)
+      method == "name" ? SymbolLiteral.new(node.name) : nil
+    end
+  end
+
+  def self.flow(node : ASTNode, method : String) : ASTNode?
+    if node.is_a?(If)
+      case method
+      when "cond" then node.cond
+      when "then" then node.then
+      when "else" then node.else
+      else             nil
+      end
+    elsif node.is_a?(Case)
+      case method
+      when "cond"        then or_nop(node.cond)
+      when "whens"       then list(node.whens)
+      when "else"        then or_nop(node.else)
+      when "exhaustive?" then BoolLiteral.new(node.exhaustive)
+      else                    nil
+      end
+    elsif node.is_a?(Select)
+      case method
+      when "whens" then list(node.whens)
+      when "else"  then or_nop(node.else)
+      else              nil
+      end
+    elsif node.is_a?(When)
+      case method
+      when "conds"       then list(node.conds)
+      when "body"        then node.body
+      when "exhaustive?" then BoolLiteral.new(node.exhaustive)
+      else                    nil
+      end
+    elsif node.is_a?(While)
+      case method
+      when "cond" then node.cond
+      when "body" then node.body
+      else             nil
+      end
+    elsif node.is_a?(ExceptionHandler)
+      case method
+      when "body" then node.body
+      when "rescues"
+        rescues = node.rescues
+        rescues ? list(rescues) : NilLiteral.new
+      when "else"   then or_nop(node.else)
+      when "ensure" then or_nop(node.ensure)
+      else               nil
+      end
+    elsif node.is_a?(Rescue)
+      case method
+      when "body" then node.body
+      when "types"
+        types = node.types
+        types ? list(types) : NilLiteral.new
+      when "name"
+        name = node.name
+        name ? MacroId.new(name) : Nop.new
+      else nil
+      end
+    elsif node.is_a?(ControlExpression)
+      method == "exp" ? or_nop(node.exp) : nil
+    elsif node.is_a?(Yield)
+      case method
+      when "expressions" then list(node.exps)
+      when "scope"       then or_nop(node.scope)
+      else                    nil
+      end
+    elsif node.is_a?(Expressions)
+      method == "expressions" ? list(node.expressions) : nil
+    end
+  end
+
+  def self.type_definition(node : ASTNode, method : String) : ASTNode?
+    if node.is_a?(ClassDef)
+      case method
+      when "kind"        then MacroId.new(node.struct ? "struct" : "class")
+      when "superclass"  then or_nop(node.superclass)
+      when "type_vars"   then names(node.type_vars)
+      when "splat_index" then index(node.splat_index)
+      when "body"        then node.body
+      when "abstract?"   then BoolLiteral.new(node.abstract)
+      when "struct?"     then BoolLiteral.new(node.struct)
+      else                    nil
+      end
+    elsif node.is_a?(ModuleDef)
+      case method
+      when "kind"        then MacroId.new("module")
+      when "type_vars"   then names(node.type_vars)
+      when "splat_index" then index(node.splat_index)
+      when "body"        then node.body
+      else                    nil
+      end
+    elsif node.is_a?(EnumDef)
+      case method
+      when "kind"      then MacroId.new("enum")
+      when "base_type" then or_nop(node.base_type)
+      when "body"      then Expressions.from(node.members)
+      else                  nil
+      end
+    elsif node.is_a?(AnnotationDef)
+      return MacroId.new("annotation") if method == "kind"
+      method == "body" ? Nop.new : nil
+    elsif node.is_a?(LibDef)
+      return MacroId.new("lib") if method == "kind"
+      method == "body" ? node.body : nil
+    elsif node.is_a?(CStructOrUnionDef)
+      case method
+      when "kind"   then MacroId.new(node.union ? "union" : "struct")
+      when "body"   then node.body
+      when "union?" then BoolLiteral.new(node.union)
+      else               nil
+      end
+    elsif node.is_a?(TypeDef)
+      return Path.new(node.name) if method == "name"
+      method == "type" ? node.type_spec : nil
+    elsif node.is_a?(ExternalVar)
+      case method
+      when "name" then MacroId.new(node.name)
+      when "real_name"
+        real = node.real_name
+        real ? StringLiteral.new(real) : Nop.new
+      when "type" then node.type_spec
+      else             nil
+      end
+    elsif node.is_a?(Alias)
+      return node.name if method == "name"
+      method == "type" ? node.value : nil
+    end
+  end
+
+  # The written name of a type definition with its parameters, or without them (hosted type_definition_generic_name); nil when
+  # the node is no type definition.
+  def self.definition_name(node : ASTNode, generic : Bool) : ASTNode?
+    if node.is_a?(ClassDef)
+      generic_name(node.name, node.type_vars, node.splat_index, generic)
+    elsif node.is_a?(ModuleDef)
+      generic_name(node.name, node.type_vars, node.splat_index, generic)
+    elsif node.is_a?(EnumDef)
+      node.name
+    elsif node.is_a?(AnnotationDef)
+      node.name
+    elsif node.is_a?(LibDef)
+      node.name
+    elsif node.is_a?(CStructOrUnionDef)
+      Path.new(node.name)
+    end
+  end
+
+  def self.generic_name(name : Path, type_vars : Array(String)?, splat_index : Int32?, generic : Bool) : ASTNode
+    return name if !generic || type_vars.nil?
+    vars = [] of ASTNode
+    type_vars.each_with_index do |type_var, i|
+      vars << MacroId.new(i == splat_index ? "*#{type_var}" : type_var)
+    end
+    Generic.new(name, vars)
+  end
+
+  def self.macro_code(node : ASTNode, method : String) : ASTNode?
+    if node.is_a?(MacroExpression)
+      return node.exp if method == "exp"
+      method == "output?" ? BoolLiteral.new(node.output) : nil
+    elsif node.is_a?(MacroIf)
+      case method
+      when "cond" then node.cond
+      when "then" then node.then
+      when "else" then node.else
+      else             nil
+      end
+    elsif node.is_a?(MacroFor)
+      case method
+      when "vars" then list(node.vars)
+      when "exp"  then node.exp
+      when "body" then node.body
+      else             nil
+      end
+    elsif node.is_a?(MacroLiteral)
+      method == "value" ? MacroId.new(node.value) : nil
+    elsif node.is_a?(MacroVar)
+      return MacroId.new(node.name) if method == "name"
+      return nil unless method == "expressions"
+      exps = node.exps
+      exps ? list(exps) : names(nil)
+    end
+  end
+
+  def self.assembly(node : ASTNode, method : String) : ASTNode?
+    if node.is_a?(AsmOperand)
+      return StringLiteral.new(node.constraint) if method == "constraint"
+      method == "exp" ? node.exp : nil
+    elsif node.is_a?(Asm)
+      case method
+      when "text"        then StringLiteral.new(node.text)
+      when "volatile?"   then BoolLiteral.new(node.volatile)
+      when "alignstack?" then BoolLiteral.new(node.alignstack)
+      when "intel?"      then BoolLiteral.new(node.intel)
+      when "can_throw?"  then BoolLiteral.new(node.can_throw)
+      when "outputs"
+        outputs = node.outputs
+        outputs ? list(outputs) : names(nil)
+      when "inputs"
+        inputs = node.inputs
+        inputs ? list(inputs) : names(nil)
+      when "clobbers"
+        clobbers = node.clobbers
+        clobbers ? ArrayLiteral.new(clobbers.map { |clobber| StringLiteral.new(clobber).as(ASTNode) }) : names(nil)
+      else nil
+      end
+    end
+  end
+
+  def self.expression(node : ASTNode, method : String) : ASTNode?
+    if node.is_a?(BinaryOp)
+      return node.left if method == "left"
+      method == "right" ? node.right : nil
+    elsif node.is_a?(UnaryExpression)
+      method == "exp" ? node.exp : nil
+    elsif node.is_a?(NamedArgument)
+      return MacroId.new(node.name) if method == "name"
+      method == "value" ? node.value : nil
+    elsif node.is_a?(Assign)
+      return node.target if method == "target"
+      method == "value" ? node.value : nil
+    elsif node.is_a?(MultiAssign)
+      return list(node.targets) if method == "targets"
+      method == "values" ? list(node.values) : nil
+    elsif node.is_a?(TypeDeclaration)
+      return written_var(node.var) if method == "var"
+      return node.declared_type if method == "type"
+      method == "value" ? or_nop(node.value) : nil
+    elsif node.is_a?(UninitializedVar)
+      return written_var(node.var) if method == "var"
+      method == "type" ? node.declared_type : nil
+    elsif node.is_a?(InstanceVar)
+      method == "name" ? MacroId.new(node.name) : nil
+    elsif node.is_a?(ClassVar)
+      method == "name" ? MacroId.new(node.name) : nil
+    elsif node.is_a?(Global)
+      method == "name" ? MacroId.new(node.name) : nil
+    elsif node.is_a?(ReadInstanceVar)
+      return MacroId.new(node.name) if method == "name"
+      method == "obj" ? node.obj : nil
+    elsif node.is_a?(Cast)
+      return node.obj if method == "obj"
+      method == "to" ? node.to : nil
+    elsif node.is_a?(NilableCast)
+      return node.obj if method == "obj"
+      method == "to" ? node.to : nil
+    elsif node.is_a?(TypeOf)
+      method == "args" ? list(node.expressions) : nil
+    elsif node.is_a?(OffsetOf)
+      return node.offsetof_type if method == "type"
+      method == "offset" ? node.offset : nil
+    elsif node.is_a?(IsA)
+      return node.obj if method == "receiver"
+      method == "arg" ? node.const : nil
+    elsif node.is_a?(RespondsTo)
+      return node.obj if method == "receiver"
+      method == "name" ? StringLiteral.new(node.name) : nil
+    elsif node.is_a?(VisibilityModifier)
+      return node.exp if method == "exp"
+      method == "visibility" ? visibility(node.modifier) : nil
+    elsif node.is_a?(Include)
+      method == "name" ? node.name : nil
+    elsif node.is_a?(Extend)
+      method == "name" ? node.name : nil
+    elsif node.is_a?(Require)
+      method == "path" ? StringLiteral.new(node.string) : nil
+    elsif node.is_a?(StringInterpolation)
+      method == "expressions" ? list(node.expressions) : nil
+    elsif node.is_a?(CharLiteral)
+      method == "ord" ? number(node.value.ord) : nil
+    elsif node.is_a?(RangeLiteral)
+      case method
+      when "begin"         then node.from
+      when "end"           then node.to
+      when "excludes_end?" then BoolLiteral.new(node.exclusive)
+      else                      nil
+      end
+    elsif node.is_a?(RegexLiteral)
+      return node.value if method == "source"
+      return nil unless method == "options"
+      flags = [] of ASTNode
+      flags << SymbolLiteral.new("i") if node.options.includes?(RegexOptions::IGNORE_CASE)
+      flags << SymbolLiteral.new("m") if node.options.includes?(RegexOptions::MULTILINE)
+      flags << SymbolLiteral.new("x") if node.options.includes?(RegexOptions::EXTENDED)
+      ArrayLiteral.new(flags, Path.global("Symbol"))
+    elsif node.is_a?(Annotation)
+      return node.path if method == "name"
+      return TupleLiteral.new(node.args.map { |arg| arg.as(ASTNode) }) if method == "args"
+      return nil unless method == "named_args"
+      named_tuple(node.named_args || [] of NamedArgument)
+    end
+  end
+
+  # A declared local is its name; an instance or class variable is itself.
+  def self.written_var(var : ASTNode) : ASTNode
+    var.is_a?(Var) ? MacroId.new(var.name) : var
+  end
+end

@@ -1,0 +1,40 @@
+# An annotation written before a `trait` is the trait's and one before an `impl` is the type's the impl is for: neither
+# is the first method's in its body.
+annotation Tag
+end
+
+@[Tag(4)]
+trait Named
+  def name : String
+    "named"
+  end
+
+  @[Tag(5)]
+  def size : Int32
+    1
+  end
+end
+
+struct Item
+end
+
+@[Tag(6)]
+impl Named for Item
+  def first : Int32
+    1
+  end
+end
+
+@[Tag(7)]
+module Tools
+  def self.first : Int32
+    2
+  end
+end
+
+puts {{ Named.annotation(Tag)[0] }}, {{ Item.annotation(Tag)[0] }}, {{ Tools.annotation(Tag)[0] }}
+{% for type in [Named, Item, Tools] %}
+  {% for method in type.methods %}
+    puts "{{ type }} {{ method.name }} {{ method.annotation(Tag) ? method.annotation(Tag)[0] : "untagged".id }}"
+  {% end %}
+{% end %}

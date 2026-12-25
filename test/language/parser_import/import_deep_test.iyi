@@ -1,0 +1,7 @@
+module test/language/parser_import/import_deep_test
+
+import a/b/c::*
+
+test "parses a glob import of a nested module" do
+  assert_eq 7, answer
+end

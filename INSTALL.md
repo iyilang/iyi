@@ -60,6 +60,9 @@ sources and `--crystal`, LLVM's output, `daemon`, `bind`, `migrate`, `run
 --sandbox`, and the test receipts of other machines) it hands to `iyi` beside
 it. An archive made with `make iyi-tarball native=1` has the names the other
 way round: `bin/iyi` is the one written in iyi, and `bin/iyi-hosted` the other.
+That archive has no build daemon, which serves only the other compiler:
+`iyi daemon` says so, and an update removes the `iyi-daemon` of an earlier
+release. `make iyi-daemon` still builds one from source.
 The archive also carries `bin/iyi-fetch`, the HTTPS helper, beside `bin/iyi`.
 It verifies certificates with `std/tls` against the platform's roots, or
 `SSL_CERT_FILE` and `SSL_CERT_DIR` when either is set, and has no way to turn

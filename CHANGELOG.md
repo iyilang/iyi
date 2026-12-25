@@ -21,7 +21,10 @@
   `iyi`, and the hosted one is `iyi-hosted`. It reads the same library and
   cache, needs no LLVM and no C compiler, and hands what it does not do to
   the other. `bench/tarball_native.sh` runs both out of an unpacked archive
-  and imports every std module with it.
+  and imports every std module with it. An archive made with `native=1` has
+  no `iyi-daemon`, which is 52 MB of the 125 on Linux: `iyi daemon` says so
+  in one sentence, `IYI_DAEMON_SOCKET` changes no build, and an update
+  removes the server of the release before.
 
 - **The self-hosted compiler hands what it does not do to the hosted one
   beside it.** A file named `iyi-hosted` in its directory gets the same

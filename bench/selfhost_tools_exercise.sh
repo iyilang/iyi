@@ -46,6 +46,8 @@ install_iyi() {
   local dir="$1" program="$2"
   mkdir -p "$dir/bin" "$dir/share/iyi/src" || return 1
   cp "$program" "$dir/bin/iyi" || return 1
+  # The daemon's server is not what is compared, and the port asks only whether an install has one.
+  printf '#!/bin/sh\necho "iyi-daemon $*"\n' >"$dir/bin/iyi-daemon" && chmod +x "$dir/bin/iyi-daemon" || return 1
   ln -sfn "$REPO/src/iyi" "$dir/share/iyi/src/iyi" && ln -sfn "$REPO/src/std" "$dir/share/iyi/src/std"
 }
 
@@ -331,6 +333,16 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "the port gives a line to itself" "$COMMAND/front.iyi" \
   'if Program.env("IYI_HOSTED_ASKED")' 'if false' \
   -- asks_handover "the port under that name" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an install without a daemon leaves daemon to iyi-hosted" "$COMMAND/front.iyi" \
+  'if !CommandFront.daemon? && (command' 'if false && (command' \
+  -- asks_handover "no daemon: daemon" "no daemon: help daemon" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "iyi-hosted asks a daemon this install has not" "$COMMAND/hosted.iyi" \
+  'without = CommandFront.daemon? ? nil :' 'without = true ? nil :' \
+  -- asks_handover "and is kept back without one" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "standard input is read before a line is handed over" "$COMMAND/execute.iyi" \

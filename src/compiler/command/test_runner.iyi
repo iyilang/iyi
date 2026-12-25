@@ -458,20 +458,21 @@ pub class TestRunner
     answer
   end
 
-  def self.memory_fault : String
-    "the program died of a memory fault. Outside a module marked `@[Unsafe]`, an iyi program cannot reach memory it does not own: this program marks none of its own; on a target without iyi's runtime it can also be the stack running out. If neither, it is a bug in #{CommandDriver.program_name}'s own runtime or std, and ours to fix: https://github.com/iyilang/iyi/issues"
+  def self.memory_fault(unsafe_modules : String) : String
+    where = unsafe_modules.empty? ? "this program marks none of its own" : "this program's own are #{unsafe_modules}, and that is the place to look"
+    "the program died of a memory fault. Outside a module marked `@[Unsafe]`, an iyi program cannot reach memory it does not own: #{where}; on a target without iyi's runtime it can also be the stack running out. If neither, it is a bug in #{CommandDriver.program_name}'s own runtime or std, and ours to fix: https://github.com/iyilang/iyi/issues"
   end
 
   # command.cr:633-653 and status.cr:100-130, 186-235, 427-437: the sentence for an ending that was not a normal
-  # exit, or nil for one that was.
-  def self.death_sentence(status : ProcessStatus) : String?
+  # exit, or nil for one that was. *unsafe_modules* are the program's own, where they are known.
+  def self.death_sentence(status : ProcessStatus, unsafe_modules : String = "") : String?
     {% if flag?(:win32) %}
       # The exit code is the NTSTATUS's 32 bits read as an Int32, so every error status (0x8..., 0xC...) is
       # negative and a checked `to_u32` would panic on it; its low 32 bits are the hosted `system_exit_status`.
       code = status.exit_code.to_i64 & 0xFFFFFFFF_i64
       case code
       when 0xC0000005_i64, 0xC00000FD_i64, 0x80000002_i64
-        memory_fault
+        memory_fault(unsafe_modules)
       when 0x40000015_i64
         "Process terminated abnormally"
       when 0xC000013A_i64
@@ -489,9 +490,9 @@ pub class TestRunner
       number = status.signal
       return nil if number == 0
       {% if flag?(:darwin) %}
-        return memory_fault if number == 11 || number == 10
+        return memory_fault(unsafe_modules) if number == 11 || number == 10
       {% else %}
-        return memory_fault if number == 11 || number == 7
+        return memory_fault(unsafe_modules) if number == 11 || number == 7
       {% end %}
       name = signal_name(number)
       reason = case name

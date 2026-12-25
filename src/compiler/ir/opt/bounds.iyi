@@ -12,7 +12,7 @@ import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
 import compiler/ir/opt/effects::{pure?, opaque?, function_returns_twice?}
 import compiler/ir/opt/fold::{int_value}
-import compiler/ir/opt/prove::{inverse}
+import compiler/ir/opt/prove::{inverse, run_prove}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/mem2reg::{run_mem2reg}
 
@@ -73,45 +73,69 @@ class Sum
     size <= 65536_i64 && (size & (size - 1_i64)) == 0_i64 # a power of two, or none
   end
 
+  def narrow? : Bool
+    @plus.all? { |v| narrow_value?(v) } && @minus.all? { |v| narrow_value?(v) }
+  end
+
   # Whether what this asks can be reckoned in 64 bits: a value of so many is compared as it is or not at all.
   def reckoned? : Bool
-    return true if @plus.all? { |v| narrow?(v) } && @minus.all? { |v| narrow?(v) }
+    return true if narrow?
     return @plus.size <= 1 && @minus.size <= 1 && (@fixed == 0_i64 || @plus.size + @minus.size == 1) if @way == 0_i64
     return false unless @fixed == 0_i64 && @plus.size + @minus.size == 1 # bounds-wide
     @way == 1_i64 && @plus.empty? || @way == -1_i64 && @minus.empty?
   end
 
-  # The least and the most what does not change of it can be: values of 32 bits and less are all it counts.
-  def least : Int64
-    low = @fixed
-    @plus.each { |v| low = low + value_least(v) }
-    @minus.each { |v| low = low - value_most(v) }
-    low
+  # Whether what does not change of it is below zero whatever the values are, and whether it never is.
+  def always_below? : Bool
+    return false unless narrow? # bounds-wide-unknown
+    high = @fixed
+    @plus.each { |v| high = high + narrow_most(v) }
+    @minus.each { |v| high = high - narrow_least(v) }
+    high < 0_i64
   end
 
-  def most : Int64
-    high = @fixed
-    @plus.each { |v| high = high + value_most(v) }
-    @minus.each { |v| high = high - value_least(v) }
-    high
+  def never_below? : Bool
+    return false unless narrow?
+    low = @fixed
+    @plus.each { |v| low = low + narrow_least(v) }
+    @minus.each { |v| low = low - narrow_most(v) }
+    low >= 0_i64
   end
 end
 
 # Whether a value outside the loop is one of 32 bits, widened or not.
-def narrow?(v : Value) : Bool
+def narrow_value?(v : Value) : Bool
   return true if v.type.bits <= 32
   v.is_a?(Inst) && v.as(Inst).op == Op::ZExt && v.as(Inst).args[0].type.bits <= 32
 end
 
-# A wide value counts as more than any sum of narrow ones.
-def value_least(v : Value) : Int64
-  return -1152921504606846976_i64 unless narrow?(v)
+def narrow_least(v : Value) : Int64
   v.type.bits > 32 ? 0_i64 : -(1_i64 << (v.type.bits - 1))
 end
 
-def value_most(v : Value) : Int64
-  return 1152921504606846976_i64 unless narrow?(v)
+def narrow_most(v : Value) : Int64
   v.type.bits > 32 ? 4294967295_i64 : (1_i64 << (v.type.bits - 1)) - 1_i64
+end
+
+# The numbers from `low` to `high`.
+struct Span
+  getter low : Int64
+  getter high : Int64
+
+  def initialize(@low : Int64, @high : Int64)
+  end
+
+  def self.of_bits(bits : Int32) : Span
+    Span.new(-(1_i64 << (bits - 1)), (1_i64 << (bits - 1)) - 1_i64)
+  end
+
+  def within?(other : Span) : Bool
+    @low >= other.low && @high <= other.high
+  end
+
+  def with(other : Span) : Span
+    Span.new(@low < other.low ? @low : other.low, @high > other.high ? @high : other.high)
+  end
 end
 
 # The most the copy of a loop may be, in instructions, and the most loops of one function that are copied.
@@ -119,6 +143,15 @@ LOOP_MOST  = 160
 LOOPS_MOST =  32
 SUMS_DEEP  =  12
 NEEDS_MOST =  24
+
+# How far a value is from what a phi of the loop's head is on the same turn, from the least to the most.
+class Drift
+  getter phi : Inst
+  getter span : Span
+
+  def initialize(@phi : Inst, @span : Span)
+  end
+end
 
 # One innermost loop, and what is known of it when every check of it holds.
 class CountedLoop
@@ -134,6 +167,8 @@ class CountedLoop
   getter ways : Hash(Inst, Int32)
   getter truths : Hash(Value, Int64)
   getter sums : Hash(Value, Sum?)
+  # The pairs whose sum is what it says.
+  getter exact : Hash(Value, Bool)
 
   def initialize(@cfg : Cfg, @places : ValueInts, @header : Int32, @entry : Int32, @latch : Int32, @blocks : Array(Int32), @inside : Array(Bool))
     @counter = nil
@@ -144,6 +179,8 @@ class CountedLoop
     @sums = Hash(Value, Sum?).new
     # The values found, in their order: what stands on a need that is taken back is found anew.
     @found = [] of Value
+    @exact = Hash(Value, Bool).new
+    @drifts = Hash(Value, Drift?).new
     @live = Hash(Int32, Bool).new
     @arrivals = Hash({Int32, Int32}, Bool).new
   end
@@ -185,7 +222,7 @@ class CountedLoop
     counted = Sum.new(1_i64, 0_i64, [] of Value, [] of Value)
     @sums[phi] = counted
     return true if following(phi).as(Inst).op != Op::ExtractValue && (following(phi).as(Inst).aux_int & 2_i64) != 0_i64
-    !fitting(counted, phi.type.bits).nil? # bounds-counter-wraps
+    !fitting(counted.with(Sum.number(@step), 1_i64), phi.type.bits).nil? # bounds-counter-wraps
   end
 
   # How much a phi of the header grows each turn, by a sum of itself and a number.
@@ -224,8 +261,9 @@ class CountedLoop
     end
     while @found.size > found
       value = @found.pop
-      @sums.delete(value)
+      @sums.delete(value) # bounds-take-back
       @truths.delete(value)
+      @exact.delete(value)
     end
   end
 
@@ -240,7 +278,7 @@ class CountedLoop
     needs = @needs.size
     found = @found.size
     made = outside_value?(v) ? outside_sum(v) : inside_sum(v.as(Inst), depth)
-    take_back(needs, found) if made.nil? # bounds-take-back
+    take_back(needs, found) if made.nil?
     @sums[v] = made
     @found << v
     made
@@ -365,7 +403,7 @@ class CountedLoop
       return false unless asked.reckoned?
     else
       begun = on_first_turn(asked)
-      return false if begun.nil? || !begun.reckoned? || begun.least >= 0_i64
+      return false if begun.nil? || !begun.reckoned? || begun.never_below?
     end
     @needs << asked
     true
@@ -405,7 +443,16 @@ class CountedLoop
         needs = @needs.size
         marked = @found.size
         found = 0 unless fitting(pair_sum(pair, depth), pair[0].args[0].type.bits).nil?
-        take_back(needs, marked) if found < 0
+        if found < 0
+          take_back(needs, marked)
+          found = 0 if gathers?(pair)
+        end
+        if found == 0
+          @exact[pair[0]] = true
+          @found << pair[0]
+        else
+          take_back(needs, marked)
+        end
       end
     elsif inst.op == Op::ICmp
       a = inst.args[0]
@@ -424,15 +471,173 @@ class CountedLoop
     found
   end
 
-  # Asks that 0 <= a < b, which a compare without signs answers too, whatever b is.
+  # Asks that 0 <= a < b, which a compare without signs answers too, whatever b is. A value that is no sum but is never more than some
+  # number, a masked one or a byte, is below b when that number is.
   def within?(a : Value, b : Value) : Bool
     needs = @needs.size
     found = @found.size
-    x = sum_of(a)
     y = sum_of(b)
-    return true if !x.nil? && !y.nil? && x.way != 0_i64 && need(x, -1_i64, -1_i64) && need_below(x, y, false) # bounds-not-below
+    unless y.nil?
+      x = sum_of(a)
+      return true if !x.nil? && need(x, -1_i64, -1_i64) && need_below(x, y, false) # bounds-not-below
+      if x.nil? && y.way == 0_i64
+        span = span_of(a)
+        return true if span && span.low >= 0_i64 && span.high <= 65535_i64 && need_below(Sum.number(span.high), y, false) # bounds-span
+      end
+    end
     take_back(needs, found)
     false
+  end
+
+  # What numbers a value of the loop can be, by what makes it. nil when it can be any of 64 bits.
+  def span_of(v : Value, depth : Int32 = 0) : Span?
+    return nil unless v.type.int? && v.type.bits <= 64
+    if number = int_value(v)
+      return Span.new(number, number)
+    end
+    bits = v.type.bits
+    any = bits <= 32 ? Span.of_bits(bits) : nil
+    return any if depth > 6 || !v.is_a?(Inst) || bits == 1
+    inst = v.as(Inst)
+    case inst.op
+    when Op::ZExt
+      from = inst.args[0].type.bits
+      return Span.new(0_i64, 1_i64) if from == 1
+      made = span_of(inst.args[0], depth + 1)
+      return made if made && made.low >= 0_i64 # bounds-span-zext
+      from <= 32 ? Span.new(0_i64, (1_i64 << from) - 1_i64) : any
+    when Op::SExt
+      return Span.new(-1_i64, 0_i64) if inst.args[0].type.bits == 1
+      span_of(inst.args[0], depth + 1)
+    when Op::Trunc
+      made = span_of(inst.args[0], depth + 1)
+      made && any && made.within?(any) ? made : any # bounds-span-trunc
+    when Op::And
+      made = any
+      inst.args.each do |arg|
+        side = span_of(arg, depth + 1)
+        made = Span.new(0_i64, made && made.low >= 0_i64 && made.high < side.high ? made.high : side.high) if side && side.low >= 0_i64 # bounds-span-and
+      end
+      made
+    when Op::LShr
+      by = int_value(inst.args[1])
+      return any if by.nil? || by < 1_i64 || by >= bits
+      made = span_of(inst.args[0], depth + 1)
+      return Span.new(made.low >> by.to_i32, made.high >> by.to_i32) if made && made.low >= 0_i64 # bounds-span-shift
+      Span.new(0_i64, (1_i64 << (bits - by.to_i32 > 62 ? 62 : bits - by.to_i32)) - 1_i64 + (bits - by.to_i32 > 62 ? 4611686018427387904_i64 : 0_i64))
+    when Op::URem
+      by = int_value(inst.args[1])
+      by.nil? || by <= 0_i64 ? any : Span.new(0_i64, by - 1_i64)
+    when Op::SRem
+      by = int_value(inst.args[1])
+      return any if by.nil? || by <= 0_i64
+      made = span_of(inst.args[0], depth + 1)
+      Span.new(made && made.low >= 0_i64 ? 0_i64 : 1_i64 - by, by - 1_i64) # bounds-span-remainder
+    when Op::Select
+      a = span_of(inst.args[1], depth + 1)
+      b = span_of(inst.args[2], depth + 1)
+      a && b ? a.with(b) : any
+    else
+      any
+    end
+  end
+
+  # Whether the sum of a pair is what the loop gathers over its turns, a little on each, and so little on all of them that it does not
+  # wrap: asks it of what the sum begins with.
+  def gathers?(pair : {Inst, Op}) : Bool
+    return false if pair[1] == Op::Mul || pair[0].args[0].type.bits < 32
+    return false unless @counter.as(Inst).type.bits == 32
+    here = drift_step(pair[0].args[0], pair[0].args[1], pair[1], 0)
+    return false if here.nil?
+    phi = here.phi
+    turn = drift_of(following(phi), 0)
+    return false if turn.nil? || turn.phi != phi # bounds-gathers-itself
+    each = here.span.with(turn.span).with(Span.new(0_i64, 0_i64))
+    begun = sum_of(first(phi), 1)
+    return false if begun.nil?
+    if phi.type.bits == 64
+      # Fewer than 2^32 turns of less than 2^30 each, or of 2^31 when the counter does not begin below zero.
+      from = int_value(first(@counter.as(Inst)))
+      least = !from.nil? && from >= 0_i64 && @step > 0_i64 ? 2147483648_i64 : 1073741824_i64 # bounds-gathers-turns
+      return false unless each.low >= 0_i64 - least && each.high <= least
+      return true if begun.plus.empty? && begun.minus.empty?
+      return false unless begun.plus.size == 1 && begun.minus.empty? && begun.fixed == 0_i64
+      start = begun.plus[0]
+      return true if narrow_value?(start)
+      half = 4611686018427387904_i64 # bounds-gathers-start
+      @needs << Sum.new(0_i64, 0_i64 - half, [start], [] of Value)
+      @needs << Sum.new(0_i64, 0_i64 - half, [] of Value, [start])
+      return @needs.size < NEEDS_MOST
+    end
+    # begun + (turns so far + 1) * the most of a turn stays a number of 32 bits, and with the least of one.
+    return false unless @step == 1_i64 || @step == -1_i64
+    counted = sum_of(first(@counter.as(Inst)), 1)
+    return false if counted.nil?
+    turns = Sum.new(@step, 1_i64, [] of Value, [] of Value).with(counted, 0_i64 - @step)
+    return false if turns.nil?
+    {each.high, 0_i64 - each.low}.each_with_index do |size, side|
+      next if size == 0_i64
+      return false if size > 65536_i64
+      by = 1_i64
+      while by < size
+        by = by * 2_i64
+      end
+      grown = turns.times(by)
+      grown = grown.with(begun, side == 0 ? 1_i64 : -1_i64) if grown
+      return false if grown.nil? || !need(grown, 1_i64, side == 0 ? -2147483648_i64 : -2147483649_i64) # bounds-gathers-room
+    end
+    true
+  end
+
+  # How far a value is from what a phi of the header is on the same turn, when it is made of it by sums. None of them wraps when the
+  # last asks what gathers? does: each stays as near.
+  def drift_of(v : Value, depth : Int32) : Drift?
+    return nil if depth > SUMS_DEEP || !v.is_a?(Inst) || outside_value?(v)
+    return @drifts[v] if @drifts.has_key?(v)
+    inst = v.as(Inst)
+    made = nil.as(Drift?)
+    case inst.op
+    when Op::Phi
+      if @places[inst] == @header
+        made = Drift.new(inst, Span.new(0_i64, 0_i64))
+      else
+        made = drift_join(inst.args, depth)
+      end
+    when Op::Select
+      made = drift_join([inst.args[1], inst.args[2]] of Value, depth)
+    when Op::Add, Op::Sub
+      made = drift_step(inst.args[0], inst.args[1], inst.op, depth)
+    when Op::ExtractValue
+      if inst.aux_int == 0_i64 && (pair = overflow_pair(inst.args[0])) && pair[1] != Op::Mul
+        made = drift_step(pair[0].args[0], pair[0].args[1], pair[1], depth)
+      end
+    else
+    end
+    @drifts[v] = made
+    made
+  end
+
+  def drift_join(values : Array(Value), depth : Int32) : Drift?
+    made = nil.as(Drift?)
+    values.each do |v|
+      one = drift_of(v, depth + 1)
+      return nil if one.nil? || (made && made.phi != one.phi)
+      made = made ? Drift.new(one.phi, made.span.with(one.span)) : one
+    end
+    made
+  end
+
+  def drift_step(a : Value, b : Value, op : Op, depth : Int32) : Drift?
+    from = drift_of(a, depth + 1)
+    by = from ? span_of(b) : nil
+    if by.nil? && op == Op::Add
+      from = drift_of(b, depth + 1)
+      by = from ? span_of(a) : nil
+    end
+    return nil if from.nil? || by.nil? || by.low < -4294967296_i64 || by.high > 4294967296_i64
+    by = Span.new(0_i64 - by.high, 0_i64 - by.low) if op == Op::Sub # bounds-drift-sub
+    # Every sum on the way counts, not the last alone.
+    Drift.new(from.phi, from.span.with(Span.new(from.span.low + by.low, from.span.high + by.high))) # bounds-drift-way
   end
 
   # Asks that a compare is true.
@@ -491,6 +696,13 @@ class CountedLoop
     @live.has_key?(@latch) ? gone : 0
   end
 
+  # How many instructions the copy is.
+  def size : Int32
+    count = 0
+    @blocks.each { |b| count = count + @cfg.block(b).insts.size if live?(b) }
+    count
+  end
+
   def arrive(from : Int32, to : Int32) : Nil
     return unless @inside[to]
     @arrivals[{from, to}] = true
@@ -506,7 +718,7 @@ class CountedLoop
     stays = @inside[ends[0]] ? 0 : 1 if b == @header && @inside[ends[0]] != @inside[ends[1]]
     known = settled_truth(term.args[0])
     if known >= 0
-      way = known == 1 ? 0 : 1
+      way = known == 1 ? 0 : 1 # bounds-way
       return stays == 1 - way || !@inside[ends[way]] ? -1 : way
     end
     return -1 if stays < 0
@@ -603,16 +815,14 @@ class Bounds
     return nil if inside.nil?
     blocks = @cfg.rpo.select { |b| inside[b] }
     checks = 0
-    size = 0
     blocks.each do |b|
       block = @cfg.block(b)
-      size = size + block.insts.size
       return nil unless copyable?(block)
       # A call on every turn costs more than all the checks beside it.
       return nil if @dom.dominates?(b, latch) && block.insts.any? { |inst| inst.op == Op::Call }
       checks = checks + 1 if block.terminator.op == Op::CondBr
     end
-    return nil if checks < 2 || size > LOOP_MOST
+    return nil if checks < 2
     best = nil.as(CountedLoop?)
     most = 1
     @cfg.block(header).insts.each do |phi|
@@ -620,7 +830,7 @@ class Bounds
       tried = CountedLoop.new(@cfg, @places, header, entry, latch, blocks, inside)
       next unless tried.count_by?(phi)
       gone = tried.settle
-      next unless gone > most && tried.needs.any? { |asked| tried.rising?(asked) }
+      next unless gone > most && tried.needs.any? { |asked| tried.rising?(asked) } && tried.size <= LOOP_MOST
       most = gone
       best = tried
     end
@@ -629,7 +839,7 @@ class Bounds
 
   def copyable?(block : Block) : Bool
     term = block.terminator
-    return false unless term.op == Op::Br || (term.op == Op::CondBr && term.targets[0] != term.targets[1])
+    return false unless term.op == Op::Br || term.op == Op::Switch || (term.op == Op::CondBr && term.targets[0] != term.targets[1])
     return false if term.loop_mark != 0 || block.loop_id != 0
     block.insts.none? do |inst|
       inst.op == Op::Alloca || inst.op == Op::ThreadLocalAddr || inst.op == Op::ThreadPointer || (inst.op == Op::Phi && inst.targets.size != block.preds.size)
@@ -644,11 +854,15 @@ class Bounds
         limits = with_limit(limits, asked)
       else
         begun = loop.on_first_turn(asked).as(Sum)
-        begins << begun unless begun.most < 0_i64 || begins.any? { |other| stricter?(other, begun) } # bounds-first-turn
+        begins << begun unless begun.always_below? || begins.any? { |other| stricter?(other, begun) } # bounds-first-turn
       end
     end
+    place = place_of(loop, limits, begins)
+    # Two instructions go with each check a turn, and as many or one more reckon each limit where the loop is entered.
+    reckoned = place == loop.entry ? 2 * limits.size + 3 * begins.size : 0
+    return false if turns_of(loop) * 2 * (loop.ways.size - 1) <= reckoned + 4 # bounds-worth
     return false unless read_outside(loop)
-    LoopCopy.new(@mod, @fn, @cfg, @places, @builder, loop, @slots).write(limits, begins, place_of(loop, limits, begins))
+    LoopCopy.new(@mod, @fn, @cfg, @places, @builder, loop, @slots).write(limits, begins, place)
     unless @slots.empty?
       @fn.relink
       run_mem2reg(@mod, @fn)
@@ -656,11 +870,36 @@ class Bounds
     true
   end
 
+  # How many turns a loop is taken to run: what its numbers say, sixteen when they say nothing, and few when it has a way out of its own,
+  # as a search has.
+  def turns_of(loop : CountedLoop) : Int32
+    turns = 16_i64
+    test = @cfg.block(loop.header).terminator.args[0]?
+    if test.is_a?(Inst) && test.as(Inst).op == Op::ICmp && test.as(Inst).args[0] == loop.counter && (bound = int_value(test.as(Inst).args[1]))
+      from = int_value(loop.first(loop.counter.as(Inst)))
+      size = loop.step < 0_i64 ? 0_i64 - loop.step : loop.step
+      if bound > -1048576_i64 && bound < 1048576_i64 && (from.nil? || (from > -1048576_i64 && from < 1048576_i64))
+        away = from.nil? ? bound // 2_i64 : bound - from
+        away = 0_i64 - away if away < 0_i64
+        turns = away // size if away // size < turns
+      end
+    end
+    turns = 3_i64 if turns > 3_i64 && leaves_early?(loop)
+    turns.to_i32
+  end
+
+  def leaves_early?(loop : CountedLoop) : Bool
+    loop.blocks.any? do |b|
+      next false if b == loop.header || !loop.live?(b) || loop.ways.has_key?(@cfg.block(b).terminator)
+      @cfg.succs(b).to_a.any? { |to| !loop.inside?(to) && !loop.raises?(to) }
+    end
+  end
+
   # Whether the loop stops for `other` no later than for `asked`.
   def stricter?(other : Sum, asked : Sum) : Bool
     return false unless other.way == asked.way
     apart = asked.with(other, -1_i64)
-    !apart.nil? && apart.most <= 0_i64
+    !apart.nil? && Sum.new(0_i64, apart.fixed - 1_i64, apart.plus, apart.minus).always_below?
   end
 
   def with_limit(limits : Array(Sum), asked : Sum) : Array(Sum)
@@ -737,7 +976,7 @@ class LoopCopy
     @rest = @fn.append_basic_block("bounds.rest")
     @ahead = @cfg.block(@loop.entry)
     @wide = Hash(Value, Value).new
-    @counter = nil.as(Inst?)
+    @counter = nil.as(Value?)
   end
 
   def put(block : Block, op : Op, type : IrType, args : Array(Value), number : Int64 = 0_i64) : Inst
@@ -841,49 +1080,31 @@ class LoopCopy
     @wide.clear
     @loop.blocks.each { |b| @blocks[b] = @fn.append_basic_block("bounds.turn") if @loop.live?(b) }
     first = @blocks[@loop.header]
-    counter = @loop.counter.as(Inst)
     phis = [] of {Inst, Inst}
     header.insts.each do |phi|
       break unless phi.op == Op::Phi
-      type = phi == counter ? @mod.types.int64 : phi.type
-      made = put(@head, Op::Phi, type, [] of Value)
-      begun = @loop.first(phi)
-      if phi == counter && phi.type.bits < 64
-        begun = int_value(begun).nil? ? widen_in(entry, begun) : number(int_value(begun).as(Int64))
-      end
-      made.add_incoming(begun, entry)
+      made = put(@head, Op::Phi, phi.type, [] of Value)
+      made.add_incoming(@loop.first(phi), entry)
       phis << {phi, made}
       @values[phi] = made
-      @counter = made if phi == counter
     end
-    wide = @counter.as(Inst)
+    counter = @values[@loop.counter.as(Inst)]
+    wide = counter.type.bits < 64 ? put(@head, Op::SExt, @mod.types.int64, [counter] of Value) : counter
+    @counter = wide
     goes = put(@head, Op::ICmp, @mod.types.int1, [wide, limit] of Value, (@loop.step > 0_i64 ? IntPredicate::SLT : IntPredicate::SGT).value.to_i64) # bounds-limit
     @head.insts << new_inst(Op::CondBr, void, [goes] of Value, 0_i64, nil, [first, @rest])
     # What is left of the loop, from the turn the copy stopped at.
     leave_copy(header, phis, void)
-    @values[counter] = put(first, Op::Trunc, counter.type, [wide] of Value) if counter.type.bits < 64
     phis.each { |pair| keep(first, pair[0]) }
     @loop.blocks.each { |b| copy_block(b) if @loop.live?(b) }
     latch = @blocks[@loop.latch]
     phis.each do |pair|
-      if pair[0] == counter && counter.type.bits < 64
-        grown = new_inst(Op::Add, @mod.types.int64, [wide, number(@loop.step)] of Value, 2_i64)
-        latch.insts.insert(latch.insts.size - 1, grown)
-        pair[1].add_incoming(grown, latch)
-      else
-        pair[1].add_incoming(value(@loop.following(pair[0])), latch)
-      end
+      pair[1].add_incoming(value(@loop.following(pair[0])), latch)
     end
     entry.insts.pop
     entry.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [@head])
     @loop.blocks.each { |b| store_behind(@cfg.block(b)) }
     @fn.relink
-  end
-
-  def widen_in(block : Block, v : Value) : Value
-    made = new_inst(Op::SExt, @mod.types.int64, [v] of Value)
-    block.insts.insert(block.insts.size - 1, made)
-    made
   end
 
   # Writes the copy of a value into its slot, when it is read behind the loop.
@@ -914,10 +1135,8 @@ class LoopCopy
   # Behind the copy the loop's test is asked, as the loop does, and most often says that no turn is left. When the loop's head does
   # more than that, or its test was no part of the needs, the loop is entered as it is.
   def leave_copy(header : Block, phis : Array({Inst, Inst}), void : IrType) : Nil
-    counter = @loop.counter.as(Inst)
     here = Hash(Value, Value).new
     phis.each { |pair| here[pair[0]] = pair[1] }
-    here[counter] = put(@rest, Op::Trunc, counter.type, [@counter.as(Inst)] of Value) if counter.type.bits < 64
     inner = @values
     @values = here
     phis.each { |pair| keep(@rest, pair[0]) }
@@ -944,7 +1163,6 @@ class LoopCopy
       pair[0].args[at] = value(pair[0]) # bounds-goes-on
     end
     @values = inner
-    phis.each { |pair| @values[pair[0]] = pair[1] unless pair[0] == counter }
   end
 
   # The phis of a block a way out leads to take from `from` what they take from `like`, as it is there.
@@ -979,6 +1197,7 @@ class LoopCopy
     waiting.each { |phi| keep(into, phi) }
     stays = @loop.ways[term]?
     targets = stays ? [term.targets[stays]] : term.targets
+    joined = [] of Block
     aims = targets.map do |target|
       at = @cfg.index(target)
       if at == @loop.header
@@ -986,11 +1205,12 @@ class LoopCopy
       elsif @loop.inside?(at)
         @blocks[at]
       else
-        join(target, from, into)
+        join(target, from, into) unless joined.includes?(target) # bounds-joins-once
+        joined << target
         target
       end
     end
-    into.insts << new_inst(stays ? Op::Br : term.op, term.type, stays ? [] of Value : term.args.map { |arg| value(arg) }, 0_i64, nil, aims)
+    into.insts << Inst.new(stays ? Op::Br : term.op, term.type, stays ? nil : term.args.map { |arg| value(arg) }, 0_i64, nil, aims, stays ? nil : term.stored_cases, "")
   end
 
   # What stands in the copy for an instruction: the instruction with the copy's values, or something that says more, now that the needs
@@ -1013,8 +1233,8 @@ class LoopCopy
         return from_counter(known, into)
       end
     when Op::ExtractValue
-      if known && inst.aux_int == 0_i64 && (pair = @loop.overflow_pair(inst.args[0]))
-        made = Inst.new(pair[1], inst.type, pair[0].args.map { |arg| value(arg) }, 2_i64, nil, nil, nil, "") # bounds-no-wrap
+      if inst.aux_int == 0_i64 && (pair = @loop.overflow_pair(inst.args[0])) && (known || @loop.exact.has_key?(pair[0]))
+        made = Inst.new(pair[1], inst.type, pair[0].args.map { |arg| value(arg) }, 2_i64, nil, nil, nil, "")
         into.insts << made
         return made
       end
@@ -1027,9 +1247,9 @@ class LoopCopy
 
   # An index of 64 bits, made of the counter.
   def from_counter(sum : Sum, into : Block) : Value
-    wide = @counter.as(Inst)
+    wide = @counter.as(Value)
     fixed = Sum.new(0_i64, sum.fixed, sum.plus, sum.minus)
-    return put(into, Op::Sub, wide.type, [reckon(fixed), wide] of Value, 2_i64) if sum.way < 0_i64
+    return put(into, Op::Sub, wide.type, [reckon(fixed), wide] of Value, 2_i64) if sum.way < 0_i64 # bounds-index-from
     return wide if sum.fixed == 0_i64 && sum.plus.empty? && sum.minus.empty?
     put(into, Op::Add, wide.type, [wide, reckon(fixed)] of Value, 2_i64)
   end
@@ -1045,5 +1265,9 @@ pub def run_bounds(mod : Module, fn : Function) : Bool
   while count < LOOPS_MOST && Bounds.new(mod, fn, done).run
     count = count + 1
   end
-  count > 0
+  return false if count == 0
+  # A sum that does not wrap is a range, and what is made of it needs no sign.
+  KeptTables.forget
+  run_prove(mod, fn)
+  true
 end

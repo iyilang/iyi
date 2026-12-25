@@ -55,6 +55,11 @@ class LoopFunction(rule.RuleFunction):
     def index(self, loop):
         """An index of 32 bits: the counter, and what a program makes of one."""
         rng, i = self.rng, loop["i"]
+        if rng.random() < .12 and not loop.get("within"):  # what an element says, or a part of a number, kept below some number
+            loop["within"] = True
+            v = self.read(loop, rng.choice(["i8", "i32"]))[0] if rng.random() < .6 else self.make(f"trunc i32 {self.make(f'mul i32 {i}, 7')} to i8")
+            loop["within"] = False
+            return self.little(v)
         roll = rng.random()
         if roll < .45:
             return i
@@ -70,6 +75,22 @@ class LoopFunction(rule.RuleFunction):
         if roll < .96 and loop["other"]:
             return loop["other"]
         return self.total("add", loop["back"], i, loop["made"]) if roll < .99 else self.make(f"and i32 {i}, 7")
+
+    def little(self, v):
+        """A number of 32 bits that is one of a few, by what makes it, of one of 8 or 32."""
+        rng = self.rng
+        narrow = any(line.startswith(f"  {v} = ") and (" i8" in line.split("=", 1)[1][:12] or line.endswith("to i8")) for line in self.lines)
+        wide = self.make(f"{rng.choice(['zext', 'zext', 'sext'])} i8 {v} to i32") if narrow else v
+        roll = rng.random()
+        if roll < .2 and narrow:
+            return wide
+        if roll < .6:
+            return self.make(f"and i32 {wide}, {rng.choice([3, 7, 15, 31, 12])}")
+        if roll < .75:
+            return self.make(f"lshr i32 {wide}, {rng.choice([27, 28, 30, 4])}")
+        if roll < .9:
+            return self.make(f"{rng.choice(['urem', 'srem'])} i32 {wide}, {rng.choice([5, 8, 21])}")
+        return self.make(f"select i1 {self.make(f'icmp slt i32 {wide}, 9')}, i32 {self.make(f'and i32 {wide}, 7')}, i32 {rng.randrange(12)}")
 
     def element(self, loop, kind=None):
         """The address of an element behind its check, and the element's type."""
@@ -172,6 +193,7 @@ class LoopFunction(rule.RuleFunction):
         loop = {"kinds": kinds, "sizes": {measure: size}, "small": small, "near": near, "real": self.variable("double"), "back": back, "tame": not far, "other": None}
         exact = rng.random() < .75 and not far  # said not to wrap: it cannot, behind the test
         asked = rng.random() < .8 or far and (order in ("sle", "sge") or abs(step) > 1)  # a counter that wraps would go on for ever
+        begun = {kind: self.variable(kind) for kind in ("i8", "i16", "i32", "i64")}
         before = self.here()
         head, inner, latch, leave, last = [self.label() for _ in range(5)]
         self.bad = []
@@ -192,7 +214,7 @@ class LoopFunction(rule.RuleFunction):
             kind = rng.choice(["i32", "i64", "i64"] + [k for k in kinds if k not in ("float",)])
             s = self.fresh()
             sums.append([kind, s, f"%s{self.seed}.{self.names}", None])
-            start = rng.choice(["0", "0", str(rng.randint(-9, 9)), "9223372036854775000" if kind == "i64" else "0"]) if kind != "double" else rng.choice(["0.0", loop["real"]])
+            start = rng.choice(["0", "0", str(rng.randint(-9, 9)), rng.choice(["9223372036854775000", "4611686018427387904", "-9223372036854775800", "4611686018427387000"]) if kind == "i64" else rng.choice(["2147483600", "-2147483640", loop["small"], "120"]) if kind == "i32" else "100", begun[kind]]) if kind != "double" else rng.choice(["0.0", loop["real"]])
             self.emit(f"{s} = phi {kind} [ {start}, label %{before} ], [ {sums[-1][2]}, label %{latch} ]")
             behind.append((kind, s))
             if kind in ("i32", "i64"):
@@ -206,6 +228,9 @@ class LoopFunction(rule.RuleFunction):
             order, end = "slt", second[0]
             if step < 0:
                 order = "sgt"
+        if rng.random() < .08:  # the head writes besides
+            at = self.address(32)
+            self.emit(f"store i32 {self.make(f'add i32 {self.make(f'load i32, ptr {at}, align 1')}, 1')}, ptr {at}, align 1")
         self.head_test(order, i, end, inner, leave)
         self.start(inner)
         if depth == 0 and rng.random() < .15:
@@ -258,6 +283,8 @@ class LoopFunction(rule.RuleFunction):
         self.start(latch)
         if second:
             self.emit(f"{second[1]} = add i32 {second[0]}, {loop['by']}")
+        if len(sums) == 2 and sums[0][0] == sums[1][0] and rng.random() < .4:  # each goes on from the other
+            sums[0][3], sums[1][3] = sums[1][3], sums[0][3]
         for kind, _, s2, v in sums:
             self.emit(f"{s2} = {'fadd double' if kind == 'double' else f'add {kind}'} {v}, {'-0.0' if kind == 'double' else 0}")
         if exact:
@@ -304,6 +331,13 @@ class LoopFunction(rule.RuleFunction):
         if n != m:
             v = self.make(f"{rng.choice(['sext', 'sext', 'zext']) if m < n else 'trunc'} {kind} {v} to {to}")
         roll = rng.random()
+        if n >= 32 and rng.random() < .35:  # little on every turn: a count, a byte's sum
+            v = self.make(f"zext i1 {self.make(f'icmp {rng.choice(rule.ORDERS)} i{n} {v}, {rng.choice([0, 3, 9])}')} to i{n}") if rng.random() < .5 else self.make(f"and i{n} {v}, {rng.choice([1, 15, 255])}")
+            if rng.random() < .2:
+                v = self.make(f"sub i{n} {v}, {rng.choice([1, 9])}")
+            roll *= .5
+            if roll < .3 and rng.random() < .3:
+                s = self.checked_sum(n, "sadd", s, rng.choice(["1", "-1", "5"]), loop["made"])
         if roll < .3 and n >= 32:
             return self.checked_sum(n, rng.choice(["sadd", "sadd", "ssub"]), s, v, loop["made"])
         if roll < .8:
@@ -313,6 +347,53 @@ class LoopFunction(rule.RuleFunction):
     def keep_real(self, v):
         """No number is one bit pattern on one processor and another on the next."""
         self.keep("double", self.make(f"select i1 {self.make(f'fcmp ord double {v}, {v}')}, double {v}, double 7.0"))
+
+    def long(self):
+        """A walk by a counter of 64 bits, up or down, to a bound that may be any number of so many."""
+        rng, up = self.rng, self.rng.random() < .7
+        kind = rng.choice(["i32", "i64", "double", "i8"])
+        arrays = [f"@{kind}_{rng.randrange(MANY)}" for _ in range(rng.randint(1, 2))]
+        sizes = [self.make(f"sext i32 {self.make(f'load i32, ptr {self.field(array, 0)}, align 4')} to i64") for array in arrays]
+        wild = self.variable("i64")
+        some = self.make(f"and i64 {self.variable('i64')}, 31")
+        ends = ["9223372036854775807", wild, some, sizes[0], self.make(f"add i64 {sizes[0]}, 1")]
+        if up:
+            begin, end, step, order = rng.choice(["0", "0", some, "-2", "9223372036854775800"]), rng.choice(ends), rng.choice([1, 1, 2]), "slt"
+        else:
+            begin, end, step, order = rng.choice([some, sizes[0], self.make(f"sub i64 {sizes[0]}, 1"), "-9223372036854775800"]), rng.choice(["0", "0", "-9223372036854775808", wild]), -1, rng.choice(["sge", "sgt"])
+        before = self.here()
+        head, inner, latch, leave = [self.label() for _ in range(4)]
+        self.bad = []
+        i, i2 = self.fresh(), f"%n{self.seed}.{self.names}"
+        self.jump(head)
+        self.start(head)
+        self.emit(f"{i} = phi i64 [ {begin}, label %{before} ], [ {i2}, label %{latch} ]")
+        self.way(self.make(f"icmp {order} i64 {i}, {end}"), inner, leave)
+        self.start(inner)
+        v = "1" if kind != "double" else "1.0"
+        for array, size in zip(arrays, sizes):
+            at = i
+            if rng.random() < .5:
+                at = self.checked_sum(64, rng.choice(["sadd", "ssub"]), i, rng.choice(["1", "3"]), []) if rng.random() < .5 else self.make(f"add i64 {i}, {rng.choice(['1', '-1'])}")
+            fits = self.label()
+            self.way(self.make(f"icmp ult i64 {at}, {size}"), fits, self.stop([]))
+            self.start(fits)
+            place = self.make(f"getelementptr inbounds {kind}, ptr {self.make(f'load ptr, ptr {self.field(array, 2)}, align 8')}, i64 {at}")
+            old = self.make(f"load {kind}, ptr {place}, align {ELEMENTS[kind][1]}")
+            v = self.make(f"{'fadd' if kind == 'double' else 'add'} {kind} {old}, {v}")
+            if rng.random() < .7:
+                self.emit(f"store {kind} {v}, ptr {place}, align {ELEMENTS[kind][1]}")
+        self.jump(latch)
+        self.start(latch)
+        checked = self.make(f"intrinsic llvm.sadd.with.overflow.i64(i64 {i}, i64 {step})")
+        self.emit(f"{i2} = extractvalue {{ i64, i1 }} {checked}, 0")
+        self.way(self.expect(self.make(f"extractvalue {{ i64, i1 }} {checked}, 1")), self.stop([]), head)
+        bad, self.bad = self.bad, []
+        for name, _ in bad:
+            self.start(name)
+            self.raising(i)
+        self.start(leave)
+        self.keep("i64", i)
 
     def nested(self):
         """A loop in a loop of few turns: what is made ahead of the inner one may be made ahead of both."""
@@ -346,7 +427,7 @@ class LoopFunction(rule.RuleFunction):
             super().statement(depth)
             return
         self.budget -= 5
-        self.rng.choice([self.walk, self.walk, self.walk, self.nested])()
+        self.rng.choice([self.walk, self.walk, self.walk, self.nested, self.long])()
 
 
 def module(first, last):

@@ -638,12 +638,27 @@ class Prover
     end
   end
 
+  # A counter whose step is said not to wrap never comes back past where it starts, whatever ends its loop.
+  def one_way(phi : Inst, header : Int32) : Interval?
+    return nil unless phi.args.size == 2
+    back = @dom.dominates?(header, @cfg.index(phi.targets[0])) ? 0 : 1
+    start = phi.args[1 - back]
+    grown = phi.args[back]
+    return nil if !@cfg.reachable?(@cfg.index(phi.targets[1 - back])) || @cfg.rpo_number(@cfg.index(phi.targets[1 - back])) >= @cfg.rpo_number(header) || !@dom.dominates?(header, @cfg.index(phi.targets[back])) || indeterminate?(start)
+    return nil unless grown.is_a?(Inst) && grown.as(Inst).op == Op::Add && (grown.as(Inst).aux_int & 2_i64) != 0_i64 && grown.as(Inst).args[0] == phi # prove-one-way
+    by = int_value(grown.as(Inst).args[1])
+    entry = base(start)
+    return nil if by.nil? || by == 0_i64 || entry.lo > entry.hi
+    by > 0_i64 ? Interval.new(entry.lo, max_int(phi.type.bits)) : Interval.new(min_int(phi.type.bits), entry.hi) # prove-one-way-side
+  end
+
   def structural(inst : Inst, block : Int32) : Interval?
     return nil unless supported?(inst)
     lo = min_int(inst.type.bits)
     hi = max_int(inst.type.bits)
     if inst.op == Op::Phi
       value = induction(inst, block)
+      value = one_way(inst, block) unless value
       return value if value
       # A phi with an unvisited or retreating input cannot be bounded by the
       # inputs seen so far. Full ranges are the conservative alternative.
@@ -711,13 +726,17 @@ class Prover
       exact = arithmetic_range(inst.op, inst.args[0], inst.args[1])
       return nil unless exact
       return exact if exact.lo >= lo && exact.hi <= hi # mutation R5-wrap: the exact result must fit the type
+      # Said not to wrap, it is what of the exact range the type holds.
+      if (inst.aux_int & 2_i64) != 0_i64 && exact.lo <= hi && exact.hi >= lo # prove-said-not-to-wrap
+        return Interval.new(exact.lo < lo ? lo : exact.lo, exact.hi > hi ? hi : exact.hi)
+      end
     elsif inst.op == Op::ExtractValue && inst.aux_int == 0_i64 && inst.args[0].is_a?(Inst)
       return checked_value(inst, lo, hi)
     end
     nil
   end
 
-  # The exact range of a + b, a - b, or c * x, when no Int64 intermediate can wrap. Nil when an operand is unknown.
+  # The exact range of a + b, a - b, or a * b, when no Int64 intermediate can wrap. Nil when an operand is unknown.
   def arithmetic_range(op : Op, left : Value, right : Value) : Interval?
     return nil if indeterminate?(left) || indeterminate?(right)
     a = base(left)
@@ -729,6 +748,11 @@ class Prover
       if c.nil?
         c = int_value(left)
         x = b
+      end
+      if c.nil? && narrow?(a) && narrow?(b)
+        exact = nil.as(Interval?)
+        {a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi}.each { |corner| exact = hull(exact, Interval.new(corner, corner)) } # prove-corners
+        return exact
       end
       return nil if c.nil? || !narrow?(x) || c <= -2147483648_i64 || c >= 2147483648_i64
       p = x.lo * c

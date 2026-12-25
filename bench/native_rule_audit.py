@@ -6,7 +6,7 @@
 
 A rule is a line of src/compiler/ir/opt or src/compiler/native that ends in its name, `# words-one-word`. Its mutant is the one its
 gate holds (bench/native_*_exercise.sh) or, for a rule a gate has only good cases of, the one of MUTANTS below. `run` builds the
-sound tools, then a tool for each mutant, and gives it to native_opt_flow.py, native_code_flow.py's three kinds and the allocation
+sound tools, then a tool for each mutant, and gives it to native_opt_flow.py, native_code_flow.py's four kinds and the allocation
 walk, until one of them sees it. WORK/audit.tsv has a row for each rule: its name, its file and the check, or NOT SEEN; a rule that
 is in it is not run again. ALIKE names the rules whose mutant no check can see, and why.
 
@@ -28,7 +28,7 @@ NAME = re.compile(r"# ([a-z0-9]+(?:-[a-z0-9]+)+)\s*$")
 DEFAULT_TIER = "cfg-simplify,mem2reg,simplify,dce,cfg-simplify"
 # The checks in the order they are tried: the cheap ones and those that see most come first.
 GRAPHS = ("release", "thread", "ifconv", "cfg-simplify,simplify,cse,licm,prove")
-FUNCTIONS = [("rule", 40001, 40201, "release"), ("rule", 40201, 41201, "release"), ("rule", 41201, 44201, "release"),
+FUNCTIONS = [("loop", 40001, 40401, "release"), ("rule", 40001, 40201, "release"), ("rule", 40201, 41201, "release"), ("rule", 41201, 44201, "release"),
              ("heap", 140001, 140801, "release"), ("code", 140001, 140801, "release")]
 BACK_END = [("rule", 40001, 40201, "release"), ("rule", 40001, 40201, DEFAULT_TIER), ("rule", 40201, 41201, DEFAULT_TIER), ("rule", 40201, 41201, "")] + FUNCTIONS[1:]
 
@@ -78,10 +78,50 @@ MUTANTS = {
     "carry-read": (" || cond == 2 || cond == 3 || cond == 6 || cond == 7", ""),
     "copied-sum-other": (" && sum.uses[1].reg != d", ""),
     "jump-over-empty": ("t > b && next_block == t", "t > b"),
+    "bounds-wide": ("@fixed == 0_i64 && @plus.size + @minus.size == 1", "true"),
+    "bounds-wide-unknown": ("return false unless narrow?", "nil"),
+    "bounds-counter-wraps": ("!fitting(counted.with(Sum.number(@step), 1_i64), phi.type.bits).nil?", "true"),
+    "bounds-take-back": ("@sums.delete(value)", "nil"),
+    "bounds-outside-sum": ("(inst.aux_int & 2_i64) != 0_i64 && ", ""),
+    "bounds-zext": ("!need(made, -1_i64, -1_i64)", "false"),
+    "bounds-other-counter": ("fitting(made, 32)", "made"),
+    "bounds-fits": ("need(made, 1_i64, 0_i64 - most - 1_i64) && ", ""),
+    "bounds-rising": ("(asked.way > 0_i64) == (@step > 0_i64)", "true"),
+    "bounds-or-same": ("? -1_i64 :", "? -2_i64 :"),
+    "bounds-not-below": ("need(x, -1_i64, -1_i64) && ", ""),
+    "bounds-span": ("span.low >= 0_i64 && ", ""),
+    "bounds-span-zext": ("if made && made.low >= 0_i64", "if made"),
+    "bounds-span-trunc": ("made && any && made.within?(any) ? made : any", "made ? made : any"),
+    "bounds-span-and": ("if side && side.low >= 0_i64", "if side"),
+    "bounds-span-shift": ("if made && made.low >= 0_i64", "if made"),
+    "bounds-span-remainder": ("made && made.low >= 0_i64 ? 0_i64 : 1_i64 - by", "0_i64"),
+    "bounds-gathers-itself": (" || turn.phi != phi", ""),
+    "bounds-gathers-start": ("4611686018427387904_i64", "9223372036854775807_i64"),
+    "bounds-gathers-room": ("-2147483648_i64 : -2147483649_i64", "-2147483700_i64 : -2147483701_i64"),
+    "bounds-drift-sub": ("if op == Op::Sub", "if op == Op::Mul"),
+    "bounds-drift-way": ("from.span.with(Span.new(from.span.low + by.low, from.span.high + by.high))", "Span.new(from.span.low + by.low, from.span.high + by.high)"),
+    "bounds-not-met": ("== (@step > 0_i64)", "!= (@step > 0_i64)"),
+    "bounds-first-turn": ("begun.always_below? ||", "true ||"),
+    "bounds-limits": ("stricter?(other, asked)", "stricter?(asked, other)"),
+    "bounds-place": ("values.any? { |v| @places[v] >= 0 && !@dom.dominates?(@places[v], ahead) }", "false"),
+    "bounds-round-up": ("size - 1_i64 - asked.fixed", "size - asked.fixed"),
+    "bounds-nearest": ("[one, total]", "[total, one]"),
+    "bounds-none": ("number(up ?", "number(!up ?"),
+    "bounds-limit": ("IntPredicate::SLT : IntPredicate::SGT", "IntPredicate::SLE : IntPredicate::SGE"),
+    "bounds-rest-quiet": ("asked.all? { |inst| pure?(inst) || (inst.op == Op::Load && !opaque?(inst)) }", "true"),
+    "bounds-goes-on": ("value(pair[0])", "value(@loop.first(pair[0]))"),
+    "bounds-joins-once": (" unless joined.includes?(target)", ""),
+    "bounds-index-from": ("[reckon(fixed), wide]", "[wide, reckon(fixed)]"),
+    "bounds-way": ("known == 1 ? 0 : 1", "known == 1 ? 1 : 0"),
+    "prove-said-not-to-wrap": ("(inst.aux_int & 2_i64) != 0_i64", "true"),
+    "prove-one-way": ("(grown.as(Inst).aux_int & 2_i64) != 0_i64", "true"),
+    "prove-one-way-side": ("by > 0_i64 ?", "by < 0_i64 ?"),
+    "prove-corners": ("a.hi * b.lo", "a.lo * b.lo"),
     "evict-collector-constraint": ("return none if @crossing[v] && (fp ? @pointer[v] : @fn.vreg_rematerializable[v])", "nil"),
 }
 
 ALIKE = {
+    "bounds-gathers-turns": "no run of the check goes a thousand million turns",
     "memory-update-width": "the selector does no 64-bit value's work in 32 bits: the memory_update fixture alone",
     "word-run-routine": "a copy of eight words at most, outside memcpy, reads all of them before it writes one, as the run did",
     "choice-known": "cost: a choice of two values is right as a select too",

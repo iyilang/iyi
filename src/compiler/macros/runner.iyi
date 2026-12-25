@@ -450,7 +450,7 @@ pub class MacroRunner
     return if BuildInputs.current.nil?
     declared = ran.is_a?(MacroRunResult) && ran.success? ? ran.inputs : nil
     built = @built[file]?
-    sources = built ? File.read?("#{built.rchop(MacroRunCache.suffix)}.requires") : nil
+    sources = built ? File.read?("#{built.chomp(MacroRunCache.suffix)}.requires") : nil
     return BuildInputs.cannot unless declared && sources.is_a?(String)
     declared.each { |path| BuildInputs.observe(path) }
     BuildInputs.ran_program

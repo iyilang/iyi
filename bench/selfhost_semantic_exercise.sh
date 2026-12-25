@@ -1167,8 +1167,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The failure names the base type's metaclass, as hosted's virtual lookup reports it (scopemacro_virtual_metaclass_args_in_def:
 # "User.own"); the mutant looks for an instance method.
 prove_mutation "a virtual metaclass's uncovered call names the virtual instance type" "$SEM_MAIN" \
-  "      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)" \
-  "      refuse_uncovered(node, receiver, node.name, node.args)" \
+  $'\n      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)' \
+  $'\n      refuse_uncovered(node, receiver, node.name, node.args)' \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -1,0 +1,63 @@
+@[Unsafe("runs are copied inside blocks this module allocates")]
+module copy_runs
+
+import std/int
+
+# `Pointer#copy_from` of numbers: every length to 40, from every alignment to every other, and runs that lie one over the other by any
+# number of elements from either side. A run is copied element by element from its first, so a copy ahead of its source repeats it.
+
+struct Runs(T)
+  @wrong : Int32 = 0
+  @asked : Int32 = 0
+
+  getter wrong : Int32
+  getter asked : Int32
+
+  def one(block : Pointer(T), told : Pointer(T), room : Int32, from : Int32, to : Int32, count : Int32, &) : Nil
+    room.times do |i|
+      v = yield i
+      block[i] = v
+      told[i] = v
+    end
+    count.times { |i| told[to + i] = told[from + i] }
+    (block + to).copy_from(block + from, count)
+    @asked = @asked + 1
+    room.times { |i| @wrong = @wrong + 1 if block[i] != told[i] }
+  end
+
+  def all(&) : Nil
+    room = 100
+    block = Pointer(T).malloc(108)
+    told = Pointer(T).malloc(108)
+    8.times do |shift|
+      41.times do |count|
+        # Beside each other, at every pair of places in a word, and over each other from both sides.
+        8.times { |to| one(block, told, room, shift, 48 + to, count) { |i| yield i } }
+        8.times { |to| one(block, told, room, 48 + to, shift, count) { |i| yield i } }
+        [1, 2, 3, 7, 8, 9, 15, 16, 31, 32, 33].each do |by|
+          one(block, told, room, shift, shift + by, count) { |i| yield i }
+          one(block, told, room, shift + by, shift, count) { |i| yield i }
+        end
+        one(block, told, room, shift, shift, count) { |i| yield i }
+      end
+    end
+  end
+end
+
+a = Runs(UInt8).new
+a.all { |i| (i &* 7 &+ 3).unsafe_to_u8 }
+puts "u8 #{a.asked} #{a.wrong}"
+b = Runs(Int16).new
+b.all { |i| (i &* 777 &- 9000).unsafe_to_i16 }
+puts "i16 #{b.asked} #{b.wrong}"
+c = Runs(Int32).new
+c.all { |i| i &* 40503 &- 77777 }
+puts "i32 #{c.asked} #{c.wrong}"
+d = Runs(UInt64).new
+d.all { |i| i.to_u64 &* 0x9e3779b97f4a7c15_u64 }
+puts "u64 #{d.asked} #{d.wrong}"
+e = Runs(Float64).new
+e.all { |i| i * 1.5 }
+puts "f64 #{e.asked} #{e.wrong}"
+long = "0123456789abcdef" * 200000
+puts (long + "x" + long).bytesize, (long + "y").hash == (long + "y").hash

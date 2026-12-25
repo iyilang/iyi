@@ -57,6 +57,10 @@
   value with `--release` in the self-hosted compiler.** `row = ready? ? row :
   row` or `row = row || other` read zeros where the def had another large
   value: the optimizer put both in one place on the stack.
+- **A variable assigned just before a `break` keeps that value after the call in
+  the self-hosted compiler.** Where the block was yielded to from inside another
+  block, and a proc beside the call closed over a variable assigned again, the
+  variable was read as the type it had before: a String as a number.
 - **A block may answer with the value a loop is left with in the self-hosted
   compiler.** `work { |n| while true; break value; end }`, `value` narrowed
   around the block, was refused with "expected argument .. not Nil".
@@ -137,6 +141,10 @@
   setter's over its `=`. Hover, completion after a dot, signature help and
   rename find names beyond ASCII. What has no name of its own to change, an
   operator or the `red?` of an enum's member, is refused.
+- **A range in a macro of the self-hosted compiler is the code written.** Its
+  ends are evaluated where something walks it or cuts by it, as the hosted
+  compiler does: `{{(first..last).stringify}}` printed the numbers, and `0..n`
+  kept before `n` got its value ended at the old one.
 - **A macro of the self-hosted compiler asks a value's type what it is.**
   Where `T` is a class with subclasses, `T.has_method?`, `T.annotation` and
   the values of `T.instance_vars` answered for the class alone, so `{% if

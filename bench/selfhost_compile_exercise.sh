@@ -7925,6 +7925,23 @@ mutate_compiler_source "a call on a generic class no instance is made of is type
   '        return false if rec_type.is_a?(GenericClassType) && leaf_call_untyped?(node, rec_type)' \
   '' \
   -- check_port_fn typing_port extended_program
+mutate_compiler_source "a call typed again loses the variables its block's breaks leave it with" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          writer_owner.exits = former.exits' \
+  '          nil' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a call typed again loses the values of its block's breaks" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if @settle_depth > 0 && (held = @block_breaks[block]?)' \
+  '    if false && (held = @block_breaks[block]?)' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a def of one statement is typed once" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    hinted = block && start_hinted(block)
+    accept_settled_body(body.as(ASTNode))' \
+  '    hinted = block && start_hinted(block)
+    body.as(ASTNode).accept(self)' \
+  -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a loop left with a value that has no type yet is nil" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if given.empty? && (@speculation.depth > 0 || @dead_depth > 0)' \
@@ -8380,6 +8397,11 @@ mutate_compiler_source "self in a field of a generic class is the bare generic" 
   '    hook.resolve_node?(node, current_type) || current_type' \
   '    current_type' \
   -- check_port_fn typing_port widened_fields
+mutate_compiler_source "self in a def super reaches is the receiver" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    arms = lookup_call_arms(lookup_in, lookup_in, name, node.args, node, walk, false, false)' \
+  '    arms = lookup_call_arms(lookup_in, scope.as(Type), name, node.args, node, walk, false, false)' \
+  -- check_port_fn typing_port super_order
 mutate_compiler_source "a free variable restricts a union it is in" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' && free_flag(member.as(Path), vars) != true' \

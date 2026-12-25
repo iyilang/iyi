@@ -169,7 +169,6 @@ pub class MacroInterpreter
       @flags = host_flags_now
     end
     @free_bindings = Hash(String, MacroFreeBinding).new
-    @unread_ends = Set(UInt64).new
   end
 
   def host_flags_now : Array(String)
@@ -263,6 +262,7 @@ pub class MacroInterpreter
   def range_to_a_call(receiver : ASTNode, call : Call) : ASTNode
     return Nop.new if checked_args(receiver, call, false, 0, 0).nil?
     found = range_values(receiver.as(RangeLiteral), call)
+    ErrorSites.macro_stopped_in(call) if found.nil? && ErrorTelling.on?
     return Nop.new if found.nil? || halted?
     ArrayLiteral.new(found)
   end
@@ -642,14 +642,14 @@ pub class MacroInterpreter
 
   # The nodes a range yields where `map` or `to_a` walks it, or nil after the failure of an end that is read there
   # (hosted reports it at the call, with the end's message); a range that cannot be walked fails with the elements empty.
-  def range_values(range : RangeLiteral, call : Call) : Array(ASTNode)?
+  def range_values(written : RangeLiteral, call : Call) : Array(ASTNode)?
     elements = [] of ASTNode
-    unless range_ends_read(range)
-      # Hosted reports a failure while `map` reads the range at the call (its dump: `map`, 4:22 in
-      # macro_range_read_map.iyi), with the end's message.
+    range = read_range(written)
+    if range.nil?
+      # The failure of hosted's call is the one of the end it reads, which is told at the end (macro_range_read_map.iyi).
       if failure = @failure
         @failure = nil
-        fail_at(call, failure.message)
+        fail_at(call, failure.message, placed: false)
       end
       return nil
     end
@@ -711,11 +711,12 @@ pub class MacroInterpreter
   # Records the first failure, at the node that failed. A later one is not
   # reported: the expansion stopped at the first. Hosted reports a node at its
   # name when it has one (exception.cr:46, `node.name_location || node.location`).
-  # *receiver* is what a method was called on, which hosted tells the error at when it is a node of the program.
-  def fail_at(node : ASTNode, message : String, noted : Bool = true, receiver : ASTNode? = nil) : Nil
+  # *receiver* is what a method was called on, which hosted tells the error at when it is a node of the program. A failure
+  # that is not *placed* was told already, at a node inside this one.
+  def fail_at(node : ASTNode, message : String, noted : Bool = true, receiver : ASTNode? = nil, placed : Bool = true) : Nil
     if @failure.nil?
       # The place inside the macro's text; a `raise` of the macro's own is told where the macro was called instead.
-      if ErrorTelling.on?
+      if placed && ErrorTelling.on?
         if noted
           written = node.is_a?(Call) ? node.as(Call).obj : nil
           read = receiver && receiver.location && (written.is_a?(Var) || written.is_a?(Call)) ? receiver : node
@@ -1442,12 +1443,10 @@ pub class MacroInterpreter
       return HashLiteral.new(new_entries)
     end
 
-    # Hosted clones a range as it is (interpreter.cr:787) and evaluates its ends only where it reads them; the
-    # port evaluates them here, but leaves an end holding a node hosted could not execute as written instead of
-    # refusing it.
+    # Hosted clones a range as it is (interpreter.cr:787): its ends are the code written, evaluated where they are read.
     if node.is_a?(RangeLiteral)
       rng = node.as(RangeLiteral)
-      return RangeLiteral.new(range_end(rng.from), range_end(rng.to), rng.exclusive)
+      return RangeLiteral.new(rng.from, rng.to, rng.exclusive)
     end
 
     if node.is_a?(Assign)
@@ -1534,6 +1533,14 @@ pub class MacroInterpreter
         return range_to_a_call(receiver, cl)
       end
       eval_args = cl.args.map { |a| evaluate(a) }
+      if cl.name == "[]" && eval_args.size == 1 && (cut = eval_args[0]).is_a?(RangeLiteral) && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral) || MacroMethods.text_like?(receiver))
+        range = read_range(cut)
+        if range.nil?
+          ErrorSites.macro_stopped_in(cl) if ErrorTelling.on?
+          return Nop.new
+        end
+        eval_args[0] = range
+      end
       eval_named : Hash(String, ASTNode)? = nil
       if named = cl.named_args
         values = {} of String => ASTNode
@@ -1672,32 +1679,13 @@ pub class MacroInterpreter
     node
   end
 
-  # A range's end, evaluated; an end the evaluation refuses as a node hosted cannot execute stays as written,
-  # since hosted never visits it (`(-> { 2 })..3`, macro_range_proc_end.iyi). Such an end is remembered as
-  # unread.
-  def range_end(node : ASTNode) : ASTNode
-    return node unless @failure.nil?
-    value = evaluate(node)
-    if failure = @failure
-      if failure.message.starts_with?("can't execute ")
-        @failure = nil
-        @unread_ends.add(node.object_id)
-        return node
-      end
-    end
-    value
-  end
-
-  # Hosted reads a range's ends only where it iterates it (`for`, `map`; interpreter.cr:787,
-  # methods.cr interpret_to_range), and refuses there an end it cannot execute. An end range_end kept as
-  # written (a proc literal, or one in parentheses) is evaluated again here, failing as hosted does at that end;
-  # every other end is a value already and is not read again (`(0..x)` with `x` bound to a call keeps that
-  # call, macro_range_value_end_map.iyi). False once the expansion stopped.
-  def range_ends_read(rng : RangeLiteral) : Bool
-    {rng.from, rng.to}.each do |e|
-      evaluate(e) if @unread_ends.includes?(e.object_id) && !halted?
-    end
-    !halted?
+  # The range with its ends evaluated, where something walks it or cuts by it (hosted interpret_to_range and
+  # interpret_to_nilable_range, methods.cr); nil once the expansion stopped.
+  def read_range(range : RangeLiteral) : RangeLiteral?
+    first = evaluate(range.from)
+    return nil if halted?
+    last = evaluate(range.to)
+    halted? ? nil : RangeLiteral.new(first, last, range.exclusive)
   end
 
   # Hosted interpret_to_range(from, to), methods.cr:1723: an iterated range holds two numbers or two chars.
@@ -2208,8 +2196,8 @@ pub class MacroInterpreter
       end
       run_for_body(mf, firsts, seconds, thirds)
     elsif exp_val.is_a?(RangeLiteral)
-      rng = exp_val.as(RangeLiteral)
-      return Nop.new unless range_ends_read(rng)
+      rng = read_range(exp_val.as(RangeLiteral))
+      return Nop.new if rng.nil?
       first = rng.from
       last = rng.to
       # Hosted raises this without a node (interpreter.cr:264, methods.cr:1724), so it has no location.

@@ -84,3 +84,25 @@ class Odd < Maker(String)
 end
 
 puts Ints.make(7_u8), Ints.make(7.5_f32, 1), Odd.make(3)
+
+# `self` in what a def reached by `super` takes is the class that `super` looks in; without `super` it is the receiver.
+class Shape
+  def same(o : self) : String
+    "same"
+  end
+
+  def same(o) : String
+    "other"
+  end
+end
+
+class Round < Shape
+  def same(o : Shape) : String
+    "round " + super
+  end
+end
+
+class Plain < Shape
+end
+
+puts Round.new.same(Shape.new), Round.new.same(Round.new), Plain.new.same(Shape.new), Plain.new.same(Plain.new)

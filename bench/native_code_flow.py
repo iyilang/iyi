@@ -62,9 +62,9 @@ C = r"""
 #include <sys/time.h>
 #include <stdlib.h>
 #if defined(__aarch64__)
-#define SPOIL __asm__ volatile("mov x1,#-3; mov x2,x1; mov x3,x1; mov x4,x1; mov x5,x1; mov x6,x1; mov x7,x1; mov x8,x1; mov x9,x1; mov x10,x1; mov x11,x1; mov x12,x1; mov x13,x1; mov x14,x1; mov x15,x1; mov x16,x1; mov x17,x1;" \
-  "fmov d0,x1; fmov d1,x1; fmov d2,x1; fmov d3,x1; fmov d4,x1; fmov d5,x1; fmov d6,x1; fmov d7,x1; fmov d16,x1; fmov d17,x1; fmov d18,x1; fmov d19,x1; fmov d20,x1; fmov d21,x1; fmov d22,x1; fmov d23,x1;" \
-  "fmov d24,x1; fmov d25,x1; fmov d26,x1; fmov d27,x1; fmov d28,x1; fmov d29,x1; fmov d30,x1; fmov d31,x1" \
+#define SPOIL __asm__ volatile("mov x1,#-3\nmov x2,x1\nmov x3,x1\nmov x4,x1\nmov x5,x1\nmov x6,x1\nmov x7,x1\nmov x8,x1\nmov x9,x1\nmov x10,x1\nmov x11,x1\nmov x12,x1\nmov x13,x1\nmov x14,x1\nmov x15,x1\nmov x16,x1\nmov x17,x1\n" \
+  "fmov d0,x1\nfmov d1,x1\nfmov d2,x1\nfmov d3,x1\nfmov d4,x1\nfmov d5,x1\nfmov d6,x1\nfmov d7,x1\nfmov d16,x1\nfmov d17,x1\nfmov d18,x1\nfmov d19,x1\nfmov d20,x1\nfmov d21,x1\nfmov d22,x1\nfmov d23,x1\n" \
+  "fmov d24,x1\nfmov d25,x1\nfmov d26,x1\nfmov d27,x1\nfmov d28,x1\nfmov d29,x1\nfmov d30,x1\nfmov d31,x1" \
   ::: "x1","x2","x3","x4","x5","x6","x7","x8","x9","x10","x11","x12","x13","x14","x15","x16","x17","v0","v1","v2","v3","v4","v5","v6","v7","v16","v17","v18","v19","v20","v21","v22","v23","v24","v25","v26","v27","v28","v29","v30","v31","cc","memory")
 #else
 #define SPOIL __asm__ volatile("mov $-3,%%rcx; mov %%rcx,%%rdx; mov %%rcx,%%rsi; mov %%rcx,%%rdi; mov %%rcx,%%r8; mov %%rcx,%%r9; mov %%rcx,%%r10; mov %%rcx,%%r11;" \

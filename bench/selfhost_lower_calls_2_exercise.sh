@@ -71,9 +71,8 @@ prove_mutation "a NoReturn def carries no noreturn attribute" "$REPO/src/compile
 prove_mutation "a call to a def passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
   'inst = call_or_invoke(low, function_aux(func), func, args, !low.rescue_block' 'inst = call_or_invoke(low, function_aux(func), func, [] of Value, !low.rescue_block' -- lower_calls_check || status=1
 prove_mutation "a NoReturn def call is not followed by unreachable" "$REPO/src/compiler/lower/call.iyi" \
-  "  if ret.is_a?(NoReturnType)
-    low.builder.unreachable" "  if ret.is_a?(NilType)
-    low.builder.unreachable" -- lower_calls_check || status=1
+  "  # Hosted codegen_call_or_invoke: a NoReturn call ends its block with \`unreachable\`, and its value is nil.
+  if ret.is_a?(NoReturnType)" "  if false" -- lower_calls_check || status=1
 prove_mutation "a block argument is never stored at a yield" "$REPO/src/compiler/lower/block.iyi" \
   "        store_local(low, var.as(LowerVar), exp_types[i], exp_values[i])" "        low.last = low.last" -- lower_calls_check || status=1
 prove_mutation "a yield of an expression that never returns is lowered as a yield" "$REPO/src/compiler/lower/block.iyi" \

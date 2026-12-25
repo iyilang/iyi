@@ -59,7 +59,6 @@ IYI="$REPO/bin/iyi"
 HOSTED_COMPILER="$REPO/bin/crystal"
 INTERP="$REPO/src/compiler/macros/interpreter.iyi"
 LEXER="$REPO/src/compiler/syntax/lexer.iyi"
-PARSER="$REPO/src/compiler/macros/macro_parser.iyi"
 SYNTAX_PARSER="$REPO/src/compiler/syntax/parser.iyi"
 ENGINE="$REPO/src/compiler/macros/engine.iyi"
 CONFINEMENT="$REPO/src/compiler/macros/confinement.iyi"
@@ -1584,12 +1583,6 @@ prove_mutation "the host's flags come from a compile-time triple of another targ
   -- check_host_triple_still_matches || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "verbatim nesting ignores for blocks" "$PARSER" \
-  "tag.starts_with?(\"for \") || tag.starts_with?(\"verbatim\")" \
-  "tag.starts_with?(\"verbatim\")" \
-  -- check_macros_still_match || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 prove_mutation "skip_file does not stop the expansion" "$INTERP" \
   "@skipped = true" \
   "@skipped = false" \
@@ -1691,18 +1684,6 @@ prove_mutation "a failure while map reads its range is reported at the end, not 
   "        @failure = failure" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "a for collection is located in its own text, not the file" "$REPO/src/compiler/macros/macro_parser.iyi" \
-  "            iter_parser.column_number = tag_loc.column_number + tag_text.size - iter_part.size" \
-  "            iter_parser.column_number = 1" \
-  -- check_macros_still_match || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-# Hosted counts the column in characters (macro_range_read_for_utf8.iyi, 4:16 after `é`).
-prove_mutation "a for collection's column counts bytes" "$REPO/src/compiler/macros/macro_parser.iyi" \
-  "            iter_parser.column_number = tag_loc.column_number + tag_text.size - iter_part.size" \
-  "            iter_parser.column_number = tag_loc.column_number + tag_text.bytesize - iter_part.bytesize" \
-  -- check_macros_still_match || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 # Hosted reads each end once, where it iterates the range (methods.cr interpret_to_range): an end bound to a
 # call stays the call and the range is refused for its kinds (macro_range_value_end_map.iyi,
 # macro_range_value_end_for.iyi). Reading every non-number end again evaluates the call and reports
@@ -1780,27 +1761,6 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Hosted counts a macro body's columns in characters and copies its text as written (macro_utf8_splice_column.iyi:
 # `nope` at 4:12 after `"é"`, whose text stays "é"); `{% if %}` and `{% elsif %}` conditions are read where they
 # are written (macro_utf8_if_column.iyi 4:14, macro_utf8_elsif_column.iyi 3:32), not at the start of the file.
-prove_mutation "a macro body's column counts bytes" "$PARSER" \
-  "      i = i + char_bytes(i)" \
-  "      i = i + 1" \
-  -- check_macros_still_match || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "a macro body's text is read a byte at a time" "$PARSER" \
-  "      @pos = @pos + char_bytes(@pos)" \
-  "      @pos = @pos + 1" \
-  -- check_macros_still_match || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "an if condition is read on the file's first line" "$PARSER" \
-  $'    parser.line_number = tag_loc.line_number\n    parser.column_number = tag_loc.column_number + tag_text.size - cond_str.size' \
-  $'    parser.column_number = tag_loc.column_number + tag_text.size - cond_str.size' \
-  -- check_macros_still_match || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "an elsif condition is read at the start of the file" "$PARSER" \
-  "      elsif_cond = parse_tag_condition(stop_tag, elsif_cond_str, stop_loc)" \
-  "      elsif_cond = Parser.new(elsif_cond_str).parse" \
-  -- check_macros_still_match || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 # Each refused definition is reported at its name, as the class is (macro_cannot_execute_<kind>.iyi).
 prove_mutation "a refused macro definition is reported at its keyword, not its name" "$INTERP" \
   "        loc = node.as(Macro).name_location || loc" \
@@ -2019,14 +1979,6 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a range walk drops its inclusive integer end" "$INTERP" \
   "    exclusive ? finish : finish + 1" \
   "    finish" \
-  -- check_macros_still_match || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-prove_mutation "raise location moved to the brace" "$PARSER" \
-  "parser.line_number = tag_loc.line_number
-          parser.column_number = tag_loc.column_number" \
-  "parser.line_number = open_loc.line_number
-          parser.column_number = open_loc.column_number" \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2282,12 +2234,6 @@ prove_mutation "a macro's file is not taken from its definition" "$ENGINE" \
       loc.filename' \
   'unless loc.macro_origin.empty?
       ""' \
-  -- check_confinement_still_matches || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-prove_mutation "a parsed fixture macro carries no definition file" "$PARSER" \
-  'a_macro.location = Location.new(file, 1, 1) unless file.empty?' \
-  'a_macro.location = nil' \
   -- check_confinement_still_matches || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

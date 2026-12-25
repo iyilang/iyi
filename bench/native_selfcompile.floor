@@ -176,7 +176,6 @@ src/compiler/macros/confinement.iyi verify
 src/compiler/macros/coverage.iyi verify
 src/compiler/macros/engine.iyi verify
 src/compiler/macros/interpreter.iyi verify
-src/compiler/macros/macro_parser.iyi verify
 src/compiler/macros/methods.iyi verify
 src/compiler/macros/nodes.iyi verify
 src/compiler/macros/numbers.iyi verify

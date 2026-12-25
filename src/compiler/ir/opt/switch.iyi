@@ -9,7 +9,8 @@ import compiler/ir/numbering::{ValueInts}
 import compiler/ir/builder::{Builder}
 import compiler/ir/opt/analysis::{KeptTables}
 import compiler/ir/opt/edit::{new_inst}
-import compiler/ir/opt/fold::{int_value, canonical}
+import compiler/ir/opt/effects::{pure?}
+import compiler/ir/opt/fold::{int_value, canonical, icmp_holds?}
 import compiler/ir/opt/cfg_simplify::{remove_unreachable, run_cfg_simplify}
 
 # Switch formation and the constant switch.
@@ -17,7 +18,12 @@ import compiler/ir/opt/cfg_simplify::{remove_unreachable, run_cfg_simplify}
 # A chain of tests of one value against constants, `if x == 3 ... elsif x == 7 ...`, is what a dispatch over many
 # classes becomes once its calls are inlined: a type id tested against each class's id in turn. As a compare chain it
 # costs a test for every arm passed; as a switch the backend makes it a jump table or a binary search. So a chain of
-# three or more arms is rewritten as the switch it is.
+# three or more arms is rewritten as the switch it is. A constant tested a second time never gets there, and that test
+# is left out. Two arms may be one block when its phis read the same from both.
+#
+# The end of such a chain is often a test of the ids' whole range, whose way in is the arm of most classes too: a visitor
+# with a method for every class that all do nothing. A test whose arm is where its constant gets to behind the chain
+# decides nothing, and where fewer than a table's arms are left without those, they go.
 #
 # A switch whose arms only choose a constant, every arm an empty block that branches to one join whose phis read a
 # constant from each, is a function of the switch value. When that function is linear in the value, `a * x + b`, and the
@@ -78,51 +84,170 @@ def compare_uses(fn : Function) : ValueInts
   counts
 end
 
-# The chain that starts at `head`: its links, in order, and the block an unequal last test goes to. A link is taken
-# only while its constant and its target are new, so no two arms share a value or a block, and the next link only when
-# its block is that of the test alone, reached from the previous one alone.
-def chain_at(head : Block, uses : ValueInts) : Array(CompareLink)?
+# Whether every phi of `block` reads the same from both blocks, so that one edge can stand for the two.
+def reads_alike?(block : Block, a : Block, b : Block) : Bool
+  block.insts.each do |phi|
+    break unless phi.op == Op::Phi
+    first = incoming(phi, a)
+    second = incoming(phi, b)
+    return false if first.nil? || second.nil?
+    next if first == second
+    known = int_value(first)
+    return false if known.nil? || known != int_value(second) # chain-phis-alike
+  end
+  true
+end
+
+def incoming(phi : Inst, from : Block) : Value?
+  k = phi.targets.index(from)
+  k.nil? ? nil : phi.args[k.as(Int32)]
+end
+
+# A chain of tests: `links` in order, `from` the block each test is in, `rest` where a value equal to none of the constants
+# goes and `last` the block it comes from.
+class TestChain
+  getter links : Array(CompareLink)
+  getter from : Array(Block)
+  getter rest : Block
+  getter last : Block
+
+  def initialize(first : CompareLink, head : Block)
+    @links = [first] of CompareLink
+    @from = [head] of Block
+    @rest = first.other
+    @last = head
+  end
+
+  def add(link : CompareLink, block : Block) : Nil
+    @links << link
+    @from << block
+    pass(link, block)
+  end
+
+  # Goes past a test.
+  def pass(link : CompareLink, block : Block) : Nil
+    @rest = link.other
+    @last = block
+  end
+end
+
+# The chain that starts at `head`: a link is taken only while its test alone is in its block, which the previous test
+# alone leads to. A constant seen before is passed over, and a target seen before must not tell the two ways apart.
+def chain_at(head : Block, uses : ValueInts) : TestChain?
   first = compare_link(head)
   return nil if first.nil?
-  links = [first.as(CompareLink)]
+  return nil unless (uses[first.as(CompareLink).compare]? || 0) == 1
+  value = first.as(CompareLink).value
+  chain = TestChain.new(first.as(CompareLink), head)
   seen_values = [first.as(CompareLink).constant]
-  seen_targets = [first.as(CompareLink).equal]
-  current = first.as(CompareLink)
   while true
-    candidate = current.other
+    candidate = chain.rest
     break if candidate == head || candidate.preds.size != 1 || candidate.insts.size != 2
     link = compare_link(candidate)
     break if link.nil?
     next_link = link.as(CompareLink)
-    break unless next_link.value == first.as(CompareLink).value
-    break if seen_values.includes?(next_link.constant) || seen_targets.includes?(next_link.equal)
-    break if next_link.equal == next_link.other || next_link.equal == head || next_link.equal == candidate
+    break unless next_link.value == value
+    break if next_link.equal == next_link.other || next_link.equal == head || next_link.equal == candidate || next_link.other == head
     break unless (uses[next_link.compare]? || 0) == 1 # a chain test read elsewhere stays
-    links << next_link
+    if seen_values.includes?(next_link.constant) # chain-constant-again
+      chain.pass(next_link, candidate)
+      next
+    end
+    seen = chain.links.index { |known| known.equal == next_link.equal }
+    break if !seen.nil? && !reads_alike?(next_link.equal, chain.from[seen.as(Int32)], candidate)
+    chain.add(next_link, candidate)
     seen_values << next_link.constant
-    seen_targets << next_link.equal
-    current = next_link
   end
-  return nil unless links.size >= 3 && (uses[first.as(CompareLink).compare]? || 0) == 1
-  last = links[links.size - 1]
-  return nil if seen_targets.includes?(last.other) || last.other == head # the unequal end is a block of its own
-  links
+  chain
+end
+
+# Whether the chain is a switch: three arms or more, and the unequal end is a block of its own or reads as the arm does.
+def switch_chain?(chain : TestChain) : Bool
+  return false unless chain.links.size >= 3
+  return false if chain.rest == chain.from[0]
+  seen = chain.links.index { |link| link.equal == chain.rest }
+  seen.nil? || reads_alike?(chain.rest, chain.from[seen.as(Int32)], chain.last)
+end
+
+# The value an instruction has when `value` is `constant`, or nil when that does not tell it.
+def known_at(asked : Value, value : Value, constant : Int64, depth : Int32 = 0) : Int64?
+  return constant if asked == value
+  return int_value(asked) unless asked.is_a?(Inst) && depth < 6
+  inst = asked.as(Inst)
+  return int_value(asked) if inst.op == Op::ConstInt
+  return nil unless inst.type.int? && inst.type.bits <= 64 && inst.args.size == 2 && inst.args[0].type.int? && inst.args[0].type.bits <= 64
+  case inst.op
+  when Op::ICmp, Op::And, Op::Or, Op::Xor, Op::Add, Op::Sub
+    a = known_at(inst.args[0], value, constant, depth + 1)
+    b = known_at(inst.args[1], value, constant, depth + 1)
+    return nil if a.nil? || b.nil?
+    x = a.as(Int64)
+    y = b.as(Int64)
+    if inst.op == Op::ICmp
+      holds = icmp_holds?(inst.aux_int, inst.args[0].type.bits, x, y)
+      return holds.nil? ? nil : (holds.as(Bool) ? 1_i64 : 0_i64)
+    end
+    found = case inst.op
+            when Op::And then x & y
+            when Op::Or  then x | y
+            when Op::Xor then x ^ y
+            when Op::Add then x &+ y
+            else              x &- y
+            end
+    canonical(inst.type.bits, found)
+  else
+    nil
+  end
+end
+
+# Whether the way on from `from` to `block` gets to `arm` when `value` is `constant`, doing nothing on it, and enters it
+# as the way from `arm_from` does. Tests of the value alone and empty blocks are gone through.
+def gets_to?(arm : Block, arm_from : Block, from : Block, block : Block, value : Value, constant : Int64) : Bool
+  steps = 0
+  while steps < 6
+    steps = steps + 1
+    return arm_from == from || reads_alike?(arm, arm_from, from) if block == arm # settled-reads-alike
+    return false unless block.terminated? && block.insts[0].op != Op::Phi && block.loop_id == 0 && block.terminator.loop_mark == 0
+    return false unless block.insts.all? { |inst| inst == block.insts[-1] || pure?(inst) } # settled-quiet
+    from = block
+    case block.terminator.op
+    when Op::Br
+      block = block.terminator.targets[0]
+    when Op::CondBr
+      way = known_at(block.terminator.args[0], value, constant)
+      return false if way.nil?
+      block = block.terminator.targets[way == 0_i64 ? 1 : 0] # settled-way
+    else
+      return false
+    end
+  end
+  false
+end
+
+# The tests of the chain whose arm their constant gets to behind the chain too, when fewer than four are left without them.
+def settled_tests(chain : TestChain) : Array(Int32)
+  settled = [] of Int32
+  chain.links.each_with_index do |link, k|
+    arm = link.equal
+    from = chain.from[k]
+    if arm.insts.size == 1 && arm.terminated? && arm.terminator.op == Op::Br && arm.terminator.loop_mark == 0 && arm.loop_id == 0 && arm != chain.rest
+      from = arm
+      arm = arm.terminator.targets[0]
+    end
+    settled << k if gets_to?(arm, from, chain.last, chain.rest, link.value, link.constant)
+  end
+  chain.links.size - settled.size < 4 ? settled : [] of Int32 # settled-few-left
 end
 
 # Rewrites the chain from `head` as a switch ending `head`. The blocks of the later tests are left without a
 # predecessor, and each phi that read a value from one of them reads it from `head`.
-def form_switch(mod : Module, head : Block, links : Array(CompareLink)) : Nil
-  targets = [links[links.size - 1].other] of Block
+def form_switch(mod : Module, head : Block, chain : TestChain) : Nil
+  links = chain.links
+  targets = [chain.rest] of Block
   cases = [] of Int64
   links.each do |link|
     targets << link.equal
     cases << link.constant
-  end
-  sources = [] of Block
-  k = 0
-  while k < links.size
-    sources << (k == 0 ? head : links[k - 1].other)
-    k = k + 1
   end
   switch = Inst.new(Op::Switch, mod.types.void, [links[0].value] of Value, 0_i64, nil, targets, cases, "")
   head.insts.pop # the conditional branch
@@ -130,20 +255,32 @@ def form_switch(mod : Module, head : Block, links : Array(CompareLink)) : Nil
   head.insts << switch
   k = 0
   while k < links.size
-    move_phi_sources(links[k].equal, sources[k], head)
+    move_phi_sources(links[k].equal, chain.from[k], head)
     k = k + 1
   end
-  move_phi_sources(links[links.size - 1].other, sources[links.size - 1], head)
+  move_phi_sources(chain.rest, chain.last, head)
   nil
 end
 
-# Every phi of `block` that read a value along the edge from `old` reads it along the edge from `from`.
+# Every phi of `block` that read a value along the edge from `old` reads it along the edge from `from`, once.
 def move_phi_sources(block : Block, old : Block, from : Block) : Nil
   return if old == from
   block.insts.each do |inst|
     break unless inst.op == Op::Phi
-    inst.move_incoming(old, from)
+    if inst.targets.includes?(from)
+      drop_phi_source(inst, old)
+    else
+      inst.move_incoming(old, from)
+    end
   end
+  nil
+end
+
+def drop_phi_source(phi : Inst, from : Block) : Nil
+  k = phi.targets.index(from)
+  return if k.nil?
+  phi.targets.delete_at(k.as(Int32))
+  phi.args.delete_at(k.as(Int32))
   nil
 end
 
@@ -339,18 +476,42 @@ pub def run_switch(mod : Module, fn : Function) : Bool
   fn.relink
   uses = nil.as(ValueInts?)
   changed = false
+  heads = [] of Block
   fn.blocks.each do |block|
     next unless block.terminated?
     next if block != fn.blocks[0] && block.preds.empty?
     candidate = compare_link(block)
     next if candidate.nil?
     next if continues_chain?(block, candidate.as(CompareLink)) # the chain is made from its first test, which may come later in the block list
+    heads << block
+  end
+  at = 0
+  while at < heads.size
+    block = heads[at]
+    at = at + 1
     uses = compare_uses(fn) if uses.nil?
-    links = chain_at(block, uses.as(ValueInts))
-    next if links.nil?
-    form_switch(mod, block, links.as(Array(CompareLink)))
-    changed = true
-    fn.relink
+    found = chain_at(block, uses.as(ValueInts))
+    next if found.nil?
+    chain = found.as(TestChain)
+    # What stopped the chain may start another.
+    stop = chain.rest
+    heads << stop if stop.preds.size == 1 && stop != block && !compare_link(stop).nil? && !heads.includes?(stop) # chain-behind-a-chain
+    settled = settled_tests(chain)
+    settled.each do |k|
+      from = chain.from[k]
+      link = chain.links[k]
+      link.equal.insts.each do |phi|
+        break unless phi.op == Op::Phi
+        drop_phi_source(phi, from)
+      end
+      from.insts[from.insts.size - 1] = new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [from.terminator.targets[1]] of Block)
+      changed = true
+    end
+    if settled.empty? && switch_chain?(chain)
+      form_switch(mod, block, chain)
+      changed = true
+    end
+    fn.relink if changed
   end
   if changed
     remove_unreachable(fn)

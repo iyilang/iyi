@@ -1,0 +1,71 @@
+; iyi-ir 1
+source_filename = "settled"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare external void @work(i32)
+; The numbers of a class's subclasses are 40 to 47, and every one but 44 does the same: the tests of the others go.
+define internal i32 @visit(ptr %node, i32 %kind) {
+entry:
+  %is0 = icmp eq i32 %kind, 40
+  br i1 %is0, label %same0, label %test1
+test1:
+  %is1 = icmp eq i32 %kind, 41
+  br i1 %is1, label %same1, label %test2
+test2:
+  %is2 = icmp eq i32 %kind, 42
+  br i1 %is2, label %same2, label %test3
+test3:
+  %is3 = icmp eq i32 %kind, 43
+  br i1 %is3, label %same3, label %test4
+test4:
+  %is4 = icmp eq i32 %kind, 44
+  br i1 %is4, label %own, label %test5
+test5:
+  %is5 = icmp eq i32 %kind, 47
+  br i1 %is5, label %same5, label %range
+range:
+  %low = icmp sge i32 %kind, 40
+  %high = icmp sle i32 %kind, 47
+  %in = and i1 %low, %high
+  br i1 %in, label %rest, label %none
+same0:
+  br label %out
+same1:
+  br label %out
+same2:
+  br label %out
+same3:
+  br label %out
+same5:
+  br label %out
+rest:
+  br label %out
+own:
+  call void (i32) @work(i32 %kind)
+  br label %out
+out:
+  %r = phi i32 [ 1, label %same0 ], [ 1, label %same1 ], [ 1, label %same2 ], [ 1, label %same3 ], [ 1, label %same5 ], [ 1, label %rest ], [ 0, label %own ]
+  ret i32 %r
+none:
+  unreachable
+}
+; The arm is the end itself.
+define internal i32 @no_range(i32 %kind) {
+entry:
+  %is0 = icmp eq i32 %kind, 5
+  br i1 %is0, label %out, label %test1
+test1:
+  %is1 = icmp eq i32 %kind, 6
+  br i1 %is1, label %own, label %test2
+test2:
+  %is2 = icmp eq i32 %kind, 7
+  br i1 %is2, label %out, label %out2
+out2:
+  br label %out
+own:
+  call void (i32) @work(i32 %kind)
+  br label %out
+out:
+  %r = phi i32 [ 1, label %entry ], [ 1, label %test2 ], [ 1, label %out2 ], [ 0, label %own ]
+  ret i32 %r
+}

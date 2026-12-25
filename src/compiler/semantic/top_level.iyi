@@ -9205,7 +9205,7 @@ pub class TopLevelVisitor < Visitor
       end
       path.global ? @program : @current_type
     else
-      prefix = Path.new(path.names[0, path.names.size - 1], path.global)
+      prefix = Path.new(path.names[0, path.names.size - 1], path.global).at(path.location)
       check_not_reopening(node, path, prefix)
       scope = lookup_type_def_name_creating_modules(prefix, path)
       check_type_is_type_container(scope, path)
@@ -9250,10 +9250,7 @@ pub class TopLevelVisitor < Visitor
   # Hosted check_type_is_type_container (top_level_visitor.cr 3276-3282).
   def check_type_is_type_container(scope : Type, path : Path) : ModuleType
     if scope.is_a?(EnumType) || !scope.is_a?(ModuleType)
-      # The caret underlines the names before the last, the ones that lead to the type.
-      size = path.names.size - 2
-      path.names.each_with_index { |name, index| size += name.size if index < path.names.size - 1 }
-      raise(ErrorSites.at_place(path.location, "can't declare type inside #{scope.type_desc} #{scope.to_s}", size))
+      raise_at(path, "can't declare type inside #{scope.type_desc} #{scope.to_s}")
     end
     scope.as(ModuleType)
   end
@@ -9285,7 +9282,7 @@ pub class TopLevelVisitor < Visitor
         if found
           next_type = found
         else
-          container = check_type_is_type_container(base_type, path)
+          container = check_type_is_type_container(base_type, prefix)
           made = NonGenericModuleType.new(@program, container, name)
           if loc = path.location
             made.add_location(loc)
@@ -12364,7 +12361,7 @@ pub class TopLevelVisitor < Visitor
         if annotation_type.is_a?(AnnotationType) && annotation_type.object_id == @program.types["NoPreempt"].object_id
           # Hosted top_level_visitor.cr:1725-1729.
           unless ann.args.empty? && ann.named_args.nil?
-            raise("NoPreempt takes no arguments: it says no loop in this def gives its worker up (SPEC.md III.4.13)")
+            raise_at(ann, "NoPreempt takes no arguments: it says no loop in this def gives its worker up (SPEC.md III.4.13)")
           end
           node.no_preempt = true
         end
@@ -12402,6 +12399,7 @@ pub class TopLevelVisitor < Visitor
           end
           rec_type = @program.remove_alias(rec_type)
         end
+        raise_at(rec, "#{rec_type.to_s} is not a type, it's a constant") if rec_type.is_a?(Const)
         target_type = rec_type.as(ModuleType).metaclass
       end
     else

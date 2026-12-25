@@ -1,0 +1,117 @@
+; iyi-ir 1
+source_filename = "free_names"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare external i64 @other(i64)
+; Nine fields read: the address of each is in its load, and the function is small enough to be copied.
+define internal i64 @fields(ptr %p, i64 %x) {
+entry:
+  %at0 = getelementptr inbounds i64, ptr %p, i64 1
+  %l0 = load i64, ptr %at0, align 8
+  %s0 = xor i64 %x, %l0
+  %m0 = mul i64 %s0, 3
+  %at1 = getelementptr inbounds i64, ptr %p, i64 2
+  %l1 = load i64, ptr %at1, align 8
+  %s1 = xor i64 %m0, %l1
+  %m1 = mul i64 %s1, 5
+  %at2 = getelementptr inbounds i64, ptr %p, i64 3
+  %l2 = load i64, ptr %at2, align 8
+  %s2 = xor i64 %m1, %l2
+  %m2 = mul i64 %s2, 7
+  %at3 = getelementptr inbounds i64, ptr %p, i64 4
+  %l3 = load i64, ptr %at3, align 8
+  %s3 = xor i64 %m2, %l3
+  %m3 = mul i64 %s3, 9
+  %at4 = getelementptr inbounds i64, ptr %p, i64 5
+  %l4 = load i64, ptr %at4, align 8
+  %s4 = xor i64 %m3, %l4
+  %m4 = mul i64 %s4, 11
+  %at5 = getelementptr inbounds i64, ptr %p, i64 6
+  %l5 = load i64, ptr %at5, align 8
+  %s5 = xor i64 %m4, %l5
+  %m5 = mul i64 %s5, 13
+  %at6 = getelementptr inbounds i64, ptr %p, i64 7
+  %l6 = load i64, ptr %at6, align 8
+  %s6 = xor i64 %m5, %l6
+  %m6 = mul i64 %s6, 15
+  %at7 = getelementptr inbounds i64, ptr %p, i64 8
+  %l7 = load i64, ptr %at7, align 8
+  %s7 = xor i64 %m6, %l7
+  %m7 = mul i64 %s7, 17
+  %at8 = getelementptr inbounds i64, ptr %p, i64 9
+  %l8 = load i64, ptr %at8, align 8
+  %s8 = xor i64 %m7, %l8
+  %m8 = mul i64 %s8, 19
+  %c = call i64 (i64) @other(i64 %m8)
+  ret i64 %c
+}
+define external i64 @fieldss(ptr %p, i64 %x) {
+entry:
+  %a = call i64 (ptr, i64) @fields(ptr %p, i64 %x)
+  %b = call i64 (ptr, i64) @fields(ptr %p, i64 %a)
+  ret i64 %b
+}
+define external i64 @pad(i64 %x) {
+entry:
+  %p0 = add i64 %x, 1
+  %p1 = add i64 %p0, 2
+  %p2 = add i64 %p1, 3
+  %p3 = add i64 %p2, 4
+  %p4 = add i64 %p3, 5
+  %p5 = add i64 %p4, 6
+  %p6 = add i64 %p5, 7
+  %p7 = add i64 %p6, 8
+  %p8 = add i64 %p7, 9
+  %p9 = add i64 %p8, 10
+  %p10 = add i64 %p9, 11
+  %p11 = add i64 %p10, 12
+  %p12 = add i64 %p11, 13
+  %p13 = add i64 %p12, 14
+  %p14 = add i64 %p13, 15
+  %p15 = add i64 %p14, 16
+  %p16 = add i64 %p15, 17
+  %p17 = add i64 %p16, 18
+  %p18 = add i64 %p17, 19
+  %p19 = add i64 %p18, 20
+  %p20 = add i64 %p19, 21
+  %p21 = add i64 %p20, 22
+  %p22 = add i64 %p21, 23
+  %p23 = add i64 %p22, 24
+  %p24 = add i64 %p23, 25
+  %p25 = add i64 %p24, 26
+  %p26 = add i64 %p25, 27
+  %p27 = add i64 %p26, 28
+  %p28 = add i64 %p27, 29
+  %p29 = add i64 %p28, 30
+  %p30 = add i64 %p29, 31
+  %p31 = add i64 %p30, 32
+  %p32 = add i64 %p31, 33
+  %p33 = add i64 %p32, 34
+  %p34 = add i64 %p33, 35
+  %p35 = add i64 %p34, 36
+  %p36 = add i64 %p35, 37
+  %p37 = add i64 %p36, 38
+  %p38 = add i64 %p37, 39
+  %p39 = add i64 %p38, 40
+  %p40 = add i64 %p39, 41
+  %p41 = add i64 %p40, 42
+  %p42 = add i64 %p41, 43
+  %p43 = add i64 %p42, 44
+  %p44 = add i64 %p43, 45
+  %p45 = add i64 %p44, 46
+  %p46 = add i64 %p45, 47
+  %p47 = add i64 %p46, 48
+  %p48 = add i64 %p47, 49
+  %p49 = add i64 %p48, 50
+  %p50 = add i64 %p49, 51
+  %p51 = add i64 %p50, 52
+  %p52 = add i64 %p51, 53
+  %p53 = add i64 %p52, 54
+  %p54 = add i64 %p53, 55
+  %p55 = add i64 %p54, 56
+  %p56 = add i64 %p55, 57
+  %p57 = add i64 %p56, 58
+  %p58 = add i64 %p57, 59
+  %p59 = add i64 %p58, 60
+  ret i64 %p59
+}

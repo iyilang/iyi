@@ -211,15 +211,38 @@ struct UInt64
   end
 end
 
+# The numbers `std/int` gives arithmetic to are keys without it.
+{% for num in %w(Int8 Int16 UInt16) %}
+  struct {{ num.id }}
+    @[::Primitive(:unchecked_convert)]
+    def hash : Int32
+    end
+  end
+{% end %}
+
+struct UInt32
+  def hash : Int32
+    wide = 0_u64
+    pointerof(wide).as(Pointer(UInt32)).value = self
+    (wide.unsafe_shr(1) ^ (wide & 1_u64)).unsafe_to_i32
+  end
+end
+
+{% for num in %w(Int128 UInt128) %}
+  struct {{ num.id }}
+    def hash : Int32
+      value = self
+      halves = pointerof(value).as(Pointer(UInt64))
+      mix = halves.value ^ (halves + 1).value
+      ((mix ^ mix.unsafe_shr(32)) & 2147483647_u64).unsafe_to_i32
+    end
+  end
+{% end %}
+
 # A 64-bit signed integer, the literal `1_i64`.
 struct Int64
-  # The halves mixed, as `UInt64`'s are. Without it an `Int64` hashed to
-  # its type, `Object#hash`'s default, so every key of a `Hash(Int64, V)`
-  # or `Set(Int64)` went to one slot and each insert walked all the keys
-  # before it: 80,000 inserts took 2.9 s and two million did not finish in
-  # two minutes. `UInt64`, `UInt8`, `Char` and `Float64` were the same,
-  # and `std/int`, which writes `hash` for the rest of the integer tower,
-  # leaves the prelude's types to the prelude.
+  # The halves mixed, as `UInt64`'s are: at `Object#hash`, the type, every key
+  # of a `Hash(Int64, V)` went to one slot, and two million took minutes.
   def hash : Int32
     unsafe_to_u64.hash
   end

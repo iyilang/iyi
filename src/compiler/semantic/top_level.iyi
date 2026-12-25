@@ -3931,6 +3931,18 @@ pub class TypeDefType < NamedType
   def type_desc : String
     "type def"
   end
+
+  # Hosted NamedType#metaclass: `typeof(x)` of a value held as the typedef is a class value of its own name.
+  def metaclass : MetaclassType
+    if made = @metaclass
+      return made
+    end
+    made = MetaclassType.new(@program, @namespace, "#{@name}:Class", self)
+    @metaclass = made
+    made
+  end
+
+  @metaclass : MetaclassType? = nil
 end
 
 pub class UnionType < Type

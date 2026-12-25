@@ -460,6 +460,11 @@ group do |g|
 end
 X
 cp waits.iyi waits_test.iyi
+# A program that ended and that nobody has collected still takes a signal: in CI's container nothing collects an orphan.
+lives() {
+  kill -0 $1 2>/dev/null || return 1
+  case "$(cat /proc/$1/stat 2>/dev/null)" in *") Z "*) return 1;; esac
+}
 ends() {
   signal=$1; shift
   "$@" > said 2>&1 &
@@ -472,8 +477,8 @@ ends() {
   echo "$signal: ended $?"
   { kill $!; wait $!; } 2>/dev/null
   tries=0
-  while kill -0 $(cat pid) 2>/dev/null && [ $tries -lt 20 ]; do sleep 0.1; tries=$((tries + 1)); done
-  kill -9 $(cat pid) 2>/dev/null && echo "the program is left"
+  while lives $(cat pid) && [ $tries -lt 20 ]; do sleep 0.1; tries=$((tries + 1)); done
+  lives $(cat pid) && kill -9 $(cat pid) && echo "the program is left"
   cat said
   rm -f said pid
 }

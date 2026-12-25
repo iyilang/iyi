@@ -7420,6 +7420,21 @@ mutate_compiler_source "a loop typed again keeps what its last pass returned" \
   '      returned.truncate(0, mark) if returned.size > mark' \
   '      nil' \
   -- check_port_fn typing_port yield_answers
+mutate_compiler_source "a proc literal's parameter has the type the local it hides was declared" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    def_node.args.each { |arg| proc_declared.delete(arg.name) }' \
+  '    nil' \
+  -- check_port_fn typing_port proc_results
+mutate_compiler_source "a typeof in a proc literal's type is looked up as a name" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'lookup_under(written, @scope)) unless TypeOfFinder.within?(written)' \
+  'lookup_under(written, @scope)) if true' \
+  -- check_port_fn typing_port proc_results
+mutate_compiler_source "every variable of a loop is bound at once where a test kept a whole type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      one_by_one = @kept_unfalsy && pass <= SHRINKING_PASSES' \
+  '      one_by_one = false' \
+  -- check_port_fn typing_port loop_entries
 mutate_compiler_source "a branch that ends in a loop without a break leaves the if none of its types" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        @unreachable = body_unreachable' \
@@ -7428,7 +7443,7 @@ mutate_compiler_source "a branch that ends in a loop without a break leaves the 
 mutate_compiler_source "a kept block no value reaches is given an output with no type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                return nil if block_type.nil? && (@dead_depth > 0 || @speculation.depth > 0)' \
-  '                return nil if block_type.nil? && @speculation.depth > 0' \
+  '                nil' \
   -- check_port_fn typing_port closured_dead
 mutate_compiler_source "a branch that ends inside a value leaves the if none of its types" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7449,7 +7464,7 @@ mutate_compiler_source "a generic class binds its variable to each argument's ow
   '    if false && (generic = CallMatch.inferable_generic(ts.program, owner, defining, definition))
       free = FreeBindings' \
   -- check_port_fn typing_port bound_literals
-mutate_compiler_source "a number beside a list of a union has to be the whole union" \
+mutate_compiler_source "a value beside a number that is cast has to be the whole union" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '        return type if existing.full_name == type.full_name || ts.restrict(type, existing)' \
   '        return type if existing.full_name == type.full_name' \

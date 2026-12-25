@@ -357,6 +357,15 @@ prove_mutation "a class's own variable is told as its name" "$SEMANTIC/main_visi
   '        variables = FreeBindings.merged_free(variables, generic.type_vars)' \
   '        nil' \
   -- told_only free_name_class free_name_class || status=1
+prove_mutation "a proc takes an abstract root" "$SEMANTIC/main_visitor.iyi" \
+  '    type = type.as(VirtualType).base_type if type.is_a?(VirtualType)
+    return true if type.is_a?(UnresolvedType)' \
+  '    return true if type.is_a?(UnresolvedType)' \
+  -- told_only proc_root proc_root_argument proc_root_result || status=1
+prove_mutation "a class method of a generic class is told without its variables" "$SEMANTIC/main_visitor.iyi" \
+  '"#{shown_name(owner.as(MetaclassType).instance_type)}.#{definition.name}"' \
+  '"#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"' \
+  -- told_only answers_generic answers_generic || status=1
 prove_mutation "a variable declared again keeps the type written first" "$SEMANTIC/instance_vars.iyi" \
   ' && first.object_id == og.owner.object_id && held.type != arg_type' \
   ' && false' \

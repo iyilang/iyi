@@ -3098,6 +3098,12 @@
   the wrong type, and a constant range (`R = 0..1`, `t[R]`) built a program
   that crashed.
 
+- **Proc literals in the self-hosted compiler.** A parameter with the name of
+  a local declared with a type (`x : Int32? = 1; ->(x : String) { x = "b" +
+  x }`) was held to that type, and a `typeof` in a literal's types was
+  refused. `->(n : Number) { n }` was taken and is refused, as in the shipped
+  one.
+
 - **Numbers beside a type parameter in the self-hosted compiler.**
   `Pair.new(1, 2_i64)` of a `class Pair(T)` with two `T`s was refused, and
   so was a number next to an array of a union, `f(1, [n])` for `x : T, y :

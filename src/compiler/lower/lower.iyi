@@ -604,6 +604,14 @@ def codegen_tuple(low : Lowerer, node : TupleLiteral) : Nil
 end
 
 pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
+  # Whatever a node asks of its parts, what follows it is asked for its value as the node was: the `else` of an `if` whose
+  # `then` is a loop, which asks nothing of its body.
+  wants = low.needs_value
+  codegen_node_of_kind(low, node)
+  low.needs_value = wants
+end
+
+def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
   # Hosted cleanup lowers the expansion already visited by body typing.
   if node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
     # The expansion stands for the macro, its address too (codegen_part).

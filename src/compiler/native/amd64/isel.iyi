@@ -39,7 +39,7 @@ import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/ir/opt/fold::{not_negative?}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
+import compiler/native/mir::{seldom_way, MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
 import compiler/native/target::{TargetDesc, TlsForm, isa_amd64, undecided_routine}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
@@ -1374,6 +1374,7 @@ class X64Isel
       moved = [] of Int32
       block.eh_succs.each { |s| moved << renumber[s] }
       block.eh_succs = moved
+      block.seldom = renumber[block.seldom] if block.seldom >= 0
       placed << block
     end
     @mf.blocks = placed
@@ -2962,6 +2963,8 @@ class X64Isel
     end
     t_dest = edge_block(@cur_ir, i.targets[0], true)
     f_dest = edge_block(@cur_ir, i.targets[1], true)
+    seldom = seldom_way(i)
+    @cur.seldom = seldom == 0 ? t_dest : f_dest if seldom >= 0
     cc = fused_condition(i.args[0])
     if cc >= 0
       branch_if(cc, t_dest)

@@ -25,7 +25,7 @@ import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionM
 import compiler/ir/layout::{DataLayout}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
-import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, JumpTable, AsmBody, RegList}
+import compiler/native/mir::{seldom_way, MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, JumpTable, AsmBody, RegList}
 import compiler/native/obj/object::{RelocKind}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, reg_name, callee_saved_gprs, xzr_reg}
@@ -2590,6 +2590,8 @@ class Isel
   def lower_condbr(i : Inst) : Nil
     t_dest = edge_block(@cur_ir, i.targets[0], true)
     f_dest = edge_block(@cur_ir, i.targets[1], true)
+    seldom = seldom_way(i)
+    @cur.seldom = seldom == 0 ? t_dest : f_dest if seldom >= 0
     test = i.args[0]
     if test.is_a?(Inst) && @deferred[test]? == DeferredKind::Hint
       hint = test.as(Inst)

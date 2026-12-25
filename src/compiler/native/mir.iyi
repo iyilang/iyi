@@ -1,6 +1,8 @@
 module compiler/native/mir
 
-import compiler/ir/inst::{DebugLoc}
+import compiler/ir/inst::{DebugLoc, Inst, Op, IntrinsicAux}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/opt/fold::{int_value}
 import compiler/native/obj/object::{RelocKind}
 import std/slice::{Slice}
 
@@ -316,12 +318,23 @@ pub class MBlock
   property insts : Array(MInst)
   property funclet : Int32         # -1: the function's own code; k: the Windows exception funclet k (MFunction#eh)
   property eh_succs : Array(Int32) # where control resumes after the unwinder takes it from an invoke here: liveness only
+  property seldom : Int32          # the successor the program says is hardly ever gone to, -1 for none: what is worth a register asks it
 
   def initialize(@index : Int32, @name : String)
     @insts = [] of MInst
     @funclet = -1
     @eh_succs = [] of Int32
+    @seldom = -1
   end
+end
+
+# The way of a two-way branch that llvm.expect says is not the one, or -1.
+pub def seldom_way(branch : Inst) : Int32
+  hint = branch.args[0]
+  return -1 unless hint.is_a?(Inst) && hint.as(Inst).op == Op::Intrinsic && hint.as(Inst).aux.is_a?(IntrinsicAux)
+  return -1 unless hint.as(Inst).aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+  expected = int_value(hint.as(Inst).args[1])
+  expected.nil? ? -1 : (expected == 0_i64 ? 0 : 1)
 end
 
 # Frame slots (allocas and spills), the outgoing-argument area and the saved

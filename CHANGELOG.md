@@ -37,6 +37,10 @@
   value in a union.** Where an `if`, a `case`, a block or a `break` gives such
   a value (over 128 bytes) or an object, a number or nil, a call on it trapped
   or `is_a?` answered wrong.
+- **A method of an abstract class that calls another by its bare name runs
+  in the self-hosted compiler when the first object below the class is of a
+  generic one made later.** `def size; name.size; end` ended the program with
+  "can't execute `name`".
 - **The self-hosted compiler gives each file its own top-level variables.**
   Two files whose top-level code used one name for a variable shared it once
   a proc, a kept block, a spawn or a `defer` closed over it: the proc one

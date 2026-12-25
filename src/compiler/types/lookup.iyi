@@ -2,7 +2,7 @@ module compiler/types/lookup
 
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{AlignOf, ASTNode, Generic, InstanceAlignOf, InstanceSizeOf, Metaclass, NumberLiteral, OffsetOf, Path, ProcNotation, Self, SizeOf, Splat, TypeOf, Underscore, Union}
-import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeParameterType}
+import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeParameterType, UnionType}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported, ScopePaths, UndefinedConstantHint}
 import compiler/semantic/math_interpreter::{MathError, MathInterpreter, MathValue}
@@ -384,6 +384,9 @@ pub class TypeLookup
       meta = base_type.as(GenericClassInstanceType).metaclass
     elsif base_type.is_a?(GenericModuleInstanceType)
       meta = base_type.as(GenericModuleInstanceType).metaclass
+    elsif base_type.is_a?(UnionType)
+      # Hosted UnionType#metaclass (types.cr 3569): `(Int32 | String).class` written as a restriction.
+      meta = base_type.as(UnionType).metaclass
     else
       meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(base_type))
     end

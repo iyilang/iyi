@@ -589,6 +589,8 @@ pub class ArgRestriction
     end
     # `NamedTuple(name: _)`: `_` takes any type (hosted Type#restrict(Underscore)).
     return RestrictResult.matched(arg_type) if node.is_a?(Underscore)
+    # `self` in a def of the program is the program, which no value is.
+    return RestrictResult.no_match if node.is_a?(Self) && (owner.nil? || owner.is_a?(SemanticProgram)) && self_type.nil?
     return ArgRestriction.restrict_number(ts, scope, node, arg_type, owner, free, bound, self_type) if arg_type.is_a?(NumberValueType)
     if arg_type.is_a?(UnionMetaclassType)
       return ArgRestriction.restrict_union_metaclass(ts, scope, node, arg_type.as(UnionMetaclassType), owner, free, bound, self_type)
@@ -625,7 +627,7 @@ pub class ArgRestriction
     if ArgRestriction.writes_named_tuple?(node)
       return ArgRestriction.restrict_generic_parents(ts, scope, node.as(Generic), arg_type, owner, free, bound, self_type)
     end
-    if node.is_a?(Metaclass) && FreeBindings.mentions?(node, free)
+    if node.is_a?(Metaclass)
       return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)
     end
     if node.is_a?(Generic) && FreeBindings.mentions?(node, free)
@@ -713,7 +715,7 @@ pub class ArgRestriction
   # `H.class` against a metaclass argument (`SHA384`): the instance is restricted by `H`, which binds
   # it, and the argument matches when that leaves the instance as it was (hosted restrictions.cr
   # MetaclassType and GenericClassInstanceMetaclassType#restrict(Metaclass) 1601-1638, and the union's
-  # members each restricted, 1139-1150). A virtual metaclass is held to the same rule.
+  # members each restricted, 1139-1150).
   def self.restrict_metaclass(ts : TypeSystem, scope : ModuleType, node : Metaclass, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
     if arg_type.is_a?(UnionType)
       matched = [] of Type
@@ -728,12 +730,17 @@ pub class ArgRestriction
       return RestrictResult.matched(TypeMerge.merge_all(ts.program, matched))
     end
     return RestrictResult.no_match unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
-    instance = TypeQueries.instance_type(arg_type)
+    # `Class` is the metaclass of Object (hosted Program#class_type).
+    instance = TypeQueries.class_itself?(arg_type) ? ts.program.types["Object"] : TypeQueries.instance_type(arg_type)
     inner = ArgRestriction.restrict_argument(ts, scope, node.name, instance, owner, free, bound, self_type)
     return inner if inner.error
     restricted = inner.type
-    return RestrictResult.no_match if restricted.nil? || restricted.as(Type) != instance
-    RestrictResult.matched(arg_type)
+    return RestrictResult.no_match if restricted.nil?
+    return RestrictResult.matched(arg_type) if restricted.as(Type) == instance
+    return RestrictResult.no_match unless arg_type.is_a?(VirtualMetaclassType)
+    # A virtual one is narrowed to the metaclass of what the instance leaves (hosted VirtualMetaclassType#restrict).
+    narrowed = ArgRestriction.metaclass_of_bound(restricted.as(Type))
+    narrowed.is_a?(LookupError) ? RestrictResult.failed(narrowed.message) : RestrictResult.matched(narrowed.as(Type))
   end
 
   # A union's metaclass (`typeof(x)` of a union) against a written restriction. Hosted's is a
@@ -796,27 +803,46 @@ pub class ArgRestriction
 
   # A union restriction (`Array(T)?`, `T | Nil`) takes the members of the argument that some alternative takes, which
   # binds the free names it writes; a member none takes is left to another overload, as hosted's
-  # UnionType#restrict(Union) drops it (`y : T?` given `Int32 | String` with T bound to Int32 takes the Int32). What
-  # matched is those members, merged; the argument matches when any member is taken.
+  # UnionType#restrict(Union) drops it (`y : T?` given `Int32 | String` with T bound to Int32 takes the Int32). A free name
+  # nothing bound yet stands last and takes what the others left, as one type (`Array(T?)` given an `Array(Int32 | String)`
+  # binds T to both). One type is restricted by every alternative (hosted Type#restrict(Union)). What matched is those
+  # members, merged; the argument matches when any member is taken.
   def self.restrict_union(ts : TypeSystem, scope : ModuleType, node : Union, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
+    whole = arg_type.is_a?(UnionType)
     members = arg_type.is_a?(UnionType) ? arg_type.as(UnionType).union_types : [arg_type]
+    taken = members.map { |_| false }
     matched = [] of Type
-    members.each do |member|
-      found : Type? = nil
-      node.types.each do |alternative|
-        next unless found.nil?
+    rest : ASTNode? = nil
+    node.types.each do |alternative|
+      if whole && alternative.is_a?(Path) && alternative.names.size == 1 && FreeBindings.free?(alternative.names[0], free) && !bound.has_key?(alternative.names[0])
+        rest = alternative
+        next
+      end
+      members.each_with_index do |member, index|
+        next if taken[index]
         trial = bound.dup
         attempt = ArgRestriction.restrict_argument(ts, scope, alternative, member, owner, free, trial, self_type)
         return attempt if attempt.error
-        if taken = attempt.type
+        if piece = attempt.type
           trial.each { |name, bound_type| bound[name] = bound_type }
-          found = taken
+          matched << piece
+          taken[index] = whole
         end
       end
-      matched << found.as(Type) unless found.nil?
+    end
+    if last = rest
+      left = [] of Type
+      members.each_with_index { |member, index| left << member unless taken[index] }
+      unless left.empty?
+        attempt = ArgRestriction.restrict_argument(ts, scope, last.as(ASTNode), TypeUnification.union_of(ts.program, TypeMerge.compact_types(ts.program, left)), owner, free, bound, self_type)
+        return attempt if attempt.error
+        if piece = attempt.type
+          matched << piece
+        end
+      end
     end
     return RestrictResult.no_match if matched.empty?
-    RestrictResult.matched(TypeMerge.merge_all(ts.program, matched))
+    RestrictResult.matched(TypeUnification.union_of(ts.program, TypeMerge.compact_types(ts.program, matched)))
   end
 
   # *arg* restricted by *allowed*, the type *written* names. A proc type written with an arrow and its output takes the
@@ -839,6 +865,10 @@ pub class ArgRestriction
   # they left joined (hosted UnionType#restrict_type_or_fun_or_generic, restrictions.cr 1143-1148), so
   # `Array(Int32 | String)` takes the whole of `Array(Int32) | Array(Int32 | String)`.
   def self.restrict_named(ts : TypeSystem, scope : ModuleType, written : ASTNode?, arg : Type, allowed : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
+    # `X.class` takes the metaclass of what `X` takes: a module's an includer's, a union's its members'.
+    if written.is_a?(Metaclass)
+      return ArgRestriction.restrict_metaclass(ts, scope, written.as(Metaclass), arg, owner, free, bound, self_type)
+    end
     union = written.is_a?(Generic) ? ArgRestriction.written_union?(written) : written
     if union.is_a?(Union)
       return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg, owner, bound, free, self_type)
@@ -862,8 +892,34 @@ pub class ArgRestriction
       end
       return ArgRestriction.restrict_generic_or_parents(ts, scope, written, arg, owner, free, bound, self_type)
     end
+    if written.is_a?(Path) && ArgRestriction.holds_module?(arg)
+      restricted = ArgRestriction.restrict_modules(ts, arg, allowed)
+      return restricted.nil? ? RestrictResult.no_match : RestrictResult.matched(restricted)
+    end
     restricted = ArgRestriction.restrict_by_written(ts, written, arg, allowed)
     restricted.nil? ? RestrictResult.no_match : RestrictResult.matched(restricted)
+  end
+
+  # Whether *arg* is a module, or a union one is a member of.
+  def self.holds_module?(arg : Type) : Bool
+    return arg.union_types.any? { |member| ArgRestriction.holds_module?(member) } if arg.is_a?(UnionType)
+    TypeIntersect.module_like?(arg)
+  end
+
+  # *arg*, a module or a union that holds one, by an alias: where that names a union, the module matches as a whole when one of
+  # the union's types takes some of it (hosted Type#restrict(UnionType) answers the type itself), as `x : Kid | Nil` written
+  # out does not.
+  def self.restrict_modules(ts : TypeSystem, arg : Type, allowed : Type) : Type?
+    target = TypeMerge.remove_alias(allowed)
+    return ArgRestriction.restrict_type(ts, arg, allowed) unless target.is_a?(UnionType) && arg != target
+    members = arg.is_a?(UnionType) ? arg.union_types : [arg]
+    pieces = [] of Type
+    members.each do |member|
+      piece = ArgRestriction.restrict_type(ts, member, target)
+      next if piece.nil?
+      pieces << (TypeIntersect.module_like?(member) ? member : piece)
+    end
+    TypeIntersect.union_or_nil(ts.program, pieces)
   end
 
   # Whether a generic is written with a union or an arrow among its arguments. As a type, `Array(Dog | Cat)` is
@@ -1527,7 +1583,7 @@ pub class FreeBindings
           l = 0
           while l < left.size
             member = left[l]
-            if FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new, scope)
+            if FreeBindings.bind_generic(generic_node, member, free, bound, ts, Set(UInt64).new, scope)
               met = true
               consumed << member
               l = left.size

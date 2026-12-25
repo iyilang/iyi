@@ -999,7 +999,8 @@ pub abstract class ModuleType < NamedType
       replaced = false
       i = 0
       while i < l.size
-        if same_def_signature?(l[i], a_def)
+        # Written alike is not enough where hosted finds the def no stricter than itself: both stay, the first one first.
+        if same_def_signature?(l[i], a_def) && DeclarationOrder.replaces_itself?(a_def)
           old = l[i]
           a_def.previous = old
           a_def.doc = old.doc if a_def.doc.nil?
@@ -1653,6 +1654,37 @@ pub class DeclarationOrder
     names.sorted_by(&.external_name)
   end
 
+  # Whether a def written as *definition* takes its place: hosted Def#old_restriction_of? of the def and itself. It is false for
+  # a parameter restricted by a union with a member that is no plain type (restricts_itself?) and for a typed splat before a
+  # named argument the call must write, which the walk of the positional parameters reaches.
+  def self.replaces_itself?(definition : Def) : Bool
+    vars = definition.free_vars
+    splat = definition.splat_index
+    limit = splat ? min_size(definition) : definition.args.size
+    definition.args.each_with_index do |arg, i|
+      written = arg.restriction
+      next if written.nil?
+      return false if i == splat && i < limit
+      # A named argument with a default is not compared.
+      next if splat && i > splat && arg.default_value
+      return false unless restricts_itself?(written, vars)
+    end
+    if (double = definition.double_splat) && (written = double.restriction) && named_args(definition).nil?
+      return restricts_itself?(written, vars)
+    end
+    true
+  end
+
+  # Hosted Union#restriction_of? asks every member, and only a path that names a type is a restriction of a union it is in: a
+  # generic, a proc, a metaclass, `self` or a free variable is none (restrictions.cr:34, 580, 676).
+  def self.restricts_itself?(written : ASTNode, vars : Array(String)?) : Bool
+    return restricts_itself?(written.as(Metaclass).name, vars) if written.is_a?(Metaclass)
+    return true unless written.is_a?(Union)
+    written.as(Union).types.all? do |member|
+      member.is_a?(Union) ? restricts_itself?(member, vars) : member.is_a?(Path) && free_flag(member.as(Path), vars) != true
+    end
+  end
+
   def self.stricter?(first : Def, second : Def, owner : ModuleType) : Bool
     first_min = min_size(first)
     second_min = min_size(second)
@@ -2028,6 +2060,11 @@ pub class DeclarationOrder
         if first_found.virtual?
           base = first_found.devirtualize
           target = second_found.virtual? ? second_found.devirtualize : second_found
+          # Written as an alias it is the alias there, whose own type hosted asks the parents for alone (Type#implements? takes the
+          # alias off after `self == other_type`), and which implements nothing.
+          if !second_found.virtual? && !second_found.is_a?(UnionType) && path_lookup(other, owner).is_a?(AliasType)
+            return base.object_id != target.object_id && base.implements?(target)
+          end
           return base.implements?(target) || target.implements?(base)
         end
         return first_found.subtype_of?(second_found)
@@ -2270,7 +2307,8 @@ pub class RestrictionResolver
   end
 
   def node_reaches_generic?(node : ASTNode, scope : ModuleType, written : ASTNode) : Bool
-    return true if node.is_a?(Generic)
+    # A proc type is an instance of Proc.
+    return true if node.is_a?(Generic) || node.is_a?(ProcNotation)
     if node.is_a?(Path)
       found = written_path(node.as(Path), scope, written)
       return found.is_a?(AliasType) && alias_reaches_generic?(found.as(AliasType))
@@ -2280,15 +2318,6 @@ pub class RestrictionResolver
     end
     if node.is_a?(Metaclass)
       return node_reaches_generic?(node.as(Metaclass).name, scope, written)
-    end
-    if node.is_a?(ProcNotation)
-      notation = node.as(ProcNotation)
-      if inputs = notation.inputs
-        return true if inputs.any? { |input| node_reaches_generic?(input, scope, written) }
-      end
-      if output = notation.output
-        return node_reaches_generic?(output, scope, written)
-      end
     end
     false
   end
@@ -3822,6 +3851,9 @@ pub class AliasType < NamedType
         end
         @aliased_type_display = "Proc(#{parts.join(", ")})" if complete
         @program.proc_type
+      elsif @value.is_a?(Metaclass) && (hook = @program.merge_hook)
+        # The metaclass of the virtual type where the class has one (hosted type_lookup.cr lookup(Metaclass)).
+        @aliased_type = hook.resolve_node(@value, scope)
       else
         t = @program.lookup_type_node(@value, scope)
         # An alias of a generic type itself prints with its parameters, `Box(T)`.
@@ -3831,7 +3863,7 @@ pub class AliasType < NamedType
         # union where hosted gives `Shape+`), as in the branches above: that is not cached either, so the alias
         # resolves to hosted's type once the hook is in (type_lookup.cr:217-229).
         @aliased_type_display = generic_base ? t.to_s : t.full_name
-        @aliased_type = t unless @program.merge_hook.nil? && @value.is_a?(Union)
+        @aliased_type = t unless @program.merge_hook.nil? && (@value.is_a?(Union) || @value.is_a?(Metaclass))
         t
       end
     end

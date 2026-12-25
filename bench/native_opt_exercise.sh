@@ -2070,6 +2070,11 @@ prove_mutation 'SW12: the ways of the end are exchanged' src/compiler/ir/opt/swi
   '      block = block.terminator.targets[way == 0_i64 ? 0 : 1] # settled-way' \
   -- mutation_check SW12 switch settled_keep || fail 'SW12 was not caught'
 mutation_result SW12
+prove_mutation 'SW14: a test met again sees the constant of one that went' src/compiler/ir/opt/switch.iyi \
+  '      chain.again.each { |from| drop_test(mod, from) } # settled-again' \
+  '      nil # settled-again' \
+  -- mutation_check SW14 switch settled || fail 'SW14 was not caught'
+mutation_result SW14
 prove_mutation 'SW13: settled tests go where a table is left' src/compiler/ir/opt/switch.iyi \
   '  chain.links.size - settled.size < 4 ? settled : [] of Int32 # settled-few-left' \
   '  settled # settled-few-left' \

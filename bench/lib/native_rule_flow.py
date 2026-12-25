@@ -71,6 +71,23 @@ taken:
   %at = phi ptr [ %one, label %far ], [ %two, label %near ]
 """
 HEADED = "  store i64 %more, ptr %before, align 8\n"
+# The library's own way: the heap answers with a number, and the type goes over the upper half of the word before it.
+HALF = """  %pair = intrinsic llvm.usub.with.overflow.i64(i64 %number, i64 8)
+  %under = extractvalue { i64, i1 } %pair, 1
+  %never = intrinsic llvm.expect.i1(i1 %under, i1 false)
+  br i1 %never, label %low, label %fine
+low:
+  call void (i64) @fail(i64 77)
+  unreachable
+fine:
+  %less = extractvalue { i64, i1 } %pair, 0
+  %word = inttoptr i64 %less to ptr
+  %was = load i64, ptr %word, align 8
+  %kept = and i64 %was, 4294967295
+  %upper = shl i64 %type, 32
+  %whole = or i64 %kept, %upper
+  store i64 %whole, ptr %word, align 8
+"""
 # The library's memcpy: the back end takes a function of that name for one.
 COPY = """define internal void @memcpy(ptr %to, ptr %from, i64 %n) {
 entry:
@@ -544,6 +561,69 @@ class RuleFunction(code.Function):
         for k, late in (("i32", w), (kind, v), (tag, t)):
             if rng.random() < .15:
                 self.keep(k, late)
+
+    def dispatch(self):
+        """One value asked for its number again and again, as a call on many classes is: arms shared, constants met twice, and behind the
+        tests nothing, work, or whether the number is in a range."""
+        rng, kind = self.rng, self.rng.choice(["i8", "i32", "i32", "i64"])
+        low = rng.choice([0, 0, -3, 40])
+        x = self.make(f"add {kind} {self.make(f'and {kind} {self.value(kind)}, 15')}, {low}")
+        join, ways, hops = self.label(), [], []
+        same = str(rng.randint(-2, 5))
+
+        def read():
+            return same if rng.random() < .85 else str(rng.randint(-2, 5))
+        at = self.here()
+        for _ in range(rng.randint(2, 9)):
+            on, number = self.label(), low + rng.randrange(16)
+            asked = self.make(f"icmp eq {kind} " + (f"{x}, {number}" if rng.random() < .7 else f"{number}, {x}"))
+            if rng.random() < .1:
+                self.keep("i1", asked)
+            if rng.random() < .4:
+                self.emit(f"br i1 {asked}, label %{join}, label %{on}")
+                ways.append((read(), at))
+            else:
+                hop = self.label()
+                self.emit(f"br i1 {asked}, label %{hop}, label %{on}")
+                hops.append((hop, rng.random() < .3))
+            self.start(on)
+            at = on
+        if rng.random() < .15:
+            self.assign()
+            at = self.here()
+        if rng.random() < .7:
+            ends = sorted((low + rng.choice([0, 0, rng.randrange(16)]), low + rng.choice([15, 15, rng.randrange(16)])))
+            both = [self.make(f"icmp {o} {kind} {x}, {end}") for o, end in zip(rng.choice([("sge", "sle"), ("sgt", "slt")]), ends)]
+            rng.shuffle(both)
+            inside, out = self.make(f"and i1 {both[0]}, {both[1]}"), self.label()
+            self.emit(f"br i1 {inside}, label %{join}, label %{out}")
+            ways.append((read(), at))
+            self.start(out)
+            self.assign()
+            at = self.here()
+        self.jump(join)
+        ways.append((read(), at))
+        for hop, works in hops:
+            self.start(hop)
+            if works:
+                self.keep("i32", str(rng.randint(1, 9)))
+            self.jump(join)
+            ways.append((read(), hop))
+        self.start(join)
+        self.keep("i32", self.phi("i32", ways))
+
+    def spans(self):
+        """Whether a value lies between two others, or outside them, as one truth."""
+        rng, kind = self.rng, self.rng.choice(["i8", "i16", "i32", "i64"])
+        x = self.small(kind)
+        bits = int(kind[1:])
+        edge = lambda: rng.choice([0, 1, 4, 31, -1, -3, (1 << (bits - 1)) - 1, -(1 << (bits - 1)), rng.randint(-40, 100)])
+        sign = rng.choice("su")
+        low, high = self.make(f"icmp {sign}{rng.choice(['ge', 'gt'])} {kind} {x}, {edge()}"), self.make(f"icmp {sign if rng.random() < .9 else 'u'}{rng.choice(['le', 'lt'])} {kind} {x}, {edge()}")
+        both = [low, high] if rng.random() < .5 else [high, low]
+        self.keep("i1", self.make(f"{rng.choice(['and', 'or'])} i1 {both[0]}, {both[1]}"))
+        if rng.random() < .2:
+            self.keep("i1", low)
 
     def again(self):
         """One truth value asked, forgotten in a run of blocks that all ways take, and asked again, up to three times over."""
@@ -1342,7 +1422,7 @@ class RuleFunction(code.Function):
                     self.words, self.slot_phis, self.structs, self.narrow, self.narrow, self.neutral, self.floats, self.list_loop, self.list_loop, self.runs,
                     self.updates, self.updates, self.wide_updates, self.casts, self.address_kept, self.carried, self.allocate, self.allocate, self.flag_loop, self.word_loop, self.wraps, self.twins, self.recurring, self.recurring,
                     self.own_halves, self.narrow_calls, self.addresses, self.widened_loads, self.moves, self.turns_back,
-                    self.clamps, self.clamps, self.bump, self.type_ends, self.widened_pair, self.element_loop])()
+                    self.clamps, self.clamps, self.dispatch, self.dispatch, self.spans, self.bump, self.type_ends, self.widened_pair, self.element_loop])()
 
     def finish(self):
         self.own_calls()
@@ -1418,6 +1498,9 @@ def module(first, last):
             leaves.append(seed)
         parts.append(made.text())
     entry = ENTRY.replace("HEADED", HEADED if first // 50 % 4 != 2 else "").replace("TAKEN", TAKEN_APART if first // 50 % 8 == 2 else TAKEN).replace("ONCE", ONCE if first // 50 % 4 == 1 else "").replace("TWICE", TWICE if first // 50 % 4 == 3 else "")
+    if first // 50 % 8 == 4:
+        entry = ENTRY.replace("HEADED", HALF).replace("ONCE", "").replace("TWICE", "").replace("declare external ptr @take", "declare external i64 @take")
+        entry = entry.replace("TAKEN", TAKEN.replace("%at = call ptr", "%number = call i64") + "  %at = inttoptr i64 %number to ptr\n")
     return HEADER + entry + copy_text(first // 50) + "\n".join(parts)
 
 

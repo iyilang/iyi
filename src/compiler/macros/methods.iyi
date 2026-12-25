@@ -403,7 +403,14 @@ pub class MacroMethods
   end
 
   # The type node a caller described: its name, its members where it has them, and what it knows of each.
-  def self.member_node(shape : MacroMemberNode) : TypeNode
+  def self.member_node(shape : MacroMemberNode) : ASTNode
+    # The size of a StaticArray.
+    first = shape.name.byte_at(0)
+    return NumberLiteral.new(shape.name) if first == 45_u8 || (first >= 48_u8 && first <= 57_u8)
+    member_type_node(shape)
+  end
+
+  def self.member_type_node(shape : MacroMemberNode) : TypeNode
     node = TypeNode.new(shape.name, shape.type_args, shape.sized)
     node.facts = shape.facts
     node.member_facts = shape.member_facts
@@ -459,13 +466,13 @@ pub class MacroMethods
     return nil if mine.nil? || theirs.nil?
     if mine.is_union == true
       return nil unless members = mine.union_members
-      answers = members.map { |member| type_implements?(member_node(member), b) }
+      answers = members.map { |member| type_implements?(member_type_node(member), b) }
       return false if answers.includes?(false)
       return answers.includes?(nil) ? nil : true
     end
     if theirs.is_union == true
       return nil unless members = theirs.union_members
-      answers = members.map { |member| type_implements?(a, member_node(member)) }
+      answers = members.map { |member| type_implements?(a, member_type_node(member)) }
       return true if answers.includes?(true)
       return answers.includes?(nil) ? nil : false
     end

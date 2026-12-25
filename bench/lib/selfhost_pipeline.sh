@@ -3207,8 +3207,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      else\n        names << name\n' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a hook's site is the macro's own place" "$REPO/src/compiler/semantic/inline_macros.iyi" \
-    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, finished ? nil : at.location, finished)' \
-    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, nil, finished)' -- \
+    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.program_facts, true, nil, finished ? nil : at.location, finished)' \
+    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.program_facts, true, nil, nil, finished)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a symbol that is not a plain name is written bare" "$REPO/src/compiler/syntax/ast.iyi" \
     $'    return true if value.bytesize == 0\n' \

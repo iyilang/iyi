@@ -32,8 +32,8 @@ import compiler/loader::{Loader}
 import compiler/mod/resolution::{ImportResolution}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 import std/levenshtein
-
 import std/text
+
 pub class TypeException
   getter message : String
 
@@ -6622,7 +6622,33 @@ pub class SemanticProgram < NonGenericModuleType
     static_array_t.instance_vars["@buffer"] = MetaTypeVar.new("@buffer", TypeParameterType.new(self, "T"))
     @initial_type_names = @types.keys.to_set
     names = @types
-    @normalizer.top_level_names = ->(name : String) : Bool { names.has_key?(name) }
+    @normalizer.program_facts = -> : MacroTypeFacts do
+      facts = MacroTypeLinks.named(self, MacroTypeKeys.keyed(self, MacroTypeFacts.new))
+      facts.has_type = ->(name : String) : Bool { names.has_key?(name) }
+      answer_funs(facts)
+      facts
+    end
+  end
+
+  # Hosted holds a top-level `fun` among the program's defs. Here `has_method?` knows them, and `methods` leaves the
+  # prelude's out and is refused by name where the program writes one of its own.
+  private def answer_funs(facts : MacroTypeFacts) : Nil
+    facts.methods_lookup = nil if @global_funs.any? { |item| (place = item.location) ? !in_prelude?(place.filename) : false }
+    if defs = facts.has_method_of
+      facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) do
+        found = defs.call(name, top_site)
+        if found.empty? && (item = @global_funs.find { |item| item.name == name })
+          made = Def.new(name)
+          made.location = item.location
+          found << made
+        end
+        found
+      end
+    end
+  end
+
+  private def in_prelude?(filename : String) : Bool
+    (dir = @iyi_prelude_dir) ? filename.starts_with?(dir + "/") : false
   end
 
   def lookup_path(path : Path) : Type?

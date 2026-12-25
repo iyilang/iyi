@@ -345,10 +345,10 @@ prove_mutation 'an expansion that failed with no variable to blame is read as ex
 prove_mutation 'an expansion that failed in a forall def is unsure' "$REPO/src/compiler/semantic/share.iyi" \
   '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    @unsure = true' -- check_site_mutation forall_uncalled 'unproven:holds macro code' m-unsure-forall || exit 1
 prove_mutation 'a site names no def for @def' "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  'normalizer.top_level_names, false, in_def)
+  'normalizer.program_facts, false, in_def)
   first = report.sites.first
   if f = report.failure
-    return f' 'normalizer.top_level_names, false)
+    return f' 'normalizer.program_facts, false)
   first = report.sites.first
   if f = report.failure
     return f' -- check_site_mutation names_args 'unproven:holds macro code' m-site-def || exit 1

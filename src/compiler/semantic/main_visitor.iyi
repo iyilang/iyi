@@ -15695,10 +15695,7 @@ pub class MainVisitor < TypeNodeHost
     @current_type = old_type
     @program.current_imports = old_imports
     @program.current_import_defs = old_defs
-    match = attempt.match
-    return nil if match.nil?
-    return match if match.owner == scope
-    Match.new(match.definition, match.arg_types, scope, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
+    attempt.match
   end
 
   # The ancestors `super` searches, nearest first. A generic class instance among them (`class K < P(Int32)`) is

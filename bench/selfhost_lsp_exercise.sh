@@ -139,6 +139,12 @@ prove_mutation "a requirement and its answers are renamed apart" "$LSP/graph.iyi
   -- asks --only geo/shape.iyi --request rename --no-sessions || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a name is letters of ASCII" "$LSP/text.iyi" \
+  '    Lexer.ident_part?(char)' \
+  "    char.alphanumeric? || char == '_'" \
+  -- asks --only letters.iyi --request hover --no-sessions || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a def that fills a default in is renamed at its keyword" "$LSP/graph.iyi" \
   '    return node if node.name_location || place.nil?' \
   '    return node if node' \

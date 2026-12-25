@@ -34,6 +34,13 @@ pub class CollectorGrowth
   # instructions and bench/std_json_exercise.iyi 3%, and both then peak above what the hosted compiler takes for them.
   FIRST_BUDGET = 100663296_u64
 
+  # The same for a compile that makes little or no native code: `iyi check`, and a build whose functions' code the last one
+  # left (native/code_cache). All it allocates to the end of the typing lives as long as the typed program does, so a
+  # collection there frees next to nothing: without one, `check` of an iyi-web application takes a third less processor
+  # time and peaks where it did (770 MB for 720, the hosted compiler 730), and a program of 6,000 lines a fifth less wall
+  # time. A build from nothing keeps the smaller budget: its native code would come on top.
+  LIGHT_BUDGET = 1073741824_u64
+
   # The heap (what the last mark kept and what was allocated since) at the end of the lowering from which a compile is
   # paced under CEILING. The compiler's own source comes to more; a web application to 0.6 GB, and it is not to pay for
   # the memory of a compile many times its size.
@@ -112,6 +119,17 @@ pub class CollectorGrowth
     percent = room * 100_u64 // (live * 3_u64)
     return 50_u64 if percent < 50_u64
     percent > 200_u64 ? 200_u64 : percent
+  end
+
+  @@light : Bool = false
+
+  # Whether this compile makes little or no native code.
+  def self.light? : Bool
+    @@light
+  end
+
+  def self.light=(value : Bool) : Nil
+    @@light = value
   end
 
   @@ticks : UInt64 = 0_u64
@@ -213,11 +231,11 @@ pub def settle_growth : Nil
   {% end %}
 end
 
-# The budget of the first collection (CollectorGrowth::FIRST_BUDGET), when the environment names no growth: of a compile,
+# The budget of the first collection (CollectorGrowth::FIRST_BUDGET, or LIGHT_BUDGET), when the environment names no growth: of a compile,
 # and of a run that is made again, which starts from the source with next to nothing kept.
 pub def first_collection_budget : Nil
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
-    IyiStat.set(IyiStat::BUDGET, CollectorGrowth::FIRST_BUDGET)
+    IyiStat.set(IyiStat::BUDGET, CollectorGrowth.light? ? CollectorGrowth::LIGHT_BUDGET : CollectorGrowth::FIRST_BUDGET)
   {% end %}
 end
 

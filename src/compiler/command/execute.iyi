@@ -23,7 +23,9 @@ import compiler/command/release::{ReleaseCommand}
 import compiler/command/source_tools::{FlagsTool}
 import compiler/command/tool_commands::{ToolCommands}
 import compiler/artifact/write::{ArtifactWriter}
-import compiler/compiler::{Compiler}
+import compiler/compiler::{Compiler, CompilerConfig}
+import compiler/collector_growth::{CollectorGrowth, first_collection_budget}
+import compiler/ir/opt/pipeline::{OptTier}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/stage_clock::{StageClock}
@@ -436,6 +438,8 @@ pub class CommandExecutor
   def self.compile(opts : CompilerOptions, output : String, config_path : String? = nil, config_library : String? = nil) : Int32
     compiler = Analysis.compiler(opts, output, config_path)
     return fail(compiler) if compiler.is_a?(String)
+    CollectorGrowth.light = light?(compiler.config)
+    first_collection_budget unless CollectorGrowth.asked
     previous = File.info?(output)
     return 1 unless Analysis.compile(compiler, opts)
     if dir = opts.emit_iyimod
@@ -455,6 +459,13 @@ pub class CommandExecutor
       return fail("the build did not replace #{output} with a new executable")
     end
     report_warnings(opts)
+  end
+
+  # Whether the compile, the only one of this process, makes little native code or none (CollectorGrowth::LIGHT_BUDGET).
+  private def self.light?(config : CompilerConfig) : Bool
+    return true if config.no_codegen
+    kept = config.code_cache
+    !kept.nil? && config.opt_tier == OptTier::None && File.exists?(kept)
   end
 
   # The command that links *object*, a cross-compiled program's, where its target's linker is (hosted Compiler#linker_command).

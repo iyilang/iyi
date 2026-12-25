@@ -2998,6 +2998,11 @@
 
 ### Fixed
 
+- **`std/xml`, `std/colorize` and `std/time` may be used from tasks on
+  several threads.** Nodes made by parallel tasks could get the same `id`;
+  the first question whether colour is on, and the machine's zone, were
+  kept in variables another thread could read half written.
+
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
   refused and ended the install.

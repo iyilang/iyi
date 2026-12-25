@@ -103,10 +103,23 @@ pub class SpawnNotes < Visitor
       entries.each { |entry| entry.value.accept(walk) }
     end
     walk.refuse_reached
+    refuse_shared_value(visitor, root, analysis)
     ReachProof.run(visitor, root, analysis)
     @@sites = walk.sites
     walk.report(level, own, std, excluded) unless level == "none"
     analysis
+  end
+
+  # Refuses a value behind a lock that module state is too: two locks on it, or the state's own name, do not exclude each
+  # other.
+  private def self.refuse_shared_value(visitor : MainVisitor, root : ASTNode, analysis : SpawnAnalysis) : Nil
+    return unless found = ReachProof.shared_value(visitor, root, analysis)
+    owned, label = found
+    item = owned.reached.find { |reached| reached.named.label == label }
+    typed = item ? "`#{label} : #{TypeRenderer.type_name(item.named.type)}`" : "`#{label}`"
+    verb = owned.answers ? "answers or keeps" : "keeps"
+    at = owned.call.block
+    raise_at_place (at ? at.location : owned.call.location), "#{owned.subject} #{verb} #{typed}, module state that is not Share and that other code reaches by its name, so the lock does not guard it. Make the value in the block, or a copy of its own (SPEC.md III.4.4)"
   end
 
   # Refuses *call* as hosted does: about what its block names, the option its placement was written with, the call, or the

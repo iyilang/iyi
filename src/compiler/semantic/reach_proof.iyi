@@ -26,7 +26,7 @@ import compiler/semantic/error_sites::{ErrorSites, raise_at}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/share_reach::{CellProof, ClassVarWrite, ShareReach}
-import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, cleanup_status, group_type?}
+import compiler/semantic/spawn_placement::{OwnedValue, SpawnAnalysis, SpawnTarget, cleanup_status, group_type?}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, ReachMark, SemanticProgram, TopLevelVisitor, Type, UnionType, VoidType, normalize_path}
 import compiler/syntax/ast::{Alias, Annotation, AnnotationDef, Arg, ASTNode, Assign, Block, BoolLiteral, Break, Call, Cast, ClassDef, ClassVar, Def, EnumDef, ExceptionHandler, Expressions, FunDef, If, ImplDef, InstanceVar, LibDef, Macro, ModuleDef, NamedTupleLiteral, Next, NilableCast, Nop, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, Return, TraitDef, TupleLiteral, TypeDeclaration, TypeOf, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
@@ -329,6 +329,72 @@ pub class ReachProof
     found = Hash(UInt64, String).new
     return found if states.empty?
     ReachProof.new(visitor, root, spawns).settle(states).each { |state, refusal| found[state.asked] = refusal unless found.has_key?(state.asked) }
+    found
+  end
+
+  # The first of *owned* whose value is module state other code names, or keeps it: the lock guards the block's way to it and
+  # nobody else's. Its block may reach the state through a def and read it; what it answers, or stores on the way, may not
+  # be it. The block, and the state's name.
+  def self.shared_value(visitor : MainVisitor, root : ASTNode, spawns : SpawnAnalysis) : Tuple(OwnedValue, String)?
+    return nil if spawns.owned.empty?
+    ReachProof.new(visitor, root, spawns).shared_value
+  end
+
+  def shared_value : Tuple(OwnedValue, String)?
+    @spawns.owned.each do |owned|
+      owned.reached.each do |item|
+        named = item.named
+        next if @tracked.has_key?(named.key)
+        state = ReachState.new(named.key, named.label, named.type, nil, named.owner)
+        @claims << state
+        @tracked[state.key] = state
+      end
+    end
+    walk
+    blocks = @spawns.owned.map { |owned| owned_block(owned) }
+    at = 0
+    while at < @queue.size
+      graph(@queue[at])
+      at += 1
+    end
+    analyze
+    compute_written
+    @spawns.owned.each_with_index do |owned, index|
+      next unless block = blocks[index]
+      if owned.answers
+        state_out(block).each { |key| return {owned, @tracked[key].label} }
+      end
+      run_by(block).each do |callable|
+        callable.events.each do |event|
+          next if ReachProof.slot?(event.root) || !fired?(event.cause, true)
+          state = @tracked.values.find { |known| state_in?(event.root, known.key) }
+          return {owned, state.label} if state
+        end
+      end
+    end
+    nil
+  end
+
+  # The block of *owned* as a callable of its own, for what it answers and stores; nil when nothing runs its call.
+  private def owned_block(owned : OwnedValue) : ReachCallable?
+    return nil unless (block = owned.call.block) && (literal = block.fun_literal).is_a?(ProcLiteral)
+    return nil unless home = @by_node[block.node_id]?
+    callable = ReachCallable.new(@callables.size, literal.def.body, literal.def.args.map { |arg| arg.name }, "a block", nil, home.owner, false)
+    @callables << callable
+    graph(callable)
+    callable
+  end
+
+  # *callable* and every callable it may run.
+  private def run_by(callable : ReachCallable) : Array(ReachCallable)
+    found = [callable]
+    seen = Set(Int32).new
+    seen.add(callable.id)
+    at = 0
+    while at < found.size
+      found[at].sites.each { |site| found << site.callee if seen.add(site.callee.id) }
+      at += 1
+    end
     found
   end
 

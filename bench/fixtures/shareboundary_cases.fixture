@@ -1377,3 +1377,47 @@ r = Registry.new("a", 3)
 group do |g|
   4.times { g.spawn(unit: :new) { r.add(r.total) } }
 end
+
+#=== mutex_module_state: port refuses the block Mutex.new makes the Mutex's value in answers or keeps `ITEMS : Array(Int32)`, module state that is not Share
+def items : Array(Int32)
+  ITEMS
+end
+
+m = Mutex.new { items }
+
+#=== unit_module_state_kept: port refuses the block Unit.new makes the Unit's value in answers or keeps `ITEMS : Array(Int32)`, module state that is not Share
+def rows : Array(Array(Int32))
+  kept = [] of Array(Int32)
+  kept << ITEMS
+  kept
+end
+
+u = Unit.new { rows }
+
+#=== mutex_module_state_stored: port refuses the block Mutex#lock runs behind the Mutex's lock keeps `ITEMS : Array(Int32)`, module state that is not Share
+def items : Array(Int32)
+  ITEMS
+end
+
+m = Mutex.new { [] of Array(Int32) }
+m.lock { |rows| rows << items }
+
+#=== mutex_module_state_copied: builds
+def copied : Array(Int32)
+  ITEMS.dup
+end
+
+def table : Hash(Int32, Int32)
+  found = {} of Int32 => Int32
+  ITEMS.each { |item| found[item] = ITEMS.size }
+  found
+end
+
+def items : Array(Int32)
+  ITEMS
+end
+
+m = Mutex.new { copied }
+n = Mutex.new { table }
+m.lock { |rows| rows << items.size; items }
+m.update { |rows| copied }

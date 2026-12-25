@@ -3002,6 +3002,16 @@
 
 ### Fixed
 
+- **The self-hosted compiler sees four more ways tasks race.** A task that
+  makes an object runs what its instance variables start with; `self.bump`
+  and `Kind.work(self)` in a task's block capture `self` as `bump` does; a
+  class variable assigned after its initializer is one cell to every task
+  that reaches it through a def, whatever its type; and a claim
+  (`@[SafeReach]`) on a constant that is another constant, or a class
+  variable, holds for both names or for neither. A plain `g.spawn` stays in
+  its unit then, `unit: :new` and `IyiThread.start` are refused. The hosted
+  compiler runs these in parallel.
+
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
   refused and ended the install.

@@ -3124,7 +3124,7 @@ pub class IyiSocket
     # Whether the interface's DHCP lease has run out. `LeaseTerminatesTime`
     # is in Unix seconds, 0xFFFFFFFF for a lease without an end; an
     # interface without the value is taken for one whose lease runs.
-    private def self.__sys_lease_over?(key : Void*) : ::Bool
+    @[Effect(:network)]; private def self.__sys_lease_over?(key : Void*) : ::Bool
       wide = __iyi_win_env_wide("LeaseTerminatesTime".to_unsafe, 19)
       type = 0_u32
       ends = 0_u32

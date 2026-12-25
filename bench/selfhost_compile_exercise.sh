@@ -1288,6 +1288,12 @@ c_struct_libc_port() {
   prelude_port c_struct_libc "$REPO/bench/fixtures/compile_c_struct_libc" main.iyi \
     && prelude_port c_struct_libc "$REPO/bench/fixtures/compile_c_struct_libc" main.iyi --release
 }
+# The atomic operations on a float, which hosted does not build.
+atomic_float_port() {
+  printf '1.5\n3.75\n3.75\n3.0\n3.0\n8.5\n8.5\ntrue\n1.0\n1.0\nfalse\n1.0\ntrue\ntrue\ntrue\ntrue\nfalse\n' > "$WORK/out_cr_atomic_float.txt"
+  prelude_port atomic_float "$REPO/bench/fixtures/compile_atomic_float" main.iyi \
+    && prelude_port atomic_float "$REPO/bench/fixtures/compile_atomic_float" main.iyi --release
+}
 # A proc given to C or taken from it is a function pointer, a `fun`'s argument a def's.
 c_procs_port() {
   prelude_port c_procs "$REPO/bench/fixtures/compile_c_procs" main.iyi \
@@ -2969,6 +2975,13 @@ elif prelude_shipped c_struct_libc "$REPO/bench/fixtures/compile_c_struct_libc" 
   echo "  compile_c_struct_libc: identical stdout ($(tr '\n' ' ' < "$WORK/out_cr_c_struct_libc.txt"))"
 else
   echo "  FAIL: a C struct to or from the C library diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if atomic_float_port; then
+  echo "  compile_atomic_float: $(tr -d '\r' < "$WORK/out_iyi_atomic_float.txt" | tr '\n' ' ')"
+else
+  echo "  FAIL: an atomic operation on a float: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6996,6 +7009,11 @@ mutate_compiler_source "a C struct goes to a call as the variable it was read fr
   $'  if value.type.pointer?\n    copy_value(low, room, value, type, true)' \
   $'  if value.type.pointer?\n    return value' \
   -- check_port_fn c_struct_values_port
+mutate_compiler_source "an addition to an atomic float answers what it wrote" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  $'  b.position_at_end(done)\n  b.bit_cast(held, operand.type)' \
+  $'  b.position_at_end(done)\n  made' \
+  -- check_port_fn atomic_float_port
 mutate_compiler_source "a proc pointer on an instance variable is not expanded" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)' \

@@ -767,11 +767,55 @@ pub def lower_atomic_rmw(low : Lowerer, node : Call) : Nil
   raise "BUG: atomic pointer has no value" if ptr.nil?
   raw = atomic_operand(low, node.args[2], elem)
   low.needs_value = wants
+  if primitive_kind(elem) == "float"
+    low.last = lower_atomic_float_rmw(low, op, ptr.as(Value), raw, ordering, flag.as(BoolLiteral).value)
+    return
+  end
   is_bool = primitive_kind(elem) == "bool"
   value = is_bool ? low.builder.zext(raw, low.module.types.int8) : raw
   inst = low.builder.atomicrmw(op, ptr.as(Value), value, ordering, flag.as(BoolLiteral).value)
   inst.alignment = is_bool ? 1 : low.typer.align_of(value.type)
   low.last = is_bool ? low.builder.trunc(inst, low.module.types.int1) : inst
+end
+
+# A read-modify-write of a float, on the integer of its size, which is all a processor exchanges: a swap is one
+# instruction, and an addition or a subtraction goes round until nothing wrote the word while it was made (LLVM expands
+# `atomicrmw fadd` the same way). The answer is the float the word held.
+def lower_atomic_float_rmw(low : Lowerer, op : String, pointer : Value, operand : Value, ordering : Ordering, single_thread : Bool) : Value
+  b = low.builder
+  word = low.module.types.int(operand.type.bits)
+  if op == "xchg"
+    swapped = b.atomicrmw(op, pointer, b.bit_cast(operand, word), ordering, single_thread)
+    swapped.alignment = low.typer.align_of(word)
+    return b.bit_cast(swapped, operand.type)
+  end
+  subtracts = op == "sub" || op == "fsub"
+  unless subtracts || op == "add" || op == "fadd"
+    pending_visit_node("an atomic #{op} of a float, which has no such operation")
+  end
+  failure = case ordering
+            when Ordering::AcqRel  then Ordering::Acquire
+            when Ordering::Release then Ordering::Monotonic
+            else                        ordering
+            end
+  first = b.atomic_load(word, pointer, Ordering::Monotonic)
+  first.alignment = low.typer.align_of(word)
+  before = b.insert_block.as(Block)
+  again = low.new_block("atomic_float")
+  done = low.new_block("atomic_float_done")
+  b.br(again)
+  b.position_at_end(again)
+  held = b.phi(word)
+  old = b.bit_cast(held, operand.type)
+  made = subtracts ? b.fsub(old, operand) : b.fadd(old, operand)
+  tried = b.cmpxchg(pointer, held, b.bit_cast(made, word), ordering, failure)
+  tried.alignment = low.typer.align_of(word)
+  found = b.extract_value(tried, 0)
+  b.cond_br(b.extract_value(tried, 1), done, again)
+  held.add_incoming(first, before)
+  held.add_incoming(found, again)
+  b.position_at_end(done)
+  b.bit_cast(held, operand.type)
 end
 
 # Hosted codegen_primitive_cmpxchg: spill the old value and success bit to the tuple.
@@ -798,7 +842,12 @@ pub def lower_atomic_cmpxchg(low : Lowerer, node : Call) : Nil
   is_bool = primitive_kind(elem) == "bool"
   compare = expected
   replacement = desired
-  if is_bool
+  is_float = primitive_kind(elem) == "float"
+  if is_float
+    # Only an integer is compared and exchanged: two floats are the same when their bits are.
+    compare = low.builder.bit_cast(compare, low.module.types.int(expected.type.bits))
+    replacement = low.builder.bit_cast(replacement, low.module.types.int(expected.type.bits))
+  elsif is_bool
     compare = low.builder.zext(compare, low.module.types.int8)
     replacement = low.builder.zext(replacement, low.module.types.int8)
   end
@@ -809,7 +858,9 @@ pub def lower_atomic_cmpxchg(low : Lowerer, node : Call) : Nil
   zero = low.builder.const_int(low.module.types.int32, 0_i64)
   one = low.builder.const_int(low.module.types.int32, 1_i64)
   first = low.builder.extract_value(result, 0)
-  first_value = is_bool ? low.builder.trunc(first, low.module.types.int1) : first
+  first_value = first
+  first_value = low.builder.trunc(first, low.module.types.int1) if is_bool
+  first_value = low.builder.bit_cast(first, expected.type) if is_float
   first_ptr = low.builder.inbounds_gep(tuple_ir, slot, [zero, zero] of Value)
   store_aligned(low, first_value, first_ptr)
   second = low.builder.extract_value(result, 1)

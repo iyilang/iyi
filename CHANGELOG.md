@@ -3043,6 +3043,10 @@
   program of the self-hosted compiler, one passed in a branch and read
   again after it was read from a register that only the branch had written.
 
+- **The self-hosted compiler adds to an atomic float.** The atomic
+  primitives add to, subtract from, swap and compare a `Float32` or
+  `Float64`; it lowered none of them for x86_64.
+
 - **The self-hosted compiler passes C structs and unions by value.** To a
   lib's functions, to a program's own `fun`, through a proc that C calls or
   that holds a C function, and as external variables, by the rules clang

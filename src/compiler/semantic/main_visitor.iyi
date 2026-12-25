@@ -8167,7 +8167,11 @@ pub class MainVisitor < TypeNodeHost
       types.each { |type| given << type if type }
     end
     given << @program.nil_type unless endless_while
-    # An endless loop left only by a `break` whose value has no type has none either.
+    # An endless loop left only by a `break` whose value has no type has none either, in a pass that finds the type later.
+    if given.empty? && (@speculation.depth > 0 || @dead_depth > 0)
+      @node_types.delete(node)
+      return false
+    end
     set_type(node, given.empty? ? @program.nil_type : @program.type_merge(given))
     false
   end
@@ -14966,6 +14970,8 @@ pub class MainVisitor < TypeNodeHost
         generic_written_receiver = rec_type
         LateInstances.note(rec_type, @program.type_clock)
         rec_type = generic_class_receiver(rec_type)
+        # Hosted finds no def over a generic class that no instance is made of, not the class's own on its type parameters.
+        return false if rec_type.is_a?(GenericClassType) && leaf_call_untyped?(node, rec_type)
         @subclass_call_sites << SubclassCallSite.new(node, nil, rec_type, -1, caller_scope, written_receiver, @program.type_clock, typing_def, @inert_depth > 0)
       end
     end
@@ -15139,9 +15145,10 @@ pub class MainVisitor < TypeNodeHost
     true
   end
 
-  # Whether no value of *type* exists: an abstract type no concrete class descends from, or a trait nothing implements,
-  # over whose including types hosted looks a call up, and finds none to miss a def of.
+  # Whether no value of *type* exists: an abstract type no concrete class descends from, or a trait nothing implements or a
+  # generic class nothing instantiates, over whose including types hosted looks a call up, and finds none to miss a def of.
   def valueless?(type : Type) : Bool
+    return TypeIndirection.remove_indirection(type).object_id == type.object_id if type.is_a?(GenericClassType)
     TypeQueries.abstract_leaf?(type) || TypeIndirection.nothing_includes?(type)
   end
 

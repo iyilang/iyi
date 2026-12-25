@@ -3101,6 +3101,12 @@
   `UInt16`, `UInt64` and `Float64`. The error names the module that has the
   comparison, `std/int` or `std/float`.
 
+- **`a[0]?` of an array of a recursive alias builds again.** `alias Value =
+  Nil | String | Array(Value)` with `values[0]?` was "method
+  Array(Value)#[]? must return (Array(Value) | String | Nil) but it is
+  returning Value": since `Array#[]?` returns its element before its nil,
+  the alias alone was held against the members it names, and it is what
+  they are. 0.22.0 built it; the driver `iyilang/redis` did not build.
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
   refused and ended the install.

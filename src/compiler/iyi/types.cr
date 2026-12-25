@@ -3218,6 +3218,15 @@ module Iyi
       remove_indirection.includes_type?(other)
     end
 
+    # iyi: a recursive alias is what it names. `Array(Value)#[]?` returns
+    # a `Value` before its `nil` is typed, and `T?` holds every member.
+    def implements?(other_type : Type)
+      return true if self == other_type
+
+      type = remove_alias
+      type.same?(self) ? super : type.implements?(other_type)
+    end
+
     def type_desc
       "alias"
     end

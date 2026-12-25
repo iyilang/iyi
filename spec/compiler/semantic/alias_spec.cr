@@ -343,6 +343,25 @@ describe "Semantic: alias" do
       CODE
   end
 
+  it "returns a recursive alias where its members are declared, before nil is typed" do
+    assert_no_errors(<<-CODE, inject_primitives: true)
+      class Array(T)
+        def initialize(@buffer : Pointer(T))
+        end
+
+        def []?(index : Int32) : T?
+          return @buffer.value if index == 0
+          nil
+        end
+      end
+
+      alias Rec = Int32 | Array(Rec)
+
+      buffer = uninitialized Pointer(Rec)
+      Array(Rec).new(buffer)[0]?
+      CODE
+  end
+
   it "overloads union type through alias" do
     assert_type(<<-CODE) { int32 }
       alias X = Int8 | Int32

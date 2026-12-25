@@ -752,6 +752,9 @@ end
 # A fresh alloca of the union type holding `value` of `value_type` (the hosted branch of an
 # `if` whose type is a union writes its value into one of these, and joins the pointers).
 pub def union_temp(low : Lowerer, union_type : Type, value_type : Type, value : Value) : Value
+  # Hosted upcast takes the value without its indirection: a virtual struct is the union of its subclasses, whose type id is
+  # at the head of the value, though a union can name it as one member.
+  value_type = TypeIndirection.remove_indirection(value_type)
   temp = low.alloca(low.typer.llvm_type(union_type), "")
   # Hosted upcast_distinct stores into its fresh union with `fresh: true`: a member passed indirectly is a memcpy.
   target = specialize_mixed_union(TypeIndirection.remove_indirection(union_type))

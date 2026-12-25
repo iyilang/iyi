@@ -32,7 +32,7 @@ import compiler/syntax/ast::{ModuleHeader, UsingDecl}
 import compiler/syntax/ast::{SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf, OffsetOf}
 import compiler/types/types::{GenericClassInstanceType, TupleInstanceType}
 import compiler/semantic/top_level::{NonGenericClassType}
-import compiler/lower/helpers::{build_string_constant}
+import compiler/lower/helpers::{build_string_constant, reads_untyped_local?}
 import compiler/lower/symbols::{emit_symbol_table, codegen_symbol}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/ir/module::{Module}
@@ -50,7 +50,7 @@ import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_lib_fun_pointer, codegen_pointerof_read_instance_var, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression, reads_untyped_local?}
+import compiler/lower/call::{codegen_call_node, codegen_lib_fun_pointer, codegen_pointerof_read_instance_var, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}

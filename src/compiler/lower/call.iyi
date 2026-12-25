@@ -61,7 +61,7 @@ import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, metaclass_class_owner, target_def_fun, visit_node}
-import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_raises_itself?, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned}
+import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_raises_itself?, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned, reads_untyped_local?, untyped_operands, written_operands}
 import compiler/lower/const::{fun_const_mark, replay_folded_read, symbol_enum_member_value, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
@@ -72,7 +72,7 @@ import compiler/lower/typer::{passed_by_value?, primitive_bytes, primitive_kind}
 import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{codegen_pointerof_instance_var, instance_var_pointer, self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
-import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, HashLiteral, If, NamedArgument, NamedTupleLiteral, Not, RangeLiteral, StringInterpolation, TupleLiteral}
+import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, HashLiteral, If, NamedArgument, NamedTupleLiteral, StringInterpolation, TupleLiteral}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
 import compiler/lower/run_effects::{RunEffects}
 import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
@@ -234,54 +234,6 @@ def lower_unanswered_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     low.last = llvm_nil(low)
   else
     low.last = low.builder.const_zero(low.typer.llvm_type(ret))
-  end
-end
-
-# The arguments of *node* as it was written, a named one with its name.
-def written_operands(node : Compiler::Syntax::Ast::Call) : Array(ASTNode)
-  operands = [] of ASTNode
-  if obj = node.obj
-    operands << obj
-  end
-  node.args.each { |arg| operands << arg }
-  if named = node.named_args
-    named.each { |arg| operands << arg }
-  end
-  operands
-end
-
-# True when the expression has no type and reads a local that has none. A local read in code that can run
-# always has a type, or its def is refused, so this is the witness of a branch a type filter emptied:
-# `t1 == t2` under `if t2.is_a?(AliasType)` in the instance where `t2` is a VirtualType.
-# So is a call typing left with no type, for its receiver has no value (MainVisitor#leaf_call_untyped?).
-pub def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
-  return false unless low.analysed.type_of?(node).nil?
-  return true if node.is_a?(Var) || low.analysed.leaf_call?(node)
-  return true if untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
-  # A call that answers what its block does: `twice(2) { v }`.
-  block = node.is_a?(Compiler::Syntax::Ast::Call) ? node.block : nil
-  !block.nil? && reads_untyped_local?(low, block.body)
-end
-
-# What decides whether *node* has a type: the values it is made of, for the nodes a branch a type filter emptied leaves
-# without one.
-private def untyped_operands(node : ASTNode) : Array(ASTNode)
-  case node
-  when TypeOf                      then node.expressions
-  when Compiler::Syntax::Ast::Call then written_operands(node).map { |operand| operand.is_a?(NamedArgument) ? operand.value : operand }
-  when Assign                      then [node.value]
-  when TupleLiteral                then node.elements
-  when NamedTupleLiteral           then node.entries.map(&.value)
-  when ArrayLiteral                then node.elements
-  when HashLiteral                 then node.entries.flat_map { |entry| [entry.key, entry.value] }
-  when If                          then [node.then, node.else]
-  when StringInterpolation         then node.expressions
-  when Generic                     then node.type_vars
-  when Expressions                 then node.expressions
-  when Not                         then [node.exp] of ASTNode
-  when Splat                       then [node.exp] of ASTNode
-  when RangeLiteral                then [node.from, node.to] of ASTNode
-  else                                  [] of ASTNode
   end
 end
 

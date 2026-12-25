@@ -211,6 +211,33 @@ struct UInt64
   end
 end
 
+# Two numbers whose `==` is `std/int`'s or `std/float`'s, which nobody imported:
+# `Object#==` answered false for `x == 1` whatever the `UInt32` held.
+struct Number
+  def ==(other : Number) : Bool
+    IyiNumberPair.refuse(self, other)
+  end
+end
+
+module IyiNumberPair
+  # A union *b* brings pairs that have a method of their own here too.
+  # `popcount` is `std/int`'s and `nan?` `std/float`'s, which loads the other.
+  def self.refuse(a : A, b : B) : Bool forall A, B
+    {% begin %}
+      {% prelude = %w(Int32 Int64 UInt8 UInt64 Float64 UInt16) %}
+      {% for other in B.union_types %}
+        {% single = A == Float32 || other == Float32 %}
+        {% wide = A == UInt16 && other == Float64 || A == Float64 && other == UInt16 %}
+        {% unless A == other || prelude.includes?(A.stringify) && prelude.includes?(other.stringify) && !wide || (single ? Float32.has_method?("nan?") : Int32.has_method?("popcount")) %}
+          {% home = single ? "std/float" : "std/int" %}
+          {% raise "`==` of #{A} and #{other} is in `#{home.id}`: `import #{home.id}`" %}
+        {% end %}
+      {% end %}
+    {% end %}
+    false
+  end
+end
+
 # The numbers `std/int` gives arithmetic to are keys without it.
 {% for num in %w(Int8 Int16 UInt16) %}
   struct {{ num.id }}

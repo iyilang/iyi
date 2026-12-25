@@ -1293,6 +1293,32 @@ number_equality_port() {
       && prelude_port number_equality "$REPO/bench/fixtures/compile_number_equality" $entry.iyi --release || return 1
   done
 }
+# Two numbers of types that no loaded method compares are refused, and the module that has it is named.
+NUMBER_PAIRS_DIR="$REPO/bench/fixtures/compile_number_pairs"
+NUMBER_PAIRS_REFUSED="literal:UInt32:Int32:int case:Int32:Int16:int union:Int32:UInt32:int single:Float32:Float64:float wide_character:UInt16:Float64:int"
+# number_pairs_refused shipped|port: 0 when every entry is refused with its sentence.
+number_pairs_refused() {
+  local row entry left right home
+  for row in $NUMBER_PAIRS_REFUSED; do
+    IFS=: read -r entry left right home <<< "$row"
+    printf '%s\n' "\`==\` of $left and $right is in \`std/$home\`: \`import std/$home\`" > "$WORK/number_pair.txt"
+    if [ "$1" = shipped ]; then
+      refusal_shipped number_pair "$NUMBER_PAIRS_DIR" $entry.iyi prelude || return 1
+      cmp -s "$WORK/msg_cr_number_pair.txt" "$WORK/number_pair.txt" || { set_why "$entry: $(cat "$WORK/msg_cr_number_pair.txt")"; return 1; }
+    else
+      cp "$WORK/number_pair.txt" "$WORK/msg_cr_number_pair.txt"
+      refusal_port number_pair "$NUMBER_PAIRS_DIR" $entry.iyi prelude || return 1
+    fi
+  done
+}
+number_pairs_kept() {
+  prelude_shipped number_pairs "$NUMBER_PAIRS_DIR" main.iyi && return 0
+  set_why "$(grep -m1 '^Error' "$WORK/cr_number_pairs.log")"
+  return 1
+}
+number_pairs_port() {
+  prelude_port number_pairs "$NUMBER_PAIRS_DIR" main.iyi && prelude_port number_pairs "$NUMBER_PAIRS_DIR" main.iyi --release && number_pairs_refused port
+}
 # A proc given to C or taken from it is a function pointer, a `fun`'s argument a def's.
 c_procs_port() {
   prelude_port c_procs "$REPO/bench/fixtures/compile_c_procs" main.iyi \
@@ -2962,6 +2988,15 @@ if number_equality_shipped imported && number_equality_shipped main && number_eq
   echo "  compile_number_equality: identical stdout, with std/int and std/float and without"
 else
   echo "  FAIL: two equal numbers without std/int: $(tr -d '\r' < "$WORK/out_cr_number_equality.txt" | tr '\n' ' ') $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped number_pairs "$NUMBER_PAIRS_DIR" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_number_pairs.txt" | tr '\n' ' ')" = 'true true false false true true true false false false false true true true true true true true true false true false false true true ' ] \
+   && number_pairs_refused shipped && number_pairs_port; then
+  echo "  compile_number_pairs: identical stdout, and five comparisons refused with the module that has them"
+else
+  echo "  FAIL: a comparison of two number types diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6989,6 +7024,21 @@ prove_mutation "a UInt32 equals nothing without std/int" \
   '  {% for num in %w(Int8 Int16 UInt32 Int128 UInt128 Float32) %}' \
   '  {% for num in %w(Int8 Int16 Int128 UInt128 Float32) %}' \
   -- number_equality_shipped main || status=1
+prove_mutation "two numbers no method compares are unequal" \
+  "$REPO/src/iyi/number.iyi" \
+  '    IyiNumberPair.refuse(self, other)' \
+  '    false' \
+  -- number_pairs_refused shipped || status=1
+prove_mutation "a Float32 is said to be in std/int" \
+  "$REPO/src/iyi/number.iyi" \
+  '{% home = single ? "std/float" : "std/int" %}' \
+  '{% home = "std/int" %}' \
+  -- number_pairs_refused shipped || status=1
+prove_mutation "a union with a part its method takes is refused" \
+  "$REPO/src/iyi/number.iyi" \
+  '{% unless A == other || prelude' \
+  '{% unless prelude' \
+  -- number_pairs_kept || status=1
 prove_mutation "a Float32 key is one that every other collides with" \
   "$REPO/src/iyi/float.iyi" \
   '    pointerof(bits).as(Pointer(Float32)).value = self == 0.0_f32 ? 0.0_f32 : self' \

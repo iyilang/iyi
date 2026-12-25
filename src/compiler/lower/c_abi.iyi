@@ -5,8 +5,8 @@ module compiler/lower/c_abi
 # a `fun`, a proc literal C code may call and a call of a proc that may be a C function all ask here.
 #
 # A number, a pointer and a function pointer are passed as they are; one narrower than an `int` says whether it is
-# extended with zeros or its sign, since a callee clang compiles reads the whole 32-bit register (but for Win64). A C struct, a C union
-# and a tuple are *aggregates*, a value in memory on this side, and travel one of three ways:
+# extended with zeros or its sign, since a callee clang compiles reads the whole 32-bit register (but for Win64). A C
+# struct, a C union and a tuple are *aggregates*, a value in memory on this side, and travel one of three ways:
 #   - coerced: their bytes are read as registers of the target's choice (an integer, a float, two of them);
 #   - by address: a copy the caller makes, whose address is passed (`byval` where the ABI puts the bytes themselves in
 #     the argument area), or, for a result, room the caller gives (`sret`);
@@ -18,7 +18,6 @@ module compiler/lower/c_abi
 #   - x86_64 Windows: 1, 2, 4 or 8 bytes travel as an integer of that size, any other by address.
 #   - aarch64 (AAPCS64, and Apple's): up to four floats of one size travel in floating-point registers, any other of at
 #     most 16 bytes in one or two integer registers, and a larger one by address.
-#   - wasm32: a struct of a single number travels as that number, any other by address.
 
 import compiler/ir/inst::{Attribute, CallAux, CallConv}
 import compiler/ir/types::{IrType, TypeTable}
@@ -89,15 +88,13 @@ private enum Abi
   SysV
   Win64
   AArch64
-  Wasm32
+  Other # numbers and pointers alone
 end
 
 private def abi_of(target : Target) : Abi
   return target.windows? ? Abi::Win64 : Abi::SysV if target.architecture == "x86_64"
   return Abi::AArch64 if target.architecture == "aarch64" || target.architecture == "arm64"
-  return Abi::Wasm32 if target.architecture == "wasm32"
-  pending_visit_node("a C call for #{target.original_triple} (hosted codegen/abi.cr)")
-  Abi::SysV
+  Abi::Other
 end
 
 # Whether a value of *type* is an aggregate to C: a C struct, a C union or a tuple. Any other value kept in memory here (a
@@ -195,10 +192,7 @@ private class Shapes
     return CPass.new(@types.void) if parts && parts.empty?
     return registers(parts) if parts
     @integers -= 1
-    # wasm32 has no register of its own for the address, which is its first parameter like any other.
-    attributes = [] of Attribute
-    attributes << Attribute.new("sret", 0_u64, nil, ir) unless @abi == Abi::Wasm32
-    CPass.new(@types.void, true, ir, attributes)
+    CPass.new(@types.void, true, ir, [Attribute.new("sret", 0_u64, nil, ir)])
   end
 
   def argument(type : Type) : CPass
@@ -248,11 +242,11 @@ private class Shapes
     size = @typer.size_of(ir)
     return [] of IrType if size == 0
     case @abi
+    when Abi::Other
+      pending_visit_node("a C struct passed by value on this target (hosted codegen/abi.cr)")
     when Abi::Win64
       return nil unless size == 1 || size == 2 || size == 4 || size == 8 # win64-register-sizes
       [@types.int(size.to_i32 * 8)]
-    when Abi::Wasm32
-      single_number(type)
     when Abi::AArch64
       if size <= 32
         floats = homogeneous_floats(leaves_of(type), size)
@@ -264,30 +258,6 @@ private class Shapes
     else
       return nil if size > 16
       eightbytes(leaves_of(type), size, @typer.align_of(ir))
-    end
-  end
-
-  # The one number of a wasm32 struct of one field, however many structs and arrays of one it is wrapped in.
-  private def single_number(type : Type) : Array(IrType)?
-    current = TypeIndirection.remove_indirection(type).remove_typedef
-    while true
-      if TypeQueries.extern_union?(current)
-        return nil
-      elsif TypeQueries.extern?(current)
-        fields = current.as(ModuleType).all_instance_vars
-        return nil unless fields.size == 1
-        current = fields.first_value.type
-      elsif current.is_a?(TupleInstanceType)
-        return nil unless current.tuple_types.size == 1
-        current = current.tuple_types[0]
-      elsif current.is_a?(StaticArrayInstanceType)
-        return nil unless current.size_int == 1
-        current = current.element_type
-      else
-        ir = @typer.llvm_embedded_c_type(current)
-        return ir.struct? || ir.array? ? nil : [ir]
-      end
-      current = TypeIndirection.remove_indirection(current).remove_typedef
     end
   end
 

@@ -1,0 +1,25 @@
+# A loop whose body ends the flow does not end it after the loop, which may not have turned once.
+# Code taken for dead leaves out what a class made later does to a call: no Shape can be made where `after` is typed.
+abstract class Shape
+  abstract def area : Int32
+end
+
+class Box(T) < Shape
+  def initialize(@held : T)
+  end
+
+  def area : Int32
+    5
+  end
+end
+
+def after(s : Shape?) : Nil
+  c = 3
+  while c == 4
+    return unless c.is_a?(String)
+  end
+  puts "after #{s.area}" if s
+end
+
+after(nil.as(Shape?))
+after(Box.new(1).as(Shape?))

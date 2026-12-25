@@ -1,0 +1,191 @@
+# Calls of the standard library: regex. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/regex::{Regex}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# MatchData#[]
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData)[0])
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData)["k"])
+
+# MatchData#[]?
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData)[0]?)
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData)[1]?)
+
+# MatchData#begin
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).begin(n: 0))
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).begin(1))
+
+# MatchData#byte_begin
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).byte_begin(n: 0))
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).byte_begin(1))
+
+# MatchData#byte_end
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).byte_end(n: 0))
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).byte_end(1))
+
+# MatchData#captures
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).captures)
+
+# MatchData#end
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).end(n: 0))
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).end(1))
+
+# MatchData#expand
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).expand(replacement: "\\1!"))
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).expand("\\1!"))
+
+# MatchData#group_size
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).group_size)
+
+# MatchData#inspect
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).inspect)
+
+# MatchData#named_captures
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).named_captures)
+
+# MatchData#post_match
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).post_match)
+
+# MatchData#pre_match
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).pre_match)
+
+# MatchData#regex
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).regex)
+
+# MatchData#size
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).size)
+
+# MatchData#string
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).string)
+
+# MatchData#to_a
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).to_a)
+
+# MatchData#to_s
+say(Regex.new("(?<k>\\w+)=(\\d+)").match("ab=12;").as(Regex::MatchData).to_s)
+
+# Regex#==
+say(Regex.new("(\\w)(\\d)?") == Regex.new("(\\w)(\\d)?"))
+say(Regex.new("(\\w)(\\d)?") == Regex.new("[aeiou]+"))
+
+# Regex#===
+say(Regex.new("(\\w)(\\d)?") === "foo 12 bar")
+say(Regex.new("[aeiou]+") === "foo 12 bar")
+
+# Regex#=~
+say(Regex.new("(\\w)(\\d)?") =~ "foo 12 bar")
+say(Regex.new("[aeiou]+") =~ "foo 12 bar")
+
+# Regex#byte_index
+say(Regex.new("(\\w)(\\d)?").byte_index("foo 12 bar", offset: 2))
+say(Regex.new("(\\w)(\\d)?").byte_index("foo 12 bar", 3))
+
+# Regex#capture_count
+say(Regex.new("(\\w)(\\d)?").capture_count)
+say(Regex.new("[aeiou]+").capture_count)
+
+# Regex#compile
+say(Regex.compile("o+", options: Regex::Options::IGNORE_CASE))
+say(Regex.compile("o+", Regex::Options::IGNORE_CASE))
+
+# Regex#each_match
+noting do |notes|
+  Regex.new("[aeiou]+").each_match(text: "foo 12 bar") { |x| notes << "#{x.inspect}" }
+end
+noting do |notes|
+  Regex.new("(\\w)(\\d)?").each_match("foo 12 bar") do |x|
+    break if x.inspect.size == 1
+    notes << "#{x.inspect}"
+  end
+end
+noting do |notes|
+  Regex.new("[aeiou]+").each_match("foo 12 bar") do |x|
+    next if x.inspect.size == 1
+    notes << "#{x.inspect}"
+  end
+end
+
+# Regex#escape
+say(Regex.escape(text: "foo 12 bar"))
+say(Regex.escape("foo 12 bar"))
+
+# Regex#find
+say(Regex.new("[aeiou]+").find(text: "foo 12 bar"))
+say(Regex.new("(\\w)(\\d)?").find("foo 12 bar"))
+
+# Regex#group_index
+say(Regex.new("(\\w)(\\d)?").group_index("apple"))
+say(Regex.new("[aeiou]+").group_index("fig"))
+
+# Regex#group_name
+say(Regex.new("(\\w)(\\d)?").group_name(2))
+say(Regex.new("[aeiou]+").group_name(1))
+
+# Regex#inspect
+say(Regex.new("[aeiou]+").inspect)
+say(Regex.new("(\\w)(\\d)?").inspect)
+
+# Regex#match
+say(Regex.new("[aeiou]+").match("foo 12 bar", pos: 2))
+say(Regex.new("(\\w)(\\d)?").match("foo 12 bar", 3))
+
+# Regex#match?
+say(Regex.new("[aeiou]+").match?(text: "foo 12 bar"))
+say(Regex.new("(\\w)(\\d)?").match?("foo 12 bar"))
+
+# Regex#match_at
+say(Regex.new("[aeiou]+").match_at(text: "foo 12 bar", pos: 3))
+say(Regex.new("(\\w)(\\d)?").match_at("foo 12 bar", 3))
+
+# Regex#name_table
+say(Regex.new("(\\w)(\\d)?").name_table)
+say(Regex.new("[aeiou]+").name_table)
+
+# Regex#new
+say(Regex.new("o+", options: Regex::Options::IGNORE_CASE))
+say(Regex.new("o+", Regex::Options::IGNORE_CASE))
+
+# Regex#options
+say(Regex.new("(\\w)(\\d)?").options)
+say(Regex.new("[aeiou]+").options)
+
+# Regex#replace
+say(Regex.new("[aeiou]+").replace("foo 12 bar", &->(x : String) { x }))
+say(Regex.new("(\\w)(\\d)?").replace("foo 12 bar") do |x|
+  break "early" if x.size == 1
+  x
+end)
+say(Regex.new("[aeiou]+").replace("foo 12 bar") { |x| x })
+
+# Regex#replace
+say(Regex.new("[aeiou]+").replace(text: "foo 12 bar", replacement: "<\\0>"))
+say(Regex.new("[aeiou]+").replace("foo 12 bar", "<\\0>"))
+
+# Regex#scan
+say(Regex.new("(\\w)(\\d)?").scan(text: "foo 12 bar"))
+say(Regex.new("[aeiou]+").scan("foo 12 bar"))
+
+# Regex#source
+say(Regex.new("(\\w)(\\d)?").source)
+say(Regex.new("[aeiou]+").source)
+
+# Regex#split
+say(Regex.new("[aeiou]+").split(text: "foo 12 bar"))
+say(Regex.new("(\\w)(\\d)?").split("foo 12 bar"))
+
+# Regex#to_s
+say(Regex.new("[aeiou]+").to_s)
+say(Regex.new("(\\w)(\\d)?").to_s)
+
+# Regex#union
+say(Regex.union("pear", Regex.new("[aeiou]+"), "apple"))
+say(Regex.union("pear", Regex.new("[aeiou]+")))

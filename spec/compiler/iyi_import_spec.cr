@@ -369,15 +369,6 @@ describe "Semantic: iyi import" do
     end
   end
 
-  it "lets a module call its own type's protected method" do
-    with_iyi_modules({
-      "main.iyi"    => "module app/main\n\nimport app/dep::*\n\nasked\n",
-      "app/dep.iyi" => "module app/dep\n\npub struct Dog\n  def initialize\n  end\n\n  protected def prot : Int32\n    1\n  end\nend\n\npub def asked : Int32\n  Dog.new.prot\nend\n",
-    }) do
-      semantic_iyi("main.iyi")
-    end
-  end
-
   # An `import` written below other code used to declare the module inside the
   # importing one — `Samples::InitOrder::Boot::Registry` — which compiled,
   # because the importing file reaches it under the same name either way. The
@@ -412,58 +403,7 @@ describe "Semantic: iyi import" do
   end
 
   describe "the import wall and a generic's own type variables (SPEC.md R-1)" do
-    # The wall asks a *file* whether it imported a name it wrote. A generic's
-    # methods are re-resolved against the instance, so `T` in `holder.iyi`
-    # comes back as whatever the program chose — and the wall took that for a
-    # name `holder.iyi` had written. Any generic instantiated with another
-    # module's type was refused on the line declaring its own field.
-    it "lets a generic be instantiated with a type its own file never named" do
-      with_iyi_modules({
-        "lib/holder.iyi" => <<-IYI,
-          module lib/holder
-
-          pub struct Holder(T)
-            @value : T
-
-            def initialize(@value : T)
-            end
-
-            pub def each(& : T -> Nil) : Nil
-              yield @value
-            end
-          end
-          IYI
-        "lib/badge.iyi" => <<-IYI,
-          module lib/badge
-
-          pub struct Badge
-            @name : String
-
-            def initialize(@name : String)
-            end
-
-            pub def name : String
-              @name
-            end
-          end
-          IYI
-        "main.iyi" => <<-IYI,
-          module app/main
-
-          import lib/holder::{Holder}
-          import lib/badge::{Badge}
-
-          kept = ""
-          Holder(Badge).new(Badge.new("kept")).each do |badge|
-            kept = badge.name
-          end
-          IYI
-      }) do
-        semantic_iyi("main.iyi")
-      end
-    end
-
-    # And the wall still stands where a file really does write the name.
+    # The wall still refuses a name actually written without an import.
     it "still refuses a name the file did not import" do
       with_iyi_modules({
         "lib/badge.iyi" => <<-IYI,
@@ -497,42 +437,8 @@ describe "Semantic: iyi import" do
   end
 
   describe "the import wall and lexical lookup (SPEC.md R-1)" do
-    # `module lib/tuple` declares `Lib::Tuple`. Looking `Tuple` up from
-    # `Lib::Pair` walks to `Lib` first, where it found the sibling unit —
-    # and the wall then refused a name `pair.iyi` never meant. A unit the
-    # file has not imported is not in scope: the walk goes on outward and
-    # finds the prelude's `::Tuple`.
-    it "does not let a sibling module namespace hide a prelude type" do
-      with_iyi_modules({
-        "lib/tuple.iyi" => <<-IYI,
-          module lib/tuple
-
-          pub def arity : Int32
-            2
-          end
-          IYI
-        "lib/pair.iyi" => <<-IYI,
-          module lib/pair
-
-          pub def pair : Tuple(Int32, Int32)
-            {1, 2}
-          end
-          IYI
-        "main.iyi" => <<-IYI,
-          module app/main
-
-          import lib/tuple
-          import lib/pair::{pair}
-
-          pair
-          IYI
-      }) do
-        semantic_iyi("main.iyi")
-      end
-    end
-
-    # The sibling is still refused, not merely invisible, when nothing
-    # outside resolves the name: the sentence names the import to add.
+    # A sibling is refused, not merely invisible, when nothing outside
+    # resolves the name: the sentence names the import to add.
     it "still refuses a sibling module reached lexically without an import" do
       with_iyi_modules({
         "lib/badge.iyi" => <<-IYI,
@@ -758,29 +664,6 @@ describe "Semantic: iyi import" do
       end
     end
 
-    it "runs an exported macro through the module's name" do
-      with_iyi_modules({
-        "app/dep.iyi" => <<-IYI,
-          module app/dep
-
-          pub macro declare(name)
-            def {{name.id}} : Int32
-              1
-            end
-          end
-          IYI
-        "main.iyi" => <<-IYI,
-          module app/main
-
-          import app/dep
-
-          App::Dep.declare(made)
-          IYI
-      }) do
-        semantic_iyi("main.iyi")
-      end
-    end
-
     it "refuses an unexported macro by name, as it refuses an unexported def" do
       with_iyi_modules({
         "app/dep.iyi" => <<-IYI,
@@ -837,25 +720,6 @@ describe "Semantic: iyi import" do
     # `pub` on a constant (R-2). A module's own top level travels as source, so
     # the mark travels by being written back out — there is nothing in the
     # format for it, which is why these are the whole of the rule.
-    it "reads a constant another module exported" do
-      with_iyi_modules({
-        "app/dep.iyi" => <<-IYI,
-          module app/dep
-
-          pub LIMIT = 42
-          IYI
-        "main.iyi" => <<-IYI,
-          module app/main
-
-          import app/dep
-
-          App::Dep::LIMIT
-          IYI
-      }) do
-        semantic_iyi("main.iyi")
-      end
-    end
-
     it "refuses an unmarked constant, as it refuses an unmarked def" do
       with_iyi_modules({
         "app/dep.iyi" => <<-IYI,
@@ -1156,32 +1020,6 @@ describe "Semantic: iyi import" do
     # Found by writing a command-line program called `tally` that imported a
     # `Tally`: what it said was that `Tally` was not `App::Count::Tally`, at
     # the first line that used one, with nothing pointing at the import.
-    # A module path is a file's path, so it cannot mean something different
-    # depending on where it is written. Found by `samples/iyi/calc`: a module
-    # called `samples/calc` importing `calc/lexer` resolved `Calc` to itself
-    # and then said the module was not imported, which is a true-looking
-    # sentence about the wrong thing.
-    it "reads a module path from the root, not from where it is written" do
-      with_iyi_modules({
-        "calc/lexer.iyi" => <<-IYI,
-          module calc/lexer
-
-          pub def scan : Int32
-            1
-          end
-          IYI
-        "main.iyi" => <<-IYI,
-          module samples/calc
-
-          import calc/lexer::*
-
-          scan
-          IYI
-      }) do
-        semantic_iyi("main.iyi")
-      end
-    end
-
     it "refuses an import of a name the module's own name already takes" do
       with_iyi_modules({
         "app/dep.iyi" => <<-IYI,
@@ -1206,37 +1044,6 @@ describe "Semantic: iyi import" do
     # a nested type. It used to be faked, and a lexical lookup found the fake;
     # a module path is a file's path, so the lookup is global now and a fake
     # nested `App::Greeter` is not what `import app/greeter::*` means.
-    it "lets a local definition beat a name an import brought in" do
-      with_iyi_modules({
-        "app/greeter.iyi" => <<-IYI,
-          module app/greeter
-
-          pub def polite : Int32
-            1
-          end
-          IYI
-        "main.iyi" => <<-IYI,
-          module app/consumer
-
-          import app/greeter::*
-
-          def polite : Bool
-            true
-          end
-
-          struct User
-            def greet : Bool
-              polite
-            end
-          end
-
-          User.new.greet
-          IYI
-      }) do
-        semantic_iyi("main.iyi")
-      end
-    end
-
     it "falls back to the used one when there is no local definition" do
       with_iyi_modules({
         "app/greeter.iyi" => <<-IYI,

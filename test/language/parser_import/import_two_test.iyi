@@ -1,0 +1,8 @@
+module test/language/parser_import/import_two_test
+
+import app/greeter::{polite, Greet}
+
+test "parses a selective import of polite and Greet" do
+  assert_eq 7, polite
+  assert_eq 9, Greet.new.value
+end

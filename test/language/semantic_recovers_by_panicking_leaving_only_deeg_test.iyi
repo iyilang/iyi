@@ -1,0 +1,40 @@
+module test/language/semantic_recovers_by_panicking_leaving_only_deeg_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+def raise(message : String) : NoReturn
+  while true
+  end
+end
+
+module App
+  module Fails
+    struct IOError
+      def initialize
+      end
+    end
+
+    impl Error for IOError
+      def message : String
+        "boom"
+      end
+    end
+
+    def self.read_port(missing : Bool) : Int32 | IOError
+      return IOError.new if missing
+      1234
+    end
+
+    def self.port(missing : Bool) : Int32
+      read_port(missing).or_panic
+    end
+  end
+end
+
+test "recovers by panicking, leaving only the non-error members" do
+  assert_eq "Int32", static_type(begin
+    App::Fails.port(false)
+  end)
+end

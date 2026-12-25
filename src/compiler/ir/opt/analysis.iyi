@@ -3,6 +3,7 @@ module compiler/ir/opt/analysis
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, AsmAux}
 import compiler/ir/function::{Function}
+import compiler/ir/numbering::{Numbering, ValueInts, BlockInts}
 
 pub struct Use
   getter user : Inst
@@ -24,157 +25,274 @@ pub def local_value?(v : Value) : Bool
   end
 end
 
-# Slots can be removed without shifting an entire value's use list. A later query
-# compacts the list, and sorts it only when edits changed its program order.
-class UseEntry
-  getter user : Inst
-  getter index : Int32
-  getter order : Int32
-  property active : Bool
-
-  def initialize(@user : Inst, @index : Int32, @order : Int32)
-    @active = true
-  end
-end
-
+# The uses of every value of a function, in rows indexed by the numbers of ir/numbering.iyi.
+#
+# An operand has an entry: the operands of one instruction take a run of entries in their order, so an entry is found
+# from the instruction and the index. The entries of a value's uses are a chain through `@next` and `@previous`, in the
+# order they were added; a chain an edit put out of program order is sorted when it is next asked for.
 pub class DefUse
+  # An entry no chain holds.
+  FREE = -2
+
   def initialize(fn : Function)
-    @lists = Hash(Value, Array(UseEntry)).new
-    @slots = Hash(Inst, Array(UseEntry?)).new
-    @counts = Hash(Value, Int32).new
-    @order = Hash(Inst, Int32).new
-    @dirty = Hash(Value, Bool).new
+    @base = 0
+    # By value: the first and the last entry of its chain, -1 for none, how many there are, and whether they are out of order.
+    @heads = [] of Int32
+    @tails = [] of Int32
+    @counts = [] of Int32
+    @unsorted = [] of Bool
+    # By instruction: its place in the program, -1 before it has one, its first entry, and the entries of its run.
+    @order = [] of Int32
+    @first = [] of Int32
+    @room = [] of Int32
+    # By entry.
+    @users = [] of Inst
+    @next = [] of Int32
+    @previous = [] of Int32
     @next_order = 0
     rebuild(fn)
   end
 
-  # Rebuild in place so a pass holding the DefUse passed to an Editor sees the
-  # post-flush lists as well as the Editor's getter.
-  def rebuild(fn : Function) : Nil
-    @lists = Hash(Value, Array(UseEntry)).new
-    @slots = Hash(Inst, Array(UseEntry?)).new
-    @counts = Hash(Value, Int32).new
-    @order = Hash(Inst, Int32).new
-    @dirty = Hash(Value, Bool).new
+  private def rebuild(fn : Function) : Nil
+    Numbering.enter(fn)
+    @base = Numbering.value_base
+    operands = 0
+    fn.blocks.each do |b|
+      b.insts.each do |i|
+        Numbering.place(i, @base)
+        if args = i.stored_args
+          operands = operands + args.size
+        end
+      end
+    end
+    values = Numbering.value_count
+    values = values + (values >> 3) + 8
+    @heads = Array(Int32).new(values, -1)
+    @tails = Array(Int32).new(values, -1)
+    @counts = Array(Int32).new(values, 0)
+    @unsorted = Array(Bool).new(values, false)
+    @order = Array(Int32).new(values, -1)
+    @first = Array(Int32).new(values, 0)
+    @room = Array(Int32).new(values, 0)
+    @users = Array(Inst).new(operands)
+    @next = Array(Int32).new(operands)
+    @previous = Array(Int32).new(operands)
     @next_order = 0
     fn.blocks.each do |b|
       b.insts.each do |i|
-        @order[i] = @next_order
+        @order[place(i)] = @next_order
         @next_order = @next_order + 1
       end
     end
     fn.blocks.each do |b|
       b.insts.each do |i|
-        k = 0
-        while k < i.args.size
-          add(i, k)
-          k = k + 1
+        if args = i.stored_args
+          k = 0
+          while k < args.size
+            add(i, k)
+            k = k + 1
+          end
         end
       end
     end
   end
 
+  # The row of a value, made when the value came after the table.
+  private def place(value : Value) : Int32
+    at = Numbering.place(value, @base)
+    while at >= @heads.size
+      @heads << -1
+      @tails << -1
+      @counts << 0
+      @unsorted << false
+      @order << -1
+      @first << 0
+      @room << 0
+    end
+    at
+  end
+
+  # The row of a value, -1 when it has none.
+  private def place?(value : Value) : Int32
+    at = value.number - @base
+    at < @heads.size ? at : -1
+  end
+
+  # The operand index of an entry.
+  private def index_of(entry : Int32) : Int32
+    entry - @first[@users[entry].number - @base]
+  end
+
+  # Whether entry `a` comes after entry `b` in the program.
+  private def after?(a : Int32, b : Int32) : Bool
+    first = @users[a].number - @base
+    second = @users[b].number - @base
+    return a > b if first == second
+    @order[first] > @order[second]
+  end
+
+  private def sort_uses(at : Int32) : Nil
+    entries = Array(Int32).new(@counts[at])
+    entry = @heads[at]
+    while entry >= 0
+      entries << entry
+      entry = @next[entry]
+    end
+    entries.sort_in_place { |a, b| a == b ? 0 : (after?(a, b) ? 1 : -1) }
+    previous = -1
+    entries.each do |e|
+      @previous[e] = previous
+      @next[previous] = e if previous >= 0
+      previous = e
+    end
+    @next[previous] = -1
+    @heads[at] = entries[0]
+    @tails[at] = previous
+    @unsorted[at] = false
+    nil
+  end
+
+  # The first entry of a value's uses in program order, -1 for none.
+  private def sorted_head(v : Value) : Int32
+    at = place?(v)
+    return -1 if at < 0
+    sort_uses(at) if @unsorted[at] && @counts[at] > 0
+    @heads[at]
+  end
+
+  # The uses in program order, as a list of the caller's: an edit does not change it.
   def uses(v : Value) : Array(Use)
-    result = [] of Use
-    list = @lists[v]?
-    return result unless list
-    if list.size != use_count(v)
-      entries = [] of UseEntry
-      list.each { |entry| entries << entry if entry.active }
-      list = entries
-      @lists[v] = list
+    result = Array(Use).new(use_count(v))
+    entry = sorted_head(v)
+    while entry >= 0
+      result << Use.new(@users[entry], index_of(entry))
+      entry = @next[entry]
     end
-    if @dirty[v]?
-      list.sort_in_place do |a, b|
-        if a.order < b.order
-          -1
-        elsif a.order > b.order
-          1
-        elsif a.index < b.index
-          -1
-        elsif a.index > b.index
-          1
-        else
-          0
-        end
-      end
-    end
-    @dirty[v] = false
-    list.each { |entry| result << Use.new(entry.user, entry.index) }
     result
   end
 
   def use_count(v : Value) : Int32
-    count = @counts[v]?
-    count ? count : 0
+    at = place?(v)
+    at < 0 ? 0 : @counts[at]
+  end
+
+  # The instructions that use a value, each once, in program order. The block may not edit.
+  def each_user(v : Value, & : Inst -> Nil) : Nil
+    entry = sorted_head(v)
+    last = nil.as(Inst?)
+    while entry >= 0
+      user = @users[entry]
+      yield user unless user == last
+      last = user
+      entry = @next[entry]
+    end
   end
 
   def users(v : Value) : Array(Inst)
     result = [] of Inst
-    seen = Hash(Inst, Bool).new
-    uses(v).each do |use|
-      unless seen.has_key?(use.user)
-        seen[use.user] = true
-        result << use.user
-      end
-    end
+    each_user(v) { |user| result << user }
     result
+  end
+
+  # Moves the entries of an instruction to a new run that has room for `wanted` operands; chains keep their order.
+  private def widen(at : Int32, user : Inst, wanted : Int32) : Nil
+    old = @first[at]
+    had = @room[at]
+    room = had * 2 > wanted ? had * 2 : wanted
+    start = @users.size
+    k = 0
+    while k < room
+      @users << user
+      if k < had && @next[old + k] != FREE
+        following = @next[old + k]
+        preceding = @previous[old + k]
+        value = place(user.args[k])
+        @next << following
+        @previous << preceding
+        if following >= 0
+          @previous[following] = start + k
+        else
+          @tails[value] = start + k
+        end
+        if preceding >= 0
+          @next[preceding] = start + k
+        else
+          @heads[value] = start + k
+        end
+        @next[old + k] = FREE
+      else
+        @next << FREE
+        @previous << -1
+      end
+      k = k + 1
+    end
+    @first[at] = start
+    @room[at] = room
+    nil
   end
 
   def add(user : Inst, index : Int32) : Nil
     value = user.args[index]
     return unless local_value?(value)
-    slots = @slots[user]?
-    unless slots
-      slots = [] of UseEntry?
-      @slots[user] = slots
+    at = place(user)
+    if index >= @room[at]
+      wanted = @room[at] == 0 ? user.args.size : index + 1
+      widen(at, user, wanted)
     end
-    while slots.size <= index
-      slots << nil
-    end
-    previous = slots[index]
-    raise "BUG: operand use already registered" if previous && previous.active
-    order = @order[user]?
-    unless order
-      order = @next_order
-      @order[user] = order
+    entry = @first[at] + index
+    raise "BUG: operand use already registered" if @next[entry] != FREE
+    if @order[at] < 0
+      @order[at] = @next_order
       @next_order = @next_order + 1
     end
-    entry = UseEntry.new(user, index, order)
-    slots[index] = entry
-    list = @lists[value]?
-    unless list
-      list = [] of UseEntry
-      @lists[value] = list
+    row = place(value)
+    last = @tails[row]
+    if last < 0
+      @heads[row] = entry
+    else
+      @next[last] = entry
+      @unsorted[row] = true if after?(last, entry)
     end
-    unless list.empty?
-      last = list.last
-      if last.order > order || (last.order == order && last.index > index)
-        @dirty[value] = true
-      end
-    end
-    list << entry
-    @counts[value] = use_count(value) + 1
+    @previous[entry] = last
+    @next[entry] = -1
+    @tails[row] = entry
+    @counts[row] = @counts[row] + 1
+    nil
   end
 
   def remove(user : Inst, index : Int32) : Nil
     value = user.args[index]
     return unless local_value?(value)
-    slots = @slots[user]?
-    return unless slots && index < slots.size
-    entry = slots[index]
-    return unless entry && entry.active
-    entry.active = false
-    slots[index] = nil
-    @counts[value] = use_count(value) - 1
+    at = place?(user)
+    return if at < 0 || index >= @room[at]
+    entry = @first[at] + index
+    following = @next[entry]
+    return if following == FREE
+    row = place(value)
+    preceding = @previous[entry]
+    if following >= 0
+      @previous[following] = preceding
+    else
+      @tails[row] = preceding
+    end
+    if preceding >= 0
+      @next[preceding] = following
+    else
+      @heads[row] = following
+    end
+    @next[entry] = FREE
+    @counts[row] = @counts[row] - 1
+    @unsorted[row] = false if @counts[row] == 0
+    nil
   end
 end
 
 pub class FunctionIndex
   def initialize(@fn : Function)
-    @blocks = Hash(Block, Int32).new
-    @inst_blocks = Hash(Inst, Int32).new
-    @positions = Hash(Inst, Int32).new
+    Numbering.enter(@fn)
+    @blocks = BlockInts.new
+    @inst_blocks = ValueInts.new
+    @positions = ValueInts.new
     bi = 0
     while bi < @fn.blocks.size
       b = @fn.blocks[bi]
@@ -191,23 +309,48 @@ pub class FunctionIndex
   end
 
   def block_id(b : Block) : Int32
-    id = @blocks[b]?
-    return id if id
-    raise "BUG: block #{b.name} is not in @#{@fn.name}"
+    id = @blocks[b]
+    raise "BUG: block #{b.name} is not in @#{@fn.name}" if id < 0
+    id
   end
 
   def block_id?(b : Block) : Int32?
-    @blocks[b]?
+    id = @blocks[b]
+    id < 0 ? nil : id
   end
 
   def block_of(i : Inst) : Int32
-    id = @inst_blocks[i]?
-    id ? id : -1
+    @inst_blocks[i]
   end
 
   def position(i : Inst) : Int32
-    pos = @positions[i]?
-    pos ? pos : -1
+    @positions[i]
+  end
+end
+
+# Some blocks' ids: a stretch of a list many stretches share.
+pub struct BlockIds
+  getter size : Int32
+
+  def initialize(@list : Array(Int32), @start : Int32, @size : Int32)
+  end
+
+  def empty? : Bool
+    @size == 0
+  end
+
+  def [](index : Int32) : Int32
+    raise "BUG: block #{index} of #{@size}" if index < 0 || index >= @size
+    @list[@start + index]
+  end
+
+  def each(& : Int32 -> Nil) : Nil
+    k = @start
+    stop = @start + @size
+    while k < stop
+      yield @list[k]
+      k = k + 1
+    end
   end
 end
 
@@ -215,53 +358,60 @@ pub class Cfg
   getter fn : Function
 
   def initialize(@fn : Function)
-    @index = FunctionIndex.new(@fn)
-    @blocks = @fn.blocks[0, @fn.blocks.size]
-    @succs = [] of Array(Int32)
-    @preds = [] of Array(Int32)
+    Numbering.enter(@fn)
+    @blocks = @fn.blocks.dup
+    @ids = BlockInts.new
+    count = @blocks.size
+    # The successors of block i are @succ_list[@succ_start[i]...@succ_start[i + 1]], and so the predecessors.
+    @succ_start = Array(Int32).new(count + 1)
+    @succ_list = Array(Int32).new(count + count // 2)
+    @pred_start = Array(Int32).new(count + 1)
+    @pred_list = Array(Int32).new(count + count // 2)
     @rpo = [] of Int32
-    @rpo_numbers = [] of Int32
+    @rpo_numbers = Array(Int32).new(count, -1)
     k = 0
-    while k < @fn.blocks.size
-      @succs << [] of Int32
-      @preds << [] of Int32
-      @rpo_numbers << -1
+    while k < count
+      @ids[@blocks[k]] = k
       k = k + 1
     end
+    # The last block that listed each block as a successor: a branch may name one target twice.
+    listed = Array(Int32).new(count, -1)
     bi = 0
-    while bi < @fn.blocks.size
-      b = @fn.blocks[bi]
-      if b.terminated?
-        seen = Hash(Int32, Bool).new
-        b.terminator.targets.each do |target|
-          si = @index.block_id(target)
-          unless seen.has_key?(si)
-            seen[si] = true
-            @succs[bi] << si
+    while bi < count
+      b = @blocks[bi]
+      @succ_start << @succ_list.size
+      @pred_start << @pred_list.size
+      if b.terminated? && (targets = b.terminator.stored_targets)
+        targets.each do |target|
+          si = index(target)
+          if listed[si] != bi
+            listed[si] = bi
+            @succ_list << si
           end
         end
       end
-      b.preds.each { |pred| @preds[bi] << @index.block_id(pred) }
+      b.preds.each { |pred| @pred_list << index(pred) }
       bi = bi + 1
     end
-    unless @fn.blocks.empty?
-      seen = [] of Bool
-      @fn.blocks.each { |_| seen << false }
+    @succ_start << @succ_list.size
+    @pred_start << @pred_list.size
+    unless @blocks.empty?
+      seen = Array(Bool).new(count, false)
       nodes = [0] of Int32
-      next_edge = [0] of Int32
-      postorder = [] of Int32
+      next_edge = [@succ_start[0]] of Int32
+      postorder = Array(Int32).new(count)
       seen[0] = true
       while !nodes.empty?
         top = nodes.size - 1
         current = nodes[top]
         edge = next_edge[top]
-        if edge < @succs[current].size
+        if edge < @succ_start[current + 1]
           next_edge[top] = edge + 1
-          successor = @succs[current][edge]
+          successor = @succ_list[edge]
           unless seen[successor]
             seen[successor] = true
             nodes << successor
-            next_edge << 0
+            next_edge << @succ_start[successor]
           end
         else
           postorder << current
@@ -287,15 +437,17 @@ pub class Cfg
   end
 
   def index(b : Block) : Int32
-    @index.block_id(b)
+    id = @ids[b]
+    raise "BUG: block #{b.name} is not in @#{@fn.name}" if id < 0
+    id
   end
 
-  def succs(i : Int32) : Array(Int32)
-    @succs[i]
+  def succs(i : Int32) : BlockIds
+    BlockIds.new(@succ_list, @succ_start[i], @succ_start[i + 1] - @succ_start[i])
   end
 
-  def preds(i : Int32) : Array(Int32)
-    @preds[i]
+  def preds(i : Int32) : BlockIds
+    BlockIds.new(@pred_list, @pred_start[i], @pred_start[i + 1] - @pred_start[i])
   end
 
   def rpo : Array(Int32)
@@ -313,22 +465,15 @@ end
 
 pub class DomTree
   def initialize(@cfg : Cfg)
-    @idom = [] of Int32
-    @children = [] of Array(Int32)
-    @preorder = [] of Int32
-    @tin = [] of Int32
-    @tout = [] of Int32
+    count = @cfg.size
+    @idom = Array(Int32).new(count, -1)
+    # The children of block i are @child_list[@child_start[i]...@child_start[i + 1]].
+    @child_start = Array(Int32).new(count + 1, 0)
+    @child_list = [] of Int32
+    @preorder = Array(Int32).new(count)
+    @tin = Array(Int32).new(count, -1)
+    @tout = Array(Int32).new(count, -1)
     @frontiers = [] of Array(Int32)
-    @frontiers_ready = false
-    k = 0
-    while k < @cfg.size
-      @idom << -1
-      @children << [] of Int32
-      @tin << -1
-      @tout << -1
-      @frontiers << [] of Int32
-      k = k + 1
-    end
     return if @cfg.rpo.empty?
     @idom[0] = 0
     changed = true
@@ -349,14 +494,30 @@ pub class DomTree
         r = r + 1
       end
     end
+    # Count each block's children, then put them in place in reverse post-order.
+    r = 1
+    while r < @cfg.rpo.size
+      parent = @idom[@cfg.rpo[r]]
+      @child_start[parent + 1] = @child_start[parent + 1] + 1
+      r = r + 1
+    end
+    k = 0
+    while k < count
+      @child_start[k + 1] = @child_start[k + 1] + @child_start[k]
+      k = k + 1
+    end
+    @child_list = Array(Int32).new(@child_start[count], 0)
+    filled = @child_start.dup
     r = 1
     while r < @cfg.rpo.size
       b = @cfg.rpo[r]
-      @children[@idom[b]] << b
+      parent = @idom[b]
+      @child_list[filled[parent]] = b
+      filled[parent] = filled[parent] + 1
       r = r + 1
     end
     nodes = [0] of Int32
-    next_child = [0] of Int32
+    next_child = [@child_start[0]] of Int32
     @preorder << 0
     @tin[0] = 0
     clock = 1
@@ -364,14 +525,14 @@ pub class DomTree
       top = nodes.size - 1
       b = nodes[top]
       at = next_child[top]
-      if at < @children[b].size
-        child = @children[b][at]
+      if at < @child_start[b + 1]
+        child = @child_list[at]
         next_child[top] = at + 1
         @tin[child] = clock
         clock = clock + 1
         @preorder << child
         nodes << child
-        next_child << 0
+        next_child << @child_start[child]
       else
         @tout[b] = clock
         nodes.pop
@@ -407,8 +568,8 @@ pub class DomTree
     a != b && dominates?(a, b)
   end
 
-  def children(i : Int32) : Array(Int32)
-    @children[i]
+  def children(i : Int32) : BlockIds
+    BlockIds.new(@child_list, @child_start[i], @child_start[i + 1] - @child_start[i])
   end
 
   def preorder : Array(Int32)
@@ -416,11 +577,14 @@ pub class DomTree
   end
 
   def frontier(i : Int32) : Array(Int32)
-    compute_frontiers unless @frontiers_ready
+    compute_frontiers if @frontiers.empty?
     @frontiers[i]
   end
 
   private def compute_frontiers : Nil
+    # Every block shares one empty list until its frontier gets a block.
+    none = [] of Int32
+    @frontiers = Array(Array(Int32)).new(@cfg.size, none)
     b = 0
     while b < @cfg.size
       if @cfg.reachable?(b)
@@ -433,7 +597,11 @@ pub class DomTree
             runner = p
             while runner != stop
               row = @frontiers[runner]
-              row << b if row.empty? || row.last != b
+              if row.empty?
+                @frontiers[runner] = [b]
+              elsif row.last != b
+                row << b
+              end
               runner = @idom[runner]
             end
           end
@@ -441,185 +609,5 @@ pub class DomTree
       end
       b = b + 1
     end
-    @frontiers_ready = true
-  end
-end
-
-pub class Loop
-  getter header : Int32
-  getter blocks : Array(Int32)
-  getter latches : Array(Int32)
-  getter exits : Array(Int32)
-  getter depth : Int32
-  getter parent : Loop?
-
-  def initialize(@header : Int32, @blocks : Array(Int32), @latches : Array(Int32), @exits : Array(Int32), @members : Array(Bool))
-    @parent = nil
-    @depth = 1
-  end
-
-  def contains?(i : Int32) : Bool
-    i >= 0 && i < @members.size && @members[i]
-  end
-
-  def set_parent(parent : Loop?) : Nil
-    @parent = parent
-  end
-
-  def calculate_depth : Nil
-    @depth = 1
-    p = @parent
-    while p
-      @depth = @depth + 1
-      p = p.parent
-    end
-  end
-end
-
-pub class LoopInfo
-  def initialize(@cfg : Cfg, dom : DomTree)
-    @loops = [] of Loop
-    @irreducible = false
-    latches = [] of Array(Int32)
-    k = 0
-    while k < @cfg.size
-      latches << [] of Int32
-      k = k + 1
-    end
-    find_retreating_edges(dom)
-    tail = 0
-    while tail < @cfg.size
-      if @cfg.reachable?(tail)
-        @cfg.succs(tail).each do |header|
-          latches[header] << tail if dom.dominates?(header, tail)
-        end
-      end
-      tail = tail + 1
-    end
-    @cfg.rpo.each do |header|
-      next if latches[header].empty?
-      members = [] of Bool
-      k = 0
-      while k < @cfg.size
-        members << false
-        k = k + 1
-      end
-      members[header] = true
-      work = [] of Int32
-      latches[header].each do |latch|
-        unless members[latch]
-          members[latch] = true
-          work << latch
-        end
-      end
-      while !work.empty?
-        b = work.pop
-        @cfg.preds(b).each do |pred|
-          if @cfg.reachable?(pred) && !members[pred]
-            members[pred] = true
-            work << pred
-          end
-        end
-      end
-      blocks = [] of Int32
-      exit_flags = [] of Bool
-      k = 0
-      while k < @cfg.size
-        blocks << k if members[k]
-        exit_flags << false
-        k = k + 1
-      end
-      blocks.each do |b|
-        @cfg.succs(b).each { |s| exit_flags[s] = true unless members[s] }
-      end
-      exits = [] of Int32
-      k = 0
-      while k < @cfg.size
-        exits << k if exit_flags[k]
-        k = k + 1
-      end
-      @loops << Loop.new(header, blocks, latches[header], exits, members)
-    end
-    @loops.each do |child|
-      parent = nil.as(Loop?)
-      @loops.each do |candidate|
-        next if candidate.blocks.size <= child.blocks.size
-        next if parent && candidate.blocks.size >= parent.blocks.size
-        contains_all = true
-        child.blocks.each { |b| contains_all = false unless candidate.contains?(b) }
-        parent = candidate if contains_all
-      end
-      child.set_parent(parent)
-    end
-    @loops.each { |loop| loop.calculate_depth }
-  end
-
-  private def find_retreating_edges(dom : DomTree) : Nil
-    return if @cfg.size == 0
-    color = [] of Int32
-    k = 0
-    while k < @cfg.size
-      color << 0
-      k = k + 1
-    end
-    nodes = [0] of Int32
-    edges = [0] of Int32
-    color[0] = 1
-    while !nodes.empty?
-      top = nodes.size - 1
-      b = nodes[top]
-      at = edges[top]
-      if at < @cfg.succs(b).size
-        s = @cfg.succs(b)[at]
-        edges[top] = at + 1
-        if color[s] == 0
-          color[s] = 1
-          nodes << s
-          edges << 0
-        elsif color[s] == 1 && !dom.dominates?(s, b)
-          @irreducible = true
-        end
-      else
-        color[b] = 2
-        nodes.pop
-        edges.pop
-      end
-    end
-  end
-
-  def loops : Array(Loop)
-    @loops
-  end
-
-  def innermost(i : Int32) : Loop?
-    best = nil.as(Loop?)
-    @loops.each do |loop|
-      if loop.contains?(i) && (best.nil? || loop.depth > best.as(Loop).depth)
-        best = loop
-      end
-    end
-    best
-  end
-
-  def depth(i : Int32) : Int32
-    loop = innermost(i)
-    loop ? loop.depth : 0
-  end
-
-  def irreducible? : Bool
-    @irreducible
-  end
-
-  def preheader(l : Loop) : Int32
-    outside = -1
-    @cfg.preds(l.header).each do |pred|
-      next if l.contains?(pred)
-      return -1 if outside >= 0
-      outside = pred
-    end
-    return -1 if outside < 0
-    block = @cfg.block(outside)
-    return -1 unless block.terminated? && block.terminator.op == Op::Br
-    outside
   end
 end

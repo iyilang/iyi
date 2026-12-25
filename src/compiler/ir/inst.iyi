@@ -204,7 +204,9 @@ pub class DebugLoc
   end
 end
 
-pub struct GepAux
+# What some instructions carry beside their operands: a class for each kind, not a struct, since a union of structs takes the
+# room of the largest (48 bytes) in every instruction. Nothing changes one once it is made, so instructions share them.
+pub class GepAux
   getter source_type : IrType # Gep: the indexed type. Alloca: the allocated type.
   getter inbounds : Bool
 
@@ -212,7 +214,7 @@ pub struct GepAux
   end
 end
 
-pub struct MemAux # Load, Store, CmpXchg, AtomicRmw, Fence
+pub class MemAux # Load, Store, CmpXchg, AtomicRmw, Fence
   getter align : Int32
   getter volatile : Bool
   getter ordering : Ordering
@@ -223,9 +225,29 @@ pub struct MemAux # Load, Store, CmpXchg, AtomicRmw, Fence
 
   def initialize(@align : Int32 = 0, @volatile : Bool = false, @ordering : Ordering = Ordering::NotAtomic, @failure_ordering : Ordering = Ordering::NotAtomic, @single_thread : Bool = false, @rmw_op : String = "", @weak : Bool = false)
   end
+
+  @@plain : Array(MemAux) = [] of MemAux
+
+  # The plain access of an alignment, 0 for the type's own: one object for all the loads and stores that are nothing else.
+  def self.plain(align : Int32 = 0) : MemAux
+    return MemAux.new(align) if align < 0 || align > 16
+    while @@plain.size <= 16
+      @@plain << MemAux.new(@@plain.size)
+    end
+    @@plain[align]
+  end
+
+  def plain? : Bool
+    !@volatile && @ordering == Ordering::NotAtomic && @failure_ordering == Ordering::NotAtomic && !@single_thread && @rmw_op.empty? && !@weak
+  end
+
+  def with_align(bytes : Int32) : MemAux
+    return MemAux.plain(bytes) if plain?
+    MemAux.new(bytes, @volatile, @ordering, @failure_ordering, @single_thread, @rmw_op, @weak)
+  end
 end
 
-pub struct CallAux
+pub class CallAux
   getter fn_type : IrType
   getter cc : CallConv
   getter tail : Bool
@@ -237,7 +259,7 @@ pub struct CallAux
   end
 end
 
-pub struct AsmAux # the callee of a Call that is inline asm
+pub class AsmAux # the callee of a Call that is inline asm
   getter template : String
   getter constraints : String
   getter side_effects : Bool
@@ -249,7 +271,7 @@ pub struct AsmAux # the callee of a Call that is inline asm
   end
 end
 
-pub struct IntrinsicAux
+pub class IntrinsicAux
   getter id : IntrinsicId # closed enum in compiler/ir/intrinsics.iyi
   getter overload : Array(IrType)
   getter param_attrs : Array(Array(Attribute)) # operand k's attributes, written as an ordinary call's are
@@ -260,14 +282,16 @@ end
 
 pub alias InstAux = GepAux | MemAux | CallAux | AsmAux | IntrinsicAux | Nil
 
-# What an instruction carries only when it is a switch or a wide integer constant.
+# What an instruction carries only when it is a switch, a wide integer constant or a loop's back-edge.
 pub class InstSide
   property cases : Array(Int64)?
   property aux_words : Array(Int64)?
+  property loop_mark : Int32
 
   def initialize
     @cases = nil
     @aux_words = nil
+    @loop_mark = 0
   end
 end
 
@@ -292,27 +316,25 @@ end
 #   LandingPad:        aux_int bit 0 marks a cleanup; args are the typed clauses.
 #   Intrinsic:         aux is IntrinsicAux; args are the call's arguments.
 pub class Inst < Value
+  # Declared first, so that it shares a word with Value's `number`.
   getter op : Op
-  # A Br or CondBr that is a loop's back-edge checking for preemption carries its loop's ID here (hosted
-  # `iyi_back_edge`: `!llvm.loop !ID`, `ID = distinct !{!ID, !{!"iyi.preempt"}}`, codegen.cr:3172-3201): one ID per
-  # `while`, the same on its every back-edge. 0 is no mark. The printer numbers the IDs by first appearance. Declared
-  # beside `op` so that the two share a word.
-  property loop_mark : Int32
   @args : Array(Value)?
   getter aux_int : Int64
   getter aux : InstAux
   @targets : Array(Block)?
-  # The cases of a switch and the words of a wide integer constant: held off the instruction, since few
-  # instructions are either.
+  # The cases of a switch, the words of a wide integer constant and the loop ID of a back-edge: held off the
+  # instruction, since few instructions are any of them.
   @side : InstSide?
   property loc : DebugLoc?
 
-  def initialize(@op : Op, type : IrType, @args : Array(Value)?, @aux_int : Int64, @aux : InstAux, @targets : Array(Block)?, cases : Array(Int64)?, name : String = "")
+  # An instruction with no operand, successor or case keeps none of the empty lists its maker passed.
+  def initialize(@op : Op, type : IrType, args : Array(Value)?, @aux_int : Int64, @aux : InstAux, targets : Array(Block)?, cases : Array(Int64)?, name : String = "")
     super(type, name)
+    @args = args && args.empty? ? nil : args
+    @targets = targets && targets.empty? ? nil : targets
     @loc = nil
-    @loop_mark = 0
     @side = nil
-    side.cases = cases if cases
+    side.cases = cases if cases && !cases.empty?
   end
 
   def side : InstSide
@@ -322,6 +344,20 @@ pub class Inst < Value
     made = InstSide.new
     @side = made
     made
+  end
+
+  # A Br or CondBr that is a loop's back-edge checking for preemption carries its loop's ID here (hosted
+  # `iyi_back_edge`: `!llvm.loop !ID`, `ID = distinct !{!ID, !{!"iyi.preempt"}}`, codegen.cr:3172-3201): one ID per
+  # `while`, the same on its every back-edge. 0 is no mark. The printer numbers the IDs by first appearance.
+  def loop_mark : Int32
+    if holder = @side
+      return holder.loop_mark
+    end
+    0
+  end
+
+  def loop_mark=(id : Int32) : Nil
+    side.loop_mark = id if id != 0 || !@side.nil?
   end
 
   # Each lazily created array belongs to this instruction, including when a caller mutates it.
@@ -341,6 +377,30 @@ pub class Inst < Value
     blocks = [] of Block
     @targets = blocks
     blocks
+  end
+
+  # How many operands and how many successors there are, and each of them, without making the list of an instruction that
+  # has none.
+  def arg_count : Int32
+    words = @args
+    words ? words.size : 0
+  end
+
+  def each_arg(& : Value -> Nil) : Nil
+    if words = @args
+      words.each { |word| yield word }
+    end
+  end
+
+  def target_count : Int32
+    blocks = @targets
+    blocks ? blocks.size : 0
+  end
+
+  def each_target(& : Block -> Nil) : Nil
+    if blocks = @targets
+      blocks.each { |block| yield block }
+    end
   end
 
   # The operand list, the successors and the cases as the instruction holds them, nil where it has none: reading one
@@ -432,9 +492,7 @@ pub class Inst < Value
 
   # Link only stored targets, without allocating an empty list for terminators with none.
   def add_target_predecessors(block : Block) : Nil
-    if stored = @targets
-      stored.each { |target| target.add_pred(block) }
-    end
+    each_target { |target| target.add_pred(block) }
   end
 
   # An invoke whose unwind edge is dropped is the call it makes: the same callee, operands, convention and
@@ -448,6 +506,9 @@ pub class Inst < Value
   # A phi keeps only the incoming pairs whose block is one of `preds`.
   def keep_incoming(preds : Array(Block)) : Nil
     raise "#{@op} is not a phi" unless @op == Op::Phi
+    dropped = false
+    each_target { |from| dropped = true unless preds.any? { |p| p == from } }
+    return unless dropped
     values = [] of Value
     blocks = [] of Block
     current_targets = targets
@@ -489,15 +550,14 @@ pub class Inst < Value
       return
     end
     raise "#{@op} has no alignment" unless @aux.is_a?(MemAux)
-    m = @aux.as(MemAux)
-    @aux = MemAux.new(bytes, m.volatile, m.ordering, m.failure_ordering, m.single_thread, m.rmw_op, m.weak)
+    @aux = @aux.as(MemAux).with_align(bytes)
   end
 end
 
 # A basic block. Its last instruction is its terminator. Preds are recomputed by Function#relink.
 pub class Block
   getter name : String
-  getter insts : Array(Inst)
+  property insts : Array(Inst)
   getter preds : Array(Block)
   property no_vectorize : Bool
   # The symbol table of the function this block belongs to, so the builder can claim the names of what it places here.
@@ -506,8 +566,11 @@ pub class Block
   # on the block, not keyed by its address: a function the port removes frees its blocks, and a later header at a
   # reused address must not take the old loop's ID.
   property loop_id : Int32
+  # This block's place in the tables of the pass that runs now (ir/numbering.iyi); 0 when no pass numbered it.
+  property number : Int32
 
   def initialize(@name : String)
+    @number = 0
     @insts = [] of Inst
     @preds = [] of Block
     @no_vectorize = false
@@ -539,8 +602,11 @@ pub class Block
     @insts = rebuilt
   end
 
+  # The list keeps its room: the predecessors are linked again after every pass that moves an edge.
   def clear_preds : Nil
-    @preds = [] of Block
+    while !@preds.empty?
+      @preds.pop
+    end
   end
 
   def add_pred(block : Block) : Nil

@@ -10,8 +10,23 @@ LIST = [1, 2, 3]
 @[SafeReach("set before the first parallel task starts, then only read")]
 CLAIMED = [4, 5, 6]
 STALE   = [7, 8, 9]
-SPLICE  = "@n = 1"
-WRITES  = ["@n = 1"]
+
+# The port proves a claim on an Array or a Hash of plain values that nothing names but to read. Hosted ReachProof proves the
+# others too: an array of arrays, the array held in a local, a set, a read that answers the array, a class variable.
+@[SafeReach("set before the first parallel task starts, then only read")]
+CLAIMED_TEXT   = ["a", "b"]
+@[SafeReach("set before the first parallel task starts, then only read")]
+CLAIMED_TABLE = {"a" => 1, "b" => 2}
+@[SafeReach("set before the first parallel task starts, then only read")]
+CLAIMED_NESTED = [[1], [2]]
+@[SafeReach("set before the first parallel task starts, then only read")]
+CLAIMED_LOCAL = [1, 2]
+@[SafeReach("set before the first parallel task starts, then only read")]
+CLAIMED_SET = Set(Int32).new
+@[SafeReach("set before the first parallel task starts, then only read")]
+CLAIMED_EACH = [1, 2]
+SPLICE = "@n = 1"
+WRITES = ["@n = 1"]
 
 # A claim stands only for the statement right after it (hosted end_visit_any):
 # `puts 1` drops it, so AFTER is unclaimed.
@@ -60,6 +75,42 @@ end
 
 def claimed_size : Int32
   CLAIMED.size
+end
+
+def claimed_text_size : Int32
+  CLAIMED_TEXT.size
+end
+
+def claimed_table_read : Int32
+  CLAIMED_TABLE["a"]? || 0
+end
+
+def claimed_nested_size : Int32
+  CLAIMED_NESTED.size
+end
+
+def claimed_local_size : Int32
+  list = CLAIMED_LOCAL
+  list.size + CLAIMED_LOCAL.size
+end
+
+def claimed_set_size : Int32
+  CLAIMED_SET.size
+end
+
+def claimed_each_size : Int32
+  total = 0
+  CLAIMED_EACH.each { |x| total += x }
+  total
+end
+
+class Codes
+  @[SafeReach("set before the first parallel task starts, then only read")]
+  @@codes = [1, 2]
+
+  def self.size : Int32
+    @@codes.size
+  end
 end
 
 def stale_size : Int32
@@ -1292,8 +1343,15 @@ def_accepts_block.poke { }
 group do |g|
   g.spawn { LIST.size }           # hosted: stays; site: named_constant
   g.spawn { list_size }           # hosted: stays; site: reached_constant
-  g.spawn { claimed_size }        # hosted: parallel; gap: ReachProof; site: safe_reach
+  g.spawn { claimed_size }        # hosted: parallel; site: safe_reach
   g.spawn { stale_size }          # hosted: stays; site: stale_claim
+  g.spawn { claimed_text_size }   # hosted: parallel; site: claim_text
+  g.spawn { claimed_table_read }  # hosted: parallel; site: claim_table
+  g.spawn { claimed_nested_size } # hosted: parallel; gap: ReachProof; site: claim_nested
+  g.spawn { claimed_local_size }  # hosted: parallel; gap: ReachProof; site: claim_local
+  g.spawn { claimed_set_size }    # hosted: parallel; gap: ReachProof; site: claim_set
+  g.spawn { claimed_each_size }   # hosted: parallel; gap: ReachProof; site: claim_each
+  g.spawn { Codes.size }          # hosted: parallel; gap: ReachProof; site: claim_class_var_read
   g.spawn { puts 1 }              # hosted: parallel; site: std_claim
   g.spawn { send_handle }         # hosted: stays; gap: to_unsafe method, which the port does not type; site: lib_to_unsafe
   g.spawn { cleanup.arm }         # hosted: stays; site: defer_literal
@@ -1311,8 +1369,8 @@ group do |g|
   g.spawn { texts.n }             # hosted: stays; site: for_constant
   g.spawn { top_texts.n }         # hosted: stays
   g.spawn { type_texts.n }        # hosted: stays; site: type_texts
-  g.spawn { after_call_size }     # hosted: parallel; gap: ReachProof; site: claim_macro_call
-  g.spawn { after_if_size }       # hosted: parallel; gap: ReachProof; site: claim_macro_if
+  g.spawn { after_call_size }     # hosted: parallel; site: claim_macro_call
+  g.spawn { after_if_size }       # hosted: parallel; site: claim_macro_if
   g.spawn { default_value.n }     # hosted: stays; site: default_value
   g.spawn { default_value_for.n } # hosted: stays; site: default_value_for
   g.spawn { arg_whole.n }         # hosted: stays; site: arg_whole

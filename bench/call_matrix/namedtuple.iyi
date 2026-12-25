@@ -1,0 +1,139 @@
+# Calls of the standard library: namedtuple. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/tuple
+import std/named_tuple
+import std/enumerable
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# NamedTuple#==
+say({a: nil, b: {1, 2}} == {zz: 1.5})
+say({x: 1, y: 2} == {x: 1, y: 2})
+
+# NamedTuple#[]
+say({name: "ann", n: 3}[:n])
+say({a: nil, b: {1, 2}}["a"])
+
+# NamedTuple#[]?
+say({x: 1, y: 2}["nope"]?)
+say({name: "ann", n: 3}["name"]?)
+
+# NamedTuple#clone
+say({x: 1, y: 2}.clone)
+say({name: "ann", n: 3}.clone)
+
+# NamedTuple#each
+say({name: "ann", n: 3}.each { |x, y| x.to_s.size + y.to_s.size })
+noting do |notes|
+  {x: 1, y: 2}.each { |_, y| notes << "#{y.to_s}" }
+end
+noting do |notes|
+  {a: nil, b: {1, 2}}.each { |x, _| notes << "#{x.to_s}" }
+end
+
+# NamedTuple#each_key
+noting do |notes|
+  {a: nil, b: {1, 2}}.each_key(&->(x : Symbol) { notes << "#{x.to_s}" })
+end
+noting do |notes|
+  {name: "ann", n: 3}.each_key do |x|
+    w = x.to_s
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  {a: nil, b: {1, 2}}.each_key do |x|
+    break "early" if x.to_s.size == 1
+    notes << "#{x.to_s}"
+  end
+end
+
+# NamedTuple#each_value
+say({a: nil, b: {1, 2}}.each_value { |x| x.inspect.size })
+noting do |notes|
+  {x: 1, y: 2}.each_value { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  {x: 1, y: 2}.each_value do |x|
+    w = x.to_s
+    notes << "#{x.to_s}"
+  end
+end
+
+# NamedTuple#each_with_index
+noting do |notes|
+  {name: "ann", n: 3}.each_with_index(offset: 1) { |x, y, z| notes << "#{x.to_s}-#{y.to_s}-#{z.to_s}" }
+end
+noting do |notes|
+  {a: nil, b: {1, 2}}.each_with_index(2) { |x, y, z| notes << "#{x.to_s}-#{y.inspect}-#{z.to_s}" }
+end
+say({name: "ann", n: 3}.each_with_index { |x, y, z| x.to_s.size + y.to_s.size + z })
+
+# NamedTuple#empty?
+say({x: 1, y: 2}.empty?)
+say({name: "ann", n: 3}.empty?)
+
+# NamedTuple#fetch
+noting do |notes|
+  {a: nil, b: {1, 2}}.fetch("a") { notes << "k" }
+end
+say({x: 1, y: 2}.fetch("x") { 7 })
+noting do |notes|
+  {x: 1, y: 2}.fetch(key: :x) { notes << "k" }
+end
+
+# NamedTuple#fetch
+say({a: nil, b: {1, 2}}.fetch(key: "a", default_value: 1))
+say({a: nil, b: {1, 2}}.fetch(:n, "a"))
+
+# NamedTuple#has_key?
+say({name: "ann", n: 3}.has_key?(key: "name"))
+say({x: 1, y: 2}.has_key?(:n))
+
+# NamedTuple#inspect
+say({a: nil, b: {1, 2}}.inspect)
+say({name: "ann", n: 3}.inspect)
+
+# NamedTuple#keys
+say({x: 1, y: 2}.keys)
+say({name: "ann", n: 3}.keys)
+
+# NamedTuple#merge
+say({x: 1, y: 2}.merge(name: 1, other: "b"))
+say({name: "ann", n: 3}.merge(other: {name: "ann", n: 3}))
+
+# NamedTuple#reverse_merge
+say({a: nil, b: {1, 2}}.reverse_merge(name: 1, other: "b"))
+say({x: 1, y: 2}.reverse_merge(other: {x: 1, y: 2}))
+
+# NamedTuple#same?
+say({a: nil, b: {1, 2}}.same?(other: {a: nil, b: {1, 2}}))
+say({x: 1, y: 2}.same?({x: 1, y: 2}))
+
+# NamedTuple#size
+say({a: nil, b: {1, 2}}.size)
+say({name: "ann", n: 3}.size)
+
+# NamedTuple#to_a
+say({a: nil, b: {1, 2}}.to_a)
+say({name: "ann", n: 3}.to_a)
+
+# NamedTuple#to_h
+say({a: nil, b: {1, 2}}.to_h)
+say({name: "ann", n: 3}.to_h)
+
+# NamedTuple#to_s
+say({x: 1, y: 2}.to_s)
+say({name: "ann", n: 3}.to_s)
+
+# NamedTuple#values
+say({x: 1, y: 2}.values)
+say({name: "ann", n: 3}.values)

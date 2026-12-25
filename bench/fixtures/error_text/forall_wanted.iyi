@@ -1,0 +1,4 @@
+def g(x : T) : T
+  x
+end
+puts g(1)

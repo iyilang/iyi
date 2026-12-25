@@ -79,9 +79,6 @@ passed=0
 # lower_abstract_def_implemented differs in two symbol names only (NEEDS.md, lowering
 # core: the default new of a subclass of a generic instance, and splat parameter names).
 # lower_string_nonascii left the list when the IR parser read a quoted name's `\HH` as one byte.
-# lower_name_splat_owner differs in one metaclass type id only: hosted binds a splat type parameter
-# to a Tuple instance (`T` of `Pack(Int32, Bool)` is `Tuple(Int32, Bool)`), which takes ids the port's
-# instance does not have. Its functions are checked in section 2c5.
 # lower_macro_type_generic: the port types a class's family with a generic instance below it as a union, not as the
 # hosted virtual type (NEEDS.md, lowering core).
 # lower_generic_merge_struct_pair runs equal (pipeline exit 149) but its __crystal_main tests the `PS+` members in
@@ -89,7 +86,7 @@ passed=0
 # lower_instance_sizeof: hosted emits `ptrtoint (ptr getelementptr (%Box, ptr null, i32 1) to i32)` for the unfolded `typeof`
 # operand and the port the folded number, the same value with another IR text; the value is held below by running both
 # (instance_sizeof_typeof_run).
-KNOWN_DIVERGED="lower_abstract_def_implemented lower_name_splat_owner lower_macro_type_generic lower_generic_merge_struct_pair lower_alias_resolved_overload lower_instance_sizeof"
+KNOWN_DIVERGED="lower_abstract_def_implemented lower_macro_type_generic lower_generic_merge_struct_pair lower_alias_resolved_overload lower_instance_sizeof"
 
 # A failed compiler or missing oracle module must count as a divergence. Keep
 # the same counter path in this direct negative control and the fixture loop.
@@ -414,15 +411,6 @@ if [ "$pointer_call_hs" -eq 1 ] && grep -qxF "Error: $pointer_call_want" "$WORK/
   echo "  pointerof of a library function call: refused by hosted and by the port with the same sentence"
 else
   echo "  FAIL: pointerof of a library function call is not refused as hosted refuses it"
-  status=1
-fi
-
-if "$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/float-fraction-host$EXE" "$REPO_NATIVE/bench/fixtures/wait_lowconst_float_fraction.iyi" > "$WORK/float-fraction-host.log" 2>&1 &&
-   ! "$WORK/port$EXE" emit "$REPO_NATIVE/bench/fixtures/wait_lowconst_float_fraction.iyi" "$WORK_NATIVE/lowconst_float_nan.oracle.ll" > "$WORK/float-fraction.out" 2> "$WORK/float-fraction.err" &&
-   grep -Fq 'constant FRACTION is an operator call' "$WORK/float-fraction.err"; then
-  echo "  nonzero float division: hosted accepts, port refuses by name"
-else
-  echo "  FAIL: nonzero float division did not reach its named refusal"
   status=1
 fi
 
@@ -1102,7 +1090,7 @@ prove_mutation "integer constant expressions are not folded" "$REPO/src/compiler
   '  return nil unless result.is_a?(MathValue)' '  return nil unless false && result.is_a?(MathValue)' -- folded_const_check || status=1
 
 # An integer constant whose expression reads another module's constant folds through that path, as the hosted
-# MathInterpreter's lookup does. A fold that cannot read paths leaves the operator call to its named refusal.
+# MathInterpreter's lookup does. A fold that cannot read paths leaves the constant to its initialiser.
 path_fold_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/const-pathfold-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/const-pathfold-mut.log" 2>&1; then
     cat "$WORK/const-pathfold-mut.log" | tee "$WORK/m.invalid"
@@ -1111,7 +1099,6 @@ path_fold_check() {
   local result=0
   "$WORK/const-pathfold-mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowconst_path_fold.iyi" "$WORK_NATIVE/lowconst_path_fold.oracle.ll" > "$WORK/const-pathfold-mut.out" 2>"$WORK/const-pathfold-mut.err" || result=$?
   if [ "$result" -ne 0 ]; then
-    core_expected_refusal "$result" "$WORK/const-pathfold-mut.err" lowconst_path_fold src/compiler/lower/pending.iyi '^lower: constant Connection::SIZE is an operator call: ' && return 1
     echo 'INVALID: path-fold probe failed outside its expected refusal'
     cat "$WORK/const-pathfold-mut.out" "$WORK/const-pathfold-mut.err"
     return 2
@@ -1124,37 +1111,9 @@ prove_mutation "an integer constant's fold does not read constant paths" "$REPO/
 # Every path a fold reads is looked up from the namespace of the constant being folded (hosted math_interpreter.cr:171),
 # also inside another constant's value: lowconst_path_scope (`Y` is not visible from B, so B::Z is initialised at run
 # time by `~B::Z:const_init`) and lowconst_path_scope_fold (`Y` is B::Y, so B::Z folds to 22) are in
-# CORE_CHECK_FIXTURES. An integer operator constant whose fold fails is initialised at run time, not refused.
+# CORE_CHECK_FIXTURES. An operator constant whose fold fails is initialised at run time.
 prove_mutation "a fold resolves a path where it is written, not from the folded constant's namespace" "$REPO/src/compiler/lower/const.iyi" \
   '    target = low.analysed.program.lookup_type_path?(path, namespace)' '    target = low.analysed.target_const?(path)' -- lower_core_check || status=1
-prove_mutation "an integer operator constant whose fold fails is refused as foldable" "$REPO/src/compiler/lower/const.iyi" \
-  '          return unless folded.is_a?(MathError) && folded.as(MathError).refused' '          return unless folded.is_a?(MathError)' -- lower_core_check lowconst_path_scope '^lower: constant B::Z is an operator call: ' || status=1
-
-# A primitive operator on constants is folded by LLVM's builder in the hosted initialiser, which the port's builder
-# does not do for a float: the float division stays refused by name even though `/` has a def. An integer operator
-# constant whose fold the port refused (wait_lowconst_call_operand: hosted may expand the call `two` as a macro) is
-# refused by name too.
-operator_refusal_check() {
-  local fixture="${1:-wait_lowconst_float_fraction}" name="${2:-FRACTION}"
-  if ! "$IYI" build -o "$WORK_NATIVE/const-primop-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/const-primop-mut.log" 2>&1; then
-    cat "$WORK/const-primop-mut.log" | tee "$WORK/m.invalid"
-    return 2
-  fi
-  local result=0
-  "$WORK/const-primop-mut$EXE" emit "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$WORK_NATIVE/lowconst_float_nan.oracle.ll" > "$WORK/const-primop-mut.out" 2>"$WORK/const-primop-mut.err" || result=$?
-  [ "$result" -eq 0 ] && return 1
-  if expected_refusal "$result" "$WORK/const-primop-mut.err" src/compiler/lower/pending.iyi "^lower: constant $name is an operator call: "; then
-    return 0
-  fi
-  echo "INVALID: $fixture: operator probe failed outside its expected refusal"
-  cat "$WORK/const-primop-mut.err"
-  return 2
-}
-prove_mutation "a primitive operator constant is initialised at run time instead of refused" "$REPO/src/compiler/lower/const.iyi" \
-  '          return unless target.as(Def).body.is_a?(Primitive)' '          return' -- operator_refusal_check || status=1
-prove_mutation "an integer operator constant the port's fold refused is initialised at run time" "$REPO/src/compiler/lower/const.iyi" \
-  '          return unless folded.is_a?(MathError) && folded.as(MathError).refused' '          return' -- operator_refusal_check wait_lowconst_call_operand X || status=1
-
 float_zero_division_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/const-float-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/const-float-mut.log" 2>&1; then
     cat "$WORK/const-float-mut.log" | tee "$WORK/m.invalid"
@@ -1174,10 +1133,6 @@ constant_path_check() {
   local result=0
   "$WORK/const-path-mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowconst_path.iyi" "$WORK_NATIVE/lowconst_path.oracle.ll" > "$WORK/const-path-mut.out" 2>"$WORK/const-path-mut.err" || result=$?
   if [ "$result" -ne 0 ]; then
-    if [ -f "$WORK/const-path.baseline" ] && expected_refusal "$result" "$WORK/const-path-mut.err" src/compiler/lower/pending.iyi '^lower: constant Second::ALIAS is a path to another constant: the hosted MathInterpreter may inline it \(hosted const\.cr: compile_time_value\)$'; then
-      echo "decisive: $(refusal_note "$result" "$WORK/const-path-mut.err")"
-      return 1
-    fi
     echo 'INVALID: constant-path probe failed outside its expected refusal'
     cat "$WORK/const-path-mut.out" "$WORK/const-path-mut.err"
     return 2
@@ -1297,7 +1252,7 @@ prove_mutation "a class method does not hide an ancestor's macro of its name" "$
   src/compiler/semantic/main_visitor.iyi "^macro 'inc' must be defined before this point but is defined later$" || status=1
 prove_mutation "a constant's macro call does not fold as its expansion" "$REPO/src/compiler/semantic/math_interpreter.iyi" \
   '        return interpret(expanded)' '        return MathInterpreter.macro_refusal(node.name)' -- fixture_mutant_check lowconst_path_macro \
-  src/compiler/lower/pending.iyi '^lower: (constant X is an operator call: |__iyi_once is not declared in the module)' || status=1
+  src/compiler/lower/pending.iyi '^lower: __iyi_once is not declared in the module' || status=1
 
 # A constant a macro reads (lower_macro_const_read): its value, looked up from the expansion scope, for a statement the
 # top-level pass expands, a macro on a type's path and a receiverless macro alike. The top-level pass expands the calls
@@ -1336,7 +1291,7 @@ prove_mutation "the top-level pass expands only a receiverless macro statement" 
   src/compiler/semantic/main_visitor.iyi "^macro 'declare' must be defined before this point but is defined later\$" || status=1
 prove_mutation "an enum body does not declare a macro" "$REPO/src/compiler/syntax/parser.iyi" \
   '        elsif @token.keyword == Keyword::MACRO' '        elsif false' -- fixture_mutant_check lowconst_enum_path_macro \
-  src/compiler/syntax/parser.iyi '^Syntax error in .*lowconst_enum_path_macro\.iyi:[0-9]+:[0-9]+: unexpected token: "macro"$' || status=1
+  src/compiler/syntax/lexer.iyi '^Syntax error in .*lowconst_enum_path_macro\.iyi:[0-9]+:[0-9]+: unexpected token: "macro"$' || status=1
 
 # A generated `new` with a default omitted (lowconst_new_instance_default) is expanded as hosted
 # expand_new_default_arguments expands it: on an explicit instance (`Cell(Int32).new(1)`) its `allocate` is bare and
@@ -1347,7 +1302,7 @@ prove_mutation "a generated new's bare allocate reads the generic metaclass's ty
 prove_mutation "a generated new's allocate never names the generic class" "$REPO/src/compiler/semantic/new.iyi" \
   '  call.generic_receiver = generic_receiver' '  call.generic_receiver = false' -- fixture_mutant_check lowconst_new_instance_default || status=1
 prove_mutation "a new expanded on the bare generic shares the instance's expansion" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    key = key + "|generic" if new_expansion?(call_node, origin) && @call_receivers.has_key?(call_node)' '    nil' -- fixture_mutant_check lowconst_new_instance_default || status=1
+  '    key << "|generic" if new_expansion?(call_node, origin) && @call_receivers.has_key?(call_node)' '    nil' -- fixture_mutant_check lowconst_new_instance_default || status=1
 prove_mutation "a cloned call forgets that its allocate names the generic class" "$REPO/src/compiler/syntax/ast.iyi" \
   '    copy.generic_receiver = @generic_receiver' '    nil' -- fixture_mutant_check lowconst_new_instance_default || status=1
 
@@ -1617,8 +1572,7 @@ fi
 # Owner names (hosted Def#mangled_name, GenericClassType and GenericTraitType#to_s_with_options): a splat type
 # parameter is `*T` (`^Pack(*T)#count`), a trait an impl stands for is named without its associated type
 # (`^Measured#measure`), and a generic module or trait instance a class includes declares its defs on its
-# generic type. Every function of each fixture must be the hosted one; the function names decide (the
-# module-level type ids of lower_name_splat_owner wait in KNOWN_DIVERGED).
+# generic type. Every function of each fixture must be the hosted one.
 name_owner_check() {
   local n
   "$IYI" build -o "$WORK_NATIVE/port-owner$EXE" "$REPO_NATIVE/bench/selfhost_lower_core_exercise.iyi" > "$WORK/owner.build.log" 2>&1 || { cat "$WORK/owner.build.log"; return 2; }
@@ -1640,7 +1594,7 @@ if name_owner_check lower_name_splat_owner lower_name_impl_trait lower_tuple_spl
   prove_mutation "a splatted restriction argument matches nothing" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if node.type_vars.any? { |tv| tv.is_a?(Splat) }' '    if false && node.type_vars.any? { |tv| tv.is_a?(Splat) }' -- name_owner_check lower_tuple_splat_restriction || status=1
   prove_mutation "a splatted free name binds one argument, not the ones it takes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    'ts.tuple_of(types[i, count]), free, bound, ts)' 'ts.tuple_of(types[i, 1]), free, bound, ts)' -- name_owner_check lower_tuple_splat_restriction || status=1
+    'ts.tuple_of(types[i, count]), free, bound, ts, scope)' 'ts.tuple_of(types[i, 1]), free, bound, ts, scope)' -- name_owner_check lower_tuple_splat_restriction || status=1
   prove_mutation "a tuple member type implements every other" "$REPO/src/compiler/semantic/top_level.iyi" \
     '{ mine.macro_implements?(@@described[other.to_i32 - 1]) }' '{ true }' -- name_owner_check lower_tuple_splat_restriction || status=1
 else
@@ -1767,7 +1721,7 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   prove_mutation "a union passed indirectly is loaded into a wider union" "$REPO/src/compiler/lower/cast.iyi" \
     $'  if low.typer.passed_indirectly?(value_type)\n    store_indirect_value(low, value, value_type, pointer, false)' $'  if false\n    store_indirect_value(low, value, value_type, pointer, false)' -- indirect_mutant_check || status=1
   prove_mutation "an inlined self body loads a receiver passed indirectly" "$REPO/src/compiler/lower/call.iyi" \
-    '          keep = self_by_pointer?(st) && (address || low.typer.passed_indirectly?(st))' '          keep = self_by_pointer?(st) && address' -- indirect_mutant_check '^lower: visit\(an indirectly passed .* held as a value, not in memory ' || status=1
+    '          keep = self_by_pointer?(st) && ((address && !wider) || low.typer.passed_indirectly?(st))' '          keep = self_by_pointer?(st) && address' -- indirect_mutant_check '^lower: visit\(an indirectly passed .* held as a value, not in memory ' || status=1
   prove_mutation "a member stored into a union slot that is not fresh is a memcpy" "$REPO/src/compiler/lower/cast.iyi" \
     '      store_indirect_value(low, value, value_type, field, fresh)' '      store_indirect_value(low, value, value_type, field, true)' -- indirect_mutant_check || status=1
   # lower_indirect_defer: a value held across a `defer` is copied into its fresh slot through memory.

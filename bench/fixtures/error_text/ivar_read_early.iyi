@@ -1,0 +1,10 @@
+class A
+  def initialize
+    foo
+    @x = 1
+  end
+  def foo : Nil
+    puts @x + 1
+  end
+end
+A.new

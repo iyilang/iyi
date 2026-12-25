@@ -1,0 +1,297 @@
+# Where an error is told: the node hosted raises it on (ASTNode#raise), whose name's place and size a caret marks.
+
+module compiler/semantic/error_sites
+
+import compiler/foundation/error_text::{ErrorEdit}
+import compiler/foundation/location::{Location}
+import compiler/foundation/errors::{raise, ErrorTelling}
+import compiler/syntax/ast::{AnnotationDef, Arg, ASTNode, AssocTypeDecl, Call, ClassDef, ClassVar, Def, FunDef, Global, ImplDef, InstanceVar, LibDef, Macro, ModuleDef, OpAssign, Path, TraitDef, TypeDeclaration, TypeDef, UninitializedVar, Var}
+
+# A call whose def's body is being typed, and the call around it: what a full trace names, "instantiating 'f(Int32)'".
+pub class CallFrame
+  getter outer : CallFrame?
+  getter site : ASTNode
+  getter definition : Def
+  getter arguments : Array(ASTNode)
+
+  def initialize(@outer : CallFrame?, @site : ASTNode, @definition : Def, @arguments : Array(ASTNode))
+  end
+end
+
+# What is said below a sentence, worked out only when the compile ends with the error (compiler/semantic/error_report):
+# the names near the one written, the module that has it, the overloads.
+pub abstract class ErrorHint
+end
+
+# What stopped a macro: *evaluated* is the node of its text being evaluated. The sentence stands at the node of the program
+# that one read, when it read one.
+pub class MacroTextHint < ErrorHint
+  getter evaluated : ASTNode
+  # The calls whose blocks were being evaluated around it, outwards.
+  getter around : Array(ASTNode) = [] of ASTNode
+
+  def initialize(@evaluated : ASTNode)
+  end
+end
+
+# What a refusal is about, for the phases that raise a sentence alone: the sentence and its place.
+pub class ErrorSite
+  getter message : String
+  @location : Location?
+  @size : Int32
+  # The node the sentence is about: its name's place and size are worked out when they are asked for, most sites never are.
+  @node : ASTNode?
+  getter hint : ErrorHint?
+  # The call whose def was being typed.
+  getter call_frame : CallFrame?
+  # The edit the error offers when it is not the one under its caret.
+  getter edit : ErrorEdit?
+
+  def initialize(@message : String, @location : Location?, @size : Int32, @hint : ErrorHint? = nil, @call_frame : CallFrame? = nil, @node : ASTNode? = nil, @edit : ErrorEdit? = nil)
+  end
+
+  def about : ASTNode?
+    @node
+  end
+
+  def location : Location?
+    node = @node
+    node.nil? ? @location : ErrorSites.place(node)
+  end
+
+  # *size* below 0 is the size of the node's name.
+  def size : Int32
+    node = @node
+    node.nil? || @size >= 0 ? @size : ErrorSites.name_size(node)
+  end
+end
+
+pub class ErrorSites
+  # The places of the sentences raised or kept for later in this run, in order.
+  @@noted : Array(ErrorSite) = [] of ErrorSite
+  # The node the declarations pass is reading: a sentence it raises with no place noted is about it.
+  @@reading : ASTNode? = nil
+  # The call whose def is being typed (MainVisitor#enter_frame).
+  @@calling : CallFrame? = nil
+
+  def self.calling=(frame : CallFrame?) : CallFrame?
+    @@calling = frame
+    frame
+  end
+
+  # The last macro whose own `raise` stopped its expansion: the sentence at the `raise`, and the outermost class being
+  # declared then, which hosted tells it at last.
+  @@macro_raise : ErrorSite? = nil
+  @@macro_raise_class : ASTNode? = nil
+  # The outermost class the declarations pass is in.
+  @@declaring : ASTNode? = nil
+
+  def self.declaring=(node : ASTNode?) : ASTNode?
+    @@declaring = node
+    node
+  end
+
+  def self.declaring : ASTNode?
+    @@declaring
+  end
+
+  # The last raise was a node's (`{% kind.raise "..." %}`), which hosted tells at every call around it.
+  @@macro_raise_of_node : Bool = false
+
+  def self.macro_raise_of_node : Bool
+    @@macro_raise_of_node
+  end
+
+  # *message*, what the `raise` *node* of a macro says, or with *of_node* what it says of its argument *node*.
+  def self.macro_raised(node : ASTNode, message : String, of_node : Bool = false) : Nil
+    @@macro_raise_of_node = of_node
+    @@macro_raise = ErrorSite.new(message, nil, -1, nil, nil, node)
+    @@macro_raise_class = @@declaring
+    nil
+  end
+
+  # The `raise` of a macro that *message* comes from.
+  def self.macro_raise(message : String) : ErrorSite?
+    met = @@macro_raise
+    met && met.message == message ? met : nil
+  end
+
+  def self.macro_raise_class : ASTNode?
+    @@macro_raise_class
+  end
+
+  # Before a program is loaded, which expands the sites at its top level.
+  def self.forget_macro_raise : Nil
+    @@macro_raise = nil
+    @@macro_raise_class = nil
+    nil
+  end
+
+  def self.reset : Nil
+    ErrorTelling.forget_loading
+    @@declaring = nil
+    @@calling = nil
+    @@noted = [] of ErrorSite
+    @@reading = nil
+    nil
+  end
+
+  def self.reading=(node : ASTNode?) : ASTNode?
+    @@reading = node
+    node
+  end
+
+  def self.reading : ASTNode?
+    @@reading
+  end
+
+  # *message*, noted as one about *node*: `raise ErrorSites.at(node, "...")`. *size* overrides the size of the node's name.
+  def self.at(node : ASTNode, message : String, hint : ErrorHint? = nil, size : Int32 = -1) : String
+    @@noted << ErrorSite.new(message, nil, size, hint, @@calling, node)
+    message
+  end
+
+  def self.at_place(location : Location?, message : String, size : Int32 = 0, hint : ErrorHint? = nil, edit : ErrorEdit? = nil) : String
+    @@noted << ErrorSite.new(message, location, size, hint, nil, nil, edit)
+    message
+  end
+
+  # As `at`, for a sentence a lookup answers: most lookups that fail are asked only whether they do, so just the last few are
+  # kept, and `keep` notes the one a refusal records.
+  @@recent : Array(ErrorSite) = [] of ErrorSite
+  @@recent_at : Int32 = 0
+  RECENT = 32
+
+  def self.looked_up(node : ASTNode, message : String, hint : ErrorHint? = nil) : String
+    return message unless ErrorTelling.on?
+    site = ErrorSite.new(message, nil, -1, hint, @@calling, node)
+    if @@recent.size < RECENT
+      @@recent << site
+    else
+      @@recent[@@recent_at] = site
+      @@recent_at = (@@recent_at + 1) % RECENT
+    end
+    message
+  end
+
+  def self.keep(message : String) : Nil
+    return nil if @@recent.empty?
+    @@recent.each do |site|
+      if site.message.object_id == message.object_id
+        @@noted << site
+        return nil
+      end
+    end
+    nil
+  end
+
+  # The macro error noted last stopped the block of *call*.
+  def self.macro_stopped_in(call : ASTNode) : Nil
+    return nil if @@noted.empty?
+    hint = @@noted.last.hint
+    hint.as(MacroTextHint).around << call if hint.is_a?(MacroTextHint)
+    nil
+  end
+
+  # The place noted for the string *message* itself.
+  def self.exactly(message : String) : ErrorSite?
+    keep(message)
+    i = @@noted.size - 1
+    while i >= 0
+      return @@noted[i] if @@noted[i].message.object_id == message.object_id
+      i -= 1
+    end
+    nil
+  end
+
+  # The place noted for *message*, by the string itself and then by its text; the last one noted stands.
+  def self.of(message : String) : ErrorSite?
+    if site = exactly(message)
+      return site
+    end
+    i = @@noted.size - 1
+    while i >= 0
+      return @@noted[i] if @@noted[i].message == message
+      i -= 1
+    end
+    nil
+  end
+
+  # Hosted TypeException.for_node: the place of the node's name, or the node's own.
+  def self.place(node : ASTNode) : Location?
+    name_location(node) || node.location
+  end
+
+  # Where the name of *node* is written, for the nodes that keep it (hosted ASTNode#name_location).
+  def self.name_location(node : ASTNode) : Location?
+    named : Location? = nil
+    if node.is_a?(Call)
+      named = node.as(Call).name_location
+    elsif node.is_a?(OpAssign)
+      named = node.as(OpAssign).name_location
+    elsif node.is_a?(Macro)
+      named = node.as(Macro).name_location
+    elsif node.is_a?(FunDef)
+      named = node.as(FunDef).name_location
+    elsif node.is_a?(Def)
+      named = node.as(Def).name_location
+    elsif node.is_a?(ClassDef)
+      named = node.as(ClassDef).name_location
+    elsif node.is_a?(ModuleDef)
+      named = node.as(ModuleDef).name_location
+    elsif node.is_a?(TraitDef)
+      named = node.as(TraitDef).name_location
+    elsif node.is_a?(ImplDef)
+      named = node.as(ImplDef).name_location
+    elsif node.is_a?(LibDef)
+      named = node.as(LibDef).name_location
+    elsif node.is_a?(TypeDef)
+      named = node.as(TypeDef).name_location
+    elsif node.is_a?(AnnotationDef)
+      named = node.as(AnnotationDef).name_location
+    elsif node.is_a?(AssocTypeDecl)
+      named = node.as(AssocTypeDecl).name_location
+    end
+    named
+  end
+
+  # Hosted ASTNode#name_size: 0 for a node that has no name.
+  def self.name_size(node : ASTNode) : Int32
+    if node.is_a?(Call)
+      call = node.as(Call)
+      # Hosted parser.cr gives a call written in brackets no name to underline. The compiler's own has one.
+      return 0 if !call.iyi_synthetic && (call.name == "[]" || call.name == "[]?" || call.name == "[]=")
+      return call.name.size - 1 if call.name.ends_with?("=") || call.name.ends_with?("@")
+      return call.name.size
+    end
+    return node.as(Var).name.size if node.is_a?(Var)
+    return node.as(InstanceVar).name.size if node.is_a?(InstanceVar)
+    return node.as(Global).name.size if node.is_a?(Global)
+    return node.as(Arg).name.size if node.is_a?(Arg)
+    return node.as(Def).name.size if node.is_a?(Def)
+    return node.as(Macro).name.size if node.is_a?(Macro)
+    return node.as(FunDef).name.size if node.is_a?(FunDef)
+    if node.is_a?(Path)
+      total = (node.as(Path).names.size + (node.as(Path).global ? 0 : -1)) * 2
+      node.as(Path).names.each { |name| total += name.size }
+      return total
+    end
+    return declared_size(node.as(TypeDeclaration).var) if node.is_a?(TypeDeclaration)
+    return declared_size(node.as(UninitializedVar).var) if node.is_a?(UninitializedVar)
+    0
+  end
+
+  private def self.declared_size(node : ASTNode) : Int32
+    node.is_a?(ClassVar) ? node.as(ClassVar).name.size : name_size(node)
+  end
+end
+
+# Raises *message* as an error at *place* (hosted TypeException.new with a location).
+pub def raise_at_place(place : Location?, message : String, file : String = __FILE__, line : Int32 = __LINE__) : NoReturn
+  raise(ErrorSites.at_place(place, message), file, line)
+end
+
+# Raises *message* as an error about *node* (hosted ASTNode#raise). *size* overrides the size of the node's name.
+pub def raise_at(node : ASTNode, message : String, size : Int32 = -1, file : String = __FILE__, line : Int32 = __LINE__) : NoReturn
+  raise(ErrorSites.at(node, message, nil, size), file, line)
+end

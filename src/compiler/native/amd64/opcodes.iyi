@@ -224,113 +224,25 @@ pub enum XOp
   FrameAlu
 end
 
+# The members are numbered from 0 with no gap.
+XOP_COUNT = XOp.values.size
+
 pub def amd64_op(v : Int32) : XOp
-  return XOp::Label if v == XOp::Label.value.to_i32
-  return XOp::Mov if v == XOp::Mov.value.to_i32
-  return XOp::MovF if v == XOp::MovF.value.to_i32
-  return XOp::MovToF if v == XOp::MovToF.value.to_i32
-  return XOp::MovFromF if v == XOp::MovFromF.value.to_i32
-  return XOp::MovImm if v == XOp::MovImm.value.to_i32
-  return XOp::Lea if v == XOp::Lea.value.to_i32
-  return XOp::LeaFrame if v == XOp::LeaFrame.value.to_i32
-  return XOp::LeaOutgoing if v == XOp::LeaOutgoing.value.to_i32
-  return XOp::LeaSym if v == XOp::LeaSym.value.to_i32
-  return XOp::LoadGot if v == XOp::LoadGot.value.to_i32
-  return XOp::LoadSym if v == XOp::LoadSym.value.to_i32
-  return XOp::StoreSym if v == XOp::StoreSym.value.to_i32
-  return XOp::LoadTpOff if v == XOp::LoadTpOff.value.to_i32
-  return XOp::StoreTpOff if v == XOp::StoreTpOff.value.to_i32
-  return XOp::Load if v == XOp::Load.value.to_i32
-  return XOp::Store if v == XOp::Store.value.to_i32
-  return XOp::LoadFrame if v == XOp::LoadFrame.value.to_i32
-  return XOp::StoreFrame if v == XOp::StoreFrame.value.to_i32
-  return XOp::StoreOutgoing if v == XOp::StoreOutgoing.value.to_i32
-  return XOp::SpLoad if v == XOp::SpLoad.value.to_i32
-  return XOp::SpStore if v == XOp::SpStore.value.to_i32
-  return XOp::PushFp if v == XOp::PushFp.value.to_i32
-  return XOp::PopFp if v == XOp::PopFp.value.to_i32
-  return XOp::MovFp if v == XOp::MovFp.value.to_i32
-  return XOp::SpAdjust if v == XOp::SpAdjust.value.to_i32
-  return XOp::ProbeSp if v == XOp::ProbeSp.value.to_i32
-  return XOp::Add if v == XOp::Add.value.to_i32
-  return XOp::Sub if v == XOp::Sub.value.to_i32
-  return XOp::And if v == XOp::And.value.to_i32
-  return XOp::Or if v == XOp::Or.value.to_i32
-  return XOp::Xor if v == XOp::Xor.value.to_i32
-  return XOp::Imul if v == XOp::Imul.value.to_i32
-  return XOp::Adc if v == XOp::Adc.value.to_i32
-  return XOp::LoadTp if v == XOp::LoadTp.value.to_i32
-  return XOp::LeaTpOff if v == XOp::LeaTpOff.value.to_i32
-  return XOp::Sbb if v == XOp::Sbb.value.to_i32
-  return XOp::AddImm if v == XOp::AddImm.value.to_i32
-  return XOp::SubImm if v == XOp::SubImm.value.to_i32
-  return XOp::AndImm if v == XOp::AndImm.value.to_i32
-  return XOp::OrImm if v == XOp::OrImm.value.to_i32
-  return XOp::XorImm if v == XOp::XorImm.value.to_i32
-  return XOp::Shl if v == XOp::Shl.value.to_i32
-  return XOp::Shr if v == XOp::Shr.value.to_i32
-  return XOp::Sar if v == XOp::Sar.value.to_i32
-  return XOp::Shld if v == XOp::Shld.value.to_i32
-  return XOp::Shrd if v == XOp::Shrd.value.to_i32
-  return XOp::ShlImm if v == XOp::ShlImm.value.to_i32
-  return XOp::ShrImm if v == XOp::ShrImm.value.to_i32
-  return XOp::SarImm if v == XOp::SarImm.value.to_i32
-  return XOp::Neg if v == XOp::Neg.value.to_i32
-  return XOp::Not if v == XOp::Not.value.to_i32
-  return XOp::Cqo if v == XOp::Cqo.value.to_i32
-  return XOp::Idiv if v == XOp::Idiv.value.to_i32
-  return XOp::Div if v == XOp::Div.value.to_i32
-  return XOp::Mul1 if v == XOp::Mul1.value.to_i32
-  return XOp::Movsx if v == XOp::Movsx.value.to_i32
-  return XOp::Movzx if v == XOp::Movzx.value.to_i32
-  return XOp::Cmp if v == XOp::Cmp.value.to_i32
-  return XOp::CmpImm if v == XOp::CmpImm.value.to_i32
-  return XOp::Test if v == XOp::Test.value.to_i32
-  return XOp::Setcc if v == XOp::Setcc.value.to_i32
-  return XOp::Cmov if v == XOp::Cmov.value.to_i32
-  return XOp::Jmp if v == XOp::Jmp.value.to_i32
-  return XOp::Jcc if v == XOp::Jcc.value.to_i32
-  return XOp::Call if v == XOp::Call.value.to_i32
-  return XOp::CallInd if v == XOp::CallInd.value.to_i32
-  return XOp::JmpInd if v == XOp::JmpInd.value.to_i32
-  return XOp::LeaTable if v == XOp::LeaTable.value.to_i32
-  return XOp::JmpTable if v == XOp::JmpTable.value.to_i32
-  return XOp::Ret if v == XOp::Ret.value.to_i32
-  return XOp::Ud2 if v == XOp::Ud2.value.to_i32
-  return XOp::FAdd if v == XOp::FAdd.value.to_i32
-  return XOp::FSub if v == XOp::FSub.value.to_i32
-  return XOp::FMul if v == XOp::FMul.value.to_i32
-  return XOp::FDiv if v == XOp::FDiv.value.to_i32
-  return XOp::FSqrt if v == XOp::FSqrt.value.to_i32
-  return XOp::Ucomi if v == XOp::Ucomi.value.to_i32
-  return XOp::CvtI2F if v == XOp::CvtI2F.value.to_i32
-  return XOp::CvtF2I if v == XOp::CvtF2I.value.to_i32
-  return XOp::CvtF2F if v == XOp::CvtF2F.value.to_i32
-  return XOp::LockCmpxchg if v == XOp::LockCmpxchg.value.to_i32
-  return XOp::LockXadd if v == XOp::LockXadd.value.to_i32
-  return XOp::Xchg if v == XOp::Xchg.value.to_i32
-  return XOp::Mfence if v == XOp::Mfence.value.to_i32
-  return XOp::InlineAsm if v == XOp::InlineAsm.value.to_i32
-  return XOp::Push if v == XOp::Push.value.to_i32
-  return XOp::Pop if v == XOp::Pop.value.to_i32
-  return XOp::LoadGs if v == XOp::LoadGs.value.to_i32
-  return XOp::LeaSecRel if v == XOp::LeaSecRel.value.to_i32
-  return XOp::CatchRet if v == XOp::CatchRet.value.to_i32
-  return XOp::CleanupRet if v == XOp::CleanupRet.value.to_i32
-  return XOp::LeaCont if v == XOp::LeaCont.value.to_i32
-  return XOp::LoadIdx if v == XOp::LoadIdx.value.to_i32
-  return XOp::StoreIdx if v == XOp::StoreIdx.value.to_i32
-  return XOp::LeaIdx if v == XOp::LeaIdx.value.to_i32
-  return XOp::ImulImm if v == XOp::ImulImm.value.to_i32
-  return XOp::RolImm if v == XOp::RolImm.value.to_i32
-  return XOp::StoreImm if v == XOp::StoreImm.value.to_i32
-  return XOp::FrameAluImm if v == XOp::FrameAluImm.value.to_i32
-  return XOp::FrameAlu if v == XOp::FrameAlu.value.to_i32
-  raise "amd64: opcode #{v} is not an XOp member"
+  raise "amd64: opcode #{v} is not an XOp member" if v < 0 || v >= XOP_COUNT
+  XOp.new(v)
+end
+
+# The role of each opcode, one byte each: the passes ask it of every instruction several times.
+XOP_ROLES = String.build do |io|
+  XOp.values.each { |op| io << listed_role(op).value.to_u8.unsafe_chr }
 end
 
 # The role of an x86_64 opcode. Roles are the only thing the shared passes read about an opcode.
 pub def amd64_role(op : XOp) : Role
+  Role.new(XOP_ROLES.byte_at(op.value.to_i32).to_i32)
+end
+
+def listed_role(op : XOp) : Role
   return Role::Copy if op == XOp::Mov || op == XOp::MovF
   return Role::GprToFpr if op == XOp::MovToF
   return Role::Branch if op == XOp::Jmp

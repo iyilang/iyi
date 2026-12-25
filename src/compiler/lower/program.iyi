@@ -22,9 +22,11 @@ module compiler/lower/program
 # and Class, and Pointer. A real prelude owns its declarations instead. `Slice.literal`, `Proc#call` and
 # `pre_initialize` are not declared here.
 
+import compiler/foundation/errors::{raise}
 import compiler/command/build_inputs::{BuildInputs}
-import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, Self, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
-import compiler/semantic/top_level::{AliasType, LibType, LinkAnnotationRecord, MetaclassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
+import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, Self, Splat, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
+import compiler/semantic/error_sites::{raise_at}
+import compiler/semantic/top_level::{GenericClassType, GenericModuleType, AliasType, LibType, LinkAnnotationRecord, MetaclassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
 import compiler/types/types::{TypeQueries}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal, TypedInstance, node_class_name}
 import compiler/semantic/match::{YieldFinder}
@@ -33,7 +35,9 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
+import compiler/semantic/lib_checks::{LibChecks}
 import compiler/semantic/abstract_def_checker::{check_abstract_defs}
+import compiler/semantic/deprecations::{DeprecationCheck}
 import compiler/semantic/unsafe_check::{UnsafeCheck}
 import compiler/loader::{ModuleInfo}
 import compiler/ir/module::{Module}
@@ -130,6 +134,7 @@ pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : 
     declare_unit(prog, mod_info.filename, mod_info.ast)
   end
   declare_guessed_instance_vars(prog)
+  LibChecks.run(prog)
   check_abstract_defs(prog)
   root = assemble_root(classes, libs, defs, funs, top_level)
   mv = MainVisitor.new(prog)
@@ -138,7 +143,7 @@ end
 
 # Strict typed programs validate every alias after declarations, including
 # aliases no expression references. Bare-file and total probes stay tolerant.
-def validate_aliases(program : SemanticProgram, root : NamedType, seen : Set(UInt64)) : Nil
+def validate_aliases(visitor : MainVisitor, program : SemanticProgram, root : NamedType, seen : Set(UInt64)) : Nil
   id = root.object_id
   return if seen.includes?(id)
   seen.add(id)
@@ -155,10 +160,16 @@ def validate_aliases(program : SemanticProgram, root : NamedType, seen : Set(UIn
       if message = program.not_generic_error?(written.value, written.namespace || program)
         raise message
       end
+      # An alias of a generic type's body names no type parameter: it is one type, not one for each instance.
+      holder = written.namespace
+      type_vars = holder.is_a?(GenericClassType) ? holder.as(GenericClassType).type_vars : holder.is_a?(GenericModuleType) ? holder.as(GenericModuleType).type_vars : nil
+      if type_vars && holder && (unbound = visitor.unbound_in(written.value, type_vars, holder.namespace || program))
+        raise_at(unbound, "undefined constant #{unbound}")
+      end
       program.remove_alias(written)
       program.current_imports = saved
     elsif type.is_a?(NamedType)
-      validate_aliases(program, type.as(NamedType), seen)
+      validate_aliases(visitor, program, type.as(NamedType), seen)
     end
   end
 end
@@ -167,7 +178,7 @@ end
 # virtual receiver recalculated over every implementer and subclass, then the recursive struct check.
 pub def type_bodies(typed : TypedProgram) : Nil
   unless typed.visitor.total
-    validate_aliases(typed.prog, typed.prog, Set(UInt64).new)
+    validate_aliases(typed.visitor, typed.prog, typed.prog, Set(UInt64).new)
   end
   typed.visitor.preseed_late_instances(LateInstances.seed) unless LateInstances.seed.empty?
   typed.root.accept(typed.visitor)
@@ -176,6 +187,7 @@ pub def type_bodies(typed : TypedProgram) : Nil
   typed.visitor.recalculate_subclass_calls
   typed.visitor.type_unallocated_instance_initializers
   typed.visitor.check_leaf_calls
+  typed.visitor.check_late_narrowings
   if LateInstances.discovering? || LateInstances.deferred
     LateInstances.harvest(typed.prog, typed.visitor.refusals.map { |refusal| refusal.reason })
   end
@@ -188,10 +200,11 @@ end
 # it is lowered. A module's unsafe operation is refused unless the module is marked `@[Unsafe]`.
 pub def check_unsafe(typed : TypedProgram) : Nil
   UnsafeCheck.run(typed.prog, typed.visitor, typed.root)
+  DeprecationCheck.run(typed.prog, typed.visitor, typed.root)
 end
 
 # Match hosted gc_layouts.cr:40-44: the iyi prelude and its runtime lock select the layout.
-private def iyi_object_layout?(prog : SemanticProgram) : Bool
+pub def iyi_object_layout?(prog : SemanticProgram) : Bool
   prog.iyi_prelude? && !prog.types["IyiRuntimeLock"]?.nil?
 end
 
@@ -455,6 +468,10 @@ pub def program_stand_in_primitives(prog : SemanticProgram) : Nil
   pointer.add_def(builtin_def("realloc", [Arg.new("size", nil, Path.new("UInt64"))] of Arg, "pointer_realloc", Self.new))
   pointer.add_def(builtin_def("+", [Arg.new("offset", nil, Path.new("Int64"))] of Arg, "pointer_add", Self.new))
   pointer.add_def(builtin_def("-", [Arg.new("other", nil, Self.new)] of Arg, "pointer_diff", Path.new("Int64")))
+  # `def call(*args : *T) : R`, as the primitives file writes it.
+  invoke = builtin_def("call", [Arg.new("args", nil, Splat.new(Path.new("T")))] of Arg, "proc_call", Path.new("R"), true)
+  invoke.splat_index = 0
+  prog.types["Proc"].as(ModuleType).add_def(invoke)
 end
 
 # A def whose body is the compiler's own primitive, as the declarations pass makes one of `@[Primitive(:name)]`. A

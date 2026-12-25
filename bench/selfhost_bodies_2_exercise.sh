@@ -42,8 +42,8 @@ body_prove prove_mutation "a splat call is not resolved by the calls lookup" "$R
   "    splat = definition.splat_index
     return MatchAttempt.none unless splat.nil?" -- bodies_at_floor || status=1
 body_prove prove_mutation "a union restriction is not instantiated from its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "      return ArgRestriction.lookup_union(ts, scope, node.as(Union), owner, self_type)" \
-  "      return LookupError.new(\"unbound union\")" -- bodies_at_floor || status=1
+  "      found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound)" \
+  "      found = LookupError.new(\"unbound union\")" -- bodies_at_floor || status=1
 body_prove prove_mutation "pointer_set types the assigned value" "$MAIN_VISITOR" \
   "set_type(node, pst)" \
   "set_type(node, @program.nil_type)" -- bodies_at_floor || status=1
@@ -133,7 +133,8 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
     else
       # Hosted prepare_call (main_visitor.cr:1680): \`@scope || current_type.metaclass\`, so a constant's
       # initializer (typed with no scope in its owner) calls the owner's class methods (\`A = blocks([...])\`).
-      rec_type = @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
+      # \`::shout\` is the program's, whatever the scope has.
+      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
     end
     if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
       @needs_type_filters = saved_call_ntf
@@ -199,7 +200,8 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
     else
       # Hosted prepare_call (main_visitor.cr:1680): \`@scope || current_type.metaclass\`, so a constant's
       # initializer (typed with no scope in its owner) calls the owner's class methods (\`A = blocks([...])\`).
-      rec_type = @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
+      # \`::shout\` is the program's, whatever the scope has.
+      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
     end
     if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
       @needs_type_filters = saved_call_ntf
@@ -362,8 +364,8 @@ body_prove prove_mutation "instance variable facts are not passed to the body sp
       facts.instance_vars_known = true
       instance_var_facts(owner).each" \
   "      collect_ancestors(owner.as(ModuleType), facts)
-      facts.instance_vars_known = false
-      instance_var_facts(owner).each" -- macro_ivars_at_floor || status=1
+      facts.instance_vars_known = true
+      ([] of MacroInstanceVarFact).each" -- macro_ivars_at_floor || status=1
 macro_annotations_at_floor() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return 2; }
   fixture="$REPO/bench/fixtures/sem_bodies_macro_annotations.iyi"
@@ -384,7 +386,7 @@ macro_value_at_floor() {
   [ "$matched" -ge 9 ]
 }
 body_prove prove_mutation "a value-position macro expansion is not typed" "$MAIN_VISITOR" \
-  "    expanded.accept(self)
+  "    accept_expansion(node, expanded)
     if et = child_type(expanded)
       set_type(node, et)
     end
@@ -469,9 +471,9 @@ captured_free_output_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "captured block output binds its callee's free variable" "$MAIN_VISITOR" \
-  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program))
+  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
                         @def_free_types[target_def] = bound unless bound.empty?" \
-  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program))
+  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
                         nil" -- captured_free_output_at_floor || status=1
 captured_wildcard_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }

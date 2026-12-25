@@ -1,0 +1,20 @@
+module test/language/recovery_chain_test
+
+struct SyntaxFailure
+end
+
+impl Error for SyntaxFailure
+  def message : String
+    "broken"
+  end
+end
+
+def read(path : String) : Int32 | SyntaxFailure
+  return SyntaxFailure.new if path == "bad"
+  7
+end
+
+test "chains a method onto a recovered value" do
+  assert_eq "8080", read("bad").or(8080).to_s
+  assert_eq "7", read("good").or(8080).to_s
+end

@@ -1,0 +1,32 @@
+# Parallel units that reach module state every thread may: plain values, a claimed table, a class variable behind a Mutex.
+import std/mutex::{Mutex}
+
+NAMES = "abc"
+
+@[SafeReach("set before the first parallel task starts, then only read")]
+SIZES = {"a" => 1, "b" => 2}
+
+class Tally
+  @@seen : Mutex(Int32) = Mutex.new { 0 }
+
+  def self.add(name : String) : Int32
+    size = SIZES[name]? || NAMES.size
+    @@seen.update { |n| n + size }
+    size
+  end
+
+  def self.total : Int32
+    @@seen.get { |n| n }.or_panic
+  end
+end
+
+group do |g|
+  ["a", "b", "c"].each do |name|
+    g.spawn(unit: :new) do
+      Tally.add(name)
+      nil
+    end
+    nil
+  end
+end
+puts Tally.total

@@ -1,0 +1,498 @@
+# Calls of the standard library: time. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/time::{Time, Span, Location, DayOfWeek, TimeParseError}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# DayOfWeek#==
+say(Time.utc(2026, 2, 3).day_of_week == Time.utc(2026, 2, 3).day_of_week)
+
+# DayOfWeek#===
+say(Time.utc(2026, 2, 3).day_of_week === Time.utc(2026, 2, 3).day_of_week)
+
+# DayOfWeek#friday?
+say(Time.utc(2026, 2, 3).day_of_week.friday?)
+
+# DayOfWeek#monday?
+say(Time.utc(2026, 2, 3).day_of_week.monday?)
+
+# DayOfWeek#saturday?
+say(Time.utc(2026, 2, 3).day_of_week.saturday?)
+
+# DayOfWeek#sunday?
+say(Time.utc(2026, 2, 3).day_of_week.sunday?)
+
+# DayOfWeek#thursday?
+say(Time.utc(2026, 2, 3).day_of_week.thursday?)
+
+# DayOfWeek#to_s
+say(Time.utc(2026, 2, 3).day_of_week.to_s)
+
+# DayOfWeek#tuesday?
+say(Time.utc(2026, 2, 3).day_of_week.tuesday?)
+
+# DayOfWeek#wednesday?
+say(Time.utc(2026, 2, 3).day_of_week.wednesday?)
+
+# Location#==
+say(Location::UTC == Location::UTC)
+say(Location::UTC == Location.fixed(3600))
+
+# Location#fixed
+say(Location.fixed(offset: 3))
+say(Location.fixed(2))
+
+# Location#fixed
+say(Location.fixed(name: "pear", offset: 3))
+say(Location.fixed("apple", 2))
+
+# Location#fixed?
+say(Location::UTC.fixed?)
+say(Location.fixed(3600).fixed?)
+
+# Location#inspect
+say(Location.fixed(3600).inspect)
+say(Location::UTC.inspect)
+
+# Location#load
+say(Location.load(name: "pear"))
+say(Location.load("fig"))
+
+# Location#local?
+say(Location.fixed(3600).local?)
+say(Location::UTC.local?)
+
+# Location#lookup
+say(Location.fixed(3600).lookup(12_i64))
+say(Location::UTC.lookup(unix_seconds: 3_i64))
+
+# Location#read_windows_zone
+say(Location.read_windows_zone("apple", "apple"))
+say(Location.read_windows_zone("fig", "fig"))
+
+# Location#read_zoneinfo
+say(Location.read_zoneinfo(name: "pear", data: "pear"))
+say(Location.read_zoneinfo("fig", "fig"))
+
+# Location#resolve
+say(Location::UTC.resolve(12_i64))
+say(Location::UTC.resolve(wall: 3_i64))
+
+# Location#to_s
+say(Location.fixed(3600).to_s)
+say(Location::UTC.to_s)
+
+# Location#utc?
+say(Location.fixed(3600).utc?)
+say(Location::UTC.utc?)
+
+# Span#+
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64) + Span.seconds(90_i64))
+say(Span.seconds(90_i64) + Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64))
+
+# Span#-
+say(-Span.seconds(90_i64))
+say(-Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64))
+
+# Span#-
+say(Span.seconds(90_i64) - Span.seconds(90_i64))
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64) - Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64))
+
+# Span#<
+say(Span.seconds(90_i64) < Span.seconds(90_i64))
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64) < Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64))
+
+# Span#<=
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64) <= Span.seconds(90_i64))
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64) <= Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64))
+
+# Span#<=>
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64) <=> Span.seconds(90_i64))
+say(Span.seconds(90_i64) <=> Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64))
+
+# Span#==
+say(Span.seconds(90_i64) == Span.seconds(90_i64))
+say(Span.seconds(90_i64) == Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64))
+
+# Span#>
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64) > Span.seconds(90_i64))
+say(Span.seconds(90_i64) > Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64))
+
+# Span#>=
+say(Span.seconds(90_i64) >= Span.seconds(90_i64))
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64) >= Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64))
+
+# Span#add_seconds
+say(Span.add_seconds(12_i64, 12_i64))
+say(Span.add_seconds(a: 3_i64, b: 3_i64))
+
+# Span#days
+say(Span.seconds(90_i64).days)
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).days)
+
+# Span#days
+say(Span.days(12_i64))
+say(Span.days(n: 3_i64))
+
+# Span#hours
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).hours)
+say(Span.seconds(90_i64).hours)
+
+# Span#hours
+say(Span.hours(12_i64))
+say(Span.hours(n: 3_i64))
+
+# Span#millisecond
+say(Span.seconds(90_i64).millisecond)
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).millisecond)
+
+# Span#milliseconds
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).milliseconds)
+say(Span.seconds(90_i64).milliseconds)
+
+# Span#milliseconds
+say(Span.milliseconds(12_i64))
+say(Span.milliseconds(n: 3_i64))
+
+# Span#minutes
+say(Span.seconds(90_i64).minutes)
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).minutes)
+
+# Span#minutes
+say(Span.minutes(12_i64))
+say(Span.minutes(n: 3_i64))
+
+# Span#mul_seconds
+say(Span.mul_seconds(12_i64, 12_i64))
+say(Span.mul_seconds(n: 3_i64, unit: 3_i64))
+
+# Span#nanosecond
+say(Span.seconds(90_i64).nanosecond)
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).nanosecond)
+
+# Span#nanoseconds
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).nanoseconds)
+say(Span.seconds(90_i64).nanoseconds)
+
+# Span#nanoseconds
+say(Span.nanoseconds(12_i64))
+say(Span.nanoseconds(n: 3_i64))
+
+# Span#new
+say(Span.new(days: 3_i64, hours: 3_i64))
+
+# Span#seconds
+say(Span.seconds(90_i64).seconds)
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).seconds)
+
+# Span#seconds
+say(Span.seconds(12_i64))
+say(Span.seconds(n: 3_i64))
+
+# Span#sub_seconds
+say(Span.sub_seconds(12_i64, 12_i64))
+say(Span.sub_seconds(a: 3_i64, b: 3_i64))
+
+# Span#to_i
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).to_i)
+say(Span.seconds(90_i64).to_i)
+
+# Span#to_s
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).to_s)
+say(Span.seconds(90_i64).to_s)
+
+# Span#total_days
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).total_days)
+say(Span.seconds(90_i64).total_days)
+
+# Span#total_hours
+say(Span.seconds(90_i64).total_hours)
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).total_hours)
+
+# Span#total_milliseconds
+say(Span.seconds(90_i64).total_milliseconds)
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).total_milliseconds)
+
+# Span#total_minutes
+say(Span.seconds(90_i64).total_minutes)
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).total_minutes)
+
+# Span#total_nanoseconds
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).total_nanoseconds)
+say(Span.seconds(90_i64).total_nanoseconds)
+
+# Span#total_seconds
+say(Span.seconds(90_i64).total_seconds)
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).total_seconds)
+
+# Span#total_seconds_i64
+say(Span.seconds(90_i64).total_seconds_i64)
+say(Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64).total_seconds_i64)
+
+# Span#zero
+say(Span.zero)
+
+# Time#+
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5) + Span.seconds(90_i64))
+say(Time.utc(2026, 2, 3, 4, 5, 6) + Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64))
+
+# Time#-
+say(Time.utc(2026, 2, 3, 4, 5, 6) - Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5))
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5) - Span.new(hours: 1_i64, minutes: 2_i64, seconds: 3_i64))
+
+# Time#<
+say(Time.utc(2026, 2, 3, 4, 5, 6) < Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5))
+say(Time.utc(2026, 2, 3, 4, 5, 6) < Time.utc(2026, 2, 3, 4, 5, 6))
+
+# Time#<=
+say(Time.utc(2026, 2, 3, 4, 5, 6) <= Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5))
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5) <= Time.utc(2026, 2, 3, 4, 5, 6))
+
+# Time#<=>
+say(Time.utc(2026, 2, 3, 4, 5, 6) <=> Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5))
+say(Time.utc(2026, 2, 3, 4, 5, 6) <=> Time.utc(2026, 2, 3, 4, 5, 6))
+
+# Time#==
+say(Time.utc(2026, 2, 3, 4, 5, 6) == Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5))
+say(Time.utc(2026, 2, 3, 4, 5, 6) == Time.utc(2026, 2, 3, 4, 5, 6))
+
+# Time#>
+say(Time.utc(2026, 2, 3, 4, 5, 6) > Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5))
+say(Time.utc(2026, 2, 3, 4, 5, 6) > Time.utc(2026, 2, 3, 4, 5, 6))
+
+# Time#>=
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5) >= Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5))
+say(Time.utc(2026, 2, 3, 4, 5, 6) >= Time.utc(2026, 2, 3, 4, 5, 6))
+
+# Time#calendar_week
+say(Time.utc(2026, 2, 3, 4, 5, 6).calendar_week)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).calendar_week)
+
+# Time#civil_from_days
+say(Time.civil_from_days(12_i64))
+say(Time.civil_from_days(z: 3_i64))
+
+# Time#day
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).day)
+say(Time.utc(2026, 2, 3, 4, 5, 6).day)
+
+# Time#day_of_week
+say(Time.utc(2026, 2, 3, 4, 5, 6).day_of_week)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).day_of_week)
+
+# Time#day_of_year
+say(Time.utc(2026, 2, 3, 4, 5, 6).day_of_year)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).day_of_year)
+
+# Time#days_from_civil
+say(Time.days_from_civil(12_i64, 2, 2))
+say(Time.days_from_civil(y: 3_i64, m: 3, d: 3))
+
+# Time#days_in_month
+say(Time.days_in_month(year: 2024, month: 2))
+say(Time.days_in_month(2024, 2))
+
+# Time#days_in_year
+say(Time.days_in_year(year: 2024))
+say(Time.days_in_year(2024))
+
+# Time#floor_div
+say(Time.floor_div(12_i64, 12_i64))
+say(Time.floor_div(a: 3_i64, b: 3_i64))
+
+# Time#floor_mod
+say(Time.floor_mod(12_i64, 12_i64))
+say(Time.floor_mod(a: 3_i64, b: 3_i64))
+
+# Time#from_unix
+say(Time.from_unix(3_i64, nanoseconds: 2))
+say(Time.from_unix(3_i64, 3))
+
+# Time#from_unix_ms
+say(Time.from_unix_ms(12_i64))
+say(Time.from_unix_ms(1_i64))
+
+# Time#hour
+say(Time.utc(2026, 2, 3, 4, 5, 6).hour)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).hour)
+
+# Time#in
+say(Time.utc(2026, 2, 3, 4, 5, 6).in(location: Location.fixed(3600)))
+say(Time.utc(2026, 2, 3, 4, 5, 6).in(Location::UTC))
+
+# Time#inspect
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).inspect)
+say(Time.utc(2026, 2, 3, 4, 5, 6).inspect)
+
+# Time#iso_week
+say(Time.iso_week(12_i64, 3, 2, 2))
+say(Time.iso_week(year: 3_i64, day: 3, day_of_year: 3, day_of_week: 3))
+
+# Time#leap_year?
+say(Time.leap_year?(year: 2024))
+say(Time.leap_year?(2024))
+
+# Time#local?
+say(Time.utc(2026, 2, 3, 4, 5, 6).local?)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).local?)
+
+# Time#millisecond
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).millisecond)
+say(Time.utc(2026, 2, 3, 4, 5, 6).millisecond)
+
+# Time#milliseconds
+say(Time.utc(2026, 2, 3, 4, 5, 6).milliseconds)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).milliseconds)
+
+# Time#minute
+say(Time.utc(2026, 2, 3, 4, 5, 6).minute)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).minute)
+
+# Time#month
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).month)
+say(Time.utc(2026, 2, 3, 4, 5, 6).month)
+
+# Time#nanosecond
+say(Time.utc(2026, 2, 3, 4, 5, 6).nanosecond)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).nanosecond)
+
+# Time#nanoseconds
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).nanoseconds)
+say(Time.utc(2026, 2, 3, 4, 5, 6).nanoseconds)
+
+# Time#new
+say(Time.new(2024, 2, 3, nanosecond: 2))
+say(Time.new(2024, 2, 3, 3))
+
+# Time#pad2
+say(Time.pad2(2))
+say(Time.pad2(1))
+
+# Time#pad3
+say(Time.pad3(2))
+say(Time.pad3(1))
+
+# Time#pad4
+say(Time.pad4(2))
+say(Time.pad4(n: 3))
+
+# Time#pad6
+say(Time.pad6(2))
+say(Time.pad6(1))
+
+# Time#pad9
+say(Time.pad9(2))
+say(Time.pad9(n: 3))
+
+# Time#parse
+say(Time.parse(string: "2026-02-03T04:05:06Z", pattern: "%Y-%m-%dT%H:%M:%SZ", offset: 3))
+say(Time.parse("2026-02-03T04:05:06Z", "%Y-%m-%dT%H:%M:%SZ", Location.fixed(3600)))
+
+# Time#parse_iso8601
+say(Time.parse_iso8601(string: "2026-02-03T04:05:06Z"))
+say(Time.parse_iso8601("2026-02-03T04:05:06Z"))
+
+# Time#parse_local
+say(Time.parse_local(string: "2026-02-03T04:05:06Z", pattern: "%Y-%m-%dT%H:%M:%SZ"))
+say(Time.parse_local("2026-02-03T04:05:06Z", "%Y-%m-%dT%H:%M:%SZ"))
+
+# Time#parse_rfc1123
+say(Time.parse_rfc1123(string: "2026-02-03T04:05:06Z"))
+say(Time.parse_rfc1123("2026-02-03T04:05:06Z"))
+
+# Time#parse_rfc2822
+say(Time.parse_rfc2822(string: "2026-02-03T04:05:06Z"))
+say(Time.parse_rfc2822("2026-02-03T04:05:06Z"))
+
+# Time#parse_rfc3339
+say(Time.parse_rfc3339(str: "2026-02-03T04:05:06Z"))
+say(Time.parse_rfc3339("2026-02-03T04:05:06Z"))
+
+# Time#parse_utc
+say(Time.parse_utc(string: "2026-02-03T04:05:06Z", pattern: "%Y-%m-%dT%H:%M:%SZ"))
+say(Time.parse_utc("2026-02-03T04:05:06Z", "%Y-%m-%dT%H:%M:%SZ"))
+
+# Time#second
+say(Time.utc(2026, 2, 3, 4, 5, 6).second)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).second)
+
+# Time#shift
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).shift(years: 3, months: 3))
+say(Time.utc(2026, 2, 3, 4, 5, 6).shift(years: 3, months: 3))
+
+# Time#to_rfc1123
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).to_rfc1123)
+say(Time.utc(2026, 2, 3, 4, 5, 6).to_rfc1123)
+
+# Time#to_rfc2822
+
+# Time#to_rfc3339
+say(Time.utc(2026, 2, 3, 4, 5, 6).to_rfc3339(3))
+
+# Time#to_s
+say(Time.utc(2026, 2, 3, 4, 5, 6).to_s)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).to_s)
+
+# Time#to_s
+say(Time.utc(2026, 2, 3, 4, 5, 6).to_s(format: "%Y %b %d %H:%M:%S.%L %a %z"))
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).to_s("%Y %b %d %H:%M:%S.%L %a %z"))
+
+# Time#to_s
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).to_s(format: "%Y %b %d %H:%M:%S.%L %a %z", offset: 3))
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).to_s("%Y %b %d %H:%M:%S.%L %a %z", 3))
+
+# Time#to_unix
+say(Time.utc(2026, 2, 3, 4, 5, 6).to_unix)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).to_unix)
+
+# Time#to_unix_f
+say(Time.utc(2026, 2, 3, 4, 5, 6).to_unix_f)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).to_unix_f)
+
+# Time#to_unix_ms
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).to_unix_ms)
+say(Time.utc(2026, 2, 3, 4, 5, 6).to_unix_ms)
+
+# Time#to_utc
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).to_utc)
+say(Time.utc(2026, 2, 3, 4, 5, 6).to_utc)
+
+# Time#unix
+say(Time.unix(3_i64, nanoseconds: 2))
+say(Time.unix(3_i64, 3))
+
+# Time#unix_ms
+say(Time.unix_ms(12_i64))
+say(Time.unix_ms(1_i64))
+
+# Time#utc
+say(Time.utc(2024, 2, 3, nanosecond: 2))
+say(Time.utc(2024, 2, 3, 3))
+
+# Time#utc?
+say(Time.utc(2026, 2, 3, 4, 5, 6).utc?)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).utc?)
+
+# Time#week_date
+say(Time.week_date(2024, 7, 3, nanosecond: 2))
+say(Time.week_date(2024, 7, 3, 3))
+
+# Time#week_date_days
+say(Time.week_date_days(year: 2024, week: 7, day_of_week: 3))
+say(Time.week_date_days(2024, 7, 3))
+
+# Time#weeks_in_year
+say(Time.weeks_in_year(year: 2024))
+say(Time.weeks_in_year(2024))
+
+# Time#year
+say(Time.utc(2026, 2, 3, 4, 5, 6).year)
+say(Time.utc(2024, 12, 31, 23, 59, 59, nanosecond: 5).year)

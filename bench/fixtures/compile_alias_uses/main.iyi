@@ -1,0 +1,60 @@
+# Instance variables whose type is told by an alias, and arrays of a recursive alias as defaults.
+import values::{DBValue}
+import std/slice::{Bytes}
+
+class Node
+  getter value : Int32
+
+  def initialize(@value : Int32)
+  end
+end
+
+class Leaf < Node
+end
+
+alias Tree = Node
+alias Names = Array(String)
+alias Point = {Int32, Int32}
+
+class Replies
+  @storage = Bytes.new(16)
+  @@shared = Bytes.new(4)
+  @names = Names.new
+  @root = Tree.new(1)
+  KEPT = Bytes.new(3)
+
+  def initialize
+    @spare = Bytes.new(8)
+    @more = Bytes.of("abc")
+  end
+
+  def grow : Int32
+    bigger = Bytes.new(@storage.size * 2)
+    @storage = bigger
+    @names << "a"
+    @root = Leaf.new(5)
+    @storage.size + @spare.size + @@shared.size + @names.size + KEPT.size + @more.size + @root.value
+  end
+
+  def types : String
+    "#{typeof(@storage)} #{typeof(@names)} #{typeof(@root)} #{typeof(@@shared)}"
+  end
+end
+
+r = Replies.new
+puts r.grow, r.types
+
+struct Query
+  getter params : Array(DBValue)
+
+  def initialize(@params : Array(DBValue) = [] of DBValue)
+  end
+end
+
+def check(actual : Array(DBValue), expected : Array(DBValue) = [] of DBValue) : Nil
+  puts actual == expected, actual.size
+end
+
+check(Query.new(["a", 1] of DBValue).params, ["a", 1] of DBValue)
+check(Query.new.params)
+check(Query.new([["x".as(DBValue), 2.as(DBValue)].as(DBValue)]).params, [["x".as(DBValue), 2.as(DBValue)].as(DBValue)])

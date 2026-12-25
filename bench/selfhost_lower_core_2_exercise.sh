@@ -158,8 +158,8 @@ prove_mutation "a by-value block call joins by value, not by address" "$REPO/src
   "    merge = passed_by_value?(ret) ? low.module.types.ptr(0) : low.typer.llvm_type(ret)" \
   "    merge = low.typer.llvm_type(ret)" -- lower_core_check || status=1
 prove_mutation "a by-value yield tail joins without its address" "$REPO/src/compiler/lower/block.iyi" \
-  "      low.last = join_pointer(low, value.as(Value), body_type.as(Type), bt.as(Type))" \
-  "      low.last = low.last" -- lower_core_check || status=1
+  "        low.last = join_pointer(low, value.as(Value), body_type.as(Type), join_t)" \
+  "        low.last = low.last" -- lower_core_check || status=1
 # A call on a struct receiver is handed the receiver's own address in every form hosted hands it one
 # (bench/fixtures/lower_struct_receiver.iyi: section 2 finds each function identical to the hosted module, and on
 # darwin-arm64 section 2b runs it to the hosted exit). A broken copy that copies one form makes the function holding
@@ -196,9 +196,9 @@ if struct_receiver_check; then
   prove_mutation "an obj.@x struct receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "  if o.is_a?(ReadInstanceVar)" "  if false && o.is_a?(ReadInstanceVar)" -- struct_receiver_check || status=1
   prove_mutation "an inlined @x getter receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
-    "      field = address ?" "      field = false ?" -- struct_receiver_check || status=1
+    "      field = address && !wider ?" "      field = false ?" -- struct_receiver_check || status=1
   prove_mutation "an inlined self body receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
-    "          keep = self_by_pointer?(st) && (address || low.typer.passed_indirectly?(st))" "          keep = false" -- struct_receiver_check || status=1
+    "          keep = self_by_pointer?(st) && ((address && !wider) || low.typer.passed_indirectly?(st))" "          keep = false" -- struct_receiver_check || status=1
   prove_mutation "the struct owner of an obj.@x receiver is read as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "  pointer = struct_address(low, read.obj, owner)" "  wants = low.needs_value
   low.needs_value = true

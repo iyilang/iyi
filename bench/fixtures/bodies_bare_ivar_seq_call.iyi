@@ -1,0 +1,20 @@
+# As bodies_bare_ivar_seq_diff with a call first, which only the guess types: a parameter written with a bare generic is no guess of
+# its own, so the variable is an Int32.
+class Box(T)
+  def val : String
+    "bval"
+  end
+end
+
+class Holder
+  def initialize(b : Box, c : Bool)
+    @b = 1 + 2
+    @b = b
+  end
+
+  def talk : String
+    @b.class.to_s
+  end
+end
+
+puts Holder.new(Box(Int32).new, true).talk

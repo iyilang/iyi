@@ -96,6 +96,7 @@ native_naked_source_exercise 4215
 native_obj_exercise 773
 native_opt_exercise 860
 native_opt_pipeline_exercise 4344
+native_parallel_exercise 1300
 native_pe_exercise 791
 native_regalloc_exercise 859
 native_release_diff_exercise 4354
@@ -126,6 +127,7 @@ selfhost_daemon_exercise 6367
 selfhost_default_values_exercise 4275
 selfhost_diagnostic_total_exercise 2008
 selfhost_enum_primitive_exercise 7269
+selfhost_error_text_exercise 5000
 selfhost_external_address_exercise 7267
 selfhost_fixed_point_exercise 5540
 selfhost_formatter_exercise 774
@@ -179,6 +181,7 @@ selfhost_std_programs_exercise 4406
 selfhost_streaming_refusals_exercise 4215
 selfhost_stub_refused_exercise 4215
 selfhost_tests_exercise 4270
+selfhost_tools_exercise 4270
 selfhost_tuple_scalar_exercise 7260
 selfhost_typed_bodies_exercise 7264
 selfhost_typed_parity_exercise 9225

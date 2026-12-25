@@ -7,6 +7,7 @@ import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/builder::{Builder}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/numbering::{Numbering, ValueSet, ValueMap}
 import compiler/ir/opt/analysis::{DefUse, FunctionIndex, Cfg}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/mem2reg::{run_mem2reg}
@@ -180,7 +181,7 @@ def descend(mod : Module, base : FieldAddress, gep : Inst) : FieldAddress?
   FieldAddress.new(gep, type, offset, path)
 end
 
-def scan_slot(mod : Module, slot : AggregateSlot, roots : Hash(Value, AggregateSlot), du : DefUse, positions : FunctionIndex, cfg : Cfg) : Nil
+def scan_slot(mod : Module, slot : AggregateSlot, roots : ValueMap(AggregateSlot), du : DefUse, positions : FunctionIndex, cfg : Cfg) : Nil
   at = 0
   while at < slot.addresses.size && slot.valid
     address = slot.addresses[at]
@@ -324,7 +325,7 @@ def load_value(mod : Module, builder : Builder, slot : AggregateSlot, type : IrT
   if scalar?(type)
     field = field_at(slot, offset, type)
     raise "BUG: missing SROA field" unless field
-    result = new_inst(Op::Load, type, [field.slot] of Value, 0_i64, MemAux.new)
+    result = new_inst(Op::Load, type, [field.slot] of Value, 0_i64, MemAux.plain)
     output << result
     return result
   end
@@ -346,7 +347,7 @@ def store_value(mod : Module, slot : AggregateSlot, value : Value, type : IrType
   if scalar?(type)
     field = field_at(slot, offset, type)
     raise "BUG: missing SROA field" unless field
-    output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.new)
+    output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.plain)
     return
   end
   count = type.struct? ? type.fields.size : type.count.to_i32
@@ -367,7 +368,7 @@ pub def run_sroa(mod : Module, fn : Function) : Bool
   fn.relink
   slots = [] of AggregateSlot
   fn.blocks[0].insts.each do |inst|
-    if inst.op == Op::Alloca && inst.args.empty? && inst.aux.is_a?(GepAux)
+    if inst.op == Op::Alloca && inst.arg_count == 0 && inst.aux.is_a?(GepAux)
       type = inst.aux.as(GepAux).source_type
       if (type.struct? && !type.opaque?) || type.array?
         slots << AggregateSlot.new(inst, type)
@@ -377,7 +378,8 @@ pub def run_sroa(mod : Module, fn : Function) : Bool
   # Most functions have no aggregate slot. Def-use and CFG construction
   # cannot affect their result, but fn.relink still runs as before.
   return false if slots.empty?
-  roots = Hash(Value, AggregateSlot).new
+  Numbering.enter(fn)
+  roots = ValueMap(AggregateSlot).new
   slots.each { |slot| roots[slot.alloca] = slot }
   du = DefUse.new(fn)
   cfg = Cfg.new(fn)
@@ -431,14 +433,14 @@ pub def run_sroa(mod : Module, fn : Function) : Bool
   slots.each { |slot| valid << slot if slot.valid }
   return false if valid.empty?
 
-  owner = Hash(Value, AggregateSlot).new
-  addresses = Hash(Value, FieldAddress).new
-  replacements = Hash(Value, Value).new
-  removed_geps = Hash(Inst, Bool).new
+  owner = ValueMap(AggregateSlot).new
+  addresses = ValueMap(FieldAddress).new
+  replacements = ValueMap(Value).new
+  removed_geps = ValueSet.new
   allocations = [] of Inst
   valid.each do |slot|
-    slot.padding_geps.each { |gep| removed_geps[gep] = true }
-    slot.padding_stores.each { |store| removed_geps[store] = true }
+    slot.padding_geps.each { |gep| removed_geps.add(gep) }
+    slot.padding_stores.each { |store| removed_geps.add(store) }
     slot.fields.each { |field| allocations << field.slot }
     slot.addresses.each do |address|
       owner[address.value] = slot
@@ -452,22 +454,22 @@ pub def run_sroa(mod : Module, fn : Function) : Bool
       replacements[address.value] = field.slot if field
       if address.value.is_a?(Inst) && address.value.as(Inst).op == Op::Gep
         if !slot.partial || !slot.area_punned || field
-          removed_geps[address.value.as(Inst)] = true
+          removed_geps.add(address.value)
         end
       end
     end
   end
   builder = Builder.new(mod)
   fn.blocks.each do |block|
-    output = [] of Inst
+    output = Array(Inst).new(block.insts.size)
     block.insts.each do |inst|
       if slot = roots[inst]?
         next if slot.valid && (!slot.partial || !slot.area_punned)
       end
-      next if removed_geps.has_key?(inst)
+      next if removed_geps.includes?(inst)
       if inst.op == Op::Load && !inst.args.empty?
         if slot = owner[inst.args[0]]?
-          address = addresses[inst.args[0]]
+          address = addresses[inst.args[0]]?.as(FieldAddress)
           if !scalar?(address.type) && inst.type == address.type && !slot.partial
             replacements[inst] = load_value(mod, builder, slot, address.type, address.offset, output)
             next
@@ -475,7 +477,7 @@ pub def run_sroa(mod : Module, fn : Function) : Bool
         end
       elsif inst.op == Op::Store && inst.args.size == 2
         if slot = owner[inst.args[1]]?
-          address = addresses[inst.args[1]]
+          address = addresses[inst.args[1]]?.as(FieldAddress)
           if !scalar?(address.type) && inst.args[0].type == address.type && !slot.partial
             store_value(mod, slot, inst.args[0], address.type, address.offset, output)
             next
@@ -487,17 +489,17 @@ pub def run_sroa(mod : Module, fn : Function) : Bool
           if destination.valid && id == IntrinsicId::Memset
             destination.fields.each do |field|
               value = zero_scalar(builder, field.type)
-              output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.new)
+              output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.plain)
             end
             next
           elsif destination.valid && (id == IntrinsicId::Memcpy || id == IntrinsicId::Memmove)
-            source = roots[inst.args[1]]
+            source = roots[inst.args[1]]?.as(AggregateSlot)
             destination.fields.each do |field|
               from = field_at(source, field.offset, field.type)
               raise "BUG: mismatched SROA transfer" unless from
-              value = new_inst(Op::Load, field.type, [from.slot] of Value, 0_i64, MemAux.new)
+              value = new_inst(Op::Load, field.type, [from.slot] of Value, 0_i64, MemAux.plain)
               output << value
-              output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.new)
+              output << new_inst(Op::Store, mod.types.void, [value, field.slot] of Value, 0_i64, MemAux.plain)
             end
             next
           end
@@ -505,13 +507,13 @@ pub def run_sroa(mod : Module, fn : Function) : Bool
       end
       output << inst
     end
-    block.insts[0, block.insts.size] = output
+    block.insts = output
   end
   fn.blocks[0].insts[0, 0] = allocations
   fn.blocks.each do |block|
     block.insts.each do |inst|
       k = 0
-      while k < inst.args.size
+      while k < inst.arg_count
         if replacement = replacements[inst.args[k]]?
           inst.args[k] = replacement
         end

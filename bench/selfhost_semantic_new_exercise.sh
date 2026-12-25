@@ -260,8 +260,8 @@ prove_mutation "an impl's trait is instantiated in the parents without a shape c
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a file scope is looked up only by the name in the location" "$MAIN_VISITOR_FILE" \
-  '      if imports.nil? || defs.nil?' \
-  '      if false' \
+  '      if imports && defs' \
+  '      if true' \
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

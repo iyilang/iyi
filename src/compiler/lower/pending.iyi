@@ -1,5 +1,7 @@
 module compiler/lower/pending
 
+import compiler/foundation/errors::{raise}
+
 # The hosted functions the typed lowering has not ported yet. Each entry names the
 # hosted function it stands for and the slice that replaces it (SPEC.md 1128-1136).
 # A visit that reaches one raises a named refusal at the point the hosted generator

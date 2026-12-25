@@ -183,7 +183,7 @@ mutation 'peephole: a register a copy was made of is not forgotten when it is wr
   '  return involved if (involved & (1_u64 << reg)) == 0_u64 # forget-uninvolved' \
   '  return involved if (involved & (1_u64 << reg)) != 0_u64 # forget-uninvolved' release caller_save isel_edges
 mutation 'peephole: a result move is folded into its producer while the producer'"'"'s register is read later' "$PEEP" \
-  ' && (live_after[k + 1] & bit_of(a)) == 0_u64' '' release caller_save isel_edges
+  '        if (live_after[k + 1] & bit_of(a)) == 0_u64' '        if true' release caller_save isel_edges
 X86_PRESSURE=1 mutation 'regalloc: the values a call crosses in caller-saved registers are not saved' "$RA" \
   '  scan.insert_call_saves
 ' '  nil

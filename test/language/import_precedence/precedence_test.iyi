@@ -1,0 +1,7 @@
+module test/language/import_precedence/precedence_test
+
+import app/consumer::{result}
+
+test "lets a local definition beat a name an import brought in" do
+  assert_eq true, result
+end

@@ -38,6 +38,22 @@ def nested(a : Bool | Float64 | Int32) : Nil
   puts "nested #{typeof(a)}"
 end
 
+# The one type the variable has when the def is called is the one the branch narrows out.
+def widened(a : String | Nil) : Nil
+  if a.is_a?(Int32)
+    twice { a = 12_i64 }
+  end
+  puts "widened #{typeof(a)} #{a.inspect}"
+end
+
+def circled(n : Int32) : Nil
+  a = 12_i64
+  while (n -= 1) > 0 && (a.is_a?(String) || a.is_a?(Nil))
+    twice { a = n }
+  end
+  puts "circled #{typeof(a)} #{a}"
+end
+
 def asked(a : Int32?, ready : Bool) : Nil
   unless ready || ((a = nil) && a)
     puts "asked #{typeof(a)}"
@@ -53,3 +69,6 @@ stopped(1.5)
 nested(1.5)
 nested(true)
 asked(3.as(Int32?), false)
+widened(nil)
+widened("s")
+circled(3)

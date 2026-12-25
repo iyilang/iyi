@@ -44,11 +44,12 @@ module compiler/lower/call
 # The AST node is named `Compiler::Syntax::Ast::Call` because this module is itself
 # `compiler/lower/call`, and inside it the name `Call` means this module.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Block, BoolLiteral, CharLiteral, ClassVar, Def, Expressions, FunDef, Generic, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Nop, NilLiteral, NumberLiteral, Out, Path, RespondsTo, StringLiteral, SymbolLiteral, Var, SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/foundation/location::{Location}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
-import compiler/ir/inst::{CallAux, CallConv, Inst, IntPredicate}
+import compiler/ir/inst::{CallAux, CallConv, Inst, IntPredicate, Op}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
@@ -66,13 +67,13 @@ import compiler/lower/const::{fun_const_mark, replay_folded_read, symbol_enum_me
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc::{make_fun}
-import compiler/lower/typer::{passed_by_value?, primitive_kind}
+import compiler/lower/typer::{passed_by_value?, primitive_bytes, primitive_kind}
 import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
-import compiler/syntax/ast::{ReadInstanceVar}
+import compiler/syntax/ast::{ReadInstanceVar, ArrayLiteral, Assign, If, NamedArgument, NamedTupleLiteral, Not, StringInterpolation, TupleLiteral}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
-import compiler/lower/primitives::{proc_function_for_c, primitive_name, lower_primitive_call, lower_primitive_with_values, allocated_value}
+import compiler/lower/primitives::{proc_function_for_c, primitive_name, lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
 import compiler/lower/abi/aarch64::{check_lib_aggregate}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
 import compiler/syntax/token::{NumberKind}
@@ -80,6 +81,7 @@ import compiler/semantic/lib_call::{LibCallTarget}
 import compiler/semantic/main_visitor::{DispatchTarget}
 import compiler/semantic/method_lookup::{ArmWalk}
 import compiler/semantic/type_nodes::{type_node_metaclass}
+import compiler/types/unification::{TypeUnification}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/filtering::{TypeFiltering}
 import compiler/types/types::{TypeQueries}
@@ -181,6 +183,18 @@ def call_args(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Array(ASTNode
   low.analysed.call_arguments[node]? || node.args
 end
 
+# Whether the call's resolved *arguments* are the ones it was written with, in the order it was written: its names change
+# nothing then but how they were matched.
+def written_in_order?(node : Compiler::Syntax::Ast::Call, arguments : Array(ASTNode)) : Bool
+  written = node.args.dup
+  if named = node.named_args
+    named.each { |arg| written << arg.value }
+  end
+  return false unless written.size == arguments.size
+  arguments.each_with_index { |arg, index| return false unless arg.object_id == written[index].object_id }
+  true
+end
+
 def never_made_call?(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Bool
   if obj = node.obj
     return true if low.analysed.type_of?(obj).is_a?(NoReturnType)
@@ -209,37 +223,110 @@ def lower_never_made_call(low : Lowerer, node : Compiler::Syntax::Ast::Call) : N
   raise "BUG: a never-made call has no NoReturn operand"
 end
 
+# The arguments of *node* as it was written, a named one with its name.
+def written_operands(node : Compiler::Syntax::Ast::Call) : Array(ASTNode)
+  operands = [] of ASTNode
+  if obj = node.obj
+    operands << obj
+  end
+  node.args.each { |arg| operands << arg }
+  if named = node.named_args
+    named.each { |arg| operands << arg }
+  end
+  operands
+end
+
 # True when the expression has no type and reads a local that has none. A local read in code that can run
 # always has a type, or its def is refused, so this is the witness of a branch a type filter emptied:
 # `t1 == t2` under `if t2.is_a?(AliasType)` in the instance where `t2` is a VirtualType.
-def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
+pub def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
   return false unless low.analysed.type_of?(node).nil?
   return true if node.is_a?(Var)
-  if node.is_a?(TypeOf)
-    return node.as(TypeOf).expressions.any? { |exp| reads_untyped_local?(low, exp) }
-  end
-  return false unless node.is_a?(Compiler::Syntax::Ast::Call)
-  call = node.as(Compiler::Syntax::Ast::Call)
-  if obj = call.obj
-    return true if reads_untyped_local?(low, obj)
-  end
-  call.args.each do |arg|
-    return true if reads_untyped_local?(low, arg)
-  end
-  if named = call.named_args
-    named.each do |arg|
-      return true if reads_untyped_local?(low, arg.value)
-    end
-  end
-  false
+  untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
 end
 
-# Hosted cleanup_transformer.cr transform(Call) replaces a call whose receiver or argument has no type with
-# `raise "can't execute ...: it has no type"` (untyped_expression). The call cannot run. There is no typed
-# `raise` call to lower here, so it is a trap: reaching it stops the program, as the hosted raise would.
-def lower_untyped_expression(low : Lowerer) : Nil
-  low.builder.intrinsic(IntrinsicId::Trap, [] of IrType, [] of Value)
-  low.builder.unreachable
+# What decides whether *node* has a type: the values it is made of, for the nodes a branch a type filter emptied leaves
+# without one.
+private def untyped_operands(node : ASTNode) : Array(ASTNode)
+  case node
+  when TypeOf                      then node.expressions
+  when Compiler::Syntax::Ast::Call then written_operands(node).map { |operand| operand.is_a?(NamedArgument) ? operand.value : operand }
+  when Assign                      then [node.value]
+  when TupleLiteral                then node.elements
+  when NamedTupleLiteral           then node.entries.map(&.value)
+  when ArrayLiteral                then node.elements
+  when If                          then [node.then, node.else]
+  when StringInterpolation         then node.expressions
+  when Generic                     then node.type_vars
+  when Expressions                 then node.expressions
+  when Not                         then [node.exp] of ASTNode
+  else                                  [] of ASTNode
+  end
+end
+
+# Whether hosted's cleanup replaces *node*, which has no type, by a `raise` of its own (untyped_expression).
+private def raises_untyped?(node : ASTNode) : Bool
+  case node
+  when Compiler::Syntax::Ast::Call, Assign, TupleLiteral, NamedTupleLiteral, ArrayLiteral, StringInterpolation, Expressions then true
+  else                                                                                                                           false
+  end
+end
+
+# The first of *values* that has no type and that the cleanup does not replace.
+private def untyped_operand(low : Lowerer, values : Array(ASTNode)) : Int32?
+  values.index { |value| low.analysed.type_of?(value).nil? && !raises_untyped?(value) }
+end
+
+# What the `raise` in place of *node* says has no type, nil for a node it blames no operand of.
+private def missing_operand(low : Lowerer, node : ASTNode) : ASTNode?
+  return node if node.is_a?(Var)
+  return nil unless node.is_a?(Compiler::Syntax::Ast::Call)
+  untyped = untyped_operand(low, untyped_operands(node))
+  untyped ? written_operands(node)[untyped] : node
+end
+
+# *node* as that `raise` writes it: the cleanup has replaced the operands before it comes to the node, so one it could not
+# run stands there as its own `raise`.
+private def as_cleaned(low : Lowerer, node : ASTNode) : ASTNode
+  if node.is_a?(Compiler::Syntax::Ast::Call)
+    receiver = node.obj
+    receiver = cleaned_operand(low, receiver) if receiver
+    named = node.named_args
+    named = named.map { |arg| NamedArgument.new(arg.name, cleaned_operand(low, arg.value)) } if named
+    call = Compiler::Syntax::Ast::Call.new(receiver, node.name, node.args.map { |arg| cleaned_operand(low, arg) }, node.block, node.block_arg, named, node.has_parentheses)
+    call.global = node.global
+    return call.at(node)
+  end
+  return TupleLiteral.new(node.elements.map { |element| cleaned_operand(low, element) }).at(node) if node.is_a?(TupleLiteral)
+  node
+end
+
+private def cleaned_operand(low : Lowerer, operand : ASTNode) : ASTNode
+  return operand unless low.analysed.type_of?(operand).nil? && raises_untyped?(operand)
+  values = untyped_operands(operand)
+  if untyped_operand(low, values).nil? && (first = values.first?) && low.analysed.type_of?(first).nil?
+    # The first thing it evaluates never returns, and is all the cleanup keeps of it.
+    return cleaned_operand(low, first)
+  end
+  low.analysed.untyped_raise_call(as_cleaned(low, operand), missing_operand(low, operand), operand)
+end
+
+# Hosted cleanup_transformer.cr replaces an expression with no type (a call whose receiver or argument has none, an
+# assignment or a tuple of such a value) with `raise "can't execute `...`: `x` has no type"` (untyped_expression): the
+# typing found that it cannot run. A call whose operand is such a `raise` is the operands up to it, as any call with a
+# NoReturn operand is (:700-718). *place* is the node an expansion was written for, whose place it has. A program with no
+# `raise` traps.
+pub def lower_untyped_expression(low : Lowerer, node : ASTNode, place : ASTNode? = nil) : Nil
+  values = untyped_operands(node)
+  if untyped_operand(low, values).nil? && values.any? { |value| low.analysed.type_of?(value).nil? }
+    values.each { |value| return if lower_never_made_operand(low, value) }
+  end
+  if raiser = low.analysed.untyped_raise(as_cleaned(low, node), missing_operand(low, node), place || node)
+    codegen_call_node(low, raiser)
+  else
+    low.builder.intrinsic(IntrinsicId::Trap, [] of IrType, [] of Value)
+    low.builder.unreachable
+  end
   low.last = llvm_nil(low)
 end
 
@@ -251,7 +338,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   if ret_type.nil?
     refuse_untyped_call_probe(low, node)
     if reads_untyped_local?(low, node) || low.analysed.leaf_call?(node)
-      lower_untyped_expression(low)
+      lower_untyped_expression(low, node)
       return
     end
     raise "BUG: the analysed program has no type for the call to #{node.name} (hosted call.cr: visit(Call))"
@@ -313,7 +400,12 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     end
   end
   if primitive && primitive != "enum_new" && low.analysed.call_arguments[node]?
-    pending_visit_node("a primitive called with named arguments or an omitted magic default (hosted cleanup_transformer.cr:776-783)")
+    unless written_in_order?(node, arguments)
+      pending_visit_node("a primitive called with named arguments out of order or an omitted magic default (hosted cleanup_transformer.cr:776-783)")
+    end
+    # `x.fdiv(other: 2)`: hosted's cleanup rewrites the call to its positional arguments, which the primitives read.
+    node.args = arguments
+    node.named_args = nil
   end
   if (arguments.size != def_node.args.size || def_node.splat_index != nil) && primitive != "proc_call"
     pending_visit_node("a call with default arguments or a splat (hosted call.cr)")
@@ -447,7 +539,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       # A non-generic class method has no self argument, nor does one called through the bare generic name
       # (`Mutex.holder_may_run?` inside `Mutex(T)`: its owner is the generic class's plain metaclass, which hosted
       # passed_as_self? never passes). An unqualified call to another method on its own metaclass uses the same class owner.
-      if ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType) || TypeQueries.class_itself?(ct)
+      if ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType) || TypeQueries.class_itself?(ct) || ct.is_a?(NoReturnType)
         # A receiverless generated `new` there: typing infers the instance from the arguments (hosted new.cr
         # fill_body_from_initialize binds `T`) and records its metaclass as the call's receiver. Hosted passes no self
         # (the caller's owner is the plain metaclass), names the def after the bare class and allocates the instance.
@@ -464,7 +556,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
           end
         end
         unless inferred
-          if ct.as(ModuleType).metaclass.defs[node.name]?
+          if (meta = TypeUnification.metaclass_of(ct)) && meta.as(MetaclassType).defs[node.name]?
             class_owner = ct
           elsif target = low.analysed.target_def?(node)
             if class_defining = low.analysed.program.def_owner(target)
@@ -569,14 +661,16 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
   if body.is_a?(Var) && body.as(Var).name == "self" && (!self_type.nil? || !class_owner.nil?)
     note_raises(low, 1) if def_raises?(low, def_node)
     if st = self_type
-      if ret.full_name != st.full_name
-        pending_visit_node("a call to #{node.name} whose body is self and whose type is #{ret.full_name} (hosted upcast of self)")
-      end
       if low.needs_value
         if sv = self_value
+          wider = ret.full_name != st.full_name
           # Hosted try_inline_call leaves the receiver's address: a self passed indirectly stays in memory.
-          keep = self_by_pointer?(st) && (address || low.typer.passed_indirectly?(st))
+          keep = self_by_pointer?(st) && ((address && !wider) || low.typer.passed_indirectly?(st))
           low.last = keep ? sv.as(Value) : self_as_value(low, sv.as(Value), st)
+          # Hosted inline_call_return_value (`def me : Shape | Failed` over `self`).
+          if wider
+            low.last = ret.is_a?(NilType) ? llvm_nil(low) : upcast(low, low.last.as(Value), st, ret)
+          end
         end
       end
     elsif co = class_owner
@@ -603,11 +697,14 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
     if low.needs_value
       node_t = low.analysed.type_of?(body)
       raise "BUG: the analysed program has no type for instance variable #{body.name} (hosted call.cr: try_inline_call)" if node_t.nil?
-      if ret.full_name != node_t.as(Type).full_name
-        pending_visit_node("a getter #{node.name} whose variable is #{node_t.as(Type).full_name} and whose call is #{ret.full_name} (hosted upcast, inline_call_return_value)")
-      end
-      field = address ? instance_var_receiver_pointer(low, st.as(Type), body.name, sv.as(Value), node_t.as(Type)) : nil
+      wider = ret.full_name != node_t.as(Type).full_name
+      field = address && !wider ? instance_var_receiver_pointer(low, st.as(Type), body.name, sv.as(Value), node_t.as(Type)) : nil
       low.last = field.nil? ? read_instance_var(low, node_t.as(Type), st.as(Type), body.name, sv.as(Value)) : field.as(Value)
+      # Hosted inline_call_return_value: a Nil def answers nil, any other the variable's value in the call's type
+      # (`def size : Int32 | Failed` over `@size`).
+      if wider
+        low.last = ret.is_a?(NilType) ? llvm_nil(low) : upcast(low, low.last.as(Value), node_t.as(Type), ret)
+      end
     else
       low.last = llvm_nil(low)
     end
@@ -636,6 +733,17 @@ def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, disp
   end
   return if receiver_type.nil?
   rt = receiver_type.as(Type)
+  if rt.is_a?(UnionType) && !dispatch.nil?
+    # A module in a union holds its includers there.
+    rt.as(UnionType).union_types.each do |member|
+      check_receiver_cover(low, node, member, dispatch) if TypeIndirection.includer_dispatch?(member)
+    end
+  end
+  check_receiver_cover(low, node, rt, dispatch)
+end
+
+# check_dispatch_cover for the receiver type *rt*, or for a module that is a member of it.
+def check_receiver_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, rt : Type, dispatch : Array(DispatchTarget)?) : Nil
   trait_type : Type? = nil
   trait_type = rt if TypeIndirection.includer_dispatch?(rt)
   layout = TypeIndirection.remove_indirection(rt)
@@ -787,7 +895,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       if low.analysed.call_arguments[node]?
         pending_visit_node("a primitive called with named arguments or an omitted magic default (hosted cleanup_transformer.cr:776-783)")
       end
-      if prim.starts_with?("pointer_") || prim == "load_atomic" || prim == "store_atomic" || prim == "atomicrmw" || prim == "cmpxchg" || prim == "tuple_indexer_known_index" || prim == "enum_new"
+      if prim == "pointer_new" || prim == "pointer_malloc" || prim == "load_atomic" || prim == "store_atomic" || prim == "atomicrmw" || prim == "cmpxchg" || prim == "enum_new"
         pending_visit_node("a dispatched primitive def #{arm.definition.name} on #{arm.receiver.full_name} requires AST operands")
       end
     end
@@ -929,7 +1037,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     # the class, as a direct call on the metaclass is. A generic instance's metaclass is passed (its type id). A
     # primitive arm still reads the metaclass's id as its operand (lower_primitive_with_values).
     passed_self = self_value
-    if obj && receiver_dynamic && arm.receiver.is_a?(MetaclassType) && !TypeQueries.passed_metaclass?(arm.receiver)
+    if !passed_self.nil? && arm.receiver.is_a?(MetaclassType) && !TypeQueries.passed_metaclass?(arm.receiver)
       passed_self = nil
       arm_class_owner = metaclass_class_owner(arm.receiver.as(MetaclassType))
     end
@@ -955,7 +1063,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         unless passed.type.pointer?
           pending_visit_node("an indirectly passed #{params[i].full_name} argument held as a value, not in memory (hosted call.cr: codegen_dispatch)")
         end
-      elsif passed_by_value?(params[i]) && passed.type.pointer?
+      elsif passed_by_value?(params[i]) && passed.type.pointer? && primitive_name(arm.definition.body) != "pointer_set"
         passed = to_rhs(low, passed, params[i])
       end
       arm_values << passed
@@ -981,11 +1089,15 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         pending_visit_node("a block passed to a dispatched primitive (hosted call.cr: codegen_call, Primitive body)")
       end
       raise "BUG: dispatched primitive has no self" if self_value.nil?
-      prim_values = [self_value.as(Value)] of Value
-      arm_values.each do |value|
-        prim_values << value
+      if prim == "tuple_indexer_known_index"
+        lower_dispatched_tuple_indexer(low, node, arm.definition, self_value.as(Value), arm.receiver, arm_ret)
+      else
+        prim_values = [self_value.as(Value)] of Value
+        arm_values.each do |value|
+          prim_values << value
+        end
+        lower_primitive_with_values(low, node, arm.definition, prim, self_value.as(Value), arm.receiver, prim_values, params)
       end
-      lower_primitive_with_values(low, node, arm.definition, prim, self_value.as(Value), arm.receiver, prim_values, params)
     elsif block = node.block
       # Hosted codegen_dispatch (call.cr:452-517) re-issues the call with its block for each arm: the arm's def
       # inlines with the block (codegen_call_with_block), and the arm's value joins the phi as the arm call's type.
@@ -1247,8 +1359,8 @@ def checked_metaclass_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call
   # A trait's class method (`Iterator.of`, `Maker.make`) passes no self either: hosted
   # passed_as_self? (codegen/types.cr 6-18) is false for every metaclass. Its forall
   # variables are the call's, so a generic trait's (one with associated types) is not
-  # instantiated for it. Nil's metaclass is a plain one too (`puts typeof(nil)`, `Nil.to_s`).
-  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(AliasType)
+  # instantiated for it. Nil's metaclass is a plain one too (`puts typeof(nil)`, `Nil.to_s`), and NoReturn's.
+  unless inst.is_a?(NonGenericClassType) || inst.is_a?(NonGenericModuleType) || inst.is_a?(EnumType) || inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(AliasType) || inst.is_a?(NoReturnType)
     pending_visit_node("a class method call on #{owner.full_name} (hosted call.cr: prepare_call_args, a generic or builtin metaclass)")
   end
   if owner.defs[node.name]?.nil?
@@ -1393,6 +1505,12 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
     pending_visit_node("a block call of type void (hosted codegen_call_with_block, the void result)")
   end
   body_t = low.analysed.type_of?(def_node.body)
+  if body_t.nil? && low.analysed.leaf_call_below?(block.body)
+    # The block ends in a call on an abstract type no concrete class descends from, and the def's value is made of what it
+    # yields: no such object exists, so the call is never reached.
+    lower_untyped_expression(low, node)
+    return
+  end
   raise "BUG: the analysed program has no type for the body of #{node.name} (hosted call.cr: codegen_call_with_block)" if body_t.nil?
 
   wants = low.needs_value
@@ -1481,7 +1599,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
     end
   end
   def_facts = ClosureFacts.new(low.analysed)
-  def_closure = def_facts.analyse_def(def_node, self_type)
+  def_closure = def_facts.lowered_def(def_node, self_type)
   if reason = def_facts.refusal
     refuse_port(reason)
   end
@@ -1674,6 +1792,7 @@ pub def allocate_block_vars(low : Lowerer, block : Block, vars : Hash(String, Lo
   end
   collector = LocalOrder.new(low.analysed)
   block.body.accept(collector)
+  unpacked = block.unpacked_names
   collector.vars.each do |var|
     name = var.name
     next if captured.includes?(name)
@@ -1688,8 +1807,9 @@ pub def allocate_block_vars(low : Lowerer, block : Block, vars : Hash(String, Lo
       end
     end
     next if storage.is_a?(NoReturnType)
-    # A retained slot belongs to an outer variable the block writes.
-    unless vars[name]?
+    # A retained slot belongs to an outer variable the block writes, never to a name its parameters take a tuple apart
+    # into (hosted binds those as it does the parameters).
+    if vars[name]?.nil? || unpacked.includes?(name)
       alloca_local(low, vars, name, storage)
       if owner && owner.local_storage.nil_resets.includes?(name) && storage.nilable?
         reset_nil_slot(low, vars[name].pointer, storage)
@@ -1876,8 +1996,7 @@ end
 # declared with the C calling convention and imported from the library its lib's `@[Link]` names,
 # unless its C name starts with `llvm.`: that fun emits a typed intrinsic. A NoReturn fun ends the block
 # with `unreachable`, and its value is nil. An argument that never returns ends the block, and the call is not made. Refused by
-# name: nil to a proc or a variadic argument, an `out`
-# argument that is not a variable, and a number argument that is not a literal.
+# name: nil to a proc argument, an `out` argument that is not a variable, and a number argument that is not a literal.
 # External variables use the same evaluated arguments but load or store their C global.
 pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Type) : Nil
   record = low.analysed.lib_call_target(node)
@@ -1929,16 +2048,17 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
         raise "BUG: the analysed program has no type for argument #{i} of #{node.name} (hosted call.cr: prepare_call_args_external)" if at.nil?
         arg_t = at.as(Type)
         if arg_t.is_a?(NilType)
-          unless fixed
-            pending_visit_node("nil passed to a variadic argument of #{node.name} (hosted prepare_call_args_external, void pointer null)")
+          if fixed
+            declared = lib_fun.arg_types[i]
+            if declared.is_a?(ProcInstanceType)
+              pending_visit_node("nil passed to a proc parameter of #{node.name} (hosted prepare_call_args_external, proc null)")
+            end
+            check_lib_aggregate(declared, "argument")
+            params << low.typer.llvm_type(declared)
+            values << low.builder.const_null(low.typer.llvm_type(declared)).as(Value)
+          else
+            values << low.builder.const_null_pointer.as(Value)
           end
-          declared = lib_fun.arg_types[i]
-          if declared.is_a?(ProcInstanceType)
-            pending_visit_node("nil passed to a proc parameter of #{node.name} (hosted prepare_call_args_external, proc null)")
-          end
-          check_lib_aggregate(declared, "argument")
-          params << low.typer.llvm_type(declared)
-          values << low.builder.const_null(low.typer.llvm_type(declared)).as(Value)
         else
           pt = arg_t
           if fixed
@@ -1952,7 +2072,7 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
           else
             # Extra arguments stay variadic at the call site, outside the declared signature.
             params << low.typer.llvm_type(pt) if fixed
-            values << v.as(Value)
+            values << (fixed ? v.as(Value) : variadic_value(low, v.as(Value), pt))
           end
         end
       end
@@ -2015,6 +2135,19 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
   end
 end
 
+# An argument past the declared ones as C passes it (hosted prepare_call_args_external): `...` takes no float below a double
+# and no integer below an `int`. An enum goes as its base type.
+def variadic_value(low : Lowerer, value : Value, type : Type) : Value
+  t = TypeIndirection.remove_indirection(type).remove_typedef
+  t = t.as(EnumType).base_type if t.is_a?(EnumType)
+  case primitive_kind(t)
+  when "float" then primitive_bytes(t) < 8 ? low.builder.fp_ext(value, low.module.types.double) : value
+  when "int"   then primitive_bytes(t) < 4 ? codegen_primitive_convert(low, t, low.analysed.program.int32_type, value, false) : value
+  when "bool"  then low.builder.zext(value, low.module.types.int32)
+  else              value
+  end
+end
+
 # Match the hosted llvm_intrinsic? boundary before creating a C declaration. The argument loop supplies
 # declared parameter types; both those and the result must match the IR's canonical intrinsic signature.
 # Aggregate results need the hosted llvm_intrinsic_return_type spill, which this path does not yet emit.
@@ -2038,7 +2171,84 @@ def codegen_lib_intrinsic(low : Lowerer, lib_fun : LibFun, params : Array(IrType
     wanted = "#{signature[0]} (#{signature[1].map { |t| t.to_s }.join(", ")})"
     refuse_port("lower: the lib fun #{lib_fun.name} declares the LLVM intrinsic #{real} as #{declared}, and the intrinsic is #{wanted} (ir/intrinsics.iyi intrinsic_signature)")
   end
-  low.builder.intrinsic(match.id, match.overload, values)
+  bits_intrinsic(low, match.id, values) || low.builder.intrinsic(match.id, match.overload, values)
+end
+
+# A bit intrinsic of 64 bits or less as shifts and masks, which every backend has: no backend lowers these themselves, and
+# nothing in the prelude or std names one. Nil for any other intrinsic, and for a 128-bit one.
+def bits_intrinsic(low : Lowerer, id : IntrinsicId, args : Array(Value)) : Inst?
+  return nil unless id == IntrinsicId::Ctpop || id == IntrinsicId::Ctlz || id == IntrinsicId::Cttz || id == IntrinsicId::Bswap || id == IntrinsicId::Fshl || id == IntrinsicId::Fshr
+  b = low.builder
+  type = args[0].type
+  width = type.bits
+  return nil unless type.int? && (width == 8 || width == 16 || width == 32 || width == 64)
+  x = args[0]
+  # *byte* in every byte of the type.
+  every = ->(byte : Int64) : Inst { b.const_int(type, repeated_byte(byte, width)) }
+  count = ->(n : Int32) : Inst { b.const_int(type, n) }
+  case id
+  when IntrinsicId::Cttz
+    # The zeros below the lowest set bit, all of them for 0.
+    bit_count(low, b.binop(Op::And, b.binop(Op::Xor, x, every.call(255_i64)), b.sub(x, count.call(1))), every, count)
+  when IntrinsicId::Ctlz
+    shift = 1
+    while shift < width
+      x = b.binop(Op::Or, x, b.lshr(x, count.call(shift)))
+      shift = shift * 2
+    end
+    bit_count(low, b.binop(Op::Xor, x, every.call(255_i64)), every, count)
+  when IntrinsicId::Ctpop then bit_count(low, x, every, count)
+  when IntrinsicId::Bswap
+    # The halves change places, then the halves of each.
+    half = width // 2
+    while half >= 8
+      mask = b.const_int(type, repeated_mask(half, width))
+      x = b.binop(Op::Or, b.shl(b.binop(Op::And, x, mask), count.call(half)), b.binop(Op::And, b.lshr(x, count.call(half)), mask))
+      half = half // 2
+    end
+    x.as(Inst)
+  else
+    # The pair shifted by the third operand modulo the width; the other half goes one bit first, so that no shift is by the
+    # whole width.
+    left = id == IntrinsicId::Fshl
+    by = b.binop(Op::And, args[2], count.call(width - 1))
+    rest = b.binop(Op::Xor, by, count.call(width - 1))
+    high = left ? b.shl(x, by) : b.shl(b.shl(x, count.call(1)), rest)
+    low_half = left ? b.lshr(b.lshr(args[1], count.call(1)), rest) : b.lshr(args[1], by)
+    b.binop(Op::Or, high, low_half)
+  end
+end
+
+# How many bits of *x* are set: counted in pairs, in fours and in bytes, the bytes added by a multiplication.
+def bit_count(low : Lowerer, x : Value, every : ::Proc(Int64, Inst), count : ::Proc(Int32, Inst)) : Inst
+  b = low.builder
+  x = b.sub(x, b.binop(Op::And, b.lshr(x, count.call(1)), every.call(0x55_i64)))
+  x = b.add(b.binop(Op::And, x, every.call(0x33_i64)), b.binop(Op::And, b.lshr(x, count.call(2)), every.call(0x33_i64)))
+  x = b.binop(Op::And, b.add(x, b.lshr(x, count.call(4))), every.call(0x0f_i64))
+  width = x.type.bits
+  width == 8 ? x : b.lshr(b.mul(x, every.call(1_i64)), count.call(width - 8))
+end
+
+# *byte* in each byte of a *width*-bit constant.
+def repeated_byte(byte : Int64, width : Int32) : Int64
+  value = 0_i64
+  at = 0
+  while at < width
+    value = value | (byte << at)
+    at = at + 8
+  end
+  value
+end
+
+# *half* set bits, *half* clear ones and so on, from the lowest, in a *width*-bit constant.
+def repeated_mask(half : Int32, width : Int32) : Int64
+  value = 0_i64
+  at = 0
+  while at < width
+    value = value | (1_i64 << at) if (at // half) % 2 == 0
+    at = at + 1
+  end
+  value
 end
 
 # The position of argument *i* in one of the lib call record's index lists (`out_index`, `literal_index`), or -1.

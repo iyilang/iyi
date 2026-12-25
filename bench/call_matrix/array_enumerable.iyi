@@ -1,0 +1,545 @@
+# Calls of the standard library: array enumerable. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/indexable
+import std/text
+import std/traits::{Comparable}
+import std/random
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+class Ver
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+
+  def label : String
+    "v#{@n}"
+  end
+end
+
+impl Comparable for Ver
+  def <=>(other : self) : Int32
+    @n <=> other.n
+  end
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Array#accumulate
+say(([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).accumulate("pear") { |_, y| "#{y.inspect}" })
+say(([3, 2.5, 2] of Int32 | Float64).accumulate(3) { |x, _| x })
+say(([3, "pear", 2] of Int32 | String).accumulate(3) { |_, y| y.to_s.size })
+
+# Array#all?
+say([{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].all? { |a, _| (a) > 2 })
+say([{3, 3}, {1, 1}, {2, 2}].all? { |a, b| (a + b) > 2 })
+say([{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}].all? { |(a, b, c)| (a.size + b + c.to_i) > 2 })
+
+# Array#any?
+say([:b, :a, :c].any? do |x|
+  next false if x.to_s.size == 1
+  (x.to_s.size) > 2
+end)
+say(['c', 'a', 'b'].any? do |x|
+  w = (x.ord) > 2
+  w
+end)
+say([Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)].any? do |x|
+  break "early" if x.x == 1
+  (x.x) > 2
+end)
+
+# Array#chunk_while
+say([[3, 1, 2], [3, 1], [2]].chunk_while { |x, _| (x.size) > 2 })
+say(["pear", "fig", "apple"].chunk_while { |_, y| (y.size) > 2 })
+say(([3, "pear", 2] of Int32 | String).chunk_while { |x| (x.to_s.size) > 2 })
+
+# Array#compact_map
+say([3, 1, 2].compact_map do |x|
+  w = (x) > 2 ? "#{x.to_s}" : nil
+  w
+end)
+say([:b, :a, :c].compact_map { (7) > 2 ? "k" : nil })
+say(([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape).compact_map(&.area))
+
+# Array#count
+say(['c', 'a', 'b'].count(&.letter?))
+say([Ver.new(2), Ver.new(1), Ver.new(3)].count { |x| (x.n) > 2 })
+say([{"pear", 3}, {"fig", 1}, {"apple", 2}].count { |a, b| (a.size + b) > 2 })
+
+# Array#cycle
+noting do |notes|
+  ([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).cycle(3, &->(x : Item?) { notes << "#{x.inspect}" })
+end
+noting do |notes|
+  ([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape).cycle(1) { |x| notes << "#{x.label}" }
+end
+noting do |notes|
+  [{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}].cycle(3) { |a, _| notes << "#{a}" }
+end
+
+# Array#each_cons
+noting do |notes|
+  [true, false].each_cons(3) { |x| notes << "#{x.inspect}" }
+end
+noting do |notes|
+  ([3, 2.5, 2] of Int32 | Float64).each_cons(1) { |x| notes << "#{x.inspect}" }
+end
+noting do |notes|
+  [3_i64, 1_i64, 12_i64].each_cons(3) do |x|
+    break "early" if x.size == 1
+    notes << "#{x.inspect}"
+  end
+end
+say([3, 1, 2].each_cons(1))
+say([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}].each_cons(n: 3))
+
+# Array#each_cons_pair
+noting do |notes|
+  [{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].each_cons_pair { |(a, b), y| notes << "#{a.to_s}-#{b[0]}-#{y[0].to_s}" }
+end
+noting do |notes|
+  [{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}].each_cons_pair { |x, (a, b, c)| notes << "#{x[0]}-#{a}-#{b.to_s}-#{c.to_s}" }
+end
+noting do |notes|
+  ([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).each_cons_pair { |x| notes << "#{x.inspect}" }
+end
+
+# Array#each_slice
+noting do |notes|
+  [[3, 1, 2], [3, 1], [2]].each_slice(3) { notes << "k" }
+end
+noting do |notes|
+  ["pear", "fig", "apple"].each_slice(2) { |x| notes << "#{x.inspect}" }
+end
+noting do |notes|
+  [{3, 3}, {1, 1}, {2, 2}].each_slice(n: 3) { |x| notes << "#{x.inspect}" }
+end
+say(([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape).each_slice(2))
+say(([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape).each_slice(n: 3))
+
+# Array#each_step
+noting do |notes|
+  [Ver.new(2), Ver.new(1), Ver.new(3)].each_step(3) do |x|
+    w = x.label
+    notes << "#{x.label}"
+  end
+end
+noting do |notes|
+  [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)].each_step(3, &->(x : Item) { notes << "#{x.name}" })
+end
+noting do |notes|
+  [2.5, 1.25, -3.75].each_step(3) do |x|
+    next if x.to_i == 1
+    notes << "#{x.to_s}"
+  end
+end
+
+# Array#each_with_index
+noting do |notes|
+  [Color::Green, Color::Red, Color::Blue].each_with_index { |x, _| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  [Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)].each_with_index { |_, y| notes << "#{y.to_s}" }
+end
+noting do |notes|
+  [{"pear" => 3, "fig" => 1, "apple" => 2}, {"pear" => 2}].each_with_index do |x, y|
+    break if x.size == 1
+    notes << "#{x.inspect}-#{y.to_s}"
+  end
+end
+
+# Array#each_with_object
+noting do |notes|
+  [{"pear", 3}, {"fig", 1}, {"apple", 2}].each_with_object(2.5) { |(a, b), y| notes << "#{a}-#{b.to_s}-#{y.to_s}" }
+end
+noting do |notes|
+  ([3, 2.5, 2] of Int32 | Float64).each_with_object(obj: 3) { |x, y| notes << "#{x.to_s}-#{y.to_s}" }
+end
+noting do |notes|
+  [true, false].each_with_object(2) { |x, y| notes << "#{x.to_s}-#{y.to_s}" }
+end
+
+# Array#empty?
+say(([3, "pear", 2] of Int32 | String).empty?)
+say(([3, nil, 1] of Int32?).empty?)
+
+# Array#find
+say(['c', 'a', 'b'].find(&->(x : Char) { (x.ord) > 2 }))
+say([{3, 3}, {1, 1}, {2, 2}].find { |_, b| (b) > 2 })
+say([3, 1, 2].find(&.even?))
+
+# Array#find_value
+say([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)].find_value(&.name))
+say([true, false].find_value(&->(x : Bool) { ((x ? 1 : 0)) > 2 ? "#{x.to_s}" : nil }))
+say(['c', 'a', 'b'].find_value do |x|
+  break "early" if x.ord == 1
+  (x.ord) > 2 ? "#{x.to_s}" : nil
+end)
+
+# Array#first
+say([Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)].first)
+say([3_i64, 1_i64, 12_i64].first)
+
+# Array#first
+say([{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].first(n: 3))
+say([2.5, 1.25, -3.75].first(1))
+
+# Array#first?
+say(['c', 'a', 'b'].first?)
+say([3, 1, 2].first?)
+
+# Array#flat_map
+say([Ver.new(2), Ver.new(1), Ver.new(3)].flat_map(&->(x : Ver) { [x, x] }))
+say([[3, 1, 2], [3, 1], [2]].flat_map do |x|
+  break "early" if x.size == 1
+  [x, x]
+end)
+say([{3, 3}, {1, 1}, {2, 2}].flat_map { [7, 7] })
+
+# Array#group_by
+say(([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).group_by { |x| (((x || nil) ? 1 : 0)) > 2 ? 1 : "s" })
+say([{"pear" => 3, "fig" => 1, "apple" => 2}, {"pear" => 2}].group_by { |x| [x] })
+say([{"pear", 3}, {"fig", 1}, {"apple", 2}].group_by(&.first))
+
+# Array#in_groups_of
+say([{3, 3}, {1, 1}, {2, 2}].in_groups_of(2, {2, 2}))
+say(([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape).in_groups_of(1, Ci.new(1)))
+
+# Array#in_slices_of
+say(([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).in_slices_of(n: 3))
+say([2.5, 1.25, -3.75].in_slices_of(2))
+
+# Array#includes?
+say([:b, :a, :c].includes?(:c))
+say([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)].includes?(value: Item.new("b", 2)))
+
+# Array#index
+say(([3, "pear", 2] of Int32 | String).index do |x|
+  break if x.to_s.size == 1
+  (x.to_s.size) > 2
+end)
+say([{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].index { |a, (p, q)| (a + p.size + (q ? 1 : 0)) > 2 })
+say(['c', 'a', 'b'].index { (7) > 2 })
+
+# Array#index_by
+say([{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].index_by { |x| {"#{x[0].to_s}", x[0]} })
+say(["pear", "fig", "apple"].index_by do |x|
+  break "early" if x.size == 1
+  "#{x}"
+end)
+say([Color::Green, Color::Red, Color::Blue].index_by do |x|
+  w = "#{x.to_s}"
+  w
+end)
+
+# Array#join
+say(([3, 2.5, 2] of Int32 | Float64).join(", "))
+say([Ver.new(2), Ver.new(1), Ver.new(3)].join(separator: ", "))
+
+# Array#map
+say([:b, :a, :c].map { |x| (x.to_s.size) > 2 ? 1 : "s" })
+say([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}].map { |x| x[:n] })
+say([Color::Green, Color::Red, Color::Blue].map do |x|
+  break if x.value == 1
+  "#{x.to_s}"
+end)
+
+# Array#map_with_index
+say([Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)].map_with_index { |x, _| "#{x.label}" })
+say([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}].map_with_index { |x| "#{x[:name]}" })
+say([{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}].map_with_index { |(a, b, c), y| a.size + b + c.to_i + y })
+
+# Array#max
+say([Ver.new(2), Ver.new(1), Ver.new(3)].max)
+
+# Array#max?
+say([3_i64, 1_i64, 12_i64].max?)
+
+# Array#max_by
+say(["pear", "fig", "apple"].max_by do |x|
+  if (x.size) > 2
+    "#{x}"
+  else
+    "no"
+  end
+end)
+say(([3, 2.5, 2] of Int32 | Float64).max_by { "k" })
+say([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}].max_by do |x|
+  next "skip" if x[:n] == 1
+  "#{x[:name]}"
+end)
+
+# Array#max_by?
+say(([3, "pear", 2] of Int32 | String).max_by?(&.inspect))
+say([{"pear" => 3, "fig" => 1, "apple" => 2}, {"pear" => 2}].max_by?(&->(x : Hash(String, Int32)) { "#{x.inspect}" }))
+say([Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)].max_by?(&.label))
+
+# Array#max_of
+say([{"pear", 3}, {"fig", 1}, {"apple", 2}].max_of { |_, b| "#{b.to_s}" })
+say([3, 1, 2].max_of { |x| "#{x.to_s}" })
+say([{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].max_of(&.first))
+
+# Array#max_of?
+say(([3, 2.5, 2] of Int32 | Float64).max_of?(&.to_s))
+say([{"pear", 3}, {"fig", 1}, {"apple", 2}].max_of? { |(a, b)| "#{a}-#{b.to_s}" })
+say([{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}].max_of?(&.size))
+
+# Array#min?
+say([3, 1, 2].min?)
+
+# Array#min_by
+say([{3, 3}, {1, 1}, {2, 2}].min_by { |a, b| "#{a.to_s}-#{b.to_s}" })
+say([[3, 1, 2], [3, 1], [2]].min_by(&->(x : Array(Int32)) { "#{x.inspect}" }))
+say([:b, :a, :c].min_by do |x|
+  break "early" if x.to_s.size == 1
+  "#{x.to_s}"
+end)
+
+# Array#min_by?
+say([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)].min_by? do |x|
+  next "skip" if x.n == 1
+  "#{x.name}"
+end)
+say(["pear", "fig", "apple"].min_by? do |x|
+  w = "#{x}"
+  w
+end)
+say(([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).min_by?(&.inspect))
+
+# Array#min_of
+say(([3, "pear", 2] of Int32 | String).min_of { "k" })
+say(([3, nil, 1] of Int32?).min_of do |x|
+  break if ((x || nil) ? 1 : 0) == 1
+  "#{x.inspect}"
+end)
+say([2.5, 1.25, -3.75].min_of(&.abs))
+
+# Array#min_of?
+say([3_i64, 1_i64, 12_i64].min_of? { |x| x })
+say([[3, 1, 2], [3, 1], [2]].min_of? do |x|
+  if (x.size) > 2
+    "#{x.inspect}"
+  else
+    "no"
+  end
+end)
+say([:b, :a, :c].min_of?(&.to_s))
+
+# Array#minmax?
+say([2.5, 1.25, -3.75].minmax?)
+say([3, 1, 2].minmax?)
+
+# Array#minmax_by
+say([Color::Green, Color::Red, Color::Blue].minmax_by(&.value))
+say([Ver.new(2), Ver.new(1), Ver.new(3)].minmax_by(&.label))
+say([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)].minmax_by(&.name))
+
+# Array#minmax_by?
+say(['c', 'a', 'b'].minmax_by?(&.ord))
+say(([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape).minmax_by?(&.area))
+say([{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].minmax_by? { |a, b| "#{a.to_s}-#{b[0]}" })
+
+# Array#minmax_of
+say([Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)].minmax_of { |x| "#{x.label}" })
+say([{"pear", 3}, {"fig", 1}, {"apple", 2}].minmax_of(&.last))
+say([{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}].minmax_of { |a, b, c| a.size + b + c.to_i })
+
+# Array#minmax_of?
+say([{3, 3}, {1, 1}, {2, 2}].minmax_of? { |_, b| "#{b.to_s}" })
+say([{3, 3}, {1, 1}, {2, 2}].minmax_of? { |x| x[0] })
+say([{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].minmax_of? { |a, (p, q)| "#{a.to_s}-#{p}-#{q.to_s}" })
+
+# Array#none?
+say(["pear", "fig", "apple"].none?(&.empty?))
+say([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}].none?(&->(x : {name: String, n: Int32}) { (x[:n]) > 2 }))
+say([3_i64, 1_i64, 12_i64].none?(&.even?))
+
+# Array#one?
+say([true, false].one? do |x|
+  next false if (x ? 1 : 0) == 1
+  ((x ? 1 : 0)) > 2
+end)
+say([true, false].one? { (7) > 2 })
+say(([3, "pear", 2] of Int32 | String).one? do |x|
+  break "early" if x.to_s.size == 1
+  (x.to_s.size) > 2
+end)
+
+# Array#partition
+say(([3, 2.5, 2] of Int32 | Float64).partition do |x|
+  w = (x.to_s.size) > 2
+  w
+end)
+say([3_i64, 1_i64, 12_i64].partition do |x|
+  break if x.to_i == 1
+  (x.to_i) > 2
+end)
+say([{"pear", 3}, {"fig", 1}, {"apple", 2}].partition { |(a, b)| (a.size + b) > 2 })
+
+# Array#present?
+say([:b, :a, :c].present?)
+say([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)].present?)
+
+# Array#reduce
+say(([3, nil, 1] of Int32?).reduce(3) { |x, y| x })
+say(([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).reduce(initial: 3) { |x, y| x })
+say([2.5, 1.25, -3.75].reduce(2.5) { 2.5 })
+
+# Array#reduce?
+say([[3, 1, 2], [3, 1], [2]].reduce? { |_, y| y })
+say([Color::Green, Color::Red, Color::Blue].reduce? { |x| x })
+say(([3, 2.5, 2] of Int32 | Float64).reduce? do |x, y|
+  break "early" if x.to_s.size == 1
+  x
+end)
+
+# Array#reject
+say([{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}].reject { |a, _| (a.size) > 2 })
+say([{"pear" => 3, "fig" => 1, "apple" => 2}, {"pear" => 2}].reject(&.empty?))
+say([:b, :a, :c].reject { |x| (x.to_s.size) > 2 })
+
+# Array#select
+say([{"pear" => 3, "fig" => 1, "apple" => 2}, {"pear" => 2}].select do |x|
+  break "early" if x.size == 1
+  (x.size) > 2
+end)
+say(['c', 'a', 'b'].select do |x|
+  next false if x.ord == 1
+  (x.ord) > 2
+end)
+say(([3, nil, 1] of Int32?).select do |x|
+  w = (((x || nil) ? 1 : 0)) > 2
+  w
+end)
+
+# Array#size
+say([Color::Green, Color::Red, Color::Blue].size)
+say([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}].size)
+
+# Array#skip
+say([{"pear" => 3, "fig" => 1, "apple" => 2}, {"pear" => 2}].skip(1))
+say(([3, "pear", 2] of Int32 | String).skip(2))
+
+# Array#skip_while
+say([Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)].skip_while do |x|
+  break if x.x == 1
+  (x.x) > 2
+end)
+say(["pear", "fig", "apple"].skip_while { (7) > 2 })
+say([{3, 3}, {1, 1}, {2, 2}].skip_while { |(a, b)| (a + b) > 2 })
+
+# Array#sum
+say([3, 1, 2].sum)
+
+# Array#sum_by
+say([[3, 1, 2], [3, 1], [2]].sum_by(&.size))
+say([Ver.new(2), Ver.new(1), Ver.new(3)].sum_by(&.n))
+say([2.5, 1.25, -3.75].sum_by(&.round))
+
+# Array#take
+say([Color::Green, Color::Red, Color::Blue].take(n: 3))
+say([3_i64, 1_i64, 12_i64].take(1))
+
+# Array#take_while
+say(["pear", "fig", "apple"].take_while(&->(x : String) { (x.size) > 2 }))
+say([{"pear", 3}, {"fig", 1}, {"apple", 2}].take_while { |a, _| (a.size) > 2 })
+say([{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}].take_while { |_, b, c| (b + c.to_i) > 2 })
+
+# Array#tally
+say(([3, "pear", 2] of Int32 | String).tally)
+
+# Array#tally_by
+say([{"pear", 3}, {"fig", 1}, {"apple", 2}].tally_by { |x| [x] })
+say([{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}].tally_by { |x| {"#{x[0]}", x[1]} })
+say([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)].tally_by { |x| (x.n) > 2 ? "#{x.name}" : nil })
+
+# Array#to_a
+say([Ver.new(2), Ver.new(1), Ver.new(3)].to_a)
+say([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}].to_a)
+
+# Array#to_h
+say([Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)].to_h { {"k", 7} })
+say([{"pear", 3}, {"fig", 1}, {"apple", 2}].to_h do |x|
+  w = {"#{x[0]}", x[1]}
+  w
+end)
+say([{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}].to_h do |x|
+  break "early" if x[1] == 1
+  {"#{x[0]}", x[1]}
+end)
+
+# Array#zip
+say(([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).zip(other: [3, 1, 2]))

@@ -14,6 +14,7 @@ import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
+import compiler/native/rows::{slice_of}
 import compiler/native/obj/object::{ObjectFile, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind, FrameEvent, FrameOp}
 import std/slice::{Slice, Bytes}
 
@@ -76,9 +77,7 @@ pub class SectionWriter
   # Appends the bytes of one function, its relocations shifted to their place in the section.
   def append(code : Array(UInt8), relocs : Array(Reloc)) : Int64
     base = offset
-    code.each do |b|
-      @bytes << b
-    end
+    @bytes.concat(code)
     relocs.each do |r|
       @relocs << Reloc.new(r.offset + base, r.kind, r.symbol, r.addend)
     end
@@ -106,13 +105,7 @@ end
 
 # A byte array as the object model's Bytes.
 pub def to_bytes(data : Array(UInt8)) : Bytes
-  acc = Slice(UInt8).new(data.size)
-  i = 0
-  while i < data.size
-    acc[i] = data[i]
-    i = i + 1
-  end
-  acc
+  slice_of(data)
 end
 
 # The bytes and relocations of one defined global, or the reason they cannot be written. A struct is copied with the padding

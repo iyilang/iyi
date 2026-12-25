@@ -1,0 +1,251 @@
+# `iyi tool format` (hosted src/compiler/iyi/command/format.cr): the files and directories the command line names, or the
+# sources beneath the working directory, formatted in place, checked, or read from standard input.
+module compiler/command/format
+
+import compiler/command/driver::{CommandDriver, CommandResult}
+import compiler/foundation/errors::{SyntaxException}
+import compiler/foundation/working_dir::{hosted_current_dir}
+import compiler/tools/formatter::{Formatter}
+import std/colorize::{Colorize}
+import std/dir::{Dir}
+import std/file::{File, IOError}
+import std/path::{Path}
+import std/text
+
+pub class FormatCommand
+  # The paths a walk leaves alone, absolute, spelled as `path_key` spells a path.
+  @excludes : Array(String)
+  @color : Bool
+  @status : Int32 = 0
+  # The directory a relative path is read against.
+  @base : String = hosted_current_dir
+
+  # Runs the `tool format` command line *result* holds and answers the exit code.
+  def self.run(result : CommandResult) : Int32
+    paths = result.format_paths
+    return 1 unless paths
+    options = result.subcommand_options
+    FormatCommand.new(paths.files, paths.includes, paths.excludes, options["check"]? == "true", result.error_trace, result.color, options["stdin_filename"]?).run
+  end
+
+  def initialize(@files : Array(String), includes : Array(String), excludes : Array(String), @check : Bool, @show_backtrace : Bool, color : Bool, @stdin_filename : String?)
+    @color = color && Colorize.enabled?
+    kept = includes.map { |path| normalize_path(path) }
+    left = excludes.map { |path| normalize_path(path) }.reject { |path| kept.includes?(path) }
+    @excludes = left.map { |path| absolute_key(path) }
+  end
+
+  # Runs the command and answers the exit code.
+  def run : Int32
+    if @files.size == 1 && @files[0] == "-"
+      format_source(@stdin_filename || "STDIN.iyi", stdin.read_all, from_stdin: true)
+    elsif @files.empty?
+      format_directory(".")
+    else
+      @files.each { |path| format_path(normalize_path(path), nil) }
+    end
+    STDOUT.flush
+    STDERR.flush
+    @status
+  end
+
+  # The excludes a walk from *root* prunes with. An exclude prunes what a walk finds; a named directory drops the ones
+  # that hold it, and a named file is never excluded.
+  private def walk_excludes(root : String) : Array(String)
+    key = absolute_key(root)
+    @excludes.reject { |base| under?(key, base) }
+  end
+
+  private def under?(path : String, base : String) : Bool
+    path == base || (path.starts_with?(base) && (base.ends_with?(SEPARATOR) || path[base.bytesize] == SEPARATOR))
+  end
+
+  # *excludes* is nil for a path the caller named, and the walk's for one a walk found.
+  private def format_path(filename : String, excludes : Array(String)?) : Nil
+    if File.file?(filename)
+      if excludes
+        key = absolute_key(filename)
+        return if excludes.any? { |base| under?(key, base) }
+        name = filename
+      else
+        name = CommandDriver.stored_name(filename)
+      end
+      source = File.read?(name)
+      if source.is_a?(IOError)
+        fail("cannot read '#{name}': #{reason(source)}")
+      else
+        format_source(name, source, from_stdin: false)
+      end
+    elsif File.directory?(filename)
+      format_directory(unverbatim(filename))
+    else
+      fail("file or directory does not exist: #{filename}")
+    end
+  end
+
+  private def format_directory(root : String) : Nil
+    others = [] of String
+    sources = [] of String
+    walk(root, others, sources)
+    excludes = walk_excludes(root)
+    others.each { |path| format_path(path, excludes) }
+    sources.each { |path| format_path(path, excludes) }
+  end
+
+  # The `.cr` and `.iyi` sources under *directory*, in the order the system lists them, a directory's own where it stands.
+  # A name that begins with `.` is passed over, and a link to a directory is not stepped into. `.iyi` in any case, so that
+  # `UP.IYI` is refused by name rather than walked past.
+  private def walk(directory : String, others : Array(String), sources : Array(String)) : Nil
+    return unless File.readable?(directory)
+    Dir.each_child(directory) do |name|
+      next if name.starts_with?('.')
+      path = File.join(directory, name)
+      if name.ends_with?(".cr")
+        others << path
+      elsif name.ends_with?(".iyi") || CommandDriver.iyi_miscased?(name)
+        sources << path
+      end
+      info = File.info?(path, false)
+      walk(path, others, sources) if info && info.directory?
+    end
+  end
+
+  private def format_source(filename : String, source : String, from_stdin : Bool) : Nil
+    if CommandDriver.iyi_miscased?(filename)
+      fail(CommandDriver.miscased_sentence(filename))
+      return
+    end
+
+    formatted = Formatter.format?(source, filename)
+    invalid = invalid_byte(source)
+    if invalid >= 0 && !(formatted.is_a?(SyntaxException) && before?(formatted, source, invalid))
+      language = filename.ends_with?(".iyi") ? "iyi" : "Crystal"
+      fail("file '#{filename}' is not a valid #{language} source file: Unexpected byte 0x#{source.byte_at(invalid).to_i32.to_s(16)} at position #{invalid}, malformed UTF-8")
+      return
+    end
+    if formatted.is_a?(SyntaxException)
+      fail("syntax error in '#{filename}:#{formatted.line_number}:#{formatted.column_number}': #{formatted.message}")
+      return
+    end
+    unless formatted.is_a?(String)
+      report_bug(filename, formatted.message, from_stdin)
+      return
+    end
+
+    result = Formatter.as_written(filename, source, formatted)
+    STDOUT.print result if from_stdin
+    return if result == source
+
+    if @check
+      fail("formatting '#{filename}' produced changes")
+    elsif !from_stdin
+      failure = File.write?(filename, result)
+      if failure.is_a?(IOError)
+        fail("cannot write '#{filename}': #{reason(failure)}")
+      else
+        STDOUT.puts "#{@color ? "\e[32mFormat\e[39m" : "Format"} #{filename}"
+      end
+    end
+  end
+
+  private def report_bug(filename : String, message : String, from_stdin : Bool) : Nil
+    if @show_backtrace
+      STDERR.puts message
+      STDERR.puts
+      fail("couldn't format '#{filename}', please report a bug including the contents of it: https://github.com/iyilang/iyi/issues")
+    else
+      fail("there's a bug formatting '#{filename}', to show more information, please run:\n\n  $ #{CommandDriver.program_name} tool format --show-backtrace #{from_stdin ? "-" : "'#{filename}'"}\n")
+    end
+  end
+
+  private def fail(message : String) : Nil
+    # What was written to the other stream before this is before it on a terminal too.
+    STDOUT.flush
+    STDERR.puts(@color ? "\e[1m#{message}\e[22m" : message)
+    @status = 1
+  end
+
+  # The system's sentence for *error*, begun with a capital as the C library writes it.
+  private def reason(error : IOError) : String
+    text = error.reason
+    text[0].upcase.to_s + text[1, text.bytesize - 1]
+  end
+
+  # Whether *error* is at a place the reader reaches before the byte *offset* of *source*.
+  private def before?(error : SyntaxException, source : String, offset : Int32) : Bool
+    line = 1
+    start = 0
+    while (newline = source.byte_index("\n", start)) && newline < offset
+      line += 1
+      start = newline + 1
+    end
+    error.line_number < line || (error.line_number == line && error.column_number <= source[start, offset - start].size)
+  end
+
+  # The offset of the first byte of *source* that begins no UTF-8 character, or -1.
+  private def invalid_byte(source : String) : Int32
+    return -1 if source.size == source.bytesize && !high_byte?(source)
+    offset = 0
+    found = -1
+    source.each_char do |char|
+      # A byte that begins no character is one U+FFFD, whose own spelling is three bytes, EF BF BD.
+      if char == '\uFFFD' && !(source.byte_at(offset) == 0xEF_u8 && offset + 2 < source.bytesize && source.byte_at(offset + 1) == 0xBF_u8 && source.byte_at(offset + 2) == 0xBD_u8)
+        found = offset
+        break
+      end
+      offset += char.bytesize
+    end
+    found
+  end
+
+  # A text of as many characters as bytes is ASCII, unless one of its bytes begins no character.
+  private def high_byte?(source : String) : Bool
+    source.each_byte { |byte| return true if byte >= 0x80_u8 }
+    false
+  end
+
+  # hosted util.cr normalize_path: `x.iyi` is `./x.iyi`, and an absolute path is itself.
+  private def normalize_path(path : String) : String
+    normalized = Path.new(path).normalize
+    return normalized.to_s if normalized.anchor
+    Path.new(".").join(normalized).to_s
+  end
+
+  private def absolute_key(path : String) : String
+    path_key(File.expand_path(path, @base))
+  end
+
+  # hosted util.cr path_key: two spellings of one file compare equal on Windows, where case and separator do not tell.
+  private def path_key(path : String) : String
+    {% if flag?(:win32) %}
+      unverbatim(path).tr("/", "\\").downcase
+    {% else %}
+      path
+    {% end %}
+  end
+
+  {% if flag?(:win32) %}
+    SEPARATOR = '\\'
+
+    # hosted util.cr unverbatim: *path* without the prefix that says "take this verbatim".
+    private def unverbatim(path : String) : String
+      return path unless path.size > 4 && separator?(path[0]) && separator?(path[1]) && (path[2] == '?' || path[2] == '.') && separator?(path[3])
+      rest = path[4, path.bytesize - 4]
+      if rest.size > 4 && rest[0, 3].upcase == "UNC" && separator?(rest[3])
+        return "\\\\" + rest[4, rest.bytesize - 4]
+      end
+      return rest if rest.size > 2 && rest[0].ascii_letter? && rest[1] == ':' && separator?(rest[2])
+      path
+    end
+
+    private def separator?(char : Char) : Bool
+      char == '\\' || char == '/'
+    end
+  {% else %}
+    SEPARATOR = '/'
+
+    private def unverbatim(path : String) : String
+      path
+    end
+  {% end %}
+end

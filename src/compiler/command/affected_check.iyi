@@ -1,0 +1,155 @@
+# `iyi check --affected CHANGED...`, ported from src/compiler/iyi/command/check.cr check_affected: every `.iyi` file under
+# this directory whose imports reach a changed file is checked alone, by this compiler run again, and every one that does
+# not compile is named.
+
+module compiler/command/affected_check
+
+import compiler/command/driver::{CommandDriver, Exit}
+import compiler/command/imports::{SourceImports}
+import compiler/command/json_report::{JsonReport}
+import compiler/command/test_runner::{TestRunner}
+import compiler/mod/installer::{Installer}
+import compiler/mod/sum::{Sum}
+import std/dir::{Dir}
+import std/file::{File}
+import std/json::{Any, JSON}
+import std/process::{Process, ProcessResult}
+
+# A consumer that does not compile: the frames `check -f json` wrote, and the sentence of the innermost one.
+class BrokenConsumer
+  getter file : String
+  getter frames : String
+  getter sentence : String
+
+  def initialize(@file : String, @frames : String, @sentence : String)
+  end
+end
+
+pub class AffectedCheck
+  @consumers : Array(String) = [] of String
+  @missing : Array(String)
+  @manifests : Array(String)
+  @unimported : Array(String)
+
+  def initialize(@changed : Array(String), @roots : Array(String))
+    @missing = @changed.reject { |path| File.file?(path) }
+    @manifests = @changed.select { |path| File.basename(path) == Installer::MANIFEST || File.basename(path) == Sum::FILE }
+    manifests = @manifests
+    @unimported = @changed.select { |path| File.file?(path) && !manifests.includes?(path) && SourceImports.unimported?(path, @roots) }
+  end
+
+  def run(json : Bool) : Int32
+    executable = Process.executable
+    unless executable
+      STDERR.puts "Error: cannot resolve the compiler executable's path to check the consumers"
+      return 1
+    end
+    if miscased = find_consumers
+      STDERR.puts "Error: #{miscased}"
+      return Exit::USAGE_ERROR.value
+    end
+    broken = check_all(executable)
+    json ? write_json(broken) : write_text(broken)
+    broken.empty? ? 0 : 1
+  end
+
+  # Fills the list of consumers, or answers why a file under this directory cannot be read as a module.
+  private def find_consumers : String?
+    keys = @changed.map { |path| Sum.file_key(File.expand_path(path)) }
+    everyone = !@manifests.empty? || !@unimported.empty?
+    Dir.glob("**/*.[iI][yY][iI]").each do |candidate|
+      if refusal = CommandDriver.miscased_refusal(candidate)
+        return refusal
+      end
+      closure = SourceImports.closure(candidate, @roots)
+      if closure.nil? || everyone || closure.any? { |path| keys.includes?(Sum.file_key(path)) }
+        @consumers << candidate
+      end
+    end
+    @consumers = @consumers.sorted
+    nil
+  end
+
+  # Each consumer is a compile of its own, so half as many run at once as the machine has cores.
+  private def check_all(executable : String) : Array(BrokenConsumer)
+    consumers = @consumers
+    found = Array(BrokenConsumer?).new(consumers.size, nil)
+    index = 0
+    group do |g|
+      TestRunner.default_parallel.times do
+        g.spawn(unit: :same) do
+          while index < consumers.size
+            at = index
+            index += 1
+            found[at] = AffectedCheck.check(executable, consumers[at])
+          end
+          0
+        end
+      end
+    end
+    broken = [] of BrokenConsumer
+    found.each { |one| broken << one if one }
+    broken
+  end
+
+  def self.check(executable : String, file : String) : BrokenConsumer?
+    ran = Process.run(executable, ["check", "-f", "json", file])
+    if ran.is_a?(ProcessResult)
+      return nil if ran.exit_code == 0 && ran.signal == 0
+      report = ran.stderr.strip
+      if frames = JSON.parse?(report)
+        return BrokenConsumer.new(file, report, sentence_of(frames.as_a? || [] of Any))
+      end
+      # The compiler itself did not end as a compiler does.
+      last = report.empty? ? "does not compile" : report.split('\n').last
+      return BrokenConsumer.new(file, JsonReport.array([JsonReport.message(last)]), last)
+    end
+    said = "cannot run #{executable}"
+    BrokenConsumer.new(file, JsonReport.array([JsonReport.message(said)]), said)
+  end
+
+  # The innermost frame that says something, its first line.
+  private def self.sentence_of(frames : Array(Any)) : String
+    said = "does not compile"
+    frames.each do |frame|
+      if message = frame["message"]?
+        (message.as_s? || "").split('\n').each do |line|
+          next if line.strip.empty?
+          said = line.strip
+          break
+        end
+      end
+    end
+    said
+  end
+
+  private def write_text(broken : Array(BrokenConsumer)) : Nil
+    broken.each { |one| STDOUT.puts "#{one.file}: #{one.sentence}" }
+    unless @missing.empty?
+      STDOUT.puts "#{@missing.join(", ")} is not there, so the consumers are whoever imports that path"
+    end
+    unless @manifests.empty?
+      STDOUT.puts "#{@manifests.join(", ")} changed, so every module is a consumer: " \
+                  "the requirements are what every package import resolves through"
+    end
+    unless @unimported.empty?
+      STDOUT.puts "#{@unimported.join(", ")} is not a module an import can name, so every module is a " \
+                  "consumer: the prelude and a file a macro reads reach a module without an import"
+    end
+    verdict = broken.empty? ? "all compile" : "#{broken.size} broke"
+    STDOUT.puts "#{@consumers.size} consumer(s) checked, #{verdict}"
+  end
+
+  private def write_json(broken : Array(BrokenConsumer)) : Nil
+    failed = broken.map { |one| "{\"file\":#{JSON.to_json(one.file)},\"errors\":#{one.frames}}" }
+    text = "{\"checked\":#{names(@consumers)},\"failed\":[#{failed.join(",")}]"
+    text += ",\"affected_not_found\":#{names(@missing)}" unless @missing.empty?
+    text += ",\"affected_manifest\":#{names(@manifests)}" unless @manifests.empty?
+    text += ",\"affected_not_imported\":#{names(@unimported)}" unless @unimported.empty?
+    STDOUT.puts text + "}"
+  end
+
+  private def names(values : Array(String)) : String
+    "[#{values.map { |value| JSON.to_json(value) }.join(",")}]"
+  end
+end

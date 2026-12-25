@@ -1,0 +1,5 @@
+module a_b_c
+
+pub def value : Int32
+  4
+end

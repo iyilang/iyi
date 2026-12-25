@@ -5042,6 +5042,10 @@ pub class SemanticProgram < NonGenericModuleType
   # Where that name is written; it stays after the message is taken.
   getter probe_missing_at : Location? = nil
 
+  def probe_missing? : Bool
+    !@probe_missing.nil?
+  end
+
   def take_probe_missing : String?
     missing = @probe_missing
     @probe_missing = nil

@@ -1,0 +1,57 @@
+# Defs without a declared type that all call each other: what each returns is settled for the whole ring at once, by the
+# outermost of them. With passes of its own for every one, inside each pass of the one around it, 24 are not typed in an hour.
+{% for i in (0...24) %}
+def ring{{i}}(x : Int32)
+  k = 0
+  while k < 2
+    return {% if i % 3 == 0 %}"s"{% elsif i % 3 == 1 %}1{% else %}nil{% end %} if x < {{i % 3}}
+    {% for j in (0...24) %}
+    y{{j}} = ring{{j}}(x - 1) if k == 5
+    {% end %}
+    k += 1
+  end
+  ring{{(i + 1) % 24}}(x - 1)
+end
+{% end %}
+
+puts ring0(1).inspect
+puts typeof(ring0(1))
+puts ring1(4).inspect
+
+# `inner` has no declared type and is first typed in the body of `outer`, which has one: what it reads before `outer`'s
+# passes have settled it is no error of the program's.
+def outer(x : Int32) : Bool | Float64 | Nil | Symbol
+  return :a if x <= 1
+  held = inner(x - 2)
+  held
+end
+
+def inner(x : Int32)
+  return :b if x <= 2
+  first = outer(x - 2)
+  return first if first.is_a?(Bool)
+  second = inner(x - 1)
+  second
+end
+
+puts outer(6).inspect
+puts typeof(inner(1))
+
+# A type that nests deeper in each pass as long as one of these variables has still to hand its own on is settled then.
+def handed
+  a = nil
+  b = nil
+  c = nil
+  d = nil
+  i = 0
+  while i < 5
+    a = [b]
+    b = [c]
+    c = [d]
+    d = [i]
+    i += 1
+  end
+  a
+end
+
+puts handed.inspect

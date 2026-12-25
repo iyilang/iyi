@@ -325,7 +325,7 @@ class LoopFunction(rule.RuleFunction):
         if bytes_:
             v = self.make(f"mul i32 {i}, {rng.choice([37, 150, 203])}")
             if bytes_ == "low":
-                low = self.make(f"and i32 {v}, 255")
+                low = self.make(f"urem i32 {v}, 200")
                 v = self.make(f"sext i8 {self.make(f'trunc i32 {low} to i8')} to i32")
             else:
                 low = self.make(f"trunc i32 {v} to i8")
@@ -400,7 +400,7 @@ class LoopFunction(rule.RuleFunction):
         if n >= 32 and rng.random() < .35:  # little on every turn: a count, a byte's sum
             v = self.make(f"zext i1 {self.make(f'icmp {rng.choice(rule.ORDERS)} i{n} {v}, {rng.choice([0, 3, 9])}')} to i{n}") if rng.random() < .5 else self.make(f"and i{n} {v}, {rng.choice([1, 15, 255])}")
             if n >= 32 and rng.random() < .12:  # a byte with a sign of what has none
-                low = self.make(f"and i{n} {v}, 255")
+                low = self.make(f"urem i{n} {v}, 200")
                 v = self.make(f"sext i8 {self.make(f'trunc i{n} {low} to i8')} to i{n}")
             if m < n and rng.random() < .15:  # a number less than zero is much without its sign
                 v = self.make(f"lshr i{n} {self.make(f'sext {kind} {was} to {to}')}, {rng.choice([1, 4])}")

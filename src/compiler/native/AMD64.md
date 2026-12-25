@@ -127,7 +127,10 @@ An i128 is two INTEGER eightbytes, low then high (psABI 3.2.3): two argument
 registers when two are free, else 16 bytes of the stack area at a 16-byte
 boundary, never one half in each, and a later integer argument still takes a
 register the i128 left free. It is returned in rax (low) and rdx (high). The
-internal convention passes it as its two leaves, like any other pair.
+internal convention is this walk for every call whose arguments are all
+scalars, since a proc can hold a C function and the IR of a call through it
+does not say so; a call with an aggregate keeps `lower.iyi`'s walk, which
+passes an i128 as its two leaves.
 
 Every argument is made first and the argument registers are loaded last, so no
 argument's code runs after an earlier argument's register is written.

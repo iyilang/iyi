@@ -1184,8 +1184,8 @@ prove_mutation "i128 add: the carry into the high half is dropped" \
   check_wide
 prove_mutation "i128 argument: the high half is passed in the low half's register" \
   src/compiler/native/lower.iyi \
-  'LeafLoc.new(0, desc.integer_args[gpr_next + 1], -1_i64, 64, false, leaves[1][1])' \
-  'LeafLoc.new(0, desc.integer_args[gpr_next], -1_i64, 64, false, leaves[1][1])' \
+  '            locs << LeafLoc.new(0, desc.integer_args[gpr_next], -1_i64, l[1].int? ? l[1].bits : 64, false, l[1])' \
+  '            locs << LeafLoc.new(0, desc.integer_args[wide && l[0] > 0_i64 ? gpr_next - 1 : gpr_next], -1_i64, l[1].int? ? l[1].bits : 64, false, l[1])' \
   check_wide
 prove_mutation "atomicrmw monotonic: the load takes the acquire form" \
   src/compiler/native/aarch64/isel.iyi \

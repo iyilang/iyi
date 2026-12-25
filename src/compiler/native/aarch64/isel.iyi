@@ -31,7 +31,7 @@ import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, reg_name, callee_saved_gprs, xzr_reg}
 import compiler/native/target::{TargetDesc, TlsForm, undecided_routine}
 import compiler/native/aarch64/abi::{aarch64_target}
-import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
+import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, c_signature?, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
 import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic}
 import compiler/native/aarch64/peephole::{fold_peepholes}
 
@@ -1026,7 +1026,7 @@ class Isel
 
   # The parameter assignment of this function, by its convention.
   def param_assignment(params : Array(IrType), sret_first : Bool) : CallAssignment | String
-    return assign_iyi_call(@layout, @desc, params, sret_first) if @fn.cc == CallConv::Iyi
+    return assign_iyi_call(@layout, @desc, params, sret_first) if @fn.cc == CallConv::Iyi && !c_signature?(params)
     assign_call(@layout, @desc, params, params.size, sret_first)
   end
 
@@ -1038,16 +1038,17 @@ class Isel
 
   # The argument assignment of a call, by the convention the call uses.
   def call_assignment(types : Array(IrType), fixed : Int32, sret_first : Bool, iyi : Bool) : CallAssignment | String
-    return assign_iyi_call(@layout, @desc, types, sret_first) if iyi
+    return assign_iyi_call(@layout, @desc, types, sret_first) if iyi && !c_signature?(types)
     assign_call(@layout, @desc, types, fixed, sret_first)
   end
 
-  # Whether a call uses the internal convention. A direct call takes its callee's convention; an indirect call
-  # takes the one its call site names.
+  # Whether a call uses the internal convention. A direct call takes its callee's convention; an indirect call takes the one
+  # its call site names, and so does a call of a function by another type: the branch a proc's call takes when it closes over
+  # something, once the function in it is known to be C's, which closes over nothing.
   def callee_iyi?(i : Inst) : Bool
     callee = i.args[0]
-    return callee.as(Function).cc == CallConv::Iyi if callee.is_a?(Function)
     aux = i.aux
+    return callee.as(Function).cc == CallConv::Iyi if callee.is_a?(Function) && !(aux.is_a?(CallAux) && aux.as(CallAux).fn_type != callee.as(Function).fn_type) # other-type-own-convention
     aux.is_a?(CallAux) && aux.as(CallAux).cc == CallConv::Iyi
   end
 
@@ -1144,7 +1145,7 @@ class Isel
           emit(m)
         else
           m = mop(MOp::Ldr)
-          m.size = loc.fp ? loc.bits : 64
+          m.size = loc.fp || loc.packed ? mem_bits(loc.leaf_type) : 64
           m.fp = loc.fp
           m.imm = 16_i64 + loc.offset
           m.defs << vop(dst)
@@ -2709,6 +2710,14 @@ class Isel
       end
       vals = materialize(i.args[0])
       locs = assigned.as(Array(LeafLoc))
+      # A C caller reads the whole 32-bit register of a narrower result.
+      if locs.size == 1 && ret_type.int?
+        if @fn.ret_attrs.any? { |attr| attr.name == "zeroext" } # narrow-result-extended
+          vals = [zext(vals[0], ret_type)]
+        elsif @fn.ret_attrs.any? { |attr| attr.name == "signext" }
+          vals = [signed_value(vals[0], ret_type)]
+        end
+      end
       k = 0
       while k < locs.size
         loc = locs[k]
@@ -3111,10 +3120,18 @@ class Isel
       @max_outgoing = call.stack_bytes
     end
     @mf.frame.has_calls = true
+    # A thread-local's address is made by a call on darwin, which writes x0: it is made before any argument is in place.
+    made : Hash(Int32, Int32)? = nil
+    actual.each_with_index do |value, index|
+      next unless value.is_a?(Global) && value.as(Global).tls != TlsModel::None # thread-local-arguments-first
+      made = Hash(Int32, Int32).new if made.nil?
+      made[index] = first_leaf(value)
+    end
     # Every argument is read from its register before the call; stack arguments are stored to the outgoing area.
     k = 0
     while k < actual.size
-      vals = arg_leaves(actual[k], byval_attr(cc_aux, k))
+      early = made.nil? ? nil : made[k]?
+      vals = early ? [early] : arg_leaves(actual[k], byval_attr(cc_aux, k))
       locs = call.args[k]
       j = 0
       while j < locs.size
@@ -3140,7 +3157,7 @@ class Isel
           emit(m)
         else
           m = mop(MOp::StrOutgoing)
-          m.size = loc.fp ? loc.bits : 64
+          m.size = loc.fp || loc.packed ? mem_bits(loc.leaf_type) : 64
           m.fp = loc.fp
           m.imm = loc.offset
           m.uses << vop(v)

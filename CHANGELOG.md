@@ -2998,6 +2998,14 @@
 
 ### Fixed
 
+- **`std/option_parser` leaves what is written as a flag to be read as one
+  (#348).** An optional value (`--color [WHEN]`) took the next argument
+  unless it was exactly a flag the parser knew, so `--color -qx` made `-qx`
+  the colour. Anything that starts with `-` and is more than that is left
+  for the next step now; `--color=-qx` still gives it. A flag that needs a
+  value takes the next argument whatever it is, as before (`--link-flags
+  -lm`). After #371 by @MrSpy00.
+
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
   refused and ended the install.

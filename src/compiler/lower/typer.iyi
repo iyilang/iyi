@@ -495,6 +495,7 @@ pub class LowerTyper
     if type.is_a?(NonGenericClassType) || type.is_a?(GenericClassInstanceType)
       return instance_var_struct(type, wants_size)
     end
+    return create_llvm_struct_type(type.remove_typedef, wants_size) if type.is_a?(TypeDefType)
     raise "BUG: llvm_struct_type of #{type.full_name} is not ported yet (hosted create_llvm_struct_type)"
   end
 

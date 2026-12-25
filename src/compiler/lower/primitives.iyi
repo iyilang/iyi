@@ -267,6 +267,8 @@ end
 # Lower a primitive from the already evaluated operands of a dispatch arm.
 pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, name : String, recv : Value, t1 : Type, values : Array(Value), arg_types : Array(Type)) : Nil
   low.call_location = node.name_location # hosted codegen_primitive (primitives.cr:24)
+  # A lib's `type` is computed with as the type it names (hosted remove_typedef); its `class` is its own.
+  t1 = t1.remove_typedef unless name == "class"
   wants = low.needs_value
   obj = node.obj
   if name == "proc_call"

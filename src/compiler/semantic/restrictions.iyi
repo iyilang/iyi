@@ -3,7 +3,7 @@ module compiler/semantic/restrictions
 import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Self, Splat, Underscore, Union, Visibility}
 import compiler/foundation/errors::{ErrorTelling}
 import compiler/semantic/error_sites::{raise_at, ErrorSites}
-import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
+import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
@@ -608,6 +608,8 @@ pub class ArgRestriction
       return RestrictResult.no_match
     end
     return ArgRestriction.restrict_alternatives(ts, scope, node, arg_type, owner, bound, free, self_type) if node.is_a?(Union)
+    # As restrict_named has it.
+    return RestrictResult.no_match if node.is_a?(Generic) && arg_type.is_a?(TypeDefType)
     found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
     if found.is_a?(LookupError)
       # A generic of what no value holds (`{Number, Int32}`) is met by an instance's members or a type's parents, no other way.
@@ -910,6 +912,8 @@ pub class ArgRestriction
       joined = TypeIntersect.union_or_nil(ts.program, pieces)
       return joined.nil? ? RestrictResult.no_match : RestrictResult.matched(joined.as(Type))
     end
+    # A lib's `type P = Int32*` meets no `Int32*` that is written out, nor a proc's typedef an arrow: only what names a type.
+    return RestrictResult.no_match if arg.is_a?(TypeDefType) && ((written.is_a?(Generic) && ArgRestriction.written_union?(written).nil?) || written.is_a?(ProcNotation))
     if written.is_a?(Generic)
       return RestrictResult.no_match if ArgRestriction.computed_number?(ts, scope, written, allowed)
       if union = ArgRestriction.written_union?(written)

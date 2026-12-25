@@ -3134,6 +3134,9 @@
   `Mutex#lock` whose block stores it in the value: other code reaches the
   array by its name, and two locks on it do not exclude each other. A copy is
   accepted.
+- **A constant declared after a task has started is read as made by the
+  task** (self-hosted compiler): the module state its initializer writes is
+  the task's to answer for.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`

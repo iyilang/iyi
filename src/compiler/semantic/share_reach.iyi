@@ -1,6 +1,6 @@
 module compiler/semantic/share_reach
 
-import compiler/syntax/ast::{ASTNode, AnnotationDef, Assign, Block, Call, ClassDef, ClassVar, Def, DoubleSplat, Expressions, LibDef, Macro, ModuleDef, MultiAssign, OpAssign, Path, PointerOf, Primitive, ProcLiteral, Splat, TypeOf, Var}
+import compiler/syntax/ast::{ASTNode, AnnotationDef, Assign, Block, Call, ClassDef, ClassVar, Def, DoubleSplat, Expressions, If, LibDef, Macro, ModuleDef, MultiAssign, OpAssign, Path, PointerOf, Primitive, ProcLiteral, Splat, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{Const, LibType, MetaTypeVar, MetaclassType, ModuleType, NonGenericModuleType, ReachClaim, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType}
 import compiler/artifact/iyimod::{ReachRecord}
@@ -210,6 +210,12 @@ pub class ShareReach
       uncertain << why
     end
     enqueue(start, nil, queue)
+    late = late_constants
+    unless late.empty?
+      made = [] of ReachNamed
+      start.named.each { |named| initialized_by(named, late, seen, block_def, queue, made) }
+      made.each { |named| yield named, block_def }
+    end
     i = 0
     while i < queue.size
       a_def = queue[i]
@@ -218,9 +224,74 @@ pub class ShareReach
       if why = facts.uncertain
         uncertain << why
       end
-      facts.named.each { |named| yield named, a_def if seen.add(named.key) }
+      facts.named.each do |named|
+        next unless seen.add(named.key)
+        yield named, a_def
+        next unless late.has_key?(named.key)
+        made = [] of ReachNamed
+        initialized_by(named, late, seen, a_def, queue, made)
+        made.each { |found| yield found, a_def }
+      end
       enqueue(facts, a_def, queue)
     end
+  end
+
+  # What reading *named* first runs, when it is a constant declared after a task may start: its initializer, which names
+  # into *made* and calls into *queue* as the reader *from* does.
+  private def initialized_by(named : ReachNamed, late : Hash(UInt64, Const), seen : Set(UInt64), from : Def, queue : Array(Def), made : Array(ReachNamed)) : Nil
+    return unless constant = late[named.key]?
+    facts = scan(constant.value, nil, 0, [] of String)
+    facts.named.each do |inner|
+      next unless seen.add(inner.key)
+      made << inner
+      initialized_by(inner, late, seen, from, queue, made)
+    end
+    enqueue(facts, from, queue)
+  end
+
+  # The constants whose declaration comes after a statement that may start a parallel task, by identity: such a task may
+  # read one before the declaration runs, and then runs its initializer itself (SPEC.md III.4.4, III.5).
+  @late : Hash(UInt64, Const)? = nil
+
+  private def late_constants : Hash(UInt64, Const)
+    if known = @late
+      return known
+    end
+    walk = LateConstants.new(self)
+    @root.accept(walk)
+    @late = walk.found
+  end
+
+  # The defs read so far that start no parallel task.
+  @quiet : Set(UInt64) = Set(UInt64).new
+
+  # Whether running *target* may start a parallel task of the program's own. std's own spawns run no code of the program.
+  def starts?(target : Def) : Bool
+    queue = [target]
+    at = 0
+    while at < queue.size
+      item = queue[at]
+      at += 1
+      next unless @quiet.add(item.node_id)
+      place = item.location
+      own = place.nil? || !std_file?(place.filename)
+      facts_of(item).calls.each do |callee|
+        return true if own && start?(callee)
+        queue << callee
+      end
+    end
+    false
+  end
+
+  # A group's spawn, `IyiThread.start`, or a def that keeps its block for other threads.
+  def start?(target : Def) : Bool
+    return true if target.share_annotated
+    owner = @owners[target.node_id]? || @visitor.program.def_owner(target)
+    return false if owner.nil?
+    if owner.is_a?(MetaclassType)
+      return target.name.starts_with?("start") && owner.instance_type.to_s == "IyiThread"
+    end
+    target.name.starts_with?("spawn") && owner.devirtualize.to_s == "IyiGroup"
   end
 
   def path_to(a_def : Def) : Array(Def)
@@ -830,6 +901,70 @@ class RootClassVarWrites < Visitor
   end
 
   def visit(node : Macro) : Bool
+    false
+  end
+end
+
+# The program's top level in the order it runs, for the constants declared after a parallel task may have started.
+class LateConstants < Visitor
+  getter found : Hash(UInt64, Const) = Hash(UInt64, Const).new
+  @started : Bool = false
+  @constants : Hash(UInt64, Const) = Hash(UInt64, Const).new
+
+  def initialize(@reach : ShareReach)
+    @reach.visitor.target_consts.values.each { |constant| @constants[constant.value.node_id] = constant }
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if expanded = @reach.visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Call) && (written = node.expanded)
+      written.accept(self)
+      return false
+    end
+    true
+  end
+
+  def visit(node : If) : Bool
+    !node.iyi_definition_probe
+  end
+
+  def visit(node : Assign) : Bool
+    if @started
+      if constant = @constants[node.value.node_id]?
+        @found[constant.object_id] = constant
+      end
+      return false
+    end
+    true
+  end
+
+  def visit(node : Call) : Bool
+    return false if @started
+    if target = @reach.visitor.target_def?(node)
+      @started = @reach.start?(target) || @reach.starts?(target)
+    end
+    if !@started && (arms = @reach.visitor.dispatch_targets?(node))
+      @started = arms.any? { |arm| @reach.start?(arm.definition) || @reach.starts?(arm.definition) }
+    end
+    !@started
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : Macro) : Bool
+    false
+  end
+
+  def visit(node : LibDef) : Bool
+    false
+  end
+
+  def visit(node : TypeOf) : Bool
     false
   end
 end

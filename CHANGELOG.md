@@ -53,6 +53,8 @@
   compiler.** Where an abstract struct includes the module, a value of one of
   its subclasses was stored in the room of the abstract struct, over what lies
   behind it: `holder.held = Wide.new(10)` wrote the next field.
+- **`class` of a module's value works in the self-hosted compiler where one
+  abstract class includes the module.** The program ended there.
 - **The self-hosted compiler takes a def that returns a module's value and a
   value of a class that includes it.** Where the module had a struct and a
   class for includers, the def was refused by the IR verifier.

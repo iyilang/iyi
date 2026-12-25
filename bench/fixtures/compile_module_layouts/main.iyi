@@ -113,3 +113,25 @@ puts local.total, holder.held.total, holder.after, holder.held.class
 puts sizeof(Measured), sizeof(Kept(Int32))
 puts named(true).is_a?(Dog), named(false).is_a?(Stone)
 [kept(false), kept(true), kept(false)].each { |one| puts one.sum }
+
+module Heard
+end
+
+abstract class Animal
+  include Heard
+end
+
+class Cat < Animal
+end
+
+class Cow < Animal
+end
+
+class Farm
+  getter first : Heard
+
+  def initialize(@first : Heard)
+  end
+end
+
+puts Farm.new(Cat.new).first.class, Farm.new(Cow.new).first.class, holder.held.class

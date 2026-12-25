@@ -778,7 +778,7 @@ end
 def check_receiver_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, rt : Type, dispatch : Array(DispatchTarget)?) : Nil
   trait_type : Type? = nil
   trait_type = rt if TypeIndirection.includer_dispatch?(rt)
-  layout = TypeIndirection.remove_indirection(rt)
+  layout = trait_type.nil? ? TypeIndirection.remove_indirection(rt) : TypeIndirection.includers_value_type(rt)
   return if !trait_type.nil? && layout.object_id == rt.object_id
   members = layout.is_a?(UnionType) ? layout.as(UnionType).union_types : [layout]
   members.each do |member|

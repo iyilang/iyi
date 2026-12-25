@@ -7866,6 +7866,16 @@ mutate_compiler_source "a module's values take the room of the abstract struct t
   '      whole = TypeQueries.virtual_type(t)' \
   '      whole = t' \
   -- check_port_fn typing_port module_layouts
+mutate_compiler_source "a value of a module one abstract struct includes is the abstract struct itself" \
+  "$REPO/src/compiler/types/indirection.iyi" \
+  '        return including.is_a?(VirtualType) ? remove_indirection(including) : including' \
+  '        return including' \
+  -- check_port_fn typing_port module_layouts
+mutate_compiler_source "the class of a value of a module one abstract class includes is the module's" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    t1 = TypeIndirection.includers_value_type(t1)' \
+  '' \
+  -- check_port_fn typing_port module_layouts
 mutate_compiler_source "a variable given its value in a branch that ends is unset after the if" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        elsif !else_unreachable && !else_untyped.has_key?(name)

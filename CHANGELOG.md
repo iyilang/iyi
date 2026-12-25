@@ -9,6 +9,10 @@
   constant read once folds into the add, subtract or logical instruction that
   reads it. A string-keyed `Hash` loop runs 19% fewer instructions and 15%
   fewer cycles (`--release`); a rotate-heavy loop now matches LLVM's count.
+- **The self-hosted AArch64 back end divides a signed value by a positive
+  constant with a signed reciprocal.** It took the magnitude, divided it and
+  put the sign back. A loop of signed divisions runs 40% fewer instructions
+  and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`).
 
 ### Removed
 

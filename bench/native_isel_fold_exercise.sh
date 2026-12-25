@@ -247,8 +247,11 @@ for fn in ("store64", "store32", "store16", "store8"):
     expect("indexed", fn, [op("StrReg")], [op("Mul")])
 expect("indexed", "wrong_scale", [op("Mul"), op("Ldr")], [op("LdrReg")])
 expect("indexed", "shared_address", [op("Mul"), op("Ldr"), op("Str")], [op("LdrReg"), op("StrReg")])
-for fn in ("s8_p3", "s16_m7", "s32_p10", "s64_p7", "u8_p3", "u16_p7", "u32_p10", "u64_p7"):
+for fn in ("s16_m7", "u8_p3", "u16_p7", "u32_p10", "u64_p7"):
     expect("division", fn, [op("Umulh"), op("Msub")], [op("Sdiv"), op("Udiv")])
+# A positive signed divisor takes a signed reciprocal: no magnitude, no sign mask to restore.
+for fn in ("s8_p3", "s32_p10", "s64_p7", "s64_p25"):
+    expect("division", fn, [op("Smulh"), op("Msub")], [op("Sdiv"), op("Udiv"), op("Umulh")])
 for fn in ("u8_p2", "u16_p64", "u32_p2", "u64_p64"):
     expect("division", fn, [op("LsrImm"), op("Msub")], [op("Sdiv"), op("Udiv"), op("Umulh")])
 # A negative signed divisor flips the quotient's sign mask: the magnitude quotient of |d| is negated once more.
@@ -591,6 +594,9 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "deferred: overflow leaf is not a bit test" src/compiler/native/aarch64/isel.iyi '          if other.is_a?(Inst) && @deferred[other]? == DeferredKind::BitTest && bit_test(other) >= 0 # deferred-bit-test' '          if other.is_a?(Inst) && @deferred.has_key?(other) # deferred-bit-test' deferred
   prove_fold_mutation "indexed: omit access-size scale" src/compiler/native/aarch64/encode.iyi '    base = base | 0x1000_i64 if inst.size > 8 # indexed-access-scale' '    base = base | 0_i64 if inst.size > 8 # indexed-access-scale' indexed
   prove_fold_mutation "division: reciprocal constant off by one" src/compiler/native/aarch64/fold.iyi '  multiplier = quotient &+ 1_u64 # division-magic' '  multiplier = quotient &+ 2_u64 # division-magic' division
+  prove_fold_mutation "division: signed reciprocal constant short by one" src/compiler/native/aarch64/fold.iyi '  multiplier = q2 &+ 1_u64 # signed-magic' '  multiplier = q2 # signed-magic' division
+  prove_fold_mutation "division: signed reciprocal drops the add step" src/compiler/native/aarch64/isel.iyi 'quotient = binop(MOp::Add, quotient, dividend) if magic.adjust # signed-magic-adjust' '# signed-magic-adjust' division
+  prove_fold_mutation "division: a negative dividend's quotient is not rounded toward zero" src/compiler/native/aarch64/isel.iyi 'binop(MOp::Add, quotient, immediate_shift(MOp::LsrImm, quotient, 63)) # signed-magic-sign' 'quotient # signed-magic-sign' division
   prove_fold_mutation "multiply-subtract: exchange the addend" src/compiler/native/aarch64/isel.iyi '    m.uses << vop(addend) # fused-mul-addend' '    m.uses << vop(a)
     a = addend # fused-mul-addend' mulacc
   prove_fold_mutation "rotate: any two shift amounts are a rotate" src/compiler/native/aarch64/isel.iyi 'k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts' 'k1.as(Int64) + k2.as(Int64) > 0_i64 # rotate-amounts' shifted

@@ -39,6 +39,7 @@ fold_n1_sign_branch_i1 run-equal
 fold_narrow run-equal
 fold_overflow run-equal
 fold_pairs run-equal
+fold_rotate run-equal
 fold_select run-equal
 fold_unsigned_shift run-equal
 fp run-equal

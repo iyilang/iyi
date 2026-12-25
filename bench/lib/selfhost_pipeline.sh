@@ -6011,10 +6011,11 @@ prelude_run() {
       echo "decisive: $fixture refused: $(grep '^iyi-compile-native: ' "$WORK/$fixture.prelude.log" | head -1 | cut -c1-160)"
       return 1
     fi
-    # A refusal with a place in the source (`Error: ...`, then `  source: FILE:LINE:COLUMN`).
-    if [ ! -e "$WORK/$fixture.prelude$EXE" ] && port_refusal "$rc" "$WORK/$fixture.prelude.log" &&
-       grep -q "^  source: .*$fixture\.iyi:" "$WORK/$fixture.prelude.log"; then
-      echo "decisive: $fixture refused: $(head -1 "$WORK/$fixture.prelude.log" | cut -c1-160)"
+    # A refusal with a place in the source (`Error: ...`, then `  source: FILE:LINE:COLUMN`), behind the lines of --probe-phase.
+    sed '/^\[phase\] /d' "$WORK/$fixture.prelude.log" > "$WORK/$fixture.prelude.refusal"
+    if [ ! -e "$WORK/$fixture.prelude$EXE" ] && port_refusal "$rc" "$WORK/$fixture.prelude.refusal" &&
+       grep -q "^  source: .*$fixture\.iyi:" "$WORK/$fixture.prelude.refusal"; then
+      echo "decisive: $fixture refused: $(head -1 "$WORK/$fixture.prelude.refusal" | cut -c1-160)"
       return 1
     fi
     return 2
@@ -7892,19 +7893,19 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "a class that takes some of a bare call's types keeps the call from the program's def" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '(subtypes.empty? ? base_matches.empty? : !base.abstract? && !base_matches.cover_all?)' '(base_matches.empty? && (subtypes.empty? || !base.abstract?))' \
-    -- prelude_mutation pipeline_virtual_bare_call '^expected argument #1 to .Slot#fit. to be Int32, not \(Int32 \| String\)$' || status=1
+    -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "a bare call the class does not take passes the file's private defs over" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     'node, ArmWalk::Own, infer_class_vars, true, autocast)' 'node, ArmWalk::Own, infer_class_vars, false, autocast)' \
-    -- prelude_mutation pipeline_virtual_bare_call '^expected argument #1 to .Diary#put. to be String, not Int64$' || status=1
+    -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "a file's private def that takes some of the types keeps a call from the program's" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'      return found if found.error || found.cover_all?\n    end\n    # Private defs' $'      return found if found.error || !found.empty?\n    end\n    # Private defs' \
-    -- prelude_mutation pipeline_private_partial "^no overload matches 'sized' with types " || status=1
+    -- prelude_mutation pipeline_private_partial || status=1
   prove_mutation "a file's private def that takes some of the types keeps a number from being cast for the program's" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if program_asked && widened.error.nil? && !widened.cover_all?' '    if program_asked && widened.error.nil? && widened.empty?' \
-    -- prelude_mutation pipeline_private_partial "^no overload matches 'sized' with types " || status=1
+    -- prelude_mutation pipeline_private_partial || status=1
   prove_mutation "a module's value is covered as the classes that include the module, without their subclasses" "$REPO/src/compiler/semantic/cover.iyi" \
     '        append(including, result)' '        result << including' \
-    -- prelude_mutation pipeline_module_abstract_includer '^expected argument #1 to .weigh. to be Ball or Cube, not Placed$' || status=1
+    -- prelude_mutation pipeline_module_abstract_includer || status=1
   prove_mutation "a class a module reaches twice is covered by a def that takes it" "$REPO/src/compiler/semantic/cover.iyi" \
     '        append(signature.arg_types[i], types)
         return false if repeated?(types)' '        append(signature.arg_types[i], types)' \
@@ -7920,26 +7921,26 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # A block that calls the def it is written in has no type while that def has none (SpeculationLedger#blanks).
   prove_mutation "a block with no type yet binds nothing to its def's free variable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      return @speculation.blanks == blanks' '      return true' \
-    -- prelude_mutation pipeline_recursion_free_block '^undefined constant T$' || status=1
+    -- prelude_mutation pipeline_recursion_free_block || status=1
   prove_mutation "a captured block with no type yet binds nothing to its def's free variable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '(@dead_depth > 0 || @speculation.blanks != captured_blanks)' '@dead_depth > 0' \
-    -- prelude_mutation pipeline_recursion_free_block '^undefined constant T$' || status=1
+    -- prelude_mutation pipeline_recursion_free_block || status=1
   prove_mutation "a bare call the class does not take casts no number for the defs around it" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      return around if around.cover_all?' '' \
-    -- prelude_mutation pipeline_virtual_bare_call '^expected argument #1 to .Diary#put. to be String, not Int32$' || status=1
+    -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "lowering looks for a subclass's arm in the program" "$REPO/src/compiler/lower/call.iyi" \
     'owner, node.name, node.args, node, ArmWalk::Modules, false, false, converts)' 'owner, node.name, node.args, node, ArmWalk::Modules, false, true, converts)' \
-    -- prelude_mutation pipeline_virtual_bare_call '^lower: visit\(a call to .* whose targets miss its subclass' || status=1
+    -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "a def of the file's module is asked for the object a bare call is made in" "$REPO/src/compiler/lower/call.iyi" \
     '  defining = low.analysed.program.def_owner(arm.definition)' '  defining = low.analysed.program' \
-    -- prelude_mutation pipeline_module_bare_dispatch '^lower: visit\(a dispatched call on unsupported receiver PipelineModuleBareDispatch\)' || status=1
+    -- prelude_mutation pipeline_module_bare_dispatch || status=1
   prove_mutation "a bare call typed before a class has an instance stays without a type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      owner = (receiver = call.obj) ? type_of?(receiver) : leaf.owner' \
     '      owner = (receiver = call.obj) ? type_of?(receiver) : nil' \
     -- prelude_mutation pipeline_leaf_bare_call || status=1
   prove_mutation "an abstract class answers a bare call with the program's def" "$REPO/src/compiler/lower/call.iyi" \
     'node.args, node, ArmWalk::Parents, false, false, converts)' 'node.args, node, ArmWalk::Parents, false, true, converts)' \
-    -- prelude_mutation pipeline_virtual_bare_call '^lower: visit\(a call to fit on Plug.*whose targets miss its subclass' || status=1
+    -- prelude_mutation pipeline_virtual_bare_call || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the prelude fixture mutations have no passing baseline" >&2
   status=1

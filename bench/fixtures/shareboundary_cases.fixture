@@ -1443,3 +1443,20 @@ EARLY = fill
 group do |g|
   g.spawn(unit: :new) { EARLY }
 end
+
+#=== in_unit_subclass: port refuses spawn(in: u) runs a task in the unit of a `Open`, which is not Share
+@[Unsafe("a Unit whose value is lent, to show it is refused")]
+class Open < Unit(Array(Int32))
+  def self.make : Open
+    new([0])
+  end
+
+  def peek : Array(Int32)
+    @value
+  end
+end
+
+u = Open.make
+group do |g|
+  g.spawn(in: u) { |rows| rows.size }
+end

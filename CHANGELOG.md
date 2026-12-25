@@ -3354,6 +3354,8 @@
 - **A constant declared after a task has started is read as made by the
   task** (self-hosted compiler): the module state its initializer writes is
   the task's to answer for.
+- **`g.spawn(in: u)` asks that `u` is `Share`** (self-hosted compiler), as a
+  `Unit` is. A subclass with a method that lends the value is not.
 
 - **`a[0]?` of an array of an alias that names itself builds again.** With
   `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method

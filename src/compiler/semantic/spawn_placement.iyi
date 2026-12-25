@@ -735,12 +735,28 @@ class SpawnSiteCollector < Visitor
     ShareProof.new(nil, proof.uncertain)
   end
 
+  # The `Unit` the task goes to: `Unit(T)` is Share by its own word, which a subclass with methods of its own does not have.
+  private def unit_share_proof(call : Call) : ShareProof
+    named = call.named_args
+    given = named ? named.find { |arg| arg.name == "in" } : nil
+    type = given ? @visitor.type_of?(given.value) : nil
+    return ShareProof.new(nil, nil) if given.nil? || type.nil?
+    proof = @share.share.proof(type)
+    if why = proof.reason
+      @share.witness = given.value
+      return ShareProof.new("#{spelled_unit_spawn(call)} runs a task in the unit of a `#{TypeRenderer.type_name(type)}`, which is not Share: #{why}; what it guards is within reach of code outside its unit (SPEC.md III.4.18)", nil)
+    end
+    ShareProof.new(nil, proof.uncertain)
+  end
+
   # Hosted check_share_boundary for the two spawns that cross one: *kind* "new" (`unit: :new`, a unit of its own on
   # another thread) and "in" (`in: u`, the unit of `u`, whose answer must be Share too).
   def spawn_boundary_proof(call : Call, kind : String) : ShareProof
     if kind == "in"
       answer = unit_answer_proof(call)
       return answer if answer.reason || answer.uncertain
+      owner = unit_share_proof(call)
+      return owner if owner.reason || owner.uncertain
       boundary = unit_boundary(unit_into(call))
     else
       boundary = parallel_boundary

@@ -2906,9 +2906,6 @@ pub class MainVisitor < TypeNodeHost
         tree = @literal_expander.placed(@literal_expander.expand_or(node.as(Or)), node)
       elsif node.is_a?(And)
         tree = @literal_expander.placed(@literal_expander.expand_and(node.as(And)), node)
-      elsif node.is_a?(MultiAssign)
-        # The range a splat target reads a tuple by (`temp[1..-1]`) is a literal where the call is typed.
-        tree = @literal_expander.placed(@literal_expander.expand_multi_assign(node.as(MultiAssign)), node)
       else
         # A nested exhaustive `case` stays a `Case` here, so that its own visit types its
         # subject and checks it, as hosted visits it (main_visitor.cr:3760-3779).

@@ -122,6 +122,8 @@ pub class UnsafeCheck < Visitor
   # type asked.
   @guards : Hash(String, GuardedField)? = nil
   @guarded : Hash(UInt64, Hash(String, GuardedField)) = Hash(UInt64, Hash(String, GuardedField)).new
+  # The files, as a def's place names them, found to declare every guarded field of a type.
+  @own_files : Hash(UInt64, Array(String)) = Hash(UInt64, Array(String)).new
   @share : ShareFacts
   # Where the `new` being walked was generated from: its `initialize`, or the type that has none. What its body says is
   # placed there (hosted new.cr writes every node `at(self)`), as this port's nodes of it carry no place.
@@ -298,8 +300,8 @@ pub class UnsafeCheck < Visitor
       if (contract = contract_of(target)) && told_place(node)
         note(node, "`#{owner_name(target)}##{target.name}` promises \"#{contract}\", and its caller keeps that promise", contract_hint(target), "calls `#{target.name}`, whose caller keeps `#{contract}`")
       end
+      calls_in(node, target) if kept_method?(target)
     end
-    each_target(node) { |target| calls_in(node, target) if kept_method?(target) }
     if (named = node.named_args) && named.any? { |argument| argument.name == "pinned" }
       each_target(node) do |target|
         if call = pinnable_call(target)
@@ -551,8 +553,13 @@ pub class UnsafeCheck < Visitor
     fields = guarded_fields(owner)
     return nil if fields.empty?
     return fields unless place = target.location
+    # Nearly every method stands in one of the few files that declare its type.
+    known = @own_files[owner.object_id]?
+    return nil if known && known.includes?(place.filename)
     file = canonical(TopLevelVisitor.expanded_source(place.filename))
-    fields.values.any? { |field| !field.files.includes?(file) } ? fields : nil
+    return fields if fields.values.any? { |field| !field.files.includes?(file) }
+    known ? known << place.filename : (@own_files[owner.object_id] = [place.filename])
+    nil
   end
 
   # Whether *target* is a `new` the compiler generated (new.iyi): it starts with an `allocate` written nowhere.

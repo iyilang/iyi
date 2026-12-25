@@ -736,7 +736,7 @@ prove_mutation 'a size is assigned from any module' "$REPO/src/compiler/semantic
   '    if target.is_a?(InstanceVar) && (guards = @guards) && (field = guards[target.name]?)' '    if target.is_a?(InstanceVar) && (guards = @guards) && (field = guards["none"]?)' -- \
   check_boundary_mutation m-assigned-size array_size_assigned || exit 1
 prove_mutation "a trusted type's own methods are anyone's" "$REPO/src/compiler/semantic/unsafe_check.iyi" \
-  '    each_target(node) { |target| calls_in(node, target) if kept_method?(target) }
+  '      calls_in(node, target) if kept_method?(target)
 ' '' -- \
   check_boundary_mutation m-own-method list_adopts_in_impl || exit 1
 prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \

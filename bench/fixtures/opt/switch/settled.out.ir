@@ -1,0 +1,48 @@
+; iyi-ir 1
+source_filename = "settled"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare external void @work(i32)
+
+define internal i32 @visit(ptr %node, i32 %kind) {
+entry:
+  %is0 = icmp eq i32 %kind, 40
+  %is1 = icmp eq i32 %kind, 41
+  %is2 = icmp eq i32 %kind, 42
+  %is3 = icmp eq i32 %kind, 43
+  %is4 = icmp eq i32 %kind, 44
+  br i1 %is4, label %own, label %test5
+test5:
+  %is5 = icmp eq i32 %kind, 47
+  %low = icmp sge i32 %kind, 40
+  %high = icmp sle i32 %kind, 47
+  %in = and i1 %low, %high
+  br i1 %in, label %rest, label %none
+rest:
+  br label %out
+own:
+  call void (i32) @work(i32 %kind)
+  br label %out
+out:
+  %r = phi i32 [ 1, label %rest ], [ 0, label %own ]
+  ret i32 %r
+none:
+  unreachable
+}
+
+define internal i32 @no_range(i32 %kind) {
+entry:
+  %is0 = icmp eq i32 %kind, 5
+  %is1 = icmp eq i32 %kind, 6
+  br i1 %is1, label %own, label %test2
+test2:
+  %is2 = icmp eq i32 %kind, 7
+  br label %out
+own:
+  call void (i32) @work(i32 %kind)
+  br label %out
+out:
+  %r = phi i32 [ 1, label %test2 ], [ 0, label %own ]
+  ret i32 %r
+}
+

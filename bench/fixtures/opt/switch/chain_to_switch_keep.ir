@@ -27,7 +27,8 @@ test2:
   %is2 = icmp eq i32 %kind, 30
   br i1 %is2, label %arm0, label %other
 arm0:
-  ret i32 1
+  %r = phi i32 [ 1, label %entry ], [ 5, label %test2 ]
+  ret i32 %r
 arm1:
   ret i32 2
 other:

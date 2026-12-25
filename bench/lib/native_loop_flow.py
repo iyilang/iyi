@@ -201,7 +201,8 @@ class LoopFunction(rule.RuleFunction):
             order = "slt" if step > 0 else "sge"
         loop = {"kinds": kinds, "sizes": {measure: size}, "small": small, "near": near, "real": self.variable("double"), "back": back, "tame": not far, "other": None}
         exact = rng.random() < .75 and not far  # said not to wrap: it cannot, behind the test
-        asked = rng.random() < .8 or far and (order in ("sle", "sge") or abs(step) > 1)  # a counter that wraps would go on for ever
+        asked = rng.random() < (.5 if far else .8)
+        wraps = far and not asked and (order in ("sle", "sge") or abs(step) > 1)  # it would go on for ever, so the body asks for its sign
         begun = {kind: self.variable(kind) for kind in ("i8", "i16", "i32", "i64")}
         before = self.here()
         head, inner, latch, leave, last = [self.label() for _ in range(5)]
@@ -243,6 +244,10 @@ class LoopFunction(rule.RuleFunction):
             self.emit(f"store i32 {self.make(f'add i32 {old}, 1')}, ptr {at}, align 1")
         self.head_test(order, i, end, inner, leave)
         self.start(inner)
+        if wraps:
+            on = self.label()
+            self.way(self.make(f"icmp {'slt' if step > 0 else 'sgt'} i32 {i}, 0"), self.stop(loop["made"]), on)
+            self.start(on)
         if depth == 0 and rng.random() < .15:
             self.assign()
         for _ in range(rng.choice([1, 1, 1, 2, 3])):

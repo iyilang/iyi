@@ -40,7 +40,9 @@ pub class HostedCompiler
         # Microsoft's linker opens the program database that is there to write into it, and refuses one it did not make.
         File.delete?(pdb_name_of(output)) if output
       {% end %}
-      failed = Process.exec(path, Program.args)
+      # A build that only finds the socket in the environment would ask a daemon an older install left running.
+      without = CommandFront.daemon? ? nil : {"IYI_DAEMON_SOCKET" => nil, "CRYSTAL_DAEMON_SOCKET" => nil}
+      failed = Process.exec(path, Program.args, env: without)
       found = "does not start (#{failed.message})"
     end
     there = found ? "the one in #{directory} #{found}" : "#{directory} has none"

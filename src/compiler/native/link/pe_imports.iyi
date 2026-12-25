@@ -7,28 +7,30 @@ module compiler/native/link/pe_imports
 # because a link on another host has none to read, and the same objects must link to the same bytes on every host.
 # The table below is that knowledge, written down: the DLLs of the dependency floor (bench/floor_base.sh) in the
 # order the import directory lists them, and under each the names the runtime and the standard library import from
-# it. A name that is not listed is not an import: the linker refuses it by name rather than guess a DLL.
+# it, with the C and Win32 functions a program declares itself. A name that is not listed is not an import: the
+# linker refuses it by name rather than guess a DLL.
 #
-# kernel32.dll is the process interface. ucrtbase.dll is the C runtime Windows itself ships. It is listed for the
-# three names the hosted code generator still leaves to a C runtime: `fflush` at exit, and the MSVC exception
-# personality and throw, `__CxxFrameHandler3` and `_CxxThrowException`. The hosted link takes those two from
-# vcruntime140.dll, which is the Visual C++ redistributable's and not Windows' own; ucrtbase carries its own copies,
-# and the own linker binds to those, so an image needs nothing a Windows installation does not have. It is listed
-# too for the C functions a program may declare in a lib of its own and that the x86_64 Linux start code's C subset
-# defines (rt/libc_linux_x86_64.ir), under the same names: `exit`, `malloc`, `calloc`, `realloc`, `free`, `putchar`,
-# `puts`, `strchr`, `memset`, `memcmp`, `abs` and `labs` (C `long` is 32 bits on Windows, and ucrtbase's labs is
-# its abs), so a program with no prelude that allocates, prints or exits through C runs on Windows as on Linux. The
-# subset's `getpid` and `time` have no export of that name in ucrtbase (`_getpid`, `_time64`), and stay refused by
-# name. `memcpy` and `memmove` are the prelude's own functions, which a lib that declares them takes the place of.
-# `_write` is the one a diagnostic build's stub of a refused def writes its message with (lower/fun.iyi
+# kernel32.dll is the process interface: the functions the runtime and the standard library call, and the
+# documented ones a program is likely to declare in a lib of its own (files, consoles, processes, memory, time).
+# ucrtbase.dll is the C runtime Windows itself ships. It is listed for the three names the hosted code generator
+# still leaves to a C runtime: `fflush` at exit, and the MSVC exception personality and throw, `__CxxFrameHandler3`
+# and `_CxxThrowException`. The hosted link takes those two from vcruntime140.dll, which is the Visual C++
+# redistributable's and not Windows' own; ucrtbase carries its own copies, and the own linker binds to those, so an
+# image needs nothing a Windows installation does not have. It is listed too for the C library a program may
+# declare in a lib of its own: the functions of the C standard and the low-level file functions ucrtbase exports
+# (`check_imports.py --propose`), so a program that calls `strlen` or `qsort` links as it does through hosted's
+# ucrt.lib. A name the C runtime's headers make out of others has no export and stays refused by name: `printf` and
+# its family (`__stdio_common_vfprintf`), `getpid` and `time` (`_getpid`, `_time64`). C `long` is 32 bits on
+# Windows. `memcpy` and `memmove` are the prelude's own functions, which a lib that declares them takes the place
+# of. `_write` is the one a diagnostic build's stub of a refused def writes its message with (lower/fun.iyi
 # emit_refused_stub): ucrtbase has no POSIX `write`. Measured on Windows 10.0.26200.9974 (ucrtbase.dll
 # 10.0.26100.9711): the export directory is RVA 0x128a20 to 0x135f2f, and every name listed here lies outside it
 # (`_CxxThrowException` RVA 0xae7a0, `__CxxFrameHandler3` 0xae640, `fflush` 0x1c0a0, `exit` 0x91700, `malloc`
 # 0xada0, `putchar` 0xc3550, `puts` 0x1b480, `_write` 0x830a0; `check_imports.py --where ucrtbase.dll` prints them
-# all), so each is code in ucrtbase and none is a forwarder to another DLL. advapi32.dll, ws2_32.dll and crypt32.dll
-# are the three a program may add (FLOOR_DLLS_PROGRAM), each reached by the standard library modules floor_base.sh
-# names. The registry functions are listed under advapi32, their documented home, although kernel32 forwards
-# them too.
+# all), so each is code in ucrtbase and none is a forwarder to another DLL. advapi32.dll, ws2_32.dll and
+# crypt32.dll are the three a program may add (FLOOR_DLLS_PROGRAM), each reached by the standard library modules
+# floor_base.sh names. The registry functions are listed under advapi32, their documented home, although kernel32
+# forwards them too.
 #
 # A DLL may export a name as a forwarder: the loader then loads the DLL the forwarder names. The `# MAY FORWARD
 # TO` row under a DLL lists, by prefix, the DLLs its names are known to forward to. They are parts of Windows
@@ -50,154 +52,103 @@ pub def pe_floor_names(dll : Int32) : Array(String)
   if dll == 0
     # DLL kernel32.dll
     # MAY FORWARD TO ntdll api-ms-win-core-
-    names << "AddVectoredExceptionHandler"
-    names << "AssignProcessToJobObject"
-    names << "CancelIoEx"
-    names << "CancelSynchronousIo"
-    names << "CancelWaitableTimer"
-    names << "CloseHandle"
-    names << "CompareStringOrdinal"
-    names << "ConnectNamedPipe"
-    names << "CreateDirectoryW"
-    names << "CreateEventW"
-    names << "CreateFileW"
-    names << "CreateHardLinkW"
-    names << "CreateIoCompletionPort"
-    names << "CreateJobObjectW"
-    names << "CreateNamedPipeA"
-    names << "CreateNamedPipeW"
-    names << "CreateProcessW"
-    names << "CreateSemaphoreW"
-    names << "CreateSymbolicLinkW"
-    names << "CreateThread"
-    names << "CreateWaitableTimerExW"
-    names << "DeleteFileW"
-    names << "DeleteProcThreadAttributeList"
-    names << "DeviceIoControl"
-    names << "DuplicateHandle"
-    names << "ExitProcess"
-    names << "FindClose"
-    names << "FindFirstFileW"
-    names << "FindNextFileW"
-    names << "FlushFileBuffers"
-    names << "FormatMessageW"
-    names << "FreeEnvironmentStringsW"
-    names << "GetActiveProcessorCount"
-    names << "GetCommandLineW"
-    names << "GetComputerNameExW"
-    names << "GetComputerNameW"
-    names << "GetConsoleMode"
-    names << "GetConsoleScreenBufferInfo"
-    names << "GetCurrentDirectoryW"
-    names << "GetCurrentProcess"
-    names << "GetCurrentProcessId"
-    names << "GetCurrentThread"
-    names << "GetEnvironmentStringsW"
-    names << "GetEnvironmentVariableW"
-    names << "GetExitCodeProcess"
-    names << "GetFileAttributesExW"
-    names << "GetFileAttributesW"
-    names << "GetFileInformationByHandle"
-    names << "GetFileInformationByHandleEx"
-    names << "GetFileSizeEx"
-    names << "GetFileType"
-    names << "GetFinalPathNameByHandleW"
-    names << "GetFullPathNameW"
-    names << "GetLastError"
-    names << "GetModuleFileNameW"
-    names << "GetModuleHandleA"
-    names << "GetModuleHandleW"
-    names << "GetProcessAffinityMask"
-    names << "GetProcessHeap"
-    names << "GetQueuedCompletionStatus"
-    names << "GetStdHandle"
-    names << "GetSystemInfo"
-    names << "GetSystemTimeAsFileTime"
-    names << "GetSystemTimePreciseAsFileTime"
-    names << "GetTempPathW"
-    names << "GetThreadContext"
-    names << "GetThreadPriority"
-    names << "GetTimeZoneInformation"
-    names << "HeapAlloc"
-    names << "HeapReAlloc"
-    names << "InitializeProcThreadAttributeList"
-    names << "LCMapStringEx"
-    names << "LocalFree"
-    names << "LockFileEx"
-    names << "MoveFileExW"
-    names << "MultiByteToWideChar"
-    names << "OpenProcessToken"
-    names << "PostQueuedCompletionStatus"
-    names << "QueryFullProcessImageNameW"
-    names << "QueryPerformanceCounter"
-    names << "QueryPerformanceFrequency"
-    names << "ReadConsoleW"
-    names << "ReadFile"
-    names << "RegisterWaitForSingleObject"
-    names << "ReleaseSemaphore"
-    names << "RemoveDirectoryW"
-    names << "ResumeThread"
-    names << "RtlCaptureStackBackTrace"
-    names << "SetConsoleCtrlHandler"
-    names << "SetConsoleMode"
-    names << "SetCurrentDirectoryW"
-    names << "SetEndOfFile"
-    names << "SetEnvironmentVariableW"
-    names << "SetErrorMode"
-    names << "SetEvent"
-    names << "SetFileAttributesW"
-    names << "SetFileCompletionNotificationModes"
-    names << "SetFileInformationByHandle"
-    names << "SetFilePointerEx"
-    names << "SetFileTime"
-    names << "SetInformationJobObject"
-    names << "SetLastError"
-    names << "SetProcessPriorityBoost"
-    names << "SetThreadPriority"
-    names << "SetThreadPriorityBoost"
-    names << "SetThreadStackGuarantee"
-    names << "SetUnhandledExceptionFilter"
-    names << "SetWaitableTimer"
-    names << "Sleep"
-    names << "SuspendThread"
-    names << "SwitchToThread"
-    names << "TerminateJobObject"
-    names << "TerminateProcess"
-    names << "TlsAlloc"
-    names << "TlsFree"
-    names << "UnlockFileEx"
-    names << "UnregisterWaitEx"
-    names << "UpdateProcThreadAttribute"
-    names << "VirtualAlloc"
-    names << "VirtualFree"
-    names << "VirtualProtect"
-    names << "VirtualQuery"
-    names << "WaitForMultipleObjects"
-    names << "WaitForSingleObject"
-    names << "WideCharToMultiByte"
-    names << "WriteConsoleW"
-    names << "WriteFile"
+    names.concat([
+      "AddVectoredExceptionHandler", "AllocConsole", "AssignProcessToJobObject", "AttachConsole", "CancelIoEx",
+      "CancelSynchronousIo", "CancelWaitableTimer", "CloseHandle", "CompareStringOrdinal", "ConnectNamedPipe",
+      "CopyFileExW", "CopyFileW", "CreateDirectoryExW", "CreateDirectoryW", "CreateEventW", "CreateFileMappingW",
+      "CreateFileW", "CreateHardLinkW", "CreateIoCompletionPort", "CreateJobObjectW", "CreateMutexW",
+      "CreateNamedPipeA", "CreateNamedPipeW", "CreatePipe", "CreateProcessA", "CreateProcessW", "CreateRemoteThread",
+      "CreateSemaphoreW", "CreateSymbolicLinkW", "CreateThread", "CreateToolhelp32Snapshot", "CreateWaitableTimerExW",
+      "CreateWaitableTimerW", "DebugBreak", "DeleteCriticalSection", "DeleteFileW", "DeleteProcThreadAttributeList",
+      "DeviceIoControl", "DuplicateHandle", "EnterCriticalSection", "ExitProcess", "ExitThread",
+      "ExpandEnvironmentStringsW", "FileTimeToLocalFileTime", "FileTimeToSystemTime", "FillConsoleOutputAttribute",
+      "FillConsoleOutputCharacterW", "FindClose", "FindCloseChangeNotification", "FindFirstChangeNotificationW",
+      "FindFirstFileW", "FindNextChangeNotification", "FindNextFileW", "FindResourceW", "FlushConsoleInputBuffer",
+      "FlushFileBuffers", "FlushViewOfFile", "FormatMessageW", "FreeConsole", "FreeEnvironmentStringsW",
+      "FreeLibrary", "GenerateConsoleCtrlEvent", "GetACP", "GetActiveProcessorCount", "GetCommandLineA",
+      "GetCommandLineW", "GetCompressedFileSizeW", "GetComputerNameExW", "GetComputerNameW", "GetConsoleCP",
+      "GetConsoleCursorInfo", "GetConsoleMode", "GetConsoleOutputCP", "GetConsoleScreenBufferInfo",
+      "GetConsoleTitleW", "GetConsoleWindow", "GetCurrentDirectoryW", "GetCurrentProcess", "GetCurrentProcessId",
+      "GetCurrentProcessorNumber", "GetCurrentThread", "GetCurrentThreadId", "GetDateFormatW", "GetDiskFreeSpaceExW",
+      "GetDiskFreeSpaceW", "GetDriveTypeW", "GetEnvironmentStringsW", "GetEnvironmentVariableA",
+      "GetEnvironmentVariableW", "GetExitCodeProcess", "GetExitCodeThread", "GetFileAttributesA",
+      "GetFileAttributesExW", "GetFileAttributesW", "GetFileInformationByHandle", "GetFileInformationByHandleEx",
+      "GetFileSize", "GetFileSizeEx", "GetFileTime", "GetFileType", "GetFinalPathNameByHandleW", "GetFullPathNameW",
+      "GetHandleInformation", "GetLastError", "GetLocalTime", "GetLocaleInfoW", "GetLogicalDriveStringsW",
+      "GetLogicalDrives", "GetLogicalProcessorInformation", "GetLongPathNameW", "GetModuleFileNameA",
+      "GetModuleFileNameW", "GetModuleHandleA", "GetModuleHandleW", "GetNativeSystemInfo",
+      "GetNumberOfConsoleInputEvents", "GetOverlappedResult", "GetPriorityClass", "GetProcAddress",
+      "GetProcessAffinityMask", "GetProcessHeap", "GetProcessId", "GetProcessTimes", "GetQueuedCompletionStatus",
+      "GetShortPathNameW", "GetStartupInfoW", "GetStdHandle", "GetSystemDirectoryW", "GetSystemInfo",
+      "GetSystemPowerStatus", "GetSystemTime", "GetSystemTimeAsFileTime", "GetSystemTimePreciseAsFileTime",
+      "GetSystemTimes", "GetTempFileNameW", "GetTempPathW", "GetThreadContext", "GetThreadId", "GetThreadPriority",
+      "GetThreadTimes", "GetTickCount", "GetTickCount64", "GetTimeFormatW", "GetTimeZoneInformation",
+      "GetUserDefaultLCID", "GetUserDefaultLocaleName", "GetVersion", "GetVersionExW", "GetVolumeInformationW",
+      "GetWindowsDirectoryW", "GlobalAlloc", "GlobalFree", "GlobalLock", "GlobalMemoryStatusEx", "GlobalUnlock",
+      "HeapAlloc", "HeapCreate", "HeapDestroy", "HeapFree", "HeapReAlloc", "HeapSize", "InitializeCriticalSection",
+      "InitializeProcThreadAttributeList", "IsDebuggerPresent", "IsProcessorFeaturePresent", "IsWow64Process",
+      "LCMapStringEx", "LeaveCriticalSection", "LoadLibraryA", "LoadLibraryExW", "LoadLibraryW", "LoadResource",
+      "LocalAlloc", "LocalFileTimeToFileTime", "LocalFree", "LockFile", "LockFileEx", "LockResource", "MapViewOfFile",
+      "MapViewOfFileEx", "MoveFileExW", "MoveFileW", "MulDiv", "MultiByteToWideChar", "OpenEventW",
+      "OpenFileMappingW", "OpenMutexW", "OpenProcess", "OpenProcessToken", "OpenSemaphoreW", "OpenThread",
+      "OutputDebugStringA", "OutputDebugStringW", "PeekConsoleInputW", "PeekNamedPipe", "PostQueuedCompletionStatus",
+      "Process32FirstW", "Process32NextW", "ProcessIdToSessionId", "PulseEvent", "QueryDosDeviceW",
+      "QueryFullProcessImageNameW", "QueryPerformanceCounter", "QueryPerformanceFrequency", "ReadConsoleA",
+      "ReadConsoleInputW", "ReadConsoleW", "ReadFile", "ReadFileEx", "ReadProcessMemory",
+      "RegisterWaitForSingleObject", "ReleaseMutex", "ReleaseSemaphore", "RemoveDirectoryW", "ReplaceFileW",
+      "ResetEvent", "ResumeThread", "RtlCaptureStackBackTrace", "SearchPathW", "SetConsoleCP",
+      "SetConsoleCtrlHandler", "SetConsoleCursorInfo", "SetConsoleCursorPosition", "SetConsoleMode",
+      "SetConsoleOutputCP", "SetConsoleTextAttribute", "SetConsoleTitleW", "SetCurrentDirectoryW", "SetEndOfFile",
+      "SetEnvironmentVariableA", "SetEnvironmentVariableW", "SetErrorMode", "SetEvent", "SetFileAttributesW",
+      "SetFileCompletionNotificationModes", "SetFileInformationByHandle", "SetFilePointer", "SetFilePointerEx",
+      "SetFileTime", "SetHandleInformation", "SetInformationJobObject", "SetLastError", "SetPriorityClass",
+      "SetProcessAffinityMask", "SetProcessPriorityBoost", "SetStdHandle", "SetThreadAffinityMask",
+      "SetThreadExecutionState", "SetThreadPriority", "SetThreadPriorityBoost", "SetThreadStackGuarantee",
+      "SetUnhandledExceptionFilter", "SetWaitableTimer", "SignalObjectAndWait", "SizeofResource", "Sleep", "SleepEx",
+      "SuspendThread", "SwitchToThread", "SystemTimeToFileTime", "SystemTimeToTzSpecificLocalTime",
+      "TerminateJobObject", "TerminateProcess", "TerminateThread", "TlsAlloc", "TlsFree", "TlsGetValue",
+      "TlsSetValue", "TryEnterCriticalSection", "UnlockFile", "UnlockFileEx", "UnmapViewOfFile", "UnregisterWaitEx",
+      "UpdateProcThreadAttribute", "VerifyVersionInfoW", "VirtualAlloc", "VirtualFree", "VirtualLock",
+      "VirtualProtect", "VirtualQuery", "VirtualUnlock", "WaitForMultipleObjects", "WaitForMultipleObjectsEx",
+      "WaitForSingleObject", "WaitForSingleObjectEx", "WideCharToMultiByte", "WriteConsoleA", "WriteConsoleOutputW",
+      "WriteConsoleW", "WriteFile", "WriteFileEx", "WriteProcessMemory",
+    ])
   end
   if dll == 1
     # DLL ucrtbase.dll
-    names << "_CxxThrowException"
-    names << "__CxxFrameHandler3"
-    names << "_write"
-    names << "abs"
-    names << "calloc"
-    names << "exit"
-    names << "fflush"
-    names << "free"
-    names << "labs"
-    names << "malloc"
-    names << "memcmp"
-    names << "memcpy"
-    names << "memmove"
-    names << "memset"
-    names << "putchar"
-    names << "puts"
-    names << "realloc"
-    names << "strchr"
+    names.concat([
+      "_CxxThrowException", "__CxxFrameHandler3", "_access", "_aligned_free", "_aligned_malloc", "_chdir", "_close",
+      "_creat", "_dup", "_dup2", "_errno", "_exit", "_fileno", "_fstat64", "_get_osfhandle", "_getch", "_getcwd",
+      "_getpid", "_gmtime64", "_gmtime64_s", "_isatty", "_localtime64", "_localtime64_s", "_lseek", "_lseeki64",
+      "_mkdir", "_mkgmtime64", "_mktime64", "_open", "_open_osfhandle", "_read", "_rmdir", "_setmode", "_stat64",
+      "_strdup", "_stricmp", "_strnicmp", "_time64", "_tzset", "_unlink", "_wfopen", "_write", "abort", "abs", "acos",
+      "acosf", "acosh", "acoshf", "asctime", "asin", "asinf", "asinh", "asinhf", "atan", "atan2", "atan2f", "atanf",
+      "atanh", "atanhf", "atof", "atoi", "atol", "atoll", "bsearch", "btowc", "calloc", "cbrt", "cbrtf", "ceil",
+      "ceilf", "clearerr", "clock", "copysign", "copysignf", "cos", "cosf", "cosh", "coshf", "div", "erf", "erfc",
+      "erfcf", "erff", "exit", "exp", "exp2", "exp2f", "expf", "expm1", "expm1f", "fabs", "fclose", "fdim", "fdimf",
+      "feof", "ferror", "fflush", "fgetc", "fgetpos", "fgets", "fgetwc", "fgetws", "floor", "floorf", "fma", "fmaf",
+      "fmax", "fmaxf", "fmin", "fminf", "fmod", "fmodf", "fopen", "fputc", "fputs", "fputwc", "fputws", "fread",
+      "free", "freopen", "frexp", "fseek", "fsetpos", "ftell", "fwrite", "getc", "getchar", "getenv", "gets_s",
+      "hypot", "ilogb", "ilogbf", "isalnum", "isalpha", "isblank", "iscntrl", "isdigit", "isgraph", "islower",
+      "isprint", "ispunct", "isspace", "isupper", "iswalnum", "iswalpha", "iswascii", "iswblank", "iswcntrl",
+      "iswdigit", "iswgraph", "iswlower", "iswprint", "iswpunct", "iswspace", "iswupper", "iswxdigit", "isxdigit",
+      "labs", "ldexp", "ldiv", "lgamma", "lgammaf", "llabs", "lldiv", "llrint", "llrintf", "llround", "llroundf",
+      "localeconv", "log", "log10", "log10f", "log1p", "log1pf", "log2", "log2f", "logb", "logbf", "logf", "lrint",
+      "lrintf", "lround", "lroundf", "malloc", "mblen", "mbrlen", "mbrtowc", "mbsrtowcs", "mbstowcs", "mbtowc",
+      "memchr", "memcmp", "memcpy", "memmove", "memset", "modf", "modff", "nan", "nanf", "nearbyint", "nearbyintf",
+      "nextafter", "nextafterf", "nexttoward", "perror", "pow", "powf", "putc", "putchar", "puts", "putwc",
+      "putwchar", "qsort", "quick_exit", "raise", "rand", "realloc", "remainder", "remainderf", "remove", "remquo",
+      "remquof", "rename", "rewind", "rint", "rintf", "round", "roundf", "scalbln", "scalblnf", "scalbn", "scalbnf",
+      "setbuf", "setlocale", "setvbuf", "signal", "sin", "sinf", "sinh", "sinhf", "sqrt", "sqrtf", "srand", "strcat",
+      "strchr", "strcmp", "strcoll", "strcpy", "strcspn", "strerror", "strftime", "strlen", "strncat", "strncmp",
+      "strncpy", "strnlen", "strpbrk", "strrchr", "strspn", "strstr", "strtod", "strtof", "strtok", "strtol",
+      "strtold", "strtoll", "strtoul", "strtoull", "strxfrm", "system", "tan", "tanf", "tanh", "tanhf", "tgamma",
+      "tgammaf", "tmpfile", "tmpnam", "tolower", "toupper", "towlower", "towupper", "trunc", "truncf", "ungetc",
+      "ungetwc", "wcrtomb", "wcscat", "wcschr", "wcscmp", "wcscoll", "wcscpy", "wcscspn", "wcsftime", "wcslen",
+      "wcsncat", "wcsncmp", "wcsncpy", "wcsnlen", "wcspbrk", "wcsrchr", "wcsrtombs", "wcsspn", "wcsstr", "wcstod",
+      "wcstof", "wcstok", "wcstol", "wcstoll", "wcstombs", "wcstoul", "wcstoull", "wcsxfrm", "wctob", "wctomb",
+      "wctrans", "wctype",
+    ])
   end
   if dll == 2
     # DLL advapi32.dll

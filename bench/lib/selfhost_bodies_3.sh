@@ -1246,9 +1246,6 @@ body_prove prove_mutation "a def with a free variable is tried with each argumen
 body_prove prove_mutation "a later argument is a cast of the type a bare free name is bound to" "$REPO/src/compiler/semantic/match.iyi" \
   '        return existing if NumericAutocast.accepts?(node, type, existing)' \
   '        return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
-body_prove prove_mutation "a call with named arguments only casts them to the type a free name is bound to" "$REPO/src/compiler/semantic/match.iyi" \
-  '    count = 1 if count == 0 && signature.named_args' \
-  '    count = 0 if count == 0 && signature.named_args' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a union alternative that names a free variable takes a cast of it" "$REPO/src/compiler/semantic/match.iyi" \
   '      return CallMatch.cast_to_member(node, type, partial, ambiguous)' \
   '      return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1

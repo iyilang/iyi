@@ -5183,6 +5183,9 @@ pub class SemanticProgram < NonGenericModuleType
   # read from, which tells the runtime's defs from a program's (lower/preempt.iyi `runtime_def?`). Nil with no prelude.
   property iyi_prelude_dir : String? = nil
 
+  # The program's own modules marked `@[Unsafe]`, as `define_unsafe_modules` was told them.
+  getter unsafe_modules : String = ""
+
   # Hosted Program#iyi_calls_c? (program.cr): whether code outside the prelude calls a C function, set where such a
   # call is typed (MainVisitor#note_c_call).
   property iyi_calls_c : Bool = false
@@ -5779,6 +5782,7 @@ pub class SemanticProgram < NonGenericModuleType
   # lists the program's own modules marked `@[Unsafe]`, which the runtime's memory-fault message names (SPEC.md
   # III.13). The driver hands the list in once it has read the program's files.
   def define_unsafe_modules(listed : String) : Nil
+    @unsafe_modules = listed
     owner = @types["Crystal"].as(NonGenericModuleType)
     owner.add_type("IYI_UNSAFE_MODULES", Const.new(self, owner, "IYI_UNSAFE_MODULES", StringLiteral.new(listed)))
   end
@@ -9550,14 +9554,7 @@ pub class TopLevelVisitor < Visitor
     if created_new_type && (inherited_from = superclass)
       inherited_nodes = run_inherited_hooks(inherited_from, node, type)
     end
-    # A body that is one inline `{% if %}`, `{% for %}` or `{% begin %}` site is visited, and kept for the
-    # instance-variable pass, in an Expressions that visit(Expressions) rewrites with the site's expansion, as a body
-    # of several statements is: the wrapper visit(MacroIf) makes would lose it, and that pass would read the
-    # unexpanded site. The node's own body stays the site, as the later passes and the typed dump have it.
-    body = node.body
-    if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
-      body = Expressions.new([body] of ASTNode)
-    end
+    body = visited_type_body(node.body)
     entry = TypeBody.new(type, body, @program.current_imports)
     @program.type_bodies << entry
     @derive_owners << node
@@ -9570,6 +9567,16 @@ pub class TopLevelVisitor < Visitor
     attach_hook_nodes(node, body, entry, inherited_nodes, hook_nodes.take_from(mark))
     @current_type = old_type
     false
+  end
+
+  # The body of a class or module as it is visited and kept for the instance-variable pass. A body that is one inline
+  # `{% if %}`, `{% for %}` or `{% begin %}` site goes into an Expressions that visit(Expressions) rewrites with the
+  # site's expansion, as a body of several statements is: the wrapper visit(MacroIf) makes would lose it, and that
+  # pass would read the unexpanded site. The node's own body stays the site, as the later passes and the typed dump
+  # have it.
+  def visited_type_body(body : ASTNode) : ASTNode
+    return body unless body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
+    Expressions.new([body] of ASTNode)
   end
 
   # The annotation type a written annotation names, nil when the path names none the declarations know.
@@ -9836,14 +9843,7 @@ pub class TopLevelVisitor < Visitor
     @program.declared_scopes[node.name] = type
     old_type = @current_type
     @current_type = type
-    # A body that is one inline `{% if %}`, `{% for %}` or `{% begin %}` site is visited, and kept for the
-    # instance-variable pass, in an Expressions that visit(Expressions) rewrites with the site's expansion, as a body
-    # of several statements is: the wrapper visit(MacroIf) makes would lose it, and that pass would read the
-    # unexpanded site. The node's own body stays the site, as the later passes and the typed dump have it.
-    body = node.body
-    if body.is_a?(MacroIf) || body.is_a?(MacroFor) || body.is_a?(MacroExpression)
-      body = Expressions.new([body] of ASTNode)
-    end
+    body = visited_type_body(node.body)
     entry = TypeBody.new(type, body, @program.current_imports)
     @program.type_bodies << entry
     mark = hook_nodes.size

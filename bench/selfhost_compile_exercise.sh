@@ -10,15 +10,16 @@
 # Compares execution exit codes and stdout, the executables' dependency floor and the refusals against the shipped
 # compiler across the compile fixtures.
 #
-# Its 199 mutation proofs are two gates': this one makes the first half and bench/selfhost_compile_2_exercise.sh the
-# second (bench/lib/mutation.sh deals each proof to a part by its label); both compile and compare every fixture. As one gate
-# it did not fit a CI job: run 51317740171's Windows shard 7 ended it after 11,657 s with 172 proofs made. MUTATION_PART=1/1
-# makes them all.
+# Its mutation proofs are three gates': this one makes the first third, bench/selfhost_compile_2_exercise.sh and
+# bench/selfhost_compile_3_exercise.sh the others (bench/lib/mutation.sh deals each proof to a part by its label); each compiles
+# and compares every fixture. As one gate it did not fit a CI job: run 51317740171's Windows shard 7 ended it after 11,657 s
+# with 172 proofs made. As two, with 600 proofs, a half took 9,864 s on Windows (run 51702480524). MUTATION_PART=1/1 makes them
+# all.
 #
 #   bash bench/selfhost_compile_exercise.sh
 #
 set -u
-export MUTATION_PART="${MUTATION_PART:-1/2}"
+export MUTATION_PART="${MUTATION_PART:-1/3}"
 status=0
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 . "$REPO/bench/lib/host.sh" || exit 1
@@ -2213,7 +2214,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped hooked_macro_bodies "$REPO/bench/fixtures/compile_hooked_macro_bodies" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_hooked_macro_bodies.txt")" = "$(printf 'Made\na\nb\n3\n[]\n5\n1\n2')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_hooked_macro_bodies.txt")" = "$(printf 'Made\na\nb\n3\n[]\n5\n1\n2\n3\n4\ny')" ] \
    && hooked_macro_bodies_port; then
   echo "  compile_hooked_macro_bodies: identical stdout ($(tr -d '\r' < "$WORK/out_cr_hooked_macro_bodies.txt" | tr '\n' ' '))"
 else
@@ -2721,7 +2722,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped guess_imports "$REPO/bench/fixtures/compile_guess_imports" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1\nPieces::Part\n2.5 Pointer(UInt8)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_guess_imports.txt")" = "$(printf 'Pieces::Part\n1\nPieces::Part\n0 Pointer(UInt8)')" ] \
    && guess_imports_port; then
   echo "  compile_guess_imports: identical stdout ($(tr -d '\r' < "$WORK/out_cr_guess_imports.txt" | tr '\n' ' '))"
 else
@@ -6255,6 +6256,11 @@ mutate_compiler_source "a macro called in a generic type knows no parameters" \
   'inside_type: call_in_type, bindings: bindings)' \
   'inside_type: call_in_type)' \
   -- check_port_fn macro_parameters_port
+mutate_compiler_source "the body of a class or module that is one inline macro site loses its expansion" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    Expressions.new([body] of ASTNode)' \
+  '    body' \
+  -- check_port_fn hooked_macro_bodies_port
 mutate_compiler_source "a body that is one macro site loses what a hook writes" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    entry.body = lone_site ? Expressions.new(before + body.as(Expressions).expressions + after) : wrapped' \
@@ -7501,7 +7507,8 @@ mutate_compiler_source "a written proc reads no free variable" \
   '      return ArgRestriction.lookup_proc_bound(ts, scope, node, owner, self_type, bound)' \
   '      return ArgRestriction.lookup_bound(ts, scope, node, owner, self_type)' \
   -- check_port_fn typing_port arrow_restrictions
-mutate_compiler_source "a prelude function a lib took the place of is still iyi's" \
+# Only an ELF link reads that list (native/driver.iyi undefined-iyi-fun): a PE or Mach-O one finds memcpy in the system's library.
+[ "$HOST_OS" != linux ] || mutate_compiler_source "a prelude function a lib took the place of is still iyi's" \
   "$REPO/src/compiler/compiler.iyi" \
   '        @typed_iyi_funs << global.real_name unless node.body.nil? || global.dead' \
   '        @typed_iyi_funs << global.real_name unless node.body.nil?' \

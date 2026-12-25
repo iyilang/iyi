@@ -1,8 +1,9 @@
-@[Unsafe("the declaration of strtod")]
+@[Unsafe("the declaration of memcmp")]
 module numbers
 
 pub class Numbers
   lib LibNumber
-    fun strtod(text : UInt8*, rest : UInt8**) : Float64
+    # Only its parameters' types are of interest; it is a name every host's own linker knows.
+    fun memcmp(text : UInt8*, rest : UInt8**, count : UInt64) : Int32
   end
 end

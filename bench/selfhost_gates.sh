@@ -379,8 +379,8 @@ open(sys.argv[1], "a").write("%s %d\n" % (sys.argv[2], peak))
 sys.exit(rc)' "$STATE/peaks" "$name" "$@"
 }
 
-# gate_limit <name>: the seconds a gate may take. SELFHOST_GATE_LIMIT says it when it is set (see below). Otherwise twice
-# the gate's weight (bench/selfhost_gates.weights: the largest share of any host's limit, in Linux seconds, so a gate takes
+# gate_limit <name>: the seconds a gate may take. SELFHOST_GATE_LIMIT says it when it is set (see below). Otherwise three
+# times the gate's weight (bench/selfhost_gates.weights: the largest share of any host's limit, in Linux seconds, so a gate takes
 # less than its weight on every host), at least 3600, and no more than what is left of the job when SELFHOST_JOB_SECONDS
 # (the seconds the job has when this runner starts) is set, less five minutes to kill the gate and print its log: a job that
 # ends at its own limit loses every log, so a gate must end, by its own limit or this one, before the job does.
@@ -397,7 +397,7 @@ gate_limit() {
       return ;;
   esac
   weight="$(awk -v n="$1" '$1 == n && $2 ~ /^[0-9]+$/ { print $2; exit }' "$WEIGHTS")"
-  limit=$((2 * ${weight:-$DEFAULT_WEIGHT}))
+  limit=$((3 * ${weight:-$DEFAULT_WEIGHT}))
   [ "$limit" -ge 3600 ] || limit=3600
   if [ -n "${SELFHOST_JOB_SECONDS:-}" ]; then
     left=$((SELFHOST_JOB_SECONDS - (SECONDS - RUNNER_STARTED) - 300))

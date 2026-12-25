@@ -105,7 +105,7 @@ on:
       # Seconds a self-host gate may take (bench/selfhost_gates.sh): a number for every gate, or `gate=seconds,gate=seconds`
       # for those gates; empty: each gate's own limit.
       gate_limit:
-        description: "Seconds a self-host gate may take: N, or gate=N,gate=N; empty: twice its weight, no more than the job has left"
+        description: "Seconds a self-host gate may take: N, or gate=N,gate=N; empty: three times its weight, no more than the job has left"
         type: string
         default: ""
   schedule:
@@ -3721,7 +3721,8 @@ jobs:
       - name: The tarball runs on macOS 14.4
         run: |
           minos() { otool -l "$1" | awk '$1 == "minos" { print $2; exit }'; }
-          for bin in iyi iyi-daemon iyi-fetch; do
+          for bin in iyi iyi-hosted iyi-daemon iyi-fetch; do
+            [ "$bin" = iyi ] || [ "$bin" = iyi-fetch ] || [ -e "$RUNNER_TEMP/unpacked/bin/$bin" ] || continue
             got=$(minos "$RUNNER_TEMP/unpacked/bin/$bin")
             [ "$got" = "$MACOSX_DEPLOYMENT_TARGET" ] || { echo "bin/$bin says minos '$got', not $MACOSX_DEPLOYMENT_TARGET"; exit 1; }
             echo "bin/$bin runs on macOS $got and later"
@@ -3757,6 +3758,8 @@ jobs:
       # port supplied it.
       - name: The daemon, out of the tarball
         run: |
+          # An archive made with native=1 has none, which bench/tarball_native.sh asks.
+          if [ -e "$RUNNER_TEMP/unpacked"/bin/iyi-hosted ]; then echo "no daemon in this archive"; exit 0; fi
           cd "$RUNNER_TEMP/unpacked"
           env -u CRYSTAL_PATH ./bin/iyi daemon start --socket "$RUNNER_TEMP/iyi.sock" &
           for _ in $(seq 1 120); do [ -S "$RUNNER_TEMP/iyi.sock" ] && break; sleep 1; done
@@ -5981,6 +5984,8 @@ jobs:
       # was about those two being different directories (SPEC.md IV.1d).
       - name: The daemon, out of the tarball
         run: |
+          # An archive made with native=1 has none, which bench/tarball_native.sh asks.
+          if [ -e /tmp/unpacked/bin/iyi-hosted ]; then echo "no daemon in this archive"; exit 0; fi
           cd /tmp/unpacked
           env -u CRYSTAL_PATH ./bin/iyi daemon start --socket /tmp/iyi.sock &
           for _ in $(seq 1 120); do [ -S /tmp/iyi.sock ] && break; sleep 1; done
@@ -6527,8 +6532,10 @@ jobs:
     # nine gates left (job 152448546150 of run 49474354729). Seven gates took
     # 107 minutes, the pipeline gate 4,803 s where
     # bench/selfhost_gates.weights had 2,427 for a median runner. The limit is
-    # 180; the comment above the Linux job has the measurements.
-    timeout-minutes: 180
+    # 240, as on Windows: these jobs run one gate at a time while the shards
+    # are dealt for two, and by the seconds of run 51672095643 the longest
+    # shard needs 150 minutes on the Mac; it was 180.
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:

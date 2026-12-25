@@ -9553,8 +9553,6 @@ pub class MainVisitor < TypeNodeHost
         match_owner = owner
         match_owner = level if level.is_a?(GenericTraitInstanceType) || level.is_a?(GenericModuleInstanceType)
         if owner.is_a?(MetaclassType)
-          instance = owner.as(MetaclassType).instance_type
-          match_owner = instance if instance.is_a?(GenericInstanceType)
           # A class method of a generic module the class extends reads the module's own parameters.
           extended = defining.is_a?(GenericModuleType) ? ArgRestriction.extended_instance(owner, defining) : nil
           match_owner = extended if extended
@@ -15857,17 +15855,12 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     defining = @program.def_owner(previous) || @program
-    match_owner = scope
-    if scope.is_a?(MetaclassType)
-      instance = scope.as(MetaclassType).instance_type
-      match_owner = instance if instance.is_a?(GenericInstanceType)
-    end
     old_imports = @program.current_imports
     old_defs = @program.current_import_defs
     old_type = @current_type
     @current_type = defining
     enter_file_scope(previous)
-    attempt = CallMatch.attempt(type_node_system(@program), signature, previous, match_owner, defining)
+    attempt = CallMatch.attempt(type_node_system(@program), signature, previous, scope, defining)
     @current_type = old_type
     @program.current_imports = old_imports
     @program.current_import_defs = old_defs

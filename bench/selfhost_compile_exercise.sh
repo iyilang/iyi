@@ -1085,8 +1085,11 @@ late_closure_reads_port() {
   cp "$REPO/bench/fixtures/compile_late_closure_reads/main.expected" "$WORK/out_cr_late_closure_reads.txt"
   printf '%s\n' "undefined method 'size' for Nil (compile-time type is (String | Nil))" > "$WORK/msg_cr_late_closure_refused.txt"
   prelude_port late_closure_reads "$REPO/bench/fixtures/compile_late_closure_reads" main.iyi \
-    && refusal_port late_closure_refused "$REPO/bench/fixtures/compile_late_closure_reads" refused.iyi prelude \
-    && grep -q '^line can be nil here: the closure reads it when it runs' "$WORK/iyi_late_closure_refused.log"
+    && refusal_port late_closure_refused "$REPO/bench/fixtures/compile_late_closure_reads" refused.iyi prelude || return 1
+  (cd "$REPO/bench/fixtures/compile_late_closure_reads" && "$COMPILE" refused.iyi -o "$WORK_NATIVE/iyi_late_closure_hint$EXE" --target "$PORT_TARGET" --prelude --hosted-errors --no-color) > "$WORK/iyi_late_closure_hint.log" 2>&1 || true
+  grep -q '^line can be nil here: the closure reads it when it runs' "$WORK/iyi_late_closure_hint.log" && return 0
+  printf '%s\n' "the refusal does not say why line can be nil: $(cat "$WORK/iyi_late_closure_hint.log")" > "$WORK/why"
+  return 1
 }
 # A block or proc literal written in a loop is in no loop of its own.
 loop_captures_port() {

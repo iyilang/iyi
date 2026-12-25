@@ -1,0 +1,209 @@
+; iyi-ir 1
+source_filename = "pack-lanes"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external void @add_scaled(ptr %x, ptr %y, double %a, i32 %n) {
+entry:
+  %0 = sext i32 %n to i64
+  %1 = icmp sge i64 %0, 4
+  br i1 %1, label %pack.room, label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ], [ 0, label %pack.room ], [ %26, label %pack.done ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds double, ptr %x, i64 %w
+  %q = getelementptr inbounds double, ptr %y, i64 %w
+  %u = load double, ptr %p, align 8
+  %v = load double, ptr %q, align 8
+  %m = fmul double %a, %v
+  %s = fadd double %u, %m
+  store double %s, ptr %p, align 8
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+pack.room:
+  %2 = getelementptr double, ptr %y, i64 0
+  %3 = ptrtoint ptr %2 to i64
+  %4 = getelementptr double, ptr %x, i64 0
+  %5 = ptrtoint ptr %4 to i64
+  %6 = sub i64 %5, %3
+  %7 = sub i64 %6, 1
+  %8 = icmp uge i64 %7, 15
+  br i1 %8, label %pack.enter, label %head
+pack.turn:
+  %9 = getelementptr double, ptr %x, i64 %24
+  %10 = load <2 x double>, ptr %9, align 8
+  %11 = getelementptr double, ptr %y, i64 %24
+  %12 = load <2 x double>, ptr %11, align 8
+  %13 = fmul <2 x double> %27, %12
+  %14 = fadd <2 x double> %10, %13
+  %15 = getelementptr double, ptr %x, i64 %24
+  store <2 x double> %14, ptr %15, align 8
+  %16 = getelementptr [1 x double], ptr %x, i64 %24, i64 2
+  %17 = load <2 x double>, ptr %16, align 8
+  %18 = getelementptr [1 x double], ptr %y, i64 %24, i64 2
+  %19 = load <2 x double>, ptr %18, align 8
+  %20 = fmul <2 x double> %27, %19
+  %21 = fadd <2 x double> %17, %20
+  %22 = getelementptr [1 x double], ptr %x, i64 %24, i64 2
+  store <2 x double> %21, ptr %22, align 8
+  %23 = add nsw i64 %24, 4
+  br label %pack.head
+pack.head:
+  %24 = phi i64 [ 0, label %pack.enter ], [ %23, label %pack.turn ]
+  %25 = icmp sle i64 %24, %28
+  br i1 %25, label %pack.turn, label %pack.done
+pack.done:
+  %26 = trunc i64 %24 to i32
+  br label %head
+pack.enter:
+  %27 = splat double %a to <2 x double>
+  %28 = sub nsw i64 %0, 4
+  br label %pack.head
+}
+
+define external void @move_down(ptr %x, i64 %n) {
+entry:
+  %0 = icmp sge i64 %n, 8
+  br i1 %0, label %pack.room, label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %j, label %body ], [ %9, label %pack.done ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %k = add nsw i64 %i, 1
+  %p = getelementptr inbounds i32, ptr %x, i64 %k
+  %q = getelementptr inbounds i32, ptr %x, i64 %i
+  %v = load i32, ptr %p, align 4
+  store i32 %v, ptr %q, align 4
+  %j = add nsw i64 %i, 1
+  br label %head
+done:
+  ret void
+pack.room:
+  %1 = sub nsw i64 %n, 8
+  br label %pack.head
+pack.turn:
+  %2 = getelementptr [1 x i32], ptr %x, i64 %9, i64 1
+  %3 = load <4 x i32>, ptr %2, align 4
+  %4 = getelementptr i32, ptr %x, i64 %9
+  store <4 x i32> %3, ptr %4, align 4
+  %5 = getelementptr [1 x i32], ptr %x, i64 %9, i64 5
+  %6 = load <4 x i32>, ptr %5, align 4
+  %7 = getelementptr [1 x i32], ptr %x, i64 %9, i64 4
+  store <4 x i32> %6, ptr %7, align 4
+  %8 = add nsw i64 %9, 8
+  br label %pack.head
+pack.head:
+  %9 = phi i64 [ 0, label %pack.room ], [ %8, label %pack.turn ]
+  %10 = icmp sle i64 %9, %1
+  br i1 %10, label %pack.turn, label %pack.done
+pack.done:
+  br label %head
+}
+
+define external i64 @sum(ptr %x, i64 %from, i64 %mask, i32 %n) {
+entry:
+  %0 = sext i32 %n to i64
+  %1 = icmp sge i64 %0, 4
+  br i1 %1, label %pack.room, label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ], [ %20, label %pack.done ]
+  %s = phi i64 [ %from, label %entry ], [ %t, label %body ], [ %22, label %pack.done ]
+  %a = phi i64 [ %mask, label %entry ], [ %b, label %body ], [ %24, label %pack.done ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %x, i64 %w
+  %v = load i32, ptr %p, align 4
+  %wide = sext i32 %v to i64
+  %t = sub i64 %s, %wide
+  %b = and i64 %wide, %a
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  %both = xor i64 %s, %a
+  ret i64 %both
+pack.room:
+  %2 = sub nsw i64 %0, 4
+  %3 = splat i64 0 to <2 x i64>
+  %4 = splat i64 -1 to <2 x i64>
+  br label %pack.head
+pack.turn:
+  %5 = getelementptr i32, ptr %x, i64 %16
+  %6 = load <2 x i32>, ptr %5, align 4
+  %7 = sext <2 x i32> %6 to <2 x i64>
+  %8 = sub <2 x i64> %17, %7
+  %9 = and <2 x i64> %7, %18
+  %10 = getelementptr [1 x i32], ptr %x, i64 %16, i64 2
+  %11 = load <2 x i32>, ptr %10, align 4
+  %12 = sext <2 x i32> %11 to <2 x i64>
+  %13 = sub <2 x i64> %8, %12
+  %14 = and <2 x i64> %12, %9
+  %15 = add nsw i64 %16, 4
+  br label %pack.head
+pack.head:
+  %16 = phi i64 [ 0, label %pack.room ], [ %15, label %pack.turn ]
+  %17 = phi <2 x i64> [ %3, label %pack.room ], [ %13, label %pack.turn ]
+  %18 = phi <2 x i64> [ %4, label %pack.room ], [ %14, label %pack.turn ]
+  %19 = icmp sle i64 %16, %2
+  br i1 %19, label %pack.turn, label %pack.done
+pack.done:
+  %20 = trunc i64 %16 to i32
+  %21 = fold add <2 x i64> %17
+  %22 = add i64 %from, %21
+  %23 = fold and <2 x i64> %18
+  %24 = and i64 %mask, %23
+  br label %head
+}
+
+define external void @bytes(ptr %x, i16 %k, i32 %n) {
+entry:
+  %0 = sext i32 %n to i64
+  %1 = icmp sge i64 %0, 8
+  br i1 %1, label %pack.room, label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ], [ %15, label %pack.done ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i16, ptr %x, i64 %w
+  %v = load i16, ptr %p, align 2
+  %m = mul i16 %v, %k
+  %h = lshr i16 %m, 3
+  %r = xor i16 %h, 21
+  store i16 %r, ptr %p, align 2
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+pack.room:
+  %2 = splat i16 %k to <8 x i16>
+  %3 = splat i16 21 to <8 x i16>
+  %4 = sub nsw i64 %0, 8
+  %5 = splat i16 3 to <8 x i16>
+  br label %pack.head
+pack.turn:
+  %6 = getelementptr i16, ptr %x, i64 %13
+  %7 = load <8 x i16>, ptr %6, align 2
+  %8 = mul <8 x i16> %7, %2
+  %9 = lshr <8 x i16> %8, %5
+  %10 = xor <8 x i16> %9, %3
+  %11 = getelementptr i16, ptr %x, i64 %13
+  store <8 x i16> %10, ptr %11, align 2
+  %12 = add nsw i64 %13, 8
+  br label %pack.head
+pack.head:
+  %13 = phi i64 [ 0, label %pack.room ], [ %12, label %pack.turn ]
+  %14 = icmp sle i64 %13, %4
+  br i1 %14, label %pack.turn, label %pack.done
+pack.done:
+  %15 = trunc i64 %13 to i32
+  br label %head
+}
+

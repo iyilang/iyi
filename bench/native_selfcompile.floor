@@ -97,6 +97,7 @@ src/compiler/ir/opt/inline.iyi verify
 src/compiler/ir/opt/layout.iyi verify
 src/compiler/ir/opt/licm.iyi verify
 src/compiler/ir/opt/mem2reg.iyi verify
+src/compiler/ir/opt/pack.iyi verify
 src/compiler/ir/opt/pipeline.iyi verify
 src/compiler/ir/opt/prove.iyi verify
 src/compiler/ir/opt/simplify.iyi verify

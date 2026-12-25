@@ -718,7 +718,7 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
 echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
-for pass in bounds; do
+for pass in bounds pack; do
   for file in "$FIXTURES/$pass/"*.ir; do
     case "$file" in *.out.ir) continue ;; esac
     name=$(basename "$file" .ir)
@@ -786,7 +786,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -3129,6 +3129,31 @@ prove_mutation 'LB6: a block that several cases of a switch leave for takes a va
   '        join(target, from, into) # bounds-joins-once' \
   -- mutation_check LB6 bounds walk || fail 'LB6 was not caught'
 mutation_result LB6
+prove_mutation 'PK1: a test without signs is taken for one with them' src/compiler/ir/opt/pack.iyi \
+  '    return false unless asked == IntPredicate::SLT.value.to_i64 || asked == IntPredicate::SLE.value.to_i64 || asked == IntPredicate::NE.value.to_i64 # pack-test' \
+  '    return false unless asked == IntPredicate::SLT.value.to_i64 || asked == IntPredicate::SLE.value.to_i64 || asked == IntPredicate::NE.value.to_i64 || asked == IntPredicate::ULT.value.to_i64 # pack-test' \
+  -- mutation_check PK1 pack lanes_keep || fail 'PK1 was not caught'
+mutation_result PK1
+prove_mutation 'PK2: an element is read before the turn ahead of it has written it' src/compiler/ir/opt/pack.iyi \
+  '          return nil if apart > 0_i64 && apart < lanes.to_i64 # pack-meets' \
+  '          return nil if false # pack-meets' \
+  -- mutation_check PK2 pack lanes_keep || fail 'PK2 was not caught'
+mutation_result PK2
+prove_mutation 'PK3: two buffers are taken to lie apart when they do not' src/compiler/ir/opt/pack.iyi \
+  '      one = put(room, Op::ICmp, i1, [ahead, number((@lanes * pair[0].size - 1).to_i64)] of Value, IntPredicate::UGE.value.to_i64) # pack-apart' \
+  '      one = put(room, Op::ICmp, i1, [ahead, number((@lanes - 1).to_i64)] of Value, IntPredicate::UGE.value.to_i64) # pack-apart' \
+  -- mutation_check PK3 pack lanes || fail 'PK3 was not caught'
+mutation_result PK3
+prove_mutation 'PK4: the lanes that gather an and begin at nothing' src/compiler/ir/opt/pack.iyi \
+  '      nothing = @builder.const_int(phi.type, gathered(phi) == Op::And.value.to_i64 ? -1_i64 : 0_i64) # pack-nothing-yet' \
+  '      nothing = @builder.const_int(phi.type, gathered(phi) == Op::And.value.to_i64 ? 0_i64 : 0_i64) # pack-nothing-yet' \
+  -- mutation_check PK4 pack lanes || fail 'PK4 was not caught'
+mutation_result PK4
+prove_mutation 'PK5: a vector of two bytes is made' src/compiler/ir/opt/pack.iyi \
+  '    lanes * narrowest >= 32 ? lanes : 0 # pack-fills' \
+  '    lanes # pack-fills' \
+  -- mutation_check PK5 pack lanes_keep || fail 'PK5 was not caught'
+mutation_result PK5
 # The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
 # and the programs print other bytes.
 optimized_mutation_check() {

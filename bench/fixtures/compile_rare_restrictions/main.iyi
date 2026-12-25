@@ -150,6 +150,149 @@ def json(x)
   "no json #{shown(x)}"
 end
 
+def json_list(x : Array(T?)) forall T
+  "json list #{T} #{shown(x)}"
+end
+
+def json_list(x)
+  "no json list #{shown(x)}"
+end
+
+def kind(x : Int32 -> T) forall T
+  "proc #{T}"
+end
+
+def kind(x : Class)
+  "class #{shown(x)}"
+end
+
+# A constant and the number it is are one restriction: the def written last takes the place of the one before.
+THREE = 3
+
+class Ring(T, N)
+end
+
+def ring(x : Ring(T, THREE)) forall T
+  "constant"
+end
+
+def ring(x : Ring(T, 3)) forall T
+  "number"
+end
+
+def ring_last(x : Ring(T, 3)) forall T
+  "number"
+end
+
+def ring_last(x : Ring(T, THREE)) forall T
+  "constant"
+end
+
+# A type written with a constant is the one written with its number, for a variable, a result, a class above and an alias. As
+# a restriction a constant that is not written as a number (`SUM`) takes nothing, which the shipped compiler does.
+SUM = 1 + 2
+
+alias ThreeRing = Ring(Int32, THREE)
+alias SumRing = Ring(Int32, SUM)
+
+class Finger < Ring(Int32, THREE)
+end
+
+class Drawer
+  @kept : Ring(Int32, THREE)
+
+  def initialize(@kept : Ring(Int32, 3))
+  end
+
+  def kept : Ring(Int32, SUM)
+    @kept
+  end
+end
+
+module Sized(T, N)
+  def sized
+    N
+  end
+end
+
+class Shelf
+  include Sized(Int32, THREE)
+end
+
+class Rack
+  include Sized(Int32, 3)
+end
+
+def sized_by(x : Sized(Int32, 3))
+  "three"
+end
+
+# A generic of its own number restricts and builds a StaticArray by it.
+struct Vector(T, N)
+  def initialize(@held : StaticArray(T, N))
+  end
+
+  def self.zero
+    Vector(T, N).new(StaticArray(T, N).new)
+  end
+
+  def fits(x : StaticArray(U, N)) forall U
+    "fits #{U}"
+  end
+
+  def fits(x)
+    "too long"
+  end
+end
+
+def nameless(x : Ring(T, Missing)) forall T
+  "missing"
+end
+
+def nameless(x)
+  "no ring"
+end
+
+def through(x : Ring(Int32, THREE), f : Ring(Int32, THREE) -> Ring(Int32, 3)) : Ring(Int32, THREE)
+  f.call(x)
+end
+
+def yielded(& : Ring(Int32, THREE) -> Ring(Int32, THREE))
+  yield Ring(Int32, 3).new
+end
+
+def aliased_ring(x : ThreeRing)
+  "alias"
+end
+
+def aliased_ring(x)
+  "no alias"
+end
+
+def summed_alias(x : SumRing)
+  "alias"
+end
+
+def summed_alias(x)
+  "no alias"
+end
+
+def summed(x : Ring(T, SUM)) forall T
+  "sum"
+end
+
+def summed(x : Array(Ring(Int32, SUM)))
+  "sums"
+end
+
+def summed(x : StaticArray(Int32, SUM))
+  "bytes"
+end
+
+def summed(x)
+  "no sum"
+end
+
 def tree(x : Tree)
   "tree #{shown(x)}"
 end
@@ -188,6 +331,17 @@ puts unbound(nil), unbound([1]), unbound(1)
 puts aliased([1]), aliased({1 => 'c'}), aliased({a: 1}), aliased(1)
 puts json(1), json([1]), json([[1]]), json(["a"])
 [[1], ["a"]].each { |x| puts json(x) }
+puts json_list([1] of Json), json_list([1, nil])
+puts kind(typeof([1, "s"][0])), kind(->(x : Int32) { x })
+puts ring(Ring(Int32, 3).new), ring_last(Ring(Int32, 3).new)
+three = Ring(Int32, 3).new
+puts shown(Drawer.new(three).kept), aliased_ring(three), summed_alias(three), aliased_ring(Finger.new)
+written_three : Ring(Int32, THREE) = three
+puts shown(through(written_three, ->(x : Ring(Int32, 3)) { x })), shown(yielded { |x| x }), three.is_a?(Ring(Int32, THREE))
+puts Shelf.new.sized, sized_by(Shelf.new), sized_by(Rack.new), shown([] of Sized(Int32, THREE))
+puts shown(Vector(Int32, 4).zero), Vector(Int32, 4).zero.fits(StaticArray(Char, 4).new), Vector(Int32, 4).zero.fits(StaticArray(Char, 5).new)
+puts nameless(three)
+puts summed(three), summed([three]), summed(Finger.new), summed(StaticArray(Int32, 3).new)
 puts tree({"a" => "b"}), tree({"a" => {"b" => "c"}}), tree({"a" => 1}), tree(nil)
 [{"a" => "b"}, {"a" => 1}, nil].each { |x| puts tree(x) }
 named = ([Cat.new, Tag.new] of Named(Int32))[0]

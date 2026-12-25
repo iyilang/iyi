@@ -3,9 +3,9 @@ module compiler/semantic/restrictions
 import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Self, Splat, Underscore, Union, Visibility}
 import compiler/foundation/errors::{ErrorTelling}
 import compiler/semantic/error_sites::{raise_at, ErrorSites}
-import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
+import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
-import compiler/types/lookup::{LookupError, StaticSize, TypeLookup}
+import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/restrictions::{TypeRestrictions}
 import compiler/types/type_system::{TypeSystem}
@@ -618,6 +618,7 @@ pub class ArgRestriction
     end
     allowed = ArgRestriction.unwrap_alias(ts, found.as(Type))
     return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
+    return RestrictResult.no_match if node.is_a?(Generic) && ArgRestriction.computed_number?(ts, scope, node, allowed)
     concrete_arg = ArgRestriction.unwrap_alias(ts, arg_type)
     return RestrictResult.failed(concrete_arg.as(LookupError).message) if concrete_arg.is_a?(LookupError)
     restricted = ArgRestriction.restrict_type(ts, concrete_arg.as(Type), allowed.as(Type))
@@ -634,9 +635,37 @@ pub class ArgRestriction
       return prior.nil? || number == prior ? RestrictResult.matched(number) : RestrictResult.no_match
     end
     found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
-    found = TypeLookup.new(ts.instances).type_argument(node, found) if found.is_a?(Type)
-    return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
-    number == found.as(Type) ? RestrictResult.matched(number) : RestrictResult.no_match
+    # A name nothing declares is no number either (hosted NumberLiteral#restriction_of?(Path)): that is no error here.
+    return RestrictResult.no_match if found.is_a?(LookupError) || ArgRestriction.computed_constant?(found)
+    argument = TypeLookup.new(ts.instances).type_argument(node, found)
+    return RestrictResult.failed(argument.message) if argument.is_a?(LookupError)
+    number == argument ? RestrictResult.matched(number) : RestrictResult.no_match
+  end
+
+  # A constant whose value is not written as a number (`SUM = 1 + 2`, `MORE = LEN`): as a type argument it is its number,
+  # but a restriction written with it takes no instance (hosted NumberLiteral#restriction_of?(Path) compares the value as
+  # it is written).
+  def self.computed_constant?(type : Type) : Bool
+    type.is_a?(Const) && !type.value.is_a?(NumberLiteral)
+  end
+
+  # Whether *written*, which names *allowed*, writes such a constant among its arguments at any depth.
+  def self.computed_number?(ts : TypeSystem, scope : ModuleType, written : Generic, allowed : Type) : Bool
+    return false unless ArgRestriction.holds_number?(allowed)
+    written.type_vars.any? do |argument|
+      next ArgRestriction.computed_number?(ts, scope, argument, allowed) if argument.is_a?(Generic)
+      next false unless argument.is_a?(Path)
+      found = TypeLookup.new(ts.instances).lookup(scope, argument)
+      found.is_a?(Type) && ArgRestriction.computed_constant?(found)
+    end
+  end
+
+  # Whether a number is among the arguments of *type*, at any depth.
+  def self.holds_number?(type : Type) : Bool
+    return ArgRestriction.holds_number?(type.base_type) if type.is_a?(VirtualType)
+    return true if type.is_a?(StaticArrayInstanceType)
+    return type.union_types.any? { |member| ArgRestriction.holds_number?(member) } if type.is_a?(UnionType)
+    type.is_a?(GenericInstanceType) && type.type_args.any? { |argument| argument.is_a?(NumberValueType) || ArgRestriction.holds_number?(argument) }
   end
 
   # Hosted ProcInstanceType#restrict(ProcNotation) (restrictions.cr 1649-1701): a proc argument matches a written proc
@@ -754,8 +783,8 @@ pub class ArgRestriction
       return RestrictResult.matched(arg_type) if allowed.as(UnionType).union_types.any? { |member| member == arg_type || (n = member.full_name) == "Class" || n == "Value" || n == "Object" }
       return RestrictResult.no_match
     end
-    # A generic written type (`Array(T)`, `Enumerable(T)`) is implemented by none of the metaclass's parents.
-    return RestrictResult.no_match if node.is_a?(Generic)
+    # A generic written type (`Array(T)`, `Enumerable(T)`) is implemented by none of the metaclass's parents, and it is no proc.
+    return RestrictResult.no_match if node.is_a?(Generic) || node.is_a?(ProcNotation)
     RestrictResult.failed("a union's metaclass #{arg_type.full_name} against the restriction #{node} is not ported (hosted GenericClassInstanceMetaclassType#restrict)")
   end
 
@@ -882,6 +911,7 @@ pub class ArgRestriction
       return joined.nil? ? RestrictResult.no_match : RestrictResult.matched(joined.as(Type))
     end
     if written.is_a?(Generic)
+      return RestrictResult.no_match if ArgRestriction.computed_number?(ts, scope, written, allowed)
       if union = ArgRestriction.written_union?(written)
         return ArgRestriction.restrict_written_union(ts, scope, union, arg, owner, free, bound, self_type)
       end
@@ -1072,7 +1102,7 @@ pub class ArgRestriction
     end
     # `StaticArray(T, N)`: the port keeps only the element among the instance's arguments, and the size beside it.
     # Hosted restricts the size as the number the written N names: a literal, a constant, or inside StaticArray's
-    # own methods the receiver's N (type_lookup.cr lookup_type_var). A free N is not ported.
+    # own methods the receiver's N (type_lookup.cr lookup_type_var).
     if inst.is_a?(StaticArrayInstanceType) && node.type_vars.size == 2
       static = inst.as(StaticArrayInstanceType)
       inner = ArgRestriction.restrict_argument(ts, scope, node.type_vars[0], static.element_type, owner, free, bound, self_type)
@@ -1089,19 +1119,10 @@ pub class ArgRestriction
         end
       end
       if written.nil?
-        if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global && free.includes?(size_node.as(Path).names[0])
-          # Hosted binds the free variable to the size's number; a second write of it must name the same number.
-          name = size_node.as(Path).names[0]
-          if prior = bound[name]?
-            return RestrictResult.no_match unless prior.is_a?(NumberValueType) && prior.as(NumberValueType).literal == static.size_literal
-          else
-            bound[name] = NumberValueType.new(ts.program, static.size_literal)
-          end
-          return RestrictResult.matched(inst)
-        end
-        found = TypeLookup.new(ts.instances).static_array_written_size(scope, size_node)
-        return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError)
-        written = found.as(StaticSize).literal
+        # As a number among any instance's arguments: a free N is bound to it, and N of the receiver is the receiver's.
+        sized = ArgRestriction.restrict_number(ts, scope, size_node, NumberValueType.new(ts.program, static.size_literal), owner, free, bound, self_type)
+        return sized if sized.error || sized.type.nil?
+        return RestrictResult.matched(inst)
       end
       return RestrictResult.no_match unless written == static.size_literal
       return RestrictResult.matched(inst)
@@ -1124,7 +1145,9 @@ pub class ArgRestriction
       # Hosted restrict_type_var requires the entire element type to match,
       # not just a nonempty intersection (restrictions.cr:1329).
       unless inner.type.as(Type).full_name == inst.type_args[i].full_name
-        # The argument may be a recursive alias, which stays the alias where it is held (`Array(Json)`).
+        # The argument may be a recursive alias, which stays the alias where it is held (`Array(Json)`); the union `T?` makes
+        # of what it stands for is another type.
+        return RestrictResult.no_match if node.type_vars[i].is_a?(Union)
         held = ArgRestriction.unwrap_alias(ts, inst.type_args[i])
         return RestrictResult.no_match unless held.is_a?(Type) && held.full_name == inner.type.as(Type).full_name
       end

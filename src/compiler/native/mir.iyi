@@ -175,6 +175,107 @@ pub struct Operand
   end
 end
 
+# The operands an instruction writes, or the ones it reads. Nearly every one has two at most, and they lie in the list itself: an
+# instruction is made for every few bytes of code, and a list with a buffer of its own is two more objects.
+pub class OperandList
+  getter size : Int32
+  @first : Operand
+  @second : Operand
+  @rest : Array(Operand)?
+
+  def initialize
+    @size = 0
+    @first = Operand.new(OperandKind::Virtual, 0)
+    @second = @first
+    @rest = nil
+  end
+
+  def empty? : Bool
+    @size == 0
+  end
+
+  def [](index : Int32) : Operand
+    at(place(index))
+  end
+
+  def []=(index : Int32, operand : Operand) : Operand
+    put(place(index), operand)
+    operand
+  end
+
+  def <<(operand : Operand) : OperandList
+    @size = @size + 1
+    put(@size - 1, operand)
+    self
+  end
+
+  # The operands that are left behind the end hold no reference: nothing has to be cleared.
+  def clear : Nil
+    @size = 0
+    @rest = nil
+    nil
+  end
+
+  def each(& : Operand -> _) : Nil
+    k = 0
+    while k < @size
+      yield at(k)
+      k = k + 1
+    end
+  end
+
+  def each_with_index(& : Operand, Int32 -> _) : Nil
+    k = 0
+    while k < @size
+      yield at(k), k
+      k = k + 1
+    end
+  end
+
+  def all?(& : Operand -> Bool) : Bool
+    each { |operand| return false unless yield operand }
+    true
+  end
+
+  def any?(& : Operand -> Bool) : Bool
+    each { |operand| return true if yield operand }
+    false
+  end
+
+  # Counted from the end when below zero.
+  private def place(index : Int32) : Int32
+    k = index < 0 ? index + @size : index
+    raise "no operand #{index} in #{@size}" if k < 0 || k >= @size
+    k
+  end
+
+  private def at(index : Int32) : Operand
+    return @first if index == 0
+    return @second if index == 1
+    @rest.as(Array(Operand))[index - 2]
+  end
+
+  private def put(index : Int32, operand : Operand) : Nil
+    if index == 0
+      @first = operand
+    elsif index == 1
+      @second = operand
+    else
+      rest = @rest
+      if rest.nil?
+        rest = [] of Operand
+        @rest = rest
+      end
+      if index - 2 < rest.size
+        rest[index - 2] = operand
+      else
+        rest << operand
+      end
+    end
+    nil
+  end
+end
+
 # An inline asm body (SPEC 2.2 step 3). `outputs` says how many of the MInst's defs are outputs (the first
 # defs, in order; any later defs are clobbers), and `inputs` how many of its uses are inputs, in order. The
 # encoder assembles the template once regalloc has named every operand's register, so the bytes and the
@@ -274,8 +375,8 @@ pub class MInst
   property cond : Int32   # aarch64 condition code 0..15
   property scale : Int32  # x86_64, an indexed access: what the index is multiplied by, 0 for the width of the access
   property imm : Int64
-  property defs : Array(Operand)
-  property uses : Array(Operand)
+  property defs : OperandList
+  property uses : OperandList
   property clobbers : RegList # physical registers a call destroys
   property sym : Int32        # symbol index, or -1
   property reloc : RelocKind? # relocation applied at the instruction
@@ -294,9 +395,8 @@ pub class MInst
     @cond = 0
     @scale = 0
     @imm = 0_i64
-    # The room most instructions need: a list that begins empty takes room for four at its first operand.
-    @defs = Array(Operand).new(1)
-    @uses = Array(Operand).new(2)
+    @defs = OperandList.new
+    @uses = OperandList.new
     @clobbers = RegList.new
     @sym = -1
     @reloc = nil

@@ -44,6 +44,9 @@
   value in the self-hosted compiler.** `owner.side.to_s`, `owner.side == 3`,
   where one class's `side` is a number and another's is of another type, read
   the address of the number.
+- **The self-hosted compiler reads a getter of a value narrowed to a generic
+  class with one instance.** `shape.side if shape.is_a?(Tile)` ended it with
+  "llvm_struct_type of Tile is not ported yet".
 - **A proc in an instance variable's initializer shares the initializer's
   locals in the self-hosted compiler.** `@n : Int32 = (x = 3; f = -> { x += 1
   }; f.call; x)` was 3, and the proc wrote a variable of its own.

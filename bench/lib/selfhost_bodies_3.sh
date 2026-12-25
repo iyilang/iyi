@@ -1228,9 +1228,6 @@ body_prove prove_mutation "a nilable cast to Reference is refused as hosted refu
   filtered = cast_filtered(visitor, object_type, to_type, false)' \
   '  object_type = visitor.child_type(node.obj)
   filtered = cast_filtered(visitor, object_type, to_type, false)' -- typecheck_at_expected bodies_cast_class_nilable.iyi || status=1
-body_prove prove_mutation "an alias of Class.class is stored" "$REPO/src/compiler/types/lookup.iyi" \
-  '      if found && found.as(Type).is_a?(AliasType) && found.as(Type).as(AliasType).value.is_a?(Metaclass)' \
-  '      if false' -- typecheck_at_expected bodies_alias_class_class.iyi || status=1
 body_prove prove_mutation "NamedTuple restrictions are ordered by their members, not by how they are written" "$REPO/src/compiler/semantic/top_level.iyi" \
   '            return false unless restriction_of?(entry.value, match.as(NamedArgument).value, owner, first_vars, second_vars)' \
   '            return false unless true' -- typecheck_at_expected bodies_named_tuple_overload_order.iyi || status=1

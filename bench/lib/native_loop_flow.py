@@ -228,7 +228,7 @@ class LoopFunction(rule.RuleFunction):
             kind = cross or rng.choice(["i32", "i64", "i64"] + [k for k in kinds if k not in ("float",)])
             s = self.fresh()
             sums.append([kind, s, f"%s{self.seed}.{self.names}", None])
-            start = rng.choice(["0", "0", str(rng.randint(-9, 9)), rng.choice(["9223372036854775000", "4611686018427387904", "-9223372036854775800", "4611686018427387000"]) if kind == "i64" else rng.choice(["2147483600", "-2147483640", loop["small"], "120"]) if kind == "i32" else "100", begun[kind]]) if kind != "double" else rng.choice(["0.0", loop["real"]])
+            start = rng.choice(["0", "0", str(rng.randint(-9, 9)), rng.choice(["9223372036854775000", "4611686018427387904", "-9223372036854775800", "4611686018427387000"]) if kind == "i64" else rng.choice(["2147483600", "2147482000", "2147480000", "-2147483640", loop["small"], "120"]) if kind == "i32" else "100", begun[kind]]) if kind != "double" else rng.choice(["0.0", loop["real"]])
             if cross:
                 start = str(rng.randint(-9, 9)) if len(sums) == 2 else "2147483600" if cross == "i32" else "9223372036854775780"
             self.emit(f"{s} = phi {kind} [ {start}, label %{before} ], [ {sums[-1][2]}, label %{latch} ]")

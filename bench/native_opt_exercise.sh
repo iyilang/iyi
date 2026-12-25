@@ -3124,6 +3124,11 @@ prove_mutation 'LB5: a sum that may wrap on its way is taken for one that does n
   '      return false if grown.nil? || !need(grown, 1_i64, side == 0 ? -2147483700_i64 : -2147483701_i64) # bounds-gathers-room' \
   -- mutation_check LB5 bounds walk || fail 'LB5 was not caught'
 mutation_result LB5
+prove_mutation 'LB6: a block that several cases of a switch leave for takes a value from each' src/compiler/ir/opt/bounds.iyi \
+  '        join(target, from, into) unless joined.includes?(target) # bounds-joins-once' \
+  '        join(target, from, into) # bounds-joins-once' \
+  -- mutation_check LB6 bounds walk || fail 'LB6 was not caught'
+mutation_result LB6
 prove_mutation 'PK1: a test without signs is taken for one with them' src/compiler/ir/opt/pack.iyi \
   '    return false unless asked == IntPredicate::SLT.value.to_i64 || asked == IntPredicate::SLE.value.to_i64 || asked == IntPredicate::NE.value.to_i64 # pack-test' \
   '    return false unless asked == IntPredicate::SLT.value.to_i64 || asked == IntPredicate::SLE.value.to_i64 || asked == IntPredicate::NE.value.to_i64 || asked == IntPredicate::ULT.value.to_i64 # pack-test' \

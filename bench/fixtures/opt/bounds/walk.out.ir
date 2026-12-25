@@ -291,6 +291,73 @@ bounds.turn3:
   br label %bounds.head
 }
 
+define external i32 @search(ptr %a, ptr %b, i32 %size, i32 %other, i32 %n) {
+entry:
+  %0 = sext i32 %n to i64
+  %1 = sext i32 %size to i64
+  %2 = icmp slt i64 %1, %0
+  %3 = select i1 %2, i64 %1, i64 %0
+  %4 = sext i32 %other to i64
+  %5 = icmp slt i64 %4, %3
+  %6 = select i1 %5, i64 %4, i64 %3
+  br label %bounds.head
+head:
+  %i = phi i32 [ %8, label %bounds.rest ], [ %7, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %one, label %bad
+one:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %a, i64 %w
+  %v = load i32, ptr %p, align 4
+  %in.b = icmp ult i32 %i, %other
+  br i1 %in.b, label %two, label %bad
+two:
+  %q = getelementptr inbounds i32, ptr %b, i64 %w
+  %u = load i32, ptr %q, align 4
+  store i32 %v, ptr %q, align 4
+  switch i32 %u, label %next [ i32 3, label %done, i32 5, label %done, i32 9, label %done ]
+next:
+  %step = intrinsic llvm.sadd.with.overflow.i32(i32 %i, i32 1)
+  %7 = add nsw i32 %i, 1
+  br i1 false, label %bad, label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  %at = phi i32 [ -1, label %head ], [ %i, label %two ], [ -1, label %bounds.rest ], [ %8, label %bounds.turn3 ]
+  ret i32 %at
+bounds.head:
+  %8 = phi i32 [ 0, label %entry ], [ %19, label %bounds.turn4 ]
+  %9 = sext i32 %8 to i64
+  %10 = icmp slt i64 %9, %6
+  br i1 %10, label %bounds.turn, label %bounds.rest
+bounds.rest:
+  %11 = icmp slt i32 %8, %n
+  %12 = intrinsic llvm.expect.i1(i1 %11, i1 false)
+  br i1 %12, label %head, label %done
+bounds.turn:
+  br label %bounds.turn1
+bounds.turn1:
+  br label %bounds.turn2
+bounds.turn2:
+  %13 = sext i32 %8 to i64
+  %14 = getelementptr inbounds i32, ptr %a, i64 %13
+  %15 = load i32, ptr %14, align 4
+  br label %bounds.turn3
+bounds.turn3:
+  %16 = getelementptr inbounds i32, ptr %b, i64 %13
+  %17 = load i32, ptr %16, align 4
+  store i32 %15, ptr %16, align 4
+  switch i32 %17, label %bounds.turn4 [ i32 3, label %done, i32 5, label %done, i32 9, label %done ]
+bounds.turn4:
+  %18 = intrinsic llvm.sadd.with.overflow.i32(i32 %8, i32 1)
+  %19 = add nsw i32 %8, 1
+  br label %bounds.head
+}
+
 declare external void @raise()
 
 declare external void @told(i32)

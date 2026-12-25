@@ -167,5 +167,40 @@ bad:
 done:
   ret i32 %c
 }
+
+; Left by three cases of one switch for one block, which takes what it takes from there once.
+define external i32 @search(ptr %a, ptr %b, i32 %size, i32 %other, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %one, label %bad
+one:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %a, i64 %w
+  %v = load i32, ptr %p, align 4
+  %in.b = icmp ult i32 %i, %other
+  br i1 %in.b, label %two, label %bad
+two:
+  %q = getelementptr inbounds i32, ptr %b, i64 %w
+  %u = load i32, ptr %q, align 4
+  store i32 %v, ptr %q, align 4
+  switch i32 %u, label %next [ i32 3, label %done, i32 5, label %done, i32 9, label %done ]
+next:
+  %step = intrinsic llvm.sadd.with.overflow.i32(i32 %i, i32 1)
+  %over = extractvalue { i32, i1 } %step, 1
+  %j = extractvalue { i32, i1 } %step, 0
+  br i1 %over, label %bad, label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  %at = phi i32 [ -1, label %head ], [ %i, label %two ]
+  ret i32 %at
+}
 declare external void @raise()
 declare external void @told(i32)

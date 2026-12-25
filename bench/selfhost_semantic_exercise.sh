@@ -1845,6 +1845,12 @@ prove_mutation "an implementation with more required parameters than the abstrac
   -- check_abstract_def_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "an instance of a generic answers any plain type" "$SEM" \
+  "    return impl_has_ancestor?(below, other_plain, Set(UInt64).new) ? 1 : 0 if other_plain" \
+  "    return 1 if other_plain" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "an implementation's restriction is not compared with the abstract def's" "$SEM" \
   "    impl_term_implements(rt2, rt1)" \
   "    1" \

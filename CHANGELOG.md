@@ -3069,6 +3069,12 @@
   takes 4.3 to 4.5. An iyi-web program built with `--release` took 0.82 to
   1.25 GB and takes 0.79.
 
+- **The self-hosted compiler says when a method does not implement an
+  abstract def for a generic or a tuple parameter.** `def pick(client :
+  Array(Int32))` where the abstract def takes a `String` was "not ported:
+  whether ... implements", and so was a parameter type with a typing error in
+  its name and one that takes any instance of a generic, which is right.
+
 - **A derive macro in the self-hosted compiler can ask for the defs it
   wrote itself.** `{% unless @type.methods.any? { |m| m.name == "link" }
   %}` further down in the same derive was refused, or the def it guards

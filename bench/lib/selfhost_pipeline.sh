@@ -5049,8 +5049,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
   prove_mutation "a def's double splat is not read for the free variables of its body" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    if (definition.splat_index || definition.double_splat) && definition.free_vars' \
-    $'    if definition.splat_index && definition.free_vars' -- \
+    $'    return unless definition.splat_index || definition.double_splat' \
+    $'    return unless definition.splat_index' -- \
     builds_mutation_check pipeline_double_splat_restricted "undefined constant T" || status=1
   prove_mutation "a named parameter binds no free variable of the class it constructs" \
     "$REPO/src/compiler/semantic/restrictions.iyi" \

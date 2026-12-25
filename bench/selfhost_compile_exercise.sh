@@ -6786,10 +6786,8 @@ mutate_compiler_source "a macro variable is followed by its expressions" \
   -- check_port_fn macro_var_exps_port
 mutate_compiler_source "a global path reads the old package spelling" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    return moved_package_item(name, written) if found.nil?
-' \
-  '    return nil if found.nil?
-' \
+  '    imported_type_in(headerless_imports, name) || moved_package_item(name, written)' \
+  '    imported_type_in(headerless_imports, name)' \
   -- check_port_fn moved_package_port
 mutate_compiler_source "a restriction compared for the overload order is read with the imports of the file that wrote it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -7021,8 +7019,8 @@ mutate_compiler_source "a global path is not looked up in the program's ancestor
   -- check_port_fn global_path_port
 mutate_compiler_source "a global path reads no imported name" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'    found = imported_type_in(headerless_imports, name)\n    return moved_package_item(name, written)' \
-  $'    found = nil\n    return moved_package_item(name, written)' \
+  '    imported_type_in(headerless_imports, name) || moved_package_item(name, written)' \
+  '    moved_package_item(name, written)' \
   -- check_port_fn global_path_port
 mutate_compiler_source "a file with a header reaches the names the entry imported" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -7041,7 +7039,7 @@ mutate_compiler_source "a macro reads an alias as no type" \
   -- check_port_fn global_path_port
 mutate_compiler_source "a type position's global path reads no imported name" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  '      curr = program.lookup_global_first(path.names[0], scope, true, path)' \
+  '      curr = program.lookup_global_first(path.names[0], path)' \
   '      curr = program.lookup_type(path.names[0])' \
   -- check_port_fn global_path_port
 # A require a `macro finished` hook writes: left in the tree it stops the lowering; unrecorded or read from the wrong

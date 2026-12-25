@@ -173,7 +173,8 @@ pub class TypeUnification
           # Hosted make_union_type makes a NilableType of any non-virtual reference-like type; a generic class
           # (`o.as?(GB)`'s `GB | Nil`) is one, and its value's id is its including union's (`type_id(not_nil_type)`).
           if not_nil_t.is_a?(ClassType) && !not_nil_t.is_a?(GenericClassType) && !not_nil_t.as(ClassType).subclasses.empty?
-            return NilableReferenceUnionType.new(program, all_sorted)
+            # Hosted's is a NilableType, which holds the Nil first: `Union(Array(T), T)` binds T to it.
+            return NilableReferenceUnionType.new(program, [program.nil_type, not_nil_t] of Type)
           else
             return NilableType.new(program, not_nil_t)
           end

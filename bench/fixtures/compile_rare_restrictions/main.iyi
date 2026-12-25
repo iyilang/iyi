@@ -411,3 +411,17 @@ def barn(*x : Union(Stray, Barn, V)) : String forall V
 end
 
 puts barn(Ox.new.as(Barn))
+
+# `Union(Array(T), T)` takes T from the first member of the value's type: the Nil, where the other is one class, with subclasses
+# or without; and it is the last beside two.
+def first(x : Union(Array(T), T)) : String forall T
+  "#{typeof(x)} #{T}"
+end
+
+def first(x) : String
+  "rest #{typeof(x)}"
+end
+
+2.times do |k|
+  puts first(k == 1 ? Paw.new : nil), first(k == 1 ? Mule.new : nil), first(k == 1 ? Paw.new : (nil || Mule.new)), first(k == 1 ? 5 : nil)
+end

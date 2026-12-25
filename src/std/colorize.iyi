@@ -131,16 +131,20 @@ pub struct Colorize
     Hidden    = 8
   end
 
-  @@enabled : Bool? = nil
+  # 0 until it is first asked, then 1 for on and 2 for off. Text is painted in tasks on several threads, and a `Bool?` is
+  # written in two halves: another thread could read "decided" beside the answer not yet written.
+  @@decided : Atomic(Int32) = Atomic(Int32).new(0)
 
   # Whether escapes are written: what `enabled=` set, or else what the
   # environment allows (see the module overview), asked once and kept.
   def self.enabled? : Bool
-    e = @@enabled
-    return e if e.is_a?(Bool)
-    on = Colorize.environment_allows?
-    @@enabled = on
-    on
+    decided = @@decided.get
+    if decided == 0
+      # What another thread decided meanwhile stands.
+      @@decided.compare_and_set(0, Colorize.environment_allows? ? 1 : 2)
+      decided = @@decided.get
+    end
+    decided == 1
   end
 
   # The same as `enabled?`.
@@ -151,7 +155,8 @@ pub struct Colorize
   # Turns escapes on or off for the whole program, whatever the terminal
   # and the environment say, and answers *value*.
   def self.enabled=(value : Bool) : Bool
-    @@enabled = value
+    @@decided.set(value ? 1 : 2)
+    value
   end
 
   # The terminal test is first because it is the one a reader cannot set: escapes in a

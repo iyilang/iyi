@@ -1878,7 +1878,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped file_variables "$REPO/bench/fixtures/compile_file_variables" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_file_variables.txt" | sed -n 4,6p)" = "$(printf 'one: numbers 2 6 7 2/2 1 texts ab kept-by-one-file "set" 2.5\n6\n2 x')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_file_variables.txt" | sed -n 4,6p)" = "$(printf 'one: numbers 2 6 7 one (Int32 | String) 2/2 1 texts ab kept-by-one-file "set" c (Char | Float64) 2.5\n6\n2 x')" ] \
    && file_variables_port; then
   echo "  compile_file_variables: identical stdout, default and --release"
 else

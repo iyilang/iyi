@@ -12,6 +12,10 @@ size : String? = nil
 Kept.add(-> { "#{value.join("-")} #{size.inspect}" })
 size = "set"
 
+wide = 1.5
+Kept.add(-> { "#{wide} #{typeof(wide)}" })
+wide = 'c'
+
 count = 1.5
 step = -> { count += 1.0; count.to_s }
 Kept.add(step)

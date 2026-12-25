@@ -11,6 +11,10 @@ size : Int64 = 7_i64
 Kept.add(-> { "#{value} #{size}" })
 value = 6
 
+wide = 1
+Kept.add(-> { "#{wide} #{typeof(wide)}" })
+wide = "one"
+
 count = 0
 step = -> { -> { count += 1; count } }
 again = step.call

@@ -43,7 +43,7 @@ import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_current_dir}
-import compiler/foundation/error_text::{ErrorFrame, ErrorText}
+import compiler/foundation/error_text::{ErrorFrame, ErrorText, KeptNames}
 import compiler/semantic/error_report::{ErrorReport}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/std_hints::{StdHints}
@@ -144,7 +144,7 @@ pub class Compiler
   property config : CompilerConfig
   property loader : Loader
   property emit_ir : Bool
-  property refusal : String?
+  @refusal : String?
   # The program a CompilerConfig#no_codegen or #top_level_only compile ended with, and the files it read.
   getter analysed : TypedProgram? = nil
   getter analysed_modules : Array(ModuleInfo) = [] of ModuleInfo
@@ -892,6 +892,10 @@ pub class Compiler
     @error_frames = frames
     @error_text = ErrorText.new(@config.color, @config.error_trace).errors(frames)
     nil
+  end
+
+  def refusal : String?
+    (message = @refusal) ? KeptNames.shown(message) : nil
   end
 
   # Records the start of a phase when probing. A phase that exits the process (refuse_port) leaves its start as the last line.

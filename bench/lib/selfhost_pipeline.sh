@@ -9880,8 +9880,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        found = @program.lookup_type_def_path_item(base_type, name, i == 0, true, i == 0 && imports)' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "a type variable of a generic is a name a prefix finds" "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'    if vars = scope.generic_type_vars\n      return nil if vars.includes?(name)\n    end\n    if found = scope.lookup_type(name)' \
-    '    if found = scope.lookup_type(name)' -- \
+    $'    if vars = scope.generic_type_vars\n      return nil if vars.includes?(name)\n    end\n    if found = scope.is_a?(SemanticProgram)' \
+    '    if found = scope.is_a?(SemanticProgram)' -- \
     closure_run_refusal_check pipeline_decl_path_prefix || status=1
   prove_mutation "an alias in a prefix is not followed" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'    if owner.is_a?(AliasType)\n      aliased = remove_alias_if_simple(owner)' \

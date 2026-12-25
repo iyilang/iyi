@@ -832,6 +832,15 @@ def abstract_class_answers?(low : Lowerer, node : Compiler::Syntax::Ast::Call, c
   !found.matches.empty?
 end
 
+# Whether *arm* of a call with no receiver is a def of the program or of a file's module, found in the scope around the call:
+# it has no self, so there is no type to match one with.
+def scope_arm?(low : Lowerer, node : Compiler::Syntax::Ast::Call, arm : DispatchTarget) : Bool
+  return false unless node.obj.nil?
+  return true if arm.receiver.is_a?(SemanticProgram)
+  defining = low.analysed.program.def_owner(arm.definition)
+  defining.is_a?(ModuleType) && defining.as(ModuleType).iyi_unit
+end
+
 # Whether a target is owned by *owner*, its virtual type, or their metaclass.
 def dispatch_owned_by?(targets : Array(DispatchTarget), owner : Type) : Bool
   targets.any? do |target|
@@ -920,7 +929,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     arg_types << at
   end
   targets.each do |arm|
-    global_arm = node.obj.nil? && arm.receiver.is_a?(SemanticProgram)
+    global_arm = scope_arm?(low, node, arm)
     if receiver_dynamic && !arm.receiver.is_a?(VirtualType) && !global_arm
       # An arm of a union of metaclasses (`x.to_s` with `x : Int32.class | String.class`) is a class method call
       # on that metaclass (hosted codegen_dispatch reissues the call on `%self` downcast to the arm's owner).
@@ -1034,14 +1043,9 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
   phi = LowerPhi.new(phi_wants, phi_type)
   targets.each do |arm|
     matches = int1(low, 1_i64)
-    unit_call = false
-    if node.obj.nil?
-      if defining = low.analysed.program.def_owner(arm.definition)
-        unit_call = defining.is_a?(ModuleType) && defining.as(ModuleType).iyi_unit
-      end
-    end
+    global_arm = scope_arm?(low, node, arm)
     # A super call always matches its object's type (hosted codegen_dispatch, call.cr:473-475): no comparison is made.
-    unless unit_call || arm.receiver.is_a?(SemanticProgram) || node.super?
+    unless global_arm || arm.receiver.is_a?(SemanticProgram) || node.super?
       matches = match_type_id(low, runtime_type, arm.receiver, tid)
     end
     params = arm.arg_types || arg_types
@@ -1057,7 +1061,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     low.builder.cond_br(matches, current_def_block, next_def_block)
     low.builder.position_at_end(current_def_block)
     self_value = receiver
-    if arm.receiver.is_a?(SemanticProgram) && node.obj.nil?
+    if global_arm
       self_value = nil
     elsif receiver_dynamic
       concrete = downcast(low, receiver.as(Value), arm.receiver, runtime_type, true)

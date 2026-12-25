@@ -51,12 +51,12 @@ cache:
      the build makes the directory again and compiles every object;
   8. the reach verdicts at the cache's root, in a cache of their own: the
      fixture's made older than as many others as the rotation keeps
-     (`CacheDir::REACH_KEPT`, 240), and the fixture built again: it reads
+     (`CacheDir::REACH_KEPT`, 380), and the fixture built again: it reads
      them, proving nothing again, and its rotation keeps them and removes
      the oldest others; then 5,000 stale verdicts more, the fixture's the
      oldest of all, and the fixture built while another build's rotation
      removes them: both builds link, the fixture prints what it should,
-     and after one more build 240 verdicts are left, the fixture's among
+     and after one more build 380 verdicts are left, the fixture's among
      them with the bytes it first stored. And no more std modules hold a
      `@[SafeReach]` claim than `CacheDir::REACH_MODULES` counts;
   9. a runner's leftovers, in a cache of their own: two programs left two
@@ -805,6 +805,15 @@ def verdicts_rotated(work):
         fail(step, "the fixture's build stored no reach verdict")
     if len(first) > REACH_MODULES:
         fail(step, f"the fixture's build stored {len(first)} reach verdicts, more than the {REACH_MODULES} a build may")
+    # The EIY helper the fixture's template runs is a program of its own, and
+    # std/eiy holds a claim: its verdict was stored with the others, and a
+    # build that reuses the helper reads it no more. What a rebuild moves is
+    # what the fixture reads.
+    age(first.values(), AGED)
+    build(root, "main.iyi", "prog", env)
+    first = {name: entry for name, entry in first.items() if entry.stat().st_mtime > AGED + YEAR}
+    if not first:
+        fail(step, "a rebuild of the fixture read none of the reach verdicts its first build stored")
     stored = {name: (entry.stat().st_ino, entry.read_bytes()) for name, entry in first.items()}
 
     # The fixture's verdicts made older than as many others as the rotation

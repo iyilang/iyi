@@ -50,6 +50,7 @@ LEFT = [
     ("build --emit asm a.iyi", "--emit asm"),
     ("build --ll a.iyi", "--ll"),
     ("build --iyi-keep App a.iyi", "--iyi-keep"),
+    ("build -Dgc_none a.iyi", "-Dgc_none"),
     ("build --cross-compile --target aarch64-unknown-linux-gnu a.iyi", "aarch64-unknown-linux-gnu"),
 ]
 

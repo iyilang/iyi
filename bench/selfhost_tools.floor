@@ -17,6 +17,9 @@ hosted	build --emit llvm-ir hello.iyi
 hosted	build --emit llvm-bc hello.iyi
 hosted	build --ll hello.iyi
 hosted	build --iyi-keep App hello.iyi
+hosted	build -Dgc_none hello.iyi
+hosted	run -Dgc_boehm hello.iyi
+hosted	build -Dheap_partitions hello.iyi
 differs	build --emit-iyimod mods -o a.out app/app.iyi
 hosted	build --crystal cr.cr
 hosted	run --stdin-filename s.cr

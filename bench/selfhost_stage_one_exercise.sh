@@ -1461,7 +1461,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
   fi
   mutations_run=$((mutations_run + 1))
   if prove_mutation "run drops the child exit status" "$REPO/src/compiler/command/execute.iyi" \
-    '      return child.exit_code' '      return 0' \
+    '      return ended.exit_code if sentence.nil?' '      return 0 if sentence.nil?' \
     -- check_run_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else

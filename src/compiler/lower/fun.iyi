@@ -428,15 +428,6 @@ pub def safe_mangling(target : Target, name : String) : String
   end
 end
 
-# The calling convention of a function with a body (import.iyi convention_of, the rule the native back end
-# reads the oracle with): a def, named with a leading `*` or `~` as its target spells them (`.2A.` and `.7E.`
-# for MSVC), is `Iyi`; a `fun` and the runtime's entry points (`__crystal_raise_overflow`, `main`) are `C`. The
-# hosted code emits both as `ccc`; the IR keeps them apart.
-pub def def_convention(target : Target, name : String) : CallConv
-  return CallConv::Iyi if name.starts_with?(safe_mangling(target, "*")) || name.starts_with?(safe_mangling(target, "~"))
-  CallConv::C
-end
-
 # The hosted `codegen_fun` (fun.cr:271), plain case. The function is declared first, so a recursive
 # call finds it. Its body is lowered in a frame of its own: the alloca and entry blocks as
 # `new_entry_block` makes them, `self` (when the owner is passed as self) and each parameter a value
@@ -448,7 +439,9 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   settle_growth
   fn = declared_or_defined_fun(low, name, fn_type)
   low.emitting[name] = true
-  fn.call_convention = signature ? CallConv::C : def_convention(low.module.target, name)
+  # A `fun`, and a proc C may call, has a C signature; anything else is a def, which only this program calls. The hosted
+  # code emits both as `ccc`; the IR keeps them apart, as the back end reads the oracle (import.iyi convention_of).
+  fn.call_convention = signature ? CallConv::C : CallConv::Iyi # fun-is-c
   fn.linkage = Linkage::Internal
   add_body_attributes(low, fn)
   fn.attrs << Attribute.new("noinline", 0_u64, nil, nil) if target.no_inline

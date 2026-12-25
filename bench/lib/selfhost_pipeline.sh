@@ -4957,8 +4957,9 @@ prove_mutation "a metaclass restriction's private instance is evaluated for an a
 # A captured block that its unbound output cannot take (pipeline_block_free_unmatched) or that binds the output's free
 # variable to two types (pipeline_block_free_conflict) is refused by both, with hosted's sentence.
 BLOCK_UNMATCHED_REFUSAL="expected block to return Array(R) | ::Nil, not Int32"
+BLOCK_GENERIC_REFUSAL="expected block to return Array(R), not Int32"
 BLOCK_CONFLICT_REFUSAL="expected block to return Tuple(R, R) | ::Nil, not Tuple(Int32, String)"
-for pair in "pipeline_block_free_unmatched|$BLOCK_UNMATCHED_REFUSAL" "pipeline_block_free_conflict|$BLOCK_CONFLICT_REFUSAL"; do
+for pair in "pipeline_block_free_unmatched|$BLOCK_UNMATCHED_REFUSAL" "pipeline_block_free_generic|$BLOCK_GENERIC_REFUSAL" "pipeline_block_free_conflict|$BLOCK_CONFLICT_REFUSAL"; do
   stem=${pair%%|*}
   refusal=${pair#*|}
   if gate_run "$IYI" build -o "$WORK_NATIVE/$stem.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$stem.iyi" > "$WORK/$stem.hosted.log" 2>&1 ||
@@ -5129,11 +5130,11 @@ for pair in \
     status=1
   fi
 done
-prove_mutation "a captured block that no alternative of its unbound output takes is accepted" \
+prove_mutation "a captured block that its unbound output does not take is accepted" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                        unless unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)' \
   '                        unless true' -- \
-  refuses_with_mutation_check pipeline_block_free_unmatched "$BLOCK_UNMATCHED_REFUSAL" || status=1
+  refuses_with_mutation_check pipeline_block_free_generic "$BLOCK_GENERIC_REFUSAL" || status=1
 prove_mutation "a captured block that binds its output's free variable to two types is accepted" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                      elsif unbound_output' '                      elsif false' -- \

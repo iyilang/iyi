@@ -104,13 +104,13 @@ done:
   ret void
 }
 
-; Too few turns to pay for what stands around a packed loop.
+; Fewer turns than a register has lanes for.
 define external void @few(ptr %x) {
 entry:
   br label %head
 head:
   %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
-  %more = icmp slt i32 %i, 15
+  %more = icmp slt i32 %i, 7
   br i1 %more, label %body, label %done
 body:
   %w = sext i32 %i to i64

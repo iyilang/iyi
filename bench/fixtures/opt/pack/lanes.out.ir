@@ -5,7 +5,7 @@ target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 define external void @add_scaled(ptr %x, ptr %y, double %a, i32 %n) {
 entry:
   %0 = sext i32 %n to i64
-  %1 = icmp sge i64 %0, 8
+  %1 = icmp sge i64 %0, 4
   br i1 %1, label %pack.room, label %head
 head:
   %i = phi i32 [ 0, label %entry ], [ %j, label %body ], [ 0, label %pack.room ], [ %26, label %pack.done ]
@@ -67,7 +67,7 @@ pack.enter:
 
 define external void @move_down(ptr %x, i64 %n) {
 entry:
-  %0 = icmp sge i64 %n, 16
+  %0 = icmp sge i64 %n, 8
   br i1 %0, label %pack.room, label %head
 head:
   %i = phi i64 [ 0, label %entry ], [ %j, label %body ], [ %9, label %pack.done ]
@@ -108,7 +108,7 @@ pack.done:
 define external i64 @sum(ptr %x, i64 %from, i64 %mask, i32 %n) {
 entry:
   %0 = sext i32 %n to i64
-  %1 = icmp sge i64 %0, 8
+  %1 = icmp sge i64 %0, 4
   br i1 %1, label %pack.room, label %head
 head:
   %i = phi i32 [ 0, label %entry ], [ %j, label %body ], [ %20, label %pack.done ]
@@ -164,7 +164,7 @@ pack.done:
 define external void @bytes(ptr %x, i16 %k, i32 %n) {
 entry:
   %0 = sext i32 %n to i64
-  %1 = icmp sge i64 %0, 16
+  %1 = icmp sge i64 %0, 8
   br i1 %1, label %pack.room, label %head
 head:
   %i = phi i32 [ 0, label %entry ], [ %j, label %body ], [ %15, label %pack.done ]

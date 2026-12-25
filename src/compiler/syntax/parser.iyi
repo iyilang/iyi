@@ -8501,8 +8501,7 @@ pub class Parser < Lexer
 
   def unexpected_token(msg : String? = nil) : NoReturn
     check_python_colon
-    quoted = "\"" + token_text + "\""
-    token_str = @token.type == TokenKind::EOF ? "EOF" : quoted
+    token_str = @token.type == TokenKind::EOF ? "EOF" : token_text.inspect
     if m = msg
       syntax_error("unexpected token: #{token_str} (#{m})", @token.location)
     else

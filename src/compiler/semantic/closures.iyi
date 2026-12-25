@@ -2,7 +2,7 @@ module compiler/semantic/closures
 
 import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, Def, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
+import compiler/semantic/top_level::{MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type}
 import compiler/types/types::{ProcInstanceType}
 import compiler/types/merge::{TypeMerge}
 import compiler/semantic/main_visitor::{MainVisitor}
@@ -21,6 +21,28 @@ pub class ClosureVar
   property mutably : Bool
 
   def initialize(@name : String, @type : Type, @mutably : Bool = false)
+  end
+end
+
+# One write of a local, or the making of the closure a read of it stands in: when the walk met it, and the loops and yielded
+# blocks around it there, each with the depth of the frame it repeats in.
+pub class ClosureMoment
+  # The write's or the read's position; nil where a macro wrote it.
+  getter key : String?
+  getter type : Type
+  getter order : Int32
+  getter regions : Array(Tuple(Int32, Int32))
+  # The position of the closure a read stands in.
+  getter closure : String?
+  # For a write, whether it stands in a closure; for a read, whether it runs, not only named by a `typeof`.
+  getter closed : Bool
+
+  def initialize(@key : String?, @type : Type, @order : Int32, @regions : Array(Tuple(Int32, Int32)), @closed : Bool, @closure : String? = nil)
+  end
+
+  # Whether this write may run once *made*, a closure over the variable that lives in a frame *depth* deep, is made.
+  def after?(made : ClosureMoment, depth : Int32) : Bool
+    @closed || @order > made.order || @regions.any? { |region| region[1] >= depth && made.regions.includes?(region) }
   end
 end
 
@@ -61,6 +83,9 @@ pub class ClosureBinding
   getter untyped_reads : Array(String) = [] of String
   # The reads and assignments the hints of this run typed with the union (ClosuredHints.active).
   getter hinted : Array(String)
+  # Every write, and every read an ordinary closure makes.
+  getter writes : Array(ClosureMoment) = [] of ClosureMoment
+  getter closure_reads : Array(ClosureMoment) = [] of ClosureMoment
 
   def initialize(@variable : ClosureVar)
     @assigned_types = [@variable.type] of Type
@@ -172,6 +197,9 @@ pub class ClosureFrame
   # The names a yielded block's parameters take a tuple apart into (Block#unpacked_names): its own, though its body
   # assigns them.
   property unpacked : Array(String)? = nil
+  # For a proc literal or a kept block: when the walk met it, and the loops and blocks around it (ClosureMoment).
+  property made_order : Int32 = 0
+  property made_regions : Array(Tuple(Int32, Int32)) = [] of Tuple(Int32, Int32)
   # Why the port refuses this frame's closures (see finish), or nil.
   getter refusal : String? = nil
 
@@ -244,6 +272,9 @@ pub class ClosureFrame
     @closured.clear
     visible_bindings.each do |binding|
       name = binding.variable.name
+      if !binding.closure_reads.empty? && (home = binding.home)
+        record_late(binding, program) if home.node.node_id == @node.node_id
+      end
       if binding.captured
         @closured << binding.variable
         if binding.assigned_types.size > 1
@@ -302,6 +333,32 @@ pub class ClosureFrame
     frame = home.as(ClosureFrame)
     return "program|#{binding.variable.name}" if frame.kind == FrameKind::Program
     ClosuredHints.group_of(frame.node, binding.variable.name)
+  end
+
+  # A closure reads the variable when it runs: it holds what it held where the closure was made, or what any write after
+  # that left. Hosted gives such a read every value only where a closure writes the variable, or a loop's body does: one
+  # written by a yielded block (`p = -> { x }; m { x = "s" }`) or a loop's condition (`while line = gets`) is read with the
+  # type it had where the closure was made, whatever the memory holds. Those reads take the writes that may come after.
+  def record_late(binding : ClosureBinding, program : SemanticProgram) : Nil
+    binding.closure_reads.each do |read|
+      next if (key = read.key) && binding.bound.has_key?("R|#{key}")
+      next unless read.closed || binding.closure_reads.any? { |other| other.closed && other.closure == read.closure }
+      late = binding.writes.select { |write| write.after?(read, @depth) }
+      next if late.empty?
+      held = [read.type] of Type
+      late.each { |write| held << write.type }
+      next if TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, held)).full_name == read.type.full_name
+      closure = read.closure
+      if key.nil? || closure.nil? || late.any? { |write| write.key.nil? }
+        @refusal ||= "variable '#{binding.variable.name}' is read in a closure a macro wrote and assigned a value of another type after it: assign it to a variable of its own first, and read that in the closure"
+        next
+      end
+      group = ClosuredHints.late_group(closure, binding.variable.name)
+      found = ClosuredHints.found
+      found.reads[key] = group
+      late.each { |write| found.add_late(write.key.as(String), group) }
+    end
+    nil
   end
 
   # Records the reads and assignment entries hosted binds to a mutably closured variable's MetaVar, for the next
@@ -529,6 +586,7 @@ pub class ClosureWalk < Visitor
   # it; a new name binds in this frame with type `fresh`. `assigns` when a value is written (not a bare declaration).
   def bind_local(target : Var, value : Type?, fresh : Type?, assigns : Bool) : Nil
     name = target.name
+    @facts.tick
     if binding = @frame.resolve?(name)
       if type = value
         binding.record_type(type, @visitor.program)
@@ -536,11 +594,39 @@ pub class ClosureWalk < Visitor
       binding.variable.mutably = true if @h_while
       capture(name, true)
       hosted_assign(binding, target, true)
+      note_write(binding, target, value)
     elsif type = fresh
       bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))
       bound.variable.mutably = true if @h_while
       hosted_assign(bound, target, false) if assigns
+      note_write(bound, target, value) if assigns
     end
+  end
+
+  def note_write(binding : ClosureBinding, target : Var, value : Type?) : Nil
+    return if value.nil? || value.is_a?(NoReturnType)
+    binding.writes << ClosureMoment.new(ClosuredHints.key(target, target.name), value.as(Type), @facts.order, @facts.regions.dup, !home_context?(binding))
+    nil
+  end
+
+  # A read of *binding* an ordinary closure makes, with the outermost closure between it and the variable: the variable is
+  # read from there on whenever that one runs.
+  def note_closure_read(binding : ClosureBinding, node : Var, type : Type) : Nil
+    return if home_context?(binding) || cleanup?(closure_context(@frame))
+    home = binding.home
+    return if home.nil?
+    owner = closure_context(home.as(ClosureFrame))
+    made : ClosureFrame? = nil
+    current : ClosureFrame? = @frame
+    while frame = current
+      break if frame.node.node_id == owner.node.node_id
+      made = frame if frame.kind == FrameKind::Proc
+      current = frame.parent
+    end
+    return if made.nil?
+    closure = ClosuredHints.key(made.node, node.name)
+    binding.closure_reads << ClosureMoment.new(ClosuredHints.key(node, node.name), type, made.made_order, made.made_regions, !@in_typeof, closure)
+    nil
   end
 
   # Hosted assign_to_meta_var, then check_closured with mark_as_mutably_closured set where the variable existed, then
@@ -641,8 +727,8 @@ pub class ClosureWalk < Visitor
     end
     hosted_check_closured(binding, false)
     entry = "R|#{key}"
-    if ClosuredHints.active.reads.has_key?(key.as(String))
-      binding.hinted << entry
+    if group = ClosuredHints.active.reads[key.as(String)]?
+      binding.hinted << entry unless ClosuredHints.late_group?(group)
     end
     hosted_entry(binding, entry, cleanup_read?(binding) && !own)
     true
@@ -677,10 +763,12 @@ pub class ClosureWalk < Visitor
   def visit(node : While) : Bool
     saved_while = @h_while
     saved_block = @h_block
+    @facts.enter_region(@frame.depth)
     node.cond.accept(self)
     @h_while = true
     @h_block = false
     node.body.accept(self)
+    @facts.leave_region
     @h_while = saved_while
     @h_block = saved_block
     false
@@ -736,6 +824,7 @@ pub class ClosureWalk < Visitor
             binding.untyped_reads << "R|#{key}"
           end
         end
+        note_closure_read(binding, node, read_type) if read_type
         if counted && (type = read_type)
           reader = closure_context(@frame)
           unless bound_cleanup_read?(reader, node.name)
@@ -853,6 +942,7 @@ pub class ClosureWalk < Visitor
       # what the written one does (hosted Block#fun_literal, the call's clone).
       if @visitor.type_of?(node) || @visitor.type_of?(node.body)
         frame = @facts.add_frame(FrameKind::Block, node, @frame)
+        @facts.enter_region(@frame.depth)
         if @visitor.type_of?(node.body)
           node.args.each do |arg|
             if type = @visitor.type_of?(arg)
@@ -861,6 +951,7 @@ pub class ClosureWalk < Visitor
           end
           node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))
         end
+        @facts.leave_region
         frame.finish(@visitor.program)
       end
       literal.accept(self)
@@ -873,8 +964,10 @@ pub class ClosureWalk < Visitor
         frame.bind(ClosureBinding.new(ClosureVar.new(arg.name, type)))
       end
     end
+    @facts.enter_region(@frame.depth)
     frame.unpacked = node.unpacked_names if node.unpacks
     node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))
+    @facts.leave_region
     frame.finish(@visitor.program)
     false
   end
@@ -882,6 +975,8 @@ pub class ClosureWalk < Visitor
   def visit(node : ProcLiteral) : Bool
     proc_def = node.def
     frame = @facts.add_frame(FrameKind::Proc, proc_def, @frame)
+    frame.made_order = @facts.tick
+    frame.made_regions = @facts.regions.dup
     if proc_def.iyi_defer?
       scan = NarrowScan.new
       proc_def.body.accept(scan)
@@ -966,6 +1061,25 @@ pub class ClosureFacts
     @frames[node] = frame
     @ordered << frame
     frame
+  end
+
+  # The walk's clock, and the loops and yielded blocks it is in: a number of its own for each, and the depth of the frame it
+  # stands in.
+  getter order : Int32 = 0
+  getter regions : Array(Tuple(Int32, Int32)) = [] of Tuple(Int32, Int32)
+
+  def tick : Int32
+    @order += 1
+  end
+
+  def enter_region(depth : Int32) : Nil
+    @regions << {tick, depth}
+    nil
+  end
+
+  def leave_region : Nil
+    @regions.pop
+    nil
   end
 
   def enter_expansion : Nil

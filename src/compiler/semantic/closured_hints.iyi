@@ -1,7 +1,7 @@
 module compiler/semantic/closured_hints
 
 import compiler/foundation/location::{Location}
-import compiler/syntax/ast::{ASTNode, Def, NodeMap}
+import compiler/syntax/ast::{ASTNode, Def, NodeMap, Var}
 import compiler/semantic/top_level::{SemanticProgram, Type}
 import compiler/types/merge::{TypeMerge}
 import compiler/semantic/local_table::{LocalTable}
@@ -90,6 +90,9 @@ pub class ClosuredHints
   getter reads : Hash(String, String)
   # Position of every assignment to a hinted variable -> its group; the value joins the union.
   getter assigns : Hash(String, String)
+  # Position of an assignment that may run once a closure over its variable is made -> the late groups of the closure's reads
+  # hosted leaves with the type the variable had there (ClosureFrame#record_late); the value joins each.
+  getter late_assigns : Hash(String, Array(String)) = Hash(String, Array(String)).new
   # A `defer` cleanup's position and a variable it narrows -> the variable's group: hosted narrows the cleanup's entry of it
   # from the MetaVar, every value the scope assigns, whatever the flow holds at the `defer` (filter_vars).
   getter narrows : Hash(String, String)
@@ -260,6 +263,7 @@ pub class ClosuredHints
     active = @@active
     return true if found.reads.any? { |key, group| active.reads[key]? != group }
     return true if found.assigns.any? { |key, group| active.assigns[key]? != group }
+    return true if found.late_assigns.any? { |key, groups| (known = active.late_assigns[key]?).nil? || groups.any? { |group| !known.includes?(group) } }
     return true if found.narrows.any? { |key, group| active.narrows[key]? != group }
     return true if found.declared.any? { |key, _| !active.declared.has_key?(key) }
     return true if found.pointers.any? { |key, _| !active.pointers.has_key?(key) }
@@ -285,11 +289,36 @@ pub class ClosuredHints
   def adopt_from(other : ClosuredHints) : Nil
     other.reads.each { |key, group| @reads[key] = group }
     other.assigns.each { |key, group| @assigns[key] = group }
+    other.late_assigns.each { |key, groups| groups.each { |group| add_late(key, group) } }
     other.narrows.each { |key, group| @narrows[key] = group }
     other.bound_assigns.each_key { |key| @bound_assigns[key] = true }
     other.declared.each_key { |key| @declared[key] = true }
     other.pointers.each_key { |key| @pointers[key] = true }
     other.fields.each { |key, members| members.each { |name, written| add_field(key, name, written) } }
+  end
+
+  def add_late(key : String, group : String) : Nil
+    groups = @late_assigns[key]? || [] of String
+    groups << group unless groups.includes?(group)
+    @late_assigns[key] = groups
+    nil
+  end
+
+  # The group of what the variable *name* may hold once the closure at *closure* (ClosuredHints.key) is made, besides what it
+  # held there.
+  def self.late_group(closure : String, name : String) : String
+    "late:#{closure}|#{name}"
+  end
+
+  def self.late_group?(group : String) : Bool
+    group.starts_with?("late:")
+  end
+
+  # Whether *node* is a read in a closure that was given what is assigned after the closure is made.
+  def self.late_read?(node : Var) : Bool
+    key = ClosuredHints.key(node, node.name)
+    group = key ? @@active.reads[key]? : nil
+    group ? late_group?(group) : false
   end
 
   def next_epoch : Nil
@@ -401,6 +430,9 @@ pub class ClosuredHints
   # The value `type` assigned at `key` joins its variable's union; the union the entry is bound to, or nil when the
   # assignment is not hinted or its entry is not bound.
   def assign_type(key : String, type : Type, program : SemanticProgram, instance : Def?, param : Type?) : Type?
+    if late = @late_assigns[key]?
+      late.each { |group| meta(group, instance, nil, program).add(type, program) }
+    end
     group = @assigns[key]?
     return nil if group.nil?
     meta = meta(group.as(String), instance, param, program)

@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **Collections of two element types compare element by element.** `[1] ==
+  [1_i64]` was false although `1 == 1_i64` is true, and so were tuples, sets,
+  tables, slices, deques, lists and named tuples. Each now asks its elements'
+  own `==`. `[1] == [1_u32]` without `std/int` is refused, as `1 == 1_u32` is.
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).
@@ -39,6 +43,9 @@
   another value. No program built from iyi source is known to have had this.
 - **`Pointer(Void)#realloc` compiles with the self-hosted compiler.** It
   ended the compiler with "a void has no size"; the count is in bytes.
+- **Equal numbers of two types have one hash.** A `Hash(Int32 | Int64, V)`
+  that held `-1` answered nil for `-1_i64`, and a `Float64` key was not found
+  by the whole number it equals.
 - **A name is resolved on a Windows machine that once had another adapter
   (#384).** An adapter that is gone keeps its last lease in the registry, and
   its three name servers filled the resolver's list, so the machine's own

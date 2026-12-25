@@ -261,6 +261,41 @@ assert_true(point != Point.new(2, "a") && point != Point.new(1, "b"), "struct: a
 assert_true([point].includes?(Point.new(1, "a")), "struct: includes? finds its copy")
 assert_str({point => "found"}[Point.new(1, "a")]? || "missing", "found", "struct: a hash key found")
 
+# ---- 8. Collections of two element types are equal when their elements are:
+# `[1] == [1_i64]` was false beside `1 == 1_i64`. And equal numbers have one
+# hash, so a key is found by the other type's number and a table answers for it.
+assert_true([1, 2] == [1_i64, 2_i64] && [1_i64] == [1], "collections: arrays of two number types")
+assert_true([1, 2] != [1_i64, 3_i64] && [1] != [1_i64, 1_i64], "collections: an element or a size apart")
+assert_true({1, "a"} == {1_u8, "a"} && {1, 2} != {1_i64, 3_i64}, "collections: tuples of two number types")
+assert_true([[1], [2]] == [[1_i64], [2_i64]], "collections: arrays of arrays")
+assert_true([1] != ["1"], "collections: a number is not its text")
+assert_true({1 => 2, 3 => 4} == {3_i64 => 4_i64, 1_i64 => 2_i64}, "collections: tables of two key types")
+assert_true({1 => 2} != {1_i64 => 3} && {1 => 2} != {2_i64 => 2}, "collections: a value or a key apart")
+assert_true({2.0 => 1, 1.5 => 2} == {2.0 => 1, 1.5 => 2} && {2.0 => 1} == {2 => 1} && {2 => 1} == {2.0 => 1}, "collections: a table of floats and one of integers")
+assert_true({2.5 => 1} != {2 => 1} && {9007199254740992.0 => 1} != {9007199254740993_i64 => 1}, "collections: a float table finds no rounded integer")
+# -0.0's sign reaches the slot's bit 15 only, so the table has to be this large.
+floats = {} of Float64 => Int32
+20000.times { |i| floats[i.to_f64] = i }
+assert_true(floats.has_key?(-0.0), "hash: a float table finds -0.0 by 0.0")
+numbers = {} of Int32 | Int64 | UInt64 | Float64 => String
+numbers[-3] = "minus three"
+numbers[4000000001_u64] = "big"
+numbers[1.5] = "half"
+assert_str(numbers[-3_i64]? || "missing", "minus three", "hash: a negative Int64 finds the Int32")
+assert_str(numbers[-3.0]? || "missing", "minus three", "hash: a whole Float64 finds the Int32")
+assert_str(numbers[4000000001_i64]? || "missing", "big", "hash: an Int64 finds the UInt64")
+assert_str(numbers[4000000001.0]? || "missing", "big", "hash: a Float64 finds the UInt64")
+numbers[10000000000000000000_u64] = "past Int64"
+assert_str(numbers[1.0e19]? || "missing", "past Int64", "hash: a Float64 finds a UInt64 past Int64")
+assert_true(numbers[1.0]?.nil? && numbers[1.5]? == "half", "hash: a fraction is found by itself alone")
+assert_int(-7_i128.hash, -7.hash, "hash: an Int128 that fits hashes as the Int32")
+assert_int(4000000001_u32.hash, 4000000001_i64.hash, "hash: UInt32 and Int64")
+assert_int(36893488147419103232.0.hash, 36893488147419103232_i128.hash, "hash: a Float64 past 64 bits and the Int128")
+assert_int((-36893488147419111424.0).hash, -36893488147419111424_i128.hash, "hash: a negative one, with a low half")
+assert_int((-9223372036854775808.0).hash, -9223372036854775808_i64.hash, "hash: the least Int64")
+assert_int(1.5_f32.hash, 1.5.hash, "hash: Float32 and Float64")
+assert_int([1, 2].hash, [1_i64, 2_i64].hash, "hash: arrays of two number types")
+
 puts "all value checks passed"
 
 LATER_WORDS = ["a", "b", "c"]

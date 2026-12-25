@@ -431,7 +431,11 @@ each: 2,000 `Array(Int32)` keys, which have an `==` of their own and no
 `hash`, answer in 28 ms against 3 ms for the same program keyed by tuples,
 and at 4,000 keys it is 104 ms against 8. The broken direction is the other
 one, a hash *finer* than `==`: two equal values land in different slots and
-the comparison is never reached. Nothing in the prelude does that, and this
+the comparison is never reached. The number types did that across types until
+0.23: `2 == 2_u32` and `-1 == -1_i64` were true, their hashes differed, and a
+`Hash(Int32 | Int64, V)` missed the key. Equal numbers have one hash now. A table whose
+keys are floats alone still hashes their bits, and turns the number it is asked
+with into a float first, so only tables that mix the two pay. This
 paragraph said the opposite for one commit — that a type-id hash "starts
 being wrong" once a type defines equality — which the measurement above
 replaced.
@@ -448,6 +452,15 @@ references and still compare by identity, which is coherent and is *not*
 the same defect — two sets with the same members are two objects — and it
 is recorded here because `Array#==` is element-wise beside them, so the
 prelude's collections do not answer that question the same way.
+
+**Two collections are equal when their elements are, whatever the two element
+types.** `[1] == [1_i64]`, `{1, 2} == {1_u8, 2_u8}`, `{1 => 2} == {1_i64 => 2}`,
+and `Set`, `Slice`, `Deque`, `List`, `StaticArray` and `NamedTuple` alike: the
+size, then each element's own `==`. It was false whenever neither element type
+held the other, with nothing said, while `1 == 1_i64` was true. So two number
+types that no `==` compares without `std/int` or `std/float` are refused inside
+a collection as they are outside it, and two empty arrays are equal whatever
+they would hold.
 
 **And it sat on the ceiling exactly, on the figure of that day.** A night of probing added the
 methods the defects needed - UTF-8 encode and decode, padding in characters,

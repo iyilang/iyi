@@ -795,7 +795,8 @@ class Array(T)
     copy_span(0, @size)
   end
 
-  def ==(other : Array(T)) : Bool
+  # Element by element, each pair by its own `==`, whatever the two types.
+  def ==(other : Array(U)) : Bool forall U
     return false unless @size == other.size
 
     index = 0

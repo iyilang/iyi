@@ -7143,8 +7143,8 @@ prove_mutation "a union with a part its method takes is refused" \
   -- number_pairs_kept || status=1
 prove_mutation "a Float32 key is one that every other collides with" \
   "$REPO/src/iyi/float.iyi" \
-  '    pointerof(bits).as(Pointer(Float32)).value = self == 0.0_f32 ? 0.0_f32 : self' \
-  '    pointerof(bits).as(Pointer(Float32)).value = 0.0_f32' \
+  '    widened.hash' \
+  '    0.0.hash' \
   -- number_equality_shipped main || status=1
 mutate_compiler_source "a C struct goes to a call as the variable it was read from" \
   "$REPO/src/compiler/lower/c_call.iyi" \

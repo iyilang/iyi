@@ -108,6 +108,19 @@ def never_else(x : Int32) : Nil
   puts n.inspect
 end
 
+# One branch ends, and the value the other gives has no type.
+def untyped_beside(x : Int32, c : Bool)
+  if x.is_a?(String)
+    if c
+      n = 1
+      return "s"
+    else
+      n = x
+    end
+    n
+  end
+end
+
 def closured(i : Int32) : Nil
   if i == 2
     u = stop
@@ -127,6 +140,7 @@ looped
 puts either(0).inspect, either(1).inspect
 never_then(1)
 never_else(1)
+puts typeof(untyped_beside(1, true))
 closured(1)
 if Program.args.size > 5
   top = stop

@@ -293,10 +293,6 @@ body_prove prove_mutation "a branch adds a local to the table from before the if
     elsif @types[place].object_id != type.object_id
       own_names
       own_types" -- typed_fixture_at_floor "$union_fixture" || status=1
-# ucol_left: a local the then branch made before it left is gone after the `if`.
-body_prove prove_mutation "a name the then branch dropped keeps its type after the if" "$MAIN_VISITOR" \
-  "          dropped << i # dropped-by-the-merge" \
-  "          nil" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "a variable no branch rebinds keeps its type from before the if" "$MAIN_VISITOR" \
   "      elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
   "      elsif cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1

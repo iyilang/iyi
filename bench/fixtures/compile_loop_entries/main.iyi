@@ -1,0 +1,209 @@
+# A loop or a block inside a loop starts with the type its variables come with. A type an earlier pass of the loop around it saw
+# there and that its own body does not write is not one of them.
+def on(&)
+  yield
+end
+
+def block_inside : Nil
+  x = 12_i64
+  k = 0
+  while k < 2
+    k += 1
+    if x
+      x = 'c'
+    else
+      on { puts typeof(x) }
+    end
+    puts typeof(x)
+    x = nil
+  end
+end
+
+def loop_inside : Nil
+  x = 12_i64
+  k = 0
+  while k < 2
+    k += 1
+    if x
+      x = 'c'
+    else
+      j = 0
+      while j < 1
+        j += 1
+        puts typeof(x)
+      end
+    end
+    puts typeof(x)
+    x = nil
+  end
+end
+
+def written_inside : Nil
+  x = 12_i64
+  k = 0
+  while k < 2
+    k += 1
+    if x
+      x = 'c'
+    else
+      on { x = 3 if k > 8 }
+    end
+    puts typeof(x)
+    x = nil
+  end
+end
+
+# What counts is whether the variable is still the same one: a `break` of the loop, an `if` with a branch that ends
+# and another loop inside make a new one, and the type the outer pass saw stays.
+def tested_inside(c : Int32) : Nil
+  x = c > 9 ? 1 : nil
+  k = 0
+  on do
+    while k < c && x
+      k += 1
+      puts typeof(x)
+      break if k > 3
+    end
+    puts typeof(x)
+    on { x = "tu" }
+    x = 'c' if x
+  end
+end
+
+def left_inside(c : Int32) : Nil
+  x = c > 9 ? 1 : nil
+  k = 0
+  while k < c
+    k += 1
+    on do
+      if x.nil?
+        next
+      end
+      puts typeof(x)
+    end
+    j = 0
+    while j < 1
+      j += 1
+      next if x.is_a?(Int32)
+      puts typeof(x)
+    end
+    puts typeof(x)
+    if x
+      x = 'c'
+    else
+      j = 0
+      while j < 1
+        j += 1
+        i = 0
+        while i < 1
+          i += 1
+        end
+        puts typeof(x)
+      end
+      on do
+        i = 0
+        while i < 1
+          i += 1
+        end
+        puts typeof(x)
+      end
+    end
+    on { x = "tu" }
+    x = nil if k > 1
+  end
+end
+
+# A `break` of the inner loop binds what the loop started with to itself, a `next` below a test only what the test left.
+def broken_inside(c : Int32) : Nil
+  x = 12_i64
+  k = 0
+  while k < 2
+    k += 1
+    if x
+      x = 'c'
+    else
+      j = 0
+      while j < c
+        j += 1
+        break if j > 2
+        puts typeof(x)
+      end
+    end
+    puts typeof(x)
+    x = nil
+  end
+end
+
+def next_inside(c : Int32) : Nil
+  x = 12_i64
+  k = 0
+  while k < 2
+    k += 1
+    if x
+      x = 'c'
+    else
+      j = 0
+      while j < c
+        j += 1
+        unless x
+          next if j > 2
+        end
+        puts typeof(x)
+      end
+    end
+    puts typeof(x)
+    x = nil
+  end
+end
+
+def loop_held(c : Int32) : Nil
+  x = 12_i64
+  k = 0
+  while k < 2
+    k += 1
+    if x
+      x = 'c'
+    else
+      j = 0
+      while j < c
+        j += 1
+        while j > 20
+          j += 1
+        end
+        puts typeof(x)
+      end
+    end
+    puts typeof(x)
+    x = nil
+  end
+end
+
+def ending_test(c : Int32) : Nil
+  x = 12_i64
+  k = 0
+  while k < 2
+    k += 1
+    if x
+      x = 'c'
+    else
+      j = 0
+      while j < c
+        j += 1
+        next if x.is_a?(Int32)
+        puts typeof(x)
+      end
+    end
+    puts typeof(x)
+    x = nil
+  end
+end
+
+tested_inside(2)
+left_inside(3)
+loop_held(1)
+ending_test(1)
+broken_inside(1)
+next_inside(1)
+block_inside
+loop_inside
+written_inside

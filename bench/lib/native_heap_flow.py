@@ -272,7 +272,7 @@ class HeapFunction(code.Function):
         path, _, of = self.rng.choice(SHAPES[kind].references)
         v = self.make(f"load ptr, ptr {self.field(kind, pointer, path)}, align 8")
         yes, end = self.label(), self.label()
-        self.emit(f"br i1 {self.make(f'icmp {self.rng.choice(['ne', 'ne'])} ptr {v}, null')}, label %{yes}, label %{end}")
+        self.emit(f"""br i1 {self.make(f"icmp {self.rng.choice(['ne', 'ne'])} ptr {v}, null")}, label %{yes}, label %{end}""")
         self.start(yes)
         then(v, of)
         self.jump(end)
@@ -323,7 +323,7 @@ class HeapFunction(code.Function):
             rng.choice([self.copy_object, self.copy_object, self.local_copy, self.local_copy, self.clear_object])(kind)
         elif roll < .77:
             other = "null" if rng.random() < .3 else self.object(kind)
-            self.emit(f"store i1 {self.make(f'icmp {rng.choice(['eq', 'ne'])} ptr {self.object(kind)}, {other}')}, ptr {rng.choice(self.flags)}, align 1")
+            self.emit(f"""store i1 {self.make(f"icmp {rng.choice(['eq', 'ne'])} ptr {self.object(kind)}, {other}")}, ptr {rng.choice(self.flags)}, align 1""")
         elif roll < .80 and shape.headed:
             v = self.make(f"load i32, ptr {self.make(f'getelementptr i8, ptr {self.object(kind)}, i64 -4')}, align 4")
             self.emit(f"store i32 {v}, ptr {self.slot('i32')}, align 4")
@@ -469,7 +469,7 @@ class HeapFunction(code.Function):
             self.start(yes)
         v = self.make(f"load {of}, ptr {self.array_element(name, of, a, now)}, align {size}")
         if of == "double":
-            v = self.bounded(self.make(f"fadd double {v}, {self.make(f'fmul double {other}, {rng.choice([times, times, '2.0', '0.5'])}')}"))
+            v = self.bounded(self.make(f"""fadd double {v}, {self.make(f"fmul double {other}, {rng.choice([times, times, '2.0', '0.5'])}")}"""))
             new = self.bounded(self.make(f"fadd double {self.make(f'load double, ptr {total}, align 8')}, {v}"))
         else:
             v = self.make(f"{rng.choice(['add', 'xor', 'sub'])} i32 {v}, {self.make(f'mul i32 {other}, {times}')}")
@@ -479,7 +479,7 @@ class HeapFunction(code.Function):
             self.emit(f"store {of} {v}, ptr {self.array_element(name, of, a, now)}, align {size}")
         if rng.random() < .25:  # the array grows as it is walked
             at = self.make(f"getelementptr inbounds {name}, ptr {rng.choice(arrays)}, i32 0, i32 0")
-            self.emit(f"store i32 {self.make(f'add i32 {self.make(f'load i32, ptr {at}, align 4')}, 1')}, ptr {at}, align 4")
+            self.emit(f"""store i32 {self.make(f"add i32 {self.make(f'load i32, ptr {at}, align 4')}, 1")}, ptr {at}, align 4""")
         if rng.random() < .1:
             self.emit(f"call void (ptr, i64) @keep(ptr {self.object(self.objects[0][1])}, i64 {SHAPES[self.objects[0][1]].number})")
         if rng.random() < .15:
@@ -531,7 +531,7 @@ class HeapFunction(code.Function):
         self.emit(f"store %U1 {whole}, ptr {kept}, align 8")
         tag = self.make(f"load i32, ptr {self.make(f'getelementptr inbounds %U1, ptr {kept}, i32 0, i32 0')}, align 4")
         yes, end = self.label(), self.label()
-        self.emit(f"br i1 {self.make(f'xor i1 {self.make(f'icmp eq i32 {tag}, 0')}, true')}, label %{yes}, label %{end}")
+        self.emit(f"""br i1 {self.make(f"xor i1 {self.make(f'icmp eq i32 {tag}, 0')}, true")}, label %{yes}, label %{end}""")
         self.start(yes)
         at = self.make(f"load i32, ptr {self.part(kept, 1, 0)}, align 4")
         place = self.make(f"getelementptr inbounds i{n}, ptr %m, i64 {self.make(f'sext i32 {at} to i64')}")
@@ -779,7 +779,7 @@ RUNTIME = r"""
 typedef struct { int at, to; } field;
 static struct { int size, flags, scalars, references; field scalar[6], reference[6]; } const shapes[] = {
   LAYOUTS };
-enum { SHAPES = sizeof shapes / sizeof *shapes, ROOTS = 20, KEPT = 13, FIBERS = 3, STACK = 1 << 18, ARENA = 32 << 20, OBJECTS = 1 << 18 };
+enum { SHAPES = sizeof shapes / sizeof *shapes, ROOTS = 20, KEPT = 13, FIBERS = 3, STACK = 1 << 18, GUARD = 16384 /* a page of arm64 macOS */, ARENA = 32 << 20, OBJECTS = 1 << 18 };
 unsigned char __iyi_marking;
 uint8_t *roots[ROOTS];
 #ifdef WIN64ABI
@@ -1000,7 +1000,7 @@ int main(int argc, char **argv) {
 #endif
   sem_init(&over, 0, 0);
   for (int k = 0; k < 2; k++) { sem_init(&wake[k], 0, 0); }
-  for (int k = 0; k < FIBERS; k++) { fiber[k].low = mmap(0, STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); fiber[k].top = fiber[k].low + STACK; mprotect(fiber[k].low, 4096, PROT_NONE); }
+  for (int k = 0; k < FIBERS; k++) { fiber[k].low = mmap(0, STACK, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0); fiber[k].top = fiber[k].low + STACK; mprotect(fiber[k].low, GUARD, PROT_NONE); }
   for (int k = 0; k < 2; k++) { fiber[0].done = fiber[1].done = fiber[2].done = 1; pthread_create(&threads[k], 0, thread, (void *)(intptr_t)k); }
   for (at = 0; at < count_of; at++) {
     if (only >= 0 && only != at) continue;
@@ -1022,7 +1022,7 @@ int main(int argc, char **argv) {
       for (int k = 0; k < FIBERS; k++) {
         given_to[k].a = NEXT; given_to[k].b = NEXT; given_to[k].c = NEXT; given_to[k].d = NEXT; given_to[k].g = (double)(int32_t)NEXT / 8;
         if (turn % 3 == 1) { given_to[k].a = given_to[k].a % 24 - 4; given_to[k].b %= 12; given_to[k].c %= 30; given_to[k].d = given_to[k].d % 9 - 2; given_to[k].g = given_to[k].d * 3; }
-        memset(fiber[k].low + 4096, 0x33, STACK - 4096);
+        memset(fiber[k].low + GUARD, 0x33, STACK - GUARD);
         fiber[k].done = 0; fiber[k].sp = first_frame(fiber[k].top);
       }
       round_now++; mode = turn % 4; quiet = 0; busy = FIBERS - 1;
@@ -1049,7 +1049,7 @@ static void body(void);
 __asm__(".text\n.globl switch_to\n.p2align 2\nswitch_to:\n sub sp,sp,#160\n stp x19,x20,[sp]\n stp x21,x22,[sp,#16]\n stp x23,x24,[sp,#32]\n stp x25,x26,[sp,#48]\n stp x27,x28,[sp,#64]\n stp x29,x30,[sp,#80]\n"
         " stp d8,d9,[sp,#96]\n stp d10,d11,[sp,#112]\n stp d12,d13,[sp,#128]\n stp d14,d15,[sp,#144]\n mov x9,sp\n str x9,[x0]\n mov sp,x1\n"
         " ldp x19,x20,[sp]\n ldp x21,x22,[sp,#16]\n ldp x23,x24,[sp,#32]\n ldp x25,x26,[sp,#48]\n ldp x27,x28,[sp,#64]\n ldp x29,x30,[sp,#80]\n ldp d8,d9,[sp,#96]\n ldp d10,d11,[sp,#112]\n ldp d12,d13,[sp,#128]\n ldp d14,d15,[sp,#144]\n add sp,sp,#160\n ret\n");
-#define SAVED(to) __asm__ volatile("stp x19,x20,[%0]; stp x21,x22,[%0,#16]; stp x23,x24,[%0,#32]; stp x25,x26,[%0,#48]; stp x27,x28,[%0,#64]; stp d8,d9,[%0,#80]; stp d10,d11,[%0,#96]; stp d12,d13,[%0,#112]; stp d14,d15,[%0,#128]" :: "r"(memset(to, 0, sizeof to)) : "memory")
+#define SAVED(to) __asm__ volatile("stp x19,x20,[%0]\nstp x21,x22,[%0,#16]\nstp x23,x24,[%0,#32]\nstp x25,x26,[%0,#48]\nstp x27,x28,[%0,#64]\nstp d8,d9,[%0,#80]\nstp d10,d11,[%0,#96]\nstp d12,d13,[%0,#112]\nstp d14,d15,[%0,#128]" :: "r"(memset(to, 0, sizeof to)) : "memory")
 static uint8_t *first_frame(uint8_t *top) { uint64_t *sp = (uint64_t *)top - 24; memset(sp, 0, 192); sp[11] = (uint64_t)body; return (uint8_t *)sp; }
 #else
 __asm__(".text\n.globl switch_to\nswitch_to:\n push %rbx\n push %rbp\n push %r12\n push %r13\n push %r14\n push %r15\n mov %rsp,(%rdi)\n mov %rsi,%rsp\n"

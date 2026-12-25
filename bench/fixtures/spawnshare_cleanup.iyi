@@ -189,7 +189,7 @@ nil_test = 0
 group do |g|
   t = g.spawn do # hosted: stays; site: fold_nil
     if nn
-      arr.size
+      site_one(arr)
     else
       h = {"q" => base}
       h.size + site_one(h)

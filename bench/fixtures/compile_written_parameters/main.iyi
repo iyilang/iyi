@@ -1,0 +1,124 @@
+# A type parameter written for a local variable, and one written in a proc: a def's own (`forall`), and those of the generic
+# class, module or trait the def is found in, for a receiver that inherits it.
+def held(x : T) forall T
+  same : T = x
+  maybe : T? = nil
+  list : Array(T) = [x]
+  either : T | String = "s"
+  {same, maybe, list, either, typeof(maybe)}
+end
+
+def later(x : T, y : U = nil) forall T, U
+  -> { same : T = x; other : U? = y; {same, other} }.call
+end
+
+def named(x : T) forall T
+  one = {a: x}
+  same : {a: T} = one
+  same
+end
+
+def made(x : T, &b : T -> U) : U? forall T, U
+  answer : U? = nil
+  answer = b.call(x)
+  answer
+end
+
+def wide(x : T) forall T
+  five : T = 5
+  {five, typeof(five)}
+end
+
+module Holds(T)
+end
+
+class Cell(T)
+  include Holds(T)
+
+  def initialize(@held : T)
+  end
+
+  def self.of(x : T)
+    one = {a: x}
+    same : {a: T} = one
+    pair : Array({T, Int32}) = [{x, 1}]
+    -> { mine : Holds(T)? = nil; mine = Fixed.new(1) if mine; {same, pair, typeof(mine)} }.call
+  end
+
+  def told
+    -> { all = [] of T; all << @held; {T, all, typeof(all), {{ T.stringify }}} }.call
+  end
+
+  def with(y : U) forall U
+    pair : {T, U}? = {@held, y}
+    -> { mine : {T, U} | T = @held; its : Array(U) = [y]; {mine, its, pair} }.call
+  end
+end
+
+class Fixed < Cell(Int32)
+end
+
+def holding(x : T) forall T
+  kept : Holds(T)? = nil
+  kept = Cell.new(x)
+  typeof(kept)
+end
+
+module Listed(T)
+  def listed(x : T)
+    -> { all = [] of T; all << x; one : T = x; {T, typeof(all), one} }.call
+  end
+end
+
+class Numbers
+  include Listed(Int32)
+end
+
+class Lists(X)
+  include Listed(Array(X))
+end
+
+trait Bag
+  type Elem
+
+  abstract def pick : Elem
+
+  def three : Array(Elem)
+    first : Elem = pick
+    -> { all = [] of Elem; all << pick; last : Elem = first; all << last << pick; all }.call
+  end
+end
+
+class Ints
+end
+
+impl Bag for Ints
+  type Elem = Int32
+
+  def pick : Int32
+    4
+  end
+end
+
+trait Into(T)
+  abstract def into : T
+
+  def both : Array(T)
+    one : T = into
+    -> { two : T? = into; [one, into] of T }.call
+  end
+end
+
+impl Into(Char) for Ints
+  def into : Char
+    'c'
+  end
+end
+
+puts held(1), held("a"), later(1), later("a", 2), named(1), named("a")
+puts Cell(Int32).of(1), holding('c')
+puts made(1) { |x| x.to_s }.inspect, made("ab") { |x| x.size }.inspect
+puts wide(1_i64), wide(2.5)
+puts Fixed.new(1).told, Cell.new("a").told, Fixed.new(3).with('c'), Cell.new(2.5).with("k")
+puts Numbers.new.listed(1), Lists(Char).new.listed(['a'])
+puts Ints.new.three, Ints.new.both

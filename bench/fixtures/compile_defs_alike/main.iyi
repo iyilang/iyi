@@ -1,0 +1,209 @@
+# A def written again takes the first one's place, except where hosted finds a parameter no stricter than itself: a union with a
+# member that is no plain type, and a typed splat before a named argument the call must write. There the first one stays.
+def m0(x : Int32 | String)
+  "first"
+end
+
+def m0(x : Int32 | String)
+  "last"
+end
+
+def m1(x : Int32 | Array(Int32))
+  "first"
+end
+
+def m1(x : Int32 | Array(Int32))
+  "last"
+end
+
+def m2(x : (Int32 -> Int32) | Int32)
+  "first"
+end
+
+def m2(x : (Int32 -> Int32) | Int32)
+  "last"
+end
+
+def m3(x : {Int32, Int32} | Int32)
+  "first"
+end
+
+def m3(x : {Int32, Int32} | Int32)
+  "last"
+end
+
+def m4(x : Array(Int32 | Array(Int32)))
+  "first"
+end
+
+def m4(x : Array(Int32 | Array(Int32)))
+  "last"
+end
+
+def m5(x : Array(T) | T) forall T
+  "first"
+end
+
+def m5(x : Array(T) | T) forall T
+  "last"
+end
+
+def m6(x : T | Nil) forall T
+  "first"
+end
+
+def m6(x : T | Nil) forall T
+  "last"
+end
+
+def m7(x : Array(T)) forall T
+  "first"
+end
+
+def m7(x : Array(T)) forall T
+  "last"
+end
+
+def m8(x : (Int32 | Array(Int32)).class)
+  "first"
+end
+
+def m8(x : (Int32 | Array(Int32)).class)
+  "last"
+end
+
+def m9(x : Int32.class | Int32)
+  "first"
+end
+
+def m9(x : Int32.class | Int32)
+  "last"
+end
+
+def m10(x : Int32?)
+  "first"
+end
+
+def m10(x : Int32?)
+  "last"
+end
+
+def m11(*x : Int32, k : Int32)
+  "first"
+end
+
+def m11(*x : Int32, k : Int32)
+  "last"
+end
+
+def m12(*x : Int32, k : Int32 = 1)
+  "first"
+end
+
+def m12(*x : Int32, k : Int32 = 1)
+  "last"
+end
+
+def m13(*x, k)
+  "first"
+end
+
+def m13(*x, k)
+  "last"
+end
+
+def m14(*x : Int32 | Array(Int32))
+  "first"
+end
+
+def m14(*x : Int32 | Array(Int32))
+  "last"
+end
+
+def m15(*, x : Int32 | Array(Int32))
+  "first"
+end
+
+def m15(*, x : Int32 | Array(Int32))
+  "last"
+end
+
+def m16(*, x : Int32 | Array(Int32) = 4)
+  "first"
+end
+
+def m16(*, x : Int32 | Array(Int32) = 4)
+  "last"
+end
+
+def m17(**x : Int32 | Array(Int32))
+  "first"
+end
+
+def m17(**x : Int32 | Array(Int32))
+  "last"
+end
+
+def m18(x : Int32, & : Int32 | Array(Int32) -> Int32)
+  "first"
+end
+
+def m18(x : Int32, & : Int32 | Array(Int32) -> Int32)
+  "last"
+end
+
+class P(T)
+  def initialize(x : T | Array(T))
+    puts "first"
+  end
+
+  def initialize(x : T | Array(T))
+    puts "last"
+  end
+
+  def self.k(x : T | Array(T)) : String
+    "first"
+  end
+
+  def self.k(x : T | Array(T)) : String
+    "last"
+  end
+
+  def f(x : Int32 | Array(Int32)) : String
+    "first"
+  end
+end
+
+class Q < P(Int32)
+  def f(x : Int32 | Array(Int32)) : String
+    "own " + super
+  end
+end
+
+class P(T)
+  def f(x : Int32 | Array(Int32)) : String
+    "last"
+  end
+end
+
+puts m0(3)
+puts m1([3])
+puts m2(3)
+puts m3({3, 4})
+puts m4([1, [2]])
+puts m5(3)
+puts m6(3)
+puts m7([3])
+puts m8(Int32)
+puts m9(3)
+puts m10(3)
+puts m11(3, k: 4)
+puts m12(3, k: 4)
+puts m13(3, k: 4)
+puts m14(3)
+puts m15(x: 3)
+puts m16(x: 3)
+puts m17(x: 3)
+puts m18(3) { 1 }
+puts P(Int32).k(3)
+puts Q.new(3).f(3)

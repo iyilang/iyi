@@ -1338,8 +1338,13 @@ free_union_virtual_port() {
 # overloads a literal or an argument chooses, the block parameters an alias or a splat types, a variable a proc widens, numbers as
 # type arguments, arrows among a restriction's alternatives, a lib that takes a prelude function's place, overloads by an alias,
 # the parent's overload a `super` runs, the names a required file imports, casts where some of an argument's types are met,
-# and what an `if` leaves of a variable that only a branch that ends there gives a value.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs unset_branches"
+# what an `if` leaves of a variable that only a branch that ends there gives a value, blocks and hashes of a variable a test
+# leaves no type, a number a trait takes, what a macro reads of a union, the procs of a def nobody calls, what `@def` names in
+# a proc, the type parameters a local variable and a proc write, what a task's block names without reading it, a captured
+# local in a branch whose test leaves it no type, two defs written alike, the metaclass of a union as a restriction, overloads
+# that write an alias of a proc type or a free variable in a union, what a loop inside a loop
+# starts with, and a value held as a module where a generic is written.
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics"
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
@@ -3292,6 +3297,9 @@ refusal_parity "a visibility modifier before a call that is no macro's" bench/fi
 refusal_parity "self in a generic class's instance variable value" bench/fixtures/compile_generic_self_refused.iyi
 refusal_parity "a free variable only the return type names" bench/fixtures/compile_unbound_return_refused.iyi
 refusal_parity "a block's parameter written _" bench/fixtures/compile_block_underscore_refused.iyi
+refusal_parity "an instance variable assigned itself in a proc" bench/fixtures/compile_proc_self_assign_refused.iyi
+refusal_parity "an instance variable declared in a proc" bench/fixtures/compile_proc_declares_refused.iyi
+refusal_parity "an instance variable in a proc of a class method" bench/fixtures/compile_proc_metaclass_ivar_refused.iyi
 refusal_parity "too many type arguments in a restriction" bench/fixtures/compile_argument_count_refused.iyi
 refusal_parity "a name only a file a module requires imported" bench/fixtures/compile_required_import_refused.iyi
 refusal_parity "a super of an initialize the superclass's module writes" bench/fixtures/compile_super_initialize_refused.iyi
@@ -3796,6 +3804,15 @@ check_refusal() {
     compile_block_underscore_refused.iyi)
       expected="can't use underscore as generic type argument"
       ;;
+    compile_proc_self_assign_refused.iyi)
+      expected="expression has no effect"
+      ;;
+    compile_proc_declares_refused.iyi)
+      expected="declaring the type of an instance variable must be done at the class level"
+      ;;
+    compile_proc_metaclass_ivar_refused.iyi)
+      expected="@instance_vars are not yet allowed in metaclasses: use @@class_vars instead"
+      ;;
     compile_argument_count_refused.iyi)
       expected="wrong number of type vars for Box(T) (given 2, expected 1)"
       ;;
@@ -4173,6 +4190,9 @@ clean_must_pass "a visibility modifier before a call refusal" check_refusal "$RE
 clean_must_pass "a proc of a subclass's result refusal" check_refusal "$REPO/bench/fixtures/compile_proc_covariant_refused.iyi" --prelude
 clean_must_pass "self in a generic class's instance variable value refusal" check_refusal "$REPO/bench/fixtures/compile_generic_self_refused.iyi" --prelude
 clean_must_pass "a block's parameter written _ refusal" check_refusal "$REPO/bench/fixtures/compile_block_underscore_refused.iyi" --prelude
+clean_must_pass "an instance variable assigned itself in a proc refusal" check_refusal "$REPO/bench/fixtures/compile_proc_self_assign_refused.iyi" --prelude
+clean_must_pass "an instance variable declared in a proc refusal" check_refusal "$REPO/bench/fixtures/compile_proc_declares_refused.iyi" --prelude
+clean_must_pass "an instance variable in a proc of a class method refusal" check_refusal "$REPO/bench/fixtures/compile_proc_metaclass_ivar_refused.iyi" --prelude
 clean_must_pass "a free variable only the return type names refusal" check_refusal "$REPO/bench/fixtures/compile_unbound_return_refused.iyi" --prelude
 clean_must_pass "too many type arguments in a restriction refusal" check_refusal "$REPO/bench/fixtures/compile_argument_count_refused.iyi" --prelude
 clean_must_pass "a super of an initialize the superclass's module writes refusal" check_refusal "$REPO/bench/fixtures/compile_super_initialize_refused.iyi" --prelude
@@ -7271,7 +7291,7 @@ mutate_compiler_source "a typed class variable's value is read for its assignmen
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_typed_value_refused.iyi"
 mutate_compiler_source "an instance variable read in a class method is typed as an instance's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    if target_scope.is_a?(MetaclassType) && (cd = @current_def) && !cd.receiver.nil?\n      return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")\n    end' \
+  $'    if target_scope.is_a?(MetaclassType) && (cd = body_def) && !cd.receiver.nil?\n      return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")\n    end' \
   $'    nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_class_method_ivar_read_refused.iyi"
 
@@ -7390,6 +7410,11 @@ mutate_compiler_source "a number passed on after a written one is the written on
   '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
   '    number = lookup.number_argument(visitor.current_type, arg) unless known' \
   -- check_port_fn typing_port number_arguments
+mutate_compiler_source "a local of a branch that ends keeps its type beside one that gives it none" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          dropped << i # dropped-by-the-merge' \
+  '          nil' \
+  -- check_port_fn typing_port unset_branches
 mutate_compiler_source "a variable given its value in a branch that ends is unset after the if" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        elsif !else_unreachable && !else_untyped.has_key?(name)
@@ -7464,6 +7489,261 @@ mutate_compiler_source "an alias stays in the arguments of a proc type" \
   '      arg_types = arg_types.map { |arg| program.remove_alias_if_simple(arg) }' \
   '' \
   -- check_port_fn typing_port alias_procs
+mutate_compiler_source "a block's jump says nothing beside a value a test leaves no type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    partial = @speculation.depth > 0 || @dead_depth > 0' \
+  '    partial = @speculation.depth > 0' \
+  -- check_port_fn typing_port narrowed_values
+mutate_compiler_source "a hash of a value a test leaves no type is not one" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  when HashLiteral                 then node.entries.flat_map { |entry| [entry.key, entry.value] }' \
+  '' \
+  -- check_port_fn typing_port narrowed_values
+mutate_compiler_source "a number a trait of a union takes is cast to the number beside it" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    return {value, arg_type} if param.as(UnionType).union_types.any? { |own| arg_type.implements?(own) }' \
+  '    return {value, arg_type} if param.as(UnionType).union_types.any? { |own| own == arg_type }' \
+  -- check_port_fn typing_port trait_union_numbers
+mutate_compiler_source "a macro asks a union for its superclass in vain" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        facts.superclass_of = -> : ASTNode? { node(base, scope) }' \
+  '' \
+  -- check_port_fn typing_port union_relatives
+mutate_compiler_source "a macro asks a union for its ancestors in vain" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        facts.ancestors_of = -> : Array(ASTNode)? { ([node(base, scope)] of ASTNode).concat(ancestor_nodes(base, scope) || [] of ASTNode) }' \
+  '' \
+  -- check_port_fn typing_port union_relatives
+mutate_compiler_source "a macro asks a union for a method in vain" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          base.macro_defs_named(name, found)' \
+  '' \
+  -- check_port_fn typing_port union_relatives
+mutate_compiler_source "a tuple leaves its arguments out of its name" \
+  "$REPO/src/compiler/types/types.iyi" \
+  $'  def name_without_arguments : String?\n    to_s\n  end\n\n  # Hosted TupleInstanceType#implements?(TupleInstanceType)' \
+  '  # Hosted TupleInstanceType#implements?(TupleInstanceType)' \
+  -- check_port_fn typing_port union_relatives
+mutate_compiler_source "a proc of a def nobody calls is cleaned up" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    return if @inert_depth > 0\n    if cd = typing_def' \
+  $'    return if @inert_depth > 0\n    if cd = @current_def' \
+  -- check_port_fn typing_port uncalled_procs
+mutate_compiler_source "what a proc of a def nobody calls calls is live" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    enter_instance(typing_def, target_def)' \
+  '    enter_instance(old_def, target_def)' \
+  -- check_port_fn typing_port uncalled_procs
+mutate_compiler_source "@def in a proc is the def around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return @literal_def if @literal_def && @literal_enclosing' \
+  '' \
+  -- check_port_fn typing_port proc_def
+mutate_compiler_source "an instance variable assigned itself in a proc is no assignment without effect" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && typing_def.nil?' \
+  '    return false if (target.is_a?(InstanceVar) || target.is_a?(ClassVar)) && @current_def.nil?' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_proc_self_assign_refused.iyi" --prelude
+mutate_compiler_source "an instance variable is declared in a proc" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if typing_def && node.var.is_a?(InstanceVar)' \
+  '    if @current_def && node.var.is_a?(InstanceVar)' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_proc_declares_refused.iyi" --prelude
+mutate_compiler_source "a variable's written type is no type parameter of its def" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    # A name is a free variable of the def first (hosted lookup_type with free_vars), as lookup_under reads it.\n    free = body_free_types' \
+  '    free = nil.as(Hash(String, Type)?)' \
+  -- check_port_fn typing_port written_parameters
+mutate_compiler_source "a proc of an inherited def reads no type parameter" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    @current_def || @literal_enclosing\n  end' \
+  $'    @current_def\n  end' \
+  -- check_port_fn typing_port written_parameters
+mutate_compiler_source "a proc of a class method reads an instance variable" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if target_scope.is_a?(MetaclassType) && (cd = body_def) && !cd.receiver.nil?' \
+  '    if target_scope.is_a?(MetaclassType) && (cd = @current_def) && !cd.receiver.nil?' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_proc_metaclass_ivar_refused.iyi" --prelude
+mutate_compiler_source "a named tuple of a free variable is not made" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      if base_type.is_a?(GenericClassType) && base_type.full_name == "NamedTuple"' \
+  '      if false' \
+  -- check_port_fn typing_port written_parameters
+mutate_compiler_source "a module of a free variable is not made" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'      if base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType)\n        args = [] of Type' \
+  $'      if base_type.is_a?(GenericClassType)\n        args = [] of Type' \
+  -- check_port_fn typing_port written_parameters
+mutate_compiler_source "a class method reads no parameter of its class in a written type" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      binding = binding.as(MetaclassType).instance_type' \
+  '      nil' \
+  -- check_port_fn typing_port written_parameters
+mutate_compiler_source "a proc type in a task's block is not known" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    elsif node.is_a?(ProcNotation)' \
+  '    elsif node.is_a?(ProcNotation) && false' \
+  -- check_port_fn typing_port task_names
+mutate_compiler_source "a size in a task's block is not known" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    elsif node.is_a?(SizeOf) || node.is_a?(AlignOf) ||' \
+  '    elsif node.is_a?(AlignOf) ||' \
+  -- check_port_fn typing_port task_names
+mutate_compiler_source "an offset in a task's block is not known" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    elsif node.is_a?(OffsetOf)' \
+  '    elsif node.is_a?(OffsetOf) && false' \
+  -- check_port_fn typing_port task_names
+mutate_compiler_source "a responds_to? in a task's block folds no branch" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  $'    return visitor.cleanup_truth(node)\n' \
+  $'    return 2\n' \
+  -- check_port_fn typing_port task_names
+mutate_compiler_source "a splat in a task's block is not known" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    elsif node.is_a?(Splat)' \
+  '    elsif node.is_a?(Splat) && false' \
+  -- check_port_fn typing_port task_names
+mutate_compiler_source "a captured local a test leaves no type is read as nothing" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '          if odd.nil? && binding.untyped_reads.any? { |entry| binding.bound.has_key?(entry) }' \
+  '          if false' \
+  -- check_port_fn typing_port closured_dead
+mutate_compiler_source "a captured block's reads are the scope's after it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'                @untyped_locals = saved_untyped\n                record_closure_typing(' \
+  '                record_closure_typing(' \
+  -- check_port_fn typing_port closured_dead
+mutate_compiler_source "a typeof's reads are the scope's after it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    @untyped_locals = saved_untyped\n    result' \
+  '    result' \
+  -- check_port_fn typing_port closured_dead
+mutate_compiler_source "a def written alike always takes the first one's place" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' && DeclarationOrder.replaces_itself?(a_def)' \
+  '' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a typed splat before a named argument replaces itself" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      return false if i == splat && i < limit\n' \
+  '' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a free variable restricts a union it is in" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' && free_flag(member.as(Path), vars) != true' \
+  '' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a union's metaclass is no restriction" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '    elsif base_type.is_a?(UnionType)' \
+  '    elsif base_type.is_a?(UnionType) && false' \
+  -- check_port_fn typing_port union_metaclass_restriction
+mutate_compiler_source "a splat target's range is a Range" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      elsif node.is_a?(MultiAssign)\n        # The range' \
+  $'      elsif node.is_a?(MultiAssign) && false\n        # The range' \
+  -- check_port_fn typing_port narrowed_values
+mutate_compiler_source "a splat target's value is checked in a branch nothing enters" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        cleanup_refuse(value, "right-hand side of one-to-many' \
+  '        return refuse(value, "right-hand side of one-to-many' \
+  -- check_port_fn typing_port narrowed_values
+mutate_compiler_source "a macro's call in a branch nothing enters is not known" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '          walk_call(node.as(Call), true)' \
+  '          unavailable("a macro call")' \
+  -- check_port_fn typing_port task_names
+mutate_compiler_source "an alias of a proc type is no instance of Proc" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return true if node.is_a?(Generic) || node.is_a?(ProcNotation)' \
+  '    return true if node.is_a?(Generic)' \
+  -- check_port_fn typing_port alias_overloads
+mutate_compiler_source "a free name of a union takes one member" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'        rest = alternative\n        next\n' \
+  $'        rest = alternative\n' \
+  -- check_port_fn typing_port alias_overloads
+mutate_compiler_source "a free name of a union inside a generic takes one member" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  'if FreeBindings.bind_generic(generic_node, member, free, bound, ts, Set(UInt64).new, scope)' \
+  'if FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new, scope)' \
+  -- check_port_fn typing_port alias_overloads
+mutate_compiler_source "self in a def of the program is an error" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    return RestrictResult.no_match if node.is_a?(Self) && (owner.nil? || owner.is_a?(SemanticProgram)) && self_type.nil?\n' \
+  '' \
+  -- check_port_fn typing_port alias_overloads
+mutate_compiler_source "a loop inside a loop keeps a type it does not write" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' if scan.macros || scan.all || scan.written?(name)' \
+  '' \
+  -- check_port_fn typing_port loop_entries
+mutate_compiler_source "a metaclass restriction compares the metaclasses" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    if written.is_a?(Metaclass)\n' \
+  $'    if false\n' \
+  -- check_port_fn typing_port union_metaclass_restriction
+mutate_compiler_source "a metaclass among alternatives is looked up" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    if node.is_a?(Metaclass)\n      return ArgRestriction.restrict_metaclass(ts, scope, node.as(Metaclass), arg_type, owner, free, bound, self_type)\n    end\n    if node.is_a?(Generic) && FreeBindings.mentions?(node, free)' \
+  '    if node.is_a?(Generic) && FreeBindings.mentions?(node, free)' \
+  -- check_port_fn typing_port union_metaclass_restriction
+mutate_compiler_source "Class is the metaclass of itself" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  'TypeQueries.class_itself?(arg_type) ? ts.program.types["Object"] : TypeQueries.instance_type(arg_type)' \
+  'TypeQueries.instance_type(arg_type)' \
+  -- check_port_fn typing_port union_metaclass_restriction
+mutate_compiler_source "an alias of a metaclass is the class's alone" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      elsif @value.is_a?(Metaclass) && (hook = @program.merge_hook)' \
+  '      elsif false && (hook = @program.merge_hook)' \
+  -- check_port_fn typing_port union_metaclass_restriction
+mutate_compiler_source "an alias of a class replaces one of its subclasses" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          if !second_found.virtual? && !second_found.is_a?(UnionType) && path_lookup(other, owner).is_a?(AliasType)' \
+  '          if false' \
+  -- check_port_fn typing_port alias_overloads
+mutate_compiler_source "a module is taken in part by an alias of a union" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    if written.is_a?(Path) && ArgRestriction.holds_module?(arg)' \
+  '    if false' \
+  -- check_port_fn typing_port alias_overloads
+mutate_compiler_source "a module meets a generic by its own parents only" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    return RestrictResult.no_match if arg_type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(arg_type)\n' \
+  $'    return RestrictResult.no_match\n' \
+  -- check_port_fn typing_port module_generics
+mutate_compiler_source "a module binds no free variable of a generic" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    return false if type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(type)\n' \
+  $'    return false\n' \
+  -- check_port_fn typing_port module_generics
+mutate_compiler_source "an instance of a generic module is one of a class that includes it" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      unless arg.is_a?(GenericModuleInstanceType) || ArgRestriction' \
+  '      unless ArgRestriction' \
+  -- check_port_fn typing_port module_generics
+mutate_compiler_source "a class is stricter than a generic of _" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' || writes_underscore?(second)' \
+  '' \
+  -- check_port_fn typing_port module_generics
+mutate_compiler_source "a break of the loop binds nothing to itself" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @all = true if @blocks == 0 && (@own.is_a?(While) || @own.is_a?(Until))' \
+  '      nil' \
+  -- check_port_fn typing_port loop_entries
+mutate_compiler_source "a loop inside a loop leaves the variables the same" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @all = true unless node.object_id == @own.object_id' \
+  '      nil' \
+  -- check_port_fn typing_port loop_entries
+mutate_compiler_source "an if with a branch that ends leaves the variable it tests the same" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'  private def ends?(branch : ASTNode) : Bool\n    @visitor.type_of?(branch).is_a?(NoReturnType)' \
+  $'  private def ends?(branch : ASTNode) : Bool\n    false' \
+  -- check_port_fn typing_port loop_entries
 mutate_compiler_source "a super looks for an initialize in the superclass's modules" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents' \

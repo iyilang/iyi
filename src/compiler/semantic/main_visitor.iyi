@@ -4046,20 +4046,17 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def visit(node : InstanceVar) : Bool
-    if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
+    # A type's body has no scope, and a block in it the metaclass (hosted visit(Block): `current_type.metaclass`).
+    if @scope.nil? && (@jump_block.nil? || @current_type.is_a?(SemanticProgram))
       return refuse(node, "can't use instance variables at the top level")
     end
-    target_scope = @scope || @current_type
-    # Hosted lookup_instance_var (types.cr:803-815): a class method's scope is a metaclass, which holds none.
-    if target_scope.is_a?(MetaclassType) && (cd = body_def) && !cd.receiver.nil?
+    target_scope = @scope || @current_type.metaclass
+    # Hosted lookup_instance_var (types.cr:803-815): the scope of a class method and of a variable's initializer is a metaclass,
+    # which holds none.
+    if target_scope.is_a?(MetaclassType)
       return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")
     end
-    target_type = if target_scope.is_a?(MetaclassType)
-                    target_scope.as(MetaclassType).instance_type
-                  else
-                    target_scope
-                  end
-    target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)
+    target_type = target_scope.is_a?(VirtualType) ? target_scope.as(VirtualType).base_type : target_scope
     # A def written at the top level has no instance variables of its own (hosted lookup_instance_var: no scope).
     if target_type.is_a?(SemanticProgram)
       return refuse(node, "can't use instance variables at the top level")

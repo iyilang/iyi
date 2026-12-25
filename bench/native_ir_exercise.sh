@@ -353,9 +353,10 @@ wide_check() {
 }
 
 # A layout is kept once every struct in the type has its body, and not before. The program is built from the sources as
-# they stand, so a mutation of them is in it; the driver is not asked.
+# they stand, so a mutation of them is in it; the driver is not asked. What the linker warns of is not
+# the program's answer.
 late_body_check() {
-  ./bin/iyi run "$(native_path "$REPO/bench/fixtures/ir/layout/late_body.iyi")" >"$WORK/late_body.out" 2>&1
+  ./bin/iyi run "$(native_path "$REPO/bench/fixtures/ir/layout/late_body.iyi")" >"$WORK/late_body.out" 2>"$WORK/late_body.err" || { cat "$WORK/late_body.err"; return 1; }
   diff - "$WORK/late_body.out" <<'LATE_BODY'
 before: size 1, align 1, field 1 at 1, 1 leaves
 two before: 2, 2 leaves

@@ -4336,8 +4336,8 @@ prove_mutation "new on a union's metaclass is refused" \
   '          return refuse(node, "can'"'"'t create instance of a union type") if instance.is_a?(UnionType)' '          nil' -- \
   after_typing_mutation_check pipeline_typeof_union_new_broken "can't create instance of a union type" || status=1
 prove_mutation "new on Nil is refused" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          return refuse(node, "undefined method '"'"'new'"'"' for Nil.class") if instance.nil_type?' '          nil' -- \
+  "$REPO/src/compiler/semantic/new.iyi" \
+  ' || type == program.nil_type' '' -- \
   after_typing_mutation_check pipeline_nil_new_broken "undefined method 'new' for Nil.class" || status=1
 # A class method a generic class writes, called through its bare name, has the uninstantiated generic as its self (hosted
 # refuses a declared `self` return and an `allocate`, which the instance the call infers would otherwise satisfy).
@@ -5293,8 +5293,8 @@ prove_mutation "an empty double splat forwarded by super into a positional-only 
   refuses_with_mutation_check pipeline_super_dsplat_empty_pos "wrong number of arguments for 'P#m' (given 0, expected 2)" || status=1
 prove_mutation "a forall def's free variables are read as undefined constants in its error" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'if (free_names = d.free_vars) && FreeBindings.mentions?(r, free_names)' \
-  $'if (free_names = d.free_vars) && false' -- \
+  $'if (free_names = variables) && FreeBindings.mentions?(r, free_names)' \
+  $'if (free_names = variables) && false' -- \
   refuses_with_mutation_check pipeline_dsplat_forall_mismatch "no overload matches 'f' with types Int32, a: Int32" || status=1
 prove_mutation "a super no parent overload accepts is not told its named reason" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

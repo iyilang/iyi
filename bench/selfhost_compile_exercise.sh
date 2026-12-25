@@ -7283,7 +7283,7 @@ mutate_compiler_source "a typed class variable's value is read for its assignmen
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_cvar_typed_value_refused.iyi"
 mutate_compiler_source "an instance variable read in a class method is typed as an instance's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    if target_scope.is_a?(MetaclassType) && (cd = body_def) && !cd.receiver.nil?\n      return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")\n    end' \
+  $'    if target_scope.is_a?(MetaclassType)\n      return refuse(node, "@instance_vars are not yet allowed in metaclasses: use @@class_vars instead")\n    end' \
   $'    nil' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_class_method_ivar_read_refused.iyi"
 
@@ -7613,11 +7613,6 @@ mutate_compiler_source "a proc of an inherited def reads no type parameter" \
   $'    @current_def || @literal_enclosing\n  end' \
   $'    @current_def\n  end' \
   -- check_port_fn typing_port written_parameters
-mutate_compiler_source "a proc of a class method reads an instance variable" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if target_scope.is_a?(MetaclassType) && (cd = body_def) && !cd.receiver.nil?' \
-  '    if target_scope.is_a?(MetaclassType) && (cd = @current_def) && !cd.receiver.nil?' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_proc_metaclass_ivar_refused.iyi" --prelude
 mutate_compiler_source "a named tuple of a free variable is not made" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      if base_type.is_a?(GenericClassType) && base_type.full_name == "NamedTuple"' \

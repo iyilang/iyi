@@ -844,8 +844,8 @@ fi
 body_prove prove_mutation "the initializers of a generic instance nothing allocates are not typed" "$REPO/src/compiler/lower/program.iyi" \
   '  typed.visitor.type_unallocated_instance_initializers' '  nil' -- typecheck_at_expected 'bodies_generic_unused_*' || status=1
 body_prove prove_mutation "a generic class's variable hosted cannot guess is read as typed" "$MAIN_VISITOR" \
-  '        if @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")' \
-  '        if false && @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")' -- typecheck_at_expected bodies_generic_unused_infer.iyi || status=1
+  '    return false unless @program.uninferable_ivars.includes?("#{owner.full_name} #{name}") && owner.lookup_instance_var?(name).nil?' \
+  '    return false' -- typecheck_at_expected bodies_generic_unused_infer.iyi || status=1
 body_prove prove_mutation "a number literal does not take the type an initializer declares" "$MAIN_VISITOR" \
   '            cast = assign_autocast(value, val_type, declared)' '            cast = val_type' -- typecheck_at_expected bodies_generic_unused_allowed.iyi || status=1
 body_prove prove_mutation "a private type after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \

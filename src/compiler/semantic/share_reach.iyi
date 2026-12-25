@@ -124,8 +124,10 @@ pub class ClassVarWrite
   getter name : String
   getter owner : ModuleType
   getter file : String?
+  # By its address alone (`pointerof`), which only a module marked `@[Unsafe]` may take.
+  getter by_pointer : Bool
 
-  def initialize(@var : MetaTypeVar, @line : Int32, @in_proc : Bool, @name : String, @owner : ModuleType, @file : String?)
+  def initialize(@var : MetaTypeVar, @line : Int32, @in_proc : Bool, @name : String, @owner : ModuleType, @file : String?, @by_pointer : Bool)
   end
 end
 
@@ -153,8 +155,8 @@ pub class ShareReach
   @std_dirs : Hash(String, Bool)
   @std_files : Hash(String, Bool)
   @indexed : Bool = false
-  # What was found written after its initializer, by the variable's key; the first write of each; the names written in a def
-  # whose owner has no such variable; and which of those cells a parallel task may race on.
+  # What was found written after its initializer, by the variable's key; the first assignment of each; the names written in a
+  # def whose owner has no such variable; and which of those cells a parallel task may race on.
   @written : Hash(UInt64, String)? = nil
   @written_cells : Array(ClassVarWrite) = [] of ClassVarWrite
   @unresolved_writes : Set(String) = Set(String).new
@@ -590,25 +592,42 @@ pub class ShareReach
         next unless owner
         scan = ClassVarWrites.new(@visitor, owner.as(ModuleType))
         definition.body.accept(scan)
+        note_cells(scan.writes)
         scan.writes.each do |write|
           var = write.var.object_id
           next if found.has_key?(var)
-          @written_cells << write
           found[var] = write.in_proc ? "at line #{write.line}" : "in `#{definition.name}`"
         end
         scan.unresolved.each { |name| @unresolved_writes.add(name) }
       end
       scan = RootClassVarWrites.new(@visitor)
       @root.accept(scan)
+      note_cells(scan.writes)
       scan.writes.each do |write|
-        next if found.has_key?(write.var.object_id)
-        @written_cells << write
-        found[write.var.object_id] = "at line #{write.line}"
+        found[write.var.object_id] = "at line #{write.line}" unless found.has_key?(write.var.object_id)
       end
       @written = found
       table = found
     end
     table.as(Hash(UInt64, String))[key]?
+  end
+
+  # What a pointer to a cell does is for the module marked `@[Unsafe]` that took it to answer: it may be read by atomics alone.
+  private def note_cells(writes : Array(ClassVarWrite)) : Nil
+    writes.each do |write|
+      @written_cells << write unless write.by_pointer || noted_cell?(write.var.object_id)
+    end
+    nil
+  end
+
+  # Whether the class variable is assigned after its initializer.
+  def assigned_cell?(key : UInt64) : Bool
+    written(key) if @written.nil?
+    noted_cell?(key)
+  end
+
+  private def noted_cell?(key : UInt64) : Bool
+    @written_cells.any? { |write| write.var.object_id == key }
   end
 
   # A class variable of this name written in a def whose owner has no such variable, so this port does not know which it is.
@@ -694,7 +713,7 @@ class ClassVarWrites < Visitor
     name = target.as(ClassVar).name
     if var = @owner.lookup_class_var?(name)
       loc = at.location
-      @writes << ClassVarWrite.new(var, loc ? loc.line_number : 0, @in_proc > 0, name, @owner, loc ? loc.filename : nil)
+      @writes << ClassVarWrite.new(var, loc ? loc.line_number : 0, @in_proc > 0, name, @owner, loc ? loc.filename : nil, at.is_a?(PointerOf))
     else
       @unresolved.add(name)
     end
@@ -749,7 +768,7 @@ class RootClassVarWrites < Visitor
     return unless owner && target.is_a?(ClassVar)
     if var = owner.lookup_class_var?(target.name)
       loc = at.location
-      @writes << ClassVarWrite.new(var, loc ? loc.line_number : 0, true, target.name, owner, loc ? loc.filename : nil)
+      @writes << ClassVarWrite.new(var, loc ? loc.line_number : 0, true, target.name, owner, loc ? loc.filename : nil, at.is_a?(PointerOf))
     end
   end
 

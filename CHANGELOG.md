@@ -30,6 +30,10 @@
   indexes one takes 42% fewer cycles in a default build and 55% fewer with
   the hosted compiler (AArch64); `--release` inlined it already
   (#429, @jwaldrip).
+- **The self-hosted compiler builds a very long function faster.** Where to
+  save registers in a `--release` build was found with a search that grew with
+  the cube of the function's length. A function of 3,500 lines now takes the
+  native back end 5.0 s instead of 14.6 s.
 
 ### Fixed
 

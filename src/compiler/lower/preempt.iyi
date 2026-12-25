@@ -412,7 +412,8 @@ pub def check_loops(low : Lowerer, fn : Function) : Nil
     sites.each { anchors << anchor }
   end
   sites.each_with_index do |site, index|
-    check(m, builder, fn, block_of(fn, site[1]), site[1], flag, linux, aarch64, anchors[index])
+    # A check moves the end of its own block alone, so each of the others is where it was found.
+    check(m, builder, fn, site[0], site[1], flag, linux, aarch64, anchors[index])
   end
   fn.relink
 end
@@ -436,14 +437,6 @@ pub def check_entry(low : Lowerer, fn : Function) : Nil
   anchor = known || entry_value(m, builder, fn, flag, linux, aarch64, nil)
   check(m, builder, fn, entry, first, flag, linux, aarch64, anchor)
   fn.relink
-end
-
-# The block *inst* is in now: a check before it may have moved it into a block of its own.
-def block_of(fn : Function, inst : Inst) : Block
-  fn.blocks.each do |b|
-    b.insts.each { |i| return b if i.object_id == inst.object_id }
-  end
-  raise "BUG: a preemption check's site is in no block of #{fn.name}"
 end
 
 # Hosted `check` (preempt_checks.cr:301-335): *first* and what follows it in *block* move into `preempt_resume`, the

@@ -228,7 +228,7 @@ pub def lower_program(typed : TypedProgram, triple : String, name : String, stub
   m.value_names = value_names
   typer = LowerTyper.new(m.types, m.layout, iyi_object_layout?(typed.prog))
   sink = stream ? stream.open(m) : nil
-  codegen_program(typed.root, typed.visitor, typer, m, stub_defs, stubbed_defs, context_out, sink, typed.spawns)
+  codegen_program(typed.root, typed.visitor, typer, m, stub_defs, stubbed_defs, context_out, sink, typed.spawns, held_to_hosted: false)
   sink.finish if sink
   m
 end

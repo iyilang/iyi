@@ -286,6 +286,36 @@ if sys.platform == 'linux' and b'\3\0\0\0GNU\0' not in data[:65536]:
         raise SystemExit('FAIL: a compiler written over in place, its time put back, skipped')
 print('PASS: compiler identity invalidated')
 PY
+# A cache keeps the records of the 256 outputs built last, each with its lock and what a killed build left beside it.
+python3 - "$STAGE1" "$NATIVE_CACHE" "$EXE" <<'PY'
+import hashlib, os, pathlib, subprocess, sys
+
+cache = pathlib.Path(sys.argv[2])
+def build(output):
+    return subprocess.run([sys.argv[1], 'build', '--prelude=empty', '-o', output + sys.argv[3], 'main.iyi'],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout
+def record(i):
+    return 'up-to-date-' + hashlib.sha256(b'%d' % i).hexdigest()
+build('program')
+if b' is up to date' not in build('program'):
+    raise SystemExit('FAIL: rotation baseline rebuilt')
+for i in range(300):
+    for name in (record(i), record(i) + '.lock') + ((record(i) + '.tmp-9-0',) if i == 7 else ()):
+        (cache / name).write_bytes(b'')
+        os.utime(cache / name, (1000 + i, 1000 + i))
+(cache / 'up-to-date-').write_bytes(b'')
+build('rotated')
+names = {p.name for p in cache.glob('up-to-date-*')}
+outputs = {name[:75] for name in names if len(name) >= 75}
+if len(outputs) != 256:
+    raise SystemExit('FAIL: the cache keeps the records of %d outputs, not of 256' % len(outputs))
+old = [name for i in range(40) for name in names if name.startswith(record(i))]
+if old or record(299) not in names or 'up-to-date-' not in names:
+    raise SystemExit('FAIL: the rotation kept %s or dropped the last built' % old[:3])
+if b' is up to date' not in build('rotated') or b' is up to date' not in build('program'):
+    raise SystemExit('FAIL: the rotation dropped the record of a build that had just been made')
+print('PASS: records rotate')
+PY
 python3 - "$STAGE1" "$EXE" <<'PY'
 import statistics, subprocess, sys, time
 cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', 'program' + sys.argv[2], 'main.iyi']

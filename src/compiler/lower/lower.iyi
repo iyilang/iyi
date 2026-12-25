@@ -154,12 +154,13 @@ end
 
 # The hosted `codegen` of a program into `m`: the entry of the unit. `root` is the program's
 # parsed tree, `analysed` the semantic pass that typed it.
-pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyper, m : Module, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil, sink : FunctionSink? = nil, spawns : SpawnAnalysis? = nil) : Nil
+pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyper, m : Module, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil, sink : FunctionSink? = nil, spawns : SpawnAnalysis? = nil, held_to_hosted : Bool = true) : Nil
   # Hosted marks the constants code that runs reads once the program is typed (semantic.cr:78); a declaration
   # initialises only those (codegen_path_assign).
   analysed.mark_reached_constants
   OwnerTables.reset
   low = Lowerer.new(m, typer, analysed)
+  low.held_to_hosted = held_to_hosted
   low.sink = sink
   if contexts = context_out
     contexts << low

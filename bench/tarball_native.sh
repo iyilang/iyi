@@ -88,6 +88,30 @@ else
 fi
 
 echo
+echo "== the build daemon"
+# Where that is `iyi` the archive has no server for it: said in one sentence, and a socket in the environment changes no build.
+if [ "$NATIVE" = iyi ]; then
+  [ ! -e "$ROOT/bin/iyi-daemon" ] || fail "the archive carries iyi-daemon"
+  for asked in "daemon" "daemon build app.iyi"; do
+    # shellcheck disable=SC2086
+    if got="$(cd "$WORK" && "$ROOT/bin/iyi" $asked 2>&1)" || ! grep -Fq "this install has no iyi-daemon" <<<"$got" || [ "$(wc -l <<<"$got")" -ne 1 ]; then
+      fail "iyi $asked: $got"
+    fi
+  done
+  for program in "app.iyi" "--no-codegen --crystal other.cr"; do
+    # shellcheck disable=SC2086
+    if ! got="$(cd "$WORK" && env -u IYI_PATH -u CRYSTAL_PATH IYI_DAEMON_SOCKET="$WORK/old.sock" IYI_CACHE_DIR="$WORK/cache-s" "$ROOT/bin/iyi" build -o socket.out $program 2>&1)" || [ -n "$got" ]; then
+      fail "a build with IYI_DAEMON_SOCKET set: $got"
+    fi
+  done
+  [ "$status" -eq 0 ] && echo "  none here, and none needed"
+elif [ -x "$ROOT/bin/iyi-daemon" ]; then
+  echo "  beside iyi"
+else
+  fail "the archive carries no iyi-daemon"
+fi
+
+echo
 TARBALL_IYI="$NATIVE" bash "$REPO/bench/tarball_std.sh" "$ROOT" || status=1
 
 echo

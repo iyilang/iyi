@@ -5,6 +5,9 @@ TREE = {
  "typo.iyi": 'x = "abc"\nputs x.sise\n',
  "syn.iyi": 'def foo\n  1 +\n',
  "crash.iyi": 'def f(n : Int32) : Int32\n  raise "boom" if n == 0\n  f(n - 1)\nend\nputs f(3)\n',
+ "fault.iyi": '@[Unsafe("reads an address that is not there")]\nmodule fault\nimport raw_part::{first}\n\nputs first\nputs Pointer(Int32).new(8_u64).value\n',
+ # Ends by the signal it is given, or with the exit code; Windows has the codes alone.
+ "ends.iyi": 'import std/process::{Process}\n\nif signal = Program.args[1]?\n  Process.run("kill", ["-#{signal}", Process.pid.to_s])\nend\nexit(Program.args[0].to_i)\n',
  "wide.iyi": 'import std/int\n\nn = 7_i128\n30.times { n *= 11_i128 }\nputs n // 3_i128\n',
  "warn.iyi": '@[Deprecated("use new_way")]\ndef old_way : Nil\nend\nold_way\nputs "w"\n',
  "flag.iyi": '{% if flag?(:mine) %}\n  puts "mine"\n{% else %}\n  puts "not mine"\n{% end %}\n{% if flag?(:release) %}\n  puts "release"\n{% end %}\n{% if flag?(:debug) %}\n  puts "debug"\n{% end %}\n',
@@ -88,6 +91,7 @@ g("build flags", "build --stdin-filename s.iyi", stdin='puts "in"\n'); g("build 
 r("build", "build hello.iyi", "build hello.iyi", "build --force hello.iyi", "build --stats hello.iyi", name="build twice, --force, --stats")
 # run
 g("run", "run", "run hello.iyi", "hello.iyi", "run args.iyi a b", "run args.iyi -- a b", "args.iyi a b", "args.iyi -- a -b", "run crash.iyi", "run --release hello.iyi", "run -Dmine flag.iyi", "flag.iyi -Dmine", "-Dmine flag.iyi", "run --release flag.iyi", "run -d flag.iyi", "run nope.iyi", "run err.iyi", "run syn.iyi", "run -o prog hello.iyi", "run --no-codegen hello.iyi", "run --time hello.iyi", "run --stats hello.iyi", "run warn.iyi", "run --error-on-warnings warn.iyi", "run --sandbox hello.iyi", "run --emit obj hello.iyi", "run --nonesuch hello.iyi", "run cr.cr", "run spawn.iyi", stdin="line\n")
+g("run", "run fault.iyi", "run ends.iyi -- 0 KILL", "run ends.iyi -- 0 USR1", "run ends.iyi -- 0 INT", "run ends.iyi -- -1", "run ends.iyi -- -1073741819", "run ends.iyi -- -1073740940", "run ends.iyi -- -536870911")
 g("run", "run app.iyi", "run ./app.iyi", "run ../hello.iyi", "check app.iyi", "build app.iyi", "test", "run lib.iyi", "vet app.iyi", cwd="app"); g("run", "run app/app.iyi", "run @ROOT@/app/app.iyi", "check app/app.iyi")
 g("run", "run m.iyi", "check m.iyi", cwd="brokenapp"); g("run", "run reqapp.iyi", "check reqapp.iyi", "mod tidy", "mod reach", cwd="reqapp", env={"http_proxy": "http://127.0.0.1:1", "https_proxy": "http://127.0.0.1:1"})
 # check
@@ -433,6 +437,49 @@ X
 """
 EMIT = "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods work/main.iyi"
 r("mod", ["$", MOVES], EMIT, ["$", "sed -i 's/struct Tally/class Tally/; s/getter/property/' work/tally.iyi"], EMIT, ["$", "sed -i 's/class Tally/struct Tally/; s/property/getter/' work/tally.iyi"], EMIT, ["$", "rm -r mods"], name="a spawn that changed sides since the artifact was written")
+
+# A signal to `iyi run` or `iyi test` alone, as an editor or a service manager sends one. Each script says how iyi ended,
+# whether the program outlived it, and what was printed.
+ENDING = r"""cat > waits.iyi <<'X'
+import std/file::{File}
+import std/process::{Process}
+import std/signal::{Signal}
+
+group do |g|
+  if Program.args[0]? == "asks"
+    g.spawn(unit: :same) do
+      Signal.wait(Signal::TERM)
+      puts "bye"
+      exit(7)
+      0
+    end
+  end
+  sleep(200)
+  File.write("pid", Process.pid.to_s)
+  sleep(60000)
+end
+X
+cp waits.iyi waits_test.iyi
+ends() {
+  signal=$1; shift
+  "$@" > said 2>&1 &
+  runner=$!
+  while [ ! -s pid ] && kill -0 $runner; do sleep 0.1; done
+  kill -$signal $runner
+  # One that takes no notice, as a shell that ignores the signal has it started, is not waited for.
+  (sleep 20; kill -9 $runner) >/dev/null 2>&1 &
+  wait $runner 2>/dev/null
+  echo "$signal: ended $?"
+  { kill $!; wait $!; } 2>/dev/null
+  tries=0
+  while kill -0 $(cat pid) 2>/dev/null && [ $tries -lt 20 ]; do sleep 0.1; tries=$((tries + 1)); done
+  kill -9 $(cat pid) 2>/dev/null && echo "the program is left"
+  cat said
+  rm -f said pid
+}
+"""
+r("run", ["$", ENDING + "ends TERM iyi run waits.iyi -- asks; ends HUP iyi run waits.iyi -- asks; ends TERM iyi run waits.iyi"], ["$", "rm waits*.iyi"], name="a run told to end ends its program")
+r("test", ["$", ENDING + "for signal in TERM HUP; do ends $signal iyi test waits_test.iyi; done"], ["$", "rm -r waits*.iyi $TMPDIR/iyi-test*"], name="a test run told to end ends its tests")
 
 # A program as an object, for this host's linker and another one's.
 r("build flags", "build --cross-compile --link-flags -lm crash.iyi", ["$", "readelf -SW crash.o | grep -o 'note.GNU-stack *PROGBITS'; cc crash.o -o linked -lm -rdynamic && { ./linked; echo ran $?; }"], ["$", "rm linked"], name="an object of a program is linked by the host's linker")

@@ -189,6 +189,9 @@ IYI_NATIVE_BIN := iyi-native$(EXE)
 native ?=
 IYI_HOSTED_AS := $(if $(native),iyi-hosted,iyi)$(EXE)
 IYI_NATIVE_AS := $(if $(native),iyi,iyi-native)$(EXE)
+# The build daemon goes with the hosted compiler as `iyi`; with `native=1` no package has it (`make iyi-daemon` builds it).
+IYI_DAEMON_AS := $(if $(native),,$(IYI_DAEMON_BIN))
+IYI_PACKAGED := $(O)/iyi$(EXE) $(addprefix $(O)/,$(IYI_DAEMON_AS)) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_NATIVE_BIN)
 
 # iyi: what a downloadable build of iyi is called.
 IYI_VERSION ?= $(shell cat src/IYI_VERSION)
@@ -415,7 +418,7 @@ uninstall: uninstall_compiler uninstall_man uninstall_completions
 # beside `bin/iyi` is 1,596 KB rather than a standard library.
 .PHONY: install_iyi
 install_iyi: ## iyi: install `iyi` and its prelude at DESTDIR
-install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_NATIVE_BIN)
+install_iyi: $(IYI_PACKAGED)
 # The library is replaced, not merged into. `cp -R` writes the files it has
 # and leaves the ones a release deleted where they are, and this directory is
 # not a pile of files - `crystal/dwarf.cr` requires `./dwarf/**`, so one stale
@@ -431,8 +434,9 @@ install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(
 # Beside `iyi`, because that is where `iyi daemon start` looks. Shipped rather
 # than left to be built: the daemon halves a `--crystal` build (SPEC.md IV.1d),
 # and a feature that needs `make` first is a feature nobody who downloaded a
-# tarball has.
-	$(INSTALL) -m 0755 "$(O)/$(IYI_DAEMON_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)"
+# tarball has. With `native=1` the one an install before left goes: a compiler of
+# another version is not to be served by it.
+	$(if $(native),rm -f "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)",$(INSTALL) -m 0755 "$(O)/$(IYI_DAEMON_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)")
 	$(INSTALL) -m 0755 "$(O)/$(IYI_FETCH_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_FETCH_BIN)"
 
 # The compiler written in iyi reads the same `share/iyi/src` and the same cache, and nothing else here: it links no LLVM,
@@ -507,12 +511,12 @@ uninstall_iyi: ## iyi: remove what install_iyi installed
 # So it is asked of the binary rather than of the build: `--version` says which
 # it is.
 .PHONY: check_iyi_is_release
-check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_NATIVE_BIN)
-	@for bin in $(IYI_FETCH_BIN) iyi$(EXE) $(IYI_DAEMON_BIN) $(IYI_NATIVE_BIN); do \
+check_iyi_is_release: $(IYI_PACKAGED)
+	@for bin in $(IYI_FETCH_BIN) iyi$(EXE) $(IYI_DAEMON_AS) $(IYI_NATIVE_BIN); do \
 	   if $(O)/$$bin --version | grep -q "not built in release mode"; then \
 	     echo "$(O)/$$bin is not an optimised build, and a tarball ships what it packages."; \
 	     echo "It is up to date by file times, so make will not rebuild it. Force it:"; \
-	     echo "  make -B iyi iyi-daemon iyi-fetch iyi-native release=1"; \
+	     echo "  make -B iyi $(if $(native),,iyi-daemon )iyi-fetch iyi-native release=1"; \
 	     exit 1; \
 	   fi; \
 	 done
@@ -523,7 +527,7 @@ check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN
 iyi-tarball: ## iyi: build a relocatable tarball at $(O)
 # bake-format off: Mbake bug with Duplicate target rule https://github.com/EbodShojaei/bake/issues/106
 iyi-tarball: release := 1
-iyi-tarball: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_NATIVE_BIN) check_iyi_is_release
+iyi-tarball: $(IYI_PACKAGED) check_iyi_is_release
 # bake-format on
 	rm -rf "$(O)/iyi-package"
 # `release=1` again, for the sub-make: `release := 1` above is this goal's

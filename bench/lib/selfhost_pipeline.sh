@@ -3587,7 +3587,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a hinted variable of a def typed for several argument lists takes one union for all of them" \
     "$REPO/src/compiler/semantic/closured_hints.iyi" \
     '    name = instance ? "#{group}|#{instance.object_id}" : group' '    name = group' -- \
-    closure_run_mutation_check pipeline_closure_defer_branch_write panic || status=1
+    closure_run_refusal_check pipeline_closure_defer_branch_write || status=1
 else
   host_limited "selfhost_pipeline: the run checks of pipeline_closure_defer_shared need a host that runs the programs it builds"
 fi

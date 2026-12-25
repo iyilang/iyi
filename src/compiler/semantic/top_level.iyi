@@ -1,5 +1,6 @@
 module compiler/semantic/top_level
 
+import compiler/syntax/lexer::{Lexer}
 import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
@@ -31,6 +32,7 @@ import compiler/loader::{Loader}
 import compiler/mod/resolution::{ImportResolution}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 import std/levenshtein
+import std/text
 
 pub class TypeException
   getter message : String
@@ -2639,24 +2641,14 @@ pub class RestrictionResolver
 
   # The comparison hosted_restriction_of? asks for. Hosted keeps a recursive alias in its own target's type arguments, so `R`
   # and `Array(R)` with `alias R = Array(R)` are one type, and two different recursive aliases are two types, neither a
-  # restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil). Any other answer that rests
-  # on a recursive alias is refused by name, since this port's calls don't match such a restriction as hosted does.
+  # restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil).
   def compare(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
     restriction_of?(a, b)
   end
 
-  # A recursive alias (a Cycle) met where two restrictions are compared: it is the alias it is and no other, so two different
-  # ones are unrelated; against anything else the answer is hosted's walk of the alias's target, which is not ported.
-  def cycle_unrelated?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
-    cycle = ResolvedRestriction::Kind::Cycle
-    return false unless a.kind == cycle || b.kind == cycle
-    return true if a.kind == cycle && b.kind == cycle
-    raise "the recursive alias #{(a.kind == cycle ? a : b).base.full_name} as a restriction next to another overload (hosted type_lookup.cr keeps it in its own type arguments) is not ported yet"
-  end
-
-  # A recursive alias (a Cycle) met where one restriction is asked to implement another. Two different ones are two types
-  # and neither is a restriction of the other (AliasType#restrict: two aliases that are not simple restrict to nil). Against
+  # A recursive alias (a Cycle) met where one restriction is asked to implement another, or to be a restriction of it. Two
+  # different ones are two types and neither is the other (AliasType#restrict: two that are not simple restrict to nil). Against
   # anything else the answer is hosted's walk of the alias's target (`Type#implements?` takes the alias off first,
   # `remove_alias`), whose own recursive mentions stay the alias: the target, a union of its members, in its place.
   # nil when neither side is a Cycle, and for a Cycle that has no target here.
@@ -2682,7 +2674,10 @@ pub class RestrictionResolver
   # Hosted Type#restriction_of?, *a* a restriction of *b*.
   def restriction_of?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
     return true if same?(a, b)
-    return false if cycle_unrelated?(a, b)
+    if cycle_pair?(a, b)
+      expanded = cycle_expanded(a, b)
+      return !expanded.nil? && restriction_of?(expanded[0], expanded[1])
+    end
     if a.members?
       return a.args.all? { |member| restriction_of?(member, b) }
     end
@@ -6627,7 +6622,33 @@ pub class SemanticProgram < NonGenericModuleType
     static_array_t.instance_vars["@buffer"] = MetaTypeVar.new("@buffer", TypeParameterType.new(self, "T"))
     @initial_type_names = @types.keys.to_set
     names = @types
-    @normalizer.top_level_names = ->(name : String) : Bool { names.has_key?(name) }
+    @normalizer.program_facts = -> : MacroTypeFacts do
+      facts = MacroTypeLinks.named(self, MacroTypeKeys.keyed(self, MacroTypeFacts.new))
+      facts.has_type = ->(name : String) : Bool { names.has_key?(name) }
+      answer_funs(facts)
+      facts
+    end
+  end
+
+  # Hosted holds a top-level `fun` among the program's defs. Here `has_method?` knows them, and `methods` leaves the
+  # prelude's out and is refused by name where the program writes one of its own.
+  private def answer_funs(facts : MacroTypeFacts) : Nil
+    facts.methods_lookup = nil if @global_funs.any? { |item| (place = item.location) ? !in_prelude?(place.filename) : false }
+    if defs = facts.has_method_of
+      facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) do
+        found = defs.call(name, top_site)
+        if found.empty? && (item = @global_funs.find { |item| item.name == name })
+          made = Def.new(name)
+          made.location = item.location
+          found << made
+        end
+        found
+      end
+    end
+  end
+
+  private def in_prelude?(filename : String) : Bool
+    (dir = @iyi_prelude_dir) ? filename.starts_with?(dir + "/") : false
   end
 
   def lookup_path(path : Path) : Type?
@@ -8716,23 +8737,13 @@ pub class TopLevelVisitor < Visitor
     return if written_in.nil? || !written_in.as(String).ends_with?(".iyi")
     own = @program.search_path.any? do |entry|
       candidate = "#{entry}/std/#{name}.iyi"
-      at = TopLevelVisitor.last_index_of(candidate, "/std/")
+      at = candidate.rindex("/std/")
       File.file?(candidate) && !at.nil? && File.file?("#{candidate[0, at.as(Int32)]}/iyi/prelude.iyi")
     end
     if own
       raise("iyi has no `require`: iyi's own `#{name}` is a module of its standard library, reached with `import std/#{name}` (SPEC.md R-1). `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal")
     end
     raise("iyi has no `require`. A module is reached with `import #{name}`, and it is a path to a file rather than a library name (SPEC.md R-1). There is no standard library to require: the prelude is what a program gets, and README.md says what is in it. `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal")
-  end
-
-  # The place of the last *needle* in *text*, or nil.
-  def self.last_index_of(text : String, needle : String) : Int32?
-    i = text.bytesize - needle.bytesize
-    while i >= 0
-      return i if text[i, needle.bytesize] == needle
-      i = i - 1
-    end
-    nil
   end
 
   # The file a `macro finished` hook was written in, while its expansion is declared: a require it writes is read as the
@@ -10091,7 +10102,7 @@ pub class TopLevelVisitor < Visitor
         next unless declared.starts_with?("#{keyword}#{name}")
         size = keyword.bytesize + name.bytesize
         after = declared.bytesize > size ? declared.byte_at(size) : 0_u8
-        next if (after == 95_u8 || (after >= 48_u8 && after <= 57_u8) || (after >= 65_u8 && after <= 90_u8) || (after >= 97_u8 && after <= 122_u8))
+        next if Lexer.ident_part?(after.unsafe_chr)
         raise_at(target, "undefined constant #{name}\n`#{name}` is declared below, at line #{index + 1}, and a file's " \
                          "declarations are read in order: an `impl` comes after the type it implements")
       end
@@ -12941,13 +12952,13 @@ pub class TopLevelVisitor < Visitor
       return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(dir)}/")
       return true if posix.starts_with?("#{TopLevelVisitor.posix_spelling(Loader.dirname(dir))}/std/")
     end
-    if std_at = TopLevelVisitor.last_index_of_text(posix, "/std/")
+    if std_at = posix.rindex("/std/")
       return true if File.file?("#{posix[0, std_at]}/iyi/prelude.iyi")
     end
-    if iyi_at = TopLevelVisitor.last_index_of_text(posix, "/iyi/")
+    if iyi_at = posix.rindex("/iyi/")
       return true if File.file?("#{posix[0, iyi_at]}/iyi/prelude.iyi")
     end
-    if overlay_at = TopLevelVisitor.last_index_of_text(posix, "/std/")
+    if overlay_at = posix.rindex("/std/")
       subpath = posix[overlay_at + 5, posix.bytesize - overlay_at - 5]
       root = TopLevelVisitor.real_posix(posix[0, overlay_at])
       if @program.search_path.any? { |entry| TopLevelVisitor.real_posix(entry) == root }
@@ -13020,20 +13031,6 @@ pub class TopLevelVisitor < Visitor
       spelled = spelled[0, spelled.bytesize - 1]
     end
     spelled
-  end
-
-  # The start of the last occurrence of *needle* in *text*.
-  def self.last_index_of_text(text : String, needle : String) : Int32?
-    i = text.size - needle.size
-    while i >= 0
-      k = 0
-      while k < needle.size && text[i + k] == needle[k]
-        k = k + 1
-      end
-      return i if k == needle.size
-      i = i - 1
-    end
-    nil
   end
 
   # An expanded name with the working directory as hosted reads it, uncollapsed, and its separator taken off its front

@@ -737,8 +737,8 @@ prove_mutation "the file's own module answers i1, not i32" "$TYPER_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a reference-only module union lowered as a mixed union, not a pointer" "$TYPER_FILE" \
-  "  return @table.ptr if all_references" \
-  "  return @table.ptr if false" \
+  "      return @table.ptr if reference_union?(type.as(UnionType))" \
+  "      return @table.ptr if false" \
   -- check_lowering_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

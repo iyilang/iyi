@@ -158,6 +158,22 @@ prove_mutation "a caret is one dash short" "$REPO/src/compiler/foundation/error_
   'paint(size > 0 ? "^#{rest * (size - 1)}" : "^", "32;1")' \
   'paint(size > 1 ? "^#{rest * (size - 2)}" : "^", "32;1")' \
   -- told_the_same caret || status=1
+prove_mutation "a caret counts the bytes of an indent" "$REPO/src/compiler/foundation/error_text.iyi" \
+  '    column = place.column_number - (line.size - kept.size)' \
+  '    column = place.column_number - (line.bytesize - kept.bytesize)' \
+  -- told_the_same letters_indent || status=1
+prove_mutation "a long call is cut in the middle of a character" "$SEMANTIC/unsafe_check.iyi" \
+  '#{ErrorText.first_chars(text, 45)}...' \
+  '#{text[0, 45]}...' \
+  -- told_the_same letters_cut || status=1
+prove_mutation "a one-character string is shown as a byte" "$SEMANTIC/error_report.iyi" \
+  '.value.chars[0].inspect}? A' \
+  '.value[0].inspect}? A' \
+  -- told_the_same letters_one_char || status=1
+prove_mutation "the nearest type is looked for in lower-case ASCII" "$SEMANTIC/error_report.iyi" \
+  'Levenshtein.find(Unicode.downcase(name), near)' \
+  'Levenshtein.find(name.downcase, near)' \
+  -- told_the_same letters_near_type || status=1
 prove_mutation "a token put back after a look ahead has lost its macro" "$REPO/src/compiler/syntax/token.iyi" \
   '    @macro_text = other.macro_text' \
   '    @macro_text = 0' \

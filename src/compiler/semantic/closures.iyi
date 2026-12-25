@@ -1,6 +1,6 @@
 module compiler/semantic/closures
 
-import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, Def, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
 import compiler/types/types::{ProcInstanceType}
@@ -300,7 +300,9 @@ pub class ClosureFrame
     home = binding.home
     return nil if home.nil?
     frame = home.as(ClosureFrame)
-    return "program|#{binding.variable.name}" if frame.kind == FrameKind::Program
+    node = frame.node
+    # Another file's variables are its own, whatever they are called.
+    return "program|#{binding.variable.name}" if frame.kind == FrameKind::Program && !(node.is_a?(Expressions) && node.code_of)
     ClosuredHints.group_of(frame.node, binding.variable.name)
   end
 
@@ -433,6 +435,10 @@ pub class ClosureWalk < Visitor
   # Walk the same typed expansion lowering visits, instead of the unexpanded
   # macro call whose children do not contain its captured variables.
   def visit_any(node : ASTNode) : Bool
+    if node.is_a?(Expressions) && node.code_of && node.object_id != @frame.node.object_id
+      @facts.analyse_program(node)
+      return false
+    end
     if expanded = @visitor.expansions[node]?
       @facts.enter_expansion
       expanded.accept(self)

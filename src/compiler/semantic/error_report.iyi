@@ -3,6 +3,7 @@
 
 module compiler/semantic/error_report
 
+import std/unicode::{Unicode}
 import compiler/foundation/call_marks::{CallMarks}
 import compiler/foundation/error_text::{ErrorFrame, ErrorTrace}
 import compiler/foundation/location::{Location}
@@ -161,11 +162,11 @@ class ConstantHints
         if previous.is_a?(NamedType)
           previous.as(NamedType).types.each do |type_name, candidate|
             next if index > 0 && candidate.private?
-            near << type_name.downcase
+            near << Unicode.downcase(type_name)
             shown << type_name
           end
         end
-        if best = Levenshtein.find(name.downcase, near)
+        if best = Levenshtein.find(Unicode.downcase(name), near)
           at = near.index { |candidate| candidate == best }
           return (names[0, index] + [shown[at || 0]]).join("::")
         end
@@ -533,7 +534,7 @@ pub class ErrorReport
     expected = hint.expected
     sole = expected.size == 1 ? expected[0].full_name : ""
     if argument.is_a?(StringLiteral) && argument.as(StringLiteral).value.size == 1 && sole == "Char"
-      found << "Did you mean #{argument.as(StringLiteral).value[0].inspect}? A one-character string is still a `String`; `#{hint.name}` takes a `Char`, written in single quotes"
+      found << "Did you mean #{argument.as(StringLiteral).value.chars[0].inspect}? A one-character string is still a `String`; `#{hint.name}` takes a `Char`, written in single quotes"
     elsif argument.is_a?(CharLiteral) && sole == "String"
       found << "Did you mean #{argument.as(CharLiteral).value.to_s.inspect}? `#{hint.name}` takes a `String`, written in double quotes; single quotes make a `Char`"
     end
@@ -672,8 +673,8 @@ pub class ErrorReport
     found = [] of Def
     similar_candidates(hint.owner, hint, outside, found, Set(String).new)
     return nil if found.empty?
-    lower = hint.name.downcase
-    found.each { |definition| return definition.name if definition.name.downcase == lower }
+    lower = Unicode.downcase(hint.name)
+    found.each { |definition| return definition.name if Unicode.downcase(definition.name) == lower }
     Levenshtein.find(hint.name, found.map { |definition| definition.name })
   end
 
@@ -804,7 +805,7 @@ pub class ErrorReport
     verb = at ? name[0, at] : name
     return nil if verb.empty?
     tail = at ? name[at, name.bytesize - at] : ""
-    ["#{verb}ed#{tail}", "#{verb}d#{tail}", "#{verb}#{verb[verb.size - 1]}ed#{tail}"].each do |candidate|
+    ["#{verb}ed#{tail}", "#{verb}d#{tail}", "#{verb}#{verb.chars.last}ed#{tail}"].each do |candidate|
       return candidate if candidate != name && public_def?(owner, candidate)
     end
     nil

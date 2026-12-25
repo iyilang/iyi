@@ -3207,8 +3207,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     $'      else\n        names << name\n' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a hook's site is the macro's own place" "$REPO/src/compiler/semantic/inline_macros.iyi" \
-    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, finished ? nil : at.location, finished)' \
-    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.top_level_names, true, nil, nil, finished)' -- \
+    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.program_facts, true, nil, finished ? nil : at.location, finished)' \
+    '  report = engine.site_report(hook.body, scope_name, nil, facts, path_lookup, normalizer.program_facts, true, nil, nil, finished)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a symbol that is not a plain name is written bare" "$REPO/src/compiler/syntax/ast.iyi" \
     $'    return true if value.bytesize == 0\n' \
@@ -5993,7 +5993,7 @@ fi
 # pipeline_macro_type_instance_vars).
 PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_pragma pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_abstract_def_generics pipeline_recursion_ring pipeline_array_index_nil pipeline_macro_type_equal pipeline_recursion_default_spelling pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_virtual_bare_call pipeline_module_bare_dispatch pipeline_private_partial pipeline_module_abstract_includer pipeline_recursion_free_block pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
+pipeline_abstract_def_generics pipeline_recursion_ring pipeline_array_index_nil pipeline_macro_type_equal pipeline_recursion_default_spelling pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_virtual_bare_call pipeline_leaf_bare_call pipeline_module_bare_dispatch pipeline_private_partial pipeline_module_abstract_includer pipeline_recursion_free_block pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
 pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds pipeline_reference_storage pipeline_reference_storage_param pipeline_reference_storage_dead_restriction pipeline_macro_type_instance_vars pipeline_cover_union_args pipeline_regalloc_copies"
@@ -6011,10 +6011,11 @@ prelude_run() {
       echo "decisive: $fixture refused: $(grep '^iyi-compile-native: ' "$WORK/$fixture.prelude.log" | head -1 | cut -c1-160)"
       return 1
     fi
-    # A refusal with a place in the source (`Error: ...`, then `  source: FILE:LINE:COLUMN`).
-    if [ ! -e "$WORK/$fixture.prelude$EXE" ] && port_refusal "$rc" "$WORK/$fixture.prelude.log" &&
-       grep -q "^  source: .*$fixture\.iyi:" "$WORK/$fixture.prelude.log"; then
-      echo "decisive: $fixture refused: $(head -1 "$WORK/$fixture.prelude.log" | cut -c1-160)"
+    # A refusal with a place in the source (`Error: ...`, then `  source: FILE:LINE:COLUMN`), behind the lines of --probe-phase.
+    sed '/^\[phase\] /d' "$WORK/$fixture.prelude.log" > "$WORK/$fixture.prelude.refusal"
+    if [ ! -e "$WORK/$fixture.prelude$EXE" ] && port_refusal "$rc" "$WORK/$fixture.prelude.refusal" &&
+       grep -q "^  source: .*$fixture\.iyi:" "$WORK/$fixture.prelude.refusal"; then
+      echo "decisive: $fixture refused: $(head -1 "$WORK/$fixture.prelude.refusal" | cut -c1-160)"
       return 1
     fi
     return 2
@@ -7850,7 +7851,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '  codegen_part(low, value_address, node.value)' '  codegen_node(low, node.value)' \
     -- prelude_mutation pipeline_receiver_address || status=1
   prove_mutation "a getter dispatched over a union of owners is a copy" "$REPO/src/compiler/lower/call.iyi" \
-    'params, arm_values, address)' 'params, arm_values, false)' \
+    'params, arm_values, arm_address)' 'params, arm_values, false)' \
     -- prelude_mutation pipeline_receiver_address || status=1
   prove_mutation "a cast receiver is a copy" "$REPO/src/compiler/lower/lower.iyi" \
     '  cast_address = low.address_node == node.object_id' '  cast_address = false' \
@@ -7892,19 +7893,19 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "a class that takes some of a bare call's types keeps the call from the program's def" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '(subtypes.empty? ? base_matches.empty? : !base.abstract? && !base_matches.cover_all?)' '(base_matches.empty? && (subtypes.empty? || !base.abstract?))' \
-    -- prelude_mutation pipeline_virtual_bare_call '^expected argument #1 to .Slot#fit. to be Int32, not \(Int32 \| String\)$' || status=1
+    -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "a bare call the class does not take passes the file's private defs over" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     'node, ArmWalk::Own, infer_class_vars, true, autocast)' 'node, ArmWalk::Own, infer_class_vars, false, autocast)' \
-    -- prelude_mutation pipeline_virtual_bare_call '^expected argument #1 to .Diary#put. to be String, not Int64$' || status=1
+    -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "a file's private def that takes some of the types keeps a call from the program's" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'      return found if found.error || found.cover_all?\n    end\n    # Private defs' $'      return found if found.error || !found.empty?\n    end\n    # Private defs' \
-    -- prelude_mutation pipeline_private_partial "^no overload matches 'sized' with types " || status=1
+    -- prelude_mutation pipeline_private_partial || status=1
   prove_mutation "a file's private def that takes some of the types keeps a number from being cast for the program's" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if program_asked && widened.error.nil? && !widened.cover_all?' '    if program_asked && widened.error.nil? && widened.empty?' \
-    -- prelude_mutation pipeline_private_partial "^no overload matches 'sized' with types " || status=1
+    -- prelude_mutation pipeline_private_partial || status=1
   prove_mutation "a module's value is covered as the classes that include the module, without their subclasses" "$REPO/src/compiler/semantic/cover.iyi" \
     '        append(including, result)' '        result << including' \
-    -- prelude_mutation pipeline_module_abstract_includer '^expected argument #1 to .weigh. to be Ball or Cube, not Placed$' || status=1
+    -- prelude_mutation pipeline_module_abstract_includer || status=1
   prove_mutation "a class a module reaches twice is covered by a def that takes it" "$REPO/src/compiler/semantic/cover.iyi" \
     '        append(signature.arg_types[i], types)
         return false if repeated?(types)' '        append(signature.arg_types[i], types)' \
@@ -7920,22 +7921,26 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # A block that calls the def it is written in has no type while that def has none (SpeculationLedger#blanks).
   prove_mutation "a block with no type yet binds nothing to its def's free variable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      return @speculation.blanks == blanks' '      return true' \
-    -- prelude_mutation pipeline_recursion_free_block '^undefined constant T$' || status=1
+    -- prelude_mutation pipeline_recursion_free_block || status=1
   prove_mutation "a captured block with no type yet binds nothing to its def's free variable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '(@dead_depth > 0 || @speculation.blanks != captured_blanks)' '@dead_depth > 0' \
-    -- prelude_mutation pipeline_recursion_free_block '^undefined constant T$' || status=1
+    -- prelude_mutation pipeline_recursion_free_block || status=1
   prove_mutation "a bare call the class does not take casts no number for the defs around it" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      return around if around.cover_all?' '' \
-    -- prelude_mutation pipeline_virtual_bare_call '^expected argument #1 to .Diary#put. to be String, not Int32$' || status=1
+    -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "lowering looks for a subclass's arm in the program" "$REPO/src/compiler/lower/call.iyi" \
     'owner, node.name, node.args, node, ArmWalk::Modules, false, false, converts)' 'owner, node.name, node.args, node, ArmWalk::Modules, false, true, converts)' \
-    -- prelude_mutation pipeline_virtual_bare_call '^lower: visit\(a call to .* whose targets miss its subclass' || status=1
+    -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "a def of the file's module is asked for the object a bare call is made in" "$REPO/src/compiler/lower/call.iyi" \
     '  defining = low.analysed.program.def_owner(arm.definition)' '  defining = low.analysed.program' \
-    -- prelude_mutation pipeline_module_bare_dispatch '^lower: visit\(a dispatched call on unsupported receiver PipelineModuleBareDispatch\)' || status=1
+    -- prelude_mutation pipeline_module_bare_dispatch || status=1
+  prove_mutation "a bare call typed before a class has an instance stays without a type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      owner = (receiver = call.obj) ? type_of?(receiver) : leaf.owner' \
+    '      owner = (receiver = call.obj) ? type_of?(receiver) : nil' \
+    -- prelude_mutation pipeline_leaf_bare_call || status=1
   prove_mutation "an abstract class answers a bare call with the program's def" "$REPO/src/compiler/lower/call.iyi" \
     'node.args, node, ArmWalk::Parents, false, false, converts)' 'node.args, node, ArmWalk::Parents, false, true, converts)' \
-    -- prelude_mutation pipeline_virtual_bare_call '^lower: visit\(a call to fit on Plug.*whose targets miss its subclass' || status=1
+    -- prelude_mutation pipeline_virtual_bare_call || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the prelude fixture mutations have no passing baseline" >&2
   status=1

@@ -1,0 +1,41 @@
+# A value narrowed to a generic class answers with the instance it is, where the class has one and where it has two.
+
+abstract class Shape
+end
+
+class Tile(T) < Shape
+  getter side : T
+
+  def initialize(@side : T)
+  end
+
+  def twice : Int32
+    @side * 2
+  end
+end
+
+class Box(T) < Shape
+  getter item : T
+
+  def initialize(@item : T)
+  end
+end
+
+def side(shape : Shape) : Int32
+  return shape.side + shape.twice if shape.is_a?(Tile)
+  1
+end
+
+def item(shape : Shape) : String
+  shape.is_a?(Box) ? shape.item.to_s : "none"
+end
+
+def none : Shape?
+  ([] of Shape)[0]?
+end
+
+if shape = none
+  puts side(shape)
+end
+puts side(Tile.new(3)), side(Tile.new(5).as(Shape)), side(Box.new("b").as(Shape))
+[Box.new(4), Box.new("four"), Tile.new(7)].each { |shape| puts item(shape), side(shape) }

@@ -1,0 +1,6 @@
+# A one-character string where a character goes is shown as the character.
+def çevir(harf : Char) : Char
+  harf
+end
+
+"ığ"; çevir("ş")

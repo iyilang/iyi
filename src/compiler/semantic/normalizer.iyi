@@ -5,6 +5,7 @@ import compiler/syntax/ast::{ASTNode, Alias, And, Arg, ArrayLiteral, Assign, Blo
 import compiler/syntax/transformer::{SourceTransformer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/macros/target_flags::{MacroTargetFlags}
+import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner}
 import std/digest
@@ -47,11 +48,9 @@ pub class NormalizerProgram
   # program a `run` names (macros/engine.iyi `adopt`). Nil: refused by name.
   property macro_confinement : MacroConfinement? = nil
   property macro_runner : MacroRunner? = nil
-  # Whether the program's own `types` table has a name, for `@top_level.has_constant?`
-  # in an inline macro (hosted interpreter.cr 739-740 and methods.cr 2758-2760: a
-  # TypeNode of the program, answered from `program.types`). Nil when no semantic
-  # program is behind this normalizer, and `@top_level` then answers nothing.
-  property top_level_names : Proc(String, Bool)? = nil
+  # What the program's own TypeNode answers, for `@top_level` in an inline macro (hosted interpreter.cr 739-740). Nil
+  # when no semantic program is behind this normalizer, and `@top_level` then answers nothing.
+  property program_facts : Proc(MacroTypeFacts)? = nil
   @temp_vars : Hash(String, Int32)
   @flags : Array(String)
   @host_flags : Array(String)? = nil

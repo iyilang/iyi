@@ -129,8 +129,9 @@ pub def passed_by_value?(type : Type) : Bool
   false
 end
 
-# The types that include a module, as the hosted `including_types` gives them. A module's own metaclass
-# includes the module (for `extend`), and that is not an implementor.
+# The types that include a module, as the hosted `including_types` gives them: a class or an abstract struct with its
+# subclasses, whose values a value of the module can be. A module's own metaclass includes the module (for `extend`), and
+# that is not an implementor.
 pub def module_implementors(type : Type) : Array(Type)
   found = [] of Type
   collect_implementors(type, found)
@@ -152,11 +153,18 @@ def collect_implementors(type : Type, found : Array(Type), visited : Array(UInt6
     next if t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType)
     if TypeIntersect.module_like?(t)
       collect_implementors(t, found, visited)
-    elsif !found.any? { |known| known.object_id == t.object_id }
-      found << t
+    else
+      whole = TypeQueries.virtual_type(t)
+      found << whole unless found.any? { |known| known.object_id == whole.object_id }
     end
   end
   nil
+end
+
+# The type a value of a module with *implementors* is held as: the one there is, or their union, the one union the program has
+# of them (hosted remove_indirection).
+def implementors_type(type : Type, implementors : Array(Type)) : Type
+  TypeIntersect.union_or_nil(type.program, implementors).as(Type)
 end
 
 # The hosted reference unions (ReferenceUnionType, NilableReferenceUnionType) are one pointer: a union
@@ -409,9 +417,7 @@ pub class LowerTyper
     # An instance of a generic module with includers is the union of them as well (hosted remove_indirection).
     if type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
       implementors = module_implementors(type)
-      # One implementor answers for itself (hosted remove_indirection of a single including type).
-      return llvm_type(implementors[0], wants_size) if implementors.size == 1
-      return module_union_struct(type, implementors, wants_size) unless implementors.empty?
+      return llvm_type(implementors_type(type, implementors), wants_size) unless implementors.empty?
       # Nothing includes it: no value of it exists, and a union with Nil that names it holds only Nil (hosted builds
       # `@m : Gm(Int32)?` that nothing assigns); it answers `i1`, as a module without includers does.
       return @table.int1
@@ -427,7 +433,7 @@ pub class LowerTyper
         return @table.int32 if type.iyi_unit
         return @table.int1
       end
-      return module_union_struct(type, implementors, wants_size)
+      return llvm_type(implementors_type(type, implementors), wants_size)
     end
     if type.is_a?(NonGenericClassType) || type.is_a?(GenericClassInstanceType)
       # The size of a class is the size of a pointer.
@@ -582,41 +588,6 @@ pub class LowerTyper
     max_alignment = pointer_size.to_i32
     expand_union_types(type.as(UnionType)).each do |member|
       next if member.is_a?(VoidType) || member.is_a?(NoReturnType)
-      member_type = llvm_type(member, true)
-      size = size_of(member_type)
-      align = align_of(member_type)
-      max_size = size if size > max_size
-      max_alignment = align if align > max_alignment
-    end
-    @table.set_body(named, mixed_union_body(@table, max_size, max_alignment), false)
-    named
-  end
-
-  # The hosted union of a module's implementors: all reference types make a reference union, a pointer
-  # (`type_id_pointer`); otherwise the mixed union struct of the implementors, named by their union as the
-  # hosted llvm_name spells it. A module is named in the cache by its own full name.
-  def module_union_struct(type : Type, members : Array(Type), wants_size : Bool) : IrType
-    all_references = true
-    members.each do |member|
-      all_references = false unless TypeQueries.reference_like?(member)
-    end
-    return @table.ptr if all_references
-    name = "(#{members.map { |m| TypeRenderer.render(m, codegen: true) }.join(" | ")})"
-    name = "#{name}.wants_size" if wants_size
-    if cached = @structs[name]?
-      return cached
-    end
-    named = @table.named_struct(name)
-    @structs[name] = named
-    key = type.full_name
-    if wants_size
-      @wants_size_cache[key] = named
-    else
-      @cache[key] = named
-    end
-    max_size = 0_i64
-    max_alignment = pointer_size.to_i32
-    members.each do |member|
       member_type = llvm_type(member, true)
       size = size_of(member_type)
       align = align_of(member_type)

@@ -2181,8 +2181,21 @@ pub class Expressions < ASTNode
 
   property expressions : Array(ASTNode)
   property keyword : Keyword
+  # The file these are the code of, one other than the program's entry (hosted FileNode): its variables are its own.
+  getter code_of : String? = nil
 
   def initialize(@expressions : Array(ASTNode) = [] of ASTNode, @keyword : Keyword = Keyword::None)
+  end
+
+  def self.of_file(nodes : Array(ASTNode), file : String) : Expressions
+    code = Expressions.new(nodes)
+    code.code_of = file
+    code.at(Location.new(file, 1, 1))
+    code
+  end
+
+  protected def code_of=(file : String) : String?
+    @code_of = file
   end
 
   # Hosted syntax/ast.cr 236-241: an unlocated sequence uses its boundary expressions.
@@ -2225,7 +2238,11 @@ pub class Expressions < ASTNode
   end
 
   def clone_without_location : self
-    Expressions.new(clone_nodes(@expressions), @keyword)
+    copy = Expressions.new(clone_nodes(@expressions), @keyword)
+    if file = @code_of
+      copy.code_of = file
+    end
+    copy
   end
 
   def accept_children(visitor) : Nil

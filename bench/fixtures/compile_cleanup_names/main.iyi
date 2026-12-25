@@ -1,0 +1,54 @@
+# A `defer` reads a variable of the scope while a block there has a variable of its own of that name and assigns it: a parameter
+# assigned again, or a name its parameters take a tuple apart into. The cleanup's variable has both types, and the scope's value.
+class Shelf
+  getter size : Int32 = 7
+end
+
+class Tall < Shelf
+end
+
+struct Pair
+  getter a : Int32 = 1
+  getter b : String = "b"
+end
+
+def flag(open : Bool) : Nil
+  defer puts typeof(open), open
+  [{2, 3}].each { |(a, open)| puts a + open }
+end
+
+def missing : Nil
+  v = nil
+  defer puts v.nil?, v
+  [3].each { |v| v = "s" }
+end
+
+def shelf : Nil
+  v = Shelf.new
+  defer puts typeof(v), v.is_a?(Shelf) ? v.size : 0
+  [{2, {4, Tall.new}}].each { |(a, (b, v))| puts a + b + v.size }
+end
+
+def pair : Nil
+  v = Pair.new
+  defer begin
+    puts v.b if v.is_a?(Pair)
+    f = -> { v }
+    puts f.call == 3, v.is_a?(Int32)
+  end
+  [{2, 3}].each { |(a, v)| puts a + v }
+end
+
+def early(k : Int32) : Int32
+  v = 'c'
+  defer puts v, "#{v}"
+  [{k, "s"}].each { |(b, v)| return b if v == "s" && k > 1 }
+  v = 'd'
+  k
+end
+
+flag(true)
+missing
+shelf
+pair
+puts early(1), early(2)

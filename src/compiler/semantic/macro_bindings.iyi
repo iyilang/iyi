@@ -360,9 +360,7 @@ pub class MacroBindings
     # What a macro reads of the type besides its name (`T.class`, `T.superclass`, `T.has_method?`), as of a type named in a
     # path.
     MacroTypeLinks.add(owner, result.facts.as(MacroTypeFacts))
-    if members = type_var_nodes(owner)
-      result.facts.as(MacroTypeFacts).type_var_members = members
-    end
+    result.facts.as(MacroTypeFacts).type_var_lookup = -> { type_var_nodes(owner) }
     result.facts.as(MacroTypeFacts).instance_vars_lookup = fields_lookup(owner)
     result
   end
@@ -427,8 +425,9 @@ pub class MacroBindings
     members : Array(Type)
     if type.is_a?(TupleInstanceType)
       members = type.as(TupleInstanceType).tuple_types
-    elsif type.is_a?(NamedTupleInstanceType) || type.is_a?(PointerInstanceType) || type.is_a?(ProcInstanceType) || type.is_a?(StaticArrayInstanceType)
-      return nil
+    elsif type.is_a?(NamedTupleInstanceType)
+      # Hosted binds the one parameter of NamedTuple to the instance itself.
+      members = [type.as(Type)]
     elsif type.is_a?(GenericInstanceType)
       members = [] of Type
       type.as(GenericInstanceType).type_vars.each_value { |var| members << var }

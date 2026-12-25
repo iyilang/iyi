@@ -292,7 +292,7 @@ src/compiler/native/link/pe_exe.iyi 220
 src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/lower.iyi 47
 src/compiler/native/mir.iyi 234
-src/compiler/native/mir.iyi@darwin 327
+src/compiler/native/mir.iyi@darwin 336
 src/compiler/native/mir.iyi@linux 336
 src/compiler/native/mir.iyi@windows 336
 src/compiler/native/mir_clean.iyi 6
@@ -441,12 +441,13 @@ src/iyi/atomic.iyi 9
 src/iyi/chaos.iyi 65
 src/iyi/chaos_points.iyi 7
 src/iyi/concurrency.iyi 719
-src/iyi/concurrency.iyi@darwin 718
+src/iyi/concurrency.iyi@darwin 721
 src/iyi/concurrency.iyi@windows 748
 src/iyi/enum.iyi 16
 src/iyi/file.iyi 10
 src/iyi/file.iyi@windows 12
 src/iyi/float.iyi 68
+src/iyi/float.iyi@darwin 70
 src/iyi/float.iyi@linux 73
 src/iyi/float.iyi@windows 73
 src/iyi/hash.iyi 73
@@ -459,7 +460,7 @@ src/iyi/macros.iyi 1
 src/iyi/number.iyi 67
 src/iyi/object.iyi 28
 src/iyi/prelude.iyi 764
-src/iyi/prelude.iyi@darwin 772
+src/iyi/prelude.iyi@darwin 777
 src/iyi/prelude.iyi@windows 870
 src/iyi/primitives.iyi 587
 src/iyi/range.iyi 16
@@ -581,6 +582,7 @@ src/std/set.iyi 18
 src/std/shared_proc.iyi 7
 src/std/shlex.iyi 19
 src/std/signal.iyi 31
+src/std/signal.iyi@darwin 34
 src/std/signal.iyi@linux 30
 src/std/signal.iyi@windows 29
 src/std/slice.iyi 59

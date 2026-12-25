@@ -13,6 +13,13 @@
   constant with a signed reciprocal.** It took the magnitude, divided it and
   put the sign back. A loop of signed divisions runs 40% fewer instructions
   and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`).
+- **The runtime's `memcpy`, `memmove` and `memset` are faster on AArch64.**
+  They move register pairs, 32 bytes a turn, at any alignment. A copy with
+  either end off a word boundary ran a byte at a time: 100,000 copies of
+  4 KiB between odd offsets went from 458 M to 41 M cycles (self-hosted
+  `--release`, Apple silicon), and `bench/fixtures/native_speed`'s `copy256`
+  runs 22% fewer cycles. No libc symbol is added; the dependency floor gates are
+  unchanged.
 
 ### Removed
 
@@ -33656,6 +33663,7 @@ the same flags.
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
   written against iyi's own 37,705-line library and nothing else. Every other
+  written against iyi's own 37,465-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

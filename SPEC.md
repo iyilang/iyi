@@ -2961,14 +2961,18 @@ field is mutable if any method other than `initialize` assigns it, by any
 spelling (the structural scan reads the type's own methods, those its
 superclasses and included modules give it, and macro code as it expands on
 the type), or a setter `field=` is defined for it — III.4.7's mechanical
-rule, on the compiler's own AST rather than the count's — and every
+rule, on the compiler's own AST rather than the count's — or if
+`initialize` writes it when others may have the object: run again on a made
+one, in a block or a proc it hands on, or after it has handed `self` to
+other code; and every
 field's type must be shareable in turn: integers, floats, `Bool`, `Char`,
 `Nil`, `Symbol` and enums are; `String` is by name, its one write after
 construction being the character count `size` caches, the same from every
 thread; `Pointer` is raw memory and is not, and a field whose address a
 method other than `initialize` takes with `pointerof` is mutable;
 `StaticArray` and a `Proc` are not; a tuple, named tuple or union is when
-every member is; a class typed as its base is when every subclass is. The
+every member is; a class typed as its base is when every subclass is, and
+a value typed as a module or a trait when every type that includes it is. The
 trust half is `@[Share]` on a declaration, meaning shareable whenever the
 type arguments are, whatever the fields do: `Atomic(T)` carries it, and
 `src/std/list.iyi`'s `List(T)` carries it, the list this section
@@ -2977,7 +2981,9 @@ into the artifact declaration of every type it found shareable, exported
 or kept private (a body that travels reaches the private ones), and a
 consumer reads that and never recomputes — the bodies that said no field
 is assigned are not in the artifact, so an imported type without the
-marker is refused with the artifact as the reason. What it gates is the
+marker is refused with the artifact as the reason. The marker says what the
+producer knew: a consumer that adds a subclass, an includer or an `impl`
+that writes a field is asked about the type's fields again. What it gates is the
 block `IyiThread.start` runs on another thread (III.4.11): every variable
 the block captures, and `self` when the block reaches an instance
 variable or calls one of its methods without a receiver, must be `Share`,

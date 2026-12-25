@@ -1,0 +1,37 @@
+# A class variable written with a class that has subclasses holds any of them, and a call on it runs the one it holds.
+class Base
+  def tag : String
+    "base"
+  end
+end
+
+class Kid < Base
+  def tag : String
+    "kid"
+  end
+end
+
+class Keeper
+  @@one : Base = Kid.new
+  @[ThreadLocal]
+  @@local : Base = Kid.new
+  @@maybe : Base? = Kid.new
+
+  def self.one : Base
+    @@one
+  end
+
+  def self.swap(value : Base) : Nil
+    puts "#{@@one.tag} #{@@one.class} #{@@local.tag} #{typeof(@@one)}"
+    if kept = @@maybe
+      puts kept.tag
+    end
+    @@one = value
+    @@local = value
+    @@maybe = value
+  end
+end
+
+Keeper.swap(Base.new)
+Keeper.swap(Kid.new)
+puts Keeper.one.tag

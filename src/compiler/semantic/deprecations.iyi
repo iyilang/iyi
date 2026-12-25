@@ -1,0 +1,183 @@
+# iyi: the warnings for what is declared `@[Deprecated]`, ported from src/compiler/iyi/semantic/warnings.cr and its callers
+# in cleanup_transformer.cr: a call of a deprecated def or macro, and a path to a deprecated type or constant. The walk is
+# made only when the program declares something deprecated.
+
+module compiler/semantic/deprecations
+
+import compiler/macros/trace::{MacroTrace}
+import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/top_level::{AliasType, Deprecated, MetaclassType, ModuleType, PortWarnings, SemanticProgram, Type}
+import compiler/types/types::{GenericInstanceType}
+import compiler/syntax/ast::{Annotation, AnnotationDef, Assign, ASTNode, Call, ClassDef, Def, If, Macro, Path, TypeOf, Var}
+import compiler/syntax/visitor::{Visitor}
+
+pub class DeprecationCheck < Visitor
+  @visited : Set(UInt64) = Set(UInt64).new
+  @owners : Hash(UInt64, Type) = Hash(UInt64, Type).new
+  # The def being walked.
+  @current : Def? = nil
+
+  def initialize(@program : SemanticProgram, @visitor : MainVisitor)
+    @visitor.typed_instances.each do |instance|
+      if owner = instance.self_type
+        @owners[instance.definition.object_id] = owner
+      end
+    end
+  end
+
+  def self.run(program : SemanticProgram, visitor : MainVisitor, root : ASTNode) : Nil
+    return unless Deprecated.any?
+    check = DeprecationCheck.new(program, visitor)
+    check.macro_uses
+    root.accept(check)
+    visitor.instance_var_initializer_lists.each_value do |entries|
+      entries.each { |entry| entry.value.accept(check) }
+    end
+  end
+
+  # A macro is warned about where it is expanded, before the program is typed.
+  def macro_uses : Nil
+    MacroTrace.calls.each do |call|
+      by = MacroTrace.of(call)
+      message = by ? Deprecated.of(by) : nil
+      warn(call, "::#{call.name}", message) if message
+    end
+  end
+
+  # The expansion the typing kept for a node is read in its place.
+  def visit_any(node : ASTNode) : Bool
+    expanded = @visitor.expansions[node]?
+    return true if expanded.nil?
+    expanded.accept(self)
+    false
+  end
+
+  # A def in the tree is its declaration: its body is read once a call reaches it.
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : Macro) : Bool
+    false
+  end
+
+  def visit(node : AnnotationDef) : Bool
+    false
+  end
+
+  def visit(node : Annotation) : Bool
+    false
+  end
+
+  def visit(node : TypeOf) : Bool
+    false
+  end
+
+  # The compiler's own call of every def of a module, which types each where it is written, is nobody's.
+  def visit(node : If) : Bool
+    !node.iyi_definition_probe
+  end
+
+  def visit(node : ClassDef) : Bool
+    if (parent = node.superclass) && parent.is_a?(Path) && Deprecated.of(node).nil?
+      path_use(parent)
+    end
+    node.body.accept(self)
+    false
+  end
+
+  # A constant's own name is not a use of it.
+  def visit(node : Assign) : Bool
+    return true unless node.target.is_a?(Path)
+    node.value.accept(self)
+    false
+  end
+
+  def visit(node : Path) : Bool
+    path_use(node)
+    false
+  end
+
+  def visit(node : Call) : Bool
+    if expanded = node.expanded
+      expanded.accept(self)
+      return false
+    end
+    true
+  end
+
+  # Hosted checks a call last, after its arguments and the defs it reaches.
+  def end_visit(node : Call) : Nil
+    return if node.expanded
+    if target = @visitor.target_def?(node)
+      reach(node, target)
+    end
+    if arms = @visitor.dispatch_targets?(node)
+      arms.each { |arm| reach(node, arm.definition) }
+    end
+    nil
+  end
+
+  private def reach(call : Call, target : Def) : Nil
+    unless @visited.includes?(target.object_id)
+      @visited.add(target.object_id)
+      outer = @current
+      @current = target
+      target.body.accept(self)
+      @current = outer
+    end
+    message = Deprecated.of(target)
+    return if message.nil?
+    if current = @current
+      return if Deprecated.of(current)
+    end
+    receiver = call.obj
+    return if receiver.is_a?(Var) && receiver.name == "_" && call.name == "initialize"
+    warn(call, def_name(target), message)
+  end
+
+  private def def_name(target : Def) : String
+    owner = @owners[target.object_id]? || @program.def_owner(target)
+    return "::#{target.name}" if owner.nil? || owner.is_a?(SemanticProgram)
+    return "#{owner.instance_type}.#{target.name}" if owner.is_a?(MetaclassType)
+    "#{owner}##{target.name}"
+  end
+
+  private def path_use(node : Path) : Nil
+    if const = @visitor.target_const?(node)
+      if message = Deprecated.of(const)
+        warn(node, const.full_name, message)
+      end
+      return
+    end
+    scope : ModuleType = @program
+    if (current = @current) && (owner = @program.def_owner(current))
+      scope = owner
+    end
+    type = @program.lookup_type_path?(node, scope)
+    if type.is_a?(AliasType) && Deprecated.of(type).nil?
+      type = @program.remove_alias(type)
+    end
+    # A name of the module the code is in is no name of the program's.
+    if type.nil? && (named = @visitor.type_of?(node)) && named.is_a?(MetaclassType)
+      type = named.instance_type
+    end
+    return if type.nil?
+    named = type.is_a?(GenericInstanceType) ? type.generic_type : type.devirtualize
+    if message = Deprecated.of(named)
+      warn(node, named.to_s, message)
+    end
+  end
+
+  private def warn(node : ASTNode, name : String, message : String) : Nil
+    place = node.location
+    size = 1
+    if node.is_a?(Call)
+      place = node.name_location || place
+      size = node.name.size
+    elsif node.is_a?(Path)
+      size = node.to_s.size
+    end
+    PortWarnings.add(place, size, message.empty? ? "Deprecated #{name}." : "Deprecated #{name}. #{message}") if place
+  end
+end

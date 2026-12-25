@@ -1,0 +1,188 @@
+# Calls of the standard library: set. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/set
+import std/traits::{Comparable, Hashable}
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def mkset(items : Array(T)) : Set(T) forall T
+  made = Set(T).new
+  items.each { |item| made.add(item) }
+  made
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Set#&
+say(mkset([{3, 3}, {1, 1}, {2, 2}, {3, 3}]) & mkset([{3, 3}, {1, 1}]))
+say(mkset([{3, 3}, {1, 1}, {2, 2}, {3, 3}]) & mkset([{3, 3}, {1, 1}, {2, 2}, {3, 3}]))
+
+# Set#+
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]) + mkset([Color::Green, Color::Red]))
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]) + mkset([Color::Green, Color::Red, Color::Blue, Color::Green]))
+
+# Set#-
+say(mkset([{3, 3}, {1, 1}, {2, 2}, {3, 3}]) - mkset([{3, 3}, {1, 1}]))
+say(mkset([{3, 3}, {1, 1}, {2, 2}, {3, 3}]) - mkset(["pear", "fig", "apple", "pear"]))
+
+# Set#<<
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]) << Color::Blue)
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]) << Color::Red)
+
+# Set#==
+say(mkset([3_i64, 1_i64, 12_i64, 3_i64]) == mkset([3_i64, 1_i64]))
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]) == mkset([Color::Green, Color::Red, Color::Blue, Color::Green]))
+
+# Set#^
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]) ^ mkset([Color::Green, Color::Red]))
+say(mkset(["pear", "fig", "apple", "pear"]) ^ mkset(["pear", "fig", "apple", "pear"]))
+
+# Set#add
+say(mkset([3_i64, 1_i64, 12_i64, 3_i64]).add(12_i64))
+say(mkset([:b, :a, :c, :b]).add(:a))
+
+# Set#concat
+say(mkset([:b, :a, :c, :b]).concat(mkset([:b, :a])))
+say(mkset([3_i64, 1_i64, 12_i64, 3_i64]).concat(other: mkset([3_i64, 1_i64, 12_i64, 3_i64])))
+
+# Set#delete
+say(mkset([3, "pear", 2, 3]).delete(2))
+say(mkset([:b, :a, :c, :b]).delete(value: :b))
+
+# Set#disjoint?
+say(mkset([{3, 3}, {1, 1}, {2, 2}, {3, 3}]).disjoint?(other: mkset([{3, 3}, {1, 1}, {2, 2}, {3, 3}])))
+say(mkset([3, "pear", 2, 3]).disjoint?(mkset([3, "pear"])))
+
+# Set#dup
+say(mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)]).dup)
+say(mkset(['c', 'a', 'b', 'c']).dup)
+
+# Set#each
+noting do |notes|
+  mkset([{3, 3}, {1, 1}, {2, 2}, {3, 3}]).each { |a, _| notes << "#{a.to_s}" }
+end
+noting do |notes|
+  mkset([{3, 3}, {1, 1}, {2, 2}, {3, 3}]).each { |_, b| notes << "#{b.to_s}" }
+end
+noting do |notes|
+  mkset([{3, 3}, {1, 1}, {2, 2}, {3, 3}]).each { |(a, b)| notes << "#{a.to_s}-#{b.to_s}" }
+end
+
+# Set#empty?
+say(mkset([3, "pear", 2, 3]).empty?)
+say(mkset([3_i64, 1_i64, 12_i64, 3_i64]).empty?)
+
+# Set#includes?
+say(mkset([:b, :a, :c, :b]).includes?(:c))
+say(mkset([:b, :a, :c, :b]).includes?(value: :b))
+
+# Set#inspect
+say(mkset([:b, :a, :c, :b]).inspect)
+say(mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)]).inspect)
+
+# Set#intersects?
+say(mkset([:b, :a, :c, :b]).intersects?(mkset([:b, :a])))
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).intersects?(other: mkset([Color::Green, Color::Red, Color::Blue, Color::Green])))
+
+# Set#proper_subset_of?
+say(mkset([3_i64, 1_i64, 12_i64, 3_i64]).proper_subset_of?(mkset([3_i64, 1_i64])))
+say(mkset([3_i64, 1_i64, 12_i64, 3_i64]).proper_subset_of?(other: mkset([3_i64, 1_i64, 12_i64, 3_i64])))
+
+# Set#proper_superset_of?
+say(mkset([3_i64, 1_i64, 12_i64, 3_i64]).proper_superset_of?(mkset([3_i64, 1_i64])))
+say(mkset(['c', 'a', 'b', 'c']).proper_superset_of?(other: mkset(['c', 'a', 'b', 'c'])))
+
+# Set#size
+say(mkset([:b, :a, :c, :b]).size)
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).size)
+
+# Set#subset_of?
+say(mkset([:b, :a, :c, :b]).subset_of?(mkset([:b, :a])))
+say(mkset([3, "pear", 2, 3]).subset_of?(other: mkset([3, "pear", 2, 3])))
+
+# Set#superset_of?
+say(mkset([:b, :a, :c, :b]).superset_of?(other: mkset([:b, :a, :c, :b])))
+say(mkset([3, "pear", 2, 3]).superset_of?(mkset([3, "pear"])))
+
+# Set#to_a
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).to_a)
+say(mkset([3_i64, 1_i64, 12_i64, 3_i64]).to_a)
+
+# Set#to_s
+say(mkset([3_i64, 1_i64, 12_i64, 3_i64]).to_s)
+say(mkset([3, 1, 2, 3]).to_s)
+
+# Set#|
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]) | mkset([Color::Green, Color::Red]))
+say(mkset([:b, :a, :c, :b]) | mkset([:b, :a, :c, :b]))

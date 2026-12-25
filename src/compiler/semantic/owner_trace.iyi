@@ -1,0 +1,282 @@
+# Where a value's type comes from, node by node, as hosted's find_owner_trace follows what a node's type was bound to
+# (bindings.cr). The typed program keeps no such binding, so it is read back from the tree: what a node takes its type
+# from, and the assignments of a variable that reach a read of it.
+
+module compiler/semantic/owner_trace
+
+import compiler/foundation/error_text::{ErrorFrame, ErrorTrace}
+import compiler/foundation/location::{Location}
+import compiler/semantic/error_sites::{ErrorSites}
+import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/top_level::{NoReturnType, Type, UnionType}
+import compiler/syntax/ast::{ASTNode, Arg, ArrayLiteral, Assign, Block, Call, ClassDef, Def, ExceptionHandler, Expressions, If, ProcLiteral, Return, TypeDeclaration, Var, While}
+import compiler/syntax/visitor::{Visitor}
+
+# A node of the trace, in the def's body (or the program) *body*. *value* is what an assigned variable takes its type from.
+pub class TraceStep
+  getter node : ASTNode
+  getter body : ASTNode
+  getter value : ASTNode?
+
+  def initialize(@node : ASTNode, @body : ASTNode, @value : ASTNode? = nil)
+  end
+end
+
+# The assignments of the variable *name* that reach *read*, in the order the branches are written.
+pub class ReachingAssigns < Visitor
+  getter found : Bool = false
+  getter steps : Array(TraceStep) = [] of TraceStep
+
+  def initialize(@visitor : MainVisitor, @name : String, @read : ASTNode, @body : ASTNode)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if @found
+    if node.object_id == @read.object_id
+      @found = true
+      return false
+    end
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : ClassDef) : Bool
+    false
+  end
+
+  def visit(node : Assign) : Bool
+    node.value.accept(self)
+    node.target.accept(self) unless @found
+    assigned(node.target, node.value) unless @found
+    false
+  end
+
+  def visit(node : TypeDeclaration) : Bool
+    if value = node.value
+      value.accept(self)
+    end
+    assigned(node.var, node.value) unless @found
+    false
+  end
+
+  def visit(node : If) : Bool
+    node.cond.accept(self)
+    return false if @found
+    before = @steps
+    node.then.accept(self)
+    return false if @found
+    after_then = @steps
+    @steps = before
+    node.else.accept(self)
+    return false if @found
+    after_else = @steps
+    if leaves?(node.then)
+      @steps = after_else
+    elsif leaves?(node.else)
+      @steps = after_then
+    else
+      @steps = merged(after_then, after_else)
+    end
+    false
+  end
+
+  def visit(node : While) : Bool
+    before = @steps
+    node.cond.accept(self)
+    node.body.accept(self) unless @found
+    @steps = merged(before, @steps) unless @found
+    false
+  end
+
+  def visit(node : Call) : Bool
+    if receiver = node.obj
+      receiver.accept(self)
+    end
+    node.args.each { |argument| argument.accept(self) unless @found }
+    if block = node.block
+      return false if @found
+      before = @steps
+      block.args.each do |parameter|
+        @steps = [TraceStep.new(parameter, @body)] if parameter.name == @name
+      end
+      block.body.accept(self)
+      @steps = block.args.any? { |parameter| parameter.name == @name } ? before : merged(before, @steps) unless @found
+    end
+    false
+  end
+
+  private def leaves?(node : ASTNode) : Bool
+    type = @visitor.type_of?(node)
+    type.is_a?(NoReturnType)
+  end
+
+  private def assigned(target : ASTNode, value : ASTNode?) : Nil
+    @steps = [TraceStep.new(target, @body, value)] if target.is_a?(Var) && target.as(Var).name == @name
+    nil
+  end
+
+  private def merged(first : Array(TraceStep), second : Array(TraceStep)) : Array(TraceStep)
+    all = first.dup
+    second.each do |step|
+      all << step unless all.any? { |other| other.node.object_id == step.node.object_id }
+    end
+    all
+  end
+end
+
+# The values the `return`s of a def answer.
+pub class ReturnedValues < Visitor
+  getter values : Array(ASTNode) = [] of ASTNode
+
+  def visit_any(node : ASTNode) : Bool
+    true
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    false
+  end
+
+  def visit(node : Return) : Bool
+    if value = node.exp
+      @values << value
+    end
+    true
+  end
+end
+
+pub class OwnerTrace
+  # *owner* is the type traced, *root* the program's own code.
+  def initialize(@visitor : MainVisitor, @owner : Type, @root : ASTNode)
+  end
+
+  # The trace of *node*, written in the body *body* (the program's code when nil).
+  def of(node : ASTNode, body : Def?) : ErrorTrace?
+    steps = [] of TraceStep
+    first = TraceStep.new(node, body || @root)
+    steps << first if holds?(first)
+    follow(first, steps)
+  end
+
+  # The trace of what the def *definition* answers.
+  def of_answer(definition : Def) : ErrorTrace?
+    follow(TraceStep.new(definition, definition), [] of TraceStep)
+  end
+
+  private def follow(first : TraceStep, steps : Array(TraceStep)) : ErrorTrace?
+    seen = Set(UInt64).new
+    seen.add(first.node.object_id)
+    step = first
+    while following = sources(step).find { |source| !seen.includes?(source.node.object_id) && holds?(source) }
+      step = following
+      seen.add(step.node.object_id)
+      steps << step
+    end
+    frames = [] of ErrorFrame
+    literal : Location? = nil
+    steps.each do |met|
+      node = met.node
+      # Hosted places the temporaries of an array literal's expansion, and not a hash literal's.
+      literal = node.is_a?(ArrayLiteral) ? node.location : nil unless node.is_a?(Expressions) || node.is_a?(Var)
+      if location = node.location || made_place(met) || (node.is_a?(Var) ? literal : nil)
+        # Hosted marks the name of a node that has a place for it; the others show their line alone.
+        named = ErrorSites.name_location(node)
+        frame = ErrorFrame.new("", named || location, named ? ErrorSites.name_size(node) : -1)
+        frames << frame
+      end
+    end
+    frames.empty? ? nil : ErrorTrace.new(@owner.to_s, frames)
+  end
+
+  # The `new` the compiler makes of an `initialize` stands where that is written, and so do its body and its `allocate`.
+  private def made_place(step : TraceStep) : Location?
+    holder = step.body
+    return nil unless holder.is_a?(Def) && holder.as(Def).name.starts_with?("new")
+    return nil unless step.node.is_a?(Expressions) || step.node.is_a?(Call)
+    holder.location
+  end
+
+  private def holds?(step : TraceStep) : Bool
+    node = step.node
+    if node.is_a?(Def)
+      return true if sources(step).any? { |source| holds?(source) }
+      return false
+    end
+    type = @visitor.type_of?(node)
+    if type.nil? && (value = step.value)
+      type = @visitor.type_of?(value)
+    end
+    return false if type.nil?
+    includes_owner?(type)
+  end
+
+  private def includes_owner?(type : Type) : Bool
+    return true if type == @owner
+    return false unless type.is_a?(UnionType)
+    type.as(UnionType).union_types.any? { |member| member == @owner }
+  end
+
+  # What the type of *step*'s node comes from.
+  private def sources(step : TraceStep) : Array(TraceStep)
+    found = [] of TraceStep
+    node = step.node
+    if value = step.value
+      found << TraceStep.new(value, step.body)
+      return found
+    end
+    if expanded = @visitor.expansions[node]?
+      found << TraceStep.new(expanded, step.body)
+    elsif node.is_a?(Expressions)
+      if last = node.as(Expressions).expressions.last?
+        found << TraceStep.new(last, step.body)
+      end
+    elsif node.is_a?(Var)
+      return reaching(node.as(Var), step.body)
+    elsif node.is_a?(Assign)
+      found << TraceStep.new(node.as(Assign).value, step.body)
+    elsif node.is_a?(If)
+      found << TraceStep.new(node.as(If).then, step.body)
+      found << TraceStep.new(node.as(If).else, step.body)
+    elsif node.is_a?(ExceptionHandler)
+      handler = node.as(ExceptionHandler)
+      found << TraceStep.new(handler.else || handler.body, step.body)
+      if rescues = handler.rescues
+        rescues.each { |clause| found << TraceStep.new(clause.body, step.body) }
+      end
+    elsif node.is_a?(Def)
+      definition = node.as(Def)
+      found << TraceStep.new(definition.body, definition)
+      returned = ReturnedValues.new
+      definition.body.accept(returned)
+      returned.values.each { |value| found << TraceStep.new(value, definition) }
+    elsif node.is_a?(Call)
+      if targets = @visitor.call_dispatch_targets[node]?
+        targets.each { |target| found << TraceStep.new(target.definition, target.definition) }
+      elsif target = @visitor.call_target_defs[node]?
+        found << TraceStep.new(target, target)
+      end
+    end
+    found
+  end
+
+  private def reaching(read : Var, body : ASTNode) : Array(TraceStep)
+    none = [] of TraceStep
+    return none if read.name == "self"
+    scan = ReachingAssigns.new(@visitor, read.name, read, body)
+    if body.is_a?(Def)
+      body.as(Def).args.each do |parameter|
+        scan.steps << TraceStep.new(parameter, body) if parameter.name == read.name
+      end
+      body.as(Def).body.accept(scan)
+    else
+      body.accept(scan)
+    end
+    scan.found ? scan.steps : none
+  end
+end

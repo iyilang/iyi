@@ -1,0 +1,1059 @@
+# Calls of the standard library: collections. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/iterator::{Iterator}
+import std/text
+import std/traits::{Comparable, Hashable}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+def use_0
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  a, b = 1, "x"
+  r = "#{a}#{b}"
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_0
+
+def use_1
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  a, b = pairs.first
+  r = "#{a}#{b}"
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_1
+
+def use_2
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words[1..2]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_2
+
+def use_3
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [1.5, 2.5].sum
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_3
+
+def use_4
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [1, 2] == [1, 2]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_4
+
+def use_5
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [1, 2] | [2, 3]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_5
+
+def use_6
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [1, 2] & [2, 3]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_6
+
+def use_7
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [1, 2] + [3] - [1]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_7
+
+def use_8
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [1, 2, 3].accumulate(0) { |a, b| a + b }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_8
+
+def use_9
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.all? { |_, v| v > 0 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_9
+
+def use_10
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.any? { |k, v| v.empty? }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_10
+
+def use_11
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.any? { |k, v| v == 3 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_11
+
+def use_12
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  c = Hash(String, Int32).new(0)
+  words.each { |w| c[w] += 1 }
+  r = c
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_12
+
+def use_13
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  c = Hash(String, Array(Int32)).new { |hh, k| hh[k] = [] of Int32 }
+  c["a"] << 1
+  r = c
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_13
+
+def use_14
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.chunk_while { |a, b| a.size == b.size }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_14
+
+def use_15
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [1, nil, 3].compact
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_15
+
+def use_16
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.compact_map { |k, v| v > 1 ? k : nil }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_16
+
+def use_17
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.count { |k, v| v > 1 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_17
+
+def use_18
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.count { |k, v| v.size == 1 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_18
+
+def use_19
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [{1, {2, 3}}].each { |a, (b, c)| puts a + b + c }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_19
+
+def use_20
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.each { |k, v| v.each { |x| puts "#{k}#{x}" } }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_20
+
+def use_21
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.each { |k, v| puts "#{k} #{v}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_21
+
+def use_22
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.each_cons(2) { |(a, b)| puts a[0], b[0] }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_22
+
+def use_23
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.each_cons_pair { |a, b| puts "#{a}#{b}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_23
+
+def use_24
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.each_slice(2).map { |s| s.size }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_24
+
+def use_25
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.each_slice(3).to_a
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_25
+
+def use_26
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.each_with_index { |(k, v), i| puts "#{i} #{k} #{v}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_26
+
+def use_27
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [1, 2, 3].each_with_object([] of Int32) { |x, a| a << x * 2 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_27
+
+def use_28
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.each_with_object({} of String => Int32) { |(k, v), acc| acc[k] = v }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_28
+
+def use_29
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.each_with_object([] of String) { |(k, v), acc| acc << k }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_29
+
+def use_30
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.fetch("q") { |k| [k.size] }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_30
+
+def use_31
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.fetch("q", [] of Int32)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_31
+
+def use_32
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.find { |k, v| v == 3 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_32
+
+def use_33
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.first(2)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_33
+
+def use_34
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.flat_map { |k, v| [k] * v }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_34
+
+def use_35
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [[1, 2], [3, 4]].flatten
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_35
+
+def use_36
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.group_by { |k, v| v.odd? }.map { |odd, ps| {odd, ps.size} }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_36
+
+def use_37
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.group_by { |k, v| v.odd? }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_37
+
+def use_38
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.group_by(&.size).map { |n, ws| "#{n}#{ws}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_38
+
+def use_39
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  h["x"] << 7
+  r = h
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_39
+
+def use_40
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  h.delete("x")
+  r = h
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_40
+
+def use_41
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.has_key?("x")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_41
+
+def use_42
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.in_groups_of(3, "")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_42
+
+def use_43
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.includes?("fig")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_43
+
+def use_44
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.index { |k, v| v == 3 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_44
+
+def use_45
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.index("fig")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_45
+
+def use_46
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.join(", ")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_46
+
+def use_47
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.keys.zip(h.values)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_47
+
+def use_48
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.last(2)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_48
+
+def use_49
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.map(&.upcase).select(&.starts_with?("F"))
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_49
+
+def use_50
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [[1, 2], [3, 4]].map { |(a, b)| a + b }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_50
+
+def use_51
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.map(&.size).sum
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_51
+
+def use_52
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.map { |k, v| "#{k}:#{v.sum}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_52
+
+def use_53
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [{1, {2, 3}}].map { |a, (b, c)| a + b + c }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_53
+
+def use_54
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.map { |k, v| "#{k}#{v}" }.join(",")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_54
+
+def use_55
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.map_with_index { |(k, v), i| "#{i}#{k}#{v}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_55
+
+def use_56
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.max_by(&.last)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_56
+
+def use_57
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.max_by(&.size)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_57
+
+def use_58
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.max_by { |k, v| v }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_58
+
+def use_59
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.merge({"z" => [9]})
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_59
+
+def use_60
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.min_by { |k, v| v }.first
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_60
+
+def use_61
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.minmax
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_61
+
+def use_62
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = Iterator.of(pairs).map { |p| p[1] }.select { |x| x > 1 }.to_a
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_62
+
+def use_63
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = Iterator.of(words).with_index { |w, i| puts "#{w}#{i}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_63
+
+def use_64
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = Iterator.of(words).zip(Iterator.of([1, 2])).map { |w, i| "#{w}#{i}" }.to_a
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_64
+
+def use_65
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = Iterator.of(pairs).select { |k, v| v > 1 }.to_a
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_65
+
+def use_66
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = Iterator.of(words).with_index.map { |w, i| "#{w}#{i}" }.to_a
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_66
+
+def use_67
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = Iterator.of(pairs).map { |k, v| "#{k}#{v}" }.to_a
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_67
+
+def use_68
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.partition { |k, v| v > 1 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_68
+
+def use_69
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [1, 2, 3, 4].partition(&.even?)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_69
+
+def use_70
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.reduce(0) { |acc, (k, v)| acc + v }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_70
+
+def use_71
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.reduce(0) { |acc, kv| acc + kv[1] }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_71
+
+def use_72
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.reject { |k, _| k == "a" }.map { |_, v| v }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_72
+
+def use_73
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.reject(&.==("fig"))
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_73
+
+def use_74
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.reject { |k, v| v.size > 1 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_74
+
+def use_75
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.select { |k, v| v.size > 1 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_75
+
+def use_76
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.select { |k, v| v > 1 }.each { |k, v| puts k }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_76
+
+def use_77
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  h["n"] = [5]
+  r = h.size
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_77
+
+def use_78
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.sorted
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_78
+
+def use_79
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.sorted { |a, b| b <=> a }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_79
+
+def use_80
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.sorted_by { |k, v| -v }.map(&.first)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_80
+
+def use_81
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.sorted_by { |k, v| k }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_81
+
+def use_82
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [1, 2, 3].sum / 3
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_82
+
+def use_83
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.sum { |k, v| v }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_83
+
+def use_84
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.sum { |k, v| v.size }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_84
+
+def use_85
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.sum_by { |k, v| v }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_85
+
+def use_86
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.tally.map { |w, n| "#{w}#{n}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_86
+
+def use_87
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.tally.sorted_by { |w, n| -n }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_87
+
+def use_88
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.tally
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_88
+
+def use_89
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.to_a.sorted_by { |k, v| v.size }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_89
+
+def use_90
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.to_set.size
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_90
+
+def use_91
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = [[1, 2], [3, 4]].transpose
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_91
+
+def use_93
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words.uniq
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_93
+
+def use_94
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = h.values.flat_map { |v| v }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_94
+
+def use_95
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words[-1]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_95
+
+def use_96
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words[1..]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_96
+
+def use_97
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = words[9]?
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_97
+
+def use_98
+  pairs = [{"b", 2}, {"a", 1}, {"c", 3}]
+  h = {"x" => [1, 2], "y" => [3]}
+  words = %w[pear fig apple fig]
+  r = pairs.zip([1, 2, 3]).map { |(k, v), n| "#{k}#{v * n}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_98
+
+def use_99
+  add = ->(a : Int32, b : Int32) { a + b }
+  xs = [3, 1, 2]
+  r = {"+" => add}["+"].call(5, 6)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_99
+
+def use_100
+  add = ->(a : Int32, b : Int32) { a + b }
+  xs = [3, 1, 2]
+  r = add.call(1, 2)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_100
+
+def use_101
+  add = ->(a : Int32, b : Int32) { a + b }
+  xs = [3, 1, 2]
+  r = {"+" => add}.map { |k, f| "#{k}#{f.call(1, 2)}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_101
+
+def use_102
+  add = ->(a : Int32, b : Int32) { a + b }
+  xs = [3, 1, 2]
+  r = xs.map(&->(x : Int32) { x * 2 })
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_102
+
+def use_103
+  add = ->(a : Int32, b : Int32) { a + b }
+  xs = [3, 1, 2]
+  r = [add, ->(a : Int32, b : Int32) { a * b }].map(&.call(3, 4))
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_103
+
+def use_104
+  add = ->(a : Int32, b : Int32) { a + b }
+  xs = [3, 1, 2]
+  r = xs.reduce(0, &add)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_104

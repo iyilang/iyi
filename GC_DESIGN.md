@@ -1048,6 +1048,22 @@ turn, the centre's batches holding listed pages are dropped and those
 pages made idle (`IyiHeap.idle_batches`), then every warm run goes cold
 (`IyiHeap.cool_warm`).
 
+`cool_warm` reads the bitmap alone, and keeps a run's first page for the
+chunk that reaches into it from the page before. That holds because no
+idle bit lies under a chunk whose head is on a page that is not idle,
+past the one page it ends on, and one case broke it: a chunk longer than
+a page and no whole number of pages, the first of a run of dead chunks
+that continues no other. `IyiMark.close_run` lists the run's whole pages
+from the boundary past that chunk's head, the chunk's own among them.
+No cache takes the batch, the pause makes the pages idle, and the chunk
+is free on no list; two collections on - its entry wears the parity of
+the epoch between - the sweep links it again by its head and a refill
+hands it out. `close_run` takes the idle bits off the whole pages of
+every run it closes, and their counts with them, before it lists or
+cools them: left set, the trim handed back the pages under the object,
+and the pages were counted idle twice (`bench/trim_rest.iyi`, which
+`bench/sweep_exercise.sh` runs against a copy that leaves the bits).
+
 The trim runs beside threads that allocate, and the page two adjacent
 sweep slices share is where it can go wrong. A slice's run that
 continues the slice before lists that page whole (`IyiMark.close_run`),

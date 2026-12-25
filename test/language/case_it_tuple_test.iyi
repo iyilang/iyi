@@ -1,0 +1,14 @@
+module test/language/case_it_tuple_test
+
+def it : Int32
+  23
+end
+
+test "leaves `it` alone where a case has a tuple subject" do
+  a = 1
+  b = 2
+  value = case {a, b}
+          in {Int32, Int32} then it
+          end
+  assert_eq 23, value
+end

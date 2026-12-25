@@ -1,7 +1,7 @@
 module compiler/macros/ast
 
 import compiler/syntax/ast::{ASTNode, Annotation, StringBuilder, StringLiteral, SymbolLiteral, Var}
-import compiler/macros/type_facts::{MacroTypeFacts}
+import compiler/macros/type_facts::{MacroMemberNode, MacroTypeFacts}
 
 pub class MacroId < ASTNode
   property value : String
@@ -51,8 +51,8 @@ pub class MetaMacroVar < ASTNode
   getter annotations : Array(Annotation)
   getter default_value : ASTNode?
   getter certain : Bool
-  # What the caller knows of the variable's type, carried by the node `type` answers.
-  property type_facts : MacroTypeFacts? = nil
+  # What the node `type` answers is made of.
+  property type_shape : Proc(MacroMemberNode)? = nil
 
   def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil, @certain : Bool = true)
   end
@@ -67,7 +67,7 @@ pub class MetaMacroVar < ASTNode
 
   def clone_without_location : self
     copy = MetaMacroVar.new(@name, @type_name, @annotations, @default_value, @certain)
-    copy.type_facts = @type_facts
+    copy.type_shape = @type_shape
     copy
   end
 end

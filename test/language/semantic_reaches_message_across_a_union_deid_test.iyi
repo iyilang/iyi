@@ -1,0 +1,52 @@
+module test/language/semantic_reaches_message_across_a_union_deid_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+def raise(message : String) : NoReturn
+  while true
+  end
+end
+
+module App
+  module Fails
+    struct IOError
+      def initialize
+      end
+    end
+
+    impl Error for IOError
+      def message : String
+        "boom"
+      end
+    end
+
+    struct ParseError
+      def initialize
+      end
+    end
+
+    impl Error for ParseError
+      def message : String
+        "bad"
+      end
+    end
+
+    def self.read(missing : Bool, bad : Bool) : Int32 | IOError | ParseError
+      return IOError.new if missing
+      return ParseError.new if bad
+      1234
+    end
+
+    def self.port(missing : Bool, bad : Bool) : Int32
+      read(missing, bad).or_panic
+    end
+  end
+end
+
+test "reaches `message` across a union of several error types" do
+  assert_eq "Int32", static_type(begin
+    App::Fails.port(false, false)
+  end)
+end

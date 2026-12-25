@@ -1,0 +1,44 @@
+# A class method called through the class of a value and by the class's name is one function.
+class Model
+  def self.table : String
+    "models" + suffix
+  end
+
+  def self.suffix : String
+    "_1"
+  end
+
+  def self.each_column(& : String -> Nil) : Nil
+    yield table + ".id"
+  end
+
+  def table : String
+    self.class.table
+  end
+end
+
+class User < Model
+  def self.table : String
+    "users" + suffix
+  end
+end
+
+class Admin < User
+  def self.table : String
+    super + "_admin"
+  end
+
+  def self.each_column(& : String -> Nil) : Nil
+    super { |c| yield c + "!" }
+    yield "level"
+  end
+end
+
+rows = [Model.new, User.new, Admin.new]
+rows.each { |r| puts r.table }
+puts Admin.table, User.table, Model.table
+kinds = [Model, User, Admin]
+kinds.each { |k| k.each_column { |c| print c + " " } }
+puts ""
+Admin.each_column { |c| puts c }
+puts kinds.map(&.table).join(",")

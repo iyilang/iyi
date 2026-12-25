@@ -1,0 +1,10 @@
+def one(a : Int32) : Int32
+  a.first_name
+end
+
+def two(a : Int32) : Int32
+  a.second_name
+end
+
+puts one(1)
+puts two(1)

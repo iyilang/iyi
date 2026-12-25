@@ -358,9 +358,9 @@ mutations=$((mutations + 1))
 prove_mutation 'revert lazy logical expansion and lose nested OR types' \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if node.is_a?(Or)
-        tree = @literal_expander.expand_or(node.as(Or))
+        tree = @literal_expander.placed(@literal_expander.expand_or(node.as(Or)), node)
       elsif node.is_a?(And)
-        tree = @literal_expander.expand_and(node.as(And))
+        tree = @literal_expander.placed(@literal_expander.expand_and(node.as(And)), node)
       else
         # A nested exhaustive `case` stays a `Case` here, so that its own visit types its
         # subject and checks it, as hosted visits it (main_visitor.cr:3760-3779).

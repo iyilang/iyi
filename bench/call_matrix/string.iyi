@@ -1,0 +1,659 @@
+# Calls of the standard library: string. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/text
+import std/enumerable
+import std/regex::{Regex}
+import std/unicode::{Unicode}
+import std/int
+import std/float
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Char#!=
+say('a' != 'c')
+say('Z' != 'c')
+
+# Char#+
+say('Z' + 2)
+say('é' + 1)
+
+# Char#<
+say('a' < 'c')
+say('\n' < 'c')
+
+# Char#<=
+say(' ' <= 'c')
+say('Z' <= 'c')
+
+# Char#<=>
+say('a' <=> 'c')
+say('7' <=> 'c')
+
+# Char#==
+say('a' == 'c')
+say('Z' == 'c')
+
+# Char#===
+say('7' === 'c')
+say('a' === 'c')
+
+# Char#>
+say('é' > 'c')
+say('\n' > 'c')
+
+# Char#>=
+say(' ' >= 'c')
+say('7' >= 'c')
+
+# Char#alphanumeric?
+say('\n'.alphanumeric?)
+say('Z'.alphanumeric?)
+
+# Char#ascii_alphanumeric?
+say('7'.ascii_alphanumeric?)
+say('Z'.ascii_alphanumeric?)
+
+# Char#ascii_letter?
+say(' '.ascii_letter?)
+say('7'.ascii_letter?)
+
+# Char#ascii_lowercase?
+say('Z'.ascii_lowercase?)
+say('7'.ascii_lowercase?)
+
+# Char#ascii_number?
+say(' '.ascii_number?)
+say('é'.ascii_number?)
+
+# Char#ascii_uppercase?
+say('7'.ascii_uppercase?)
+say(' '.ascii_uppercase?)
+
+# Char#ascii_whitespace?
+say('7'.ascii_whitespace?)
+say('a'.ascii_whitespace?)
+
+# Char#bytesize
+say('a'.bytesize)
+say('7'.bytesize)
+
+# Char#digit?
+say('7'.digit?)
+say('é'.digit?)
+
+# Char#downcase
+say('\n'.downcase)
+say('é'.downcase)
+
+# Char#each_byte
+noting do |notes|
+  'é'.each_byte do |x|
+    break if x.to_i == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  ' '.each_byte { notes << "k" }
+end
+noting do |notes|
+  '\n'.each_byte do |x|
+    next if x.to_i == 1
+    notes << "#{x.to_s}"
+  end
+end
+
+# Char#inspect
+say('é'.inspect)
+say('a'.inspect)
+
+# Char#letter?
+say('7'.letter?)
+say('\n'.letter?)
+
+# Char#ord
+say(' '.ord)
+say('7'.ord)
+
+# Char#printable?
+say('a'.printable?)
+say(' '.printable?)
+
+# Char#to_i
+say('7'.to_i)
+
+# Char#to_i
+
+# Char#to_i?
+say('7'.to_i?)
+say('\n'.to_i?)
+
+# Char#to_i?
+say('\n'.to_i?(base: 16))
+say(' '.to_i?(16))
+
+# Char#to_s
+say('é'.to_s)
+say('7'.to_s)
+
+# Char#upcase
+say('é'.upcase)
+say('\n'.upcase)
+
+# Char#whitespace?
+say('é'.whitespace?)
+say('\n'.whitespace?)
+
+# String#*
+say("" * 2)
+say("a,b;c a" * 1)
+
+# String#+
+say("Hello, wörld" + "apple")
+say("line1\nline2\r\nx" + "fig")
+
+# String#<
+say("ff" < "apple")
+say("  42 " < "fig")
+
+# String#==
+say("ff" == "apple")
+say("Hello, wörld" == "fig")
+
+# String#[]
+say("line1\nline2\r\nx"[1...3])
+say("Hello, wörld"[1])
+
+# String#[]
+say("a,b;c a"[2, 2])
+
+# String#[]?
+say("a,b;c a"[2]?)
+say("  42 "[1]?)
+
+# String#blank?
+say("".blank?)
+say("a,b;c a".blank?)
+
+# String#byte_at
+say("  42 ".byte_at(index: 3))
+say("a,b;c a".byte_at(2))
+
+# String#byte_index
+say("".byte_index("a", offset: 2))
+say("a,b;c a".byte_index("a", 3))
+
+# String#bytes
+say("Hello, wörld".bytes)
+say("ff".bytes)
+
+# String#bytesize
+say("Hello, wörld".bytesize)
+say("".bytesize)
+
+# String#capitalize
+say("".capitalize)
+say("a,b;c a".capitalize)
+
+# String#center
+say("ff".center(3, pad: '*'))
+say("Hello, wörld".center(3, '*'))
+
+# String#center
+say("ff".center(width: 3, pad: "pear"))
+say("line1\nline2\r\nx".center(2, "apple"))
+
+# String#chars
+say("ff".chars)
+say("".chars)
+
+# String#chomp
+say("line1\nline2\r\nx".chomp)
+say("a,b;c a".chomp)
+
+# String#chomp
+say("line1\nline2\r\nx".chomp(suffix: "ar"))
+say("ff".chomp('b'))
+
+# String#chop
+say("".chop)
+say("ff".chop)
+
+# String#count
+say("  42 ".count(char: 'c'))
+say("line1\nline2\r\nx".count('b'))
+
+# String#delete
+say("  42 ".delete(char: 'c'))
+say("  42 ".delete('a'))
+
+# String#downcase
+say("  42 ".downcase)
+say("line1\nline2\r\nx".downcase)
+
+# String#each_byte
+noting do |notes|
+  "  42 ".each_byte do |x|
+    break "early" if x.to_i == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  "Hello, wörld".each_byte do |x|
+    next if x.to_i == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  "a,b;c a".each_byte do |x|
+    break if x.to_i == 1
+    notes << "#{x.to_s}"
+  end
+end
+
+# String#each_char
+noting do |notes|
+  "line1\nline2\r\nx".each_char { notes << "k" }
+end
+noting do |notes|
+  "a,b;c a".each_char(&->(x : Char) { notes << "#{x.to_s}" })
+end
+noting do |notes|
+  "a,b;c a".each_char do |x|
+    break "early" if x.ord == 1
+    notes << "#{x.to_s}"
+  end
+end
+
+# String#each_line
+noting do |notes|
+  "ff".each_line do |x|
+    w = x
+    notes << "#{x}"
+  end
+end
+noting do |notes|
+  "Hello, wörld".each_line { notes << "k" }
+end
+noting do |notes|
+  "a,b;c a".each_line do |x|
+    break if x.size == 1
+    notes << "#{x}"
+  end
+end
+
+# String#empty?
+say("".empty?)
+say("  42 ".empty?)
+
+# String#ends_with?
+say("ff".ends_with?(char: 'c'))
+say("ff".ends_with?('a'))
+
+# String#gsub
+say("ff".gsub('a') { |x| "#{x.to_s}" })
+say("  42 ".gsub(search: 'c') { |x| "#{x.to_s}" })
+say("".gsub('b') { |x| "#{x.to_s}" })
+
+# String#gsub
+say("a,b;c a".gsub(search: "a", replacement: "pear"))
+say("".gsub('b', 'b'))
+
+# String#includes?
+say("  42 ".includes?(other: "pear"))
+say("Hello, wörld".includes?("fig"))
+
+# String#index
+say("a,b;c a".index("a", offset: 2))
+say("".index("a", 3))
+
+# String#index
+say("ff".index('b', 2))
+say("Hello, wörld".index(char: 'c', offset: 3))
+
+# String#inspect
+say("ff".inspect)
+say("".inspect)
+
+# String#lchop
+say("line1\nline2\r\nx".lchop(char: 'c'))
+say("line1\nline2\r\nx".lchop('b'))
+
+# String#lines
+say("line1\nline2\r\nx".lines)
+say("a,b;c a".lines)
+
+# String#ljust
+say("Hello, wörld".ljust(3, pad: '*'))
+say("Hello, wörld".ljust(3, '*'))
+
+# String#lstrip
+say("Hello, wörld".lstrip)
+say("ff".lstrip)
+
+# String#lstrip
+say("a,b;c a".lstrip('a'))
+say("  42 ".lstrip(chars: "pear"))
+
+# String#partition
+say("line1\nline2\r\nx".partition('a'))
+say("  42 ".partition('b'))
+
+# String#presence
+say("ff".presence)
+say("".presence)
+
+# String#reverse
+say("Hello, wörld".reverse)
+say("line1\nline2\r\nx".reverse)
+
+# String#rindex
+say("Hello, wörld".rindex('b'))
+say("  42 ".rindex('a'))
+
+# String#rindex
+say("a,b;c a".rindex(char: 'c', offset: 3))
+say("a,b;c a".rindex('a', 1))
+
+# String#rjust
+say("Hello, wörld".rjust(3, pad: '*'))
+say("  42 ".rjust(3, '*'))
+
+# String#rpartition
+say("a,b;c a".rpartition('b'))
+say("".rpartition(separator: ", "))
+
+# String#rstrip
+say("Hello, wörld".rstrip)
+say("line1\nline2\r\nx".rstrip)
+
+# String#rstrip
+say("".rstrip('a'))
+say("a,b;c a".rstrip("apple"))
+
+# String#size
+say("ff".size)
+say("line1\nline2\r\nx".size)
+
+# String#split
+say("  42 ".split)
+say("ff".split)
+
+# String#split
+say("line1\nline2\r\nx".split(separator: 'c'))
+say("".split('a'))
+
+# String#split
+say("".split(separator: ", ", limit: 3))
+say("ff".split('b', 1))
+
+# String#squeeze
+say("ff".squeeze)
+say("line1\nline2\r\nx".squeeze)
+
+# String#squeeze
+say("ff".squeeze(char: 'c'))
+say("Hello, wörld".squeeze("pear", "fig"))
+
+# String#starts_with?
+say("  42 ".starts_with?('b'))
+say("".starts_with?(char: 'c'))
+
+# String#strip
+say("a,b;c a".strip)
+say("line1\nline2\r\nx".strip)
+
+# String#strip
+say("Hello, wörld".strip("fig"))
+say("Hello, wörld".strip("apple"))
+
+# String#sub
+say("".sub(search: 'c') { |x| "#{x.to_s}" })
+say("line1\nline2\r\nx".sub("a") do |x|
+  next x if x.size == 1
+  x
+end)
+say("Hello, wörld".sub('b') { |x| "#{x.to_s}" })
+
+# String#sub
+say("line1\nline2\r\nx".sub(search: 'c', replacement: "pear"))
+say("  42 ".sub('b', 'b'))
+
+# String#to_f
+
+# String#to_f?
+say("ff".to_f?)
+say("  42 ".to_f?)
+
+# String#to_i
+
+# String#to_i
+
+# String#to_i64
+say("  42 ".to_i64)
+
+# String#to_i64
+
+# String#to_i64?
+say("  42 ".to_i64?)
+say("".to_i64?)
+
+# String#to_i64?
+say("a,b;c a".to_i64?(base: 16))
+say("ff".to_i64?(16))
+
+# String#to_i?
+say("line1\nline2\r\nx".to_i?)
+say("  42 ".to_i?)
+
+# String#to_i?
+say("Hello, wörld".to_i?(base: 16))
+say("Hello, wörld".to_i?(16))
+
+# String#to_s
+say("a,b;c a".to_s)
+say("".to_s)
+
+# String#to_u64
+say("  42 ".to_u64)
+
+# String#to_u64
+
+# String#to_u64?
+say("".to_u64?)
+say("line1\nline2\r\nx".to_u64?)
+
+# String#to_u64?
+say("ff".to_u64?(base: 16))
+say("a,b;c a".to_u64?(16))
+
+# String#tr
+say("a,b;c a".tr(from: "a-c", to: "x-z"))
+say("line1\nline2\r\nx".tr("a-c", "x-z"))
+
+# String#upcase
+say("a,b;c a".upcase)
+say("Hello, wörld".upcase)
+
+# Unicode#ascii?
+say(Unicode.ascii?('A'))
+say(Unicode.ascii?(char: 'é'))
+
+# Unicode#capitalize
+say(Unicode.capitalize(text: "Straße É"))
+say(Unicode.capitalize("Straße É"))
+
+# Unicode#case_orbit
+say(Unicode.case_orbit('A'))
+say(Unicode.case_orbit(char: 'é'))
+
+# Unicode#clean
+say(Unicode.clean([200_u8]))
+say(Unicode.clean([65_u8, 1_u8]))
+
+# Unicode#control?
+say(Unicode.control?('A'))
+say(Unicode.control?(char: 'é'))
+
+# Unicode#downcase
+noting do |notes|
+  Unicode.downcase('A') { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  Unicode.downcase(char: 'é') { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  Unicode.downcase('é') { |x| notes << "#{x.to_s}" }
+end
+say(Unicode.downcase('A'))
+say(Unicode.downcase(char: 'é'))
+
+# Unicode#each_case_orbit
+noting do |notes|
+  Unicode.each_case_orbit do |x|
+    break if x.size == 1
+    notes << "#{x.inspect}"
+  end
+end
+noting do |notes|
+  Unicode.each_case_orbit { notes << "k" }
+end
+noting do |notes|
+  Unicode.each_case_orbit do |x|
+    next if x.size == 1
+    notes << "#{x.inspect}"
+  end
+end
+
+# Unicode#each_grapheme
+noting do |notes|
+  Unicode.each_grapheme("Straße É", &->(x : String) { notes << "#{x}" })
+end
+noting do |notes|
+  Unicode.each_grapheme("Straße É") do |x|
+    w = x
+    notes << "#{x}"
+  end
+end
+noting do |notes|
+  Unicode.each_grapheme(text: "Straße É") { |x| notes << "#{x}" }
+end
+
+# Unicode#encode_utf16
+say(Unicode.encode_utf16(text: "Straße É"))
+say(Unicode.encode_utf16("Straße É"))
+
+# Unicode#foldcase
+noting do |notes|
+  Unicode.foldcase('A') { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  Unicode.foldcase('é') { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  Unicode.foldcase('é') do |x|
+    break "early" if x.ord == 1
+    notes << "#{x.to_s}"
+  end
+end
+say(Unicode.foldcase('A'))
+say(Unicode.foldcase(char: 'é'))
+
+# Unicode#general_category
+say(Unicode.general_category('A'))
+say(Unicode.general_category(char: 'é'))
+
+# Unicode#grapheme_size
+say(Unicode.grapheme_size(text: "Straße É"))
+say(Unicode.grapheme_size("Straße É"))
+
+# Unicode#graphemes
+say(Unicode.graphemes(text: "Straße É"))
+say(Unicode.graphemes("Straße É"))
+
+# Unicode#letter?
+say(Unicode.letter?('A'))
+say(Unicode.letter?(char: 'é'))
+
+# Unicode#lowercase?
+say(Unicode.lowercase?('A'))
+say(Unicode.lowercase?(char: 'é'))
+
+# Unicode#mark?
+say(Unicode.mark?('A'))
+say(Unicode.mark?(char: 'é'))
+
+# Unicode#normalize
+say(Unicode.normalize(text: "Straße É"))
+say(Unicode.normalize("Straße É"))
+
+# Unicode#normalized?
+say(Unicode.normalized?(text: "Straße É"))
+say(Unicode.normalized?("Straße É"))
+
+# Unicode#number?
+say(Unicode.number?('A'))
+say(Unicode.number?(char: 'é'))
+
+# Unicode#property_ranges
+say(Unicode.property_ranges("apple"))
+say(Unicode.property_ranges("fig"))
+
+# Unicode#script
+say(Unicode.script('A'))
+say(Unicode.script(char: 'é'))
+
+# Unicode#titlecase
+noting do |notes|
+  Unicode.titlecase('A') { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  Unicode.titlecase('é') do |x|
+    break if x.ord == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  Unicode.titlecase('é') { notes << "k" }
+end
+say(Unicode.titlecase('A'))
+say(Unicode.titlecase(char: 'é'))
+
+# Unicode#titlecase?
+say(Unicode.titlecase?('A'))
+say(Unicode.titlecase?(char: 'é'))
+
+# Unicode#upcase
+noting do |notes|
+  Unicode.upcase('é', &->(x : Char) { notes << "#{x.to_s}" })
+end
+noting do |notes|
+  Unicode.upcase(char: 'é') { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  Unicode.upcase('é') do |x|
+    w = x.to_s
+    notes << "#{x.to_s}"
+  end
+end
+say(Unicode.upcase('A'))
+say(Unicode.upcase(char: 'é'))
+
+# Unicode#uppercase?
+say(Unicode.uppercase?('A'))
+say(Unicode.uppercase?(char: 'é'))
+
+# Unicode#valid?
+say(Unicode.valid?([200_u8]))
+say(Unicode.valid?([65_u8, 1_u8]))
+
+# Unicode#whitespace?
+say(Unicode.whitespace?('A'))
+say(Unicode.whitespace?(char: 'é'))

@@ -1,0 +1,86 @@
+# A parameter `Proc(Int32, Nil)` takes a proc of any result; one written with an arrow takes only its own.
+class Animal
+  def name : String
+    "animal"
+  end
+end
+
+class Dog < Animal
+  def name : String
+    "dog"
+  end
+end
+
+alias Sink = Int32 -> Nil
+
+struct Job
+  getter work : Proc(Int32, Nil)
+
+  def initialize(@work : Proc(Int32, Nil), @named : String = "")
+  end
+end
+
+def made(f : -> Animal) : String
+  f.call.name
+end
+
+def made_generic(f : Proc(Animal)) : String
+  f.call.name
+end
+
+def sink(f : Sink, n : Int32) : Nil
+  f.call(n)
+end
+
+def maybe(f : Proc(Int32, Nil)?, n : Int32) : Nil
+  f.call(n) if f
+  nil
+end
+
+def named(*, done : Proc(Int32, String, Nil)) : Nil
+  done.call(7, "x")
+end
+
+def either(f : Proc(Int32, Nil) | Int32) : String
+  if f.is_a?(Int32)
+    "number"
+  else
+    f.call(5)
+    "proc"
+  end
+end
+
+def pick(f : Proc(Int32, Int32)) : String
+  "int #{f.call(1)}"
+end
+
+def pick(f : Proc(Int32, Nil)) : String
+  f.call(1)
+  "nil"
+end
+
+def which(f : Int32 -> Nil) : String
+  f.call(1)
+  "no result"
+end
+
+def which(f : Proc(Int32, Int32)) : String
+  "result #{f.call(1)}"
+end
+
+def typed(x : T, f : Proc(T, Nil)) : Nil forall T
+  f.call(x)
+end
+
+seen = [] of Int32
+puts made(-> { Dog.new }), made_generic(-> { Dog.new }), made(-> { Dog.new.as(Animal) })
+sink(->(n : Int32) { seen << n }, 2)
+maybe(->(n : Int32) { seen << n; n.to_s }, 3)
+maybe(nil, 3)
+named(done: ->(n : Int32, s : String) { seen << n; {s, n} })
+puts either(->(n : Int32) { seen << n; 1.5 }), either(3)
+puts pick(->(n : Int32) { n + 1 }), pick(->(n : Int32) { seen << n; "s" })
+puts which(->(n : Int32) { n + 1 }), which(->(n : Int32) { seen << -n; nil })
+typed("abc", ->(s : String) { seen << s.size; s })
+Job.new(->(n : Int32) { seen << n }, "x").work.call(9)
+puts seen

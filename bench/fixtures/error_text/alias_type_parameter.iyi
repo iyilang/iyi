@@ -1,0 +1,4 @@
+# An alias in a generic class's body names no type parameter.
+class Box(T)
+  alias Same = Box(T)
+end

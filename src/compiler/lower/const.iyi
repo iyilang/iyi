@@ -10,6 +10,7 @@ module compiler/lower/const
 # Still refused by name: generic-owner constants, compile-time values that cannot be folded here,
 # nil literals, and indirectly passed aggregates.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{And, ASTNode, Assign, BoolLiteral, Break, Call, Case, CharLiteral, ClassDef, Def, Defer, ExceptionHandler, FunDef, If, ModuleDef, Next, NilLiteral, NumberLiteral, Or, Path, Primitive, ProcLiteral, Return, Select, StringLiteral, SymbolLiteral, Unless, Until, While}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
@@ -18,9 +19,10 @@ import compiler/ir/values::{Value, u64_as_i64}
 import compiler/ir/inst::{Inst, Op, Block, CallConv, CallAux}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/types::{IrType}
-import compiler/lower/context::{BodyVisit, Lowerer, MarkEvent, MarkRecord, MarkStep}
-import compiler/lower/helpers::{build_string_constant, int1, llvm_nil, load_aligned, mark_caller, raise_union, record_step, store_aligned, value_calls_mark, describe_internal_function, set_debug_place, set_debug_location}
+import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar, MarkEvent, MarkRecord, MarkStep}
+import compiler/lower/helpers::{build_string_constant, float_constant, int1, llvm_nil, load_aligned, mark_caller, raise_union, record_step, store_aligned, value_calls_mark, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
+import compiler/lower/locals::{prepare_initializer}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/symbols::{symbol_index}
@@ -194,7 +196,7 @@ pub def literal_of_type(low : Lowerer, value : ASTNode, typ : Type, known_ir : I
       # Hosted `visit(NumberLiteral)` reads the text with `to_f64`. The point is the float; the lexer has
       # already dropped a suffix, so `1.5` and `1.5_f32` both parse, and an integer literal a declaration retyped to a
       # float type (hosted check_automatic_cast) is the same number. The declared type picks double or float.
-      return low.builder.const_float(low.typer.llvm_type(typ), text.to_f)
+      return float_constant(low, low.typer.llvm_type(typ), text)
     end
     if ir.int? && ir.bits == 128
       result = MathInterpreter.new.interpret(value)
@@ -253,70 +255,6 @@ pub def check_const_type(low : Lowerer, const : Compiler::Semantic::TopLevel::Co
   return if t.is_a?(ProcInstanceType) || t.is_a?(NilableProcType)
   if !passed_by_value?(t)
     refuse_port("lower: constant #{const.full_name} requires an unsupported aggregate initializer (hosted const.cr: create_initialize_const_function)")
-  end
-end
-
-# The operators a constant's value can be written with. A call of one of these may be a compile-time value.
-pub def operator_name?(name : String) : Bool
-  ops = ["+", "-", "*", "/", "//", "%", "**", "<<", ">>", "&", "|", "^", "~", "!", "==", "!=", "<", ">", "<=", ">=", "<=>", "===", "[]", "[]="]
-  ops.each do |op|
-    if op == name
-      return true
-    end
-  end
-  false
-end
-
-# Whether a constant's path value leads to a type: straight (`K = N::K`) or through other constants that are paths
-# (`C = B` with `B = A`). One that reaches a value is the hosted MathInterpreter's to inline, or not.
-def path_chain_ends_in_type?(low : Lowerer, path : Path) : Bool
-  seen = [] of UInt64
-  current = path
-  while target = path_const(low, current)
-    return false if seen.includes?(target.object_id)
-    seen << target.object_id
-    value = target.value
-    return false unless value.is_a?(Path)
-    current = value.as(Path)
-  end
-  true
-end
-
-# Whether *value*, a path to a constant, has an integer or enum type: the only constant values hosted interprets.
-def path_const_integer_or_enum?(low : Lowerer, value : ASTNode) : Bool
-  type = low.analysed.type_of?(value)
-  type.nil? || integer_or_enum?(type.as(Type))
-end
-
-# Refuses a value the hosted code may turn into a compile-time value. An integer or enum operator constant the fold
-# above did not settle is initialised at run time, as hosted `compile_time_value` (const.cr:220) leaves it, unless the
-# port's fold refused a form it has not ported. A primitive operator on constants is folded by LLVM's builder into the
-# global's initialiser (hosted `create_initialize_const_function`, `@last.constant?`). An operator of any other type
-# that calls an ordinary def is a call, which neither folds: the hosted constant is initialised at run time, as here.
-pub def check_not_compile_time(low : Lowerer, const : Compiler::Semantic::TopLevel::Const) : Nil
-  value = const.value
-  # A path to a type (`K = N::K`) is no compile-time value (the MathInterpreter reads a constant's literal): the constant is
-  # the type's id, initialised as any other.
-  # Hosted interprets only a value of an integer or enum type (compile_time_value, types.cr:221-237): a path to a constant
-  # of any other type (`SESSION_KEY = OTHER_KEY` of strings) is initialised at run time.
-  if value.is_a?(Path) && !path_chain_ends_in_type?(low, value.as(Path)) && path_const_integer_or_enum?(low, value)
-    refuse_port("lower: constant #{const.full_name} is a path to another constant: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)")
-  end
-  if value.is_a?(Call)
-    call = value.as(Call)
-    if operator_name?(call.name)
-      type = low.analysed.type_of?(call)
-      target = low.analysed.target_def?(call)
-      if !type.nil? && !target.nil?
-        if integer_or_enum?(type.as(Type))
-          folded = fold_constant(low, const)
-          return unless folded.is_a?(MathError) && folded.as(MathError).refused
-        else
-          return unless target.as(Def).body.is_a?(Primitive)
-        end
-      end
-      refuse_port("lower: constant #{const.full_name} is an operator call: the hosted MathInterpreter may inline it (hosted const.cr: compile_time_value)")
-    end
   end
 end
 
@@ -413,7 +351,7 @@ pub def initialize_simple_const(low : Lowerer, const : Compiler::Semantic::TopLe
   global = declare_const_global(low, name, ir, st)
   st.no_init_flag = true
   if float_const?(const)
-    global.initializer = low.builder.const_float(ir, const.value.as(NumberLiteral).value.to_f)
+    global.initializer = float_constant(low, ir, const.value.as(NumberLiteral).value)
   elsif symbol_const?(const)
     global.initializer = low.builder.const_int(ir, symbol_index(low, const.value.as(SymbolLiteral).value).to_i64)
   else
@@ -471,9 +409,18 @@ pub def make_const_init_function(low : Lowerer, const : Compiler::Semantic::TopL
   # generated iyi code, src/compiler/backend/llvm/import.iyi convention_of). The port's call and definition agree on it.
   fn.call_convention = CallConv::Iyi
   fn.linkage = Linkage::Internal
+  # Hosted const.cr:191-192: "self" in a constant is the constant's namespace, so a bare `new` is that class's.
+  namespace = const.namespace
+  if namespace.is_a?(ModuleType) && !namespace.is_a?(SemanticProgram)
+    context = LowerContext.new(fn, fun_type, namespace, Hash(String, LowerVar).new)
+    context.top_level = true
+    context.inherit_preempt(low.context)
+    low.context = context
+  end
   low.needs_value = true
   v = float_zero_division(low, const)
   if v.nil?
+    prepare_initializer(low, const.value)
     low.body_visitor.as(BodyVisit).visit_body(low, const.value)
     v = low.last
   end
@@ -552,7 +499,6 @@ pub def initialize_const(low : Lowerer, const : Compiler::Semantic::TopLevel::Co
   st.no_init_flag = !st.read
   ir = const_ir_type(low, const)
   check_const_type(low, const, ir)
-  check_not_compile_time(low, const) if float_zero_division(low, const).nil?
   global = declare_const_global(low, name, ir, st)
   flag = declare_const_flag(low, name, st)
   if st.initializer

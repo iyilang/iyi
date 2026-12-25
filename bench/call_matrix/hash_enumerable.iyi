@@ -1,0 +1,120 @@
+# Calls of the standard library: hash enumerable. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/traits::{Comparable, Hashable}
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Hash#all?
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.all? { |a, (p, q)| (a.size + p.size + q) > 2 })
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.all? { |_, b| (b.n) > 2 })
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.all? { |a, _| (a.size) > 2 })
+
+# Hash#any?
+say({3 => "pear", 1 => "fig", 2 => "apple"}.any? { |a, b| (a + b.size) > 2 })
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.any? { |a, (p, q)| (a.size + p.size + q) > 2 })
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).any? { |a, _| (a.to_s.size) > 2 })
+
+# Hash#count
+say({3 => "pear", 1 => "fig", 2 => "apple"}.count { |_, b| (b.size) > 2 })
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.count { |a, b| (a.size + b.size) > 2 })
+say({3 => "pear", 1 => "fig", 2 => "apple"}.count { |a, _| (a) > 2 })
+
+# Hash#empty?
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.empty?)
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.empty?)
+
+# Hash#map
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).map { |a, b| "#{a.to_s}-#{b.to_s}" })
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.map { |a, b| a.size + b.n })
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).map { |a, _| "#{a}" })
+
+# Hash#reject
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.reject { |a, b| (a.to_i + b[:n]) > 2 })
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.reject { |_, b| (b.to_i) > 2 })
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).reject { (7) > 2 })
+
+# Hash#select
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.select { |a, (p, q)| (a.size + p.size + q) > 2 })
+say({'c' => true, 'a' => false, 'b' => true}.select { |a, _| (a.ord) > 2 })
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.select { |a, b| (a.size + b.size) > 2 })
+
+# Hash#size
+say({3 => "pear", 1 => "fig", 2 => "apple"}.size)
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).size)
+
+# Hash#to_a
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.to_a)
+say({"pear" => 3, "fig" => 1, "apple" => 2}.to_a)

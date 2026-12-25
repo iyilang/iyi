@@ -1,0 +1,166 @@
+# Which assignments make a closed-over variable one that is assigned again: hosted types each block and proc literal with a visitor
+# of its own, which is in no loop, so a variable a block inside a `while` declares is assigned once; one the loop's own body
+# assigns, or a block assigns from outside it, is not.
+class Out
+  property sink : Proc(String)?
+
+  def initialize
+    @sink = nil
+  end
+end
+
+def one(&)
+  yield 1
+end
+
+def text(n : Int32) : String | Int32 | Nil
+  n == 0 ? nil : n == 1 ? 1 : "s#{n}"
+end
+
+def declared_in_block(n : Int32) : Int32
+  while true
+    answer = one do |r|
+      found = text(n)
+      next -1 if found.nil?
+      if found.is_a?(String)
+        show = -> { "block #{typeof(found)} #{found}" }
+        puts show.call
+        next found.size
+      end
+      p = -> { [found] }
+      puts typeof(p.call)
+      0
+    end
+    return answer
+  end
+  0
+end
+
+def declared_in_loop(n : Int32) : Int32
+  k = 0
+  shows = [] of Proc(String)
+  while k < n
+    found = text(k)
+    if found
+      shows << -> { "loop #{typeof(found)} #{found}" }
+    end
+    k += 1
+  end
+  shows.each { |s| puts s.call }
+  k
+end
+
+def in_condition(n : Int32) : Int32
+  k = n
+  while found = text(k)
+    s = -> { "condition #{typeof(found)} #{found}" }
+    puts s.call
+    k -= 1
+  end
+  k
+end
+
+def in_literal(n : Int32) : Int32
+  k = 0
+  while k < n
+    run = ->(z : Int32) do
+      found = text(z)
+      if found.is_a?(String)
+        inner = -> { "literal #{typeof(found)} #{found}" }
+        puts inner.call
+      end
+      nil
+    end
+    run.call(k)
+    k += 1
+  end
+  k
+end
+
+def from_block(n : Int32) : Int32
+  k = 0
+  while k < n
+    last = text(0)
+    one { |r| last = text(k) }
+    if last
+      s = -> { "outer #{typeof(last)} #{last}" }
+      puts s.call
+    end
+    k += 1
+  end
+  k
+end
+
+def sunk(n : Int32, first : String?) : Int32
+  k = 0
+  while k < n
+    out = Out.new
+    if client = first
+      out.sink = -> do
+        if c = client
+          "sunk #{typeof(client)} #{c}"
+        else
+          "none"
+        end
+      end
+    end
+    if s = out.sink
+      puts s.call
+    end
+    k += 1
+  end
+  k
+end
+
+def cleaned(n : Int32) : Int32
+  k = 0
+  while k < n
+    k += 1
+    one do |r|
+      found = text(k)
+      next 1 unless found.is_a?(String)
+      defer puts "cleanup #{found}"
+      puts found.size
+      2
+    end
+  end
+  k
+end
+
+# `kept`, read narrowed in the block and written again there, says nothing about what the block's own loop makes.
+def fed(n : Int32) : Int32
+  source = text(n)
+  total = 0
+  if kept = source
+    total += 1
+  end
+  one do |r|
+    total += "#{kept}".size if kept
+    if kept = source
+      total += 10
+    end
+    k = 0
+    while k < 2
+      k += 1
+      if feed = source
+        show = -> do
+          if held = feed
+            "fed #{typeof(feed)} #{held}"
+          else
+            "not fed"
+          end
+        end
+        puts show.call
+        total += 100
+      end
+      if kept = source
+        total += kept.is_a?(String) ? 1 : 5
+      end
+    end
+  end
+  total
+end
+
+puts declared_in_block(0), declared_in_block(1), declared_in_block(2), declared_in_loop(4), in_condition(2), in_literal(4), from_block(4)
+puts sunk(2, "f"), sunk(1, nil), cleaned(3)
+puts fed(0), fed(2)

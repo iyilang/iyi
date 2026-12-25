@@ -1,0 +1,49 @@
+# Calls of the standard library: random. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/random::{Random}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Random#base64
+say(Random.new(42_u64).base64(n: 2))
+say(Random.new(42_u64).base64(3))
+
+# Random#hex
+say(Random.new(42_u64).hex(n: 2))
+say(Random.new(42_u64).hex(3))
+
+# Random#next_bool
+say(Random.new(42_u64).next_bool)
+
+# Random#next_float
+say(Random.new(42_u64).next_float)
+
+# Random#next_u
+say(Random.new(42_u64).next_u)
+
+# Random#rand
+say(Random.new(42_u64).rand)
+
+# Random#rand
+say(Random.new(42_u64).rand(2))
+say(Random.new(42_u64).rand(1_i64))
+
+# Random#random_bytes
+say(Random.new(42_u64).random_bytes(n: 2))
+say(Random.new(42_u64).random_bytes(3))
+
+# Random#random_bytes
+say(Random.new(42_u64).random_bytes([200_u8]))
+say(Random.new(42_u64).random_bytes([65_u8, 1_u8]))
+
+# Random#urlsafe_base64
+say(Random.new(42_u64).urlsafe_base64(padding: false))
+say(Random.new(42_u64).urlsafe_base64(3))

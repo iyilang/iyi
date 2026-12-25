@@ -692,8 +692,8 @@ prove_mutation "a forwarded initialize loses its definition location" "$REPO/src
 # as one type, `UnionSelMod | UnionSelUnres` is UnionSelTy+ again and takes UnionSelOther away from its own overload
 # (lowcall_union_restriction_overload exits 111 where hosted exits 112).
 prove_mutation "a union restriction restricts the argument per alternative" "$REPO/src/compiler/semantic/match.iyi" \
-  '        if written.is_a?(Union)' \
-  '        if false' -- lower_calls_check || status=1
+  '    if written.is_a?(Union)' \
+  '    if false' -- lower_calls_check || status=1
 # Hosted resolves an alias of a union merged: `AliasRedefAB` is AliasRedefTy+, as strict as AliasRedefC both ways
 # (VirtualType#restriction_of?), so the later def replaces the earlier. Placed only by the declaration pass, before
 # the alias resolves merged, both stay and AliasRedefC keeps its own overload (lowcall_alias_union_redefine exits
@@ -1114,7 +1114,7 @@ prove_mutation "a while next carries no flow to its loop head" "$REPO/src/compil
 prove_mutation "a revisited literal is expanded again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    tree = @expansions[node]?' '    tree = nil' -- block_cache_check lowcall_while_next_flow || status=1
 prove_mutation "a block next carries no flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        merge_block_exit(ctx, @vars, block, writer_untyped || Hash(String, String).new)' '        ctx' -- block_cache_check lowcall_block_exit_flow || status=1
+  '        left_by_next.each { |state| merge_block_exit(ctx, state, blk, writer_locals || Hash(String, String).new) }' '        left_by_next' -- block_cache_check lowcall_block_exit_flow || status=1
 prove_mutation "a block break carries no flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk, old_untyped_locals) }' '          exit_owner.exits' -- block_cache_check lowcall_block_exit_flow || status=1
 
@@ -1162,8 +1162,8 @@ if free_dispatch_check; then
     '    dkey = def_instance_key(target_def, union_instance_owner, node)
     dkey = "#{node.node_id}|dispatch(#{node.args.map { |arg| child_type(arg).as(Type).full_name }.join(",")})" if dkey' -- free_dispatch_check identity || status=1
   prove_mutation "dispatch arms share the first arm's argument bindings" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    bound_types = match_bound_types(arm)' \
-    '    bound_types = @matched_call_args[node]? || match_bound_types(arm)' -- free_dispatch_check binding || status=1
+    '    bound_types = take_match(node, arm)' \
+    '    bound_types = @matched_call_args[node]? || take_match(node, arm)' -- free_dispatch_check binding || status=1
 else
   echo "  FAIL: free-variable dispatch baseline differs from the hosted module"
   status=1
@@ -1192,7 +1192,8 @@ else
   prove_mutation "super uses dynamic scope instead of lexical owner" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      super_ancestors(owner, parents)' '      super_ancestors(self_base, parents)' -- super_check || status=1
   prove_mutation "super recursion key loses defining owner" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      key = key + "^#{owner.full_name}"' '      key = "#{rec_type.full_name}##{target_def.name}(#{parts.join(",")})"' -- super_check || status=1
+    '      key << "^" << owner.full_name' '      key = String::Builder.new(64)
+      key << rec_type.full_name << "#" << target_def.name' -- super_check || status=1
   prove_mutation "super symbol loses recorded owner" "$REPO/src/compiler/lower/fun.iyi" \
     '    found = recorded if start.as(Type).object_id == recorded.object_id || walk_reaches?(start.as(Type), recorded, [] of UInt64)' '    found = start if start.as(Type).object_id == recorded.object_id || walk_reaches?(start.as(Type), recorded, [] of UInt64)' -- super_check || status=1
   prove_mutation "bare super stops forwarding arguments" "$REPO/src/compiler/semantic/normalizer.iyi" \
@@ -1341,7 +1342,7 @@ prove_mutation "a written self.new on the bare generic path is lowered in the in
 # `T` unbound, the typing failure hosted does not have.
 prove_mutation "a new infers its class's type variables only when every argument is given" "$REPO/src/compiler/semantic/match.iyi" \
   '        class_vars = generic.type_vars' '        class_vars = generic.type_vars if given == definition.args.size' -- lower_calls_check \
-  "^expected argument #1 to 'Cell\\.new' to be T, not Int32" lowcall_generic_bare_default_new src/compiler/semantic/main_visitor.iyi || status=1
+  "^expected argument #1 to 'Cell\\(T\\)\\.new' to be T, not Int32" lowcall_generic_bare_default_new src/compiler/semantic/main_visitor.iyi || status=1
 # The symbol table: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's initialiser
 # included, so the comparison of section 2 sees only the indexes. symbol_check lowers each fixture (every function
 # identical) and compares the names the `:symbol_table` initialiser lists, in order, with the hosted module. The
@@ -1391,8 +1392,8 @@ if symbol_check; then
   prove_mutation "a class-variable value a later one replaced is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      if @program.replaced_initializers.has_key?(node.value.object_id)' '      if false' -- symbol_check || status=1
   prove_mutation "a declared class variable whose value a later one replaced is left with no initializer" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, kept))' \
-    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, decl_type, nil))' -- symbol_check || status=1
+    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, kept))' \
+    '          replace_class_var(mod_type, cvar_node.name, MetaTypeVar.new(cvar_node.name, held, nil))' -- symbol_check || status=1
   prove_mutation "a def in the block a macro yields is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \
     ' || (me.exp.is_a?(Yield) && !val.is_a?(Nop))' ' || false' -- symbol_check || status=1
   prove_mutation "a def a macro pastes from its argument (\`{{ definition }}\`) is read as the expansion's, not probed" "$REPO/src/compiler/macros/interpreter.iyi" \

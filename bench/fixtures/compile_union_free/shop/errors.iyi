@@ -1,0 +1,38 @@
+module shop/errors
+
+pub struct Bad
+  getter why : String
+
+  def initialize(@why : String)
+  end
+end
+
+impl Error for Bad
+  def message : String
+    why
+  end
+end
+
+pub struct Refused
+  getter why : String
+
+  def initialize(@why : String)
+  end
+end
+
+impl Error for Refused
+  def message : String
+    why
+  end
+end
+
+pub alias Trouble = Bad | Refused
+
+pub abstract class Coin
+end
+
+pub class Gold < Coin
+end
+
+pub class Silver < Coin
+end

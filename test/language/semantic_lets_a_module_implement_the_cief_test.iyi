@@ -1,0 +1,26 @@
+module test/language/semantic_lets_a_module_implement_the_cief_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Fails
+    struct IOError
+      def initialize
+      end
+    end
+
+    impl Error for IOError
+      def message : String
+        "boom"
+      end
+    end
+  end
+end
+
+test "lets a module implement the compiler's Error trait" do
+  assert_eq "Test::Language::SemanticLetsAModuleImplementTheCiefTest::App::Fails::IOError", static_type(begin
+    App::Fails::IOError.new
+  end)
+end

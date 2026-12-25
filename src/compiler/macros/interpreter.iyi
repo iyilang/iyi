@@ -1,20 +1,28 @@
 @[Unsafe("Win32 file errors use a bounded UTF-16 buffer passed to FormatMessageW")]
 module compiler/macros/interpreter
 
-import compiler/syntax/ast::{ASTNode, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/syntax/ast::{ASTNode, AlignOf, Metaclass, ProcNotation, SizeOf, Union, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/math_interpreter::{MathInterpreter}
+import compiler/foundation/errors::{ErrorTelling}
 import compiler/foundation/location::{Location, LocMark}
+import compiler/semantic/error_sites::{ErrorSites, MacroTextHint}
 import compiler/foundation/working_dir::{HostNames, hosted_current_dir}
 import compiler/macros/ast::{MacroId, TypeNode}
-import compiler/macros/type_facts::{MacroTypeFacts}
+import compiler/macros/type_facts::{MacroLayout, MacroMemberNode, MacroTypeFacts}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/answers::{MacroAnswers}
+import compiler/macros/collections::{MacroCollections}
+import compiler/macros/nodes::{MacroNodes}
+import compiler/macros/strings::{MacroStrings}
+import std/regex::{Regex}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner, MacroRunResult, MacroRunProblem}
 import compiler/command/build_inputs::{BuildInputs}
-import compiler/semantic/normalizer::{NormalizerProgram}
+import compiler/semantic/literal_expander::{LiteralExpander}
+import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import std/file::{File}
 import std/unicode::{Unicode}
 
@@ -188,40 +196,40 @@ pub class MacroInterpreter
     node
   end
 
-  # Hosted interpret_check_args on a method of no arguments (methods.cr:3731-3790): the arguments are evaluated first
-  # (interpreter.cr visit(Call)), then a block is required or refused, then a named argument and a positional one.
-  # False once one failed, at the call.
-  def checked_no_args?(receiver : ASTNode, call : Call, uses_block : Bool) : Bool
+  # Hosted interpret_check_args of a method that takes at most *max* arguments, and a block exactly when *uses_block*: the
+  # arguments, evaluated, or nil once the call is refused.
+  def checked_args(receiver : ASTNode, call : Call, uses_block : Bool, min : Int32, max : Int32) : Array(ASTNode)?
     class_name = MacroMethods.node_class_name(receiver)
-    call.args.each { |arg| evaluate(arg) }
+    values = call.args.map { |arg| evaluate(arg) }
     if named = call.named_args
       named.each { |arg| evaluate(arg.value) }
     end
-    return false if halted?
+    return nil if halted?
     if uses_block && call.block.nil?
       fail_at(call, "macro '#{class_name}##{call.name}' is expected to be invoked with a block, but no block was given")
-      return false
+      return nil
     end
     if !uses_block && call.block
       fail_at(call, "macro '#{class_name}##{call.name}' is not expected to be invoked with a block, but a block was given")
-      return false
+      return nil
     end
     if named = call.named_args
       unless named.empty?
         fail_at(call, "no parameter named '#{named[0].name}'")
-        return false
+        return nil
       end
     end
-    unless call.args.empty?
-      fail_at(call, "wrong number of arguments for macro '#{class_name}##{call.name}' (given #{call.args.size}, expected 0)")
-      return false
+    unless values.size >= min && values.size <= max
+      expected = min == max ? min.to_s : "#{min}..#{max}"
+      fail_at(call, "wrong number of arguments for macro '#{class_name}##{call.name}' (given #{values.size}, expected #{expected})")
+      return nil
     end
-    true
+    values
   end
 
   # Hosted RangeLiteral#to_a (methods.cr:1667-1670), the elements `map` would walk.
   def range_to_a_call(receiver : ASTNode, call : Call) : ASTNode
-    return Nop.new unless checked_no_args?(receiver, call, false)
+    return Nop.new if checked_args(receiver, call, false, 0, 0).nil?
     found = range_values(receiver.as(RangeLiteral), call)
     return Nop.new if found.nil? || halted?
     ArrayLiteral.new(found)
@@ -231,11 +239,11 @@ pub class MacroInterpreter
   # gives each (`sort`: by themselves), with Crystal's merge sort over the nodes' interpret_compare.
   def sort_by_call(receiver : ASTNode, call : Call) : ASTNode
     by_block = call.name == "sort_by"
-    return Nop.new unless checked_no_args?(receiver, call, by_block)
+    return Nop.new if checked_args(receiver, call, by_block, 0, 0).nil?
     tuple = receiver.is_a?(TupleLiteral)
     elements = tuple ? receiver.as(TupleLiteral).elements : receiver.as(ArrayLiteral).elements
     # Hosted binds the block parameter with define_var and leaves the last element bound after the call.
-    keys = by_block ? collection_block(elements, call.block.as(Block), "map", false).as(ArrayLiteral).elements : elements.dup
+    keys = by_block ? sequence_block(elements, call.block.as(Block), "map", false).as(ArrayLiteral).elements : elements.dup
     return Nop.new if halted?
     order = [] of Int32
     # Hosted `sort_by` keys the elements the literal held when it began (a block that appends to it adds none).
@@ -409,72 +417,178 @@ pub class MacroInterpreter
 
   # ArrayLiteral#find, hosted methods.cr:3357-3369. The block runs here because
   # the method table cannot call back into the interpreter.
-  def find_in_array(arr : ArrayLiteral, block : Block) : ASTNode
-    arg_name = ""
-    if block.args.size > 0
-      arg_name = block.args[0].name
+  # The method of an array, a tuple, a hash, a named tuple, a range or a text that runs a block of the call, in this
+  # interpreter's scope; nil for any other.
+  def block_method(receiver : ASTNode, call : Call) : ASTNode?
+    name = call.name
+    if receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral)
+      return nil unless MacroInterpreter.sequence_block_method?(name)
+      values = checked_args(receiver, call, true, 0, name == "reduce" ? 1 : 0)
+      return Nop.new if values.nil?
+      tuple = receiver.is_a?(TupleLiteral)
+      elements = tuple ? receiver.as(TupleLiteral).elements : receiver.as(ArrayLiteral).elements
+      return reduce_block(elements, call.block.as(Block), values[0]?, call) if name == "reduce"
+      return sequence_block(elements, call.block.as(Block), name, tuple)
     end
-    i = 0
-    while i < arr.elements.size
-      elem = arr.elements[i]
-      if arg_name != ""
-        @vars[arg_name] = elem
-      end
-      val = eval_block_body(block.body)
-      if MacroMethods.truthy?(val)
-        return elem
-      end
-      i = i + 1
+    if receiver.is_a?(RangeLiteral)
+      return nil unless name == "map" || name == "each"
+      return Nop.new if checked_args(receiver, call, true, 0, 0).nil?
+      elements = range_values(receiver.as(RangeLiteral), call)
+      return Nop.new if elements.nil? || halted?
+      return sequence_block(elements, call.block.as(Block), name, false)
     end
-    NilLiteral.new
+    if receiver.is_a?(HashLiteral) || receiver.is_a?(NamedTupleLiteral)
+      return nil unless name == "map" || name == "each" || ((name == "select" || name == "reject") && call.block)
+      return Nop.new if checked_args(receiver, call, true, 0, 0).nil?
+      return entries_block(receiver, call.block.as(Block), name)
+    end
+    if name == "gsub" && call.block && MacroMethods.text_like?(receiver)
+      text = MacroStrings.macro_id(receiver)
+      values = checked_args(StringLiteral.new(text), call, true, 1, 1)
+      return Nop.new if values.nil?
+      return gsub_block(receiver, text, values[0], call)
+    end
+    nil
   end
 
-  # Higher-order methods must evaluate the block in this interpreter's scope.
-  # The block parameter stays bound to the last element it saw, as hosted's define_var leaves it.
-  def collection_block(elements : Array(ASTNode), block : Block, method : String, tuple : Bool) : ASTNode
-    name = block.args.empty? ? "" : block.args[0].name
+  def self.sequence_block_method?(name : String) : Bool
+    case name
+    when "any?", "all?", "find", "each", "each_with_index", "map", "map_with_index", "select", "reject", "reduce"
+      true
+    else
+      false
+    end
+  end
+
+  # The literal a macro call was given, as the variable of one expansion holds it: what the macro pushes to it or stores in it
+  # stays out of the call, which the port may expand again.
+  def call_argument(node : ASTNode) : ASTNode
+    if node.is_a?(ArrayLiteral)
+      ArrayLiteral.new(node.elements.dup, node.of, node.name).at(node)
+    elsif node.is_a?(TupleLiteral)
+      TupleLiteral.new(node.elements.dup).at(node)
+    elsif node.is_a?(HashLiteral)
+      HashLiteral.new(node.entries.dup, node.of, node.name).at(node)
+    elsif node.is_a?(NamedTupleLiteral)
+      NamedTupleLiteral.new(node.entries.dup).at(node)
+    else
+      node
+    end
+  end
+
+  # Runs a block with its parameters bound to *first* and *second*, those it has. A parameter stays bound to the last value it
+  # had, as hosted's define_var leaves it.
+  def run_block(block : Block, first : ASTNode, second : ASTNode?) : ASTNode
+    @vars[block.args[0].name] = first if block.args.size > 0
+    @vars[block.args[1].name] = second if second && block.args.size > 1
+    eval_block_body(block.body)
+  end
+
+  # Hosted `map` and `map_with_index` make an array of the size the literal had when they began, and every other method
+  # walks it with `each`, which reads the size at every step: a block that appends to the literal is visited by those only.
+  def sequence_block(elements : Array(ASTNode), block : Block, method : String, tuple : Bool) : ASTNode
     results = [] of ASTNode
-    any = false
+    mapped = method == "map" || method == "map_with_index"
+    indexed = method == "each_with_index" || method == "map_with_index"
+    limit = mapped ? elements.size : -1
     i = 0
-    # Hosted `map` (ArrayLiteral.map over Array#map) makes an array of the size the literal had when it began, and
-    # `any?`, `select` and `reject` walk it with `each`, which reads the size at every step: a block that appends to the
-    # literal is visited by those and not by `map`.
-    limit = method == "map" ? elements.size : -1
     while i < elements.size && (limit < 0 || i < limit) && !halted?
-      @vars[name] = elements[i] unless name == ""
-      value = eval_block_body(block.body)
-      if method == "any?"
-        if MacroMethods.truthy?(value)
-          any = true
-          break
-        end
-      elsif method == "select" || method == "reject"
-        # Hosted filter (methods.cr:3893-3905): the elements whose block value is truthy (select) or not (reject).
-        results << elements[i] if MacroMethods.truthy?(value) == (method == "select")
-      else
+      element = elements[i]
+      value = run_block(block, element, indexed ? MacroNodes.number(i) : nil)
+      return Nop.new if halted?
+      if mapped
         results << value
+      elsif method == "any?"
+        return BoolLiteral.new(true) if MacroMethods.truthy?(value)
+      elsif method == "all?"
+        return BoolLiteral.new(false) unless MacroMethods.truthy?(value)
+      elsif method == "find"
+        return element if MacroMethods.truthy?(value)
+      elsif method == "select" || method == "reject"
+        results << element if MacroMethods.truthy?(value) == (method == "select")
       end
       i = i + 1
     end
-    return BoolLiteral.new(any) if method == "any?"
-    return TupleLiteral.new(results) if tuple
-    ArrayLiteral.new(results)
+    return Nop.new if halted?
+    case method
+    when "any?"                            then BoolLiteral.new(false)
+    when "all?"                            then BoolLiteral.new(true)
+    when "find", "each", "each_with_index" then NilLiteral.new
+    else                                        MacroCollections.made(results, tuple)
+    end
   end
 
-  def collection_call(receiver : ASTNode, call : Call, block : Block) : ASTNode
-    elements = [] of ASTNode
-    tuple = false
-    if receiver.is_a?(ArrayLiteral)
-      elements = receiver.as(ArrayLiteral).elements
-    elsif receiver.is_a?(TupleLiteral)
-      elements = receiver.as(TupleLiteral).elements
-      tuple = true
-    elsif receiver.is_a?(RangeLiteral)
-      found = range_values(receiver.as(RangeLiteral), call)
-      return Nop.new if found.nil?
-      elements = found
+  def reduce_block(elements : Array(ASTNode), block : Block, memo : ASTNode?, call : Call) : ASTNode
+    i = 0
+    if memo.nil?
+      if elements.empty?
+        fail_at(call, "Empty enumerable")
+        return Nop.new
+      end
+      memo = elements[0]
+      i = 1
     end
-    collection_block(elements, block, call.name, tuple)
+    held = memo.as(ASTNode)
+    while i < elements.size && !halted?
+      held = run_block(block, held, elements[i])
+      i = i + 1
+    end
+    held
+  end
+
+  def entries_block(receiver : ASTNode, block : Block, method : String) : ASTNode
+    keys = [] of ASTNode
+    values = [] of ASTNode
+    if receiver.is_a?(HashLiteral)
+      receiver.as(HashLiteral).entries.each { |entry| keys << entry.key; values << entry.value }
+    else
+      receiver.as(NamedTupleLiteral).entries.each { |entry| keys << MacroId.new(entry.key); values << entry.value }
+    end
+    results = [] of ASTNode
+    kept = [] of Int32
+    keys.each_with_index do |key, i|
+      value = run_block(block, key, values[i])
+      return Nop.new if halted?
+      results << value
+      kept << i if MacroMethods.truthy?(value) == (method == "select")
+    end
+    return ArrayLiteral.new(results) if method == "map"
+    return NilLiteral.new if method == "each"
+    if receiver.is_a?(HashLiteral)
+      entries = receiver.as(HashLiteral).entries
+      return HashLiteral.new(kept.map { |i| entries[i] })
+    end
+    named = receiver.as(NamedTupleLiteral).entries
+    NamedTupleLiteral.new(kept.map { |i| named[i] })
+  end
+
+  # Hosted StringLiteral#gsub with a block: the block is given the matched text and the list of its groups, the whole match
+  # first, and what it answers takes the match's place.
+  def gsub_block(receiver : ASTNode, text : String, pattern : ASTNode, call : Call) : ASTNode
+    unless pattern.is_a?(RegexLiteral)
+      fail_at(call, "first argument to StringLiteral#gsub(&) must be a regex, not #{MacroMethods.node_class_name(pattern)}")
+      return Nop.new
+    end
+    regex = MacroStrings.regex_of(pattern)
+    if regex.is_a?(String)
+      fail_at(call, regex)
+      return Nop.new
+    end
+    block = call.block.as(Block)
+    built = StringBuilder.new
+    at = 0
+    text.scan(regex).each do |match|
+      groups = [] of ASTNode
+      match.size.times { |group| groups << MacroStrings.group_text(match[group]?) }
+      value = run_block(block, StringLiteral.new(match[0]), ArrayLiteral.new(groups))
+      return Nop.new if halted?
+      built << text[at, match.begin(0) - at] << MacroStrings.macro_id(value)
+      at = match.end(0)
+    end
+    built << text[at, text.size - at]
+    return MacroId.new(built.to_s) if receiver.is_a?(MacroId)
+    return SymbolLiteral.new(built.to_s) if receiver.is_a?(SymbolLiteral)
+    StringLiteral.new(built.to_s)
   end
 
   # The nodes a range yields where `map` or `to_a` walks it, or nil after the failure of an end that is read there
@@ -548,8 +662,19 @@ pub class MacroInterpreter
   # Records the first failure, at the node that failed. A later one is not
   # reported: the expansion stopped at the first. Hosted reports a node at its
   # name when it has one (exception.cr:46, `node.name_location || node.location`).
-  def fail_at(node : ASTNode, message : String) : Nil
+  # *receiver* is what a method was called on, which hosted tells the error at when it is a node of the program.
+  def fail_at(node : ASTNode, message : String, noted : Bool = true, receiver : ASTNode? = nil) : Nil
     if @failure.nil?
+      # The place inside the macro's text; a `raise` of the macro's own is told where the macro was called instead.
+      if ErrorTelling.on?
+        if noted
+          written = node.is_a?(Call) ? node.as(Call).obj : nil
+          read = receiver && receiver.location && (written.is_a?(Var) || written.is_a?(Call)) ? receiver : node
+          ErrorSites.at(read, message, MacroTextHint.new(node))
+        else
+          ErrorSites.macro_raised(node, message)
+        end
+      end
       line = 0
       column = 0
       loc = node.location
@@ -680,7 +805,7 @@ pub class MacroInterpreter
           @vars[macro_arg.name] = TupleLiteral.new(splat_elems)
         else
           if call_idx < call.args.size
-            @vars[macro_arg.name] = call.args[call_idx]
+            @vars[macro_arg.name] = call_argument(call.args[call_idx])
             call_idx = call_idx + 1
           elsif def_val = macro_arg.default_value
             @vars[macro_arg.name] = default_binding(def_val, call)
@@ -688,7 +813,7 @@ pub class MacroInterpreter
         end
       else
         if call_idx < call.args.size
-          @vars[macro_arg.name] = call.args[call_idx]
+          @vars[macro_arg.name] = call_argument(call.args[call_idx])
           call_idx = call_idx + 1
         elsif def_val = macro_arg.default_value
           @vars[macro_arg.name] = default_binding(def_val, call)
@@ -699,11 +824,10 @@ pub class MacroInterpreter
 
     if na = call.named_args
       na.each do |named_arg|
-        a_macro.args.each do |ma|
-          if ma.name == named_arg.name
-            @vars[ma.name] = named_arg.value
-          end
-        end
+        # One that no parameter takes is a variable of its own name too.
+        name = named_arg.name
+        a_macro.args.each { |ma| name = ma.name if ma.external_name == named_arg.name }
+        @vars[name] = call_argument(named_arg.value)
       end
     end
 
@@ -713,7 +837,7 @@ pub class MacroInterpreter
         na.each do |named_arg|
           matched = false
           a_macro.args.each do |ma|
-            if ma.name == named_arg.name
+            if ma.external_name == named_arg.name
               matched = true
             end
           end
@@ -742,7 +866,7 @@ pub class MacroInterpreter
 
   # The arguments of a macro method, each as the text it names.
   def macro_id_of(node : ASTNode) : String
-    MacroMethods.to_macro_id(evaluate(node))
+    MacroStrings.macro_id(evaluate(node))
   end
 
   # `raise` joins its arguments with spaces, as the hosted compiler does.
@@ -892,18 +1016,18 @@ pub class MacroInterpreter
     name = node.name
 
     if name == "raise"
-      fail_at(node, raise_message(node.args))
+      fail_at(node, raise_message(node.args), noted: false)
       return Nop.new
     end
 
     if name == "flag?"
       return Nop.new unless check_toplevel_args(node, 1)
-      return BoolLiteral.new(MacroMethods.has_flag?(@flags, flag_name_of(node)))
+      return MacroMethods.flag_literal(@flags, flag_name_of(node))
     end
 
     if name == "host_flag?"
       return Nop.new unless check_toplevel_args(node, 1)
-      return BoolLiteral.new(MacroMethods.has_flag?(host_flags_now, flag_name_of(node)))
+      return MacroMethods.flag_literal(host_flags_now, flag_name_of(node))
     end
 
     if name == "compare_versions"
@@ -919,7 +1043,7 @@ pub class MacroInterpreter
         fail_at(node.args[1], "expected second argument to 'compare_versions' to be a StringLiteral, SymbolLiteral or MacroId, not #{MacroMethods.node_class_name(second)}")
         return Nop.new
       end
-      if order = MacroMethods.compare_versions(MacroMethods.to_macro_id(first), MacroMethods.to_macro_id(second))
+      if order = MacroMethods.compare_versions(MacroStrings.macro_id(first), MacroStrings.macro_id(second))
         return NumberLiteral.new(order.to_s, NumberKind::I32)
       end
       fail_at(node, "compare_versions compares MAJOR.MINOR.PATCH versions: prerelease and build forms are not ported")
@@ -937,7 +1061,7 @@ pub class MacroInterpreter
       # File existence and read failures depend on permissions and the precise
       # result of the operation, so they are not reusable observations here.
       BuildInputs.cannot
-      path = MacroMethods.to_macro_id(path_node)
+      path = MacroStrings.macro_id(path_node)
       resolved = confined_path(node, name, path, true)
       return Nop.new if resolved.empty?
       BuildInputs.observe(resolved)
@@ -1027,6 +1151,21 @@ pub class MacroInterpreter
     if name == "p" || name == "pp" || name == "p!" || name == "pp!"
       fail_at(node, "macro method '#{name}' is not ported")
       return Nop.new
+    end
+
+    if name == "parse_type"
+      return Nop.new unless check_toplevel_args(node, 1)
+      written = evaluate(node.args[0])
+      return Nop.new if halted?
+      unless written.is_a?(StringLiteral)
+        fail_at(node.args[0], "argument to parse_type must be a StringLiteral, not #{MacroMethods.node_class_name(written)}")
+        return Nop.new
+      end
+      if written.value.strip.empty?
+        fail_at(node.args[0], "argument to parse_type cannot be an empty value")
+        return Nop.new
+      end
+      return Parser.new(written.value).parse_written_type
     end
 
     if name == "skip_file"
@@ -1158,9 +1297,18 @@ pub class MacroInterpreter
       if isa.nil_check
         return BoolLiteral.new(MacroMethods.node_class_name(rec) == "NilLiteral")
       end
-      const_name = isa.const.is_a?(Path) ? isa.const.as(Path).names.last : ""
-      actual = MacroMethods.node_class_name(rec)
-      return BoolLiteral.new(actual == const_name || const_name == "ASTNode")
+      return BoolLiteral.new(node_is_a?(MacroMethods.node_class_name(rec), isa.const))
+    end
+
+    if node.is_a?(SizeOf) || node.is_a?(AlignOf)
+      measured = node.is_a?(SizeOf) ? node.as(SizeOf).exp : node.as(AlignOf).exp
+      layout = written_layout(measured)
+      return Nop.new if halted?
+      if layout.nil?
+        fail_at(node, node.is_a?(SizeOf) ? "argument to `sizeof` inside macros must be a type with a stable size" : "argument to `alignof` inside macros must be a type with a stable alignment")
+        return Nop.new
+      end
+      return NumberLiteral.new((node.is_a?(SizeOf) ? layout.size : layout.align).to_s)
     end
 
     if node.is_a?(InstanceVar)
@@ -1231,11 +1379,23 @@ pub class MacroInterpreter
     if node.is_a?(Assign)
       asgn = node.as(Assign)
       target = asgn.target
+      unless target.is_a?(Var) || target.is_a?(Underscore)
+        fail_at(asgn, "can only assign to variables, not #{MacroMethods.node_class_name(target)}")
+        return Nop.new
+      end
       val = evaluate(asgn.value)
       if target.is_a?(Var)
         @vars[target.as(Var).name] = val
       end
       return val
+    end
+
+    # Hosted visit(OpAssign) and visit(MultiAssign): the assignments they stand for.
+    if node.is_a?(OpAssign)
+      return evaluate(Normalizer.new(@temp_names || NormalizerProgram.new).normalize(node))
+    end
+    if node.is_a?(MultiAssign)
+      return evaluate(LiteralExpander.new(@temp_names || NormalizerProgram.new).expand_multi_assign(node.as(MultiAssign)))
     end
 
     if node.is_a?(Call)
@@ -1262,22 +1422,33 @@ pub class MacroInterpreter
       class_name = MacroMethods.node_class_name(receiver)
       inherited_string_method = (receiver.is_a?(MacroId) || receiver.is_a?(SymbolLiteral)) && MacroAnswers.receiver?("StringLiteral", cl.name)
       unless MacroAnswers.receiver?(class_name, cl.name) || inherited_string_method
-        fail_at(cl, "undefined macro method '#{class_name}##{cl.name}'")
+        fail_at(cl, "undefined macro method '#{class_name}##{cl.name}'", receiver: receiver)
         return Nop.new
       end
-      if cl.name == "find" && receiver.is_a?(ArrayLiteral) && cl.block
-        return find_in_array(receiver.as(ArrayLiteral), cl.block.as(Block))
+      # Hosted normalizes the block of a macro call, which unpacks a parameter written `(a, b)`.
+      if (block = cl.block) && block.unpacks
+        cl.block = Normalizer.new(@temp_names || NormalizerProgram.new).normalize(block).as(Block)
+      end
+      value = block_method(receiver, cl)
+      ErrorSites.macro_stopped_in(cl) if halted? && ErrorTelling.on?
+      return value if value
+      if cl.name == "raise"
+        # Hosted macro_raise: the error is the receiver's, at its place.
+        words = cl.args.map { |arg| macro_id_of(arg) }
+        unless halted?
+          said = words.join(" ")
+          fail_at(receiver, said, noted: false)
+          ErrorSites.macro_raised(receiver, said, true) if ErrorTelling.on?
+        end
+        return Nop.new
       end
       # Hosted Path#resolve and Generic#resolve: the type a written type names, for a macro that reads the types it was given.
       if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && (receiver.is_a?(Path) || receiver.is_a?(Generic))
         return resolve_written_type(receiver, cl.name == "resolve?")
       end
-      if (cl.name == "map" || cl.name == "any?" || cl.name == "select" || cl.name == "reject") && cl.args.empty? && cl.named_args.nil?
-        if block = cl.block
-          if receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral) || (cl.name == "map" && receiver.is_a?(RangeLiteral))
-            return collection_call(receiver, cl, block)
-          end
-        end
+      # Hosted Union#resolve: `a.restriction.resolve` of a parameter written `String?`.
+      if (cl.name == "resolve" || cl.name == "resolve?") && cl.args.empty? && cl.block.nil? && receiver.is_a?(Union) && (union = written_union_node(receiver.as(Union).types))
+        return union
       end
       if (cl.name == "sort_by" || cl.name == "sort") && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral))
         return sort_by_call(receiver, cl)
@@ -1305,7 +1476,7 @@ pub class MacroInterpreter
         return value
       end
       if err = MacroMethods.take_error
-        fail_at(cl, err)
+        fail_at(cl, err, receiver: receiver)
         return Nop.new
       end
       fail_at(cl, "macro method '#{class_name}##{cl.name}' is not ported")
@@ -1527,6 +1698,118 @@ pub class MacroInterpreter
     evaluate(node)
   end
 
+  # Whether *node* is a node of the kind *kind* names, as `is_a?` asks in macro code (hosted macros/types.cr): the class
+  # itself, a class above it, or a member of a union. A name of no node kind has no nodes.
+  private def node_is_a?(class_name : String, kind : ASTNode) : Bool
+    return kind.as(Union).types.any? { |member| node_is_a?(class_name, member) } if kind.is_a?(Union)
+    return false unless kind.is_a?(Path) && kind.as(Path).names.size == 1
+    name = kind.as(Path).names[0]
+    case name
+    when "ASTNode"         then true
+    when "BinaryOp"        then class_of?("BinaryOp And Or", class_name)
+    when "UnaryExpression" then class_of?("UnaryExpression Not PointerOf SizeOf InstanceSizeOf AlignOf InstanceAlignOf Out Splat DoubleSplat MacroVerbatim", class_name)
+    when "ControlExpression"
+      class_of?("ControlExpression Return Break Next", class_name)
+    else name == class_name
+    end
+  end
+
+  private def class_of?(names : String, name : String) : Bool
+    names.split(' ').includes?(name)
+  end
+
+  # The layout of a type written in macro code, nil when it has no stable one (hosted interpreter.cr visit(SizeOf),
+  # stable_abi?). The macro has failed when the type names nothing or is no type.
+  def written_layout(written : ASTNode) : MacroLayout?
+    case written
+    when ProcNotation
+      return MacroLayout.proc_value
+    when Metaclass
+      return MacroLayout.new(4, 4)
+    when Union
+      return union_layout(written.as(Union).types)
+    when Generic
+      return generic_layout(written.as(Generic))
+    when Path
+      found = evaluate(written)
+      return nil if halted?
+      return found.is_a?(TypeNode) ? type_layout(found.as(TypeNode)) : nil
+    end
+    fail_at(written, "can't resolve #{written} (#{MacroMethods.node_class_name(written)})")
+    nil
+  end
+
+  private def union_layout(written : Array(ASTNode)) : MacroLayout?
+    members = written_layouts(written.uniq(&.to_s))
+    members ? MacroLayout.union(members) : nil
+  end
+
+  private def written_layouts(written : Array(ASTNode)) : Array(MacroLayout)?
+    layouts = [] of MacroLayout
+    written.each do |type|
+      layout = written_layout(type)
+      return nil if layout.nil?
+      layouts << layout
+    end
+    layouts
+  end
+
+  private def generic_layout(written : Generic) : MacroLayout?
+    base = evaluate(written.name)
+    return nil if halted? || !base.is_a?(TypeNode)
+    # A generic is printed with its parameters (`StaticArray(T, N)`).
+    name = base.as(TypeNode).name
+    if paren = name.index('(')
+      name = name[0, paren]
+    end
+    case name
+    when "Pointer"
+      MacroLayout.new(8, 8)
+    when "Proc"
+      MacroLayout.proc_value
+    when "Tuple", "NamedTuple"
+      types = written.type_vars
+      if named = written.named_args
+        types = named.map(&.value)
+      end
+      fields = written_layouts(types)
+      fields ? MacroLayout.fields(fields) : nil
+    when "StaticArray"
+      element = written_layout(written.type_vars[0])
+      count = written.type_vars[1]?
+      return nil if element.nil? || !count.is_a?(NumberLiteral)
+      size = count.as(NumberLiteral).value.to_i?
+      size ? MacroLayout.new(element.size * size, element.align) : nil
+    when "Union"
+      union_layout(written.type_vars)
+    else
+      facts = base.as(TypeNode).facts
+      facts && facts.is_class ? MacroLayout.reference : nil
+    end
+  end
+
+  # The layout of the type a node holds: a union's from its members, a written instance's from its text, and any other
+  # type's as the program answers it.
+  private def type_layout(node : TypeNode) : MacroLayout?
+    facts = node.facts
+    if facts && (members = facts.union_members)
+      layouts = [] of MacroLayout
+      members.each do |member|
+        held = TypeNode.new(member.name, member.type_args, member.sized)
+        held.facts = member.facts
+        layout = type_layout(held)
+        return nil if layout.nil?
+        layouts << layout
+      end
+      return MacroLayout.union(layouts)
+    end
+    return written_layout(Parser.new(node.name).parse_written_type) if node.name.includes?("(") || node.name.includes?(" | ")
+    if facts.nil? || facts.type_key == 0_u64
+      return MacroLayout.scalar(node.name)
+    end
+    MacroLayout.of_key(facts.type_key)
+  end
+
   def evaluate_generic_type(g : Generic) : ASTNode
     base = generic_base_name(g.name)
     if base.nil? || !MacroAnswers.builtin_type?(base)
@@ -1544,6 +1827,9 @@ pub class MacroInterpreter
       args << type_arg_text(tv)
     end
     if base == "Union"
+      if known = written_union_node(g.type_vars)
+        return known
+      end
       members = args.sorted
       text = StringBuilder.new
       text << "("
@@ -1571,7 +1857,44 @@ pub class MacroInterpreter
       i = i + 1
     end
     printed << ")"
-    TypeNode.new(printed.to_s, args, sized)
+    node = TypeNode.new(printed.to_s, args, sized)
+    # What a macro asks of the type besides its text (`nilable?`, `<=`, `struct?`) is the program's to say.
+    if known = written_type_node(g)
+      node.facts = known.facts
+    end
+    node
+  end
+
+  # The node of a union as the program holds it. Before the program makes instances, it holds a member written `Array(String)`
+  # as its generic, `Array(T)`: the member is named as it is written.
+  def written_union_node(written : Array(ASTNode)) : TypeNode?
+    node = written_type_node(Union.new(written))
+    return nil if node.nil?
+    facts = node.facts
+    return node if facts.nil?
+    members = facts.union_members
+    return node if members.nil? || !written.any? { |type| type.is_a?(Generic) }
+    named = members.map do |member|
+      shown = written.find { |type| type.is_a?(Generic) && member.name.starts_with?("#{generic_base_name(type.as(Generic).name)}(") }
+      next member if shown.nil?
+      made = evaluate_generic_type(shown.as(Generic))
+      next member unless made.is_a?(TypeNode)
+      MacroMemberNode.new(made.name, made.type_args, made.sized, member.facts, member.member_facts)
+    end
+    facts.union_members = named
+    renamed = TypeNode.new("(#{named.map { |member| member.name }.sorted.reject { |name| name == "Nil" }.join(" | ")}#{named.any? { |member| member.name == "Nil" } ? " | Nil" : ""})")
+    renamed.facts = facts
+    renamed
+  end
+
+  # The node of a type as the program holds it; nil where no program is asked, or it does not know the type yet.
+  def written_type_node(written : ASTNode) : TypeNode?
+    lookup = @path_lookup
+    return nil if lookup.nil?
+    question = Path.new([] of String, false)
+    question.written_type = written
+    found = lookup.call(question)
+    found.is_a?(TypeNode) ? found : nil
   end
 
   def generic_base_name(node : ASTNode) : String?

@@ -19,6 +19,7 @@ module compiler/lower/asm
 # exception typing beyond the `can_throw` flag (passed as the asm's `unwind`)
 # are not branches of the hosted method, so nothing here is skipped for them.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, AsmOperand, PointerOf}
 
 import compiler/ir/inst::{AsmDialect}

@@ -1,0 +1,4 @@
+macro m(x)
+  {{x}}.upcse
+end
+puts m("abc")

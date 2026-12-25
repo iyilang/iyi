@@ -1,7 +1,8 @@
 module compiler/macros/engine
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Call, Def, Expressions, Macro, MacroLiteral, Path}
-import compiler/foundation/location::{LocMark}
+import compiler/foundation/location::{LocMark, MacroTexts}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
@@ -49,7 +50,7 @@ pub class MacroOrigin < Visitor
   def visit_any(node : ASTNode) : Bool
     if loc = node.location
       if loc.macro_origin.empty?
-        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin, loc.pragma_file, loc.site_column)
+        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin, loc.pragma_file, loc.site_column, loc.parsed_text)
       end
     end
     true
@@ -327,6 +328,7 @@ pub class MacroEngine
     parser.type_nest = 1 if inside_type
     parser.macro_site_line = site_line
     parser.macro_site_column = site_expanded_column
+    parser.macro_text = MacroTexts.add(a_macro.name, rep.output, a_macro.location, call.location)
     parser.location_marks = rep.marks
     # Hosted expand_macro(visibility: node.visibility): `private getter x` writes a private def.
     parser.visibility = call.visibility
@@ -335,6 +337,7 @@ pub class MacroEngine
     node.accept(MacroOrigin.new(origin.empty? ? file : origin))
     normalizing = Normalizer.new(normalizer)
     normalizing.current_def = in_def
+    normalizing.macro_expansion = node
     normalizing.normalize(node)
   end
 

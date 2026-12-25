@@ -1,0 +1,36 @@
+module compiler/foundation/entry_source
+
+import std/file
+
+# The text of a program's files as the loader reads them. One path may hold a text that is on no disk: the source
+# `--stdin-filename` names, and the empty program `iyi init` and `iyi doc String` read the prelude with.
+pub class EntrySource
+  @@path : String? = nil
+  @@text : String = ""
+
+  # Answers *text* for *path* from here on, whatever the disk holds there.
+  def self.give(path : String, text : String) : Nil
+    @@path = File.expand_path(path)
+    @@text = text
+  end
+
+  def self.given?(path : String) : Bool
+    given = @@path
+    !given.nil? && given == File.expand_path(path)
+  end
+
+  def self.exists?(path : String) : Bool
+    given?(path) || File.exists?(path)
+  end
+
+  def self.read(path : String) : String
+    given?(path) ? @@text : File.read(path)
+  end
+
+  # nil when the file cannot be read.
+  def self.read?(path : String) : String?
+    return @@text if given?(path)
+    text = File.read?(path)
+    text.is_a?(String) ? text.as(String) : nil
+  end
+end

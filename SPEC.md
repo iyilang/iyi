@@ -63,7 +63,7 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 37,419 lines, of which 4,829 are the library held to the 4,829 ceiling (7,738 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| iyi's own prelude | 37,505 lines, of which 4,857 are the library held to the 4,857 ceiling (7,766 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
 | hosted compiler | 158,081 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
@@ -88,7 +88,7 @@ shape.
 > is a library and the rules are the language, so a program can keep one and
 > change the other: `--crystal` builds against Crystal's standard library, and
 > there `require` reaches the ecosystem while every rule stays where it was.
-> "No standard library worth the name" is still true of iyi's own 37,419 lines
+> "No standard library worth the name" is still true of iyi's own 37,505 lines
 > and no longer true of what a program can have. Part V item 12a is the
 > measurement, nine shards wide.
 
@@ -270,8 +270,8 @@ of binary. It is not made the default on that trade, and the middle needs the
 initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
-**3. A deliberately tiny prelude, written in iyi. Done: 37,419 lines,
-primitives included, of which the library is 4,829.** Not a standard library:
+**3. A deliberately tiny prelude, written in iyi. Done: 37,505 lines,
+primitives included, of which the library is 4,857.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
 bits of a `@[Flags]` one. **Its scope is set by what the
@@ -302,11 +302,11 @@ the scheduler and the kernel thread (III.4, `concurrency.iyi` and
 seed under `-Diyi_chaos`, `chaos.iyi` and `chaos_points.iyi`, III.4.17),
 the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
-**4,829 lines** of the 21,556, measured by `bench/doc_numbers.py` as
+**4,857 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
 floor of 2,909 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
-below settles and explains. Opening `src/iyi/` counts 7,738 with the floor
+below settles and explains. Opening `src/iyi/` counts 7,766 with the floor
 still in it, and the whole-prelude figure is stated beside both because a
 reader sees the whole file, and a "tiny prelude" claim that hid 9,000 lines
 of runtime would be a claim about the wrong number.
@@ -608,6 +608,11 @@ string form's `byte_index` it was 9% slower on short pieces, and the
 sixteen lines are the price of not taxing every `lines` and every CSV
 field for the new overload. The owner chose the number, as measured with
 them in: 4,829.
+
+**And to 4,857, owner approved 2026-12-24, for `Hash#dup`.** It put every
+pair into a new table one by one, hashing each key again; a table nothing
+was deleted from is copied array by array now, under the index it has, in
+the same order. The owner chose the number, as measured with it in: 4,857.
 
 What the rule does *not* forgive: a `pub def` a program calls is API and
 counts wherever it is written, macro arm or not — the exclusion is for the
@@ -1175,8 +1180,8 @@ Checking it moved two things and left the shape alone.
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 158,081 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 37,419-line own prelude + 154,182 in std |
-| Specs | 21,146 lines | 18,727 for iyi |
+| Library | 8,161 lines (3,551 of it core) | 37,505-line own prelude + 154,182 in std |
+| Specs | 21,146 lines | 19,677 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
 | Own status line | *"pre-alpha: we are still designing the language"* | design largely settled, 0.2.0 released, a language written in it |
@@ -4044,9 +4049,14 @@ stands on, so the successor does it, on its own stack, as its first
 instruction — and leaves the registry and its group's child list on the
 way out (a panicked child stays, because the boundary still owes a
 re-raise for one nobody read). Two hundred sequential connections run
-on one stack. The pool is per scheduler, which is per thread, so it
-needs no lock: a started fiber never leaves the scheduler that started
-it (III.4.13 keeps that true of parallel tasks too, on purpose).
+on one stack. The pool is per scheduler, which is per thread, and holds at
+most 16 stacks without a lock. A parallel task may start on one worker and
+end on another (III.4.13), so a thread whose pool is full hands a stack to
+one list for the process, under the runtime's lock, and a thread whose pool
+is empty looks there before it maps one: the stacks mapped stay within the
+most tasks started and not finished at once plus 16 a worker. A stack
+handed over keeps its pages until the program ends; a thread that ends
+unmaps its own 16.
 
 `IyiFiber.stack_bytes = bytes` lets a program request larger fiber stacks
 before its first task, pooled stack or second thread. The size must be a
@@ -10194,7 +10204,7 @@ it in pieces, allocating nothing.
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-103 marked programs of 245, and none of `samples/iyi`'s 28 programs
+106 marked programs of 247, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the
@@ -10222,7 +10232,7 @@ module of its own, the way Rust crates isolate theirs. Counted at
 2f070a01e by reading the sources, blocks (`unsafe { }`) would have
 wrapped 2,338 runs of lines in src/std, 900 in src/iyi and 607 in bench,
 and a mark per declaration 1,535, 469 and 258 defs, against 86, 15 and
-103 module marks.
+106 module marks.
 
 ---
 
@@ -14549,7 +14559,7 @@ Named honestly, so nobody mistakes this draft for complete.
     shards exist and none of them is written to iyi's rules, so "run them
     directly" is not a compatibility problem, it is the four rules: `require`
     against R-1, inference against R-2, monkey patching against R-3, and
-    Crystal's 8,161-line standard library against iyi's own 37,419-line prelude.
+    Crystal's 8,161-line standard library against iyi's own 37,505-line prelude.
 
     What is measurable is narrower and better than that framing suggests, and
     it was measured on **Kemal 1.12.0**, which compiles under this compiler

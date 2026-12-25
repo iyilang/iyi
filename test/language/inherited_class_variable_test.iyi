@@ -1,0 +1,37 @@
+module test/language/inherited_class_variable_test
+
+class Ledger
+  def initialize
+    @rows = 0
+  end
+
+  def add : Nil
+    @rows = 1
+  end
+
+  def rows : Int32
+    @rows
+  end
+end
+
+class Registry
+  @[SafeReach("set once at startup, then only read")]
+  @@db = Ledger.new
+
+  def rows : Int32
+    @@db.rows
+  end
+end
+
+class Local < Registry
+end
+
+test "covers a subclass's copy of the class variable" do
+  group do |g|
+    g.spawn(unit: :new) do
+      Local.new.rows
+      nil
+    end
+  end
+  assert_eq 0, Local.new.rows
+end

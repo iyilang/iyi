@@ -9653,6 +9653,7 @@ pub class MainVisitor < TypeNodeHost
   # Whether an instance of a generic made later is a subclass or an includer of *type*, so that a call on it may find then what
   # it does not now.
   private def may_grow?(type : Type) : Bool
+    return !generic_includers(type).empty? if TypeIndirection.includer_dispatch?(type)
     return false if CallMemo.steady_receiver?(type)
     return type.as(UnionType).union_types.any? { |member| may_grow?(member) } if type.is_a?(UnionType)
     held = type.is_a?(MetaclassType) ? type.as(MetaclassType).instance_type : type.is_a?(VirtualMetaclassType) ? type.as(VirtualMetaclassType).instance_type : type
@@ -10733,6 +10734,10 @@ pub class MainVisitor < TypeNodeHost
     name = type.full_name
     if call_node && (matched = @matched_call_args[call_node]?) && index < matched.size
       cast = matched[index]
+      return name if cast.object_id == type.object_id
+      # A value held as a module is, as a `Cell`, what includes the module by then: a Cell(Char) made since is one more, and one
+      # more typed def.
+      return name + ">" + cast.full_name if may_grow?(type) && cast.full_name != name
       # A symbol the match cast to an enum is that enum in the instance (`f(:b)` and `f(:c)` of `f(a : E | F)`).
       if cast.full_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))
         return name + ">" + cast.full_name
@@ -10880,7 +10885,7 @@ pub class MainVisitor < TypeNodeHost
         key << "," if j > 0
         sized_text(key, named[j].name)
         key << "="
-        sized_text(key, named_type.full_name)
+        sized_text(key, keyed_arg_name(named_type.as(Type), call_node, call_node.args.size + j))
         j = j + 1
       end
       key << ")"

@@ -1426,8 +1426,9 @@ free_union_virtual_port() {
 # them are known, a number that meets the type parameter an argument before it bound, and restrictions few programs write
 # (a union written as a generic, an alias of a generic or of itself, a generic module's instance, a lib's typedef); the value
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
-# generic class, the locals of initializers, and the room a module's values take.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing module_layouts"
+# generic class, the locals of initializers, the room a module's values take, and a large value of an abstract struct given
+# to a union.
+TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -7876,6 +7877,12 @@ mutate_compiler_source "the class of a value of a module one abstract class incl
   '    t1 = TypeIndirection.includers_value_type(t1)' \
   '' \
   -- check_port_fn typing_port module_layouts
+mutate_compiler_source "a wide value of an abstract struct is widened as a reference is, its type id read ahead of it" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  value_type = TypeIndirection.remove_indirection(value_type)
+  temp = low.alloca(low.typer.llvm_type(union_type), "")' \
+  '  temp = low.alloca(low.typer.llvm_type(union_type), "")' \
+  -- check_port_fn typing_port wide_virtual
 mutate_compiler_source "a variable given its value in a branch that ends is unset after the if" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        elsif !else_unreachable && !else_untyped.has_key?(name)
@@ -8046,6 +8053,51 @@ mutate_compiler_source "what a defer in a cleanup renews is not renewed for the 
   '          swap.renewed.each { |name| outer.renewed.add(name) }' \
   '' \
   -- check_port_fn typing_port cleanup_entries
+mutate_compiler_source "a variable is read as no more than its slot holds" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  if widening_read?(read_type.as(Type), v.type)' \
+  '  if false && widening_read?(read_type.as(Type), v.type)' \
+  -- check_port_fn typing_port cleanup_names
+mutate_compiler_source "an instance includes no module instance its superclass includes" \
+  "$REPO/src/compiler/types/instances.iyi" \
+  $'    include_in_inherited(inst)\n    generic_type' \
+  '    generic_type' \
+  -- check_port_fn typing_port inherited_includes
+mutate_compiler_source "a value held as a module is the class it is taken as, whatever was made since" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      return name + ">" + cast.full_name if may_grow?(type) && cast.full_name != name\n' \
+  '' \
+  -- check_port_fn typing_port module_instances
+mutate_compiler_source "a module gains no instances" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    return !generic_includers(type).empty? if TypeIndirection.includer_dispatch?(type)\n' \
+  '' \
+  -- check_port_fn typing_port module_instances
+mutate_compiler_source "a named argument's instance is told by the type it is given" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'sized_text(key, keyed_arg_name(named_type.as(Type), call_node, call_node.args.size + j))' \
+  'sized_text(key, named_type.full_name)' \
+  -- check_port_fn typing_port module_instances
+mutate_compiler_source "a splat's element narrowed by a union binds nothing more" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  $'            narrowed = true unless answered.nil? || answered.as(Type) == element\n' \
+  '' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a named argument narrowed by a union binds nothing more" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  $'        narrowed = true unless cast_taken || match_free.empty? || value == named_arg.type\n        named_matched' \
+  '        named_matched' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a double splat's argument narrowed by a union binds nothing more" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  $'              narrowed = true unless cast_taken || match_free.empty? || value == named_arg.type\n            end' \
+  '            end' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a recursive alias is related to no other restriction" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return !expanded.nil? && restriction_of?(expanded[0], expanded[1])' \
+  '      return false' \
+  -- check_port_fn typing_port alias_overloads
 mutate_compiler_source "a block's jump says nothing beside a value a test leaves no type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    partial = @speculation.depth > 0 || @dead_depth > 0' \
@@ -8669,6 +8721,20 @@ mutate_compiler_source "a def a macro writes out again loses the block it never 
   '      elsif block_arg_restriction.nil?
         res.block_arg = nil
         res.macro_yields = true' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a symbol answers a doc comment and a place of its own" \
+  "$REPO/src/compiler/macros/methods.iyi" \
+  '      return forwarded(flags, rec, method, args, named_args, block) if rec.is_a?(MacroId) || rec.is_a?(SymbolLiteral)
+    end' \
+  '      return forwarded(flags, rec, method, args, named_args, block) if false
+    end' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "each piece of a verbatim text is a line" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      if written.is_a?(Expressions)
+        written.expressions.each { |piece| piece.to_s(@str) }' \
+  '      if false && written.is_a?(Expressions)
+        written.expressions.each { |piece| piece.to_s(@str) }' \
   -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "the id of a call keeps its named arguments" \
   "$REPO/src/compiler/macros/strings.iyi" \

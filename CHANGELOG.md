@@ -33,6 +33,10 @@
 
 ### Fixed
 
+- **The self-hosted compiler keeps the type of a large abstract struct's
+  value in a union.** Where an `if`, a `case`, a block or a `break` gives such
+  a value (over 128 bytes) or an object, a number or nil, a call on it trapped
+  or `is_a?` answered wrong.
 - **The self-hosted compiler gives each file its own top-level variables.**
   Two files whose top-level code used one name for a variable shared it once
   a proc, a kept block, a spawn or a `defer` closed over it: the proc one
@@ -102,7 +106,8 @@
   `resolve?` is no longer nil for a generic of the program, `resolve` takes
   `T.class` and `T -> U`, an instance answers `type_vars` and `instance` as
   itself, and the `id` of `f(a: 1)` is `f`. A def a macro writes out again
-  keeps a block it never reads.
+  keeps a block it never reads, and one written in `{% verbatim do %}` has
+  no line breaks of its own around `{{ }}`.
 - **The self-hosted compiler finds the macro a call names.** `::name` took
   the enclosing type's macro, a type's body ran the top level's where the
   type has a method of that name, a macro that writes `i += 1` for a local
@@ -113,6 +118,13 @@
   were refused there, and inside a `typeof` within a type.
 - **The self-hosted compiler reads what stands between brackets as a
   call's arguments.** `x[&block]` dropped the block, and `x[- 1]` was
+  refused.
+- **The self-hosted compiler types a value held as a module again when a
+  generic class that includes the module got another instance.** A method that
+  takes the generic class, called before and after, ran the first call's code
+  for both: with `Cell(Int32)` made first, a `Cell(Char)`'s `'c'` read 99.
+- **The self-hosted compiler builds a `defer` that reads a variable a block
+  has one of its own of.** `defer puts v` beside `each { |(a, v)| ... }` was
   refused.
 - **A heredoc's name may be one letter or lie outside ASCII with the
   self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and

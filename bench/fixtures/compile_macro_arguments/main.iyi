@@ -139,3 +139,26 @@ kept(def unread(value : Int32, &block) : Int32
   value
 end)
 puts unread(1) { 2 }
+
+# A macro written in a `verbatim` is the text it is written as.
+macro writing
+  {% verbatim do %}
+    macro written(value)
+      puts {{value}} * 2, {{value.stringify}}
+      {% for item in [1, 2] %}
+        puts {{item}} + 1
+      {% end %}
+    end
+  {% end %}
+end
+
+writing
+written 4
+
+# A symbol answers as the string it writes, which stands nowhere; so does an id, where it stands.
+macro standing(symbol, name)
+  puts {{symbol.line_number}}.nil?, {{symbol.filename}}.nil?, {{symbol.doc.class_name}}
+  puts {{name.doc.class_name}}, {{name.id.doc.class_name}}, {{name.filename.class_name}}, {{name.line_number}} == __LINE__
+end
+
+standing :here, there

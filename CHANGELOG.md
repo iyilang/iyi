@@ -53,6 +53,9 @@
   value with `--release` in the self-hosted compiler.** `row = ready? ? row :
   row` or `row = row || other` read zeros where the def had another large
   value: the optimizer put both in one place on the stack.
+- **A block may answer with the value a loop is left with in the self-hosted
+  compiler.** `work { |n| while true; break value; end }`, `value` narrowed
+  around the block, was refused with "expected argument .. not Nil".
 - **The self-hosted compiler reads a member of the call that ran.**
   `shape.pair[0]`, a tuple or a named tuple read straight off a call that
   subclasses or overloads answer, was read from the last one's result,

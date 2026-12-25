@@ -7893,6 +7893,11 @@ mutate_compiler_source "a call on a generic class no instance is made of is type
   '        return false if rec_type.is_a?(GenericClassType) && leaf_call_untyped?(node, rec_type)' \
   '' \
   -- check_port_fn typing_port extended_program
+mutate_compiler_source "a loop left with a value that has no type yet is nil" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if given.empty? && (@speculation.depth > 0 || @dead_depth > 0)' \
+  '    if false && given.empty?' \
+  -- check_port_fn typing_port loop_branches
 mutate_compiler_source "a variable given its value in a branch that ends is unset after the if" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        elsif !else_unreachable && !else_untyped.has_key?(name)

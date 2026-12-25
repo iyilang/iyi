@@ -110,3 +110,25 @@ end
 
 given_back(1)
 given_back(2)
+
+# A block whose value is a loop's, left with a variable the branch around the block narrows.
+def given_twice(n : Int32, &) : Int32
+  first = yield n
+  first * 2 + yield(n + 1)
+end
+
+def narrowed(value : Int32 | String | Nil) : Int32
+  return -1 unless value.is_a?(Int32)
+  sums = given_twice(1) do |n|
+    while true
+      break value + n
+    end
+  end
+  sums + given_twice(2) do |n|
+    while true
+      break value if n > 0
+    end
+  end
+end
+
+puts narrowed(5), narrowed("no"), narrowed(nil)

@@ -8167,7 +8167,11 @@ pub class MainVisitor < TypeNodeHost
       types.each { |type| given << type if type }
     end
     given << @program.nil_type unless endless_while
-    # An endless loop left only by a `break` whose value has no type has none either.
+    # An endless loop left only by a `break` whose value has no type has none either, in a pass that finds the type later.
+    if given.empty? && (@speculation.depth > 0 || @dead_depth > 0)
+      @node_types.delete(node)
+      return false
+    end
     set_type(node, given.empty? ? @program.nil_type : @program.type_merge(given))
     false
   end

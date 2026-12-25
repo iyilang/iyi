@@ -6989,7 +6989,7 @@ prove_mutation "a UInt32 equals nothing without std/int" \
   '  {% for num in %w(Int8 Int16 Int128 UInt128 Float32) %}' \
   -- number_equality_shipped main || status=1
 prove_mutation "a Float32 key is one that every other collides with" \
-  "$REPO/src/iyi/number.iyi" \
+  "$REPO/src/iyi/float.iyi" \
   '    pointerof(bits).as(Pointer(Float32)).value = self == 0.0_f32 ? 0.0_f32 : self' \
   '    pointerof(bits).as(Pointer(Float32)).value = 0.0_f32' \
   -- number_equality_shipped main || status=1

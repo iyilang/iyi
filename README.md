@@ -169,7 +169,7 @@ Error: Array(Int32) does not implement Kemal::Router::IntoBody, required by `B` 
 
 **iyi is its own language, and it is compatible with [Crystal](https://crystal-lang.org).**
 The same compiler builds `.cr` files, and `iyi build --crystal` gives an iyi
-program Crystal's standard library instead of 37,742 lines of iyi's own prelude:
+program Crystal's standard library instead of 37,809 lines of iyi's own prelude:
 
 ```crystal
 module site
@@ -210,7 +210,7 @@ $ curl localhost:3000/json
 ## What is young, and what is not here
 
 - **The syntax is not stable.** 0.22.0 is a language still moving; SPEC.md marks what will move as PROPOSED.
-- **The library is small on purpose.** iyi's own library is 37,742 lines, and that library is 1,596 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
+- **The library is small on purpose.** iyi's own library is 37,809 lines, and that library is 1,600 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
 - **No registry and no self-hosting.** Dependencies resolve from git tags (`iyi get`, `iyi.mod`, `iyi.sum`).
 - **Concurrency** runs on Linux, macOS arm64 and Windows x86-64, not on wasm32-wasi.
 
@@ -219,7 +219,7 @@ $ curl localhost:3000/json
 | | |
 |---|---|
 | [`samples/iyi`](samples/iyi) | twenty-eight programs: twenty documenting a part of it, seven being a first hour, and `calc`, a language |
-| [`src/iyi`](src/iyi) | iyi's own library, 37,742 lines. `--crystal` swaps it for Crystal's |
+| [`src/iyi`](src/iyi) | iyi's own library, 37,809 lines. `--crystal` swaps it for Crystal's |
 
 The design is [SPEC.md](SPEC.md), the agent runs [AI_FIRST.md](AI_FIRST.md), the
 measurements [BENCHMARKS.md](BENCHMARKS.md) and [`bench/`](bench/), editor configs

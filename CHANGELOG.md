@@ -12,6 +12,25 @@
   put the sign back. A loop of signed divisions runs 40% fewer instructions
   and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`)
   (#434, @jwaldrip).
+- **The runtime's `memcpy`, `memmove` and `memset` are faster on AArch64.**
+  They move register pairs, 32 bytes a turn, at any alignment. A copy with
+  either end off a word boundary ran a byte at a time: 100,000 copies of
+  4 KiB between odd offsets went from 458 M to 41 M cycles (self-hosted
+  `--release`, Apple silicon), and `bench/fixtures/native_speed`'s `copy256`
+  runs 22% fewer cycles. No libc symbol is added; the dependency floor gates are
+  unchanged (#427, @jwaldrip).
+- **`String#strip`, `to_i?` and the other trimming readers skip decoding when
+  the ends are printable ASCII.** A loop of `strip` and `to_i?` over short
+  lines runs 16% fewer instructions (self-hosted, `--release`, AArch64)
+  (#433, @jwaldrip).
+- **`to_s` on the integers is 11 to 16% faster.** Base ten divides by the
+  constant ten, a multiply, where the radix read from a register was a
+  hardware division a digit, three times over. `Int64` and `UInt64` share one
+  digit writer (#443, @jwaldrip).
+- **A `StaticArray`'s index check is written where it is read.** A loop that
+  indexes one takes 42% fewer cycles in a default build and 55% fewer with
+  the hosted compiler (AArch64); `--release` inlined it already
+  (#429, @jwaldrip).
 
 ### Removed
 
@@ -3034,6 +3053,13 @@
   handler's body". A call whose raising is not known is now made as one
   that may raise. `std_process_exercise`, `std_signal_exercise` and
   `std_tuple_exercise` build for Windows.
+- **`std/base32` decodes in a parallel unit.** `Base32.decode` and
+  `Base32Hex.decode` read two module tables that made no claim, so a
+  `spawn(unit: :new)` that reached them was refused. The tables are filled
+  before the first task and only read, and say so now (#425, reported by
+  @cihadkocasahan). So do the tables of `std/eiy`, `std/mail`, `std/netip`,
+  `std/number_format`, `std/png`, `std/xz` and `std/zip`, which were refused
+  the same way.
 
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
@@ -3692,6 +3718,19 @@
   satisfy (an `Array(Int32)` handed to an `Array(Int32 | String)`
   parameter, a return the declared union admits) still builds.
 
+- **An array and a table let go of what was taken out of them (#439).**
+  `Array#pop`, `shift`, `delete`, `truncate` and `clear`, `Hash#delete` and
+  `shift`, and `Set#delete` changed a size or a flag and left the element
+  where it was. The collector scans that memory whole, so a drained queue
+  or a cache that dropped its oldest entry held all it had ever held: the
+  report's program still had 104 MB after five of its six ways of emptying
+  100 MB, and has none now. The slot is zeroed, by a `Pointer` primitive
+  both compilers answer, which writes nothing where the element's type
+  holds no pointer: an `Array(Int32)` does what it did. `Array#reverse_each`,
+  `rindex`, `bsearch`, `bsearch_index`, `equals?`, `delete_if`, `max_by` and
+  `min_by` do not read an element their own block took out;
+  `Deque#reverse_each` ended in a memory fault there.
+
 - **wasm32's mark queue grows past its second page (#271).** The queue of
   objects still to scan starts with room for 7,936. When it filled it took
   one page and called that 8,192 entries; the second time it took one page
@@ -3920,6 +3959,11 @@
   `bench/fixtures/lower_struct_receiver.iyi` lowers to the hosted module and
   runs the same as hosted (exit 68); the lower-core gate catches each of the
   six receiver kinds going back to the copy.
+
+- **`std/png` refuses a gAMA value past 2^31 - 1 (#440).** The value was
+  converted to an `Int32` unchecked, so a file whose gAMA holds 2147483648
+  or more ended the program with "arithmetic overflow". `Png.decode` now
+  answers a `PngError`, as it does for the other malformed chunks.
 
 - **`std/http` bounds what comes beside an answer, and reads a length
   exactly (PR 294).** A client read any number of interim (1xx) answers,
@@ -33694,7 +33738,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,742-line library and nothing else. Every other
+  written against iyi's own 37,809-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

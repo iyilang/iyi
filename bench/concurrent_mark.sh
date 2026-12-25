@@ -31,7 +31,9 @@
 #   - marks beside twenty-four connections on twelve workers, with every helper
 #     and with one;
 #   - failure proofs: the remainder round's count stored over assists; helper 0
-#     waiting past the next mark; a collection let go after the release; the
+#     waiting past the next mark; a helper that takes the next mark's finish; a
+#     mark whose helpers are never woken, and a long mark that is not said; a
+#     collection let go after the release; the
 #     stopped, bounded and verb collections let go late; a free outside the
 #     allocator's bracket; an idle pool whose workers wait for task arrival,
 #     and a queued-work turn that starts no worker; a first collection waiting
@@ -98,6 +100,8 @@
 #   stored assist (overlay): "FAIL: stored: no assist entered the forced remainder within
 #     ten seconds"; "FAIL: stored: the assist was held past ten seconds"
 #   late (overlay): "FAIL: late: the next concurrent mark did not start within ten seconds"
+#   taker (overlay): "FAIL: taker: no mark beside the program followed within ten seconds";
+#     "FAIL: taker: the held helper did not choose within ten seconds"
 #   released (overlay): "FAIL: released: the release probe was not answered within ten seconds"
 #   let-go (overlay): "FAIL: let-go: the resumed thread did not answer the release probe
 #     within ten seconds"; "FAIL: let-go: no resumed slice reached the ceiling within ten
@@ -1978,6 +1982,194 @@ if [ "$code" -ne 1 ] || grep -Fxq "forced: late acknowledged" late.txt || ! grep
   echo "the late generation was not caught (exit $code):"; tail -5 late.txt; fail_for_status "$code" late.txt
 fi
 printf '  exits 1 at "%s"\n' "FAIL: late: helper 0 would wait past the turn of a mark whose permit nobody has taken"
+
+# The first taker of a round reads whether the round asks a finish. A round
+# that asks none - a stopped mark, a second stop's remainder - waits only for
+# that helper's count, so a helper off its core past its count can come back
+# inside the next mark. The copy holds it there until the next mark has raised
+# its flag, and holds that mark before its permits are open until the helper
+# has made its choice. The control's helper read the flag before its count and
+# parks. The mutant's reads it after, takes a finish that is not its own, and
+# stops the program while the mark's helpers drain.
+cat > taker.iyi <<'IYI'
+module taker
+
+class Node
+  getter left : Node?
+  getter right : Node?
+
+  def initialize(@left : Node?, @right : Node?)
+  end
+end
+
+def tree(depth : Int32) : Node
+  depth == 0 ? Node.new(nil, nil) : Node.new(tree(depth - 1), tree(depth - 1))
+end
+
+def count(node : Node?) : Int32
+  node ? 1 + count(node.left) + count(node.right) : 0
+end
+
+if IyiMark.default_helpers < 2_u64
+  puts "taker: this machine gives the mark fewer than two helpers"
+  exit(0)
+end
+live = tree(18)
+round = 0
+while round < 20
+  IyiMark.collect
+  before = IyiMark.collections
+  while IyiMark.collections == before
+    tree(12)
+  end
+  round = round + 1
+end
+puts count(live) == 524287 ? "taker: twenty rounds, the tree whole" : "FAIL: taker: the tree lost nodes"
+IYI
+step "a helper held past its count leaves the next mark's finish alone"
+mkdir -p taker-held/iyi taker-late/iyi
+cp "$REPO"/src/iyi/*.iyi taker-held/iyi/
+awk 'function hold(what, until) {
+    print "              limit = now_ns &+ 10000000000_u64"
+    print "              while " until
+    print "                if now_ns >= limit"
+    print "                  message = \"FAIL: taker: " what " within ten seconds\\n\""
+    print "                  __iyi_write(2, message.to_unsafe.as(Void*), message.bytesize.to_u64)"
+    print "                  __iyi_exit(76)"
+    print "                end"
+    print "                spin_pause"
+    print "              end"
+  }
+  /^      POOL_MARK_PERMITS = 832_u64$/ { print; print "      POOL_TAKER = 2048_u64"; word++; next }
+  /^      (@\[Effect\([a-z_:]+\)\]; )?def self\.helper_main\(seen : UInt64\) : Nil$/ { in_main = 1; methods++ }
+  in_main && /^            finishes = slot == 0_u64 && pool_word\(POOL_FINISH\)\.value\.get != 0_u64$/ {
+    print
+    print "            held = slot == 0_u64 && !finishes && pool_word(POOL_TAKER).value.compare_and_set(0_u64, 1_u64)[1]"
+    early++; next
+  }
+  in_main && /^            pool_word\(POOL_HELPERS_DONE\)\.value\.add\(1_u64\)$/ {
+    print
+    print "            if held"
+    hold("no mark beside the program followed", "pool_word(POOL_FINISH).value.get == 0_u64")
+    print "              pool_word(POOL_TAKER).value.set(2_u64)"
+    print "            end"
+    counted++; next
+  }
+  in_main && /^              takers = close_mark_permits$/ { print; print "              pool_word(POOL_TAKER).value.set(3_u64) if held"; closed++; next }
+  in_main && /^          if take_sweep_permit$/ { print "          pool_word(POOL_TAKER).value.compare_and_set(2_u64, 3_u64)"; passed++ }
+  in_main && /^      end$/ { in_main = 0 }
+  /^        (@\[Effect\([a-z_:]+\)\]; )?def self\.start_concurrent : Bool$/ { in_start = 1; starts++ }
+  in_start && /^          pool_word\(POOL_FINISH\)\.value\.set\(1_u64\)$/ {
+    print
+    print "            if pool_word(POOL_TAKER).value.get != 0_u64"
+    hold("the held helper did not choose", "pool_word(POOL_TAKER).value.get < 3_u64")
+    print "              pool_word(POOL_TAKER).value.set(0_u64)"
+    print "              message = \"taker: a helper held past its count chose inside the next mark\\n\""
+    print "              __iyi_write(2, message.to_unsafe.as(Void*), message.bytesize.to_u64)"
+    print "            end"
+    raised++; next
+  }
+  in_start && /^        end$/ { in_start = 0 }
+  { print } END { if (word != 1 || methods != 1 || early != 1 || counted != 1 || closed != 1 || passed != 1 || starts != 1 || raised != 1 || in_main || in_start) exit 3 }' \
+  "$REPO/src/iyi/prelude.iyi" > taker-held/iyi/prelude.iyi || { echo "the taker hooks are missing or ambiguous"; exit 76; }
+if ! IYI_PATH="$WORK/taker-held${PSEP}$REPO/src" "$IYI" build --release taker.iyi -o taker-held-run > build-taker-held.log 2>&1; then
+  fail_build build-taker-held.log
+fi
+timeout -k 5 120 ./taker-held-run > taker-held.txt 2>&1
+code=$?
+if [ "$code" -eq 0 ] && grep -Fxq "taker: this machine gives the mark fewer than two helpers" taker-held.txt; then
+  echo "  platform: $(cat taker-held.txt); the pair needs two"
+else
+  if [ "$code" -ne 0 ] || ! grep -Fxq "taker: a helper held past its count chose inside the next mark" taker-held.txt || ! grep -Fxq "taker: twenty rounds, the tree whole" taker-held.txt; then
+    echo "the held taker control did not complete (exit $code):"; tail -5 taker-held.txt; fail_control "$code" taker-held.txt
+  fi
+  echo "  $(grep -Fxc "taker: a helper held past its count chose inside the next mark" taker-held.txt) held helpers, every mark finished by its own"
+  step "failure proof: a helper that reads the finish flag after its count takes the next mark's"
+  cp taker-held/iyi/*.iyi taker-late/iyi/
+  awk '/^              pool_word\(POOL_TAKER\)\.value\.set\(2_u64\)$/ { late = 1 }
+    { print }
+    late && /^            end$/ { print "            finishes = slot == 0_u64 && pool_word(POOL_FINISH).value.get != 0_u64"; late = 0; moved++ }
+    END { if (moved != 1) exit 3 }' taker-held/iyi/prelude.iyi > taker-late/iyi/prelude.iyi || { echo "the finish flag's read is missing or ambiguous"; exit 76; }
+  if ! IYI_PATH="$WORK/taker-late${PSEP}$REPO/src" "$IYI" build --release taker.iyi -o taker-late-run > build-taker-late.log 2>&1; then
+    fail_build build-taker-late.log
+  fi
+  timeout -k 5 120 ./taker-late-run > taker-late.txt 2>&1
+  code=$?
+  if [ "$code" -ne 1 ] || ! grep -q "^iyi: a round of the mark began with a worker counted in or work in its pool: " taker-late.txt; then
+    echo "the late read of the finish flag was not caught (exit $code):"; tail -5 taker-late.txt; fail_for_status "$code" taker-late.txt
+  fi
+  printf '  exits 1 at "%s"\n' "$(grep -m1 "^iyi: a round of the mark began" taker-late.txt | cut -c1-110)"
+fi
+
+# The overdue report is for a mark that does nothing, not for a long one. Both
+# copies look every 500 ms. One slows the drain, a chain of 200,000 nodes
+# marked by one worker for some two seconds, and says nothing. The other never
+# turns the generation, so no helper wakes, and is said.
+cat > overdue.iyi <<'IYI'
+module overdue
+
+class Node
+  getter next_node : Node?
+
+  def initialize(@next_node : Node?)
+  end
+end
+
+chain = nil.as(Node?)
+200000.times { chain = Node.new(chain) }
+before = IyiMark.collections
+while IyiMark.collections < before + 2
+  Node.new(nil)
+end
+count = 0
+node = chain
+while node
+  count = count + 1
+  node = node.next_node
+end
+puts count == 200000 ? "overdue: the chain whole" : "FAIL: overdue: the chain lost nodes"
+IYI
+overdue_copy() {
+  mkdir -p "overdue-$1/iyi"
+  cp "$REPO"/src/iyi/*.iyi "overdue-$1/iyi/"
+  awk -v copy="$1" '/^      MARK_OVERDUE_NS = 10000000000_u64$/ { sub(/10000000000/, "500000000"); looks++ }
+    copy == "slow" && /^            black = black \+ 1_u64$/ {
+      print
+      print "            if black & 63_u64 == 0_u64"
+      print "              slow_until = now_ns &+ 640000_u64"
+      print "              while now_ns < slow_until"
+      print "                spin_pause"
+      print "              end"
+      print "            end"
+      changed++; next
+    }
+    copy == "stuck" && /^          open_mark_permits\(helpers\)$/ { print; armed = 1; next }
+    armed && /^          pool_word\(POOL_GENERATION\)\.value\.add\(1_u64\)$/ { armed = 0; changed++; next }
+    { armed = 0; print } END { if (looks != 1 || changed != 1) exit 3 }' \
+    "$REPO/src/iyi/prelude.iyi" > "overdue-$1/iyi/prelude.iyi" || { echo "the overdue hooks are missing or ambiguous ($1)"; exit 76; }
+  if ! IYI_PATH="$WORK/overdue-$1${PSEP}$REPO/src" "$IYI" build --release overdue.iyi -o "overdue-$1-run" > "build-overdue-$1.log" 2>&1; then
+    fail_build "build-overdue-$1.log"
+  fi
+}
+step "a long mark that goes on is not said"
+overdue_copy slow
+timeout -k 5 120 ./overdue-slow-run > overdue-slow.txt 2>&1
+code=$?
+if [ "$code" -ne 0 ] || ! grep -Fxq "overdue: the chain whole" overdue-slow.txt; then
+  echo "the slowed mark did not complete (exit $code):"; tail -5 overdue-slow.txt; fail_control "$code" overdue-slow.txt
+fi
+if grep -q "^iyi: the collector's mark has run" overdue-slow.txt; then
+  echo "FAIL: overdue: a mark that goes on was said to be stuck"; cat overdue-slow.txt; exit 1
+fi
+echo "  nothing said"
+step "failure proof: a mark whose helpers are never woken is said"
+overdue_copy stuck
+timeout -k 5 10 ./overdue-stuck-run > overdue-stuck.txt 2>&1
+code=$?
+if [ "$code" -ne 124 ] || ! grep -q "^iyi: the collector's mark has run [0-9]* ms and has done nothing since the last look at it: " overdue-stuck.txt; then
+  echo "the stuck mark was not said (exit $code):"; tail -5 overdue-stuck.txt; fail_for_status "$code" overdue-stuck.txt
+fi
+printf '  says "%s"\n' "$(grep -m1 "^iyi: the collector's mark has run" overdue-stuck.txt | cut -c1-110)"
 
 # The historical bug let the collection flag fall after threads were released.
 # The copy holds the collector after its release until the first slice

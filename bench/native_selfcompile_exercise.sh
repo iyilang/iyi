@@ -230,11 +230,9 @@ if [ -n "${NATIVE_SELFCOMPILE_RAISE:-}" ]; then
   if [ ! -s "$WORK/floor.new" ]; then
     awk -F'\t' '{ print $1 " " $2 }' "$results" | sort >"$WORK/floor.new"
   fi
-  {
-    echo "# native self-compile floor: <repo file> <reached phase>. A phase may only rise."
-    echo "# Raise with NATIVE_SELFCOMPILE_RAISE=1 bash bench/native_selfcompile_exercise.sh (keeps the higher phase)."
-    cat "$WORK/floor.new"
-  } >"$FLOOR"
+  # Its notes stay above the rows.
+  grep '^#' "$FLOOR" >"$WORK/floor.notes" 2>/dev/null || true
+  cat "$WORK/floor.notes" "$WORK/floor.new" >"$FLOOR"
   echo "   wrote $(awk 'END { print NR }' "$WORK/floor.new") floors to $FLOOR"
 else
   if [ ! -f "$FLOOR" ]; then

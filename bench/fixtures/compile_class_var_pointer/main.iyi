@@ -1,0 +1,32 @@
+# A pointer to a class variable points at the value the program left there. The shipped compiler makes the first value again
+# at a `pointerof`, so the gate writes down what the program must print.
+@[Unsafe("takes pointers")]
+
+struct Tally
+  property count : Int32
+
+  def initialize(@count : Int32)
+    puts "made #{@count}"
+  end
+
+  def add(k : Int32) : Nil
+    @count += k
+  end
+end
+
+class Early
+  @@held : Tally = Tally.new(8)
+
+  def self.go : Nil
+    first = pointerof(@@held)
+    first.value.add(5)
+    second = pointerof(@@held)
+    second.value.add(10)
+    puts @@held.count
+    third = pointerof(@@held)
+    puts third.value.count
+  end
+end
+
+Early.go
+Early.go

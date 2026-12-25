@@ -1,0 +1,71 @@
+# Which of two overloads that both take the argument runs: `_` as a parameter's type, a generic class and one under it,
+# and named parameters a call must write.
+class Base(T)
+end
+
+class Sub(T) < Base(T)
+end
+
+def any(x : _) : String
+  "any #{x}"
+end
+
+def any(x : _, y : _ = 2) : String
+  "any #{x} #{y}"
+end
+
+def first(x : _) : String
+  "underscore"
+end
+
+def first(x) : String
+  "plain"
+end
+
+def last(x) : String
+  "plain"
+end
+
+def last(x : _) : String
+  "underscore"
+end
+
+def listed(*x : _, **y : _) : String
+  "#{x} #{y}"
+end
+
+def under(x : Base) : String
+  "base"
+end
+
+def under(x : Sub(Int32)) : String
+  "sub"
+end
+
+def alone(x : Base(Int32)) : String
+  "base"
+end
+
+def alone(x : Sub) : String
+  "sub"
+end
+
+def open(x : Base) : String
+  "base"
+end
+
+def open(x : Sub(T)) : String forall T
+  "sub of #{T}"
+end
+
+def step(at : Int32, *, by : Int32) : String
+  "by #{by}"
+end
+
+def step(at : Int32, *, by : Int32 = 9) : String
+  "at #{at}"
+end
+
+puts any(1), any("a", "b"), first(1), last(1), listed(1, 3, b: "c")
+puts under(Sub(Int32).new), under(Sub(Char).new), alone(Sub(Int32).new), alone(Sub(Char).new), open(Sub(Int32).new)
+puts step(1, by: 2), step(1)

@@ -5,6 +5,7 @@ import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, Block}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
+import compiler/ir/numbering::{ValueInts}
 import compiler/ir/builder::{Builder}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/fold::{int_value, canonical}
@@ -64,12 +65,12 @@ def continues_chain?(block : Block, link : CompareLink) : Bool
 end
 
 # How many times each compare of the function is an operand: a chain's tests must be read by their branches alone.
-def compare_uses(fn : Function) : Hash(Value, Int32)
-  counts = Hash(Value, Int32).new
+def compare_uses(fn : Function) : ValueInts
+  counts = ValueInts.new
   fn.blocks.each do |block|
     block.insts.each do |inst|
-      inst.args.each do |arg|
-        counts[arg] = (counts[arg]? || 0) + 1 if arg.is_a?(Inst) && arg.as(Inst).op == Op::ICmp
+      inst.each_arg do |arg|
+        counts[arg] = (counts.has_key?(arg) ? counts[arg] : 0) + 1 if arg.is_a?(Inst) && arg.as(Inst).op == Op::ICmp
       end
     end
   end
@@ -79,7 +80,7 @@ end
 # The chain that starts at `head`: its links, in order, and the block an unequal last test goes to. A link is taken
 # only while its constant and its target are new, so no two arms share a value or a block, and the next link only when
 # its block is that of the test alone, reached from the previous one alone.
-def chain_at(head : Block, uses : Hash(Value, Int32)) : Array(CompareLink)?
+def chain_at(head : Block, uses : ValueInts) : Array(CompareLink)?
   first = compare_link(head)
   return nil if first.nil?
   links = [first.as(CompareLink)]
@@ -335,7 +336,7 @@ end
 pub def run_switch(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || fn.blocks.size < 4
   fn.relink
-  uses = nil.as(Hash(Value, Int32)?)
+  uses = nil.as(ValueInts?)
   changed = false
   fn.blocks.each do |block|
     next unless block.terminated?
@@ -344,7 +345,7 @@ pub def run_switch(mod : Module, fn : Function) : Bool
     next if candidate.nil?
     next if continues_chain?(block, candidate.as(CompareLink)) # the chain is made from its first test, which may come later in the block list
     uses = compare_uses(fn) if uses.nil?
-    links = chain_at(block, uses.as(Hash(Value, Int32)))
+    links = chain_at(block, uses.as(ValueInts))
     next if links.nil?
     form_switch(mod, block, links.as(Array(CompareLink)))
     changed = true

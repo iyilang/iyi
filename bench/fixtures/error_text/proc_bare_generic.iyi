@@ -1,0 +1,7 @@
+class Box(T)
+  def initialize(@value : T)
+  end
+end
+
+f = ->(a : Box) { 1 }
+puts f.call(Box.new(1))

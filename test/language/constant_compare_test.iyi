@@ -1,0 +1,25 @@
+module test/language/constant_compare_test
+
+module Level
+  Info  = 1
+  Error = 2
+end
+
+module Float32
+  struct Lowest
+    def <(other : ::Float32) : Bool
+      true
+    end
+  end
+
+  MIN = Lowest.new
+end
+
+A = 1
+
+test "reads a constant compared with < as a comparison" do
+  b = 2
+  assert_eq true, Level::Info < Level::Error
+  assert_eq true, Float32::MIN < 0.0_f32
+  assert_eq true, A < b
+end

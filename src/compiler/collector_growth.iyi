@@ -23,10 +23,16 @@ pub class CollectorGrowth
   # peaks; heap_drain-sized programs (51 MB kept) ran 70% longer without it.
   SMALL_HEAP = 167772160_u64
 
-  # What the compile may allocate before its first collection. The collector's own first budget is 4 MB, and the
-  # parse that follows keeps nearly all it allocates (the syntax trees of the prelude, 25 to 60 MB), so the collections
-  # it starts there mark everything and free nothing.
-  FIRST_BUDGET = 50331648_u64
+  # The heap below which a compile that runs no optimizer pass goes on to the native phase without that collection: it
+  # stops everything for as long as it marks, 150 ms of the 6.5 s of an iyi-web hello, where the one the budget asks for
+  # a little later marks beside the threads of that phase. Kept so long, the typed program adds 8% to that peak.
+  NATIVE_HEAP = 671088640_u64
+
+  # What the compile may allocate before its first collection. The collector's own first budget is 4 MB, and the parse
+  # that follows keeps nearly all it allocates (the syntax trees of the prelude, 25 to 60 MB), so the collections it starts
+  # there mark everything and free nothing. A larger one saves little more: from 96 to 256 MiB hello world has 8% fewer
+  # instructions and bench/std_json_exercise.iyi 3%, and both then peak above what the hosted compiler takes for them.
+  FIRST_BUDGET = 100663296_u64
 
   # The heap (what the last mark kept and what was allocated since) at the end of the lowering from which a compile is
   # paced under CEILING. The compiler's own source comes to more; a web application to 0.6 GB, and it is not to pay for
@@ -39,17 +45,21 @@ pub class CollectorGrowth
   # was 7.2 GB at a flat growth of 200, 4.4 at 100 and 3.2 at 50, each step paid in the marker's work.
   CEILING = 5368709120_u64
 
-  # The least a compile may allocate between two collections in its optimizer: twice the heap it had when the typed program
-  # was dropped (HELD_GROWTH, in percent), and this much for a small program. The optimizer runs after the drop, and a
-  # budget that is a percentage of what is left would mark the module, which stays, two or three times as often as when
-  # the typed program was live.
-  OPTIMIZER_BUDGET = 268435456_u64
-  HELD_GROWTH      =       200_u64
+  # What a compile may allocate between two collections once its program is lowered: a percentage of what the last one kept,
+  # and this much at the least. hello and samples/iyi/collections.iyi built with --release peak at 175 and 193 MB with it,
+  # under what the hosted compiler takes for them, and at 350 and 362 with 256 MiB, for 11% and 5% fewer instructions.
+  PACED_GROWTH =       150_u64
+  PACED_LEAST  = 100663296_u64
 
   # The heap `note_lowered_heap` found, 0 before.
   @@heap : UInt64 = 0_u64
-  # The budget `hold_collection_budget` keeps, 0 for none.
-  @@held : UInt64 = 0_u64
+  # Whether an optimizer runs in this compile. Its passes allocate several times the module, so a --release build is
+  # collected more often, for memory: that costs it a small part of the time the passes take. A build without them keeps
+  # the collector's own trigger, which marks on another thread: collecting iyi-web's cookies example the same way took
+  # 30% off its peak and added 6 to 14% to its time.
+  @@optimizing : Bool = false
+  # Whether `pace_collector` runs the collections (`pace_from_here`).
+  @@paced : Bool = false
 
   def self.heap : UInt64
     @@heap
@@ -63,19 +73,26 @@ pub class CollectorGrowth
     @@heap >= LARGE_HEAP
   end
 
-  def self.held : UInt64
-    @@held
+  def self.optimizing? : Bool
+    @@optimizing
   end
 
-  def self.held=(value : UInt64) : Nil
-    @@held = value
+  def self.optimizing=(value : Bool) : Nil
+    @@optimizing = value
   end
 
-  # The budget held for a compile whose heap came to *heap*, 0 for one that is paced instead.
-  def self.held_for(heap : UInt64) : UInt64
-    return 0_u64 if heap >= LARGE_HEAP
-    wanted = heap // 100_u64 * HELD_GROWTH
-    wanted > OPTIMIZER_BUDGET ? wanted : OPTIMIZER_BUDGET
+  def self.paced? : Bool
+    @@paced
+  end
+
+  def self.paced=(value : Bool) : Nil
+    @@paced = value
+  end
+
+  # What may be allocated before the next collection of a paced compile whose last one kept *live*.
+  def self.paced_for(live : UInt64) : UInt64
+    wanted = live // 100_u64 * PACED_GROWTH
+    wanted > PACED_LEAST ? wanted : PACED_LEAST
   end
 
   # The growth of a live set: 800 for a small one, 200 for a larger, and for a compile over LARGE_HEAP what the ceiling
@@ -125,26 +142,60 @@ pub def note_lowered_heap : Nil
   {% end %}
 end
 
-# Called when the optimizer starts: from here on the compile has the budget `CollectorGrowth.held_for` gives it, at the
-# least.
-pub def hold_collection_budget : Nil
-  return if CollectorGrowth.asked
-  CollectorGrowth.held = CollectorGrowth.held_for(CollectorGrowth.heap)
+# Called when the program is lowered and its typed form dropped: from here on `pace_collector` runs the collections of a
+# compile that optimizes and is not over LARGE_HEAP.
+pub def pace_from_here : Nil
+  CollectorGrowth.paced = CollectorGrowth.optimizing? && !CollectorGrowth.asked && !CollectorGrowth.large?
 end
 
-# Called where the compile finishes a function (optimized or encoded). It gives a budget under the held one back its size,
-# and in a large compile every 256th call sets the growth again, the live set having moved since the phase began.
-pub def pace_collector : Nil
+# Called where the compile takes up a function to optimize or to encode, a place where nothing it made for the function
+# before is on the stack. A paced compile collects here, once it has allocated what `CollectorGrowth.paced_for` lets it,
+# and gives the pages the front end filled and nothing has asked for since back to the kernel. The collector's own
+# trigger marks beside the program instead, which allocates on meanwhile, and what is born under a mark stays until the
+# next one: it stands behind, at twice the size. In a large compile every 256th call sets the growth again, the live
+# set having moved since the phase began. Any other compile, which runs no optimizer, may allocate half of what its heap
+# was when it was lowered: its functions are given up as they are written, and a budget that shrank with them would sweep
+# the whole heap seven times in the native phase of iyi-web's cookies example.
+# *task*: the caller is a task on the pool (compiler/foundation/parallel), on a stack of IyiFiber.stack_bytes: 1 GiB in the
+# command and the tool, which set it, and 256 KiB in any other program, less than the 1 MiB clear_dead_stack writes under
+# its caller. What a task leaves dead on its stack ends with it, so its collection does without.
+pub def pace_collector(task : Bool = false) : Nil
   return if CollectorGrowth.asked
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
-    held = CollectorGrowth.held
-    IyiStat.set(IyiStat::BUDGET, held) if IyiStat.get(IyiStat::BUDGET) < held
-    adapt_collector_growth if CollectorGrowth.large? && CollectorGrowth.tick
+    if CollectorGrowth.paced?
+      wanted = CollectorGrowth.paced_for(IyiStat.get(IyiStat::LAST_MARKED))
+      IyiStat.set(IyiStat::BUDGET, wanted * 2_u64)
+      return if IyiMark.allocated_since < wanted
+      clear_dead_stack unless task # a-fiber-stack-is-short
+      IyiMark.collect
+      IyiMark.trim_idle
+    elsif CollectorGrowth.large?
+      adapt_collector_growth if CollectorGrowth.tick
+    elsif IyiStat.get(IyiStat::BUDGET) < CollectorGrowth.heap // 2_u64
+      IyiStat.set(IyiStat::BUDGET, CollectorGrowth.heap // 2_u64)
+    end
   {% end %}
 end
 
-# The budget of the first collection (CollectorGrowth::FIRST_BUDGET), when the environment names no growth.
-def first_collection_budget : Nil
+# Called where the front end of a compile that optimizes takes up a def to type or to lower. The growth of a small live
+# set (800) was set when the phase began, and a program that grows past SMALL_LIVE within the phase would get eight times
+# its live set as the next budget: its growth and the budget it was given come down to the larger live set's.
+pub def settle_growth : Nil
+  return if !CollectorGrowth.optimizing? || CollectorGrowth.asked
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    live = IyiStat.get(IyiStat::LAST_MARKED)
+    return if live < CollectorGrowth::SMALL_LIVE
+    growth = CollectorGrowth.growth_for(live, CollectorGrowth.large?)
+    return if growth >= IyiMark.growth
+    IyiMark.growth = growth
+    budget = live // 100_u64 * growth
+    IyiStat.set(IyiStat::BUDGET, budget) if budget < IyiStat.get(IyiStat::BUDGET)
+  {% end %}
+end
+
+# The budget of the first collection (CollectorGrowth::FIRST_BUDGET), when the environment names no growth: of a compile,
+# and of a run that is made again, which starts from the source with next to nothing kept.
+pub def first_collection_budget : Nil
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     IyiStat.set(IyiStat::BUDGET, CollectorGrowth::FIRST_BUDGET)
   {% end %}
@@ -189,6 +240,14 @@ end
 pub def clear_dead_stack : Nil
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     IyiRoots.clear_dead_stack(1048576_u64)
+  {% end %}
+end
+
+# `collect_garbage` in front of the native phase of a compile that runs no optimizer pass, unless the heap is under
+# CollectorGrowth::NATIVE_HEAP.
+pub def collect_before_native : Nil
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    collect_garbage unless IyiMark.bytes_marked + IyiMark.allocated_since < CollectorGrowth::NATIVE_HEAP
   {% end %}
 end
 

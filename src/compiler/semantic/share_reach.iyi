@@ -6,7 +6,7 @@ import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, Sem
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/lib_call::{LibCallTarget}
 import compiler/foundation/location::{Location}
-import compiler/types/types::{ProcInstanceType, VirtualMetaclassType}
+import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, VirtualMetaclassType}
 
 # A constant or class variable a body names (hosted ShareReach::Named): *key* is the state's identity,
 # *label* how the source spells it, *use* the expression it is used in, *claim* its `@[SafeReach]` reason.
@@ -123,7 +123,12 @@ pub class ShareReach
   @defer_types : Array(Type)
   @parent : Hash(UInt64, Def?)
   @std_dirs : Hash(String, Bool)
+  @std_files : Hash(String, Bool)
   @indexed : Bool = false
+  # The constants some body names other than as the receiver of a read: what a claim on them cannot be proven for.
+  @escaped : Set(UInt64)
+  # The defs the reads of each claimed constant run.
+  @readers : Hash(UInt64, Array(Def))
 
   def initialize(@visitor : MainVisitor, @root : ASTNode)
     @facts = Hash(UInt64, ReachFacts).new
@@ -137,6 +142,9 @@ pub class ShareReach
     @defer_types = [] of Type
     @parent = Hash(UInt64, Def?).new
     @std_dirs = Hash(String, Bool).new
+    @std_files = Hash(String, Bool).new
+    @escaped = Set(UInt64).new
+    @readers = Hash(UInt64, Array(Def)).new
   end
 
   def visitor : MainVisitor
@@ -175,6 +183,49 @@ pub class ShareReach
       enqueue(facts, a_def, queue)
     end
     found
+  end
+
+  # The methods of an Array or a Hash of plain values that answer a plain value, text or a flag, never the collection
+  # (`each` answers self). A claim on a constant such a collection is, whose every mention in the program is the receiver
+  # of one of them, holds with no write at all (what hosted's ReachProof accepts as "every write comes before the first
+  # parallel task", there being none).
+  READ_ONLY_CALLS = ["includes?", "has_key?", "size", "empty?", "first", "first?", "last", "last?", "[]", "[]?", "any?", "all?", "none?", "count", "index", "join", "to_s", "inspect", "==", "!=", "min", "max", "sum"]
+  PLAIN_VALUES    = ["Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float32", "Float64", "Bool", "Char", "String"]
+
+  # Whether the `@[SafeReach]` claim on the constant *named* stands without a write anywhere: an Array or a Hash of plain
+  # values that nothing in the program names but to read, by methods whose own calls are all the prelude's.
+  def read_only_claim?(named : ReachNamed) : Bool
+    type = named.type
+    return false unless type.is_a?(GenericClassInstanceType)
+    instance = type.as(GenericClassInstanceType)
+    return false unless instance.full_name.starts_with?("Array(") || instance.full_name.starts_with?("Hash(")
+    return false unless instance.type_args.all? { |arg| PLAIN_VALUES.includes?(arg.full_name) }
+    return false if @escaped.includes?(named.key)
+    readers = @readers[named.key]?
+    !readers.nil? && prelude_only?(readers)
+  end
+
+  def note_reader(key : UInt64, target : Def) : Nil
+    list = @readers[key]? || [] of Def
+    list << target
+    @readers[key] = list
+  end
+
+  # Whether everything *defs* run is the prelude's and calls no proc: a program that reopens Array with a `count` of its
+  # own, and a Hash whose `[]` runs its default block, may write what they are called on.
+  def prelude_only?(defs : Array(Def)) : Bool
+    seen = Set(UInt64).new
+    queue = defs.dup
+    while a_def = queue.pop?
+      next unless seen.add(a_def.node_id)
+      # A primitive with no location is the compiler's own (a tuple's `[]`): no source writes it.
+      next if a_def.location.nil? && a_def.body.is_a?(Primitive)
+      return false unless prelude_at?(a_def)
+      facts = facts_of(a_def)
+      return false unless facts.procs.empty?
+      facts.calls.each { |target| queue << target }
+    end
+    true
   end
 
   def path_to(a_def : Def) : Array(Def)
@@ -398,13 +449,14 @@ pub class ShareReach
 
   # Hosted ShareReach#std_at?: a file in a directory, or under one, that holds `iyi/prelude.iyi`.
   def std_file?(file : String) : Bool
-    std_dir?(File.dirname(File.expand_path(file)))
+    known = @std_files[file]?
+    return known unless known.nil?
+    @std_files[file] = std_dir?(File.dirname(File.expand_path(file)))
   end
 
   def std_dir?(dir : String) : Bool
-    if known = @std_dirs[dir]?
-      return known
-    end
+    known = @std_dirs[dir]?
+    return known unless known.nil?
     parent = File.dirname(dir)
     answer = File.exists?(File.join(dir, "iyi", "prelude.iyi")) || (parent != dir && std_dir?(parent))
     @std_dirs[dir] = answer
@@ -435,6 +487,7 @@ pub class ShareReach
   def scan(body : ASTNode, home : Def?, depth : Int32, bound : Array(String)) : ReachFacts
     scanner = ReachScanner.new(self, home, depth, bound)
     body.accept(scanner)
+    scanner.escapes.each { |key| @escaped.add(key) }
     ReachFacts.new(scanner.named, scanner.calls, scanner.procs, scanner.passes, scanner.defer_pass, dropped?(home), scanner.uncertain)
   end
 
@@ -491,6 +544,8 @@ class ReachScanner < Visitor
   getter passes : Array(Type)
   getter defer_pass : Bool = false
   getter uncertain : String? = nil
+  getter escapes : Set(UInt64)
+  @approved : Set(UInt64)
   @keys : Set(UInt64)
   @defs : Set(UInt64)
   @bound : Array(String)
@@ -501,6 +556,8 @@ class ReachScanner < Visitor
     @procs = [] of ReachProcCall
     @passes = [] of Type
     @keys = Set(UInt64).new
+    @escapes = Set(UInt64).new
+    @approved = Set(UInt64).new
     @defs = Set(UInt64).new
     @bound = bound.dup
   end
@@ -558,6 +615,11 @@ class ReachScanner < Visitor
       if constant = visitor.target_const?(obj.as(Path))
         if type = visitor.type_of?(obj)
           note(constant.object_id, obj.to_s, type, "#{obj}.#{node.name}", true, constant.safe_reach, constant.value.location)
+        end
+        if constant.safe_reach && ShareReach::READ_ONLY_CALLS.includes?(node.name)
+          targets = targets_of(node)
+          @approved.add(obj.node_id) unless targets.empty?
+          targets.each { |target| @reach.note_reader(constant.object_id, target) }
         end
       end
     elsif obj.is_a?(ClassVar)
@@ -698,6 +760,7 @@ class ReachScanner < Visitor
       if type = visitor.type_of?(node)
         note(constant.object_id, node.to_s, type, node.to_s, true, constant.safe_reach, constant.value.location)
       end
+      @escapes.add(constant.object_id) unless @approved.includes?(node.node_id)
     end
     false
   end
@@ -745,7 +808,7 @@ class ReachScanner < Visitor
       @reach.note_literal(proc_def, visitor.type_of?(literal), @home, @bound)
       inside(names, true) { proc_def.body.accept(self) }
     else
-      inside(names, false) { node.body.accept(self) }
+      inside(names + node.unpacked_names, false) { node.body.accept(self) }
     end
     false
   end

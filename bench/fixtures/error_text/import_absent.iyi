@@ -1,0 +1,3 @@
+import shop/stock::{Itme}
+
+puts Itme.new("pen", 2).count

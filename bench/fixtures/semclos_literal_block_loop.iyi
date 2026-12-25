@@ -1,0 +1,33 @@
+def consume(p : Proc(Int32)) : Int32
+  0
+end
+
+def each_one(&)
+  yield 5
+end
+
+def outer(n : Int32) : Int32
+  while false
+    each_one do |x|
+      own = x
+      consume(-> { own })
+      while false
+        looped = x
+        consume(-> { looped })
+      end
+      n = x
+    end
+    inside = 1
+    consume(-> { inside })
+    -> {
+      deep = 2
+      consume(-> { deep })
+    }
+  end
+  while tested = 3
+    consume(-> { tested })
+  end
+  consume(-> { n })
+end
+
+outer(7)

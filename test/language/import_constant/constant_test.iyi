@@ -1,0 +1,7 @@
+module test/language/import_constant/constant_test
+
+import app/dep
+
+test "reads a constant another module exported" do
+  assert_eq 42, App::Dep::LIMIT
+end

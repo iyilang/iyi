@@ -241,6 +241,14 @@ group do |g|
 end
 puts typed
 
+# The block closes over `beside`, so what its `typeof` names counts too: other blocks close over `arr`.
+beside = 4
+group do |g|
+  t = g.spawn { Array(typeof(arr)).new.size + beside } # hosted: stays; site: typeof_beside
+  typed = t.value.or(0)
+end
+puts typed
+
 hashed = 0
 group do |g|
   t = g.spawn { {"x" => 1}.size } # hosted: parallel; site: generic_path

@@ -2424,6 +2424,36 @@ module BenchSelfhostAstExercise
     type_map.clear
     assert(type_map.empty?, "NodeMap clear emptied store")
     assert(type_map.size == 0, "NodeMap size 0 after clear")
+
+    # Enough nodes that they meet in the table, a third taken out and put back while it grows, against a plain list; and
+    # as many maps as make two share a node's bit.
+    maps = Array(NodeMap(Int32)).new(130) { |_| NodeMap(Int32).new }
+    counts = maps[0]
+    nodes = Array(ASTNode).new(3000) { |i| Var.new("v#{i}") }
+    nodes.each_with_index { |node, i| counts[node] = i }
+    i = 0
+    while i < nodes.size
+      assert(counts.delete(nodes[i]) == i, "NodeMap delete of node #{i}")
+      assert(counts.delete(nodes[i]).nil?, "NodeMap delete of node #{i} again")
+      i = i + 3
+    end
+    assert(counts.size == 2000, "NodeMap size after a third was deleted")
+    i = 0
+    while i < nodes.size
+      counts[nodes[i]] = i + 10000
+      i = i + 3
+    end
+    counts[nodes[1]] = 7
+    expected = [] of Int32
+    nodes.each_with_index { |_, k| expected << (k == 1 ? 7 : k) unless k % 3 == 0 }
+    nodes.each_with_index do |node, k|
+      expected << k + 10000 if k % 3 == 0
+      want = k % 3 == 0 ? k + 10000 : (k == 1 ? 7 : k)
+      assert(counts[node]? == want, "NodeMap lookup of node #{k}")
+      assert(counts[node.clone]?.nil?, "NodeMap lookup of a clone of node #{k}")
+      maps.each_with_index { |map, m| assert(map[node]?.nil?, "map #{m} holds node #{k}") if m > 0 } if k < 20
+    end
+    assert(counts.values == expected, "NodeMap values in the order they were put in")
     puts "ok (NodeMap out-of-band side storage verified)"
   end
 

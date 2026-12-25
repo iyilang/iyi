@@ -41,6 +41,7 @@ module compiler/native/regalloc_linear
 # No hash table decides anything.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role, RegFile, RegList}
+import compiler/native/rows::{bool_row, bit_row, word_row, int_row, long_row, list_row, low_bit}
 import compiler/native/target::{isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, regs_of, register_name}
 
 # Where a register's first reservation starts: far past any position, so an unused vreg has no interval.
@@ -64,17 +65,10 @@ def member?(list : RegList, x : Int32) : Bool
   false
 end
 
-# The rows below are made at their size in one allocation. Grown an element at a time, a row of several thousand
-# was reallocated and copied a dozen times, and a function makes dozens of rows: compiling the compiler's own
-# source that was 1.4 GB of the 10.1 GB the compile allocated.
-def bool_row(n : Int32) : Array(Bool)
-  Array(Bool).new(n, false)
-end
-
-# A set of virtual registers as bits, 64 to a word: the liveness rows. A dense row of Bool per block per pass made
-# liveness the slowest part of a large program (the compiler's own tool: several thousand registers in a function).
-def bit_row(n : Int32) : Array(UInt64)
-  Array(UInt64).new((n + 63) >> 6, 0_u64)
+# Whether the instruction copies one register to another. The operand counts are at hand and tell most others; the role is
+# asked of the target.
+def register_copy?(isa : Int32, inst : MInst) : Bool
+  inst.defs.size == 1 && inst.uses.size == 1 && is_role?(isa, inst, Role::Copy)
 end
 
 def bit_set(row : Array(UInt64), v : Int32) : Nil
@@ -89,10 +83,6 @@ def bit?(row : Array(UInt64), v : Int32) : Bool
   (row[v >> 6] & (1_u64 << (v & 63))) != 0_u64
 end
 
-def int_row(n : Int32, value : Int32) : Array(Int32)
-  Array(Int32).new(n, value)
-end
-
 # The blocks a block can transfer control to: its branch targets, the next block when control can fall through
 # its end, and where the unwinder resumes the function after an invoke in it (MBlock#eh_succs): a value live there
 # is live across the invoke's call, so it is given a callee-saved register or a frame slot.
@@ -100,6 +90,8 @@ pub def block_successors(fn : MFunction, b : Int32) : Array(Int32)
   acc = [] of Int32
   block = fn.blocks[b]
   block.insts.each do |inst|
+    # A branch names a block, a jump through a table the table: no other instruction is asked for its role.
+    next if inst.target < 0 && inst.table < 0
     if block_branch?(fn.isa, inst)
       acc << inst.target
     end
@@ -290,6 +282,43 @@ pub def rewrite_spills(fn : MFunction) : Nil
   fn.blocks.each do |block|
     rewrite_block(fn, block)
   end
+  drop_spill_stores(fn)
+end
+
+# The same for a function in which every value has a register: each operand is its value's home, and nothing is reloaded.
+def rewrite_homes(fn : MFunction) : Nil
+  homes = fn.vreg_home
+  fn.blocks.each do |block|
+    insts = block.insts
+    kept = 0
+    k = 0
+    while k < insts.size
+      inst = insts[k]
+      k = k + 1
+      copy = register_copy?(fn.isa, inst)
+      if copy && inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual
+        d = inst.defs[0].reg
+        s = inst.uses[0].reg
+        next if fn.vreg_classes[d] == fn.vreg_classes[s] && homes[d] == homes[s] # homes-copy-moves-nothing
+      end
+      inst.uses.each_with_index do |op, i|
+        inst.uses[i] = Operand.new(OperandKind::Physical, homes[op.reg]) if op.kind == OperandKind::Virtual
+      end
+      inst.defs.each_with_index do |op, i|
+        inst.defs[i] = Operand.new(OperandKind::Physical, homes[op.reg]) if op.kind == OperandKind::Virtual
+      end
+      next if copy && inst.size == 64 && inst.defs[0].kind == OperandKind::Physical && inst.uses[0].kind == OperandKind::Physical && inst.defs[0].reg == inst.uses[0].reg
+      insts[kept] = inst if kept + 1 != k
+      kept = kept + 1
+    end
+    while insts.size > kept
+      insts.pop
+    end
+  end
+  drop_spill_stores(fn)
+end
+
+def drop_spill_stores(fn : MFunction) : Nil
   drop_dead_spill_stores(fn)
   drop_overwritten_spill_stores(fn)
   drop_redundant_spill_stores(fn)
@@ -316,10 +345,14 @@ pub def drop_redundant_spill_stores(fn : MFunction) : Nil
   fn.vreg_home.each_with_index do |home, v|
     spill[fn.vreg_slot[v]] = true if home < 0 && fn.vreg_slot[v] >= 0
   end
+  # The registers each slot is known to equal, a bit each; the slots that may have one, and the registers that may be one.
+  holders = word_row(top + 1)
+  held = [] of Int32
   fn.blocks.each do |block|
     insts = block.insts
-    # The slots each register is known to equal.
-    equal = Array(Array(Int32)).new(64) { [] of Int32 }
+    held.each { |s| holders[s] = 0_u64 }
+    held.clear
+    known = 0_u64
     gone = nil.as(Array(Bool)?)
     k = 0
     while k < insts.size
@@ -327,7 +360,7 @@ pub def drop_redundant_spill_stores(fn : MFunction) : Nil
       if is_role?(fn.isa, inst, Role::SlotStore) && inst.uses.size > 1 && inst.uses[1].kind == OperandKind::FrameSlot && inst.uses[1].reg >= 0 && inst.uses[1].reg <= top && spill[inst.uses[1].reg]
         r = register_of(fn, inst.uses[0])
         slot = inst.uses[1].reg
-        if r >= 0 && r < 64 && member?(equal[r], slot) # redundant-spill-store
+        if r >= 0 && r < 64 && (holders[slot] & (1_u64 << r)) != 0_u64 # redundant-spill-store
           rows = gone
           if rows.nil?
             rows = Array(Bool).new(insts.size, false)
@@ -335,26 +368,41 @@ pub def drop_redundant_spill_stores(fn : MFunction) : Nil
           end
           rows[k] = true
         else
-          forget_slot(equal, slot)
-          equal[r] << slot if r >= 0 && r < 64
+          if r >= 0 && r < 64
+            held << slot if holders[slot] == 0_u64
+            holders[slot] = 1_u64 << r
+            known = known | (1_u64 << r)
+          else
+            holders[slot] = 0_u64
+          end
         end
       elsif is_role?(fn.isa, inst, Role::SlotLoad) && inst.uses.size > 0 && inst.uses[0].kind == OperandKind::FrameSlot && inst.uses[0].reg >= 0 && inst.uses[0].reg <= top && spill[inst.uses[0].reg] && inst.defs.size == 1
         r = register_of(fn, inst.defs[0])
         if r >= 0 && r < 64
-          equal[r].clear
-          equal[r] << inst.uses[0].reg
+          bit = 1_u64 << r
+          forget_registers(holders, held, bit) if (known & bit) != 0_u64
+          slot = inst.uses[0].reg
+          held << slot if holders[slot] == 0_u64
+          holders[slot] = holders[slot] | bit
+          known = known | bit
         end
-      else
+      elsif known != 0_u64
+        written = 0_u64
         inst.defs.each do |op|
           r = register_of(fn, op)
-          equal[r].clear if r >= 0 && r < 64
+          written = written | (1_u64 << r) if r >= 0 && r < 64
         end
-        inst.clobbers.each { |r| equal[r].clear if r >= 0 && r < 64 }
+        inst.clobbers.each { |r| written = written | (1_u64 << r) if r >= 0 && r < 64 }
         if inst.call || !inst.asm.nil?
-          equal.each { |slots| slots.clear }
+          held.each { |s| holders[s] = 0_u64 }
+          held.clear
+          known = 0_u64
+        elsif (known & written) != 0_u64
+          forget_registers(holders, held, written)
+          known = known & (written ^ 18446744073709551615_u64)
         end
         inst.uses.each do |op|
-          forget_slot(equal, op.reg) if op.kind == OperandKind::FrameSlot
+          holders[op.reg] = 0_u64 if op.kind == OperandKind::FrameSlot && op.reg >= 0 && op.reg <= top
         end
       end
       k = k + 1
@@ -373,14 +421,19 @@ pub def drop_redundant_spill_stores(fn : MFunction) : Nil
   nil
 end
 
-# No register is known to equal the slot any more.
-def forget_slot(equal : Array(Array(Int32)), slot : Int32) : Nil
-  equal.each do |slots|
-    next unless member?(slots, slot)
-    kept = [] of Int32
-    slots.each { |s| kept << s if s != slot }
-    slots.clear
-    kept.each { |s| slots << s }
+# The registers of *mask* are known to equal none of the slots in *held* any more; a slot no register equals leaves it.
+def forget_registers(holders : Array(UInt64), held : Array(Int32), mask : UInt64) : Nil
+  kept = mask ^ 18446744073709551615_u64
+  left = 0
+  held.each do |s|
+    holders[s] = holders[s] & kept
+    if holders[s] != 0_u64
+      held[left] = s
+      left = left + 1
+    end
+  end
+  while held.size > left
+    held.pop
   end
   nil
 end
@@ -515,7 +568,8 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
       end
     end
     # A copy of a value onto itself, or between two spilled values that share one slot, moves nothing.
-    if is_role?(fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1
+    copy = register_copy?(fn.isa, inst)
+    if copy
       d = inst.defs[0]
       s = inst.uses[0]
       if d.kind == OperandKind::Virtual && s.kind == OperandKind::Virtual && fn.vreg_classes[d.reg] == fn.vreg_classes[s.reg]
@@ -528,7 +582,7 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
     end
     # A fixed register and a spilled GPR can transfer directly. Reserved registers retain the ordinary path:
     # on x86_64 rsp and rbp are below 31, but are not ordinary data registers.
-    if is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && !inst.fp && inst.defs.size == 1 && inst.uses.size == 1
+    if copy && inst.size == 64 && !inst.fp
       d = inst.defs[0]
       s = inst.uses[0]
       if d.kind == OperandKind::Physical && d.reg >= 0 && d.reg < 31 && !member?(regs.reserved, d.reg) && s.kind == OperandKind::Virtual && spilled_gpr?(fn, s.reg)
@@ -543,7 +597,7 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
     end
     # A copy between a spilled value and one in a register moves it between the slot and the register itself, with no
     # scratch register in between.
-    if is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && !inst.fp && inst.defs.size == 1 && inst.uses.size == 1
+    if copy && inst.size == 64 && !inst.fp
       d = inst.defs[0]
       s = inst.uses[0]
       if d.kind == OperandKind::Virtual && s.kind == OperandKind::Virtual && fn.vreg_classes[d.reg] == RegClass::Gpr && fn.vreg_classes[s.reg] == RegClass::Gpr
@@ -606,8 +660,7 @@ def rewrite_block(fn : MFunction, block : MBlock) : Nil
     while reloads.size > 0
       reloads.pop
     end
-    single_copy = is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && inst.defs.size == 1 && inst.uses.size == 1
-    physical_copy = single_copy && inst.defs[0].kind == OperandKind::Physical && inst.uses[0].kind == OperandKind::Physical
+    physical_copy = copy && inst.size == 64 && inst.defs[0].kind == OperandKind::Physical && inst.uses[0].kind == OperandKind::Physical
     identity = physical_copy && inst.defs[0].reg == inst.uses[0].reg
     identity = true if dropped
     acc << inst unless identity
@@ -1024,6 +1077,8 @@ class LinearScan
   property fpr_pool : Array(Int32)
   property callee_fpr_pool : Array(Int32)
   property spill_gprs : Array(Int32)
+  # The row of every block without an unwind edge (unwind_live). Never written.
+  @no_unwind : Array(UInt64) = [] of UInt64
 
   # `optimistic`: no register is kept back for spill reloads, so the scratch registers are allocatable like any other. The
   # caller keeps the result only if nothing was spilled (spilled?), where no reload needs one.
@@ -1048,14 +1103,6 @@ class LinearScan
     @saver = [] of Bool
     @res_start = [] of Array(Int32)
     @res_end = [] of Array(Int32)
-    # Every register shares one empty list until it gets a reservation (reserve).
-    none = [] of Int32
-    r = 0
-    while r < 64
-      @res_start << none
-      @res_end << none
-      r = r + 1
-    end
     @homes = [] of Int32
     @active = [] of Int32
     regs = regs_of(fn)
@@ -1116,11 +1163,7 @@ class LinearScan
   # The cost of spilling is the sum of 8^loop-depth for every use. Saturation
   # makes both deeply nested loops and very large functions overflow-safe.
   def measure_weights : Nil
-    v = 0
-    while v < @vcount
-      @weights << 0_i64
-      v = v + 1
-    end
+    @weights = long_row(@vcount)
     depths = block_loop_depths(@succs)
     cold = block_coldness(@fn, @succs)
     limit = spill_weight_limit
@@ -1175,24 +1218,22 @@ class LinearScan
     n = @vcount
     nb = @fn.blocks.size
     words = (n + 63) >> 6
-    uses_b = [] of Array(UInt64)
-    defs_b = [] of Array(UInt64)
+    # Every block's row of what it reads before it writes, one after another, and of what it writes.
+    uses_b = word_row(nb * words)
+    defs_b = word_row(nb * words)
     b = 0
     while b < nb
-      u = bit_row(n)
-      d = bit_row(n)
+      base = (b * words) << 6
       @fn.blocks[b].insts.each do |inst|
         inst.uses.each do |op|
           next unless op.kind == OperandKind::Virtual
-          bit_set(u, op.reg) unless bit?(d, op.reg)
+          bit_set(uses_b, base + op.reg) unless bit?(defs_b, base + op.reg)
         end
         inst.defs.each do |op|
           next unless op.kind == OperandKind::Virtual
-          bit_set(d, op.reg)
+          bit_set(defs_b, base + op.reg)
         end
       end
-      uses_b << u
-      defs_b << d
       @live_in << bit_row(n)
       @live_out << bit_row(n)
       b = b + 1
@@ -1228,12 +1269,11 @@ class LinearScan
             end
           end
         end
-        u = uses_b[b]
-        d = defs_b[b]
+        first = b * words
         w = 0
         grew = false
         while w < words
-          now = u[w] | (out[w] & (d[w] ^ 18446744073709551615_u64))
+          now = uses_b[first + w] | (out[w] & (defs_b[first + w] ^ 18446744073709551615_u64))
           if now != inn[w]
             inn[w] = now
             grew = true
@@ -1280,59 +1320,66 @@ class LinearScan
       b = b + 1
     end
     slots = slot_regs.size
-    preds = [] of Array(Int32)
-    kills = [] of Array(UInt64)
-    upward = [] of Array(Int32)
-    s = 0
-    while s < slots
-      upward << ([] of Int32)
-      s = s + 1
-    end
-    b = 0
-    while b < nb
-      preds << ([] of Int32)
-      kills << bit_row(slots)
-      b = b + 1
-    end
+    # The rows of the slots each block writes, one after another; the blocks that read a slot before they write it, and
+    # those that enter a block, as lists through one table each.
+    row = ((slots + 63) >> 6) << 6
+    kills = word_row(nb * (row >> 6))
+    reader_head = int_row(slots, -1)
+    reader_next = [] of Int32
+    reader_block = [] of Int32
+    pred_head = int_row(nb, -1)
+    pred_next = [] of Int32
+    pred_block = [] of Int32
     b = 0
     while b < nb
       @succs[b].each do |t|
-        preds[t] << b if t >= 0 && t < nb
+        next unless t >= 0 && t < nb
+        pred_next << pred_head[t]
+        pred_head[t] = pred_block.size
+        pred_block << b
       end
-      killed = kills[b]
+      killed = b * row
       @fn.blocks[b].insts.each do |inst|
         inst.uses.each do |op|
           next unless op.kind == OperandKind::Virtual
           slot = slot_of[op.reg]
-          next if slot < 0 || bit?(killed, slot)
-          blocks_using = upward[slot]
-          blocks_using << b unless blocks_using.size > 0 && blocks_using[blocks_using.size - 1] == b
+          next if slot < 0 || bit?(kills, killed + slot)
+          newest = reader_head[slot]
+          next if newest >= 0 && reader_block[newest] == b
+          reader_next << newest
+          reader_head[slot] = reader_block.size
+          reader_block << b
         end
         inst.defs.each do |op|
           next unless op.kind == OperandKind::Virtual
           slot = slot_of[op.reg]
-          bit_set(killed, slot) if slot >= 0
+          bit_set(kills, killed + slot) if slot >= 0
         end
       end
       b = b + 1
     end
+    pending = [] of Int32
     s = 0
     while s < slots
       v = slot_regs[s]
-      pending = upward[s]
-      g = 0
-      while g < pending.size
-        bit_set(@live_in[pending[g]], v)
-        g = g + 1
+      pending.clear
+      reader = reader_head[s]
+      while reader >= 0
+        pending << reader_block[reader]
+        bit_set(@live_in[reader_block[reader]], v)
+        reader = reader_next[reader]
       end
       i = 0
       while i < pending.size
-        preds[pending[i]].each do |p|
+        edge = pred_head[pending[i]]
+        while edge >= 0
+          p = pred_block[edge]
           bit_set(@live_out[p], v)
-          if !bit?(kills[p], s) && !bit?(@live_in[p], v) # liveness-kill-edge
+          if !bit?(kills, p * row + s) && !bit?(@live_in[p], v) # liveness-kill-edge
             bit_set(@live_in[p], v)
             pending << p
           end
+          edge = pred_next[edge]
         end
         i = i + 1
       end
@@ -1355,9 +1402,8 @@ class LinearScan
       bits = row[w]
       v = w << 6
       while bits != 0_u64
-        extend_at(v, p) if (bits & 1_u64) != 0_u64
-        bits = bits >> 1
-        v = v + 1
+        extend_at(v + low_bit(bits), p)
+        bits = bits & (bits - 1_u64) # extend-next-bit
       end
       w = w + 1
     end
@@ -1390,15 +1436,19 @@ class LinearScan
       end
       b = b + 1
     end
-    pointers = pointer_fprs
-    across = measure_crossing
+    # The pointer flags are the row pointer_fprs made and the crossing flags measure_crossing's.
+    @pointer = pointer_fprs
+    @crossing = measure_crossing
+    @saver = bool_row(n)
+    @has_interval = bool_row(n)
     v = 0
     while v < n
-      has = @starts[v] <= @ends[v]
-      @has_interval << has
-      @crossing << (has && across[v])
-      @saver << false
-      @pointer << (pointers[v] || @fn.vreg_pointer[v])
+      if @starts[v] <= @ends[v]
+        @has_interval[v] = true
+      else
+        @crossing[v] = false
+      end
+      @pointer[v] = true if @fn.vreg_pointer[v]
       v = v + 1
     end
   end
@@ -1408,14 +1458,8 @@ class LinearScan
   def measure_crossing : Array(Bool)
     words = (@vcount + 63) >> 6
     across = bit_row(@vcount)
-    @cross_cost = [] of Int64
-    @asm_cross = [] of Bool
-    v = 0
-    while v < @vcount
-      @cross_cost << 0_i64
-      @asm_cross << false
-      v = v + 1
-    end
+    @cross_cost = long_row(@vcount)
+    @asm_cross = bool_row(@vcount)
     b = 0
     while b < @fn.blocks.size
       live = @live_out[b].dup
@@ -1434,19 +1478,15 @@ class LinearScan
             across[w] = across[w] | live[w]
             if live[w] != 0_u64
               word = live[w]
-              bit = 0
               while word != 0_u64
-                if (word & 1_u64) != 0_u64
-                  crossed = w * 64 + bit
-                  if inst.asm.nil?
-                    old_cost = @cross_cost[crossed]
-                    @cross_cost[crossed] = old_cost > spill_weight_limit - @block_factor[b] ? spill_weight_limit : old_cost + @block_factor[b]
-                  else
-                    @asm_cross[crossed] = true
-                  end
+                crossed = w * 64 + low_bit(word)
+                if inst.asm.nil?
+                  old_cost = @cross_cost[crossed]
+                  @cross_cost[crossed] = old_cost > spill_weight_limit - @block_factor[b] ? spill_weight_limit : old_cost + @block_factor[b]
+                else
+                  @asm_cross[crossed] = true
                 end
-                word = word.unsafe_shr(1_u64)
-                bit = bit + 1
+                word = word & (word - 1_u64)
               end
             end
             w = w + 1
@@ -1471,9 +1511,8 @@ class LinearScan
   # What is live where the unwinder resumes the function after a call in block b: the live-in of its unwind edges
   # (MBlock#eh_succs). Empty for a block with none.
   def unwind_live(b : Int32) : Array(UInt64)
-    acc = [] of UInt64
     succs = @fn.blocks[b].eh_succs
-    return acc if succs.empty?
+    return @no_unwind if succs.empty?
     acc = bit_row(@vcount)
     succs.each do |s|
       from = @live_in[s]
@@ -1504,8 +1543,7 @@ class LinearScan
     @hint_reg = int_row(@vcount, -1)
     @fn.blocks.each do |block|
       block.insts.each do |inst|
-        next unless is_role?(@fn.isa, inst, Role::Copy)
-        next unless inst.defs.size == 1 && inst.uses.size == 1
+        next unless register_copy?(@fn.isa, inst)
         dst = inst.defs[0]
         src = inst.uses[0]
         if dst.kind == OperandKind::Virtual && src.kind == OperandKind::Virtual
@@ -1676,20 +1714,27 @@ class LinearScan
     end
   end
 
-  def terminator_reads(opened : Array(Bool), clob : Array(Int32), pos : Int32) : Nil
+  # Ends the open reservations of the registers of *opened* at `pos`.
+  def close_reservations(opened : UInt64, clob : Array(Int32), pos : Int32) : Nil
     r = 0
-    while r < 64
-      if opened[r]
-        reserve(r, clob[r], pos)
-        opened[r] = false
-      end
+    while opened != 0_u64
+      reserve(r, clob[r], pos) if (opened & 1_u64) != 0_u64
+      opened = opened.unsafe_shr(1_u64)
       r = r + 1
     end
   end
 
   def record_reservations : Nil
+    # Every register shares one empty list until it gets a reservation (reserve).
+    none = [] of Int32
+    @res_start = list_row(64, none)
+    @res_end = list_row(64, none)
+    arguments = 0_u64
+    regs_of(@fn).integer_args.each { |r| arguments = arguments | (1_u64 << r) }
+    regs_of(@fn).fp_args.each { |r| arguments = arguments | (1_u64 << r) }
     clob = int_row(64, 0)
-    opened = bool_row(64)
+    # The registers with a reservation not yet ended, a bit each.
+    opened = 0_u64
     pos = 0
     @fn.blocks.each do |block|
       block.insts.each do |inst|
@@ -1697,42 +1742,31 @@ class LinearScan
         inst.uses.each do |op|
           next unless op.kind == OperandKind::Physical
           reserve(op.reg, clob[op.reg], distinct ? pos + 1 : pos)
-          opened[op.reg] = false
+          opened = opened & ((1_u64 << op.reg) ^ 18446744073709551615_u64)
         end
-        terminator_reads(opened, clob, pos) if terminator?(@fn.isa, inst)
+        if opened != 0_u64 && terminator?(@fn.isa, inst)
+          close_reservations(opened, clob, pos)
+          opened = 0_u64
+        end
         if inst.call
-          regs_of(@fn).integer_args.each do |r|
-            if opened[r]
-              reserve(r, clob[r], pos)
-              opened[r] = false
-            end
-          end
-          regs_of(@fn).fp_args.each do |r|
-            if opened[r]
-              reserve(r, clob[r], pos)
-              opened[r] = false
-            end
-          end
+          close_reservations(opened & arguments, clob, pos)
+          opened = opened & (arguments ^ 18446744073709551615_u64)
           inst.clobbers.each do |r|
             clob[r] = pos + 1
-            opened[r] = false
+            opened = opened & ((1_u64 << r) ^ 18446744073709551615_u64)
           end
         end
         inst.defs.each do |op|
           next unless op.kind == OperandKind::Physical
-          reserve(op.reg, clob[op.reg], pos + 1) if opened[op.reg]
+          reserve(op.reg, clob[op.reg], pos + 1) if (opened & (1_u64 << op.reg)) != 0_u64
           clob[op.reg] = pos + 1
-          opened[op.reg] = true
+          opened = opened | (1_u64 << op.reg)
           reserve(op.reg, distinct ? pos : pos + 1, pos + 1)
         end
         pos = pos + 2
       end
     end
-    r = 0
-    while r < 64
-      reserve(r, clob[r], pos - 1) if opened[r]
-      r = r + 1
-    end
+    close_reservations(opened, clob, pos - 1)
   end
 
   # Whether register `reg` has a reservation overlapping the span [s, e].
@@ -1941,9 +1975,9 @@ class LinearScan
       block = @fn.blocks[b]
       live = @live_out[b].dup
       insts = block.insts
-      before = Array(Array(MInst)).new(insts.size) { [] of MInst }
-      after = Array(Array(MInst)).new(insts.size) { [] of MInst }
-      any = false
+      saved = [] of Int32
+      starts = [] of Int32
+      calls = [] of Int32
       i = insts.size - 1
       while i >= 0
         inst = insts[i]
@@ -1951,12 +1985,11 @@ class LinearScan
           bit_clear(live, op.reg) if op.kind == OperandKind::Virtual
         end
         if inst.call
-          savers.each do |s|
-            next unless bit?(live, s)
-            fp = @fn.vreg_classes[s] == RegClass::Fpr
-            before[i] << slot_access(@fn.isa, false, @homes[s], @fn.vreg_slot[s], fp)
-            after[i] << slot_access(@fn.isa, true, @homes[s], @fn.vreg_slot[s], fp)
-            any = true
+          first = saved.size
+          savers.each { |s| saved << s if bit?(live, s) }
+          if saved.size > first
+            calls << i
+            starts << first
           end
         end
         inst.uses.each do |op|
@@ -1964,13 +1997,29 @@ class LinearScan
         end
         i = i - 1
       end
-      if any
-        rebuilt = Array(MInst).new(insts.size)
+      unless calls.empty?
+        rebuilt = Array(MInst).new(insts.size + 2 * saved.size)
         k = 0
         while k < insts.size
-          before[k].each { |m| rebuilt << m }
-          rebuilt << insts[k]
-          after[k].each { |m| rebuilt << m }
+          # The calls were met last to first, so the next one is the list's last.
+          if !calls.empty? && calls.last == k # call-saves-of-this-call
+            calls.pop
+            first = starts.pop
+            j = first
+            while j < saved.size
+              rebuilt << call_save(saved[j], false)
+              j = j + 1
+            end
+            rebuilt << insts[k]
+            j = first
+            while j < saved.size
+              rebuilt << call_save(saved[j], true)
+              j = j + 1
+            end
+            saved.truncate(0, first)
+          else
+            rebuilt << insts[k]
+          end
           k = k + 1
         end
         block.insts = rebuilt
@@ -1978,6 +2027,11 @@ class LinearScan
       b = b + 1
     end
     nil
+  end
+
+  # The store of a caller-saved value to its slot before a call, or the load back after it.
+  def call_save(v : Int32, load : Bool) : MInst
+    slot_access(@fn.isa, load, @homes[v], @fn.vreg_slot[v], @fn.vreg_classes[v] == RegClass::Fpr)
   end
 
   # A frame slot for each value kept in the frame. Values whose intervals do not meet share one: walked by start, a
@@ -2057,8 +2111,7 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
   first = int_row(n, -1)
   fn.blocks.each do |block|
     block.insts.each do |inst|
-      next unless is_role?(fn.isa, inst, Role::Copy) && inst.size == 64 && inst.asm.nil?
-      next unless inst.defs.size == 1 && inst.uses.size == 1
+      next unless inst.size == 64 && inst.asm.nil? && register_copy?(fn.isa, inst)
       next unless inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual
       d = inst.defs[0].reg
       s = inst.uses[0].reg
@@ -2113,11 +2166,9 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
         w = 0
         while w < unwind.size
           word = unwind[w]
-          bit = 0
-          while word != 0_u64 && bit < 64
-            coalesce_set_conflicts(w * 64 + bit, live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict) if (word & 1_u64) != 0_u64
-            word = word.unsafe_shr(1_u64)
-            bit = bit + 1
+          while word != 0_u64
+            coalesce_set_conflicts(w * 64 + low_bit(word), live, dst_cand, src_head, src_next, cand_dst, cand_src, conflict)
+            word = word & (word - 1_u64)
           end
           w = w + 1
         end
@@ -2132,7 +2183,7 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
       end
       # Two registers interfere where one is written while the other is live: the same value in both is no
       # interference, so the copy itself, which leaves its source live, is not one, nor are the two live together.
-      copy = is_role?(fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1 && inst.uses[0].kind == OperandKind::Virtual
+      copy = register_copy?(fn.isa, inst) && inst.uses[0].kind == OperandKind::Virtual
       inst.defs.each do |op|
         next unless op.kind == OperandKind::Virtual
         d_k = dst_cand[op.reg]
@@ -2200,7 +2251,7 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
         next unless op.kind == OperandKind::Virtual && rename[op.reg] >= 0
         inst.defs[j] = Operand.new(OperandKind::Virtual, rename[op.reg])
       end
-      copy = is_role?(fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1
+      copy = register_copy?(fn.isa, inst)
       virtual_pair = copy && inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual
       identity = virtual_pair && inst.defs[0].reg == inst.uses[0].reg
       if carry && identity
@@ -2249,7 +2300,7 @@ pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
     unless trial.spilled? # scratch-for-spills-only
       trial.finish_frame
       trial.insert_call_saves
-      rewrite_spills(fn)
+      rewrite_homes(fn)
       return nil
     end
   end

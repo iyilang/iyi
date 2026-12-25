@@ -1,0 +1,176 @@
+# iyi: where each spawn runs, said to the author: `iyi check`'s note on a spawn kept in its spawner's unit, and
+# `--explain-spawn` and `--explain-spawn-std`'s on every one (hosted cleanup_transformer.cr iyi_note_spawns, SPEC.md III.4.15
+# to III.4.18). The placement is SpawnAnalysis's; the walk here meets each spawn where hosted's cleanup does, in the
+# program's tree and then in each def a call reaches, and refuses the first one hosted refuses, so a program that is only
+# checked is refused as one that is built.
+
+module compiler/semantic/spawn_notes
+
+import compiler/foundation/location::{Location}
+import compiler/semantic/error_sites::{ErrorSites, raise_at, raise_at_place}
+import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, SpawnVerdict}
+import compiler/syntax/ast::{AnnotationDef, ASTNode, Call, Def, If, Macro, TypeOf}
+import compiler/syntax/visitor::{Visitor}
+import std/file::{File}
+
+pub class SpawnNote
+  getter location : Location
+  getter message : String
+
+  def initialize(@location : Location, @message : String)
+  end
+end
+
+pub class SpawnNotes < Visitor
+  @@notes : Array(SpawnNote) = [] of SpawnNote
+
+  @visited : Set(UInt64) = Set(UInt64).new
+  @met : Array(Call) = [] of Call
+  @places : Array(Location) = [] of Location
+
+  def initialize(@visitor : MainVisitor, @analysis : SpawnAnalysis)
+  end
+
+  def self.all : Array(SpawnNote)
+    @@notes
+  end
+
+  # Refuses the first spawn or Share boundary hosted refuses, and keeps the notes *level* asks for: `none`, `fallback`,
+  # `program` or `all`. *own* is the directory the program's own files are under, *std* the library's, and *excluded* the
+  # paths whose warnings are not shown.
+  def self.settle(visitor : MainVisitor, root : ASTNode, level : String, own : String, std : Array(String), excluded : Array(String)) : Nil
+    @@notes = [] of SpawnNote
+    walk = SpawnNotes.new(visitor, SpawnAnalysis.analyse(visitor, root))
+    root.accept(walk)
+    visitor.instance_var_initializer_lists.each_value do |entries|
+      entries.each { |entry| entry.value.accept(walk) }
+    end
+    walk.report(level, own, std, excluded) unless level == "none"
+  end
+
+  # Refuses *call* as hosted does: about what its block names, the option its placement was written with, the call, or the
+  # block.
+  def self.refuse(call : Call, verdict : SpawnVerdict) : NoReturn
+    if node = verdict.node
+      raise_at node, verdict.reason
+    end
+    if (named = call.named_args) && named.size == 1 && verdict.reason.starts_with?("`unit:")
+      raise_at named[0].value, verdict.reason
+    end
+    if (block = call.block) && !verdict.reason.starts_with?("a spawn is placed one way") && !verdict.reason.includes?(" answers `")
+      raise_at_place block.location, verdict.reason
+    end
+    raise_at call, verdict.reason
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    expanded = @visitor.expansions[node]?
+    return true if expanded.nil?
+    expanded.accept(self)
+    false
+  end
+
+  # A def in the tree is its declaration: its body is read once a call reaches it.
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : Macro) : Bool
+    false
+  end
+
+  def visit(node : AnnotationDef) : Bool
+    false
+  end
+
+  def visit(node : TypeOf) : Bool
+    false
+  end
+
+  # The compiler's own call of every def of a module, which types each where it is written, runs nothing.
+  def visit(node : If) : Bool
+    !node.iyi_definition_probe
+  end
+
+  def visit(node : Call) : Bool
+    expanded = node.expanded
+    return true if expanded.nil?
+    expanded.accept(self)
+    false
+  end
+
+  def end_visit(node : Call) : Nil
+    return if node.expanded
+    if target = @visitor.target_def?(node)
+      reach(target)
+    end
+    if arms = @visitor.dispatch_targets?(node)
+      arms.each { |arm| reach(arm.definition) }
+    end
+    if boundary = @analysis.boundaries[node]?
+      SpawnNotes.refuse(node, boundary) if boundary.target == SpawnTarget::Refused
+    end
+    if verdict = @analysis.verdicts[node]?
+      SpawnNotes.refuse(node, verdict) if verdict.target == SpawnTarget::Refused
+      # A spawn a macro wrote is where the macro was called.
+      place = node.name_location || node.location
+      while place && (text = place.macro_text)
+        place = text.site
+      end
+      if place
+        @met << node
+        @places << place
+      end
+    end
+    nil
+  end
+
+  private def reach(target : Def) : Nil
+    return if @visited.includes?(target.object_id)
+    @visited.add(target.object_id)
+    target.body.accept(self)
+  end
+
+  # One note for each place and verdict: a def typed for two `T`s has its spawn placed twice, usually alike.
+  def report(level : String, own : String, std : Array(String), excluded : Array(String)) : Nil
+    seen = Set(String).new
+    @met.each_with_index do |call, at|
+      place = @places[at]
+      verdict = @analysis.verdicts[call]
+      file = File.expand_path(place.filename)
+      if level != "all"
+        next if std.any? { |dir| under?(file, dir) } || excluded.any? { |path| file.starts_with?(path) }
+      end
+      asked = verdict.placement != "spawn"
+      next if level == "fallback" && (asked || verdict.target == SpawnTarget::Pooled || !under?(file, own))
+      key = "#{place} #{verdict.target} #{verdict.reason}"
+      next if seen.includes?(key)
+      seen.add(key)
+      @@notes << SpawnNote.new(Location.new(file, place.line_number, place.column_number), sentence(call, verdict))
+    end
+  end
+
+  private def under?(file : String, dir : String) : Bool
+    file.starts_with?(dir.ends_with?("/") ? dir : dir + "/")
+  end
+
+  private def sentence(call : Call, verdict : SpawnVerdict) : String
+    if verdict.target == SpawnTarget::Pooled
+      if verdict.placement == "spawn"
+        return "spawn runs in parallel, in a unit of its own: every capture is Share, and nothing it reaches is module state that is not (SPEC.md III.4.15)"
+      end
+      return "spawn runs in a unit of its own: `unit: :new` asks for it, and every capture is Share (SPEC.md III.4.16)"
+    end
+    if verdict.target == SpawnTarget::AsWritten && verdict.placement.starts_with?("spawn(in: ")
+      into = verdict.placement[10, verdict.placement.bytesize - 11]
+      return "spawn runs in the Unit `#{into}`: `in:` asks for it, every capture is Share, and so is what it answers (SPEC.md III.4.18)"
+    end
+    # The line of what the reason is about, when that is not the spawn's.
+    line = ""
+    if (node = verdict.node) && (at = ErrorSites.place(node)) && (place = call.name_location || call.location)
+      line = "line #{at.line_number}: " if at.line_number != place.line_number
+    end
+    "spawn stays in its spawner's unit (SPEC.md III.4.18): #{line}#{verdict.reason}"
+  end
+end

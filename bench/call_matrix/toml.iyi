@@ -1,0 +1,85 @@
+# Calls of the standard library: toml. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/toml::{TOML, TOMLError, Any}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+def use_0
+  t = TOML.parse("a = 1\n[b]\nc = [1, 2]\nd = \"x\"\n")
+  raise "bad" if t.is_a?(TOMLError)
+  r = t["b"]["c"].as_a.map(&.as_i)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_0
+
+def use_1
+  t = TOML.parse("a = 1\n[b]\nc = [1, 2]\nd = \"x\"\n")
+  raise "bad" if t.is_a?(TOMLError)
+  r = t["b"].as_h.map { |k, v| "#{k}=#{v}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_1
+
+def use_2
+  t = TOML.parse("a = 1\n[b]\nc = [1, 2]\nd = \"x\"\n")
+  raise "bad" if t.is_a?(TOMLError)
+  r = t["a"].as_i
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_2
+
+def use_3
+  t = TOML.parse("a = 1\n[b]\nc = [1, 2]\nd = \"x\"\n")
+  raise "bad" if t.is_a?(TOMLError)
+  r = t.dig("b", "d").as_s
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_3
+
+def use_4
+  t = TOML.parse("a = 1\n[b]\nc = [1, 2]\nd = \"x\"\n")
+  raise "bad" if t.is_a?(TOMLError)
+  r = TOML.dump(t)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_4
+
+def use_5
+  t = TOML.parse("a = 1\n[b]\nc = [1, 2]\nd = \"x\"\n")
+  raise "bad" if t.is_a?(TOMLError)
+  r = TOML.from_toml("a = 1", Hash(String, Int32))
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_5
+
+def use_6
+  t = TOML.parse("a = 1\n[b]\nc = [1, 2]\nd = \"x\"\n")
+  raise "bad" if t.is_a?(TOMLError)
+  r = TOML.parse("a = ").is_a?(TOMLError)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_6
+
+def use_7
+  t = TOML.parse("a = 1\n[b]\nc = [1, 2]\nd = \"x\"\n")
+  raise "bad" if t.is_a?(TOMLError)
+  r = TOML.to_toml({"a" => 1, "b" => 2})
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_7

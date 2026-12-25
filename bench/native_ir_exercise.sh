@@ -352,6 +352,19 @@ wide_check() {
   return $status
 }
 
+# A layout is kept once every struct in the type has its body, and not before. The program is built from the sources as
+# they stand, so a mutation of them is in it; the driver is not asked.
+late_body_check() {
+  ./bin/iyi run "$(native_path "$REPO/bench/fixtures/ir/layout/late_body.iyi")" >"$WORK/late_body.out" 2>&1
+  diff - "$WORK/late_body.out" <<'LATE_BODY'
+before: size 1, align 1, field 1 at 1, 1 leaves
+two before: 2, 2 leaves
+after: size 24, align 8, field 1 at 8, 3 leaves
+again: size 24, align 8, field 1 at 8, 3 leaves
+two after: 48, 6 leaves
+LATE_BODY
+}
+
 # Every valid fixture must round-trip. Non-zero when any does not.
 roundtrip_check() {
   local bin="$1" f out
@@ -796,6 +809,13 @@ else
   fi
 fi
 
+echo "== 7b2. a struct asked about before its field's body is laid out again after"
+if late_body_check; then
+  echo "late bodies ok"
+else
+  fail "a struct laid out before a field had its body kept that layout"
+fi
+
 # ---- 7c. predicate names against LLVM's reading -------------------------------------------------
 # The round trip cannot see a swap made in both the parser and the printer, since the text then reads and writes back
 # as before. So the names the port's own enum gives each predicate are compared with the names LLVM reads from the same
@@ -819,9 +839,19 @@ fi
 echo "== 8. mutations are each caught"
 prove_mutation "layout: offset_of drops its alignment rounding" \
   src/compiler/ir/layout.iyi \
-  'off = ((off + a - 1) // a) * a' \
-  'off = off + 0' \
+  '        off = align_up(off, a.to_i64)' \
+  '        off = off + 0' \
   struct_check
+prove_mutation "layout: a struct with a field that has no body yet keeps its size" \
+  src/compiler/ir/layout.iyi \
+  '    @structs[t.object_id] = made if whole?(t) # layout-whole' \
+  '    @structs[t.object_id] = made # layout-whole' \
+  late_body_check
+prove_mutation "layout: the leaves of a type with a field that has no body yet are kept" \
+  src/compiler/native/lower.iyi \
+  '  layout.leaves[t.object_id] = TypeLeaves.new(t, acc) if layout.whole?(t)' \
+  '  layout.leaves[t.object_id] = TypeLeaves.new(t, acc)' \
+  late_body_check
 prove_mutation "layout: an integer wider than 64 bits is 8-byte aligned, not 16" \
   src/compiler/ir/layout.iyi \
   $'    return 8 if bits <= 64\n    16' \
@@ -940,7 +970,7 @@ prove_mutation "verifier: a use of a void instruction's result is accepted" \
 prove_mutation "inst: an instruction with no targets hands out one list that every such instruction shares" \
   src/compiler/ir/inst.iyi \
   $'  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    blocks = [] of Block\n    @targets = blocks\n    blocks\n  end' \
-  $'  @@no_targets = [] of Block\n\n  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    @@no_targets\n  end' \
+  $'  @[ThreadLocal]\n  @@no_targets = [] of Block\n\n  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    @@no_targets\n  end' \
   builder_check
 prove_mutation "inst: an operand list made on first use is not kept, so a phi's incoming values are lost" \
   src/compiler/ir/inst.iyi \

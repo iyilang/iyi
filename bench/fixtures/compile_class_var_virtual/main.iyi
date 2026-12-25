@@ -1,0 +1,47 @@
+# Each subclass has its own copy of a class variable, and a def of the base class run on any of them reads and changes the
+# copy of the class it runs on: through an array of the base, a class method, and a thread-local.
+abstract class Base
+  @@hits : Int32 = 7
+  @@names : Array(String) = ["n"]
+  @[ThreadLocal]
+  @@local : Int64 = 1_i64
+
+  def hit : Int32
+    @@hits += 1
+  end
+
+  def note(name : String) : Int32
+    @@names << name
+    @@local += 10_i64
+    @@names.size
+  end
+
+  def local : Int64
+    @@local
+  end
+
+  def self.reset(value : Int32) : Int32
+    old = @@hits
+    @@hits = value
+    old
+  end
+end
+
+class One < Base
+end
+
+class Two < Base
+  def self.hits : Int32
+    @@hits
+  end
+end
+
+class Three < Two
+end
+
+all = [One.new, Two.new, Three.new, One.new] of Base
+all.each { |x| puts "#{x.hit} #{x.note("m")} #{x.local}" }
+all.each { |x| puts x.class.reset(100) }
+puts Two.hits
+puts Three.hits
+puts One.reset(0)

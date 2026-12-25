@@ -165,7 +165,7 @@ check_whole_at_or_above_floor() {
       ;;
     *)
       if [ "$replacement" = 'require %%%' ]; then
-        expected="expecting token 'DELIMITER_START', not '%'"
+        expected="expected string literal for require, not %"
       else
         expected="expecting token 'CONST', not '%'"
       fi

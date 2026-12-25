@@ -1,0 +1,5 @@
+module endpoint/handler
+
+pub def answer : Int32
+  1
+end

@@ -1,0 +1,107 @@
+module compiler/semantic/lib_checks
+
+# What a C declaration may name (hosted semantic_visitor.cr check_allowed_in_lib, type_declaration_visitor.cr and type_declaration_processor.cr),
+# checked once the declared types are known.
+
+import compiler/foundation/location::{Location}
+import compiler/semantic/error_sites::{raise_at, raise_at_place}
+import compiler/semantic/top_level::{DeclaredIvar, EnumType, LibFun, LibType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type, TypeDefType, UnionType, VoidType}
+import compiler/syntax/ast::{ASTNode}
+import compiler/types/types::{NamedTupleInstanceType, PointerInstanceType, PrimitiveType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType}
+
+pub class LibChecks
+  # Every type a C declaration of *program* names, in the order hosted's TypeDeclarationVisitor meets their kinds.
+  def self.run(program : SemanticProgram) : Nil
+    program.lib_funs_by_node.each_value { |record| check_fun(program, record) }
+    program.typedefs.each do |declared|
+      if written = declared.written
+        check(program, written, declared.typedef)
+      end
+    end
+    program.external_var_funs.each do |record|
+      if (written = record.external_type_spec) && (type = record.resolved_return)
+        check(program, written, type)
+      end
+    end
+    program.declared_ivars.each do |declared|
+      owner = declared.owner
+      next unless owner.is_a?(NonGenericClassType) && owner.as(NonGenericClassType).extern
+      if variable = owner.instance_vars[declared.name]?
+        check_field(program, owner.as(NonGenericClassType), declared, variable.type)
+      end
+    end
+    nil
+  end
+
+  # A field of a C struct or union, and a variable of a struct marked @[Extern] (hosted declare_c_struct_or_union_field,
+  # declare_meta_type_var).
+  private def self.check_field(program : SemanticProgram, owner : NonGenericClassType, declared : DeclaredIvar, type : Type) : Nil
+    return check_extern(declared.location, type) unless owner.namespace.is_a?(LibType)
+    check(program, declared.restriction, type)
+    raise_at(declared.restriction, "can't use Void as a #{owner.type_desc} field type") if type.remove_typedef.is_a?(VoidType)
+    nil
+  end
+
+  PRIMITIVES = ["Bool", "Char", "Symbol", "Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128", "Float32", "Float64"]
+
+  # Whether *type* is one of the program's own numbers, Bool, Char or Symbol, which it declares as classes.
+  def self.primitive?(type : Type) : Bool
+    return true if type.is_a?(PrimitiveType)
+    return false unless type.is_a?(NonGenericClassType)
+    type.namespace.is_a?(SemanticProgram) && PRIMITIVES.includes?(type.as(NonGenericClassType).name)
+  end
+
+  # Whether C code can take or give a value of *type* (hosted Type#allowed_in_lib?).
+  def self.allowed?(type : Type) : Bool
+    return false if type.is_a?(NilType)
+    return true if primitive?(type) || type.is_a?(NoReturnType) || type.is_a?(VoidType) || type.is_a?(TypeDefType) || type.is_a?(EnumType)
+    return allowed?(type.as(PointerInstanceType).element_type) if type.is_a?(PointerInstanceType)
+    return allowed?(type.as(StaticArrayInstanceType).element_type) if type.is_a?(StaticArrayInstanceType)
+    return type.as(TupleInstanceType).tuple_types.all? { |member| allowed?(member) } if type.is_a?(TupleInstanceType)
+    return type.as(NamedTupleInstanceType).entries.all? { |entry| allowed?(entry.type) } if type.is_a?(NamedTupleInstanceType)
+    if type.is_a?(ProcInstanceType)
+      invoked = type.as(ProcInstanceType)
+      return false unless invoked.arg_types.all? { |member| allowed?(member) }
+      return invoked.return_type.nil_type? || allowed?(invoked.return_type)
+    end
+    if type.is_a?(UnionType)
+      # A nilable pointer-like type is one word, as hosted's NilableType and NilableProcType are.
+      members = type.as(UnionType).union_types.reject { |member| member.nil_type? }
+      return members.size == 1 && type.as(UnionType).union_types.size == 2 && !members[0].struct? && allowed?(members[0]) unless members.any? { |member| member.is_a?(ProcInstanceType) }
+      return members.size == 1 && allowed?(members[0])
+    end
+    type.is_a?(NonGenericClassType) && type.as(NonGenericClassType).extern
+  end
+
+  # Refuses *type*, written *node* in a lib, when C has no such value.
+  def self.check(program : SemanticProgram, node : ASTNode, type : Type) : Nil
+    return nil if allowed?(type)
+    text = "only primitive types, pointers, structs, unions, enums and tuples are allowed in lib declarations, not #{type.to_s}"
+    text = "#{text} (did you mean LibC::Int?)" if type == program.types["Int"]?
+    text = "#{text} (did you mean LibC::Float?)" if type == program.types["Float"]?
+    raise_at(node, text)
+  end
+
+  # Refuses *type* as a variable of a struct marked @[Extern], declared at *place*.
+  def self.check_extern(place : Location?, type : Type) : Nil
+    return nil if allowed?(type)
+    raise_at_place(place, "only primitive types, pointers, structs, unions, enums and tuples are allowed in extern struct declarations, not #{type.to_s}")
+  end
+
+  def self.check_fun(program : SemanticProgram, record : LibFun) : Nil
+    node = record.node
+    return nil if node.nil?
+    index = 0
+    node.args.each do |arg|
+      if (written = arg.restriction) && (type = record.arg_types[index]?)
+        check(program, written, type)
+        raise_at(written, "can't use Void as parameter type") if type.remove_typedef.is_a?(VoidType)
+      end
+      index += 1
+    end
+    if (written = node.return_type) && (type = record.resolved_return)
+      check(program, written, type) unless type.nil_type?
+    end
+    nil
+  end
+end

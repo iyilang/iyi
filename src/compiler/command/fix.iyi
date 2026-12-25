@@ -1,0 +1,253 @@
+# `iyi fix`, ported from src/compiler/iyi/command/fix.cr and the diagnostic it reads (lsp/analysis.cr to_diag): the edits
+# the compiler's errors offer, written into the file one at a time until it is clean or its error offers none.
+
+module compiler/command/fix
+
+import compiler/command/analysis::{Analysis}
+import compiler/command/driver::{CommandDriver, CompilerOptions, Exit}
+import compiler/command/json_report::{JsonReport}
+import compiler/command/using_rewrite::{FixEdit, UsingRewrite}
+import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText}
+import compiler/foundation/location::{Location}
+import compiler/foundation/suggestions::{Suggestions}
+import compiler/foundation/working_dir::{hosted_current_dir, HostNames, relative_to}
+import compiler/mod/zip::{ModZip}
+import compiler/semantic/top_level::{PortWarnings}
+import std/dir::{Dir}
+import std/file::{File}
+import std/json::{JSON}
+
+# One frame of an error, where it is in a file.
+class PlacedFrame
+  getter file : String
+  getter line : Int32
+  getter column : Int32
+  getter size : Int32
+  getter message : String
+  getter edit : ErrorEdit?
+
+  def initialize(@file : String, @line : Int32, @column : Int32, @size : Int32, @message : String, @edit : ErrorEdit?)
+  end
+end
+
+# What an error says about the file being fixed: where in it, the innermost sentence, the edit, and the other places the
+# error came through.
+class FixDiagnostic
+  getter line : Int32
+  getter column : Int32
+  getter message : String
+  getter edit : ErrorEdit?
+  getter related : Array(PlacedFrame)
+
+  def initialize(@line : Int32, @column : Int32, @message : String, @edit : ErrorEdit?, @related : Array(PlacedFrame))
+  end
+end
+
+pub class FixCommand
+  # The edits one run makes in a file before it stops and says so.
+  CAP = 32
+
+  @library : Array(String)
+
+  def initialize(@config_path : String?, @json : Bool)
+    @library = Analysis.search_path(@config_path).entries.map { |dir| File.expand_path(dir) }
+  end
+
+  def run(paths : Array(String)) : Int32
+    files = [] of String
+    paths.each do |given|
+      if File.file?(given)
+        files << given
+      elsif Dir.exists?(given)
+        found = [] of String
+        sources(given, found)
+        return refuse("#{given} is a directory with no .iyi file under it") if found.empty?
+        files.concat(found.sorted)
+      else
+        return refuse("no such file: #{given}")
+      end
+    end
+    files = files.uniq
+
+    # Every `using` first, in every file: one file's compile reads the others.
+    edits = files.map do |file|
+      made = [] of FixEdit
+      text = File.read(file)
+      if ModZip.valid_utf8?(text)
+        rewrite = UsingRewrite.new(text)
+        if rewritten = rewrite.rewrite(text, File.expand_path(file))
+          File.write(file, rewritten)
+          made = rewrite.edits
+        end
+      end
+      made
+    end
+
+    broken = 0
+    files.each_with_index do |file, index|
+      clean = fix(file, edits[index], files.size == 1)
+      return Exit::USAGE_ERROR.value if clean.nil?
+      broken += 1 unless clean
+    end
+    unless @json || files.size == 1
+      rewritten = edits.count { |made| !made.empty? }
+      STDOUT.puts "#{files.size} files: #{rewritten} rewritten, #{broken == 0 ? "every one clean" : "#{broken} still reporting an error"}"
+    end
+    broken == 0 ? 0 : 1
+  end
+
+  private def refuse(message : String) : Int32
+    STDERR.puts "Error: #{message}"
+    Exit::USAGE_ERROR.value
+  end
+
+  # Every `.iyi` file under *dir*, hidden directories and `lib` aside; a link to a directory is not followed.
+  private def sources(dir : String, found : Array(String)) : Nil
+    Dir.each_child(dir) do |entry|
+      full = File.join(dir, entry)
+      info = File.info?(full, false)
+      if info && info.directory?
+        sources(full, found) unless entry.starts_with?('.') || entry == "lib"
+      elsif entry.ends_with?(".iyi")
+        found << full
+      end
+    end
+  end
+
+  # Edits *file* until it is clean, and answers whether it is; nil when it is no source.
+  private def fix(file : String, applied : Array(FixEdit), single : Bool) : Bool?
+    path = File.expand_path(file)
+    remaining : FixDiagnostic? = nil
+    capped = false
+    while true
+      text = File.read(path)
+      unless ModZip.valid_utf8?(text)
+        STDERR.puts "Error: file '#{file}' is not a valid iyi source file: it holds bytes that are not UTF-8 text"
+        return nil
+      end
+      remaining = diagnose(path)
+      break if remaining.nil?
+      if applied.size >= CAP
+        capped = true
+        break
+      end
+      edit = remaining.edit
+      break if edit.nil?
+      made = FixCommand.edited(text, edit)
+      break if made.nil?
+      applied << FixEdit.new(edit.line, edit.column, made[1], edit.replacement)
+      File.write(path, made[0])
+    end
+    cause = remaining ? remaining.related.reversed.find { |frame| frame.file != path && !library?(frame.file) } : nil
+    @json ? write_json(path, applied, remaining, cause, capped) : write_text(file, applied, remaining, cause, capped, single)
+    remaining.nil?
+  end
+
+  private def library?(file : String) : Bool
+    @library.any? { |dir| file.starts_with?(dir) }
+  end
+
+  # *text* with *edit* made, and what it replaced; nil when it would change nothing.
+  def self.edited(text : String, edit : ErrorEdit) : Tuple(String, String)?
+    lines = text.split('\n')
+    return nil if edit.line < 1 || edit.line > lines.size
+    line = lines[edit.line - 1]
+    # A byte order mark is no column of line 1.
+    mark = edit.line == 1 && line.starts_with?("\u{feff}") ? 1 : 0
+    before = ErrorText.first_chars(line, edit.column - 1 + mark)
+    through = ErrorText.first_chars(line, edit.column - 1 + mark + edit.size)
+    from = through[before.bytesize, through.bytesize - before.bytesize]
+    return nil if from == edit.replacement
+    # An edit one past the line's last character takes the line's end with it.
+    joined = edit.column - 1 + mark + edit.size > line.size && edit.line < lines.size
+    rest = joined ? lines.delete_at(edit.line) : ""
+    lines[edit.line - 1] = before + edit.replacement + line[through.bytesize, line.bytesize - through.bytesize] + rest
+    {lines.join("\n"), from}
+  end
+
+  # The first error of a compile of *path* that offers an edit, else its first; else a warning that offers one.
+  private def diagnose(path : String) : FixDiagnostic?
+    opts = CompilerOptions.new
+    opts.prelude = "iyi/prelude"
+    opts.no_codegen = true
+    opts.color = false
+    opts.filenames = [path]
+    compiler = Analysis.compiler(opts, "fix", @config_path)
+    return FixDiagnostic.new(1, 1, compiler, nil, [] of PlacedFrame) if compiler.is_a?(String)
+    PortWarnings.reset
+    PortWarnings.watch(false, ["lib"])
+    compiler.compile(path)
+    if refusal = compiler.refusal
+      found = compiler.error_frames.map { |error| diagnostic(error, path) }
+      return FixDiagnostic.new(1, 1, refusal, nil, [] of PlacedFrame) if found.empty?
+      return found.find { |one| !one.edit.nil? } || found[0]
+    end
+    PortWarnings.frames.each do |warning|
+      place = warning.location
+      next if place.nil? || place.macro_text || HostNames.of(place.filename) != path
+      offered = warning.edit
+      if offered.nil? && (replacement = Suggestions.of(warning.message, warning.size))
+        offered = ErrorEdit.new(place.line_number, place.column_number, warning.size, replacement)
+      end
+      if offered
+        return FixDiagnostic.new(place.line_number, place.column_number, warning.message, offered, [] of PlacedFrame)
+      end
+    end
+    nil
+  end
+
+  # An error as the file it is fixed in sees it: at its innermost frame in that file, with the innermost sentence.
+  private def diagnostic(error : ErrorFrame, path : String) : FixDiagnostic
+    frames = [] of PlacedFrame
+    frame : ErrorFrame? = ErrorText.unfold(error)
+    while frame
+      if place = frame.location
+        # A frame in a macro's expansion is at the call it came from, with nothing there to edit.
+        size = place.macro_text ? 0 : frame.size
+        if site = JsonReport.site(place)
+          frames << PlacedFrame.new(HostNames.of(site.filename), site.line_number, site.column_number, size, frame.message, place.macro_text ? nil : frame.edit)
+        end
+      end
+      frame = frame.inner
+    end
+    deepest = error.deepest_message
+    anchor = frames.reversed.find { |one| one.file == path }
+    if anchor.nil?
+      far = frames.last?
+      return FixDiagnostic.new(1, 1, far ? "#{deepest}\n(in #{far.file}:#{far.line})" : deepest, nil, frames)
+    end
+    message = deepest == anchor.message ? deepest : "#{anchor.message}\n#{deepest}"
+    related = frames.reject { |one| one.file == anchor.file && one.line == anchor.line && one.column == anchor.column }
+    edit = anchor.edit
+    if edit.nil? && (replacement = Suggestions.of(anchor.message, anchor.size))
+      edit = ErrorEdit.new(anchor.line, anchor.column, anchor.size, replacement)
+    end
+    FixDiagnostic.new(anchor.line, anchor.column, message, edit, related)
+  end
+
+  private def write_text(file : String, applied : Array(FixEdit), remaining : FixDiagnostic?, cause : PlacedFrame?, capped : Bool, single : Bool) : Nil
+    applied.each { |edit| STDOUT.puts "fixed #{file}:#{edit.line}:#{edit.column}: `#{edit.from}` -> `#{edit.to}`" }
+    if remaining.nil?
+      STDOUT.puts "#{file}: already clean" if applied.empty? && single
+      return
+    end
+    STDERR.puts "#{file}:#{remaining.line}:#{remaining.column}: #{remaining.message}"
+    program = CommandDriver.program_name
+    if cause
+      shown = relative_to(cause.file, hosted_current_dir, {{ flag?(:win32) }})
+      STDERR.puts "the cause is in #{shown}:#{cause.line}:#{cause.column}, which this run does not edit: run `#{program} fix #{shown}`"
+    end
+    if capped
+      STDERR.puts "#{applied.size} edits is this run's cap and the file still reports an error: run `#{program} fix #{file}` again"
+    end
+  end
+
+  private def write_json(path : String, applied : Array(FixEdit), remaining : FixDiagnostic?, cause : PlacedFrame?, capped : Bool) : Nil
+    made = applied.map { |edit| "{\"line\":#{edit.line},\"column\":#{edit.column},\"from\":#{JSON.to_json(edit.from)},\"to\":#{JSON.to_json(edit.to)}}" }
+    text = "{\"file\":#{JSON.to_json(path)},\"applied\":[#{made.join(",")}],\"clean\":#{remaining.nil?}"
+    text += ",\"remaining\":#{JSON.to_json(remaining.message)}" if remaining
+    text += ",\"capped\":true" if capped
+    text += ",\"cause\":{\"file\":#{JSON.to_json(cause.file)},\"line\":#{cause.line},\"column\":#{cause.column}}" if cause
+    STDOUT.puts text + "}"
+  end
+end

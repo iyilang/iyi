@@ -110,3 +110,40 @@ end
 puts typeof(left(0)), left(0), left(1), left(2)
 puts typeof(first(1)), first(1), first(7)
 puts typeof(turned(0)), turned(0), turned(2)
+
+# Defs that hand their block on to each other, each of them typed once more for what the next one's yields give: what is known of a
+# block already is not found again at every step.
+def one(x, &)
+  a = yield x
+  b = yield "s"
+  a || b
+end
+
+def two(x, &)
+  a = one(x) { |v| yield v }
+  b = one('c') { |v| yield v }
+  a || b
+end
+
+def three(x, &)
+  a = two(x) { |v| yield v }
+  b = two(2.5) { |v| yield v }
+  a || b
+end
+
+def four(x, &)
+  a = three(x) { |v| yield v }
+  b = three(nil) { |v| yield v }
+  a || b
+end
+
+def five(x, &)
+  a = four(x) { |v| yield v }
+  b = four([x]) { |v| yield v }
+  a || b
+end
+
+r = five(1) { |x| x }
+puts typeof(r), r
+r = five(1) { |x| x.is_a?(Int32) ? nil : x }
+puts typeof(r), r

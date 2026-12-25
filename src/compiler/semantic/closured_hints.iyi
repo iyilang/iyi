@@ -2,7 +2,7 @@ module compiler/semantic/closured_hints
 
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, NodeMap}
-import compiler/semantic/top_level::{SemanticProgram, Type}
+import compiler/semantic/top_level::{SemanticProgram, Type, UnionType}
 import compiler/types/merge::{TypeMerge}
 import compiler/semantic/local_table::{LocalTable}
 
@@ -31,7 +31,7 @@ pub class ClosuredMeta
   def put(place : String, type : Type, program : SemanticProgram) : Nil
     given = type
     if before = @values[place]?
-      return if before.full_name == type.full_name
+      return if before == type || before.full_name == type.full_name
       given = program.type_merge(before, type) if @version >= REPLACES
     end
     @values[place] = given
@@ -47,6 +47,7 @@ pub class ClosuredMeta
   # value of it too.
   def put_flow(place : String, type : Type, program : SemanticProgram) : Nil
     if held = @merged
+      return if held == type || (held.is_a?(UnionType) && held.union_types.any? { |member| member == type })
       return if program.type_merge(held, type).full_name == held.full_name
     end
     put(place, type, program)

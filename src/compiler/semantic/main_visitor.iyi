@@ -868,6 +868,10 @@ pub class BlockOwner
   property first_types : Array(Type?)? = nil
   # How many refusals there were when a `yield` was found to widen the block (MainVisitor#note_widened), or nil.
   property widened_at : Int32? = nil
+  # What an earlier typing of the call left the block's parameters, which this one starts them with (MainVisitor#start_hinted),
+  # and what the yields have given them so far.
+  property hinted : Array(Type)? = nil
+  getter given : Array(Type?) = [] of Type?
   # The writer's def was instantiated by a call named `new` (CallerScope#in_new).
   getter in_new : Bool
   # How deep in branches a type filter narrowed out the block is written: the callee that yields it is typed
@@ -1394,6 +1398,10 @@ pub class MainVisitor < TypeNodeHost
     raise(kept.reason)
   end
 
+  # Which calls with a block the code being typed is inside of, by their blocks' places, and the types a block of a call typed
+  # more than once was left with, by that (MainVisitor#start_hinted).
+  @block_path : UInt64 = 0_u64
+  @block_hints : Hash(UInt64, Array(Type)) = Hash(UInt64, Array(Type)).new
   # The type `self` names in a def's restrictions while a virtual dispatch copies a macro def onto a subtype, by def
   # node id (hosted Def#self_restriction_type, set around the copy's lookup in method_lookup.cr:534-567).
   @self_restrictions : Hash(UInt64, Type) = Hash(UInt64, Type).new
@@ -8252,6 +8260,7 @@ pub class MainVisitor < TypeNodeHost
                       else
                         arg_t
                       end
+          new_arg_t = hinted_param(blk, i, arg_t, new_arg_t)
           blk_vars[b_arg.name] = new_arg_t
           # A yield the pass's own body makes is typed again with the wider local, and hosted binds the parameter
           # to the yielded value; a yield in an instance a call made with the local's earlier type is hosted's
@@ -11995,6 +12004,7 @@ pub class MainVisitor < TypeNodeHost
     old_new_generic = @new_generic
     old_reach_owner = @reach_owner
     old_block_call = @current_call_block
+    old_block_path = @block_path
     # Hosted types a def's body with a visitor of its own, whose with_scope is nil (main_visitor.cr:61).
     old_with_scope = @with_scope
     @with_scope = nil
@@ -12070,6 +12080,7 @@ pub class MainVisitor < TypeNodeHost
         writer_owner.with_scope = old_with_scope
         writer_owner.inert_depth = @inert_depth
         @block_owners[blk] = writer_owner
+        enter_block_path(blk, target_def)
       end
     end
 
@@ -12232,12 +12243,14 @@ pub class MainVisitor < TypeNodeHost
     @literal_def = nil
     @literal_enclosing = nil
     @fun_literal_context = nil
+    hinted = block && start_hinted(block)
     body.as(ASTNode).accept(self)
     @literal_def = saved_literal_def
     @literal_enclosing = saved_literal_enclosing
     @fun_literal_context = saved_fun_literal_context
     passes = 0
-    while refusals_before = take_widened(block)
+    while refusals_before = (hinted ? end_hinted(block, recursive_frame, start) : take_widened(block))
+      hinted = false
       break if refusals_before > start.refusal_mark
       passes += 1
       if passes > 32
@@ -12254,6 +12267,7 @@ pub class MainVisitor < TypeNodeHost
       @literal_enclosing = saved_literal_enclosing
       @fun_literal_context = saved_fun_literal_context
     end
+    note_block_hint(block) if block && passes > 0
     ClosuredHints.note_typed(target_def)
     body_type = merge_jump_values(child_type(body.as(ASTNode)), @return_types)
     recursive_error : String? = nil
@@ -12461,6 +12475,7 @@ pub class MainVisitor < TypeNodeHost
     @flow_dead = old_flow_dead
     @with_scope = old_with_scope
     @current_call_block = old_block_call
+    @block_path = old_block_path
     @current_block_context_vars = old_block_context_vars
     @current_yield_nodes = old_yield_nodes
     @def_var_unions[target_def] = @var_unions
@@ -12602,6 +12617,84 @@ pub class MainVisitor < TypeNodeHost
       end
       start.drop_jumps
     end
+    nil
+  end
+
+  # The place of the call that yields to *block*, in what is typed around it.
+  def enter_block_path(block : Block, definition : Def) : Nil
+    line = 0
+    column = 0
+    if place = block.location
+      line = place.line_number
+      column = place.column_number
+    end
+    written = (definition.origin || definition).object_id
+    [written, line.to_u64, column.to_u64].each { |part| @block_path = (@block_path ^ part) &* 1099511628211_u64 &+ 1_u64 }
+    nil
+  end
+
+  # A def whose yields widen its block is typed more than once, and so is every def its body hands a block of its own to: what an
+  # earlier pass left such a block's parameters is what they start with, so that a chain of defs that yield to each other's
+  # blocks is not typed in twice the passes at each step. The pass is one to throw away when its yields give anything else.
+  def start_hinted(block : Block) : Bool
+    hint = @block_hints[@block_path]?
+    return false if hint.nil? || hint.size != block.args.size || block.args.any? { |arg| !type_of?(arg).nil? }
+    owner = @block_owners[block]
+    owner.hinted = hint
+    block.args.each { owner.given << nil }
+    @speculation.depth = @speculation.depth + 1
+    true
+  end
+
+  # What the parameter at *index* of *block* takes where a `yield` gives it *given* and all the yields so far *merged*.
+  def hinted_param(block : Block, index : Int32, given : Type, merged : Type) : Type
+    owner = @block_owners[block]?
+    return merged if owner.nil?
+    hint = owner.hinted
+    return merged if hint.nil?
+    before = owner.given[index]
+    owner.given[index] = before ? @program.type_merge(before, given) : given
+    @program.type_merge(hint[index], merged)
+  end
+
+  # Nil when the pass that started with an earlier one's types is the one to keep; else its types are taken back, and how many
+  # refusals there were before it is told, for the body to be typed as if nothing were known.
+  def end_hinted(block : Block?, frame : RecursiveFrame, start : BodyStart) : Int32?
+    return nil if block.nil?
+    owner = @block_owners[block]
+    hint = owner.hinted
+    return nil if hint.nil?
+    owner.hinted = nil
+    kept = take_widened(block).nil?
+    hint.each_with_index { |type, index| kept = false if owner.given[index] != type }
+    @speculation.depth = @speculation.depth - 1
+    if kept
+      settle_refusals(start.refusal_mark) unless frame.cyclic
+      return nil
+    end
+    @block_hints.delete(@block_path)
+    block.args.each { |arg| @node_types.delete(arg) }
+    @node_types.delete(block)
+    start.refusal_mark
+  end
+
+  def note_block_hint(block : Block) : Nil
+    types = [] of Type
+    block.args.each do |arg|
+      return nil unless type = type_of?(arg)
+      types << type
+    end
+    @block_hints[@block_path] = types
+    nil
+  end
+
+  # A pass kept after it was typed as one to throw away: its instances stay, and its first refusal is raised.
+  def settle_refusals(mark : Int32) : Nil
+    return nil unless @speculation.depth == 0
+    kept = (!@total || probe_live?) && @refusals.size > mark ? @refusals[mark] : nil
+    @speculation.entries.each { |entry| @speculation.dirty_keys.delete(entry.key) }
+    @speculation.entries.truncate(0, 0)
+    raise_refusal(kept) if kept
     nil
   end
 

@@ -19,6 +19,8 @@ cg_raise Error: iyi has no `ensure`: a panic unwinds by registry and skips it (S
 cg_undefined_runtime_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
 compile_ambiguous_dispatch_refused iyi-compile-native: bodies: undefined method 'unsafe_build' for Array(Dial | Meter).class
 compile_ambiguous_value_refused iyi-compile-native: bodies: ambiguous call, implicit cast of UInt32 matches all of Int64, UInt64, Float64
+compile_argument_count_refused iyi-compile-native: declarations: wrong number of type vars for Box(T) (given 2, expected 1)
+compile_block_underscore_refused iyi-compile-native: bodies: can't use underscore as generic type argument
 compile_call_modifier_refused iyi-compile-native: bodies: can't apply visibility modifier
 compile_cfield_unsafe_refused iyi-compile-native: bodies: field 'count' of struct LibC::Pair has type Int32, not String
 compile_class_method_ivar_read_refused iyi-compile-native: bodies: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
@@ -50,6 +52,7 @@ compile_forall_unbound_refused iyi-compile-native: bodies: undefined constant T
 compile_generic_guess_refused iyi-compile-native: bodies: can't infer the type of instance variable '@value' of GuessIncluder
 compile_generic_nested_new_refused iyi-compile-native: bodies: wrong number of arguments for 'Holder(Int32).new' (given 0, expected 1)
 compile_generic_new_refused iyi-compile-native: bodies: `Hold.new` can't infer `T` from its arguments: write it, `Hold(Int32).new`
+compile_generic_self_refused iyi-compile-native: bodies: undefined method 'unsafe_build' for Array(Int32).class
 compile_implicit_raise iyi-compile-native: bodies: undefined method '__crystal_raise' for top-level
 compile_import_absent_refused iyi-compile-native: declarations: CompileImportAbsent::Z has no `zf`: nothing by that name is declared in `compile_import_absent/z`, `pub` or not.
 compile_include_class_refused iyi-compile-native: declarations: Base is not a module, it's a class
@@ -83,6 +86,7 @@ compile_missing_import Error: can't find module 'nonexistent/missing_mod'. A mod
 compile_module_initialize_refused iyi-compile-native: bodies: undefined method 'unsafe_build' for Array(Base.class).class
 compile_module_self_refused iyi-compile-native: bodies: no overload matches 'Left#same' with type Right
 compile_named_free_refused iyi-compile-native: bodies: expected argument 'second' to 'pair' to be Int32, not String
+compile_named_member_refused iyi-compile-native: bodies: undefined method 'puts' for top-level
 compile_named_overload_refused iyi-compile-native: bodies: expected argument 'buffer_size' to 'Stream.new' to be Int32, not String
 compile_named_range_refused iyi-compile-native: bodies: expected argument 'second' to 'pair' to be Int32, not Int64
 compile_next_proc_refused iyi-compile-native: bodies: invalid next
@@ -107,6 +111,7 @@ compile_refusal_once_refused iyi-compile-native: bodies: undefined method 'nope'
 compile_require_again_class_refused iyi-compile-native: declarations: can't require inside type declarations
 compile_require_again_module_refused iyi-compile-native: declarations: can't require inside type declarations
 compile_require_missing_refused Error: can't find file './compile_require_missing_nothing_here' relative to '<repo>/bench/fixtures/compile_require_missing_refused.iyi'
+compile_required_import_refused iyi-compile-native: bodies: undefined method 'puts' for top-level
 compile_rescue_refused Error: iyi has no exceptions to rescue: an error is a value the caller handles (SPEC.md III.1), and a panic is caught at a task boundary (III.1.4), never here - this `rescue` would not run. Return the error, or read the task's `value`
 compile_restriction_conditional_refused iyi-compile-native: bodies: instance variable '@a' of K must be Float64, not Int32
 compile_restriction_typeof_refused iyi-compile-native: bodies: can't use typeof in type restrictions
@@ -116,15 +121,17 @@ compile_search Error: can't find module 'compile_shadow'. A module's path is its
 compile_splat_literal_refused iyi-compile-native: bodies: expected argument #1 to 'wide' to be Int64, not Int32
 compile_static_array_alias_big_const_refused iyi-compile-native: bodies: can't instantiate StaticArray(T, N) with N = 5000000000 (N must be an integer)
 compile_static_array_alias_big_refused iyi-compile-native: bodies: can't instantiate StaticArray(T, N) with N = 5000000000 (N must be an integer)
+compile_super_initialize_refused iyi-compile-native: bodies: expected argument #1 to 'Shelf#initialize' to be String, not Int32
 compile_toplevel_def_cvar_refused iyi-compile-native: declarations: can't use class variables at the top level
 compile_toplevel_receiver_def_ivar_refused iyi-compile-native: declarations: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
 compile_toplevel_self_refused iyi-compile-native: bodies: there's no self in this scope
 compile_trait_array_refused iyi-compile-native: bodies: can't use Coll in unions yet, use a more specific type
-compile_trait_ivar_refused iyi-compile-native: declarations: can't use Coll as the type of an instance variable yet, use a more specific type
+compile_trait_ivar_refused iyi-compile-native: bodies: can't use Coll as the type of an instance variable yet, use a more specific type
 compile_trait_nilable_ivar_refused iyi-compile-native: declarations: can't use Coll in unions yet, use a more specific type
 compile_trait_union_refused iyi-compile-native: bodies: can't use Coll in unions yet, use a more specific type
 compile_typedef_new_refused iyi-compile-native: bodies: undefined method 'new' for LibNet::BufT.class
 compile_typedef_value_refused iyi-compile-native: bodies: undefined method 'zork' for LibNet::Handle
+compile_unbound_return_refused iyi-compile-native: bodies: undefined constant V
 compile_undefined_type Error: undefined constant UndefinedTypeInGeneric
 compile_union_generic_alias_refused iyi-compile-native: declarations: can't use Pointer(T) in unions yet, use a more specific type
 compile_union_object_alias_refused iyi-compile-native: declarations: can't use Object in unions yet, use a more specific type

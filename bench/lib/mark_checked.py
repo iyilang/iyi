@@ -48,6 +48,12 @@ CHECKS = [
 BREAKS = {
     "far-ids-indexed": ("&* ENTRY) >= 0x40000000_u64\n", "&* ENTRY) >= 0x8000000000000000_u64\n"),
     "far-ids-dropped": ("return layout_search(type_id) if type_id > IyiHeap.read64(index)", "return 0_u64 if type_id > IyiHeap.read64(index)"),
+    "count-to-the-first": ("        if IyiHeap.read64(place) != arena\n", "        if IyiHeap.read64(place) == 0_u64\n"),
+    "count-overwritten": ("          add_live(place)\n          IyiHeap.write64(place, arena)\n", "          IyiHeap.write64(place, arena)\n"),
+    "count-unmarked": ("          IyiHeap.write64(w &+ W_LIVE_USED, IyiHeap.read64(w &+ W_LIVE_USED) | 1_u64.unsafe_shl(slot))\n", ""),
+    "count-left-behind": ("        while used != 0\n          add_live(place) if used & 1_u64 != 0\n", "        while used > 1_u64\n          add_live(place) if used & 1_u64 != 0\n"),
+    "index-one-off": ("&* 4_u64).value = place.to_i32\n", "&* 4_u64).value = (place &+ ENTRY).to_i32\n"),
+    "odd-word-kept": ("              if index & 1 != 0\n                write64(word, 0_u64)\n", "              if index & 1 != 0\n"),
 }
 
 

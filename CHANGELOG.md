@@ -120,7 +120,7 @@
   goes on to the program, and one to `iyi test` ends the tests it runs:
   neither leaves a program behind that keeps its port, and on Windows
   nothing outlives a runner that is terminated.
-  `bench/selfhost_tools_exercise.sh` runs 691 command lines under both
+  `bench/selfhost_tools_exercise.sh` runs 693 command lines under both
   compilers in one fixture tree and compares streams, status and files; 36
   are not the same, 23 of them left to the hosted compiler, each a line of
   `bench/selfhost_tools.floor`, and sixty broken copies are caught.
@@ -139,9 +139,13 @@
   hosted's. `iyi check` and `iyi build` note a spawn that changed sides since
   the artifact was written, a def a module exports is told as exported in a
   hint, and `{% unless %}` in a def is printed as written.
+  A body with a `defer` in it is read back as what it was, where it was
+  refused for a written `ensure`, and so are an `impl` written inside a
+  struct, a class variable's `@[SafeReach]` and a macro that runs the
+  program beside its file, as `std/eiy`'s do.
   `bench/selfhost_artifact_exercise.sh` compares both compilers' artifacts of
   every std module and of a program, reads each with the other, and catches
-  ten broken copies.
+  sixteen broken copies.
 
 - **The self-hosted compiler runs `iyi tool format`, and formats every file
   as hosted does.** Its formatter is the hosted one method for method, over
@@ -185,7 +189,9 @@
   bound the argument does not meet, a declared type with the wrong number of
   arguments, a module the file did not import, a type that holds itself. It
   builds what it refused: a tuple where a trait is asked, a variable an
-  `impl` assigns, an abstract class method at the top level. Of 1,000
+  `impl` assigns, an abstract class method at the top level, a call on a
+  trait nothing in the program implements. A derive's macro that fails is told
+  inside the macro, and `Nil` has no `new`. Of 1,000
   programs made wrong by one mistake a person makes, 997 are told byte for byte
   as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
   the programs of `bench/fixtures/error_text` and catches
@@ -1698,7 +1704,9 @@
   to 64 times.** Every def that does not type is found in one pass; a second
   one runs only when a generic instance made late may have caused the refusal,
   and the memory of the first is collected before it starts. A def that calls
-  one that did not type is refused for what it says itself, as hosted does.
+  one that did not type is refused for what it says itself, as hosted does. A
+  program that types and is refused for what a spawn or a handler on every
+  worker may not take is typed as often as one that is built.
 
 - **The self-hosted compiler's own source compiles in a third less memory,
   and nested `map`s no longer take time that doubles with their depth.**

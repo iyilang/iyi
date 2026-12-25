@@ -180,6 +180,10 @@ pub class Compiler
 
   LATE_RUNS = 5
 
+  # Whether the refusal is what the spawns' check says of a program that typed: it is the program a build would lower, so
+  # no other typing is asked for.
+  @typed_through : Bool = false
+
   # Hosted types the definition probes one at a time and keeps what each finds, so a program with several defs that do not type
   # is refused with every one (CodeErrors: one error per definition, the later ones after the first). A run types them all and
   # keeps what each said (ProbeCollect): *probe_errors*, of the last run, in order.
@@ -251,6 +255,7 @@ pub class Compiler
     @late_first = nil
     result = compile_once(root_filename)
     while !@refusal.nil? && !@config.keep_going && !ClosuredHints.endless? && @closured_runs < CLOSURED_RUNS && @late_runs < LATE_RUNS
+      break if @typed_through
       first = @refusal
       retyped = !first.nil? && first.as(String) == "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
       if ClosuredHints.in_place_used? && ClosuredHints.certain? && !retyped && !LateInstances.discovering? && !LateInstances.unsettled?
@@ -669,7 +674,9 @@ pub class Compiler
     casts = group do |g|
       task = g.spawn do
         typed.visitor.refuse_pending_casts
+        @typed_through = LateInstances.deferred.nil?
         settle_spawns(typed, root_filename)
+        @typed_through = false
         if @config.describes_modules
           @artifacts = ArtifactWriter.new(typed, ArtifactBuild.new(@config.compiler_version, triple, flags, @loader.module_packages, @loader.artifacts, @config.no_codegen)).prepare
         end

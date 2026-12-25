@@ -1,0 +1,8 @@
+abstract class Shape
+  abstract def size : Int32
+end
+
+shape = ([] of Shape)[0]?
+if shape
+  puts [1, 2].map { |i| i + shape.size }.size
+end

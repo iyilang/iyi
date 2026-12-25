@@ -102,6 +102,9 @@ class LoopFunction(rule.RuleFunction):
         known = loop["sizes"].get(array)
         size = known if known and rng.random() < .5 else self.make(f"load i32, ptr {self.field(array, 0)}, align 4")
         fits, out = self.label(), self.label()
+        told = loop["made"] + [size] if rng.random() < .5 else loop["made"]  # what a raise tells about
+        if rng.random() < .04:  # the size is another by the time it is told
+            self.emit(f"store i32 {rng.choice([loop['small'], '3'])}, ptr {self.field(array, 0)}, align 4")
         roll = rng.random()
         if roll < .75:
             wide, count = self.make(f"sext i32 {index} to i64"), self.make(f"sext i32 {size} to i64")
@@ -122,15 +125,20 @@ class LoopFunction(rule.RuleFunction):
             low = self.make(f"icmp slt i32 {index}, 0")
             picked = self.make(f"select i1 {low}, i32 {again}, i32 {index}")
             on, last = self.label(), self.label()
-            self.way(self.make(f"icmp slt i32 {picked}, 0"), self.stop(loop["made"]), on)
+            self.way(self.make(f"icmp slt i32 {picked}, 0"), self.stop(told), on)
             self.start(on)
-            self.way(self.make(f"icmp sge i32 {picked}, {size}"), self.stop(loop["made"]), last)
+            self.way(self.make(f"icmp sge i32 {picked}, {size}"), self.stop(told), last)
             self.start(last)
             join = self.label()
             self.jump(join)
             ways = (picked, last, join)
+        elif rng.random() < .3:  # one raise for several checks: each hands it what it tells
+            if not loop.get("shared"):
+                loop["shared"] = (self.label(), [])
+            loop["shared"][1].append((size, self.here()))
+            self.jump(loop["shared"][0])
         else:
-            self.jump(self.stop(loop["made"]))
+            self.jump(self.stop(told))
         self.start(fits)
         if ways:
             self.jump(ways[2])
@@ -302,6 +310,10 @@ class LoopFunction(rule.RuleFunction):
         for name, made in bad:
             self.start(name)
             self.raising(*[self.make(f"sext i32 {v} to i64") for v in rng.sample(made, 1)])
+        if loop.get("shared"):
+            self.start(loop["shared"][0])
+            v = self.make(f"phi i32 {', '.join(f'[ {v}, label %{way} ]' for v, way in loop['shared'][1])}")
+            self.raising(self.make(f"sext i32 {v} to i64"))
         self.start(leave)
         self.jump(last)
         self.start(last)
@@ -418,7 +430,7 @@ class LoopFunction(rule.RuleFunction):
                 at = self.make(f"load ptr, ptr {self.field(f'@{kind}_{rng.randrange(MANY)}', 2)}, align 8")
             bases.append((at, kind))
         same = {kind: self.variable(kind) if kind != "float" else self.make(f"fptrunc double {self.variable('double')} to float") for kind in {*kinds, "i32", "i64"}}
-        shift = self.make(f"sext i32 {small} to i64")
+        shift, far = self.make(f"sext i32 {small} to i64"), False
         begun, sums = {}, []
         for kind in kinds:
             if kind[0] == "i" and rng.random() < .5:
@@ -427,6 +439,9 @@ class LoopFunction(rule.RuleFunction):
         if wide:
             begin = self.make(f"sext i32 {begin} to i64") if begin[0] == "%" else begin
             end = rng.choice(["-9223372036854775808", "-9223372036854775790"]) if rng.random() < .06 else self.make(f"sext i32 {end} to i64") if end[0] == "%" else end
+            if rng.random() < .1:  # near the end of its type
+                begin = self.make(f"or i64 {self.variable('i64')}, 9223372036854775{rng.choice([800, 792, 776])}")
+                end, shift, far = "9223372036854775807", self.make(f"sub i64 0, {begin}"), True
         of = "i64" if wide else "i32"
         before = self.here()
         head, inner, leave = [self.label() for _ in range(3)]
@@ -436,7 +451,8 @@ class LoopFunction(rule.RuleFunction):
         self.emit(f"{i} = phi {of} [ {begin}, label %{before} ], [ {i2}, label %{inner} ]")
         for kind, s, s2, _ in sums:
             self.emit(f"{s} = phi {kind} [ {begun[s]}, label %{before} ], [ {s2}, label %{inner} ]")
-        test = self.make(f"icmp slt {of} {i}, {end}") if wide or rng.random() < .6 else self.make(f"icmp slt i64 {self.make(f'sext i32 {i} to i64')}, {self.make(f'sext i32 {end} to i64')}")
+        order = rng.choice(["slt"] * 7 + ["sle", "ult"])
+        test = self.make(f"icmp {order} {of} {i}, {end}") if wide or rng.random() < .6 else self.make(f"icmp {order} i64 {self.make(f'sext i32 {i} to i64')}, {self.make(f'sext i32 {end} to i64')}")
         self.way(test, inner, leave)
         self.start(inner)
         at = i if wide else self.make(f"sext i32 {i} to i64")
@@ -444,7 +460,9 @@ class LoopFunction(rule.RuleFunction):
         def place(base, kind):
             roll = rng.random()
             index = at
-            if roll < .15:
+            if far:
+                index = self.make(f"add i64 {at}, {shift}")
+            elif roll < .15:
                 index = self.make(f"add nsw i64 {at}, {rng.choice([1, 2, 3, -1, -2, 5])}")
             elif roll < .2 and not wide:
                 index = self.make(f"sext i32 {self.make(f'add nsw i32 {i}, {rng.choice(['1', '-1', small])}')} to i64")
@@ -452,7 +470,8 @@ class LoopFunction(rule.RuleFunction):
                 index = self.make(f"add nsw i64 {shift}, {at}")
             elif roll < .28:  # not one after the other
                 index = rng.choice([shift, self.make(f"sub nsw i64 {shift}, {at}"), self.make(f"shl nsw i64 {at}, 1")])
-            return self.make(f"getelementptr inbounds {kind}, ptr {base}, i64 {index}")
+            step = kind if rng.random() < .96 else rng.choice(["i32", "i64", "i16"])
+            return self.make(f"getelementptr inbounds {step}, ptr {base}, i64 {index}")
 
         def turned(v, kind, to):
             if kind == to or to in ("double", "float") or kind in ("double", "float"):
@@ -483,9 +502,14 @@ class LoopFunction(rule.RuleFunction):
         for kind, s, s2, name in sums:
             v, had_kind = rng.choice(had[-3:])
             v = turned(v, had_kind, kind)
-            if rng.random() < .3:
+            roll = rng.random()
+            if roll < .3:
                 s = self.make(f"{name if name != 'add' else rng.choice(['add', 'sub'])} {kind} {s}, {turned(*rng.choice(had), kind)}")
-            self.emit(f"{s2} = {name} {kind} {s}, {v}")
+            elif roll < .38:
+                s = self.make(f"{rng.choice(['add', 'xor', 'and', 'sub'])} {kind} {turned(*rng.choice(had), kind)}, {s}")
+            if rng.random() < .1:
+                self.emit(f"store {kind} {s}, ptr {self.make(f'getelementptr inbounds {kind}, ptr {bases[0][0]}, i64 {at}')}, align 1")
+            self.emit(f"{s2} = {name} {kind} {s}, {v}" if name in ("or", "and") or rng.random() < .7 else f"{s2} = {'sub' if name == 'add' and rng.random() < .5 else name} {kind} {v}, {s}")
         self.emit(f"{i2} = add nsw {of} {i}, 1")
         self.jump(head)
         self.start(leave)

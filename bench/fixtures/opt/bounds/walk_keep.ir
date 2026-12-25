@@ -1,0 +1,80 @@
+; iyi-ir 1
+source_filename = "bounds-walk-keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%"Array(Int32)" = type { i32, i32, ptr }
+; What the loop writes may be the size it asks: no turn is known ahead.
+define external void @size_of_its_own(ptr %a, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %size.p = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size = load i32, ptr %size.p, align 4
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %next, label %bad
+next:
+  %buffer.p = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
+  %buffer = load ptr, ptr %buffer.p, align 8
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  store i32 %i, ptr %p, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  ret void
+}
+
+; A call on every turn costs more than the check.
+define external void @calls(i32 %size, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %next, label %bad
+next:
+  call void (i32) @told(i32 %i)
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  ret void
+}
+
+; Two turns at most: the limit costs more than the checks.
+define external void @short(ptr %buffer, i32 %size) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %next ]
+  %more = icmp slt i32 %i, 2
+  br i1 %more, label %body, label %done
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %next, label %bad
+next:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  store i32 %i, ptr %p, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  ret void
+}
+declare external void @raise()
+declare external void @told(i32)

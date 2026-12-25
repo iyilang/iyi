@@ -1,0 +1,114 @@
+; iyi-ir 1
+source_filename = "bounds-walk"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%"Array(Int32)" = type { i32, i32, ptr }
+; A sum of an array: the check of the index and that of the counter's step go, and the loop stays behind for the turn that raises.
+define external i64 @sum(ptr %buffer, i32 %size, i32 %n) {
+entry:
+  %count = sext i32 %size to i64
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %next ]
+  %s = phi i64 [ 0, label %entry ], [ %t, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %in = icmp ult i64 %w, %count
+  br i1 %in, label %fine, label %bad
+fine:
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  %v = load i32, ptr %p, align 4
+  %wide = sext i32 %v to i64
+  %t = add i64 %s, %wide
+  %step = intrinsic llvm.sadd.with.overflow.i32(i32 %i, i32 1)
+  %over = extractvalue { i32, i1 } %step, 1
+  %j = extractvalue { i32, i1 } %step, 0
+  br i1 %over, label %wraps, label %next
+next:
+  br label %head
+bad:
+  call void (i32) @told(i32 %i)
+  unreachable
+wraps:
+  call void () @raise()
+  unreachable
+done:
+  ret i64 %s
+}
+
+; From both ends at once, down and up: the second index is a number less the counter.
+define external void @swap(ptr %buffer, i32 %size, i32 %half) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %next ]
+  %more = icmp slt i32 %i, %half
+  br i1 %more, label %body, label %done
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %low, label %bad
+low:
+  %last = intrinsic llvm.ssub.with.overflow.i32(i32 %size, i32 1)
+  %last.v = extractvalue { i32, i1 } %last, 0
+  %last.o = extractvalue { i32, i1 } %last, 1
+  br i1 %last.o, label %bad, label %back
+back:
+  %from = intrinsic llvm.ssub.with.overflow.i32(i32 %last.v, i32 %i)
+  %from.v = extractvalue { i32, i1 } %from, 0
+  %from.o = extractvalue { i32, i1 } %from, 1
+  br i1 %from.o, label %bad, label %there
+there:
+  %in.too = icmp ult i32 %from.v, %size
+  br i1 %in.too, label %next, label %bad
+next:
+  %a.w = sext i32 %i to i64
+  %b.w = sext i32 %from.v to i64
+  %a = getelementptr inbounds i32, ptr %buffer, i64 %a.w
+  %b = getelementptr inbounds i32, ptr %buffer, i64 %b.w
+  %x = load i32, ptr %a, align 4
+  %y = load i32, ptr %b, align 4
+  store i32 %y, ptr %a, align 4
+  store i32 %x, ptr %b, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  ret void
+}
+
+; Down to zero, and the count of what was found, which stays far from the end of its type.
+define external i32 @down(ptr %buffer, i32 %size, i32 %from) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ %from, label %entry ], [ %j, label %next ]
+  %c = phi i32 [ 0, label %entry ], [ %d, label %next ]
+  %more = icmp sge i32 %i, 0
+  br i1 %more, label %body, label %done
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %fine, label %bad
+fine:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  %v = load i32, ptr %p, align 4
+  %odd = and i32 %v, 1
+  %sum = intrinsic llvm.sadd.with.overflow.i32(i32 %c, i32 %odd)
+  %d = extractvalue { i32, i1 } %sum, 0
+  %over = extractvalue { i32, i1 } %sum, 1
+  br i1 %over, label %bad, label %next
+next:
+  %j = add nsw i32 %i, -1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  ret i32 %c
+}
+declare external void @raise()
+declare external void @told(i32)

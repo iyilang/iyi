@@ -104,6 +104,8 @@ enum DeferredKind
   # a piece of a thread-local's address (the thread pointer, the variable's offset, their sum, the pointer made of it) that
   # the loads and stores through the pointer fold into %fs:sym@TPOFF
   TlsAddress
+  # the sum of an index and a number, and its extension, which the address adds itself
+  IndexSum
   # the mask and the shifted one of `x & (1 << n) != 0`, which the compare tests as one bit of x
   BitTest
 end
@@ -198,6 +200,7 @@ class X64Isel
     @whole_reads = FunctionInts.new(own)
     @mem_uses = FunctionInts.new(own)
     @int_addresses = Hash(Value, IntAddress).new
+    @index_sums = Hash(Value, {Value, Int64}).new # by the address: the index without the number added to it, and that in bytes
     @overflow_cc = Hash(Value, Int32).new
     @fused_overflow = Hash(Value, Bool).new
     @places = FunctionInts.new(own)
@@ -2127,6 +2130,7 @@ class X64Isel
     return false if value.nil?
     c = value.as(Int64)
     a = first_leaf(other)
+    fits = t.bits == 64 || (i.aux_int & 2_i64) != 0_i64 # multiply-skip-canon
     if c == 0_i64
       bind_result(i, [const_gpr(0_i64)])
     elsif c == 1_i64
@@ -2136,7 +2140,7 @@ class X64Isel
       while (1_i64 << shift) < c
         shift = shift + 1
       end
-      bind_result(i, [canon(tied_imm(XOp::ShlImm, a, shift.to_i64), t)])
+      bind_result(i, [settle(tied_imm(XOp::ShlImm, a, shift.to_i64), t, fits)])
     elsif c == 3_i64 || c == 5_i64 || c == 9_i64
       d = gpr
       m = xop(XOp::LeaIdx)
@@ -2145,9 +2149,9 @@ class X64Isel
       m.uses << vop(a)
       m.uses << vop(a)
       emit(m)
-      bind_result(i, [canon(d, t)])
+      bind_result(i, [settle(d, t, fits)])
     elsif fits_simm32?(c)
-      bind_result(i, [canon(tied_imm(XOp::ImulImm, a, c), t)])
+      bind_result(i, [settle(tied_imm(XOp::ImulImm, a, c), t, fits)])
     else
       return false
     end
@@ -2175,7 +2179,7 @@ class X64Isel
         shifted_value = tied_imm(imm_kind, a, constant.as(Int64))
         # An arithmetic shift of a canonical value is canonical, and so is a logical shift of its zero extension
         # by one or more.
-        keeps = op == Op::AShr || (op == Op::LShr && constant.as(Int64) >= 1_i64)
+        keeps = op == Op::AShr || (op == Op::LShr && constant.as(Int64) >= 1_i64) || (op == Op::Shl && (i.aux_int & 2_i64) != 0_i64) # shift-skip-canon
         bind_result(i, [keeps ? shifted_value : canon_result(i, shifted_value, t)])
         return
       end
@@ -2594,6 +2598,10 @@ class X64Isel
     end
   end
 
+  def packed_swaps?(op : Op) : Bool
+    op == Op::Add || op == Op::Mul || op == Op::And || op == Op::Or || op == Op::Xor || op == Op::FAdd || op == Op::FMul # packed-either-first
+  end
+
   def lower_packed(i : Inst) : Nil
     op = i.op
     if op == Op::Splat
@@ -2630,7 +2638,14 @@ class X64Isel
         fail("a #{op} of #{i.type} is not lowered for x86_64")
         return
       end
-      bind_result(i, [packed(code, a, first_leaf(i.args[1]))])
+      b = first_leaf(i.args[1])
+      # The register written over is the one that is no value of every turn.
+      if packed_swaps?(op) && i.args[0].is_a?(Inst) && i.args[0].as(Inst).op == Op::Splat
+        kept = a
+        a = b
+        b = kept
+      end
+      bind_result(i, [packed(code, a, b)])
     end
   end
 
@@ -2934,7 +2949,7 @@ class X64Isel
       return
     end
     if op == Op::Trunc
-      bind_result(i, [not_negative?(i) ? src : canon(src, t)]) # trunc-in-range
+      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || not_negative?(i) ? src : canon(src, t)]) # trunc-in-range
     elsif op == Op::ZExt && @zero_loads.has_key?(i.args[0])
       bind_result(i, [src]) # the load zero-extended it
     elsif op == Op::ZExt && flag_value?(i.args[0])
@@ -3397,6 +3412,27 @@ class X64Isel
     index = gep.args[shape.terms[0][0]]
     return unless index.type.int? && index.type.bits <= 64 && !i128?(index.type)
     @deferred[gep] = DeferredKind::IndexedAddress
+    plan_index(gep, index, stride, shape.const_off, block)
+  end
+
+  # `a[i + 1]`: the number goes into the displacement, when the sum is read once. A sum of 64 bits wraps as an address does; one of
+  # fewer has to say that it does not.
+  def plan_index(gep : Inst, index : Value, stride : Int64, offset : Int64, block : Int32) : Nil
+    sum = index
+    if sum.is_a?(Inst) && sum.as(Inst).op == Op::SExt && single_local_use?(sum, block)
+      sum = sum.as(Inst).args[0]
+      return unless sum.is_a?(Inst) && (sum.as(Inst).aux_int & 2_i64) != 0_i64 # index-sum-wraps
+    elsif sum.type.bits != 64
+      return
+    end
+    return unless sum.is_a?(Inst) && (sum.as(Inst).op == Op::Add || sum.as(Inst).op == Op::Sub) && single_local_use?(sum, block) && !@deferred.has_key?(sum) && !@deferred.has_key?(index)
+    by = int_const(sum.as(Inst).args[1])
+    return if by.nil? || by > 134217728_i64 || by < -134217728_i64
+    ahead = (sum.as(Inst).op == Op::Sub ? 0_i64 - by : by) * stride
+    return if ahead + offset > 1073741824_i64 || ahead + offset < -1073741824_i64
+    @index_sums[gep] = {sum.as(Inst).args[0], ahead}
+    @deferred[sum] = DeferredKind::IndexSum
+    @deferred[index] = DeferredKind::IndexSum
   end
 
   # An integer in `y` that is the base, the index (a shl by 0 to 3, or the value itself) and the constant of an address:
@@ -3555,15 +3591,20 @@ class X64Isel
     return nil unless kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress
     shape = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args).as(GepPlan)
     base_value = gep.args[0]
+    offset = shape.const_off
+    index = kind == DeferredKind::Address ? base_value : gep.args[shape.terms[0][0]]
+    if sum = @index_sums[gep]?
+      index = sum[0]
+      offset = offset + sum[1] # index-sum
+    end
     if slot = @slots[base_value]?
-      place = Operand.new(OperandKind::FrameSlot, slot, shape.const_off)
+      place = Operand.new(OperandKind::FrameSlot, slot, offset)
       return FoldedAddress.new(place, -1, 1, 0_i64) if kind == DeferredKind::Address
-      return FoldedAddress.new(place, first_leaf(gep.args[shape.terms[0][0]]), shape.terms[0][1].to_i32, 0_i64) # frame-index
+      return FoldedAddress.new(place, first_leaf(index), shape.terms[0][1].to_i32, 0_i64) # frame-index
     end
     base = vop(first_leaf(base_value))
-    return FoldedAddress.new(base, -1, 1, shape.const_off) if kind == DeferredKind::Address
-    term = shape.terms[0]
-    FoldedAddress.new(base, first_leaf(gep.args[term[0]]), term[1].to_i32, shape.const_off)
+    return FoldedAddress.new(base, -1, 1, offset) if kind == DeferredKind::Address
+    FoldedAddress.new(base, first_leaf(index), shape.terms[0][1].to_i32, offset)
   end
 
   # dst <- base + index * scale + disp: the address a fold could not put in the access itself.

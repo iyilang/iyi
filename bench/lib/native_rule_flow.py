@@ -408,21 +408,26 @@ class RuleFunction(code.Function):
         x = self.small(kind)
         asked = x if rng.random() < .85 else self.small(kind)
         if kind == "i32" and rng.random() < .3:
+            own = asked == x
             asked = self.make(f"sext i32 {asked} to i64")
             self.widened.add(asked)
+        else:
+            own = asked == x
         order = rng.choice(["slt"] * 4 + ["sge"] * 3 + ["sle"])
         test = self.make(f"icmp {order} {'i64' if kind == 'i32' and asked.startswith('%') and asked in self.widened else kind} {asked}, {rng.choice(['0'] * 9 + ['1'])}")
         n = rng.choice(["10", "4"]) if rng.random() < .7 else self.make(f"and {kind} {self.value(kind)}, 15")
         head = self.here()
         below, on, other = self.label(), self.label(), self.label()
         sides = [below, rng.choice([on, other])]
-        if (order == "sge") != (rng.random() < .1):
+        turned = (order == "sge") != (rng.random() < .1)
+        if turned:
             sides.reverse()
         self.branch(test, *sides)
         self.start(below)
         flag = "nuw " if rng.random() < .3 else "nsw " if rng.random() < .3 and n[0] != "%" else ""
         base = x if rng.random() < .85 else self.small(kind)
-        if flag == "nuw " or base != x:
+        # What is said not to wrap may not: the number added to is no greater than 1 where the test is asked the right way round.
+        if flag == "nuw " or base != x or not own or turned != (order == "sge"):
             flag = ""
         s = self.make(f"add {flag}{kind} " + ", ".join(rng.sample([base, n], 2)))
         if rng.random() < .2:

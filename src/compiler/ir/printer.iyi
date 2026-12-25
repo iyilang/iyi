@@ -476,7 +476,7 @@ class IrPrinter
     when Op::FCmp
       return "fcmp #{real_pred_word(i.aux_int)} #{typed(i.args[0], numbers)}, #{bare(i.args[1], numbers)}"
     when Op::Trunc, Op::ZExt, Op::SExt, Op::FPTrunc, Op::FPExt, Op::FPToSI, Op::FPToUI, Op::SIToFP, Op::UIToFP, Op::PtrToInt, Op::IntToPtr, Op::BitCast, Op::AddrSpaceCast
-      return "#{cast_word(cast_ordinal(i.op))} #{typed(i.args[0], numbers)} to #{i.type.to_s}"
+      return "#{cast_word(cast_ordinal(i.op))}#{i.op == Op::Trunc && i.aux_int & 2_i64 != 0_i64 ? " nsw" : ""} #{typed(i.args[0], numbers)} to #{i.type.to_s}"
     when Op::ExtractValue
       return "extractvalue #{typed(i.args[0], numbers)}, #{i.aux_int}"
     when Op::InsertValue

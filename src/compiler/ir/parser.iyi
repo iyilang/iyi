@@ -1141,10 +1141,15 @@ class IrParser
         shape.set(Op::FCmp, types.int1, real_predicate_ordinal(pred, c), nil)
       end
     when "trunc", "zext", "sext", "fptrunc", "fpext", "fptosi", "fptoui", "sitofp", "uitofp", "ptrtoint", "inttoptr", "bitcast", "addrspacecast"
+      flags = 0_i64
+      if op_word == "trunc" && c.ident?("nsw")
+        c.take
+        flags = 2_i64
+      end
       operand(c, types, resolve, shape, nil, true)
       c.expect_ident("to")
       t = parse_type(c, types)
-      shape.set(cast_op(op_word), t, 0_i64, nil)
+      shape.set(cast_op(op_word), t, flags, nil)
     when "extractvalue"
       agg = peek_type(c, types)
       operand(c, types, resolve, shape, nil, true)

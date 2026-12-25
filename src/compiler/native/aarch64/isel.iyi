@@ -2124,7 +2124,7 @@ class Isel
     of = t.element_type
     half = t.bits // 2
     while half >= of.bits
-      other = half == 64 ? packed(0x6E004000_i64, v, v) : packed_shift(Op::LShr, 64, v, half.to_i64) # packed-fold-half
+      other = half == 64 ? packed(0x6E004000_i64, v, v) : packed_shift(Op::LShr, 64, v, half.to_i64) # packed-fold-ext
       v = packed(packed_word(op, of.bits), v, other)
       half = half // 2
     end
@@ -2315,7 +2315,7 @@ class Isel
       return
     end
     if op == Op::Trunc
-      bind_result(i, [canon(src, t)])
+      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 ? src : canon(src, t)]) # trunc-keeps
     elsif op == Op::ZExt
       bind_result(i, [canon(zext(src, src_type), t)])
     elsif op == Op::SExt

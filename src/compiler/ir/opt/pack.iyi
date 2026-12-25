@@ -11,6 +11,7 @@ import compiler/ir/opt/analysis::{KeptTables}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/prove::{inverse}
 
 # Packed loops: a loop that does the same to one element after another does it to the 16 bytes of a vector register at once.
 #
@@ -152,7 +153,9 @@ class Pack
     return false unless test.is_a?(Inst) && !outside?(test) && test.as(Inst).op == Op::ICmp
     stays = term.targets[0] == body
     asked = test.as(Inst).aux_int
-    return false unless asked == (stays ? IntPredicate::SLT : IntPredicate::SGE).value.to_i64 # pack-test
+    asked = inverse(asked) unless stays
+    # Up to the bound and no further is what the packed loop does; whether the loop takes the bound's own turn too is left to it.
+    return false unless asked == IntPredicate::SLT.value.to_i64 || asked == IntPredicate::SLE.value.to_i64 || asked == IntPredicate::NE.value.to_i64 # pack-test
     counter = test.as(Inst).args[0]
     if counter.is_a?(Inst) && counter.as(Inst).op == Op::SExt && !outside?(counter)
       counter = counter.as(Inst).args[0]
@@ -192,9 +195,9 @@ class Pack
       return -1_i64 unless inst.op == Op::Add || inst.op == Op::Sub || inst.op == Op::And || inst.op == Op::Or || inst.op == Op::Xor
       op = inst.op == Op::Sub ? Op::Add : inst.op
       kind = op.value.to_i64 if kind < 0
-      return -1_i64 unless kind == op.value.to_i64 && read_once?(inst)             # pack-gathers-one-way
-      from = leads_back?(inst.args[0], phi, 0) ? 0 : 1                   # pack-gathers-from
-      return -1_i64 if inst.op == Op::Sub && from == 1                      # pack-gathers-taken
+      return -1_i64 unless kind == op.value.to_i64 && read_once?(inst) # pack-gathers-one-way
+      from = leads_back?(inst.args[0], phi, 0) ? 0 : 1
+      return -1_i64 if inst.op == Op::Sub && from == 1 # pack-gathers-taken
       return -1_i64 if inst.args[0] == inst.args[1]
       at = inst.args[from]
       steps = steps + 1
@@ -256,8 +259,6 @@ class Pack
     when Op::SExt, Op::ZExt, Op::Trunc
       from = inst.args[0].type
       return false unless number?(inst.type) && number?(from) && !outside?(inst.args[0]) && takes?(inst.args[0])
-      apart = from.bits < inst.type.bits ? inst.type.bits // from.bits : from.bits // inst.type.bits
-      return false if apart > 4 # pack-steps
       @packed[inst] = true
       true
     else
@@ -346,7 +347,7 @@ class Pack
     end
     return 0 if widest == 0
     lanes = 128 // widest
-    lanes * narrowest >= 32 ? lanes : 0
+    lanes * narrowest >= 32 ? lanes : 0 # pack-fills
   end
 
   # The pairs of accesses to ask of ahead of the loop, or nil when two meet that lie in one buffer, or there are too many.
@@ -443,6 +444,7 @@ class Pack
     @changed = true
     room = @fn.append_basic_block("pack.room")
     turn = @fn.append_basic_block("pack.turn")
+    head = @fn.append_basic_block("pack.head")
     done = @fn.append_basic_block("pack.done")
     # Enough turns: `begun + least` has room in 64 bits, and `bound - least` once it is known to be no less than that.
     old = entry.insts.pop
@@ -487,21 +489,24 @@ class Pack
       enter = room
     end
     @outside.each { |v| spread[v] = put(enter, Op::Splat, lanes_type(v.type), [v] of Value) }
+    # The counter at which a turn that goes on has its last number.
     last_turn = put(enter, Op::Sub, i64, [wide_bound, number(least)] of Value, 2_i64)
     # The packed loop.
-    at = put(turn, Op::Phi, i64, [] of Value)
+    at = put(head, Op::Phi, i64, [] of Value)
     at.add_incoming(start, enter)
     sums = [] of {Inst, Inst}
     @header.insts.each do |phi|
       break unless phi.op == Op::Phi
       next if phi == @counter
       nothing = @builder.const_int(phi.type, gathered(phi) == Op::And.value.to_i64 ? -1_i64 : 0_i64) # pack-nothing-yet
-      made = put(turn, Op::Phi, lanes_type(phi.type), [] of Value)
+      made = put(head, Op::Phi, lanes_type(phi.type), [] of Value)
       sums << {phi, made}
       made.add_incoming(put(enter, Op::Splat, lanes_type(phi.type), [nothing] of Value), enter)
       spread[phi] = made
     end
-    enter.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [turn])
+    enter.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [head])
+    more_turns = put(head, Op::ICmp, i1, [at, last_turn] of Value, IntPredicate::SLE.value.to_i64) # pack-goes-on
+    head.insts << new_inst(Op::CondBr, void, [more_turns] of Value, 0_i64, nil, [turn, done])
     shared = [] of {Access, Value}
     round = 0
     while round < rounds
@@ -530,18 +535,17 @@ class Pack
     sums.each { |sum| sum[1].add_incoming(spread[following(sum[0])], turn) }
     grown = put(turn, Op::Add, i64, [at, number(least)] of Value, 2_i64)
     at.add_incoming(grown, turn)
-    more_turns = put(turn, Op::ICmp, i1, [grown, last_turn] of Value, IntPredicate::SLE.value.to_i64) # pack-goes-on
-    turn.insts << new_inst(Op::CondBr, void, [more_turns] of Value, 0_i64, nil, [turn, done])
+    turn.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [head])
     # Back to the loop as it was, for what is left.
     @header.insts.each do |phi|
       break unless phi.op == Op::Phi
       first_value = phi.args[1 - way_back(phi)]
       phi.add_incoming(first_value, room) if clear
       if phi == @counter
-        phi.add_incoming(phi.type.bits == 64 ? grown : put(done, Op::Trunc, phi.type, [grown] of Value), done)
+        phi.add_incoming(phi.type.bits == 64 ? at : put(done, Op::Trunc, phi.type, [at] of Value), done)
       else
         kind = gathered(phi)
-        lanes = put(done, Op::Fold, phi.type, [spread[following(phi)]] of Value, kind)
+        lanes = put(done, Op::Fold, phi.type, [sums.find { |sum| sum[0] == phi }.as({Inst, Inst})[1]] of Value, kind)
         phi.add_incoming(put(done, Op.new(kind.to_i32), phi.type, [first_value, lanes] of Value), done)
       end
     end

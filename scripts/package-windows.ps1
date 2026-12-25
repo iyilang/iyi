@@ -324,3 +324,6 @@ try {
         Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+
+# `migrate nodir` above fails, as it must; that is not the exit status of this script.
+exit 0

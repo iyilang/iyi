@@ -1049,7 +1049,7 @@ static void body(void);
 __asm__(".text\n.globl switch_to\n.p2align 2\nswitch_to:\n sub sp,sp,#160\n stp x19,x20,[sp]\n stp x21,x22,[sp,#16]\n stp x23,x24,[sp,#32]\n stp x25,x26,[sp,#48]\n stp x27,x28,[sp,#64]\n stp x29,x30,[sp,#80]\n"
         " stp d8,d9,[sp,#96]\n stp d10,d11,[sp,#112]\n stp d12,d13,[sp,#128]\n stp d14,d15,[sp,#144]\n mov x9,sp\n str x9,[x0]\n mov sp,x1\n"
         " ldp x19,x20,[sp]\n ldp x21,x22,[sp,#16]\n ldp x23,x24,[sp,#32]\n ldp x25,x26,[sp,#48]\n ldp x27,x28,[sp,#64]\n ldp x29,x30,[sp,#80]\n ldp d8,d9,[sp,#96]\n ldp d10,d11,[sp,#112]\n ldp d12,d13,[sp,#128]\n ldp d14,d15,[sp,#144]\n add sp,sp,#160\n ret\n");
-#define SAVED(to) __asm__ volatile("stp x19,x20,[%0]; stp x21,x22,[%0,#16]; stp x23,x24,[%0,#32]; stp x25,x26,[%0,#48]; stp x27,x28,[%0,#64]; stp d8,d9,[%0,#80]; stp d10,d11,[%0,#96]; stp d12,d13,[%0,#112]; stp d14,d15,[%0,#128]" :: "r"(memset(to, 0, sizeof to)) : "memory")
+#define SAVED(to) __asm__ volatile("stp x19,x20,[%0]\nstp x21,x22,[%0,#16]\nstp x23,x24,[%0,#32]\nstp x25,x26,[%0,#48]\nstp x27,x28,[%0,#64]\nstp d8,d9,[%0,#80]\nstp d10,d11,[%0,#96]\nstp d12,d13,[%0,#112]\nstp d14,d15,[%0,#128]" :: "r"(memset(to, 0, sizeof to)) : "memory")
 static uint8_t *first_frame(uint8_t *top) { uint64_t *sp = (uint64_t *)top - 24; memset(sp, 0, 192); sp[11] = (uint64_t)body; return (uint8_t *)sp; }
 #else
 __asm__(".text\n.globl switch_to\nswitch_to:\n push %rbx\n push %rbp\n push %r12\n push %r13\n push %r14\n push %r15\n mov %rsp,(%rdi)\n mov %rsi,%rsp\n"

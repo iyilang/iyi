@@ -17,7 +17,8 @@ src/compiler/backend/native.iyi 3
 src/compiler/collector_growth.iyi 3
 src/compiler/command/affected_check.iyi 3
 src/compiler/command/analysis.iyi 2
-src/compiler/command/build_inputs.iyi 4
+# file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
+src/compiler/command/build_inputs.iyi 3
 src/compiler/command/clean.iyi 2
 src/compiler/command/context.iyi 3
 src/compiler/command/coverage_report.iyi 3
@@ -36,6 +37,7 @@ src/compiler/command/format.iyi 2
 src/compiler/command/front.iyi 2
 src/compiler/command/get.iyi 2
 src/compiler/command/hierarchy.iyi 2
+src/compiler/command/hosted.iyi 3
 src/compiler/command/impact.iyi 2
 src/compiler/command/imports.iyi 2
 src/compiler/command/init.iyi 2
@@ -43,6 +45,7 @@ src/compiler/command/json_report.iyi 3
 src/compiler/command/mcp.iyi 2
 src/compiler/command/mod_commands.iyi 4
 src/compiler/command/path_filter.iyi 3
+src/compiler/command/receipts.iyi 3
 src/compiler/command/release.iyi 2
 src/compiler/command/source_tools.iyi 3
 src/compiler/command/surface.iyi 5
@@ -151,6 +154,7 @@ src/compiler/lower/primitives.iyi 3
 src/compiler/lower/proc.iyi 2
 # file shrank: the file declares 5 types and every one is identical; this row was 6 while the file declared more
 src/compiler/lower/program.iyi 6
+src/compiler/lower/run_effects.iyi 2
 # file shrank: the file declares 1 types and every one is identical; this row was 2 while the file declared more
 src/compiler/lower/symbols.iyi 1
 src/compiler/lower/type_id.iyi 2
@@ -186,7 +190,8 @@ src/compiler/macros/macro_parser.iyi 3
 src/compiler/macros/methods.iyi 3
 src/compiler/macros/nodes.iyi 2
 src/compiler/macros/numbers.iyi 2
-src/compiler/macros/runner.iyi 9
+# file shrank: the file declares 8 types and every one is identical; this row was 9 while the file declared more
+src/compiler/macros/runner.iyi 8
 src/compiler/macros/site_scan.iyi 5
 src/compiler/macros/strings.iyi 2
 src/compiler/macros/target_flags.iyi 4

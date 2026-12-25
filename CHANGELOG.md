@@ -33,6 +33,14 @@
 
 ### Fixed
 
+- **The self-hosted compiler keeps the type of a large abstract struct's
+  value in a union.** Where an `if`, a `case`, a block or a `break` gives such
+  a value (over 128 bytes) or an object, a number or nil, a call on it trapped
+  or `is_a?` answered wrong.
+- **A method of an abstract class that calls another by its bare name runs
+  in the self-hosted compiler when the first object below the class is of a
+  generic one made later.** `def size; name.size; end` ended the program with
+  "can't execute `name`".
 - **The self-hosted compiler gives each file its own top-level variables.**
   Two files whose top-level code used one name for a variable shared it once
   a proc, a kept block, a spawn or a `defer` closed over it: the proc one
@@ -94,7 +102,9 @@
   `T.class` and `T -> U`, an instance answers `type_vars` and `instance` as
   itself, and the `id` of `f(a: 1)` is `f`. A def a macro writes out again
   keeps a block it never reads, and one written in `{% verbatim do %}` has
-  no line breaks of its own around `{{ }}`.
+  no line breaks of its own around `{{ }}`. Names and text outside ASCII
+  are no longer cut short: `gsub` with a block, a setter a macro writes
+  again, `in .éa?`, and `é_test.iyi`, which `iyi test` passed over.
 - **The self-hosted compiler finds the macro a call names.** `::name` took
   the enclosing type's macro, a type's body ran the top level's where the
   type has a method of that name, a macro that writes `i += 1` for a local

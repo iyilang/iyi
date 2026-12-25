@@ -3745,9 +3745,9 @@ pub class EnumType < ModuleType
   # Hosted EnumType#find_member (types.cr:3276): the member a symbol names, the two compared underscored (`:foo_bar` is
   # `FooBar`).
   def find_member(name : String) : Const?
-    wanted = underscore(name)
+    wanted = MacroStrings.underscore(name)
     @members.each do |member_name, member|
-      return member if wanted == underscore(member_name)
+      return member if wanted == MacroStrings.underscore(member_name)
     end
     nil
   end
@@ -11767,7 +11767,7 @@ pub class TopLevelVisitor < Visitor
       end
     end
     direct_names.each do |mname|
-      pname = "#{underscore(mname)}?"
+      pname = "#{MacroStrings.underscore(mname)}?"
       method_name = @enum_flags ? "includes?" : "=="
       member = enum_type.member_nodes[mname]? || node
       place = member.location
@@ -12220,7 +12220,7 @@ pub class TopLevelVisitor < Visitor
       refuse_port("include in a C struct of a struct of another lib is not ported yet")
     end
     c_fields_of(base).each do |field|
-      field_name = field.name[1, field.name.size - 1]
+      field_name = field.name[1, field.name.bytesize - 1]
       if c_field_declared?(type, field.name)
         raise_at(node, "struct #{base.to_s} has a field named '#{field_name}', which #{type.to_s} already defines")
       end
@@ -12941,7 +12941,7 @@ pub class TopLevelVisitor < Visitor
       return true if File.file?("#{posix[0, iyi_at]}/iyi/prelude.iyi")
     end
     if overlay_at = TopLevelVisitor.last_index_of_text(posix, "/std/")
-      subpath = posix[overlay_at + 5, posix.size - overlay_at - 5]
+      subpath = posix[overlay_at + 5, posix.bytesize - overlay_at - 5]
       root = TopLevelVisitor.real_posix(posix[0, overlay_at])
       if @program.search_path.any? { |entry| TopLevelVisitor.real_posix(entry) == root }
         toolchains = [] of String
@@ -13010,7 +13010,7 @@ pub class TopLevelVisitor < Visitor
     resolved = File.exists?(dir) ? File.real_path(dir) : dir
     spelled = TopLevelVisitor.posix_spelling(resolved)
     while spelled.size > 0 && spelled.ends_with?('/')
-      spelled = spelled[0, spelled.size - 1]
+      spelled = spelled[0, spelled.bytesize - 1]
     end
     spelled
   end
@@ -13983,32 +13983,6 @@ pub def symbol_enum_target(node : ASTNode, target : Type) : EnumType?
     return member.as(EnumType) if member.is_a?(EnumType) && !member.as(EnumType).find_member(name).nil?
   end
   nil
-end
-
-# The hosted `underscore`: a capital takes an `_` before it when the letter before is a
-# lower-case letter or a digit, or when it ends an acronym (`HTTPServer` is `http_server`,
-# `ALRM` is `alrm`, `E2BIG` is `e2_big`).
-pub def underscore(s : String) : String
-  sb = String::Builder.new
-  i = 0
-  while i < s.bytesize
-    b = s.byte_at(i)
-    if b >= 65_u8 && b <= 90_u8
-      if i > 0
-        prev = s.byte_at(i - 1)
-        after_lower = (prev >= 97_u8 && prev <= 122_u8) || (prev >= 48_u8 && prev <= 57_u8)
-        ends_acronym = prev >= 65_u8 && prev <= 90_u8 && i + 1 < s.bytesize && s.byte_at(i + 1) >= 97_u8 && s.byte_at(i + 1) <= 122_u8
-        if after_lower || ends_acronym
-          sb << '_'
-        end
-      end
-      sb << (b + 32_u8).unsafe_chr
-    else
-      sb << b.unsafe_chr
-    end
-    i = i + 1
-  end
-  sb.to_s
 end
 
 # Path helpers for the import closure, on plain strings. The prelude's File has no

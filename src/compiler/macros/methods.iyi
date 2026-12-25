@@ -607,6 +607,16 @@ pub class MacroMethods
     nil
   end
 
+  # What the string a macro id or a symbol writes answers: another of the receiver's kind where that is a string. The
+  # string of an id stands where the id does, a symbol's nowhere (hosted MacroId#interpret, SymbolLiteral#interpret).
+  private def self.forwarded(flags : Array(String), rec : ASTNode, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
+    written = StringLiteral.new(MacroStrings.macro_id(rec))
+    written.at(rec) if rec.is_a?(MacroId)
+    result = interpret_method(flags, written, method, args, named_args, block)
+    return result unless result.is_a?(StringLiteral)
+    rec.is_a?(MacroId) ? MacroId.new(result.value) : SymbolLiteral.new(result.value)
+  end
+
   # The value a macro method called on `receiver` answers, or nil when this port
   # has no branch for it. Whether the hosted compiler answers `method` on that
   # receiver at all is `MacroAnswers.receiver?`, which the interpreter asks
@@ -630,6 +640,8 @@ pub class MacroMethods
     case method
     when "id", "stringify", "class_name", "symbolize", "nil?", "!"
       return nil unless plain_args?(node_class_name(rec), method, args, named_args, block, 0, 0)
+    when "doc", "filename", "line_number", "column_number", "end_line_number", "end_column_number"
+      return forwarded(flags, rec, method, args, named_args, block) if rec.is_a?(MacroId) || rec.is_a?(SymbolLiteral)
     end
 
     case method
@@ -670,12 +682,7 @@ pub class MacroMethods
     # Hosted identifiers and symbols forward string methods, preserving their
     # receiver kind when the answer is a string.
     if rec.is_a?(MacroId) || rec.is_a?(SymbolLiteral)
-      result = interpret_method(flags, StringLiteral.new(MacroStrings.macro_id(rec)), method, args, named_args, block)
-      if result.is_a?(StringLiteral)
-        return MacroId.new(result.value) if rec.is_a?(MacroId)
-        return SymbolLiteral.new(result.value)
-      end
-      return result
+      return forwarded(flags, rec, method, args, named_args, block)
     end
 
     # Hosted MetaMacroVar#interpret, methods.cr:1640-1655.

@@ -13,13 +13,14 @@ import compiler/macros/engine::{MacroEngine}
 import std/levenshtein
 import std/digest
 import compiler/macros/interpreter::{MacroFailure, MacroFreeBinding}
+import compiler/macros/strings::{MacroStrings}
 import compiler/macros/trace::{MacroTrace}
 import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts}
 import compiler/semantic/inline_macros::{InlineMacroLedger, expand_inline_macro, splice_body_node, splice_inline_sites}
 import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, MetaTypeVar, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeDefType, UnionType, UnresolvedType, WrittenRestriction}
 import compiler/semantic/top_level::{InstanceVarInitializer, TypeDefType}
-import compiler/semantic/top_level::{NoReturnType, symbol_enum_target, underscore}
+import compiler/semantic/top_level::{NoReturnType, symbol_enum_target}
 import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{FileModule, VoidType}
 import compiler/semantic/top_level::{TypeParameterType}
@@ -200,6 +201,15 @@ pub class LateNarrowing
       return TypeFiltering.has_def?(type, method)
     end
     @targets.any? { |target| type.implements?(target) }
+  end
+end
+
+# A call typed when no value of its receiver's type, *owner*, existed (MainVisitor#leaf_call_untyped?).
+pub class LeafCall
+  getter call : Call
+  getter owner : Type
+
+  def initialize(@call : Call, @owner : Type)
   end
 end
 
@@ -1411,7 +1421,7 @@ pub class MainVisitor < TypeNodeHost
   getter deferred_refusal : String? = nil
   # The calls typed with no concrete receiver (leaf_call_untyped?): one whose abstract receiver got a concrete class since was
   # not typed again as hosted types it (check_leaf_calls). Shared with a fun body's visitor.
-  property leaf_calls : Array(Call) = [] of Call
+  property leaf_calls : Array(LeafCall) = [] of LeafCall
   # The variables of the scope a `defer` cleanup's proc is written in, nil in any other code.
   property cleanup_scope : LocalTable? = nil
   # Those the cleanup has narrowed or assigned itself where it is being typed (hosted iyi_defer_entries): they are typed from
@@ -3321,7 +3331,7 @@ pub class MainVisitor < TypeNodeHost
       call = when_cond.as(Call)
       obj = call.obj
       if obj.is_a?(ImplicitObj) && call.name.ends_with?("?")
-        return ExhaustivePattern.of_member_name(call.name[0, call.name.size - 1])
+        return ExhaustivePattern.of_member_name(call.name[0, call.name.bytesize - 1])
       end
       if (obj.is_a?(Path) || obj.is_a?(Generic)) && call.name == "class"
         obj_type = type_of?(obj.as(ASTNode))
@@ -7592,11 +7602,11 @@ pub class MainVisitor < TypeNodeHost
   # it flows into (Call#on_new_subclass). The program is typed again with the generic instances made first, as for any
   # call typed before them (LateInstances).
   def check_leaf_calls : Nil
-    @leaf_calls.each do |call|
+    @leaf_calls.each do |leaf|
+      call = leaf.call
       next unless leaf_call?(call)
-      receiver = call.obj
-      next if receiver.nil?
-      owner = type_of?(receiver.as(ASTNode))
+      # A bare call's is the self of the def it is in.
+      owner = (receiver = call.obj) ? type_of?(receiver) : leaf.owner
       next if owner.nil? || valueless?(owner.as(Type))
       refuse(call, "not ported: a call on #{owner.as(Type).full_name} was typed with no concrete receiver, and one was made after (hosted semantic/call.cr Call#on_new_subclass types the call again)")
     end
@@ -10500,8 +10510,8 @@ pub class MainVisitor < TypeNodeHost
   # The member of *enum_type* a symbol that names none is near to, or the members when they are few (hosted
   # raise_argument_type_mismatch, call_error.cr 707-716).
   private def enum_member_hint(name : String, enum_type : EnumType) : String
-    options = enum_type.members.keys.map { |member| underscore(member) }
-    if near = Levenshtein.find(underscore(name), options)
+    options = enum_type.members.keys.map { |member| MacroStrings.underscore(member) }
+    if near = Levenshtein.find(MacroStrings.underscore(name), options)
       return "Did you mean :#{near}?"
     end
     return "" if options.size > 10
@@ -10765,7 +10775,7 @@ pub class MainVisitor < TypeNodeHost
     end
     named = call_node.named_args
     return nil if named.nil?
-    wanted = key[1, key.size - 2]
+    wanted = key[1, key.bytesize - 2]
     named.find { |entry| entry.name == wanted && !@double_splat_entries.includes?(entry.object_id) }
   end
 
@@ -13610,7 +13620,7 @@ pub class MainVisitor < TypeNodeHost
     message = CallFailure.first_line(@program, ts, lib_fun.name, types, [definition], true)
     hint = OverloadsHint.new(node, lib_fun.name, @program, [definition], node.args)
     named_place = "expected argument "
-    hint.argument = keyed_argument(node, node.args, message[named_place.size, message.size - named_place.size].split(' ')[0]) if message.starts_with?(named_place)
+    hint.argument = keyed_argument(node, node.args, message[named_place.bytesize, message.bytesize - named_place.bytesize].split(' ')[0]) if message.starts_with?(named_place)
     told_overloads(node, message, hint)
     false
   end
@@ -15180,7 +15190,7 @@ pub class MainVisitor < TypeNodeHost
     return false unless valueless?(rec_type)
     @node_types.delete(node)
     @untyped_reasons[node] = LEAF_CALL_REASON
-    @leaf_calls << node if @dead_depth == 0
+    @leaf_calls << LeafCall.new(node, rec_type) if @dead_depth == 0
     true
   end
 

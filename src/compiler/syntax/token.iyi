@@ -686,6 +686,12 @@ pub class Token
     @pragma_file = other.pragma_file
     @macro_origin = other.macro_origin
     @file_index = other.file_index
+    @macro_expansion = other.macro_expansion
+    @macro_site_line = other.macro_site_line
+    @macro_site_column = other.macro_site_column
+    @macro_text = other.macro_text
+    @origin_line = other.origin_line
+    @extra_index = -1
     @delimiter_state = other.delimiter_state
     @macro_state = other.macro_state
     @passed_backslash_newline = other.passed_backslash_newline

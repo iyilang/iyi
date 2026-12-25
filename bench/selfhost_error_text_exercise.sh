@@ -158,6 +158,10 @@ prove_mutation "a caret is one dash short" "$REPO/src/compiler/foundation/error_
   'paint(size > 0 ? "^#{rest * (size - 1)}" : "^", "32;1")' \
   'paint(size > 1 ? "^#{rest * (size - 2)}" : "^", "32;1")' \
   -- told_the_same caret || status=1
+prove_mutation "a token put back after a look ahead has lost its macro" "$REPO/src/compiler/syntax/token.iyi" \
+  '    @macro_text = other.macro_text' \
+  '    @macro_text = 0' \
+  -- told_the_same expansion_colon || status=1
 prove_mutation "a stray break is taken" "$SEMANTIC/main_visitor.iyi" \
   '      return refuse(node, "invalid break")' \
   '      return false' \

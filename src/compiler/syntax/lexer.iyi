@@ -249,11 +249,15 @@ pub class Lexer
   def current_char : Char
     return '\0' if @pos >= @source.bytesize
 
+    b0 = (@source.to_unsafe + @pos)[0].to_i
+    (b0 & 0x80) == 0 ? b0.unsafe_chr : wide_char(b0)
+  end
+
+  # The character of more than one byte at the lexer's place, whose first is `b0`.
+  @[NoInline]
+  private def wide_char(b0 : Int32) : Char
     ptr = @source.to_unsafe + @pos
-    b0 = ptr[0].to_i
-    if (b0 & 0x80) == 0
-      b0.unsafe_chr
-    elsif (b0 & 0xE0) == 0xC0 && @pos + 1 < @source.bytesize
+    if (b0 & 0xE0) == 0xC0 && @pos + 1 < @source.bytesize
       b1 = ptr[1].to_i
       (((b0 & 0x1F) << 6) | (b1 & 0x3F)).unsafe_chr
     elsif (b0 & 0xF0) == 0xE0 && @pos + 2 < @source.bytesize

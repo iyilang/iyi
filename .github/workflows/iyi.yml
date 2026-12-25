@@ -3466,7 +3466,7 @@ jobs:
       # libLLVM, and `otool -L` must name nothing outside the package but
       # `/usr/lib` and `/System`.
       - name: The tarball, from that compiler
-        run: make iyi-tarball LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+        run: make iyi-tarball native=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
 
       - name: Manifest and tree checksum specs
         run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" ./bin/crystal spec spec/compiler/mod_sum_spec.cr
@@ -3728,8 +3728,9 @@ jobs:
             echo "bin/$bin runs on macOS $got and later"
           done
           cd "$RUNNER_TEMP"
+          # With the hosted compiler: the one written in iyi writes 14.4 where no target is named.
           env -u MACOSX_DEPLOYMENT_TARGET -u IYI_PATH -u CRYSTAL_PATH \
-            "$RUNNER_TEMP/unpacked/bin/iyi" build -o "$RUNNER_TEMP/host_minos" "$RUNNER_TEMP/unpacked/share/iyi/samples/hello.iyi"
+            "$RUNNER_TEMP/unpacked/bin/iyi-hosted" build -o "$RUNNER_TEMP/host_minos" "$RUNNER_TEMP/unpacked/share/iyi/samples/hello.iyi"
           got=$(minos "$RUNNER_TEMP/host_minos")
           [ -n "$got" ] && [ "$got" != "$MACOSX_DEPLOYMENT_TARGET" ] || { echo "a build without the target says minos '$got': the check above tells nothing apart"; exit 1; }
           echo "a build without the target says minos $got, which the check refuses"
@@ -3746,6 +3747,9 @@ jobs:
 
       - name: The compiler written in iyi, out of the tarball
         run: bash bench/tarball_native.sh "$RUNNER_TEMP/unpacked"
+
+      - name: The hand-over, out of the tarball
+        run: python3 bench/lib/selfhost_handover.py --port "$RUNNER_TEMP/unpacked" --work "$RUNNER_TEMP/handover"
 
       - name: The other library, out of the tarball
         run: |
@@ -3780,6 +3784,11 @@ jobs:
       # quietly. `error` makes the next one loud.
       - name: Stage the tarball for the release job
         run: mkdir -p dist && cp .build/iyi-*-darwin-*.tar.gz dist/
+
+      # As the clean room does with the Linux tarball: install.sh, and an
+      # install over an install.
+      - name: Installing over an install leaves one install
+        run: bash bench/install_upgrade.sh "$PWD/dist"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -4452,7 +4461,7 @@ jobs:
       # compiler. `-B` is what rebuilds it with `--release`.
       - name: Build the zip a Windows person downloads
         shell: cmd
-        run: make -f Makefile.win -B iyi-zip release=1
+        run: make -f Makefile.win -B iyi-zip release=1 native=1
 
       # What a person who downloads it does: unpack it somewhere that is not
       # this checkout and build a program out of it, with PATH cut down to
@@ -4584,7 +4593,11 @@ jobs:
           }
           if (Test-Path (Join-Path $tampered 'bin\iyi.exe')) { throw 'something was unpacked anyway' }
 
-      # The zip the three steps above proved is the artifact a release
+      - name: The hand-over, out of the installed zip
+        shell: cmd
+        run: python bench\lib\selfhost_handover.py --port "%RUNNER_TEMP%\installed" --work "%RUNNER_TEMP%\handover"
+
+      # The zip the steps above proved is the artifact a release
       # attaches — built once, here, never rebuilt on somebody's laptop.
       # Staged out of `.build` first, and that is the whole bug the copy
       # exists for: upload-artifact excludes hidden paths by default, so a
@@ -5911,7 +5924,7 @@ jobs:
       # found it up to date by file times and refused to package it. Which is
       # the guard working: an unoptimised release is what it was added to stop.
       - name: Build `iyi` and package it
-        run: make iyi-tarball LLVM_CONFIG=/tmp/llvm-static/bin/llvm-config
+        run: make iyi-tarball native=1 LLVM_CONFIG=/tmp/llvm-static/bin/llvm-config
 
       # What a person who downloads it does: unpack it somewhere else and run a
       # program. Nothing here may need this checkout, a IYI_PATH, or a
@@ -6142,6 +6155,11 @@ jobs:
       # gone and the build to work.
       - name: Installing over an install leaves one install
         run: bash bench/install_upgrade.sh "$PWD/dist"
+
+      # What `bin/iyi` leaves to `bin/iyi-hosted` beside it, and what it says
+      # where that one or the build daemon is missing.
+      - name: The hand-over, out of the tarball
+        run: python3 bench/lib/selfhost_handover.py --port "$PWD/room" --work "$RUNNER_TEMP/handover"
 
   # A release is a tag, and nothing else is manual: push `v*` and this
   # job collects the two tarballs the platform jobs built and *proved* —

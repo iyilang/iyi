@@ -126,11 +126,15 @@ sed 's/# and more/# or less/' main.iyi >"$WORK/main.new" && cp "$WORK/main.new" 
 skipped entry-comment-reworded
 # Nor where the directory is reached by a link, and the entry is read under both names of it.
 if ln -s "$WORK/app" "$WORK/linked" 2>/dev/null && [ -L "$WORK/linked" ]; then
-  cd "$WORK/linked"
-  rebuilt linked-directory
-  sed 's/# or less/# and more/' main.iyi >"$WORK/main.new" && cp "$WORK/main.new" main.iyi
-  skipped linked-entry-comment-reworded
-  cd "$WORK/app"
+  mkdir "$WORK/linked-cache"
+  (
+    export IYI_CACHE_DIR="$NATIVE_CACHE/../linked-cache"
+    cd "$WORK/linked"
+    rebuilt linked-directory
+    sed 's/# or less/# and more/' main.iyi >"$WORK/main.new" && cp "$WORK/main.new" main.iyi
+    skipped linked-entry-comment-reworded
+  ) || exit 1
+  build
 fi
 printf '\n# manifest change\n' >> iyi.mod
 rebuilt manifest

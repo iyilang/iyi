@@ -3045,6 +3045,10 @@
   hosted compiler. They ran out of memory or time, and a block that did not
   settle was compiled with the types of its last pass.
 
+- **A mistake in a block is told where it is in the self-hosted compiler
+  when the block was to give a `forall` variable its type.** In a loop the
+  error was "undefined constant R", at the method in the library.
+
 - **A derive macro in the self-hosted compiler can ask for the defs it
   wrote itself.** `{% unless @type.methods.any? { |m| m.name == "link" }
   %}` further down in the same derive was refused, or the def it guards

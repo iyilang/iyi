@@ -6926,7 +6926,8 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_grows_closure_refused:type too nested" \
             "nest_grows_return_refused:tuple type too nested" \
             "nest_grows_ring_refused:generic type too nested" \
-            "recursion_ring_refused:undefined method 'nope' for Int32"; do
+            "recursion_ring_refused:undefined method 'nope' for Int32" \
+            "forall_block_refused:method ::first_text must return Array(Int32) but it is returning String"; do
   bad="pipeline_${pair%%:*}"
   expected="${pair#*:}"
   if gate_run "$IYI" build -o "$WORK_NATIVE/$bad.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$bad.iyi" > "$WORK/$bad.hosted" 2>&1 ||
@@ -7032,6 +7033,10 @@ prove_mutation "a block's growing type is typed until its passes end" "$REPO/src
 prove_mutation "a closed over variable's growing type is typed until its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        endless = closured_widened ? ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) : nil' '        endless = closured_widened && pass.passes > 4 ? "it does not settle" : nil' -- \
   refuses_with_mutation_check pipeline_nest_grows_closure_refused "type too nested" || status=1
+# What the first error of a body with a block is: the block's own, not that the name it was to bind stands for nothing.
+prove_mutation "a free variable a block gives no type is an undefined constant" "$TOP_LEVEL" \
+  '        @probe_missing_free = free' '        @probe_missing_free = false' -- \
+  refuses_with_mutation_check pipeline_forall_block_refused "method ::first_text must return Array(Int32) but it is returning String" || status=1
 # The defs of a recursion are settled by passes of the outermost of them over all of them, and one that failed is not typed
 # again. Each of the two rings is typed in a second; with either rule off the work doubles with every def, and neither ends.
 RING_SECONDS=45

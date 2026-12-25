@@ -5042,8 +5042,14 @@ pub class SemanticProgram < NonGenericModuleType
   # Where that name is written; it stays after the message is taken.
   getter probe_missing_at : Location? = nil
 
+  # The free variables of the def whose signature is being resolved. One of them stands for nothing only when a block that
+  # gives it its type has none, and what that block refused is what hosted says: *probe_missing* holds such a name for a probe
+  # that refused nothing.
+  property signature_free_vars : Array(String)? = nil
+  @probe_missing_free : Bool = false
+
   def probe_missing? : Bool
-    !@probe_missing.nil?
+    !@probe_missing.nil? && !@probe_missing_free
   end
 
   def take_probe_missing : String?
@@ -7781,8 +7787,10 @@ pub class SemanticProgram < NonGenericModuleType
       end
       refuse_port(message) unless @probing
       # The probe ends here for hosted, which types the next one (visit_definition_probe); this run goes on through it.
-      if @probe_missing.nil?
+      free = path.names.size == 1 && !path.global && ((names = @signature_free_vars) ? names.includes?(path.names[0]) : false)
+      if @probe_missing.nil? || (@probe_missing_free && !free)
         @probe_missing = message
+        @probe_missing_free = free
         @probe_missing_at = path.location
       end
     end

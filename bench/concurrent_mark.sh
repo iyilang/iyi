@@ -3270,6 +3270,37 @@ fi
 printf '  exits 1 at "%s"\n' "$(grep -m1 '^FAIL: busy pool:' pooled.txt)"
 
 
+# The live counts a marker holds back, the index of the layouts and the clearing of small chunks, compared with the slow way as the
+# program runs (bench/lib/mark_checked.py). A broken one of these frees or keeps the wrong object long after, so the checks in the copy
+# name it where it happens.
+checked_run() {
+  local name="$1" flags="$2" expected="$3" code wanted=1
+  [ "$name" = intact ] && wanted=0
+  mkdir -p "checked-$name/iyi"
+  cp "$REPO"/src/iyi/*.iyi "checked-$name/iyi/"
+  "$PY" "$REPO/bench/lib/mark_checked.py" "$REPO/src/iyi/prelude.iyi" "$name" "checked-$name/iyi/prelude.iyi" || exit 76
+  if ! IYI_PATH="$WORK/checked-$name${PSEP}$REPO/src" "$IYI" build $flags "$REPO/bench/concurrent_mark_checked.iyi" -o "checked-$name/run" > "build-checked-$name.log" 2>&1; then
+    fail_build "build-checked-$name.log"
+  fi
+  timeout -k 5 300 "./checked-$name/run" > "checked-$name.txt" 2>&1
+  code=$?
+  if [ "$code" -ne "$wanted" ] || ! grep -Fxq "$expected" "checked-$name.txt"; then
+    echo "the checked prelude ($name $flags) did not end with \"$expected\" (exit $code):"; tail -3 "checked-$name.txt"; fail_for_status "$code" "checked-$name.txt"
+  fi
+  printf '  %s %s: exits %s at "%s"\n' "$name" "$flags" "$code" "$expected"
+}
+PY=""
+for candidate in python3 python; do
+  if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)' >/dev/null 2>&1; then PY="$candidate"; break; fi
+done
+step "the counts, the index and the clearing, checked as the program runs"
+checked_run intact "" "checked: every list and block read back whole"
+checked_run intact -Dheap_partitions "checked: every list and block read back whole"
+step "failure proofs: the ids of blocks that cross partitions, in the index and not searched for"
+checked_run far-ids-indexed -Dheap_partitions "CHECK: the index of the layouts is larger than 64 MB"
+checked_run far-ids-dropped -Dheap_partitions "CHECK: the index and the search give two layouts for one type"
+
+
 echo "workdir $WORK"
 echo "concurrent mark: every step held"
 exit 0

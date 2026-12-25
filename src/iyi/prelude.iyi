@@ -6879,7 +6879,7 @@ require "./file"
         return 0_u64 if type_id == 0
         index = IyiHeap.read64(pool &+ POOL_LAYOUTS)
         return layout_search(type_id) if index == 0
-        return 0_u64 if type_id > IyiHeap.read64(index)
+        return layout_search(type_id) if type_id > IyiHeap.read64(index)
         place = Pointer(Int32).new(index &+ 8_u64 &+ type_id &* 4_u64).value.to_u64
         place == 0 ? 0_u64 : layouts_table &+ place
       end
@@ -6893,6 +6893,13 @@ require "./file"
         table = layouts_table
         return if table == 0 || IyiHeap.read64(table) == 0 || pool_word(POOL_LAYOUTS).value.get != 0
         count = IyiHeap.read64(table)
+        # The contexts of blocks that cross partitions have ids of their own,
+        # from 0x40000000 on (heap22.cr): in the index they would make it
+        # four gigabytes, so `layout_entry` searches for them.
+        while count > 0 && IyiHeap.read64(table &+ 8_u64 &+ (count &- 1_u64) &* ENTRY) >= 0x40000000_u64
+          count = count &- 1_u64
+        end
+        return if count == 0
         last = IyiHeap.read64(table &+ 8_u64 &+ (count &- 1_u64) &* ENTRY)
         index = __iyi_mmap(8_u64 &+ (last &+ 1_u64) &* 4_u64).address
         IyiHeap.write64(index, last)

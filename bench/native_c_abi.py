@@ -58,6 +58,37 @@ class Record:
         self.packed = packed
 
 
+def layout(kind):
+    """The size and alignment of a type, and its scalars as (offset, size, is it a float)."""
+    if isinstance(kind, Scalar):
+        size = SCALARS[kind.kind][2]
+        return size, size, [(0, size, kind.kind in FLOATS)]
+    if isinstance(kind, FixedArray):
+        size, align, leaves = layout(kind.element)
+        return size * kind.count, align, [(size * n + at, *leaf) for n in range(kind.count) for at, *leaf in leaves]
+    end, align, placed = 0, 1, []
+    for _, field in kind.fields:
+        size, field_align, leaves = layout(field)
+        field_align = 1 if kind.packed else field_align
+        align = max(align, field_align)
+        start = 0 if kind.union else -(-end // field_align) * field_align
+        placed += [(start + at, *leaf) for at, *leaf in leaves]
+        end = max(end, start + size)
+    return -(-end // align) * align, align, placed
+
+
+def registers(kind):
+    """How many integer and floating-point registers System V passes a type in, or None for memory."""
+    size, _, leaves = layout(kind)
+    if size > 16 or any(at % width for at, width, _ in leaves):
+        return None
+    eightbytes = {}
+    for at, width, is_float in leaves:
+        for n in range(at // 8, (at + width + 7) // 8):
+            eightbytes[n] = eightbytes.get(n, True) and is_float
+    return sum(not one for one in eightbytes.values()), sum(eightbytes.values())
+
+
 class Program:
     """The C file, the iyi program and the lines both print, for one seed."""
 
@@ -282,10 +313,28 @@ class Program:
 
     # ---- functions
 
+    def settle_i128(self, args, result):
+        """An i128 that finds one register left goes to the stack whole, and the next integer takes that register (psABI
+        3.2.3, gcc, clang 21); clang 18 leaves it empty. No signature here asks which of them compiled the C half."""
+        integers = 5 if result and registers(result) is None else 6
+        floats = 8
+        for n, kind in enumerate(args):
+            needed = registers(kind)
+            if needed is None:
+                continue
+            if isinstance(kind, Scalar) and kind.kind == "i128" and integers == 1:
+                if any((registers(later) or (0,))[0] for later in args[n + 1:]):
+                    args[n] = Scalar("i64")
+                    integers = 0
+            elif needed[0] <= integers and needed[1] <= floats:
+                integers -= needed[0]
+                floats -= needed[1]
+
     def add_function(self, index):
         r = self.random
         args = [self.any_type() for _ in range(r.choice([0, 1, 2, 3, 4, 6, 9, 13]))]
         result = self.any_type(0.6) if r.random() < 0.85 else None
+        self.settle_i128(args, result)
         kind = r.choice(["call", "call", "call", "literal", "literal", "export", "proc", "variadic"])
         if kind == "export" and not args and result is None:
             result = Scalar("i32")

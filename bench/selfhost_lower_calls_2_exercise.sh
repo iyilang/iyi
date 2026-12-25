@@ -111,11 +111,10 @@ prove_mutation "a lib call passes no arguments" "$REPO/src/compiler/lower/call.i
   'call_or_invoke(low, aux, func, arguments, !low.rescue_block' 'call_or_invoke(low, aux, func, [] of Value, !low.rescue_block' -- lower_calls_check || status=1
 prove_mutation "a lib fun is declared with the iyi calling convention" "$REPO/src/compiler/lower/call.iyi" \
   'made = low.module.add_function(callee, signature.fn_type, CallConv::C)' 'made = low.module.add_function(callee, signature.fn_type, CallConv::Iyi)' -- lower_calls_check || status=1
-# The mutant's first failing fixture is lowcall_clib_calloc: a nil result type leaves `a` undefined, which the IR printer
-# refuses. lowcall_block_lexical_locals no longer fails under it since a fun the module already defines is called with its
-# own type (main-return-type 512505616, as hosted codegen_call_or_invoke).
+# The mutant's first failing fixture is lowcall_block_lexical_locals: a call takes its type from its signature, so the sum its
+# result is added to meets no value.
 prove_mutation "a lib call's function type returns nil" "$REPO/src/compiler/lower/c_abi.iyi" \
-  'params[0, count], returned, !fixed.nil?)' 'params[0, count], typer.table.void, !fixed.nil?)' -- lower_calls_check '^a value is used but not defined in this function$' lowcall_clib_calloc src/compiler/ir/printer.iyi || status=1
+  'params[0, count], returned, !fixed.nil?)' 'params[0, count], typer.table.void, !fixed.nil?)' -- lower_calls_check '^lower: visit\(binary &\+ with operand IR types i32 and void inconsistent with Int32 and Int32 \(hosted codegen_binary_op\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_lexical_locals || status=1
 prove_mutation "a lib call's result is declared as an integer (a pointer result is caught)" "$REPO/src/compiler/lower/c_abi.iyi" \
   'params[0, count], returned, !fixed.nil?)' 'params[0, count], typer.table.int32, !fixed.nil?)' -- lower_calls_check || status=1
 
@@ -170,7 +169,7 @@ prove_mutation "a virtual struct's field is read at the union's type id" "$REPO/
 prove_mutation "an empty (Nop) body is not inlined" "$REPO/src/compiler/lower/call.iyi" \
   'body.is_a?(Nop) || body.is_a?(NilLiteral)' 'body.is_a?(NilLiteral)' -- lower_calls_check || status=1
 prove_mutation "a def is emitted with the C calling convention (a struct result is then refused)" "$REPO/src/compiler/lower/fun.iyi" \
-  'return CallConv::Iyi if name.starts_with?(safe_mangling(target, "*"))' 'return CallConv::C if name.starts_with?(safe_mangling(target, "*"))' -- lower_calls_check || status=1
+  'signature ? CallConv::C : CallConv::Iyi # fun-is-c' 'CallConv::C # fun-is-c' -- lower_calls_check || status=1
 prove_mutation "a struct call result is returned as the aggregate, not its spill address (hosted call.cr:707-713)" "$REPO/src/compiler/lower/call.iyi" \
   '        low.last = temp' '        low.last = inst' -- lower_calls_check || status=1
 cat > "$WORK/build-filter-probe.iyi" <<'IYI'
@@ -235,9 +234,7 @@ else
   status=1
 fi
 prove_mutation "a top-level fun with a body is emitted with the iyi calling convention" "$REPO/src/compiler/lower/fun.iyi" \
-  "  CallConv::C
-end" "  CallConv::Iyi
-end" -- lower_calls_check || status=1
+  'signature ? CallConv::C : CallConv::Iyi # fun-is-c' 'CallConv::Iyi # fun-is-c' -- lower_calls_check || status=1
 prove_mutation "an instantiated generic parameter is resolved in program scope" "$REPO/src/compiler/lower/call.iyi" \
   '    param_type = low.analysed.type_of?(def_node.args[i])' '    param_type = def_node.args[i].restriction ? low.analysed.program.lookup_type_node(def_node.args[i].restriction.as(ASTNode), low.analysed.program) : low.analysed.type_of?(def_node.args[i])' -- lower_calls_check || status=1
 prove_mutation "generic allocation skips preparing its metaclass receiver" "$REPO/src/compiler/lower/call.iyi" \

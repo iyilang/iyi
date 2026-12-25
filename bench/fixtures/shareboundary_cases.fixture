@@ -1421,3 +1421,25 @@ m = Mutex.new { copied }
 n = Mutex.new { table }
 m.lock { |rows| rows << items.size; items }
 m.update { |rows| copied }
+
+#=== new_late_constant: port refuses reaches `ITEMS : Array(Int32)` (not Share) through
+def fill : Int32
+  ITEMS << 4
+  ITEMS.size
+end
+
+group do |g|
+  g.spawn(unit: :new) { LATE }
+end
+LATE = fill
+
+#=== new_early_constant: builds
+def fill : Int32
+  ITEMS << 4
+  ITEMS.size
+end
+
+EARLY = fill
+group do |g|
+  g.spawn(unit: :new) { EARLY }
+end

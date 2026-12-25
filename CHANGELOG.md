@@ -3351,6 +3351,9 @@
   `Mutex#lock` whose block stores it in the value: other code reaches the
   array by its name, and two locks on it do not exclude each other. A copy is
   accepted.
+- **A constant declared after a task has started is read as made by the
+  task** (self-hosted compiler): the module state its initializer writes is
+  the task's to answer for.
 
 - **`a[0]?` of an array of an alias that names itself builds again.** With
   `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method

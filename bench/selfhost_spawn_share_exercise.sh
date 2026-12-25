@@ -705,6 +705,15 @@ prove_mutation 'a value behind a lock may be module state too' "$REPO/src/compil
 prove_mutation 'what a block behind a lock answers becomes its value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   "      answers = metaclass || definition.name.split(':').first == \"update\"" '      answers = true' -- \
   check_boundary_mutation m-lock-answer mutex_module_state_copied || exit 1
+prove_mutation 'every constant is made before the first task' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    @root.accept(walk)
+    @late = walk.found' '    @late = walk.found' -- \
+  check_boundary_mutation m-late-constant new_late_constant || exit 1
+prove_mutation 'every constant may be made by a task' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '  @started : Bool = false
+  @constants' '  @started : Bool = true
+  @constants' -- \
+  check_boundary_mutation m-early-constant new_early_constant || exit 1
 prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        if why = assigned_once_reason(walk, capture, proc_def, start, boundary)' '        if why = (false ? assigned_once_reason(walk, capture, proc_def, start, boundary) : nil)' -- \
   check_boundary_mutation m-assigned new_assigned_after new_assigned_inside new_in_loop thread_assigned_after thread_assigned_inside sdef_assigned_inside || exit 1

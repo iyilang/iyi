@@ -25,7 +25,7 @@ import compiler/foundation/errors::{raise}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Global}
 import compiler/ir/types::{IrType}
-import compiler/semantic/top_level::{ClassType, NilType, Type, MetaTypeVar, UnionType}
+import compiler/semantic/top_level::{ClassType, NilType, Type, MetaTypeVar, TypeDefType, UnionType}
 import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, TypeQueries, VirtualType}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/syntax/ast::{ASTNode, Var}
@@ -41,7 +41,7 @@ import compiler/lower/pending::{pending_visit_node, refuse_port}
 pub def self_by_pointer?(t : Type?) : Bool
   st = t
   return false if st.nil?
-  s = st.as(Type)
+  s = st.as(Type).remove_typedef
   return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType) || s.is_a?(VirtualType)
   return false unless owner_struct?(s)
   passed_by_value?(s)
@@ -80,7 +80,7 @@ pub def owner_instance_vars(owner : Type) : Hash(String, MetaTypeVar)?
   if owner.is_a?(GenericClassInstanceType)
     return OwnerTables.table_of(owner, owner.object_id)
   end
-  nil
+  owner.is_a?(TypeDefType) ? owner_instance_vars(owner.remove_typedef) : nil
 end
 
 # Whether the owner is a struct (hosted struct?). A generic class instance answers for itself.
@@ -91,7 +91,7 @@ pub def owner_struct?(owner : Type) : Bool
   if owner.is_a?(GenericClassInstanceType)
     return owner.as(GenericClassInstanceType).struct?
   end
-  owner.as(ClassType).struct?
+  owner.remove_typedef.as(ClassType).struct?
 end
 
 # The value of self as an expression: a struct self is loaded from its pointer, anything else is
@@ -161,6 +161,7 @@ end
 # The hosted `instance_var_ptr`: the address of an instance variable of `owner`, from the pointer to
 # the owner's storage (the object for a class, the struct for a struct self).
 pub def instance_var_pointer(low : Lowerer, owner : Type, name : String, pointer : Value) : Value
+  owner = owner.remove_typedef
   vars = owner_instance_vars(owner)
   instance_var_type_in(owner, name, vars)
   instance_var_pointer_in(low, owner, name, pointer, vars)

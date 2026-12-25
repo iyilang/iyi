@@ -257,7 +257,10 @@ end
 pub def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
   return false unless low.analysed.type_of?(node).nil?
   return true if node.is_a?(Var) || low.analysed.leaf_call?(node)
-  untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
+  return true if untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
+  # A call that answers what its block does: `twice(2) { v }`.
+  block = node.is_a?(Compiler::Syntax::Ast::Call) ? node.block : nil
+  !block.nil? && reads_untyped_local?(low, block.body)
 end
 
 # What decides whether *node* has a type: the values it is made of, for the nodes a branch a type filter emptied leaves
@@ -565,7 +568,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       # A non-generic class method has no self argument, nor does one called through the bare generic name
       # (`Mutex.holder_may_run?` inside `Mutex(T)`: its owner is the generic class's plain metaclass, which hosted
       # passed_as_self? never passes). An unqualified call to another method on its own metaclass uses the same class owner.
-      if ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType) || TypeQueries.class_itself?(ct) || ct.is_a?(NoReturnType)
+      if ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType) || TypeQueries.class_itself?(ct) || ct.is_a?(NoReturnType) || ct.is_a?(TypeDefType)
         # A receiverless generated `new` there: typing infers the instance from the arguments (hosted new.cr
         # fill_body_from_initialize binds `T`) and records its metaclass as the call's receiver. Hosted passes no self
         # (the caller's owner is the plain metaclass), names the def after the bare class and allocates the instance.
@@ -1242,11 +1245,7 @@ pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target 
   inst = call_or_invoke(low, function_aux(func), func, args, !low.rescue_block.nil? && (own || invoke_target?(low, mark, "the def #{target.name}", func.name)))
   if slot = return_slot
     # As a by-value result's spill below: the slot is the call's value only when it is wanted.
-    if low.needs_value
-      low.spill_node = node.object_id
-      low.spill_slot = slot
-    end
-    low.last = low.needs_value && low.receiver_unused != node.object_id ? slot : llvm_nil(low)
+    low.last = low.needs_value ? slot : llvm_nil(low)
     return
   end
   # Hosted codegen_call_or_invoke: a NoReturn call ends its block with `unreachable`, and its value is nil.
@@ -1261,13 +1260,7 @@ pub def emit_def_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, target 
       ir = low.typer.llvm_type(ret)
       temp = low.alloca(ir, "")
       store_aligned(low, inst, temp)
-      low.spill_node = node.object_id
-      low.spill_slot = temp
-      if low.receiver_unused == node.object_id
-        low.last = llvm_nil(low)
-      else
-        low.last = temp
-      end
+      low.last = temp
     else
       low.last = llvm_nil(low)
     end
@@ -1460,15 +1453,11 @@ pub def lower_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call, addres
   raise "BUG: lower_receiver on a call with no receiver (hosted call.cr: prepare_call_args)" if obj.nil?
   wants = low.needs_value
   low.needs_value = true
-  low.spill_node = 0_u64
-  prev_receiver = low.receiver_node
-  low.receiver_node = obj.object_id
   if address
     visit_address(low, obj.as(ASTNode))
   else
     visit_node(low, obj.as(ASTNode))
   end
-  low.receiver_node = prev_receiver
   low.needs_value = wants
   v = low.last
   raise "BUG: the receiver of #{node.name} left no value (hosted call.cr: prepare_call_args)" if v.nil?
@@ -1496,12 +1485,8 @@ pub def discard_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Ni
     end
   end
   wants = low.needs_value
-  prev_unused = low.receiver_unused
   low.needs_value = true
-  low.spill_node = 0_u64
-  low.receiver_unused = o.object_id
   visit_node(low, o)
-  low.receiver_unused = prev_unused
   low.needs_value = wants
 end
 
@@ -2535,7 +2520,6 @@ pub def struct_address(low : Lowerer, obj : ASTNode, st : Type) : Value
   low.address_node = obj.object_id if self_by_pointer?(st)
   wants = low.needs_value
   low.needs_value = true
-  low.spill_node = 0_u64
   visit_node(low, obj)
   low.needs_value = wants
   low.address_node = prev_address

@@ -33,6 +33,22 @@
 
 ### Fixed
 
+- **The self-hosted compiler gives the value of a branch beside a loop.**
+  `x = if c; while ..; end; else make(7); end` read a random number where
+  `make` returns a struct, a tuple or a union of them.
+- **The self-hosted compiler reads a member of the call that ran.**
+  `shape.pair[0]`, a tuple or a named tuple read straight off a call that
+  subclasses or overloads answer, was read from the last one's result,
+  whichever ran. `x = shape.pair; x[0]` was right.
+- **A proc in an instance variable's initializer shares the initializer's
+  locals in the self-hosted compiler.** `@n : Int32 = (x = 3; f = -> { x += 1
+  }; f.call; x)` was 3, and the proc wrote a variable of its own.
+- **The self-hosted compiler takes a local of more than one type in an
+  initializer.** `N = (y = 1; y = "s" if ready?; y.to_s)`, in a constant, a
+  class or instance variable or a `fun`, was refused as not ported.
+- **The self-hosted compiler builds a function of more than 21,000 blocks.**
+  It stopped with "arithmetic overflow", which named no place. A basic block
+  of 100,000 instructions or more was refused as wrong IR.
 - **The self-hosted compiler keeps a loop variable that only a rescue reads
   (x86_64 Windows).** Where the loop writes it after the call that raises,
   its register was taken for free ahead of the loop, and the rescue read
@@ -3244,7 +3260,18 @@
   hosted compiler does: the file's private defs before the program's, with a
   number literal cast if need be, and also where the class takes only some
   of an argument's types. One that goes to several functions of a file with a
-  `module` header is no longer refused.
+  `module` header is no longer refused, nor one of a name a file has a
+  private def of that takes only some of the argument's types.
+
+- **A def takes a module's value in the self-hosted compiler where an
+  abstract class includes the module.** `def weigh(thing : Cube)` was
+  refused a value typed as the module, though every value it can have is a
+  subclass the def takes.
+
+- **A recursion through a block with a free type builds in the self-hosted
+  compiler.** `synchronize { visit(child) }` in an untyped `visit`, with
+  `def synchronize(& : -> T) : T forall T`, stopped with "undefined constant
+  T".
 
 - **A macro in the self-hosted compiler compares types with type
   arguments.** `{% if T == Array(String) %}` was false for a `T` that is
@@ -3324,6 +3351,20 @@
   `T`, an alias of a generic (`alias List = Array`, `x : List(T)`) bound no
   variable, and a value held as a lib's `type` had no `typeof` and no place in a
   union.
+  A def that takes `Union(Int32, String)` ran before a later one that takes
+  `Int32`, and `Box.new(tree)` named the alias where it holds the union.
+
+- **A value of a lib's `type` keeps its type in the self-hosted compiler.**
+  With `type Num = Int32`, `n.class`, `typeof(n + 1)` and the overload chosen
+  for `n + 1` were those of an `Int32`. `n.to_s`, `n.to_i64`, a method of
+  `Num?`, and the fields of a struct with a `type` of its own were refused. A
+  parameter written `Int32*` takes no value of `type Ptr = Int32*`, as in the
+  shipped compiler; one written `Ptr` does.
+
+- **A variable after a `defer` in the self-hosted compiler.** Where the
+  cleanup loops or gives a block to a call, `typeof(v)` after the `defer`'s
+  scope lacked the types `v` had held on the way. A call that answers its
+  block's value, in a `while` whose condition leaves `v` no type, was refused.
 
 - **A `rescue` or `ensure` in an untyped def nothing calls is no error in the
   self-hosted compiler**, as in the shipped one, and one written after an

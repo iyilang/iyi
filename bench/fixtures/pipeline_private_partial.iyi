@@ -1,0 +1,44 @@
+# A file's private def beside one of the program's of its name: the call goes to the private one where it takes every type the
+# argument has, and to the program's for all of them where it takes only some.
+class Mark
+  def to_s : String
+    "mark"
+  end
+end
+
+private def told(value : String) : String
+  "private #{value}"
+end
+
+def told(value) : String
+  "public #{value}"
+end
+
+puts told("a"), told(1), told([1, "b"][0]), told(["c", 2][0])
+
+private def marked(value : Mark, *rest) : String
+  "private #{rest.size}"
+end
+
+def marked(value, *rest, last : Int32 = 0) : String
+  "public #{rest.size} #{last}"
+end
+
+puts marked(Mark.new, 1), marked(2, 1, 2), marked([Mark.new, 1][0]), marked([1, Mark.new][0], 3), marked([1, Mark.new][1], last: 4)
+
+# With a number to cast: the program's def takes both types of the first argument, the private one only one.
+private def sized(value : Int32, *rest) : String
+  "private rest #{value}"
+end
+
+def sized(value : Int32 | UInt8, wide : Int64) : String
+  "public #{value} #{typeof(wide)}"
+end
+
+class Desk
+  def go(value) : String
+    sized(value, 4)
+  end
+end
+
+puts Desk.new.go(1), Desk.new.go([1, 3_u8][1]), sized([1, 3_u8][0], 5)

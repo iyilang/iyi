@@ -1,7 +1,7 @@
 module main
 
 import shop/errors::{Bad, Refused, Gold, Silver}
-import shop/reader::{Reader, shape_or}
+import shop/reader::{Reader, Pair, shape_or}
 
 [1, -1, 9].each do |i|
   x = Reader.read(i)
@@ -14,3 +14,4 @@ puts Reader.coinless(coins[2])
 lists = [[1], "x", nil]
 puts Reader.listless(lists[0]), Reader.listless(3)
 puts Reader.named(shape_or(1))
+puts Reader.paired(1, Pair(String, Int32).new("a", 1)), Reader.paired(2, Pair(Int32, Char).new(1, 'c'))

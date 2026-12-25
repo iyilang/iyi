@@ -1,0 +1,154 @@
+# A value of a module that an abstract class includes is one of the class's subclasses: a def that takes them takes it.
+module Marked
+end
+
+abstract class Shape
+  include Marked
+
+  def fit(value : Dot) : String
+    "class #{typeof(value)}"
+  end
+
+  def go : String
+    fit(Dot.new.as(Marked))
+  end
+end
+
+class Dot < Shape
+end
+
+def fit(value) : String
+  "program"
+end
+
+puts Dot.new.go
+
+# Two levels of abstract classes, and a class with a subclass of its own.
+module Placed
+end
+
+abstract class Thing
+  include Placed
+end
+
+abstract class Solid < Thing
+end
+
+class Cube < Solid
+end
+
+class Ball < Thing
+end
+
+class Marble < Ball
+end
+
+def weigh(thing : Cube) : String
+  "cube"
+end
+
+def weigh(thing : Ball) : String
+  "ball"
+end
+
+[Cube.new, Ball.new, Marble.new].each { |thing| puts weigh(thing.as(Placed)) }
+
+module Boxed
+end
+
+class Box(T)
+  include Boxed
+
+  def initialize(@value : T)
+  end
+end
+
+def open(box : Box(Int32)) : String
+  "number"
+end
+
+def open(box : Box(String)) : String
+  "text"
+end
+
+puts open(Box.new(1).as(Boxed)), open(Box.new("a").as(Boxed))
+
+# A class that includes the module itself and through its superclass is in it twice, and hosted has no def cover it.
+module Twice
+end
+
+abstract class Upper
+  include Twice
+end
+
+class Lower < Upper
+  include Twice
+end
+
+class Teller
+  def told(value : Lower) : String
+    "teller"
+  end
+
+  def tell(value : Twice) : String
+    told(value)
+  end
+end
+
+def told(value) : String
+  "program"
+end
+
+puts Teller.new.tell(Lower.new.as(Twice)), Teller.new.tell(Lower.new)
+
+# Hosted counts a generic subclass as it is written among an abstract class's values, and a def that takes the class has only its
+# subtypes: it does not cover them. A def that takes a union of the class and another that includes the module does.
+module Carried
+end
+
+module Stacked
+end
+
+abstract class Load
+  include Carried
+  include Stacked
+end
+
+class Crate(T) < Load
+end
+
+class Sack < Load
+end
+
+class Pallet
+  include Stacked
+end
+
+class Truck
+  def load(value : Load) : String
+    "truck"
+  end
+
+  def heap(value : Load | Pallet) : String
+    "truck heap"
+  end
+
+  def take(value : Carried) : String
+    load(value)
+  end
+
+  def pile(value : Stacked) : String
+    heap(value)
+  end
+end
+
+def load(value) : String
+  "program"
+end
+
+def heap(value) : String
+  "program heap"
+end
+
+puts Truck.new.take(Sack.new.as(Carried)), Truck.new.take(Crate(Int32).new.as(Carried)), Truck.new.take(Sack.new)
+puts Truck.new.pile(Sack.new.as(Stacked)), Truck.new.pile(Pallet.new.as(Stacked))

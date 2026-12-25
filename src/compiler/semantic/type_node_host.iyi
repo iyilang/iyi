@@ -95,4 +95,8 @@ pub class TypeNodeHost < Visitor
   def sub_visitor(vars : LocalTable) : TypeNodeHost
     raise("TypeNodeHost#sub_visitor is implemented by MainVisitor")
   end
+
+  def keep_locals(body : ASTNode, inner : TypeNodeHost) : Nil
+    raise("TypeNodeHost#keep_locals is implemented by MainVisitor")
+  end
 end

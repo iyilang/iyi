@@ -1937,7 +1937,7 @@ prove_mutation "liveness: retain merged source columns" \
   '      bit_set(stale, v) if false # liveness-clear-merged-source'
 prove_mutation "liveness: propagate through a definition" \
   src/compiler/native/regalloc_linear.iyi check_liveness_mutant \
-  '          if !bit?(written, p * row + s) && !bit?(@live_in[p], v)                           # liveness-kill-edge' \
+  '          if !bit_in?(written, p * row, s) && !bit?(@live_in[p], v)                         # liveness-kill-edge' \
   '          if !bit?(@live_in[p], v)                                                          # liveness-kill-edge'
 prove_mutation "liveness: carry rows after a fall-through edge changes" \
   src/compiler/native/regalloc_linear.iyi check_liveness_graph_change \

@@ -601,8 +601,9 @@ class RuleFunction(code.Function):
                 hops.append((hop, rng.random() < .3))
             self.start(on)
             at = on
-        if rng.random() < .15:
-            self.assign()
+        if rng.random() < .35:
+            place = self.make(f"getelementptr inbounds i32, ptr %m, i64 {rng.randrange(64)}")
+            self.emit(f"store i32 {self.make(f'add i32 {self.value('i32')}, {rng.randint(1, 9)}')}, ptr {place}, align 4")
             at = self.here()
         if rng.random() < .7:
             ends = sorted((low + rng.choice([0, 0, rng.randrange(16)]), low + rng.choice([15, 15, rng.randrange(16)])))

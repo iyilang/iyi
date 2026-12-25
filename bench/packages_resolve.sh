@@ -958,7 +958,7 @@ grep -q 'the prelude has no type Nope' nope.txt || { echo "the unknown type was 
 "$IYI" doc prelude > index.txt 2>&1 || { cat index.txt; exit 1; }
 grep -q '^class String' index.txt || { echo "the index lacks String:"; cat index.txt; exit 1; }
 grep -q '^class Hash(K, V)' index.txt || { echo "the index lacks Hash(K, V):"; cat index.txt; exit 1; }
-grep -q 'Regex\|Int128\|IyiHeap' index.txt && { echo "the index lists what the prelude does not offer:"; cat index.txt; exit 1; }
+grep -q 'Regex\|BigInt\|IyiHeap' index.txt && { echo "the index lists what the prelude does not offer:"; cat index.txt; exit 1; }
 # An alias is its target's other name, and documents as the target does:
 # `iyi doc IO` printed `alias IO` and `end`, with neither `IyiIO` nor one
 # thing an IO can do.

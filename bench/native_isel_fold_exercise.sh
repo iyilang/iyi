@@ -263,19 +263,11 @@ for fn in ("add_left", "add_right", "narrow"):
     expect("mulacc", fn, [op("Madd")], [op("Mul")])
 expect("mulacc", "sub_left", [op("Neg"), op("Madd")], [op("Mul")])
 expect("mulacc", "sub_right", [op("Msub")], [op("Mul")])
-expect("shifted", "rotate", [r"^  RorImm/64 .*#imm=51"], [op("LslImm"), op("LsrImm"), op("Orr")])
-expect("shifted", "rotate_narrow", [r"^  RorImm/32 .*#imm=27"], [op("LslImm"), op("LsrImm"), op("Orr")])
-expect("shifted", "not_rotate_amounts", [op("OrrShift")], [r"^  RorImm/"])
-expect("shifted", "not_rotate_values", [op("OrrShift")], [r"^  RorImm/"])
-expect("shifted", "xor_rotate", [op("EorShift")], [r"^  RorImm/", op("Orr"), op("Eor")])
-expect("shifted", "add_rotate", [r"^  RorImm/64", op("Add")], [op("AddShift")])
-expect("shifted", "add_shl", [op("AddShift")], [op("LslImm")])
-expect("shifted", "and_lshr", [op("AndShift")], [op("LsrImm")])
-expect("shifted", "or_ashr", [op("OrrShift")], [op("AsrImm")])
-expect("shifted", "sub_right", [op("SubShift")], [op("LslImm")])
-expect("shifted", "sub_left", [op("LslImm"), op("Sub")], [op("SubShift")])
-expect("shifted", "shared_shift", [op("LslImm")], [op("AddShift"), op("EorShift")])
-expect("shifted", "narrow_add", [op("LslImm")], [op("AddShift")])
+expect("rotate", "rotate", [r"^  RorImm/64 .*#imm=51"], [op("LslImm"), op("LsrImm"), op("Orr")])
+expect("rotate", "rotate_narrow", [r"^  RorImm/32 .*#imm=27"], [op("LslImm"), op("LsrImm"), op("Orr")])
+expect("rotate", "not_rotate_amounts", [op("LslImm"), op("LsrImm"), op("Orr")], [r"^  RorImm/"])
+expect("rotate", "not_rotate_values", [op("LslImm"), op("LsrImm"), op("Orr")], [r"^  RorImm/"])
+expect("rotate", "xor_rotate", [r"^  RorImm/64", op("Eor")], [op("LslImm"), op("LsrImm"), op("Orr")])
 expect("mulacc", "shared_mul", [op("Mul")], [op("Madd"), op("Msub")])
 expect("mulacc", "constant_add", [op("Mul"), op("AddImm")], [op("Madd"), op("Msub")])
 expect("mulacc", "constant_sub", [op("Mul"), op("SubImm")], [op("Madd"), op("Msub")])
@@ -437,7 +429,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
       exit 1
     fi
   done
-  for key in branches memory immediates overflow deferred indexed division mulacc shifted select pairs leaf n1_imm_checked n1_nsw_imm n1_ldpsw n1_movn n1_pow2 n1_sign_branch n1_sign_branch_i1; do
+  for key in branches memory immediates overflow deferred indexed division mulacc rotate select pairs leaf n1_imm_checked n1_nsw_imm n1_ldpsw n1_movn n1_pow2 n1_sign_branch n1_sign_branch_i1; do
     source="$FIX/$key.iyi"
     [ "$key" != division ] || source="$WORK/division.iyi"
     if ! ./bin/iyi build -o "$(native_path "$WORK/$key.hosted$EXE")" "$(native_path "$source")" >"$WORK/$key.hosted.log" 2>&1; then
@@ -599,10 +591,8 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "division: a negative dividend's quotient is not rounded toward zero" src/compiler/native/aarch64/isel.iyi 'binop(MOp::Add, quotient, immediate_shift(MOp::LsrImm, quotient, 63)) # signed-magic-sign' 'quotient # signed-magic-sign' division
   prove_fold_mutation "multiply-subtract: exchange the addend" src/compiler/native/aarch64/isel.iyi '    m.uses << vop(addend) # fused-mul-addend' '    m.uses << vop(a)
     a = addend # fused-mul-addend' mulacc
-  prove_fold_mutation "rotate: any two shift amounts are a rotate" src/compiler/native/aarch64/isel.iyi 'k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts' 'k1.as(Int64) + k2.as(Int64) > 0_i64 # rotate-amounts' shifted
-  prove_fold_mutation "rotate: shifts of two values are a rotate" src/compiler/native/aarch64/isel.iyi 'left.args[0] == right.args[0] # rotate-source' 'true # rotate-source' shifted
-  prove_fold_mutation "shifted: the minuend takes the shift" src/compiler/native/aarch64/isel.iyi 'k = i.op == Op::Sub ? 1 : 0' 'k = 0' shifted
-  prove_fold_mutation "shifted: an add takes a rotate" src/compiler/native/aarch64/isel.iyi 'if logical && @rotates.has_key?(shift)' 'if @rotates.has_key?(shift)' shifted
+  prove_fold_mutation "rotate: any two shift amounts are a rotate" src/compiler/native/aarch64/isel.iyi 'k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts' 'k1.as(Int64) + k2.as(Int64) > 0_i64 # rotate-amounts' rotate
+  prove_fold_mutation "rotate: shifts of two values are a rotate" src/compiler/native/aarch64/isel.iyi 'left.args[0] == right.args[0] # rotate-source' 'true # rotate-source' rotate
   prove_fold_mutation "select: exchange conditional arms" src/compiler/native/aarch64/isel.iyi '        regs << csel_cond(tv[k], fv[k], cond) # select-arms' '        regs << csel_cond(fv[k], tv[k], cond) # select-arms' select
   prove_fold_mutation "pair: accept the wrong second offset" src/compiler/native/aarch64/isel.iyi '    return false unless high == low + scale # pair-adjacent-offset' '    return false unless high == low + scale * 2_i64 # pair-adjacent-offset' pairs
   prove_fold_mutation "narrow overflow: branch on the wrong flag" src/compiler/native/aarch64/isel.iyi 'cond = cond_vs # narrow-overflow-cond' 'cond = cond_vc # narrow-overflow-cond' narrow

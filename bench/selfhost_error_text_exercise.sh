@@ -394,10 +394,6 @@ prove_mutation "a union inside a type keeps a plus in what an initialize is told
   '  shown = TypeRenderer.message_name(type)' \
   '  shown = type.to_s' \
   -- told_only initialize_union initialize_union || status=1
-prove_mutation "Nil has a new" "$SEMANTIC/new.iyi" \
-  ' || type == program.nil_type' \
-  '' \
-  -- told_only nil_new nil_new || status=1
 prove_mutation "an ensure in a def is told where its body starts" "$REPO/src/compiler/syntax/ast.iyi" \
   '    ex.ensure_location = @ensure_location' \
   '' \
@@ -411,6 +407,18 @@ prove_mutation "a variable like the one a type's body assigns is named" "$SEMANT
   '      near = variable.near ? similar_variable(variable) : nil' \
   '      near = similar_variable(variable)' \
   -- told_only ivar_value_near ivar_value_near || status=1
+prove_mutation "a derive's macro fails where the derive stands" "$SEMANTIC/top_level.iyi" \
+  '        refuse_port(failure.message) if failure.skipped' \
+  '        refuse_port(failure.message)' \
+  -- told_only derive_macro_method derive_macro_method || status=1
+prove_mutation "the frame around a derive's macro is the derive" "$SEMANTIC/top_level.iyi" \
+  '        ErrorSites.reading = call' \
+  '        nil' \
+  -- told_only derive_macro_method derive_macro_method || status=1
+prove_mutation "Nil has a new" "$SEMANTIC/new.iyi" \
+  '"NamedTuple", "Nil", "Bool"' \
+  '"NamedTuple", "Bool"' \
+  -- told_only nil_new nil_new || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

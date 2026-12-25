@@ -3127,6 +3127,11 @@ pub class VoidType < NamedType
     @struct = true
   end
 
+  # Hosted Type#type_desc: no kind of its own, so its name.
+  def type_desc : String
+    to_s
+  end
+
   def void? : Bool
     true
   end
@@ -3135,6 +3140,11 @@ end
 pub class NoReturnType < NamedType
   def initialize(program : SemanticProgram, namespace : ModuleType?, name : String)
     super(program, namespace, name)
+  end
+
+  # Hosted Type#type_desc: no kind of its own, so its name.
+  def type_desc : String
+    to_s
   end
 
   # Hosted Type#metaclass: `typeof(raise "...")` is a class value named NoReturn.
@@ -5033,6 +5043,15 @@ pub class SemanticProgram < NonGenericModuleType
   def class_var_claim?(name : String, var : MetaTypeVar) : ReachClaim?
     if claims = @class_var_claims[name]?
       claims.each { |claim| return claim.claim if claimed_by?(claim.owner, name, var) }
+    end
+    nil
+  end
+
+  # The annotation that claim was written as.
+  def class_var_mark?(name : String, var : MetaTypeVar) : ReachMark?
+    @reach_marks.each do |mark|
+      next unless mark.name == name && (owner = mark.owner)
+      return mark if claimed_by?(owner, name, var)
     end
     nil
   end
@@ -10248,8 +10267,10 @@ pub class TopLevelVisitor < Visitor
 
   # Hosted check_impl_coherence (1300-1318), R-3's orphan rule: an impl lives in the
   # module that defines the trait or the one that defines the type. The top level is no
-  # module; a program with no module header is one unit and the rule says nothing there.
+  # module; a program with no module header is one unit and the rule says nothing there. An impl read from an artifact was
+  # asked when its module was compiled, and does not stand where it was written.
   def check_impl_coherence(node : ImplDef, trait_type : Type, target : ModuleType) : String?
+    return nil if node.from_artifact
     return nil if @current_type.is_a?(SemanticProgram)
     trait_module = impl_namespace(trait_type)
     target_module = impl_namespace(target)
@@ -13083,7 +13104,11 @@ pub class TopLevelVisitor < Visitor
       expanded = engine.expand_or_failure(a_macro, call, @program.normalizer, lookup, @current_type.macro_scope_name, @current_type.macro_name_facts, in_derive: true, inside_type: @current_type.macro_scope_name != "<Program>")
       if expanded.is_a?(MacroFailure)
         InlineMacroLedger.expanding_derive = false
-        refuse_port("derive #{name}: its macro did not expand in this front end: #{expanded.as(MacroFailure).message}")
+        failure = expanded.as(MacroFailure)
+        refuse_port(failure.message) if failure.skipped
+        # The frames name the macro, not the `derive`.
+        ErrorSites.reading = call
+        raise failure.message
       end
       tree = expanded.as(ASTNode)
       call.expanded = tree

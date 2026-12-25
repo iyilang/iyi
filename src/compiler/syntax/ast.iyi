@@ -4914,6 +4914,8 @@ pub class ImplDef < ASTNode
   # Hosted ast.cr:2508: the bound written after a `forall` name, `forall T : Show`.
   property type_var_bounds : Hash(String, ASTNode)? = nil
   property name_location : Location? = nil
+  # Read from a module's artifact, at the module's own level wherever it was written (hosted ASTNode#iyi_from_artifact?).
+  property from_artifact : Bool = false
 
   def initialize(
     @trait : Path = Path.new(""),
@@ -4948,6 +4950,7 @@ pub class ImplDef < ASTNode
       copy.type_var_bounds = cloned_bounds
     end
     copy.name_location = @name_location
+    copy.from_artifact = @from_artifact
     copy
   end
 

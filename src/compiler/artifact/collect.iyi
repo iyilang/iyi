@@ -26,6 +26,8 @@ pub class ModuleCollector
   # The bodies the module's own machine code answers for, where they are asked for (*holds*).
   getter held : Hash(String, String)? = nil
   getter held_positions : Hash(String, Array(SourcePosition)) = {} of String => Array(SourcePosition)
+  # The reach claims on the class variables those bodies read, by IyiMod.claim_key.
+  getter held_claims : Hash(String, String) = {} of String => String
 
   # *file* is the module's source, as TopLevelVisitor.expanded_source names it, and *unit* its type.
   def initialize(@program : SemanticProgram, @travel : Travel, @share : ShareFacts, @written : WrittenIndex, @module_name : String, @file : String, @unit : ModuleType?, holds : Bool)
@@ -577,8 +579,21 @@ pub class ModuleCollector
       resolved = variable.type?
       annotations = variable.thread_local ? ["@[ThreadLocal]"] : [] of String
       found << ClassVarDecl.new(name, resolved ? type_name(resolved, type) : "?", value ? value.to_s : "", annotations)
+      if @held && (mark = @program.class_var_mark?(name, variable))
+        @held_claims[IyiMod.claim_key(path_in_module(type), name)] = mark.annotation.to_s
+      end
     end
     found
+  end
+
+  # The path the declarations write *type* under: its own inside the module, an absolute one outside, none for the module.
+  private def path_in_module(type : ModuleType) : String
+    if unit = @unit
+      return "" if type.object_id == unit.object_id
+      prefix = "#{unit}::"
+      return IyiMod.drop_prefix(type.full_name, prefix) if type.full_name.starts_with?(prefix)
+    end
+    "::#{type.full_name}"
   end
 
   private def class_vars_written_here(type : ModuleType) : Array(ClassVarDecl)

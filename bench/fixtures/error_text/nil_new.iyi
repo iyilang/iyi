@@ -1,1 +1,1 @@
-puts Nil.new
+puts Nil.new.inspect

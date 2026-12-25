@@ -983,7 +983,7 @@ body_prove prove_mutation "a proc literal a narrowed-out branch writes reads its
   "      inner.untyped_locals = @untyped_locals.dup" \
   "      nil" -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1
 body_prove prove_mutation "a narrowed-out branch's proc literal with an untyped body is a NoReturn proc, not refused" "$MAIN_VISITOR" \
-  "    body_type = @program.no_return_type if body_type.nil? && @dead_depth > 0" \
+  "    body_type = @program.no_return_type if body_type.nil? && (@dead_depth > 0 || inner.leaf_call_below?(body))" \
   "    nil" -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1
 body_prove prove_mutation "a local untyped on both paths of an if stays untyped after it" "$MAIN_VISITOR" \
   "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
@@ -1139,7 +1139,7 @@ body_prove prove_mutation "a block typed again starts from no entry it learned" 
   "    close_loop_hint(blk.object_id, entry_now)" \
   "    @loop_hint_depth -= 1" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
-  $'      if @dead_depth > 0\n        refuse(anchor, UNTYPED_BLOCK)' \
+  $'      if @dead_depth > 0 || leaf_call_below?(blk.body)\n        refuse(anchor, UNTYPED_BLOCK)' \
   $'      if false\n        refuse(anchor, UNTYPED_BLOCK)' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "the tail after a narrowed-out branch's returning if still refuses what it refused" "$MAIN_VISITOR" \
   "        surface_dead_refusals(dead_mark)" \

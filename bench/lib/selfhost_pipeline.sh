@@ -4337,7 +4337,7 @@ prove_mutation "new on a union's metaclass is refused" \
   after_typing_mutation_check pipeline_typeof_union_new_broken "can't create instance of a union type" || status=1
 prove_mutation "new on Nil is refused" \
   "$REPO/src/compiler/semantic/new.iyi" \
-  ' || type == program.nil_type' '' -- \
+  '"NamedTuple", "Nil", "Bool"' '"NamedTuple", "Bool"' -- \
   after_typing_mutation_check pipeline_nil_new_broken "undefined method 'new' for Nil.class" || status=1
 # A class method a generic class writes, called through its bare name, has the uninstantiated generic as its self (hosted
 # refuses a declared `self` return and an `allocate`, which the instance the call infers would otherwise satisfy).
@@ -6921,6 +6921,7 @@ for pair in "nest_runaway_tuple_refused:tuple type too nested" \
             "nest_grows_loop_refused:generic type too nested" \
             "nest_grows_block_refused:generic type too nested" \
             "nest_grows_closure_refused:type too nested" \
+            "nest_grows_beside_refused:2 errors, one per definition that does not type" \
             "nest_grows_return_refused:tuple type too nested" \
             "nest_grows_ring_refused:generic type too nested" \
             "recursion_ring_refused:undefined method 'nope' for Int32" \
@@ -7042,6 +7043,9 @@ prove_mutation "a block's growing type is typed until its passes end" "$REPO/src
 prove_mutation "a closed over variable's growing type is typed until its passes end" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        endless = closured_widened ? ClosuredHints.active.note_growth(pass.closured_mark, pass.growth) : nil' '        endless = closured_widened && pass.passes > 4 ? "it does not settle" : nil' -- \
   refuses_with_mutation_check pipeline_nest_grows_closure_refused "type too nested" || status=1
+prove_mutation "a closure that settles is refused with one that does not" "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '      return meta.endless if meta.endless' '      return @@endless if @@endless' -- \
+  refuses_with_mutation_check pipeline_nest_grows_beside_refused "2 errors, one per definition that does not type" || status=1
 # What the first error of a body with a block is: the block's own, not that the name it was to bind stands for nothing.
 prove_mutation "a free variable a block gives no type is an undefined constant" "$TOP_LEVEL" \
   '    unless @total_mode || untold' '    unless @total_mode' -- \

@@ -417,6 +417,9 @@ pub class Artifact
   # compiler carries them in place of the machine code (`Section::Bodies`), and nil means neither is here.
   property held_bodies : Hash(String, String)? = nil
   property held_positions : Hash(String, Array(SourcePosition)) = {} of String => Array(SourcePosition)
+  # The `@[SafeReach]` or `@[UnsafeReach]` those bodies' class variables were declared under, by the type and the name:
+  # hosted's consumer reads what each function reaches (*reaches*), and this one the bodies themselves.
+  property held_claims : Hash(String, String) = {} of String => String
   # The package name the module's types live under, empty for none (v57).
   property package_name : String
   # The reason of the module's `@[Unsafe("why")]`, empty when not marked (v62).
@@ -1109,6 +1112,7 @@ pub class IyiMod
       bodies = BinaryReader.new(payload, path)
       artifact.held_bodies = decode_mono_bodies(bodies.read_string, path)
       artifact.held_positions = decode_source_positions(bodies.read_string, path).bodies
+      artifact.held_claims = decode_mono_bodies(bodies.read_string, path)
     end
     artifact.demands = demands
     artifact
@@ -1213,7 +1217,7 @@ pub class IyiMod
     sections << {16_u16, encode_top_level(artifact)} unless artifact.top_level.empty?
     sections << {7_u16, encode_object_code(artifact)} unless artifact.object_code.empty?
     if held = artifact.held_bodies
-      sections << {128_u16, encode_held_bodies(held, artifact.held_positions)}
+      sections << {128_u16, encode_held_bodies(held, artifact.held_positions, artifact.held_claims)}
     end
 
     w = IOBuffer.new
@@ -1575,12 +1579,19 @@ pub class IyiMod
     SourcePositionsDecoded.new(bodies, initialiser)
   end
 
-  # `Section::Bodies`: the bodies as `MonoBodies` holds them, then their places as `SourcePositions` does.
-  def self.encode_held_bodies(bodies : Hash(String, String), positions : Hash(String, Array(SourcePosition))) : String
+  # `Section::Bodies`: the bodies as `MonoBodies` holds them, their places as `SourcePositions` does, and the claims on the
+  # class variables they read, as the bodies.
+  def self.encode_held_bodies(bodies : Hash(String, String), positions : Hash(String, Array(SourcePosition)), claims : Hash(String, String)) : String
     w = IOBuffer.new
     w.write_string(encode_bodies(bodies))
     w.write_string(encode_places(positions, [] of SourcePosition))
+    w.write_string(encode_bodies(claims))
     w.to_s
+  end
+
+  # What a class variable's claim is held by: *path* is its type's, inside the module or absolute, without parameters.
+  def self.claim_key(path : String, name : String) : String
+    "#{path.split("::").map { |part| part.split('(').first }.join("::")} #{name}"
   end
 
   def self.encode_initialiser(artifact : Artifact) : String

@@ -1,0 +1,18 @@
+module app/leaves
+
+import app/cleanup::{Item}
+import std/digest::{CRC32}
+import std/eiy::{Eiy}
+import std/semantic_version::{SemanticVersion}
+
+puts Item.with("abc") { |x| x + "!" }
+puts Item.with(nil) { |x| 1 }.inspect
+puts Item.each_until(["a", "b", "c"]) { |x| x != "b" }
+puts Item.sized(nil) { |size| size + 1 }
+# An impl a struct's body holds, which the artifact has at the module's level, and a table whose claim lets a task reach it.
+puts SemanticVersion.parse("1.2.3-a") < SemanticVersion.parse("1.2.3-b")
+group do |g|
+  g.spawn(unit: :new) { puts CRC32.checksum("abc") }
+end
+# A macro of std that runs the program beside its source.
+puts Eiy.render("leaves.eiy")

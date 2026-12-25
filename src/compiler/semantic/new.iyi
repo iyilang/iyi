@@ -200,8 +200,8 @@ pub def builtin_for_new?(program : SemanticProgram, type : Type) : Bool
   return true if type == program.struct_type
   return true if type == program.enum_type
   return true if type == program.tuple_type
-  return true if type == program.proc_type || type == program.nil_type
-  names = ["Number", "Int", "Float", "NamedTuple", "Bool", "Char", "Symbol", "Float32", "Float64", "UInt64x2"]
+  return true if type == program.proc_type
+  names = ["Number", "Int", "Float", "NamedTuple", "Nil", "Bool", "Char", "Symbol", "Float32", "Float64", "UInt64x2"]
   names += ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"]
   names.any? do |name|
     other = program.types[name]?

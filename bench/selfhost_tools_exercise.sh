@@ -193,6 +193,11 @@ prove_mutation "an edit keeps the first byte of a line, not its first character"
   -- asks "fix çay.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "the lines of a macro ran when the loader read them too" "$REPO/src/compiler/macros/engine.iyi" \
+  '    MacroCoverage.expanded(call, !interp.failure.nil?, @silent)' '    MacroCoverage.expanded(call, !interp.failure.nil?, false)' \
+  -- asks "how often the lines of macros ran" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a mark nothing needs is not told" "$REPO/src/compiler/semantic/unsafe_check.iyi" \
   '    warn_unneeded(root)' '    nil' \
   -- asks "check marked.iyi" || status=1

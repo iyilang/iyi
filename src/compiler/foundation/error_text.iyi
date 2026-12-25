@@ -152,15 +152,16 @@ pub class ErrorText
       return write(inner)
     end
     message = inner && !inner.located? ? inner.deepest_message : frame.message
-    lines = message.split('\n')
+    # A line end the message closes with opens no line of its own, and a message of no line has no sentence.
+    lines = ErrorText.split_lines(message)
     text = ""
     text = "#{paint("Showing last frame. Use --error-trace for full trace.", "2")}\n\n" unless @error_trace || frame.plain
     if place = frame.location
       text = "#{text}#{body(place, frame.size)}\n"
     end
     chained = inner && inner.located?
-    text = "#{text}#{paint(headline("Error: #{lines[0]}"), chained ? "33" : "33;1")}"
-    rest = lines[1, lines.size - 1]
+    text = "#{text}#{paint(headline("Error: #{lines[0]}"), chained ? "33" : "33;1")}" unless lines.empty?
+    rest = lines.empty? ? lines : lines[1, lines.size - 1]
     unless rest.empty?
       while !rest.empty? && rest[0].strip.empty?
         rest = rest[1, rest.size - 1]

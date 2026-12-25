@@ -6,6 +6,7 @@ module compiler/semantic/error_report
 import compiler/foundation/call_marks::{CallMarks}
 import compiler/foundation/error_text::{ErrorFrame, ErrorTrace}
 import compiler/foundation/location::{Location}
+import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/semantic/arrival_hints::{ArrivalHints}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, VariableTypeHint}
@@ -16,8 +17,8 @@ import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?, underscore}
-import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
-import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, TypeQueries, VirtualType}
+import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, DoubleSplat, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, Splat, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, NamedTupleInstanceType, TupleInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
 
 # What is told below the sentence on a constant nothing has. It asks the declarations alone, so a program refused before its
@@ -414,8 +415,16 @@ pub class ErrorReport
   # Hosted Call#signature: the call's receiver and name, and the types of its arguments.
   private def signature(site : ASTNode, name : String, given : Array(ASTNode)) : String
     arguments = [] of String
+    # A written call is told with what it is written with: *given* also holds its named arguments and the defaults.
+    given = site.as(Call).args if site.is_a?(Call)
     given.each do |argument|
-      if type = @visitor.type_of?(argument)
+      type = @visitor.type_of?(argument)
+      next if type.nil?
+      if argument.is_a?(Splat) && type.is_a?(TupleInstanceType)
+        type.tuple_types.each { |entry| arguments << entry.to_s }
+      elsif argument.is_a?(DoubleSplat) && type.is_a?(NamedTupleInstanceType)
+        type.entries.each { |entry| arguments << "#{quote_for_named_argument(entry.name)}: #{entry.type.to_s}" }
+      else
         arguments << type.to_s
       end
     end
@@ -425,7 +434,7 @@ pub class ErrorReport
       if named = call.named_args
         named.each do |argument|
           if type = @visitor.type_of?(argument.value)
-            arguments << "#{argument.name}: #{type.to_s}"
+            arguments << "#{quote_for_named_argument(argument.name)}: #{type.to_s}"
           end
         end
       end

@@ -698,6 +698,10 @@ pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, 
   store_aligned(low, nonmixed_type_id_of_value(low, value, value_type), union_type_id_ptr(low, struct_ir, union_pointer))
   kind = primitive_kind(value_type)
   if value_type.is_a?(NilType)
+    if low.typer.size_of(area) > 128
+      clear_union_holes(low, struct_ir, union_pointer, 0_i64)
+      return
+    end
     field = union_value_ptr(low, struct_ir, union_pointer)
     store_aligned(low, low.builder.const_zero(area), field)
     clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(area))

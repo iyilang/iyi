@@ -45,6 +45,9 @@
   in the self-hosted compiler when the first object below the class is of a
   generic one made later.** `def size; name.size; end` ended the program with
   "can't execute `name`".
+- **A large `StaticArray` that a program ends with, or that is nil in one
+  branch, builds in the self-hosted compiler.** One of a megabyte took over
+  3 GB to build and could give a program that crashed.
 - **The self-hosted compiler gives each file its own top-level variables.**
   Two files whose top-level code used one name for a variable shared it once
   a proc, a kept block, a spawn or a `defer` closed over it: the proc one

@@ -10381,12 +10381,13 @@ pub class MainVisitor < TypeNodeHost
           end
           if missing_name?(r, d)
             left = CallMatch.restrict_by_parts(ts, (@program.def_owner(d) || @current_type).as(ModuleType), r, arg_t, rec_type, [] of String, free_bound, nil)
-            if left.nil? || left.type.nil?
+            kept = left ? left.type : nil
+            if kept.nil? || (arg_t.is_a?(UnionType) && kept.full_name != arg_t.full_name)
               e_def << di
               e_key << keys[i]
               e_actual << arg_t
               e_expected << WrittenRestriction.new(@program, r.to_s)
-              e_extra << false
+              e_extra << !kept.nil?
             end
             i = i + 1
             next
@@ -10545,6 +10546,10 @@ pub class MainVisitor < TypeNodeHost
   private def writes_underscore?(node : ASTNode) : Bool
     return node.as(Union).types.any? { |member| writes_underscore?(member) } if node.is_a?(Union)
     return node.as(Generic).type_vars.any? { |argument| writes_underscore?(argument) } if node.is_a?(Generic)
+    if node.is_a?(ProcNotation)
+      return true if (output = node.as(ProcNotation).output) && writes_underscore?(output)
+      return (inputs = node.as(ProcNotation).inputs) ? inputs.any? { |input| writes_underscore?(input) } : false
+    end
     node.is_a?(Underscore)
   end
 
@@ -12261,11 +12266,17 @@ pub class MainVisitor < TypeNodeHost
                       # Hosted restricts the block's type by the output (call.cr 1424-1434) and refuses only when that
                       # leaves nothing: a block type no alternative of the output takes while a name of it stays unbound
                       # (`Int32` for `Array(R)?`) is refused with hosted's message. Anything the restriction matched
-                      # stands (`Array(Int32) | String` for `Array(R)?`, `Nil` for `R?`).
-                      if unbound_output && !output.is_a?(Path) && !bt.is_a?(NoReturnType) && FreeBindings.unbound?(output, free_names, bound)
-                        unless unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)
-                          refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}")
-                        end
+                      # stands (`Array(Int32) | String` for `Array(R)?`, `Nil` for `R?`); a name that was bound does not
+                      # make the rest fit (`{Int32, Int32}` for `{R, String}`).
+                      if unbound_output && !output.is_a?(Path) && !bt.is_a?(NoReturnType)
+                        fits = if FreeBindings.unbound?(output, free_names, bound)
+                                 unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)
+                               else
+                                 writer = (@program.def_owner(target_def) || @current_type).as(ModuleType)
+                                 met = ArgRestriction.restrict_argument(type_node_system(@program), writer, output, bt, rec_type, free_names, bound.dup)
+                                 !met.type.nil? || !met.error.nil?
+                               end
+                        refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}") unless fits
                       end
                     end
                   else

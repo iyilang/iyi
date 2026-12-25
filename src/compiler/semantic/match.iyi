@@ -859,6 +859,14 @@ pub class CallMatch
               dsplat_entries << NamedArgumentType.new(named_arg.name, named_arg.type)
             else
               restriction = ArgRestriction.of_bound(ts, defining, dsplat.as(Arg), owner, bound, self_type)
+              if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, dsplat_restriction, value, owner, match_free, bound, self_type))
+                return MatchAttempt.none if by_parts.type.nil?
+                exact = false unless CallMatch.covers?(value, by_parts.type.as(Type))
+                found_unmatched = true
+                named_matched << NamedArgumentType.new(named_arg.name, by_parts.type.as(Type))
+                named_i += 1
+                next
+              end
               if restriction.error
                 return MatchAttempt.failed(restriction.error.to_s)
               end

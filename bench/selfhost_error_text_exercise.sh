@@ -435,6 +435,18 @@ prove_mutation "Nil has a new" "$SEMANTIC/new.iyi" \
   '"NamedTuple", "Nil", "Bool"' \
   '"NamedTuple", "Bool"' \
   -- told_only nil_new nil_new || status=1
+prove_mutation "a call an index's operator assignment stands for has no name to underline" "$SEMANTIC/error_sites.iyi" \
+  '      return 0 if call.args_in_brackets && !call.iyi_synthetic' \
+  '      return 0 if call.name.starts_with?("[]") && !call.iyi_synthetic' \
+  -- told_only index_assignment_call index_assignment_call || status=1
+prove_mutation "an arrow with a _ in it is told as a type" "$SEMANTIC/main_visitor.iyi" \
+  '      return true if (output = node.as(ProcNotation).output) && writes_underscore?(output)' \
+  '      return false' \
+  -- told_only expected_arrow expected_arrow || status=1
+prove_mutation "an argument a written arrow takes a part of is not told" "$SEMANTIC/main_visitor.iyi" \
+  '            if kept.nil? || (arg_t.is_a?(UnionType) && kept.full_name != arg_t.full_name)' \
+  '            if kept.nil?' \
+  -- told_only expected_arrow_partly expected_arrow_partly || status=1
 prove_mutation "a class that hides a library's of its name is not told" "$SEMANTIC/error_report.iyi" \
   '    return nil unless shadow.as(ModuleType).all_instance_vars.empty?' \
   '    return nil' \

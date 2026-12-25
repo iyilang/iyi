@@ -1,0 +1,6 @@
+# An arrow with a `_` in it names no type: a call it does not take is told by what is written.
+def take(x : (Int32 -> _) | Nil) : String
+  typeof(x).to_s
+end
+
+puts take(->(x : Char) { x })

@@ -7945,6 +7945,11 @@ mutate_compiler_source "an arrow with a _ in it takes no proc" \
   '      arrow = found.is_a?(LookupError) ? alternative.as?(ProcNotation) : nil' \
   '      arrow = false ? alternative.as?(ProcNotation) : nil' \
   -- check_port_fn typing_port arrow_restrictions
+mutate_compiler_source "an arrow with a _ in it takes nothing of a \`**\`" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  'if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, dsplat_restriction,' \
+  'if false && (by_parts = CallMatch.restrict_by_parts(ts, defining, dsplat_restriction,' \
+  -- check_port_fn typing_port arrow_restrictions
 mutate_compiler_source "a written proc reads no free variable" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      return ArgRestriction.lookup_proc_bound(ts, scope, node, owner, self_type, bound)' \

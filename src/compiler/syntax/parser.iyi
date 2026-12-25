@@ -214,6 +214,14 @@ pub class Parser < Lexer
     @@keeps_docs
   end
 
+  # Whether a parser notes where the comments are (Lexer#comment_marks): set while the loader reads a program whose build is
+  # recorded.
+  @@marks_comments : Bool = false
+
+  def self.marks_comments=(value : Bool) : Bool
+    @@marks_comments = value
+  end
+
   def self.parse(str : String, string_pool : StringPool? = nil, var_scopes : Array(Set(String)) = [Set(String).new]) : ASTNode
     new(str, "", string_pool, var_scopes).parse
   end
@@ -226,6 +234,7 @@ pub class Parser < Lexer
     @inside_defer = 0
     @wants_doc = @@keeps_docs
     @doc_enabled = @@keeps_docs
+    @comment_marks = [] of Int32 if @@marks_comments
     @is_constant_assignment = false
     @assigned_vars = [] of String
     @call_args_start_locations = [] of Location
@@ -559,7 +568,7 @@ pub class Parser < Lexer
     old_token = Token.new
     old_token.copy_from(@token)
     result = yield
-    @pos = old_pos
+    go_back(old_pos)
     @line_number = old_line
     @column_number = old_column
     self.location_place = old_place
@@ -1536,7 +1545,7 @@ pub class Parser < Lexer
     old_token.copy_from(@token)
     next_token
     return true if @token.type == TokenKind::OP_LCURLY
-    @pos = old_pos
+    go_back(old_pos)
     @line_number = old_line
     @column_number = old_column
     self.location_place = old_place
@@ -1554,7 +1563,7 @@ pub class Parser < Lexer
     old_token.copy_from(@token)
     next_token_skip_space_or_newline
     is_period = @token.type == TokenKind::OP_PERIOD
-    @pos = old_pos
+    go_back(old_pos)
     @line_number = old_line
     @column_number = old_column
     self.location_place = old_place
@@ -4511,7 +4520,7 @@ pub class Parser < Lexer
       line_may_break = comma || bar
     end
 
-    @pos = pos
+    go_back(pos)
     @line_number = line
     @column_number = col
     self.location_place = place
@@ -4948,7 +4957,7 @@ pub class Parser < Lexer
 
     res = type_start_check
 
-    @pos = pos
+    go_back(pos)
     @line_number = line
     @column_number = col
     # The place goes back as hosted's Lexer#lookahead puts it back. A pragma this look reads starts a type a macro

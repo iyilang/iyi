@@ -338,20 +338,26 @@ pub class ParseAhead
     end
   end
 
+  # Where the comments of the file taken last begin (Lexer#comment_marks), those between two pieces twice.
+  getter comment_marks : Array(Int32) = [] of Int32
+
   # The tree of *name*, whose text the loader read as *source*, or nil. It is given once. *tells*: with the warnings met.
   def take(name : String, source : String, package : String?, tells : Bool = true) : ASTNode?
     file = @files.delete(name)
     return nil if file.nil? || file.package != package || file.source != source
     parsers = [] of Parser
+    @comment_marks = [] of Int32
     file.pieces.each do |piece|
       parser = piece.parser
       return nil if parser.nil?
+      note_comments(parser)
       parser.host_paths = true
       if runs = piece.runs
         members = [] of Parser
         runs.each do |run|
           read = run.parser
           return nil if read.nil?
+          note_comments(read)
           members << read
         end
         return nil unless parser.fill_gaps(members)
@@ -361,5 +367,11 @@ pub class ParseAhead
     whole = Parser.join_pieces(parsers)
     parsers.each { |parser| parser.tell_warnings } if whole && tells
     whole
+  end
+
+  private def note_comments(parser : Parser) : Nil
+    if marks = parser.comment_marks
+      @comment_marks.concat(marks)
+    end
   end
 end

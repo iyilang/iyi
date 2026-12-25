@@ -390,7 +390,7 @@ pub class Compiler
   def macro_confinement(root_filename : String) : MacroConfinement
     current = hosted_current_dir
     absolute = File.expand_path(root_filename, current)
-    BuildInputs.observe(absolute)
+    BuildInputs.observe(absolute, true)
     read = EntrySource.read?(absolute)
     text = read || ""
     BuildInputs.observed_bytes(absolute, text) if read
@@ -500,10 +500,12 @@ pub class Compiler
     @loader.macro_engine.runner = runner
     runner.begin_loading if runner
     typed_start("parse")
+    Parser.marks_comments = !BuildInputs.current.nil?
     parsed = group do |g|
       task = g.spawn { @loader.resolve(root_filename) }
       task.value
     end
+    Parser.marks_comments = false
     runner.end_loading if runner
     if parsed.is_a?(Panicked)
       return typed_refuse("parse", "none", parsed.message)

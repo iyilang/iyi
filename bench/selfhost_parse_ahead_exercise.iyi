@@ -6,9 +6,14 @@
 #   --site FILE...
 #               the same for texts an inline macro wrote (SiteTrees.read_beside), each place with the site and the line it was
 #               written on.
+#   --comments FILE...
+#               gives each file other comments, where the parser says it has comments, and parses it again: "differs FILE: ..."
+#               when the tree is another one, or the file is said to have other code (SourceCode).
+#   --codes     asks SourceCode of texts that differ in more than the words of a comment.
 module selfhost_parse_ahead_exercise
 
 import std/file
+import compiler/command/build_inputs::{SourceCode}
 import compiler/foundation/location::{Location, MacroTexts}
 import compiler/parse_ahead::{AheadFile, ParseAhead}
 import compiler/semantic/inline_macros::{SiteTrees}
@@ -87,7 +92,83 @@ def read_sites(names : Array(String)) : Nil
   print "read #{names.size} sites\n"
 end
 
-if Program.args[0]? == "--site"
+# What the comments say instead: whatever a reader that takes them for code would stumble over.
+COMMENTS = [" end", "\"", "", " '", " \#{", " %}", " {{ x", " )]}", " <<-A", " do |x|", " =begin", "\\", " é", " {% if", " `", "#<loc:\"a\",1,1>", " /"]
+
+# The parser's marks for *text*, read whole, whose tree's rows go to *rows*.
+def marks_of(name : String, text : String, rows : Array(String)) : Array(Int32)
+  parser = Parser.new(text, name)
+  parser.host_paths = true
+  rows.concat(rows_of(parser.parse))
+  parser.comment_marks || [] of Int32
+end
+
+# *text* with another comment at each of *marks* that begins a line or stands after a blank, and is no `#<`.
+def recommented(text : String, marks : Array(Int32), turn : Int32) : String
+  made = String::Builder.new
+  taken = 0
+  marks.sorted.each_with_index do |mark, index|
+    next if mark < taken || (mark > 0 && !" \t\n".includes?(text[mark - 1, 1])) || text[mark + 1, 1] == "<"
+    made << text[taken, mark + 1 - taken] << COMMENTS[(index + turn) % COMMENTS.size]
+    taken = text.byte_index("\n", mark) || text.bytesize
+  end
+  made << text[taken, text.bytesize - taken]
+  made.to_s
+end
+
+def read_comments(names : Array(String)) : Nil
+  comments = 0
+  Parser.marks_comments = true
+  files = names.map { |name| AheadFile.new(name, File.read(name), nil) }
+  ahead = ParseAhead.new(files)
+  files.each do |file|
+    rows = [] of String
+    marks = marks_of(file.name, file.source, rows)
+    comments += marks.size
+    stamp = SourceCode.stamp(file.source, marks)
+    if ahead.take(file.name, file.source, nil) && SourceCode.stamp(file.source, ahead.comment_marks) != stamp
+      print "differs #{file.name}: the pieces have other comments\n"
+    end
+    next if stamp.nil?
+    print "differs #{file.name}: it is not its own code\n" unless SourceCode.same?(file.source, stamp)
+    2.times do |turn|
+      other = recommented(file.source, marks, turn)
+      print "differs #{file.name}: other comments are other code\n" unless SourceCode.same?(other, stamp)
+      again = [] of String
+      marks_of(file.name, other, again)
+      if found = difference(rows, again)
+        print "differs #{file.name}: #{found}\n"
+      end
+    end
+  end
+  print "read #{comments} comments\n"
+end
+
+def ask_codes : Nil
+  text = "module app # one\n\nx = 1 # a\ny = 2\n# last\n"
+  Parser.marks_comments = true
+  stamp = SourceCode.stamp(text, marks_of("codes.iyi", text, [] of String)) || ""
+  same = ["module app #\n\nx = 1 # é #<\ny = 2\n#", "module app # one\n\nx = 1 # a\ny = 2\n# last\n"]
+  same[0] += "\n"
+  same.each { |other| print "differs: #{other.inspect} is said to be other code\n" unless SourceCode.same?(other, stamp) }
+  others = [
+    text.gsub("x = 1", "x = 2"), text.gsub("y = 2", "y = 2 # b"), text.gsub(" # a", ""), text.gsub(" # a", "  # a"),
+    text.gsub("\n\n", "\n"), text.gsub("y = 2", "\ny = 2"), text.gsub("# last\n", ""), text.gsub("# last\n", "# last"),
+    text.gsub("# a", "#<loc:\"b.iyi\",7,1>"), text.gsub("# a", "# \u0000"), text.gsub("# a", "# " + String.new([0xff_u8])), text + "# more\n", "",
+  ]
+  others.each { |other| print "differs: #{other.inspect} is said to be the same code\n" if SourceCode.same?(other, stamp) }
+  # What names the file to who reads its first line is no comment there.
+  header = "module app#one\n# two\n"
+  stamp = SourceCode.stamp(header, marks_of("header.iyi", header, [] of String)) || ""
+  print "differs: a header's word is a comment\n" if SourceCode.same?("module app#on e\n# two\n", stamp) || !SourceCode.same?("module app#one\n# 2\n", stamp)
+  print "asked #{same.size + others.size + 2} texts\n"
+end
+
+if Program.args[0]? == "--comments"
+  read_comments(Program.args[1, Program.args.size - 1])
+elsif Program.args[0]? == "--codes"
+  ask_codes
+elsif Program.args[0]? == "--site"
   read_sites(Program.args[1, Program.args.size - 1])
 else
   read_files(Program.args)

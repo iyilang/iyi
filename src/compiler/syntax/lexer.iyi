@@ -245,7 +245,21 @@ pub class Lexer
   end
 
   def current_pos=(pos : Int32)
+    go_back(pos)
+  end
+
+  # Where each comment of the text begins, in bytes and in order, when that is asked for. A `#` in the text a macro writes is
+  # no comment of the file's.
+  getter comment_marks : Array(Int32)? = nil
+
+  # Goes back to *pos*. The comments a look ahead met after it are not met yet.
+  protected def go_back(pos : Int32) : Nil
     @pos = pos
+    if marks = @comment_marks
+      while (last = marks.last?) && last >= pos
+        marks.pop
+      end
+    end
   end
 
   # Decodes UTF-8 character at current @pos
@@ -940,6 +954,9 @@ pub class Lexer
       elsif @doc_enabled && @comment_is_doc
         consume_doc
       else
+        if marks = @comment_marks
+          marks << start_pos
+        end
         skip_comment
       end
     end
@@ -2680,7 +2697,7 @@ pub class Lexer
     old_column = @column_number
     res = yield
     if res.nil?
-      @pos = old_pos
+      go_back(old_pos)
       @line_number = old_line
       @column_number = old_column
     end
@@ -3133,7 +3150,7 @@ pub class Lexer
     old_column = @column_number
     res = yield
     if res.nil?
-      @pos = old_pos
+      go_back(old_pos)
       @line_number = old_line
       @column_number = old_column
     end

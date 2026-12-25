@@ -8,6 +8,92 @@ import std/file::{File}
 import std/process::{Process}
 import std/text
 import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
+import compiler/mod/zip::{ModZip}
+
+# What a source file says to the compiler: its text without its comments. The lexer reads from the left, so a text that is the
+# same up to a comment, has another comment there and goes on the same on the next line is read into the same tokens at the
+# same places, and nothing of a compile that keeps no docs reads a comment.
+#
+# The stamp is a digest of the text with each comment cut off after its `#`, and the comments' places: how many lines after
+# the one before, and the column.
+pub class SourceCode
+  # The stamp of *text*, whose comments begin at *marks* (Lexer#comment_marks), or nil when it has none to tell apart.
+  def self.stamp(text : String, marks : Array(Int32)) : String?
+    kept = String::Builder.new(text.bytesize)
+    places = String::Builder.new
+    row = 0
+    taken = 0
+    lines = 0
+    last = -1
+    marks.sorted.each do |mark|
+      next if mark == last
+      # Inside the comment before it: the lexer went back in a way that is not known here.
+      return nil if mark < taken
+      last = mark
+      while (stop = line_end(text, row)) < mark
+        row = stop + 1
+        lines += 1
+      end
+      next unless comment_at?(text, row, mark)
+      kept << text[taken, mark + 1 - taken]
+      taken = line_end(text, mark)
+      places << ',' unless places.empty?
+      places << lines << '.' << mark - row
+      lines = 0
+    end
+    return nil if places.empty?
+    kept << text[taken, text.bytesize - taken]
+    "#{XXH64.hexdigest(kept.to_s)} #{places}"
+  end
+
+  # Whether *text* has the code of the text *stamp* was made of, and in the places of its comments comments.
+  def self.same?(text : String, stamp : String) : Bool
+    digest, _, places = stamp.partition(' ')
+    return false if places.empty? || !ModZip.malformed_at(text).nil?
+    kept = String::Builder.new(text.bytesize)
+    row = 0
+    taken = 0
+    places.split(',').each do |place|
+      down, _, column = place.partition('.')
+      lines = down.to_i?
+      at = column.to_i?
+      return false if lines.nil? || at.nil?
+      lines.times do
+        row = line_end(text, row) + 1
+        return false if row > text.bytesize
+      end
+      mark = row + at
+      stop = line_end(text, row)
+      return false unless mark < stop && text.byte_at(mark) == 35_u8 && comment_at?(text, row, mark)
+      # A NUL ends a comment, and is refused there.
+      return false if text[mark, stop - mark].includes?("\0")
+      kept << text[taken, mark + 1 - taken]
+      taken = stop
+    end
+    kept << text[taken, text.bytesize - taken]
+    XXH64.hexdigest(kept.to_s) == digest
+  end
+
+  # Where the line that *from* is in ends: its line break, or the text's end.
+  private def self.line_end(text : String, from : Int32) : Int32
+    bytes = text.to_unsafe
+    size = text.bytesize
+    at = from
+    while at < size && bytes[at] != 10_u8
+      at += 1
+    end
+    at
+  end
+
+  # Whether the `#` at *mark*, in the line from *row* on, begins a comment that no one but the lexer reads: `#<` may begin a
+  # place (`#<loc:`), and what stands right before a `#` is a word to those who look for a file's header by its line.
+  private def self.comment_at?(text : String, row : Int32, mark : Int32) : Bool
+    return false if mark + 1 < text.bytesize && text.byte_at(mark + 1) == 60_u8
+    return true if mark == row
+    before = text.byte_at(mark - 1)
+    before == 32_u8 || before == 9_u8
+  end
+end
 
 # Inputs observed during a build. A record is useful only when every observation
 # still has the same value after compilation and again at the next invocation.
@@ -26,12 +112,19 @@ pub class BuildInputs
   @output_digest : String?
   @files : Hash(String, String)
   @directories : Hash(String, String)
+  # The program's own sources that are read as sources alone, by their code (SourceCode).
+  @codes : Hash(String, String) = Hash(String, String).new
+  # The files something else reads too, a macro's `read_file` or an artifact's digest: a comment is as good as any text there.
+  @read_whole : Set(String) = Set(String).new
   @written : Set(String) = Set(String).new
+  # The variables of SESSION the program was made with (asked_variable).
+  @asked : Set(String) = Set(String).new
   @cacheable : Bool
   @arguments : String
   @record : String
-  # How many files and directories the last check compared.
+  # How many files and directories the last check compared, and how many of them have other comments and no other change.
   getter checked : Int32 = 0
+  getter recommented : Int32 = 0
 
   # *verdict*: what is recorded is that the program *output* names passed, not a file.
   def initialize(output : String, cache_root : String, @verdict : Bool = false)
@@ -220,7 +313,20 @@ pub class BuildInputs
   def self.ran_program : Nil
     if inputs = @@current
       inputs.trust
+      # Its environment is all of this one's.
+      SESSION.each { |name| inputs.ask_variable(name) }
     end
+  end
+
+  # A macro read the variable *name*.
+  def self.asked_variable(name : String) : Nil
+    if inputs = @@current
+      inputs.ask_variable(name) if SESSION.includes?(name)
+    end
+  end
+
+  def ask_variable(name : String) : Nil
+    @asked.add(name)
   end
 
   def trust : Nil
@@ -249,13 +355,27 @@ pub class BuildInputs
     @@met = paths
   end
 
-  def self.observe(path : String) : Nil
+  # *source*: the file is asked for as a source of the program, whose comments say nothing to who asks.
+  def self.observe(path : String, source : Bool = false) : Nil
     if met = @@met
       met.add(path)
     end
     if inputs = @@current
-      inputs.observe(path)
+      inputs.observe(path, source)
     end
+  end
+
+  # The loader parsed the program's own source *name*, whose comments begin at *marks*.
+  def self.parsed(name : String, content : String, marks : Array(Int32)) : Nil
+    if inputs = @@current
+      if stamp = SourceCode.stamp(content, marks)
+        inputs.parsed(name, stamp)
+      end
+    end
+  end
+
+  def parsed(name : String, stamp : String) : Nil
+    @codes[BuildInputs.path(name)] = stamp
   end
 
   def self.listed(path : String) : Nil
@@ -269,17 +389,27 @@ pub class BuildInputs
     "#{value.bytesize}:#{value}"
   end
 
-  def self.environment : String
+  # *but*: the variables left out.
+  def self.environment(but : Array(String) = [] of String) : String
     text = String::Builder.new
-    ENV.keys.sorted.each { |name| text << field(name) << field(ENV[name]) }
+    ENV.keys.sorted.each { |name| text << field(name) << field(ENV[name]) unless but.includes?(name) }
     SHA256.hexdigest(text.to_s)
+  end
+
+  # What a shell and a terminal say of themselves: another window or a `cd` changes it, and no part of the compiler or of a
+  # linker asks. A record holds the value of one when a macro read it or ran a program.
+  SESSION = ["_", "OLDPWD", "SHLVL", "WINDOWID", "TERM_PROGRAM", "TERM_PROGRAM_VERSION", "TERM_SESSION_ID", "SHELL_SESSION_ID", "ITERM_SESSION_ID", "SECURITYSESSIONID", "WT_SESSION", "WT_PROFILE_ID", "GNOME_TERMINAL_SCREEN", "GNOME_TERMINAL_SERVICE", "KONSOLE_DBUS_SESSION", "KONSOLE_DBUS_WINDOW", "KITTY_PID", "KITTY_WINDOW_ID", "ALACRITTY_WINDOW_ID", "ALACRITTY_SOCKET", "WEZTERM_PANE", "WEZTERM_UNIX_SOCKET", "TMUX", "TMUX_PANE", "STY", "SSH_CLIENT", "SSH_CONNECTION", "SSH_TTY", "XDG_SESSION_ID", "INVOCATION_ID", "JOURNAL_STREAM"]
+
+  def self.variable_stamp(name : String) : String
+    value = ENV[name]?
+    value ? "=#{value}" : "unset"
   end
 
   # The lines a record begins with: the compiler, the working directory, the command line and the environment.
   HEAD = 4
 
   private def head : Array(String)
-    [SHA256.hexdigest(@compiler || ""), "w #{BuildInputs.hex(Dir.current)}", "a #{@arguments}", "e #{BuildInputs.environment}"]
+    [SHA256.hexdigest(@compiler || ""), "w #{BuildInputs.hex(Dir.current)}", "a #{@arguments}", "e #{BuildInputs.environment(SESSION)}"]
   end
 
   # The arguments a program is made of: without the ones that say how the build is told, or that it is made at all. After an
@@ -388,8 +518,9 @@ pub class BuildInputs
     nil
   end
 
-  def observe(name : String) : Nil
+  def observe(name : String, source : Bool = false) : Nil
     path = BuildInputs.path(name)
+    @read_whole.add(path) unless source
     stamp = BuildInputs.file_stamp(path)
     if stamp
       if prior = @files[path]?
@@ -410,7 +541,7 @@ pub class BuildInputs
 
   def observe_bytes(name : String, content : String) : Nil
     path = BuildInputs.path(name)
-    observe(path)
+    observe(path, true)
     stamp = @files[path]?
     unless stamp && stamp.starts_with?("file:") && stamp.ends_with?(":" + XXH64.hexdigest(content))
       @cacheable = false
@@ -465,22 +596,48 @@ pub class BuildInputs
     return "the command line is `#{BuildInputs.command_line(now[2])}`, and was `#{BuildInputs.command_line(lines[2])}`" unless lines[2] == now[2]
     return "the environment is not the one it was built in" unless lines[3] == now[3]
     output_seen = false
-    lines[HEAD, lines.size - HEAD - 1].each do |line|
+    lines[HEAD, lines.size - HEAD - 1].each_with_index do |line, at|
+      # A source's code, which the line before it read when it had to.
+      next if line.starts_with?("c ")
       parts = line.split(' ')
       return unread unless parts.size == 3
       kind = parts[0]
       path = BuildInputs.unhex(parts[1])
       expected = BuildInputs.unhex(parts[2])
-      return unread unless path && expected && (kind == "f" || kind == "d" || kind == "o")
+      return unread unless path && expected && (kind == "f" || kind == "d" || kind == "o" || kind == "v")
+      if kind == "v"
+        return "#{path} is not what it was" unless BuildInputs.variable_stamp(path) == expected # variable-asked
+        next
+      end
       if kind == "o"
         return unread if output_seen || path != @output || !expected.starts_with?("file:")
         output_seen = true
       end
       @checked += 1
       actual = kind == "d" ? BuildInputs.directory_stamp(path) : BuildInputs.file_stamp(path)
-      return BuildInputs.changed(path, expected, actual, kind == "d") unless actual == expected
+      next if actual == expected
+      if kind == "f" && same_code?(path, expected, actual, lines[HEAD + at + 1])
+        @recommented += 1
+        next
+      end
+      return BuildInputs.changed(path, expected, actual, kind == "d")
     end
     output_seen != @verdict ? nil : unread
+  end
+
+  # Whether the file at *path*, stamped *now* and not *was*, differs in its comments alone. *code* is the line after its own.
+  private def same_code?(path : String, was : String, now : String?, code : String) : Bool
+    return false unless code.starts_with?("c ") && now && now.starts_with?("file:")
+    # Its name and its permissions stand before the digest.
+    return false unless was.rpartition(':')[0] == now.rpartition(':')[0]
+    text = File.read?(path)
+    text.is_a?(String) && SourceCode.same?(text, code[2, code.bytesize - 2])
+  end
+
+  # What the last check that found nothing says: *made*, "built from" or "checked with".
+  def unchanged_note(made : String) : String
+    said = "none of the #{@checked} files, listings and environment values it was #{made} changed"
+    @recommented == 0 ? said : "#{said}, but the comments of #{@recommented}"
   end
 
   # What happened to *path*, whose stamp was *was* and is *now*.
@@ -492,14 +649,17 @@ pub class BuildInputs
   end
 
   # What the build read, a line each, or nil when something of it cannot be vouched for or has changed since. *written*:
-  # with what it wrote beside its program.
-  def observed(written : Bool) : String?
+  # with what it wrote beside its program. *codes*: a line more for each source whose comments may change.
+  def observed(written : Bool, codes : Bool = false) : String?
     return nil unless @cacheable && BuildInputs.compiler_stamp == @compiler
     text = String::Builder.new
     @files.each do |path, stamp|
       next if !written && @written.includes?(path)
       return nil unless BuildInputs.file_stamp(path) == stamp
       text << "f #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n"
+      if codes && (code = @codes[path]?) && !@read_whole.includes?(path)
+        text << "c " << code << '\n'
+      end
     end
     @directories.each do |path, stamp|
       return nil unless BuildInputs.directory_stamp(path) == stamp
@@ -510,8 +670,9 @@ pub class BuildInputs
 
   # Keeps the record of a build that has finished; answers why the next build compiles when there is none.
   def record(output : String) : String?
-    inputs = observed(true)
+    inputs = observed(true, true)
     return "this one read or ran what no record can hold" if inputs.nil?
+    @asked.each { |name| inputs += "v #{BuildInputs.hex(name)} #{BuildInputs.hex(BuildInputs.variable_stamp(name))}\n" }
     return keep(inputs) if @verdict
     digest = @output_digest
     return "this one wrote no #{output}" unless digest && BuildInputs.path(output) == @output

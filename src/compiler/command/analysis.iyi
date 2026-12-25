@@ -138,7 +138,7 @@ pub class Analysis
     entry = File.expand_path(opts.filenames[0])
     text = EntrySource.read?(entry)
     return if text.nil?
-    BuildInputs.observe(entry)
+    BuildInputs.observe(entry, true)
     BuildInputs.observed_bytes(entry, text)
     if dir = workspace(IyiPath.header_root_of(entry, text) || File.dirname(entry))
       opts.use_iyimod = dir

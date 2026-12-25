@@ -93,6 +93,37 @@ skipped source-stable
 printf '\n# dependency change\n' >> dep.iyi
 rebuilt dependency
 skipped dependency-stable
+# What a shell says of itself is another build's only where a macro asks for it.
+(export OLDPWD=/another SHLVL=7 WINDOWID=9; skipped another-window) || exit 1
+(export LANG=another; rebuilt another-variable) || exit 1
+rebuilt variable-as-it-was
+cp main.iyi "$WORK/main.kept"
+printf '\n{%% if env("WINDOWID") == "9" %%}\nfun ninth : Int32\n  9\nend\n{%% end %%}\n' >> main.iyi
+(export WINDOWID=8; rebuilt window-asked; skipped window-asked-stable) || exit 1
+(export WINDOWID=9; rebuilt window-changed) || exit 1
+(export WINDOWID=9 SHLVL=8; skipped window-kept) || exit 1
+cp "$WORK/main.kept" main.iyi
+rebuilt window-not-asked
+skipped window-not-asked-stable
+# The words of a comment are in no program; its line is.
+sed 's/# dependency change/# the dependency, changed/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+skipped comment-reworded
+printf '# a line more\n' >> dep.iyi
+rebuilt comment-added
+sed 's/  20/  21 # was 20/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+rebuilt code-beside-comment
+sed 's/  21 # was 20/  20 # was 21/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+rebuilt code-and-comment
+# A macro that reads the file reads its comments.
+cp main.iyi "$WORK/main.kept"
+printf '\n{%% if read_file("dep.iyi").includes?("was 22") %%}\nfun read : Int32\n  9\nend\n{%% end %%}\n' >> main.iyi
+rebuilt reader
+sed 's/# was 21/# was 22/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+rebuilt comment-read-by-a-macro
+{ echo '# and more'; cat "$WORK/main.kept"; } > main.iyi
+rebuilt reader-gone
+sed 's/# and more/# or less/' main.iyi >"$WORK/main.new" && cp "$WORK/main.new" main.iyi
+skipped entry-comment-reworded
 printf '\n# manifest change\n' >> iyi.mod
 rebuilt manifest
 skipped manifest-stable
@@ -166,6 +197,8 @@ unread check-unchanged
 printf '\n# another change\n' >> dep.iyi
 checked check-dependency
 unread check-dependency-stable
+sed 's/# another change/# another one/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+unread check-comment-reworded
 cp dep.iyi "$WORK/dep.kept"
 printf '\nfun broken : Int32\n  "text"\nend\n' >> dep.iyi
 for turn in 1 2; do

@@ -10,7 +10,9 @@
 #    in a long type, whose members are cut into runs.
 # 4. The same texts as an inline macro writes them, each place with its site and the line it was written on, at the margin
 #    and two further in.
-# 5. Mutation proofs.
+# 5. Other words in the comments, where the parser says it has comments, leave the tree and the file's code (SourceCode, what
+#    an up-to-date check goes by) as they were; anything else that changes is other code.
+# 6. Mutation proofs.
 #
 #   bench/selfhost_parse_ahead_exercise.sh
 set -uo pipefail
@@ -104,6 +106,27 @@ texts = {
 for name, text in texts.items():
     with open(f'{work}/{name}.iyi', 'w', newline='\n') as out:
         out.write(text)
+# A look ahead takes the slash for a division, and what follows the `#` for a comment.
+with open(f'{work}/hashes.iyi', 'w', newline='\n') as out:
+    out.write('''class Foo # one
+  def self.x(r : Regex) : Regex
+    r # two
+  end
+end
+
+f([] of String, {Foo, Foo.x(/ a #b/)})
+puts "a # b", '#', "c#{1 # three
+}", %w(# d) # four
+text = <<-DONE # five
+  # six
+  DONE
+{% kept = 1 # seven
+%}
+{% if flag?(:linux) %}
+  # eight
+  puts 1 # nine
+{% end %}
+''')
 with open(f'{work}/byte.iyi', 'wb') as out:
     out.write(run('a').encode() + b'# \xff\n\n' + run('b').encode())
 PY
@@ -162,7 +185,21 @@ sites_check() {
 }
 sites_check "$DRV" || fail "an inline macro's text"
 
-echo "== 5. mutation proofs"
+echo "== 5. other words in the comments"
+comments_check() {
+  local threads
+  read_ahead "$1" 1 --codes || return 1
+  grep '^differs' "$WORK/run.out" && return 1
+  grep -q '^asked 17 texts' "$WORK/run.out" || { cat "$WORK/run.out"; return 1; }
+  for threads in 1 8; do
+    read_ahead "$1" "$threads" --comments "$(native_path "$WORK/hashes.iyi")" src/iyi/*.iyi || return 1
+    grep '^differs' "$WORK/run.out" && return 1
+    grep -q '^read [0-9][0-9][0-9][0-9]* comments' "$WORK/run.out" || { cat "$WORK/run.out"; return 1; }
+  done
+}
+comments_check "$DRV" || fail "a comment's words"
+
+echo "== 6. mutation proofs"
 MUTANT="$WORK/mutant$EXE"
 mutant_check() {
   build_driver "$MUTANT" || { cat "$MUTANT.log"; echo "the mutant does not build"; return 2; }
@@ -201,6 +238,23 @@ proof "a run of members is read without the local before it" "$PARSER" \
   '    @var_scopes.last.each { |name| leave_apart("a local") if @source.byte_index(name, gap.start) }' '    nil' -- mutant_check cuts_check "$MUTANT"
 proof "the lines after a run count from its start" "$PARSER" \
   '    @line_number = gap.line' '    nil' -- mutant_check cuts_check "$MUTANT"
+proof "a piece begins at the end of what is before it" "$AHEAD" \
+  'if at - start == margin && ended && !closing && depth' 'if at - start == margin && ended && depth' -- mutant_check cuts_check "$MUTANT"
+proof "what a look ahead took for a comment stays one" "$LEXER" \
+  '        marks.pop' '        break' -- mutant_check comments_check "$MUTANT"
+proof "the comments of a run of members are not the file's" "$AHEAD" \
+  $'          note_comments(read)\n' '' -- mutant_check comments_check "$MUTANT"
+INPUTS=src/compiler/command/build_inputs.iyi
+proof "a comment may become a place" "$INPUTS" \
+  '    return false if mark + 1 < text.bytesize && text.byte_at(mark + 1) == 60_u8' '    nil' -- mutant_check comments_check "$MUTANT"
+proof "a header's word is a comment" "$INPUTS" \
+  '    before == 32_u8 || before == 9_u8' '    true' -- mutant_check comments_check "$MUTANT"
+proof "a NUL is a word of a comment" "$INPUTS" \
+  $'      return false if text[mark, stop - mark].includes?("\\0")\n' '' -- mutant_check comments_check "$MUTANT"
+proof "bytes that are no characters are words of a comment" "$INPUTS" \
+  ' || !ModZip.malformed_at(text).nil?' '' -- mutant_check comments_check "$MUTANT"
+proof "the code around the comments is not compared" "$INPUTS" \
+  '    XXH64.hexdigest(kept.to_s) == digest' '    true' -- mutant_check comments_check "$MUTANT"
 proof "a refused piece ends its worker" "$AHEAD" \
   $'    group do |g|\n      task = g.spawn { piece.parse }\n      task.value\n    end' '    piece.parse' -- mutant_check refused_check "$MUTANT"
 

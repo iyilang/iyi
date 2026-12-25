@@ -32,6 +32,15 @@
   its files, the command line, the environment and the compiler are as they
   were.
 
+- **Other words in a comment are no reason for the self-hosted compiler to
+  build or check a program again.** What says that a program is up to date
+  goes by the code of the program's own files: a comment that changed where
+  it stands leaves the output as it was, in 12 ms for hello world and 30 for
+  a web app. A comment added or taken away still builds, and so
+  does any change to a file a macro reads. A `cd` or another terminal
+  window builds nothing again either: what a shell and a terminal say of
+  themselves in the environment counts where a macro asks for it.
+
 - **The release archives carry the compiler written in iyi beside the
   hosted one.** `make iyi-native` builds it. The archives have it as
   `iyi-native`, and `iyi` stays the hosted compiler; with `native=1` it is
@@ -1620,7 +1629,7 @@
   a long one in pieces; the members of a long type and what an inline macro of
   the top level writes, the prelude's heap among them, are pieces too.
   `bench/selfhost_parse_ahead_exercise.sh` compares every tree of the prelude and
-  the standard library with a whole parse's, and catches fifteen broken copies.
+  the standard library with a whole parse's, and catches twenty-three broken copies.
 
 - **The self-hosted compiler makes native code while it lowers the program**
   (train 22). A build with no optimizer pass no longer waits for the last

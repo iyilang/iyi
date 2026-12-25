@@ -144,7 +144,7 @@ pub class CommandExecutor
     stale = opts.force ? "--force" : inputs.stale_reason
     StageClock.finish
     if stale.nil?
-      check_note(opts, "none of the #{inputs.checked} files, listings and environment values it was checked with changed")
+      check_note(opts, inputs.unchanged_note("checked with"))
       StageClock.clear
       return 0
     end
@@ -322,7 +322,7 @@ pub class CommandExecutor
       StageClock.finish
     end
     if stale.nil?
-      check_note(opts, "none of the #{inputs.checked} files, listings and environment values it was built from changed")
+      check_note(opts, inputs.unchanged_note("built from"))
       puts "#{output} is up to date"
       return 0
     end

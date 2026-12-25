@@ -56,6 +56,12 @@ compiler or not there is as good as an empty one. The files take 256 MiB at the 
 build looks its functions up after the passes. `bench/native_code_cache_exercise.sh` holds the digest and the file, and
 `bench/code_cache_edits.py` compares builds of a program edited at random with builds that start from nothing.
 
+What the up-to-date check goes by (`compiler/command/build_inputs.iyi`) is each file's bytes, and for a file of the program's
+own that nothing but the parser read, its code: the lexer notes where the comments begin, the record holds their lines and
+columns and a digest of the text without their words (`SourceCode`), and a file with other words there is the same program.
+The environment counts but for what a shell or a terminal says of itself (`SESSION`), unless a macro asked for it.
+`bench/up_to_date_typed.sh` holds the check, and `bench/selfhost_parse_ahead_exercise.sh` that no tree depends on a comment.
+
 `--keep-going` (probe only) switches the body typer to total mode before the bodies phase: a construct it
 cannot type is recorded on its node with its reason, and typing goes on. After the bodies phase the tool prints
 the refusal table below: the body refusals, then the lowering column, one `table:` line per row. Lowering of the

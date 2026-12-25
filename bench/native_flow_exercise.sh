@@ -17,6 +17,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/native-flow.XXXXXX") || exit 1
 trap 'rm -rf "$WORK"' EXIT
 KNOWN="$REPO/bench/fixtures/native_flow"
 FUNCTIONS=2001
+LOOPS=801
 failed=0
 fail() { echo "FAIL: $*"; failed=1; }
 
@@ -25,6 +26,8 @@ flow() { "$PY" bench/native_opt_flow.py "$(native_path "$1")" "$2" 0 4000; }
 code_flow() { "$PY" bench/native_code_flow.py "$WORK/code" "$1" "$2" none 1 "$FUNCTIONS" --known "$KNOWN/known.txt" --passes "$3" --jobs 2; }
 # The code the rules of the passes and of the back end look for, at every width (bench/lib/native_rule_flow.py).
 rule_flow() { "$PY" bench/native_code_flow.py "$WORK/rule" "$1" "$2" none 1 "$FUNCTIONS" --kind rule --known "$KNOWN/rule.txt" --passes "$3" --jobs 2; }
+# Walks over arrays: what the rules of loops ask, and what lies in the arrays after them (bench/lib/native_loop_flow.py).
+loop_flow() { "$PY" bench/native_code_flow.py "$WORK/loop" "$1" "$2" none 1 "$LOOPS" --kind loop --known "$KNOWN/loop.txt" --passes "$3" --jobs 2; }
 # The second check is written for Python 3.12, which every Linux host of the gates has.
 runs_code() { [ "$HOST_OS" = linux ] && [ "$HOST_ARCH" = x86_64 ]; }
 
@@ -43,6 +46,7 @@ if runs_code; then
   for passes in release cfg-simplify,mem2reg,simplify,dce,cfg-simplify ''; do
     code_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "machine code differs (passes: ${passes:-none})"
     rule_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the rules' code differs (passes: ${passes:-none})"
+    loop_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the loops' code differs (passes: ${passes:-none})"
   done
 else
   host_limited 'the machine code is x86_64 Linux code'
@@ -88,6 +92,22 @@ if runs_code; then
   prove_mutation 'selector: a compare with a constant reads the low byte of an i32' src/compiler/native/amd64/isel.iyi \
     'bits = w == 8 || w == 32 ? w : 64 # narrow-compare-width' 'bits = w == 8 || w == 32 ? 8 : 64 # narrow-compare-width' \
     -- changes_a_function native_cg rule || fail "the rules' code does not see a width"
+  prove_mutation 'optimizer: the loop behind its copy begins again' src/compiler/ir/opt/bounds.iyi \
+    '      pair[0].args[at] = value(pair[0]) # bounds-goes-on' \
+    '      pair[0].args[at] = pair[0].args[at] # bounds-goes-on' \
+    -- changes_a_function ir_opt loop || fail "the loops' code does not see a copied loop"
+  prove_mutation 'optimizer: a packed loop goes on past its bound' src/compiler/ir/opt/pack.iyi \
+    '    more_turns = put(head, Op::ICmp, i1, [at, last_turn] of Value, IntPredicate::SLE.value.to_i64) # pack-goes-on' \
+    '    more_turns = put(head, Op::ICmp, i1, [at, wide_bound] of Value, IntPredicate::SLE.value.to_i64) # pack-goes-on' \
+    -- changes_a_function ir_opt loop || fail "the loops' code does not see a packed loop"
+  prove_mutation 'selector: two lanes of four are left out of a sum' src/compiler/native/amd64/isel.iyi \
+    '                packed_shuffle(v, half == 64 ? 0x4E_i64 : 0xB1_i64) # packed-fold-half' \
+    '                packed_shuffle(v, half == 64 ? 0x4E_i64 : 0x4E_i64) # packed-fold-half' \
+    -- changes_a_function native_cg loop || fail "the loops' code does not see a sum of lanes"
+  prove_mutation 'selector: the number added to an index is taken from the address' src/compiler/native/amd64/isel.iyi \
+    '      offset = offset + sum[1] # index-sum' \
+    '      offset = offset - sum[1] # index-sum' \
+    -- changes_a_function native_cg loop || fail "the loops' code does not see an index"
 else
   host_limited 'the proofs of the machine code check need Linux x86_64'
 fi

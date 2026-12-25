@@ -408,21 +408,26 @@ class RuleFunction(code.Function):
         x = self.small(kind)
         asked = x if rng.random() < .85 else self.small(kind)
         if kind == "i32" and rng.random() < .3:
+            own = asked == x
             asked = self.make(f"sext i32 {asked} to i64")
             self.widened.add(asked)
+        else:
+            own = asked == x
         order = rng.choice(["slt"] * 4 + ["sge"] * 3 + ["sle"])
         test = self.make(f"icmp {order} {'i64' if kind == 'i32' and asked.startswith('%') and asked in self.widened else kind} {asked}, {rng.choice(['0'] * 9 + ['1'])}")
         n = rng.choice(["10", "4"]) if rng.random() < .7 else self.make(f"and {kind} {self.value(kind)}, 15")
         head = self.here()
         below, on, other = self.label(), self.label(), self.label()
         sides = [below, rng.choice([on, other])]
-        if (order == "sge") != (rng.random() < .1):
+        turned = (order == "sge") != (rng.random() < .1)
+        if turned:
             sides.reverse()
         self.branch(test, *sides)
         self.start(below)
         flag = "nuw " if rng.random() < .3 else "nsw " if rng.random() < .3 and n[0] != "%" else ""
         base = x if rng.random() < .85 else self.small(kind)
-        if flag == "nuw " or base != x:
+        # What is said not to wrap may not: the number added to is no greater than 1 where the test is asked the right way round.
+        if flag == "nuw " or base != x or not own or turned != (order == "sge"):
             flag = ""
         s = self.make(f"add {flag}{kind} " + ", ".join(rng.sample([base, n], 2)))
         if rng.random() < .2:
@@ -449,6 +454,14 @@ class RuleFunction(code.Function):
     def ranges(self):
         """Two compares of one value, each read again behind both or not, and values the way out picks."""
         rng, kind = self.rng, self.rng.choice(KINDS)
+        if rng.random() < .25:  # a product of two that are known from end to end, one of them less than zero: its least is no product of the leasts
+            n = rng.choice([8, 16, 32])
+            half = {8: 15, 16: 255, 32: 65535}[n]
+            up, down = self.make(f"and i{n} {self.integer(n, 1)}, {rng.choice([half, half, 7])}"), self.make(f"and i{n} {self.integer(n, 1)}, {rng.choice([half, 3])}")
+            down = self.make(f"sub i{n} {down}, {rng.choice([half + 1, 4])}")
+            pair = self.make(f"intrinsic llvm.smul.with.overflow.i{n}(i{n} {up}, i{n} {down})")
+            self.keep("i1", self.make(f"extractvalue {{ i{n}, i1 }} {pair}, 1"))
+            self.keep("i1", self.make(f"icmp slt i{n} {self.make(f'extractvalue {{ i{n}, i1 }} {pair}, 0')}, {rng.choice([-9, -20, -100])}"))
         x = self.small(kind)
         low = rng.randint(-3, 9)
         high = low + rng.randint(-1, 20)
@@ -870,6 +883,12 @@ class RuleFunction(code.Function):
                 self.emit(f"store i{n} {self.integer(n, 0)}, ptr {at}, align 1")
             else:
                 self.keep(f"i{n}", self.make(f"load i{n}, ptr {at}, align 1"))
+        if rng.random() < .25:  # a sum of 32 bits that has wrapped: the index is its number, not the sum's
+            few = self.make(f"and i32 {self.integer(32, 1)}, 7")
+            most = self.make(f"or i32 {few}, 2147483640")
+            wrapped = self.make(f"sext i32 {self.make(f'add i32 {most}, {rng.choice([8, 8, 12])}')} to i64")
+            back = self.make("getelementptr i8, ptr %m, i64 2147483648")
+            self.keep("i8", self.make(f"load i8, ptr {self.make(f'getelementptr i8, ptr {back}, i64 {wrapped}')}, align 1"))
         if rng.random() < .3:
             self.keep("i64", i)
         if rng.random() < .3:  # a place that is kept, and used from there
@@ -1410,15 +1429,15 @@ entry:
 """
 
 
-def module(first, last):
+def module(first, last, maker=RuleFunction, header=HEADER):
     leaves, parts = [], []
     for seed in range(first, last):
-        made = RuleFunction(seed, leaves[-6:])
+        made = maker(seed, leaves[-6:])
         if not made.calls:
             leaves.append(seed)
         parts.append(made.text())
     entry = ENTRY.replace("HEADED", HEADED if first // 50 % 4 != 2 else "").replace("TAKEN", TAKEN_APART if first // 50 % 8 == 2 else TAKEN).replace("ONCE", ONCE if first // 50 % 4 == 1 else "").replace("TWICE", TWICE if first // 50 % 4 == 3 else "")
-    return HEADER + entry + copy_text(first // 50) + "\n".join(parts)
+    return header + entry + copy_text(first // 50) + "\n".join(parts)
 
 
 def for_target(text, target):

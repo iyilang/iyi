@@ -8159,8 +8159,10 @@ pub class Parser < Lexer
           pieces << Piece.new(interp_exp, @token.line_number)
         end
       when TokenKind::DELIMITER_END, TokenKind::EOF
-        @delimiter_end_location = token_end_location if @token.type == TokenKind::DELIMITER_END
-        @regex_options = consume_regex_options if @token.type == TokenKind::DELIMITER_END && delimiter_state.kind == DelimiterKind::REGEX
+        if @token.type == TokenKind::DELIMITER_END
+          @regex_options = consume_regex_options if delimiter_state.kind == DelimiterKind::REGEX
+          @delimiter_end_location = token_end_location
+        end
         break
       end
       next_string_token(delimiter_state)
@@ -8238,7 +8240,7 @@ pub class Parser < Lexer
   # A command literal is a call to the backtick, as the hosted parser builds it.
   def wrap_command(node : ASTNode, kind : DelimiterKind, location : Location) : ASTNode
     return node unless kind == DelimiterKind::COMMAND
-    Call.new(nil, "`", node).at(location)
+    Call.new(nil, "`", node).at(location).at_end(node)
   end
 
   # The heredoc body without the indent of its terminator, as the hosted parser reads it:

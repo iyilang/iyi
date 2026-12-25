@@ -1559,7 +1559,7 @@ pipeline_decl_path_site_cvar_broken|class variable '@@cv' of Sub::A is not nilab
 pipeline_inherited_recursion_broken|macro expansion nested more than 64 deep
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "          raise_at(node, \"#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}\")" '          nil' -- \
+  "      return \"#{base.to_s} is not a generic type, it's a #{base.type_desc}\"" '      return nil' -- \
   after_typing_mutation_check pipeline_check_alias_not_generic "Int32 is not a generic type, it's a struct" || status=1
 prove_mutation "a visibility modifier applies to anything" "$REPO/src/compiler/semantic/top_level.iyi" \
   "    raise_at(node, \"can't apply visibility modifier\")" '    false' -- \

@@ -2794,7 +2794,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return type.macro_class? if type.is_a?(NonGenericClassType)' -- \
     closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
   prove_mutation "a tuple, a union, a pointer or a proc has no instance variables to list" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '    if owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(StaticArrayInstanceType) || owner.is_a?(UnionType)' \
+    '    if owner.is_a?(EnumType) || owner.is_a?(MetaclassType) || owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(UnionType)' \
     '    if false' -- \
     closure_run_refusal_check pipeline_macro_primitive_ivars || status=1
 else
@@ -3167,11 +3167,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        return BoolLiteral.new(seen_has_method.empty?)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "all_methods leaves out the ancestors' defs" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      defs = defs + holder.as(ModuleType).macro_methods(top_site)' \
+    '      defs.concat(holder.as(ModuleType).macro_methods(top_site))' \
     '      nil' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "a type's class is the type" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    node(type.as(ModuleType).metaclass, scope)' \
+    '    meta ? node(meta, scope) : nil' \
     '    node(type, scope)' -- \
     closure_run_mutation_check pipeline_macro_links || status=1
   prove_mutation "the defs typing adds are listed at a top-level site" "$REPO/src/compiler/semantic/top_level.iyi" \

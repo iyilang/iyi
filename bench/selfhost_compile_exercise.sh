@@ -7085,8 +7085,8 @@ mutate_compiler_source "a union looked up with free variables holds plain classe
 # What a macro reads of the type a free variable names: its metaclass and its type arguments.
 mutate_compiler_source "a free variable's type node reads no relatives" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-  '    MacroTypeLinks.add(owner, result.facts.as(MacroTypeFacts))' \
-  '    nil' \
+  '    facts = MacroTypeLinks.named(owner, result.facts.as(MacroTypeFacts))' \
+  '    facts = result.facts.as(MacroTypeFacts)' \
   -- check_port_fn macro_type_class_port
 mutate_compiler_source "a packed struct has space between its fields" \
   "$REPO/src/compiler/lower/typer.iyi" \
@@ -8805,6 +8805,16 @@ mutate_compiler_source "a macro's parameters are locals of what follows it" \
   "$REPO/src/compiler/syntax/parser.iyi" \
   '    with_isolated_var_scope { parse_macro_def }' \
   '    parse_macro_def' \
+  -- check_port_fn typing_port macro_lookup
+mutate_compiler_source "the class of a generic's instance is a subclass of the generic's class to a macro" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    @parents[0].macro_ancestry' \
+  '    @parents' \
+  -- check_port_fn typing_port macro_lookup
+mutate_compiler_source "a class with subclasses answers a macro as the class itself" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  '      MacroTypeLinks.virtual(owner, facts)' \
+  '      nil' \
   -- check_port_fn typing_port macro_lookup
 mutate_compiler_source "a parameter's default stays as it was written" \
   "$REPO/src/compiler/syntax/transformer.iyi" \

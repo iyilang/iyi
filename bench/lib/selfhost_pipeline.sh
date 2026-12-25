@@ -6195,6 +6195,11 @@ done
 # Hosted's own build cannot take steps 3 and 4 on Windows: the program the macro runs is built with that relative entry
 # and does not find the prelude ("can't find file 'iyi/prelude'", measured on tssh at 4d761da1a), so the Windows host
 # makes the first two.
+# macro_run_cache_told KIND STEP: which build of the cache check ended without a program, and what it printed.
+macro_run_cache_told() {
+  echo "  no program from the $1 build of step $2:"
+  tail -n 12 "$WORK/mrc_$1.log"
+}
 macro_run_cache() {
   local tool="$1" kind d="$WORK/mrc" dn="$WORK_NATIVE/mrc" sep=: step got want rc=0 steps="1 2 3 4" expect="B A A C "
   [ "$HOST_OS" = windows ] && sep=';' steps="1 2" expect="B A "
@@ -6218,17 +6223,17 @@ macro_run_cache() {
       fi
       rm -f "$WORK/mrc_$kind$EXE"
       if [ "$kind" = hosted ]; then
-        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" gate_run "$IYI" build -o "$exe" "$dn/app/m.iyi") > "$WORK/mrc_$kind.log" 2>&1 || return 2
+        (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" gate_run "$IYI" build -o "$exe" "$dn/app/m.iyi") > "$WORK/mrc_$kind.log" 2>&1 || { macro_run_cache_told "$kind" "$step"; return 2; }
       else
         (cd "$cwd" && IYI_PATH="$ip" IYI_CACHE_DIR="$dn/cache_$kind" gate_run "$tool" "$dn/app/m.iyi" -o "$exe" \
-           ${own_target[@]+"${own_target[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/mrc_$kind.log" 2>&1 || return 2
+           ${own_target[@]+"${own_target[@]}"} --pipeline typed --prelude --probe-phase) > "$WORK/mrc_$kind.log" 2>&1 || { macro_run_cache_told "$kind" "$step"; return 2; }
       fi
       answers="$answers$(gate_run "$WORK/mrc_$kind$EXE" 2>&1 | tr -d '\r\n') "
     done
     if [ "$kind" = hosted ]; then want="$answers"; else got="$answers"; fi
     rm -rf "$d/A/sel.iyi"
   done
-  [ "$want" = "$expect" ] || return 2
+  [ "$want" = "$expect" ] || { echo "  hosted's builds print: $want, expected: $expect"; return 2; }
   [ "$got" = "$want" ] && return 0
   echo "decisive: the builds print: $got, hosted's print: $want"
   return 1

@@ -627,10 +627,12 @@ pub class GenericModuleInstanceType < GenericInstanceType
 
   # Records a type that includes this instance, as hosted GenericModuleInstanceType#add_including_type does: an
   # unbound includer (a generic class, whose instances record themselves) is not one.
+  # An instance made of a generic subclass before the include was resolved is one (TypeInstances#include_in_inherited).
   def add_including_type(type : Type) : Nil
     return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)
     return nil if @including_types.any? { |known| known.object_id == type.object_id }
     @including_types << type
+    TypeQueries.all_subclasses(type).each { |sub| add_including_type(sub) if sub.is_a?(GenericClassInstanceType) }
     nil
   end
 
@@ -719,6 +721,7 @@ pub class GenericTraitInstanceType < GenericInstanceType
     return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)
     return nil if @including_types.any? { |known| known.object_id == type.object_id }
     @including_types << type
+    TypeQueries.all_subclasses(type).each { |sub| add_including_type(sub) if sub.is_a?(GenericClassInstanceType) }
     nil
   end
 

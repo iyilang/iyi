@@ -8520,8 +8520,8 @@ mutate_compiler_source "a union's metaclass is no restriction" \
   -- check_port_fn typing_port union_metaclass_restriction
 mutate_compiler_source "a splat target's value is checked in a branch nothing enters" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        cleanup_refuse(value, "right-hand side of one-to-many' \
-  '        return refuse(value, "right-hand side of one-to-many' \
+  '        cleanup_refuse(value, splat_target_rule' \
+  '        return refuse(value, splat_target_rule' \
   -- check_port_fn typing_port narrowed_values
 mutate_compiler_source "a macro's call in a branch nothing enters is not known" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \

@@ -1,0 +1,6 @@
+# A typed splat takes at least one value.
+def f(a : Int32, *rest : Int32) : Int32
+  rest.size
+end
+
+puts f(1)

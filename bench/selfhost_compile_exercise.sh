@@ -1036,6 +1036,11 @@ late_narrowing_port() {
   printf 'tagged Marked(Char)\nplain Cell(Char)\nplain Ring\ntagged Round\ntagged Spot\nplain Nil\nmarked Marked(Bool)\ncell\nspot\nmark Marked(Char)\nbare Cell(Char)\nbare Int32\n' > "$WORK/out_cr_late_narrowing.txt"
   prelude_port late_narrowing "$REPO/bench/fixtures/compile_late_narrowing" main.iyi
 }
+# A test of a variable says nothing of what the other side of its `&&` or `||` assigned to it. The shipped compiler keeps it.
+assigned_tests_port() {
+  cp "$REPO/bench/fixtures/compile_assigned_tests/main.expected" "$WORK/out_cr_assigned_tests.txt"
+  prelude_port assigned_tests "$REPO/bench/fixtures/compile_assigned_tests" main.iyi
+}
 # An `if` that ends in code the type tests left unreachable ends the flow.
 dead_ends_port() {
   prelude_port dead_ends "$REPO/bench/fixtures/compile_dead_ends" main.iyi
@@ -2056,6 +2061,13 @@ if prelude_shipped loop_redispatch "$REPO/bench/fixtures/compile_loop_redispatch
   echo "  compile_loop_redispatch: identical stdout ($(tr -d '\r' < "$WORK/out_cr_loop_redispatch.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_loop_redispatch diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if assigned_tests_port; then
+  echo "  compile_assigned_tests: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_assigned_tests.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_assigned_tests: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6053,6 +6065,21 @@ mutate_compiler_source "a call keeps the dispatch of a loop pass whose types its
   $'    # A loop\'s earlier pass can have dispatched the call over types its variable no longer has here.\n    @call_dispatch_targets.delete(node)\n' \
   '' \
   -- check_port_fn loop_redispatch_port
+mutate_compiler_source "what the left side of a && tested holds after the right side assigned it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'TypeFilters.and_filters(unassigned_filters(cond_type_filters, node.then, then_frame, false), then_type_filters)' \
+  'TypeFilters.and_filters(cond_type_filters, then_type_filters)' \
+  -- check_port_fn assigned_tests_port
+mutate_compiler_source "what the left side of a || tested holds after the right side assigned it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'TypeFilters.or_filters(unassigned_filters(cond_type_filters, node.else, else_frame, true), else_type_filters)' \
+  'TypeFilters.or_filters(cond_type_filters, else_type_filters)' \
+  -- check_port_fn assigned_tests_port
+mutate_compiler_source "an assigned value says of its variable what it says of the old one" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    nf.pos[name] = spec' \
+  $'    if pf = and_spec(nf.pos[name]?, spec)\n      nf.pos[name] = pf\n    end' \
+  -- check_port_fn assigned_tests_port
 # A type test typed before a generic instance that passes it is typed again.
 mutate_compiler_source "a type test keeps the classes known when it was typed" \
   "$REPO/src/compiler/lower/program.iyi" \

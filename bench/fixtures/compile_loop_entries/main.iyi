@@ -237,6 +237,34 @@ def endless_jump(c : Int32) : Nil
   puts typeof(x)
 end
 
+# The binding of `a` reaches the test before `b` is bound to what the test leaves.
+def bound_in_order(c : Int32) : Nil
+  a = c
+  b = "s"
+  while true
+    d = b
+    b = a
+    puts typeof(d)
+    break if b
+    a = nil
+    b = d if c == 5
+  end
+end
+
+# Here `b` is bound first, while the test keeps all of it.
+def bound_out_of_order(c : Int32) : Nil
+  b = "s"
+  a = c
+  while true
+    d = b
+    b = a
+    puts typeof(d)
+    break if b
+    a = nil
+    b = d if c == 5
+  end
+end
+
 puts endless_branch(0), endless_branch(2), typeof(endless_branch(0))
 endless_new(0)
 endless_jump(0)
@@ -249,3 +277,5 @@ next_inside(1)
 block_inside
 loop_inside
 written_inside
+bound_in_order(1)
+bound_out_of_order(1)

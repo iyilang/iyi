@@ -1337,6 +1337,8 @@ pub class MainVisitor < TypeNodeHost
   # (hosted raises the first one any pass meets, as a live loop's `earlier_refusals` do); any other speculation drops
   # them as its own.
   @loop_speculation : Int32 = 0
+  # Whether the pass kept a variable's whole type where the variable is falsy: no member of it was yet (visit(While)).
+  @kept_unfalsy : Bool = false
   # The count of `@dead_refusal_nodes` when the def body being typed went dead after a yield or call that bound
   # nothing (-1 while it has not): what it meets from there on is surfaced when the body ends.
   @flow_dead_mark : Int32 = -1
@@ -6870,6 +6872,7 @@ pub class MainVisitor < TypeNodeHost
       if existing = @vars[name]?
         existing = cleanup_narrowed_from(name, existing) if cleanup
         if narrowed = TypeFilter.apply(@program, spec, existing)
+          @kept_unfalsy = true if @loop_speculation > 0 && narrowed == existing && unfalsy_kept?(spec, existing)
           @vars[name] = narrowed
         else
           @vars.delete(name)
@@ -7373,6 +7376,12 @@ pub class MainVisitor < TypeNodeHost
 
   # *before_untyped* names the variables that were there before the loop with no type (narrowed out by the branch the loop is
   # in): hosted keeps their untyped MetaVar, so one the loop assigns has the assigned type after it, not that or Nil.
+  # `else` of `if x` over a type with no falsy member keeps the whole type (TypeFilter.apply_not).
+  def unfalsy_kept?(spec : TypeFilterSpec, type : Type) : Bool
+    return false unless spec.kind == "not" && (inner = spec.left) && inner.kind == "truthy"
+    !type.nil_type? && type != @program.bool_type && !TypeQueries.pointer?(type)
+  end
+
   def merge_while_vars(endless : Bool, before_cond_vars : LocalTable, after_cond_vars : LocalTable, body_vars : LocalTable, break_vars_list : Array(LocalTable), before_untyped : Hash(String, String)) : Nil
     after_while = LocalTable.new
     if endless
@@ -7596,8 +7605,11 @@ pub class MainVisitor < TypeNodeHost
     block_exits = (called = @current_call_block) && (owner = @block_owners[called]?) ? owner.exits : nil
     exits_mark = block_exits ? block_exits.size : 0
     returns_mark = (returned = @return_types) ? returned.size : 0
+    outer_kept_unfalsy = @kept_unfalsy
+    kept_unfalsy = false
     while pass < 32
       pass = pass + 1
+      @kept_unfalsy = false
       refusal_mark = @refusals.size
       entry_mark = @speculation.entries.size
       @speculation.depth = @speculation.depth + 1
@@ -7636,10 +7648,14 @@ pub class MainVisitor < TypeNodeHost
       @loop_speculation = @loop_speculation - 1
 
       changed = false
+      kept_unfalsy = true if @kept_unfalsy
+      # Hosted binds one variable's head at a time, in the order they were first written, and a binding types again at once
+      # what read it. A type kept only for want of a falsy member is then gone before the next variable is bound to it.
+      one_by_one = @kept_unfalsy && pass <= SHRINKING_PASSES
       next_vars = LocalTable.new
       pass_start_vars.each do |name, start_t|
         if end_t = body_vars[name]?
-          if end_t != start_t
+          if end_t != start_t && !(one_by_one && changed)
             # What the body leaves can lose a member once a pass gave the variable a wider type (a union no member of which is
             # falsy has it in the else branch of `if x`, and Nil beside it takes it out), and hosted computes the binding
             # again: the head is what came before the loop and this pass's end, not what an earlier pass left as well.
@@ -7714,6 +7730,8 @@ pub class MainVisitor < TypeNodeHost
     end
 
     close_loop_hint(node.object_id, head_vars)
+    @loop_hints.delete(node.object_id) if kept_unfalsy
+    @kept_unfalsy = outer_kept_unfalsy || kept_unfalsy
     @break_types = old_break_types
     @next_types = old_next_types
     @type_filters = nil

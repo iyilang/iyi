@@ -4528,7 +4528,7 @@ mutate_compiler_source "a class variable no declaration holds is declared by a h
 mutate_compiler_source "the generic's class variable is named without its type variables" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '|| InlineMacroLedger.def_hidden_assign?(node)
-            return refuse(node, untyped_variable(node, "class variable", cvar_node.name, mod_type))' \
+            return refuse(node, untyped_variable(cvar_node, "class variable", cvar_node.name, mod_type))' \
   '|| InlineMacroLedger.def_hidden_assign?(node)
             return refuse(node, "can'"'"'t infer the type of class variable '"'"'#{cvar_node.name}'"'"' of #{mod_type.full_name}")' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_cvar_generic_refused.iyi"

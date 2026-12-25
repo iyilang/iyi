@@ -5172,7 +5172,7 @@ pub class MainVisitor < TypeNodeHost
         # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
         # reads this assignment's value (a call through a bare generic's name), so hosted refuses it.
         if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))
-          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, mod_type))
+          return refuse(node, untyped_variable(ivar_node, "instance variable", ivar_node.name, mod_type))
         end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
@@ -5197,7 +5197,7 @@ pub class MainVisitor < TypeNodeHost
       elsif target_type.is_a?(GenericClassInstanceType)
         gen_type = target_type.as(GenericClassInstanceType)
         if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))
-          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, gen_type))
+          return refuse(node, untyped_variable(ivar_node, "instance variable", ivar_node.name, gen_type))
         end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
@@ -5237,7 +5237,7 @@ pub class MainVisitor < TypeNodeHost
           # reads (`@@n += 1` in a subclass's body), where hosted reads the statement: not one inside an `if`, a loop, a `case`,
           # a block or a proc.
           if @scope.nil? && @body_cvar_assigns.includes?(node.object_id) && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
-            return refuse(node, untyped_variable(node, "class variable", cvar_node.name, mod_type))
+            return refuse(node, untyped_variable(cvar_node, "class variable", cvar_node.name, mod_type))
           end
           val_type = assign_autocast(node.value, val_type, cvar.type, node)
           return false if val_type.nil?
@@ -5249,7 +5249,7 @@ pub class MainVisitor < TypeNodeHost
           # Hosted declares a class variable only from a written type or a guess (class_vars_initializer_visitor.cr
           # 95-97, lookup_class_var): no guess reads this value, so hosted refuses the assignment.
           if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}") || InlineMacroLedger.def_hidden_assign?(node)
-            return refuse(node, untyped_variable(node, "class variable", cvar_node.name, mod_type))
+            return refuse(node, untyped_variable(cvar_node, "class variable", cvar_node.name, mod_type))
           end
           # Only a statement of the body is an initializer: the value of an assignment in a def (`@@a = a`) is read where
           # the def runs, with its own locals.
@@ -10342,7 +10342,10 @@ pub class MainVisitor < TypeNodeHost
             e_actual << arg_t
             # Hosted reads the restriction with lookup_type? (call_error.cr:967), which resolves an alias: `t : AB2`
             # of `alias AB2 = AB`, `alias AB = A | B` is named Ty, not AB2.
-            e_expected << @program.remove_alias(exp_t)
+            # A recursive alias stays (type_lookup.cr:169-176), and `Class` is told by its name, not as the class of any Object.
+            class_type = @program.types["Class"]
+            named_class = r.is_a?(Path) && r.names.size == 1 && r.names[0] == "Class" && exp_t == TypeQueries.virtual_type(class_type)
+            e_expected << (named_class ? class_type : @program.remove_alias_if_simple(exp_t))
             e_extra << (r.is_a?(Union) ? !union_keeps_none?(r.as(Union), arg_t, rec_type, d) : !ts.restrict(arg_t, exp_t).nil?)
           end
         end

@@ -983,7 +983,9 @@ fi
 
 # A value that lives across a call only a branch can skip is kept in a caller-saved register and saved around the call, so
 # the function saves no callee-saved register; across a call every run makes, or one in a loop every run enters, it takes a
-# callee-saved one. A loop a branch skips takes one where saving that is the cheaper of the two.
+# callee-saved one. A loop a branch skips takes one where saving that is the cheaper of the two. Behind a branch in a loop that is
+# entered at the test at its end, and on a way said to be hardly ever gone, the call is saved around too. A
+# loop that asks at its head whether it goes on makes its call every turn.
 check_cold_cross() {
   local ignored=$1 exe="$WORK/cold-cross-$RANDOM$EXE" line
   if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cold_cross.iyi")" >"$WORK/cold-cross.log" 2>&1; then
@@ -991,7 +993,7 @@ check_cold_cross() {
     return 2
   fi
   line=$("$exe" 2>&1)
-  if [ "$line" != "aarch64 0 saved 1 none 1 none 1 none amd64 0 saved 1 none 0 saved 1 none" ]; then
+  if [ "$line" != "aarch64 0 saved 1 none 1 none 1 none 1 none 0 saved 1 none amd64 0 saved 1 none 0 saved 1 none 0 saved 0 saved 1 none" ]; then
     echo "a call behind a branch did not leave the callee-saved registers alone, or a call every run makes did not use one: $line"
     return 1
   fi
@@ -2252,8 +2254,20 @@ prove_mutation "scratch registers: a function that spills keeps the allocation t
   '    unless false # scratch-for-spills-only'
 prove_mutation "cold crossing: a block a branch guards runs as often as the block that guards it" \
   src/compiler/native/regalloc_linear.iyi check_cold_cross \
-  '        cold[s] = cold[b] + step if cold[b] + step < cold[s]' \
-  '        cold[s] = cold[b] if cold[b] < cold[s]'
+  '      cold[s] = cold[b] + step' \
+  '      cold[s] = cold[b]'
+prove_mutation "cold crossing: what a loop laid out with its test last holds counts as run every time" \
+  src/compiler/native/regalloc_linear.iyi check_cold_cross \
+  '      back = true if s <= b' \
+  '      nil'
+prove_mutation "cold crossing: a loop counts as ended more often than gone on with, when it calls" \
+  src/compiler/native/regalloc_linear.iyi check_cold_cross \
+  ' && !(depths[other] < depths[b] && depths[s] >= depths[b]) # coldness-goes-on' \
+  ' # coldness-goes-on'
+prove_mutation "cold crossing: a way the program says is hardly ever gone counts as the other one" \
+  src/compiler/native/regalloc_linear.iyi check_cold_cross \
+  '      elsif s == fn.blocks[b].seldom # coldness-seldom' \
+  '      elsif false # coldness-seldom'
 prove_mutation "cold crossing: a value takes a caller-saved register across calls that run as often as the function" \
   src/compiler/native/regalloc_linear.iyi check_cold_cross \
   '      if reg < 0 && saves < @weights[iv] && saves < fresh # cheap-caller-save' \

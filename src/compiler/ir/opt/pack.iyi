@@ -431,13 +431,15 @@ class Pack
     # Twice the body in one turn, when it is short: the counter and the test are half of a short loop.
     rounds = @lanes <= 4 && @body.insts.size <= 24 ? 2 : 1
     least = (@lanes * rounds).to_i64
+    # What stands ahead of the packed loop and behind it costs as much as one of its turns saves: two at least.
+    wanted = least * 2_i64
     test = @header.terminator.args[0].as(Inst)
     bound = test.args[1]
     begun = @counter.args[1 - way_back(@counter)]
     if from = int_value(begun)
       # Told ahead that there is nothing for a register to do.
       last = int_value(bound)
-      return if from > 1152921504606846976_i64 || from < -1152921504606846976_i64 || (last && last < from + least)
+      return if from > 1152921504606846976_i64 || from < -1152921504606846976_i64 || (last && last < from + wanted)
     elsif @counter.type.bits == 64
       return unless narrow?(begun) # pack-begin-wide
     end
@@ -446,14 +448,14 @@ class Pack
     turn = @fn.append_basic_block("pack.turn")
     head = @fn.append_basic_block("pack.head")
     done = @fn.append_basic_block("pack.done")
-    # Enough turns: `begun + least` has room in 64 bits, and `bound - least` once it is known to be no less than that.
+    # Enough turns: `begun + wanted` has room in 64 bits, and `bound - least` once it is known to be no less than that.
     old = entry.insts.pop
     if from = int_value(begun)
       start = number(from)
-      first = number(from + least)
+      first = number(from + wanted)
     else
       start = begun.type.bits == 64 ? begun : put(entry, Op::SExt, i64, [begun] of Value)
-      first = put(entry, Op::Add, i64, [start, number(least)] of Value, 2_i64)
+      first = put(entry, Op::Add, i64, [start, number(wanted)] of Value, 2_i64)
     end
     if known = int_value(bound)
       wide_bound = number(known)

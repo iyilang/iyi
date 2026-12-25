@@ -447,7 +447,7 @@ class LoopFunction(rule.RuleFunction):
             begin = self.make(f"sext i32 {begin} to i64") if begin[0] == "%" else begin
             end = rng.choice(["-9223372036854775808", "-9223372036854775790"]) if rng.random() < .06 and order != "ult" else self.make(f"sext i32 {end} to i64") if end[0] == "%" else end
             if rng.random() < .1 and order == "slt":  # near the end of its type
-                begin = self.make(f"or i64 {self.variable('i64')}, 9223372036854775{rng.choice([800, 792, 776])}")
+                begin = self.make(f"or i64 {self.make(f'and i64 {shift}, 7')}, 9223372036854775{rng.choice([800, 792, 776])}")
                 end, shift, far = "9223372036854775807", self.make(f"sub i64 0, {begin}"), True
         of = "i64" if wide else "i32"
         before = self.here()

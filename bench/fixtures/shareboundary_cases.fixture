@@ -1121,11 +1121,11 @@ end
 
 #=== new_cell_locked: builds
 class Hits
-  GUARD = Mutex.new(0)
+  GUARD = Mutex.new { 0 }
   @@n = 0
 
   def self.bump : Nil
-    GUARD.lock { |_| @@n += 1 }
+    GUARD.lock { |_| @@n += 1 }.or_panic
     nil
   end
 end

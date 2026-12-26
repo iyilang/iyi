@@ -2168,15 +2168,15 @@ pub class CommandDriver
   private def project_entry(command : String) : String?
     ["src/main.iyi", "main.iyi"].each { |entry| return entry if File.file?(entry) }
     if File.file?(ModFile::FILE_NAME)
-      name : String? = nil
+      name = ""
       refusal = ModErrors.caught do
-        name = ModFile.package_name(ModFile.parse(File.read(ModFile::FILE_NAME), ModFile::FILE_NAME).path)
+        name = ModFile.package_name(ModFile.parse(File.read(ModFile::FILE_NAME), ModFile::FILE_NAME).path) || ""
       end
       if refusal
         abort "#{command}: #{refusal}", Exit::USAGE_ERROR
         return nil
       end
-      return "#{name}.iyi" if name && File.file?("#{name}.iyi")
+      return "#{name}.iyi" if !name.empty? && File.file?("#{name}.iyi")
     end
     abort "#{command}: no entry file found in this directory. Create src/main.iyi or pass a file to `iyi #{command}`.", Exit::USAGE_ERROR
     nil

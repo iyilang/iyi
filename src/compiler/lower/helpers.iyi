@@ -21,7 +21,7 @@ import compiler/foundation/working_dir::{HostNames}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{Lowerer, MarkDecision, MarkEvent, MarkRecord, MarkStep}
 import compiler/syntax/ast::{ASTNode, Call, Cast, ClassDef, Def, FunDef, ModuleDef, NilableCast, NumberLiteral, Path, Primitive, ProcLiteral}
-import compiler/syntax/ast::{ArrayLiteral, Assign, Expressions, Generic, HashLiteral, If, NamedArgument, NamedTupleLiteral, Not, RangeLiteral, Splat, StringInterpolation, TupleLiteral, TypeOf, Var}
+import compiler/syntax/ast::{ArrayLiteral, Assign, Expressions, Generic, HashLiteral, If, NamedArgument, NamedTupleLiteral, Not, RangeLiteral, Splat, StringInterpolation, TupleLiteral, TypeOf, Var, Yield}
 import compiler/syntax/token::{NumberKind}
 import compiler/lower/typer::{primitive_kind}
 import compiler/syntax/visitor::{Visitor}
@@ -758,6 +758,17 @@ pub def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
   return false unless low.analysed.type_of?(node).nil?
   return true if node.is_a?(Var) || low.analysed.leaf_call?(node)
   return true if untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
+  # A yield is what the block given to the def leaves, whose own yields are its writer's.
+  if node.is_a?(Yield)
+    frame = low.current_context
+    given = frame.block_node
+    writer = frame.block_context
+    return false if writer.nil? || !given.is_a?(Compiler::Syntax::Ast::Block)
+    low.context = writer
+    answer = reads_untyped_local?(low, given.as(Compiler::Syntax::Ast::Block).body)
+    low.context = frame
+    return answer
+  end
   # A call that answers what its block does: `twice(2) { v }`.
   block = node.is_a?(Call) ? node.block : nil
   !block.nil? && reads_untyped_local?(low, block.body)

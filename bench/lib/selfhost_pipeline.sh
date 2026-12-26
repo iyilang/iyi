@@ -2503,7 +2503,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        lib_type.add_annotation(kind, ann)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an annotation imported through an alias is no annotation type" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        found = alias_of_generic_instance?(found.as(AliasType)) ? nil : remove_alias(found)' '        nil' -- \
+    '        found = remove_alias(found)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a variable's default value is read from its own class only" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id' \
@@ -5994,7 +5994,7 @@ fi
 # pipeline_macro_type_instance_vars).
 PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_pragma pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_abstract_def_generics pipeline_recursion_ring pipeline_array_index_nil pipeline_macro_type_equal pipeline_recursion_default_spelling pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_virtual_bare_call pipeline_leaf_bare_call pipeline_module_bare_dispatch pipeline_private_partial pipeline_module_abstract_includer pipeline_recursion_free_block pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
+pipeline_abstract_def_generics pipeline_recursion_ring pipeline_array_index_nil pipeline_macro_type_equal pipeline_recursion_default_spelling pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_virtual_bare_call pipeline_inherited_copy pipeline_leaf_bare_call pipeline_module_bare_dispatch pipeline_private_partial pipeline_module_abstract_includer pipeline_recursion_free_block pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
 pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds pipeline_reference_storage pipeline_reference_storage_param pipeline_reference_storage_dead_restriction pipeline_macro_type_instance_vars pipeline_cover_union_args pipeline_regalloc_copies"
@@ -7968,6 +7968,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      owner = (receiver = call.obj) ? type_of?(receiver) : leaf.owner' \
     '      owner = (receiver = call.obj) ? type_of?(receiver) : nil' \
     -- prelude_mutation pipeline_leaf_bare_call || status=1
+  prove_mutation "a class's copy of the def it inherits is one a call typed before it has to run" "$REPO/src/compiler/lower/call.iyi" \
+    '      return level unless found.matches.all? { |match| low.analysed.program.inherited_copy?(match.definition) }' \
+    '      return level unless found.matches.empty?' \
+    -- prelude_mutation pipeline_inherited_copy || status=1
   prove_mutation "an abstract class answers a bare call with the program's def" "$REPO/src/compiler/lower/call.iyi" \
     'node.args, node, ArmWalk::Parents, false, false, converts)' 'node.args, node, ArmWalk::Parents, false, true, converts)' \
     -- prelude_mutation pipeline_virtual_bare_call || status=1

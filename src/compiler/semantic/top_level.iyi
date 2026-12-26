@@ -3912,6 +3912,65 @@ impl MathPaths for ScopePaths
   end
 end
 
+# What an alias writes, and the scope its names are read in.
+pub struct AliasValue
+  getter node : ASTNode
+  getter scope : ModuleType
+
+  def initialize(@node : ASTNode, @scope : ModuleType)
+  end
+end
+
+# Writes the names of an alias's value whole, so that they mean the same types wherever the value is read.
+class AliasNames < Visitor
+  @program : SemanticProgram
+  @scope : ModuleType
+  # The aliases that lead here. The last may stand in its own value, where it is told by its name (Path#written_type);
+  # one before it would be read without end.
+  @open : Array(AliasType)
+  getter? recursive : Bool = false
+  # Whether the last one stands in its own value: hosted keeps such an alias as a type of its own.
+  getter? own : Bool = false
+
+  def initialize(@program : SemanticProgram, @scope : ModuleType, @open : Array(AliasType))
+  end
+
+  def close(value : ASTNode) : ASTNode
+    copy = value.clone
+    copy.accept(self)
+    copy
+  end
+
+  def visit(node : Path) : Bool
+    found = @program.lookup_type_path_any?(node, @scope)
+    return false if found.nil?
+    if found.is_a?(AliasType)
+      if @open[@open.size - 1].object_id == found.object_id
+        @own = true
+        node.written_type = node
+      elsif @open.any? { |one| one.object_id == found.object_id }
+        @recursive = true
+      elsif inner = @program.written_instance?(found)
+        nested = AliasNames.new(@program, inner.scope, @open + [found])
+        nested.close(inner.node)
+        @recursive = true if nested.recursive?
+        node.written_type = node if nested.own?
+      end
+    end
+    names = [] of String
+    step : Type? = found
+    while step.is_a?(NamedType) && !step.is_a?(SemanticProgram)
+      names.unshift(step.name)
+      step = step.namespace
+    end
+    return false if names.empty?
+    node.names = names
+    node.global = true
+    node.iyi_synthetic = true
+    false
+  end
+end
+
 pub class AliasType < NamedType
   property value : ASTNode
   property aliased_type : Type?
@@ -4658,6 +4717,7 @@ pub class MacroTypeLinks
         facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { all_methods(base, top_site) }
         facts.all_annotations_of = -> : Array(Annotation) { [] of Annotation }
         facts.instance_of = -> : ASTNode? { node(type, scope) }
+        facts.type_var_members = [] of MacroMemberNode
         facts.ancestors_of = -> : Array(ASTNode)? { ([node(base, scope)] of ASTNode).concat(ancestor_nodes(base, scope) || [] of ASTNode) }
         facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) do
           found = [] of Def
@@ -4677,7 +4737,7 @@ pub class MacroTypeLinks
     facts.all_annotations_of = -> : Array(Annotation) { all_annotations(type) }
     facts.type_params = type.as(ModuleType).generic_type_vars if type.is_a?(ModuleType) && !type.is_a?(MetaclassType)
     # A type with no parameters has none to answer.
-    facts.type_var_members = [] of MacroMemberNode if type.is_a?(NonGenericClassType) || type.is_a?(NonGenericModuleType) || type.is_a?(EnumType)
+    facts.type_var_members = [] of MacroMemberNode if type.is_a?(NonGenericClassType) || type.is_a?(NonGenericModuleType) || type.is_a?(EnumType) || type.is_a?(MetaclassType)
     facts.constant_names = -> : Array(String)? { constant_names(type) }
     facts.constant_of = ->(name : String) : ASTNode? { constant_node(type, name, scope) }
     facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { all_methods(type, top_site) }
@@ -5654,6 +5714,8 @@ pub class SemanticProgram < NonGenericModuleType
   # later def, and the later def would read the earlier one's owner, `new` flag or primitive result type. So every
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
+  # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id.
+  @inherited_copies : Set(UInt64) = Set(UInt64).new
   @generated_news : Set(UInt64)
   @typing_news : Set(UInt64)
   @generated_initializes : Set(UInt64)
@@ -6226,6 +6288,17 @@ pub class SemanticProgram < NonGenericModuleType
   private def keep_recorded(definition : Def) : Nil
     @recorded_defs << definition
     nil
+  end
+
+  # *definition* is a copy of the def its type inherits, made for a call whose def reads `@type` in a macro
+  # (MainVisitor#copy_macro_def_arms).
+  def record_inherited_copy(definition : Def) : Nil
+    @inherited_copies.add(definition.node_id)
+    nil
+  end
+
+  def inherited_copy?(definition : Def) : Bool
+    @inherited_copies.includes?(definition.node_id)
   end
 
   # A typed clone gets a new node id; copy the original's defining scope explicitly.
@@ -7240,6 +7313,26 @@ pub class SemanticProgram < NonGenericModuleType
     lookup_path_names(names[1, names.size - 1], found.as(Type))
   end
 
+  # The instance *alias_type* writes, through other aliases, and the scope it is written in; nil for any other alias.
+  def written_instance?(alias_type : AliasType, depth : Int32 = 0) : AliasValue?
+    return nil if depth > 32
+    value = alias_type.value
+    scope = alias_type.namespace || self
+    return AliasValue.new(value, scope) if writes_instance?(value, scope, depth)
+    return nil unless value.is_a?(Path)
+    found = lookup_type_path_any?(value, scope)
+    found.is_a?(AliasType) ? written_instance?(found, depth + 1) : nil
+  end
+
+  private def writes_instance?(value : ASTNode, scope : ModuleType, depth : Int32) : Bool
+    return true if value.is_a?(Generic) || value.is_a?(ProcNotation)
+    return false unless value.is_a?(Union)
+    value.types.any? do |member|
+      found = member.is_a?(Path) ? lookup_type_path_any?(member, scope) : nil
+      found.is_a?(AliasType) ? !written_instance?(found, depth + 1).nil? : writes_instance?(member, scope, depth)
+    end
+  end
+
   # Whether *alias_type* names a generic instance (`alias Cont = Real(Int32)`, through other aliases): hosted keeps
   # the instance, which is no NamedType, and this program's alias value loses the arguments.
   def alias_of_generic_instance?(alias_type : AliasType, depth : Int32 = 0) : Bool
@@ -7858,8 +7951,14 @@ pub class SemanticProgram < NonGenericModuleType
       if found.is_a?(AliasType)
         # `import std/annotations::{Deprecated}` names the annotation through an alias, which hosted's lookup
         # removes (type_lookup.cr:176); a type through one is the type it aliases. An alias of a generic instance is
-        # held as its generic alone, which no macro may read as the instance.
-        found = alias_of_generic_instance?(found.as(AliasType)) ? nil : remove_alias(found)
+        # held as its generic alone, so the macro reads the instance the alias writes.
+        if value = written_instance?(found.as(AliasType))
+          node = TypeNode.new(found.full_name)
+          closed = AliasNames.new(self, value.scope, [found.as(AliasType)])
+          node.written = closed.close(value.node)
+          return closed.recursive? ? nil : node
+        end
+        found = remove_alias(found)
       end
       if found.is_a?(Const)
         found.as(Const).value

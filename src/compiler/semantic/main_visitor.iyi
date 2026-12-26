@@ -12441,6 +12441,8 @@ pub class MainVisitor < TypeNodeHost
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         # A local declared without a value is not in @vars until its first write, which may be the block's.
         old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
+        # Nor is one the branch the block is written in narrowed out, which the block can write and the branch read after.
+        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         writer_owner = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, old_dead_depth, @reach_owner)
         writer_owner.literal_def = @literal_def
         writer_owner.literal_enclosing = @literal_enclosing
@@ -15545,6 +15547,7 @@ pub class MainVisitor < TypeNodeHost
       cloned = match.definition.clone
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
+        @program.record_inherited_copy(cloned)
         copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)

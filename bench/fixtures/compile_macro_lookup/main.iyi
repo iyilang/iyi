@@ -133,3 +133,31 @@ asked([Tree.new])
 asked(true ? Tree.new : Stone.new)
 variables(StaticArray(Int32, 2).new)
 Grove.new(Tree.new, [Tree.new]).told
+
+# A name of an alias is the type the alias writes, read where the alias stands: an instance with its arguments, a proc, a
+# union that holds one, and one that stands in its own value by its name.
+module Orchard
+  class Fruit
+  end
+
+  alias Fruits = Array(Fruit)
+  alias Picked = Fruit -> Fruits
+  alias Maybe = Fruits | Nil
+end
+
+class Fruit
+end
+
+alias Basket = Orchard::Fruits
+alias Pair = {Int32, String}
+alias Tree2 = Array(Tree2) | Int32
+alias Rows = Array(Tree2)
+
+macro aliased(*list)
+  {% for name in list %}
+    puts {{name.resolve.stringify}}, {{name.resolve.type_vars.stringify}}, {{name.resolve.name(generic_args: false).stringify}}, {{name.resolve?.class_name}}
+  {% end %}
+end
+
+aliased(Orchard::Fruits, Orchard::Picked, Orchard::Maybe, Basket, Pair, Tree2, Rows)
+puts {{Basket == Array(Orchard::Fruit)}}, {{Basket.has_method?("push")}}, {{Array(Basket).stringify}}, {{Basket}}.new.size

@@ -7349,7 +7349,7 @@ mutate_compiler_source "a macro's global path meets the import wall" \
   -- check_port_fn global_path_port
 mutate_compiler_source "a macro reads an alias as no type" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        found = alias_of_generic_instance?(found.as(AliasType)) ? nil : remove_alias(found)' \
+  '        found = remove_alias(found)' \
   '        found = nil' \
   -- check_port_fn global_path_port
 mutate_compiler_source "a type position's global path reads no imported name" \
@@ -7979,6 +7979,11 @@ mutate_compiler_source "a def of one statement is typed once" \
   '    hinted = block && start_hinted(block)
     body.as(ASTNode).accept(self)' \
   -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a variable a test leaves no type is the block's own where the block writes it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }' \
+  '' \
+  -- check_port_fn typing_port loop_branches
 mutate_compiler_source "a loop left with a value that has no type yet is nil" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if given.empty? && (@speculation.depth > 0 || @dead_depth > 0)' \
@@ -8356,8 +8361,8 @@ mutate_compiler_source "a named tuple with a _ in it names a type" \
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "self in a field of a generic class is the bare generic" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    hook.resolve_node?(node, current_type) || current_type' \
-  '    current_type' \
+  '    return current_type if hook.nil? || !(current_type.is_a?(GenericClassType) || current_type.is_a?(GenericModuleType))' \
+  '    return current_type if hook.nil? || true' \
   -- check_port_fn typing_port widened_fields
 mutate_compiler_source "what is written alike is compared by the types it names" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -9053,6 +9058,11 @@ mutate_compiler_source "the class of a generic's instance is a subclass of the g
   "$REPO/src/compiler/types/types.iyi" \
   '    @parents[0].macro_ancestry' \
   '    @parents' \
+  -- check_port_fn typing_port macro_lookup
+mutate_compiler_source "the names of an alias are read where the macro stands" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          node.written = closed.close(value.node)' \
+  '          node.written = value.node' \
   -- check_port_fn typing_port macro_lookup
 mutate_compiler_source "a class with subclasses answers a macro as the class itself" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \

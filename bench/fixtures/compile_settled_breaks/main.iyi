@@ -75,3 +75,30 @@ def one_statement(k : Int32, held : Held) : Int32
 end
 
 puts left_with(1, "a"), left_as(1, "a"), one_statement(1, "a")
+
+# A local the callee sets on one path only, read in a block of its own.
+def seen_on(n : Int32, &) : Int32
+  i = 0
+  while i < n
+    i += 1
+    if i == 2
+      seen = i
+    end
+    times(1) do |a|
+      puts seen.inspect
+      yield a
+    end
+  end
+  i
+end
+
+def callee_locals(k : Int32) : Int32
+  wide : Int32 | String = 0
+  once((wide; 3)) do |g|
+    puts seen_on(3) { |n| n }
+    wide = "wide"
+    k
+  end
+end
+
+puts callee_locals(1), callee_locals(2)

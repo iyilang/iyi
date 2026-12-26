@@ -12394,7 +12394,8 @@ pub class MainVisitor < TypeNodeHost
       @var_unions = LocalTable.new
     end
     @nil_candidates = Set(String).new
-    @nil_resets = Set(String).new
+    reused_resets = reused_unions ? @def_nil_resets[target_def]? : nil
+    @nil_resets = reused_resets || Set(String).new
     @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
     old_break_types = @break_types

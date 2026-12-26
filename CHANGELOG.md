@@ -61,6 +61,9 @@
 
 ### Fixed
 
+- **The self-hosted compiler starts no command that `ldflags:` names.** It
+  refuses the program and names the ways out: `pkg_config:` for a library's
+  flags, or `iyi-hosted build`, which runs the command as 0.22.0 does.
 - **The self-hosted compiler links a program's own C libraries on macOS and
   Windows.** `@[Link("sqlite3")]`, another framework, `ldflags:`,
   `--link-flags` or a Windows system function it did not know was refused

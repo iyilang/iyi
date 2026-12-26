@@ -9535,7 +9535,8 @@ and calls only what the floor's libraries have is linked by the compiler, which
 starts no other program. One that names another library or framework, or a
 function of the system's that the compiler's own linker does not know, is linked
 by the system's linker: `cc` on macOS, Microsoft's `link.exe` on Windows, which a
-machine then has to have.
+machine then has to have. `ldflags:` never starts a command, as no macro does
+(`pkg_config:` asks pkg-config).
 
 #### The four that needed a real decision
 

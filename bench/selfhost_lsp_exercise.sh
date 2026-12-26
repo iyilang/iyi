@@ -4,7 +4,9 @@
 # bench/selfhost_lsp_compare.py starts `iyi lsp` of both on a copy of bench/fixtures/lsp and asks both the same: every
 # request at every name of every file, then the sessions there, which type as a person does and ask between. Diagnostics,
 # ranges, texts and edits are compared whole; what is not the same is a line of bench/selfhost_lsp.floor. The files of
-# samples/iyi are asked what needs no compile.
+# samples/iyi are asked what needs no compile. A second round, of one file and the sessions, has the workspace under a name with
+# a space and letters past ASCII, its lines ended in CR LF and every URI written as VS Code writes one. Linux, macOS and
+# Windows run it all.
 #
 # Each mutation proof breaks one answer in the port's source, builds that stage one and asks for that answer.
 #
@@ -15,18 +17,14 @@ REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$REPO" || exit 1
 . "$REPO/bench/lib/host.sh" || exit 1
 require_test_host || exit 1
-if [ "$HOST_OS" != linux ]; then
-  host_limited "the two servers are compared on Linux: the comparison names files by POSIX paths"
-  echo "ALL SELFHOST LSP CHECKS PASSED"
-  exit 0
-fi
 if [ -z "$PY" ]; then
   echo "  FAILED: a functional Python interpreter is required" >&2
   exit 1
 fi
 . "$REPO/bench/lib/mutation.sh"
-export IYI_PATH="$REPO/src"
-WORK="$(mktemp -d)"
+IYI_PATH="$(native_path "$REPO/src")"
+export IYI_PATH
+WORK="$(native_path "$(mktemp -d)")"
 trap 'rm -rf "$WORK"' EXIT
 export IYI_CACHE_DIR="${IYI_CACHE_DIR:-$WORK/cache}"
 ENTRY="$REPO/src/compiler/stage1.iyi"
@@ -36,7 +34,12 @@ MUTATIONS_RUN=0
 install_iyi() {
   local dir="$1" program="$2"
   mkdir -p "$dir/bin" "$dir/share/iyi/src" || return 1
-  cp "$program" "$dir/bin/iyi" || return 1
+  cp "$program" "$dir/bin/iyi$EXE" || return 1
+  if [ "$HOST_OS" = windows ]; then
+    cp "$REPO"/.build/*.dll "$dir/bin/" || return 1
+    [ -d "$dir/share/iyi/src/iyi" ] || cp -r "$REPO/src/iyi" "$REPO/src/std" "$dir/share/iyi/src/"
+    return
+  fi
   ln -sfn "$REPO/src/iyi" "$dir/share/iyi/src/iyi" && ln -sfn "$REPO/src/std" "$dir/share/iyi/src/std"
 }
 
@@ -47,16 +50,18 @@ compare() (
 )
 
 echo "== 1. Building stage one"
-if ! "$REPO/bin/iyi" build -o "$WORK/stage1" "$ENTRY" >"$WORK/build.log" 2>&1; then
+if ! "$REPO/bin/iyi" build -o "$WORK/stage1$EXE" "$(native_path "$ENTRY")" >"$WORK/build.log" 2>&1; then
   echo "  FAILED: stage one did not build"
   cat "$WORK/build.log"
   exit 1
 fi
-install_iyi "$WORK/instH" "$REPO/.build/iyi" && install_iyi "$WORK/instP" "$WORK/stage1" || exit 1
+install_iyi "$WORK/instH" "$REPO/.build/iyi$EXE" && install_iyi "$WORK/instP" "$WORK/stage1$EXE" || exit 1
 
 echo
 echo "== 2. Every request at every name, and the sessions"
 compare --port "$WORK/instP" || status=1
+echo "  and in a workspace of another name, with CR LF and VS Code's URIs"
+compare --port "$WORK/instP" --code --crlf --root "my ws_ş" --only app.iyi || status=1
 
 echo
 echo "== 3. What is answered off a file's text"
@@ -67,7 +72,7 @@ echo "== 4. A workspace whose dependency is an artifact with no source"
 artifacts() {
   IYI="$1" IYI_COMPILER_THREADS=1 IYI_CACHE_DIR="$WORK/artifacts-cache" "$PY" "$REPO/bench/lsp_artifacts.py" >"$WORK/artifacts.log" 2>&1
 }
-if artifacts "$WORK/instP/bin/iyi"; then
+if artifacts "$WORK/instP/bin/iyi$EXE"; then
   echo "  the editor answers from it as from the source"
 else
   echo "  FAILED: the editor does not answer from an artifact"
@@ -86,12 +91,12 @@ echo
 echo "== 6. Mutation proofs"
 # asks ARGUMENT...: that part of the comparison under a stage one built from the source as it stands; 1 when it differs.
 mutant() {
-  if ! "$REPO/bin/iyi" build -o "$WORK/mutant" "$ENTRY" >"$WORK/mutant.log" 2>&1; then
+  if ! "$REPO/bin/iyi" build -o "$WORK/mutant$EXE" "$(native_path "$ENTRY")" >"$WORK/mutant.log" 2>&1; then
     echo "  INVALID MUTANT: stage one did not build"
     tail -20 "$WORK/mutant.log"
     return 2
   fi
-  install_iyi "$WORK/instM" "$WORK/mutant" || return 2
+  install_iyi "$WORK/instM" "$WORK/mutant$EXE" || return 2
 }
 
 asks() {
@@ -100,13 +105,32 @@ asks() {
 }
 answers_from_artifacts() {
   mutant || return 2
-  artifacts "$WORK/instM/bin/iyi"
+  artifacts "$WORK/instM/bin/iyi$EXE"
 }
 renames_right() {
   mutant || return 2
   renames "$WORK/instM"
 }
 LSP="$REPO/src/compiler/lsp"
+
+finish() {
+  echo "  $MUTATIONS_RUN mutations tried"
+  echo
+  if [ "$status" -eq 0 ]; then
+    echo "ALL SELFHOST LSP CHECKS PASSED"
+  else
+    echo "SELFHOST LSP CHECKS FAILED"
+  fi
+  exit "$status"
+}
+# What Windows alone has is broken there, and everything else on Linux alone.
+if [ "$HOST_OS" = windows ]; then
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "what a file imports is looked up by the editor's name for the file" "$LSP/completion.iyi" \
+    ' || typed.prog.file_imports[Workspace.posix(at.path)]?' '' \
+    -- asks --only app.iyi --request completion --request signatureHelp --no-sessions || status=1
+fi
+[ "$HOST_OS" = linux ] || finish
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an edit is not read" "$LSP/server.iyi" \
@@ -180,11 +204,4 @@ prove_mutation "the project's own artifacts are not read" "$REPO/src/compiler/co
   '    nil' \
   -- answers_from_artifacts || status=1
 
-echo "  $MUTATIONS_RUN mutations tried"
-echo
-if [ "$status" -eq 0 ]; then
-  echo "ALL SELFHOST LSP CHECKS PASSED"
-else
-  echo "SELFHOST LSP CHECKS FAILED"
-fi
-exit $status
+finish

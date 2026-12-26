@@ -6701,7 +6701,44 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      return arg.is_a?(GenericInstanceType) ? ArgRestriction.restrict_generic(ts, scope, written, arg, owner, free, bound, self_type) : RestrictResult.no_match' \
     -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
   prove_mutation "a path is a restriction of a generic written with the other def's free variables" "$TOP_LEVEL_SRC" \
-    '        return false if writes_free?(second, second_vars)' '        nil' \
+    '        return false if writes_free?(second, second_vars) || writes_underscore?(second)
+        # What is written with the parameters of the generic type the def is in is a parent of that type alone.
+        if writes_free?(second, owner.generic_type_vars)
+          written = second.as(Generic).name
+          named = path_type(path, owner)
+          return false unless written.is_a?(Path) && !named.nil? && named.object_id == owner.object_id
+          module_type = path_type(written.as(Path), owner)
+          return false unless module_type.is_a?(GenericModuleType)
+          return includes_written?(owner, module_type.as(Type), second.as(Generic).type_vars.map { |argument| argument.to_s }, nil)
+        end
+        first_type = path_type(path, owner)
+        generic_name = second.as(Generic).name
+        return false if first_type.nil? || !generic_name.is_a?(Path)
+        base = path_type(generic_name.as(Path), owner)
+        # A generic written alone (`Sub` against `Base(Int32)`) is no restriction of an instance (GenericClassType#restriction_of?).
+        return false if base.nil? || first_type.is_a?(GenericClassType) || first_type.is_a?(GenericModuleType) || first_type.is_a?(GenericTraitType)
+        return false unless first_type.as(Type).subtype_of?(base.as(Type))
+        # `Ints`, which includes `Source(Int32)`, is no restriction of `Source(String)`.
+        return hosted_restriction_of?(path, second, owner, first_vars, second_vars, RestrictionResolver.new(owner.program))' \
+    '        return false if writes_underscore?(second)
+        # What is written with the parameters of the generic type the def is in is a parent of that type alone.
+        if writes_free?(second, owner.generic_type_vars)
+          written = second.as(Generic).name
+          named = path_type(path, owner)
+          return false unless written.is_a?(Path) && !named.nil? && named.object_id == owner.object_id
+          module_type = path_type(written.as(Path), owner)
+          return false unless module_type.is_a?(GenericModuleType)
+          return includes_written?(owner, module_type.as(Type), second.as(Generic).type_vars.map { |argument| argument.to_s }, nil)
+        end
+        first_type = path_type(path, owner)
+        generic_name = second.as(Generic).name
+        return false if first_type.nil? || !generic_name.is_a?(Path)
+        base = path_type(generic_name.as(Path), owner)
+        # A generic written alone (`Sub` against `Base(Int32)`) is no restriction of an instance (GenericClassType#restriction_of?).
+        return false if base.nil? || first_type.is_a?(GenericClassType) || first_type.is_a?(GenericModuleType) || first_type.is_a?(GenericTraitType)
+        return false unless first_type.as(Type).subtype_of?(base.as(Type))
+        # `Ints`, which includes `Source(Int32)`, is no restriction of `Source(String)`.
+        return true' \
     -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
   prove_mutation "an instance of another generic does not meet a generic restriction through its parents" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if base_type.full_name != inst.generic_type.full_name

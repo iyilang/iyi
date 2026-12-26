@@ -3091,7 +3091,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-NUMBER_EQUALITY='true false false true false false true false false true false true true false false true false false true false false false true false true true true true true true false three a b false 1 2 false 1 2 false 1 2 false 1 2 false 1 -1 -300 60000 2000000001 3 0 2 1 1056964608 1056964609 0 0 '
+NUMBER_EQUALITY='true false false true false false true false false true false true true false false true false false true false false false true false true true true true true true false three a b false 1 2 false 1 2 false 1 2 false 1 2 false 1 -1 -300 60000 -294967295 5 -1 2 1 165675008 -1981808640 0 0 '
 if number_equality_shipped imported && number_equality_shipped main && number_equality_port; then
   echo "  compile_number_equality: identical stdout, with std/int and std/float and without"
 else

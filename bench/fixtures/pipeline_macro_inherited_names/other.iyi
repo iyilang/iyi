@@ -1,0 +1,9 @@
+module pipeline_macro_inherited_names/other
+
+pub annotation Far
+end
+
+pub class FarClass
+end
+
+pub FAR = 9

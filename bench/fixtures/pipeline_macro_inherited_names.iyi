@@ -1,0 +1,57 @@
+module pipeline_macro_inherited_names
+
+# A method that reads `@type` in a macro is copied to each class that inherits it, for a call on the base. The names of
+# its body, its macros, its parameters and its defaults stay those of the module that wrote it (hosted Def#macro_owner).
+# The port read them in the inheriting class: every name below is one this file has of its own, so it answered with the
+# wrong one, and without them it refused the program.
+import pipeline_macro_inherited_names/kit::{Bag, Base, Mid}
+
+annotation Zone
+end
+
+annotation Far
+end
+
+class FarClass
+end
+
+class Hid
+  def self.tag : String
+    "own"
+  end
+end
+
+class Own
+end
+
+FAR = 1
+SEP = ";"
+alias Num = String
+
+@[Zone]
+@[Far]
+class Kid < Base
+  @[Zone]
+  @a : Int32 = 1
+end
+
+class Grand < Kid
+  @b : Int32 = 2
+end
+
+class Low < Mid
+end
+
+class Ints < Bag(Int32)
+end
+
+all = [Base.new, Kid.new, Grand.new, Mid.new, Low.new] of Base
+all.each do |one|
+  puts "#{one.by_annotation} #{one.by_imported} #{one.by_class} #{one.by_private} #{one.by_constant}"
+  puts one.in_body, one.in_body(2, last: "z"), one.answers.class.tag, one.fields, one.class.made
+end
+puts Kid.new.by_annotation, Kid.new.in_body, Grand.made
+puts Low.new.twice, Mid.new.twice
+
+bags = [Bag.new(1), Ints.new(2)] of Bag(Int32)
+bags.each { |bag| puts bag.show(3) }

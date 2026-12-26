@@ -16,6 +16,12 @@
 # than `crystal` because these are iyi programs and that is the binary a person
 # has. Exits non-zero if any sample fails to build either way, or prints
 # something different from its artifacts.
+#
+# ROUNDTRIP_PORT=1 says that $IYI is the compiler written in iyi, whose
+# artifacts hold no machine code but every body (bench/selfhost_artifact_exercise.sh
+# runs it so). Two cases answer otherwise there: a method the producer never
+# called is compiled from its body, and code an `inherited` hook leaves in a
+# type's body is refused by name.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -525,7 +531,20 @@ end
 
 puts "#{One.new.kind} #{Mine.new.kind} #{P.names}"
 IYI
-travel hooks 'Kit::Lib::One Main::Mine ["Kit::Lib::One", "Main::Mine"]'
+if [ "${ROUNDTRIP_PORT:-0}" = 1 ]; then
+  if (cd "$TRAVEL/hooks" && "$IYI" build --emit-iyimod mods -o emit main.iyi && ./emit) > "$TRAVEL/hooks/emit.txt" 2>&1 &&
+    [ "$(cat "$TRAVEL/hooks/emit.txt")" = 'Kit::Lib::One Main::Mine ["Kit::Lib::One", "Main::Mine"]' ] && rm -rf "$TRAVEL/hooks/kit" &&
+    ! (cd "$TRAVEL/hooks" && "$IYI" build --use-iyimod mods -o use main.iyi) > "$TRAVEL/hooks/use.log" 2>&1 &&
+    grep -q '"kit/lib" has code inside a type body that has to run' "$TRAVEL/hooks/use.log"; then
+    echo "travel: hooks answers from source, and its artifact is refused by name"
+  else
+    echo "travel: hooks was neither right from source nor refused by name from its artifact"
+    tail -5 "$TRAVEL/hooks/emit.txt" "$TRAVEL/hooks/use.log"
+    status=1
+  fi
+else
+  travel hooks 'Kit::Lib::One Main::Mine ["Kit::Lib::One", "Main::Mine"]'
+fi
 cat > "$TRAVEL/macro_def/kit/lib.iyi" <<'IYI'
 module kit/lib
 
@@ -646,7 +665,15 @@ if ! (cd "$TRAVEL/unreached" && "$IYI" build --emit-iyimod mods -o producer prod
 else
   rm -rf "$TRAVEL/unreached/kit"
   (cd "$TRAVEL/unreached" && "$IYI" build --use-iyimod mods -o use main.iyi) > "$TRAVEL/unreached/use.log" 2>&1
-  if grep -q "kit/lib's artifact declares .Kit::Lib.fb_public" "$TRAVEL/unreached/use.log" &&
+  if [ "${ROUNDTRIP_PORT:-0}" = 1 ]; then
+    if [ "$("$TRAVEL/unreached/use" 2>&1)" = 21 ]; then
+      echo "travel: a method the artifact's build never reached is compiled from its body"
+    else
+      echo "travel: a method the artifact's build never reached did not answer 21"
+      cat "$TRAVEL/unreached/use.log"
+      status=1
+    fi
+  elif grep -q "kit/lib's artifact declares .Kit::Lib.fb_public" "$TRAVEL/unreached/use.log" &&
     grep -q "never reached it" "$TRAVEL/unreached/use.log"; then
     echo "travel: a method the artifact's build never reached is refused naming the module"
   else

@@ -2401,7 +2401,7 @@ pub class MainVisitor < TypeNodeHost
   # (`T` is Int32 in Cell(T)'s def for `class Fixed < Cell(Int32)`). Nil when the receiver is that class's instance.
   def inherited_body_instance(owner : Type?) : GenericInstanceType?
     if cd = body_def
-      if defining = @program.def_owner(cd)
+      if defining = @program.written_owner(cd)
         return ArgRestriction.defining_instance(defining, owner)
       end
     end
@@ -2437,7 +2437,7 @@ pub class MainVisitor < TypeNodeHost
   def current_trait_instance(owner : Type?) : GenericTraitInstanceType?
     return nil if owner.nil?
     if cd = body_def
-      if defining = @program.def_owner(cd)
+      if defining = @program.written_owner(cd)
         if defining.is_a?(GenericTraitType)
           return trait_instance(owner.as(Type), defining, Set(String).new)
         end
@@ -2456,7 +2456,7 @@ pub class MainVisitor < TypeNodeHost
     return nil if owner.nil?
     cd = body_def
     return nil if cd.nil?
-    defining = @program.def_owner(cd.as(Def))
+    defining = @program.written_owner(cd.as(Def))
     return nil unless defining.is_a?(TraitType)
     return nil if defining.is_a?(GenericTraitType)
     answers = Hash(String, Type).new
@@ -2519,7 +2519,7 @@ pub class MainVisitor < TypeNodeHost
   def current_module_instance(owner : Type?) : GenericModuleInstanceType?
     return nil if owner.nil?
     if cd = body_def
-      if defining = @program.def_owner(cd)
+      if defining = @program.written_owner(cd)
         if defining.is_a?(GenericModuleType)
           extended = ArgRestriction.extended_instance(owner.as(Type), defining)
           return extended.as(GenericModuleInstanceType) if extended.is_a?(GenericModuleInstanceType)
@@ -5372,7 +5372,7 @@ pub class MainVisitor < TypeNodeHost
   def restrict_default_value(node : Assign, restriction : ASTNode, val_type : Type) : Type?
     definition = @current_def
     return val_type if definition.nil? || val_type.is_a?(NoReturnType)
-    defining = @program.def_owner(definition)
+    defining = @program.written_owner(definition)
     return val_type if defining.nil?
     bound = Hash(String, Type).new
     if free = @def_free_types[definition]?
@@ -6508,7 +6508,7 @@ pub class MainVisitor < TypeNodeHost
       return found
     end
     cd = body_def
-    defining = cd ? @program.def_owner(cd) : nil
+    defining = cd ? @program.written_owner(cd) : nil
     defining.is_a?(GenericTraitType) ? trait_instance(owner, defining, Set(String).new) : nil
   end
 
@@ -9204,7 +9204,7 @@ pub class MainVisitor < TypeNodeHost
                   if free_names = cd.free_vars
                     if FreeBindings.mentions?(out_node, free_names)
                       bound = @def_free_types[cd]? || Hash(String, Type).new
-                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.def_owner(cd), @scope)
+                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.written_owner(cd), @scope)
                         return refuse_yielding_call(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")
                       end
                       @def_free_types[cd] = bound
@@ -9851,7 +9851,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if indexer.is_a?(Def)
       definition = indexer.as(Def)
-      defining = @program.def_owner(definition) || @current_type
+      defining = @program.written_owner(definition) || @current_type
       return Matches.new([Match.new(definition, arg_types, owner, defining, true)], true)
     end
     named_types : Array(NamedArgumentType)? = nil
@@ -10086,7 +10086,7 @@ pub class MainVisitor < TypeNodeHost
         old_imports = @program.current_imports
         old_defs = @program.current_import_defs
         old_type = @current_type
-        defining = @program.def_owner(definition) || mod
+        defining = @program.written_owner(definition) || mod
         @current_type = defining
         enter_file_scope(definition)
         match_owner = owner
@@ -10177,7 +10177,7 @@ pub class MainVisitor < TypeNodeHost
     end
     signature = CallSignature.new(name, arg_types, named_types, !call_node.block.nil?)
     defs.each do |definition|
-      defining = @program.def_owner(definition)
+      defining = @program.written_owner(definition)
       next if defining.nil?
       old_imports = @program.current_imports
       old_defs = @program.current_import_defs
@@ -10409,7 +10409,7 @@ pub class MainVisitor < TypeNodeHost
       # variables that its bare name leaves to the call (`Box.new(1, wide)`).
       free_bound = Hash(String, Type).new
       variables = d.free_vars
-      if generic = CallMatch.inferable_generic(@program, rec_type, @program.def_owner(d), d)
+      if generic = CallMatch.inferable_generic(@program, rec_type, @program.written_owner(d), d)
         variables = FreeBindings.merged_free(variables, generic.type_vars)
       end
       i = 0
@@ -10421,13 +10421,13 @@ pub class MainVisitor < TypeNodeHost
             # What the restriction binds before it fails is what the expected type is told by.
             told = free_bound.dup
             told_before = free_bound.dup
-            if defining = @program.def_owner(d)
+            if defining = @program.written_owner(d)
               ArgRestriction.restrict_argument(ts, defining, r, arg_t, rec_type, free_names, told)
             end
-            met = FreeBindings.bind(r, arg_t, free_names, free_bound, type_node_system(@program), @program.def_owner(d), rec_type)
+            met = FreeBindings.bind(r, arg_t, free_names, free_bound, type_node_system(@program), @program.written_owner(d), rec_type)
             # A restriction the argument is no instance of binds nothing and says nothing: hosted asks what it leaves of the type.
             partly = false
-            if met && (!r.is_a?(Path) || !told_before.empty?) && (defining = @program.def_owner(d))
+            if met && (!r.is_a?(Path) || !told_before.empty?) && (defining = @program.written_owner(d))
               left = ArgRestriction.restrict_argument(ts, defining, r, arg_t, rec_type, free_names, r.is_a?(Path) ? told_before : free_bound.dup)
               if left.error.nil?
                 kept = left.type
@@ -10448,7 +10448,7 @@ pub class MainVisitor < TypeNodeHost
             next
           end
           if missing_name?(r, d)
-            left = CallMatch.restrict_by_parts(ts, (@program.def_owner(d) || @current_type).as(ModuleType), r, arg_t, rec_type, [] of String, free_bound, nil)
+            left = CallMatch.restrict_by_parts(ts, (@program.written_owner(d) || @current_type).as(ModuleType), r, arg_t, rec_type, [] of String, free_bound, nil)
             kept = left ? left.type : nil
             if kept.nil? || (arg_t.is_a?(UnionType) && kept.full_name != arg_t.full_name)
               e_def << di
@@ -10462,7 +10462,7 @@ pub class MainVisitor < TypeNodeHost
           end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
           # `self` in a generic module's def is told as the instance the receiver includes.
-          writer = @program.def_owner(d)
+          writer = @program.written_owner(d)
           if r.is_a?(Self) && (writer.is_a?(GenericModuleType) || writer.is_a?(GenericTraitType)) && (instance = ArgRestriction.ancestor_instance(rec_type, writer, Set(UInt64).new))
             exp_t = instance
           end
@@ -10609,7 +10609,7 @@ pub class MainVisitor < TypeNodeHost
   private def missing_name?(restriction : ASTNode, definition : Def) : Bool
     return false if restriction.is_a?(Path) || restriction.is_a?(Self)
     return true if writes_underscore?(restriction)
-    found = TypeLookup.new(type_node_system(@program).instances).lookup(@program.def_owner(definition) || @current_type, restriction)
+    found = TypeLookup.new(type_node_system(@program).instances).lookup(@program.written_owner(definition) || @current_type, restriction)
     found.is_a?(LookupError) && found.message.starts_with?("undefined constant ")
   end
 
@@ -10626,7 +10626,7 @@ pub class MainVisitor < TypeNodeHost
   # What a refusal names a restriction by that holds a free variable (hosted compute_expected_type): the type it is with the
   # variables bound so far, else the restriction as it is written (`Set(U)`).
   private def written_restriction(restriction : ASTNode, definition : Def, rec_type : Type, free_names : Array(String), bound : Hash(String, Type)) : Type
-    owner : Type = @program.def_owner(definition) || rec_type
+    owner : Type = @program.written_owner(definition) || rec_type
     if owner.is_a?(ModuleType) && !FreeBindings.unbound?(restriction, free_names, bound)
       found = ArgRestriction.lookup_free(type_node_system(@program), owner.as(ModuleType), restriction, rec_type, bound)
       return found.as(Type) unless found.is_a?(LookupError)
@@ -10639,7 +10639,7 @@ pub class MainVisitor < TypeNodeHost
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
-    scope = @program.def_owner(definition) || @current_type
+    scope = @program.written_owner(definition) || @current_type
     taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, Hash(String, Type).new)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
@@ -10654,7 +10654,7 @@ pub class MainVisitor < TypeNodeHost
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
-    scope = @program.def_owner(definition) || @current_type
+    scope = @program.written_owner(definition) || @current_type
     taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, Hash(String, Type).new)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
@@ -10669,7 +10669,7 @@ pub class MainVisitor < TypeNodeHost
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
-    scope = @program.def_owner(definition) || @current_type
+    scope = @program.written_owner(definition) || @current_type
     taken = ArgRestriction.restrict_named(type_node_system(@program), scope, node, arg_t, allowed, receiver, CallMatch::NO_NAMES, Hash(String, Type).new, nil)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
@@ -10686,7 +10686,7 @@ pub class MainVisitor < TypeNodeHost
     old_import_defs = @program.current_import_defs
     old_type = @current_type
     inherited : GenericInstanceType? = nil
-    if owner = @program.def_owner(definition)
+    if owner = @program.written_owner(definition)
       @current_type = owner
       inherited = ArgRestriction.defining_instance(owner, receiver)
     end
@@ -10698,7 +10698,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if result.nil?
       # In a trait's def an associated type is what the receiver's impl answers.
-      trait_def = (owner = @program.def_owner(definition)) ? owner.trait? : false
+      trait_def = (owner = @program.written_owner(definition)) ? owner.trait? : false
       result = trait_def ? lookup_def_return(node, receiver, definition) : lookup_under(node, receiver)
     end
     @current_type = old_type
@@ -11648,7 +11648,7 @@ pub class MainVisitor < TypeNodeHost
     old_current_type = @current_type
     body_receiver = rec_type
     lookup_owner : Type = rec_type
-    if owner = @program.def_owner(target_def)
+    if owner = @program.written_owner(target_def)
       if owner.iyi_unit
         body_receiver = owner
         lookup_owner = owner
@@ -12015,7 +12015,7 @@ pub class MainVisitor < TypeNodeHost
         # A class method that binds only some of the generic's type variables (`Pair.first(1)` for `def self.first(a : A)`
         # in `Pair(A, B)`) infers no instance, but hosted binds the variables its arguments name as the match's free
         # variables, and the body reads those.
-        if (defining = @program.def_owner(target_def)) && (generic = CallMatch.inferable_generic(@program, rec_type, defining, target_def))
+        if (defining = @program.written_owner(target_def)) && (generic = CallMatch.inferable_generic(@program, rec_type, defining, target_def))
           if partial = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program), generic.type_vars, nil, rec_type)
             unless partial.empty?
               bound = @def_free_types[target_def]? || Hash(String, Type).new
@@ -12033,7 +12033,7 @@ pub class MainVisitor < TypeNodeHost
     # instance names an instance, so only a path to a generic itself, directly or through aliases of paths, is one.
     if blk = block
       if (ba = target_def.block_arg) && (notation = ba.restriction.as?(ProcNotation))
-        if (inputs = notation.inputs) && (defining = @program.def_owner(target_def))
+        if (inputs = notation.inputs) && (defining = @program.written_owner(target_def))
           free_names = target_def.free_vars
           inputs.each do |input|
             if input.is_a?(Underscore)
@@ -12089,7 +12089,7 @@ pub class MainVisitor < TypeNodeHost
                   if output = notation.output
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
+                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
                         refuse(call_node || blk, "expected block to return #{block_output_name(output, bound)}, not #{captured_block_type.as(ProcInstanceType).return_type.to_s}")
                         return nil
                       end
@@ -12368,7 +12368,7 @@ pub class MainVisitor < TypeNodeHost
                     end
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
+                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
                         @def_free_types[target_def] = bound unless bound.empty?
                       elsif unbound_output
                         refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}")
@@ -12382,7 +12382,7 @@ pub class MainVisitor < TypeNodeHost
                         fits = if FreeBindings.unbound?(output, free_names, bound)
                                  unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)
                                else
-                                 writer = (@program.def_owner(target_def) || @current_type).as(ModuleType)
+                                 writer = (@program.written_owner(target_def) || @current_type).as(ModuleType)
                                  met = ArgRestriction.restrict_argument(type_node_system(@program), writer, output, bt, rec_type, free_names, bound.dup)
                                  !met.type.nil? || !met.error.nil?
                                end
@@ -12677,7 +12677,7 @@ pub class MainVisitor < TypeNodeHost
           free_names = target_def.free_vars
           if (free_names.nil? || !FreeBindings.mentions?(written, free_names)) && lookup_declared?(written, rec_type).nil?
             # Hosted reads the restriction of a parameter the call leaves to its default as well.
-            missing = TypeLookup.new(type_node_system(@program).instances).lookup(@program.def_owner(target_def) || @current_type, written)
+            missing = TypeLookup.new(type_node_system(@program).instances).lookup(@program.written_owner(target_def) || @current_type, written)
             if missing.is_a?(LookupError) && missing.as(LookupError).message.starts_with?("undefined constant ")
               refuse(call_node || site || param, missing.as(LookupError).message)
             end
@@ -13482,7 +13482,7 @@ pub class MainVisitor < TypeNodeHost
       # The def the block is in is called there, and has no type yet: the call waits for the next pass.
       return @speculation.blanks == blanks
     end
-    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
+    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
       refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.to_s}")
       return false
     end
@@ -14170,7 +14170,7 @@ pub class MainVisitor < TypeNodeHost
   def defaults_bind_splat(definition : Def, instantiated : Def, args : Array(ASTNode), node : Call, receiver : Type) : Nil
     return unless definition.splat_index || definition.double_splat
     # A class method called on the bare generic binds the class's own variables its arguments name (`Pair.first(1)`).
-    generic = CallMatch.inferable_generic(@program, receiver, @program.def_owner(definition), definition)
+    generic = CallMatch.inferable_generic(@program, receiver, @program.written_owner(definition), definition)
     class_vars = generic ? generic.type_vars : nil
     if definition.free_vars || class_vars
       # The types the match gave the arguments: a literal it cast has the free name's (`f(1, 2_i64)` for `*x : T`).
@@ -14200,7 +14200,7 @@ pub class MainVisitor < TypeNodeHost
 
   # *match* is what the call matched, when a literal was cast to what an argument before it bound a variable to.
   def infer_constructor_receiver(node : Call, owner : Type, definition : Def, match : Match? = nil) : Type?
-    defining = @program.def_owner(definition)
+    defining = @program.written_owner(definition)
     return nil if defining.nil?
     generic = CallMatch.inferable_generic(@program, owner, defining, definition)
     return nil if generic.nil?
@@ -14253,7 +14253,7 @@ pub class MainVisitor < TypeNodeHost
               end
               block_type = type_block_before_body(blk, inputs, @current_type)
               return nil if block_type.nil?
-              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program), @program.def_owner(definition), owner)
+              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program), @program.written_owner(definition), owner)
               set_type(blk, block_type.as(Type))
             end
           end
@@ -15278,7 +15278,7 @@ pub class MainVisitor < TypeNodeHost
     if node.expansion && node.obj.nil?
       current = @current_def
       raise "BUG: expansion call outside a def" if current.nil?
-      owner = @program.def_owner(current.as(Def))
+      owner = @program.written_owner(current.as(Def))
       raise "BUG: expansion call has no defining owner" if owner.nil?
       lookup_owner = body_lookup_owner(owner.as(ModuleType), rec_type)
       # A class method's is the metaclass of the instance `class B < A(Int32)` inherits it from.
@@ -15651,7 +15651,7 @@ pub class MainVisitor < TypeNodeHost
     end
     covered = Hash(String, Bool).new
     groups = [] of Array(Match)
-    copies = [] of {ModuleType, Def, ModuleType?}
+    copies = [] of {ModuleType, Def}
     copies_macro_defs = base_matches.matches.any? { |match| match.definition.macro_def }
     i = 0
     while i < subtypes.size
@@ -15693,10 +15693,7 @@ pub class MainVisitor < TypeNodeHost
       covered[subtype.full_name] = found.cover_all? unless found.empty?
       groups << found.matches unless found.empty?
     end
-    copies.each do |copy|
-      copy[0].add_def(copy[1])
-      @program.record_macro_owner(copy[1], copy[2])
-    end
+    copies.each { |copy| copy[0].add_def(copy[1]) }
     result = [] of Match
     i = groups.size
     while i > 0
@@ -15760,7 +15757,7 @@ pub class MainVisitor < TypeNodeHost
   # copy goes onto its generic type, where the instance's lookup finds it. During
   # that lookup `self` in a restriction of a base macro def names *base*, not the
   # subtype (hosted method_lookup.cr:534-541, 566).
-  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def, ModuleType?}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
+  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
     base_matches.matches.each do |match|
       @self_restrictions[match.definition.node_id] = base if match.definition.macro_def
     end
@@ -15772,10 +15769,11 @@ pub class MainVisitor < TypeNodeHost
     copied = [] of Match
     full.matches.each do |match|
       cloned = match.definition.clone
+      cloned.previous = match.definition.previous
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
-        @program.record_inherited_copy(cloned)
-        copies << {change_owner.as(ModuleType), cloned, @program.macro_owner(match.definition)}
+        @program.record_inherited_copy(cloned, match.definition)
+        copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
     end

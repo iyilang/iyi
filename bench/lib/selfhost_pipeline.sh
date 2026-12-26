@@ -3035,6 +3035,29 @@ else
   host_limited "selfhost_pipeline: pipeline_macro_annotation_pub's run check needs a host that runs the programs it builds"
 fi
 
+# The names of a method that reads `@type` in a macro are those of the module that wrote it, in the copy a class that
+# inherits it is given too (pipeline_macro_inherited_names; hosted Def#macro_owner, method_lookup.cr:545). The file with the
+# classes has a name of its own for each: read there, they answered with the wrong one.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_macro_inherited_names; then
+    echo "  pipeline_macro_inherited_names runs as hosted's: $(wc -l < "$WORK/pipeline_macro_inherited_names.runcheck.typed.out" | tr -d ' ') lines"
+  else
+    echo "  FAIL: pipeline_macro_inherited_names does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "an inherited method's names are read in the class that inherits it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      @written_owners[definition.node_id] = owner' '      nil' -- \
+    closure_run_refusal_check pipeline_macro_inherited_names || status=1
+  prove_mutation "a copy's typed clone forgets where the method is written" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '      @written_owners[clone.node_id] = written' '      nil' -- \
+    closure_run_refusal_check pipeline_macro_inherited_names || status=1
+  prove_mutation "the copy of a method has no previous definition" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'      cloned.previous = match.definition.previous\n' '' -- \
+    closure_run_refusal_check pipeline_macro_inherited_names || status=1
+else
+  host_limited "selfhost_pipeline: pipeline_macro_inherited_names's run check needs a host that runs the programs it builds"
+fi
+
 # `env` in a macro written in the compiling package (pipeline_macro_env; hosted macros/methods.cr:174-243): nil for a
 # variable nobody set. The compile's confinement (root file's package, the search path's library roots) is what lets
 # the engine answer it.
@@ -6611,7 +6634,7 @@ if [ "$decl_baseline" -eq 1 ]; then
     '    change_owner = subtype.as(GenericInstanceType).generic_type if subtype.is_a?(GenericInstanceType)' '    nil' \
     -- decl_mutation lower_macro_type_generic 236 || status=1
   prove_mutation "the macro-def copies are not added to their subtypes after the walk" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      copy[0].add_def(copy[1])' '    nil' \
+    '    copies.each { |copy| copy[0].add_def(copy[1]) }' '    nil' \
     -- decl_mutation lower_macro_type_generic 236 || status=1
   # A class joins its superclass's subclasses after its body; joined at the declaration, a subclass nested in the
   # body takes the later type id (Outer 3 and Outer::In 2 below Base, Foo above Foo::Bar: 140).

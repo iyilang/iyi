@@ -4757,7 +4757,7 @@ pub class MacroTypeLinks
       owner = type.program.def_owner(definition)
       return nil if owner.nil?
       next if owner.object_id == over.object_id
-      written_in = type.program.macro_owner(definition)
+      written_in = type.program.written_owner(definition)
       next if written_in && written_in.object_id == over.object_id
       implemented = over.macro_implements?(owner)
       return true if implemented == false
@@ -5786,9 +5786,11 @@ pub class SemanticProgram < NonGenericModuleType
   # later def, and the later def would read the earlier one's owner, `new` flag or primitive result type. So every
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
-  @macro_owners : Hash(UInt64, ModuleType)
   # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id.
   @inherited_copies : Set(UInt64) = Set(UInt64).new
+
+  # The types those copies are written in, by node id of the copy and of each clone typed of it (written_owner).
+  @written_owners : Hash(UInt64, ModuleType) = Hash(UInt64, ModuleType).new
   @generated_news : Set(UInt64)
   @typing_news : Set(UInt64)
   @generated_initializes : Set(UInt64)
@@ -6253,20 +6255,15 @@ pub class SemanticProgram < NonGenericModuleType
     @def_owners[definition.node_id]?
   end
 
+  # The type *definition* is written in, whose names it reads (hosted Def#macro_owner): its owner, but for a copy a subclass
+  # was given (record_inherited_copy), whose owner is the subclass.
+  def written_owner(definition : Def) : ModuleType?
+    @written_owners[definition.node_id]? || def_owner(definition)
+  end
+
   def record_def_owner(definition : Def, owner : ModuleType) : Nil
     keep_recorded(definition)
     @def_owners[definition.node_id] = owner
-    nil
-  end
-
-  # The type a def was written in, where a call copied it into a subclass because its body holds macro code (hosted
-  # Def#macro_owner); its owner otherwise.
-  def macro_owner(definition : Def) : ModuleType?
-    @macro_owners[definition.node_id]? || def_owner(definition)
-  end
-
-  def record_macro_owner(definition : Def, owner : ModuleType?) : Nil
-    @macro_owners[definition.node_id] = owner if owner
     nil
   end
 
@@ -6376,8 +6373,11 @@ pub class SemanticProgram < NonGenericModuleType
 
   # *definition* is a copy of the def its type inherits, made for a call whose def reads `@type` in a macro
   # (MainVisitor#copy_macro_def_arms).
-  def record_inherited_copy(definition : Def) : Nil
+  def record_inherited_copy(definition : Def, original : Def) : Nil
     @inherited_copies.add(definition.node_id)
+    if owner = written_owner(original)
+      @written_owners[definition.node_id] = owner
+    end
     nil
   end
 
@@ -6389,6 +6389,9 @@ pub class SemanticProgram < NonGenericModuleType
   def copy_def_owner(original : Def, clone : Def) : Nil
     if owner = def_owner(original)
       record_def_owner(clone, owner)
+    end
+    if written = @written_owners[original.node_id]?
+      @written_owners[clone.node_id] = written
     end
     if result = primitive_return_type(original)
       record_primitive_return_type(clone, result)
@@ -6812,7 +6815,6 @@ pub class SemanticProgram < NonGenericModuleType
     @externals = Hash(String, LibFun).new
     @replacing_funs = [] of LibFun
     @def_owners = Hash(UInt64, ModuleType).new
-    @macro_owners = Hash(UInt64, ModuleType).new
     @generated_news = Set(UInt64).new
     @typing_news = Set(UInt64).new
     @generated_initializes = Set(UInt64).new

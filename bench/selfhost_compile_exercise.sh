@@ -1436,7 +1436,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="abstract_answers declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts extended_program"
+TYPING_FIXTURES="abstract_answers closure_carried restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts extended_program"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -6807,7 +6807,7 @@ mutate_compiler_source "a type lookup skips the unit the file that wrote the pat
   -- check_port_fn inherited_new_shadow_port
 mutate_compiler_source "a type walk past a walled type ends at the program's imports" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  '    program.headerless_import_past_wall(name) || walled
+  '    program.headerless_import?(name) || walled
 ' \
   '    walled
 ' \
@@ -6953,9 +6953,8 @@ mutate_compiler_source "a class variable guessed from a literal of a recursive a
   '    found = @program.remove_alias(found)' -- check_port_fn classvar_alias_literal_port
 mutate_compiler_source "an old package spelling resolves in a path walk" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    t = moved_package_item(first_name, path) if t.nil?
-' \
-  '' \
+  ' || moved_package_item(first_name, path) if t.nil?' \
+  ' if t.nil?' \
   -- check_port_fn moved_package_port
 mutate_compiler_source "an old package spelling is warned about" \
   "$REPO/src/compiler/tools/compile_native.iyi" \
@@ -7087,8 +7086,8 @@ mutate_compiler_source "a new from an inherited initialize reads the initialize'
   -- check_port_fn inherited_new_scope_port
 mutate_compiler_source "a path reads no name the program's files imported that its own file declares" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  '      curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?' \
-  '      curr = nil if curr.nil?' \
+  '      curr = program.headerless_import?(path.names[0]) if curr.nil?' \
+  '      nil' \
   -- check_port_fn inherited_new_program_port
 # A free variable only union restrictions write, which the argument met by another alternative, is not looked up.
 mutate_compiler_source "a union restriction's free variable the argument did not bind is looked up" \
@@ -8418,8 +8417,8 @@ mutate_compiler_source "a def written again takes the place of the one written a
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a class is stricter than an instance of the class's own parameter" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  ' || writes_free?(second, owner.generic_type_vars) || writes_underscore?(second)' \
-  ' || writes_underscore?(second)' \
+  '        if writes_free?(second, owner.generic_type_vars)' \
+  '        if false' \
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a class method's Sub(T) is an instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -8438,6 +8437,71 @@ mutate_compiler_source "self is stricter than _" \
       first.as(Union).types.each do |member|
         return false unless restriction_of?' \
   -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a write a proc already holds the variable of carries on what is known of it so far" \
+  "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '    @read_log << {meta, meta.version}
+    meta.merged
+  end' \
+  '    meta.merged
+  end' \
+  -- check_port_fn typing_port closure_carried
+mutate_compiler_source "a named argument's free variable is bound by all of its type" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '(FreeBindings.mentions?(union_written.as(ASTNode), match_free) || named_arg.type.is_a?(UnionMetaclassType))' \
+  'named_arg.type.is_a?(UnionMetaclassType)' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "restrictions are read before a name the call leaves out is missed" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        return MatchAttempt.none if definition.args[k].default_value.nil?
+        k += 1' \
+  '        k += 1' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a cleanup narrows the variable from what it was where the cleanup stands" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '            elsif off = binding.narrowing_cleanup_off(whole)' \
+  '            elsif !decided && (off = binding.narrowing_cleanup_off(whole))' \
+  -- check_port_fn typing_port closure_carried
+mutate_compiler_source "what a def takes is read by the imports of the def's own file alone" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '      curr = program.headerless_import?(path.names[0]) if curr.nil?' \
+  '      nil' \
+  -- check_port_fn typing_port restriction_imports
+mutate_compiler_source "a class is no restriction of a module it includes with its own parameters" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if entry.base.object_id == included.object_id && arguments == written' \
+  '      nil' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a class is a restriction of a module it includes, whatever the arguments" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if entry.base.object_id == included.object_id && arguments == written' \
+  '      return true if entry.base.object_id == included.object_id' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a module a class's parent includes is not the class's" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    !parent.nil? && !node.nil? && includes_through?(' \
+  '    !parent.nil? && parent.object_id == mod.object_id && !node.nil? && includes_through?(' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a module's own includes are not looked at" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if includes_through?(entry.base, arguments, included, written)' \
+  '      nil' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a variable of one type narrowed in a cleanup is refused for the proc that holds it" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  ' && binding.variable.type.is_a?(UnionType)' \
+  '' \
+  -- check_port_fn typing_port closure_carried
+mutate_compiler_source "a cleanup closed before the variable is written again is refused" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '            if !decided || binding.bound_odd_read?(whole)' \
+  '            if !decided || binding.cleanup_reads.size > 0 || binding.bound_odd_read?(whole)' \
+  -- check_port_fn typing_port closure_carried
+mutate_compiler_source "a required file that imports has its uncalled defs typed" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }' \
+  '      user_files.add(normalize_path(mod_info.filename)) unless mod_info.user_imports.empty?
+      mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }' \
+  -- check_port_fn typing_port required_imports
 mutate_compiler_source "self in a def super reaches is the receiver" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    arms = lookup_call_arms(lookup_in, lookup_in, name, node.args, node, walk, false, false)' \

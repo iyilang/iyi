@@ -4326,7 +4326,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   fi
   prove_mutation "a union's metaclass against a metaclass written in a named argument is restricted as a plain metaclass" \
     "$REPO/src/compiler/semantic/match.iyi" \
-    '        if union_written && named_arg.type.is_a?(UnionMetaclassType)' '        if false && union_written && named_arg.type.is_a?(UnionMetaclassType)' -- \
+    '        if union_written && (FreeBindings.mentions?(union_written.as(ASTNode), match_free) || named_arg.type.is_a?(UnionMetaclassType))' '        if union_written && FreeBindings.mentions?(union_written.as(ASTNode), match_free)' -- \
     closure_run_refusal_check pipeline_typeof_union_named_restriction || status=1
 else
   host_limited "selfhost_pipeline: the run check of pipeline_typeof_union_named_restriction needs a host that runs the programs it builds"

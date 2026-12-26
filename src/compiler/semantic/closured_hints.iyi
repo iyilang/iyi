@@ -458,6 +458,8 @@ pub class ClosuredHints
     meta = meta(group.as(String), instance, param, program)
     meta.put(key, type, program)
     return nil unless @bound_assigns.has_key?(key)
+    # What the flow carries from here is the union: a later value widens it as it does a read's.
+    @read_log << {meta, meta.version}
     meta.merged
   end
 

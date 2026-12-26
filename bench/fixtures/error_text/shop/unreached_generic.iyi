@@ -1,0 +1,10 @@
+module shop/unreached_generic
+
+pub class Bench(T)
+  def initialize(@held : T)
+  end
+
+  def holds(x : T) : Bool
+    x.is_a?(Array(Tool))
+  end
+end

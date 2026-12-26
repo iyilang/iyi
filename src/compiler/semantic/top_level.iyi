@@ -1867,6 +1867,37 @@ pub class DeclarationOrder
     false
   end
 
+  # Whether the generic type *mod* includes the module *included* at the arguments *written*, itself or through a parent;
+  # *given* is what a type below it writes for *mod*'s parameters.
+  def self.includes_written?(mod : ModuleType, included : Type, written : Array(String), given : Hash(String, String)?) : Bool
+    mod.program.pending_generic_includes.each do |entry|
+      next unless entry.owner.object_id == mod.object_id
+      arguments = written_arguments(entry.node, given)
+      return true if entry.base.object_id == included.object_id && arguments == written
+      return true if includes_through?(entry.base, arguments, included, written)
+    end
+    return false unless mod.is_a?(ClassType)
+    parent = mod.as(ClassType).superclass
+    node = mod.as(ClassType).superclass_node
+    !parent.nil? && !node.nil? && includes_through?(parent, written_arguments(node, given), included, written)
+  end
+
+  private def self.includes_through?(parent : Type, arguments : Array(String), included : Type, written : Array(String)) : Bool
+    return false unless parent.is_a?(ModuleType)
+    names = parent.generic_type_vars
+    return false if names.nil? || names.size != arguments.size
+    given = Hash(String, String).new
+    names.each_with_index { |name, i| given[name] = arguments[i] }
+    includes_written?(parent, included, written, given)
+  end
+
+  private def self.written_arguments(node : Generic, given : Hash(String, String)?) : Array(String)
+    node.type_vars.map do |argument|
+      text = argument.to_s
+      given.nil? ? text : (given[text]? || text)
+    end
+  end
+
   # Whether a generic has `_` for an argument, at any depth: such a one names no type to look up.
   def self.writes_underscore?(node : ASTNode) : Bool
     return true if node.is_a?(Underscore)
@@ -2154,8 +2185,16 @@ pub class DeclarationOrder
         # Hosted Path#restriction_of?(Generic) (restrictions.cr 587-604) compares against `owner.lookup_type?(other)`,
         # which a generic written with the other def's free variables (`Named(T) forall T`) does not resolve: `Kid` is
         # then no restriction of it, and the defs keep their written order.
-        # So is one written with the parameters of the generic class the def is in: no other type descends from that.
-        return false if writes_free?(second, second_vars) || writes_free?(second, owner.generic_type_vars) || writes_underscore?(second)
+        return false if writes_free?(second, second_vars) || writes_underscore?(second)
+        # What is written with the parameters of the generic type the def is in is a parent of that type alone.
+        if writes_free?(second, owner.generic_type_vars)
+          written = second.as(Generic).name
+          named = path_type(path, owner)
+          return false unless written.is_a?(Path) && !named.nil? && named.object_id == owner.object_id
+          module_type = path_type(written.as(Path), owner)
+          return false unless module_type.is_a?(GenericModuleType)
+          return includes_written?(owner, module_type.as(Type), second.as(Generic).type_vars.map { |argument| argument.to_s }, nil)
+        end
         first_type = path_type(path, owner)
         generic_name = second.as(Generic).name
         return false if first_type.nil? || !generic_name.is_a?(Path)
@@ -7757,28 +7796,12 @@ pub class SemanticProgram < NonGenericModuleType
     imported_type_in(headerless_imports, name) || moved_package_item(name, written)
   end
 
-  # A name the files without a `module` header import, read from a scope of a file with one that does not import it:
-  # hosted's walk ends at the program, whose imports those are, and the wall (R-1) lets a path through to a type its own
-  # file declares. `ConnectionLost.new(c)` of `class ConnectionLost < Lost(Connection)` reads the `cause : DBError? = nil`
-  # of `Lost` in ConnectionLost's scope, and `DBError` is the program's name when the program's own file imports it.
-  def headerless_declared_first?(name : String, path : Path) : Type?
-    found = imported_type_in(headerless_imports, name)
-    return nil if found.nil?
-    written = path.location
-    return nil if written.nil?
-    if declared = found.locations
-      declared.each do |location|
-        return found if location.filename == written.filename
-      end
-    end
-    nil
-  end
-
-  # The walk past a walled type ends at the program, whose imports are the ones the files without a `module` header wrote
-  # (hosted: the program's `using_modules?`, read after the scopes between): `Base?` of an initialize in `lib/errors` read from
-  # `class Child < Lost(Conn)` of `lib/core`, which declares its own `Base` the writer's file does not reach, is the `Base` the
-  # program's file imported.
-  def headerless_import_past_wall(name : String) : Type?
+  # A lookup that found nothing, or a walled type, on its way out of a file with a `module` header ends at the program, whose
+  # imports are the names the files without one wrote (hosted: the program's `using_modules?`, read after the scopes between).
+  # `ConnectionLost.new(c)` of `class ConnectionLost < Lost(Connection)` reads the `cause : DBError? = nil` of `Lost` in
+  # ConnectionLost's scope, where `DBError` is the program's name; `f(q : Q)` of a module that does not import Q takes the
+  # program's Q. What is then read of a type its file does not reach meets the import wall (import_wall_error?).
+  def headerless_import?(name : String) : Type?
     imported_type_in(headerless_imports, name)
   end
 
@@ -8076,7 +8099,9 @@ pub class SemanticProgram < NonGenericModuleType
       own = false
       scope = scope.namespace
     end
-    t = moved_package_item(first_name, path) if t.nil?
+    # The walk ends at the program, whose imports are the names the files without a `module` header import: the import wall
+    # answers for one the path's own file does not reach.
+    t = headerless_import?(first_name) || moved_package_item(first_name, path) if t.nil?
     if t.nil?
       return nil
     end

@@ -7349,7 +7349,7 @@ mutate_compiler_source "a macro's global path meets the import wall" \
   -- check_port_fn global_path_port
 mutate_compiler_source "a macro reads an alias as no type" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        found = alias_of_generic_instance?(found.as(AliasType)) ? nil : remove_alias(found)' \
+  '        found = remove_alias(found)' \
   '        found = nil' \
   -- check_port_fn global_path_port
 mutate_compiler_source "a type position's global path reads no imported name" \
@@ -8993,6 +8993,11 @@ mutate_compiler_source "the class of a generic's instance is a subclass of the g
   "$REPO/src/compiler/types/types.iyi" \
   '    @parents[0].macro_ancestry' \
   '    @parents' \
+  -- check_port_fn typing_port macro_lookup
+mutate_compiler_source "the names of an alias are read where the macro stands" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          node.written = closed.close(value.node)' \
+  '          node.written = value.node' \
   -- check_port_fn typing_port macro_lookup
 mutate_compiler_source "a class with subclasses answers a macro as the class itself" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \

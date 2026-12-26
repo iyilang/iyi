@@ -179,6 +179,18 @@
   generic class that includes the module got another instance.** A method that
   takes the generic class, called before and after, ran the first call's code
   for both: with `Cell(Int32)` made first, a `Cell(Char)`'s `'c'` read 99.
+- **`self` in what a def with a default argument takes is the class that
+  wrote the def in the self-hosted compiler.** Of `m(x : self, y = 1)` and
+  `m(x : Base, y = 1)`, a subclass's call or a `super` that leaves `y` out
+  ran the second one, or was refused where there is no second one.
+- **The self-hosted compiler binds a free variable to the first type of a
+  module's includers by name, not to the first one made.** `f(x : C(T))` given
+  a value held as a module took another overload for some of its classes.
+- **The self-hosted compiler refuses what is wrong in a branch a test rules
+  out also where a later write widens a variable declared above it.** `if s =
+  scope.is_a?(Leaf)` and then `s.parent`, with `scope : Tree? = ..` assigned
+  below, was built. So was a def that answers another type than it declares,
+  when its only call stood in a proc in such a branch.
 - **The self-hosted compiler builds a `defer` that reads a variable a block
   has one of its own of.** `defer puts v` beside `each { |(a, v)| ... }` was
   refused.

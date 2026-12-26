@@ -443,6 +443,15 @@ prove_mutation "Nil has a new" "$SEMANTIC/new.iyi" \
   '"NamedTuple", "Nil", "Bool"' \
   '"NamedTuple", "Bool"' \
   -- told_only nil_new nil_new || status=1
+prove_mutation "a pass over a statement list drops what a branch nothing enters refused" "$SEMANTIC/main_visitor.iyi" \
+  '      if @speculation.depth == @loop_speculation + @settle_depth' \
+  '      if @speculation.depth == @loop_speculation' \
+  -- told_the_same dead_branch_settled || status=1
+prove_mutation "a def's answer is refused in the branch that called it" "$SEMANTIC/main_visitor.iyi" \
+  '        @dead_depth = 0
+        enter_frame(own_frame)' \
+  '        enter_frame(own_frame)' \
+  -- told_the_same dead_call_mismatch || status=1
 prove_mutation "a class that hides a library's of its name is not told" "$SEMANTIC/error_report.iyi" \
   '    return nil unless shadow.as(ModuleType).all_instance_vars.empty?' \
   '    return nil' \

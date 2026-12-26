@@ -1,0 +1,29 @@
+module chaos_first_steps
+
+# What `-Diyi_chaos` asks of a compiler, in one task and one loop of the program's own (bench/selfhost_chaos_exercise.sh).
+# The runtime's atomics are no chaos points: with one there, the first point calls itself until the stack ends. And the
+# program's top-level loop checks at its back-edge, since every task runs on that loop's thread.
+class Turns
+  @@taken : Atomic(Int64) = Atomic(Int64).new(0_i64)
+
+  def self.take : Nil
+    @@taken.add(1_i64)
+  end
+
+  def self.taken : Int64
+    @@taken.get
+  end
+end
+
+group do |g|
+  g.spawn(unit: :new) do
+    Turns.take
+    0
+  end
+  i = 0_i64
+  while i < 200_000_i64
+    i = i &+ 1_i64
+  end
+  0
+end
+puts "turns #{Turns.taken}"

@@ -37,6 +37,16 @@
 
 ### Fixed
 
+- **`iyi test --chaos` works with the self-hosted compiler.** A program
+  with a task, built by it with `-Diyi_chaos`, ended with "stack overflow" as
+  soon as a seed was set (seen on Linux and Windows). It now runs the seeds,
+  and takes the schedule the hosted compiler's program takes in a default
+  build.
+- **The self-hosted compiler no longer ignores a `-D` switch of the
+  compiler's own.** `-Dstrict_multi_assign` is read.
+  `-Dno_number_autocast`, `-Dpreview_overload_order` and, on Windows,
+  `-Dpreempt_check_accessor` go to `iyi-hosted`, or are refused by name
+  where it is not installed.
 - **A Windows program whose threads start together no longer ends "out of
   memory" with memory free.** Two threads that each asked for their first
   heap arena could take each other's address 64 times running, once in

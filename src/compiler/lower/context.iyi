@@ -482,6 +482,8 @@ pub class Lowerer
   property probe_untyped_refusals : Bool = false
   # Hosted `@iyi_preempt_on` (codegen.cr:3071-3075), asked once (preempt.iyi `preempt_on?`): -1 not yet, 0 off, 1 on.
   property preempt_on_state : Int32 = -1
+  # Hosted `@iyi_chaos` (codegen.cr:3089-3095), asked once (preempt.iyi `chaos?`): -1 not yet, 0 a plain build, 1 `-Diyi_chaos`.
+  property chaos_state : Int32 = -1
   # Hosted Program#iyi_preempt_flag (program.cr:742-746): the preemption word's global, named at the first back-edge
   # that checks (preempt.iyi `preempt_fun`); nil while none has.
   property preempt_flag : String? = nil
@@ -634,8 +636,10 @@ pub class Lowerer
     ctx = LowerContext.new(fn, fun_type, nil, LowerVars.new)
     ctx.top_level = true
     # Hosted define_main_function changes only the context's function, so an initialiser keeps the answers of the code
-    # it is made from (the program's own main starts with both off: codegen.cr:410, outside `-Diyi_chaos`).
+    # it is made from; under `-Diyi_chaos` it checks nowhere, since it may run inside the runtime (codegen.cr:2532-2535).
+    # The program's own main starts with both off, and turns its checks on under `-Diyi_chaos` (lower.iyi).
     ctx.inherit_preempt(@context)
+    ctx.iyi_preempt = false if @chaos_state == 1
     @context = ctx
     enter_marks(name)
     @alloca_block = nil

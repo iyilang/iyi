@@ -125,10 +125,11 @@ WITH_LIBS="IYI_LIBRARY_PATH=$LIBS_NATIVE"
 build_with() {
   local compiler="$1" name="$2" out="$3"
   local -a env_words=()
+  [ "$name" = dll ] || rm -f "$WORK/out/zork.dll" # the one a broken copy left
   shift 3
   while [ "$1" != -- ]; do env_words+=("$1"); shift; done
   shift
-  rm -f "$WORK/out/$out"*
+  [ -n "${KEEP:-}" ] || rm -rf "$WORK/out/$out"*
   RC=0
   env PATH="$WORK/tools:$PATH" ${env_words[@]+"${env_words[@]}"} "$compiler" build --no-color -o "$WORK_NATIVE/out/$out$EXE" "$@" "$FX/$name.iyi" >"$WORK/out/$out.log" 2>&1 || RC=$?
   tr -d '\r' <"$WORK/out/$out.log" >"$WORK/out/$out.txt"
@@ -138,7 +139,8 @@ build_with() {
 # directory, and the C runtime's own frames.
 run_of() { # run_of OUT
   local rc=0
-  (cd "$WORK" && "$WORK/out/$1$EXE") >"$WORK/out/$1.run" 2>&1 || rc=$?
+  # Windows looks for a program's DLLs beside it and on the path.
+  (cd "$WORK" && PATH="$LIBS:$PATH" "$WORK/out/$1$EXE") >"$WORK/out/$1.run" 2>&1 || rc=$?
   tr -d '\r' <"$WORK/out/$1.run" | sed -e 's/ \[0x[0-9a-f]*\]$/ [address]/' -e "s/^\([0-9]*  *\)$1 /\1program /" | grep -v '^[0-9]*  *\[0x' >"$WORK/out/$1.said"
   echo "status $rc" >>"$WORK/out/$1.said"
 }
@@ -154,6 +156,11 @@ same() {
     return 2
   fi
   run_of hosted
+  if [ "$(wc -l <"$WORK/out/hosted.said")" -lt 2 ]; then
+    cat "$WORK/out/hosted.said" >&2
+    echo "  INVALID: $label: the hosted compiler's program says nothing" >&2
+    return 2
+  fi
   build_with "$STAGE1" "$name" own "$@"
   if [ "$RC" -ne 0 ]; then
     echo "decisive: $label: not built: $(grep -m 1 . "$WORK/out/own.txt")"
@@ -191,6 +198,40 @@ case_order() { same "two static libraries in their order" order "$WITH_LIBS" --;
 case_flags() { same "a library in ldflags" flags "$WITH_LIBS" --; }
 case_system() { same "a system function the own linker does not know" system --; }
 case_lines() { same "the lines of a panic's frames" lines "$WITH_LIBS" --; }
+# Each compiler builds over what the other one left under the same name, and the program that comes out is its own, with
+# its lines: a refusal of the self-hosted compiler sends the user to `iyi-hosted build`.
+case_over() {
+  local name who compiler
+  for name in over lines; do
+    for who in hosted own; do
+      compiler="$IYI"
+      [ "$who" = hosted ] || compiler="$STAGE1"
+      build_with "$compiler" "$name" "$who" "$WITH_LIBS" --
+      run_of "$who"
+      if [ "$RC" -ne 0 ] || ! grep -q "$name.iyi:[0-9]" "$WORK/out/$who.said"; then
+        cat "$WORK/out/$who.txt" "$WORK/out/$who.said"
+        echo "decisive: $name: the $who build has no lines"
+        return 1
+      fi
+    done
+    rm -rf "$WORK/out/both"*
+    for who in own hosted own; do
+      compiler="$IYI"
+      [ "$who" = hosted ] || compiler="$STAGE1"
+      KEEP=1 build_with "$compiler" "$name" both "$WITH_LIBS" --
+      if [ "$RC" -ne 0 ]; then
+        echo "decisive: $name: $who over the other compiler's files: not built: $(grep -m 1 . "$WORK/out/both.txt")"
+        return 1
+      fi
+      run_of both
+      if ! cmp -s "$WORK/out/$who.said" "$WORK/out/both.said"; then
+        echo "decisive: $name: $who over the other compiler's files says something else than alone"
+        diff "$WORK/out/$who.said" "$WORK/out/both.said"
+        return 1
+      fi
+    done
+  done
+}
 case_package() { same "a library as a package" package "$([ "$HOST_OS" = windows ] && echo "$WITH_LIBS" || echo A=)" --; }
 case_framework() {
   [ "$HOST_OS" = darwin ] || return 0
@@ -291,7 +332,7 @@ case_no_library() {
   return 1
 }
 
-CASES="named release data order flags system lines package framework thread_local library_package link_flags dll run_and_test artifact missing no_linker command package_name other_system cross_command no_library"
+CASES="named release data order flags system lines over package framework thread_local library_package link_flags dll run_and_test artifact missing no_linker command package_name other_system cross_command no_library"
 
 # cases [NAME...]: runs them; 2 when one is invalid, else 1 when one is decisive.
 cases() {
@@ -345,6 +386,10 @@ if [ "$HOST_OS" = windows ]; then
     '    return if there.same_file?(info) || (there.size' '    return if true || (there.size' -- mutant dll
   prove "the C runtime's import libraries, which the prelude names, need Microsoft's linker" "$LINK/msvc_link.iyi" \
     '  return true if lower == "msvcrt.lib" || lower == "ucrt.lib" || lower == "vcruntime.lib" # msvc-crt-library' '  nil' -- mutant no_library
+  prove "the database's file names have no hash table" "$REPO/src/compiler/native/obj/pdb.iyi" \
+    '    buckets[at] = offsets[n]' '    nil' -- mutant over
+  prove "the database's stream names have no room for another" "$REPO/src/compiler/native/obj/pdb.iyi" \
+    '  w.put_le(0_i64, 4)        # the next free name number' '  nil' -- mutant over
   prove "the object says nothing of lines" "$LINK/msvc_link.iyi" \
     '    add_codeview(obj) if ask.debug' '    nil' -- mutant lines
 else
@@ -367,8 +412,8 @@ fi
 if [ "$HOST_OS" = darwin ]; then
   prove "the lines are not written beside the program" "$LINK/libc_link.iyi" \
     '      companions[".dwarf"] = lines' '      nil' -- mutant lines
-  prove "the own linker is trusted with every framework" "$LOWER" \
-    '      own = framework_allowed(framework)' '      own = true' -- mutant framework
+  prove "a framework is left off the link line" "$LOWER" \
+    '      ask.add(["-framework", framework], own, "the framework #{framework}") # framework-linked' '      nil' -- mutant framework
 fi
 
 if [ "$status" -eq 0 ]; then

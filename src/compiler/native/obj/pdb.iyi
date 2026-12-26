@@ -7,6 +7,10 @@ module compiler/native/obj/pdb
 # module's stream, which holds a procedure record for each function (`S_GPROC32`) and each function's lines
 # (`DEBUG_S_LINES`) beside the file checksums they name (`DEBUG_S_FILECHKSMS`).
 #
+# Microsoft's linker opens the database it finds under the name it is to write, and refuses the link when the two hash
+# tables of names are not the ones it would make (LNK1207), so they are: a program this compiler built can be built
+# again under the same name by the compiler that links with link.exe.
+#
 # Only calls have lines, as in the DWARF tables (obj/dwarf.iyi): a line entry at the first byte of each call that has a
 # place, which lasts until the next. The reader asks for a return address less one, and that is inside a call.
 
@@ -46,6 +50,24 @@ pub def pdb_cstring(w : SectionWriter, text : String) : Nil
   w.put_le(0_i64, 1)
 end
 
+# The hash of a name in both tables: the format's first string hash.
+def pdb_hash(text : String) : Int64
+  hash = 0_i64
+  i = 0
+  while i < text.bytesize # whole words, then a half, then a byte
+    width = text.bytesize - i >= 4 ? 4 : (text.bytesize - i >= 2 ? 2 : 1)
+    k = 0
+    while k < width
+      hash = hash ^ (text.byte_at(i + k).to_i64 << (8 * k))
+      k = k + 1
+    end
+    i = i + width
+  end
+  hash = hash | 0x20202020_i64
+  hash = hash ^ (hash >> 11)
+  hash ^ (hash >> 16)
+end
+
 # Stream 1: version, signature, age, the GUID, and the named streams: `/names` is stream 5.
 def pdb_info_stream(guid : Array(UInt8), age : Int64) : Array(UInt8)
   w = SectionWriter.new
@@ -57,12 +79,13 @@ def pdb_info_stream(guid : Array(UInt8), age : Int64) : Array(UInt8)
   w.put_le(names.bytesize.to_i64 + 1_i64, 4) # the string buffer's byte size
   pdb_cstring(w, names)
   w.put_le(1_i64, 4) # entries present
-  w.put_le(1_i64, 4) # capacity
+  w.put_le(4_i64, 4) # capacity
   w.put_le(1_i64, 4) # present bit vector: one word
-  w.put_le(1_i64, 4)
+  w.put_le(1_i64 << ((pdb_hash(names) & 0xffff_i64) % 4_i64).to_i32, 4)
   w.put_le(0_i64, 4)        # deleted bit vector: no words
   w.put_le(0_i64, 4)        # the key, an offset into the string buffer
   w.put_le(5_i64, 4)        # the value, the stream
+  w.put_le(0_i64, 4)        # the next free name number
   w.put_le(20140508_i64, 4) # the features: VC140
   w.bytes
 end
@@ -101,7 +124,18 @@ def pdb_names_stream(files : Array(String), offsets : Array(Int64)) : Array(UInt
   w.put_le(1_i64, 4)
   w.put_le(strings.offset, 4)
   strings.bytes.each { |b| w.put_le(b.to_i64, 1) }
-  w.put_le(0_i64, 4) # the hash table: no entries
+  # The hash table: each name's offset in the first free bucket from its hash on.
+  buckets = Array(Int64).new(files.size * 2 + 4, 0_i64)
+  files.each_with_index do |name, n|
+    at = (pdb_hash(name) % buckets.size.to_i64).to_i32
+    while buckets[at] != 0_i64
+      at = (at + 1) % buckets.size
+    end
+    buckets[at] = offsets[n]
+  end
+  w.put_le(buckets.size.to_i64, 4)
+  buckets.each { |offset| w.put_le(offset, 4) }
+  w.put_le(files.size.to_i64, 4)
   w.bytes
 end
 

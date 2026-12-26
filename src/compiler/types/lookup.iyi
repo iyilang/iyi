@@ -209,7 +209,9 @@ pub class TypeLookup
       curr = program.lookup_global_first(path.names[0], path)
     else
       curr = find_first(root, path.names[0], path.location)
-      curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?
+      if curr.nil?
+        curr = program.matching ? program.headerless_import_past_wall(path.names[0]) : program.headerless_declared_first?(path.names[0], path)
+      end
     end
     i = 1
     while i < path.names.size

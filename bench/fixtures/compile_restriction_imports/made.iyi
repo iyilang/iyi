@@ -1,0 +1,9 @@
+module made
+
+pub class Badge
+end
+
+pub class Box(T)
+  def initialize(@held : T)
+  end
+end

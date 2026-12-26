@@ -205,6 +205,9 @@
   scope.is_a?(Leaf)` and then `s.parent`, with `scope : Tree? = ..` assigned
   below, was built. So was a def that answers another type than it declares,
   when its only call stood in a proc in such a branch.
+- **The self-hosted compiler takes a def whose parameter names a type only the
+  program's own file imports, as the hosted one does.** It said
+  "undefined constant".
 - **An argument given by name binds a free variable in the self-hosted
   compiler as one in its place does.** `kind(x: a)` with `a` one of two
   classes took the def for the rest instead of `x : T.class`.

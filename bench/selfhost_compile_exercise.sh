@@ -1436,7 +1436,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="abstract_answers declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts extended_program"
+TYPING_FIXTURES="abstract_answers restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts extended_program"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -8417,6 +8417,16 @@ mutate_compiler_source "restrictions are read before a name the call leaves out 
         k += 1' \
   '        k += 1' \
   -- check_port_fn typing_port defs_alike
+mutate_compiler_source "what a def takes is read by the imports of the def's own file alone" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  'program.matching ? program.headerless_import_past_wall(path.names[0]) : program.headerless_declared_first?(path.names[0], path)' \
+  'program.headerless_declared_first?(path.names[0], path)' \
+  -- check_port_fn typing_port restriction_imports
+mutate_compiler_source "what a parameter with a default takes is read by the imports of the def's own file alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @program.matching = true' \
+  '    @program.matching = false' \
+  -- check_port_fn typing_port restriction_imports
 mutate_compiler_source "a required file that imports has its uncalled defs typed" \
   "$REPO/src/compiler/compiler.iyi" \
   '      mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }' \

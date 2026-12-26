@@ -1,0 +1,9 @@
+# What a def takes may be written with a name this file alone imports: a call's arguments are matched with it as it is found
+# from the program. What the def's own file does with the name past that needs an import of its own.
+import takes::{either, first, none, one, Taker, within}
+import made::{Badge, Box}
+
+puts one(Badge.new), either(1), either(Badge.new), within([Badge.new]), none, none(Badge.new)
+puts first(Box.new(2)), first(Badge.new)
+taker = Taker.new(Badge.new)
+puts taker.take(Badge.new), taker.take(1), Taker.make(Badge.new).count

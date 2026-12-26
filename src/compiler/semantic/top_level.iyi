@@ -5641,6 +5641,10 @@ pub class SemanticProgram < NonGenericModuleType
   getter headerless_imports : Hash(String, Type) = Hash(String, Type).new
   # The defs those files import by name.
   getter headerless_import_defs : Hash(String, Array(Def)) = Hash(String, Array(Def)).new
+  # A call's arguments are being matched with a def's restrictions (CallMatch.attempt), where a name the program's file
+  # imported is found from any file: only what is read once a def is chosen meets the import wall (hosted Path restrictions
+  # are looked up without `iyi_check_import_reach`).
+  property matching : Bool = false
   # While a lookup for the not-reopening check stands in the program, the table imported_type? reads in place of the
   # current file's (nil otherwise).
   property reopen_imports : Hash(String, Type)? = nil

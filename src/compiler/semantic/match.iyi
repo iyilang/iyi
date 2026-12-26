@@ -304,6 +304,13 @@ pub class CallMatch
   # A lookup that already checked the block can reuse that result for this attempt. A *self_type* is what `self` in a
   # restriction names instead of the receiver (hosted MatchContext#self_restriction_type, method_lookup.cr:149).
   def self.attempt(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil) : MatchAttempt
+    ts.program.matching = true
+    made = CallMatch.attempt_orders(ts, signature, definition, owner, defining, block_checked, self_type)
+    ts.program.matching = false
+    made
+  end
+
+  def self.attempt_orders(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool, self_type : Type?) : MatchAttempt
     first = CallMatch.attempt_in_order(ts, signature, definition, owner, defining, block_checked, self_type)
     nodes = signature.autocast_nodes
     return first if nodes.nil? || !first.match.nil? || !first.error.nil?

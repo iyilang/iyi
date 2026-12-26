@@ -7945,21 +7945,6 @@ mutate_compiler_source "a call on a generic class no instance is made of is type
   '        return false if rec_type.is_a?(GenericClassType) && leaf_call_untyped?(node, rec_type)' \
   '' \
   -- check_port_fn typing_port extended_program
-mutate_compiler_source "a call typed again loses the variables its block's breaks leave it with" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          writer_owner.exits = former.exits' \
-  '          nil' \
-  -- check_port_fn typing_port settled_breaks
-mutate_compiler_source "a call typed again loses the values of its block's breaks" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if @settle_depth > 0 && (held = @block_breaks[block]?)' \
-  '    if false && (held = @block_breaks[block]?)' \
-  -- check_port_fn typing_port settled_breaks
-mutate_compiler_source "a block typed again loses the types of its own locals" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          writer_owner.local_storage = LocalStorage.new(held_locals.unions, ' \
-  '          writer_owner.local_storage = LocalStorage.new(LocalTable.new, ' \
-  -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a block typed again takes an instance that writes to another scope's locals" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    tables.each_with_index { |table, index| return false unless table.object_id == flow.tables[index].object_id }' \

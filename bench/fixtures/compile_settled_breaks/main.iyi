@@ -338,3 +338,23 @@ run_later do
     puts last.nil?, last.is_a?(CopperWire), depth.inspect
   end
 end
+
+# The `break` gives the caller's own parameter, read as what it is when the call is typed first, and the closure over the
+# other one has the statements typed again. What the first typing kept of the block holds this up in two places.
+def handed(n : Int32, &) : Int32
+  once(n) { |q| yield q }
+end
+
+def left_for_a_closure(k : Int32, held : Held) : Int32
+  once((held; 3)) do |g|
+    handed(3) { |n| break k.as(Held) if k; k }
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    7
+  end
+end
+
+puts left_for_a_closure(1, "a")

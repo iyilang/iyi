@@ -232,7 +232,7 @@ class Outer
 
   def go
     group do |g|
-      g.spawn { @inner.n } # hosted: stays; gap: macro method 'TypeNode#methods' is not ported; site: self_field_macro
+      g.spawn { @inner.n } # hosted: stays; site: self_field_macro
       nil
     end
   end
@@ -1374,7 +1374,7 @@ group do |g|
   g.spawn { default_value.n }     # hosted: stays; site: default_value
   g.spawn { default_value_for.n } # hosted: stays; site: default_value_for
   g.spawn { arg_whole.n }         # hosted: stays; site: arg_whole
-  g.spawn { def_name.x }          # hosted: stays; gap: macro method 'TypeNode#methods' is not ported; site: def_name
+  g.spawn { def_name.x }          # hosted: stays; site: def_name
   g.spawn { quoted_id.n }         # hosted: stays; site: quoted_id
   g.spawn { noted.n }             # hosted: stays; site: annotation_read
   g.spawn { noted_for.n }         # hosted: stays

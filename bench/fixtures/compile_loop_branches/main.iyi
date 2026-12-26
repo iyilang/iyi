@@ -132,3 +132,18 @@ def narrowed(value : Int32 | String | Nil) : Int32
 end
 
 puts narrowed(5), narrowed("no"), narrowed(nil)
+
+# A block writes a variable the loop's condition leaves no value, and the loop reads it after the block.
+def never_entered(k : Int32)
+  held = nil
+  while k > 5 && held.is_a?(UInt8)
+    given_twice(1) do |n|
+      held = [n]
+      n
+    end
+    return [held]
+  end
+  held
+end
+
+puts never_entered(1).nil?, never_entered(9).nil?

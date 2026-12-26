@@ -1820,7 +1820,8 @@ pub class Path < ASTNode
   property global : Bool
   property iyi_synthetic : Bool = false
   # The written type a macro's `resolve` asks for in place of the name, which the lookup of the names a macro reads answers
-  # (SemanticProgram#macro_path_lookup). Set only on the path made for the question.
+  # (SemanticProgram#macro_path_lookup). Set only on the path made for the question, and to the path itself where an alias
+  # stands in its own value.
   property written_type : ASTNode? = nil
 
   def initialize(@names : Array(String) = [] of String, @global : Bool = false)

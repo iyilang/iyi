@@ -4,6 +4,7 @@ private class Kept
     class In
     end
   end
+
   nested
 end
 

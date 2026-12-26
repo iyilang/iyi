@@ -514,6 +514,10 @@ prove_mutation "a def's answer is refused in the branch that called it" "$SEMANT
         enter_frame(own_frame)' \
   '        enter_frame(own_frame)' \
   -- told_the_same dead_call_mismatch || status=1
+prove_mutation "a name the program's file imports is no name in a file that does not reach it" "$SEMANTIC/top_level.iyi" \
+  '    t = headerless_import?(first_name) || moved_package_item(first_name, path) if t.nil?' \
+  '    t = moved_package_item(first_name, path) if t.nil?' \
+  -- told_the_same unreached_name || status=1
 prove_mutation "a class that hides a library's of its name is not told" "$SEMANTIC/error_report.iyi" \
   '    return nil unless shadow.as(ModuleType).all_instance_vars.empty?' \
   '    return nil' \

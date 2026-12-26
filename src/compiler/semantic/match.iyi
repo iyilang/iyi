@@ -595,6 +595,15 @@ pub class CallMatch
     if splat && definition.args[splat.as(Int32)].name.empty? && given > prefix
       return MatchAttempt.none
     end
+    # Hosted method_lookup.cr:267-273: a parameter after the splat that a call without named arguments leaves unfilled is
+    # met before any restriction is, whatever is wrong in those.
+    if splat && ((given_names = signature.named_args).nil? || given_names.empty?)
+      k = prefix + 1
+      while k < count
+        return MatchAttempt.none if definition.args[k].default_value.nil?
+        k += 1
+      end
+    end
     # Hosted method_lookup.cr:293-299: a restricted splat (other than a
     # `*Splat` restriction) takes at least one argument, so zero splatted
     # arguments do not match.
@@ -688,7 +697,7 @@ pub class CallMatch
       written = arg.restriction
       if written && (FreeBindings.mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType))
         if CallMatch.two_free_names_in_union?(written.as(ASTNode), match_free, opened)
-          return MatchAttempt.hard("can't specify more than one free var in union restriction")
+          return MatchAttempt.hard(ErrorSites.looked_up(written.as(ASTNode), "can't specify more than one free var in union restriction"))
         end
         match_free.each { |name| opened << name if !opened.includes?(name) && FreeBindings.mentions?(written.as(ASTNode), [name]) }
         if refusal = CallMatch.union_metaclass_refusal(written, arg_type, true)
@@ -783,7 +792,7 @@ pub class CallMatch
         element = signature.arg_types[i]
         if element_restriction
           if CallMatch.two_free_names_in_union?(splat_restriction.as(ASTNode), match_free, opened)
-            return MatchAttempt.hard("can't specify more than one free var in union restriction")
+            return MatchAttempt.hard(ErrorSites.looked_up(splat_restriction.as(ASTNode), "can't specify more than one free var in union restriction"))
           end
           if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)
             # `*x : T`: the first element binds T, which restricts the others.
@@ -898,20 +907,24 @@ pub class CallMatch
         return MatchAttempt.none if splat && index == splat.as(Int32)
         return MatchAttempt.none if mandatory[index]
         mandatory[index] = true
-        # Hosted restricts a named argument as a positional one (method_lookup.cr:372): a union's metaclass is restricted
-        # by the written restriction's own rule.
+        # Hosted restricts a named argument as a positional one (method_lookup.cr:372): by the written restriction's own
+        # rule, where that writes a free variable or the argument is a union's metaclass.
         union_written = definition.args[index].restriction
-        if union_written && named_arg.type.is_a?(UnionMetaclassType)
+        if union_written && (FreeBindings.mentions?(union_written.as(ASTNode), match_free) || named_arg.type.is_a?(UnionMetaclassType))
           answer = ArgRestriction.restrict_argument(ts, defining, union_written.as(ASTNode), named_arg.type, owner, match_free, bound, self_type)
           if answer.error
             return MatchAttempt.refused(answer.error.to_s) if answer.error.to_s.starts_with?("a union's metaclass ")
             return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, union_written.as(ASTNode), named_arg.type)
           end
-          return MatchAttempt.none if answer.type.nil?
-          exact = false unless CallMatch.covers?(named_arg.type, answer.type.as(Type))
-          named_matched << NamedArgumentType.new(named_arg.name, answer.type.as(Type))
-          named_i += 1
-          next
+          if answered = answer.type
+            exact = false unless CallMatch.covers?(named_arg.type, answered)
+            narrowed = true if answered != named_arg.type
+            named_matched << NamedArgumentType.new(named_arg.name, answered)
+            named_i += 1
+            next
+          end
+          # A literal may still be cast to it.
+          return MatchAttempt.none if named_arg.type.is_a?(UnionMetaclassType)
         end
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
         if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, definition.args[index].restriction, named_arg.type, owner, match_free, bound, self_type))

@@ -822,7 +822,8 @@ def virtual_arm_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call, concret
       return level if dispatch_owned_by?(targets, level)
       converts = !low.analysed.unconverted_calls.includes?(node.object_id)
       found = low.analysed.lookup_call_arms(lookup_in, owner, node.name, node.args, node, ArmWalk::Modules, false, false, converts)
-      return level unless found.matches.empty?
+      # A copy of the inherited def, made for another call, is what the call runs above this level.
+      return level unless found.matches.all? { |match| low.analysed.program.inherited_copy?(match.definition) }
     end
     if level.is_a?(ClassType)
       current = level.as(ClassType).superclass

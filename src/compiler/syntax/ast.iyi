@@ -1,5 +1,7 @@
 module compiler/syntax/ast
 
+import compiler/foundation/errors::{raise}
+import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/location::{Location, LocMark}
 import compiler/foundation/enums
 import compiler/foundation/working_dir::{HostNames}
@@ -115,7 +117,7 @@ pub class StringBuilder
   end
 
   def to_s : String
-    @parts.join("")
+    String.build(@size) { |text| @parts.each { |part| text << part } }
   end
 
   def empty? : Bool
@@ -129,27 +131,47 @@ end
 # let the collector free a node nothing else referred to (a discarded clone), and the next node allocated at that
 # address then found the dead node's entry: a type or a target that belonged to another node, and at a point that
 # depended on when the collector ran, so two runs of one compiler on one program could differ.
+#
+# Every pass asks several maps about every node, and most answers are that the node is not there: the node keeps a bit
+# for each map it was put in (maps past the 64th share one), and one without the map's bit is not looked for.
 pub class NodeMap(V)
-  @store : Hash(UInt64, V)
-  @nodes : Hash(UInt64, ASTNode)
+  # The entries in the order they were put in; one taken out leaves nil until the map grows.
+  @nodes : Array(ASTNode?)
+  @values : Array(V)
+  # An open-addressed table of positions in the entries, at most half full, its size a power of two; -1 is a free place.
+  @index : Array(Int32)
+  @size : Int32 = 0
+  @bit : UInt64
 
   def initialize
-    @store = Hash(UInt64, V).new
-    @nodes = Hash(UInt64, ASTNode).new
+    @nodes = [] of ASTNode?
+    @values = [] of V
+    @index = [] of Int32
+    @bit = ASTNode.next_map_bit
   end
 
   def []=(node : ASTNode, value : V) : V
-    @nodes[node.node_id] = node
-    @store[node.node_id] = value
+    at = entry_of(node)
+    if at >= 0
+      @values[at] = value
+      return value
+    end
+    grow if (@nodes.size + 1) * 2 > @index.size
+    place(node, @nodes.size)
+    @nodes << node
+    @values << value
+    @size = @size + 1
+    node.maps = node.maps | @bit
     value
   end
 
   def []?(node : ASTNode) : V?
-    @store[node.node_id]?
+    at = entry_of(node)
+    at < 0 ? nil : @values[at]
   end
 
   def [](node : ASTNode) : V
-    if val = @store[node.node_id]?
+    if val = self[node]?
       val
     else
       raise "Key not found in NodeMap"
@@ -157,29 +179,84 @@ pub class NodeMap(V)
   end
 
   def has_key?(node : ASTNode) : Bool
-    @store.has_key?(node.node_id)
+    entry_of(node) >= 0
   end
 
   def delete(node : ASTNode) : V?
-    @nodes.delete(node.node_id)
-    @store.delete(node.node_id)
+    at = entry_of(node)
+    return nil if at < 0
+    @nodes[at] = nil
+    @size = @size - 1
+    @values[at]
   end
 
   def values : Array(V)
-    @store.values
+    kept = Array(V).new(@size)
+    @nodes.each_with_index { |node, at| kept << @values[at] unless node.nil? }
+    kept
   end
 
   def size : Int32
-    @store.size
+    @size
   end
 
   def empty? : Bool
-    @store.empty?
+    @size == 0
   end
 
   def clear : Nil
-    @store = Hash(UInt64, V).new
-    @nodes = Hash(UInt64, ASTNode).new
+    @nodes = [] of ASTNode?
+    @values = [] of V
+    @index = [] of Int32
+    @size = 0
+  end
+
+  # The position of *node*'s entry, or -1.
+  private def entry_of(node : ASTNode) : Int32
+    return -1 if (node.maps & @bit) == 0_u64 || @index.empty?
+    mask = @index.size - 1
+    slot = first_slot(node, mask)
+    while (at = @index[slot]) >= 0
+      found = @nodes[at]
+      return at if found && found.object_id == node.object_id
+      slot = (slot + 1) & mask
+    end
+    -1
+  end
+
+  private def first_slot(node : ASTNode, mask : Int32) : Int32
+    # The heap hands nodes out side by side: the multiplier spreads the address over the high half.
+    ((node.object_id.unsafe_shr(4_u64) &* 0x9E3779B97F4A7C15_u64).unsafe_shr(33_u64) & mask.to_u64).to_i32
+  end
+
+  private def place(node : ASTNode, at : Int32) : Nil
+    mask = @index.size - 1
+    slot = first_slot(node, mask)
+    while @index[slot] >= 0
+      slot = (slot + 1) & mask
+    end
+    @index[slot] = at
+  end
+
+  # Room for one entry more and as many again, with the entries taken out left behind.
+  private def grow : Nil
+    if @size < @nodes.size
+      nodes = Array(ASTNode?).new(@size + 1)
+      values = Array(V).new(@size + 1)
+      @nodes.each_with_index do |node, at|
+        next if node.nil?
+        nodes << node
+        values << @values[at]
+      end
+      @nodes = nodes
+      @values = values
+    end
+    room = 8
+    while room < (@size + 1) * 4
+      room = room * 2
+    end
+    @index = Array(Int32).new(room, -1)
+    @nodes.each_with_index { |node, at| place(node, at) if node }
   end
 end
 
@@ -188,6 +265,16 @@ pub abstract class ASTNode
   property end_location : Location?
   property doc : String?
   property visibility : Visibility?
+  # A bit for each NodeMap the node was put in.
+  property maps : UInt64 = 0_u64
+
+  @@maps_made : Int32 = 0
+
+  def self.next_map_bit : UInt64
+    bit = 1_u64 << (@@maps_made & 63)
+    @@maps_made = @@maps_made &+ 1
+    bit
+  end
 
   def at(@location : Location?) : self
     self
@@ -326,7 +413,42 @@ def print_dropping_proc_parens(node : ASTNode, sb : StringBuilder) : Nil
       v.to_s(sb)
     end
   else
+    print_as_expression(node, sb)
+  end
+end
+
+# Hosted accept_as_expression: a node printed where the parser reads one expression (an argument, an element, a condition,
+# an assigned value). A `!` leaves an assignment, an `if` and a read where one call was written: several statements, and a
+# lone `return`, `break` or `next`, stand in parentheses, and `begin` holds the ones with a multiple assignment among them.
+def print_as_expression(node : ASTNode, sb : StringBuilder) : Nil
+  unless (node.is_a?(Expressions) && node.as(Expressions).keyword == Expressions::Keyword::None) || node.is_a?(MultiAssign) || node.is_a?(Return) || node.is_a?(Break) || node.is_a?(Next)
     node.to_s(sb)
+    return
+  end
+  statements = [] of ASTNode
+  collect_statements(node, statements)
+  if statements.empty?
+    sb << "()"
+  elsif statements.any? { |statement| statement.is_a?(MultiAssign) }
+    held = Expressions.new(statements)
+    held.keyword = Expressions::Keyword::Begin
+    held.to_s(sb)
+  else
+    first = statements[0]
+    if statements.size > 1 || first.is_a?(Return) || first.is_a?(Break) || first.is_a?(Next)
+      print_in_parenthesis(true, Expressions.new(statements), sb)
+    else
+      first.to_s(sb)
+    end
+  end
+end
+
+# Hosted statements_of: the statements of a sequence without a keyword, nested ones flattened and empty ones left out.
+def collect_statements(node : ASTNode, into : Array(ASTNode)) : Nil
+  if node.is_a?(Expressions) && node.as(Expressions).keyword == Expressions::Keyword::None
+    node.as(Expressions).expressions.each { |exp| collect_statements(exp, into) unless exp.nop? }
+  else
+    into << node
   end
 end
 
@@ -343,6 +465,10 @@ pub abstract class BinaryOp < ASTNode
   property right : ASTNode
 
   def initialize(@left : ASTNode, @right : ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @right.end_location
   end
 
   def accept_children(visitor) : Nil
@@ -371,6 +497,10 @@ pub abstract class UnaryExpression < ASTNode
   property exp : ASTNode
 
   def initialize(@exp : ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @exp.end_location
   end
 
   def accept_children(visitor) : Nil
@@ -948,7 +1078,7 @@ pub class ArrayLiteral < ASTNode
     i = 0
     while i < @elements.size
       sb << ", " if i > 0
-      @elements[i].to_s(sb)
+      print_as_expression(@elements[i], sb)
       i = i + 1
     end
     sb << "]"
@@ -1039,9 +1169,9 @@ pub class HashLiteral < ASTNode
     i = 0
     while i < @entries.size
       sb << ", " if i > 0
-      @entries[i].key.to_s(sb)
+      print_as_expression(@entries[i].key, sb)
       sb << " => "
-      @entries[i].value.to_s(sb)
+      print_as_expression(@entries[i].value, sb)
       i = i + 1
     end
     sb << "}"
@@ -1116,8 +1246,8 @@ pub class NamedTupleLiteral < ASTNode
     i = 0
     while i < @entries.size
       sb << ", " if i > 0
-      sb << @entries[i].key << ": "
-      @entries[i].value.to_s(sb)
+      sb << quote_for_named_argument(@entries[i].key) << ": "
+      print_as_expression(@entries[i].value, sb)
       i = i + 1
     end
     sb << "}"
@@ -1318,7 +1448,7 @@ pub class TupleLiteral < ASTNode
     i = 0
     while i < @elements.size
       sb << ", " if i > 0
-      @elements[i].to_s(sb)
+      print_as_expression(@elements[i], sb)
       i = i + 1
     end
     sb << " " if space
@@ -1604,6 +1734,9 @@ pub class Path < ASTNode
   property names : Array(String)
   property global : Bool
   property iyi_synthetic : Bool = false
+  # The written type a macro's `resolve` asks for in place of the name, which the lookup of the names a macro reads answers
+  # (SemanticProgram#macro_path_lookup). Set only on the path made for the question.
+  property written_type : ASTNode? = nil
 
   def initialize(@names : Array(String) = [] of String, @global : Bool = false)
   end
@@ -1835,7 +1968,7 @@ pub class Return < ControlExpression
     sb << "return"
     if e = @exp
       sb << " "
-      e.to_s(sb)
+      print_as_expression(e, sb)
     end
   end
 end
@@ -1858,7 +1991,7 @@ pub class Break < ControlExpression
     sb << "break"
     if e = @exp
       sb << " "
-      e.to_s(sb)
+      print_as_expression(e, sb)
     end
   end
 end
@@ -1881,7 +2014,7 @@ pub class Next < ControlExpression
     sb << "next"
     if e = @exp
       sb << " "
-      e.to_s(sb)
+      print_as_expression(e, sb)
     end
   end
 end
@@ -1937,7 +2070,7 @@ pub class Yield < ASTNode
       i = 0
       while i < @exps.size
         sb << ", " if i > 0
-        @exps[i].to_s(sb)
+        print_as_expression(@exps[i], sb)
         i = i + 1
       end
       sb << ")"
@@ -1946,7 +2079,7 @@ pub class Yield < ASTNode
       i = 0
       while i < @exps.size
         sb << ", " if i > 0
-        @exps[i].to_s(sb)
+        print_as_expression(@exps[i], sb)
         i = i + 1
       end
     end
@@ -2161,18 +2294,18 @@ pub class If < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     if @ternary
-      @cond.to_s(sb)
+      print_as_expression(@cond, sb)
       sb << " ? "
-      @then.to_s(sb)
+      print_as_expression(@then, sb)
       sb << " : "
-      @else.to_s(sb)
+      print_as_expression(@else, sb)
     else
       # Hosted visit(If): the branches one level deeper, an `else` holding only an `if` written as `elsif`.
       node = self
       else_node = @else
       while true
         sb << "if "
-        node.cond.to_s(sb)
+        print_as_expression(node.cond, sb)
         sb.newline
         print_with_indent(node.then, sb)
         sb.append_indent
@@ -2233,7 +2366,7 @@ pub class Unless < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << "unless "
-    @cond.to_s(sb)
+    print_as_expression(@cond, sb)
     sb.newline
     print_with_indent(@then, sb)
     unless @else.is_a?(Nop)
@@ -2285,7 +2418,7 @@ pub class While < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << "while "
-    @cond.to_s(sb)
+    print_as_expression(@cond, sb)
     sb.newline
     print_with_indent(@body, sb)
     sb.append_indent
@@ -2331,7 +2464,7 @@ pub class Until < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << "until "
-    @cond.to_s(sb)
+    print_as_expression(@cond, sb)
     sb.newline
     print_with_indent(@body, sb)
     sb.append_indent
@@ -2377,17 +2510,18 @@ pub class When < ASTNode
     h
   end
 
+  # Hosted visit(When): `in` when the case is exhaustive.
   def to_s_text(sb : StringBuilder) : Nil
-    sb << "when "
+    sb.append_indent
+    sb << (@exhaustive ? "in " : "when ")
     i = 0
     while i < @conds.size
       sb << ", " if i > 0
-      @conds[i].to_s(sb)
+      print_as_expression(@conds[i], sb)
       i = i + 1
     end
-    sb << "
-  "
-    @body.to_s(sb)
+    sb.newline
+    print_with_indent(@body, sb)
   end
 end
 
@@ -2440,22 +2574,17 @@ pub class Case < ASTNode
     sb << "case"
     if c = @cond
       sb << " "
-      c.to_s(sb)
+      print_as_expression(c, sb)
     end
-    sb << "
-"
-    @whens.each do |w|
-      w.to_s(sb)
-      sb << "
-"
-    end
+    sb.newline
+    @whens.each { |w| w.to_s(sb) }
     if e = @else
-      sb << "else
-  "
-      e.to_s(sb)
-      sb << "
-"
+      sb.append_indent
+      sb << "else"
+      sb.newline
+      print_with_indent(e, sb)
     end
+    sb.append_indent
     sb << "end"
   end
 end
@@ -2496,20 +2625,22 @@ pub class Select < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    sb << "select
-"
+    sb << "select"
+    sb.newline
     @whens.each do |w|
-      w.to_s(sb)
-      sb << "
-"
+      sb.append_indent
+      sb << "when "
+      w.conds[0].to_s(sb)
+      sb.newline
+      print_with_indent(w.body, sb)
     end
     if e = @else
-      sb << "else
-  "
-      e.to_s(sb)
-      sb << "
-"
+      sb.append_indent
+      sb << "else"
+      sb.newline
+      print_with_indent(e, sb)
     end
+    sb.append_indent
     sb << "end"
   end
 end
@@ -2685,6 +2816,10 @@ pub class Assign < ASTNode
   def initialize(@target : ASTNode, @value : ASTNode)
   end
 
+  def end_location : Location?
+    @end_location || @value.end_location
+  end
+
   def clone_without_location : self
     copy = Assign.new(@target.clone, @value.clone)
     if written = @restriction
@@ -2720,7 +2855,7 @@ pub class Assign < ASTNode
   def to_s_text(sb : StringBuilder) : Nil
     @target.to_s(sb)
     sb << " = "
-    @value.to_s(sb)
+    print_as_expression(@value, sb)
   end
 end
 
@@ -2731,6 +2866,10 @@ pub class OpAssign < ASTNode
   property name_location : Location? = nil
 
   def initialize(@target : ASTNode, @op : String, @value : ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @value.end_location
   end
 
   def clone_without_location : self
@@ -2767,7 +2906,7 @@ pub class OpAssign < ASTNode
   def to_s_text(sb : StringBuilder) : Nil
     @target.to_s(sb)
     sb << " " << @op << "= "
-    @value.to_s(sb)
+    print_as_expression(@value, sb)
   end
 end
 
@@ -2776,6 +2915,10 @@ pub class MultiAssign < ASTNode
   property values : Array(ASTNode)
 
   def initialize(@targets : Array(ASTNode) = [] of ASTNode, @values : Array(ASTNode) = [] of ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @values.last.end_location
   end
 
   def clone_without_location : self
@@ -2817,7 +2960,7 @@ pub class MultiAssign < ASTNode
     j = 0
     while j < @values.size
       sb << ", " if j > 0
-      @values[j].to_s(sb)
+      print_as_expression(@values[j], sb)
       j = j + 1
     end
   end
@@ -2833,9 +2976,7 @@ pub class And < BinaryOp
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    print_expression_operand(@left, sb)
-    sb << " && "
-    print_expression_operand(@right, sb)
+    print_binary(@left, "&&", @right, sb)
   end
 end
 
@@ -2849,9 +2990,7 @@ pub class Or < BinaryOp
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    print_expression_operand(@left, sb)
-    sb << " || "
-    print_expression_operand(@right, sb)
+    print_binary(@left, "||", @right, sb)
   end
 end
 
@@ -3021,7 +3160,7 @@ pub class Splat < UnaryExpression
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << "*"
-    @exp.to_s(sb)
+    print_as_expression(@exp, sb)
   end
 end
 
@@ -3036,7 +3175,7 @@ pub class DoubleSplat < UnaryExpression
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << "**"
-    @exp.to_s(sb)
+    print_as_expression(@exp, sb)
   end
 end
 
@@ -3050,6 +3189,10 @@ pub class Cast < ASTNode
   property upcast : Bool = false
 
   def initialize(@obj : ASTNode, @to : ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @to.end_location
   end
 
   def clone_without_location : self
@@ -3098,6 +3241,10 @@ pub class NilableCast < ASTNode
   property upcast : Bool = false
 
   def initialize(@obj : ASTNode, @to : ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @to.end_location
   end
 
   def clone_without_location : self
@@ -3184,9 +3331,13 @@ pub class IsA < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     @obj.to_s(sb)
-    sb << ".is_a?("
-    @const.to_s(sb)
-    sb << ")"
+    if @nil_check
+      sb << ".nil?"
+    else
+      sb << ".is_a?("
+      @const.to_s(sb)
+      sb << ")"
+    end
   end
 end
 
@@ -3226,7 +3377,9 @@ pub class RespondsTo < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     @obj.to_s(sb)
-    sb << ".responds_to?(" << @name.inspect << ")"
+    sb << ".responds_to?("
+    SymbolLiteral.new(@name).to_s(sb)
+    sb << ")"
   end
 end
 
@@ -3281,6 +3434,10 @@ pub class NamedArgument < ASTNode
   def initialize(@name : String, @value : ASTNode)
   end
 
+  def end_location : Location?
+    @end_location || @value.end_location
+  end
+
   def clone_without_location : self
     NamedArgument.new(@name, @value.clone)
   end
@@ -3310,7 +3467,7 @@ pub class NamedArgument < ASTNode
 
   def to_s_text(sb : StringBuilder) : Nil
     sb << @name << ": "
-    @value.to_s(sb)
+    print_as_expression(@value, sb)
   end
 end
 
@@ -3338,6 +3495,34 @@ pub class Block < ASTNode
                        nil
                      end
     Block.new(cloned_args, @body.clone, @splat_index, cloned_unpacks)
+  end
+
+  # The names written in the parentheses of its parameters (`|(a, (b, *c)), i|`: a, b and c).
+  def unpacked_names : Array(String)
+    names = [] of String
+    if unpacks = @unpacks
+      unpacks.each { |_, targets| collect_unpacked(targets, names) }
+    end
+    names
+  end
+
+  private def collect_unpacked(target : ASTNode, names : Array(String)) : Nil
+    case target
+    when Var
+      names << target.name
+    when Splat
+      collect_unpacked(target.exp, names)
+    when Expressions
+      target.expressions.each { |inner| collect_unpacked(inner, names) }
+    end
+  end
+
+  # Whether *name* is the block's own: a parameter of it, or a name its parameters take a tuple apart into. The body
+  # assigns the second (Normalizer#transform), and no variable around the block is written (hosted main_visitor.cr
+  # 1307-1312, handle_unpacked_block_argument).
+  def declares?(name : String) : Bool
+    return true if @args.any? { |arg| arg.name == name }
+    @unpacks.nil? ? false : unpacked_names.includes?(name)
   end
 
   def accept_children(visitor) : Nil
@@ -3433,8 +3618,8 @@ end
 
 # Hosted in_parenthesis(need_parens, node): a parenthesized sequence the parser kept prints its statements one
 # after another, and an `Expressions` of one statement prints that statement.
-def print_in_parenthesis(need : Bool, node : ASTNode, sb : StringBuilder) : Nil
-  sb << "(" if need
+def print_in_parenthesis(need : Bool, node : ASTNode, sb : StringBuilder, written : Bool = true) : Nil
+  sb << "(" if need && written
   if node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
     node.as(Expressions).expressions[0].to_s(sb)
   elsif need && node.is_a?(Expressions) && node.as(Expressions).keyword == Expressions::Keyword::None
@@ -3451,7 +3636,42 @@ def print_in_parenthesis(need : Bool, node : ASTNode, sb : StringBuilder) : Nil
   else
     node.to_s(sb)
   end
-  sb << ")" if need
+  sb << ")" if need && written
+end
+
+# Hosted to_s_binary: an operand in parentheses that was written over several lines keeps them, and a right operand on a
+# later line stays on one.
+def print_binary(left : ASTNode, op : String, right : ASTNode, sb : StringBuilder) : Nil
+  print_lines_in_parenthesis(left, sb)
+  sb << " " << op
+  right_at = right.location
+  left_end = left.end_location
+  if right_at && left_end && right_at.line_number > left_end.line_number
+    sb.newline
+    sb.append_indent
+  else
+    sb << " "
+  end
+  print_lines_in_parenthesis(right, sb)
+end
+
+def print_lines_in_parenthesis(node : ASTNode, sb : StringBuilder) : Nil
+  at = node.location
+  last = node.end_location
+  unless need_parens?(node) && at && last && last.line_number > at.line_number
+    print_expression_operand(node, sb)
+    return
+  end
+  sb << "("
+  sb.newline
+  sb.indent = sb.indent + 1
+  sb.append_indent
+  # The statements of a sequence stand here as print_in_parenthesis writes them.
+  print_in_parenthesis(true, node, sb, false)
+  sb.newline
+  sb.indent = sb.indent - 1
+  sb.append_indent
+  sb << ")"
 end
 
 def print_expression_operand(node : ASTNode, sb : StringBuilder) : Nil
@@ -3644,7 +3864,7 @@ pub class Call < ASTNode
           sbc.write_call_ignoring_obj(sb)
         end
         sb << "] = "
-        @args[@args.size - 1].to_s(sb)
+        print_as_expression(@args[@args.size - 1], sb)
       elsif ["+", "-", "~", "&+", "&-"].includes?(@name) && @args.size == 0 && no_extras
         sb << @name
         print_in_parenthesis(need, o, sb)
@@ -3692,7 +3912,7 @@ pub class Call < ASTNode
       i = 0
       while i < @args.size
         sb << ", " if i > 0
-        @args[i].to_s(sb)
+        print_as_expression(@args[i], sb)
         i = i + 1
       end
     else
@@ -3748,6 +3968,8 @@ pub class Arg < ASTNode
   # same from outside and compares differently from inside, which is exactly
   # what `==` below did: ivar on one side, getter on the other.
   property external_name : String
+  # The annotations written on the parameter, which only the formatter reads.
+  property parsed_annotations : Array(Annotation)? = nil
 
   def initialize(@name : String, @default_value : ASTNode? = nil, @restriction : ASTNode? = nil, external_name : String? = nil)
     @external_name = external_name || @name
@@ -3999,6 +4221,21 @@ pub class ProcPointer < ASTNode
   end
 end
 
+# The names of the defs that read their block parameter (Def#uses_block_arg), so a block passed to them becomes a proc. A
+# call is resolved only as it is typed: before that, one of these names is what tells that its block may be captured.
+pub class CapturingDefs
+  @@names = Set(String).new
+
+  def self.add(name : String) : Nil
+    @@names.add(name)
+    nil
+  end
+
+  def self.includes?(name : String) : Bool
+    @@names.includes?(name)
+  end
+end
+
 pub class Def < ASTNode
   property name : String
   property args : Array(Arg)
@@ -4018,6 +4255,14 @@ pub class Def < ASTNode
   property calls_previous_def : Bool = false
   property uses_block_arg : Bool = false
   property macro_yields : Bool = false
+  # The body CallMatch.yields? walked last and what it found there. A clone does not carry them.
+  property yields_walked : ASTNode? = nil
+  property yields_found : Bool = false
+  # The body holds a `yield`, written or in macro text (hosted block_arity on a def without a block parameter).
+  property yields : Bool = false
+  # The bounds of `forall T : Greet` and of `where Elem : Cmp`, as written.
+  property free_var_bounds : Hash(String, ASTNode)? = nil
+  property where_bounds : Hash(String, ASTNode)? = nil
   property no_inline : Bool = false
   property always_inline : Bool = false
   # `@[Share]` on a def that keeps a block (hosted `iyi_share_block?`): the block it keeps may run on other threads.
@@ -4039,6 +4284,10 @@ pub class Def < ASTNode
   # is the derive's code as well, and `run` is not available to it. A clone keeps it.
   property from_derive : Bool = false
   # The def this one replaced, and the def that replaced this one.
+  # The bounds a `forall` gives this def's own type parameters, and those a `where` gives an associated type of the trait
+  # it is written in (SPEC.md II.6, II.7). A clone keeps them: no pass rewrites a bound.
+  property free_var_bounds : Hash(String, ASTNode)? = nil
+  property where_bounds : Hash(String, ASTNode)? = nil
   # Hosted `Def#previous` is a DefWithMetadata; the port keeps the def itself.
   property previous : Def? = nil
   property next : Def? = nil
@@ -4082,6 +4331,8 @@ pub class Def < ASTNode
   def iyi_defer? : Bool
     @iyi_defer
   end
+
+  property name_location : Location? = nil
 
   def initialize(
     @name : String = "",
@@ -4128,6 +4379,9 @@ pub class Def < ASTNode
     d.calls_previous_def = @calls_previous_def
     d.uses_block_arg = @uses_block_arg
     d.macro_yields = @macro_yields
+    d.yields = @yields
+    d.free_var_bounds = @free_var_bounds
+    d.where_bounds = @where_bounds
     d.no_inline = @no_inline
     d.always_inline = @always_inline
     d.share_annotated = @share_annotated
@@ -4142,6 +4396,9 @@ pub class Def < ASTNode
     d.iyi_defer = @iyi_defer
     d.unsafe_contract = @unsafe_contract
     d.annotations = @annotations
+    d.free_var_bounds = @free_var_bounds
+    d.where_bounds = @where_bounds
+    d.name_location = @name_location
     d
   end
 
@@ -4238,6 +4495,7 @@ pub class ClassDef < ASTNode
   property abstract : Bool
   property struct : Bool
   property splat_index : Int32?
+  property name_location : Location? = nil
 
   def initialize(
     @name : Path = Path.new(""),
@@ -4252,7 +4510,7 @@ pub class ClassDef < ASTNode
   end
 
   def clone_without_location : self
-    ClassDef.new(
+    copy = ClassDef.new(
       @name.clone.as(Path),
       @body.clone,
       clone_node(@superclass),
@@ -4261,6 +4519,8 @@ pub class ClassDef < ASTNode
       @struct,
       @splat_index
     )
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -4331,6 +4591,7 @@ pub class ModuleDef < ASTNode
   # file. It is not in the source: the formatter writes no keyword and looks
   # for no `end`.
   property iyi_unit : Bool = false
+  property name_location : Location? = nil
 
   def initialize(
     @name : Path = Path.new(""),
@@ -4349,6 +4610,7 @@ pub class ModuleDef < ASTNode
       @splat_index
     )
     copy.iyi_unit = @iyi_unit
+    copy.name_location = @name_location
     copy
   end
 
@@ -4406,6 +4668,7 @@ pub class TraitDef < ASTNode
   property type_vars : Array(String)?
   property assoc_types : Array(String)?
   property supertraits : Array(ASTNode)?
+  property name_location : Location? = nil
 
   def initialize(
     @name : Path = Path.new(""),
@@ -4419,13 +4682,15 @@ pub class TraitDef < ASTNode
 
   def clone_without_location : self
     cloned_supertraits = clone_opt_nodes(@supertraits)
-    TraitDef.new(
+    copy = TraitDef.new(
       @name.clone.as(Path),
       @body.clone,
       clone_opt_strings(@type_vars),
       clone_opt_strings(@assoc_types),
       cloned_supertraits
     )
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -4481,6 +4746,7 @@ pub class ImplDef < ASTNode
   property assoc_types : Array(AssocTypeDecl)?
   # Hosted ast.cr:2508: the bound written after a `forall` name, `forall T : Show`.
   property type_var_bounds : Hash(String, ASTNode)? = nil
+  property name_location : Location? = nil
 
   def initialize(
     @trait : Path = Path.new(""),
@@ -4514,6 +4780,7 @@ pub class ImplDef < ASTNode
       bounds.each { |name, bound| cloned_bounds[name] = bound.clone }
       copy.type_var_bounds = cloned_bounds
     end
+    copy.name_location = @name_location
     copy
   end
 
@@ -4574,12 +4841,18 @@ end
 pub class AssocTypeDecl < ASTNode
   property name : String
   property value : ASTNode?
+  property name_location : Location? = nil
+  # Whether it is written directly in a trait's or an impl's body, the only place it means something.
+  property in_type_body : Bool = false
 
   def initialize(@name : String, @value : ASTNode? = nil)
   end
 
   def clone_without_location : self
-    AssocTypeDecl.new(@name, clone_node(@value))
+    copy = AssocTypeDecl.new(@name, clone_node(@value))
+    copy.name_location = @name_location
+    copy.in_type_body = @in_type_body
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -4866,6 +5139,10 @@ pub class Include < ASTNode
   def initialize(@name : ASTNode)
   end
 
+  def end_location : Location?
+    @end_location || @name.end_location
+  end
+
   def clone_without_location : self
     Include.new(@name.clone)
   end
@@ -4904,6 +5181,10 @@ pub class Extend < ASTNode
   def initialize(@name : ASTNode)
   end
 
+  def end_location : Location?
+    @end_location || @name.end_location
+  end
+
   def clone_without_location : self
     Extend.new(@name.clone)
   end
@@ -4939,13 +5220,16 @@ end
 pub class LibDef < ASTNode
   property name : Path
   property body : ASTNode
+  property name_location : Location? = nil
 
   def initialize(@name : Path = Path.new(""), body : ASTNode? = nil)
     @body = body || Nop.new
   end
 
   def clone_without_location : self
-    LibDef.new(@name.clone.as(Path), @body.clone)
+    copy = LibDef.new(@name.clone.as(Path), @body.clone)
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -5077,12 +5361,15 @@ end
 pub class TypeDef < ASTNode
   property name : String
   property type_spec : ASTNode
+  property name_location : Location? = nil
 
   def initialize(@name : String, @type_spec : ASTNode)
   end
 
   def clone_without_location : self
-    TypeDef.new(@name, @type_spec.clone)
+    copy = TypeDef.new(@name, @type_spec.clone)
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -5341,7 +5628,13 @@ pub class Metaclass < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    @name.to_s(sb)
+    name = @name
+    # Hosted visit(Metaclass): `Int32?.class` is a union without parentheses, and written bare it reads back as
+    # `Int32 | Nil.class`.
+    needs_parens = name.is_a?(Union) && !name.as(Union).parens?
+    sb << "(" if needs_parens
+    name.to_s(sb)
+    sb << ")" if needs_parens
     sb << ".class"
   end
 end
@@ -5427,12 +5720,15 @@ end
 
 pub class AnnotationDef < ASTNode
   property name : Path
+  property name_location : Location? = nil
 
   def initialize(@name : Path)
   end
 
   def clone_without_location : self
-    AnnotationDef.new(@name.clone.as(Path))
+    copy = AnnotationDef.new(@name.clone.as(Path))
+    copy.name_location = @name_location
+    copy
   end
 
   def accept_children(visitor) : Nil
@@ -5560,8 +5856,25 @@ end
 
 pub class Union < ASTNode
   property types : Array(ASTNode)
+  # Written in parentheses: `(A | B)`, `(T, U -> V)`. Hosted keeps the parentheses a type was written in on the
+  # union (Union.parens), and prints them back.
+  property parens : Bool
 
-  def initialize(@types : Array(ASTNode) = [] of ASTNode)
+  def initialize(@types : Array(ASTNode) = [] of ASTNode, @parens : Bool = false)
+  end
+
+  def parens? : Bool
+    @parens
+  end
+
+  # Hosted Union.parens: a union written without parentheses takes them, any other node is wrapped in a union that has them.
+  def self.parens(type : ASTNode) : Union
+    if type.is_a?(Union) && !type.as(Union).parens?
+      union = type.as(Union)
+      union.parens = true
+      return union
+    end
+    Union.new([type] of ASTNode, true)
   end
 
   def singleton? : Bool
@@ -5569,7 +5882,7 @@ pub class Union < ASTNode
   end
 
   def clone_without_location : self
-    Union.new(clone_nodes(@types))
+    Union.new(clone_nodes(@types), @parens)
   end
 
   def accept_children(visitor) : Nil
@@ -5577,7 +5890,7 @@ pub class Union < ASTNode
   end
 
   def ==(other : self) : Bool
-    (@types == other.types)
+    (@types == other.types) && (@parens == other.parens?)
   end
 
   def ==(other : ASTNode) : Bool
@@ -5591,20 +5904,23 @@ pub class Union < ASTNode
   def hash : Int32
     h = 17
     h = 31 &* h &+ hash_val(@types)
+    h = 31 &* h &+ hash_val(@parens)
     h
   end
 
   def to_s_text(sb : StringBuilder) : Nil
+    sb << "(" if @parens
     if @types.size == 1
       print_dropping_proc_parens(@types[0], sb)
-      return
+    else
+      i = 0
+      while i < @types.size
+        sb << " | " if i > 0
+        @types[i].to_s(sb)
+        i = i + 1
+      end
     end
-    i = 0
-    while i < @types.size
-      sb << " | " if i > 0
-      @types[i].to_s(sb)
-      i = i + 1
-    end
+    sb << ")" if @parens
   end
 end
 
@@ -5613,6 +5929,10 @@ pub class VisibilityModifier < ASTNode
   property exp : ASTNode
 
   def initialize(@modifier : Visibility, @exp : ASTNode)
+  end
+
+  def end_location : Location?
+    @end_location || @exp.end_location
   end
 
   def clone_without_location : self

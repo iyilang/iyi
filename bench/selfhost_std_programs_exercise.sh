@@ -6,6 +6,7 @@
 #   SELFHOST_STD_PROGRAMS_RAISE=1 bash bench/selfhost_std_programs_exercise.sh
 #   SELFHOST_STD_PROGRAMS_ORACLE=1 bash bench/selfhost_std_programs_exercise.sh
 #   SELFHOST_STD_PROGRAMS='std_text_exercise.iyi std_file_exercise.iyi' bash bench/selfhost_std_programs_exercise.sh
+#   SELFHOST_STD_PROGRAMS_MATRIX=1 bash bench/selfhost_std_programs_exercise.sh      (the call matrix alone)
 #
 # A subset is for investigation only: it does not check or update the floor.
 set -u
@@ -78,7 +79,8 @@ fi
 
 echo
 echo '== 2. Standard library programs'
-"$PY" - "$REPO_NATIVE" "$WORK_NATIVE" "$STAGE1_NATIVE" "$HOSTED_NATIVE" "$FLOOR_SUFFIX" "$RAISE" "$ORACLE" "${SELFHOST_STD_PROGRAMS:-}" "$EXE" <<'PY'
+"$PY" - "$REPO_NATIVE" "$WORK_NATIVE" "$STAGE1_NATIVE" "$HOSTED_NATIVE" "$FLOOR_SUFFIX" "$RAISE" "$ORACLE" "${SELFHOST_STD_PROGRAMS:-}" "$EXE" "${SELFHOST_STD_PROGRAMS_MATRIX:-0}" <<'PY'
+import concurrent.futures
 import contextlib
 import io
 import os
@@ -89,7 +91,7 @@ import sys
 from pathlib import Path
 
 repo, work, stage, hosted = map(Path, sys.argv[1:5])
-suffix, raise_mode, oracle_mode, subset, exe_suffix = sys.argv[5:]
+suffix, raise_mode, oracle_mode, subset, exe_suffix, matrix_mode = sys.argv[5:]
 floor_path = repo / 'bench' / 'selfhost_std_programs.floor'
 marker = b'ALL CHECKS PASSED'
 programs = sorted((repo / 'bench').glob('std_*_exercise.iyi'))
@@ -165,6 +167,16 @@ def first_line(log, fallback):
     return line or fallback
 
 
+# A refusal is its `Error:` line: the line about --error-trace and the place, which hosted's form writes above it, do not count.
+def build_diagnostic(log, fallback):
+    with log.open('rb') as f:
+        for raw in f:
+            line = normalize(raw)
+            if line.startswith('Error: '):
+                return line
+    return first_line(log, fallback)
+
+
 def runtime_diagnostic(log, fallback):
     with log.open('rb') as f:
         for raw in f:
@@ -231,7 +243,7 @@ def execute(compiler, source, tag, original=None):
     rc, problem = run_command([compiler, 'build', *flags, '-o', binary, source], repo, env, build_log, build_seconds)
     if rc != 0 or not binary.is_file():
         fallback = 'build ' + (problem or ('exited %s without an executable' % rc))
-        return 'refused', first_line(build_log, fallback)
+        return 'refused', build_diagnostic(build_log, fallback)
     args, note = arguments(original or source, run_dir, env)
     rc, problem = run_command([binary, *args], run_dir, env, run_log, run_seconds)
     if rc != 0:
@@ -361,6 +373,72 @@ def rejects_for(path, results, raising, expected):
     print('    ' + text.splitlines()[0])
     return True
 
+
+def matrix_answers(compiler, source, tag):
+    state, note = execute(compiler, source, tag)
+    log = work / tag / 'run.log'
+    return state, note, log.read_bytes() if log.is_file() else b''
+
+
+def matrix_verdict(source, tag):
+    # Hosted judges: a program it refuses, or one that ends in a panic, is the matrix's fault and not the port's.
+    right = matrix_answers(hosted, source, tag + '-hosted')
+    if right[0] != 'passes' or not right[2]:
+        return 'the hosted compiler does not answer it: %s %s' % (right[0], right[1])
+    given = matrix_answers(stage, source, tag + '-stage')
+    if given[0] == 'refused':
+        return 'refused: ' + given[1]
+    wanted, got = right[2].splitlines(), given[2].splitlines()
+    for number, line in enumerate(wanted):
+        if number >= len(got) or got[number] != line:
+            return ('answer %d is not hosted\'s: %s' % (number + 1, line.decode('utf-8', 'replace')[:200]) + '; stage one: ' +
+                    (got[number].decode('utf-8', 'replace')[:200] if number < len(got) else given[1] or 'nothing'))
+    if len(got) != len(wanted) or given[0] != 'passes':
+        return 'stage one goes on after hosted\'s last answer'
+    return None
+
+
+# The call matrix: the standard library's methods by the shapes people call them in (bench/call_matrix, one program for each
+# group of methods). Both compilers build each program, and stage one's must print what hosted's prints. A program it refuses
+# with a line the floor has for one of this host's std programs (on darwin, `fma` in std_math) is that gap and no other.
+def check_matrix():
+    sources = sorted((repo / 'bench' / 'call_matrix').glob('*.iyi'))
+    if not sources:
+        print('FAIL: no call matrix programs found')
+        return False
+    gaps = {'refused: ' + note for state, note in read_floor(floor_path)[0].values() if state == 'refused'}
+    good, calls, left = True, 0, 0
+    with concurrent.futures.ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        for source, wrong in zip(sources, pool.map(lambda s: matrix_verdict(s, 'matrix-' + s.stem), sources)):
+            calls += (work / ('matrix-' + source.stem + '-hosted') / 'run.log').read_bytes().count(b'\n')
+            if wrong in gaps:
+                print('  a gap the floor names: call matrix %s: %s' % (source.stem, wrong))
+                left += 1
+            elif wrong:
+                print('  FAIL: call matrix %s: %s' % (source.stem, wrong))
+                good = False
+    print('  %d programs, %d lines of answers%s%s' % (len(sources), calls, ', all as hosted gives them' if good else '',
+                                                    ' but for %d programs refused by a gap' % left if left else ''))
+    # A program whose stage-one build gives one other answer is not taken for the same.
+    source = sources[0]
+    text = source.read_bytes()
+    changed = work / 'matrix-control.iyi'
+    changed.write_bytes(text.replace(b'puts "#{typeof(answer)} #{answer.inspect}"', b'puts "#{typeof(answer)} #{answer.inspect}" unless answer == true', 1))
+    if changed.read_bytes() == text:
+        print('  FAIL: the call matrix control changed nothing')
+        return False
+    right = matrix_answers(hosted, source, 'matrix-control-hosted')
+    given = matrix_answers(stage, changed, 'matrix-control-stage')
+    if given[0] != 'passes' or given[2] == right[2]:
+        print('  FAIL: the call matrix control was not caught')
+        return False
+    print('  caught: an answer left out of a call matrix program')
+    return good
+
+
+if matrix_mode == '1':
+    print('  the call matrix alone')
+    sys.exit(0 if check_matrix() else 1)
 
 previous = {}
 if not subset and oracle_mode == '0':
@@ -558,6 +636,10 @@ else:
         status = False
     else:
         print('  passed: a raise records the changed refusal and retains another host')
+
+print('\n== 5. The call matrix')
+if not check_matrix():
+    status = False
 
 if status and raise_mode == '1':
     floor_path.write_bytes(next_floor.read_bytes())

@@ -4,13 +4,16 @@ module compiler/native/driver
 # into .text, and lay the globals acc into their sections. Every failure is returned as its reason.
 
 import compiler/ir/types::{IrType}
+import compiler/collector_growth::{pace_collector}
+import compiler/foundation/parallel::{ParallelWork, parallel_threads, run_parallel}
 import compiler/ir/inst::{Op, Inst}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/platform/target::{Target}
-import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFunc, FrameDesc}
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFunc, FrameDesc, LineRow}
+import compiler/native/obj/dwarf::{add_eh_frame, add_debug_tables}
 import compiler/native/obj/macho::{write_object}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
@@ -19,9 +22,10 @@ import compiler/native/target::{op_name, register_name, condition_shown?, Target
 import compiler/native/targets::{target_desc, select_mir, encode_mir}
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name, jump_table_elf_section_name}
 import compiler/native/regalloc::{allocate}
+import compiler/native/amd64/peephole::{peephole_function}
 import compiler/native/frame::{lay_out}
 import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
-import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name, EncodedFunction, EncodeError}
+import compiler/native/emit::{SectionWriter, to_bytes, global_bytes, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
@@ -166,11 +170,11 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
 end
 
 # The MIR of one function after allocation and frame layout: what the encoder receives.
-pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool, target : TargetDesc? = nil) : MFunction | String
+pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool, target : TargetDesc? = nil, layout : DataLayout = mod.layout) : MFunction | String
   chosen = target || target_desc(mod, darwin)
   return chosen.as(String) if chosen.is_a?(String)
   desc = chosen.as(TargetDesc)
-  selected = select_mir(desc, mod, fn, syms, darwin)
+  selected = select_mir(desc, mod, fn, syms, darwin, layout)
   if selected.is_a?(String)
     return selected.as(String)
   end
@@ -178,6 +182,7 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
   fold_result_copies(mf)
   hoist_constants(mf)
   allocate(mf)
+  peephole_function(mf) if mf.isa == isa_amd64
   if mf.naked
     if mf.frame.slots.size > 0 || mf.frame.callee_saved.size > 0
       return "#{fn.name}: a naked function holds no value in a frame slot or a callee-saved register"
@@ -217,7 +222,59 @@ def alignment_refusal(mod : Module, desc : TargetDesc) : String?
   nil
 end
 
-# Compiles the whole module. The object is returned, or the reason compilation stopped.
+# The IR instructions that pay for a thread of the native phase: about 10 ms of selecting, allocating and encoding, where a
+# thread's start and stop take a tenth of one. The start code and the C subset come to less.
+NATIVE_SHARE = 4000_i64
+
+# The functions of a module compiled ahead of compile_module's loop on several threads. A function's MIR reads the module,
+# the symbol table and the target, and its bytes are made of the MIR alone, so the functions are independent of one
+# another; what depends on their order (the jump tables' symbols, the text) stays in the loop that places them. A function
+# that has jump tables is encoded there too, once its tables have symbols. For a function no thread finished (one of them
+# panicked) there is nothing here and the loop makes it itself, so the first panic or refusal in the module's order is the
+# one that is told. The functions go to the threads largest first, because the last step to start is the one everyone
+# waits for.
+pub class NativeWork < ParallelWork
+  getter mfs : Array(MFunction | String | Nil)
+  getter encoded : Array(EncodedFunction | EncodeError | Nil)
+
+  def initialize(@mod : Module, @desc : TargetDesc, @syms : Hash(String, Int32), @darwin : Bool, @fns : Array(Function), weights : Array(Int32), threads : Int32)
+    count = @fns.size
+    @mfs = Array(MFunction | String | Nil).new(count, nil)
+    @encoded = Array(EncodedFunction | EncodeError | Nil).new(count, nil)
+    @layouts = Array(DataLayout).new(threads) { @mod.layout.fresh } # a-layout-a-thread
+    @order = Array(Int32).new(count) { |k| k }
+    @order.sort_in_place_by { |k| -weights[k] }
+  end
+
+  def run(step : Int32, worker : Int32) : Nil
+    pace_collector(task: true) if worker == 0 # one-thread-paces
+    at = @order[step]
+    made = function_mir(@mod, @fns[at], @syms, @darwin, @desc, @layouts[worker])
+    if made.is_a?(MFunction) && made.jump_tables.empty? # tables-need-symbols
+      @encoded[at] = encode_mir(made)
+      made.blocks = [] of MBlock unless @desc.object_format == ObjFormat::Coff # the encoded bytes are all the loop reads
+    end
+    @mfs[at] = made # function-slot
+    nil
+  end
+end
+
+# NativeWork done for *fns*, or nil when compile_module's loop is to compile them.
+pub def compile_ahead(mod : Module, fns : Array(Function), syms : Hash(String, Int32), darwin : Bool, desc : TargetDesc) : NativeWork?
+  weights = fns.map { |fn| fn.blocks.sum { |block| block.insts.size } }
+  threads = parallel_threads(fns.size, weights.sum { |weight| weight.to_i64 }, NATIVE_SHARE)
+  return nil if threads < 2
+  work = NativeWork.new(mod, desc, syms, darwin, fns, weights, threads)
+  run_parallel(work, fns.size, threads)
+  work
+end
+
+# Compiles the whole module. The object is returned, or the reason compilation stopped. An ELF object of a module that
+# asks for it (Module#unwind_tables) carries the call frame information a backtrace walks the stack by (`.eh_frame`),
+# and with Module#debug_lines the debug tables that name each function and the source line of each of its calls
+# (obj/dwarf.iyi). The start code and the C subset ask for neither: where the walk reaches them it stops, as it does
+# at the C library's own frames.
+# The module is used up: each function's body is given up when its code is in the object.
 pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   target = mod.target
   chosen = target_desc(mod, darwin)
@@ -243,12 +300,14 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   # .text states the largest alignment among its functions, and at least the target's own: a function that asks
   # for more (`align 64`) starts on that boundary in the section, and a linker places the section by what it states.
   text_align = desc.code_align
-  mod.functions.each do |fn|
-    next if fn.declaration?
-    mf = function_mir(mod, fn, syms, darwin, desc)
+  fns = mod.functions.reject { |fn| fn.declaration? }
+  ahead = compile_ahead(mod, fns, syms, darwin, desc)
+  fns.each_with_index do |fn, at|
+    pace_collector unless ahead
+    mf = (ahead ? ahead.mfs[at] : nil) || function_mir(mod, fn, syms, darwin, desc)
     return mf if mf.is_a?(String)
     declare_jump_tables(obj, mf.as(MFunction))
-    encoded = encode_mir(mf.as(MFunction))
+    encoded = (ahead ? ahead.encoded[at] : nil) || encode_mir(mf.as(MFunction))
     return "#{fn.name}: #{encoded.as(EncodeError).message}" if encoded.is_a?(EncodeError)
     enc = encoded.as(EncodedFunction)
     align = fn.alignment.to_i64 > desc.code_align ? fn.alignment.to_i64 : desc.code_align
@@ -260,10 +319,17 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.symbols[index].value = base
     obj.symbols[index].size = enc.bytes.size.to_i64
     obj.symbols[index].section = 0
+    if mod.unwind_tables
+      # A naked body has no frame to describe, but hosted's line table has a row at its start (the asm carries the def's place),
+      # and a frame whose address lies just past it (a fiber's root) is named by that row.
+      obj.frame_descs << FrameDesc.new(index, enc.bytes.size, enc.frame_events) if desc.object_format == ObjFormat::Elf && !mf.as(MFunction).naked
+      note_lines(obj, fn, mf.as(MFunction), enc, index) if mod.debug_lines
+    end
     if desc.object_format == ObjFormat::Coff && !mf.as(MFunction).naked
       placed = place_unwind_data(mf.as(MFunction), enc, index, syms["__CxxFrameHandler3"], xdata, unwind_rows)
       return "#{fn.name}: #{placed}" if placed
     end
+    fn.release_body
   end
   layout = mod.layout
   # .rodata, .data and .bss each state the largest alignment among their globals, and at least 8: a linker places
@@ -281,12 +347,12 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
       bss_size = ((bss_size + align - 1_i64) // align) * align
       obj.symbols[index].section = 3
       obj.symbols[index].value = bss_size
-      bss_size = bss_size + layout.store_size(g.value_type)
+      bss_size = bss_size + layout.alloc_size(g.value_type)
       next
     end
-    w = SectionWriter.new
-    message = write_initializer(layout, w, syms, g.value_type, g.initializer, 0_i64, desc.object_format == ObjFormat::Coff)
-    return "#{g.name}: #{message}" if message
+    written = global_bytes(layout, syms, g, desc.object_format == ObjFormat::Coff)
+    return written if written.is_a?(String)
+    w = written.as(SectionWriter)
     # A constant that holds an address (a table of names, a vtable) needs the loader to slide each entry, and no
     # format lets it write into read-only text or .rodata. It goes with the writable data. LLVM gives such a
     # constant its own section (__DATA,__const, .data.rel.ro) that is protected after loading; this places it in
@@ -302,7 +368,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     base = target_writer.append(w.bytes, w.relocs)
     obj.symbols[index].section = read_only ? 1 : 2
     obj.symbols[index].value = base
-    obj.symbols[index].size = layout.store_size(g.value_type)
+    obj.symbols[index].size = layout.alloc_size(g.value_type)
   end
   obj.sections << Section.new(".text", SectionKind::Text, text_align.to_i32, to_bytes(text.bytes), text.bytes.size.to_i64, text.relocs)
   obj.sections << Section.new(".rodata", SectionKind::ReadOnly, rodata_align.to_i32, to_bytes(rodata.bytes), rodata.bytes.size.to_i64, rodata.relocs)
@@ -350,7 +416,27 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.sections << Section.new(".pdata", SectionKind::Unwind, 4, to_bytes(pdata.bytes), pdata.bytes.size.to_i64, pdata.relocs)
   end
   drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64)
+  if desc.object_format == ObjFormat::Elf && mod.unwind_tables
+    add_eh_frame(obj)
+    add_debug_tables(obj, mod.files)
+  end
+  obj.debug_files = mod.files if mod.debug_lines
   obj
+end
+
+# The debug function of one encoded function: its name as a backtrace spells it and the place of each of its calls.
+def note_lines(obj : ObjectFile, fn : Function, mf : MFunction, enc : EncodedFunction, index : Int32) : Nil
+  name = ""
+  if sp = fn.subprogram
+    name = sp.display_name
+  end
+  return if name.empty? && enc.rows.empty?
+  rows = [] of LineRow
+  enc.rows.each do |row|
+    loc = mf.locs[row[1]]
+    rows << LineRow.new(row[0], loc.file, loc.line, loc.column)
+  end
+  obj.debug_funcs << DebugFunc.new(index, name, rows)
 end
 
 # The unwind data of one Windows function: its UNWIND_INFO and its row, and with exception funclets the C++
@@ -678,9 +764,10 @@ end
 # compiler driver (link_native_objects). A refusal or link error comes back as its reason, which names the function,
 # object, symbol or library.
 pub def link_native_program(mod : Module, runtime : Module, identifier : String, libraries : Array(String) = [] of String) : LinkedImage | String
+  thread_call = ir_thread_call(mod) # read before the bodies are given up
   objects = native_program_objects(mod, runtime)
   return objects.as(String) if objects.is_a?(String)
-  link_native_objects(mod, objects.as(Array(ObjectFile)), identifier, libraries_of(mod, libraries), [] of String, ir_thread_call(mod))
+  link_native_objects(mod, objects.as(Array(ObjectFile)), identifier, libraries_of(mod, libraries), [] of String, thread_call)
 end
 
 # The first `pthread_` function a function of `mod` calls, other than the runtime's own thread start and join

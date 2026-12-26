@@ -1,0 +1,99 @@
+@[Unsafe("the selector folds raw addresses and constant stores, which this program reads back")]
+# Stores of constants of every width: into fields, array elements and through pointers, with values at the edges of the
+# signed 32-bit immediate (those that fit are the instruction's own, the others are made in a register first), null
+# pointers, booleans, and neighbours that must stay as they were.
+import std/int
+
+@[NoInline]
+def id(x : Int32) : Int32
+  x
+end
+
+class Fields
+  property a : UInt8
+  property b : UInt16
+  property c : UInt32
+  property d : UInt64
+  property e : Int64
+  property f : Bool
+  property g : Pointer(UInt8)
+  property h : Fields?
+
+  def initialize
+    @a = 255_u8
+    @b = 65535_u16
+    @c = 4294967295_u32
+    @d = 18446744073709551615_u64
+    @e = -1_i64
+    @f = true
+    @g = Pointer(UInt8).malloc(1_u64)
+    @h = self
+  end
+end
+
+def sum(o : Fields) : UInt64
+  o.a.to_u64 &+ o.b.to_u64 &* 3_u64 &+ o.c.to_u64 &* 5_u64 &+ o.d &* 7_u64 &+ o.e.unsafe_to_u64 &* 11_u64 &+ (o.f ? 13_u64 : 0_u64) &+ o.g.address &* 0_u64
+end
+
+def run(flag : Bool) : UInt64
+  o = Fields.new
+  s = sum(o)
+  o.a = 0_u8
+  s = s &* 31_u64 &+ sum(o)
+  o.b = 0_u16
+  o.c = 2147483647_u32
+  s = s &* 31_u64 &+ sum(o)
+  o.d = 2147483647_u64
+  o.e = -2147483648_i64
+  o.f = false
+  s = s &* 31_u64 &+ sum(o)
+  o.d = 2147483648_u64
+  o.e = -2147483649_i64
+  o.c = 2147483648_u32
+  s = s &* 31_u64 &+ sum(o)
+  o.d = 18446744071562067968_u64
+  o.e = 4294967296_i64
+  o.a = 128_u8
+  o.b = 32768_u16
+  o.f = flag
+  s = s &* 31_u64 &+ sum(o)
+  o.g = Pointer(UInt8).new(0_u64)
+  s = s &* 31_u64 &+ sum(o) &+ (o.g.address == 0_u64 ? 1_u64 : 0_u64)
+  o.h = nil
+  s = s &* 31_u64 &+ (o.h.nil? ? 1_u64 : 2_u64)
+  s
+end
+
+def array(n : Int32) : Int64
+  a = Pointer(Int32).malloc(n.to_u64 &+ 2_u64)
+  b = Pointer(Int64).malloc(n.to_u64 &+ 2_u64)
+  c = Pointer(UInt8).malloc(n.to_u64 &+ 2_u64)
+  i = 0
+  while i < n &+ 2
+    a[i] = 99
+    b[i] = 99_i64
+    c[i] = 99_u8
+    i += 1
+  end
+  i = 0
+  while i < n
+    a[i] = -1
+    b[i] = -2147483648_i64
+    c[i] = 200_u8
+    a[i &+ 1] = 2147483647
+    b[i &+ 1] = 2147483648_i64
+    c[i &+ 1] = 0_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < n &+ 2
+    s = s &* 3_i64 &+ a[i].to_i64 &+ b[i] &+ c[i].to_i64
+    i += 1
+  end
+  s
+end
+
+puts run(true)
+puts run(false)
+puts array(id(7))

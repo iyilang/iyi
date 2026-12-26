@@ -1,0 +1,429 @@
+#!/usr/bin/env bash
+# native_release_diff: the programs of bench/fixtures/release_diff, built by the hosted compiler and by the port's tool at
+# the default tier, -O0 and --release, print the same stdout, write the same first line of stderr and exit with the same
+# status. They are written for what the release tier and the amd64 back end do to a loop: compares fused into their
+# branch (every width, a constant on either side, NaN), checked arithmetic, constant division and multiplication,
+# indexed addresses over a frame slot, values kept across calls in caller-saved registers, pointers kept only in
+# registers across allocations while the collector runs, array fields and elements read after stores, a panic and an
+# overflow inside an optimised loop.
+#
+#   1. the hosted compiler builds the port's tool
+#   2. every program, at every tier, equals the hosted program's run
+#   3. mutation proofs: each mutant of the tool is built and the programs it is meant to break are run again; a mutant
+#      that every program still equals is not caught, and the proof fails
+#
+# RELEASE_DIFF_ALL=1 runs section 2 over every program of bench/fixtures and samples/iyi as well and prints the counts
+# (programs the hosted compiler refuses or that do not repeat themselves are set aside; refusals by the port are listed,
+# a difference stops the gate). RELEASE_DIFF_JOBS sets how many run at once (default 6).
+#
+#   bash bench/native_release_diff_exercise.sh
+set -uo pipefail
+export LC_ALL=C
+
+REPO="$(cd "$(dirname "$0")/.." && pwd -P)" || exit 1
+. "$REPO/bench/lib/host.sh" || exit 1
+require_test_host || exit 1
+# The triple the port's tool builds for on each host (its default is aarch64-apple-darwin everywhere), and the programs
+# it writes are run here: a Linux x86_64 ELF, a macOS arm64 Mach-O, a Windows x86_64 PE.
+case "$HOST_ID" in
+  linux-x86_64) TRIPLE=x86_64-unknown-linux-gnu ;;
+  darwin-arm64) TRIPLE=aarch64-apple-darwin ;;
+  windows-x86_64) TRIPLE=x86_64-pc-windows-msvc ;;
+  *)
+    host_limited 'native_release_diff: the programs are built for and run on Linux x86_64, macOS arm64 and Windows x86_64'
+    exit 0
+    ;;
+esac
+[ -n "$PY" ] || { echo 'FAIL: a working Python interpreter is required' >&2; exit 1; }
+. "$REPO/bench/lib/mutation.sh" || exit 1
+cd "$REPO" || exit 1
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/iyi-release-diff.XXXXXX")" || exit 1
+WORK="$(cd "$WORK" && pwd -P)" || exit 1
+trap 'rm -rf "$WORK"' EXIT
+
+IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+# Python starts it: on Windows bin/iyi is a shell script, which CreateProcess refuses (WinError 193).
+[ ! -x "$REPO/.build/iyi.exe" ] || IYI="${IYI_COMPILER:-$REPO/.build/iyi.exe}"
+FIX="$REPO/bench/fixtures/release_diff"
+DIFF="$REPO/bench/native_release_diff.py"
+TOOL="$WORK/tool$EXE"
+unset IYI_PATH IYI_OPTS IYI_NATIVE_REGALLOC IYI_NATIVE_PEEPHOLE IYI_NATIVE_LIVENESS IYI_VERIFY_PASSES IYI_TIME_PASSES
+export IYI_CACHE_DIR="$WORK/cache-build"
+failures=0
+fail() { echo "FAIL: $*"; failures=$((failures + 1)); }
+
+build_tool() {
+  "$IYI" build -o "$1" "$REPO/src/compiler/tools/compile_native.iyi" >"$WORK/build.log" 2>&1
+}
+
+echo '== 1. the hosted compiler builds the tool'
+if ! build_tool "$TOOL"; then
+  tail -n 20 "$WORK/build.log"
+  fail 'the tool did not build'
+  exit 1
+fi
+
+# diff_programs <tool> <tiers> <program name>...: 0 when every build equals the hosted run, 1 when one differs.
+diff_programs() {
+  local tool="$1" tiers="$2" name list=()
+  shift 2
+  for name in "$@"; do list+=("$FIX/$name.iyi"); done
+  "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
+    --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
+}
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom"
+
+echo '== 2. every program equals the hosted run at every tier'
+if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
+  cat "$WORK/pristine.log"
+else
+  cat "$WORK/pristine.log"
+  fail 'a program differs from the hosted run, or did not build'
+fi
+if [ "${RELEASE_DIFF_ALL:-0}" = 1 ]; then
+  echo '== 2b. every program of bench/fixtures and samples/iyi'
+  { find "$REPO/bench/fixtures" -name '*.iyi' | sort; ls "$REPO"/samples/iyi/*.iyi; } >"$WORK/everything.txt"
+  grep -v '^#' "$FIX/known_differences.txt" | awk '{ print "'"$REPO"'/bench/fixtures/" $1 }' | sort >"$WORK/known.txt"
+  grep -vxFf "$WORK/known.txt" "$WORK/everything.txt" >"$WORK/all.txt"
+  echo "$(wc -l <"$WORK/all.txt" | tr -d ' ') programs, $(wc -l <"$WORK/known.txt" | tr -d ' ') left out as known differences"
+  if "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff-all")" "$(native_path "$IYI")" "$(native_path "$TOOL")" "$(native_path "$REPO")" \
+      --target "$TRIPLE" --exe "$EXE" --jobs "${RELEASE_DIFF_JOBS:-6}" --list "$(native_path "$WORK/all.txt")" \
+      --report "$(native_path "${RELEASE_DIFF_REPORT:-$WORK/report.txt}")"; then
+    :
+  else
+    fail 'a program of the corpus differs from the hosted run'
+  fi
+fi
+
+# A check for prove_mutation: build the mutant tool and run the programs it is meant to break. 1 = a difference is seen.
+mutant_differs() {
+  local tiers="$1" status
+  shift
+  if ! build_tool "$WORK/mutant"; then
+    tail -n 20 "$WORK/build.log"
+    return 2
+  fi
+  diff_programs "$WORK/mutant$EXE" "$tiers" "$@" >"$WORK/mutant.log" 2>&1
+  status=$?
+  tail -n 3 "$WORK/mutant.log"
+  [ "$status" -le 1 ] || return 2
+  return "$status"
+}
+MUTATIONS_RUN=0
+mutation() {
+  # mutation <label> <file> <old> <new> <tiers> <program>...
+  local label="$1" file="$2" old="$3" new="$4" tiers="$5"
+  shift 5
+  # The selector and peephole mutants are x86_64's: an arm64 host proves its own in native_isel_fold_exercise.
+  case "$file" in
+    */amd64/*|*/native/frame.iyi)
+      if [ "$HOST_ARCH" != x86_64 ]; then
+        host_limited "mutation $label: the amd64 selector is not this host's"
+        return 0
+      fi
+      ;;
+  esac
+  # Shrink-wrapping is frame.iyi's lay_out; a Windows function is laid out by win64_lay_out (amd64/win64.iyi), which saves
+  # the callee-saved registers it writes in its prologue (no shrink-wrapping), so the rule never runs there and its mutants change nothing.
+  case "$file" in
+    */native/frame.iyi)
+      if [ "$HOST_OS" = windows ]; then
+        host_limited "mutation $label: Windows frames are laid out by win64_lay_out, not by frame.iyi"
+        return 0
+      fi
+      ;;
+  esac
+  # A register-allocation rule that only a register file small enough to spill or to run out of callee-saved registers
+  # reaches: the programs of this gate do that on x86_64's sixteen registers and not on arm64's thirty-one, where the
+  # mutant builds the same code. The rule has its own fixtures in native_regalloc_exercise.sh.
+  if [ "${X86_PRESSURE:-0}" = 1 ] && [ "$HOST_ARCH" != x86_64 ]; then
+    host_limited "mutation $label: these programs only put x86_64's register file under that pressure"
+    return 0
+  fi
+  # The programs of this gate only put a copy's source in a register a System V call clobbers; the rule has its own
+  # fixture for both conventions in native_regalloc_exercise.sh (peephole_call_clobber).
+  if [ "${SYSV_REACH:-0}" = 1 ] && [ "$HOST_OS" = windows ]; then
+    host_limited "mutation $label: these programs reach it only under the System V clobber set; native_regalloc proves both"
+    return 0
+  fi
+  # A rule the programs of this gate do not reach, or do not show, in a Windows build: NOT_WINDOWS says why. Linux proves it.
+  if [ -n "${NOT_WINDOWS:-}" ] && [ "$HOST_OS" = windows ]; then
+    host_limited "mutation $label: $NOT_WINDOWS"
+    return 0
+  fi
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "$label" "$REPO/$file" "$old" "$new" -- mutant_differs "$tiers" "$@" || fail "$label was not caught"
+}
+
+echo '== 3. mutation proofs'
+ISEL=src/compiler/native/amd64/isel.iyi
+PEEP=src/compiler/native/amd64/peephole.iyi
+ENCODE=src/compiler/native/amd64/encode_fn.iyi
+RA=src/compiler/native/regalloc_linear.iyi
+mutation 'isel: a compare with the constant on the left keeps its condition' "$ISEL" \
+  '  return cc_g if cc == cc_l' '  return cc_l if cc == cc_l' default isel_edges
+mutation 'isel: an unsigned narrow compare keeps its constant wider than the type' "$ISEL" \
+  '          c = c & ((1_i64 << w) - 1_i64)' '          c = c & 4294967295_i64' default isel_edges
+mutation 'isel: a multiply by 3 is an lea of the wrong scale' "$ISEL" \
+  '      m.size = c == 3_i64 ? 16 : (c == 5_i64 ? 32 : 64)' '      m.size = c == 3_i64 ? 32 : (c == 5_i64 ? 32 : 64)' default isel_edges
+mutation 'isel: every narrow add, subtract and multiply is taken as one that cannot wrap' "$ISEL" \
+  '(i.aux_int & 2_i64) != 0_i64 && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' \
+  'true && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' default,release narrow_wrap
+mutation 'data: a global after a struct starts inside the padding of the struct' src/compiler/native/emit.iyi \
+  '  w.pad_to(layout.abi_align(g.value_type).to_i64) # global-trailing-padding' '' default global_padding
+mutation 'tbss: a thread-local after a struct starts inside the padding of the struct' src/compiler/native/thread_locals.iyi \
+  '    size = layout.alloc_size(g.value_type) # tbss-global-size' '    size = layout.store_size(g.value_type)' default global_padding
+mutation 'peephole: a test after an add is dropped, though an add leaves the overflow flag set' "$PEEP" \
+  '      logical = pop == XOp::And ||' '      logical = pop == XOp::Add || pop == XOp::And ||' release isel_edges
+mutation 'peephole: a test after a subtract is dropped' "$PEEP" \
+  '      logical = pop == XOp::And ||' '      logical = pop == XOp::Sub || pop == XOp::And ||' release isel_edges
+SYSV_REACH=1 mutation 'peephole: a copy is read through its source after a call has clobbered the source' "$PEEP" \
+  '      inst.clobbers.each { |r| involved = forget(copy_of, r, involved) }' '      nil' release caller_save isel_edges
+mutation 'peephole: a register a copy was made of is not forgotten when it is written, because it is not in the involved set' "$PEEP" \
+  '  return involved if (involved & (1_u64 << reg)) == 0_u64 # forget-uninvolved' \
+  '  return involved if (involved & (1_u64 << reg)) != 0_u64 # forget-uninvolved' release caller_save isel_edges
+mutation 'peephole: a result move is folded into its producer while the producer'"'"'s register is read later' "$PEEP" \
+  '        if (live_after[k + 1] & bit_of(a)) == 0_u64' '        if true' release caller_save isel_edges
+X86_PRESSURE=1 mutation 'regalloc: the values a call crosses in caller-saved registers are not saved' "$RA" \
+  '  scan.insert_call_saves
+' '  nil
+' release caller_save gc_loop cold_cross
+X86_PRESSURE=1 mutation 'regalloc: a copy between two spilled values of different slots is dropped' "$RA" \
+  'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' 'true # copy-same-slot' release spill_rotate coalesce_spill memory_ops
+mutation 'licm: a load of an array field leaves a loop that may not run, out of a nil check' src/compiler/ir/opt/licm.iyi \
+  '      break unless (@writes[loop_id] & blocked) == 0 && header_touches?(loop_id, gep) # licm-load-guard' \
+  '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' release array_alias
+
+FRAME=src/compiler/native/frame.iyi
+# Shrink-wrapping: a callee-saved register is saved in the block that dominates every write of it, once, and restored
+# only on the returns that block dominates. Every mutant of a rule makes a callee or a caller lose a register.
+mutation 'frame: a save is placed in a loop, so it runs again over a register the function has written' "$FRAME" \
+  '      ok = !on_a_cycle?(succs, where) # shrink-wrap-once' '      ok = true # shrink-wrap-once' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: a save is placed where a return can be reached without it' "$FRAME" \
+  '          ok = false unless dominates?(idom, where, r) || !after[r] # shrink-wrap-returns' '          nil # shrink-wrap-returns' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: a return that the save does not dominate restores the register' "$FRAME" \
+  '  wrap[slot] == 0 || dominates?(idom, wrap[slot], index)' '  true' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: the save is placed in the last block that writes the register, not in their common dominator' "$FRAME" \
+  $'        where = x\n      end\n    end\n    steps = 0' $'        where = k\n      end\n    end\n    steps = 0' default,release shrink_wrap caller_save gc_loop
+mutation 'frame: a wrapped save is never written' "$FRAME" \
+  '    block.insts = saves + block.insts unless saves.empty?' '    nil' default,release shrink_wrap caller_save gc_loop
+
+# memory-begin
+# A constant-length memset, and a memcpy up to 64 bytes, is stores in line: a chunk that does not cover the tail leaves
+# stack bytes behind, and a pattern that is not the byte leaves the wrong ones.
+mutation 'isel: an inline fill steps eight bytes past a smaller final chunk, so its tail is never written' "$ISEL" \
+  '      off = off + width.to_i64' '      off = off + 8_i64' default,release memory_ops
+mutation 'isel: an inline zero fill writes ones' "$ISEL" \
+  '        pattern = const_gpr(byte &* 72340172838076673_i64)' '        pattern = const_gpr(1_i64)' default,release memory_ops
+# memory-end
+
+# rotate-begin
+# Two shifts of one value by amounts that add up to its width are a rotate; any other pair is not.
+mutation 'isel: shifts whose amounts do not add up to the width are a rotate' "$ISEL" \
+  'k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts' \
+  'k1.as(Int64) + k2.as(Int64) > 0_i64 # rotate-amounts' release rotates
+mutation 'isel: shifts of two different values are a rotate' "$ISEL" \
+  'left.args[0] == right.args[0]' \
+  'true' release rotates
+mutation 'isel: a 32-bit rotate is done in 64 bits' "$ISEL" \
+  '    m.size = t.bits == 32 ? 32 : 64' \
+  '    m.size = 64' release rotates
+# rotate-end
+
+# narrow-begin
+# A store of a cut value writes its low bytes only when the cut value has no other reader.
+mutation 'isel: a cut value with a second reader is still left out, so the reader sees a register nobody wrote' "$ISEL" \
+  '    return unless value.is_a?(Inst) && value.as(Inst).op == Op::Trunc && single_local_use?(value, block)' \
+  '    return unless value.is_a?(Inst) && value.as(Inst).op == Op::Trunc' release narrow_store
+# narrow-end
+
+# zero-begin
+# A load widened without sign is a zero-extending load only when nothing else reads the loaded value, and the load itself keeps
+# the sign when the extension is not zero.
+mutation 'isel: a loaded value with a second reader is loaded without sign' "$ISEL" \
+  '    return unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.address_space == 0 && single_local_use?(load, block)' \
+  '    return unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.address_space == 0' release zero_load
+mutation 'isel: a load asked to zero-extend is made with its sign' "$ISEL" \
+  '    m.fp = lt.float?
+    m.signed = lt.int? && lt.bits > 1 && !zero
+    m.imm = frame ? 0_i64 : off' \
+  '    m.fp = lt.float?
+    m.signed = lt.int? && lt.bits > 1
+    m.imm = frame ? 0_i64 : off' default,release zero_load narrow_conv
+# zero-end
+
+# canon-begin
+# A zero extension of a canonical operand is a positive value of the wider type and a sign extension of one is the same
+# register: neither is canonicalised again, and neither is skipped.
+mutation 'isel: a zero extension leaves the register as it is' "$ISEL" \
+  'bind_result(i, [zext(src, src_type)]) # zext-canonical' \
+  'bind_result(i, [src]) # zext-canonical' release,O0 narrow_conv narrow_wrap isel_edges zero_load
+mutation 'isel: a sign extension is a zero extension' "$ISEL" \
+  'bind_result(i, [signed_value(src, src_type)]) # sext-canonical' \
+  'bind_result(i, [zext(src, src_type)]) # sext-canonical' release,O0 narrow_conv narrow_wrap isel_edges
+# canon-end
+
+# sym-begin
+# A global the program defines is named by its own symbol in the access, rip-relative, with the offset of the leaf as the addend:
+# a load of a narrow one keeps its sign, and neither the load nor the store is made at another offset.
+mutation 'encode: a load from a global is made eight bytes past it' "$ENCODE" \
+  'inst.sym, inst.imm)) # rip-relative-load' \
+  'inst.sym, inst.imm + 8_i64)) # rip-relative-load' release globals_addend
+mutation 'encode: a store to a global is made eight bytes past it' "$ENCODE" \
+  'inst.sym, inst.imm)) # rip-relative-store' \
+  'inst.sym, inst.imm + 8_i64)) # rip-relative-store' release globals_addend
+mutation 'isel: a narrow signed global is loaded without its sign' "$ISEL" \
+  '    m.signed = lt.int? && lt.bits > 1 && !zero
+    m.imm = off
+    m.sym = sym' \
+  '    m.signed = false
+    m.imm = off
+    m.sym = sym' release globals_addend
+# sym-end
+
+# tls-begin
+# A thread-local the hosted front end names by the thread pointer and its offset is read and written in the access itself, %fs
+# and the offset, and the sum is made again for each access.
+NOT_WINDOWS="a Windows program reaches a thread-local through its index and %gs" mutation 'encode: a thread-local load folded into %fs is made through %gs' "$ENCODE" \
+  'mem_abs_sym(1, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' \
+  'mem_abs_sym(2, RelocKind::X86TpOff32, inst.sym, inst.imm)) # tpoff-load' default,release tls_fold
+# A fiber that parks or is preempted may go on on another thread: the thread pointer is read in the access, not once in the function.
+NOT_WINDOWS="a Windows program reaches a thread-local through its index and %gs" mutation 'isel: a thread-local is read through the thread pointer the function was entered with' "$ISEL" \
+  '  def load_leaf_tls(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
+' \
+  '  def load_leaf_tls(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
+    entered = gpr
+    first = xop(XOp::LoadTp)
+    first.defs << vop(entered)
+    @mf.blocks[0].insts.insert(0, first)
+    address = xop(XOp::LeaTpOff)
+    address.sym = sym
+    address.defs << vop(gpr)
+    address.uses << vop(entered)
+    emit(address)
+    return load_leaf(address.defs[0], off, lt, zero) if sym >= 0
+' release tls_migrate
+# tls-end
+
+# framealu-begin
+# A spilled value that is the second operand of an add, subtract, and, or, xor or compare is read by the instruction from its
+# slot, when nothing reads the register it passed through; the digit is the operation's own.
+X86_PRESSURE=1 mutation 'peephole: a slot read by a subtract is read by an add' "$PEEP" \
+  '  when XOp::Sub then 5
+  when XOp::Xor then 6' \
+  '  when XOp::Sub then 0
+  when XOp::Xor then 6' release pressure_frame
+X86_PRESSURE=1 mutation 'peephole: a slot is read by the operation though its register is read after' "$PEEP" \
+  ' && (live_after[k + 1] & bit_of(r)) == 0_u64 && register_alu_digit(sop) >= 0' \
+  ' && register_alu_digit(sop) >= 0' release pressure_frame
+# framealu-end
+
+# idiom-begin
+# A loop that copies or fills one element at a time is a call of memcpy or memset for a run of enough bytes (min_bytes): the
+# size of the call is the count of elements times their size, and a fill's byte is the one the word repeats.
+mutation 'idiom: the size of a copy of words is the count of them, in bytes' src/compiler/ir/opt/idiom.iyi \
+  '    bytes = size == 1_i64 ? count : @builder.mul(count, @builder.const_int(i64, size))' \
+  '    bytes = count' release idiom_loops idiom_overlap
+mutation 'idiom: a copy whose destination lies inside the source is made by the call' src/compiler/ir/opt/idiom.iyi \
+  '@builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart' \
+  '@builder.icmp(IntPredicate::NE, gap, @builder.const_int(i64, 0_i64)) # idiom-apart' release idiom_overlap
+# References are copied with the collector's barrier, which keeps their loop a loop: a round of gc_idiom that lost the barrier
+# loses the payload it moved under a mark.
+NOT_WINDOWS="the mark has reached the payloads before the mutant moves them there (0 of 400 rounds)" mutation 'barrier: every barrier is taken for one of a stack address, so a copied reference is not shaded' src/compiler/ir/opt/barrier.iyi \
+  '    return stack if stack_only # mutation S9B2: early pass must not remove a heap barrier' \
+  '    return true if stack_only # mutation S9B2: early pass must not remove a heap barrier' release gc_idiom
+# idiom-end
+
+# imm-begin
+# A checked add, subtract or multiply with a constant operand is the instruction's immediate: the flag it leaves is the
+# width's own, the constant of a subtract is never moved to the other side, and one that does not fit 32 bits is in a register.
+mutation 'isel: a 32-bit checked operation with an immediate is done in 64 bits, so its overflow is not seen' "$ISEL" \
+  'tied_imm(imm_kind, a, immediate.as(Int64), 32)' \
+  'tied_imm(imm_kind, a, immediate.as(Int64), 64)' default,release imm_add32 imm_sub32 imm_mul32 imm_uadd32 imm_usub32
+mutation 'isel: the constant on the left of a checked subtract is taken as the right operand' "$ISEL" \
+  '      if constant.nil? && !form.sub' \
+  '      if constant.nil?' default,release imm_sub32 imm_sub64
+mutation 'isel: a constant that does not fit 32 bits is cut to its low half as the immediate of a checked operation' "$ISEL" \
+  '      immediate = constant if fits
+' \
+  '      immediate = (constant.as(Int64) << 32) >> 32 if !constant.nil?
+' default,release imm_add64
+mutation 'isel: the operands of a commutative checked operation are exchanged when its left constant does not fit an immediate' "$ISEL" \
+  'source = i.args[1] if swapped && fits # overflow-swap' \
+  'source = i.args[1] if swapped # overflow-swap' default,release imm_add64
+# imm-end
+
+# addr-begin
+# An address of integer arithmetic or a field of an object is named by its base, scaled index and displacement in the access
+# itself: the scale is the shift's, the displacement is the constant's, and a value that is more than the address of
+# accesses is a value of its own.
+mutation 'isel: the index of an integer address is scaled by two whatever the shift' "$ISEL" \
+  'return {v.as(Inst).args[0], 1 << k.as(Int64).to_i32} # int-scale' \
+  'return {v.as(Inst).args[0], 2} # int-scale' default,release addr_fold
+mutation 'isel: the constant added to an integer address is not part of it' "$ISEL" \
+  'return IntAddress.new(other, nil, 1, c) # int-disp' \
+  'return IntAddress.new(other, nil, 1, 0_i64) # int-disp' default,release addr_fold
+mutation 'isel: every value is taken to be only the address of accesses' "$ISEL" \
+  '(@uses[v]? || 0) == (@mem_uses[v]? || 0) # access-only' \
+  'true # access-only' default,release addr_fold
+# addr-end
+
+# store-begin
+# A store of a constant is the instruction's own immediate, at its own width; a float stored at an index is stored from its
+# xmm register.
+mutation 'isel: the displacement and the value of a store immediate are exchanged' "$ISEL" \
+  'store_imm_operand(disp, immediate.as(Int64)) # store-imm-pack' \
+  'store_imm_operand(immediate.as(Int64), disp) # store-imm-pack' default,release store_imm
+mutation 'isel: a null pointer is stored as one' "$ISEL" \
+  'return 0_i64 if value.is_a?(Inst) && value.as(Inst).op == Op::ConstNull' \
+  'return 1_i64 if value.is_a?(Inst) && value.as(Inst).op == Op::ConstNull' default,release store_imm
+mutation 'encode: a store immediate is always 64 bits wide' "$ENCODE" \
+  'mov_imm(inst.size, 0, store_imm_value' \
+  'mov_imm(64, 0, store_imm_value' default,release store_imm
+mutation 'isel: an indexed float store is written as an integer store' "$ISEL" \
+  'm.fp = true # store-idx-fp' \
+  'm.fp = false # store-idx-fp' default,release addr_fold
+# store-end
+
+# frame-begin
+# A value spilled to a slot is updated and compared in the slot itself, by the operation's own digit, and only when nothing reads
+# the register it passed through.
+X86_PRESSURE=1 mutation 'peephole: a slot updated in place by an add is updated by a subtract' "$PEEP" \
+  'when XOp::AddImm then 0 # frame-add-digit' \
+  'when XOp::AddImm then 5 # frame-add-digit' default,release coalesce_spill addr_fold
+X86_PRESSURE=1 mutation 'peephole: a slot compared with a constant is subtracted from' "$PEEP" \
+  'm.cond = 7 # frame-cmp-digit' \
+  'm.cond = 5 # frame-cmp-digit' default,release coalesce_spill addr_fold
+X86_PRESSURE=1 NOT_WINDOWS="these programs reach it only with the System V register set" mutation 'peephole: a slot is updated in place though its register is read after' "$PEEP" \
+  ' && (live_after[k + 2] & bit_of(r)) == 0_u64 # frame-rmw-dead' \
+  ' # frame-rmw-dead' default,release coalesce_spill addr_fold
+# frame-end
+
+# spill-begin
+# The values of a function that has more of them than registers are copied between slots and registers; a copy of a value that
+# lives on beside its source, or one changed while the other lives, keeps its own register.
+X86_PRESSURE=1 mutation 'regalloc: a copy whose destination is redefined while its source lives is merged' "$RA" \
+  'conflict[d_k] = true if d_k >= 0 && !own && bit?(live, cand_src[d_k])' \
+  'conflict[d_k] = true if false' default,release coalesce_spill
+X86_PRESSURE=1 mutation 'regalloc: a copy whose source is redefined while its destination lives is merged' "$RA" \
+  's_k = src_head[op.reg]
+        while s_k >= 0
+          conflict[s_k] = true if bit?(live, cand_dst[s_k])' \
+  's_k = -1
+        while s_k >= 0
+          conflict[s_k] = true if bit?(live, cand_dst[s_k])' default,release coalesce_spill
+X86_PRESSURE=1 mutation 'regalloc: a reload of a spilled copy goes to the wrong register' "$RA" \
+  'acc << reload_inst(fn, s.reg, fn.vreg_home[d.reg])' \
+  'acc << reload_inst(fn, s.reg, fn.vreg_home[d.reg] == 0 ? 1 : 0)' default,release coalesce_spill
+X86_PRESSURE=1 mutation 'regalloc: a store to a spill slot is dropped though the slot is read between the two' "$RA" \
+  'pending[slot] = -1 if slot >= 0 && slot <= top' \
+  'nil' default,release coalesce_spill
+# spill-end
+
+echo "mutations run: $MUTATIONS_RUN ($HOST_ID)"
+if [ "$failures" -eq 0 ]; then
+  echo 'ALL NATIVE RELEASE DIFFERENTIAL CHECKS PASSED'
+  exit 0
+fi
+echo 'SOME NATIVE RELEASE DIFFERENTIAL CHECKS FAILED'
+exit 1

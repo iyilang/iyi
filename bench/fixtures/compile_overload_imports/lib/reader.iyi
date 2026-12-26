@@ -1,0 +1,25 @@
+module lib/reader
+
+import lib/kinds::{Key, Value}
+
+pub class Reader
+  def self.element(value : Value, t : Key.class) : String
+    "key"
+  end
+
+  def self.element(value : Value, t : (Key | Nil).class) : String
+    "nilable key"
+  end
+
+  def self.element(value : Value, t : T.class) : String forall T
+    "any"
+  end
+
+  def self.each(value : Value, t : Array(T).class) : String forall T
+    element(value, T)
+  end
+
+  def self.of_key(value : Value) : String
+    element(value, Key)
+  end
+end

@@ -1,0 +1,48 @@
+module elf_tables
+
+# Writes a static-PIE executable linked from hand-made objects that carry call frame descriptions and call rows, for
+# bench/native_backtrace_exercise.sh to read back with bench/lib/elf_tables.py. The first argument is the file to write,
+# the second the target (x86_64 Linux unless given).
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, DebugFunc, FrameDesc, FrameEvent, FrameOp, LineRow}
+import compiler/native/obj/dwarf::{add_eh_frame, add_debug_tables}
+import compiler/native/link/elf_exe::{link_elf}
+import compiler/platform/target::{Target}
+import compiler/native/emit::{to_bytes}
+import std/slice::{Bytes}
+
+def object(target : Target, base : UInt8, names : Array(String), reverse : Bool) : ObjectFile
+  obj = ObjectFile.new(ObjFormat::Elf, target, "iyi-native")
+  code = [] of UInt8
+  64.times { |i| code << ((base.to_i32 + i) & 255).to_u8 }
+  obj.sections << Section.new(".text", SectionKind::Text, 16, to_bytes(code), code.size.to_i64)
+  obj.symbols << Symbol.new(names[0], SymbolKind::Func, SymbolBinding::Global, 0, 0_i64, 40_i64)
+  obj.symbols << Symbol.new(names[1], SymbolKind::Func, SymbolBinding::Global, 0, 40_i64, 24_i64)
+  events = if target.architecture == "x86_64"
+             [FrameEvent.new(1, FrameOp::PushFrameRecord, 0, 16_i64), FrameEvent.new(4, FrameOp::SetFramePointer, 0, 0_i64), FrameEvent.new(8, FrameOp::AllocStack, 0, 48_i64), FrameEvent.new(28, FrameOp::EpilogueStart, 0, 0_i64), FrameEvent.new(30, FrameOp::AllocStack, 0, 16_i64), FrameEvent.new(31, FrameOp::PopFrameRecord, 0, 8_i64), FrameEvent.new(32, FrameOp::EpilogueEnd, 0, 0_i64)]
+           else
+             [FrameEvent.new(4, FrameOp::PushFrameRecord, 0, 0_i64), FrameEvent.new(8, FrameOp::SetFramePointer, 0, 0_i64), FrameEvent.new(28, FrameOp::EpilogueStart, 0, 0_i64), FrameEvent.new(32, FrameOp::PopFrameRecord, 0, 0_i64), FrameEvent.new(36, FrameOp::EpilogueEnd, 0, 0_i64)]
+           end
+  big = FrameDesc.new(0, 40, events)
+  small = FrameDesc.new(1, 24, [] of FrameEvent)
+  if reverse
+    obj.frame_descs << small
+    obj.frame_descs << big
+  else
+    obj.frame_descs << big
+    obj.frame_descs << small
+  end
+  obj.debug_funcs << DebugFunc.new(0, names[0], [LineRow.new(5, 0, 15, 3), LineRow.new(20, 1, 400, 20), LineRow.new(26, 0, 17, 9)])
+  obj.debug_funcs << DebugFunc.new(1, names[1], [LineRow.new(2, 0, 90, 1)])
+  add_eh_frame(obj)
+  add_debug_tables(obj, ["/a/b/c.iyi", "/a/d.iyi"])
+  obj
+end
+
+target = Target.new(Program.args.size > 1 ? Program.args[1] : "x86_64-unknown-linux-gnu")
+objects = [object(target, 0_u8, ["_start", "tail_one"], false), object(target, 100_u8, ["alpha", "beta"], true), object(target, 200_u8, ["gamma", "delta"], true)]
+image = link_elf(objects, "_start")
+if image.is_a?(String)
+  STDERR.puts image.as(String)
+  exit 1
+end
+File.write(Program.args[0], String.new(image.as(Bytes)))

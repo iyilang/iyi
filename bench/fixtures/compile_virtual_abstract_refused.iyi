@@ -1,0 +1,20 @@
+# A call on the virtual type of an abstract class is checked against its first concrete subclass: hosted names `K#a` and lists
+# K's own def, not the abstract one (bench/selfhost_compile_exercise.sh).
+abstract class B
+  abstract def a(x : Int32) : Int32
+end
+
+class K < B
+  def a(x : Int32) : Int32
+    1
+  end
+end
+
+class L < B
+  def a(x : Int32) : Int32
+    2
+  end
+end
+
+x = 1 > 0 ? K.new : L.new
+x.a("s")

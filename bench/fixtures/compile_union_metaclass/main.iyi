@@ -1,0 +1,31 @@
+# The metaclass of a union (`String?.class`, `T.class` with `T` bound to `Int32?`) is a type like any other: written in a
+# restriction, looked up through a bound free variable, and handed on (hosted UnionType#metaclass).
+class Rows
+  def read(t : String.class) : String
+    "string"
+  end
+
+  def read(t : String?.class) : String
+    "string?"
+  end
+
+  def read(t : Int32?.class) : String
+    "int32?"
+  end
+
+  def forward(t : T.class) : String forall T
+    read(T)
+  end
+end
+
+def same(t : T.class) : T.class forall T
+  t
+end
+
+rows = Rows.new
+puts rows.read(String)
+puts rows.read(String?)
+puts rows.forward(Int32?)
+puts rows.forward(String?)
+puts same(Int32?)
+puts same(Int32?) == Int32?

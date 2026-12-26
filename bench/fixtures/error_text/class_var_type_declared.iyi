@@ -1,0 +1,8 @@
+def make : String
+  "s"
+end
+
+class Holder
+  @@b : UInt8 = make
+end
+puts 1

@@ -1,0 +1,18 @@
+import std/option_parser::{OptionParser}
+
+def test(args : Array(String)) : Nil
+  parser = OptionParser.new
+  current = ""
+  first_unrecognised = nil
+  parser.invalid_option do |_flag|
+    first_unrecognised ||= current
+  end
+  parser.before_each do |arg|
+    current = arg
+  end
+  parser.parse(args)
+  puts [first_unrecognised].class
+  puts first_unrecognised.inspect
+end
+
+test(["--bad"])

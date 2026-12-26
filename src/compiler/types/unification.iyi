@@ -31,6 +31,13 @@ pub class TypeUnification
     if type.is_a?(VirtualType)
       return type.as(VirtualType).metaclass
     end
+    # Hosted VirtualMetaclassType#metaclass and the generic instances' metaclasses' (types.cr): the class of a class.
+    if type.is_a?(VirtualMetaclassType) || type.is_a?(GenericClassInstanceMetaclassType) || type.is_a?(GenericModuleInstanceMetaclassType)
+      return type.program.types["Class"]
+    end
+    if type.is_a?(NoReturnType)
+      return type.as(NoReturnType).metaclass
+    end
     nil
   end
 

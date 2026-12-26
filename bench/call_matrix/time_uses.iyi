@@ -1,0 +1,45 @@
+# Calls of the standard library: time uses. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/time::{Time, Span}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+def use_0
+  t = Time.utc(2026, 2, 28, 23, 0, 0)
+  r = t.day_of_week.saturday?
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_0
+
+def use_1
+  t = Time.utc(2026, 2, 28, 23, 0, 0)
+  r = t + Span.new(days: 1_i64)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_1
+
+def use_2
+  t = Time.utc(2026, 2, 28, 23, 0, 0)
+  r = t.shift(months: 1)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_2
+
+def use_3
+  t = Time.utc(2026, 2, 28, 23, 0, 0)
+  r = t.to_s("%F %T")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_3

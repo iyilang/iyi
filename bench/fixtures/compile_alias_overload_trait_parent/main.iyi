@@ -1,0 +1,51 @@
+# Two overloads whose restrictions are compared through an alias (`Bytes` is `Slice(UInt8)`): the comparison reads the parents of
+# `Array(UInt8)`, among them the traits `impl Indexable for Array(T)` and `impl IndexableMutable for Array(T)` gave it, which are
+# the traits at the arguments their impls wrote (hosted includes the instance). Neither overload is more specific than the other.
+import std/slice::{Slice, Bytes}
+import std/deque::{Deque}
+
+alias Pair = Tuple(Int32, Int32)
+
+class Writer
+  def put(v : Bytes) : String
+    "bytes"
+  end
+
+  def put(v : Array(UInt8)) : String
+    "array"
+  end
+
+  def put(v : String) : String
+    "string"
+  end
+
+  def take(v : Array(Int32)) : String
+    "array"
+  end
+
+  def take(v : Deque(Int32)) : String
+    "deque"
+  end
+
+  def take(v : Pair) : String
+    "pair"
+  end
+
+  def pick(v : Pair) : String
+    "pair"
+  end
+
+  def pick(v : Array(Int32)) : String
+    "array"
+  end
+end
+
+w = Writer.new
+puts w.put(Bytes.new(2))
+puts w.put([1_u8, 2_u8])
+puts w.put("x")
+puts w.take([1])
+puts w.take(Deque(Int32).new)
+puts w.take({1, 2})
+puts w.pick({1, 2})
+puts w.pick([1])

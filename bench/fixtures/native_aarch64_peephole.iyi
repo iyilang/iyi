@@ -1,0 +1,78 @@
+module native_aarch64_peephole
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, FrameInfo}
+import compiler/native/aarch64/peephole::{fold_peepholes}
+import compiler/native/aarch64/encode::{Encoder}
+import compiler/native/obj/object::{RelocKind}
+
+def virtual(reg : Int32) : Operand
+  Operand.new(OperandKind::Virtual, reg)
+end
+
+def test(op : MOp, defs : Array(Int32), uses : Array(Int32), imm : Int64 = 0_i64) : MInst
+  inst = MInst.new(op.value.to_i32)
+  defs.each { |reg| inst.defs << virtual(reg) }
+  uses.each { |reg| inst.uses << virtual(reg) }
+  inst.imm = imm
+  inst
+end
+
+def main : Nil
+  fn = MFunction.new("peephole")
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  cset = test(MOp::Cset, [1], [] of Int32)
+  cset.cond = 3
+  block.insts << cset
+  block.insts << test(MOp::Cbz, [] of Int32, [1])
+  block.insts << test(MOp::LsrImm, [2], [0], 17_i64)
+  block.insts << test(MOp::Ubfm, [3], [2], 1_i64)
+  block.insts << test(MOp::Cbnz, [] of Int32, [3])
+  address = test(MOp::AddrSym, [4], [] of Int32)
+  address.sym = 0
+  block.insts << address
+  block.insts << test(MOp::AddImm, [5], [4], 24_i64)
+  block.insts << test(MOp::MovImm, [6], [] of Int32, 1_i64)
+  block.insts << test(MOp::MovImm, [7], [] of Int32, 1_i64)
+  block.insts << test(MOp::Mul, [8], [0, 7])
+  block.insts << test(MOp::Sbfm, [9], [0], 32_i64)
+  store = test(MOp::StrOutgoing, [] of Int32, [9])
+  store.size = 32
+  block.insts << store
+  fold_peepholes(fn)
+  raise "condition branch" unless block.insts[0].opcode == MOp::Bcond.value.to_i32 && block.insts[0].cond == 2
+  raise "bit branch" unless block.insts[1].opcode == MOp::Tbnz.value.to_i32 && block.insts[1].imm == 17_i64 && block.insts[1].uses[0].reg == 0
+  raise "address offset" unless block.insts[2].opcode == MOp::AddrSym.value.to_i32 && block.insts[2].imm == 24_i64 && block.insts[2].defs[0].reg == 5
+  raise "multiply identity" unless block.insts[5].opcode == MOp::Mov.value.to_i32 && block.insts[5].uses[0].reg == 0
+  raise "low-word store" unless block.insts[6].opcode == MOp::StrOutgoing.value.to_i32 && block.insts[6].uses[0].reg == 0
+  shared = MFunction.new("shared")
+  shared_block = MBlock.new(0, "entry")
+  shared.blocks << shared_block
+  shared_block.insts << test(MOp::Cset, [1], [] of Int32)
+  shared_block.insts << test(MOp::Cbnz, [] of Int32, [1])
+  shared_block.insts << test(MOp::Mov, [2], [1])
+  shared_block.insts << test(MOp::Sbfm, [3], [0], 32_i64)
+  wide_store = test(MOp::StrOutgoing, [] of Int32, [3])
+  wide_store.size = 64
+  shared_block.insts << wide_store
+  fold_peepholes(shared)
+  raise "shared flag value" unless shared_block.insts[0].opcode == MOp::Cset.value.to_i32
+  raise "wide store sign extension" unless shared_block.insts[3].opcode == MOp::Sbfm.value.to_i32
+  below = MFunction.new("below")
+  below_block = MBlock.new(0, "entry")
+  below.blocks << below_block
+  below_address = test(MOp::AddrSym, [1], [] of Int32)
+  below_address.sym = 0
+  below_block.insts << below_address
+  below_block.insts << test(MOp::SubImm, [2], [1], 8_i64)
+  fold_peepholes(below)
+  raise "address offset subtract" unless below_block.insts.size == 1 && below_block.insts[0].imm == -8_i64 && below_block.insts[0].defs[0].reg == 2
+  encoder = Encoder.new(FrameInfo.new)
+  address.defs[0] = Operand.new(OperandKind::Physical, 0)
+  encoder.emit(address)
+  raise "relocation count" unless encoder.relocs.size == 2
+  raise "page relocation addend" unless encoder.relocs[0].kind == RelocKind::A64AdrpPage21 && encoder.relocs[0].addend == 24_i64
+  raise "offset relocation addend" unless encoder.relocs[1].kind == RelocKind::A64AddLo12 && encoder.relocs[1].addend == 24_i64
+end
+
+main

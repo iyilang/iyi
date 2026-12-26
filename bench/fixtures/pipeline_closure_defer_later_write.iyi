@@ -99,7 +99,7 @@ def block_in_cleanup
     v11 = nil
     v11 = 2.5
   end
-  puts typeof(v11)
+  puts [v11].class
 end
 
 # The cleanup of an inner `defer` writes through a block a variable an outer `defer`'s cleanup reads.

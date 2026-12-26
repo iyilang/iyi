@@ -1,0 +1,10 @@
+# A C struct field takes what `to_unsafe` answers, and only when that is the field's type; hosted names both
+# (bench/selfhost_compile_exercise.sh).
+lib LibC
+  struct Pair
+    count : Int32
+  end
+end
+
+pair = LibC::Pair.new
+pair.count = "text"

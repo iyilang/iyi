@@ -1,0 +1,7 @@
+module ext
+
+import util
+
+pub def ext : String
+  "ext of libc, " + Libc::Util.who
+end

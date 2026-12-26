@@ -13,7 +13,7 @@ module compiler/semantic/exhaustiveness
 # the hosted `reject!` removes is removed from the list.
 
 import compiler/semantic/top_level::{Const, EnumType, SemanticProgram, Type, UnionType}
-import compiler/macros/methods::{MacroMethods}
+import compiler/macros/strings::{MacroStrings}
 
 pub enum ExhaustivePatternKind
   TypePattern
@@ -241,7 +241,7 @@ pub class ExhaustiveEnumTarget < ExhaustiveTarget
       covered = pattern.member.as(Const)
       @members = @members.reject { |member| member.object_id == covered.object_id }
     elsif pattern.kind == ExhaustivePatternKind::EnumMemberName
-      @members = @members.reject { |member| MacroMethods.underscore(member.name) == pattern.name }
+      @members = @members.reject { |member| MacroStrings.underscore(member.name) == pattern.name }
     elsif pattern.kind == ExhaustivePatternKind::Underscore
       @members = [] of Const
     end
@@ -267,7 +267,7 @@ pub class ExhaustiveEnumTarget < ExhaustiveTarget
       end
     elsif pattern.kind == ExhaustivePatternKind::EnumMemberName
       groups.each do |group|
-        if MacroMethods.underscore(group.member.as(Const).name) == pattern.name
+        if MacroStrings.underscore(group.member.as(Const).name) == pattern.name
           group.targets.each { |target| target.cover_all(patterns, index + 1) }
         end
       end

@@ -1,0 +1,14 @@
+struct Row
+  def initialize(@cells : Array(Int32))
+  end
+end
+
+impl Eunmerable for Row
+  type Elem = Int32
+
+  def each(& : Int32 -> Nil) : Nil
+    @cells.each { |cell| yield cell }
+  end
+end
+
+puts Row.new([1]).to_a

@@ -1,0 +1,7 @@
+module Counted
+  @count : Int32 = 0
+end
+
+module Uses
+  extend Counted
+end

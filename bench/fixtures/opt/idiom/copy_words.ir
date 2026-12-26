@@ -1,0 +1,24 @@
+; iyi-ir 1
+source_filename = "copy_words"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; a copy of 64-bit words by a 64-bit index
+declare void @touch()
+define internal i64 @f(ptr %dst, ptr %src, i64 %count) {
+entry:
+  br label %while
+while:
+  %i = phi i64 [ 0, label %entry ], [ %next, label %body ]
+  %c = icmp slt i64 %i, %count
+  br i1 %c, label %body, label %fail
+body:
+  %sp = getelementptr inbounds i64, ptr %src, i64 %i
+  %v = load i64, ptr %sp, align 8
+  %dp = getelementptr inbounds i64, ptr %dst, i64 %i
+  store i64 %v, ptr %dp, align 8
+  %next = add nsw i64 %i, 1
+  br label %while
+fail:
+  ret i64 0
+}

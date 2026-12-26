@@ -1,0 +1,29 @@
+module test/language/semantic_keeps_the_trait_s_own_ebhi_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Traits
+    trait Sized
+      abstract def measure : Int32
+    end
+
+    impl Sized for Int32
+      def measure : Int32
+        1
+      end
+    end
+
+    def self.go : Int32
+      1.measure
+    end
+  end
+end
+
+test "keeps the trait's own name resolvable from the impl's module" do
+  assert_eq "Int32", static_type(begin
+    App::Traits.go
+  end)
+end

@@ -8,8 +8,9 @@ pub import compiler/foundation/enums
 pub import compiler/foundation/string_pool
 pub import compiler/syntax/token
 import compiler/foundation/location::{Location, LocMark}
-import compiler/foundation/errors::{SyntaxException}
+import compiler/foundation/errors::{raise, ErrorTelling, SyntaxException}
 import compiler/foundation/string_pool::{StringPool}
+import std/unicode::{Unicode}
 import compiler/syntax/token::{Token, TokenKind, Keyword, NumberKind, DelimiterKind, DelimiterState, MacroState, MacroKeywordState}
 
 # Where a lexer reading a macro's expansion is: its file and the expansion's flags, the place a push saved, and the
@@ -89,17 +90,23 @@ pub class Lexer
   getter token : Token
   property line_number : Int32
   property column_number : Int32
-  property filename : String
-  # Set by the formatter when this text is in a macro body: the file line the text starts on. A syntax
-  # error then names the file's line.
-  property macro_body_line : Int32 = 0
-  # The file column the text's first character is at: an error on the text's first line (a one-line macro's
-  # body, after its header) names the file's column.
-  property macro_body_column : Int32 = 1
-  # Set when the text is a macro definition's literal body: the error also says the body is not code (the
-  # hosted formatter rescues that error and keeps the body as written; the port has no rescue, so it refuses
-  # by name). `{% if %}` contents are not rescued by hosted, so their error is hosted's own.
-  property macro_body_kept : Bool = false
+  getter filename : String
+
+  def filename=(value : String) : String
+    @place_told = false
+    @filename = value
+  end
+
+  # Whether the token holds the lexer's file and what it reads there (sync_token_place): they change at a pragma, a
+  # macro's mark and where the parser sets them, not from token to token, and each token has its own line alone.
+  @place_told : Bool = false
+  # The error this reader refused its text with, for a caller that reads the text in a task and catches the panic.
+  getter refusal : SyntaxException? = nil
+  # Set by a caller that reads the text in a task and answers `refusal` itself: the task ends without the line a panic
+  # prints on the error stream.
+  property quiet_refusal : Bool = false
+  # The lines whose line break a literal in macro text holds, collected as next_macro_token passes them, when asked for.
+  property macro_literal_breaks : Set(Int32)? = nil
   # Whether the source is a macro's expansion: every location read from it says so.
   getter macro_expansion : Bool = false
   # Whether this lexer reads a macro's expansion, whatever the place it is at now (a pragma moves the place out of the
@@ -108,19 +115,43 @@ pub class Lexer
 
   # The text's file name is one a `#<loc:...>` pragma wrote (an expansion parsed in the file name of a site a pragma named).
   def pragma_named=(value : Bool) : Bool
+    @place_told = false
     @pragma_file = value
     @token.pragma_file = value
     value
   end
 
   def macro_expansion=(value : Bool) : Bool
+    @place_told = false
     @macro_expansion = value
     @reads_expansion = true if value
     value
   end
 
   # For an expansion, the line of the outermost site that expanded it (Location#site_line).
-  property macro_site_line : Int32 = 0
+  getter macro_site_line : Int32 = 0
+
+  def macro_site_line=(value : Int32) : Int32
+    @place_told = false
+    @macro_site_line = value
+  end
+
+  # The column of that site: it holds for the whole expansion, so no push, pop or pragma saves or clears it.
+  getter macro_site_column : Int32 = 0
+
+  def macro_site_column=(value : Int32) : Int32
+    @place_told = false
+    @macro_site_column = value
+  end
+
+  # The number of the expansion read (MacroTexts), for the whole text as the column is.
+  getter macro_text : Int32 = 0
+
+  def macro_text=(value : Int32) : Int32
+    @place_told = false
+    @macro_text = value
+  end
+
   # For an inline macro's expansion, the line each of its lines was written on (LocMark.line_origins).
   property line_origins : Hash(Int32, Int32)? = nil
   # For an expansion, its location pragmas (hosted macro_expansion_pragmas), and the next one to fire: a cursor,
@@ -305,6 +336,52 @@ pub class Lexer
     end
   end
 
+  # Moves past the bytes from the current one that satisfy the block, each an ASCII character of its own (the block
+  # answers false for a byte from 0x80 up) and none a line break: one column a byte.
+  private def skip_ascii(&) : Nil
+    size = @source.bytesize
+    ptr = @source.to_unsafe
+    first = @pos
+    pos = first
+    while pos < size && (yield ptr[pos])
+      pos = pos + 1
+    end
+    @pos = pos
+    incr_column_number(pos - first)
+  end
+
+  # Whether *b* is a letter, a digit or `_`: ident_part? of an ASCII character.
+  private def ident_byte?(b : UInt8) : Bool
+    (b >= 97_u8 && b <= 122_u8) || (b >= 65_u8 && b <= 90_u8) || b == 95_u8 || (b >= 48_u8 && b <= 57_u8)
+  end
+
+  # Whether the text from here on, blank lines and comments passed over, starts with a word (a letter, `_`, or `@` and a
+  # letter): the token there is no `.`, reading it cannot fail, and it leaves the lexer's flags as it always does. False
+  # says nothing: the text is something else, or what reads it does more than pass over what stands before it.
+  def word_ahead? : Bool
+    return false if @comments_enabled || @doc_enabled || @heredocs_waiting != 0
+    size = @source.bytesize
+    ptr = @source.to_unsafe
+    pos = @pos
+    while pos < size
+      b = ptr[pos]
+      if b == 32_u8 || b == 9_u8 || b == 10_u8
+        pos = pos + 1
+      elsif b == 35_u8
+        # `#<` may be a location pragma, which moves the place.
+        return false if pos + 1 < size && ptr[pos + 1] == 60_u8
+        while pos < size && ptr[pos] != 10_u8
+          return false if ptr[pos] == 0_u8
+          pos = pos + 1
+        end
+      else
+        b = ptr[pos + 1] if b == 64_u8 && pos + 1 < size
+        return b == 95_u8 || (b >= 97_u8 && b <= 122_u8) || (b >= 65_u8 && b <= 90_u8)
+      end
+    end
+    false
+  end
+
   def incr_line_number(column_number : Int32 = 1)
     @line_number = @line_number + 1
     @column_number = column_number
@@ -447,15 +524,19 @@ pub class Lexer
     @token.filename = @filename
     @token.macro_expansion = @macro_expansion
     @token.macro_site_line = @macro_site_line
+    @token.macro_site_column = @macro_site_column
+    @token.macro_text = @macro_text
     @token.origin_line = origin_line_here
     @token.pragma_file = @pragma_file
     @token.macro_origin = @origin
+    @place_told = true
   end
 
   # Fires the location pragmas at or before *start*, the byte the next token starts at (hosted next_token: one that
   # starts after a pragma's byte, as `@{{x}}` does, still takes it).
   def run_location_marks(start : Int32) : Nil
     marks = @location_marks.as(Array(LocMark))
+    first = @mark_index
     while @mark_index < marks.size && marks[@mark_index].pos <= start
       mark = marks[@mark_index]
       @mark_index = @mark_index + 1
@@ -494,14 +575,14 @@ pub class Lexer
         @origin = @stacked_origin
       end
     end
-    @token.pragma_file = @pragma_file
-    @token.macro_origin = @origin
-    @token.line_number = @line_number
-    @token.column_number = @column_number
-    @token.filename = @filename
-    @token.macro_expansion = @macro_expansion
-    @token.macro_site_line = @macro_site_line
-    @token.origin_line = origin_line_here
+    # With no mark fired the token stands where reset_token put it; past a comment, on a later line.
+    if first == @mark_index
+      @token.line_number = @line_number
+      @token.column_number = @column_number
+      @token.origin_line = origin_line_here
+    else
+      sync_token_place
+    end
   end
 
   # The line the current one was written on, when it is a line of an inline macro's text (0 for a place in a file).
@@ -518,7 +599,17 @@ pub class Lexer
   # place to put back).
   private def location_pragma_text? : Bool
     if @pragma_text == 0
-      @pragma_text = @source.includes?("#<loc:") ? 1 : 2
+      @pragma_text = 2
+      size = @source.bytesize - 5
+      ptr = @source.to_unsafe
+      pos = 0
+      while pos < size
+        if ptr[pos] == 35_u8 && ptr[pos + 1] == 60_u8 && ptr[pos + 2] == 108_u8 && ptr[pos + 3] == 111_u8 && ptr[pos + 4] == 99_u8 && ptr[pos + 5] == 58_u8
+          @pragma_text = 1
+          break
+        end
+        pos = pos + 1
+      end
     end
     @pragma_text == 1
   end
@@ -531,6 +622,7 @@ pub class Lexer
 
   def location_place=(place : LexPlace?) : LexPlace?
     if p = place
+      @place_told = false
       @filename = p.filename
       @macro_expansion = p.macro_expansion
       @macro_site_line = p.site_line
@@ -577,14 +669,13 @@ pub class Lexer
   def reset_token
     @token.value = ""
     @token.keyword = nil
-    @token.line_number = @line_number
-    @token.column_number = @column_number
-    @token.filename = @filename
-    @token.macro_expansion = @macro_expansion
-    @token.macro_site_line = @macro_site_line
-    @token.origin_line = origin_line_here
-    @token.pragma_file = @pragma_file
-    @token.macro_origin = @origin
+    if @place_told
+      @token.line_number = @line_number
+      @token.column_number = @column_number
+      @token.origin_line = origin_line_here
+    else
+      sync_token_place
+    end
     @token.passed_backslash_newline = false
     @token.invalid_escape = false
     @token.doc = nil
@@ -629,6 +720,11 @@ pub class Lexer
     next_char == c1 && next_char == c2 && next_char == c3 && next_char == c4 && next_char == c5 && next_char == c6 && next_char == c7 && next_char == c8 && next_char == c9
   end
 
+  # A constant's name starts with a capital or a title-case letter of any script: `Ünder` is one.
+  private def constant_start?(char : Char) : Bool
+    char.ascii_uppercase? || (char.ord > 0x9F && (Unicode.uppercase?(char) || Unicode.titlecase?(char)))
+  end
+
   def self.ident_start?(char : Char) : Bool
     char.ascii_letter? || char == '_' || char.ord > 0x9F
   end
@@ -640,6 +736,11 @@ pub class Lexer
   # Hosted lexer.cr 3053: a name is an identifier when its first character starts one, so `limit` and `limit?` both are.
   def self.ident?(name : String) : Bool
     !name.empty? && ident_start?(name[0])
+  end
+
+  # A setter's name: an identifier and `=`, not `==` or `<=`.
+  def self.setter?(name : String) : Bool
+    ident?(name) && name.ends_with?('=')
   end
 
   def ident_part_or_end?(char : Char) : Bool
@@ -683,6 +784,7 @@ pub class Lexer
   end
 
   def scan_ident(start_pos : Int32) : Token
+    skip_ascii { |b| ident_byte?(b) }
     while Lexer.ident_part?(current_char)
       next_char
     end
@@ -699,16 +801,30 @@ pub class Lexer
   end
 
   def raise_syntax_error(msg : String, line : Int32 = @line_number, col : Int32 = @column_number) : NoReturn
-    raise syntax_error_text(msg, line, col, @filename)
+    refuse(noted_syntax_error(msg, Location.new(@filename, line, col, @macro_expansion, @macro_site_line, 0, "", false, @macro_site_column, @macro_text)))
+  end
+
+  # Ends the read with *text*, in silence when the caller asked for that (quiet_refusal).
+  def refuse(text : String) : NoReturn
+    IyiScheduler.panic_current(text) if @quiet_refusal
+    raise text
+  end
+
+  # The text a syntax error raises, noted with the sentence and the place hosted tells.
+  def noted_syntax_error(msg : String, at : Location, size : Int32 = 0) : String
+    text = syntax_error_text(msg, at.line_number, at.column_number, at.filename)
+    ErrorTelling.on? ? ErrorTelling.note(text, msg, at, size) : text
   end
 
   def syntax_error_text(msg : String, line : Int32, col : Int32, filename : String) : String
-    if @macro_body_line > 0
-      text = msg
-      text = "#{msg} (in a macro body the self-hosted formatter cannot read as code; the hosted formatter keeps such a body as written)" if @macro_body_kept
-      return SyntaxException.new(text, line + @macro_body_line - 1, line == 1 ? col + @macro_body_column - 1 : col, filename).to_s
+    refusal = SyntaxException.new(msg, line, col, filename)
+    @refusal = refusal
+    if @macro_expansion && @macro_site_line > 0
+      # What a macro wrote is no file's text: the line and column are the expansion's own, so they follow the sentence hosted
+      # gives alone ("There was a problem expanding macro", then `Error: <message>`), after the place the expansion was written.
+      return "#{msg}\n  in the text a macro wrote, expanded at #{filename}:#{@macro_site_line}:#{@macro_site_column} (the text's own line #{line}, column #{col})"
     end
-    SyntaxException.new(msg, line, col, filename).to_s
+    refusal.to_s
   end
 
   # Hosted check_nul_byte: `current_char` answers '\0' past the last byte, and every loop takes a '\0' for the end, so a
@@ -897,10 +1013,12 @@ pub class Lexer
       elsif @wants_def_or_macro_name
         @token.type = TokenKind::OP_SLASH
       elsif @slash_is_regex
+        refuse_slash_comment(char)
         delimited_pair(DelimiterKind::REGEX, "/", "/", start_pos)
       elsif char.ascii_whitespace? || char == '\0'
         @token.type = TokenKind::OP_SLASH
       elsif @wants_regex
+        refuse_slash_comment(char)
         delimited_pair(DelimiterKind::REGEX, "/", "/", start_pos)
       else
         @token.type = TokenKind::OP_SLASH
@@ -967,6 +1085,9 @@ pub class Lexer
     when ':'
       if next_char == ':'
         next_char(TokenKind::OP_COLON_COLON)
+      elsif @iyi && current_char == '=' && peek_next_char != '=' && peek_next_char != '~'
+        # Go's `x := 5`: `:=` is no symbol (`:==` and `:=~` are).
+        raise_syntax_error("there is no `:=`: a variable is `x = 5`, and its type is the value's", @token.line_number, @token.column_number)
       elsif @wants_symbol
         consume_symbol
       else
@@ -1532,8 +1653,10 @@ pub class Lexer
       end
       scan_ident(start_pos)
     else
-      if ch.ascii_uppercase?
-        while Lexer.ident_part?(next_char)
+      if constant_start?(ch)
+        skip_ascii { |b| ident_byte?(b) }
+        while Lexer.ident_part?(current_char)
+          next_char
         end
         @token.type = TokenKind::CONST
         @token.value = string_range_from_pool(start_pos)
@@ -1555,6 +1678,7 @@ pub class Lexer
   end
 
   private def consume_whitespace
+    skip_ascii { |b| b == 32_u8 || b == 9_u8 }
     while true
       case current_char
       when ' ', '\t'
@@ -1577,7 +1701,8 @@ pub class Lexer
   end
 
   private def consume_newlines
-    return unless @heredocs_waiting == 0
+    # Hosted: a reader that counts whitespace (the formatter) takes one line break per token.
+    return if @count_whitespace || @heredocs_waiting > 0
     while true
       if current_char == '\n'
         next_char
@@ -1605,7 +1730,18 @@ pub class Lexer
     end
   end
 
+  # Runs over the ASCII bytes of a comment a byte at a time, which is nearly all of one;
+  # a byte that is not ASCII, a newline or the end goes on through current_char.
   private def skip_comment
+    size = @source.bytesize
+    ptr = @source.to_unsafe
+    pos = @pos
+    while pos < size
+      b = ptr[pos].to_i
+      break if b >= 0x80 || b == 10 || b == 0
+      pos = pos + 1
+    end
+    @pos = pos
     while current_char != '\n' && current_char != '\0'
       next_char_no_column_increment
     end
@@ -1688,43 +1824,65 @@ pub class Lexer
   private def consume_char_unicode_escape : Int32
     if peek_next_char == '{'
       next_char
-      next_char
-      val = 0
-      while current_char != '}'
-        if current_char == '\0'
-          raise_syntax_error("unterminated unicode escape")
-        end
-        d = hex_value(current_char)
-        if d < 0
-          raise_syntax_error("expected hexadecimal character in unicode escape")
-        end
-        val = (val << 4) | d
-        next_char
-      end
-      val
-    else
-      val = 0
-      i = 0
-      while i < 4
-        next_char
-        d = hex_value(current_char)
-        if d < 0
-          raise_syntax_error("expected hexadecimal character in unicode escape")
-        end
-        val = (val << 4) | d
-        i = i + 1
-      end
-      val
+      return consume_braced_unicode_escape(false)
     end
+    consume_plain_unicode_escape
+  end
+
+  private def unicode_digit(char : Char) : Int32
+    digit = hex_value(char)
+    raise_syntax_error("expected hexadecimal character in unicode escape") if digit < 0
+    digit
+  end
+
+  private def consume_plain_unicode_escape : Int32
+    codepoint = 0
+    i = 0
+    while i < 4
+      codepoint = codepoint * 16 + unicode_digit(next_char)
+      i = i + 1
+    end
+    raise_syntax_error("invalid unicode codepoint (surrogate half)") if codepoint >= 0xD800 && codepoint <= 0xDFFF
+    codepoint
+  end
+
+  # Hosted consume_braced_unicode_escape: up to six digits; with *spaces* a space ends one codepoint of several.
+  private def consume_braced_unicode_escape(spaces : Bool) : Int32
+    codepoint = 0
+    closed = false
+    space = false
+    digits = false
+    char = '\0'
+    i = 0
+    while i < 6
+      char = next_char
+      if char == '}'
+        closed = true
+        break
+      elsif char == ' ' && spaces
+        space = true
+        break
+      end
+      codepoint = codepoint * 16 + unicode_digit(char)
+      digits = true
+      i = i + 1
+    end
+    raise_syntax_error("expected hexadecimal character in unicode escape") unless digits
+    raise_syntax_error("invalid unicode codepoint (too large)") if codepoint > 0x10FFFF
+    raise_syntax_error("invalid unicode codepoint (surrogate half)") if codepoint >= 0xD800 && codepoint <= 0xDFFF
+    unless space
+      char = next_char unless closed
+      raise_syntax_error("expected '}' to close unicode escape") unless char == '}'
+    end
+    codepoint
   end
 
   private def consume_string_hex_escape : UInt8
-    d1 = hex_value(next_char)
-    d2 = hex_value(next_char)
-    if d1 < 0 || d2 < 0
-      raise_syntax_error("expected hexadecimal character in escape sequence")
-    end
-    ((d1 << 4) | d2).to_u8
+    high = hex_value(next_char)
+    raise_syntax_error("invalid hex escape") if high < 0
+    low = hex_value(next_char)
+    raise_syntax_error("invalid hex escape") if low < 0
+    ((high << 4) | low).to_u8
   end
 
   # A `\xHH` or octal escape is one byte. `unsafe_chr` encodes 0x80..0xFF as the
@@ -1735,18 +1893,27 @@ pub class Lexer
   end
 
   private def consume_string_unicode_escape : String
-    cp = consume_char_unicode_escape
-    cp.unsafe_chr.to_s
+    unless peek_next_char == '{'
+      return consume_plain_unicode_escape.unsafe_chr.to_s
+    end
+    next_char
+    String.build do |io|
+      while true
+        io << consume_braced_unicode_escape(true).unsafe_chr
+        break unless current_char == ' '
+      end
+    end
   end
 
   private def consume_octal_escape(first_digit : Char) : UInt8
     val = first_digit.ord - 48
     count = 1
-    while count < 3 && peek_next_char >= '0' && peek_next_char <= '7'
+    while count <= 3 && peek_next_char >= '0' && peek_next_char <= '7'
       next_char
       val = (val << 3) | (current_char.ord - 48)
       count = count + 1
     end
+    raise_syntax_error("octal value too big") if val >= 256
     val.to_u8
   end
 
@@ -1792,12 +1959,13 @@ pub class Lexer
       when 'o' then base = 8
       when 'x' then base = 16
       when '0'..'9'
-        raise_syntax_error("octal constants should be prefixed with 0o")
+        next_char
+        number_error("octal constants should be prefixed with 0o", start_pos)
       when '_'
         next_char
         next_char
         if current_char >= '0' && current_char <= '9'
-          raise_syntax_error("octal constants should be prefixed with 0o")
+          number_error("octal constants should be prefixed with 0o", start_pos)
         end
         has_underscores = true
         last_is_underscore = true
@@ -1808,11 +1976,11 @@ pub class Lexer
         next_char # skip prefix (b, o, x)
         pos_after_prefix = current_pos
         if current_char == '_'
-          raise_syntax_error("unexpected '_' in number")
+          number_error("unexpected '_' in number", start_pos)
         end
         d = char_to_digit(current_char)
         if d < 0 || d >= base
-          raise_syntax_error("numeric literal without digits")
+          number_error("numeric literal without digits", start_pos)
         end
       end
     end
@@ -1828,19 +1996,19 @@ pub class Lexer
       end
 
       if pos_before_exponent >= 0 && current_pos <= pos_before_exponent
-        raise_syntax_error("invalid decimal number exponent")
+        number_error("invalid decimal number exponent", start_pos)
       end
 
       case ch = current_char
       when '_'
         if last_is_underscore
-          raise_syntax_error("consecutive underscores in numbers aren't allowed")
+          number_error("consecutive underscores in numbers aren't allowed", start_pos)
         end
         has_underscores = true
         last_is_underscore = true
       when '.'
         if last_is_underscore
-          raise_syntax_error("unexpected '_' in number")
+          number_error("unexpected '_' in number", start_pos)
         end
         if is_decimal || base != 10 || !(peek_next_char >= '0' && peek_next_char <= '9')
           break
@@ -1857,15 +2025,15 @@ pub class Lexer
           next_char
         end
         if peek_next_char == '_'
-          raise_syntax_error("unexpected '_' in number")
+          number_error("unexpected '_' in number", start_pos)
         end
         pos_before_exponent = current_pos + 1
       when 'i', 'u', 'f'
         if ch == 'f' && base != 10
           if base == 2
-            raise_syntax_error("binary float literal is not supported")
+            number_error("binary float literal is not supported", start_pos)
           elsif base == 8
-            raise_syntax_error("octal float literal is not supported")
+            number_error("octal float literal is not supported", start_pos)
           end
           break
         end
@@ -1879,7 +2047,7 @@ pub class Lexer
         break
       else
         if last_is_underscore
-          raise_syntax_error("trailing '_' in number")
+          number_error("trailing '_' in number", start_pos)
         end
         break
       end
@@ -1906,9 +2074,9 @@ pub class Lexer
       if converted.nil?
         # Hosted keeps no value for a number past a UInt128 and refuses it here, by the suffix's type or the widest.
         if suffix_size == 0
-          integer_doesnt_fit(string_range(start_pos, pos_before_suffix), negative ? "Int64" : "UInt64", nil)
+          integer_doesnt_fit(string_range(start_pos, pos_before_suffix), negative ? "Int64" : "UInt64", nil, start_pos)
         end
-        integer_doesnt_fit(string_range(start_pos, pos_before_suffix), integer_type_name(@token.number_kind), nil)
+        integer_doesnt_fit(string_range(start_pos, pos_before_suffix), integer_type_name(@token.number_kind), nil, start_pos)
       end
       dec_val = converted.as(String)
       first_b = @source[start_pos].to_s
@@ -1924,16 +2092,16 @@ pub class Lexer
         @token.number_kind = NumberKind::F64
       end
       unless @token.number_kind.float?
-        raise_syntax_error("Invalid suffix #{@token.number_kind.to_s} for decimal number")
+        number_error("Invalid suffix #{@token.number_kind.to_s} for decimal number", start_pos)
       end
       return
     end
 
     # Integer magnitude and suffix checks
     if suffix_size == 0
-      @token.number_kind = determine_default_integer_kind(significant_digits(raw_num), negative, string_range(start_pos, pos_before_suffix))
+      @token.number_kind = determine_default_integer_kind(significant_digits(raw_num), negative, string_range(start_pos, pos_before_suffix), start_pos)
     else
-      check_integer_fits_in_kind(raw_num, @token.number_kind, negative, string_range(start_pos, pos_before_suffix))
+      check_integer_fits_in_kind(raw_num, @token.number_kind, negative, string_range(start_pos, pos_before_suffix), start_pos)
     end
   end
 
@@ -1992,16 +2160,21 @@ pub class Lexer
     s[from, s.bytesize - from]
   end
 
-  private def integer_doesnt_fit(literal : String, type : String, alternative : String?) : NoReturn
+  private def integer_doesnt_fit(literal : String, type : String, alternative : String?, start_pos : Int32) : NoReturn
     if alternative
-      raise_syntax_error("#{literal} doesn't fit in an #{type}, try using the suffix #{alternative}")
+      number_error("#{literal} doesn't fit in an #{type}, try using the suffix #{alternative}", start_pos)
     end
-    raise_syntax_error("#{literal} doesn't fit in an #{type}")
+    number_error("#{literal} doesn't fit in an #{type}", start_pos)
+  end
+
+  # An error about the number read from *start_pos* so far, placed where it starts and marked as far as it was read.
+  private def number_error(msg : String, start_pos : Int32) : NoReturn
+    refuse(noted_syntax_error(msg, @token.location, current_pos - start_pos))
   end
 
   # Hosted lexer.cr scan_number, a literal with no suffix: its kind by the number of its digits, and a literal past a
   # UInt64 (an Int64 when negative) is refused, with the suffix that would take it. *num_str* is significant_digits.
-  private def determine_default_integer_kind(num_str : String, negative : Bool, literal : String) : NumberKind
+  private def determine_default_integer_kind(num_str : String, negative : Bool, literal : String, start_pos : Int32) : NumberKind
     sz = num_str.bytesize
     limit_type = negative ? "Int64" : "UInt64"
 
@@ -2019,29 +2192,29 @@ pub class Lexer
       if fits_in_i64?(num_str, negative)
         NumberKind::I64
       elsif negative
-        integer_doesnt_fit(literal, "Int64", "i128")
+        integer_doesnt_fit(literal, "Int64", "i128", start_pos)
       else
         NumberKind::U64
       end
     elsif sz == 20
-      integer_doesnt_fit(literal, "Int64", "i128") if negative
+      integer_doesnt_fit(literal, "Int64", "i128", start_pos) if negative
       if fits_in_u64?(num_str)
         NumberKind::U64
       else
-        integer_doesnt_fit(literal, "UInt64", "i128")
+        integer_doesnt_fit(literal, "UInt64", "i128", start_pos)
       end
     elsif sz < 39
-      integer_doesnt_fit(literal, limit_type, "i128")
+      integer_doesnt_fit(literal, limit_type, "i128", start_pos)
     elsif sz == 39
       if compare_numeric_strings(num_str, negative ? "170141183460469231731687303715884105728" : "170141183460469231731687303715884105727") <= 0
-        integer_doesnt_fit(literal, limit_type, "i128")
+        integer_doesnt_fit(literal, limit_type, "i128", start_pos)
       elsif !negative && compare_numeric_strings(num_str, "340282366920938463463374607431768211455") <= 0
-        integer_doesnt_fit(literal, "UInt64", "u128")
+        integer_doesnt_fit(literal, "UInt64", "u128", start_pos)
       else
-        integer_doesnt_fit(literal, limit_type, nil)
+        integer_doesnt_fit(literal, limit_type, nil, start_pos)
       end
     else
-      integer_doesnt_fit(literal, limit_type, nil)
+      integer_doesnt_fit(literal, limit_type, nil, start_pos)
     end
   end
 
@@ -2098,11 +2271,11 @@ pub class Lexer
 
   # Hosted lexer.cr gen_check_int_fits_in_size, a literal with a suffix: an unsigned kind refuses a negative literal,
   # and a value past the kind's range is refused, both naming the literal as written.
-  private def check_integer_fits_in_kind(s : String, kind : NumberKind, negative : Bool, literal : String)
+  private def check_integer_fits_in_kind(s : String, kind : NumberKind, negative : Bool, literal : String, start_pos : Int32)
     num_str = significant_digits(s)
     type_name = integer_type_name(kind)
     if negative && (kind == NumberKind::U8 || kind == NumberKind::U16 || kind == NumberKind::U32 || kind == NumberKind::U64 || kind == NumberKind::U128)
-      raise_syntax_error("Invalid negative value #{literal} for #{type_name}")
+      number_error("Invalid negative value #{literal} for #{type_name}", start_pos)
     end
     fits = case kind
            when NumberKind::I8
@@ -2130,7 +2303,7 @@ pub class Lexer
            end
 
     unless fits
-      raise_syntax_error("#{literal} doesn't fit in an #{type_name}")
+      number_error("#{literal} doesn't fit in an #{type_name}", start_pos)
     end
   end
 
@@ -2588,12 +2761,15 @@ pub class Lexer
             @token.value = "\\" + char.to_s
           end
         else
+          # A heredoc's name is no delimiter an escape can write: in `<<-text`, `\t` is a tab (hosted compares the
+          # name, a String, with the Char, which never holds).
+          heredoc = delimiter_state.kind == DelimiterKind::HEREDOC
           case char = next_char
           when '\\'
             string_token_escape_value("\\")
-          when str_end[0]
+          when heredoc ? '\\' : str_end[0]
             string_token_escape_value(str_end)
-          when str_nest[0]
+          when heredoc ? '\\' : str_nest[0]
             string_token_escape_value(str_nest)
           when '#'
             string_token_escape_value("#")
@@ -2646,7 +2822,8 @@ pub class Lexer
                 end
               end
             end
-            return next_string_token(delimiter_state)
+            # The token's raw text starts at the backslash (set below).
+            next_string_token(delimiter_state)
           when '\0'
             raise_unterminated_quoted(delimiter_state)
           else
@@ -2816,7 +2993,7 @@ pub class Lexer
   def skip_macro_whitespace : Nil
     while current_char.ascii_whitespace?
       if current_char == '\n'
-        incr_line_number(1)
+        incr_line_number(0)
       end
       next_char
     end
@@ -3088,6 +3265,9 @@ pub class Lexer
       if current_char == '#'
         char = next_char
       end
+      # What ends the comment, or may, is one of these; the rest of its text is passed over.
+      skip_ascii { |b| b != 10_u8 && b != 123_u8 && b != 92_u8 && b != 0_u8 && b < 128_u8 }
+      char = current_char
       while true
         case char
         when '\n'
@@ -3166,9 +3346,27 @@ pub class Lexer
     until char == '{' || char == '\0' ||
           (char == '\\' && (peek_next_char == '{' || peek_next_char == '%')) ||
           (whitespace && delimiter_state.nil? && char == 'e')
+      # Inside a word, or a run of spaces, the text changes nothing below: a word past its first character is no keyword's
+      # start, and neither is a space.
+      if delimiter_state.nil?
+        if whitespace
+          if char == ' '
+            skip_ascii { |b| b == 32_u8 }
+            char = current_char
+            next
+          end
+        elsif Lexer.ident_part?(char) && !beginning_of_line && char.ord < 128
+          skip_ascii { |b| ident_byte?(b) }
+          char = current_char
+          next
+        end
+      end
       case char
       when '\n'
-        incr_line_number(1)
+        if breaks = @macro_literal_breaks
+          breaks.add(@line_number) if delimiter_state
+        end
+        incr_line_number(0)
         whitespace = true
         beginning_of_line = true
         char = next_char
@@ -3355,14 +3553,29 @@ pub class Lexer
     t
   end
 
-  private def raise_unterminated_quoted(state : DelimiterState) : NoReturn
+  # A `/` where an operand starts, followed by `*` or by a second `/` and a space, is a C-family comment and no regex.
+  private def refuse_slash_comment(char : Char) : Nil
+    return nil unless @iyi
+    if char == '*'
+      raise_syntax_error("`/*` opens no comment here: a comment starts with `#` and runs to the end of its line, one `#` per line (`# say hi`)", @token.line_number, @token.column_number)
+    elsif char == '/' && (peek_next_char.ascii_whitespace? || peek_next_char == '\0')
+      raise_syntax_error("`//` opens no comment here: a comment starts with `#` and runs to the end of its line (`# say hi`)", @token.line_number, @token.column_number)
+    end
+    nil
+  end
+
+  def raise_unterminated_quoted(state : DelimiterState) : NoReturn
     case state.kind
     when DelimiterKind::COMMAND
-      raise_syntax_error("Unterminated command")
+      raise_syntax_error("Unterminated command literal")
     when DelimiterKind::REGEX
       raise_syntax_error("Unterminated regular expression")
     when DelimiterKind::HEREDOC
-      raise_syntax_error("Unterminated heredoc")
+      raise_syntax_error("Unterminated heredoc: can't find \"#{state.the_end}\" anywhere before the end of file")
+    when DelimiterKind::STRING_ARRAY
+      raise_syntax_error("Unterminated string array literal")
+    when DelimiterKind::SYMBOL_ARRAY
+      raise_syntax_error("Unterminated symbol array literal")
     else
       raise_syntax_error("Unterminated string literal")
     end

@@ -1,0 +1,34 @@
+class Holder
+  @cb : (String -> Nil)?
+
+  def initialize
+    @cb = nil
+  end
+
+  def on(&block : String -> Nil) : Nil
+    @cb = block
+  end
+
+  def fire(value : String) : Nil
+    if cb = @cb
+      cb.call(value)
+    end
+  end
+end
+
+def test : Nil
+  reader = Holder.new
+  writer = Holder.new
+  a = nil
+  b = a
+  reader.on do |value|
+    puts [b].class
+    puts value
+  end
+  writer.on { |value| a = value }
+  writer.fire("x")
+  reader.fire("y")
+  puts [b].class
+end
+
+test

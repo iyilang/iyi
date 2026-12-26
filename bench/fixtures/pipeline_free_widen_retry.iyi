@@ -1,0 +1,10 @@
+# A call no overload matches in the written order, in which an argument meets a free variable bound to another type: hosted
+# retries it with the arguments restricted in another order (`first(nil, n)` restricts from `y`, so T is Int32 and the nil
+# takes the other alternative of `T?`), and runs the first overload: it prints `Nil Int32`. The port retries in hosted's order
+# and reads the names the retry bound in the def's body.
+def first(x : T?, y : T) forall T
+  "#{typeof(x)} #{typeof(y)} #{T}"
+end
+
+n = [1][0]
+puts first(nil, n)

@@ -1,0 +1,13 @@
+module ins_driver
+
+import ins_errors::{DBError, StreamError}
+import ins_core_glob::{Link, LinkLost}
+
+pub def lost_link(link : Link, error : DBError) : DBError
+  return LinkLost.new(link, error) if error.is_a?(StreamError)
+  error
+end
+
+pub def fresh_link(link : Link) : DBError
+  LinkLost.new(link)
+end

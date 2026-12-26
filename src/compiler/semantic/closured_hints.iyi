@@ -4,6 +4,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, NodeMap}
 import compiler/semantic/top_level::{SemanticProgram, Type}
 import compiler/types/merge::{TypeMerge}
+import compiler/semantic/local_table::{LocalTable}
 
 # The type every read of one mutably closured variable is given while typing (hosted MetaVar#type of a variable that is
 # closured and mutably closured: every value assigned to it, and Nil where a read found it unassigned). `version`
@@ -12,8 +13,10 @@ pub class ClosuredMeta
   getter types : Array(Type)
   getter merged : Type?
   getter version : Int32
+  # The def whose typing the union belongs to, held so that no later def takes its address (ClosuredHints#meta).
+  getter instance : Def?
 
-  def initialize
+  def initialize(@instance : Def?)
     @types = [] of Type
     @merged = nil
     @version = 0
@@ -36,21 +39,50 @@ pub class ClosuredMeta
   end
 end
 
+# One `pointerof(x)` of a local as last typed: the storage its variable is in, and the type the pointer was given.
+pub class PointerRead
+  getter key : String?
+  getter name : String
+  getter unions : LocalTable
+  getter type : Type
+
+  def initialize(@key : String?, @name : String, @unions : LocalTable, @type : Type)
+  end
+end
+
+# The closure analysis of one typed body, for ClosuredHints.adopt_in_place: what it finds goes to ClosuredHints.found.
+pub abstract class ClosureAnalysis
+  abstract def walk(def_node : Def?, self_type : Type?, root : ASTNode) : Nil
+end
+
 # Hosted types every read of a variable that a proc literal or captured block closes over and that is assigned again
 # (MainVisitor#check_mutably_closured) by binding the read to the variable's MetaVar, so it has the type of every value
 # the variable is ever assigned, later ones included. Which reads hosted binds depends on the order it meets them and on
 # which blocks are captured, which the closure analysis learns only after typing (ClosureWalk). When that analysis finds
-# a read typed narrower than the union, it records the reads hosted binds, by source position, and the compiler types
-# the program again (Compiler#compile): this time those reads, and the assignments whose entries hosted binds, take the
+# a read typed narrower than the union, it records the reads hosted binds, by source position, and they are typed again:
+# with the body they are in where its own analysis finds them (adopt_in_place), else with the program, from source
+# (Compiler#compile). This time those reads, and the assignments whose entries hosted binds, take the
 # union as it is typed, the statements from the first of them typed again until it settles (MainVisitor
 # visit(Expressions)). The analysis then checks every read again, so a read typed otherwise is still refused.
 pub class ClosuredHints
+  # What walks one def's closures once its body is typed, or the top-level code's (closures.iyi's ClosureProbe, which
+  # needs the body typer this module comes before).
+  @@analysis : ClosureAnalysis? = nil
+  # Whether a body is typed again on the spot, in passes, when its own closure analysis finds reads to give the union
+  # (MainVisitor#closured_in_place?), and whether this run did. Such a run that is refused in the end is no answer: the
+  # program is compiled again without it (Compiler#compile).
+  @@in_place = true
+  @@in_place_used = false
   @@active = ClosuredHints.new
   @@found = ClosuredHints.new
   # The defs (by node) whose typing met a proc literal or a captured block this run, and whether top-level code did:
   # the closure analysis Compiler#closured_retry? runs before lowering looks at those only.
   @@closure_defs = NodeMap(Bool).new
   @@closure_top = false
+  # The defs whose bodies were typed to the end with no proc literal and no captured block met in them (closeless?).
+  @@closeless = NodeMap(Bool).new
+  # Every `pointerof` of a local typed this run, by node.
+  @@pointer_reads = Hash(UInt64, PointerRead).new
   # Compiler#compile types the program again when a typing notes something new, so a refusal that notes it is not raised.
   @@retries = false
 
@@ -58,22 +90,34 @@ pub class ClosuredHints
   getter reads : Hash(String, String)
   # Position of every assignment to a hinted variable -> its group; the value joins the union.
   getter assigns : Hash(String, String)
+  # A `defer` cleanup's position and a variable it narrows -> the variable's group: hosted narrows the cleanup's entry of it
+  # from the MetaVar, every value the scope assigns, whatever the flow holds at the `defer` (filter_vars).
+  getter narrows : Hash(String, String)
+  # The reads in a `defer` cleanup's proc this run typed of a variable the cleanup had narrowed or assigned itself (hosted
+  # iyi_defer_entries): entries of the cleanup's own, which are not bound as its other reads are. By node: the conditions of
+  # a `case` read its subject at one position, the first as any value and the later ones as what the first left.
+  getter own_reads : NodeMap(Bool) = NodeMap(Bool).new
   # The assignments whose entry hosted binds to the MetaVar: the reads after them see the union.
   getter bound_assigns : Hash(String, Bool)
-  # Typing state of one run.
+  # Typing state of one run: the union each instance of a group's def gives the variable (hosted types every instance with
+  # MetaVars of its own), by the group and the instance's def (meta).
   getter metas : Hash(String, ClosuredMeta)
   getter read_log : Array(Tuple(ClosuredMeta, Int32))
   # Declarations (by their variable's position) a write the port met only while typing, a macro's, widened past the
   # reads their declaration reached: the next typing settles the statements from them (MainVisitor#declared_settle_index).
   getter declared : Hash(String, Bool)
-  # The union of the values each instance of a def typed for more than one argument list assigns a hinted variable, by the
-  # variable's group (ClosureFrame#shared_union_differs?).
-  getter shared_unions : Hash(String, String) = Hash(String, String).new
+  # The positions of the `pointerof(x)` of a local that a later write gave another type: hosted types the pointer by the
+  # variable's MetaVar, so this typing settles the statements from them with every value the variable is assigned.
+  getter pointers : Hash(String, Bool) = Hash(String, Bool).new
+  # How many times hints joined these while the program was being typed (adopt_in_place): a block typed before the last
+  # time may have read a variable without its hint.
+  getter epoch : Int32 = 0
 
   def initialize
     @declared = Hash(String, Bool).new
     @reads = Hash(String, String).new
     @assigns = Hash(String, String).new
+    @narrows = Hash(String, String).new
     @bound_assigns = Hash(String, Bool).new
     @metas = Hash(String, ClosuredMeta).new
     @read_log = [] of Tuple(ClosuredMeta, Int32)
@@ -97,13 +141,60 @@ pub class ClosuredHints
     @@retries = value
   end
 
+  def self.analysis=(value : ClosureAnalysis?) : Nil
+    @@analysis = value
+  end
+
+  def self.in_place? : Bool
+    @@in_place && @@retries
+  end
+
+  def self.in_place_used? : Bool
+    @@in_place_used
+  end
+
+  # The body of `def_node` (nil: the top-level code *root*), typed now, met a closure, and its analysis finds reads this run
+  # did not type with the union: they join the hints this run types with, and the body is to be typed again.
+  def self.adopt_in_place(def_node : Def?, self_type : Type?, root : ASTNode) : Bool
+    analysis = @@analysis
+    return false if analysis.nil?
+    if d = def_node
+      return false unless @@closure_defs.has_key?(d)
+    elsif !@@closure_top
+      return false
+    end
+    kept = @@found
+    @@found = ClosuredHints.new
+    analysis.as(ClosureAnalysis).walk(def_node, self_type, root)
+    grew = found_new?
+    if grew
+      @@active.adopt_from(@@found)
+      @@active.next_epoch
+      @@in_place_used = true
+    end
+    @@found = kept
+    grew
+  end
+
+  # The next typings of the program start from source with no hints, and none is made on the spot.
+  def self.abandon_in_place : Nil
+    reset
+    @@retries = true
+    @@in_place = false
+  end
+
   # A compilation starts with no hints.
   def self.reset : Nil
     @@retries = false
+    @@in_place = true
+    @@in_place_used = false
+    @@analysis = nil
     @@active = ClosuredHints.new
     @@found = ClosuredHints.new
     @@closure_defs = NodeMap(Bool).new
+    @@closeless = NodeMap(Bool).new
     @@closure_top = false
+    @@pointer_reads = Hash(UInt64, PointerRead).new
     nil
   end
 
@@ -121,6 +212,27 @@ pub class ClosuredHints
     @@closure_defs.has_key?(def_node)
   end
 
+  # The typed program is dropped: what is kept by its nodes goes with it, and the hints, which name positions, stay.
+  def self.forget_typed : Nil
+    @@closure_defs = NodeMap(Bool).new
+    @@closeless = NodeMap(Bool).new
+    @@pointer_reads = Hash(UInt64, PointerRead).new
+    @@active.own_reads.clear
+    @@analysis = nil
+  end
+
+  # The body of `def_node` was typed to its end.
+  def self.note_typed(def_node : Def) : Nil
+    @@closeless[def_node] = true unless @@closure_defs.has_key?(def_node)
+    nil
+  end
+
+  # Nothing in the def's typed body closes over a variable, so its closure analysis has nothing to find. With hints a read
+  # typed with a union is checked where it is, so no def is passed over then.
+  def self.closeless?(def_node : Def) : Bool
+    @@active.empty? && @@closeless.has_key?(def_node) && !@@closure_defs.has_key?(def_node)
+  end
+
   def self.closure_top? : Bool
     @@closure_top
   end
@@ -135,7 +247,9 @@ pub class ClosuredHints
     active = @@active
     return true if found.reads.any? { |key, group| active.reads[key]? != group }
     return true if found.assigns.any? { |key, group| active.assigns[key]? != group }
+    return true if found.narrows.any? { |key, group| active.narrows[key]? != group }
     return true if found.declared.any? { |key, _| !active.declared.has_key?(key) }
+    return true if found.pointers.any? { |key, _| !active.pointers.has_key?(key) }
     found.bound_assigns.any? { |key, _| !active.bound_assigns.has_key?(key) }
   end
 
@@ -148,51 +262,83 @@ pub class ClosuredHints
     @@active = made
     @@found = ClosuredHints.new
     @@closure_defs = NodeMap(Bool).new
+    @@closeless = NodeMap(Bool).new
     @@closure_top = false
+    @@pointer_reads = Hash(UInt64, PointerRead).new
     grew
   end
 
   def adopt_from(other : ClosuredHints) : Nil
     other.reads.each { |key, group| @reads[key] = group }
     other.assigns.each { |key, group| @assigns[key] = group }
+    other.narrows.each { |key, group| @narrows[key] = group }
     other.bound_assigns.each_key { |key| @bound_assigns[key] = true }
     other.declared.each_key { |key| @declared[key] = true }
+    other.pointers.each_key { |key| @pointers[key] = true }
+  end
+
+  def next_epoch : Nil
+    @epoch = @epoch + 1
+    nil
   end
 
   def empty? : Bool
-    @reads.empty? && @assigns.empty?
+    @reads.empty? && @assigns.empty? && @narrows.empty? && @pointers.empty?
   end
 
   # A node's position key: nil where it has none, or a macro wrote it (two expansions may share it).
   def self.key(node : ASTNode, name : String) : String?
     if where = node.location
       return nil if where.macro_expansion
-      return "#{where.filename}:#{where.line_number}:#{where.column_number}:#{name}"
+      file = where.filename
+      return String.build(file.bytesize + name.bytesize + 24) do |io|
+        io << file << ':'
+        io << where.line_number
+        io << ':'
+        io << where.column_number
+        io << ':' << name
+      end
     end
     nil
   end
 
   # The key of a read inside a `defer` cleanup's proc of a variable from outside it. The cleanup's text is typed twice,
   # as the proc the runtime holds and as the scope's own inline run (Normalizer#apply_defers), at one position: hosted
-  # binds only the proc's reads to the variable's MetaVar, so the proc's entries are told apart.
-  def self.cleanup_key(key : String) : String
-    "#{key}~cleanup"
+  # binds only the proc's reads to the variable's MetaVar, so the proc's entries are told apart, and so are the reads of what
+  # the cleanup has narrowed or assigned itself (*own*).
+  def self.cleanup_key(key : String, own : Bool) : String
+    own ? "#{key}~own" : "#{key}~cleanup"
   end
 
-  def meta(group : String) : ClosuredMeta
-    if found = @metas[group]?
+  # The group of the variable *name* of the scope *owner* (a def or a block) writes; nil in a macro's expansion.
+  def self.group_of(owner : ASTNode, name : String) : String?
+    if where = owner.location
+      return nil if where.macro_expansion
+      return "#{where.filename}:#{where.line_number}:#{where.column_number}|#{name}"
+    end
+    nil
+  end
+
+  # `param` is the type of the instance's parameter of the variable's name: the first value of a variable that is it.
+  def meta(group : String, instance : Def?, param : Type?, program : SemanticProgram) : ClosuredMeta
+    name = instance ? "#{group}|#{instance.object_id}" : group
+    if found = @metas[name]?
       return found
     end
-    made = ClosuredMeta.new
-    @metas[group] = made
+    made = ClosuredMeta.new(instance)
+    @metas[name] = made
+    if instance && param && group == ClosuredHints.group_of(instance, group.split("|")[-1])
+      made.add(param, program)
+    end
     made
   end
 
-  # The read at `key` takes the union of `group`, with the type the flow gave it (`flow`, nil when none) joined to it.
-  def read_type(key : String, flow : Type?, program : SemanticProgram) : Type?
+  # The read at `key`, in the typing of the def `instance` (nil: top-level code), takes the union of its group there, with
+  # the type the flow gave it (`flow`, nil when none) joined to it.
+  def read_type(key : String, flow : Type?, program : SemanticProgram, instance : Def?, param : Type?) : Type?
     group = @reads[key]?
     return nil if group.nil?
-    meta = meta(group.as(String))
+    meta = meta(group.as(String), instance, param, program)
     if seen = flow
       meta.add(seen, program)
     end
@@ -201,15 +347,65 @@ pub class ClosuredHints
     merged
   end
 
+  # `type`, what the parameter `name` of the block or proc literal `owner` is given, joins the union of its variable.
+  def param_value(owner : ASTNode, name : String, type : Type, program : SemanticProgram, instance : Def?) : Nil
+    if group = ClosuredHints.group_of(owner, name)
+      meta(group, instance, nil, program).add(type, program)
+    end
+    nil
+  end
+
+  # What the cleanup at `key` narrows its variable from: the union of its group, with the type the flow holds
+  # joined to it; nil when the narrowing is not hinted.
+  def narrowed_type(key : String, flow : Type, program : SemanticProgram, instance : Def?, param : Type?) : Type?
+    group = @narrows[key]?
+    return nil if group.nil?
+    meta = meta(group.as(String), instance, param, program)
+    meta.add(flow, program)
+    merged = meta.merged
+    @read_log << {meta, meta.version} if merged
+    merged
+  end
+
   # The value `type` assigned at `key` joins its variable's union; the union the entry is bound to, or nil when the
   # assignment is not hinted or its entry is not bound.
-  def assign_type(key : String, type : Type, program : SemanticProgram) : Type?
+  def assign_type(key : String, type : Type, program : SemanticProgram, instance : Def?, param : Type?) : Type?
     group = @assigns[key]?
     return nil if group.nil?
-    meta = meta(group.as(String))
+    meta = meta(group.as(String), instance, param, program)
     meta.add(type, program)
     return nil unless @bound_assigns.has_key?(key)
     meta.merged
+  end
+
+  # The type a hinted `pointerof` at `key` takes: `held`, what its variable holds so far, joined to every value the last
+  # pass saw it assigned. `group` names the variable in the def being typed.
+  def pointer_type(key : String, group : String, held : Type, program : SemanticProgram) : Type
+    return held unless @pointers.has_key?(key)
+    meta = meta(group, nil, nil, program)
+    meta.add(held, program)
+    @read_log << {meta, meta.version}
+    meta.merged || held
+  end
+
+  # The variable `group` holds `type` now, a write later than a hinted `pointerof` of it included.
+  def pointer_write(group : String, type : Type, program : SemanticProgram) : Nil
+    if meta = @metas[group]?
+      meta.add(type, program)
+    end
+  end
+
+  def self.note_pointer(node : ASTNode, read : PointerRead) : Nil
+    @@pointer_reads[node.object_id] = read
+  end
+
+  # Records the `pointerof`s whose variable was assigned another type after them, for the next typing.
+  def self.find_widened_pointers : Nil
+    @@pointer_reads.each_value do |read|
+      if (key = read.key) && (left = read.unions[read.name]?)
+        @@found.pointers[key] = true unless left.subtype_of?(read.type)
+      end
+    end
   end
 
   # A read logged from `mark` on was given a union that widened after it.
@@ -221,6 +417,25 @@ pub class ClosuredHints
       i += 1
     end
     false
+  end
+
+  def reads_since(mark : Int32) : Array(Tuple(ClosuredMeta, Int32))
+    reads = [] of Tuple(ClosuredMeta, Int32)
+    i = mark
+    while i < @read_log.size
+      reads << @read_log[i]
+      i += 1
+    end
+    reads
+  end
+
+  def reads_current?(reads : Array(Tuple(ClosuredMeta, Int32))) : Bool
+    reads.each { |entry| return false if entry[1] < entry[0].version }
+    true
+  end
+
+  def log_reads(reads : Array(Tuple(ClosuredMeta, Int32))) : Nil
+    reads.each { |entry| @read_log << entry }
   end
 
   def truncate_log(mark : Int32) : Nil

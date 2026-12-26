@@ -1,0 +1,169 @@
+# Calls of the standard library: bitarray. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/bit_array
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# BitArray#==
+say(BitArray.new(9) { |i| i % 3 == 0 } == BitArray.new(4, true))
+say(BitArray.new(4, true) == BitArray.new(9) { |i| i % 3 == 0 })
+
+# BitArray#[]
+say(BitArray.new(9) { |i| i % 3 == 0 }[1])
+say(BitArray.new(9) { |i| i % 3 == 0 }[2])
+
+# BitArray#[]=
+say(BitArray.new(4, true)[1] = false)
+say(BitArray.new(4, true)[2] = true)
+
+# BitArray#[]?
+say(BitArray.new(9) { |i| i % 3 == 0 }[1]?)
+say(BitArray.new(4, true)[2]?)
+
+# BitArray#all?
+say(BitArray.new(4, true).all?)
+say(BitArray.new(9) { |i| i % 3 == 0 }.all?)
+
+# BitArray#any?
+say(BitArray.new(4, true).any?)
+say(BitArray.new(9) { |i| i % 3 == 0 }.any?)
+
+# BitArray#clone
+say(BitArray.new(9) { |i| i % 3 == 0 }.clone)
+say(BitArray.new(4, true).clone)
+
+# BitArray#count
+say(BitArray.new(9) { |i| i % 3 == 0 }.count)
+say(BitArray.new(4, true).count)
+
+# BitArray#count
+say(BitArray.new(4, true).count(item: true))
+say(BitArray.new(4, true).count(false))
+
+# BitArray#dup
+say(BitArray.new(9) { |i| i % 3 == 0 }.dup)
+say(BitArray.new(4, true).dup)
+
+# BitArray#each
+noting do |notes|
+  BitArray.new(9) { |i| i % 3 == 0 }.each do |x|
+    w = x.to_s
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  BitArray.new(9) { |i| i % 3 == 0 }.each do |x|
+    break "early" if (x ? 1 : 0) == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  BitArray.new(4, true).each do |x|
+    next if (x ? 1 : 0) == 1
+    notes << "#{x.to_s}"
+  end
+end
+
+# BitArray#each_with_index
+noting do |notes|
+  BitArray.new(9) { |i| i % 3 == 0 }.each_with_index(2) { |x, y| notes << "#{x.to_s}-#{y.to_s}" }
+end
+noting do |notes|
+  BitArray.new(9) { |i| i % 3 == 0 }.each_with_index(offset: 1) { |x, y| notes << "#{x.to_s}-#{y.to_s}" }
+end
+noting do |notes|
+  BitArray.new(4, true).each_with_index { |x, _| notes << "#{x.to_s}" }
+end
+
+# BitArray#empty?
+say(BitArray.new(9) { |i| i % 3 == 0 }.empty?)
+say(BitArray.new(4, true).empty?)
+
+# BitArray#fill
+say(BitArray.new(4, true).fill(value: true))
+say(BitArray.new(9) { |i| i % 3 == 0 }.fill(false))
+
+# BitArray#fill
+say(BitArray.new(9) { |i| i % 3 == 0 }.fill(value: true, start: 2, count: 2))
+say(BitArray.new(4, true).fill(false, 1, 1))
+
+# BitArray#first
+say(BitArray.new(4, true).first)
+say(BitArray.new(9) { |i| i % 3 == 0 }.first)
+
+# BitArray#first?
+say(BitArray.new(9) { |i| i % 3 == 0 }.first?)
+say(BitArray.new(4, true).first?)
+
+# BitArray#includes?
+say(BitArray.new(9) { |i| i % 3 == 0 }.includes?(obj: true))
+say(BitArray.new(9) { |i| i % 3 == 0 }.includes?(false))
+
+# BitArray#index
+say(BitArray.new(9) { |i| i % 3 == 0 }.index(true, offset: 1))
+say(BitArray.new(4, true).index(true, 2))
+
+# BitArray#inspect
+say(BitArray.new(4, true).inspect)
+say(BitArray.new(9) { |i| i % 3 == 0 }.inspect)
+
+# BitArray#invert
+say(BitArray.new(9) { |i| i % 3 == 0 }.invert)
+say(BitArray.new(4, true).invert)
+
+# BitArray#last
+say(BitArray.new(4, true).last)
+say(BitArray.new(9) { |i| i % 3 == 0 }.last)
+
+# BitArray#last?
+say(BitArray.new(4, true).last?)
+say(BitArray.new(9) { |i| i % 3 == 0 }.last?)
+
+# BitArray#new
+say(BitArray.new(2) { |x| x })
+noting do |notes|
+  BitArray.new(1) { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  BitArray.new(2, &->(x : Int32) { notes << "#{x.to_s}" })
+end
+
+# BitArray#none?
+say(BitArray.new(9) { |i| i % 3 == 0 }.none?)
+say(BitArray.new(4, true).none?)
+
+# BitArray#one?
+say(BitArray.new(4, true).one?)
+say(BitArray.new(9) { |i| i % 3 == 0 }.one?)
+
+# BitArray#reverse_in_place
+say(BitArray.new(4, true).reverse_in_place)
+say(BitArray.new(9) { |i| i % 3 == 0 }.reverse_in_place)
+
+# BitArray#rindex
+say(BitArray.new(9) { |i| i % 3 == 0 }.rindex(true, offset: 1))
+say(BitArray.new(4, true).rindex(true, 2))
+
+# BitArray#rotate_in_place
+say(BitArray.new(4, true).rotate_in_place(n: 1))
+say(BitArray.new(4, true).rotate_in_place(2))
+
+# BitArray#to_s
+say(BitArray.new(4, true).to_s)
+say(BitArray.new(9) { |i| i % 3 == 0 }.to_s)
+
+# BitArray#to_slice
+say(BitArray.new(4, true).to_slice)
+say(BitArray.new(9) { |i| i % 3 == 0 }.to_slice)
+
+# BitArray#toggle
+say(BitArray.new(4, true).toggle(index: 2))
+say(BitArray.new(4, true).toggle(1))

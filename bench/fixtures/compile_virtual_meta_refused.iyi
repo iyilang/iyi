@@ -1,0 +1,13 @@
+# The metaclass of the virtual type of an abstract class is named by its first concrete subclass's metaclass, with the
+# compile-time type after it (bench/selfhost_compile_exercise.sh).
+abstract class B
+end
+
+class K < B
+end
+
+class L < B
+end
+
+x = 1 > 0 ? K.new : L.new
+x.class.zzz

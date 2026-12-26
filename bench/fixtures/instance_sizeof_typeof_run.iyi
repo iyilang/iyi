@@ -1,0 +1,87 @@
+# instance_sizeof and instance_alignof of a class only a `typeof` keeps from folding: hosted measures it in codegen as a
+# constant expression (ptrtoint of a gep), the port as the number, so lower_instance_sizeof waits in KNOWN_DIVERGED for the
+# IR text (bench/selfhost_lower_core_1_exercise.sh). The numbers must be the same: each program prints them.
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.putchar(33)
+  LibC.exit(99)
+end
+
+class Empty
+end
+
+class OneByte
+  def initialize(@a : Int8)
+  end
+end
+
+class Mixed
+  def initialize(@a : Int8, @b : Int64)
+  end
+end
+
+class Child < Mixed
+  def initialize(@a : Int8, @b : Int64, @c : Int16)
+    super(@a, @b)
+  end
+end
+
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+struct Pair
+  def initialize(@x : Int32, @y : Int64)
+  end
+end
+
+class HoldsStruct
+  def initialize(@p : Pair)
+  end
+end
+
+class HoldsUnion
+  def initialize(@u : Int32 | Int64)
+  end
+end
+
+def show(n : Int32) : Nil
+  hundreds = 0
+  while n >= 100
+    n = n &- 100
+    hundreds = hundreds &+ 1
+  end
+  tens = 0
+  while n >= 10
+    n = n &- 10
+    tens = tens &+ 1
+  end
+  LibC.putchar(48 &+ hundreds)
+  LibC.putchar(48 &+ tens)
+  LibC.putchar(48 &+ n)
+  LibC.putchar(32)
+end
+
+show(instance_sizeof(typeof(Empty.new)))
+show(instance_alignof(typeof(Empty.new)))
+show(instance_sizeof(typeof(OneByte.new(1_i8))))
+show(instance_alignof(typeof(OneByte.new(1_i8))))
+show(instance_sizeof(typeof(Mixed.new(1_i8, 2_i64))))
+show(instance_alignof(typeof(Mixed.new(1_i8, 2_i64))))
+show(instance_sizeof(typeof(Child.new(1_i8, 2_i64, 3_i16))))
+show(instance_alignof(typeof(Child.new(1_i8, 2_i64, 3_i16))))
+show(instance_sizeof(typeof(Box(Int32).new(1))))
+show(instance_alignof(typeof(Box(Int32).new(1))))
+show(instance_sizeof(typeof(Box(Int64).new(1_i64))))
+show(instance_alignof(typeof(Box(Int64).new(1_i64))))
+show(instance_sizeof(typeof(HoldsStruct.new(Pair.new(1, 2_i64)))))
+show(instance_alignof(typeof(HoldsStruct.new(Pair.new(1, 2_i64)))))
+show(instance_sizeof(typeof(HoldsUnion.new(1))))
+show(instance_alignof(typeof(HoldsUnion.new(1))))
+LibC.putchar(10)

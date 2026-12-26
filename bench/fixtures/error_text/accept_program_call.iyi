@@ -1,0 +1,17 @@
+module Quiet
+  extend self
+
+  def shout(s : String) : Int32
+    1
+  end
+
+  def go : String
+    ::shout("a")
+  end
+end
+
+def shout(s : String) : String
+  "top " + s
+end
+
+puts Quiet.go

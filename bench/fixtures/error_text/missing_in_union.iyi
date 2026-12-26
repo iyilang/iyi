@@ -1,0 +1,10 @@
+class Gone
+end
+
+def read(path : String) : Striing | Gone
+  return Gone.new if path.empty?
+  path
+end
+
+text = read("a")
+puts text

@@ -1,0 +1,39 @@
+module lib/errors
+
+pub class Base
+  getter name : String
+
+  def initialize(@name : String = "base")
+  end
+end
+
+pub alias Tag = String
+
+pub class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+end
+
+pub abstract class Root
+  getter note : String = ""
+end
+
+pub class Lost(T) < Root
+  getter resource : T
+  getter cause : Base?
+
+  def initialize(@resource : T, cause : Base? = nil)
+    @cause = cause
+  end
+end
+
+pub class Plain < Root
+  getter tag : String
+  getter cause : Base?
+
+  def initialize(@tag : String, cause : Base? = nil)
+    @cause = cause
+  end
+end

@@ -1,0 +1,8 @@
+# An enum is no module either (bench/selfhost_compile_exercise.sh).
+enum Color
+  Red
+end
+
+class Child
+  include Color
+end

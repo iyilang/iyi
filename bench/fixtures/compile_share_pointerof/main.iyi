@@ -1,0 +1,7 @@
+# `pointerof` of a local of the block, inside a block `SharedProc.of` checks (kilim's wake of its X11 window).
+@[Unsafe("pointerof of a local of the block")]
+import std/shared_proc::{SharedProc}
+
+sp = SharedProc(Int32, Int32).of { |x| b = x + 1; p = pointerof(b); p.value = p.value * 2; b }
+puts sp.call(4)
+puts sp.call(10)

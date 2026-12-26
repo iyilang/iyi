@@ -1,0 +1,35 @@
+# A module whose body is one `{% if %}` site: the site stays the module's body (the declarations pass splices the sites of a
+# list in place and leaves the node of a one-statement body as written, which the main pass expands). Splitting the body into
+# what is declared and what runs walked the unexpanded branch of the site, and the main pass met the macro text as a node.
+module OneIf
+  {% if true %}
+    def self.one : Int32
+      1
+    end
+  {% end %}
+end
+
+module OneElse
+  {% if false %}
+    def self.two : Int32
+      0
+    end
+  {% else %}
+    def self.two : Int32
+      2
+    end
+  {% end %}
+end
+
+module OneFor
+  {% for i in [3, 4] %}
+    def self.m{{i}} : Int32
+      {{i}}
+    end
+  {% end %}
+end
+
+puts OneIf.one
+puts OneElse.two
+puts OneFor.m3
+puts OneFor.m4

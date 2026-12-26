@@ -1,0 +1,6 @@
+module lib/pair
+
+# Lib::Tuple is not imported here, so Tuple resolves to the prelude.
+pub def pair : Tuple(Int32, Int32)
+  {1, 2}
+end

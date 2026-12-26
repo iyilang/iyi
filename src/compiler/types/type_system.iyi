@@ -1,5 +1,6 @@
 module compiler/types/type_system
 
+import compiler/foundation/errors::{raise}
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Call, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Union}
 import compiler/syntax/token
@@ -166,8 +167,8 @@ pub class TypeSystem < TypeHook
     @instances.pointer_of(element_type)
   end
 
-  def static_array_of(element_type : Type, size : Int64) : StaticArrayInstanceType
-    @instances.static_array_of(element_type, size)
+  def static_array_of(element_type : Type, size : Int64, literal : NumberLiteral? = nil) : StaticArrayInstanceType
+    @instances.static_array_of(element_type, size, literal)
   end
 
   def metaclass_of(type : Type) : Type

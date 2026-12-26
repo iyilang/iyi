@@ -1,0 +1,19 @@
+# A failed cast names the type as it is written: the module, not the classes that include it.
+module Round
+end
+
+abstract class Shape
+end
+
+class Ball < Shape
+  include Round
+end
+
+class Ring < Shape
+  include Round
+end
+
+class Line < Shape
+end
+
+[Ball.new, Ring.new, Line.new].each { |x| puts x.as(Round).nil? }

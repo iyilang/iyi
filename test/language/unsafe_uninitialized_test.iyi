@@ -1,0 +1,8 @@
+@[Unsafe("declares an uninitialized local and writes it before reading it")]
+module test/language/unsafe_uninitialized_test
+
+test "accepts `uninitialized` in a module marked @[Unsafe]" do
+  x = uninitialized Int32
+  x = 7
+  assert_eq 7, x
+end

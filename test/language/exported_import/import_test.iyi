@@ -1,0 +1,13 @@
+module test/language/exported_import/import_test
+
+module Consumer
+  import app/greeter::{polite, Greet}
+
+  def self.go : Int32
+    polite
+  end
+end
+
+test "allows an import naming exported names" do
+  assert_eq 1, Consumer.go
+end

@@ -513,7 +513,7 @@ module BenchSelfhostParserExercise
         dump_into(parts, o, indent + 2)
       end
     when Compiler::Syntax::Ast::Union
-      parts << "#{p}Union\n"
+      parts << "#{p}Union parens=#{node.parens?}\n"
       parts << "#{p}  types:\n"
       node.types.each { |t| dump_into(parts, t, indent + 2) }
     when Metaclass

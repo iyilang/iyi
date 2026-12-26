@@ -321,7 +321,7 @@ pub class TypeMerge
 
   # Types whose common ancestor is found by implements?, not by superclasses.
   def self.module_like?(t : Type) : Bool
-    t.is_a?(NonGenericModuleType) || t.is_a?(GenericModuleInstanceType) || t.is_a?(GenericClassType)
+    TypeQueries.module_like?(t) || t.is_a?(GenericClassType)
   end
 
   def self.metaclass_like?(t : Type) : Bool
@@ -336,7 +336,7 @@ pub class TypeMerge
   # never unified.
   def self.unifiable_metaclass?(t : Type) : Bool
     inst = instance_of(t)
-    return false if inst.is_a?(NonGenericModuleType) || inst.is_a?(GenericModuleInstanceType) || inst.is_a?(GenericModuleInstanceMetaclassType)
+    return false if TypeQueries.module_like?(inst) || inst.is_a?(GenericModuleInstanceMetaclassType)
     return false if inst.is_a?(UnionType) || inst.is_a?(TupleInstanceType) || inst.is_a?(NamedTupleInstanceType)
     true
   end

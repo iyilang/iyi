@@ -16,8 +16,11 @@ pub class LibCallArgument
   getter node : ASTNode
   getter arg_type : Type?
   getter name : String?
+  # What a refusal of the argument itself is about: the named argument whole, else its value.
+  getter place : ASTNode
 
-  def initialize(@node : ASTNode, @arg_type : Type?, @name : String?)
+  def initialize(@node : ASTNode, @arg_type : Type?, @name : String?, place : ASTNode? = nil)
+    @place = place || @node
   end
 end
 
@@ -45,12 +48,16 @@ pub class LibCallTarget
   # Whether an argument has no type: hosted lib.cr 14-19 (`unless obj_and_args_types_set?`) then gives the call the
   # fun's declared type and checks nothing more. Only a narrowed-out branch keeps such a call (see record_lib_call).
   property untyped_args : Bool = false
+  # The argument the refusal is about; the call itself when nil.
+  property refused_at : ASTNode? = nil
 
   def initialize(@lib_fun : LibFun?, @result_type : Type?, @error : String?, @arg_nodes : Array(ASTNode), @literal_index : Array(Int32), @literal_type : Array(Type), @out_index : Array(Int32), @out_type : Array(Type), @to_unsafe_index : Array(Int32), @to_unsafe_target : Array(CallTarget))
   end
 
-  def self.failed(message : String) : LibCallTarget
-    LibCallTarget.new(nil, nil, message, [] of ASTNode, [] of Int32, [] of Type, [] of Int32, [] of Type, [] of Int32, [] of CallTarget)
+  def self.failed(message : String, at : ASTNode? = nil) : LibCallTarget
+    target = LibCallTarget.new(nil, nil, message, [] of ASTNode, [] of Int32, [] of Type, [] of Int32, [] of Type, [] of Int32, [] of CallTarget)
+    target.refused_at = at
+    target
   end
 
   def self.untyped_arguments(lib_fun : LibFun, result_type : Type) : LibCallTarget
@@ -125,8 +132,8 @@ pub class LibCall
     named.each do |na|
       named_name = na.name.as(String)
       at = LibCall.param_index(lib_fun, named_name)
-      return LibCallTarget.failed("no parameter named '#{named_name}'") if at < 0
-      return LibCallTarget.failed("argument for parameter '#{named_name}' already specified") if covered[at]
+      return LibCallTarget.failed("no parameter named '#{named_name}'", na.place) if at < 0
+      return LibCallTarget.failed("argument for parameter '#{named_name}' already specified", na.place) if covered[at]
       covered[at] = true
       named_index << at
     end
@@ -174,12 +181,13 @@ pub class LibCall
         if param.is_a?(PointerInstanceType)
           pointee = param.as(PointerInstanceType).element_type
           if LibCall.unalias(pointee).is_a?(VoidType)
-            return LibCallTarget.failed("can't use out with Void* (parameter #{LibCall.lib_arg_name(lib_fun, i)} of #{owner} is Void*)")
+            # Hosted lib.cr:121 and 137 name the fun `Lib.name` here, where the other messages say `'Lib#name'`.
+            return LibCallTarget.failed("can't use out with Void* (parameter #{LibCall.lib_arg_name(lib_fun, i)} of #{owner.split("#").join(".")} is Void*)", node)
           end
           out_index << i
           out_type << pointee
         else
-          return LibCallTarget.failed("parameter #{LibCall.lib_arg_name(lib_fun, i)} of #{owner} cannot be passed as 'out' because it is not a pointer")
+          return LibCallTarget.failed("parameter #{LibCall.lib_arg_name(lib_fun, i)} of #{owner.split("#").join(".")} cannot be passed as 'out' because it is not a pointer", node)
         end
       end
       i += 1
@@ -189,7 +197,7 @@ pub class LibCall
       while k < ordered.size
         if ordered[k].node.is_a?(Out)
           exp_text = ordered[k].node.as(Out).exp.to_s
-          return LibCallTarget.failed("can't use out at varargs position: declare the variable with `#{exp_text} = uninitialized ...` and pass it with `pointerof(#{exp_text})`")
+          return LibCallTarget.failed("can't use out at varargs position: declare the variable with `#{exp_text} = uninitialized ...` and pass it with `pointerof(#{exp_text})`", ordered[k].node)
         end
         k += 1
       end
@@ -223,7 +231,7 @@ pub class LibCall
         else
           check_error = LibCall.check_variadic(prog, owner, i, actual, ts, to_unsafe_index, to_unsafe_target)
         end
-        return LibCallTarget.failed(check_error.as(String)) if check_error
+        return LibCallTarget.failed(check_error.as(String), arg.node) if check_error
       end
       i += 1
     end
@@ -295,6 +303,19 @@ pub class LibCall
       return expected.as(PointerInstanceType).element_type.is_a?(VoidType)
     end
     false
+  end
+
+  # The `to_<kind>!` call hosted's Conversions.numeric_argument makes to convert a number to the numeric type *expected*
+  # (the kind is `i16`, `u8`, `f64`, ...): whether *actual* defines it. Nil when *expected* is no number.
+  def self.numeric_conversion?(prog : SemanticProgram, actual : Type, expected : Type) : Bool?
+    unaliased = LibCall.unalias(expected)
+    kind = nil
+    if LibCall.primitive_in?(prog, unaliased, INTEGER_NAMES) || LibCall.primitive_in?(prog, unaliased, FLOAT_NAMES)
+      name = unaliased.full_name
+      kind = name.starts_with?("Float") ? "f" + name[5, name.size - 5] : (name.starts_with?("UInt") ? "u" + name[4, name.size - 4] : "i" + name[3, name.size - 3])
+    end
+    return nil if kind.nil?
+    actual.is_a?(ModuleType) && MethodLookup.defines?(actual.as(ModuleType), "to_#{kind}!")
   end
 
   # The to_unsafe call of an argument's type, as the hosted pass looks it up: nil when

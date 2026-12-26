@@ -1,5 +1,6 @@
 module compiler/semantic/normalizer
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Alias, And, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Break, Call, CharLiteral, ClassVar, Def, Defer, DoubleSplat, ExceptionHandler, Expressions, Generic, Global, If, InstanceVar, IsA, Macro, MultiAssign, NamedArgument, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, ProcLiteral, ProcNotation, Propagate, Recover, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Union, Unless, Until, Var, While}
 import compiler/syntax/transformer::{Transformer}
 import compiler/syntax/visitor::{Visitor}
@@ -132,6 +133,10 @@ pub alias Program = NormalizerProgram
 pub class Normalizer < Transformer
   getter program : NormalizerProgram
   property current_def : Def?
+  # The top of a macro's expansion, when that is what is normalized (hosted normalizer.cr macro_expansion). Its statements
+  # are the enclosing scope's, so a `defer` among them is left standing for the main visitor to lower over the rest of
+  # that scope (MainVisitor#accept_expansion).
+  property macro_expansion : ASTNode? = nil
   @dead_code : Bool = false
   @propagating_group : Bool = false
 
@@ -180,7 +185,7 @@ pub class Normalizer < Transformer
       end
       i = i + 1
     end
-    exps = apply_defers(exps)
+    exps = apply_defers(exps) unless expansion_top?(node)
     if exps.empty?
       Nop.new
     else
@@ -195,7 +200,7 @@ pub class Normalizer < Transformer
   # them, so the proc is also registered and the panic path runs what was never
   # popped. One `live` flag serves every `defer` of a list, and a nested
   # `defer` arms it again after its pop.
-  private def apply_defers(exps : Array(ASTNode), live : Var? = nil) : Array(ASTNode)
+  def apply_defers(exps : Array(ASTNode), live : Var? = nil) : Array(ASTNode)
     index = -1
     i = 0
     while i < exps.size
@@ -252,7 +257,16 @@ pub class Normalizer < Transformer
     head
   end
 
+  private def expansion_top?(node : ASTNode) : Bool
+    top = @macro_expansion
+    !top.nil? && top.object_id == node.object_id
+  end
+
   def transform(node : Defer) : ASTNode
+    if expansion_top?(node)
+      node.exp = node.exp.transform(self)
+      return Expressions.new([node] of ASTNode).at(node)
+    end
     defer_handler(Nop.new, node.exp.transform(self), node)
   end
 

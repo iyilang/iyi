@@ -1,0 +1,11 @@
+module geo/shape
+
+pub trait T
+  abstract def area : Int32
+end
+
+pub class C
+end
+
+impl T for C
+end

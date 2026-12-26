@@ -99,7 +99,8 @@ FAST = ["build", "format", "iyi", "iyi-tests", "stale-rg3", "compiler-specs", "s
 # The self-host gates compile and check the compiler written in iyi
 # (`src/compiler/`), and the bench files and fixtures they read. A change to
 # any of those selects all four host jobs and the Linux oracle producer.
-SELFHOST = ["selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64"]
+SELFHOST = ["selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64",
+            "selfhost-build-linux", "selfhost-build-windows"]
 
 # Selecting the Windows shards used to select the Linux shards through `needs`.
 # Keep that coverage without making Windows wait for the shards, and select
@@ -118,7 +119,7 @@ READ_BY = [
     ("a .cr or .iyi file, which the formatter checks", lambda p: p.endswith((".cr", ".iyi")), ["format"]),
     ("the compiler written in iyi", PORT_ONLY["the compiler written in iyi"], SELFHOST),
     ("a self-host path, read by the self-host gates", lambda p: is_selfhost(p), SELFHOST),
-    ("this script, which bench/selfhost_formatter_exercise.sh imports", lambda p: p == "scripts/ci_plan.py", SELFHOST),
+    ("this script, which bench/selfhost_formatter_compare.py imports", lambda p: p == "scripts/ci_plan.py", SELFHOST),
     ("iyi's own tests, read by the hosted test job", PORT_ONLY["iyi's own tests"], ["iyi-tests"]),
     ("compiler sources imported by an iyi test",
      lambda p: PORT_ONLY["the compiler written in iyi"](p) and tests_import_compiler(), ["iyi-tests"]),
@@ -264,7 +265,7 @@ def is_doc(path):
 def is_selfhost(path):
     return ((path.startswith("src/compiler/") and path.endswith((".iyi", ".ir")))
             or path.startswith(("bench/selfhost_", "bench/native_", "bench/macro_", "bench/fixtures/"))
-            or path in ("bench/lib/host.sh", "bench/lib/native_pe.sh"))
+            or path in ("bench/lib/host.sh", "bench/lib/native_pe.sh", "scripts/selfhost_hosted.sh"))
 
 
 def is_stale(path):
@@ -374,6 +375,19 @@ def close_over_needs(jobs, selected):
                 selected.add(need)
                 pending.append(need)
     return selected
+
+
+def only_selection(jobs, only):
+    """A partial dispatch: the jobs it names and the jobs they `needs`, no more (SELECT_WITH is how a pull request keeps
+    coverage; a diagnostic run of one Windows shard does not want the Linux shards)."""
+    selected = set(only)
+    pending = list(selected)
+    while pending:
+        for need in jobs[pending.pop()]["needs"]:
+            if need not in selected and need not in NOT_PLANNED:
+                selected.add(need)
+                pending.append(need)
+    return selected, f"PARTIAL dispatch: only {', '.join(only)} and the jobs they need"
 
 
 def touches_ci(files):
@@ -522,7 +536,16 @@ def main():
                                       os.environ.get("GITHUB_REPOSITORY"))
         ci_jobs = changed_ci_jobs(jobs, base_text)
 
-    selected, reason = plan(jobs, args.event, args.ref, files, bench_texts(), ci_jobs)
+    only = [name.strip() for name in os.environ.get("CI_ONLY_JOBS", "").split(",") if name.strip()]
+    if only and args.event != "workflow_dispatch":
+        sys.exit("ci_plan: CI_ONLY_JOBS is for a manual dispatch")
+    if only:
+        unknown = [name for name in only if name not in jobs or name in NOT_PLANNED]
+        if unknown:
+            sys.exit(f"ci_plan: only_jobs names jobs the workflow does not plan: {', '.join(unknown)}")
+        selected, reason = only_selection(jobs, only)
+    else:
+        selected, reason = plan(jobs, args.event, args.ref, files, bench_texts(), ci_jobs)
     if ci_jobs is not None:
         reason += f"; {len(ci_jobs)} jobs differ from the base branch's workflow"
     if args.event == "schedule":

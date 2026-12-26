@@ -1,5 +1,6 @@
 module compiler/macros/type_facts
 
+import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Annotation, Def}
 
 pub class MacroInstanceVarFact
@@ -12,8 +13,8 @@ pub class MacroInstanceVarFact
   # False when the port cannot tell what hosted answers for the variable's annotations and default value (a variable of
   # a generic instance, or one a module or a generic ancestor also declares): those methods are then refused by name.
   getter certain : Bool
-  # What the caller knows of the variable's type (`ivar.type` carries it), nil when it is not keyed.
-  property type_facts : MacroTypeFacts? = nil
+  # The node of the variable's type (`ivar.type`), made when the macro asks; nil when the caller supplies its name alone.
+  property type_shape : Proc(MacroMemberNode)? = nil
 
   def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil, @certain : Bool = true)
   end
@@ -51,10 +52,17 @@ pub class MacroTypeFacts
   # `TypeNode.new(member)` is. Nil when the caller did not work them out (a union it did not key through
   # a binding or a derive); the method is then left unanswered. A type that is not a union answers itself.
   property union_members : Array(MacroMemberNode)? = nil
+  # Hosted TypeNode#type_vars (methods.cr:2416, 2602-2632): the type arguments of a generic instance, a tuple's members, each
+  # as the node `TypeNode.new(type)` is; none for a class that has none. Nil when the caller did not work them out.
+  property type_var_members : Array(MacroMemberNode)? = nil
   # Hosted TypeNode#class? and #struct? (methods.cr:2403-2406): a class type that is not a struct, and one that is.
   # Nil when the caller did not key the node or the type is a described one it did not make.
   property is_class : Bool? = nil
   property is_struct : Bool? = nil
+  # Hosted TypeNode#module? (methods.cr:2401-2402), and #private?, #public? and #visibility (methods.cr:2566-2578). Nil when
+  # the caller did not key the node or the type is a described one it did not make.
+  property is_module : Bool? = nil
+  property is_private : Bool? = nil
   # Whether the type is an annotation type, which `annotation` takes as its argument. Nil when the caller did
   # not key the node.
   property is_annotation_type : Bool? = nil
@@ -107,6 +115,88 @@ pub class MacroTypeFacts
   end
 end
 
+# What decides how a union holds a value: a pointer to an object, nil, a proc, or anything else.
+pub enum MacroLayoutKind
+  Value
+  Reference
+  NilValue
+  Proc
+end
+
+# The size and alignment of a value whose type later code cannot change (hosted stable_abi?, interpreter.cr:669-709), what
+# `sizeof` and `alignof` answer in macro code.
+pub class MacroLayout
+  getter size : Int32
+  getter align : Int32
+  getter kind : MacroLayoutKind
+
+  def initialize(@size : Int32, @align : Int32, @kind : MacroLayoutKind = MacroLayoutKind::Value)
+  end
+
+  def self.reference : MacroLayout
+    MacroLayout.new(8, 8, MacroLayoutKind::Reference)
+  end
+
+  def self.proc_value : MacroLayout
+    MacroLayout.new(16, 8, MacroLayoutKind::Proc)
+  end
+
+  # How the program answers a keyed type's layout (MacroTypeFacts#type_key); nil for a type without a stable one.
+  @@lookup : Proc(UInt64, MacroLayout?)? = nil
+
+  def self.lookup=(lookup : Proc(UInt64, MacroLayout?)) : Nil
+    @@lookup = lookup
+  end
+
+  def self.of_key(key : UInt64) : MacroLayout?
+    lookup = @@lookup
+    lookup ? lookup.call(key) : nil
+  end
+
+  # The layout of a type of the program's own that every program lays out alike, nil for any other name.
+  def self.scalar(name : String) : MacroLayout?
+    case name
+    when "Nil"                                          then MacroLayout.new(0, 1, MacroLayoutKind::NilValue)
+    when "NoReturn"                                     then MacroLayout.new(0, 1)
+    when "Void", "Bool", "Int8", "UInt8"                then MacroLayout.new(1, 1)
+    when "Int16", "UInt16"                              then MacroLayout.new(2, 2)
+    when "Int32", "UInt32", "Float32", "Char", "Symbol" then MacroLayout.new(4, 4)
+    when "Int64", "UInt64", "Float64", "Pointer"        then MacroLayout.new(8, 8)
+    when "Int128", "UInt128"                            then MacroLayout.new(16, 16)
+    end
+  end
+
+  # A tuple's fields one after the other, each at its alignment.
+  def self.fields(members : Array(MacroLayout)) : MacroLayout
+    size = 0
+    align = 1
+    members.each do |member|
+      size = padded(size, member.align) + member.size
+      align = member.align if member.align > align
+    end
+    MacroLayout.new(padded(size, align), align)
+  end
+
+  # A union: one pointer when every member is a reference or nil, a proc when it is a proc or nil, else a tag and an area
+  # of integers that holds the widest member (hosted unions.cr).
+  def self.union(members : Array(MacroLayout)) : MacroLayout
+    values = members.reject(&.kind.nil_value?)
+    return values[0] if values.size == 1 && (values.size == members.size || values[0].kind.proc?)
+    return reference if values.all?(&.kind.reference?)
+    size = 0
+    align = 8
+    members.each do |member|
+      size = member.size if member.size > size
+      align = member.align if member.align > align
+    end
+    MacroLayout.new(align + padded(size, align), align)
+  end
+
+  private def self.padded(size : Int32, align : Int32) : Int32
+    (size + align - 1) // align * align
+  end
+end
+
 # What a macro type node is made from (name, tuple type arguments, the facts of its type): a union member
 # the caller keyed, which `union_types` hands to the macro as a node.
 pub class MacroMemberNode
@@ -125,5 +215,84 @@ pub class MacroAncestorFact
   getter methods : Array(Def)
 
   def initialize(@name : String, @methods : Array(Def))
+  end
+end
+
+# The order hosted reads the program's files in, which a top-level macro site sees the declarations of (hosted expands a
+# `require` and an `import` where it is written, and a file only the first time: semantic_visitor.cr visit(Require),
+# visit(ImportDecl)). A declaration is read before a site when it comes first in that order: the files a file loads
+# stand where their require is, and the prelude is the program's first require. A file's place is the chain of requires
+# that loaded it from a root (the prelude, then the entry); a declaration's is that chain and its own line and column.
+pub class LoadOrder
+  # Each file's chain: the root's rank, then for each require down to the file its line, column and place among the
+  # files that require names (a glob names many).
+  @chains : Hash(String, Array(Int32))
+  # The spellings a location's filename may have, by the name the file is held under.
+  @names : Hash(String, String)
+  @roots : Int32
+
+  def initialize
+    @chains = Hash(String, Array(Int32)).new
+    @names = Hash(String, String).new
+    @roots = 0
+  end
+
+  # *filename* as written in locations is the file held under *key*.
+  def name(filename : String, key : String) : Nil
+    @names[filename] = key
+  end
+
+  # *key* is a file nothing loaded: a root, read after the roots declared before it.
+  def root(key : String) : Nil
+    return if @chains.has_key?(key)
+    @chains[key] = [@roots]
+    @roots = @roots + 1
+    nil
+  end
+
+  # *key* is loaded by the require or import written at *at* in the file *parent*, the *nth* file it names. A file
+  # already placed stays where it first was loaded. A require no place can be told for (an expansion's, a pragma's) leaves
+  # the file unplaced, so a site that asks is refused.
+  def loaded(key : String, parent : String, at : Location?, nth : Int32) : Nil
+    return if @chains.has_key?(key)
+    held = @chains[parent]?
+    return if held.nil? || at.nil?
+    where = at.as(Location)
+    return if where.macro_expansion || where.pragma_file
+    chain = held.as(Array(Int32)).dup
+    chain << where.line_number
+    chain << where.column_number
+    chain << nth
+    @chains[key] = chain
+    nil
+  end
+
+  # Whether a declaration at *at* is read before a site at *site*: 0 when it is, 1 when it is after, 2 when the order is
+  # not known (a file no require placed).
+  def compare(at : Location, site : Location) : Int32
+    return 2 if at.macro_expansion || at.pragma_file || site.macro_expansion || site.pragma_file
+    mine = position(at)
+    theirs = position(site)
+    return 2 if mine.nil? || theirs.nil?
+    a = mine.as(Array(Int32))
+    b = theirs.as(Array(Int32))
+    i = 0
+    while i < a.size && i < b.size
+      return 0 if a[i] < b[i]
+      return 1 if a[i] > b[i]
+      i = i + 1
+    end
+    0
+  end
+
+  def position(at : Location) : Array(Int32)?
+    key = @names[at.filename]? || at.filename
+    held = @chains[key]?
+    return nil if held.nil?
+    place = held.as(Array(Int32)).dup
+    place << at.line_number
+    place << at.column_number
+    place << 0
+    place
   end
 end

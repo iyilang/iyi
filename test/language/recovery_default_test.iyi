@@ -1,0 +1,20 @@
+module test/language/recovery_default_test
+
+struct SyntaxFailure
+end
+
+impl Error for SyntaxFailure
+  def message : String
+    "broken"
+  end
+end
+
+def read(path : String) : Int32 | SyntaxFailure
+  return SyntaxFailure.new if path == "bad"
+  7
+end
+
+test "reads `.or` as recovery" do
+  assert_eq 8080, read("bad").or(8080)
+  assert_eq 7, read("good").or(8080)
+end

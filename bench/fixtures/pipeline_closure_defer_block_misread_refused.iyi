@@ -1,0 +1,13 @@
+# A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold, and the
+# value of the variable is read there: hosted keeps the body's variable (a Float64) in the flow after the `defer` and reads
+# the slot, which holds the Nil the block wrote, as a Float64, so what it prints is not defined. The port refuses the read by
+# name; the `typeof` of the same variable (pipeline_closure_defer_block_write) is hosted's and is built.
+def f
+  v = 2.5
+  [1].each do |_i|
+    defer [2].each { |_j| v = nil }
+  end
+  puts v.to_s
+end
+
+f

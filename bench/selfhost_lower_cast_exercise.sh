@@ -88,22 +88,6 @@ else
   cat "$WORK/tuple-inputs.err"
   status=1
 fi
-for mode in tuple_compatible_member named_tuple_compatible_member; do
-  case "$mode" in
-    tuple_compatible_member) expected='to Tuple(Int32, Int32) (hosted downcast_distinct, compatible tuple member)' ;;
-    named_tuple_compatible_member) expected='to NamedTuple(b: Int32, a: Int32) (hosted downcast_distinct, compatible tuple member)' ;;
-  esac
-  if "$WORK/port$EXE" "$mode" > "$WORK/$mode.out" 2> "$WORK/$mode.err"; then
-    echo "  FAIL: $mode accepted a non-member"
-    status=1
-  elif grep -Fq "$expected" "$WORK/$mode.err"; then
-    echo "  $mode refused"
-  else
-    echo "  FAIL: $mode did not reach its compatible-member refusal"
-    cat "$WORK/$mode.err"
-    status=1
-  fi
-done
 for mode in tuple_indirect_element named_tuple_indirect_element; do
   if "$WORK/port$EXE" "$mode" > "$WORK/$mode.out" 2> "$WORK/$mode.err"; then
     echo "  FAIL: $mode accepted an indirectly passed element"
@@ -379,8 +363,21 @@ new_cast_check() {
   awk '/^SUMMARY/ { split($2, a, "="); split($3, b, "="); exit !(a[2] == b[2] && a[2] > 0) }' "$WORK/mut.out"
 }
 
+# cast_members_check <check...>: runs a check with the rule that takes any value but a tuple under a member it implements
+# switched back to references alone. That rule also takes a struct under a virtual struct member and a value that never
+# returns, which rules of their own are proved for below.
+cast_members_check() {
+  mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' \
+    '  if !member && TypeQueries.reference_like?(value_type)' \
+    mutation_with_line "$REPO/src/compiler/lower/cast.iyi" \
+    '      if !(vt.is_a?(TupleInstanceType) || vt.is_a?(NamedTupleInstanceType)) && vt.implements?(ut)' \
+    '      if TypeQueries.reference_like?(vt) && vt.implements?(ut)' \
+    "$@"
+}
+
 cast_refusal_check() {
-  local fixture="$1" message="$2" built_marker="${3:-}" result=0 first
+  local fixture="$1" message="$2" built_marker="${3:-}" result=0 first site
   if ! awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/lowcast_$fixture.port.out"; then
     echo "INVALID: lowcast_$fixture has no passing comparison baseline"
     return 2
@@ -390,8 +387,8 @@ cast_refusal_check() {
   "$WORK/mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowcast_$fixture.iyi" "$WORK_NATIVE/lowcast_$fixture.oracle.ll" > "$WORK/mut.out" 2>"$WORK/mut.err" || result=$?
   if [ "$result" -eq 0 ]; then return 0; fi
   first="$(awk 'NR == 1 { print; exit }' "$WORK/mut.err")"
-  if [ "$result" -eq 1 ] && [ "$first" = "iyi: panic: $message" ] &&
-     [ "$(refusal_site "$WORK/mut.err")" = "src/compiler/lower/pending.iyi:15" ]; then
+  site="$(refusal_site "$WORK/mut.err")"
+  if [ "$result" -eq 1 ] && [ "$first" = "iyi: panic: $message" ] && [ "${site%:*}" = src/compiler/lower/pending.iyi ]; then
     echo "decisive: lowcast_$fixture: $message"
     return 1
   fi
@@ -410,6 +407,11 @@ checked_downcast_check() {
 checked_downcast_check || { echo "  baseline: checked cast metadata differs"; status=1; }
 prove_mutation "checked cast swaps target and location" "$REPO/src/compiler/lower/primitives.iyi" \
   '  call_raise(low, raise_fn, [from_name, to_name, location] of Value)' '  call_raise(low, raise_fn, [from_name, location, to_name] of Value)' -- checked_downcast_check || status=1
+# Hosted writes the node's own line after the place only under the iyi ABI (codegen.cr 2115-2118): the oracle here is built
+# with no prelude, where the place is `file:line:column` alone.
+prove_mutation "a failed cast's place ends with the node's own line under the crystal ABI too" "$REPO/src/compiler/lower/primitives.iyi" \
+  '    place = "#{place}:#{loc.line_number}" if name.starts_with?("__iyi_")' \
+  '    place = "#{place}:#{loc.line_number}"' -- checked_downcast_check || status=1
 cross_cast_check() {
   cast_build -o "$WORK_NATIVE/cross_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_cast_exercise.iyi" > "$WORK/cross_mut.build.log" 2>&1 || return 2
   # shellcheck disable=SC2086
@@ -421,7 +423,7 @@ prove_mutation "an MSVC target's symbols are not escaped" "$REPO/src/compiler/lo
 # `loc.to_s`. The rule itself is proved on every host by the calls gate's `spelling` mode.
 if [ "$HOST_OS" = windows ]; then
   prove_mutation "a failed cast's place keeps / on a Windows host" "$REPO/src/compiler/lower/primitives.iyi" \
-    'host_location_text(loc.filename, loc.line_number, loc.column_number, windows_host?, loc.pragma_file)' 'loc.to_s' -- checked_downcast_check || status=1
+    'host_location_text(loc.filename, loc.expanded_line, loc.expanded_column, windows_host?, loc.pragma_file)' 'loc.to_s' -- checked_downcast_check || status=1
 else
   host_limited "lower cast: a failed cast's place is spelled with \\ only by a Windows host; on $HOST_ID it equals loc.to_s"
 fi
@@ -463,7 +465,7 @@ prove_mutation "plain union loses mixed specialization" "$REPO/src/compiler/lowe
 cast_fixture=compatible_virtual
 new_cast_check || { echo "  baseline: compatible virtual union differs"; status=1; }
 prove_mutation "compatible virtual union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
-  '  if !member && TypeQueries.reference_like?(value_type)' '  if false' -- cast_refusal_check compatible_virtual 'lower: visit(assign Sub to (Base+ | Other): not a member (hosted cast.cr, compatible type)) (hosted codegen.cr) is not ported yet' || status=1
+  '  if !member && !(value_type.is_a?(TupleInstanceType) || value_type.is_a?(NamedTupleInstanceType))' '  if false' -- cast_refusal_check compatible_virtual 'lower: visit(assign Sub to (Base+ | Other): not a member (hosted cast.cr, compatible type)) (hosted codegen.cr) is not ported yet' || status=1
 cast_fixture=tuple_upcast
 new_cast_check || { echo "  baseline: tuple widening differs"; status=1; }
 prove_mutation "tuple widening is refused" "$REPO/src/compiler/lower/cast.iyi" \
@@ -504,15 +506,15 @@ prove_mutation "virtual target assignment is refused" "$REPO/src/compiler/lower/
 cast_fixture=virtual_struct_union
 new_cast_check || { echo "  baseline: virtual struct union stores differ"; status=1; }
 prove_mutation "a struct under a virtual struct union member is refused" "$REPO/src/compiler/lower/cast.iyi" \
-  '  return false unless member.is_a?(VirtualType) && member.struct?' '  return false' -- cast_refusal_check virtual_struct_union 'lower: visit(assign Square to (Shape+ | Nil): not a member (hosted cast.cr, compatible type)) (hosted codegen.cr) is not ported yet' || status=1
+  '  return false unless member.is_a?(VirtualType) && member.struct?' '  return false' -- cast_members_check cast_refusal_check virtual_struct_union 'lower: visit(assign Square to (Shape+ | Nil): not a member (hosted cast.cr, compatible type)) (hosted codegen.cr) is not ported yet' || status=1
 prove_mutation "a virtual struct inside a union is refused under its base" "$REPO/src/compiler/lower/cast.iyi" \
-  '  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type' '  value = value_type' -- cast_refusal_check virtual_struct_union 'lower: visit(assign (Round+ | Nil) to (Shape+ | Nil): Round+ is not a member (hosted assign_distinct, cast of compatible members)) (hosted codegen.cr) is not ported yet' || status=1
+  '  value = value_type.is_a?(VirtualType) ? value_type.as(VirtualType).base_type : value_type' '  value = value_type' -- cast_members_check cast_refusal_check virtual_struct_union 'lower: visit(assign (Round+ | Nil) to (Shape+ | Nil): Round+ is not a member (hosted assign_distinct, cast of compatible members)) (hosted codegen.cr) is not ported yet' || status=1
 cast_fixture=nilable_mixed
 new_cast_check || { echo "  baseline: nilable union assignment differs"; status=1; }
 prove_mutation "nullable union stores a constant type id" "$REPO/src/compiler/lower/cast.iyi" \
   '    return low.builder.select(is_null, nil_id, other_id)' '    return other_id' -- new_cast_check || status=1
 prove_mutation "nullable union assignment is refused" "$REPO/src/compiler/lower/cast.iyi" \
-  '  if target.is_a?(MixedUnionType) && (value_type.is_a?(NilableType) || value_type.is_a?(ReferenceUnionType) || value_type.is_a?(NilableReferenceUnionType))' '  if false' -- cast_refusal_check nilable_mixed 'lower: visit(assign (Box | Nil) to (Bool | Box | Nil) (union into a non-mixed target, hosted assign_distinct)) (hosted codegen.cr) is not ported yet' || status=1
+  '  if target.is_a?(MixedUnionType) && (value_type.is_a?(NilableType) || value_type.is_a?(NilableProcType) || value_type.is_a?(ReferenceUnionType) || value_type.is_a?(NilableReferenceUnionType))' '  if false' -- cast_refusal_check nilable_mixed 'lower: visit(assign (Box | Nil) to (Bool | Box | Nil) (union into a non-mixed target, hosted assign_distinct)) (hosted codegen.cr) is not ported yet' || status=1
 prove_mutation "nullable mixed read drops the stored pointer" "$REPO/src/compiler/lower/cast.iyi" \
   '  to_lhs(low, value_ptr, to_type)' '  low.builder.const_null(low.module.types.ptr)' -- new_cast_check || status=1
 cast_fixture=enum_mixed
@@ -641,7 +643,7 @@ fi
 
 no_return_check || { echo "  baseline: no-return union fixture differs"; status=1; }
 prove_mutation_all "a no-return union assignment stores a value" "$REPO/src/compiler/lower/cast.iyi" \
-  '  return if at_terminator?(low) || TypeQueries.no_return?(value_type)' '  return if false' -- no_return_check || status=1
+  '  return if at_terminator?(low) || TypeQueries.no_return?(value_type)' '  return if false' -- cast_members_check no_return_check || status=1
 if [ "$passed" -eq 0 ]; then
   echo "  NOT PROVEN: no cast fixture is identical to the hosted module yet, so no mutation can be"
   echo "  shown to change the result. The three patches are listed in the gate's source; they run"

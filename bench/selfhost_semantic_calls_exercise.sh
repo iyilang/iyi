@@ -223,8 +223,8 @@ prove_mutation "a restricted splat matches zero splatted arguments" "$MATCH_FILE
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "restrictions are not applied to arguments" "$MATCH_FILE" \
-  "        restricted = ts.restrict(arg_type, allowed.as(Type))" \
-  "        restricted = arg_type" \
+  "    ArgRestriction.restrict_named(ts, scope, written, type, allowed, owner, free, bound, self_type)" \
+  "    RestrictResult.matched(type)" \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -247,8 +247,8 @@ prove_mutation "a type path as receiver resolves to its instance, not its metacl
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "undefined method names a program's calls by the program, not top-level" "$ERROR_FILE" \
-  "? \"top-level\" : owner.to_s" \
-  "? \"program\" : owner.to_s" \
+  "? \"top-level\" : TypeRenderer.message_name(owner)" \
+  "? \"program\" : TypeRenderer.message_name(owner)" \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -396,8 +396,8 @@ prove_mutation "a missing named argument of a lib call is not reported" "$LIB_FI
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a named argument of a lib call may repeat a positional one" "$LIB_FILE" \
-  "      return LibCallTarget.failed(\"argument for parameter '#{named_name}' already specified\") if covered[at]" \
-  "      return LibCallTarget.failed(\"argument for parameter '#{named_name}' already specified\") if false && covered[at]" \
+  "      return LibCallTarget.failed(\"argument for parameter '#{named_name}' already specified\", na.place) if covered[at]" \
+  "      return LibCallTarget.failed(\"argument for parameter '#{named_name}' already specified\", na.place) if false && covered[at]" \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -461,11 +461,6 @@ prove_mutation "an unbound free variable is not refused" "$MATCH_FILE" \
   '          return MatchAttempt.failed("undefined constant #{free_names[j]}") if false' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "a generic restriction with bound arguments is a class instance, not instantiated through TypeLookup" "$RESTRICT_FILE" \
-  '          return TypeLookup.new(ts.instances).instantiate(base_type, args)' \
-  '          return ts.instantiate_generic(base_type.as(GenericClassType), args)' \
-  -- check_calls_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The lookup keeps the first attempt's error (method_lookup.iyi) and reports it
 # when no def matches; semcall_first_error.iyi has two defs that each fail with
 # their own "undefined constant". (An early return on the first error was the
@@ -478,7 +473,7 @@ prove_mutation "a later def's error replaces the first def's error" "$LOOKUP_FIL
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a splat free variable is not bound to the splat tuple" "$RESTRICT_FILE" \
-  '        return nil if !FreeBindings.bind(splat_restriction.as(Splat).exp, splat_tuple, free, bound, ts)' \
+  '        return nil if !FreeBindings.bind(splat_restriction.as(Splat).exp, splat_tuple, free, bound, ts, scope)' \
   '        return nil if false' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -542,8 +537,8 @@ prove_mutation "a generic parent's type parameter is not solved in the subclass 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module's restriction reads a name in the receiver instance, not where the def is written" "$RESTRICT_FILE" \
-  '        return instance'$'\n''      end'$'\n''      if node.is_a?(Generic)' \
-  '        return instance'$'\n''      end'$'\n''      if node.is_a?(Path) && node.as(Path).names.size == 1'$'\n''        bound = instance.type_vars[node.as(Path).names[0]]?'$'\n''        return bound.as(Type) if bound'$'\n''      end'$'\n''      if node.is_a?(Generic)' \
+  '        return instance'$'\n''      end'$'\n''      if node.is_a?(Metaclass)' \
+  '        return instance'$'\n''      end'$'\n''      if node.is_a?(Path) && node.as(Path).names.size == 1'$'\n''        bound = instance.type_vars[node.as(Path).names[0]]?'$'\n''        return bound.as(Type) if bound'$'\n''      end'$'\n''      if node.is_a?(Metaclass)' \
   -- check_calls_diverge bench/fixtures/semcall_mixin_type_parameter.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -554,8 +549,8 @@ prove_mutation "a Proc does not bind its argument tuple as T" "$REPO/src/compile
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a generic owner's superclass restriction rejects subclasses" "$MATCH_FILE" \
-  '        restricted = ts.restrict(arg_type, allowed.as(Type))' \
-  '        restricted = arg_type == allowed.as(Type) ? arg_type : nil' \
+  '    ArgRestriction.restrict_named(ts, scope, written, type, allowed, owner, free, bound, self_type)' \
+  '    type == allowed ? RestrictResult.matched(type) : RestrictResult.no_match' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -566,14 +561,14 @@ prove_mutation "a typed integer expression is not eligible for autocast" "$MATCH
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a union restriction drops its generic member" "$RESTRICT_FILE" \
-  '      members << member.as(Type)' \
-  '      members << member.as(Type) unless member.as(Type).is_a?(GenericInstanceType)' \
+  '      members << TypeQueries.virtual_type(member.as(Type))' \
+  '      members << TypeQueries.virtual_type(member.as(Type)) unless member.as(Type).is_a?(GenericInstanceType)' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a nilable restriction drops Nil" "$RESTRICT_FILE" \
-  '      members << member.as(Type)' \
-  '      members << member.as(Type) unless member.as(Type).full_name == "Nil"' \
+  '      members << TypeQueries.virtual_type(member.as(Type))' \
+  '      members << TypeQueries.virtual_type(member.as(Type)) unless member.as(Type).full_name == "Nil"' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

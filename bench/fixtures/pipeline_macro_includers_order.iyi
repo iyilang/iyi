@@ -1,0 +1,52 @@
+# A generic module's includers are the types that include one of its instances, each added where its include is written: a
+# site lists the ones above it (hosted TypeNode.includers over GenericModuleType#raw_including_types), an instance written
+# twice by one type adds it once, and two instances written by one type add it twice.
+module Mo(T)
+end
+
+module Plain
+end
+
+puts({{ Mo.includers.stringify }})
+
+class A
+  include Mo(Int32)
+end
+
+puts({{ Mo.includers.stringify }})
+
+struct B
+  include Mo(String)
+  include Plain
+end
+
+module Holder
+  include Mo(Int32)
+  include Mo(Int32)
+end
+
+puts({{ Mo.includers.stringify }})
+puts({{ Plain.includers.stringify }})
+
+class C
+  include Mo(Int32)
+  include Mo(String)
+end
+
+class D < C
+end
+
+puts({{ Mo.includers.stringify }})
+puts({{ Mo.includers.size }})
+
+def later : Nil
+  puts({{ Mo.includers.stringify }})
+end
+
+later
+
+class E
+  include Mo(Bool)
+end
+
+puts({{ Mo.includers.stringify }})

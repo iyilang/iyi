@@ -3,7 +3,7 @@ module compiler/ir/module
 import compiler/ir/types::{IrType, TypeTable}
 import compiler/ir/function::{Function, Global}
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{CallConv, Inst}
+import compiler/ir/inst::{CallConv, Inst, Op}
 import compiler/ir/layout::{DataLayout, LayoutError}
 import compiler/platform/target::{Target}
 
@@ -18,15 +18,30 @@ pub class Module
   getter flags : Hash(String, Int64) # module flags (branch-target-enforcement, cf-protection)
   getter globals : Array(Global)     # emission order is part of determinism
   getter functions : Array(Function)
+  # Whether the lowering gives instructions the source place they came from (DebugLoc), for a backtrace to name, and
+  # whether the object keeps the call frame information its stack walk follows. A program built to run asks for both.
+  property debug_lines : Bool
+  property unwind_tables : Bool
 
   def initialize(@name : String, @target : Target, @layout : DataLayout)
     @types = TypeTable.new
     @files = [] of String
+    @debug_lines = false
+    @unwind_tables = false
     @flags = Hash(String, Int64).new
     @globals = [] of Global
     @functions = [] of Function
     @function_index = Hash(String, Function).new
     @global_index = Hash(String, Global).new
+    @bytes = [] of Inst
+  end
+
+  # The i8 constant that stands for `byte` in every ConstBytes of the module: its text holds each byte value many times.
+  def byte_constant(byte : UInt8) : Inst
+    while @bytes.size < 256
+      @bytes << Inst.new(Op::ConstInt, @types.int8, nil, @bytes.size.to_i64, nil, nil, nil)
+    end
+    @bytes[byte.to_i32]
   end
 
   # A module for `target`, or the reason the IR has no layout for it.

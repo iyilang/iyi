@@ -77,6 +77,11 @@ status=0
 : > "$REFUSALS"
 
 . "$REPO/bench/lib/mutation.sh"
+# Every run of the port's driver, a mutant of it, and the hosted compiler in this gate is under a limit (bench/lib/limits.sh): a
+# driver run takes under a second and a build a minute or two, so a run past ten minutes is a hang. A mutant driver of the
+# "string literal escapes are omitted" proof ran `mut_port seminl_expr_name.iyi` at 100% CPU for 20 hours on a box nobody
+# watched (tev, 2026-12-22, a T18Prv tree; it does not loop at 516366237 or at master in 1200 runs), and was never named.
+GATE_RUN_LIMIT="${GATE_RUN_LIMIT:-600}"
 
 # Splits a dump into records, one per "Type:" or "Def:" header line, each with its
 # own property lines, joined onto one line with the record separator \036.
@@ -100,7 +105,7 @@ echo "== 1. Building the hosted declaration oracle and the port's driver"
 CRYSTAL_PATH="$REPO_NATIVE/src" "$CRYSTAL" build -Di_know_what_im_doing \
   -o "$WORK_NATIVE/oracle$EXE" "$REPO_NATIVE/bench/selfhost_semantic_inline_macros_oracle.cr" > "$WORK/oracle_build.log" 2>&1 \
   || { cat "$WORK/oracle_build.log"; echo "FAILED to build the oracle"; exit 1; }
-"$IYI" build -o "$WORK_NATIVE/port$EXE" "$REPO_NATIVE/bench/selfhost_semantic_inline_macros_exercise.iyi" > "$WORK/port_build.log" 2>&1 \
+gate_run "$IYI" build -o "$WORK_NATIVE/port$EXE" "$REPO_NATIVE/bench/selfhost_semantic_inline_macros_exercise.iyi" > "$WORK/port_build.log" 2>&1 \
   || { cat "$WORK/port_build.log"; echo "FAILED to build the port's driver"; exit 1; }
 echo "  built: oracle, port driver"
 
@@ -112,15 +117,15 @@ total_matched=0
 for fixture in "$REPO"/bench/fixtures/seminl_*.iyi "$REPO"/bench/fixtures/seminl_*.fixture; do
   rel="bench/fixtures/$(basename "$fixture")"
   fixture_count=$((fixture_count + 1))
-  if ! "$ORACLE" "$REPO_NATIVE/$rel" > "$WORK/fx_o.txt" 2> "$WORK/fx_oe.txt"; then
+  if ! gate_run "$ORACLE" "$REPO_NATIVE/$rel" > "$WORK/fx_o.txt" 2> "$WORK/fx_oe.txt"; then
     echo "  $rel: ORACLE REJECTS: $(head -n 1 "$WORK/fx_oe.txt")"
     fixture_bad=$((fixture_bad + 1)); status=1; continue
   fi
-  if ! "$PORT" "$REPO_NATIVE/$rel" > "$WORK/fx_p.txt" 2> "$WORK/fx_pe.txt"; then
+  if ! gate_run "$PORT" "$REPO_NATIVE/$rel" > "$WORK/fx_p.txt" 2> "$WORK/fx_pe.txt"; then
     echo "  $rel: PORT REJECTS: $(head -n 1 "$WORK/fx_pe.txt")"
     fixture_bad=$((fixture_bad + 1)); status=1; continue
   fi
-  if ! "$PORT" --ledger "$REPO_NATIVE/$rel" > "$WORK/fx_l.txt" 2> "$WORK/fx_le.txt"; then
+  if ! gate_run "$PORT" --ledger "$REPO_NATIVE/$rel" > "$WORK/fx_l.txt" 2> "$WORK/fx_le.txt"; then
     echo "  $rel: PORT LEDGER REJECTS: $(head -n 1 "$WORK/fx_le.txt")"
     fixture_bad=$((fixture_bad + 1)); status=1; continue
   fi
@@ -153,23 +158,23 @@ measure() {
     artifact="$ARTIFACT_DIR/$(printf '%s' "$rel" | tr '/\\' '__')"
   fi
   sites=0; expanded=0; refused=0; not_reached=0
-  if "$PORT" --sites "$abs" > "$WORK/s.txt" 2> "$WORK/s.err"; then
+  if gate_run "$PORT" --sites "$abs" > "$WORK/s.txt" 2> "$WORK/s.err"; then
     sites=$(awk '$1 == "site" && ($2 == "top" || $2 == "class") { n++ } END { print n + 0 }' "$WORK/s.txt")
   fi
-  if "$PORT" --ledger "$abs" > "$WORK/l.txt" 2> "$WORK/l.err"; then
+  if gate_run "$PORT" --ledger "$abs" > "$WORK/l.txt" 2> "$WORK/l.err"; then
     expanded=$(awk '$1 == "expanded_total" { print $2 }' "$WORK/l.txt")
     refused=$(awk '$1 == "refused_total" { print $2 }' "$WORK/l.txt")
     awk -v f="$rel" -v c="$corpus" '$1 == "refused" { print c "\t" f "\t" $0 }' "$WORK/l.txt" >> "$REFUSALS"
   fi
   not_reached=$((sites - expanded - refused))
   [ "$not_reached" -lt 0 ] && not_reached=0
-  if "$ORACLE" "$abs" > "$WORK/o.txt" 2> "$WORK/o.err"; then
+  if gate_run "$ORACLE" "$abs" > "$WORK/o.txt" 2> "$WORK/o.err"; then
     nodes=$(records "$WORK/o.txt" | wc -l | tr -d ' ')
     if [ -n "$artifact" ]; then
       cp "$WORK/o.txt" "$artifact.oracle"
       records "$WORK/o.txt" | sort > "$artifact.oracle.records"
     fi
-    if "$PORT" "$abs" > "$WORK/p.txt" 2> "$WORK/p.err"; then
+    if gate_run "$PORT" "$abs" > "$WORK/p.txt" 2> "$WORK/p.err"; then
       matched=$(agreeing "$WORK/o.txt" "$WORK/p.txt")
       if [ -n "$artifact" ]; then
         cp "$WORK/p.txt" "$artifact.port"
@@ -392,7 +397,7 @@ fi
 
 check_inline_fixtures_diverge() {
   local probe="$WORK/mut_port$EXE" fixture rel rc refused baseline_refused died=0
-  if ! "$IYI" build -o "$WORK_NATIVE/mut_port$EXE" "$REPO_NATIVE/bench/selfhost_semantic_inline_macros_exercise.iyi" > "$WORK/mut_build.log" 2>&1; then
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/mut_port$EXE" "$REPO_NATIVE/bench/selfhost_semantic_inline_macros_exercise.iyi" > "$WORK/mut_build.log" 2>&1; then
     local saved
     saved=$(mktemp "${SEMINL_ARTIFACT_DIR:-$WORK}/invalid-inline-build.XXXXXX") || saved=""
     if [ -n "$saved" ]; then cp "$WORK/mut_build.log" "$saved"; fi
@@ -402,14 +407,14 @@ check_inline_fixtures_diverge() {
   fi
   for fixture in "$REPO"/bench/fixtures/seminl_*.iyi "$REPO"/bench/fixtures/seminl_*.fixture; do
     rel="bench/fixtures/$(basename "$fixture")"
-    if ! "$ORACLE" "$REPO_NATIVE/$rel" > "$WORK/mut_o.txt" 2>"$WORK/mut_o.err" ||
-       ! "$PORT" "$REPO_NATIVE/$rel" > "$WORK/base_p.txt" 2>"$WORK/base_p.err" ||
+    if ! gate_run "$ORACLE" "$REPO_NATIVE/$rel" > "$WORK/mut_o.txt" 2>"$WORK/mut_o.err" ||
+       ! gate_run "$PORT" "$REPO_NATIVE/$rel" > "$WORK/base_p.txt" 2>"$WORK/base_p.err" ||
        ! cmp -s "$WORK/mut_o.txt" "$WORK/base_p.txt"; then
       echo "INVALID MUTATION: unmutated driver does not agree with the oracle for $rel"
       cat "$WORK/mut_o.err" "$WORK/base_p.err"
       return 2
     fi
-    if ! "$PORT" --ledger "$REPO_NATIVE/$rel" > "$WORK/base_l.txt" 2>"$WORK/base_l.err"; then
+    if ! gate_run "$PORT" --ledger "$REPO_NATIVE/$rel" > "$WORK/base_l.txt" 2>"$WORK/base_l.err"; then
       echo "INVALID MUTATION: baseline ledger failed for $rel"
       cat "$WORK/base_l.err"
       return 2
@@ -420,7 +425,7 @@ check_inline_fixtures_diverge() {
       return 2
     fi
     rc=0
-    "$probe" "$REPO_NATIVE/$rel" > "$WORK/mut_p.txt" 2>"$WORK/mut_p.err" || rc=$?
+    gate_run "$probe" "$REPO_NATIVE/$rel" > "$WORK/mut_p.txt" 2>"$WORK/mut_p.err" || rc=$?
     if [ "$rc" -ne 0 ]; then
       if [ "$#" -eq 2 ] && expected_refusal "$rc" "$WORK/mut_p.err" "$1" "$2"; then
         echo "decisive: $rel: expected refusal after baseline oracle agreement: $(refusal_note "$rc" "$WORK/mut_p.err")"
@@ -435,7 +440,7 @@ check_inline_fixtures_diverge() {
       echo "decisive: $rel: declarations differ from the oracle"
       return 1
     fi
-    if ! "$probe" --ledger "$REPO_NATIVE/$rel" > "$WORK/mut_l.txt" 2>"$WORK/mut_l.err"; then
+    if ! gate_run "$probe" --ledger "$REPO_NATIVE/$rel" > "$WORK/mut_l.txt" 2>"$WORK/mut_l.err"; then
       echo "INVALID OBSERVATION: inline ledger failed for $rel"
       cat "$WORK/mut_l.err"
       died=1
@@ -469,18 +474,18 @@ end
 IYI
 check_pending_ivar() {
   local probe="$WORK/mut_pending$EXE" rc=0
-  if ! "$PORT" --pending-ivar "$WORK_NATIVE/pending_ivar/root.iyi" > "$WORK/pending_base.out" 2>"$WORK/pending_base.err" ||
+  if ! gate_run "$PORT" --pending-ivar "$WORK_NATIVE/pending_ivar/root.iyi" > "$WORK/pending_base.out" 2>"$WORK/pending_base.err" ||
      ! grep -Fxq 'S3PendingFuture' "$WORK/pending_base.out"; then
     echo "INVALID: pending-ivar baseline did not resolve the later type"
     cat "$WORK/pending_base.out" "$WORK/pending_base.err"
     return 2
   fi
-  if ! "$IYI" build -o "$WORK_NATIVE/mut_pending$EXE" "$REPO_NATIVE/bench/selfhost_semantic_inline_macros_exercise.iyi" > "$WORK/mut_pending.build" 2>&1; then
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/mut_pending$EXE" "$REPO_NATIVE/bench/selfhost_semantic_inline_macros_exercise.iyi" > "$WORK/mut_pending.build" 2>&1; then
     echo "INVALID: pending-ivar mutant driver failed to build"
     cat "$WORK/mut_pending.build"
     return 2
   fi
-  "$probe" --pending-ivar "$WORK_NATIVE/pending_ivar/root.iyi" > "$WORK/pending_mut.out" 2>"$WORK/pending_mut.err" || rc=$?
+  gate_run "$probe" --pending-ivar "$WORK_NATIVE/pending_ivar/root.iyi" > "$WORK/pending_mut.out" 2>"$WORK/pending_mut.err" || rc=$?
   if expected_refusal "$rc" "$WORK/pending_mut.err" refuse_port '^undefined constant S3PendingFuture$'; then
     echo "decisive: the required file resolved S3PendingFuture before the root declared it"
     return 1
@@ -503,25 +508,32 @@ end
 IYI
 check_lib_parser_mode() {
   local probe="$WORK/mut_lib_parser$EXE" fixture="$WORK_NATIVE/lib_parser_mode.iyi" rc=0
-  if ! "$ORACLE" "$fixture" > "$WORK/lib_base.oracle" 2>"$WORK/lib_base.oracle.err" ||
-     ! "$PORT" "$fixture" > "$WORK/lib_base.port" 2>"$WORK/lib_base.port.err" ||
+  if ! gate_run "$ORACLE" "$fixture" > "$WORK/lib_base.oracle" 2>"$WORK/lib_base.oracle.err" ||
+     ! gate_run "$PORT" "$fixture" > "$WORK/lib_base.port" 2>"$WORK/lib_base.port.err" ||
      ! cmp -s "$WORK/lib_base.oracle" "$WORK/lib_base.port"; then
     echo "INVALID: lib parser baseline does not match the oracle"
     cat "$WORK/lib_base.oracle.err" "$WORK/lib_base.port.err"
     return 2
   fi
-  if ! "$IYI" build -o "$WORK_NATIVE/mut_lib_parser$EXE" "$REPO_NATIVE/bench/selfhost_semantic_inline_macros_exercise.iyi" > "$WORK/mut_lib_parser.build" 2>&1; then
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/mut_lib_parser$EXE" "$REPO_NATIVE/bench/selfhost_semantic_inline_macros_exercise.iyi" > "$WORK/mut_lib_parser.build" 2>&1; then
     echo "INVALID: lib parser mutant driver failed to build"
     cat "$WORK/mut_lib_parser.build"
     return 2
   fi
-  "$probe" "$fixture" > "$WORK/lib_mut.port" 2>"$WORK/lib_mut.err" || rc=$?
+  gate_run "$probe" "$fixture" > "$WORK/lib_mut.port" 2>"$WORK/lib_mut.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     # The mutant parses every lib body with an inline site as an ordinary body, the prelude's included,
     # so it can fail while loading. The unmutated driver loaded this fixture above, so a parse failure
     # here belongs to the mutation.
     if grep -Eq '^iyi: panic: Syntax error in .*\.iyi:[0-9]+:[0-9]+: ' "$WORK/lib_mut.err"; then
       echo "decisive: a lib body no longer parses: $(grep -E -m 1 '^iyi: panic: Syntax error in ' "$WORK/lib_mut.err" | sed "s#$REPO_NATIVE/##")"
+      return 1
+    fi
+    # In the text a site expands to, the port names the refusal and then the site, with no "Syntax error in". On arm64 the
+    # prelude has such a site in a lib (float.iyi's LibIyiRounding, two funs): as an ordinary body it is a fun inside a fun.
+    if [ "$(sed -n '1p' "$WORK/lib_mut.err")" = "iyi: panic: can't define fun inside fun" ] &&
+       sed -n '2p' "$WORK/lib_mut.err" | grep -Eq '^  in the text a macro wrote, expanded at .*\.iyi:[0-9]+:[0-9]+ '; then
+      echo "decisive: a lib body no longer parses: can't define fun inside fun,$(sed -n '2p' "$WORK/lib_mut.err" | sed "s#$REPO_NATIVE/##; s/^ / /")"
       return 1
     fi
     echo "INVALID: lib parser mutant exited $rc"
@@ -755,8 +767,8 @@ prove_mutation "a required file finishes its pending ivars at once, before a lat
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a site inside a lib body is parsed as an ordinary body" "$MUT_INL" \
-  "parsed = in_lib ? parser.parse_lib_body : parser.parse" \
-  "parsed = parser.parse" \
+  "  in_lib ? parser.parse_lib_body : parser.parse" \
+  "  parser.parse" \
   -- check_lib_parser_mode || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -883,7 +895,7 @@ check_reach() {
 # The check the reach mutations must fail: the reach fixture's root through a pipeline tool built from the tree as it is.
 check_reach_fixture() {
   local RAISE=0 probe="$WORK/mut_reach_tool$EXE"
-  if ! "$IYI" build -o "$WORK_NATIVE/mut_reach_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mut_reach_build.log" 2>&1; then
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/mut_reach_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mut_reach_build.log" 2>&1; then
     local saved
     saved=$(mktemp "${SEMINL_ARTIFACT_DIR:-$WORK}/invalid-reach-build.XXXXXX") || saved=""
     if [ -n "$saved" ]; then cp "$WORK/mut_reach_build.log" "$saved"; fi
@@ -895,7 +907,7 @@ check_reach_fixture() {
 }
 
 echo "  building the pipeline tool"
-if "$IYI" build -o "$WORK_NATIVE/reach_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/reach_build.log" 2>&1; then
+if gate_run "$IYI" build -o "$WORK_NATIVE/reach_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/reach_build.log" 2>&1; then
   check_reach "$WORK/reach_tool$EXE" || status=1
 else
   echo "FAILED to build the pipeline tool"
@@ -1064,7 +1076,7 @@ IYI
     cat "$WORK/mixed_macro_temps.probe"
     return 1
   fi
-  "$IYI" build --prelude empty -o "$WORK_NATIVE/mixed_macro_temps.hosted$EXE" "$WORK_NATIVE/mixed_macro_temps.iyi" > "$WORK/mixed_macro_temps.hosted.log" 2>&1 || { cat "$WORK/mixed_macro_temps.hosted.log"; return 1; }
+  gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/mixed_macro_temps.hosted$EXE" "$WORK_NATIVE/mixed_macro_temps.iyi" > "$WORK/mixed_macro_temps.hosted.log" 2>&1 || { cat "$WORK/mixed_macro_temps.hosted.log"; return 1; }
   "$hosted" > "$WORK/mixed_macro_temps.hosted.out" 2>&1; hstat=$?
   if [ "$hstat" != 7 ] || [ "$(cat "$WORK/mixed_macro_temps.hosted.out")" != ACDB ]; then
     cat "$WORK/mixed_macro_temps.hosted.out"
@@ -1091,12 +1103,12 @@ check_constant_scope() {
     cat "$WORK/const_scope_base.out" "$WORK/const_scope_base.err"
     return 2
   fi
-  if ! "$IYI" build -o "$WORK_NATIVE/mut_body_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mut_body_build.log" 2>&1; then
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/mut_body_tool$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mut_body_build.log" 2>&1; then
     echo "INVALID: constant-scope mutant compiler failed to build"
     cat "$WORK/mut_body_build.log"
     return 2
   fi
-  "$probe" "$fixture" -o "$WORK_NATIVE/const_scope_mut.ir" \
+  gate_run "$probe" "$fixture" -o "$WORK_NATIVE/const_scope_mut.ir" \
     --pipeline typed --probe-phase --emit ir > "$WORK/const_scope_mut.out" 2>"$WORK/const_scope_mut.err" || rc=$?
   if expected_refusal "$rc" "$WORK/const_scope_mut.err" src/compiler/semantic/main_visitor.iyi \
        '^method MacroConstant\.value must return Int32 but it is returning String$' &&
@@ -1126,18 +1138,18 @@ cat > "$WORK/splice_expanded_local.iyi" <<'IYI'
 IYI
 check_splice_probe() {
   local mode="$1" fixture="$2" baseline="$3" changed="$4" probe="$WORK/mut_splice$EXE" rc=0
-  if ! "$PORT" "$mode" "$WORK_NATIVE/$fixture" > "$WORK/splice_base.out" 2>"$WORK/splice_base.err" ||
+  if ! gate_run "$PORT" "$mode" "$WORK_NATIVE/$fixture" > "$WORK/splice_base.out" 2>"$WORK/splice_base.err" ||
      ! grep -Fxq "$baseline" "$WORK/splice_base.out"; then
     echo "INVALID: splicer baseline did not produce $baseline"
     cat "$WORK/splice_base.out" "$WORK/splice_base.err"
     return 2
   fi
-  if ! "$IYI" build -o "$WORK_NATIVE/mut_splice$EXE" "$REPO_NATIVE/bench/selfhost_semantic_inline_macros_exercise.iyi" > "$WORK/mut_splice.build" 2>&1; then
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/mut_splice$EXE" "$REPO_NATIVE/bench/selfhost_semantic_inline_macros_exercise.iyi" > "$WORK/mut_splice.build" 2>&1; then
     echo "INVALID: splicer mutant driver failed to build"
     cat "$WORK/mut_splice.build"
     return 2
   fi
-  "$probe" "$mode" "$WORK_NATIVE/$fixture" > "$WORK/splice_mut.out" 2>"$WORK/splice_mut.err" || rc=$?
+  gate_run "$probe" "$mode" "$WORK_NATIVE/$fixture" > "$WORK/splice_mut.out" 2>"$WORK/splice_mut.err" || rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "INVALID: splicer mutant exited $rc"
     cat "$WORK/splice_mut.err"
@@ -1170,7 +1182,7 @@ check_type_const_guards() {
     fi
     message="$style type guard caught invalid layout"
     rm -f "$WORK/guard_${style}.ir" "$WORK/guard_${style}.ok"
-    if ! "$IYI" build --prelude empty -o "$WORK_NATIVE/guard_${style}_host$EXE" "$good" > "$WORK/guard_${style}_host.build" 2>&1; then
+    if ! gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/guard_${style}_host$EXE" "$good" > "$WORK/guard_${style}_host.build" 2>&1; then
       echo "INVALID: hosted $style guard did not build"; cat "$WORK/guard_${style}_host.build"; return 2
     fi
     host_rc=0
@@ -1198,7 +1210,7 @@ check_type_const_guards() {
       host_limited "inline macros: type constant guard native execution requires Darwin arm64"
     fi
     host_rc=0
-    "$IYI" build --prelude empty -o "$WORK_NATIVE/raise_${style}_host$EXE" "$bad" > "$WORK/raise_${style}_host.log" 2>&1 || host_rc=$?
+    gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/raise_${style}_host$EXE" "$bad" > "$WORK/raise_${style}_host.log" 2>&1 || host_rc=$?
     if [ "$host_rc" -ne 1 ] || ! grep -Fxq "Error: $message" "$WORK/raise_${style}_host.log"; then
       echo "INVALID: hosted $style raise did not report its message (status $host_rc)"
       cat "$WORK/raise_${style}_host.log"; return 2
@@ -1213,7 +1225,7 @@ check_type_const_guards() {
       cat "$WORK/raise_${style}.out" "$WORK/raise_${style}.err"; return 2
     fi
     host_rc=0
-    "$IYI" build --prelude empty -o "$WORK_NATIVE/forward_${style}_host$EXE" "$forward" > "$WORK/forward_${style}_host.log" 2>&1 || host_rc=$?
+    gate_run "$IYI" build --prelude empty -o "$WORK_NATIVE/forward_${style}_host$EXE" "$forward" > "$WORK/forward_${style}_host.log" 2>&1 || host_rc=$?
     if [ "$host_rc" -ne 1 ] || ! grep -Fxq 'Error: undefined constant TAKEN' "$WORK/forward_${style}_host.log"; then
       echo "INVALID: hosted $style forward reference did not report undefined TAKEN (status $host_rc)"
       cat "$WORK/forward_${style}_host.log"; return 2
@@ -1241,7 +1253,7 @@ check_type_const_mutation() {
       echo "INVALID MUTATION: missing $style hosted/port baseline"; return 2
     fi
   done
-  if ! "$IYI" build -o "$WORK_NATIVE/mut_type_const$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mut_type_const.build" 2>&1; then
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/mut_type_const$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mut_type_const.build" 2>&1; then
     echo "INVALID MUTATION: type-constant compiler failed to build"; cat "$WORK/mut_type_const.build"; return 2
   fi
   for style in direct escaped; do
@@ -1255,7 +1267,7 @@ check_type_const_mutation() {
     fi
     rm -f "$WORK/mut_guard_${style}.ir"
     rc=0
-    "$probe" "$fixture" -o "$WORK_NATIVE/mut_guard_${style}.ir" \
+    gate_run "$probe" "$fixture" -o "$WORK_NATIVE/mut_guard_${style}.ir" \
       --pipeline typed --probe-phase --emit ir > "$WORK/mut_guard_${style}.out" 2> "$WORK/mut_guard_${style}.err" || rc=$?
     if [ "$mutation" = lookup ]; then
       if expected_refusal "$rc" "$WORK/mut_guard_${style}.err" src/compiler/semantic/main_visitor.iyi \
@@ -1302,12 +1314,12 @@ else
 fi
 
 prove_mutation "type-body macro paths ignore the enclosing type's constants" "$MUT_TOP" \
-  "      found = lookup_type_path?(path, scope)" \
-  "      found = lookup_type_path?(path, self)" -- check_type_const_mutation lookup || status=1
+  "      found = lookup_type_path?(path, scope, false)" \
+  "      found = lookup_type_path?(path, self, false)" -- check_type_const_mutation lookup || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a raise in a taken type-body macro branch is dropped" "$REPO/src/compiler/macros/interpreter.iyi" \
-  "fail_at(node, raise_message(node.args))" \
+  "fail_at(node, raise_message(node.args), noted: false)" \
   "nil" -- check_type_const_mutation raise || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -9027,6 +9027,9 @@ pub class MainVisitor < TypeNodeHost
           end
         end
       end
+      # The block's own locals are new in each pass, as in each call: one the pass before left here (a write in a `while`
+      # writes to blk_vars itself) would be read where nothing has set it yet, without the nil it holds there.
+      blk_vars.delete_places(blk_vars.places_where { |name| !block_entry.has_key?(name) && !ctx.has_key?(name) })
       blk.args.each do |arg|
         if arg_type = type_of?(arg)
           blk_vars[arg.name] = arg_type

@@ -26,7 +26,7 @@ import compiler/foundation/location::{Location}
 import compiler/semantic/error_sites::{ErrorSites, raise_at}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/share::{ShareFacts}
-import compiler/semantic/share_reach::{ShareReach}
+import compiler/semantic/share_reach::{CellProof, ClassVarWrite, ShareReach}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, cleanup_status, group_type?}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, ReachMark, SemanticProgram, TopLevelVisitor, Type, UnionType, VoidType, normalize_path}
 import compiler/syntax/ast::{Alias, Annotation, AnnotationDef, Arg, ASTNode, Assign, Block, BoolLiteral, Break, Call, Cast, ClassDef, ClassVar, Def, EnumDef, ExceptionHandler, Expressions, FunDef, If, ImplDef, InstanceVar, LibDef, Macro, ModuleDef, NamedTupleLiteral, Next, NilableCast, Nop, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, Return, TraitDef, TupleLiteral, TypeDeclaration, TypeOf, Var, While, Yield}
@@ -39,8 +39,12 @@ pub class ReachState
   getter label : String
   getter type : Type?
   getter mark : ReachMark?
+  # The type that declares it, for a class variable; and the state asked about, when this is a copy or another name of it.
+  getter declarer : Type?
+  getter asked : UInt64
 
-  def initialize(@key : UInt64, @label : String, @type : Type?, @mark : ReachMark?)
+  def initialize(@key : UInt64, @label : String, @type : Type?, @mark : ReachMark?, @declarer : Type? = nil, asked : UInt64? = nil)
+    @asked = asked || @key
   end
 end
 
@@ -255,6 +259,8 @@ pub class ReachProof
   @deep_known : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
   @claims : Array(ReachState) = [] of ReachState
   @tracked : Hash(UInt64, ReachState) = Hash(UInt64, ReachState).new
+  # Two states that are one object under two names.
+  @other_names : Array(Tuple(UInt64, UInt64)) = [] of Tuple(UInt64, UInt64)
   # The claims that hold in every program that imports their module.
   getter robust : Set(UInt64) = Set(UInt64).new
   @occurrences : Array(ReachOccurrence) = [] of ReachOccurrence
@@ -323,7 +329,7 @@ pub class ReachProof
   def self.provable(visitor : MainVisitor, root : ASTNode, spawns : SpawnAnalysis, states : Array(ReachState)) : Hash(UInt64, String)
     found = Hash(UInt64, String).new
     return found if states.empty?
-    ReachProof.new(visitor, root, spawns).settle(states).each { |state, refusal| found[state.key] = refusal }
+    ReachProof.new(visitor, root, spawns).settle(states).each { |state, refusal| found[state.asked] = refusal unless found.has_key?(state.asked) }
     found
   end
 
@@ -340,7 +346,7 @@ pub class ReachProof
     owner = mark.owner
     return nil unless owner.is_a?(ModuleType)
     var = owner.class_vars[mark.name]?
-    var ? ReachState.new(var.object_id, mark.name, var.type?, mark) : nil
+    var ? ReachState.new(var.object_id, mark.name, var.type?, mark, owner) : nil
   end
 
   # Each claim nothing proves, with its refusal, in the order claimed.
@@ -349,8 +355,8 @@ pub class ReachProof
     claims.each do |claim|
       type = claim.type
       next if type.nil?
-      # (a), by what the type declares: nothing to walk.
-      if share?(type)
+      # (a), by what the type declares: nothing to walk, unless the variable's own cell is written after its initializer.
+      if share?(type) && !written_cell?(claim)
         @robust.add(claim.key)
         next
       end
@@ -358,6 +364,7 @@ pub class ReachProof
       @tracked[claim.key] = claim
     end
     return refused if @tracked.empty?
+    join_other_names
     walk
     analyze
     compute_starts
@@ -372,13 +379,117 @@ pub class ReachProof
       end
       # (a), structurally: a value nothing writes once it is made.
       type = claim.type
-      if type && deep_share?(type)
+      if type && deep_share?(type) && !written_cell?(claim)
         @robust.add(claim.key)
       else
         refused << {claim, refusal}
       end
     end
+    # A claim holds as far as those on the state's other names do.
+    settled = false
+    until settled
+      settled = true
+      @other_names.each do |one, other|
+        next if @robust.includes?(one) == @robust.includes?(other)
+        @robust.delete(one)
+        @robust.delete(other)
+        settled = false
+      end
+    end
     refused
+  end
+
+  # The names one state has: a constant whose value is another constant, or a class variable, is the same object
+  # (`TABLE = SOURCE`), and so is a claimed class variable's. A write through either is a write of the claimed state, which
+  # hosted takes for two.
+  private def join_other_names : Nil
+    names = [] of Tuple(ReachState, ReachState)
+    @visitor.target_consts.values.each do |const|
+      type = @visitor.type_of?(const.value)
+      next if type.nil? || share?(type)
+      named = ReachState.new(const.object_id, const.name, type, nil)
+      named_states(const.value, nil, 0) { |state| names << {named, state} }
+    end
+    @claims.each do |claim|
+      mark = claim.mark
+      next unless mark && mark.const.nil? && (owner = mark.owner).is_a?(ModuleType)
+      if var = owner.class_vars[mark.name]?
+        named_states(var.initializer, owner, 0) { |state| names << {claim, state} }
+      end
+    end
+    joined = true
+    while joined
+      joined = false
+      names.each do |one, other|
+        next if tracked?(one.key) == tracked?(other.key)
+        known, met = tracked?(one.key) ? {one, other} : {other, one}
+        claim = @tracked[known.key]
+        state = ReachState.new(met.key, claim.label, met.type, claim.mark, nil, claim.asked)
+        @claims << state
+        @tracked[state.key] = state
+        @other_names << {claim.key, state.key}
+        joined = true
+      end
+    end
+  end
+
+  # The states whose object *value* answers, by name or by a function that only answers one.
+  private def named_states(value : ASTNode?, holder : Type?, depth : Int32, & : ReachState ->) : Nil
+    found = [] of ReachState
+    collect_named(value, holder, depth, found)
+    found.each { |state| yield state }
+  end
+
+  private def collect_named(value : ASTNode?, holder : Type?, depth : Int32, into : Array(ReachState)) : Nil
+    return if value.nil? || depth > 8
+    if expanded = @visitor.expansions[value]?
+      return collect_named(expanded, holder, depth, into)
+    end
+    type = @visitor.type_of?(value)
+    return if type.nil? || share?(type)
+    if value.is_a?(Path)
+      if const = @visitor.target_const?(value)
+        into << ReachState.new(const.object_id, const.name, type, nil)
+      end
+    elsif value.is_a?(ClassVar)
+      if var = named_class_var(holder, value.name)
+        into << ReachState.new(var.object_id, value.name, type, nil)
+      end
+    elsif value.is_a?(Expressions)
+      collect_named(value.expressions.last?, holder, depth, into)
+    elsif value.is_a?(If)
+      collect_named(value.then, holder, depth, into)
+      collect_named(value.else, holder, depth, into)
+    elsif value.is_a?(Cast)
+      collect_named(value.obj, holder, depth, into)
+    elsif value.is_a?(TupleLiteral)
+      value.elements.each { |element| collect_named(element, holder, depth, into) }
+    elsif value.is_a?(NamedTupleLiteral)
+      value.entries.each { |entry| collect_named(entry.value, holder, depth, into) }
+    elsif value.is_a?(Call)
+      if expanded = value.expanded
+        collect_named(expanded, holder, depth, into)
+      elsif target = @visitor.target_def?(value)
+        collect_named(target.body, owner_of(target), depth + 1, into)
+      end
+    end
+  end
+
+  # The class variable *name* a body of *owner* names; nil for a thread's own.
+  private def named_class_var(owner : Type?, name : String) : MetaTypeVar?
+    holder = owner
+    holder = holder.instance_type if holder.is_a?(MetaclassType)
+    holder = holder.devirtualize if holder
+    holder = holder.generic_type if holder.is_a?(GenericClassInstanceType)
+    return nil unless holder.is_a?(ModuleType)
+    var = holder.lookup_class_var?(name)
+    var.nil? || var.thread_local ? nil : var
+  end
+
+  # Whether *claim* is a class variable written after its initializer: what it holds may be Share, and the cell is not.
+  private def written_cell?(claim : ReachState) : Bool
+    return false if claim.declarer.nil?
+    @reach.assigned_cell?(claim.key)
   end
 
   # --- types --------------------------------------------------------------
@@ -491,19 +602,13 @@ pub class ReachProof
   # The key of the class variable *name* as *owner*'s body names it, when it is claimed state; a subclass's own copy joins
   # the claims with the claim of the variable it copies.
   def class_var_state(owner : Type?, name : String) : UInt64?
-    holder = owner
-    holder = holder.instance_type if holder.is_a?(MetaclassType)
-    holder = holder.devirtualize if holder
-    holder = holder.generic_type if holder.is_a?(GenericClassInstanceType)
-    return nil unless holder.is_a?(ModuleType)
-    var = holder.lookup_class_var?(name)
-    return nil if var.nil? || var.thread_local
+    var = named_class_var(owner, name)
+    return nil if var.nil?
     return var.object_id if tracked?(var.object_id)
     @claims.each do |claim|
-      mark = claim.mark
-      next unless mark && mark.name == name && (declarer = mark.owner)
+      next unless claim.label == name && (declarer = claim.declarer)
       next unless @program.claimed_by?(declarer, name, var)
-      copy = ReachState.new(var.object_id, name, var.type?, mark)
+      copy = ReachState.new(var.object_id, name, var.type?, claim.mark, declarer, claim.asked)
       @claims << copy
       @tracked[copy.key] = copy
       return copy.key
@@ -2128,5 +2233,17 @@ class ReachBodyScanner < Visitor
 
   def visit(node : ModuleDef) : Bool
     false
+  end
+end
+
+# Whether each written class variable is behind one lock, or written before the first parallel task only, as a claim on it
+# would be proven.
+pub class ReachCells < CellProof
+  def initialize
+  end
+
+  def refusals(visitor : MainVisitor, root : ASTNode, cells : Array(ClassVarWrite)) : Hash(UInt64, String)
+    states = cells.map { |cell| ReachState.new(cell.var.object_id, cell.name, cell.var.type?, nil, cell.owner) }
+    ReachProof.provable(visitor, root, SpawnAnalysis.new, states)
   end
 end

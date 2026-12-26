@@ -288,8 +288,8 @@ struct ::NamedTuple
   end
 
   # Any named tuple: the keys are sorted and compared, then the values in
-  # that order as tuples compare (src/iyi/object.iyi), member by member
-  # where one type holds the other. `self` took `{a: 1, b: 2}` for `{a: 1,
+  # that order as tuples compare (src/iyi/object.iyi), member by member.
+  # `self` took `{a: 1, b: 2}` for `{a: 1,
   # b: y}` (y : Int32?) and not back, so the pair answered true one way and
   # false the other, and `case` over them did not match.
 

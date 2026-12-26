@@ -110,11 +110,10 @@ struct Tuple
     raise "index out of range"
   end
 
-  # Member-wise equality where one type holds the other; Object#== was false,
-  # so tuples compare by value and hash as keys.
+  # Member by member, each pair by its own `==`; `Object#==` was false.
   def ==(other : Tuple(*U)) : Bool forall U
     {% for i in 0...(T.size == U.size ? T.size : 0) %}
-      return false unless {{ T[i] <= U[i] || U[i] <= T[i] }} && self[{{i}}] == other[{{i}}]
+      return false unless self[{{i}}] == other[{{i}}]
     {% end %}
     {{ T.size == U.size }}
   end

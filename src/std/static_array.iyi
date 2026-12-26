@@ -181,14 +181,8 @@ struct ::StaticArray(T, N)
     to_unsafe[N - 1]
   end
 
-  # Equality. Returns true if corresponding elements are equal, where one
-  # element type holds the other, as tuples compare (src/iyi/object.iyi).
-  # Restricted to `StaticArray(T, N)`, a `StaticArray(Int32, 2)` was taken
-  # for a `StaticArray(Int32?, 2)` and not back: the one equality answered
-  # true one way and false the other.
-
   # Whether *other* has the same size and equal elements in the same
-  # order. Arrays of unrelated element types are never equal.
+  # order.
   #
   # ```iyi
   # import std/static_array::{StaticArray}
@@ -198,7 +192,7 @@ struct ::StaticArray(T, N)
   # a == StaticArray(Int32, 3).new { |i| i + 1 } # => false
   # ```
   def ==(other : StaticArray(U, M)) : Bool forall U, M
-    return false unless {{ T <= U || U <= T }} && N == M
+    return false unless N == M
     i = 0
     while i < N
       return false unless to_unsafe[i] == other.to_unsafe[i]

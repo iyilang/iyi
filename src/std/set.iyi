@@ -232,12 +232,8 @@ class ::Set(T)
     !disjoint?(other)
   end
 
-  # As tuples compare (src/iyi/object.iyi): unrelated element types are
-  # never equal, related ones compare by membership.
-
-  # Whether the two sets have the same members, in any order. Sets whose
-  # element types differ are equal when one type holds the other and the
-  # members are the same; otherwise they are not.
+  # Whether the two sets have the same members, in any order, each found
+  # by its own `==`, whatever the two element types are.
   #
   # ```iyi
   # import std/set
@@ -245,15 +241,15 @@ class ::Set(T)
   # [1, 2].to_set == [2, 1].to_set               # => true
   # [1, 2].to_set == [1].to_set                  # => false
   # [1].to_set == [1, nil].to_set - [nil].to_set # => true
+  # [1].to_set == [1_i64].to_set                 # => true
   # ```
   def ==(other : Set(U)) : Bool forall U
-    {{ T <= U || U <= T }} && size == other.size && subset_of?(other)
+    size == other.size && subset_of?(other)
   end
 
-  # Whether *value*, of any type, is a member. A value of a type this set
-  # cannot hold is not one.
+  # Whether a member equals *value*, which may be of another type.
   protected def has_member?(value) : Bool
-    value.is_a?(T) && includes?(value)
+    @entries.entry_of(value) >= 0
   end
 
   # Each member's hash goes through splitmix64's finaliser before a

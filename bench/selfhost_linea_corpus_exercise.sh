@@ -50,7 +50,22 @@ RESULTS="$WORK/results.tsv"
 
 # Initial floors for this component's source population, measured before its
 # first PR. Raise them when agreement improves; later regressions must not lower them.
+#
+# One table serves every host; a host whose corpus agrees on fewer files has its own row below (HOST_ID: darwin-arm64,
+# windows-x86_64, linux-x86_64), chosen before the common table. The declarations floors were measured on Linux. On
+# darwin and Windows a file with a `lib` the platform arm adds (a `lib LibC` / `LibKernel32` / `LibAdvapi32`) is dumped as
+# a module by the oracle and as a lib by the port, as LibIyiRounding of float.iyi is on every host, where Linux refuses
+# the file on both sides first: std/debug.iyi, system.iyi, term.iyi and user.iyi on both hosts (std agrees on 4 fewer),
+# macros/target_flags.iyi on darwin (self 1 fewer) and src/iyi/file.iyi on Windows (prelude 1 fewer). std/debug.iyi on
+# darwin is the oracle accepting `alias DlInfo = ::LibC::DlInfo` in a reopened lib that the port refuses (the same on
+# the base of this train).
 floor_of() {
+  case "$HOST_ID:$1:$2" in
+    darwin-arm64:declarations:std)      echo 91; return ;;
+    darwin-arm64:declarations:self)     echo 156; return ;;
+    windows-x86_64:declarations:prelude) echo 15; return ;;
+    windows-x86_64:declarations:std)    echo 91; return ;;
+  esac
   case "$1:$2" in
     lexer:samples)         echo 28 ;;
     lexer:prelude)         echo 20 ;;
@@ -62,11 +77,11 @@ floor_of() {
     parser:std)            echo 120 ;;
     parser:self)           echo 65 ;;
     parser:fixtures)       echo 15 ;;
-    declarations:samples)  echo 7 ;;
-    declarations:prelude)  echo 12 ;;
-    declarations:std)      echo 11 ;;
-    declarations:self)     echo 2 ;;
-    declarations:fixtures) echo 12 ;;
+    declarations:samples)  echo 24 ;;
+    declarations:prelude)  echo 16 ;;
+    declarations:std)      echo 95 ;;
+    declarations:self)     echo 157 ;;
+    declarations:fixtures) echo 14 ;;
     *)                     echo 0 ;;
   esac
 }
@@ -143,6 +158,12 @@ compare() {
   esac
   "$mine" "$rel" > "$WORK/mine.out" 2> "$WORK/mine.err"; mine_rc=$?
   IYI_PATH="$REPO_NATIVE/src" "$golden" "$rel" > "$WORK/golden.out" 2> "$WORK/golden.err"; golden_rc=$?
+  # The declaration dumper rescues a refusal and prints it as its first line, `ERROR: <message>`, exiting 0 (its other
+  # outputs never start so): that is the oracle refusing the file, and the port refuses it with exit 1.
+  if [ "$golden_rc" -eq 0 ] && [ "$(head -n 1 "$WORK/golden.out" | cut -c1-7)" = "ERROR: " ]; then
+    sed -n '1s/^ERROR: //p' "$WORK/golden.out" > "$WORK/golden.err"
+    golden_rc=1
+  fi
   detail=""
   if [ "$mine_rc" -eq 0 ] && [ "$golden_rc" -eq 0 ] && cmp -s "$WORK/mine.out" "$WORK/golden.out"; then
     verdict=agree

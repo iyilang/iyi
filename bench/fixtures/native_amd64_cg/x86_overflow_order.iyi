@@ -1,0 +1,92 @@
+module x86_overflow_order
+
+import std/int
+
+# The hosted twin of x86_overflow_order.ir: the same checked operations by wide arithmetic, the same masks.
+
+def fits32(v : Int64) : Bool
+  v >= -2147483648_i64 && v <= 2147483647_i64
+end
+
+def fits64(v : Int128) : Bool
+  v >= -9223372036854775808_i128 && v <= 9223372036854775807_i128
+end
+
+def add32_and(a : Int32, b : Int32) : Int64
+  s = a.to_i64 + b.to_i64
+  fits32(s) ? (s & 255_i64) : -111_i64
+end
+
+def sub32_xor(a : Int32, b : Int32) : Int64
+  s = a.to_i64 - b.to_i64
+  fits32(s) ? (s ^ -1_i64) : -111_i64
+end
+
+def add32_cmp(a : Int32, b : Int32) : Int64
+  s = a.to_i64 + b.to_i64
+  fits32(s) ? s + (s < 0_i64 ? 1_i64 : 0_i64) : -111_i64
+end
+
+def mul32_and(a : Int32, b : Int32) : Int64
+  s = a.to_i64 * b.to_i64
+  fits32(s) ? (s & 1023_i64) : -111_i64
+end
+
+def add64_and(a : Int64, b : Int64) : Int64
+  s = a.to_i128 + b.to_i128
+  fits64(s) ? (s & 65535_i128).to_i64 : -111_i64
+end
+
+def sub64_or(a : Int64, b : Int64) : Int64
+  s = a.to_i128 - b.to_i128
+  fits64(s) ? (s | 1_i128).to_i64 : -111_i64
+end
+
+puts add32_and(2_i32, 3_i32)
+puts add32_and(2147483647_i32, 1_i32)
+puts add32_and((-2147483648_i32), (-1_i32))
+puts add32_and(100_i32, (-100_i32))
+puts add32_and((-2147483647_i32), (-1_i32))
+puts add32_and((-2147483648_i32), 0_i32)
+puts add32_and(1000000000_i32, 1000000000_i32)
+puts add32_and(1500000000_i32, 1500000000_i32)
+puts add32_and((-5_i32), (-7_i32))
+puts sub32_xor(2_i32, 3_i32)
+puts sub32_xor(2147483647_i32, 1_i32)
+puts sub32_xor((-2147483648_i32), (-1_i32))
+puts sub32_xor(100_i32, (-100_i32))
+puts sub32_xor((-2147483647_i32), (-1_i32))
+puts sub32_xor((-2147483648_i32), 0_i32)
+puts sub32_xor(1000000000_i32, 1000000000_i32)
+puts sub32_xor(1500000000_i32, 1500000000_i32)
+puts sub32_xor((-5_i32), (-7_i32))
+puts add32_cmp(2_i32, 3_i32)
+puts add32_cmp(2147483647_i32, 1_i32)
+puts add32_cmp((-2147483648_i32), (-1_i32))
+puts add32_cmp(100_i32, (-100_i32))
+puts add32_cmp((-2147483647_i32), (-1_i32))
+puts add32_cmp((-2147483648_i32), 0_i32)
+puts add32_cmp(1000000000_i32, 1000000000_i32)
+puts add32_cmp(1500000000_i32, 1500000000_i32)
+puts add32_cmp((-5_i32), (-7_i32))
+puts mul32_and(2_i32, 3_i32)
+puts mul32_and(2147483647_i32, 1_i32)
+puts mul32_and((-2147483648_i32), (-1_i32))
+puts mul32_and(100_i32, (-100_i32))
+puts mul32_and((-2147483647_i32), (-1_i32))
+puts mul32_and((-2147483648_i32), 0_i32)
+puts mul32_and(1000000000_i32, 1000000000_i32)
+puts mul32_and(1500000000_i32, 1500000000_i32)
+puts mul32_and((-5_i32), (-7_i32))
+puts add64_and(2_i64, 3_i64)
+puts add64_and(9223372036854775807_i64, 1_i64)
+puts add64_and((-9223372036854775808_i64), (-1_i64))
+puts add64_and(100_i64, (-100_i64))
+puts add64_and(4611686018427387904_i64, 4611686018427387904_i64)
+puts add64_and((-9223372036854775808_i64), 0_i64)
+puts sub64_or(2_i64, 3_i64)
+puts sub64_or(9223372036854775807_i64, 1_i64)
+puts sub64_or((-9223372036854775808_i64), (-1_i64))
+puts sub64_or(100_i64, (-100_i64))
+puts sub64_or(4611686018427387904_i64, 4611686018427387904_i64)
+puts sub64_or((-9223372036854775808_i64), 0_i64)

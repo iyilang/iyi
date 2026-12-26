@@ -1,0 +1,47 @@
+# A class nothing inherits from is a value of its parent's metaclass, abstract or not, and answers with its own method.
+class Shape
+  def self.label : String
+    "shape"
+  end
+end
+
+abstract class Solid < Shape
+  def self.label : String
+    "solid"
+  end
+end
+
+class Flat < Shape
+end
+
+def label_of(kind : Shape.class) : String
+  kind.label
+end
+
+kind = 1 > 0 ? Solid : Flat
+puts kind.as(Shape.class).label
+puts label_of(Solid), label_of(Flat), label_of(Shape)
+
+# A class method the abstract class has no def of runs on the classes that have it.
+abstract class Figure
+  def self.kind : String
+    "figure"
+  end
+end
+
+abstract class Curved < Figure
+end
+
+class Circle < Curved
+  def self.make(size : Int64) : String
+    "circle #{size}"
+  end
+end
+
+class Square < Figure
+  def self.make(size : Int64)
+    size
+  end
+end
+
+[Circle, Square].each { |figure| puts figure.make(3), typeof(figure.make(3)), figure.kind }

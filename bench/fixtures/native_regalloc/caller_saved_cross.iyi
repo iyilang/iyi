@@ -1,0 +1,73 @@
+module caller_saved_cross
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, Role, RegList}
+import compiler/native/target::{isa_amd64, is_role?, regs_of}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{allocate_linear}
+
+# More values live across one call than the target has callee-saved registers, each read many times after it. The ones
+# that do not get a callee-saved register may live in a caller-saved one, saved before the call and reloaded after it.
+# The check walks the allocated block by the calling convention alone: a caller-saved register the call clobbers must
+# be written again (the reload) before an instruction reads it. Nothing is read from a clobbered register when the
+# saves are made; a rule that leaves them out leaves reads of clobbered registers.
+def crossing(amd64 : Bool) : String
+  fn = MFunction.new("crossing")
+  if amd64
+    fn.isa = isa_amd64
+    fn.regs = x86_64_target(false).regs
+  end
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  movimm = amd64 ? XOp::MovImm.value.to_i32 : MOp::MovImm.value.to_i32
+  cmpimm = amd64 ? XOp::CmpImm.value.to_i32 : MOp::CmpImm.value.to_i32
+  call_op = amd64 ? XOp::Call.value.to_i32 : MOp::Bl.value.to_i32
+  regs = regs_of(fn)
+  count = regs.callee_gprs.to_a.size + regs.caller_gprs.to_a.size + 4
+  values = [] of Int32
+  k = 0
+  while k < count
+    v = fn.new_vreg(RegClass::Gpr)
+    values << v
+    m = MInst.new(movimm)
+    m.imm = k.to_i64
+    m.defs << Operand.new(OperandKind::Virtual, v)
+    block.insts << m
+    k = k + 1
+  end
+  call = MInst.new(call_op)
+  call.call = true
+  call.clobbers = RegList.new(regs.caller_gprs.to_a + regs.caller_fprs.to_a)
+  block.insts << call
+  values.each do |v|
+    reads = 0
+    while reads < 16
+      m = MInst.new(cmpimm)
+      m.imm = reads.to_i64
+      m.uses << Operand.new(OperandKind::Virtual, v)
+      block.insts << m
+      reads = reads + 1
+    end
+  end
+  allocate_linear(fn)
+  clobbered = Array(Bool).new(64, false)
+  violations = 0
+  saves = 0
+  after_call = false
+  block.insts.each do |inst|
+    inst.uses.each do |u|
+      violations = violations + 1 if u.kind == OperandKind::Physical && u.reg >= 0 && u.reg < 64 && clobbered[u.reg] && after_call && !is_role?(fn.isa, inst, Role::SlotStore)
+    end
+    saves = saves + 1 if !after_call && is_role?(fn.isa, inst, Role::SlotStore) && inst.uses.size > 0 && inst.uses[0].kind == OperandKind::Physical
+    inst.defs.each do |d|
+      clobbered[d.reg] = false if d.kind == OperandKind::Physical && d.reg >= 0 && d.reg < 64
+    end
+    if inst.call
+      after_call = true
+      inst.clobbers.to_a.each { |r| clobbered[r] = true if r >= 0 && r < 64 }
+    end
+  end
+  "#{violations} #{saves > 0 ? "saved" : "none"}"
+end
+
+puts "aarch64 #{crossing(false)} amd64 #{crossing(true)}"

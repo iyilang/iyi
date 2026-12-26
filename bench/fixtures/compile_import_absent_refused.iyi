@@ -1,0 +1,5 @@
+# A selective import of a name the module does not declare at all is told so, with the nearest exported name, as hosted says
+# it (bench/selfhost_compile_exercise.sh).
+import compile_import_absent/z::{zf}
+
+zf

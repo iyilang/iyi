@@ -1,0 +1,194 @@
+# Calls of the standard library: text formats. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/base32::{Base32}
+import std/base64::{Base64}
+import std/digest::{CRC32}
+import std/csv::{CSV}
+import std/html::{HTML}
+import std/ini::{INI}
+import std/levenshtein
+import std/mime::{MIME}
+import std/semantic_version::{SemanticVersion}
+import std/shlex::{Shlex}
+import std/uuid::{UUID}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Base32#decode
+say(Base32.decode(text: "NBSWY3DP"))
+say(Base32.decode("NBSWY3DP"))
+
+# Base32#encode
+say(Base32.encode("pear", true))
+say(Base32.encode("pear", padding: false))
+
+# Base64#decode
+say(Base64.decode(text: "aGk="))
+say(Base64.decode("aGk="))
+
+# Base64#decode?
+say(Base64.decode?(text: "aGk="))
+say(Base64.decode?("aGk="))
+
+# Base64#decode_secret
+say(Base64.decode_secret(text: "aGk="))
+say(Base64.decode_secret("aGk="))
+
+# Base64#encode
+say(Base64.encode(data: "héllo"))
+say(Base64.encode("héllo"))
+
+# Base64#encode_secret
+say(Base64.encode_secret("apple"))
+say(Base64.encode_secret([65_u8, 1_u8, 200_u8]))
+
+# Base64#urlsafe_encode
+say(Base64.urlsafe_encode(data: "héllo"))
+say(Base64.urlsafe_encode("héllo"))
+
+# CRC32#checksum
+say(CRC32.checksum(data: "pear"))
+say(CRC32.checksum("apple"))
+
+# CRC32#hexdigest
+say(CRC32.hexdigest(data: "pear"))
+say(CRC32.hexdigest("apple"))
+
+# CSV#build
+say(CSV.build(rows: [["pear", "fig", "apple"], ["pear", "fig"], ["apple"]]))
+say(CSV.build([["apple"]]))
+
+# CSV#parse
+say(CSV.parse(text: "a,b\n1,\"x,y\"\n"))
+say(CSV.parse("a,b\n1,\"x,y\"\n"))
+
+# HTML#escape
+say(HTML.escape(string: "<a href=\"x\">&amp;"))
+say(HTML.escape("<a href=\"x\">&amp;"))
+
+# HTML#named_entity_codepoint
+say(HTML.named_entity_codepoint(name: "pear"))
+say(HTML.named_entity_codepoint("apple"))
+
+# HTML#unescape
+say(HTML.unescape(string: "<a href=\"x\">&amp;"))
+say(HTML.unescape("<a href=\"x\">&amp;"))
+
+# INI#build
+say(INI.build({"pear" => {"pear" => "pear", "fig" => "fig", "apple" => "apple"}, "fig" => {"pear" => "apple"}, "apple" => {"pear" => "pear", "fig" => "fig", "apple" => "apple"}}, space: false))
+say(INI.build({"pear" => {"pear" => "pear", "fig" => "fig", "apple" => "apple"}, "fig" => {"pear" => "apple"}, "apple" => {"pear" => "pear", "fig" => "fig", "apple" => "apple"}}, true))
+
+# INI#parse
+say(INI.parse(string: "[a]\nb = 1\n"))
+say(INI.parse("[a]\nb = 1\n"))
+
+# Levenshtein#distance
+say(Levenshtein.distance(string1: "kitten", string2: "sitting"))
+say(Levenshtein.distance("kitten", "sitting"))
+
+# Levenshtein#find
+say(Levenshtein.find("fo", ["foo", "bar"], 3))
+say(Levenshtein.find("fo", ["foo", "bar"], tolerance: 1))
+
+# Levenshtein#osa_distance
+say(Levenshtein.osa_distance(string1: "kitten", string2: "sitting"))
+say(Levenshtein.osa_distance("kitten", "sitting"))
+
+# MIME#compressible?
+say(MIME.compressible?(media_type: "text/html"))
+say(MIME.compressible?("text/html"))
+
+# MIME#extensions
+say(MIME.extensions(media_type: "text/html"))
+say(MIME.extensions("text/html"))
+
+# MIME#from_extension
+say(MIME.from_extension("a.html", default: "apple"))
+say(MIME.from_extension("a.html", "pear"))
+
+# MIME#from_extension?
+say(MIME.from_extension?(name: "a.html"))
+say(MIME.from_extension?("a.html"))
+
+# MIME#parse?
+say(MIME.parse?(value: "text/html; charset=utf-8"))
+say(MIME.parse?("text/html; charset=utf-8"))
+
+# MIME#with_charset
+say(MIME.with_charset(media_type: "text/html"))
+say(MIME.with_charset("text/html"))
+
+# SemanticVersion#<=>
+say(SemanticVersion.new(1, 2, 3) <=> SemanticVersion.new(1, 2, 3))
+say(SemanticVersion.new(1, 2, 3) <=> SemanticVersion.parse("1.2.3-rc.1+b5"))
+
+# SemanticVersion#==
+say(SemanticVersion.new(1, 2, 3) == SemanticVersion.new(1, 2, 3))
+say(SemanticVersion.new(1, 2, 3) == SemanticVersion.parse("1.2.3-rc.1+b5"))
+
+# SemanticVersion#bump_major
+say(SemanticVersion.parse("1.2.3-rc.1+b5").bump_major)
+say(SemanticVersion.new(1, 2, 3).bump_major)
+
+# SemanticVersion#bump_minor
+say(SemanticVersion.new(1, 2, 3).bump_minor)
+say(SemanticVersion.parse("1.2.3-rc.1+b5").bump_minor)
+
+# SemanticVersion#bump_patch
+say(SemanticVersion.parse("1.2.3-rc.1+b5").bump_patch)
+say(SemanticVersion.new(1, 2, 3).bump_patch)
+
+# SemanticVersion#copy_with
+say(SemanticVersion.parse("1.2.3-rc.1+b5").copy_with(build: "fig"))
+say(SemanticVersion.new(1, 2, 3).copy_with(3))
+
+# SemanticVersion#parse
+say(SemanticVersion.parse(str: "2.0.1"))
+
+# SemanticVersion#parse?
+say(SemanticVersion.parse?("x"))
+say(SemanticVersion.parse?(str: "2.0.1"))
+
+# SemanticVersion#to_s
+say(SemanticVersion.new(1, 2, 3).to_s)
+say(SemanticVersion.parse("1.2.3-rc.1+b5").to_s)
+
+# SemanticVersion#valid?
+say(SemanticVersion.valid?("x"))
+say(SemanticVersion.valid?(str: "2.0.1"))
+
+# Shlex#join
+say(Shlex.join(["apple"]))
+say(Shlex.join(args: ["pear", "fig", "apple"]))
+
+# Shlex#quote
+say(Shlex.quote("apple"))
+say(Shlex.quote("fig"))
+
+# Shlex#split
+say(Shlex.split("a 'b c' d", comments: false))
+say(Shlex.split("a 'b c' d", true))
+
+# UUID#==
+say(UUID.parse("123e4567-e89b-42d3-a456-426614174000") == UUID.parse("123e4567-e89b-42d3-a456-426614174000"))
+
+# UUID#bytes
+say(UUID.parse("123e4567-e89b-42d3-a456-426614174000").bytes)
+
+# UUID#parse
+say(UUID.parse(text: "123e4567-e89b-42d3-a456-426614174000"))
+say(UUID.parse("123e4567-e89b-42d3-a456-426614174000"))
+
+# UUID#to_s
+say(UUID.parse("123e4567-e89b-42d3-a456-426614174000").to_s)
+
+# UUID#version
+say(UUID.parse("123e4567-e89b-42d3-a456-426614174000").version)

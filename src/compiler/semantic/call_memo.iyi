@@ -1,0 +1,141 @@
+module compiler/semantic/call_memo
+
+import compiler/syntax/ast::{Def}
+import compiler/semantic/top_level::{EnumType, FileModule, MetaclassType, ModuleType, NonGenericClassType, NonGenericModuleType, Type, UnionMetaclassType, UnionType}
+import compiler/types/types::{GenericClassInstanceType}
+import compiler/semantic/match::{Match}
+import compiler/semantic/method_lookup::{Matches}
+
+# A lookup that ended at one def matching exactly, with all it was asked. The types and tables are held, so none of their
+# addresses can become another's while the answer stands.
+class KeptLookup
+  getter mix : UInt64
+  getter matches : Matches
+  property below : KeptLookup?
+  # The clock of generic instances the lookup was made at, or -1 when no instance made later changes it.
+  property clock : Int32
+
+  def initialize(@clock : Int32, @mix : UInt64, @lookup_in : Type, @owner : Type, @name : String, @flags : Int32, @arg_types : Array(Type), @scope : ModuleType?, @imports : Hash(String, Array(Def))?, @file : FileModule?, @matches : Matches, @below : KeptLookup?)
+  end
+
+  def answers?(mix : UInt64, lookup_in : Type, owner : Type, name : String, flags : Int32, arg_types : Array(Type), scope : ModuleType?, imports : Hash(String, Array(Def))?, file : FileModule?) : Bool
+    return false unless @mix == mix && @flags == flags && @arg_types.size == arg_types.size
+    return false unless @lookup_in.object_id == lookup_in.object_id && @owner.object_id == owner.object_id
+    return false unless CallMemo.id(@scope) == CallMemo.id(scope) && CallMemo.id(@imports) == CallMemo.id(imports) && CallMemo.id(@file) == CallMemo.id(file)
+    i = 0
+    while i < arg_types.size
+      return false if @arg_types[i].object_id != arg_types[i].object_id
+      i = i + 1
+    end
+    @name.object_id == name.object_id || @name == name
+  end
+end
+
+# What the lookups of calls answered: the same method is called on the same types over and over (a program's calls ask
+# about eight times what they ask once), and every lookup reads the restrictions of the overloads again. Only an answer that
+# is one exact match is kept: it names the first def that takes the types as they are; a lookup that refuses, casts a
+# literal or dispatches is made each time. Everything is dropped when the program's shape changes
+# (SemanticProgram#shape_epoch: a def, a type or an include added). An instance of a generic made later is a new subclass of
+# a virtual type and a new includer of a module, and a def that did not take one may take it then: an answer about such a
+# type stands until the next instance (SemanticProgram#type_clock).
+pub class CallMemo
+  # Made at the first answer: a visitor made inside another takes the other's memo.
+  @table : Array(KeptLookup?) = [] of KeptLookup?
+  @size : Int32 = 0
+  @epoch : Int64 = -1_i64
+
+  # Whether what *type* is, and so which restrictions take it, was settled when it was made: a class, an enum, a union, an
+  # instance or a metaclass of such.
+  def self.steady?(type : Type) : Bool
+    return type.steadiness == 1 if type.steadiness != 0
+    steady = if type.is_a?(GenericClassInstanceType)
+               type.as(GenericClassInstanceType).type_vars.values.all? { |var| CallMemo.steady?(var) } && type.as(GenericClassInstanceType).type_args.all? { |arg| CallMemo.steady?(arg) }
+             elsif type.is_a?(UnionType)
+               type.as(UnionType).union_types.all? { |member| CallMemo.steady?(member) }
+             elsif type.is_a?(UnionMetaclassType)
+               false
+             elsif type.is_a?(MetaclassType)
+               CallMemo.steady?(type.as(MetaclassType).instance_type)
+             else
+               type.is_a?(EnumType) || (type.is_a?(NonGenericClassType) && !type.as(NonGenericClassType).abstract?)
+             end
+    type.steadiness = steady ? 1 : 2
+    steady
+  end
+
+  # The same of the type a call is looked up in, whose defs and ancestors are its own: a module's too (the program's, a
+  # file's), and its metaclass's.
+  def self.steady_receiver?(type : Type) : Bool
+    held = type.is_a?(MetaclassType) ? type.as(MetaclassType).instance_type : type
+    held.is_a?(NonGenericModuleType) || CallMemo.steady?(type)
+  end
+
+  def self.id(held : Reference?) : UInt64
+    held ? held.object_id : 0_u64
+  end
+
+  # The words of an address that differ from the next object's, spread over the high half.
+  private def self.stir(mix : UInt64, word : UInt64) : UInt64
+    ((mix ^ word.unsafe_shr(4_u64)) &* 0x9E3779B97F4A7C15_u64) ^ mix.unsafe_shr(29_u64)
+  end
+
+  def self.mix(lookup_in : Type, owner : Type, name : String, flags : Int32, arg_types : Array(Type)) : UInt64
+    size = name.bytesize
+    ends = size == 0 ? 0 : name.byte_at(0).to_i32 | (name.byte_at(size - 1).to_i32 << 8) | (name.byte_at(size // 2).to_i32 << 16)
+    mix = stir(flags.to_u64, (size.to_u64 << 32) | (ends.to_u64 << 4))
+    mix = stir(mix, lookup_in.object_id)
+    mix = stir(mix, owner.object_id) unless owner.object_id == lookup_in.object_id
+    i = 0
+    while i < arg_types.size
+      mix = stir(mix, arg_types[i].object_id)
+      i = i + 1
+    end
+    mix
+  end
+
+  private def place(mix : UInt64) : Int32
+    (mix.unsafe_shr(32_u64) & (@table.size - 1).to_u64).to_i32
+  end
+
+  def find(epoch : Int64, clock : Int32, mix : UInt64, lookup_in : Type, owner : Type, name : String, flags : Int32, arg_types : Array(Type), scope : ModuleType?, imports : Hash(String, Array(Def))?, file : FileModule?) : Matches?
+    return nil if @epoch != epoch
+    kept = @table[place(mix)]
+    while asked = kept
+      if (asked.clock < 0 || asked.clock == clock) && asked.answers?(mix, lookup_in, owner, name, flags, arg_types, scope, imports, file)
+        return asked.matches
+      end
+      kept = asked.below
+    end
+    nil
+  end
+
+  # *arg_types* is the memo's from here on.
+  def keep(epoch : Int64, clock : Int32, mix : UInt64, lookup_in : Type, owner : Type, name : String, flags : Int32, arg_types : Array(Type), scope : ModuleType?, imports : Hash(String, Array(Def))?, file : FileModule?, matches : Matches) : Nil
+    if @epoch != epoch
+      @epoch = epoch
+      @table = Array(KeptLookup?).new(1024, nil) if @size > 0 || @table.empty?
+      @size = 0
+    end
+    grow if @size > @table.size
+    at = place(mix)
+    clock = -1 if CallMemo.steady_receiver?(lookup_in) && CallMemo.steady_receiver?(owner) && arg_types.all? { |type| CallMemo.steady?(type) }
+    @table[at] = KeptLookup.new(clock, mix, lookup_in, owner, name, flags, arg_types, scope, imports, file, matches, @table[at])
+    @size = @size + 1
+    nil
+  end
+
+  private def grow : Nil
+    old = @table
+    @table = Array(KeptLookup?).new(old.size * 4, nil)
+    old.each do |chain|
+      kept = chain
+      while entry = kept
+        kept = entry.below
+        at = place(entry.mix)
+        entry.below = @table[at]
+        @table[at] = entry
+      end
+    end
+    nil
+  end
+end

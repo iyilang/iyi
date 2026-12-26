@@ -9,11 +9,13 @@ module compiler/lower/helpers
 # Helpers the core does not call yet (the call and cast families, the string and
 # symbol constants) are not here: each is ported by the slice that reads it.
 
-import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst}
-import compiler/ir/values::{Value, u64_as_i64}
+import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst, DebugLoc}
+import compiler/foundation/error_text::{KeptNames}
+import compiler/foundation/location::{Location}
+import compiler/ir/values::{Value, double_bits, double_of_bits, single_bits, u64_as_i64}
 import compiler/semantic/match::{NumericAutocast}
 import compiler/semantic/math_interpreter::{MathInterpreter, MathValue}
-import compiler/ir/function::{Function, Global, Linkage}
+import compiler/ir/function::{Function, Global, Linkage, DebugSubprogram}
 import compiler/lower/pending::{refuse_port}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/ir/types::{IrType}
@@ -75,6 +77,75 @@ pub def host_location_text(filename : String, line : Int32, column : Int32, wind
   "#{named}:#{line}:#{column}"
 end
 
+# A place as the debug tables spell it: the file as hosted names it (see host_location_text), the line and column of
+# the hosted `expanded_location` - a node a macro's expansion wrote is at the outermost site that expanded it.
+pub def debug_loc_of(low : Lowerer, loc : Location) : DebugLoc
+  file = debug_file_of(low, loc)
+  line = loc.expanded_line
+  column = loc.expanded_column
+  if here = low.builder.debug_loc
+    return here if here.file == file && here.line == line && here.column == column
+  end
+  DebugLoc.new(file, line, column)
+end
+
+def debug_file_of(low : Lowerer, loc : Location) : Int32
+  name = loc.filename
+  return low.debug_last_index if !loc.pragma_file && low.debug_last_file.object_id == name.object_id
+  files = loc.pragma_file ? low.debug_pragma_files : low.debug_files
+  index = files[name]?
+  if index.nil?
+    named = loc.pragma_file ? name : (HostNames.recorded(name) || host_filename(name, windows_host?))
+    index = low.module.file_index(named)
+    files[name] = index.as(Int32)
+  end
+  unless loc.pragma_file
+    low.debug_last_file = name
+    low.debug_last_index = index.as(Int32)
+  end
+  index.as(Int32)
+end
+
+# The hosted `set_current_debug_location(node)`: what is emitted from here on carries `node`'s place in the debug
+# tables, until another is set; a node with no place clears it. Only a build that wants backtraces keeps places.
+pub def set_debug_location(low : Lowerer, node : ASTNode) : Nil
+  return unless low.module.debug_lines
+  loc = node.location
+  low.builder.set_debug_loc(loc.nil? ? nil : debug_loc_of(low, loc.as(Location)))
+end
+
+# The hosted `emit_fun_debug_metadata`: the function is named `display` in the debug tables, at `place` (the file and
+# line it begins at); a function with no place is not named there at all, which is the hosted `emit_def_debug_metadata`.
+pub def describe_function(low : Lowerer, fn : Function, display : String, place : Location?) : Nil
+  return unless low.module.debug_lines
+  if loc = place
+    here = debug_loc_of(low, loc)
+    fn.subprogram = DebugSubprogram.new(display, fn.name, here.file, here.line)
+  end
+end
+
+# The hosted `set_internal_fun_debug_location`: a function the compiler makes (the program's own code, a constant's
+# initializer, a dispatch) is named after itself, at `place` or else at the place hosted gives one with none, the file
+# `??` at line 0; its code carries that place until a node sets another.
+pub def describe_internal_function(low : Lowerer, fn : Function, place : Location?) : Nil
+  return unless low.module.debug_lines
+  if loc = place
+    describe_function(low, fn, fn.name, loc)
+    set_debug_place(low, loc)
+  else
+    unknown = low.module.file_index("??")
+    fn.subprogram = DebugSubprogram.new(fn.name, fn.name, unknown, 0)
+    low.builder.set_debug_loc(DebugLoc.new(unknown, 0, 0))
+  end
+end
+
+# The same for a place that is not a node's (a constant's first location).
+pub def set_debug_place(low : Lowerer, loc : Location?) : Nil
+  return unless low.module.debug_lines
+  return if loc.nil? # hosted set_current_debug_location(location) keeps what is set when it has none
+  low.builder.set_debug_loc(debug_loc_of(low, loc.as(Location)))
+end
+
 # The hosted `windows_personality_fun` (exception.cr:402): `declare i32 @__CxxFrameHandler3(...)`, declared where
 # it is first asked for. An MSVC target's program entry carries it as its personality from the start
 # (codegen.cr:323), and so does every function with an exception handler (exception.cr:65).
@@ -126,6 +197,11 @@ end
 # The first `count` characters of `text`. The hosted `name[0..18]` (codegen.cr:3463) counts characters, so a byte cut
 # could split one.
 pub def first_chars(text : String, count : Int32) : String
+  ascii = 0
+  while ascii < count && ascii < text.bytesize && text.byte_at(ascii) < 128_u8
+    ascii += 1
+  end
+  return text[0, ascii] if ascii == count || ascii == text.bytesize
   String.build do |io|
     seen = 0
     text.each_char do |c|
@@ -153,7 +229,9 @@ end
 # and the program's pointer is `getelementptr inbounds` of that global at 0, 1, eight bytes past the
 # header. Otherwise the global is Crystal's `{ i32 type_id, i32 bytesize, i32 length, [N+1 x i8] }`
 # and the pointer is the global itself. Equal texts share one pointer.
-pub def build_string_constant(low : Lowerer, str : String, global_name : String? = nil) : Value
+pub def build_string_constant(low : Lowerer, text : String, global_name : String? = nil) : Value
+  # A type of a name another file's type has too is kept under one of its own, which is no part of the program's text.
+  str = low.analysed.program.twin_names.empty? ? text : KeptNames.shown(text)
   if found = low.strings[str]?
     return found
   end
@@ -217,7 +295,7 @@ end
 
 # The `CallAux` of a call to a function: its type and calling convention (Builder#call).
 pub def function_aux(fn : Function) : CallAux
-  CallAux.new(fn.fn_type, fn.call_convention)
+  fn.call_aux
 end
 
 # Whether a call to a target whose raise mark is *mark* (`fun_raises`) is invoked: only inside an MSVC handler's body,
@@ -228,6 +306,9 @@ end
 # (settle_pending_invokes). Inside a block's inline the def lowering it may lose a mark the replay of the cleanup's
 # order finds not there (call.iyi replay_block_marks), so a call to it is held to raising even when it raises now; a
 # call to a function (*callee*, the def's or the fun's) first lowered inside is held to the replayed mark.
+#
+# A program compiled to run is not held to hosted's module (Lowerer#held_to_hosted): there a call whose mark is not
+# settled is invoked: an invoke of a target that never raises runs as a call does.
 pub def invoke_target?(low : Lowerer, mark : Int32, what : String, name : String? = nil, callee : String? = nil) : Bool
   return false if low.rescue_block.nil?
   inside = callee || name
@@ -244,6 +325,7 @@ pub def invoke_target?(low : Lowerer, mark : Int32, what : String, name : String
     return true
   end
   if mark == 2
+    return true unless low.held_to_hosted
     refuse_unsettled_call(what, "a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
   end
   mark == 1
@@ -257,8 +339,9 @@ end
 # The end of the body of *name*: a call to it already invoked inside an MSVC handler's body (invoke_target?) holds
 # only when the body met a target that raises; otherwise hosted's answer depends on its cleanup's order, refused.
 pub def settle_pending_invokes(low : Lowerer, name : String) : Nil
+  return unless low.marks
   what = low.pending_invokes.delete(name)
-  return if what.nil? || low.raise_calls[name]? == 1
+  return if what.nil? || !low.held_to_hosted || low.raise_calls[name]? == 1
   refuse_unsettled_call(what, "a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
 end
 
@@ -273,7 +356,7 @@ end
 # goes to the function being lowered: an inlined block or yielding body belongs to it, as the block and the yielding
 # def's own mark do in the hosted cleanup. Inside a block's inline the mark is a step of the walk too (MarkRecord).
 pub def note_raises(low : Lowerer, mark : Int32) : Nil
-  return if mark == 0
+  return if mark == 0 || !low.marks
   record_step(low, MarkEvent.new(MarkStep::Note, "", mark))
   mark_caller(low, mark)
 end
@@ -281,13 +364,14 @@ end
 # A call reads the mark of the function *name*, *mark* (cleanup_transformer.cr:782-784): the mark of a function lowered
 # inside a block's inline is replayed in the cleanup's order (MarkRecord).
 pub def note_read(low : Lowerer, name : String, mark : Int32) : Nil
+  return unless low.marks
   record_step(low, MarkEvent.new(MarkStep::Read, name, mark))
   mark_caller(low, mark)
 end
 
 # The function being lowered takes *mark*.
 pub def mark_caller(low : Lowerer, mark : Int32) : Nil
-  return if mark == 0
+  return if mark == 0 || !low.marks
   name = low.current_context.fun.name
   low.raise_calls[name] = raise_union(low.raise_calls[name]? || 0, mark)
 end
@@ -343,13 +427,12 @@ end
 # A def's own raise mark: `@[Raises]`, or a cast in its body (hosted main_visitor.cr:2345-2350 marks the def being
 # typed at each `as` and `as?`, the ones in its blocks too; a proc literal's are its own def's).
 pub def def_raises?(low : Lowerer, target : Def) : Bool
-  target.raises || body_casts?(low, target.body)
+  low.marks && (target.raises || body_casts?(low, target.body))
 end
 
 pub def body_casts?(low : Lowerer, body : ASTNode) : Bool
-  if known = low.body_casts[body.object_id]?
-    return known
-  end
+  known = low.body_casts[body.object_id]?
+  return known unless known.nil?
   scan = CastScan.new(low.analysed)
   body.accept(scan)
   low.body_casts[body.object_id] = scan.found
@@ -363,6 +446,7 @@ end
 # marks of the calls it met before, a walk this lowering follows by lowering each body where the cleanup transforms
 # it. Whether such a call is invoked reads the callee's final mark instead (invoke_target?).
 pub def fun_raises(low : Lowerer, target : Def, name : String) : Int32
+  return 0 unless low.marks
   return 1 if def_raises?(low, target)
   return 2 if low.stub_defs[name]?
   if low.emitting[name]?
@@ -376,12 +460,11 @@ end
 # emit_unused_fun_defs) is read from its calls: a lib fun's mark, and a def's own mark when the def is a primitive or
 # raises by itself. Any other def, or a fun reached again through the funs it calls, leaves the mark unsettled.
 pub def lib_fun_raises(low : Lowerer, lib_fun : LibFun, seen : Array(String) = [] of String) : Int32
-  return 1 if lib_fun.raises
+  return 1 if lib_fun_raises_itself?(low, lib_fun)
   node = lib_fun.node
   return 0 if node.nil?
   body = node.as(FunDef).body
   return 0 if body.nil?
-  return 1 if body_casts?(low, body.as(ASTNode))
   real = lib_fun.real_name
   return 2 if low.emitting[real]? || seen.includes?(real)
   if lowered = low.raise_calls[real]?
@@ -399,13 +482,20 @@ pub def lib_fun_raises(low : Lowerer, lib_fun : LibFun, seen : Array(String) = [
   mark
 end
 
-# Whether a call to *lib_fun* reads the mark of its lowered body (note_read), rather than a mark of its own.
-pub def lib_fun_read?(low : Lowerer, lib_fun : LibFun) : Bool
-  return false if lib_fun.raises
+# A lib fun's own raise mark, as def_raises? is a def's: `@[Raises]`, or a cast in its body.
+pub def lib_fun_raises_itself?(low : Lowerer, lib_fun : LibFun) : Bool
+  return true if lib_fun.raises
   node = lib_fun.node
   return false if node.nil?
   body = node.as(FunDef).body
-  return false if body.nil? || body_casts?(low, body.as(ASTNode))
+  !body.nil? && body_casts?(low, body.as(ASTNode))
+end
+
+# Whether a call to *lib_fun* reads the mark of its lowered body (note_read), rather than a mark of its own.
+pub def lib_fun_read?(low : Lowerer, lib_fun : LibFun) : Bool
+  return false if lib_fun_raises_itself?(low, lib_fun)
+  node = lib_fun.node
+  return false if node.nil? || node.as(FunDef).body.nil?
   real = lib_fun.real_name
   low.raise_calls.has_key?(real) && low.emitting[real]? != true
 end
@@ -450,6 +540,7 @@ end
 # The mark the calls in a folded constant's value give the def current where the hosted cleanup cleans it
 # (cleanup_transformer.cr:594-596, 782-784): `1 + 2` raises through `Int32#+`, `1 &+ 2` marks nothing.
 pub def value_calls_mark(low : Lowerer, value : ASTNode) : Int32
+  return 0 unless low.marks
   scan = CallScan.new(low.analysed)
   value.accept(scan)
   mark = 0
@@ -550,6 +641,7 @@ pub def thread_local_accessor(low : Lowerer, name : String, global : Global) : F
   ptr = low.module.types.ptr
   fun_type = low.module.types.func([ptr] of IrType, low.module.types.void)
   fn = low.begin_main_function(fun_name, fun_type, false)
+  describe_internal_function(low, fn, nil) # hosted codegen.cr:1832
   fn.linkage = Linkage::Internal
   fn.attrs << Attribute.new("noinline", 0_u64, nil, nil)
   store_aligned(low, global, fn.param(0))
@@ -559,12 +651,65 @@ pub def thread_local_accessor(low : Lowerer, name : String, global : Global) : F
   fn
 end
 
+# The decimal *text* as a constant of the float type *ir*, rounded once: a single is the one nearest the decimal, as the hosted
+# LLVMConstRealOfString reads it, not the one nearest the double nearest it (`1.00000005960464477539062500001_f32`).
+pub def float_constant(low : Lowerer, ir : IrType, text : String) : Inst
+  value = text.to_f
+  if ir.float32? && value != 0.0
+    bits = double_bits(value)
+    above = double_of_bits(bits + 1_i64)
+    below = double_of_bits(bits - 1_i64)
+    # A double halfway between two singles: the decimal it was read from is above it, below it or that very number.
+    if single_bits(above) != single_bits(below)
+      side = decimal_side(text, bits)
+      value = above if side > 0
+      value = below if side < 0
+    end
+  end
+  low.builder.const_float(ir, value)
+end
+
+# How far from zero the decimal *text* is beside the double of the pattern *bits*: 1 for farther, -1 for nearer, 0 for as far.
+def decimal_side(text : String, bits : Int64) : Int32
+  digits = IyiBig.new(0_u64)
+  exponent = 0
+  point = false
+  at = 0
+  while at < text.bytesize
+    byte = text.byte_at(at)
+    if byte == 46_u8
+      point = true
+    elsif byte == 101_u8 || byte == 69_u8
+      exponent = exponent + text[at + 1, text.bytesize - at - 1].to_i
+      break
+    elsif byte >= 48_u8
+      digits.mul_small(10_u64)
+      digits.add_small((byte - 48_u8).to_u64)
+      exponent = exponent - 1 if point
+    end
+    at = at + 1
+  end
+  power = ((bits >> 52) & 0x7FF_i64).to_i32 - 1075
+  held = IyiBig.new(((bits & 0xFFFFFFFFFFFFF_i64) | 0x10000000000000_i64).to_u64)
+  if exponent < 0
+    held.mul_pow10(0 - exponent)
+  else
+    digits.mul_pow10(exponent)
+  end
+  if power < 0
+    digits.shl(0 - power)
+  else
+    held.shl(power)
+  end
+  digits.compare(held)
+end
+
 # A number literal passed to a lib fun: a constant of the type the record gives it (the C parameter's type),
 # as the hosted pass rewrites the literal's type.
 pub def lib_number_value(low : Lowerer, node : NumberLiteral, t : Type) : Value
   ir = low.typer.llvm_type(t)
   if primitive_kind(t) == "float"
-    return low.builder.const_float(ir, node.value.to_f).as(Value)
+    return float_constant(low, ir, node.value).as(Value)
   end
   if ir.bits == 128 && (target_kind = NumericAutocast.integer_kind(t.full_name))
     # A 128-bit target holds every digit the literal writes, past a 64-bit word (`UInt64`'s maximum, an `Int128` bound).

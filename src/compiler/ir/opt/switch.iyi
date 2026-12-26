@@ -1,0 +1,375 @@
+module compiler/ir/opt/switch
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/numbering::{ValueInts}
+import compiler/ir/builder::{Builder}
+import compiler/ir/opt/analysis::{KeptTables}
+import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/fold::{int_value, canonical}
+import compiler/ir/opt/cfg_simplify::{remove_unreachable, run_cfg_simplify}
+
+# Switch formation and the constant switch.
+#
+# A chain of tests of one value against constants, `if x == 3 ... elsif x == 7 ...`, is what a dispatch over many
+# classes becomes once its calls are inlined: a type id tested against each class's id in turn. As a compare chain it
+# costs a test for every arm passed; as a switch the backend makes it a jump table or a binary search. So a chain of
+# three or more arms is rewritten as the switch it is.
+#
+# A switch whose arms only choose a constant, every arm an empty block that branches to one join whose phis read a
+# constant from each, is a function of the switch value. When that function is linear in the value, `a * x + b`, and the
+# value is outside every case only where the default is unreachable (or the cases fill their range and the default is
+# one more constant), the switch is that arithmetic and no branch is taken at all.
+
+# One test of a chain: the value tested, the constant it is tested against, where equal goes and where unequal goes.
+class CompareLink
+  getter value : Value
+  getter constant : Int64
+  getter equal : Block
+  getter other : Block
+  getter compare : Inst
+
+  def initialize(@value : Value, @constant : Int64, @equal : Block, @other : Block, @compare : Inst)
+  end
+end
+
+# The test a block ends with, when it is a conditional branch on an integer equality with a constant.
+def compare_link(block : Block) : CompareLink?
+  return nil unless block.terminated?
+  term = block.terminator
+  return nil unless term.op == Op::CondBr && term.targets.size == 2 && term.targets[0] != term.targets[1]
+  return nil unless term.args[0].is_a?(Inst)
+  compare = term.args[0].as(Inst)
+  return nil unless compare.op == Op::ICmp && compare.aux_int == 0_i64 && compare.args.size == 2 # equal
+  type = compare.args[0].type
+  return nil unless type.int? && type.bits > 1 && type.bits <= 64
+  value = compare.args[0]
+  constant = int_value(compare.args[1])
+  if constant.nil?
+    value = compare.args[1]
+    constant = int_value(compare.args[0])
+  end
+  return nil if constant.nil? || !int_value(value).nil?
+  CompareLink.new(value, constant.as(Int64), term.targets[0], term.targets[1], compare)
+end
+
+# Whether `block` is a later test of a chain: it holds the test alone, and the one test that reaches it tests the same
+# value and goes on to it when unequal.
+def continues_chain?(block : Block, link : CompareLink) : Bool
+  return false unless block.insts.size == 2 && block.preds.size == 1
+  before = compare_link(block.preds[0])
+  return false if before.nil?
+  before.as(CompareLink).other == block && before.as(CompareLink).value == link.value
+end
+
+# How many times each compare of the function is an operand: a chain's tests must be read by their branches alone.
+def compare_uses(fn : Function) : ValueInts
+  counts = ValueInts.new
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.each_arg do |arg|
+        counts[arg] = (counts.has_key?(arg) ? counts[arg] : 0) + 1 if arg.is_a?(Inst) && arg.as(Inst).op == Op::ICmp
+      end
+    end
+  end
+  counts
+end
+
+# The chain that starts at `head`: its links, in order, and the block an unequal last test goes to. A link is taken
+# only while its constant and its target are new, so no two arms share a value or a block, and the next link only when
+# its block is that of the test alone, reached from the previous one alone.
+def chain_at(head : Block, uses : ValueInts) : Array(CompareLink)?
+  first = compare_link(head)
+  return nil if first.nil?
+  links = [first.as(CompareLink)]
+  seen_values = [first.as(CompareLink).constant]
+  seen_targets = [first.as(CompareLink).equal]
+  current = first.as(CompareLink)
+  while true
+    candidate = current.other
+    break if candidate == head || candidate.preds.size != 1 || candidate.insts.size != 2
+    link = compare_link(candidate)
+    break if link.nil?
+    next_link = link.as(CompareLink)
+    break unless next_link.value == first.as(CompareLink).value
+    break if seen_values.includes?(next_link.constant) || seen_targets.includes?(next_link.equal)
+    break if next_link.equal == next_link.other || next_link.equal == head || next_link.equal == candidate
+    break unless (uses[next_link.compare]? || 0) == 1 # a chain test read elsewhere stays
+    links << next_link
+    seen_values << next_link.constant
+    seen_targets << next_link.equal
+    current = next_link
+  end
+  return nil unless links.size >= 3 && (uses[first.as(CompareLink).compare]? || 0) == 1
+  last = links[links.size - 1]
+  return nil if seen_targets.includes?(last.other) || last.other == head # the unequal end is a block of its own
+  links
+end
+
+# Rewrites the chain from `head` as a switch ending `head`. The blocks of the later tests are left without a
+# predecessor, and each phi that read a value from one of them reads it from `head`.
+def form_switch(mod : Module, head : Block, links : Array(CompareLink)) : Nil
+  targets = [links[links.size - 1].other] of Block
+  cases = [] of Int64
+  links.each do |link|
+    targets << link.equal
+    cases << link.constant
+  end
+  sources = [] of Block
+  k = 0
+  while k < links.size
+    sources << (k == 0 ? head : links[k - 1].other)
+    k = k + 1
+  end
+  switch = Inst.new(Op::Switch, mod.types.void, [links[0].value] of Value, 0_i64, nil, targets, cases, "")
+  head.insts.pop # the conditional branch
+  head.insts.delete(links[0].compare)
+  head.insts << switch
+  k = 0
+  while k < links.size
+    move_phi_sources(links[k].equal, sources[k], head)
+    k = k + 1
+  end
+  move_phi_sources(links[links.size - 1].other, sources[links.size - 1], head)
+  nil
+end
+
+# Every phi of `block` that read a value along the edge from `old` reads it along the edge from `from`.
+def move_phi_sources(block : Block, old : Block, from : Block) : Nil
+  return if old == from
+  block.insts.each do |inst|
+    break unless inst.op == Op::Phi
+    inst.move_incoming(old, from)
+  end
+  nil
+end
+
+# ---- a switch that only picks constants ------------------------------------------------------------------------
+
+# The block an empty hop leads to: it holds the one branch, and the switch's block alone reaches it.
+def hop_target(block : Block, from : Block) : Block?
+  return nil unless block.insts.size == 1 && block.terminator.op == Op::Br && block.preds.size == 1 && block.preds[0] == from
+  block.terminator.targets[0]
+end
+
+def unreachable_block?(block : Block, from : Block) : Bool
+  block.insts.size == 1 && block.terminator.op == Op::Unreachable && block.preds.size == 1 && block.preds[0] == from
+end
+
+# The constant a phi reads along the edge from `from`, or nil when it is not an integer constant.
+def phi_constant(phi : Inst, from : Block) : Int64?
+  k = 0
+  while k < phi.targets.size
+    return int_value(phi.args[k]) if phi.targets[k] == from
+    k = k + 1
+  end
+  nil
+end
+
+# a and b with a * x + b = y at every point, or nil: the slope is taken from the first two points that differ in x and
+# must divide evenly, and every point is then checked, in the width of the phi.
+class Line
+  getter slope : Int64
+  getter offset : Int64
+
+  def initialize(@slope : Int64, @offset : Int64)
+  end
+end
+
+def fit_line(xs : Array(Int64), ys : Array(Int64), bits : Int32) : Line?
+  return nil if xs.size < 2
+  dx = xs[1] &- xs[0]
+  dy = ys[1] &- ys[0]
+  return nil if dx == 0_i64
+  return nil if dx != -1_i64 && (dy % dx) != 0_i64
+  slope = dx == -1_i64 ? 0_i64 &- dy : dy // dx
+  offset = ys[0] &- (slope &* xs[0])
+  k = 0
+  while k < xs.size
+    return nil unless canonical(bits, slope &* xs[k] &+ offset) == ys[k]
+    k = k + 1
+  end
+  Line.new(slope, offset)
+end
+
+# `value` in the width of `type`: itself, truncated, or sign extended.
+def to_width(mod : Module, block : Block, value : Value, type : IrType) : Value
+  return value if value.type == type
+  op = value.type.bits > type.bits ? Op::Trunc : Op::SExt
+  cast = new_inst(op, type, [value] of Value)
+  block.insert_at(block.insts.size - 1, cast)
+  cast
+end
+
+def replace_uses(fn : Function, old : Value, replacement : Value) : Nil
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      k = 0
+      while k < inst.args.size
+        inst.args[k] = replacement if inst.args[k] == old
+        k = k + 1
+      end
+    end
+  end
+end
+
+# The arithmetic a constant switch is, or false when the switch is not one.
+def constant_switch(mod : Module, fn : Function, block : Block) : Bool
+  switch = block.terminator
+  return false unless switch.op == Op::Switch && switch.args[0].type.int? && switch.args[0].type.bits <= 64
+  count = switch.cases.size
+  return false if count < 3
+  default = switch.targets[0]
+  join = nil.as(Block?)
+  hops = [] of Block
+  k = 1
+  while k <= count
+    target = hop_target(switch.targets[k], block)
+    return false if target.nil?
+    return false unless join.nil? || join.as(Block) == target.as(Block)
+    join = target
+    return false if hops.includes?(switch.targets[k])
+    hops << switch.targets[k]
+    k = k + 1
+  end
+  joined = join.as(Block)
+  return false if joined == block
+  default_open = !unreachable_block?(default, block)
+  if default_open
+    default_target = hop_target(default, block)
+    return false unless default_target == joined
+    return false if hops.includes?(default)
+    hops << default
+  end
+  return false unless joined.preds.size == hops.size
+  phis = [] of Inst
+  joined.insts.each do |inst|
+    break unless inst.op == Op::Phi
+    phis << inst
+  end
+  return false if phis.empty?
+  xs = [] of Int64
+  k = 0
+  while k < count
+    xs << canonical(switch.args[0].type.bits, switch.cases[k])
+    k = k + 1
+  end
+  low = xs[0]
+  high = xs[0]
+  xs.each do |x|
+    low = x if x < low
+    high = x if x > high
+  end
+  span = high &- low &+ 1_i64
+  return false if span <= 0_i64
+  # An open default decides the values between the cases: the cases must fill their range, so the range test is the
+  # only other way out.
+  return false if default_open && span != count.to_i64
+  lines = [] of Line
+  defaults = [] of Int64
+  phis.each do |phi|
+    return false unless phi.type.int? && phi.type.bits <= 64 && phi.type.bits > 1
+    ys = [] of Int64
+    k = 0
+    while k < count
+      y = phi_constant(phi, switch.targets[k + 1])
+      return false if y.nil?
+      ys << y.as(Int64)
+      k = k + 1
+    end
+    line = fit_line(xs, ys, phi.type.bits)
+    return false if line.nil?
+    lines << line.as(Line)
+    if default_open
+      y = phi_constant(phi, default)
+      return false if y.nil?
+      defaults << y.as(Int64)
+    end
+  end
+  value = switch.args[0]
+  builder = Builder.new(mod)
+  index = 0
+  phis.each do |phi|
+    line = lines[index]
+    x = to_width(mod, block, value, phi.type)
+    result = x
+    if line.slope == 0_i64
+      result = builder.const_int(phi.type, line.offset)
+    elsif line.slope == -1_i64
+      negated = new_inst(Op::Sub, phi.type, [builder.const_int(phi.type, line.offset), x] of Value)
+      block.insert_at(block.insts.size - 1, negated)
+      result = negated
+    else
+      if line.slope != 1_i64
+        product = new_inst(Op::Mul, phi.type, [x, builder.const_int(phi.type, line.slope)] of Value)
+        block.insert_at(block.insts.size - 1, product)
+        result = product
+      end
+      if line.offset != 0_i64
+        sum = new_inst(Op::Add, phi.type, [result, builder.const_int(phi.type, line.offset)] of Value)
+        block.insert_at(block.insts.size - 1, sum)
+        result = sum
+      end
+    end
+    if default_open
+      shifted = value
+      if low != 0_i64
+        shifted = new_inst(Op::Sub, value.type, [value, builder.const_int(value.type, low)] of Value)
+        block.insert_at(block.insts.size - 1, shifted)
+      end
+      inside = new_inst(Op::ICmp, mod.types.int1, [shifted, builder.const_int(value.type, span)] of Value, 4_i64) # unsigned less than
+      block.insert_at(block.insts.size - 1, inside)
+      chosen = new_inst(Op::Select, phi.type, [inside, result, builder.const_int(phi.type, defaults[index])] of Value)
+      block.insert_at(block.insts.size - 1, chosen)
+      result = chosen
+    end
+    replace_uses(fn, phi, result)
+    index = index + 1
+  end
+  phis.each { |phi| joined.insts.delete(phi) }
+  block.insts[block.insts.size - 1] = new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [joined] of Block)
+  true
+end
+
+pub def run_switch(mod : Module, fn : Function) : Bool
+  return false if fn.declaration? || fn.blocks.size < 4
+  fn.relink
+  uses = nil.as(ValueInts?)
+  changed = false
+  fn.blocks.each do |block|
+    next unless block.terminated?
+    next if block != fn.blocks[0] && block.preds.empty?
+    candidate = compare_link(block)
+    next if candidate.nil?
+    next if continues_chain?(block, candidate.as(CompareLink)) # the chain is made from its first test, which may come later in the block list
+    uses = compare_uses(fn) if uses.nil?
+    links = chain_at(block, uses.as(ValueInts))
+    next if links.nil?
+    form_switch(mod, block, links.as(Array(CompareLink)))
+    changed = true
+    fn.relink
+  end
+  if changed
+    remove_unreachable(fn)
+  end
+  folded = false
+  fn.blocks.each do |block|
+    next unless block.terminated? && block.terminator.op == Op::Switch
+    next if block != fn.blocks[0] && block.preds.empty?
+    if constant_switch(mod, fn, block)
+      folded = true
+      fn.relink
+    end
+  end
+  if folded
+    remove_unreachable(fn)
+    changed = true
+  end
+  return false unless changed
+  KeptTables.forget
+  run_cfg_simplify(mod, fn)
+  true
+end

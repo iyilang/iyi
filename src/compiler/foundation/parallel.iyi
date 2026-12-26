@@ -1,0 +1,151 @@
+# Runs the independent steps of one phase on the runtime's pool threads: the functions of a module, each selected,
+# allocated and encoded alone (native/driver NativeWork), or each checked alone (ir/verifier). Every thread takes the
+# next step from one atomic counter, so a long step does not hold a chunk of short ones behind it.
+#
+# A step reads state the caller built and leaves it unchanged, and writes the slot of its own step and what belongs to
+# its own worker. The caller waits until the group ends, so it neither writes what the workers read nor reads what they
+# wrote before that. That is the whole claim, and why the job is marked `Share`, which is what `spawn(unit: :new)` asks of
+# what a block captures, and this module `Unsafe`.
+# The block captures the job itself. An address as a number would do for the compiler, but not for the collector: a closure
+# of numbers is never opened, and a job only such closures name is freed by a collection that comes before a worker starts.
+# The caller does no step itself: a step that panics ends its worker's loop and is a value here, where a panic of the
+# caller's own would end the compile at whichever step the threads had come to. The steps nobody finished are the
+# caller's to notice and to do again, in order.
+@[Unsafe("the steps read the caller's state, which no one writes while the workers run, and each writes only the slot of its own step and its own worker's state")]
+module compiler/foundation/parallel
+
+import std/atomic
+
+# A phase as numbered steps. `run` does one of them, on the worker numbered *worker* (from 0), which does one at a time.
+pub abstract class ParallelWork
+  abstract def run(step : Int32, worker : Int32) : Nil
+end
+
+# The most threads a phase takes by itself. A step allocates, and each thread beyond the first few adds less than the
+# phase's serial part and the collector's stops take back.
+PARALLEL_MAX_THREADS = 8
+
+# The threads for a phase of *count* steps that come to *weight*, one for each *share* of it: 1 when the caller should
+# do them alone, since they are too few to pay for a thread or the pool has one worker. IYI_COMPILER_THREADS names
+# another number, 1 to 64, for any phase of two steps or more; what the compiler writes does not depend on it.
+pub def parallel_threads(count : Int32, weight : Int64, share : Int64) : Int32
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && !flag?(:heap_partitions) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    asked = (Program.env("IYI_COMPILER_THREADS") || "").to_i?
+    if asked && asked > 0 && asked <= 64
+      return asked < count ? asked : count
+    end
+    threads = IyiWorkers.count
+    threads = PARALLEL_MAX_THREADS if threads > PARALLEL_MAX_THREADS
+    threads = count if threads > count
+    paid = weight // share
+    threads = paid.to_i32 if paid < threads
+    threads < 1 ? 1 : threads
+  {% else %}
+    1
+  {% end %}
+end
+
+# What the threads of one phase share. An Atomic is a struct, so it is counted where it lies, in this object: passed to
+# each thread, each would count its own copy and do every step.
+@[Share]
+class ParallelJob
+  getter work : ParallelWork
+  getter count : Int32
+  @next : Atomic(Int32)
+
+  def initialize(@work : ParallelWork, @count : Int32)
+    @next = Atomic(Int32).new(0)
+  end
+
+  def take : Int32
+    @next.add(1)
+  end
+end
+
+def drain(job : ParallelJob, worker : Int32) : Nil
+  while (step = job.take) < job.count
+    job.work.run(step, worker)
+  end
+  nil
+end
+
+# One piece of a phase whose pieces the caller makes one after another, handed to the threads as each is ready
+# (feed_parallel). What `run` reads is not written once the piece is handed over, and what it writes is its own piece's or
+# its own worker's, until the feed's group ends.
+@[Share]
+pub abstract class ParallelPiece
+  abstract def run(worker : Int32) : Nil
+end
+
+# The pieces on their way from the thread that makes them to the ones that run them.
+@[Share]
+pub class ParallelFeed
+  getter pieces : Channel(ParallelPiece)
+
+  # Room for more pieces than a program has: the maker does not wait for the threads.
+  def initialize
+    @pieces = Channel(ParallelPiece).new(4096)
+  end
+
+  def offer(piece : ParallelPiece) : Nil
+    @pieces.send(piece)
+    nil
+  end
+end
+
+def consume(feed : ParallelFeed, worker : Int32) : Nil
+  while true
+    piece = feed.pieces.receive
+    break unless piece.is_a?(ParallelPiece)
+    piece.run(worker)
+  end
+  nil
+end
+
+# Runs the block, which makes the pieces of *feed* and offers them, beside *threads* pool threads that run each as it comes.
+# When it returns every piece has been run, unless a worker panicked. The answer is the block's.
+pub def feed_parallel(feed : ParallelFeed, threads : Int32, & : -> T) : T forall T
+  group do |g|
+    tasks = [] of IyiTask(Nil)
+    threads.times do |worker|
+      tasks << g.spawn(unit: :new) { consume(feed, worker) }
+    end
+    made = yield
+    feed.pieces.close
+    # As in run_parallel: a worker's panic is a value here, and the pieces it left are the caller's to do again.
+    tasks.each { |task| task.value }
+    made
+  end
+end
+
+# The threads that run the pieces of a feed, 0 when the maker does all the work itself: every worker of the pool but the
+# maker's processor's, and no more than a phase takes. IYI_COMPILER_THREADS names another number, 1 for the maker alone.
+pub def feed_threads : Int32
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && !flag?(:heap_partitions) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    asked = (Program.env("IYI_COMPILER_THREADS") || "").to_i?
+    return asked < 2 ? 0 : asked if asked && asked > 0 && asked <= 64
+    threads = IyiWorkers.count - 1
+    threads > PARALLEL_MAX_THREADS ? PARALLEL_MAX_THREADS : threads
+  {% else %}
+    0
+  {% end %}
+end
+
+# Runs steps 0 to *count* - 1 of *work* on *threads* pool threads, taken in that order. When it returns, every step has
+# been run once, unless a worker panicked.
+pub def run_parallel(work : ParallelWork, count : Int32, threads : Int32) : Nil
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && !flag?(:heap_partitions) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    job = ParallelJob.new(work, count)
+    tasks = [] of IyiTask(Nil)
+    group do |g|
+      threads.times do |worker|
+        tasks << g.spawn(unit: :new) { drain(job, worker) }
+      end
+      # Each task's value is read, so a worker's panic is a value here, and the group's end does not raise it.
+      tasks.each { |task| task.value }
+    end
+  {% else %}
+    count.times { |step| work.run(step, 0) }
+  {% end %}
+  nil
+end

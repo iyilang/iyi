@@ -1,0 +1,5 @@
+# A def's parameters need parentheses (bench/selfhost_compile_exercise.sh).
+class K
+  def x y
+  end
+end

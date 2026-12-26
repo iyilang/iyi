@@ -1,0 +1,11 @@
+module app/greeter
+
+pub def polite : Int32
+  7
+end
+
+pub struct Greet
+  def value : Int32
+    9
+  end
+end

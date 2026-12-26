@@ -14,7 +14,8 @@ import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
-import compiler/native/obj/object::{ObjectFile, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind}
+import compiler/ir/rows::{slice_of}
+import compiler/native/obj/object::{ObjectFile, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind, FrameEvent, FrameOp}
 import std/slice::{Slice, Bytes}
 
 # What a target's encoder returns for one function, and its refusal. Every target's encoder returns these, so the
@@ -39,10 +40,25 @@ pub class EncodedFunction
   # Windows exception funclets: each call's start and end offsets, its state (-1 for a call that is no invoke's)
   # and its funclet (-1 for the function's own code), in order. Empty for every other function and target.
   property calls : Array({Int64, Int64, Int32, Int32})
+  # Each call that has a source place: the offset of its first byte and its place in MFunction#locs.
+  property rows : Array({Int32, Int32})
+  # How the frame record comes and goes, for the unwinder's tables: pushed, set as the frame pointer, popped by a
+  # return. Empty for a function with no frame record.
+  property frame_events : Array(FrameEvent)
 
   def initialize(@bytes : Array(UInt8), @relocs : Array(Reloc), @block_offsets : Array(Int64))
     @calls = [] of {Int64, Int64, Int32, Int32}
+    @rows = [] of {Int32, Int32}
+    @frame_events = [] of FrameEvent
   end
+end
+
+# The frame events of one return epilogue: `pop` is the offset of the instruction that pops the frame record, `after`
+# the offset past it, and `ret_end` the offset past the return that follows.
+pub def note_epilogue(events : Array(FrameEvent), pop : Int64, after : Int64, ret_end : Int64) : Nil
+  events << FrameEvent.new(pop.to_i32, FrameOp::EpilogueStart, 0, 0_i64)
+  events << FrameEvent.new(after.to_i32, FrameOp::PopFrameRecord, 0, 0_i64)
+  events << FrameEvent.new(ret_end.to_i32, FrameOp::EpilogueEnd, 0, 0_i64)
 end
 
 pub class SectionWriter
@@ -61,11 +77,19 @@ pub class SectionWriter
   # Appends the bytes of one function, its relocations shifted to their place in the section.
   def append(code : Array(UInt8), relocs : Array(Reloc)) : Int64
     base = offset
-    code.each do |b|
-      @bytes << b
-    end
+    @bytes.concat(code)
     relocs.each do |r|
       @relocs << Reloc.new(r.offset + base, r.kind, r.symbol, r.addend)
+    end
+    base
+  end
+
+  # The same with each relocation's symbol the one the block answers for it.
+  def append(code : Array(UInt8), relocs : Array(Reloc), & : Int32 -> Int32) : Int64
+    base = offset
+    @bytes.concat(code)
+    relocs.each do |r|
+      @relocs << Reloc.new(r.offset + base, r.kind, (yield r.symbol), r.addend)
     end
     base
   end
@@ -91,13 +115,17 @@ end
 
 # A byte array as the object model's Bytes.
 pub def to_bytes(data : Array(UInt8)) : Bytes
-  acc = Slice(UInt8).new(data.size)
-  i = 0
-  while i < data.size
-    acc[i] = data[i]
-    i = i + 1
-  end
-  acc
+  slice_of(data)
+end
+
+# The bytes and relocations of one defined global, or the reason they cannot be written. A struct is copied with the padding
+# after its last field, so its global holds that padding too: the next global does not start inside it.
+pub def global_bytes(layout : DataLayout, index : Hash(String, Int32), g : Global, coff : Bool = false) : SectionWriter | String
+  w = SectionWriter.new
+  message = write_initializer(layout, w, index, g.value_type, g.initializer, 0_i64, coff)
+  return "#{g.name}: #{message}" if message
+  w.pad_to(layout.abi_align(g.value_type).to_i64) # global-trailing-padding
+  w
 end
 
 # Writes one initializer of type `t` at `at` in `w`, recording a pointer relocation where it names a symbol.

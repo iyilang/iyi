@@ -1,0 +1,10 @@
+module test/language/unary_space_test
+
+def f(value : Bool) : Bool
+  value
+end
+
+test "leaves `!` with a space before it as the unary operator" do
+  x = true
+  assert_eq false, f !x
+end

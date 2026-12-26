@@ -1,0 +1,405 @@
+module compiler/ir/opt/idiom
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, Attribute, IntPredicate, GepAux, MemAux, Ordering, IntrinsicAux}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/numbering::{ValueSet}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{refill}
+import compiler/ir/builder::{Builder}
+import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/effects::{opaque?}
+
+# Loop idioms: a loop that copies or fills elements one index at a time is a call of memcpy or memset.
+#
+#   while i < n          the header holds the index phi, one compare and the branch;
+#     d[i] = s[i]        the body holds the address of each access, one load, one store and the increment;
+#     i += 1             the loop is entered from one preheader and leaves by the compare.
+#
+# or `d[i] = v` with v the same every time. The element is an integer or a float of 8 to 64 bits: a pointer is stored
+# with the collector's barrier, which is more than a store, and a loop that has it in its body is not this loop.
+#
+# What the loop does and the call does agree when the copy's two ranges do not meet and when nothing in the body can stop
+# the loop: it holds no call, no check and no access but the two. The pass leaves the loop in place and puts a test before
+# it: with enough bytes to move (min_bytes: a shorter run is cheaper as the loop) and, for a copy, with the ranges apart, the
+# call is made; otherwise the loop runs as it was. Ranges that meet stay with the loop in either direction: the prelude's
+# memmove copies those a byte at a time, more instructions than an element's, and a word it is halfway through is
+# neither the old one nor the new one to a collector that marks beside the program.
+class Idiom
+  def initialize(@mod : Module, @fn : Function)
+    @builder = Builder.new(@mod)
+    @changed = false
+  end
+
+  def changed? : Bool
+    @changed
+  end
+
+  def run : Nil
+    k = 0
+    while k < @fn.blocks.size
+      try_loop(@fn.blocks[k])
+      k = k + 1
+    end
+  end
+
+  # The size in bytes of an element type the idiom moves, or 0.
+  def element_size(t : IrType) : Int64
+    if t.int?
+      return 0_i64 unless t.bits == 8 || t.bits == 16 || t.bits == 32 || t.bits == 64
+      return (t.bits // 8).to_i64
+    end
+    if t.float?
+      return 0_i64 unless t.bits == 32 || t.bits == 64
+      return (t.bits // 8).to_i64
+    end
+    0_i64
+  end
+
+  # The least number of bytes a call is worth: a loop costs about five instructions an element, and the call about twenty-five
+  # and one in three of every word it moves: eight bytes, or four elements.
+  def min_bytes(size : Int64) : Int64
+    size * 4_i64 < 8_i64 ? 8_i64 : size * 4_i64
+  end
+
+  # A value no instruction of the loop defines.
+  def invariant?(v : Value, loop_insts : ValueSet) : Bool
+    return true unless v.is_a?(Inst)
+    !loop_insts.includes?(v)
+  end
+
+  def plain_access?(i : Inst) : Bool
+    return false unless i.aux.is_a?(MemAux)
+    aux = i.aux.as(MemAux)
+    !aux.volatile && aux.ordering == Ordering::NotAtomic
+  end
+
+  # The byte every byte of a constant of `bits` bits is, or -1.
+  def uniform_byte(c : Int64, bits : Int32) : Int64
+    low = c & 255_i64
+    k = 1
+    while k < bits // 8
+      return -1_i64 unless ((c.unsafe_shr((8 * k).to_u64)) & 255_i64) == low
+      k = k + 1
+    end
+    low
+  end
+
+  def try_loop(header : Block) : Nil
+    return unless header.insts.size == 3 && header.preds.size == 2 && header.terminated?
+    phi = header.insts[0]
+    cmp = header.insts[1]
+    branch = header.insts[2]
+    return unless phi.op == Op::Phi && cmp.op == Op::ICmp && branch.op == Op::CondBr && branch.args[0] == cmp
+    return unless branch.targets.size == 2 && (cmp.aux_int == IntPredicate::SLT.value.to_i64 || cmp.aux_int == IntPredicate::ULT.value.to_i64) && cmp.args[0] == phi
+    body = branch.targets[0]
+    leave = branch.targets[1]
+    # The index of an unsigned loop is checked against the signed range before it moves an address. The call is made for a bound
+    # in that range alone, and below it the check never fails.
+    check = nil.as(Block?)
+    if body.preds.size == 1 && (inner = past_check(body, phi))
+      check = body
+      body = inner
+    end
+    return if body == header || leave == header || body == leave
+    return unless body.preds.size == 1 && body.preds[0] == (check || header) && body.terminated? && body.terminator.op == Op::Br && body.terminator.targets[0] == header
+    pre = header.preds[0] == body ? header.preds[1] : header.preds[0]
+    return if pre == body || pre == header
+    return unless pre.terminated? && pre.terminator.op == Op::Br && pre.terminator.targets[0] == header
+    return unless phi.type.int? && (phi.type.bits == 32 || phi.type.bits == 64) && phi.args.size == 2 && phi.targets.size == 2
+    from_pre = phi.targets[0] == pre ? phi.args[0] : phi.args[1]
+    from_body = phi.targets[0] == pre ? phi.args[1] : phi.args[0]
+    return unless int_value(from_pre) == 0_i64
+    bound = cmp.args[1]
+    loop_insts = ValueSet.new
+    header.insts.each { |i| loop_insts.add(i) }
+    body.insts.each { |i| loop_insts.add(i) }
+    check.insts.each { |i| loop_insts.add(i) } if check
+    return unless invariant?(bound, loop_insts) && bound.type == phi.type
+    # The body: the increment, the index as a 64-bit value, the two addresses, the load and the store.
+    index = nil.as(Value?)
+    increment = nil.as(Inst?)
+    load = nil.as(Inst?)
+    store = nil.as(Inst?)
+    source = nil.as(Value?)
+    dest = nil.as(Value?)
+    element = nil.as(IrType?)
+    geps = Hash(Inst, IrType).new
+    body.insts.each do |inst|
+      next if inst == body.terminator
+      if inst.op == Op::Add
+        return unless increment.nil? && inst == from_body && inst.args[0] == phi && int_value(inst.args[1]) == 1_i64
+        increment = inst
+      elsif inst.op == Op::SExt || inst.op == Op::ZExt
+        return unless index.nil? && phi.type.bits == 32 && inst.type.int? && inst.type.bits == 64 && inst.args[0] == phi
+        index = inst
+      elsif inst.op == Op::Gep
+        return unless inst.aux.is_a?(GepAux) && inst.args.size == 2 && invariant?(inst.args[0], loop_insts)
+        t = inst.aux.as(GepAux).source_type
+        return unless element_size(t) > 0_i64
+        return unless element.nil? || element.as(IrType) == t
+        element = t
+        geps[inst] = t
+      elsif inst.op == Op::Load
+        return unless load.nil? && plain_access?(inst) && inst.args[0].is_a?(Inst) && geps.has_key?(inst.args[0].as(Inst))
+        load = inst
+      elsif inst.op == Op::Store
+        return unless store.nil? && plain_access?(inst)
+        store = inst
+      else
+        return
+      end
+    end
+    return if increment.nil? || store.nil? || element.nil?
+    wanted = phi.type.bits == 32 ? index : phi
+    return if wanted.nil?
+    geps.each_key do |g|
+      return unless g.args[1] == wanted
+    end
+    t = element.as(IrType)
+    size = element_size(t)
+    st = store.as(Inst)
+    return unless st.args[1].is_a?(Inst) && geps.has_key?(st.args[1].as(Inst)) && st.args[0].type == t
+    dest = st.args[1].as(Inst).args[0]
+    copy = false
+    fill = -1_i64
+    fill_value = nil.as(Value?)
+    if !load.nil?
+      ld = load.as(Inst)
+      return unless st.args[0] == ld && ld.type == t && ld.args[0].is_a?(Inst) && geps.has_key?(ld.args[0].as(Inst)) && ld.args[0] != st.args[1]
+      source = ld.args[0].as(Inst).args[0]
+      return unless geps.size == 2
+      copy = true
+    else
+      return unless geps.size == 1 && invariant?(st.args[0], loop_insts)
+      if t.int? && t.bits == 8
+        fill_value = st.args[0]
+      else
+        c = int_value(st.args[0])
+        return if c.nil? || !t.int?
+        fill = uniform_byte(c.as(Int64), t.bits)
+        return if fill < 0_i64
+      end
+    end
+    return unless outside_uses_ok?(header, body, check, leave, phi, loop_insts)
+    rewrite(pre, header, leave, phi, bound, dest.as(Value), source, size, copy, fill_value, fill)
+  end
+
+  # The block a check of the index that no value in the signed range fails goes on to, or nil.
+  def past_check(block : Block, phi : Inst) : Block?
+    return nil unless block.terminated? && block.terminator.op == Op::CondBr && (block.insts.size == 2 || block.insts.size == 3)
+    test = block.insts[0]
+    return nil unless test.op == Op::ICmp && test.args[0] == phi && test.aux_int == IntPredicate::UGT.value.to_i64
+    return nil unless int_value(test.args[1]) == 9223372036854775807_i64.unsafe_shr(64 - phi.type.bits) # idiom-check-range
+    asked = block.terminator.args[0]
+    if block.insts.size == 3
+      hint = block.insts[1]
+      return nil unless hint == asked && hint.op == Op::Intrinsic && hint.aux.is_a?(IntrinsicAux) && hint.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1 && hint.args[0] == test
+    else
+      return nil unless asked == test
+    end
+    block.terminator.targets[1]
+  end
+
+  # Nothing outside the loop reads a value the loop defines, but the index through a phi of the exit block.
+  def outside_uses_ok?(header : Block, body : Block, check : Block?, leave : Block, phi : Inst, loop_insts : ValueSet) : Bool
+    @fn.blocks.each do |block|
+      next if block == header || block == body || block == check
+      block.insts.each do |inst|
+        k = 0
+        while k < inst.args.size
+          arg = inst.args[k]
+          if arg.is_a?(Inst) && loop_insts.includes?(arg)
+            return false unless block == leave && inst.op == Op::Phi && inst.targets[k] == header && arg == phi
+          end
+          k = k + 1
+        end
+      end
+    end
+    true
+  end
+
+  # The exit block's phis take, from the new edge, what the loop's end gives them: the index is `final`.
+  def patch_exit_phis(leave : Block, header : Block, done : Block, phi : Inst, final : Value) : Nil
+    leave.insts.each do |inst|
+      break unless inst.op == Op::Phi
+      k = 0
+      while k < inst.targets.size
+        if inst.targets[k] == header
+          value = inst.args[k]
+          value = final if value == phi
+          inst.add_incoming(value, done)
+          break
+        end
+        k = k + 1
+      end
+    end
+  end
+
+  # The copy of `last` + 8 bytes between ranges that are apart and lie anywhere: whole words from the start while more than
+  # eight bytes are left, then the last eight, some of which the last word may have moved already. Leaves the builder at the
+  # end of the block it returns.
+  def copy_unaligned(before : Block, words : Block, dest : Value, source : Value, last : Value) : Block
+    i64 = @mod.types.int64
+    @builder.position_at_end(words)
+    at = @builder.phi(i64)
+    copy_word(words, dest, source, at)
+    following = @builder.add(at, @builder.const_int(i64, 8_i64))
+    at.add_incoming(@builder.const_int(i64, 0_i64), before)
+    at.add_incoming(following, words)
+    tail = @fn.append_basic_block("idiom.tail")
+    @builder.cond_br(@builder.icmp(IntPredicate::ULT, following, last), words, tail) # idiom-words-left
+    @builder.position_at_end(tail)
+    copy_word(tail, dest, source, last) # idiom-tail
+    tail
+  end
+
+  def copy_word(into : Block, dest : Value, source : Value, offset : Value) : Nil
+    byte = @mod.types.int8
+    from = @builder.gep(byte, source, [offset] of Value)
+    to = @builder.gep(byte, dest, [offset] of Value)
+    word = new_inst(Op::Load, @mod.types.int64, [from] of Value, 0_i64, MemAux.new(1))
+    into.insts << word
+    into.insts << new_inst(Op::Store, @mod.types.void, [word, to] of Value, 0_i64, MemAux.new(1))
+  end
+
+  def rewrite(pre : Block, header : Block, leave : Block, phi : Inst, bound : Value, dest : Value, source : Value?, size : Int64, copy : Bool, fill_value : Value?, fill : Int64) : Nil
+    types = @mod.types
+    i64 = types.int64
+    check = copy ? @fn.append_basic_block("idiom.check") : nil
+    done = @fn.append_basic_block("idiom")
+    pre.insts.pop
+    # A run too short to be worth the call, which is most runs, costs one compare and one branch.
+    @builder.position_at_end(pre)
+    elements = (min_bytes(size) + size - 1_i64) // size
+    long = @builder.icmp(IntPredicate::SGE, bound, @builder.const_int(phi.type, elements)) # idiom-long-run
+    @builder.cond_br(long, check.nil? ? done : check.as(Block), header)
+    @builder.position_at_end(check.nil? ? done : check.as(Block))
+    count = phi.type.bits == 32 ? @builder.sext(bound, i64) : bound
+    bytes = size == 1_i64 ? count : @builder.mul(count, @builder.const_int(i64, size))
+    if checked = check
+      # The two ranges are apart when the destination is at least `bytes` past the source and at least `bytes` before it,
+      # counted around the address space: gap - bytes at most -2 * bytes, unsigned.
+      gap = @builder.sub(@builder.ptr_to_int(dest, i64), @builder.ptr_to_int(source.as(Value), i64))
+      room = @builder.sub(@builder.const_int(i64, 0_i64), @builder.shl(bytes, @builder.const_int(i64, 1_i64)))
+      apart = @builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart
+      # Between addresses that are not both words' the call moves a byte at a time too, as slowly as the loop does: such a
+      # run is copied here, a word at a time.
+      if size < 8_i64
+        either = @builder.build_or(@builder.ptr_to_int(dest, i64), @builder.ptr_to_int(source.as(Value), i64))
+        aligned = @builder.icmp(IntPredicate::EQ, @builder.build_and(either, @builder.const_int(i64, 7_i64)), @builder.const_int(i64, 0_i64)) # idiom-aligned
+        way = @fn.append_basic_block("idiom.way")
+        @builder.cond_br(apart, way, header)
+        words = @fn.append_basic_block("idiom.words")
+        @builder.position_at_end(way)
+        last = @builder.sub(bytes, @builder.const_int(i64, 8_i64)) # idiom-last-word
+        @builder.cond_br(aligned, done, words)
+        tail = copy_unaligned(way, words, dest, source.as(Value), last)
+        @builder.br(leave)
+        patch_exit_phis(leave, header, tail, phi, bound)
+      else
+        @builder.cond_br(apart, done, header)
+      end
+      @builder.position_at_end(done)
+      @builder.intrinsic(IntrinsicId::Memcpy, [types.ptr, types.ptr, i64], [dest, source.as(Value), bytes, @builder.const_int(types.int1, 0_i64)] of Value)
+      # The loop is entered from the test as well, with the index at its start.
+      phi.add_incoming(phi.targets[0] == pre ? phi.args[0] : phi.args[1], checked)
+    else
+      byte = fill_value.nil? ? @builder.const_int(types.int8, fill) : fill_value.as(Value)
+      @builder.intrinsic(IntrinsicId::Memset, [types.ptr, i64], [dest, byte, bytes, @builder.const_int(types.int1, 0_i64)] of Value)
+    end
+    @builder.br(leave)
+    patch_exit_phis(leave, header, done, phi, bound)
+    @fn.relink
+    @changed = true
+  end
+end
+
+# The most words of one run: what the backends move without a call.
+WORD_RUN = 8
+
+# An address as the value it starts from and a constant distance.
+def reach(address : Value) : {Value, Int64}
+  value = address
+  distance = 0_i64
+  while value.is_a?(Inst)
+    inst = value.as(Inst)
+    if inst.op == Op::IntToPtr || inst.op == Op::PtrToInt
+      value = inst.args[0]
+    elsif inst.op == Op::Add && (step = int_value(inst.args[1]))
+      distance = distance &+ step
+      value = inst.args[0]
+    else
+      break
+    end
+  end
+  {value, distance}
+end
+
+def word_access?(inst : Inst, type : IrType) : Bool
+  return false unless type.int? && type.bits == 64 && inst.aux.is_a?(MemAux)
+  !inst.aux.as(MemAux).volatile && inst.aux.as(MemAux).ordering == Ordering::NotAtomic # word-run-plain
+end
+
+# The library's memcpy moves a few words a turn, each through a value of its own: load, load, store, store. Told as the copy it
+# is, the turn is made of the widest moves the machine has. Its ranges are apart by contract, so the order does not matter.
+def run_word_runs(mod : Module, fn : Function) : Bool
+  changed = false
+  reads = Hash(Inst, Int32).new
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.args.each { |arg| reads[arg.as(Inst)] = (reads[arg.as(Inst)]? || 0) + 1 if arg.is_a?(Inst) && arg.as(Inst).op == Op::Load }
+    end
+  end
+  fn.blocks.each do |block|
+    loads = block.insts.select { |inst| inst.op == Op::Load }
+    stores = block.insts.select { |inst| inst.op == Op::Store }
+    next unless loads.size >= 2 && loads.size <= WORD_RUN && word_run?(block, loads, stores, reads)
+    types = mod.types
+    size = Inst.new(Op::ConstInt, types.int64, nil, 8_i64 * loads.size.to_i64, nil, nil, nil)
+    plain = Inst.new(Op::ConstInt, types.int1, nil, 0_i64, nil, nil, nil)
+    none = [] of Array(Attribute)
+    copy = new_inst(Op::Intrinsic, types.void, [stores[0].args[1], loads[0].args[0], size, plain] of Value, 0_i64, IntrinsicAux.new(IntrinsicId::Memcpy, [types.ptr, types.ptr, types.int64], none))
+    rebuilt = [] of Inst
+    block.insts.each do |inst|
+      rebuilt << copy if inst == stores[0]
+      rebuilt << inst unless inst.op == Op::Load || inst.op == Op::Store
+    end
+    refill(block.insts, rebuilt)
+    changed = true
+  end
+  changed
+end
+
+# Whether the block's only memory accesses are loads of consecutive words, and then stores of those words in the same order.
+def word_run?(block : Block, loads : Array(Inst), stores : Array(Inst), reads : Hash(Inst, Int32)) : Bool
+  return false unless stores.size == loads.size && !block.insts.any? { |inst| inst.op == Op::Call || inst.op == Op::Intrinsic || (inst.op != Op::Load && inst.op != Op::Store && opaque?(inst)) }
+  from = reach(loads[0].args[0])
+  to = reach(stores[0].args[1])
+  k = 0
+  while k < loads.size
+    return false unless word_access?(loads[k], loads[k].type) && word_access?(stores[k], stores[k].args[0].type)
+    return false unless stores[k].args[0] == loads[k] && reads[loads[k]] == 1 # word-run-order
+    source = reach(loads[k].args[0])
+    dest = reach(stores[k].args[1])
+    return false unless source[0] == from[0] && source[1] == from[1] + 8_i64 * k.to_i64 # word-run-consecutive
+    return false unless dest[0] == to[0] && dest[1] == to[1] + 8_i64 * k.to_i64
+    k = k + 1
+  end
+  block.insts.index(stores[0]).as(Int32) > block.insts.index(loads[-1]).as(Int32)
+end
+
+# Whether the function has a loop of the shape above. Each rewrite adds a block after the ones it came from, and the
+# search goes on over them: they are no loops. The routines the call lands in keep their own loops: a copy loop that
+# became a call of itself would never end.
+pub def run_idiom(mod : Module, fn : Function) : Bool
+  return false if fn.declaration? || fn.blocks.size < 3
+  return run_word_runs(mod, fn) if fn.name == "memcpy"        # word-run-routine
+  return false if fn.name == "memmove" || fn.name == "memset" # idiom-skip-routines
+  pass = Idiom.new(mod, fn)
+  pass.run
+  pass.changed?
+end

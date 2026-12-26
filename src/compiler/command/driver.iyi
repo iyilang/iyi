@@ -1,5 +1,8 @@
 module compiler/command/driver
 
+import compiler/command/json_report::{JsonReport}
+import compiler/mod/modfile::{ModErrors, ModFile}
+import compiler/platform/cpu_names::{CpuNames}
 import std/option_parser::{OptionParser}
 import compiler/platform/target::{Target}
 import std/dir::{Dir}
@@ -7,6 +10,7 @@ import std/file::{File}
 import std/text
 import std/unicode::{Unicode}
 import std/path::{Path}
+import std/shlex::{Shlex, ShlexError}
 import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
 
 # What a command invocation exits with.
@@ -84,6 +88,8 @@ pub class CompilerOptions
   property emit_bind : String?
   property emit_iyimod : String?
   property use_iyimod : String?
+  # `use_iyimod` is the workspace's own `mods`, asked for a module with no source.
+  property prefers_source : Bool = false
   property release : Bool
   property optimization_mode : String
   property stats : Bool
@@ -99,6 +105,8 @@ pub class CompilerOptions
   property arguments : Array(String)
   property single_file : Bool
   property force : Bool = false
+  # Which spawns get a note (warnings.cr ExplainSpawn): none, `fallback` (check's own), `program` or `all`.
+  property explain_spawn : String = "none"
   property stale_key : String?
   property stale_accept : String?
   property stale_block : String?
@@ -161,6 +169,16 @@ pub class CompilerOptions
   end
 end
 
+# The paths of a `tool format` command line, as written.
+pub class FormatPaths
+  getter files : Array(String)
+  getter includes : Array(String)
+  getter excludes : Array(String)
+
+  def initialize(@files : Array(String), @includes : Array(String), @excludes : Array(String))
+  end
+end
+
 # The result of driving a command line.
 pub class CommandResult
   property selected_command : String
@@ -174,6 +192,9 @@ pub class CommandResult
   property test_run : String? = nil
   property test_unsupported : Array(String) = [] of String
   property test_timeout : Float64 = 60.0
+  property format_paths : FormatPaths? = nil
+  property color : Bool = true
+  property error_trace : Bool = false
 
   def initialize(
     @selected_command : String,
@@ -533,6 +554,30 @@ pub class CommandDriver
     USAGE
   end
 
+  def self.mod_graph_usage : String
+    <<-USAGE
+    Usage: #{CommandDriver.program_name} mod graph
+
+    List every requirement edge the resolver reads for the iyi.mod in this
+    directory: the root module requires each dependency at the version its
+    line names, and a dependency names the minimum its own manifest states,
+    at the exact version whose manifest was read - including a version MVS
+    outbids, whose requirements still count.
+    USAGE
+  end
+
+  def self.mod_why_usage : String
+    <<-USAGE
+    Usage: #{CommandDriver.program_name} mod why MODULE
+
+    Say why MODULE is in this project's build: the highest minimum MVS
+    selects and every requirement that asks for it, each with a path from
+    the root manifest. A requirement read from a version that lost the
+    selection is included, because its minimum can raise another module. A
+    module nothing requires is named as such.
+    USAGE
+  end
+
   def self.mod_release_usage : String
     <<-USAGE
     Usage: #{CommandDriver.program_name} mod release [VERSION]
@@ -551,7 +596,7 @@ pub class CommandDriver
 
   def self.run_sandbox_usage : String
     <<-USAGE
-    Usage: #{CommandDriver.program_name} run --sandbox <file> [-- args]
+    Usage: #{CommandDriver.program_name} run --sandbox <file | .> [-- args]
 
     Compile <file> for wasm32-wasi and run it under wasmtime with
     nothing preopened: no filesystem, no network, no environment.
@@ -685,6 +730,13 @@ pub class CommandDriver
         reach                    say what every module the build selects
                                  touches outside the language: std modules,
                                  File, C libraries and functions
+        graph                    list every requirement edge in the build's
+                                 module graph: what requires what, and at
+                                 which minimum
+        why MODULE               say why a module is in the build: the highest
+                                 minimum MVS selects and every requirement
+                                 that asks for it, each with a path from the
+                                 root manifest
         release [VERSION]        say what the next release of this package has
                                  to be called, from what its exported surface
                                  did since the last tag; exit 1 when VERSION
@@ -793,6 +845,27 @@ pub class CommandDriver
     USAGE
   end
 
+  # The `iyi` command's own `init` (command/init.cr): a project of this language.
+  def self.iyi_init_usage : String
+    <<-USAGE
+    Usage: iyi init MODULE [DIR]
+           iyi init
+
+    Write a new project: `iyi.mod` naming MODULE, and NAME.iyi, its root
+    module, where NAME is MODULE's last segment (`-` written `_`) - `iyi
+    init kemal` writes iyi.mod and kemal.iyi. DIR is where, and the current
+    directory when it is left out. Nothing that is already there is
+    overwritten.
+
+    MODULE is the path other projects would import this one by — a URL's
+    path half, `example.com/me/hello` — or a bare name like `hello` for a
+    project nobody else will import. With no MODULE, the current
+    directory's name is MODULE: `iyi init` in `my-project` writes `module
+    my-project` and my_project.iyi, and a name that is not a module path,
+    like `MyProject`, is refused rather than rewritten.
+    USAGE
+  end
+
   def self.lsp_usage : String
     <<-USAGE
     Usage: #{CommandDriver.program_name} lsp [--stdio]
@@ -819,8 +892,8 @@ pub class CommandDriver
 
     The session runs in two processes: this one holds the buffers and
     the protocol, and a child (`#{CommandDriver.program_name} lsp --worker`)
-    does the compiling and is replaced while nobody is typing, so an
-    hour of editing does not cost an hour of allocation.
+    does the compiling and is replaced between turns when its memory
+    grows or the connection is quiet.
     USAGE
   end
 
@@ -843,6 +916,8 @@ pub class CommandDriver
   @stderr : OutputBuffer
   @color : Bool
   @error_trace : Bool
+  # `-f json` was asked for, so a refusal is data (JsonReport).
+  @json_output : Bool = false
   @exit_code : Int32?
   @selected_command : String
   @compiler_options : CompilerOptions?
@@ -852,6 +927,7 @@ pub class CommandDriver
   @test_run : String? = nil
   @test_unsupported : Array(String) = [] of String
   @test_timeout : Float64 = 60.0
+  @format_paths : FormatPaths? = nil
 
   def initialize(
     options : Array(String),
@@ -883,16 +959,10 @@ pub class CommandDriver
     result.test_run = @test_run
     result.test_unsupported = @test_unsupported
     result.test_timeout = @test_timeout
+    result.format_paths = @format_paths
+    result.color = @color
+    result.error_trace = @error_trace
     result
-  end
-
-  private def last_index_of(s : String, char : Char) : Int32?
-    i = s.size - 1
-    while i >= 0
-      return i if s[i] == char
-      i = i - 1
-    end
-    nil
   end
 
   private def first_opt(arr : Array(String)) : String?
@@ -985,6 +1055,14 @@ pub class CommandDriver
       @selected_command = "tool"
       @options.shift
       tool
+    when command == "clean" && CommandDriver.program_name == "iyi"
+      @selected_command = "clean"
+      @options.shift
+      clean
+    when command == "doctor" && CommandDriver.program_name == "iyi"
+      @selected_command = "doctor"
+      @options.shift
+      doctor
     when command == "clear_cache"
       @selected_command = "clear_cache"
       @options.shift
@@ -1129,6 +1207,10 @@ pub class CommandDriver
       abort "run --sandbox: which file?", Exit::USAGE_ERROR
       return
     end
+    if file == "." && CommandDriver.program_name == "iyi"
+      file = project_entry("run")
+      return if file.nil?
+    end
     unless File.file?(file)
       abort "run --sandbox: file '#{file}' does not exist", Exit::USAGE_ERROR
       return
@@ -1136,8 +1218,43 @@ pub class CommandDriver
     @subcommand_options["sandbox"] = file
   end
 
+  # init.cr `iyi_init`: a module path and a directory, either left out. The rest is InitCommand's.
+  private def iyi_init : Nil
+    module_path : String? = nil
+    directory : String? = nil
+    while option = @options.shift?
+      if option == "--help" || option == "-h"
+        puts CommandDriver.iyi_init_usage
+        exit(0)
+        return
+      elsif option.starts_with?("-")
+        abort "init: unknown flag #{option}", Exit::USAGE_ERROR
+        return
+      elsif module_path.nil?
+        module_path = option
+      elsif directory.nil?
+        directory = option
+      else
+        abort "unexpected '#{option}' after the module path and the directory", Exit::USAGE_ERROR
+        return
+      end
+    end
+    if module_path == "."
+      abort "init: '.' is a directory, not a module path. `iyi init` with no arguments " \
+            "names the project after the directory it runs in, and `iyi init MODULE DIR` " \
+            "writes into DIR", Exit::USAGE_ERROR
+      return
+    end
+    @subcommand_options["module"] = module_path if module_path
+    @subcommand_options["directory"] = directory if directory
+  end
+
   private def init : Nil
     return if @exit_code
+    if CommandDriver.program_name == "iyi"
+      iyi_init
+      return
+    end
     parser = OptionParser.new
     parser.banner = CommandDriver.init_usage
     parser.missing_option do |flag|
@@ -1251,36 +1368,22 @@ pub class CommandDriver
       abort "doc reads one module, file or type at a time, and '#{extra}' is a second", Exit::USAGE_ERROR
     when filename.starts_with?("-")
       abort "doc: unknown flag #{filename}", Exit::USAGE_ERROR
-    when filename.ends_with?(".iyimod")
-      unless File.file?(filename)
-        if File.directory?(filename)
-          abort "#{filename} is a directory, not a .iyimod", Exit::USAGE_ERROR
-        else
-          abort "no such file: #{filename}", Exit::USAGE_ERROR
-        end
-        return
-      end
-      @subcommand_options["doc_target"] = filename
-    when filename.ends_with?(".iyi")
-      unless File.file?(filename)
-        if File.directory?(filename)
-          abort "#{filename} is a directory, not a .iyi module", Exit::USAGE_ERROR
-        else
-          abort "no such file: #{filename}", Exit::USAGE_ERROR
-        end
-        return
-      end
-      @subcommand_options["doc_target"] = filename
-    when filename == "prelude"
-      @subcommand_options["doc_target"] = "prelude"
-    when prelude_type_name?(filename)
-      @subcommand_options["doc_target"] = filename
     else
-      abort "expected a .iyi module, a .iyimod artifact, or a type of the prelude (`iyi doc String`)", Exit::USAGE_ERROR
+      kind = filename.ends_with?(".iyimod") ? ".iyimod" : (CommandDriver.source_name?(filename) ? ".iyi module" : nil)
+      if kind && !File.file?(filename)
+        abort File.directory?(filename) ? "#{filename} is a directory, not a #{kind}" : "no such file: #{filename}", Exit::USAGE_ERROR
+        return
+      end
+      @subcommand_options["doc_target"] = filename
     end
   end
 
-  # Parse the package request without generating JSON or compiling modules.
+  # Whether *name* is written as a source file is. On Windows a name's case is not the file's.
+  def self.source_name?(name : String) : Bool
+    ({{ flag?(:win32) }} ? name.downcase : name).ends_with?(".iyi")
+  end
+
+  # The package request: one directory with a manifest.
   private def doc_package : Nil
     directory : String? = nil
     json_seen = false
@@ -1323,12 +1426,6 @@ pub class CommandDriver
     end
     @subcommand_options["json"] = "true"
     @subcommand_options["directory"] = directory if directory
-  end
-
-  private def prelude_type_name?(name : String) : Bool
-    return false if name.empty?
-    c = name[0]
-    c >= 'A' && c <= 'Z'
   end
 
   # The longest `--timeout` a wait can be (test.cr MAX_TEST_WAIT): the clock
@@ -1502,9 +1599,8 @@ pub class CommandDriver
       else
         paths << option
       end
-      if option.in?("--json", "--timeout", "--affected", "--cached", "--fresh", "--explain", "--shard",
-           "--import-index", "--export-index", "--list-imports", "--clear-imports", "--chaos", "--chaos-runs",
-           "-p", "--parallel", "-v", "--verbose") || option.starts_with?("--chaos=")
+      # Receipts of another machine's runs are not in this compiler.
+      if option.in?("--import-index", "--export-index", "--list-imports", "--clear-imports")
         @test_unsupported << option
       end
     end
@@ -1590,7 +1686,7 @@ pub class CommandDriver
       if File.directory?(path)
         test_files_under(path, files)
       elsif File.file?(path)
-        files << stored_test_name(path)
+        files << CommandDriver.stored_name(path)
       else
         abort "no such file or directory: #{path}", Exit::USAGE_ERROR
         return
@@ -1598,9 +1694,9 @@ pub class CommandDriver
     end
     files = files.uniq { |file| test_file_key(file) }.sorted
 
-    miscased = files.find { |file| iyi_miscased?(file) }
+    miscased = files.find { |file| CommandDriver.iyi_miscased?(file) }
     if miscased
-      abort miscased_sentence(miscased), Exit::USAGE_ERROR
+      abort CommandDriver.miscased_sentence(miscased), Exit::USAGE_ERROR
       return
     end
     if files.empty?
@@ -1611,7 +1707,7 @@ pub class CommandDriver
 
     @subcommand_options["json"] = as_json.to_s
     @subcommand_options["timeout"] = timeout.to_s
-    @subcommand_options["affected"] = affected.join(",") unless affected.empty?
+    @subcommand_options["affected"] = affected.join("\n") unless affected.empty?
     @subcommand_options["cached"] = cached.to_s
     @subcommand_options["fresh"] = fresh.to_s
     @subcommand_options["explain"] = explain.to_s
@@ -1664,31 +1760,31 @@ pub class CommandDriver
   # `*_test.iyi` in any case of the extension, so that `x_test.IYI` is found
   # and refused by name (`iyi_miscased?`) rather than walked past.
   private def test_source_name?(entry : String) : Bool
-    return false if entry.size < 9
-    return false unless entry[entry.size - 4, 4].downcase == ".iyi"
-    entry[0..entry.size - 5].ends_with?("_test")
+    return false if entry.bytesize < 9
+    return false unless entry[entry.bytesize - 4, 4].downcase == ".iyi"
+    entry[0..entry.bytesize - 5].ends_with?("_test")
   end
 
   # lexer.cr `iyi_miscased?`: a name whose extension is `.iyi` in another case.
-  private def iyi_miscased?(filename : String) : Bool
+  def self.iyi_miscased?(filename : String) : Bool
     return false if filename.ends_with?(".iyi")
-    return false if filename.size < 4
-    filename[filename.size - 4, 4].downcase == ".iyi"
+    return false if filename.bytesize < 4
+    filename[filename.bytesize - 4, 4].downcase == ".iyi"
   end
 
   # lexer.cr:219-244 keeps a typed basename only if the directory stores it.
-  private def stored_test_name(path : String) : String
+  def self.stored_name(path : String) : String
     {% if flag?(:win32) || flag?(:darwin) %}
       base = File.basename(path)
       directory = File.dirname(path)
       children = Dir.children(directory)
       return path if children.includes?(base)
-      base_key = test_name_case_key(base)
+      base_key = name_case_key(base)
       index = 0
       while index < children.size
         child = children[index]
         index = index + 1
-        if test_name_case_key(child) == base_key && File.same?(path, File.join(directory, child))
+        if name_case_key(child) == base_key && File.same?(path, File.join(directory, child))
           return path[0, path.bytesize - base.bytesize] + child
         end
       end
@@ -1697,7 +1793,7 @@ pub class CommandDriver
   end
 
   # String#compare in lexer.cr:231 lowercases each character with full Unicode mappings.
-  private def test_name_case_key(name : String) : String
+  private def self.name_case_key(name : String) : String
     result = String::Builder.new(name.bytesize)
     name.each_char { |char| Unicode.downcase(char) { |part| result << part } }
     result.to_s
@@ -1715,7 +1811,7 @@ pub class CommandDriver
   end
 
   # util.cr:4-21 strips the current directory only at a separator.
-  private def test_relative_filename(path : String) : String
+  private def self.relative_filename(path : String) : String
     current = Dir.current
     if path.starts_with?(current) && path.bytesize > current.bytesize
       separator = path[current.bytesize]
@@ -1732,12 +1828,17 @@ pub class CommandDriver
     path
   end
 
+  # Why *filename* is no iyi source by the case of its extension, or nil when it is one.
+  def self.miscased_refusal(filename : String) : String?
+    CommandDriver.iyi_miscased?(filename) ? CommandDriver.miscased_sentence(filename) : nil
+  end
+
   # lexer.cr:190-203 reports a name relative to the current directory.
-  private def miscased_sentence(filename : String) : String
-    tail = filename[filename.size - 4, 4]
+  def self.miscased_sentence(filename : String) : String
+    tail = filename[filename.bytesize - 4, 4]
     base = File.basename(filename)
-    stem = base.size > 4 ? base[0..base.size - 5] : ""
-    "#{test_relative_filename(filename)} ends in `#{tail}`, and an iyi source file ends in `.iyi`: the language is read off the extension, in lower case, on every system. Rename it #{stem}.iyi"
+    stem = base[0, base.bytesize - 4]
+    "#{relative_filename(filename)} ends in `#{tail}`, and an iyi source file ends in `.iyi`: the language is read off the extension, in lower case, on every system. Rename it #{stem}.iyi"
   end
 
   private def vet : Nil
@@ -1747,12 +1848,8 @@ pub class CommandDriver
       exit(0)
       return
     end
-    new_opts = ["--check"]
-    @options.each do |o|
-      new_opts << o
-    end
-    @options = new_opts
-    tool_unreachable
+    @options.unshift("--check")
+    tool_unreachable("vet")
   end
 
   # get.cr: the verb's flags and the refusals it makes before it reads the
@@ -1806,7 +1903,7 @@ pub class CommandDriver
     @subcommand_options["check"] = check_only.to_s
     @subcommand_options["upgrade"] = upgrade_all.to_s
     @subcommand_options["as"] = short_name if short_name
-    @subcommand_options["paths"] = wanted.join(",") unless wanted.empty?
+    @subcommand_options["paths"] = wanted.join("\n") unless wanted.empty?
   end
 
   private def check : Nil
@@ -1822,7 +1919,9 @@ pub class CommandDriver
       return
     end
 
-    @compiler_options = create_compiler("check", no_codegen: true, warning_options: true)
+    opts = create_compiler("check", no_codegen: true, warning_options: true)
+    opts.explain_spawn = "fallback" if opts.explain_spawn == "none"
+    @compiler_options = opts
   end
 
   # check.cr `check_affected`: the changed files and the output flags. Every
@@ -1861,7 +1960,7 @@ pub class CommandDriver
       abort "check --affected: name at least one changed file", Exit::USAGE_ERROR
       return
     end
-    @subcommand_options["affected"] = affected.join(",")
+    @subcommand_options["affected"] = affected.join("\n")
     @subcommand_options["json"] = as_json.to_s
   end
 
@@ -1883,12 +1982,14 @@ pub class CommandDriver
         paths << option
       end
     end
+    # An empty name is an unset variable of the shell's, and names no file.
+    paths = paths.reject { |path| path.empty? }
     if paths.empty?
       abort "fix: which file? Usage: #{CommandDriver.program_name} fix [--json] <file or directory>...", Exit::USAGE_ERROR
       return
     end
     @subcommand_options["json"] = json_mode.to_s
-    @subcommand_options["target"] = paths.join(",")
+    @subcommand_options["target"] = paths.join("\n")
   end
 
   private def bind : Nil
@@ -1928,8 +2029,12 @@ pub class CommandDriver
       end
     end
 
-    unless File.exists?(lib_dir)
-      abort "bind: nothing under #{lib_dir}/ has a src/<name>.cr", Exit::USAGE_ERROR
+    unless Dir.exists?(lib_dir)
+      if File.exists?(lib_dir)
+        abort "bind: --lib needs the directory `shards install` wrote, and #{lib_dir} is a file", Exit::USAGE_ERROR
+      else
+        abort "bind: no #{lib_dir}/ here; run `shards install` first, or --lib DIR", Exit::USAGE_ERROR
+      end
       return
     end
     @subcommand_options["mods"] = mods
@@ -2031,6 +2136,50 @@ pub class CommandDriver
       exit(0)
       return
     end
+  end
+
+  # clean.cr: the words are read in order, so a help after a word it does not know is not reached.
+  private def clean : Nil
+    @options.each do |option|
+      if option == "-h" || option == "--help"
+        puts "Usage: iyi clean [--dry-run]"
+        puts "Remove unchanged executables recorded by iyi build from this directory and stored under it."
+        puts "Use --dry-run to list them. Missing cache records leave executables in place."
+        return exit(0)
+      elsif option == "--dry-run"
+        @subcommand_options["dry_run"] = "true"
+      else
+        return abort("clean: unexpected argument #{option}", Exit::USAGE_ERROR)
+      end
+    end
+  end
+
+  # doctor.cr: a help or nothing.
+  private def doctor : Nil
+    if @options.size == 1 && (@options[0] == "--help" || @options[0] == "-h")
+      puts "Usage: iyi doctor"
+      puts "Check the prelude and cache, then compile and link a temporary program."
+      return exit(0)
+    end
+    abort "doctor takes no arguments", Exit::USAGE_ERROR unless @options.empty?
+  end
+
+  # command.cr project_entry: the file `.` stands for, or nil after the refusal is written.
+  private def project_entry(command : String) : String?
+    ["src/main.iyi", "main.iyi"].each { |entry| return entry if File.file?(entry) }
+    if File.file?(ModFile::FILE_NAME)
+      name = ""
+      refusal = ModErrors.caught do
+        name = ModFile.package_name(ModFile.parse(File.read(ModFile::FILE_NAME), ModFile::FILE_NAME).path) || ""
+      end
+      if refusal
+        abort "#{command}: #{refusal}", Exit::USAGE_ERROR
+        return nil
+      end
+      return "#{name}.iyi" if !name.empty? && File.file?("#{name}.iyi")
+    end
+    abort "#{command}: no entry file found in this directory. Create src/main.iyi or pass a file to `iyi #{command}`.", Exit::USAGE_ERROR
+    nil
   end
 
   private def clear_cache : Nil
@@ -2136,6 +2285,12 @@ pub class CommandDriver
     when "reach"
       @options.shift
       mod_reach
+    when "graph"
+      @options.shift
+      mod_graph
+    when "why"
+      @options.shift
+      mod_why
     when "release"
       @options.shift
       mod_release
@@ -2174,7 +2329,7 @@ pub class CommandDriver
         filename = option
       end
     end
-    unless filename
+    if filename.nil? || filename.empty?
       abort "expected a .iyimod path", Exit::USAGE_ERROR
       return
     end
@@ -2238,7 +2393,7 @@ pub class CommandDriver
     end
     @subcommand_options["subcommand"] = "download"
     @subcommand_options["json"] = json.to_s
-    @subcommand_options["paths"] = paths.join(' ')
+    @subcommand_options["paths"] = paths.join("\n")
   end
 
   # mod_download.cr's `mod verify`: help, and no argument at all.
@@ -2269,6 +2424,69 @@ pub class CommandDriver
     @subcommand_options["subcommand"] = "reach"
   end
 
+  # mod_graph.cr's `mod graph`: help, and no argument at all.
+  private def mod_graph : Nil
+    while option = @options.shift?
+      if option == "--help" || option == "-h"
+        puts CommandDriver.mod_graph_usage
+        exit(0)
+        return
+      end
+      abort "mod graph: unexpected '#{option}'; it reads the iyi.mod in this directory", Exit::USAGE_ERROR
+      return
+    end
+    @subcommand_options["subcommand"] = "graph"
+  end
+
+  # mod_graph.cr's `mod why`: one module path, and no flag but help; the path
+  # grammar is the manifest's, checked before the project is read.
+  private def mod_why : Nil
+    target : String? = nil
+    while option = @options.shift?
+      if option == "--help" || option == "-h"
+        puts CommandDriver.mod_why_usage
+        exit(0)
+        return
+      elsif option.starts_with?("-")
+        abort "mod why: unknown flag #{option}", Exit::USAGE_ERROR
+        return
+      else
+        if target
+          abort "mod why: one module path, and '#{option}' is a second", Exit::USAGE_ERROR
+          return
+        end
+        target = option
+      end
+    end
+    unless target
+      abort "expected a module path (`#{CommandDriver.program_name} mod why example.com/user/lib`)", Exit::USAGE_ERROR
+      return
+    end
+    if target.empty?
+      abort "mod why: the module path cannot be empty", Exit::USAGE_ERROR
+      return
+    end
+    unless mod_path_valid?(target)
+      abort "mod why: '#{target}' is not a module path; a path is letter and digit segments joined by `/`, with `.`, `-` and `_` allowed inside a segment", Exit::USAGE_ERROR
+      return
+    end
+    @subcommand_options["subcommand"] = "why"
+    @subcommand_options["module"] = target
+  end
+
+  private def mod_path_valid?(path : String) : Bool
+    return false if path.empty? || path.starts_with?('/') || path.ends_with?('/') || path.includes?("//")
+    path.each_char do |c|
+      letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      digit = c >= '0' && c <= '9'
+      return false unless letter || digit || c == '/' || c == '.' || c == '-' || c == '_'
+    end
+    path.split('/').each do |segment|
+      return false if segment.empty? || segment.starts_with?('.') || segment.ends_with?('.') || segment.includes?("..")
+    end
+    true
+  end
+
   # mod.cr's `mod release`: one version, and no flag but help.
   private def mod_release : Nil
     proposed : String? = nil
@@ -2296,61 +2514,90 @@ pub class CommandDriver
     @subcommand_options["version"] = proposed if proposed
   end
 
+  # mod.cr's `mod diff`: one flag and two paths, on either side of each other.
   private def mod_diff : Nil
     @selected_command = "mod diff"
-    if @options.any? { |opt| opt == "--help" || opt == "-h" }
-      puts CommandDriver.mod_diff_usage
-      exit(0)
-      return
-    end
     exit_code = false
-    if first_opt(@options) == "--exit-code"
-      @options.shift
-      exit_code = true
+    paths = [] of String
+    while option = @options.shift?
+      if option == "--exit-code"
+        exit_code = true
+      elsif option == "--help" || option == "-h"
+        puts CommandDriver.mod_diff_usage
+        exit(0)
+        return
+      elsif option.starts_with?("-")
+        abort "mod diff: unknown flag #{option}", Exit::USAGE_ERROR
+        return
+      else
+        if paths.size == 2
+          abort "unexpected '#{option}' after the two .iyimod paths", Exit::USAGE_ERROR
+          return
+        end
+        paths << option
+      end
     end
-    old_file = @options.shift?
-    new_file = @options.shift?
-    unless old_file && new_file
+    unless paths.size == 2
       abort "expected two .iyimod paths", Exit::USAGE_ERROR
       return
     end
-    unless File.exists?(old_file)
-      abort "no such file: #{old_file}", Exit::USAGE_ERROR
-      return
-    end
-    unless File.exists?(new_file)
-      abort "no such file: #{new_file}", Exit::USAGE_ERROR
+    paths.each do |path|
+      next if File.file?(path)
+      abort(File.directory?(path) ? "#{path} is a directory, not a .iyimod" : "no such file: #{path}", Exit::USAGE_ERROR)
       return
     end
     @subcommand_options["subcommand"] = "diff"
     @subcommand_options["exit_code"] = exit_code.to_s
-    @subcommand_options["old_file"] = old_file
-    @subcommand_options["new_file"] = new_file
+    @subcommand_options["old_file"] = paths[0]
+    @subcommand_options["new_file"] = paths[1]
   end
 
+  # mod_context.cr's `mod context`: its flags on either side of one file.
   private def mod_context : Nil
     @selected_command = "mod context"
-    if @options.any? { |opt| opt == "--help" || opt == "-h" }
-      puts CommandDriver.mod_context_usage
-      exit(0)
+    as_json = false
+    budget : Int32? = nil
+    filename : String? = nil
+    while option = @options.shift?
+      if option == "--json"
+        as_json = true
+      elsif option == "--budget"
+        value = @options.shift?
+        budget = value ? value.to_i? : nil
+        if budget.nil? || budget <= 0
+          abort "--budget takes a token count", Exit::USAGE_ERROR
+          return
+        end
+      elsif option == "--help" || option == "-h"
+        puts CommandDriver.mod_context_usage
+        exit(0)
+        return
+      elsif option.starts_with?("-")
+        abort "mod context: unknown flag #{option}", Exit::USAGE_ERROR
+        return
+      else
+        if filename
+          abort "unexpected '#{option}' after the .iyi path", Exit::USAGE_ERROR
+          return
+        end
+        filename = option
+      end
+    end
+    if as_json && budget
+      abort "--budget shapes the text pack; --json is already data — slice it yourself", Exit::USAGE_ERROR
       return
     end
-    as_json = false
-    if first_opt(@options) == "--json"
-      @options.shift
-      as_json = true
-    end
-    filename = @options.shift?
     unless filename && filename.ends_with?(".iyi")
       abort "expected a .iyi file", Exit::USAGE_ERROR
       return
     end
-    unless File.exists?(filename)
-      abort "no such file: #{filename}", Exit::USAGE_ERROR
+    unless File.file?(filename)
+      abort(File.directory?(filename) ? "#{filename} is a directory, not a .iyi module" : "no such file: #{filename}", Exit::USAGE_ERROR)
       return
     end
     @subcommand_options["subcommand"] = "context"
     @subcommand_options["json"] = as_json.to_s
+    @subcommand_options["budget"] = budget.to_s if budget
     @subcommand_options["file"] = filename
   end
 
@@ -2360,10 +2607,10 @@ pub class CommandDriver
     parser = OptionParser.new
     parser.banner = CommandDriver.env_usage
     current = ""
-    first_unrecognised = [] of String
+    unrecognised = [] of String
     parser.before_each { |arg| current = arg }
     parser.invalid_option do |_flag|
-      first_unrecognised << current if first_unrecognised.empty?
+      unrecognised << current
     end
     parser.missing_option do |flag|
       abort "Missing option: #{flag}", Exit::USAGE_ERROR
@@ -2375,15 +2622,15 @@ pub class CommandDriver
       parser.stop
     end
     parser.unknown_args do |before, after|
-      var_names = before
+      var_names = before + after
     end
     parser.parse(@options)
     return if @exit_code
-    if flag = first_unrecognised.first?
+    if flag = unrecognised.first?
       abort "Invalid option: #{flag}", Exit::USAGE_ERROR
       return
     end
-    @subcommand_options["vars"] = var_names.join(",") unless var_names.empty?
+    @subcommand_options["vars"] = var_names.join("\n") unless var_names.empty?
   end
 
   private def eval : Nil
@@ -2414,10 +2661,10 @@ pub class CommandDriver
     parser = OptionParser.new
     parser.banner = CommandDriver.format_usage
     current = ""
-    first_unrecognised = [] of String
+    unrecognised = [] of String
     parser.before_each { |arg| current = arg }
     parser.invalid_option do |_flag|
-      first_unrecognised << current if first_unrecognised.empty?
+      unrecognised << current
     end
     parser.missing_option do |flag|
       abort "Missing option: #{flag}", Exit::USAGE_ERROR
@@ -2448,18 +2695,47 @@ pub class CommandDriver
     end
     files = parser.parse(@options)
     return if @exit_code
-    if flag = first_unrecognised.first?
+    if flag = unrecognised.first?
       abort "Invalid option: #{flag}", Exit::USAGE_ERROR
+      return
+    end
+    # `tool format ""` - `"$FILE"` with `FILE` unset - is not the working directory, which no path at all means.
+    if files.any? { |file| file.empty? }
+      abort "format takes a path, and '' is not one (no path at all formats the working directory)", Exit::USAGE_ERROR
+      return
+    end
+    # The editor that passed a name the command would not read would go on believing the language was settled.
+    if @subcommand_options.has_key?("stdin_filename") && !(files.size == 1 && files[0] == "-")
+      abort "--stdin-filename says where stdin's bytes came from, so pass '-' to read them", Exit::USAGE_ERROR
       return
     end
     @subcommand_options["check"] = check.to_s
     @subcommand_options["includes"] = includes.join(",") unless includes.empty?
     @subcommand_options["excludes"] = excludes.join(",") unless excludes.empty?
     @subcommand_options["files"] = files.join(",") unless files.empty?
+    @format_paths = FormatPaths.new(files, includes, excludes)
   end
 
+  # tools/flags.cr: the files whose macros are read for `flag?`, `-` for standard input.
   private def tool_flags : Nil
+    parser = OptionParser.new
+    parser.banner = "Usage: #{CommandDriver.program_name} tool flags [path...]\n\nOptions:"
+    parser.on("-h", "--help", "Show this message") do
+      puts parser
+      exit(0)
+      parser.stop
+    end
+    parser.on("--no-color", "Disable colored output") do
+      @color = false
+    end
+    parser.invalid_option do |flag|
+      abort "Invalid option: #{flag}", Exit::USAGE_ERROR
+      parser.stop
+    end
+    paths = parser.parse(@options)
+    return if @exit_code
     @subcommand_options["tool"] = "flags"
+    @subcommand_options["paths"] = paths.join("\n") unless paths.empty?
   end
 
   private def tool_expand : Nil
@@ -2486,9 +2762,9 @@ pub class CommandDriver
     @compiler_options = create_compiler("tool types", no_codegen: true)
   end
 
-  private def tool_unreachable : Nil
+  private def tool_unreachable(command : String = "tool unreachable") : Nil
     @compiler_options = create_compiler(
-      "tool unreachable",
+      command,
       no_codegen: true,
       path_filter: true,
       unreachable_command: true,
@@ -2541,12 +2817,14 @@ pub class CommandDriver
     output_format = allowed_formats[0]
 
     parser = OptionParser.new
-    parser.banner = "Usage: #{CommandDriver.program_name} #{command} [options] [programfile] [--] [arguments]\n\nOptions:"
+    accepts_project = CommandDriver.program_name == "iyi" && (run || command == "build")
+    entry = accepts_project ? "<programfile | .>" : "[programfile]"
+    parser.banner = "Usage: #{CommandDriver.program_name} #{command} [options] #{entry} [--] [arguments]\n\nOptions:"
 
     current = ""
-    first_unrecognised = [] of String
+    unrecognised = [] of String
     parser.invalid_option do |_flag|
-      first_unrecognised << current if first_unrecognised.empty?
+      unrecognised << current
     end
 
     parser.missing_option do |flag|
@@ -2637,6 +2915,7 @@ pub class CommandDriver
     format_desc = "Output format: #{allowed_formats[0]} (default), #{rest.join(", ")}"
     parser.on("-f #{allowed_formats.join("|")}", "--format #{allowed_formats.join("|")}", format_desc) do |f|
       output_format = f
+      @json_output = true if f == "json" && allowed_formats.includes?(f)
     end
 
     if unreachable_command
@@ -2690,12 +2969,20 @@ pub class CommandDriver
         opts.no_codegen = true
       end
       parser.on("-o FILE", "--output FILE", "Output path. If a directory, the filename is derived from the first source file (default: ./)") do |an_output_filename|
+        if an_output_filename.empty?
+          abort "-o takes a path", Exit::USAGE_ERROR
+          parser.stop
+        end
         opts.output_filename = an_output_filename
         opts.specified_output = true
       end
     end
 
     parser.on("--prelude ", "Use given file as prelude") do |prelude|
+      if prelude.empty?
+        abort "--prelude takes a file name", Exit::USAGE_ERROR
+        parser.stop
+      end
       opts.prelude = prelude
       opts.specified_prelude = true
     end
@@ -2715,10 +3002,18 @@ pub class CommandDriver
     end
 
     parser.on("--emit-iyimod DIR", "iyi: write a .iyimod per imported module this build reads from source into DIR (a package's is III.7 step 5's, and is not one of these)") do |dir|
+      if refusal = emit_directory_refusal(dir)
+        abort refusal, Exit::USAGE_ERROR
+        parser.stop
+      end
       opts.emit_iyimod = dir
     end
 
     parser.on("--use-iyimod DIR", "iyi: compile imported modules from DIR's .iyimod files first; `mods` beside the project root is read for a module with no source either way") do |dir|
+      if refusal = use_directory_refusal(dir)
+        abort refusal, Exit::USAGE_ERROR
+        parser.stop
+      end
       opts.use_iyimod = dir
     end
 
@@ -2806,7 +3101,7 @@ pub class CommandDriver
       current = arg
       if single_file
         parser.stop if !arg.starts_with?('-') && arg.ends_with?(".cr")
-        parser.stop if File.exists?(arg)
+        parser.stop if File.file?(arg)
       end
     end
 
@@ -2815,9 +3110,12 @@ pub class CommandDriver
       opt_arguments = after
     end
 
+    parse_environment_options(parser, unrecognised)
+    return opts if @exit_code
+    opt_filenames = [] of String
     parser.parse(@options)
     return opts if @exit_code
-    if flag = first_unrecognised.first?
+    if flag = unrecognised.first?
       abort "Invalid option: #{flag}", Exit::USAGE_ERROR
       return opts
     end
@@ -2842,6 +3140,12 @@ pub class CommandDriver
       filenames = [filenames[0]]
     end
 
+    if accepts_project && !has_stdin_filename && filenames.size == 1 && filenames[0] == "."
+      project = project_entry(command)
+      return opts if project.nil?
+      filenames[0] = project
+    end
+
     opts.filenames = filenames
     opts.arguments = arguments
 
@@ -2856,12 +3160,7 @@ pub class CommandDriver
     end
 
     if !opts.specified_output && filenames.size > 0
-      first_fn = filenames[0]
-      slash_idx = last_index_of(first_fn, '/')
-      base_fn = slash_idx ? first_fn[slash_idx + 1, first_fn.size - slash_idx - 1] : first_fn
-      dot_idx = last_index_of(base_fn, '.')
-      stem = dot_idx ? base_fn[0, dot_idx] : base_fn
-      opts.output_filename = "#{stem}#{output_extension}"
+      opts.output_filename = "#{Path.new(filenames[0]).stem}#{output_extension}"
     end
 
     if filenames.size == 0 || (cursor_command && opts.cursor_location.nil?)
@@ -2869,23 +3168,27 @@ pub class CommandDriver
       exit(1)
       return opts
     end
-    if command == "build" || command == "run"
-      source_index = 0
-      filenames.each do |filename|
-        source_index = source_index + 1
-        next if has_stdin_filename && source_index == 1
-        if filename.empty?
-          abort "the file name is empty, so it names nothing", Exit::USAGE_ERROR
-          return opts
-        elsif File.directory?(filename)
-          abort "#{filename} is a directory, not a source file", Exit::USAGE_ERROR
-          return opts
-        elsif !File.file?(filename)
-          abort "no such file: #{filename}", Exit::USAGE_ERROR
-          return opts
-        end
+    source_index = 0
+    filenames.each do |filename|
+      source_index = source_index + 1
+      next if has_stdin_filename && source_index == 1
+      if filename.empty?
+        abort "the file name is empty, so it names nothing", Exit::USAGE_ERROR
+        return opts
+      elsif File.directory?(filename)
+        abort "#{filename} is a directory, not a source file", Exit::USAGE_ERROR
+        return opts
+      elsif !File.file?(filename)
+        abort "no such file: #{filename}", Exit::USAGE_ERROR
+        return opts
       end
+    end
+    if CommandDriver.iyi_miscased?(filenames[0])
+      abort CommandDriver.miscased_sentence(filenames[0]), Exit::USAGE_ERROR
+      return opts
+    end
 
+    if command == "build" || command == "run"
       output = opts.output_filename || "./"
       derived = !opts.specified_output || output.ends_with?("/") || File.directory?(output)
       if derived
@@ -2920,6 +3223,13 @@ pub class CommandDriver
       abort "maximum number of threads cannot be lower than 1", Exit::USAGE_ERROR
       return opts
     end
+    if cpu = opts.mcpu
+      triple = opts.target_triple || CommandDriver.default_target
+      unless cpu.empty? || cpu == "native" || CpuNames.for(triple).includes?(cpu)
+        abort "--mcpu #{cpu} is not a CPU LLVM knows for #{triple}; `--mcpu help` lists the ones it does", Exit::USAGE_ERROR
+        return opts
+      end
+    end
     if command == "build" && !opts.no_codegen
       output = opts.output_filename.as(String)
       if File.directory?(output)
@@ -2938,6 +3248,91 @@ pub class CommandDriver
     end
 
     opts
+  end
+
+  # The switches IYI_OPTS holds, read before the command line's own (command.cr parse_with_iyi_opts): flags only.
+  private def parse_environment_options(parser : OptionParser, unrecognised : Array(String)) : Nil
+    text = Program.env("IYI_OPTS") || Program.env("CRYSTAL_OPTS")
+    return if text.nil?
+    words = CommandDriver.split_words(text)
+    if words.is_a?(ShlexError)
+      abort "Failed to parse IYI_OPTS: #{words.message}", Exit::CODE_ERROR
+      return
+    end
+    rest = parser.parse(words)
+    return if @exit_code
+    if flag = unrecognised.first?
+      abort "Invalid option: #{flag}", Exit::USAGE_ERROR
+    elsif words.includes?("--")
+      abort "IYI_OPTS may not contain --", Exit::CODE_ERROR
+    elsif !rest.empty?
+      abort "IYI_OPTS may not contain positional arguments", Exit::CODE_ERROR
+    end
+  end
+
+  # *text* as the words a command line holds.
+  def self.split_words(text : String) : Array(String) | ShlexError
+    {% if flag?(:win32) %}
+      CommandDriver.split_windows(text)
+    {% else %}
+      Shlex.split(text)
+    {% end %}
+  end
+
+  # Windows reads a command line by its own rules (Process.parse_arguments_windows): only `"` quotes, and a backslash
+  # is itself unless it stands before one.
+  def self.split_windows(text : String) : Array(String)
+    words = [] of String
+    word = ""
+    open = false
+    quoted = false
+    slashes = 0
+    text.each_char do |char|
+      if char == '\\'
+        slashes += 1
+        next
+      end
+      if char == '"'
+        word += "\\" * (slashes // 2)
+        if slashes % 2 == 1
+          word += "\""
+        else
+          quoted = !quoted
+        end
+        slashes = 0
+        open = true
+        next
+      end
+      word += "\\" * slashes
+      open = true if slashes > 0
+      slashes = 0
+      if (char == ' ' || char == '\t') && !quoted
+        words << word if open
+        word = ""
+        open = false
+      else
+        word += char.to_s
+        open = true
+      end
+    end
+    word += "\\" * slashes
+    words << word if open || slashes > 0
+    words
+  end
+
+  # `--emit-iyimod DIR` makes its directory before anything is compiled, or says why it cannot.
+  private def emit_directory_refusal(dir : String) : String?
+    return "--emit-iyimod takes a directory" if dir.empty?
+    return "--emit-iyimod needs a directory, and #{dir} is a file" if File.exists?(dir) && !File.directory?(dir)
+    Dir.mkdir_p(dir)
+    nil
+  end
+
+  private def use_directory_refusal(dir : String) : String?
+    return "--use-iyimod takes a directory" if dir.empty?
+    return nil if File.directory?(dir)
+    return "--use-iyimod needs a directory of .iyimod files, and #{dir} is a file" if File.exists?(dir)
+    "--use-iyimod needs a directory of .iyimod files, and there is no #{dir}"
   end
 
   private def setup_simple_compiler_options(opts : OptionParser, compiler_opts : CompilerOptions, left : Array(String)) : Nil
@@ -3014,6 +3409,10 @@ pub class CommandDriver
 
   private def target_specific_opts(opts : OptionParser, compiler_opts : CompilerOptions) : Nil
     opts.on("--mcpu CPU", "Target specific cpu type") do |cpu|
+      if cpu == "help"
+        @stderr.print CpuNames.listing(compiler_opts.target_triple || CommandDriver.default_target)
+        exit(0)
+      end
       compiler_opts.mcpu = cpu
     end
     opts.on("--mattr CPU", "Target specific features") do |features|
@@ -3044,14 +3443,11 @@ pub class CommandDriver
     opts.on("--exclude-warnings <path>", "Exclude warnings from path (default: lib)") do |f|
       compiler_opts.exclude_warnings << f
     end
-    # The hosted compiler's spawn notes (SPEC.md III.4.15) are not ported yet.
-    # The flags are advertised with the hosted wording and refuse loudly,
-    # rather than being accepted and ignored.
     opts.on("--explain-spawn", "Note where each spawn runs: in parallel in a unit of its own, or in its spawner's unit and why") do
-      abort "--explain-spawn is not in the self-hosted driver yet; spawn notes come from the hosted compiler", Exit::USAGE_ERROR
+      compiler_opts.explain_spawn = "program" unless compiler_opts.explain_spawn == "all"
     end
     opts.on("--explain-spawn-std", "As --explain-spawn, and std's and the prelude's spawns too") do
-      abort "--explain-spawn-std is not in the self-hosted driver yet; spawn notes come from the hosted compiler", Exit::USAGE_ERROR
+      compiler_opts.explain_spawn = "all"
     end
   end
 
@@ -3081,6 +3477,10 @@ pub class CommandDriver
 
   private def print_error(msg : String) : Nil
     return if msg.empty?
+    if @json_output
+      @stderr.puts(JsonReport.array([JsonReport.message(msg)]))
+      return
+    end
     @stderr.puts("Error: #{msg}")
   end
 

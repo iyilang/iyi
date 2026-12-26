@@ -107,24 +107,20 @@ class Hash(K, V)
 
   # The value the key had, or nil. The entry is marked gone where it
   # stands, so the order of what remains is the order it went in, and its
-  # index slot becomes a tombstone. `each` starts past the gone at the
-  # front: from entry 0, taking the oldest key and deleting it until none
-  # was left stepped over every one gone before, 197 ms for 40,000.
+  # key and value are let go of; its index slot becomes a tombstone. `each`
+  # starts past the gone at the front: from entry 0, taking the oldest key
+  # and deleting it until none was left stepped over every one gone before,
+  # 197 ms for 40,000.
   def delete(key : K) : V?
     return nil if @capacity == 0
     slot = slot_for(key)
     entry = @index[slot]
     return nil if entry < 0
     value = @values[entry]
-    if @gone.address == 0_u64
-      @gone = Pointer(Bool).malloc(@capacity.to_u64)
-      index = 0
-      while index < @capacity
-        @gone[index] = false
-        index = index + 1
-      end
-    end
+    @gone = Pointer(Bool).malloc(@capacity.to_u64) if @gone.address == 0_u64
     @gone[entry] = true
+    @keys.array_forget(entry)
+    @values.array_forget(entry)
     while @first < @used && @gone[@first]
       @first = @first + 1
     end
@@ -372,7 +368,11 @@ class Hash(K, V)
   # shares its elements.
   def dup : Hash(K, V)
     copy = Hash(K, V).new
-    each { |key, value| copy[key] = value }
+    if @gone.address == 0_u64
+      copy.adopt_table(self)
+    else
+      each { |key, value| copy[key] = value }
+    end
     copy.adopt_default(@default)
     copy
   end
@@ -523,6 +523,30 @@ class Hash(K, V)
       total = total &+ (pair ^ pair.unsafe_shr(29_u64))
     end
     total.hash
+  end
+
+  # :nodoc:
+  # Makes this empty table hold *other*'s entries, none of them gone, in the
+  # same places under the same index, so no key is hashed again. Each is
+  # stored by itself, as `grow` does, so the collector sees every store.
+  protected def adopt_table(other : Hash(K, V)) : Nil
+    return nil if other.@capacity == 0
+    @capacity = other.@capacity
+    @keys = Pointer(K).malloc(@capacity.to_u64)
+    @values = Pointer(V).malloc(@capacity.to_u64)
+    @index = Pointer(Int32).malloc((@capacity * 2).to_u64)
+    slot = 0
+    while slot < @capacity * 2
+      @index[slot] = other.@index[slot]
+      slot = slot + 1
+    end
+    while @used < other.@used
+      @keys[@used] = other.@keys[@used]
+      @values[@used] = other.@values[@used]
+      @used = @used + 1
+    end
+    @size = @used
+    nil
   end
 
   # :nodoc:

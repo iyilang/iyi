@@ -1,0 +1,171 @@
+# The directory of `.iyimod` files a build reads modules from, and whether each still is its module (hosted
+# SemanticVisitor#iyi_artifact_path, #iyi_artifact_stale and #check_artifact_matches; SPEC.md IV.3).
+
+module compiler/artifact/shelf
+
+import compiler/artifact/iyimod::{Artifact, IyiMod, Summary}
+import compiler/command/build_inputs::{BuildInputs}
+import compiler/foundation/working_dir::{HostNames, hosted_current_dir, relative_to}
+import compiler/mod/modfile::{ModErrors}
+import std/file::{File}
+
+# What an artifact has to have been written under for this build to read it.
+pub class ArtifactTerms
+  getter compiler_version : String
+  getter target : String
+  getter flags : Array(String)
+  # This build generates code, so an artifact has to hold what it is generated from.
+  getter links : Bool
+
+  def initialize(@compiler_version : String, @target : String, flags : Array(String), @links : Bool)
+    @flags = flags.uniq.sorted
+  end
+end
+
+pub class ArtifactShelf
+  getter dir : String
+  # Whether a module's source is read where it has one (hosted Program#iyi_prefers_source): a workspace's `mods`.
+  getter prefers_source : Bool
+  # Whether this build writes artifacts too, and compiles a module whose own is stale from its source.
+  getter rewrites : Bool
+  @stale : Hash(String, String?) = {} of String => String?
+
+  def initialize(@dir : String, @terms : ArtifactTerms, @prefers_source : Bool = false, @rewrites : Bool = false)
+  end
+
+  # Whether the bodies a module holds are read: a build that generates code compiles them.
+  def whole? : Bool
+    @terms.links
+  end
+
+  private def path_of(name : String) : String
+    File.join(@dir, "#{name}.iyimod")
+  end
+
+  # The artifact of the module *name*, nil when there is none to read, and a refusal in *refusals* when the one there is
+  # no longer the module. *source_of* finds a module's source, and *package_of* the package name a file of the program's
+  # own is read under.
+  def find(name : String, source_of : String -> String?, package_of : Proc(String, String, String), refusals : Array(String)) : String?
+    candidate = path_of(name)
+    BuildInputs.observe(candidate)
+    return nil unless File.file?(candidate)
+    reason = stale(name, source_of, package_of)
+    return candidate if reason.nil?
+    source = source_of.call(name)
+    return nil if @rewrites && source
+    remedy = "Rebuild it with --emit-iyimod, or pass --emit-iyimod to this build and let it rewrite what has moved."
+    if boundary?(candidate)
+      remedy = "Rebuild the boundary with `iyi bind`."
+    elsif source.nil?
+      remedy = "\"#{name}\" has no source here to compile in its place, so --emit-iyimod cannot rewrite it: put its source " \
+               "back, or rebuild the artifact where its source is, with the artifacts it imports beside it."
+    end
+    refusals << "#{HostNames.native(candidate)} cannot be read as \"#{name}\".\n\n#{reason}\n\nAn artifact is read only while it still describes " \
+                "its module, or a build\nwould compile against a surface nobody has and link code nobody wrote\n(SPEC.md IV.3). #{remedy}"
+    nil
+  end
+
+  private def boundary?(candidate : String) : Bool
+    found = [] of Summary
+    ModErrors.caught { found << IyiMod.read_summary(candidate) }
+    !found.empty? && found[0].crystal_library
+  end
+
+  # Why *name*'s artifact is no longer the module, or nil. A module's answer is part of the answer for all that import it.
+  private def stale(name : String, source_of : String -> String?, package_of : Proc(String, String, String)) : String?
+    return @stale[name] if @stale.has_key?(name)
+    # Provisionally, so that a cycle among the artifacts ends.
+    @stale[name] = "its imports form a cycle"
+    @stale[name] = judge(name, source_of, package_of)
+  end
+
+  private def judge(name : String, source_of : String -> String?, package_of : Proc(String, String, String)) : String?
+    candidate = path_of(name)
+    BuildInputs.observe(candidate)
+    return "there is no artifact for it" unless File.file?(candidate)
+    read = [] of Summary
+    if refusal = ModErrors.caught { read << IyiMod.read_summary(HostNames.native(candidate)) }
+      return refusal
+    end
+    summary = read[0]
+    return "#{HostNames.native(candidate)} declares module \"#{summary.module_name}\", not \"#{name}\"" unless summary.module_name == name
+    summary.inputs.each do |entry|
+      space = entry.index(' ')
+      next if space.nil? || space == 0
+      file = entry[space + 1, entry.bytesize - space - 1]
+      next unless File.file?(file)
+      BuildInputs.observe(file)
+      unless IyiMod.digest(File.read(file)) == entry[0, space]
+        return "#{relative_to(file, hosted_current_dir, {{ flag?(:win32) }})}, which `iyi bind` read to write it, has changed"
+      end
+    end
+    return nil if summary.hashes.source.empty?
+
+    changed : String? = nil
+    if summary.inputs.empty? && (source = source_of.call(name))
+      written = summary.source_path
+      here = File.expand_path(source)
+      return "\"#{name}\" is #{here} now, and this was written from #{File.expand_path(written)}" if !written.empty? && here != File.expand_path(written)
+      BuildInputs.observe(source)
+      changed = "#{HostNames.native(source)} has changed since it was written" unless IyiMod.digest(File.read(source)) == summary.hashes.source
+      expected = package_of.call(name, source)
+      unless summary.package_name == expected
+        was = summary.package_name.empty? ? "outside any package" : "under the package name `#{summary.package_name}`"
+        now = expected.empty? ? "outside any package" : "under `#{expected}`"
+        return changed || "it was written #{was}, and this build reads \"#{name}\" #{now}"
+      end
+    end
+
+    summary.imports.each do |edge|
+      if reason = stale(edge.module_name, source_of, package_of)
+        return changed || "\"#{edge.module_name}\", which it imports, has: #{reason}"
+      end
+      next if edge.interface.empty? && edge.implementation.empty?
+      far = IyiMod.read_summary(path_of(edge.module_name)).hashes
+      return changed || "the surface of \"#{edge.module_name}\", which it imports, has changed" unless far.interface == edge.interface
+      unless far.implementation == edge.implementation
+        return changed || "the bodies \"#{edge.module_name}\" ships for it to compile have changed"
+      end
+    end
+    changed
+  end
+
+  # The artifact at *path*, or why this build cannot read it (in *refusals*).
+  def read(path : String, refusals : Array(String)) : Artifact?
+    found = [] of Artifact
+    if refusal = ModErrors.caught { found << IyiMod.read(HostNames.native(path)) }
+      refusals << refusal
+      return nil
+    end
+    artifact = found[0]
+    if reason = mismatch(path, artifact)
+      refusals << reason
+      return nil
+    end
+    artifact
+  end
+
+  private def mismatch(path : String, artifact : Artifact) : String?
+    unless artifact.compiler_version == @terms.compiler_version
+      return "#{path} was written by iyi #{artifact.compiler_version}, this is #{@terms.compiler_version}. Artifacts are read by the release that wrote them: same version, same target, same flags. A .iyimod is rejected and rebuilt, never migrated (SPEC.md IV.5) — rebuild it with --emit-iyimod"
+    end
+    unless artifact.target_triple == @terms.target
+      return "#{path} was built for #{artifact.target_triple}, this build targets #{@terms.target} — rebuild it with --emit-iyimod"
+    end
+    unless artifact.flags == @terms.flags
+      return "#{path} was built with flags #{artifact.flags.join(", ")}, this build has #{@terms.flags.join(", ")}. Macros branch on flags, so an artifact built under one set cannot be adopted by a build under another — rebuild it with --emit-iyimod"
+    end
+    if artifact.has_initialiser && @terms.links
+      return "\"#{artifact.module_name}\" has code inside a type body that has to run,\nand a .iyimod carries a module's own top level and no more (SPEC.md\nIII.5, IV.1g).\n\nA program built against this artifact would link and run with that part\nnever having happened. Build it from source, or pass --no-codegen to\ntypecheck against the artifact."
+    end
+    if artifact.crystal_library
+      return "\"#{artifact.module_name}\" was built against Crystal's standard library and this program is built against iyi's prelude. The two define types of the same names with different layouts, so a program cannot hold one module of each — build this program with `--crystal` too"
+    end
+    return nil if !@terms.links || artifact.held_bodies
+    shown = relative_to(HostNames.native(path), hosted_current_dir, {{ flag?(:win32) }})
+    if artifact.declarations_only
+      return "#{shown} holds declarations only: the build that wrote it was given --no-codegen, so every method \"#{artifact.module_name}\" declares would be an undefined symbol at the link. Rebuild it without --no-codegen, or pass --no-codegen here to typecheck against it"
+    end
+    "#{shown} holds the machine code of the compiler that wrote it, which this one does not link. Rebuild it with --emit-iyimod, or pass --no-codegen here to typecheck against it"
+  end
+end

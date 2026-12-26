@@ -1,0 +1,16 @@
+# The variable `total` is typed again on the spot, for the proc that assigns it, and `wrong`, which calls none of it, calls
+# what nothing has: no typing from source takes that back, so the program is compiled once.
+def counted(n : Int32) : String
+  total = nil
+  add = -> { total = n; nil }
+  before = total.inspect
+  add.call
+  before + total.inspect
+end
+
+def wrong(n : Int32) : Int32
+  n.nope
+end
+
+puts counted(1)
+puts wrong(1)

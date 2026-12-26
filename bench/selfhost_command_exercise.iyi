@@ -280,6 +280,14 @@ module BenchSelfhostCommandExercise
     vectors << ["mod", "dump", "--json"]
     vectors << ["mod", "dump", "x.iyimod", "y"]
     vectors << ["mod", "dump", "--declarations", "--json", "missing.iyimod"]
+    vectors << ["mod", "dump", ""]
+    vectors << ["mod", "diff", "a.iyimod", "b.iyimod", "c.iyimod"]
+    vectors << ["mod", "diff", "a.iyimod", "b.iyimod", "--exit-code"]
+    vectors << ["mod", "diff", "--bogus", "a.iyimod", "b.iyimod"]
+    vectors << ["mod", "context", "--budget", "x", "a.iyi"]
+    vectors << ["mod", "context", "--json", "--budget", "5", "a.iyi"]
+    vectors << ["mod", "context", "a.iyi", "b.iyi"]
+    vectors << ["mod", "context", "bench"]
     vectors << ["check", "--affected", "bench/none.iyi", "--bogus"]
     vectors << ["run", "--sandbox"]
     vectors << ["run", "--sandbox", "missing_file_xyz.iyi"]
@@ -291,8 +299,8 @@ module BenchSelfhostCommandExercise
     vectors << ["migrate", "-h"]
     vectors << ["mod", "release", "1.0.0", "--help"]
 
-    # Mod: the subcommands the corpus did not reach (tidy, reach, release) and
-    # the flags of dump, diff and context.
+    # Mod: the subcommands the corpus did not reach (tidy, reach, graph,
+    # why, release) and the flags of dump, diff and context.
     vectors << ["mod", "download", "--help"]
     vectors << ["mod", "download", "-json"]
     vectors << ["mod", "download"]
@@ -303,6 +311,14 @@ module BenchSelfhostCommandExercise
     vectors << ["mod", "tidy", "--bogus"]
     vectors << ["mod", "reach", "--help"]
     vectors << ["mod", "reach", "--bogus"]
+    vectors << ["mod", "graph", "--help"]
+    vectors << ["mod", "graph", "--bogus"]
+    vectors << ["mod", "why", "--help"]
+    vectors << ["mod", "why", "--bogus"]
+    vectors << ["mod", "why"]
+    vectors << ["mod", "why", ""]
+    vectors << ["mod", "why", "a", "b"]
+    vectors << ["mod", "why", "not a path"]
     vectors << ["mod", "release", "--help"]
     vectors << ["mod", "release", "--bogus"]
     vectors << ["mod", "dump", "--bogus"]

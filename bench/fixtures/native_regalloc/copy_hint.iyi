@@ -1,38 +1,49 @@
 module copy_hint
 import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass}
-import compiler/native/regalloc_linear::{allocate_linear}
+import compiler/native/regalloc_linear::{allocate_linear, coalesce_rounds}
 
-# A chain of two copies leaves the second for the scan's copy preference after the first is coalesced.
+# A chain of copies twice as long as the rounds of coalescing can take apart (a round merges every other link) leaves
+# its last links for the allocator's copy preference. The value that is read the most takes the lowest register, and lives
+# as long as the chain's source, which so has another; after it the lowest is free again, so a copy without the preference
+# takes that register and not its source's.
 fn = MFunction.new("hint")
 b = MBlock.new(0, "entry")
 fn.blocks << b
 cold = fn.new_vreg(RegClass::Gpr)
 source = fn.new_vreg(RegClass::Gpr)
-dead = fn.new_vreg(RegClass::Gpr)
-mid = fn.new_vreg(RegClass::Gpr)
-copy = fn.new_vreg(RegClass::Gpr)
-result = fn.new_vreg(RegClass::Gpr)
 first = MInst.new(MOp::MovImm.value.to_i32)
 first.defs << Operand.new(OperandKind::Virtual, cold)
 b.insts << first
 second = MInst.new(MOp::MovImm.value.to_i32)
 second.defs << Operand.new(OperandKind::Virtual, source)
 b.insts << second
-use_cold = MInst.new(MOp::AddImm.value.to_i32)
-use_cold.defs << Operand.new(OperandKind::Virtual, dead)
-use_cold.uses << Operand.new(OperandKind::Virtual, cold)
-b.insts << use_cold
-first_move = MInst.new(MOp::Mov.value.to_i32)
-first_move.defs << Operand.new(OperandKind::Virtual, mid)
-first_move.uses << Operand.new(OperandKind::Virtual, source)
-b.insts << first_move
-move = MInst.new(MOp::Mov.value.to_i32)
-move.defs << Operand.new(OperandKind::Virtual, copy)
-move.uses << Operand.new(OperandKind::Virtual, mid)
-b.insts << move
+k = 0
+while k < 8
+  dead = fn.new_vreg(RegClass::Gpr)
+  use_both = MInst.new(MOp::Madd.value.to_i32)
+  use_both.defs << Operand.new(OperandKind::Virtual, dead)
+  use_both.uses << Operand.new(OperandKind::Virtual, cold)
+  use_both.uses << Operand.new(OperandKind::Virtual, cold)
+  use_both.uses << Operand.new(OperandKind::Virtual, source)
+  b.insts << use_both
+  k = k + 1
+end
+previous = source
+links = 2 << coalesce_rounds
+k = 0
+while k < links
+  link = fn.new_vreg(RegClass::Gpr)
+  move = MInst.new(MOp::Mov.value.to_i32)
+  move.defs << Operand.new(OperandKind::Virtual, link)
+  move.uses << Operand.new(OperandKind::Virtual, previous)
+  b.insts << move
+  previous = link
+  k = k + 1
+end
+result = fn.new_vreg(RegClass::Gpr)
 use_copy = MInst.new(MOp::AddImm.value.to_i32)
 use_copy.defs << Operand.new(OperandKind::Virtual, result)
-use_copy.uses << Operand.new(OperandKind::Virtual, copy)
+use_copy.uses << Operand.new(OperandKind::Virtual, previous)
 b.insts << use_copy
 allocate_linear(fn)
-puts "#{fn.vreg_home[mid]} #{fn.vreg_home[copy]} #{b.insts.size}"
+puts "#{b.insts.size}"

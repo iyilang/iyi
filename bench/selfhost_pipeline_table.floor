@@ -1,8 +1,4 @@
 # selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal> <defs the lowering probes>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/lib/selfhost_pipeline.sh.
-# hello lowered by 4 once, by #320 (mixed-width integer operands, SPEC.md "0.1.0" item 3): the prelude no longer reaches
-# an operator at two integer types (Int32#+(Int64), Int64#+(Int32), Int64#&(Int32), Int64#&(Int32) and UInt64#+(Int32)
-# went, Int64#&(Int64) came; bench/selfhost_inline_reach.floor says the same). Its lowered and probed counts stay 801.
-# parse fell 5701 -> 5700 by 0810075ca (String#each_byte left the program); t18 batch (silent, prv, pai, loader, perf) raised it 5700 -> 5712 reached and typed-clean, 4916 -> 4928 lowered and probed, compile_native 53050 -> 53921 reached, 48134 -> 48975 lowered; measured on darwin; the Hash#dup revert (62bd2485a) then took compile_native 53921 -> 53915 reached and 48975 -> 48967 lowered (its adopt_table instances leave the program), and the native phase's resets (51d323d69) added one def: 53916 and 48968, measured on darwin with and without that commit
-hello 980 980 801 801
-parse 5712 5712 4928 4928
-compile_native 53916 53916 48968 48968
+hello 996 996 812 812
+parse 8960 8960 7832 7832
+compile_native 80265 80265 72682 72682

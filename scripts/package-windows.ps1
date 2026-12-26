@@ -173,7 +173,11 @@ try {
     if ($missing.Count -gt 0) { Die "the zip does not carry: $($missing -join ', ')" }
     Say "layout: $($required.Count) required paths, all present"
 
-    $iyi = Join-Path $unpacked 'bin\iyi.exe'
+    # Which of the two names the compiler written in iyi has: `iyi-native` beside `iyi`, or `iyi` beside `iyi-hosted`.
+    $switched = Test-Path -LiteralPath (Join-Path $unpacked 'bin\iyi-hosted.exe')
+    $iyi = Join-Path $unpacked $(if ($switched) { 'bin\iyi-hosted.exe' } else { 'bin\iyi.exe' })
+    $native = Join-Path $unpacked $(if ($switched) { 'bin\iyi.exe' } else { 'bin\iyi-native.exe' })
+    if (-not (Test-Path -LiteralPath $native)) { Die "the zip does not carry $native" }
 
     # Windows' own directories and nothing else: no LLVM, no Visual Studio,
     # no Crystal, no toolchain a developer put there. Built out of
@@ -234,7 +238,10 @@ try {
                 Die "iyi-fetch.exe is missing, unoptimised, or has the wrong contract"
             }
             $fetchOutput = Join-Path $scratch 'fetch-output'
+            # Windows PowerShell 5.1 makes an error of what a program says on stderr when that is redirected.
+            $ErrorActionPreference = 'Continue'
             & $fetch --contract 1 --output $fetchOutput --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x 2>$null
+            $ErrorActionPreference = 'Stop'
             if ($LASTEXITCODE -ne 2 -or (Test-Path -LiteralPath $fetchOutput)) { Die 'iyi-fetch.exe did not refuse the unreachable server cleanly' }
 
             # What a person who downloads it does. The text is the sample's
@@ -283,6 +290,16 @@ try {
                 Die "the built program printed something else: $($ranBuilt -join ' | ')"
             }
             Say "iyi build: wrote $built and it prints the same six lines"
+
+            # The compiler written in iyi, beside it: the same version, the same program, and no DLL of its own.
+            if ((& $native --version) -join "`n" -ne ($version -join "`n")) { Die "$native does not say the version $iyi says" }
+            $printed = @(& $native run $hello)
+            if ($LASTEXITCODE -ne 0) { Die "``$native run hello.iyi`` out of the zip failed with $LASTEXITCODE" }
+            if (($printed -join "`n") -ne ($expectedHello -join "`n")) { Die "``$native run hello.iyi`` printed: $($printed -join ' | ')" }
+            # And what it does not do, the one beside it does: the same words for a tree that is not there.
+            $handed = (& cmd /c "`"$native`" migrate nodir 2>&1") -join "`n"
+            if ($handed -notmatch 'no such directory: nodir') { Die "``$native migrate nodir`` said: $handed" }
+            Say "$([IO.Path]::GetFileName($native)), written in iyi: hello.iyi built and ran, the same six lines, and migrate handed over"
         } finally {
             Pop-Location
         }
@@ -307,3 +324,6 @@ try {
         Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+
+# `migrate nodir` above fails, as it must; that is not the exit status of this script.
+exit 0

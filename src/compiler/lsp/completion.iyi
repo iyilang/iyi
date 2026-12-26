@@ -1,0 +1,605 @@
+# What can be written at a place of a buffer (hosted lsp/server.cr, "Completion" and "Signature help", and what they ask of
+# lsp/analysis.cr): the names of the scope, the methods of a receiver, what a module exports, and the parameters of a call.
+
+module compiler/lsp/completion
+
+import compiler/syntax/lexer::{Lexer}
+import std/unicode::{Unicode}
+import compiler/command/cursor::{ContextTool, Cursor}
+import compiler/foundation/location::{Location}
+import compiler/foundation/working_dir::{HostNames}
+import compiler/loader::{IyiPath}
+import compiler/lower/program::{TypedProgram}
+import compiler/lsp/graph::{GraphWalk, SourcePlace, TypeTree}
+import compiler/lsp/outline::{Export, Syntax}
+import compiler/lsp/programs::{BufferPrograms}
+import compiler/lsp/questions::{Pointed, Questions}
+import compiler/lsp/text::{WireText}
+import compiler/lsp/wire::{Asked, Wire}
+import compiler/lsp/workspace::{Workspace}
+import compiler/semantic/instance_vars::{ancestor_holders}
+import compiler/semantic/top_level::{Const, MetaclassType, ModuleType, NamedType, Type, UnionType}
+import compiler/syntax/ast::{ASTNode, Call, Def, Expressions, Visibility}
+import compiler/types/types::{GenericInstanceType, TypeQueries}
+
+# One thing to write.
+class Offer
+  getter label : String
+  getter detail : String
+  # The protocol's CompletionItemKind.
+  getter kind : Int32
+  # What it is sorted under: the scope's names before the keywords, those before the workspace's.
+  property tier : Char = '1'
+  property module_path : String? = nil
+  property edits : Array(String) = [] of String
+
+  def initialize(@label : String, @detail : String, @kind : Int32)
+  end
+
+  def write(snippets : Bool) : String
+    text = "{\"label\":#{Wire.quoted(@label)},\"kind\":#{@kind},\"detail\":#{Wire.quoted(@detail)},\"sortText\":#{Wire.quoted("#{@tier}#{@label}")}"
+    # A callable with parameters leaves the cursor in its parentheses.
+    text += ",\"insertText\":#{Wire.quoted("#{@label}($1)")},\"insertTextFormat\":2" if snippets && (@kind == 2 || @kind == 3) && @detail.includes?("(")
+    if from = @module_path
+      text += ",\"labelDetails\":{\"description\":#{Wire.quoted(from)}},\"documentation\":#{Wire.quoted("from #{from}")}"
+    end
+    text += ",\"additionalTextEdits\":#{Wire.list(@edits)}" unless @edits.empty?
+    text + "}"
+  end
+end
+
+pub class Completion
+  METHOD   =  2
+  FUNCTION =  3
+  VARIABLE =  6
+  KEYWORD  = 14
+  CONSTANT = 21
+
+  KEYWORDS = ["def", "end", "if", "elsif", "else", "unless", "while", "case", "when", "import", "pub", "module", "trait", "impl", "struct", "class", "enum", "return", "begin", "rescue", "ensure", "true", "false", "nil", "self", "group", "spawn", "defer", "select"]
+
+  # Whether the client writes snippets.
+  property snippets : Bool = false
+
+  def initialize(@workspace : Workspace, @programs : BufferPrograms)
+  end
+
+  private def text_of(chars : Array(Char), from : Int32, to : Int32) : String
+    String.build { |io| chars[from, to - from].each { |char| io << char } if to > from }
+  end
+
+  def offers(asked : Asked) : String
+    at = Pointed.new(asked, @workspace)
+    chars = at.line_text.chars
+    cursor = at.column - 1
+    start = cursor
+    while start > 0 && WireText.name_char?(chars[start - 1])
+      start -= 1
+    end
+    prefix = text_of(chars, start, cursor)
+    before = text_of(chars, 0, start)
+    bare = false
+    if module_path = Completion.selecting(before)
+      found = selection(at, module_path, before)
+    elsif before.ends_with?("::")
+      from = start - 2
+      while from > 0 && (WireText.name_char?(chars[from - 1]) || chars[from - 1] == ':')
+        from -= 1
+      end
+      named = text_of(chars, from, start - 2)
+      named = named[2, named.bytesize - 2] if named.starts_with?("::")
+      return "null" if named.empty?
+      found = offered(at, ->(typed : TypedProgram) { members(typed, at, named, from + 1) })
+    elsif before.ends_with?(".")
+      from = Completion.expression_start(chars, start - 1)
+      receiver = text_of(chars, from, start - 1)
+      return "null" if receiver.empty?
+      if receiver.chars.all? { |char| WireText.name_char?(char) || char == '@' }
+        found = offered(at, ->(typed : TypedProgram) { methods_of_name(typed, at, receiver, from + 1) })
+      else
+        # An expression is typed where it is written, in the buffer without the `.` and what follows it.
+        lines = at.lines.dup
+        lines[at.line - 1] = text_of(chars, 0, start - 1) + text_of(chars, cursor, chars.size)
+        found = methods_of_expression(at, lines.join("\n"), from + 1, start - 1)
+      end
+    else
+      bare = true
+      found = offered(at, ->(typed : TypedProgram) { names_in_scope(typed, at, start + 1) })
+    end
+    kept = [] of Offer
+    found.each do |offer|
+      if offer.label.starts_with?(prefix)
+        offer.tier = offer.kind == VARIABLE ? '0' : '1'
+        kept << offer
+      elsif Completion.fuzzy?(prefix, offer.label)
+        offer.tier = '4'
+        kept << offer
+      end
+    end
+    if bare
+      KEYWORDS.each do |keyword|
+        next unless keyword.starts_with?(prefix)
+        offer = Offer.new(keyword, "keyword", KEYWORD)
+        offer.tier = '2'
+        kept << offer
+      end
+      exported(at, prefix, kept) unless prefix.empty?
+    end
+    "{\"isIncomplete\":false,\"items\":#{Wire.list(kept.map { |offer| offer.write(@snippets) })}}"
+  end
+
+  # The characters of *query* in their order somewhere in *name*, in either case.
+  def self.fuzzy?(query : String, name : String) : Bool
+    return true if query.empty?
+    wanted = Unicode.downcase(query).chars
+    met = 0
+    Unicode.downcase(name).each_char { |char| met += 1 if met < wanted.size && char == wanted[met] }
+    met == wanted.size
+  end
+
+  # The module an `import path::{` before the cursor selects from.
+  def self.selecting(before : String) : String?
+    line = before.lstrip
+    line = line[4, line.bytesize - 4] if line.starts_with?("pub import ")
+    return nil unless line.starts_with?("import ")
+    brace = line.index("::{")
+    return nil if brace.nil? || line[brace, line.bytesize - brace].includes?("}")
+    path = line[7, brace - 7].strip
+    path.empty? ? nil : path
+  end
+
+  # Where the expression that ends before the `.` at *dot* starts: names, what joins them, and what is in brackets or quotes.
+  def self.expression_start(chars : Array(Char), dot : Int32) : Int32
+    index = dot
+    while index > 0
+      char = chars[index - 1]
+      # A `!` before a name negates it, and a `?` after a blank is the ternary's.
+      break if (char == '?' || char == '!') && !(index > 1 && WireText.name_char?(chars[index - 2]))
+      if WireText.name_char?(char) || char == '@' || char == '.' || char == ':' || char == '?' || char == '!'
+        index -= 1
+      elsif char == ')' || char == ']' || char == '}'
+        opener = char == ')' ? '(' : char == ']' ? '[' : '{'
+        depth = 0
+        index -= 1
+        while true
+          return dot if index < 0
+          depth += 1 if chars[index] == char
+          depth -= 1 if chars[index] == opener
+          break if depth == 0
+          index -= 1
+        end
+      elsif char == '"' || char == '\''
+        index -= 1
+        while true
+          index -= 1
+          return dot if index < 0
+          break if chars[index] == char && (index == 0 || chars[index - 1] != '\\')
+        end
+      else
+        break
+      end
+    end
+    index
+  end
+
+  # -- the scope -------------------------------------------------------------------------------------------------------
+
+  private def scope(typed : TypedProgram, path : String, line : Int32, column : Int32) : Hash(String, Type)
+    found = Hash(String, Type).new
+    ContextTool.new(typed, Cursor.new(path, line, column)).contexts.each do |context|
+      context.each { |name, type| found[name] = type unless found.has_key?(name) }
+    end
+    # A module's functions are its own: what they call without a receiver is on the module itself.
+    if (own = found["self"]?) && own.is_a?(ModuleType) && own.iyi_unit
+      found["self"] = own.metaclass
+    end
+    found
+  end
+
+  # The module the file's header opens: what its top-level code is in.
+  private def unit_of(typed : TypedProgram, path : String) : ModuleType?
+    unit : ModuleType? = nil
+    TypeTree.each(typed.prog) do |type|
+      next if unit || !type.is_a?(ModuleType) || !type.iyi_unit
+      place = type.iyi_unit_place
+      unit = type if place && SourcePlace.file(place) == path
+    end
+    unit
+  end
+
+  # What *made* finds in the last program of the buffer while the buffer's own is still to be made, or in that one when it
+  # finds nothing.
+  private def offered(at : Pointed, made : TypedProgram -> Array(Offer)) : Array(Offer)
+    if typed = @programs.ready(at.path, at.text)
+      found = made.call(typed)
+      return found unless found.empty?
+    end
+    typed = @programs.answering(at.path, at.text)
+    typed ? made.call(typed) : [] of Offer
+  end
+
+  private def names_in_scope(typed : TypedProgram, at : Pointed, column : Int32) : Array(Offer)
+    found = [] of Offer
+    names = scope(typed, at.path, at.line, column)
+    names.each do |name, type|
+      # The scope keeps a call under its text, which is no name.
+      found << Offer.new(name, ContextTool.pretty(type), VARIABLE) unless name.includes?(" ") || name.includes?("(")
+    end
+    if own = names["self"]? || own_functions(typed, at.path)
+      found.concat(methods(own, FUNCTION, true))
+    end
+    found
+  end
+
+  private def own_functions(typed : TypedProgram, path : String) : Type?
+    unit = unit_of(typed, path)
+    unit ? unit.metaclass : nil
+  end
+
+  private def methods_of_name(typed : TypedProgram, at : Pointed, receiver : String, column : Int32) : Array(Offer)
+    type = scope(typed, at.path, at.line, column)[receiver]?
+    type ? methods(type, METHOD, false) : [] of Offer
+  end
+
+  private def methods_of_expression(at : Pointed, text : String, from : Int32, to : Int32) : Array(Offer)
+    typed = @programs.answering(at.path, text)
+    return [] of Offer if typed.nil?
+    tool = ExpressionType.new(typed, Cursor.new(at.path, at.line, from), to)
+    tool.walk
+    type = tool.found
+    type ? methods(type, METHOD, false) : [] of Offer
+  end
+
+  # Each method of *type* and what it inherits, the nearest of a name; the private ones with *own*.
+  private def methods(type : Type, kind : Int32, own : Bool) : Array(Offer)
+    seen = Set(String).new
+    found = [] of Offer
+    each_holder(type) do |holder|
+      holder.defs.each do |name, overloads|
+        next if name == "initialize" || name.starts_with?("__") || seen.includes?(name)
+        first = overloads.first?
+        next if first.nil? || (first.visibility == Visibility::Private && !own)
+        seen.add(name)
+        found << Offer.new(name, Syntax.signature(first), kind)
+      end
+    end
+    found
+  end
+
+  # The holders of the defs *type* answers to, its own first; those of each member of a union.
+  private def each_holder(type : Type, & : ModuleType -> Nil) : Nil
+    members = type.is_a?(UnionType) ? type.union_types : [type] of Type
+    members.each do |member|
+      held = member.devirtualize
+      held = held.generic_type if held.is_a?(GenericInstanceType)
+      next unless held.is_a?(ModuleType)
+      yield held
+      ancestor_holders(held, [] of ModuleType).each { |holder| yield holder }
+    end
+  end
+
+  # The type *written* names where the cursor is.
+  private def named_type(typed : TypedProgram, at : Pointed, names : Hash(String, Type), written : String) : Type?
+    parts = written.split("::")
+    within : Type? = names["self"]?
+    within = within ? TypeQueries.instance_type(within) : unit_of(typed, at.path)
+    while within.is_a?(NamedType)
+      found : Type? = within
+      parts.each { |part| found = found.is_a?(NamedType) ? found.types[part]? : nil }
+      return found if found
+      within = within.namespace
+    end
+    found = typed.prog
+    parts.each { |part| found = found.is_a?(NamedType) ? found.types[part]? : nil }
+    return found if found
+    brought = typed.prog.file_imports[at.path]?
+    brought && parts.size == 1 ? brought[written]? : nil
+  end
+
+  # What can follow `Name::`: its types and constants. A function cannot.
+  private def members(typed : TypedProgram, at : Pointed, written : String, column : Int32) : Array(Offer)
+    found = [] of Offer
+    owner = named_type(typed, at, scope(typed, at.path, at.line, column), written)
+    return found unless owner.is_a?(NamedType)
+    owner.types.each do |name, member|
+      next if member.private? || member.is_a?(MetaclassType)
+      if member.is_a?(Const)
+        found << Offer.new(name, "#{written}::#{name}", CONSTANT)
+      else
+        found << Offer.new(name, "#{member.type_desc} #{written}::#{name}", Completion.kind(member))
+      end
+    end
+    found
+  end
+
+  # The CompletionItemKind of a type.
+  def self.kind(type : Type) : Int32
+    case Questions.kind(type)
+    when 11 then 8
+    when 10 then 13
+    when 23 then 22
+    when  2 then 9
+    else         7
+    end
+  end
+
+  # -- what modules export ---------------------------------------------------------------------------------------------
+
+  # What `import path::{` can select, less what the line selects already.
+  private def selection(at : Pointed, module_path : String, before : String) : Array(Offer)
+    listed = before[(before.index("::{") || 0) + 3, before.bytesize].split(',').map { |name| name.strip }
+    file = @programs.module_files(at.path, at.text)[module_path]?
+    text = file ? @workspace.text_at(file) : nil
+    if text.nil? && (entry = @workspace.entries.find { |known| IyiPath.module_header_of(known[1]) == module_path })
+      file = entry[0]
+      text = entry[1]
+    end
+    return [] of Offer if file.nil? || text.nil?
+    Export.of(text, file).reject { |item| listed.includes?(item.name) }.map { |item| Offer.new(item.name, item.detail, item.kind) }
+  end
+
+  # The functions the workspace's other modules export, each with the edit that imports it.
+  private def exported(at : Pointed, prefix : String, into : Array(Offer)) : Nil
+    own = IyiPath.module_header_of(at.text)
+    seen = Set(String).new
+    into.each { |offer| seen.add(offer.label) }
+    count = 0
+    @workspace.entries.each do |entry|
+      break if count >= 100
+      header = IyiPath.module_header_of(entry[1])
+      next if entry[0] == at.path || header.nil? || header == own
+      Export.of(entry[1], entry[0]).each do |item|
+        next if item.kind != Export::FUNCTION || seen.includes?(item.name)
+        near = item.name.starts_with?(prefix)
+        next unless near || Completion.fuzzy?(prefix, item.name)
+        offer = Offer.new(item.name, item.detail, FUNCTION)
+        offer.tier = near ? '3' : '5'
+        offer.module_path = header
+        offer.edits = Completion.import_edits(at.text, at.lines, header, item.name)
+        into << offer
+        seen.add(item.name)
+        count += 1
+      end
+    end
+  end
+
+  # The edit that brings *name* of *module_path* into a file: the module's own `import` with the name, or one after the
+  # last. None when it is there.
+  def self.import_edits(text : String, lines : Array(String), module_path : String, name : String) : Array(String)
+    header : Int32? = nil
+    last : Int32? = nil
+    line_at : Int32? = nil
+    names = [] of String
+    lines.each_with_index do |raw, index|
+      line = raw.strip
+      if header.nil? && line.starts_with?("module ")
+        header = index
+      elsif line.starts_with?("import ") || line.starts_with?("pub import ")
+        last = index
+        return [] of String if line == "import #{module_path}::*"
+        opening = "import #{module_path}::{"
+        if line.starts_with?(opening) && line.ends_with?("}")
+          names = line[opening.bytesize, line.bytesize - opening.bytesize - 1].split(',').map { |known| known.strip }
+          return [] of String if names.includes?(name)
+          line_at = index
+        elsif line == "import #{module_path}" && names.empty?
+          line_at = index
+        end
+      end
+    end
+    if at = line_at
+      raw = lines[at]
+      indent = raw[0, raw.bytesize - raw.lstrip.bytesize]
+      names << name
+      return [Wire.edit(Wire.range(at, 0, at, WireText.length(raw)), "#{indent}import #{module_path}::{#{names.join(", ")}}")]
+    end
+    after = (last || header || -1) + 1
+    ending = WireText.ending(text)
+    if after > 0 && after == lines.size && !text.ends_with?("\n")
+      # The line after the last import is not in the text.
+      length = WireText.length(lines[after - 1])
+      return [Wire.edit(Wire.range(after - 1, length, after - 1, length), "#{ending}import #{module_path}::{#{name}}")]
+    end
+    [Wire.edit(Wire.range(after, 0, after, 0), "import #{module_path}::{#{name}}#{ending}")]
+  end
+
+  # -- the parameters of a call ----------------------------------------------------------------------------------------
+
+  def signatures(asked : Asked) : String
+    at = Pointed.new(asked, @workspace)
+    call = OpenCall.before(at.lines, at.line - 1, at.column - 1)
+    return "null" if call.nil?
+    if typed = @programs.ready(at.path, at.text)
+      found = signatures_of(typed, at, call)
+      return found unless found == "null"
+    end
+    typed = @programs.answering(at.path, at.text)
+    typed ? signatures_of(typed, at, call) : "null"
+  end
+
+  private def signatures_of(typed : TypedProgram, at : Pointed, call : OpenCall) : String
+    names = scope(typed, at.path, at.line, at.column)
+    defs = [] of Def
+    if receiver = call.receiver
+      type = names[receiver]?
+      if type.nil? && WireText.capital?(receiver) && (named = named_type(typed, at, names, receiver))
+        type = named.is_a?(ModuleType) ? named.metaclass : nil
+      end
+      named_defs(type, call.name, defs, false) if type
+    else
+      if own = names["self"]?
+        named_defs(own, call.name, defs, true)
+      end
+      named_defs(typed.prog, call.name, defs, true)
+    end
+    if defs.empty?
+      # A name an import brought in is on no type of the scope; the calls that reached it know it.
+      calls = CallsNamed.new(typed, at.path, call.name, call.receiver)
+      calls.walk
+      defs = calls.found
+    end
+    seen = Set(String).new
+    written = [] of String
+    active = -1
+    defs.each do |definition|
+      place = definition.location
+      # A call with named arguments reaches a def the compiler wrote for it.
+      next if definition.name != call.name || place.nil? || !seen.add(SourcePlace.key(place))
+      active = written.size if active < 0 && definition.args.size > call.commas
+      parameters = definition.args.map { |arg| "{\"label\":#{Wire.quoted(arg.to_s)}}" }
+      written << "{\"label\":#{Wire.quoted(Syntax.signature(definition))},\"parameters\":#{Wire.list(parameters)}}"
+    end
+    return "null" if written.empty?
+    "{\"activeSignature\":#{active < 0 ? 0 : active},\"activeParameter\":#{call.commas},\"signatures\":#{Wire.list(written)}}"
+  end
+
+  private def named_defs(type : Type, name : String, into : Array(Def), own : Bool) : Nil
+    each_holder(type) do |holder|
+      if overloads = holder.defs[name]?
+        overloads.each { |definition| into << definition if own || definition.visibility != Visibility::Private }
+      end
+    end
+  end
+end
+
+# The call whose parentheses the cursor is in, by its text: a buffer in the middle of a call does not parse.
+class OpenCall
+  # How many lines above the cursor's are read.
+  LINES = 40
+
+  getter receiver : String?
+  getter name : String
+  getter commas : Int32
+
+  def initialize(@receiver : String?, @name : String, @commas : Int32)
+  end
+
+  def self.before(lines : Array(String), line : Int32, cursor : Int32) : OpenCall?
+    chars = [] of Char
+    index = line > LINES ? line - LINES : 0
+    while index < line
+      chars.concat((lines[index]? || "").chars)
+      chars << '\n'
+      index += 1
+    end
+    last = (lines[line]? || "").chars
+    chars.concat(last[0, cursor < last.size ? cursor : last.size])
+    # What is open, the innermost last: the bracket, where it is and the commas in it. `#` is an interpolation's, whose end
+    # goes back into its string.
+    brackets = [] of Char
+    places = [] of Int32
+    commas = [] of Int32
+    quote = '\0'
+    index = 0
+    while index < chars.size
+      char = chars[index]
+      if quote != '\0'
+        if char == '\\'
+          index += 1
+        elsif char == quote || (char == '\n' && quote == '\'')
+          quote = '\0'
+        elsif quote == '"' && char == '#' && index + 1 < chars.size && chars[index + 1] == '{'
+          brackets << '#'
+          places << index
+          commas << 0
+          quote = '\0'
+          index += 1
+        end
+      elsif char == '"' || char == '\''
+        quote = char
+      elsif char == '#'
+        while index + 1 < chars.size && chars[index + 1] != '\n'
+          index += 1
+        end
+      elsif char == '(' || char == '[' || char == '{'
+        brackets << char
+        places << index
+        commas << 0
+      elsif char == ')' || char == ']' || char == '}'
+        unless brackets.empty?
+          quote = '"' if brackets.pop == '#'
+          places.pop
+          commas.pop
+        end
+      elsif char == ',' && !commas.empty?
+        commas[commas.size - 1] += 1
+      end
+      index += 1
+    end
+    at = brackets.size - 1
+    while at >= 0 && brackets[at] != '('
+      at -= 1
+    end
+    at < 0 || places[at] == 0 ? nil : OpenCall.at(chars, places[at], commas[at])
+  end
+
+  # The call whose `(` is at *open*; nil when no method's name is before it.
+  def self.at(chars : Array(Char), open : Int32, commas : Int32) : OpenCall?
+    last = open - 1
+    from = chars[last] == '?' || chars[last] == '!' ? last - 1 : last
+    while from >= 0 && WireText.name_char?(chars[from])
+      from -= 1
+    end
+    name = String.build { |io| chars[from + 1, last - from].each { |char| io << char } }
+    # A capital before a `(` names a generic's instance.
+    return nil if name.empty? || WireText.capital?(name) || !Lexer.ident_start?(name[0])
+    receiver : String? = nil
+    if from >= 0 && chars[from] == '.'
+      start = from - 1
+      while start >= 0 && (WireText.name_char?(chars[start]) || chars[start] == '@')
+        start -= 1
+      end
+      receiver = String.build { |io| chars[start + 1, from - 1 - start].each { |char| io << char } } if from - 1 > start
+    end
+    OpenCall.new(receiver, name, commas)
+  end
+end
+
+# The type of the expression written from the cursor to the column *last* of its line.
+class ExpressionType < GraphWalk
+  getter found : Type? = nil
+
+  def initialize(typed : TypedProgram, @cursor : Cursor, @last : Int32)
+    super(typed)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if @found
+    first = node.location
+    last = node.end_location
+    if first && last && first.line_number == @cursor.line && first.column_number == @cursor.column && last.line_number == @cursor.line && last.column_number == @last && !first.macro_expansion && @cursor.in_file?(first.filename)
+      # Parentheses have the type of what they end with.
+      node = node.expressions.last? || node if node.is_a?(Expressions)
+      @found = @typed.visitor.type_of?(node)
+    end
+    @found.nil?
+  end
+end
+
+# The defs the calls of *name* in *file* reach, those on *receiver* as it is written.
+class CallsNamed < GraphWalk
+  getter found : Array(Def) = [] of Def
+
+  def initialize(typed : TypedProgram, file : String, @name : String, @receiver : String?)
+    super(typed)
+    @cursor = Cursor.new(file, 1, 1)
+  end
+
+  @cursor : Cursor
+
+  def visit(node : Call) : Bool
+    place = node.location
+    if node.name == @name && place && @cursor.in_file?(place.filename) && on_receiver?(node.obj)
+      @found.concat(targets(node))
+    end
+    true
+  end
+
+  private def on_receiver?(obj : ASTNode?) : Bool
+    receiver = @receiver
+    # The text of a receiver that is more than a name is not known.
+    return true if receiver.nil?
+    return false if obj.nil?
+    written = obj.to_s
+    written == receiver || written.ends_with?(".#{receiver}") || written.ends_with?("::#{receiver}")
+  end
+end

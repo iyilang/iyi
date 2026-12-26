@@ -1,0 +1,459 @@
+# `iyi mod tidy`, `reach`, `graph`, `why`, `download`, `verify`, `dump` and `diff`, ported from src/compiler/iyi/command (mod_tidy.cr,
+# mod_reach.cr, mod_graph.cr, mod_download.cr, mod.cr).
+
+module compiler/command/mod_commands
+
+import compiler/artifact/declarations::{Declarations}
+import compiler/artifact/iyimod::{Artifact, Error, IyiMod}
+import compiler/command/imports::{SourceImports}
+import compiler/command/surface::{ModuleSurface}
+import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
+import compiler/mod/cache::{ModCache}
+import compiler/mod/fetcher::{Fetcher}
+import compiler/mod/installer::{Installer}
+import compiler/mod/modfile::{mod_fail, ModErrors, ModFile}
+import compiler/mod/reach::{ModReach}
+import compiler/mod/resolver::{Edge, Resolved, Selection}
+import compiler/mod/sum::{Sum, SumChecker}
+import compiler/mod/zip::{ModZip, ZipWriter}
+import std/file::{File}
+import std/dir::{Dir}
+import std/json::{JSON}
+import std/semantic_version::{SemanticVersion}
+
+# One line of a manifest `mod tidy` adds: the module, its version, and a file that imports it.
+class TidyLine
+  getter path : String
+  getter version : SemanticVersion
+  getter file : String
+
+  def initialize(@path : String, @version : SemanticVersion, @file : String)
+  end
+end
+
+pub class ModCommands
+  def self.run(options : Hash(String, String)) : Int32
+    command = options["subcommand"]? || ""
+    case command
+    when "tidy"
+      check = options["check"]? == "true"
+      return guarded("mod tidy: ") { ModTidy.new(check).run }
+    when "reach"
+      return guarded("mod reach: ") { ModCommands.reach }
+    when "graph"
+      return guarded("mod graph: ") { ModCommands.graph }
+    when "why"
+      return guarded("mod why: ") { ModCommands.why(options["module"]? || "") }
+    when "download"
+      paths = (options["paths"]? || "").split('\n')
+      json = options["json"]? == "true"
+      return guarded("mod download: ") { ModCommands.download(paths, json) }
+    when "verify"
+      return guarded("mod verify: ") { ModCommands.verify }
+    when "dump"
+      return dump(options["file"], options["declarations"]? == "true", options["json"]? == "true")
+    when "diff"
+      return diff(options["old_file"], options["new_file"], options["exit_code"]? == "true")
+    end
+    STDERR.puts "Error: the self-hosted compiler does not run `mod #{command}` yet"
+    1
+  end
+
+  # Runs *work*, and names the verb in front of a refusal of the manifest, a fetch or a checksum.
+  def self.guarded(verb : String, &work : -> Int32) : Int32
+    status = 0
+    if refusal = ModErrors.caught { status = work.call }
+      STDERR.puts "Error: #{verb}#{refusal}"
+      return 1
+    end
+    status
+  end
+
+  def self.shown(path : String) : String
+    relative_to(path, hosted_current_dir, {{ flag?(:win32) }})
+  end
+
+  # The manifest of the working directory, or a refusal that says how to write one.
+  def self.manifest : String
+    here = hosted_current_dir
+    path = File.join(here, Installer::MANIFEST)
+    mod_fail("there is no iyi.mod in #{shown(here)}; `iyi init MODULE` writes one") unless File.file?(path)
+    path
+  end
+
+  # What every package this project builds touches outside the language, one line each.
+  def self.reach : Int32
+    path = manifest
+    root = ModFile.parse(File.read(path), path)
+    resolved = Installer.resolve(File.dirname(path), root)
+    if resolved.empty?
+      STDOUT.puts "#{root.path} requires nothing"
+      return 0
+    end
+    resolved.each { |row| STDOUT.puts "#{row[0].to_s}: #{ModReach.of(row[1]).to_s}" }
+    0
+  end
+
+  # The root manifest and the graph it resolves to; nothing is written (mod_graph.cr mod_resolution).
+  private def self.resolved : Tuple(ModFile, Resolved)
+    path = manifest
+    root = ModFile.parse(File.read(path), path)
+    {root, Installer.resolution(File.dirname(path), root)}
+  end
+
+  private def self.ordered(edges : Array(Edge)) : Array(Edge)
+    edges.sorted { |a, b| b.before?(a) ? 1 : 0 }
+  end
+
+  # Every requirement edge, one a line.
+  def self.graph : Int32
+    root, found = resolved
+    STDOUT.puts "#{root.path} requires nothing" if found.edges.empty?
+    ordered(found.edges).each { |edge| STDOUT.puts edge.to_s }
+    0
+  end
+
+  # The version of *target* the graph selects, and each requirement that asks for it with a shortest path from the root.
+  def self.why(target : String) : Int32
+    root, found = resolved
+    if target == root.path
+      STDOUT.puts "#{target} is this module's own path"
+      return 0
+    end
+    edges = ordered(found.edges)
+    incoming = edges.select { |edge| edge.requirement.path == target }
+    if incoming.empty?
+      STDOUT.puts "#{target} is not required by #{root.path}"
+      return 0
+    end
+    if selection = Installer.selection_of(found.selections, target)
+      versions = [] of SemanticVersion
+      incoming.each { |edge| versions << edge.requirement.version unless versions.any? { |known| known == edge.requirement.version } }
+      asked = versions.sorted { |a, b| a <=> b }.map { |version| "v#{version}" }.join(", ")
+      STDOUT.puts "#{selection} is selected: the highest minimum (#{asked})"
+    end
+    STDOUT.puts ""
+    STDOUT.puts "required through:"
+    # The manifest that first asked for each one, breadth first from the root.
+    parents = Hash(String, String).new
+    reached = [root.path]
+    head = 0
+    while head < reached.size
+      edges.each do |edge|
+        next if edge.from != reached[head] || edge.to == root.path || parents.has_key?(edge.to) # why-first-parent
+        parents[edge.to] = edge.from
+        reached << edge.to
+      end
+      head += 1
+    end
+    incoming.each do |edge|
+      chain = [edge.to, edge.from]
+      while parent = parents[chain[chain.size - 1]]?
+        chain << parent
+      end
+      STDOUT.puts "  #{chain.reversed.join(" -> ")}"
+    end
+    0
+  end
+
+  # Each `path@vVERSION` into the cache as a proxy serves it, and where each part is.
+  def self.download(wanted : Array(String), json : Bool) : Int32
+    here = hosted_current_dir
+    checks = Sum.checker(here)
+    lines = [] of String
+    wanted.each do |spec|
+      at = spec.rindex('@')
+      spelled = at ? spec[at + 1, spec.bytesize - at - 1] : ""
+      mod_fail("expected path@vVERSION, got #{spec}") unless at && spelled.starts_with?('v')
+      path = spec[0, at]
+      requirement = ModFile.parse("module #{path}\nrequire #{path} #{spelled}\n", "argument").requirements[0]
+      selection = Selection.new(path, requirement.version)
+      version = "v#{requirement.version}"
+      text = Fetcher.manifest(path, requirement.version) { |fetched| checks.manifest(selection, fetched) }
+      dir = Installer.checkout(checks, selection)
+      info = ModCache.download_path(path, requirement.version.to_s, "info")
+      mod = ModCache.download_path(path, requirement.version.to_s, "mod")
+      zip = ModCache.download_path(path, requirement.version.to_s, "zip")
+      Fetcher.store_download(info, Fetcher.info(path, requirement.version))
+      Fetcher.store_download(mod, text)
+      Dir.mkdir_p(File.dirname(zip))
+      temp = ModErrors.unsettled(Fetcher.tempname("module-", File.dirname(zip)) + ".zip")
+      ZipWriter.write(dir, path, version, temp)
+      File.rename(temp, zip)
+      ModErrors.settled(temp)
+      if json
+        lines << "{\"Path\":#{JSON.to_json(path)},\"Version\":#{JSON.to_json(version)},\"Info\":#{JSON.to_json(info)}," \
+                 "\"Mod\":#{JSON.to_json(mod)},\"Zip\":#{JSON.to_json(zip)},\"Dir\":#{JSON.to_json(dir)}," \
+                 "\"Sum\":#{JSON.to_json(Sum.tree_hash(dir))},\"ModSum\":#{JSON.to_json(Sum.manifest_hash(text))}}"
+      else
+        lines << "#{path}@#{version}"
+      end
+    end
+    # Outside a module there is no iyi.sum to write; the hashes were still checked.
+    checks.write if File.file?(File.join(here, Installer::MANIFEST))
+    lines.each { |line| STDOUT.puts line }
+    0
+  end
+
+  # Every checkout and download in the cache that iyi.sum names, hashed again.
+  def self.verify : Int32
+    here = hosted_current_dir
+    sum_path = File.join(here, Sum::FILE)
+    mod_fail("no iyi.sum in this directory") unless File.file?(sum_path)
+    Sum.checker(here)
+    File.read(sum_path).each_line do |line|
+      fields = line.split
+      next unless fields.size == 3
+      path = fields[0]
+      spelled = fields[1]
+      expected = fields[2]
+      ModFile.parse("module #{path}\n", sum_path)
+      manifest = spelled.ends_with?("/iyi.mod")
+      spelled = spelled[0, spelled.bytesize - 8] if manifest
+      next unless spelled.starts_with?('v') && expected.starts_with?(Sum::PREFIX)
+      text = spelled[1, spelled.bytesize - 1]
+      version = SemanticVersion.parse?(text)
+      mod_fail("Not a semantic version: #{text.inspect}") if version.nil?
+      key = "#{path} #{fields[1]}"
+      checkout = Fetcher.cache_target(path, version)
+      if File.file?(File.join(checkout, Installer::MANIFEST))
+        actual = manifest ? Sum.manifest_hash(File.read(File.join(checkout, Installer::MANIFEST))) : Sum.tree_hash(checkout)
+        Sum.changed(key, sum_path, expected, actual) unless actual == expected
+      end
+      cached = ModCache.download_path(path, version.to_s, manifest ? "mod" : "zip")
+      next unless File.file?(cached)
+      if manifest
+        actual = Sum.manifest_hash(File.read(cached))
+      else
+        scratch = Fetcher.staging("iyi-verify", Dir.tempdir)
+        ModZip.extract(cached, path, spelled, scratch)
+        actual = Sum.tree_hash(scratch)
+        ModErrors.discard(scratch)
+      end
+      Sum.changed(key, sum_path, expected, actual) unless actual == expected
+    end
+    STDOUT.puts "all cached modules verified"
+    0
+  end
+
+  # A `.iyimod` as text: as it is stored, as the declarations `import` reads, or its surface as data.
+  def self.dump(filename : String, declarations : Bool, json : Bool) : Int32
+    artifact = read(filename, !(declarations || json))
+    return 1 if artifact.nil?
+    if declarations
+      STDOUT.print Declarations.text(artifact)
+    elsif json
+      STDOUT.puts IyiMod.to_json(artifact)
+    else
+      STDOUT.print IyiMod.dump_to_s(artifact)
+    end
+    0
+  end
+
+  # The artifact in *path*, or nil after saying why there is none.
+  def self.read(path : String, object_code : Bool = false) : Artifact?
+    unless File.file?(path)
+      STDERR.puts File.directory?(path) ? "Error: #{path} is a directory, not a .iyimod" : "Error: no such file: #{path}"
+      return nil
+    end
+    found = [] of Artifact
+    if refusal = ModErrors.caught { found << IyiMod.read(path, object_code) }
+      STDERR.puts "Error: #{refusal}"
+      return nil
+    end
+    found[0]
+  end
+
+  private def self.moved(before : String, after : String) : String
+    before == after ? "unchanged" : "changed  "
+  end
+
+  # Whether a change reaches the module's consumers: the three hashes, the modules it was compiled against, and the
+  # lines of its surface that are gone or new.
+  def self.diff(old_path : String, new_path : String, exit_code : Bool) : Int32
+    old_artifact = read(old_path)
+    return 1 if old_artifact.nil?
+    new_artifact = read(new_path)
+    return 1 if new_artifact.nil?
+    unless old_artifact.module_name == new_artifact.module_name
+      STDERR.puts "Error: these are different modules: #{old_artifact.module_name} and #{new_artifact.module_name}"
+      return 1
+    end
+    was = old_artifact.hashes
+    now = new_artifact.hashes
+    STDOUT.puts "module          #{new_artifact.module_name}"
+    STDOUT.puts "interface       #{moved(was.interface, now.interface)}  what a consumer type-checks against"
+    STDOUT.puts "implementation  #{moved(was.implementation, now.implementation)}  the bodies a consumer compiles: macros, generics, the initialiser"
+    STDOUT.puts "source          #{moved(was.source, now.source)}  the file"
+    dependencies = moved_dependencies(old_artifact, new_artifact)
+    STDOUT.puts "dependencies    #{dependencies.empty? ? "unchanged" : "changed  "}  what this module was compiled against"
+    STDOUT.puts ""
+    if was.interface != now.interface
+      before = ModuleSurface.lines(old_artifact)
+      after = ModuleSurface.lines(new_artifact)
+      before.each { |line| STDOUT.puts "  gone   #{line}" unless after.includes?(line) }
+      after.each { |line| STDOUT.puts "  new    #{line}" unless before.includes?(line) }
+      STDOUT.puts ""
+      STDOUT.puts "Consumers have to be rebuilt: what they compile against moved."
+    elsif was.implementation != now.implementation
+      STDOUT.puts "Consumers have to be rebuilt: what they compile against is the same, and a body they compile moved."
+    elsif !dependencies.empty?
+      dependencies.each { |line| STDOUT.puts "  moved  #{line}" }
+      STDOUT.puts ""
+      STDOUT.puts "This module has to be rebuilt: its own surface is the same, and what it was compiled against moved."
+    else
+      STDOUT.puts "Consumers do not have to be rebuilt: what they compile against is the same."
+      return 0
+    end
+    exit_code ? 1 : 0
+  end
+
+  private def self.moved_dependencies(before : Artifact, after : Artifact) : Array(String)
+    names = (before.imports.map { |edge| edge.module_name } + after.imports.map { |edge| edge.module_name }).uniq.sorted
+    lines = [] of String
+    names.each do |name|
+      was = before.imports.find { |edge| edge.module_name == name }
+      now = after.imports.find { |edge| edge.module_name == name }
+      if was.nil?
+        lines << "#{name} — new"
+      elsif now.nil?
+        lines << "#{name} — gone"
+      elsif was.interface != now.interface
+        lines << "#{name} — interface"
+      elsif was.implementation != now.implementation
+        lines << "#{name} — implementation"
+      end
+    end
+    lines
+  end
+end
+
+# `iyi mod tidy`: iyi.mod and iyi.sum made to say what the project's source asks for, and nothing else.
+pub class ModTidy
+  @added : Array(TidyLine) = [] of TidyLine
+  @removed : Array(String) = [] of String
+  @kept : Array(String) = [] of String
+
+  def initialize(@check : Bool)
+  end
+
+  def run : Int32
+    path = ModCommands.manifest
+    dir = File.dirname(path)
+    original = File.read(path)
+    root = ModFile.parse(original, path)
+    importers = importers(dir, Installer.short_name_rows(root))
+    text = add_missing(original, path, dir, root, importers)
+    text = drop_unused(text, path, dir, importers)
+
+    final = ModFile.parse(text, path)
+    checks = Sum.checker(dir)
+    fetched = Installer.selections(dir, final, checks).reject { |selection| !final.replacement(selection.path).nil? }
+    stale = Sum.stale(dir, fetched, checks.manifests)
+    report(stale.size, checks)
+    if @added.empty? && @removed.empty? && stale.empty? && !checks.pending?
+      STDOUT.puts "iyi.mod and iyi.sum say what the source imports"
+      return 0
+    end
+    return 1 if @check
+    File.write(path, text) unless text == original
+    # Record the final graph, including every manifest it read, then prune.
+    Installer.resolve(dir, final)
+    Sum.prune(dir, fetched, checks.manifests)
+    0
+  end
+
+  # Every package the source imports, and the first file that does.
+  private def importers(dir : String, short_names : Array(Tuple(String, String))) : Hash(String, String)
+    found = Hash(String, String).new
+    SourceImports.sources(dir).each do |file|
+      imports = SourceImports.of(file)
+      if imports.nil?
+        mod_fail("#{ModCommands.shown(file)} does not parse, so what it imports is not known; " \
+                 "a tidy that guessed would remove a requirement it uses")
+      end
+      imports.each do |written|
+        named = Installer.expand(written, short_names)
+        found[named] = file if named.includes?(".") && !found.has_key?(named)
+      end
+    end
+    found
+  end
+
+  # A `require` for each import none covers: at the version the graph already selects, else the latest release.
+  private def add_missing(text : String, path : String, dir : String, root : ModFile, importers : Hash(String, String)) : String
+    selections = Installer.selections(dir, root)
+    selected = selections.map { |selection| selection.path }
+    required = root.requirements.map { |requirement| requirement.path }
+    importers.keys.sorted.each do |imported|
+      next if cover(imported, required)
+      if through = cover(imported, selected)
+        line = TidyLine.new(through, Installer.selection_of(selections, through).as(Selection).version, importers[imported])
+      else
+        line = find(imported, importers[imported])
+      end
+      @added << line
+      required << line.path
+      text = ModFile.with_requirement(text, line.path, line.version)
+    end
+    text
+  end
+
+  # Without each `require` nothing imports, unless dropping it would change what builds.
+  private def drop_unused(text : String, path : String, dir : String, importers : Hash(String, String)) : String
+    current = ModFile.parse(text, path)
+    prefix = @check ? "would remove" : "removed"
+    current.requirements.sorted_by { |requirement| requirement.path }.each do |requirement|
+      next if importers.keys.any? { |imported| !cover(imported, [requirement.path]).nil? }
+      before = Installer.selection_of(Installer.selections(dir, current), requirement.path)
+      trial_text = ModFile.without_requirement(text, requirement.path)
+      trial = ModFile.parse(trial_text, path)
+      after = Installer.selection_of(Installer.selections(dir, trial), requirement.path)
+      if before && after && (before.version <=> after.version) != 0
+        @kept << "kept #{requirement.path} v#{before.version}: nothing imports it, but without the line another module's requirement would build v#{after.version}"
+        next
+      end
+      @removed << "#{prefix} #{requirement.path} v#{requirement.version}: nothing imports it"
+      text = trial_text
+      current = trial
+    end
+    text
+  end
+
+  private def report(stale : Int32, checks : SumChecker) : Nil
+    @added.each { |line| STDOUT.puts "#{@check ? "would add" : "added"} #{line.path} v#{line.version}: #{ModCommands.shown(line.file)} imports it" }
+    @removed.each { |line| STDOUT.puts line }
+    @kept.each { |line| STDOUT.puts line }
+    STDOUT.puts "#{@check ? "would drop" : "dropped"} #{stale} iyi.sum #{stale == 1 ? "entry" : "entries"} for a version nothing builds" if stale > 0
+    STDOUT.puts "#{@check ? "would record" : "recorded"} missing iyi.sum manifest entries" if checks.pending?
+  end
+
+  # The longest of *paths* that is *imported* or a directory above it.
+  private def cover(imported : String, paths : Array(String)) : String?
+    best : String? = nil
+    paths.each do |path|
+      next unless imported == path || imported.starts_with?(path + "/")
+      best = path if best.nil? || path.size > best.size
+    end
+    best
+  end
+
+  # The module an import no requirement covers belongs to: the longest of its prefixes whose repository has a version,
+  # down to two segments, since a host alone is never a module.
+  private def find(imported : String, file : String) : TidyLine
+    segments = imported.split('/')
+    tried = [] of String
+    count = segments.size
+    while count >= 2
+      candidate = segments[0, count].join("/")
+      tried << candidate
+      found = [] of SemanticVersion
+      ModErrors.caught { found << Fetcher.latest(candidate) }
+      if version = found[0]?
+        return TidyLine.new(candidate, version, file)
+      end
+      count -= 1
+    end
+    mod_fail("no module provides #{imported}: none of #{tried.join(", ")} is a repository")
+  end
+end

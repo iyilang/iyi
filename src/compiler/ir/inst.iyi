@@ -3,6 +3,7 @@ module compiler/ir/inst
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, SymbolTable}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{cut}
 
 pub enum Op
   # constants and module-level references (constants are never placed in a block)
@@ -193,7 +194,9 @@ pub struct Attribute
   end
 end
 
-pub struct DebugLoc
+# A class, not a struct: an instruction holds an 8-byte reference, where a nilable struct took 24 bytes in each, and the
+# instructions of one source place share the object. Nothing changes one once it is made.
+pub class DebugLoc
   getter file : Int32 # index into Module#files
   getter line : Int32
   getter column : Int32
@@ -202,7 +205,9 @@ pub struct DebugLoc
   end
 end
 
-pub struct GepAux
+# What some instructions carry beside their operands: a class for each kind, not a struct, since a union of structs takes the
+# room of the largest (48 bytes) in every instruction. Nothing changes one once it is made, so instructions share them.
+pub class GepAux
   getter source_type : IrType # Gep: the indexed type. Alloca: the allocated type.
   getter inbounds : Bool
 
@@ -210,7 +215,7 @@ pub struct GepAux
   end
 end
 
-pub struct MemAux # Load, Store, CmpXchg, AtomicRmw, Fence
+pub class MemAux # Load, Store, CmpXchg, AtomicRmw, Fence
   getter align : Int32
   getter volatile : Bool
   getter ordering : Ordering
@@ -221,9 +226,29 @@ pub struct MemAux # Load, Store, CmpXchg, AtomicRmw, Fence
 
   def initialize(@align : Int32 = 0, @volatile : Bool = false, @ordering : Ordering = Ordering::NotAtomic, @failure_ordering : Ordering = Ordering::NotAtomic, @single_thread : Bool = false, @rmw_op : String = "", @weak : Bool = false)
   end
+
+  @@plain : Array(MemAux) = [] of MemAux
+
+  # The plain access of an alignment, 0 for the type's own: one object for all the loads and stores that are nothing else.
+  def self.plain(align : Int32 = 0) : MemAux
+    return MemAux.new(align) if align < 0 || align > 16
+    while @@plain.size <= 16
+      @@plain << MemAux.new(@@plain.size)
+    end
+    @@plain[align]
+  end
+
+  def plain? : Bool
+    !@volatile && @ordering == Ordering::NotAtomic && @failure_ordering == Ordering::NotAtomic && !@single_thread && @rmw_op.empty? && !@weak
+  end
+
+  def with_align(bytes : Int32) : MemAux
+    return MemAux.plain(bytes) if plain?
+    MemAux.new(bytes, @volatile, @ordering, @failure_ordering, @single_thread, @rmw_op, @weak)
+  end
 end
 
-pub struct CallAux
+pub class CallAux
   getter fn_type : IrType
   getter cc : CallConv
   getter tail : Bool
@@ -235,7 +260,7 @@ pub struct CallAux
   end
 end
 
-pub struct AsmAux # the callee of a Call that is inline asm
+pub class AsmAux # the callee of a Call that is inline asm
   getter template : String
   getter constraints : String
   getter side_effects : Bool
@@ -247,7 +272,7 @@ pub struct AsmAux # the callee of a Call that is inline asm
   end
 end
 
-pub struct IntrinsicAux
+pub class IntrinsicAux
   getter id : IntrinsicId # closed enum in compiler/ir/intrinsics.iyi
   getter overload : Array(IrType)
   getter param_attrs : Array(Array(Attribute)) # operand k's attributes, written as an ordinary call's are
@@ -257,6 +282,19 @@ pub struct IntrinsicAux
 end
 
 pub alias InstAux = GepAux | MemAux | CallAux | AsmAux | IntrinsicAux | Nil
+
+# What an instruction carries only when it is a switch, a wide integer constant or a loop's back-edge.
+pub class InstSide
+  property cases : Array(Int64)?
+  property aux_words : Array(Int64)?
+  property loop_mark : Int32
+
+  def initialize
+    @cases = nil
+    @aux_words = nil
+    @loop_mark = 0
+  end
+end
 
 # An instruction, or a constant. Constants are Insts too, but never sit in a block.
 #
@@ -279,26 +317,48 @@ pub alias InstAux = GepAux | MemAux | CallAux | AsmAux | IntrinsicAux | Nil
 #   LandingPad:        aux_int bit 0 marks a cleanup; args are the typed clauses.
 #   Intrinsic:         aux is IntrinsicAux; args are the call's arguments.
 pub class Inst < Value
+  # Declared first, so that it shares a word with Value's `number`.
   getter op : Op
   @args : Array(Value)?
   getter aux_int : Int64
   getter aux : InstAux
   @targets : Array(Block)?
-  @cases : Array(Int64)?
+  # The cases of a switch, the words of a wide integer constant and the loop ID of a back-edge: held off the
+  # instruction, since few instructions are any of them.
+  @side : InstSide?
   property loc : DebugLoc?
+
+  # An instruction with no operand, successor or case keeps none of the empty lists its maker passed.
+  def initialize(@op : Op, type : IrType, args : Array(Value)?, @aux_int : Int64, @aux : InstAux, targets : Array(Block)?, cases : Array(Int64)?, name : String = "")
+    super(type, name)
+    @args = args && args.empty? ? nil : args
+    @targets = targets && targets.empty? ? nil : targets
+    @loc = nil
+    @side = nil
+    side.cases = cases if cases && !cases.empty?
+  end
+
+  def side : InstSide
+    if made = @side
+      return made
+    end
+    made = InstSide.new
+    @side = made
+    made
+  end
+
   # A Br or CondBr that is a loop's back-edge checking for preemption carries its loop's ID here (hosted
   # `iyi_back_edge`: `!llvm.loop !ID`, `ID = distinct !{!ID, !{!"iyi.preempt"}}`, codegen.cr:3172-3201): one ID per
   # `while`, the same on its every back-edge. 0 is no mark. The printer numbers the IDs by first appearance.
-  property loop_mark : Int32
-  # The 64-bit words of an integer constant wider than 64 bits, least significant first and sign-extended to whole
-  # words; aux_int is word 0. Empty for every other constant.
-  @aux_words : Array(Int64)?
+  def loop_mark : Int32
+    if holder = @side
+      return holder.loop_mark
+    end
+    0
+  end
 
-  def initialize(@op : Op, type : IrType, @args : Array(Value)?, @aux_int : Int64, @aux : InstAux, @targets : Array(Block)?, @cases : Array(Int64)?, name : String = "")
-    super(type, name)
-    @loc = nil
-    @loop_mark = 0
-    @aux_words = nil
+  def loop_mark=(id : Int32) : Nil
+    side.loop_mark = id if id != 0 || !@side.nil?
   end
 
   # Each lazily created array belongs to this instruction, including when a caller mutates it.
@@ -320,36 +380,87 @@ pub class Inst < Value
     blocks
   end
 
+  # How many operands and how many successors there are, and each of them, without making the list of an instruction that
+  # has none.
+  def arg_count : Int32
+    words = @args
+    words ? words.size : 0
+  end
+
+  def each_arg(& : Value -> Nil) : Nil
+    if words = @args
+      words.each { |word| yield word }
+    end
+  end
+
+  def target_count : Int32
+    blocks = @targets
+    blocks ? blocks.size : 0
+  end
+
+  def each_target(& : Block -> Nil) : Nil
+    if blocks = @targets
+      blocks.each { |block| yield block }
+    end
+  end
+
+  # The operand list, the successors and the cases as the instruction holds them, nil where it has none: reading one
+  # through `args`, `targets` or `cases` would make an empty list and keep it, for every instruction a pass looked at.
+  def stored_args : Array(Value)?
+    @args
+  end
+
+  def stored_targets : Array(Block)?
+    @targets
+  end
+
+  def stored_cases : Array(Int64)?
+    if holder = @side
+      holder.cases
+    end
+  end
+
   def cases : Array(Int64)
-    if values = @cases
+    holder = side
+    if values = holder.cases
       return values
     end
     values = [] of Int64
-    @cases = values
+    holder.cases = values
     values
   end
 
+  # The 64-bit words of an integer constant wider than 64 bits, least significant first and sign-extended to whole
+  # words; aux_int is word 0. Empty for every other constant.
   def aux_words : Array(Int64)
-    if words = @aux_words
+    holder = side
+    if words = holder.aux_words
       return words
     end
     words = [] of Int64
-    @aux_words = words
+    holder.aux_words = words
     words
+  end
+
+  # The words, or nil for an instruction that has none (reading them makes no side object).
+  private def stored_aux_words : Array(Int64)?
+    if holder = @side
+      holder.aux_words
+    end
   end
 
   # Word 1 of a wide ConstInt: the high 64 bits of an i128. Zero for every other constant.
   def aux_hi : Int64
-    words = @aux_words
+    words = stored_aux_words
     words && words.size > 1 ? words[1] : 0_i64
   end
 
   # Sets word 1 of a wide ConstInt. On a constant with no words yet, the words become [aux_int, hi].
   def aux_hi=(hi : Int64) : Nil
-    words = @aux_words
+    words = stored_aux_words
     if words.nil? || words.size < 2
       words = [@aux_int, hi] of Int64
-      @aux_words = words
+      side.aux_words = words
     end
     words[1] = hi
   end
@@ -357,14 +468,14 @@ pub class Inst < Value
   # Sets every word of a wide ConstInt. Word 0 becomes aux_int.
   def wide_words=(words : Array(Int64)) : Nil
     @aux_int = words[0]
-    @aux_words = words
+    side.aux_words = words
   end
 
   # The `bits`-bit words of this ConstInt, least significant first: the words it was given, or else aux_int and aux_hi
   # sign-extended to whole words.
   def int_words(bits : Int32) : Array(Int64)
     count = (bits + 63) // 64
-    stored_words = @aux_words
+    stored_words = stored_aux_words
     return stored_words if stored_words && stored_words.size == count
     return aux_words if count == 0 && stored_words.nil?
     words = [@aux_int, aux_hi] of Int64
@@ -382,9 +493,7 @@ pub class Inst < Value
 
   # Link only stored targets, without allocating an empty list for terminators with none.
   def add_target_predecessors(block : Block) : Nil
-    if stored = @targets
-      stored.each { |target| target.add_pred(block) }
-    end
+    each_target { |target| target.add_pred(block) }
   end
 
   # An invoke whose unwind edge is dropped is the call it makes: the same callee, operands, convention and
@@ -398,6 +507,9 @@ pub class Inst < Value
   # A phi keeps only the incoming pairs whose block is one of `preds`.
   def keep_incoming(preds : Array(Block)) : Nil
     raise "#{@op} is not a phi" unless @op == Op::Phi
+    dropped = false
+    each_target { |from| dropped = true unless preds.any? { |p| p == from } }
+    return unless dropped
     values = [] of Value
     blocks = [] of Block
     current_targets = targets
@@ -439,15 +551,14 @@ pub class Inst < Value
       return
     end
     raise "#{@op} has no alignment" unless @aux.is_a?(MemAux)
-    m = @aux.as(MemAux)
-    @aux = MemAux.new(bytes, m.volatile, m.ordering, m.failure_ordering, m.single_thread, m.rmw_op, m.weak)
+    @aux = @aux.as(MemAux).with_align(bytes)
   end
 end
 
 # A basic block. Its last instruction is its terminator. Preds are recomputed by Function#relink.
 pub class Block
   getter name : String
-  getter insts : Array(Inst)
+  property insts : Array(Inst)
   getter preds : Array(Block)
   property no_vectorize : Bool
   # The symbol table of the function this block belongs to, so the builder can claim the names of what it places here.
@@ -456,8 +567,11 @@ pub class Block
   # on the block, not keyed by its address: a function the port removes frees its blocks, and a later header at a
   # reused address must not take the old loop's ID.
   property loop_id : Int32
+  # This block's place in the tables of the pass that runs now (ir/numbering.iyi); 0 when no pass numbered it.
+  property number : Int32
 
   def initialize(@name : String)
+    @number = 0
     @insts = [] of Inst
     @preds = [] of Block
     @no_vectorize = false
@@ -489,8 +603,9 @@ pub class Block
     @insts = rebuilt
   end
 
+  # The list keeps its room: the predecessors are linked again after every pass that moves an edge.
   def clear_preds : Nil
-    @preds = [] of Block
+    cut(@preds, 0)
   end
 
   def add_pred(block : Block) : Nil

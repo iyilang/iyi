@@ -1,0 +1,541 @@
+# The tools that answer about a place in a file, ported from src/compiler/iyi/tools: `implementations`
+# (implementations.cr), `context` (context.cr) and `expand` (expand.cr), over the typed program.
+
+module compiler/command/cursor
+
+import compiler/command/source_tools::{TypesTool}
+import compiler/command/table::{TextTable}
+import compiler/foundation/location::{Location}
+import compiler/foundation/working_dir::{hosted_current_dir}
+import compiler/lower/program::{TypedProgram}
+import compiler/types/filters::{TypeFilter, TypeFilterSpec}
+import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
+import compiler/syntax/ast::{ASTNode, Assign, Block, Call, Def, Expressions, FunDef, If, IsA, Macro, MacroExpression, MacroFor, MacroIf, Path, Var}
+import compiler/syntax/transformer::{Transformer}
+import compiler/syntax/visitor::{Visitor}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, VirtualType}
+import compiler/macros/trace::{MacroTrace}
+import std/file::{File}
+import std/json::{JSON}
+
+# Where a cursor stands: `path/to/file.iyi:line:column`.
+pub class Cursor
+  getter filename : String
+  getter line : Int32
+  getter column : Int32
+  @same : Hash(String, Bool) = Hash(String, Bool).new
+
+  def initialize(@filename : String, @line : Int32, @column : Int32)
+  end
+
+  # The place *text* names, or why it names none (location.cr Location.parse).
+  def self.parse(text : String) : Cursor | String
+    last = text.rindex(':')
+    head = last ? text[0, last] : ""
+    column_text = last ? text[last + 1, text.bytesize - last - 1] : text
+    middle = head.rindex(':')
+    file = middle ? head[0, middle] : ""
+    line_text = middle ? head[middle + 1, head.bytesize - middle - 1] : head
+    return "cursor location must be file:line:column" if file.empty? || line_text.empty? || column_text.empty?
+    line = line_text.to_i? || 0
+    return "line must be a positive integer, not #{line_text}" if line <= 0
+    column = column_text.to_i? || 0
+    return "column must be a positive integer, not #{column_text}" if column <= 0
+    Cursor.new(File.expand_path(file, hosted_current_dir), line, column)
+  end
+
+  def in_file?(filename : String) : Bool
+    known = @same[filename]?
+    return known unless known.nil?
+    answer = File.expand_path(filename, hosted_current_dir) == @filename
+    @same[filename] = answer
+    answer
+  end
+
+  def between?(first : Location, last : Location) : Bool
+    return false if first.macro_expansion || !in_file?(first.filename)
+    return false if @line < first.line_number || (@line == first.line_number && @column < first.column_number)
+    !(@line > last.line_number || (@line == last.line_number && @column > last.column_number))
+  end
+
+  # Whether *node* may hold the cursor: one with no place, one whose ends are in two files, and the code of a file, may.
+  def inside?(node : ASTNode) : Bool
+    return true if node.is_a?(Expressions) && node.code_of
+    first = node.location
+    return true if first.nil?
+    last = node.end_location || first
+    between?(first, last) || first.filename != last.filename
+  end
+
+  def on_name?(node : Call) : Bool
+    named = node.name_location
+    # `a[i]` has its name nowhere.
+    return false if named.nil? || node.args_in_brackets
+    size = node.name.size
+    size -= 1 if node.name.ends_with?('=') || node.name.ends_with?('@')
+    return false if named.macro_expansion || !in_file?(named.filename) || @line != named.line_number
+    @column >= named.column_number && @column <= named.column_number + size - 1
+  end
+end
+
+# What every tool here walks: the typed defs that hold the cursor, then the program's own code.
+pub abstract class CursorTool < Visitor
+  @typed : TypedProgram
+  @cursor : Cursor
+
+  def initialize(@typed : TypedProgram, @cursor : Cursor)
+  end
+
+  # An instance made for a virtual receiver is kept on no type the program names, where hosted's processor looks.
+  def each_instance(& : Def, Type? -> Nil) : Nil
+    @typed.visitor.typed_instances.each do |instance|
+      owner = instance.self_type
+      yield instance.definition, owner unless owner.is_a?(VirtualType)
+    end
+  end
+
+  # The code of every file, node by node: the root goes from the prelude to the program's last file, and a module's code
+  # is in a node with no place, so the ends of the root are no two places of one file.
+  def read_root : Nil
+    root = @typed.root
+    if root.is_a?(Expressions)
+      root.expressions.each { |node| node.accept(self) }
+    else
+      root.accept(self)
+    end
+  end
+
+  def visit(node : ASTNode) : Bool
+    @cursor.inside?(node)
+  end
+
+  def self.place(location : Location) : String
+    line = location.line_number
+    "#{File.expand_path(location.filename, hosted_current_dir)}:#{line}:#{location.column_number}"
+  end
+
+  def self.place_json(location : Location) : String
+    "{\"line\":#{location.line_number},\"column\":#{location.column_number}," \
+    "\"filename\":#{JSON.to_json(File.expand_path(location.filename, hosted_current_dir))}}"
+  end
+
+  # A result with nothing found, or the head of one (its closing brace left to the caller).
+  def self.head(status : String, message : String) : String
+    "{\"status\":\"#{status}\",\"message\":#{JSON.to_json(message)}"
+  end
+end
+
+pub class ImplementationsTool < CursorTool
+  @found : Array(Location) = [] of Location
+  # The defs the call at the cursor reaches.
+  getter targets : Array(Def) = [] of Def
+
+  def initialize(typed : TypedProgram, cursor : Cursor)
+    super(typed, cursor)
+  end
+
+  # Where what stands at the cursor is defined.
+  def places : Array(Location)
+    each_instance { |definition, _| definition.accept(self) }
+    read_root
+    @found
+  end
+
+  def run(json : Bool) : Nil
+    places
+    if @found.empty?
+      message = "no implementations or method call found"
+      STDOUT.puts json ? CursorTool.head("failed", message) + "}" : message
+      return
+    end
+    message = "#{@found.size} implementation#{@found.size > 1 ? "s" : ""} found"
+    if json
+      places = @found.map { |location| CursorTool.place_json(location) }
+      STDOUT.print CursorTool.head("ok", message) + ",\"implementations\":[#{places.join(",")}]}"
+      return
+    end
+    STDOUT.puts message
+    @found.each { |location| STDOUT.puts CursorTool.place(location) }
+  end
+
+  def visit(node : Def) : Bool
+    @cursor.inside?(node)
+  end
+
+  def visit(node : Call) : Bool
+    return @cursor.inside?(node) unless @cursor.on_name?(node)
+    if target = @typed.visitor.target_def?(node)
+      keep(target)
+    end
+    if arms = @typed.visitor.dispatch_targets?(node)
+      arms.each { |arm| keep(arm.definition) }
+    end
+    false
+  end
+
+  # A constant is defined where it is assigned.
+  def visit(node : Assign) : Bool
+    target = node.target
+    if target.is_a?(Path) && (first = target.location) && (last = target.end_location) && @cursor.between?(first, last)
+      @found << first
+      return false
+    end
+    @cursor.inside?(node)
+  end
+
+  private def keep(target : Def) : Nil
+    @targets << target
+    @found << (target.location || Location.new("", 0, 0))
+  end
+
+  def visit(node : Path) : Bool
+    first = node.location
+    last = node.end_location
+    return @cursor.inside?(node) unless first && last && @cursor.between?(first, last)
+    places : Array(Location)? = nil
+    if constant = @typed.visitor.target_const?(node)
+      places = constant.locations
+    elsif type = @typed.visitor.type_of?(node)
+      type = type.instance_type if type.is_a?(MetaclassType)
+      places = type.locations
+    end
+    places.each { |place| @found << place } if places
+    false
+  end
+end
+
+pub class ContextTool < CursorTool
+  @contexts : Array(Hash(String, Type)) = [] of Hash(String, Type)
+  @context : Hash(String, Type) = Hash(String, Type).new
+  @inside_def : Bool = false
+  @untyped_def : Bool = false
+
+  def initialize(typed : TypedProgram, cursor : Cursor)
+    super(typed, cursor)
+  end
+
+  # What each name has for a type at the cursor, once for every instance of the def around it.
+  def contexts : Array(Hash(String, Type))
+    each_instance { |definition, owner| read_instance(definition, owner) }
+    if @contexts.empty?
+      @context = Hash(String, Type).new
+      @typed.visitor.vars.each { |name, type| add(name, type) }
+      read_root
+      @contexts << @context unless @context.empty?
+    end
+    @contexts
+  end
+
+  def run(json : Bool) : Nil
+    contexts
+    if @contexts.empty?
+      message = @untyped_def ? "no context information found (methods which are never called don't have a context)" : "no context information found"
+      STDOUT.puts json ? CursorTool.head("failed", message) + "}" : message
+      return
+    end
+    message = "#{@contexts.size} possible context#{@contexts.size > 1 ? "s" : ""} found"
+    if json
+      written = @contexts.map do |context|
+        fields = [] of String
+        context.each { |name, type| fields << "#{JSON.to_json(name)}:#{JSON.to_json(ContextTool.pretty(type))}" }
+        "{#{fields.join(",")}}"
+      end
+      STDOUT.print CursorTool.head("ok", message) + ",\"contexts\":[#{written.join(",")}]}"
+      return
+    end
+    STDOUT.puts message
+    STDOUT.puts ""
+    table = TextTable.new(@contexts.size)
+    @contexts[0].each_key do |name|
+      table.row(name, @contexts.map { |context| (type = context[name]?) ? ContextTool.pretty(type) : "" })
+    end
+    STDOUT.puts table.to_s
+  end
+
+  # A union without its parentheses.
+  def self.pretty(type : Type) : String
+    text = type.to_s
+    return text unless type.union? && text.starts_with?("(") && text.ends_with?(")")
+    text[1, text.bytesize - 2]
+  end
+
+  private def read_instance(definition : Def, owner : Type?) : Nil
+    first = definition.location
+    last = definition.end_location
+    return if first.nil? || last.nil? || first.filename != last.filename || !@cursor.inside?(definition)
+    return if @typed.prog.made_new?(definition)
+    @context = Hash(String, Type).new
+    if owner.is_a?(GenericInstanceType)
+      owner.type_vars.each { |name, type| add(name, type) }
+    end
+    add("self", owner) if owner
+    if owner.is_a?(ModuleType) || owner.is_a?(GenericClassInstanceType)
+      owner.instance_vars.each { |name, ivar| add(name, ivar.var_type) }
+    end
+    @inside_def = true
+    definition.accept(self)
+    @inside_def = false
+    @contexts << @context unless @context.empty?
+  end
+
+  def visit(node : Def) : Bool
+    return false unless @cursor.inside?(node)
+    unless @inside_def
+      @untyped_def = true
+      return false
+    end
+    node.args.each { |arg| add(arg.name, @typed.visitor.type_of?(arg)) }
+    if vars = @typed.visitor.def_var_unions[node]?
+      vars.each { |name, type| add(name, type) unless @context.has_key?(name) }
+    end
+    true
+  end
+
+  def visit(node : Block) : Bool
+    return false unless @cursor.inside?(node)
+    node.args.each { |arg| add(arg.name, @typed.visitor.type_of?(arg)) }
+    locals = Hash(String, Type).new
+    AssignedLocals.of(node.body).each do |assign|
+      name = assign.target.as(Var).name
+      value = assign.value
+      type = @typed.visitor.type_of?(assign.target) || @typed.visitor.type_of?(value) || (value.is_a?(Var) ? locals[value.name]? : nil)
+      next if type.nil?
+      known = locals[name]?
+      locals[name] = known ? @typed.prog.type_merge(known, type) : type
+    end
+    locals.each { |name, type| add(name, type) unless @context.has_key?(name) }
+    true
+  end
+
+  # A call a macro answered has no type where hosted keeps none: a `getter` in a type's body.
+  def visit(node : Call) : Bool
+    type = @typed.visitor.type_of?(node)
+    add(node.to_s, type) if @cursor.on_name?(node) && !(node.expanded && type && type.nil_type?)
+    @cursor.inside?(node)
+  end
+
+  # In a branch a variable test guards, the variable is what the test left it.
+  def visit(node : If) : Bool
+    return false unless @cursor.inside?(node)
+    condition = node.cond
+    if condition.is_a?(Var)
+      if (known = @context[condition.name]?) && known.nilable?
+        add(condition.name, TypeFilter.apply(@typed.prog, TypeFilterSpec.new("truthy"), known))
+      end
+    elsif condition.is_a?(IsA)
+      tested = condition.obj
+      if tested.is_a?(Var) && @context.has_key?(tested.name)
+        narrowed = @typed.visitor.type_of?(condition.const)
+        add(tested.name, narrowed.is_a?(MetaclassType) ? narrowed.instance_type : narrowed)
+      end
+    end
+    true
+  end
+
+  private def add(name : String, type : Type?) : Nil
+    return if type.nil? || TypesTool.compiler_variable?(name) || type.is_a?(SemanticProgram)
+    @context[name] = type
+  end
+end
+
+# The assignments of a block's own variables, those of the blocks in it left out.
+class AssignedLocals < Visitor
+  getter found : Array(Assign) = [] of Assign
+
+  def self.of(body : ASTNode) : Array(Assign)
+    locals = AssignedLocals.new
+    body.accept(locals)
+    locals.found
+  end
+
+  def visit(node : Assign) : Bool
+    @found << node if node.target.is_a?(Var)
+    true
+  end
+
+  def visit(node : Block) : Bool
+    false
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+end
+
+# One step of an expansion at a time: each call or inline macro that has one is replaced by it.
+class ExpandStep < Transformer
+  property expanded : Bool = false
+  getter calls : Array(Call) = [] of Call
+
+  def initialize(@typed : TypedProgram)
+  end
+
+  def transform(node : Call) : ASTNode
+    if written = node.expanded
+      @expanded = true
+      @calls << node
+      return written
+    end
+    super
+  end
+
+  def transform(node : MacroIf) : ASTNode
+    inline(node) || super
+  end
+
+  def transform(node : MacroFor) : ASTNode
+    inline(node) || super
+  end
+
+  def transform(node : MacroExpression) : ASTNode
+    inline(node) || super
+  end
+
+  private def inline(node : ASTNode) : ASTNode?
+    if written = @typed.visitor.expansions[node]?
+      @expanded = true
+      return written
+    end
+    nil
+  end
+end
+
+pub class ExpandTool < CursorTool
+  @found : Array(ASTNode) = [] of ASTNode
+  @in_defs : Bool = false
+  @message : String = "no expansion found"
+
+  def initialize(typed : TypedProgram, cursor : Cursor)
+    super(typed, cursor)
+  end
+
+  def run(json : Bool) : Nil
+    @in_defs = true
+    each_instance { |definition, _| definition.accept(self) }
+    @in_defs = false
+    read_root
+    if @found.empty?
+      STDOUT.puts json ? CursorTool.head("failed", @message) + "}" : @message
+      return
+    end
+    message = "#{@found.size} expansion#{@found.size > 1 ? "s" : ""} found"
+    if json
+      written = @found.map { |node| expansion_json(node) }
+      STDOUT.print CursorTool.head("ok", message) + ",\"expansions\":[#{written.join(",")}]}"
+      return
+    end
+    STDOUT.puts message
+    @found.each_with_index do |node, index|
+      STDOUT.puts "expansion #{index + 1}:"
+      STDOUT.puts "   " + indented(source(node))
+      STDOUT.puts ""
+      each_step(node) do |text, calls|
+        calls.each do |call|
+          if by = MacroTrace.of(call)
+            STDOUT.puts "# expand macro '#{macro_name(call, by)}' (#{CursorTool.place(by.location || Location.new("", 0, 0))})"
+          end
+        end
+        STDOUT.puts "~> " + indented(text)
+        STDOUT.puts ""
+      end
+    end
+  end
+
+  private def expansion_json(node : ASTNode) : String
+    sources = [] of String
+    macros = [] of String
+    each_step(node) do |text, calls|
+      sources << JSON.to_json(text)
+      named = [] of String
+      calls.each do |call|
+        if by = MacroTrace.of(call)
+          named << "{\"name\":#{JSON.to_json(macro_name(call, by))},\"implementation\":#{CursorTool.place_json(by.location || Location.new("", 0, 0))}}"
+        end
+      end
+      macros << "[#{named.join(",")}]"
+    end
+    "{\"original_source\":#{JSON.to_json(source(node))},\"expanded_sources\":[#{sources.join(",")}],\"expanded_macros\":[#{macros.join(",")}]}"
+  end
+
+  # The node expanded one level, then the result one more, while there is something to expand.
+  private def each_step(node : ASTNode, & : String, Array(Call) -> Nil) : Nil
+    current = node
+    while true
+      step = ExpandStep.new(@typed)
+      current = current.transform(step)
+      return unless step.expanded
+      yield source(current), step.calls
+    end
+  end
+
+  private def macro_name(call : Call, by : Macro) : String
+    owner = call.obj
+    owner.is_a?(Path) ? "#{owner}.#{by.name}" : by.name
+  end
+
+  private def indented(text : String) : String
+    lines = text.ends_with?("\n") ? text[0, text.bytesize - 1] : text
+    lines.split("\n").join("\n   ")
+  end
+
+  # The node as source; the text of an inline macro keeps the file's indentation, which is taken off.
+  private def source(node : ASTNode) : String
+    text = node.to_s
+    location = node.location
+    return text if location.nil? || !(node.is_a?(MacroIf) || node.is_a?(MacroFor))
+    indent = location.column_number - 1
+    lines = text.split("\n").map do |line|
+      blank = 0
+      while blank < indent && blank < line.bytesize && line.byte_at(blank) == 32_u8
+        blank += 1
+      end
+      line[blank, line.bytesize - blank]
+    end
+    lines.join("\n")
+  end
+
+  def visit(node : Def) : Bool
+    @in_defs && @cursor.inside?(node)
+  end
+
+  def visit(node : FunDef) : Bool
+    @in_defs && @cursor.inside?(node)
+  end
+
+  # Only a call through a path may be a macro's, and its receiver has no expansion of its own.
+  def visit(node : Call) : Bool
+    on = @cursor.on_name?(node)
+    if !on && node.obj.is_a?(Path) && (first = node.location) && (named = node.name_location)
+      on = @cursor.between?(first, named)
+    end
+    return @cursor.inside?(node) unless on
+    if node.expanded
+      @found << node
+    else
+      @message = "no expansion found: #{node} may not be a macro"
+    end
+    false
+  end
+
+  def visit(node : MacroIf) : Bool
+    inline(node)
+  end
+
+  def visit(node : MacroFor) : Bool
+    inline(node)
+  end
+
+  def visit(node : MacroExpression) : Bool
+    inline(node)
+  end
+
+  private def inline(node : ASTNode) : Bool
+    first = node.location
+    return false if first.nil?
+    if @cursor.between?(first, node.end_location || first) && @typed.visitor.expansions[node]?
+      @found << node
+      return false
+    end
+    @cursor.inside?(node)
+  end
+end

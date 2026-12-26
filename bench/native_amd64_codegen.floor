@@ -15,10 +15,33 @@ asm_tied refused addthree: inline asm statement 'add %rax, %rax, #3' is not asse
 asm_yield refused spin: inline asm statement 'yield' is not assembled for x86_64
 atomics run-equal
 byval run-equal
+callee_saved run-equal
 calls run-equal-libc
 constexpr run-equal
 constexpr_mul run-equal
 control run-equal
+escape_reentry run-equal-libc
+fold_branches run-equal
+fold_deferred run-equal
+fold_division run-equal
+fold_immediates run-equal
+fold_indexed run-equal
+fold_leaf run-equal
+fold_memory run-equal
+fold_mulacc run-equal
+fold_n1_imm_checked run-equal-libc
+fold_n1_ldpsw run-equal
+fold_n1_movn run-equal
+fold_n1_nsw_imm run-equal
+fold_n1_pow2 run-equal
+fold_n1_sign_branch run-equal
+fold_n1_sign_branch_i1 run-equal
+fold_narrow run-equal
+fold_overflow run-equal
+fold_pairs run-equal
+fold_rotate run-equal
+fold_select run-equal
+fold_unsigned_shift run-equal
 fp run-equal
 frame64k run-equal
 globals run-equal
@@ -33,6 +56,7 @@ jump_widths run-equal
 loop run-equal-libc
 mem run-equal
 narrow_argext run-equal
+narrow_argreuse run-equal
 narrow_asm refused main: inline asm statement 'mov %rax, #128' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
 narrow_call run-equal
 narrow_cmpxchg run-equal
@@ -62,3 +86,4 @@ x86_asm_reloc run-equal
 x86_asm_tied run-equal
 x86_asm_yield run-equal
 x86_narrow_asm run-equal
+x86_overflow_order run-equal

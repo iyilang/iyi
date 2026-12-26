@@ -1,0 +1,284 @@
+#!/usr/bin/env python3
+"""native_rule_audit.py: whether the random checks see each rule of the optimizer and the native back end broken.
+
+    native_rule_audit.py list
+    native_rule_audit.py run WORK IYI LLC [--rules REGEX] [--part K/N] [--jobs N]
+
+A rule is a line of src/compiler/ir/opt or src/compiler/native that ends in its name, `# words-one-word`. Its mutant is the one its
+gate holds (bench/native_*_exercise.sh) or, for a rule a gate has only good cases of, the one of MUTANTS below. `run` builds the
+sound tools, then a tool for each mutant, and gives it to native_opt_flow.py, native_code_flow.py's three kinds and the allocation
+walk, until one of them sees it. WORK/audit.tsv has a row for each rule: its name, its file and the check, or NOT SEEN; a rule that
+is in it is not run again. ALIKE names the rules whose mutant no check can see, and why.
+
+LLVM's llc answers for the machine code, so `run` needs Linux x86_64. A rule takes from three seconds to three minutes.
+"""
+import collections
+import glob
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+REPO = Path(__file__).resolve().parent.parent
+PLACES = ("src/compiler/ir/opt", "src/compiler/native")
+NAME = re.compile(r"# ([a-z0-9]+(?:-[a-z0-9]+)+)\s*$")
+DEFAULT_TIER = "cfg-simplify,mem2reg,simplify,dce,cfg-simplify"
+# The checks in the order they are tried: the cheap ones and those that see most come first.
+GRAPHS = ("release", "thread", "ifconv", "cfg-simplify,simplify,cse,licm,prove")
+FUNCTIONS = [("rule", 40001, 40201, "release"), ("rule", 40201, 41201, "release"), ("rule", 41201, 44201, "release"),
+             ("heap", 140001, 140801, "release"), ("code", 140001, 140801, "release")]
+BACK_END = [("rule", 40001, 40201, "release"), ("rule", 40001, 40201, DEFAULT_TIER), ("rule", 40201, 41201, DEFAULT_TIER), ("rule", 40201, 41201, "")] + FUNCTIONS[1:]
+
+# In the rule's line, or in the whole file when it is there once: what is replaced and by what.
+MUTANTS = {
+    "address-of-narrow": ("[zext(src, src_type)]", "[src]"),
+    "kept-range": ("return if @@fn == fn && @@base == Numbering.value_base", "return if @@fn == fn"),
+    "tag-loop": (" || tag.targets.any? { |from| dominated?(from, block) }", ""),
+    "fixed-params-attributes": ("next if value.is_a?(Global) && k < fn.param_attrs.size && !fn.param_attrs[k].empty?", "nil"),
+    "lshr-bound": (".unsafe_shr(k.as(Int64).to_i32)", ".unsafe_shr(k.as(Int64).to_i32 + 1)"),
+    "idiom-aligned": ("IntPredicate::EQ", "IntPredicate::NE"),
+    "word-run-routine": ('fn.name == "memcpy"', "true"),
+    "wrap-meets": ("next unless other == join || (empty_arm?(other, head) && other.terminator.targets[0] == join)", "nil"),
+    "wrap-one-phi": ("next if join.insts.size > 1 && join.insts[1].op == Op::Phi", "nil"),
+    "wrap-no-flags": ("plain = new_inst(Op::Add, sum.type, [sum.args[0], sum.args[1]] of Value)", "plain = new_inst(Op::Add, sum.type, [sum.args[0], sum.args[1]] of Value, sum.aux_int)"),
+    "choice-meets": ("return nil unless branch.targets.all? { |arm| arm == join || (empty_arm?(arm, head) && arm.terminator.targets[0] == join) }", "nil"),
+    "choice-inverted": ("[] of Value, 1_i64)", "[] of Value, 0_i64)"),
+    "choice-select": ("[cond, yes, no]", "[cond, no, yes]"),
+    "choice-shift": ("shift.to_i64", "(shift - 1).to_i64"),
+    "guard-one-way-out": ("leave.preds.size == 1 && ", ""),
+    "guard-test-alone": ("return false unless speculatable?(inst) || (inst.op == Op::Load && !opaque?(inst))", "nil"),
+    "float-loop-quiet": ("while loop_id >= 0 && !@calling[loop_id]", "while loop_id >= 0"),
+    "kept-until-changed": ("KeptTables.forget if changed", "nil"),
+    "divide-fits": ("return nil if most > 0_i64 && times.to_u64 > room // most.to_u64", "nil"),
+    "prove-remainder": ("source.lo >= 0_i64 && source.lo <= source.hi ? 0_i64 : 1_i64 - by", "0_i64"),
+    "compare-of-choice": ("return made.args[0] if holds.as(Bool)", "return made.args[0] unless holds.as(Bool)"),
+    "deep-loops-saturate": ("factor < most_frequent", "factor < limit"),
+    "neutral-overflow": ("if b == neutral", "if b == 0_i64"),
+    "gep-zero": (" && zero_indices?(inst)", ""),
+    "cast-back-width": ("whole = inst.op == Op::BitCast || (from.type.int? ? from.type.bits : inst.type.bits) == @mod.layout.pointer_size(0) * 8", "whole = true"),
+    "simplify-left-uses": ("KeptTables.forget if @made", "nil"),
+    "slot-phi-way": ("add_incoming(parts[m], from)", "add_incoming(parts[0], from)"),
+    "narrow-align": ("while leaf.offset % known != 0_i64", "while false"),
+    "thread-run-way-value": ("values[value]? || value", "value"),
+    "thread-run-copied": (" || inst.op == Op::Alloca", ""),
+    "thread-run-way-out": (" || run.includes?(other) || @dom.dominates?(place(other), place(before))", ""),
+    "thread-run-readers": ("return false if side < 0", "side = 0 if side < 0"),
+    "index-scale": ("inst.scale > 0 ? inst.scale : inst.size // 8", "inst.size // 8"),
+    "memory-compare-zero": ("inst.size, m", "64, m"),
+    "compare-width": ("alu(7, inst.size, ", "alu(7, 64, "),
+    "half-sign-bits": ("65 - t.bits", "66 - t.bits"),
+    "canon-call-result": ("settled ? taken[k] : canon(taken[k], locs[k].leaf_type)", "taken[k]"),
+    "bit-test-register": (" && mask.uses[1].reg != copy.defs[0].reg", ""),
+    "frame-rmw-dead": (" || (live_after[n] & bit_of(r)) != 0_u64", ""),
+    "address-folded-liveness": ("after = nil.as(Array(UInt64)?)", "nil"),
+    "carried-bit-operands": (" && sum.uses[0].reg != r", ""),
+    "carry-read": (" || cond == 2 || cond == 3 || cond == 6 || cond == 7", ""),
+    "copied-sum-other": (" && sum.uses[1].reg != d", ""),
+    "jump-over-empty": ("t > b && next_block == t", "t > b"),
+    "evict-collector-constraint": ("return none if @crossing[v] && (fp ? @pointer[v] : @fn.vreg_rematerializable[v])", "nil"),
+}
+
+ALIKE = {
+    "memory-update-width": "the selector does no 64-bit value's work in 32 bits: the memory_update fixture alone",
+    "word-run-routine": "a copy of eight words at most, outside memcpy, reads all of them before it writes one, as the run did",
+    "choice-known": "cost: a choice of two values is right as a select too",
+    "choice-expected": "cost: the select is right, a likely way is only the cheaper one",
+    "inline-settled-argument": "cost: which calls are worth taking in",
+    "loop-site-limit": "cost: which calls are worth taking in",
+    "wrapper-size": "cost: which calls are worth taking in",
+    "entry-one-call": "cost: both calls copied are right",
+    "tag-loop": "cost: later passes know a loop by the test at its head",
+    "idiom-aligned": "cost: either way copies right",
+    "thread-copied": "cost: a call copied to two ways runs on one of them",
+    "thread-run-copied": "cost: a call copied to two ways runs on one of them",
+    "thread-jump": "cost: a jump to a jump",
+    "reload-frame-operand": "cost: a load more",
+    "reload-carried": "cost: a load more",
+    "cheap-caller-save": "cost: which register is the cheaper",
+    "evict-gain": "cost: which value is worth a register",
+    "caller-save-cost": "cost: which value is worth a register",
+    "copy-holds-slot": "cost: a store more",
+    "address-folded-liveness": "the registers an address folded before reads are none of the next one's: a write to them ends the first",
+    "bit-test-register": "the selector's `and` of a value and itself names the value, not the copy",
+    "copied-sum-other": "the selector's sum of a value and itself names the value, not the copy",
+    "carried-bit-operands": "the selector's sum of a value and itself names the value, not the copy",
+    "entry-way-quiet": "by contract: a load that faults ahead of the call or the write that stands before it ends the program too",
+    "guard-test-alone": "cost: in a loop that writes no array's field the head may hold a division besides, which answers or ends the program ahead of the loop as in it",
+    "range-bound-wraps": "simplify has settled a compare nothing passes",
+    "rbp-saved-at-entry": "the code is right and the unwind table alone tells of it: native_backtrace",
+    "wide-spill-access": "a 16-byte value lives from its load to its store, and 16 registers are free for it: the wide_spill fixture alone",
+    "guard-way-value": "a way out entered from the head alone has no phi: simplify has put its one value in its place",
+    "shared-slot-forgets": "a copy into a slot of its source's is the first place its target lives at: only a block entered from one laid out behind it holds the old value, and the reload_carried fixture alone has one",
+    "stack-share-twin": "a slot of which a copy fills a part has the rest written before or behind the copy, and the two slots meet there",
+    "thread-loop": "the end of a turn knows the answer from a test around the loop or in it, and prove has settled the others by that one",
+    "thread-run-loop": "the end of a turn knows the answer from a test around the loop or in it, and prove has settled the others by that one",
+    "thread-run-way-out": "cost: a loop gets a second end, right as it is; where the run's own first block is meant, thread-run-loop asks it too",
+    "float-loop-quiet": "cost: a constant kept over a call lies in the frame",
+    "kept-range": "a table of other numbers ends the compiler with its own message: no program is wrong",
+    "simplify-left-uses": "cost: a value read once is taken for one read twice",
+    "loop-test-turns": "cost: a jump a turn",
+    "word-run-plain": "by contract: the library's memcpy makes no volatile access",
+    "word-run-order": "by contract: no memcpy stores a word it did not load from that place",
+    "word-run-consecutive": "by contract: no memcpy stores a word it did not load from that place",
+    "idiom-skip-routines": "by contract: only the build of memmove and memset themselves would call themselves",
+    "wrap-same-index": "cost: the select picks as the branch did whatever the test asks",
+    "wrap-no-flags": "nothing reads the sum on the way it may overflow, and a select hands that on to nobody",
+    "words-padding": "a read of padding has no one answer: the sroa fixture alone",
+    "narrow-align": "neither machine asks a plain load for its alignment: the fixture alone",
+    "wide-spill-slot": "a 16-byte value lives from its load to its store, and 16 registers are free for it: the wide_spill fixture alone",
+    "reload-every-way": "no lowering leaves a load between two branches that end a block: the fixture alone",
+}
+
+
+def gate_mutants():
+    """The mutants the gates hold, by file: pairs of the text replaced and its replacement."""
+    found = collections.defaultdict(list)
+    for path in sorted(glob.glob(str(REPO / "bench/native_*_exercise.sh"))):
+        text = re.sub(r"\\\n", " ", Path(path).read_text())
+        text = re.sub(r"\$'((?:[^'\\]|\\.)*)'", lambda m: shlex.quote(m[1].encode().decode("unicode_escape")), text)
+        named = dict(re.findall(r'(?m)^\s*([A-Z_]+)="?([^"\s]*\.iyi)"?$', text))
+        for call in re.finditer(r"(?m)^\s*(?:[A-Z0-9_]+=\S+ )*(prove\w*|mut\w*|[a-z_]*mutation\w*)\s", text):
+            words = shlex.shlex(text[call.end():call.end() + 8000], posix=True)
+            words.whitespace_split, words.commenters, arguments = True, "", []
+            try:
+                for word in words:
+                    if word in ("--", "||", "&&") or len(arguments) > 7:
+                        break
+                    arguments.append(word)
+            except ValueError:
+                pass
+            for k, word in enumerate(arguments):
+                variable = re.fullmatch(r"\$\{?([A-Z_]+)\}?", word)
+                name = (named.get(variable[1], "") if variable else word).replace("$REPO/", "")
+                if name.endswith(".iyi") and (REPO / name).exists():
+                    found[name].append(arguments[k + 1:])
+                    break
+    return found
+
+
+def rules():
+    """Every named line that has a mutant: (name, file, the text replaced, its replacement)."""
+    gates, made = gate_mutants(), {}
+    for place in PLACES:
+        for path in sorted((REPO / place).rglob("*.iyi")):
+            name, text = str(path.relative_to(REPO)), path.read_text()
+            lines = {m[1]: line for line in text.splitlines() if (m := NAME.search(line))}
+            for rule in MUTANTS.keys() & lines.keys():
+                made[rule] = (name, *MUTANTS[rule])
+            for arguments in gates[name]:
+                for old, new in zip(arguments, arguments[1:]):
+                    if text.count(old) == 1 and old != new:
+                        at = text.index(old)
+                        near = text[text.rfind("\n", 0, at) + 1:text.find("\n", at + len(old) - 1)]
+                        for line in near.splitlines():
+                            if m := NAME.search(line):
+                                made.setdefault(m[1], (name, old, new))
+                        break
+    return made
+
+
+def broken(rule, name, old, new):
+    text = (REPO / name).read_text()
+    if text.count(old) == 1:
+        return text.replace(old, new)
+    line = next(line for line in text.splitlines() if (m := NAME.search(line)) and m[1] == rule)
+    if line.count(old) != 1:
+        raise SystemExit(f"{rule}: its mutant's text is not in its line")
+    return text.replace(line, line.replace(old, new), 1)
+
+
+class Audit:
+    def __init__(self, work, iyi, llc, jobs):
+        self.work, self.iyi, self.llc, self.jobs = Path(work).resolve(), iyi, llc, jobs
+        self.source = self.work / "source"
+        (self.work / "tmp").mkdir(parents=True, exist_ok=True)
+        self.environment = {**os.environ, "IYI_COMPILER_THREADS": "1", "TMPDIR": str(self.work / "tmp"), "IYI_CACHE_DIR": str(self.work / "cache"), "IYI_PATH": str(self.source / "src")}
+        self.copy()
+        for tool in ("ir_opt", "native_cg"):
+            if self.build(tool, self.work / tool):
+                raise SystemExit(f"{tool} did not build")
+        for check in dict.fromkeys((kind, first, last) for kind, first, last, _ in FUNCTIONS):
+            # Answers of an earlier run are taken when the sound tools still give them: a generator that changed writes other texts.
+            sound = (self.work / "ir_opt", self.work / "native_cg", *check, "release")
+            if not self.known(check).exists() or self.functions(*sound):
+                if self.functions(*sound, "--write"):
+                    self.known(check).unlink(missing_ok=True)
+                    raise SystemExit(f"the sound tools fail {check}")
+
+    def copy(self):
+        shutil.rmtree(self.source, ignore_errors=True)
+        shutil.copytree(REPO / "src", self.source / "src")
+
+    def sh(self, *command):
+        return subprocess.run([str(c) for c in command], env=self.environment, capture_output=True, text=True, errors="replace")
+
+    def build(self, tool, to):
+        return self.sh(self.iyi, "build", "-o", to, self.source / f"src/compiler/tools/{tool}.iyi").returncode
+
+    def known(self, check):
+        return self.work / f"known-{check[0]}-{check[1]}"
+
+    def functions(self, optimizer, back_end, kind, first, last, passes, *more):
+        """How many functions of a kind come out wrong, or that the tools failed; None for neither."""
+        made = self.sh("python3", REPO / "bench/native_code_flow.py", self.work / "run", optimizer, back_end, self.llc, first, last,
+                       "--kind", kind, "--passes", passes, "--batch", "50", "--jobs", self.jobs, "--known", self.known((kind, first)), *more)
+        count = re.search(r" functions, (\d+) wrong", made.stdout)
+        return None if made.returncode == 0 else f"{count[1] if count else 'all'} wrong"
+
+    def seen(self, name, tool):
+        optimizer = name.startswith("src/compiler/ir/")
+        if optimizer:
+            for passes in GRAPHS:
+                made = self.sh("python3", REPO / "bench/native_opt_flow.py", tool, passes, 0, 4000)
+                if made.returncode and re.search(r", [1-9]\d* wrong", made.stdout):
+                    return f"graphs through {passes}"
+        elif "regalloc" in name:
+            walk = self.work / "walk"
+            if self.sh(self.iyi, "build", "-o", walk, REPO / "bench/fixtures/native_regalloc/allocation_walk.iyi").returncode == 0:
+                if not re.search(r"wrong 0\b", self.sh(walk).stdout):
+                    return "allocation walk"
+        for kind, first, last, passes in FUNCTIONS if optimizer else BACK_END:
+            wrong = self.functions(tool if optimizer else self.work / "ir_opt", self.work / "native_cg" if optimizer else tool, kind, first, last, passes)
+            if wrong:
+                return f"{kind} functions, {'release' if passes == 'release' else 'default' if passes else 'no passes'}: {wrong}"
+        return "NOT SEEN"
+
+    def rule(self, rule, name, old, new):
+        self.copy()
+        (self.source / name).write_text(broken(rule, name, old, new))
+        if self.build("ir_opt" if name.startswith("src/compiler/ir/") else "native_cg", self.work / "mutant"):
+            return "DOES NOT BUILD"
+        return self.seen(name, self.work / "mutant")
+
+
+def main():
+    made = rules()
+    if sys.argv[1:2] == ["list"]:
+        for rule, (name, _, _) in sorted(made.items(), key=lambda item: (item[1][0], item[0])):
+            print(f"{rule}\t{name}\t{ALIKE.get(rule, '')}")
+        return 0
+    if sys.argv[1:2] != ["run"] or len(sys.argv) < 5:
+        print(__doc__)
+        return 2
+    options = dict(zip(sys.argv[5::2], sys.argv[6::2]))
+    part, parts = (int(n) for n in options.get("--part", "0/1").split("/"))
+    audit = Audit(*sys.argv[2:5], options.get("--jobs", "2"))
+    table = audit.work / "audit.tsv"
+    done = {line.split("\t")[0] for line in table.read_text().splitlines()} if table.exists() else set()
+    missed = 0
+    for k, (rule, mutant) in enumerate(sorted(made.items())):
+        if k % parts != part or rule in done or rule in ALIKE or not re.search(options.get("--rules", ""), rule):
+            continue
+        what = audit.rule(rule, *mutant)
+        missed += what in ("NOT SEEN", "DOES NOT BUILD")
+        with open(table, "a") as out:
+            out.write(f"{rule}\t{mutant[0]}\t{what}\n")
+        print(f"{rule}: {what}", flush=True)
+    return 1 if missed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

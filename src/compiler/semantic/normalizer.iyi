@@ -1,9 +1,11 @@
 module compiler/semantic/normalizer
 
-import compiler/syntax/ast::{ASTNode, Alias, And, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Break, Call, CharLiteral, ClassVar, Def, Defer, DoubleSplat, ExceptionHandler, Expressions, Generic, Global, If, InstanceVar, IsA, Macro, MultiAssign, NamedArgument, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, ProcLiteral, ProcNotation, Propagate, Recover, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Union, Unless, Until, Var, While}
-import compiler/syntax/transformer::{Transformer}
+import compiler/foundation/errors::{raise}
+import compiler/syntax/ast::{ASTNode, Alias, And, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Break, Call, CharLiteral, ClassVar, Def, Defer, DoubleSplat, ExceptionHandler, Expressions, Generic, Global, If, InstanceVar, IsA, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVerbatim, MultiAssign, NamedArgument, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, ProcLiteral, ProcNotation, Propagate, Recover, Return, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, Underscore, Union, Unless, Until, Var, While}
+import compiler/syntax/transformer::{SourceTransformer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/macros/target_flags::{MacroTargetFlags}
+import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner}
 import std/digest
@@ -46,11 +48,9 @@ pub class NormalizerProgram
   # program a `run` names (macros/engine.iyi `adopt`). Nil: refused by name.
   property macro_confinement : MacroConfinement? = nil
   property macro_runner : MacroRunner? = nil
-  # Whether the program's own `types` table has a name, for `@top_level.has_constant?`
-  # in an inline macro (hosted interpreter.cr 739-740 and methods.cr 2758-2760: a
-  # TypeNode of the program, answered from `program.types`). Nil when no semantic
-  # program is behind this normalizer, and `@top_level` then answers nothing.
-  property top_level_names : Proc(String, Bool)? = nil
+  # What the program's own TypeNode answers, for `@top_level` in an inline macro (hosted interpreter.cr 739-740). Nil
+  # when no semantic program is behind this normalizer, and `@top_level` then answers nothing.
+  property program_facts : Proc(MacroTypeFacts)? = nil
   @temp_vars : Hash(String, Int32)
   @flags : Array(String)
   @host_flags : Array(String)? = nil
@@ -129,9 +129,13 @@ end
 
 pub alias Program = NormalizerProgram
 
-pub class Normalizer < Transformer
+pub class Normalizer < SourceTransformer
   getter program : NormalizerProgram
   property current_def : Def?
+  # The top of a macro's expansion, when that is what is normalized (hosted normalizer.cr macro_expansion). Its statements
+  # are the enclosing scope's, so a `defer` among them is left standing for the main visitor to lower over the rest of
+  # that scope (MainVisitor#accept_expansion).
+  property macro_expansion : ASTNode? = nil
   @dead_code : Bool = false
   @propagating_group : Bool = false
 
@@ -180,7 +184,7 @@ pub class Normalizer < Transformer
       end
       i = i + 1
     end
-    exps = apply_defers(exps)
+    exps = apply_defers(exps) unless expansion_top?(node)
     if exps.empty?
       Nop.new
     else
@@ -195,7 +199,7 @@ pub class Normalizer < Transformer
   # them, so the proc is also registered and the panic path runs what was never
   # popped. One `live` flag serves every `defer` of a list, and a nested
   # `defer` arms it again after its pop.
-  private def apply_defers(exps : Array(ASTNode), live : Var? = nil) : Array(ASTNode)
+  def apply_defers(exps : Array(ASTNode), live : Var? = nil) : Array(ASTNode)
     index = -1
     i = 0
     while i < exps.size
@@ -252,7 +256,16 @@ pub class Normalizer < Transformer
     head
   end
 
+  private def expansion_top?(node : ASTNode) : Bool
+    top = @macro_expansion
+    !top.nil? && top.object_id == node.object_id
+  end
+
   def transform(node : Defer) : ASTNode
+    if expansion_top?(node)
+      node.exp = node.exp.transform(self)
+      return Expressions.new([node] of ASTNode).at(node)
+    end
     defer_handler(Nop.new, node.exp.transform(self), node)
   end
 
@@ -376,6 +389,7 @@ pub class Normalizer < Transformer
     scan.found?
   end
 
+  # Whether a node uses the variable, or holds macro code: what a `{% for %}` writes is text until the main visitor expands it.
   class IyiVarScan < Visitor
     getter found : Bool
 
@@ -392,6 +406,16 @@ pub class Normalizer < Transformer
         @found = true
       end
       true
+    end
+
+    # A block whose parameter has the name is a scope of its own: a task's `group do |g|` uses its `g`, not the group's.
+    def visit(node : Block) : Bool
+      node.args.none? { |arg| arg.name == @name }
+    end
+
+    def visit(node : MacroIf | MacroFor | MacroExpression | MacroVerbatim | MacroLiteral) : Bool
+      @found = true
+      false
     end
   end
 
@@ -479,27 +503,23 @@ pub class Normalizer < Transformer
 
     # Hosted normalizer.cr 500-507 drops a block parameter the body never reads and whose restriction gives no
     # types; the def still takes a block (the parser's block_arity stays 0, parser.cr 5720-5724), so a call
-    # with a block matches it and one without does not. macro_yields carries that, as for a generated new.
+    # with a block matches it and one without does not. macro_yields carries that, as for a generated new, and `yields`
+    # prints its `&` where a macro writes the def out again.
     block_arg = res.block_arg
     if !res.uses_block_arg? && block_arg
       block_arg_restriction = block_arg.restriction
       if block_arg_restriction.is_a?(ProcNotation) && block_arg_restriction.inputs.nil? && block_arg_restriction.output.nil?
         res.block_arg = nil
         res.macro_yields = true
+        res.yields = true
       elsif block_arg_restriction.nil?
         res.block_arg = nil
         res.macro_yields = true
+        res.yields = true
       end
     end
 
     res
-  end
-
-  # Hosted transformer.cr 387-390: a proc literal's body is normalized with the program, so `n += 1` in it is the
-  # assignment the typing pass knows (the port's base Transformer leaves a proc literal whole).
-  def transform(node : ProcLiteral) : ASTNode
-    node.def.body = node.def.body.transform(self)
-    node
   end
 
   def transform(node : Macro) : ASTNode
@@ -843,7 +863,7 @@ pub class Normalizer < Transformer
 
   def transform(node : Union) : ASTNode
     if node.singleton?
-      node.types[0]
+      node.types[0].transform(self)
     else
       super
     end

@@ -1,0 +1,54 @@
+# A def whose restriction is a recursive alias (`alias Rec = Int32 | String | Array(Rec)`) beside an overload of another type:
+# the alias is compared by its target (hosted AliasType#restriction_of?, the alias taken off first), its own mentions in
+# `Array(Rec)` staying the alias. The arguments pick their overload as hosted picks it.
+alias Rec = Int32 | String | Array(Rec)
+alias MyArr = Array(Int32)
+alias MyUnion = Int32 | Array(Int32)
+
+def f(a : Rec) : String
+  "rec"
+end
+
+def f(a : Array(UInt8)) : String
+  "bytes"
+end
+
+def g(a : Rec) : String
+  "rec"
+end
+
+def g(a : MyArr) : String
+  "arr"
+end
+
+def h(a : Rec) : String
+  "rec"
+end
+
+def h(a : MyUnion) : String
+  "union"
+end
+
+class K
+  def m(a : String) : String
+    "str"
+  end
+
+  def m(a : Rec) : String
+    "rec"
+  end
+
+  def m(a : Array(Int32)) : String
+    "int array"
+  end
+end
+
+puts f(["s"] of Rec)
+puts f([1_u8])
+puts g(["s"] of Rec)
+puts g([2])
+puts h(["s"] of Rec)
+puts h(3)
+puts K.new.m("q")
+puts K.new.m(["s"] of Rec)
+puts K.new.m([1])

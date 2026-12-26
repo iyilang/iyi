@@ -1,0 +1,7 @@
+module test/language/import_root/root_test
+
+import samples/calc::{result}
+
+test "reads a module path from the root, not from where it is written" do
+  assert_eq 1, result
+end

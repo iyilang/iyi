@@ -1,0 +1,31 @@
+# What a macro reads of a union, a tuple, a named tuple and a proc: a union's only parent is Value, and none of the four
+# leaves its arguments out of its name.
+class Holder(T)
+  def initialize(@held : T)
+  end
+
+  def tell : String
+    {{ T.name(generic_args: false).stringify }} + " < " + {{ T.superclass.stringify }} + " " + {{ T.ancestors.stringify }}
+  end
+end
+
+class Many
+  @a : {Int32, String} = {1, ""}
+  @b : {x: Int32} = {x: 1}
+  @c : Int32 -> String = ->(x : Int32) { "" }
+  @d : Holder(Int32)? = nil
+  @e : Int32 | Holder(Int32) | Nil = nil
+  @f : Array(Holder(Int32) | String) = [] of Holder(Int32) | String
+
+  def tell : Nil
+    {% for iv in @type.instance_vars %}
+      puts {{ iv.name.stringify }}, {{ iv.type.name(generic_args: false).stringify }}, {{ iv.type.name.stringify }}
+      puts {{ iv.type.superclass.stringify }}, {{ iv.type.ancestors.stringify }}
+      puts {{ iv.type.has_method?(:to_s) }}, {{ iv.type.has_method?(:nope) }}, {{ iv.type.abstract? }}
+    {% end %}
+  end
+end
+
+Many.new.tell
+puts Holder.new(1).tell, Holder.new({1, "a"}).tell, Holder.new([1]).tell, Holder.new(1 > 0 ? 1 : "a").tell
+puts Holder.new(nil.as(Holder(Int32)?)).tell, Holder.new({a: 1}).tell, Holder.new(->(x : Int32) { x }).tell

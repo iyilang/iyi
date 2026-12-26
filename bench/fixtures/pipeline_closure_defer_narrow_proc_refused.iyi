@@ -1,6 +1,6 @@
-# A `defer` cleanup narrows a variable that an ordinary proc literal writes after the `defer`: hosted refuses this
-# (undefined method 'size' for Symbol, compile-time type is (Float64 | Symbol)), where the port narrowed the flow's
-# Symbol to nothing and built it. The port refuses it by name.
+# A `defer` cleanup narrows a variable that an ordinary proc literal writes after the `defer`: the cleanup's branch reads
+# every value assigned, and hosted and the port refuse it with the same words (undefined method 'size'
+# for Float64).
 def run
   v0 = :a
   defer puts(v0.is_a?(String) ? v0.size : [v0].class.to_s)

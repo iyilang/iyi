@@ -1,0 +1,49 @@
+module copy_redefined
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass}
+import compiler/native/target::{isa_amd64}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{coalesce_copies}
+
+# Two copies, for each instruction set. The first merges: its source dies at the copy. In the second the source dies at
+# the copy as well, but it is then redefined, and the destination is redefined while that new source value lives (the
+# destination's second definition is never read, so no pair of values is ever read together: only the redefinition
+# itself shows that merging the two would write the source's register under the value the last instruction reads).
+def build(amd64 : Bool) : Int32
+  fn = MFunction.new("redefined")
+  if amd64
+    fn.isa = isa_amd64
+    fn.regs = x86_64_target(false).regs
+  end
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  movimm = amd64 ? XOp::MovImm.value.to_i32 : MOp::MovImm.value.to_i32
+  mov = amd64 ? XOp::Mov.value.to_i32 : MOp::Mov.value.to_i32
+  addimm = amd64 ? XOp::AddImm.value.to_i32 : MOp::AddImm.value.to_i32
+  s1 = fn.new_vreg(RegClass::Gpr)
+  d1 = fn.new_vreg(RegClass::Gpr)
+  r1 = fn.new_vreg(RegClass::Gpr)
+  s2 = fn.new_vreg(RegClass::Gpr)
+  d2 = fn.new_vreg(RegClass::Gpr)
+  r2 = fn.new_vreg(RegClass::Gpr)
+  block.insts << inst_of(movimm, s1, -1, 5_i64)
+  block.insts << inst_of(mov, d1, s1, 0_i64)
+  block.insts << inst_of(addimm, r1, d1, 1_i64)
+  block.insts << inst_of(movimm, s2, -1, 5_i64)
+  block.insts << inst_of(mov, d2, s2, 0_i64)
+  block.insts << inst_of(movimm, s2, -1, 7_i64)
+  block.insts << inst_of(movimm, d2, -1, 9_i64)
+  block.insts << inst_of(addimm, r2, s2, 1_i64)
+  coalesce_copies(fn)
+end
+
+def inst_of(op : Int32, def_reg : Int32, use_reg : Int32, imm : Int64) : MInst
+  m = MInst.new(op)
+  m.imm = imm
+  m.defs << Operand.new(OperandKind::Virtual, def_reg) if def_reg >= 0
+  m.uses << Operand.new(OperandKind::Virtual, use_reg) if use_reg >= 0
+  m
+end
+
+puts "merged aarch64 #{build(false)} amd64 #{build(true)}"

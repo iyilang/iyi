@@ -6,6 +6,8 @@ module compiler/semantic/type_node_host
 # cycle, and iyi keeps the import graph a DAG. The methods raise here so a
 # caller that reaches the base by mistake fails loudly.
 
+import compiler/foundation/errors::{raise}
+import compiler/semantic/local_table::{LocalTable}
 import compiler/syntax/ast::{ASTNode, FunDef}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{ModuleType, SemanticProgram, Type}
@@ -33,8 +35,13 @@ pub class TypeNodeHost < Visitor
     raise("TypeNodeHost#in_type_args? is implemented by MainVisitor")
   end
 
+  # Whether the node being visited is the type of an `is_a?` (hosted `@inside_is_a`).
+  def inside_is_a? : Bool
+    raise("TypeNodeHost#inside_is_a? is implemented by MainVisitor")
+  end
+
   # The local variables in scope (hosted `@vars`). A typeof puts them back.
-  def vars : Hash(String, Type)
+  def vars : LocalTable
     raise("TypeNodeHost#vars is implemented by MainVisitor")
   end
 
@@ -68,12 +75,6 @@ pub class TypeNodeHost < Visitor
     raise("TypeNodeHost#child_type is implemented by MainVisitor")
   end
 
-  # The number a free variable of the def being typed is bound to (`N` of `other : StaticArray(U, N) forall N`), or nil
-  # when it is bound to a type or not at all.
-  def free_number(name : String) : Int64?
-    raise("TypeNodeHost#free_number is implemented by MainVisitor")
-  end
-
   # Whether the branch being typed is one the type filters left unreachable.
   def dead? : Bool
     raise("TypeNodeHost#dead? is implemented by MainVisitor")
@@ -91,7 +92,11 @@ pub class TypeNodeHost < Visitor
   # A visitor for the body of a fun, with *vars* as its locals and the program
   # as its scope. It shares the node types of this visitor, as the hosted pass
   # gives a fun body its own MainVisitor (main_visitor.cr 2346).
-  def sub_visitor(vars : Hash(String, Type)) : TypeNodeHost
+  def sub_visitor(vars : LocalTable) : TypeNodeHost
     raise("TypeNodeHost#sub_visitor is implemented by MainVisitor")
+  end
+
+  def keep_locals(body : ASTNode, inner : TypeNodeHost) : Nil
+    raise("TypeNodeHost#keep_locals is implemented by MainVisitor")
   end
 end

@@ -1,0 +1,280 @@
+module compiler/mod/sum
+
+import std/file
+import std/dir::{Dir}
+import std/text
+import std/digest::{SHA1, SHA256}
+import compiler/mod/modfile::{mod_fail}
+import compiler/mod/resolver::{Selection}
+import compiler/mod/cache::{ModCache}
+import compiler/mod/sumdb::{SumDBTransport}
+import compiler/command/build_inputs::{BuildInputs}
+
+# `iyi.sum`, SPEC.md III.7 step 2 (hosted src/compiler/iyi/mod/sum.cr). The spec's split, kept exactly: `iyi.mod` is
+# policy, written by a person; `iyi.sum` is fact, written by the tool, "and its only job is to notice that what arrived
+# is not what arrived last time". One line per selected checkout and per manifest the resolver read:
+#
+#     example.test/user/liba v1.1.0 h2:9f2a...
+#     example.test/user/liba v1.0.0/iyi.mod h2:8d4b...
+#
+# The hash is a tree hash of the checkout in two steps: each file is digested on its own, SHA-256 of its bytes, and
+# written as one line of a list, `<hex digest> <kind> <relative path>\n`, sorted by path, `f` for a file and `l` for a
+# symbolic link, whose bytes are its target text. The token is `h2:` and the SHA-256 of that list, in hex. `s1:` is what
+# this file held before `h2:` (SHA-1 over `<relpath>\0<bytes>\0`): a line that says `s1:` is held to its checkout once
+# more the old way, and one that matches is written again as `h2:`.
+pub class Sum
+  FILE = "iyi.sum"
+  # The token's prefix, and the one this file wrote before it.
+  PREFIX = "h2:"
+  LEGACY = "s1:"
+
+  # The checker for the manifest in *dir*: what its `iyi.sum` already knows. Nothing is written until every check and the
+  # caller's policy checks have succeeded.
+  def self.checker(dir : String) : SumChecker
+    sum_path = File.join(dir, FILE)
+    keys = [] of String
+    hashes = [] of String
+    BuildInputs.observe(sum_path)
+    if File.file?(sum_path)
+      Sum.parse(sum_path, keys, hashes)
+    end
+    SumChecker.new(sum_path, keys, hashes, Sum.in_cache?(dir))
+  end
+
+  # Whether *dir* is inside the module cache, asked the way the file system names files.
+  def self.in_cache?(dir : String) : Bool
+    cache = Sum.file_key(File.expand_path(ModCache.join("mod")))
+    here = Sum.file_key(File.expand_path(dir))
+    here != cache && here.starts_with?(cache + Sum.file_key("/"))
+  end
+
+  # A path spelled as its file system compares names (hosted Iyi.file_key): on Windows with one separator and one case, so a
+  # checkout entered as `c:/` is still inside the cache.
+  def self.file_key(path : String) : String
+    path = File.real_path(path) if path != "/" && File.exists?(path)
+    {% if flag?(:win32) %}
+      path.split("/").join("\\").downcase
+    {% else %}
+      path
+    {% end %}
+  end
+
+  # The manifest hash is the tree-hash list containing only iyi.mod. Use the same bytes the parser reads.
+  def self.manifest_hash(text : String) : String
+    digest = SHA256.hexdigest(text)
+    "#{PREFIX}#{SHA256.hexdigest("#{digest} f iyi.mod\n")}"
+  end
+
+  # The checkout's content as one line-friendly token: each file digested on its own and listed by relative path, so a
+  # rename is a change and so is a byte that moves from one file to the next.
+  def self.tree_hash(dir : String) : String
+    files = [] of String
+    Sum.collect_files(dir, "", files)
+    sorted = files.sorted
+    list = SHA256.new
+    sorted.each do |relative|
+      if relative.includes?("\n")
+        mod_fail("#{dir} holds a file whose name has a line break in it, #{relative.inspect}. " \
+                 "#{FILE} lists a checkout one file to a line, so that name cannot be hashed; " \
+                 "the package has to rename it")
+      end
+      full = File.join(dir, relative)
+      file = SHA256.new
+      kind = "f"
+      # A symbolic link is hashed as the link, which is git's own model: what a repository stores for one is the target
+      # text, so that is the content. The kind is in the line, so a link is not the file that holds its target's name.
+      if File.symlink?(full)
+        file.update(File.readlink(full))
+        kind = "l"
+      else
+        file.update(Sum.read_file(full))
+      end
+      list.update("#{file.hexfinal} #{kind} #{relative}\n")
+    end
+    "#{PREFIX}#{list.hexfinal}"
+  end
+
+  # What `s1:` was, byte for byte: SHA-1 over `<relpath>\0<bytes>\0` for every file in path order. Only for holding an
+  # `s1:` line to its checkout one last time before the line is written again.
+  def self.legacy_tree_hash(dir : String) : String
+    digest = SHA1.new
+    files = [] of String
+    Sum.collect_files(dir, "", files)
+    files.sorted.each do |relative|
+      full = File.join(dir, relative)
+      digest.update(relative)
+      digest.update("\0")
+      digest.update(File.symlink?(full) ? File.readlink(full) : Sum.read_file(full))
+      digest.update("\0")
+    end
+    "#{LEGACY}#{digest.hexfinal}"
+  end
+
+  def self.read_file(path : String) : String
+    read = File.read?(path)
+    if read.is_a?(String)
+      return read
+    end
+    mod_fail(read.message)
+  end
+
+  def self.collect_files(root : String, prefix : String, into : Array(String)) : Nil
+    Dir.children(File.join(root, prefix)).each do |entry|
+      # With `/` on every platform: the path is hashed, so a package with a directory in it hashes one way everywhere.
+      relative = prefix.empty? ? entry : "#{prefix}/#{entry}"
+      full = File.join(root, relative)
+      # Asked of the name and not of what it points at: a link is an entry here and its target text is what
+      # `tree_hash` digests, so a directory link is not walked through.
+      info = File.info?(full, false)
+      if info && info.directory?
+        Sum.collect_files(root, relative, into)
+      else
+        into << relative
+      end
+    end
+  end
+
+  def self.parse(source : String, keys : Array(String), hashes : Array(String)) : Nil
+    text = Sum.read_file(source)
+    line_number = 0
+    text.each_line do |line|
+      line_number += 1
+      stripped = line.strip
+      next if stripped.empty?
+      fields = stripped.split
+      unless fields.size == 3 && (fields[2].starts_with?(PREFIX) || fields[2].starts_with?(LEGACY))
+        mod_fail("#{source}:#{line_number}: not a sum line; the shape is `<path> v<version>[/iyi.mod] #{PREFIX}<hash>`")
+      end
+      # The suffix is part of the key, distinct from the checkout line.
+      key = "#{fields[0]} #{fields[1]}"
+      at = keys.index(key)
+      if at
+        hashes[at] = fields[2]
+      else
+        keys << key
+        hashes << fields[2]
+      end
+    end
+  end
+
+  # Every entry of the `iyi.sum` in *dir* for a version neither selected nor read, sorted.
+  def self.stale(dir : String, keep : Array(Selection), manifests : Array(Selection)) : Array(String)
+    keys = [] of String
+    hashes = [] of String
+    sum_path = File.join(dir, FILE)
+    return keys unless File.file?(sum_path)
+    Sum.parse(sum_path, keys, hashes)
+    wanted = Sum.wanted_keys(keep, manifests)
+    keys.reject { |key| wanted.includes?(key) }.sorted
+  end
+
+  # Drops those entries; the cache's own checkouts are nobody's to rewrite.
+  def self.prune(dir : String, keep : Array(Selection), manifests : Array(Selection)) : Nil
+    dropped = Sum.stale(dir, keep, manifests)
+    return if dropped.empty? || Sum.in_cache?(dir)
+    keys = [] of String
+    hashes = [] of String
+    sum_path = File.join(dir, FILE)
+    Sum.parse(sum_path, keys, hashes)
+    lines = [] of String
+    keys.each_with_index { |key, index| lines << "#{key} #{hashes[index]}\n" unless dropped.includes?(key) }
+    File.write(sum_path, lines.sorted.join)
+  end
+
+  def self.wanted_keys(keep : Array(Selection), manifests : Array(Selection)) : Set(String)
+    wanted = Set(String).new
+    keep.each { |selection| wanted.add("#{selection.path} v#{selection.version}") }
+    manifests.each { |selection| wanted.add("#{selection.path} v#{selection.version}/iyi.mod") }
+    wanted
+  end
+
+  def self.changed(key : String, sum_path : String, expected : String, actual : String) : NoReturn
+    subject = key.ends_with?("/iyi.mod") ? "manifest" : "checkout"
+    mod_fail("#{key} is not what it was: #{sum_path} says #{expected}, " \
+             "the #{subject} hashes to #{actual}. Something between the tag " \
+             "and this machine changed; that is the one thing this file " \
+             "exists to notice (SPEC.md III.7)")
+  end
+end
+
+# One resolution's checks against an `iyi.sum`: manifests are verified before the resolver reads their requirements, then
+# selected trees. Nothing is written until the caller's policy checks have succeeded (`write`).
+pub class SumChecker
+  getter manifests : Array(Selection)
+
+  def initialize(@sum_path : String, @keys : Array(String), @hashes : Array(String), @read_only : Bool)
+    @manifests = [] of Selection
+    @added = 0
+    @restated = 0
+  end
+
+  # Hash exactly the bytes that will be parsed, before their requirements can affect the graph. Replacements are local
+  # policy, not pinned facts.
+  def manifest(selection : Selection, text : String) : Nil
+    key = "#{selection.path} v#{selection.version}/iyi.mod"
+    actual = Sum.manifest_hash(text)
+    at = @keys.index(key)
+    if at
+      expected = @hashes[at]
+      Sum.changed(key, @sum_path, expected, actual) unless expected == actual
+    else
+      SumDBTransport.verify(selection.path, "v#{selection.version}", actual, true)
+      @keys << key
+      @hashes << actual
+      @added += 1
+    end
+    @manifests << selection
+  end
+
+  # Hash *tree* - a cached checkout or a staging directory not yet in the cache - against iyi.sum. A new hash, or a `s1:`
+  # line restated as `h2:`, is a new fact: the checksum database sees it before iyi.sum can say it.
+  def tree(selection : Selection, tree : String) : Nil
+    key = "#{selection.path} v#{selection.version}"
+    actual = Sum.tree_hash(tree)
+    at = @keys.index(key)
+    if at
+      expected = @hashes[at]
+      if expected.starts_with?(Sum::LEGACY)
+        was = Sum.legacy_tree_hash(tree)
+        Sum.changed(key, @sum_path, expected, was) unless expected == was
+        return if @read_only
+        SumDBTransport.verify(selection.path, "v#{selection.version}", actual, false)
+        @restated += 1
+      else
+        return if expected == actual
+        Sum.changed(key, @sum_path, expected, actual)
+      end
+      @hashes[at] = actual
+    else
+      SumDBTransport.verify(selection.path, "v#{selection.version}", actual, false)
+      @added += 1
+      @keys << key
+      @hashes << actual
+    end
+  end
+
+  def pending? : Bool
+    !@read_only && (@added > 0 || @restated > 0)
+  end
+
+  def write : Nil
+    return unless pending?
+    said = "#{@sum_path}: #{@restated} #{@restated == 1 ? "entry" : "entries"} said `#{Sum::LEGACY}`, a hash " \
+           "that could not tell two different trees apart; #{@restated == 1 ? "it" : "each"} matched its checkout"
+    order = @keys.sorted_by { |key| key }
+    text = ""
+    order.each do |key|
+      text = text + key + " " + @hashes[@keys.index(key).as(Int32)] + "\n"
+    end
+    written = File.write?(@sum_path, text)
+    if written.is_a?(Std::File::IOError)
+      # A missing fact must be recorded. An s1 line already matched, so a failed rewrite alone does not prevent the build.
+      mod_fail(written.message) if @added > 0
+      STDERR.puts "#{said} and could not be recorded again as `#{Sum::PREFIX}`: the file could not be " \
+                  "written (#{written.reason}). The build goes on under the `#{Sum::LEGACY}` " \
+                  "#{@restated == 1 ? "line" : "lines"}"
+      return
+    end
+    STDERR.puts "#{said} and is recorded again as `#{Sum::PREFIX}`" if @restated > 0
+  end
+end

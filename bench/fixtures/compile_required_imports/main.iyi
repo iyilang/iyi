@@ -1,0 +1,8 @@
+# The files without a `module` header share the program's scope: what a required file imports, this one names, by the
+# name imported and by the module's.
+import other::{answer}
+require "./shelf"
+
+item = Item.new(3)
+puts item.code, Inventory::Item.new(4).code, make(5).code
+puts on_shelf, answer

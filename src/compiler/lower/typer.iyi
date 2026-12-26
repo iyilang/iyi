@@ -15,10 +15,11 @@ module compiler/lower/typer
 # pointer answers with a word instead of its layout. Caches are keyed by the
 # type's full name, which the port's type model keeps unique.
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/types::{IrType, TypeTable}
 import compiler/ir/layout::{DataLayout}
 import compiler/semantic/top_level::{Type, ClassType, EnumType, LibType, MetaclassType, NilType, NonGenericClassType, NonGenericModuleType, GenericClassType, NoReturnType, VoidType, AliasType, TypeDefType, ModuleType, TraitType, UnionType}
-import compiler/types/types::{PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, NamedTupleInstanceType, GenericClassInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, VirtualType, VirtualMetaclassType, NilableType, ReferenceUnionType, NilableReferenceUnionType, NilableProcType, TypeQueries}
+import compiler/types/types::{PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, NamedTupleInstanceType, NumberValueType, GenericClassInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, VirtualType, VirtualMetaclassType, NilableType, ReferenceUnionType, NilableReferenceUnionType, NilableProcType, TypeQueries}
 import compiler/types/merge::{TypeMerge}
 import compiler/lower/unions::{mixed_union_body, mixed_union_value_area}
 import compiler/types/indirection::{TypeIndirection}
@@ -36,7 +37,14 @@ import compiler/types/rendering::{TypeRenderer}
 # The kind is "int", "float", "char", "bool", "symbol", or "" for anything else.
 pub def primitive_kind(type : Type) : String
   return "" unless type.is_a?(NonGenericClassType)
-  name = type.full_name
+  known = type.primitive_kind
+  return known unless known.nil?
+  type.primitive_kind = named_kind(type.full_name)
+end
+
+private def named_kind(name : String) : String
+  # The longest of the names below has seven bytes; most classes asked about are none of them.
+  return "" if name.bytesize > 7
   if name == "Int8" || name == "UInt8" || name == "Int16" || name == "UInt16" || name == "Int32" || name == "UInt32" || name == "Int64" || name == "UInt64" || name == "Int128" || name == "UInt128"
     return "int"
   end
@@ -94,7 +102,7 @@ pub def passed_by_value?(type : Type) : Bool
     concrete = TypeIndirection.includers_value_type(type)
     return passed_by_value?(concrete) unless concrete.object_id == type.object_id
   end
-  if type.is_a?(NonGenericModuleType) || type.is_a?(TraitType) || type.is_a?(GenericModuleInstanceType)
+  if type.is_a?(NonGenericModuleType) || type.is_a?(TraitType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
     # The hosted rule (codegen/types.cr; TraitType < NonGenericModuleType there): the union of the
     # implementors is passed by value when it is a mixed union, and one implementor answers for
     # itself (NEEDS.md row 5).
@@ -121,8 +129,9 @@ pub def passed_by_value?(type : Type) : Bool
   false
 end
 
-# The types that include a module, as the hosted `including_types` gives them. A module's own metaclass
-# includes the module (for `extend`), and that is not an implementor.
+# The types that include a module, as the hosted `including_types` gives them: a class or an abstract struct with its
+# subclasses, whose values a value of the module can be, and the metaclass of what extends it: a module that extends itself
+# (`extend self`) is a value of its own type.
 pub def module_implementors(type : Type) : Array(Type)
   found = [] of Type
   collect_implementors(type, found)
@@ -141,14 +150,20 @@ def collect_implementors(type : Type, found : Array(Type), visited : Array(UInt6
   return nil if visited.includes?(type.object_id)
   visited << type.object_id
   TypeIntersect.direct_includers(type).each do |t|
-    next if t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType)
     if TypeIntersect.module_like?(t)
       collect_implementors(t, found, visited)
-    elsif !found.any? { |known| known.object_id == t.object_id }
-      found << t
+    else
+      whole = TypeQueries.virtual_type(t)
+      found << whole unless found.any? { |known| known.object_id == whole.object_id }
     end
   end
   nil
+end
+
+# The type a value of a module with *implementors* is held as: the one there is, or their union, the one union the program has
+# of them (hosted remove_indirection).
+def implementors_type(type : Type, implementors : Array(Type)) : Type
+  TypeIntersect.union_or_nil(type.program, implementors).as(Type)
 end
 
 # The hosted reference unions (ReferenceUnionType, NilableReferenceUnionType) are one pointer: a union
@@ -172,7 +187,7 @@ pub def expand_union_types(union : UnionType) : Array(Type)
   return members unless members.any? { |member| member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) }
   expanded = [] of Type
   members.each do |member|
-    if member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) || member.is_a?(GenericModuleInstanceType)
+    if member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) || member.is_a?(GenericModuleInstanceType) || member.is_a?(GenericTraitInstanceType)
       includers = [] of Type
       TypeIntersect.add_including_types(member, includers)
       if includers.empty?
@@ -196,6 +211,10 @@ pub class LowerTyper
   getter iyi_layout : Bool
 
   @cache : Hash(String, IrType)
+  # The same by the type's address, for one asked for before: its name is not made and hashed again. The types are held,
+  # so that no other type is ever at the address of one of them.
+  @by_type : Hash(UInt64, IrType)
+  @types_held : Array(Type)
   @wants_size_cache : Hash(String, IrType)
   @struct_cache : Hash(String, IrType)
   @wants_size_struct_cache : Hash(String, IrType)
@@ -206,6 +225,8 @@ pub class LowerTyper
 
   def initialize(@table : TypeTable, @layout : DataLayout, @iyi_layout : Bool)
     @cache = Hash(String, IrType).new
+    @by_type = Hash(UInt64, IrType).new
+    @types_held = [] of Type
     @wants_size_cache = Hash(String, IrType).new
     @struct_cache = Hash(String, IrType).new
     @wants_size_struct_cache = Hash(String, IrType).new
@@ -217,6 +238,9 @@ pub class LowerTyper
 
   # The hosted `llvm_type(type, wants_size)`: the IR type of a value of *type*.
   def llvm_type(type : Type, wants_size : Bool = false) : IrType
+    if !wants_size && (known = @by_type[type.object_id]?)
+      return known
+    end
     key = type.full_name
     if wants_size
       if cached = @wants_size_cache[key]?
@@ -226,11 +250,13 @@ pub class LowerTyper
       @wants_size_cache[key] = made
       return made
     end
-    if cached = @cache[key]?
-      return cached
+    made = @cache[key]?
+    if made.nil?
+      made = create_llvm_type(type, false)
+      @cache[key] = made
     end
-    made = create_llvm_type(type, false)
-    @cache[key] = made
+    @types_held << type
+    @by_type[type.object_id] = made
     made
   end
 
@@ -372,7 +398,6 @@ pub class LowerTyper
       return llvm_type(TypeMerge.remove_alias(type), wants_size)
     end
     if type.is_a?(UnionType)
-      return @table.ptr if reference_union?(type.as(UnionType))
       return mixed_union_struct(type, wants_size)
     end
     if type.is_a?(GenericClassType)
@@ -388,9 +413,9 @@ pub class LowerTyper
       return llvm_type(concrete, wants_size) unless concrete.object_id == type.object_id
     end
     # An instance of a generic module with includers is the union of them as well (hosted remove_indirection).
-    if type.is_a?(GenericModuleInstanceType)
+    if type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
       implementors = module_implementors(type)
-      return module_union_struct(type, implementors, wants_size) unless implementors.empty?
+      return llvm_type(implementors_type(type, implementors), wants_size) unless implementors.empty?
       # Nothing includes it: no value of it exists, and a union with Nil that names it holds only Nil (hosted builds
       # `@m : Gm(Int32)?` that nothing assigns); it answers `i1`, as a module without includers does.
       return @table.int1
@@ -406,7 +431,7 @@ pub class LowerTyper
         return @table.int32 if type.iyi_unit
         return @table.int1
       end
-      return module_union_struct(type, implementors, wants_size)
+      return llvm_type(implementors_type(type, implementors), wants_size)
     end
     if type.is_a?(NonGenericClassType) || type.is_a?(GenericClassInstanceType)
       # The size of a class is the size of a pointer.
@@ -417,12 +442,8 @@ pub class LowerTyper
       return final_type if type.struct?
       return @table.ptr
     end
-    # An instance of a generic trait (`Enumerable(Int32)`) holding a value is hosted's union of the types that implement it
-    # with those arguments; the port does not find the implementers of a trait instance, so a variable, element or
-    # field of that type is refused by name (a parameter or receiver of it reads the argument's own type).
-    if type.is_a?(GenericTraitInstanceType)
-      raise "not ported: #{type.full_name}, an instance of a generic trait, as the type of a stored value (hosted llvm_typer.cr lays it out as the union of the types implementing it)"
-    end
+    # What a generic holds of its parameter (`Pointer(T)` in `Array(1)`) where a number is given: the literal's own type.
+    return @table.int(type.literal.kind.bit_width) if type.is_a?(NumberValueType) && !type.literal.kind.float?
     raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"
   end
 
@@ -478,6 +499,7 @@ pub class LowerTyper
     if type.is_a?(NonGenericClassType) || type.is_a?(GenericClassInstanceType)
       return instance_var_struct(type, wants_size)
     end
+    return create_llvm_struct_type(type.remove_typedef, wants_size) if type.is_a?(TypeDefType)
     raise "BUG: llvm_struct_type of #{type.full_name} is not ported yet (hosted create_llvm_struct_type)"
   end
 
@@ -515,7 +537,7 @@ pub class LowerTyper
       raise "BUG: instance variable #{ivar_name} of #{type.full_name} has no type yet (declarations slice)" if var_type.nil?
       fields << (TypeQueries.extern?(type) ? llvm_embedded_c_type(var_type.as(Type), wants_size) : llvm_embedded_type(var_type.as(Type), wants_size))
     end
-    @table.set_body(named, fields, false)
+    @table.set_body(named, fields, TypeQueries.packed?(type))
     named
   end
 
@@ -574,44 +596,15 @@ pub class LowerTyper
     named
   end
 
-  # The hosted union of a module's implementors: all reference types make a reference union, a pointer
-  # (`type_id_pointer`); otherwise the mixed union struct of the implementors, named by their union as the
-  # hosted llvm_name spells it. A module is named in the cache by its own full name.
-  def module_union_struct(type : Type, members : Array(Type), wants_size : Bool) : IrType
-    all_references = true
-    members.each do |member|
-      all_references = false unless TypeQueries.reference_like?(member)
-    end
-    return @table.ptr if all_references
-    name = "(#{members.map { |m| TypeRenderer.render(m, codegen: true) }.join(" | ")})"
-    name = "#{name}.wants_size" if wants_size
-    if cached = @structs[name]?
-      return cached
-    end
-    named = @table.named_struct(name)
-    @structs[name] = named
-    key = type.full_name
-    if wants_size
-      @wants_size_cache[key] = named
-    else
-      @cache[key] = named
-    end
-    max_size = 0_i64
-    max_alignment = pointer_size.to_i32
-    members.each do |member|
-      member_type = llvm_type(member, true)
-      size = size_of(member_type)
-      align = align_of(member_type)
-      max_size = size if size > max_size
-      max_alignment = align if align > max_alignment
-    end
-    @table.set_body(named, mixed_union_body(@table, max_size, max_alignment), false)
-    named
-  end
-
   # The hosted `union_value_type(MixedUnionType)`: the value area of a mixed union's struct.
   def union_value_type(type : Type) : IrType
     mixed_union_value_area(llvm_type(type))
+  end
+
+  # Whether a value of *type* is too large for loads and stores of its words: up to here the module is hosted's, above it
+  # hosted's own takes seconds and gigabytes, or ends the compiler.
+  def moved_whole?(type : IrType) : Bool
+    size_of(type) > 4096
   end
 
   # The hosted `passed_indirectly?`: a value of more than INDIRECT_ABOVE (128) bytes travels

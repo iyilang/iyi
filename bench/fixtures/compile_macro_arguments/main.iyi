@@ -1,0 +1,252 @@
+# What a macro is given: a splat takes every argument from its place on, and a parameter after it is given by name; a
+# `{{ yield a, b }}` puts its values where the block writes its parameters; a call at the top of a file sees its locals.
+macro listed(first, *rest, last = 3, **named)
+  puts {{ first.stringify }}, {{ rest.stringify }}, {{ last.stringify }}, {{ named.stringify }}
+end
+
+listed 1
+listed 1, 2
+listed 1, 2, 3
+listed 1, 2, last: 4
+listed 1, 2, last: 4, other: 5
+listed last: 1, first: 2
+
+macro after(*all, last)
+  puts {{ all.stringify }}, {{ last.stringify }}
+end
+
+after 1, 2, last: 3
+after last: 1
+
+macro bare(first, *, last, more = 1)
+  puts {{ first }}, {{ last }}, {{ more }}
+end
+
+bare 1, last: 2
+bare 1, more: 4, last: 2
+
+# A named argument whose name is the double splat's own takes its place.
+macro own_name(**named)
+  puts {{ named.stringify }}
+end
+
+own_name named: 1, other: 2
+
+macro each_of(*values)
+  {% for value, index in values %}
+    {{ yield value, index }}
+  {% end %}
+end
+
+each_of(5, "a", :q) { |value, index| puts {{ value }}, {{ index }} }
+
+macro pair
+  {{ yield 1 + 2, [1, 2] }}
+end
+
+pair do |sum, list|
+  puts {{ sum }}, {{ list }}.size, [{{ sum }}].map { |x| x + {{ sum }} }
+  held = ->(x : Int32) { x * {{ sum }} }
+  puts held.call(2)
+end
+pair { puts "no parameter" }
+
+macro twice
+  {{ yield }}
+  {{ yield }}
+end
+
+macro add(name)
+  {{ name }} += 1
+end
+
+count = 0
+twice { count += 1 }
+add(count)
+puts count
+
+# A macro given a local in a branch the local's type never enters: the local is a variable there too.
+macro later(value)
+  defer puts({{value}})
+end
+
+def branches : Nil
+  held = 1
+  if held.is_a?(String)
+    later held
+    {% begin %}
+      puts held
+    {% end %}
+  end
+  later held
+  puts "branches"
+end
+
+branches
+
+# What a macro appends to a list of its block is there once.
+macro appended(&block)
+  {% list = block.body; list << 7 %}
+  puts {{list}}
+end
+
+appended { [1, 2] }
+
+# `resolve?` of a type the program declares, whatever holds its name, and nil where a name in it is none.
+class Crate(T)
+end
+
+macro resolved(*types)
+  {% for type in types %}
+    puts {{type.type.resolve? ? type.type.resolve.stringify : "none"}}
+  {% end %}
+end
+
+resolved a : Crate(Int32), b : Crate(Int32?), c : Crate(Missing), d : Int32.class, e : Int32 -> String, f : Missing?, g : Array(Missing), h : Crate(Crate(String)), i : Crate(Int32, Int32)
+
+# The id of a call with no receiver and no positional argument is its name.
+def filled(value = 1, &) : Int32
+  yield value
+end
+
+macro named(call)
+  puts {{call.id.stringify}}, {{call.stringify}}
+end
+
+named filled()
+named filled(value: 3)
+named(filled(&block))
+named filled(4)
+
+# What an instance written in macro code says of its type arguments and of itself.
+class Shape(T, *U)
+end
+
+macro instances(*types)
+  {% for type in types %}
+    puts {{type.resolve.type_vars.stringify}}, {{type.resolve.instance.stringify}}
+  {% end %}
+end
+
+instances Shape(Int32, String, Char), Shape(Int32), StaticArray(Int32, 3), Proc(Int32, Char, String), Array(Int32?), Tuple(Int32, String)
+
+# A def a macro writes out again takes the block it took.
+macro kept(definition)
+  {{definition}}
+end
+
+kept(def unread(value : Int32, &block) : Int32
+  value
+end)
+puts unread(1) { 2 }
+
+# A macro written in a `verbatim` is the text it is written as.
+macro writing
+  {% verbatim do %}
+    macro written(value)
+      puts {{value}} * 2, {{value.stringify}}
+      {% for item in [1, 2] %}
+        puts {{item}} + 1
+      {% end %}
+    end
+  {% end %}
+end
+
+writing
+written 4
+
+# A symbol answers as the string it writes, which stands nowhere; so does an id, where it stands.
+macro standing(symbol, name)
+  puts {{symbol.line_number}}.nil?, {{symbol.filename}}.nil?, {{symbol.doc.class_name}}
+  puts {{name.doc.class_name}}, {{name.id.doc.class_name}}, {{name.filename.class_name}}, {{name.line_number}} == __LINE__
+end
+
+standing :here, there
+
+# `gsub` with a block over text that is not ASCII.
+puts {{ "héllo ß".gsub(/[a-z](o)?/) { |all, groups| groups[1] ? "<#{groups[1].id}>" : all.upcase } }}
+puts {{ "ééa".gsub(/a/) { |all| all + "x" } }}
+
+# Names and text that are not ASCII: a setter, a command, a pattern of an enum's member.
+class Çay
+  property ölçü = 1
+end
+
+enum Renk
+  Kır
+  Éa
+  Yeşil
+end
+
+def ölçü_of(renk : Renk)
+  case renk
+  in .kır?   then 1
+  in .éa?    then 2
+  in .yeşil? then 3
+  end
+end
+
+macro written_as(node)
+  puts {{node.stringify}}
+end
+
+written_as Çay.new.ölçü = 3
+written_as `yaz ş #{1} é`
+çay = Çay.new
+çay.ölçü += 4
+puts çay.ölçü, ölçü_of(Renk::Éa), ölçü_of(Renk::Yeşil), Renk::Kır.kır?
+puts {{ Hash(Çay | Int32, Renk?).stringify }}
+
+# What an instance's type parameters are: a named tuple's is itself, a static array's size a number, a proc's inputs a tuple.
+def held_by(value : T) forall T
+  puts {{T.type_vars.stringify}}, {{T.type_vars.map(&.class_name).stringify}}
+end
+
+macro parameters_of(type)
+  puts {{type.resolve.type_vars.stringify}}, {{type.resolve.type_vars.map(&.class_name).stringify}}
+end
+
+held_by({a: 1, "b c": {ş: 'x'}})
+held_by({1, "x"})
+held_by(->(a : Int32, b : Bool) { a })
+held_by(StaticArray(Int32, 3).new)
+held_by([1])
+held_by(1)
+parameters_of NamedTuple(a: Int32)
+parameters_of StaticArray(Int32, 3)
+parameters_of Proc(Int32, String)
+parameters_of Array(NamedTuple(a: Int32))
+
+# The program's own node knows its methods and constants, those written above.
+GIVEN = 1
+puts {{@top_level.methods.map(&.name.stringify).includes?("held_by")}}, {{@top_level.methods.map(&.name.stringify).includes?("later_on")}}
+puts {{@top_level.has_method?("held_by")}}, {{@top_level.has_method?(:memcpy)}}, {{@top_level.has_method?("later_on")}}
+puts {{@top_level.has_constant?(:GIVEN)}}, {{@top_level.constant("GIVEN")}}, {{@top_level.superclass.stringify}}, {{@top_level.abstract?}}, {{@type == @top_level}}, {{@top_level.class.stringify}}
+
+def later_on
+end
+
+# `debug` prints what is written so far while it compiles, formatted or not, and writes nothing itself.
+macro shown
+  puts   (  1 )
+  {% debug %}
+  {{debug(false)}}
+end
+
+shown
+
+# A range in macro code is the code written: its ends are read where something walks it or cuts by it.
+macro ranges(first, last)
+  puts {{(first..last).stringify}}, {{(first..last).end.class_name}}, {{ {first, first...last}.stringify }}
+  {% kept = (first + 1)..last %}
+  puts {{kept.stringify}}, {{kept.begin.stringify}}, {{kept.to_a.stringify}}, {{[1, 2, 3, 4, 5][kept].stringify}}, {{"abcdef"[kept]}}, {{"abcdef".id[kept].stringify}}
+  {% to = 1 %}
+  {% late = 0..to %}
+  {% to = 3 %}
+  {% for number in late %}
+    puts {{number}}
+  {% end %}
+  puts {{late.map { |number| number * 2 }.stringify}}, {{(unknown..1).excludes_end?}}
+end
+
+ranges(1, 3)

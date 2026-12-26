@@ -22,8 +22,7 @@ module compiler/lower/class_var
 #   - a read before the declaration when `__iyi_once` is not declared (hosted `run_once`, once.cr:22);
 #   - a class variable declared without an initialiser, unless it is a nilable reference or proc (its global starts as null or a zero pair), or
 #     with a nil value, unless it is one of those or a mixed union with Nil (a zero aggregate);
-#   - a class variable whose owner is a module some type includes (an includer reads its own copy, types.cr lookup_class_var?);
-#   - a read through a virtual owner (the hosted `read_virtual_class_var_ptr` function).
+#   - a class variable whose owner is a module some type includes (an includer reads its own copy, types.cr lookup_class_var?).
 # Thread-local class variables: a `@[ThreadLocal]` variable's global is local-exec (hosted `declare_thread_local`,
 # class_var.cr:27-34), the model every non-Windows target uses, and `declare_cvar_global` sets it from the variable's
 # `thread_local` flag. The analysis sets that flag on a typed declaration only (main_visitor.iyi replace_class_var). The
@@ -35,30 +34,37 @@ module compiler/lower/class_var
 # caller keeps a pointer in an alloca, the accessor stores the global's address through it, and the caller loads that
 # address. Refused by name: aarch64 Linux, and the Windows general-dynamic model.
 
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, ClassDef, Expressions, ModuleDef, NilLiteral, NumberLiteral, SymbolLiteral, TypeDeclaration}
+import compiler/foundation/errors::{raise}
+import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, Expressions, NilLiteral, NumberLiteral, Path, SymbolLiteral, TypeDeclaration}
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Attribute, Inst, Op, CallConv, Ordering}
+import compiler/ir/inst::{Attribute, Inst, IntPredicate, Op, CallConv, Ordering}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/types::{IrType}
-import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar}
-import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor}
+import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar, LowerVars}
+import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor, describe_internal_function, set_debug_location}
+import compiler/lower/locals::{prepare_initializer}
 import compiler/lower/pending::{refuse_port}
 import compiler/lower/preempt::{pure_asm}
 import compiler/lower/globals::{ClassVarState, cvar_global_name, cvar_key, cvar_suffix}
 import compiler/lower/const::{const_scope, literal_node_value, literal_of_type, run_once}
 import compiler/lower/fun::{block_ended?}
-import compiler/lower/cast::{assign, nilable_reference_type?, to_lhs}
+import compiler/lower/cast::{assign, nilable_reference_type?, to_lhs, type_id_of_value, type_id_value}
 import compiler/lower/symbols::{symbol_index}
 import compiler/lower/typer::{passed_by_value?, module_implementors, primitive_kind}
 import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, SemanticProgram, Type, UnionType, symbol_enum_target}
 import compiler/lower/const::{symbol_enum_member_value}
-import compiler/types/types::{GenericInstanceType, MixedUnionType, NilableProcType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, MixedUnionType, NilableProcType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import compiler/types/rendering::{TypeRenderer}
 
 # The scope a class variable name is looked up in: the type of the function being lowered, or else the class
 # whose body is being lowered (a declaration is visited in its class body, where the context is the program),
 # or else the program. The analysis looks the name up in the scope it typed it in (main_visitor.iyi `visit(ClassVar)`).
 pub def class_var_scope(low : Lowerer) : ModuleType
   ct = low.current_context.type
+  # A def of a class with subclasses, run on any of them: its class variables are looked up from the class itself, and
+  # each subclass has its own copy (virtual_class_var_pointer).
+  ct = ct.as(VirtualMetaclassType).instance_type if ct.is_a?(VirtualMetaclassType)
+  ct = ct.as(VirtualType).base_type if ct.is_a?(VirtualType)
   # Hosted class_var_owner (types.cr:2386-2388): a generic instance's class variables are its generic type's.
   if ct.is_a?(GenericInstanceType) && ct.as(GenericInstanceType).generic_type.is_a?(ModuleType)
     return ct.as(GenericInstanceType).generic_type.as(ModuleType)
@@ -85,21 +91,11 @@ pub def in_class_body?(low : Lowerer) : Bool
   low.globals.body_scopes.size > 0
 end
 
-# The hosted `visit(ClassDef)` enters the class: its body is lowered with the class as the scope. Answers whether
-# a scope was entered, which `class_body_leave` needs. The definition's name reaches private items (reopening
-# `A::Inn` of a private Inn is not a reference); semantic has already resolved it.
-pub def class_body_enter(low : Lowerer, node : ClassDef) : Bool
-  t = low.analysed.program.lookup_type_path_any?(node.name, class_var_scope(low))
-  if t.is_a?(ModuleType)
-    low.globals.enter_class_body(t.as(ModuleType))
-    return true
-  end
-  false
-end
-
-# The hosted `visit(ModuleDef)` enters the module exactly as a class body.
-pub def module_body_enter(low : Lowerer, node : ModuleDef) : Bool
-  t = low.analysed.program.lookup_type_path_any?(node.name, class_var_scope(low))
+# The hosted `visit(ClassDef)`, `visit(ModuleDef)` and `visit(EnumDef)` enter the type *name* names: its body is lowered
+# with it as the scope. Answers whether a scope was entered, which `class_body_leave` needs. The definition's name reaches
+# private items (reopening `A::Inn` of a private Inn is not a reference); semantic has already resolved it.
+pub def type_body_enter(low : Lowerer, name : Path) : Bool
+  t = low.analysed.program.lookup_type_path_any?(name, class_var_scope(low))
   if t.is_a?(ModuleType)
     low.globals.enter_class_body(t.as(ModuleType))
     return true
@@ -162,6 +158,10 @@ pub def class_var_declarer(scope : ModuleType, name : String) : ModuleType?
   end
   if start.is_a?(ClassType)
     sc = start.as(ClassType).superclass
+    # An instance of a generic holds none of its own: its generic's ancestors do (lookup_class_var?).
+    while sc.is_a?(GenericInstanceType) && (generic = sc.as(GenericInstanceType).generic_type).is_a?(ClassType)
+      sc = generic.as(ClassType).superclass
+    end
     if sc.is_a?(ModuleType)
       return class_var_declarer(sc.as(ModuleType), name)
     end
@@ -194,21 +194,26 @@ end
 # module's own variable read from the module is the module's (types.cr:1255-1256): from the module's class methods
 # (the scope is its metaclass, or the module itself: a module instance method is typed for each includer, whose own
 # scope it then has) and from its body. A type that includes the module reads its own copy instead
-# (types.cr:1258-1280), which is not ported, so any other read of a variable of a module some type includes still
-# refuses by name, as generic owners do.
+# (types.cr:1258-1280): it is the includer that owns it, as a class that inherits one has. Any other read of a
+# variable of a module some type includes still refuses by name, as generic owners do.
 pub def cvar_owner(low : Lowerer, name : String) : ModuleType
   scope = class_var_scope(low)
   if class_var_declarer(scope, name).nil?
-    # A variable an included module declares: hosted gives the includer its own copy (types.cr:1267-1280), which is not
-    # ported.
-    if mod = included_class_var_module(class_var_start(scope), name, [] of UInt64)
-      refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is not a class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
+    # A variable an included module declares: hosted gives the includer its own copy (types.cr:1267-1280), made from
+    # the module's (its type and initializer), so the includer is the owner, as a class that inherits one has. A module
+    # that includes the module (itself an includer for each type that includes it) is not ported.
+    start = class_var_start(scope)
+    if mod = included_class_var_module(start, name, [] of UInt64)
+      if start.is_a?(ClassType) && !start.full_name.includes?("(")
+        return start
+      end
+      refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is included by #{start.full_name}, not a plain class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
     end
     raise "BUG: no class declares class variable #{name} from this scope (hosted class_var.cr: class_var_global_name)"
   end
   o = class_var_start(scope)
   own_module_read = !o.class_vars[name]?.nil? && (scope.is_a?(MetaclassType) || scope.object_id == o.object_id || in_class_body?(low))
-  if !o.is_a?(ClassType) && !own_module_read && !module_implementors(o).empty?
+  if !o.is_a?(ClassType) && !own_module_read && module_implementors(o).any? { |t| !t.is_a?(MetaclassType) && !t.is_a?(VirtualMetaclassType) }
     refuse_port("lower: class variable #{name} is declared in #{o.full_name}, which is not a class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
   end
   if o.full_name.includes?("(")
@@ -226,18 +231,14 @@ pub def cvar_ir_type(low : Lowerer, cvar : MetaTypeVar) : IrType
   if nilable_reference_type?(cvar.type)
     return low.module.types.ptr
   end
-  if cvar.type.is_a?(NilableProcType)
+  # A proc is a scalar: the function and its closure's data.
+  if cvar.type.is_a?(NilableProcType) || cvar.type.is_a?(ProcInstanceType)
     return low.typer.llvm_type(cvar.type)
   end
   if zero_aggregate_cvar?(cvar)
     return low.typer.llvm_type(cvar.type)
   end
-  if passed_by_value?(cvar.type)
-    if low.typer.passed_indirectly?(cvar.type)
-      refuse_port("lower: class variable #{cvar.name} has an indirectly passed aggregate initializer: hosted copy_value is not ported yet")
-    end
-    return low.typer.llvm_type(cvar.type)
-  end
+  return low.typer.llvm_type(cvar.type) if passed_by_value?(cvar.type)
   ir = low.typer.llvm_type(cvar.type)
   # Nil is the one value-less type: a class variable of it is the empty `Nil` struct (hosted llvm_type(NilType)).
   return ir if cvar.type.is_a?(NilType)
@@ -377,6 +378,7 @@ pub def create_cvar_read_function(low : Lowerer, cvar : MetaTypeVar, name : Stri
   ptr = low.module.types.ptr(0)
   fun_type = low.module.types.func([] of IrType, ptr)
   fn = low.begin_main_function(read_name, fun_type, false)
+  describe_internal_function(low, fn, nil) # hosted class_var.cr:335
   fn.call_convention = CallConv::Iyi
   fn.linkage = Linkage::Internal
   st.read_fn = fn
@@ -423,15 +425,17 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   saved = low.enter_main
   fun_type = low.module.types.func([] of IrType, low.module.types.void)
   fn = low.begin_main_function(init_name, fun_type, true)
+  describe_internal_function(low, fn, node.location) # hosted class_var.cr:429
   fn.call_convention = CallConv::Iyi
   fn.linkage = Linkage::Internal
   # Hosted class_var.cr:156-163 evaluates the initializer in its declaring
   # class, with fresh locals, even when another function triggered a lazy read.
-  context = LowerContext.new(fn, fun_type, owner, Hash(String, LowerVar).new)
+  context = LowerContext.new(fn, fun_type, owner, LowerVars.new)
   context.inherit_preempt(low.context)
   context.top_level = true
   low.context = context
   low.needs_value = true
+  prepare_initializer(low, node)
   low.body_visitor.as(BodyVisit).visit_body(low, node)
   v = low.last
   if v.nil?
@@ -446,7 +450,7 @@ pub def make_cvar_init_function(low : Lowerer, cvar : MetaTypeVar, init_name : S
   if (ir.int? || ir.float?) && val.is_a?(Inst) && (val.as(Inst).op == Op::ConstInt || val.as(Inst).op == Op::ConstFloat)
     global.initializer = val
   else
-    if passed_by_value?(cvar.type)
+    if passed_by_value?(cvar.type) || cvar.type.is_a?(ProcInstanceType)
       global.initializer = low.builder.const_zero(ir)
       value_type = low.analysed.type_of?(node).as(Type)
       assign(low, global, cvar.type, value_type, val)
@@ -502,12 +506,14 @@ pub def initialize_class_var(low : Lowerer, cvar : MetaTypeVar) : Nil
     # this site calls once. A block that already ended (a NoReturn call before this declaration) gets no call.
     flag = declare_cvar_flag(low, cvar, name, st)
     if !block_ended?(low)
+      set_debug_location(low, node) # hosted lazy_initialize_class_var (class_var.cr:135)
       run_once(low, flag, fn.as(Function))
     end
     return
   end
   st.no_init_flag = true
   ft = low.module.types.func([] of IrType, low.module.types.void)
+  set_debug_location(low, node) # hosted initialize_class_var (class_var.cr:124)
   low.builder.call(ft, fn.as(Function), [] of Value, "")
 end
 
@@ -560,6 +566,10 @@ end
 # The pointer a read loads from and an assignment stores to: the global itself, or for a thread-local variable the address
 # the accessor gives on this thread (hosted `read_class_var_ptr` returns what `get_global` gives).
 pub def class_var_pointer(low : Lowerer, cvar : MetaTypeVar) : Value
+  virtual = low.current_context.type
+  if virtual.is_a?(VirtualType) || virtual.is_a?(VirtualMetaclassType)
+    return virtual_class_var_pointer(low, cvar, virtual.as(Type))
+  end
   owner = cvar_owner(low, cvar.name)
   name = cvar_global_name(owner, cvar.name)
   st = low.globals.class_var_state(cvar_key(owner, cvar.name))
@@ -576,6 +586,78 @@ pub def class_var_pointer(low : Lowerer, cvar : MetaTypeVar) : Value
     return g
   end
   thread_local_address(low, cvar, name, g)
+end
+
+# The hosted `read_virtual_class_var_ptr` and `read_virtual_metaclass_class_var_ptr` (class_var.cr): in a def whose self is
+# any subclass, the variable is the copy of the class self is, so its address comes from `~Owner+::name:read`, which
+# compares self's type id with each class that has a copy.
+def virtual_class_var_pointer(low : Lowerer, cvar : MetaTypeVar, virtual : Type) : Value
+  self_var = low.current_context.vars["self"]?
+  if self_var.nil?
+    # A proc literal holds no self it does not name; hosted stops there with "BUG: called type_id for Mid+ (VirtualType)".
+    refuse_port("lower: class variable #{cvar.name} is read in a proc whose method #{virtual.full_name} subclasses share: the proc holds no self to tell them apart (hosted read_virtual_class_var_ptr, class_var.cr:320)")
+  end
+  self_id = type_id_of_value(low, Compiler::Syntax::Ast::ClassVar.new(cvar.name), self_var.as(LowerVar).pointer, virtual)
+  i32 = low.module.types.int32
+  ft = low.module.types.func([i32] of IrType, low.module.types.ptr(0))
+  spelled = virtual.is_a?(VirtualMetaclassType) ? virtual.as(VirtualMetaclassType).instance_type.base_type : virtual.as(VirtualType).base_type
+  spelled_kind = virtual.is_a?(VirtualMetaclassType) ? "+.class" : "+"
+  name = "~" + TypeRenderer.render(spelled, codegen: true) + spelled_kind + cvar_suffix(cvar.name) + ":read"
+  fn = low.module.get_function?(name) || make_virtual_cvar_read_function(low, cvar, virtual, name, ft)
+  low.builder.call(ft, fn.as(Function), [self_id] of Value, "")
+end
+
+def make_virtual_cvar_read_function(low : Lowerer, cvar : MetaTypeVar, virtual : Type, name : String, ft : IrType) : Function
+  metaclass = virtual.is_a?(VirtualMetaclassType)
+  base = (metaclass ? virtual.as(VirtualMetaclassType).instance_type : virtual.as(VirtualType)).base_type
+  holders = [] of Type
+  class_var_holders(base, holders)
+  saved = low.enter_main
+  fn = low.begin_main_function(name, ft, true)
+  describe_internal_function(low, fn, nil)
+  fn.call_convention = CallConv::Iyi
+  fn.linkage = Linkage::Internal
+  seen = Set(UInt64).new
+  holders.each do |type|
+    next if seen.includes?(type.object_id) || TypeQueries.unbound?(type)
+    seen.add(type.object_id)
+    owner = type.is_a?(GenericInstanceType) ? type.as(GenericInstanceType).generic_type : type
+    next unless owner.is_a?(ModuleType)
+    copy = owner.as(ModuleType).lookup_class_var?(cvar.name)
+    next if copy.nil?
+    compared = metaclass ? metaclass_of_holder(type) : type
+    current = low.new_block("current_type")
+    following = low.new_block("next_type")
+    equal = low.builder.icmp(IntPredicate::EQ, fn.params[0], type_id_value(low, compared))
+    low.builder.cond_br(equal, current, following)
+    low.builder.position_at_end(current)
+    context = LowerContext.new(fn, ft, owner, LowerVars.new)
+    context.inherit_preempt(low.context)
+    context.top_level = true
+    low.context = context
+    low.builder.ret(class_var_pointer(low, copy.as(MetaTypeVar)))
+    low.builder.position_at_end(following)
+  end
+  low.builder.unreachable
+  low.finish_main_function
+  low.leave_main(saved)
+  fn
+end
+
+# *type* and every class below it that an object can be of. Hosted compares self's id with a generic class's own, which no
+# object has, and an instance of a generic subclass falls off the end of its function; here each instance is one of the
+# classes, and reads its generic's copy.
+def class_var_holders(type : Type, into : Array(Type)) : Nil
+  into << type unless type.is_a?(GenericClassType)
+  if type.is_a?(GenericClassType)
+    type.as(GenericClassType).instantiated_types.each { |instance| class_var_holders(instance, into) }
+  end
+  TypeQueries.subclasses(type).each { |sub| class_var_holders(sub, into) }
+end
+
+def metaclass_of_holder(type : Type) : Type
+  return type.as(GenericClassInstanceType).metaclass if type.is_a?(GenericClassInstanceType)
+  type.as(ModuleType).metaclass
 end
 
 # The hosted `get_global` for a thread-local (codegen.cr:1689-1693): under the iyi prelude on Linux the address comes
@@ -612,18 +694,17 @@ end
 # The hosted `read_class_var` (class_var.cr:200-203) keeps aggregate values as
 # pointers and loads scalar values through `to_lhs`.
 pub def codegen_class_var_read(low : Lowerer, node : Compiler::Syntax::Ast::ClassVar) : Nil
+  set_debug_location(low, node) # hosted read_class_var (class_var.cr:198)
   cvar = class_var_of(low, node)
   low.last = to_lhs(low, class_var_pointer(low, cvar), cvar.type)
 end
 
-# The hosted `visit(PointerOf)` of a class variable (codegen.cr:1007-1021): initialise it if it has an
-# initialiser, then the address of its global (the thread-local accessor's address when it is thread-local).
+# The hosted `visit(PointerOf)` of a class variable (codegen.cr:1007-1021): the address of its global (the thread-local
+# accessor's address when it is thread-local), initialised first. Hosted calls the initialiser itself at every
+# `pointerof` no read came before, which puts the first value back over what the program wrote. Here a pointer is a read
+# like any other: the value was set by the declaration above it, or is set once, behind the flag.
 pub def codegen_pointerof_class_var(low : Lowerer, node : Compiler::Syntax::Ast::ClassVar) : Nil
-  cvar = class_var_of(low, node)
-  if cvar.initializer
-    initialize_class_var(low, cvar)
-  end
-  low.last = class_var_pointer(low, cvar)
+  low.last = class_var_pointer(low, class_var_of(low, node))
 end
 
 # The hosted class-variable assignment stores through the shared conversion path.

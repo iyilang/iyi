@@ -1,0 +1,75 @@
+# The edit an error offers: what `check -f json` hands over as `suggested_edit` and `iyi fix` writes into the file. Hosted
+# passes it beside each sentence (`suggestion:` of ASTNode#raise and SyntaxException); the sentence always says it, in
+# quotes, and it stands for the characters the error's caret is under, so it is read from there. A sentence that names a
+# spelling the edit does not fit has no edit.
+
+module compiler/foundation/suggestions
+
+pub class Suggestions
+  # What the error *message* would put in the place of the *size* characters it is about, or nil.
+  def self.of(message : String, size : Int32) : String?
+    return nil if size < 1
+    # A word of a comment written as in C is no name to correct.
+    return nil if message.includes?("is integer division, so the words after it are read as code")
+    return "!" if message.starts_with?("`?` starts a ternary here")
+    return "." if message.starts_with?("a module's function is called with `.`")
+    return "forall" if message.starts_with?("`where` bounds an associated type of the trait")
+    if message.starts_with?("`using` is gone")
+      return between(message, "so this line is `", "` (SPEC.md R-2b)")
+    end
+    if (at = message.index(": `import ")) && message.ends_with?("`")
+      return message[at + 3, message.bytesize - at - 4]
+    end
+    lines = message.split('\n')
+    lines.each do |line|
+      if at = line.index("Did you mean ")
+        said = line[at + 13, line.bytesize - at - 13]
+        return said[1, said.bytesize - 3] if said.starts_with?("'") && said.ends_with?("'?")
+        # A character for a string of one, or a string for a character.
+        if literal = between(said, "", "? A one-character string is still") || between(said, "", "? `")
+          return literal
+        end
+      end
+      if line.starts_with?("'") && line.includes?("' is what this library calls it: `!` cannot end a name here")
+        return between(line, "'", "' is what")
+      end
+    end
+    nil
+  end
+
+  private def self.between(text : String, before : String, after : String) : String?
+    start = text.index(before)
+    return nil if start.nil?
+    from = start + before.bytesize
+    finish = text.index(after, from)
+    finish ? text[from, finish - from] : nil
+  end
+
+  # The sections of SPEC.md a message cites (hosted Iyi.iyi_spec_references).
+  def self.sections(message : String) : Array(String)
+    found = [] of String
+    at = 0
+    while start = message.index("SPEC.md", at)
+      at = start + 7
+      at += 1 if at < message.bytesize && (message[at] == ',' || message[at] == ':')
+      while at < message.bytesize && message[at] == ' '
+        at += 1
+      end
+      from = at
+      while at < message.bytesize && section_char?(message[at])
+        at += 1
+        at += 1 if at + 1 < message.bytesize && message[at] == '.' && section_char?(message[at + 1])
+      end
+      if at > from && at < message.bytesize && message[at] >= 'a' && message[at] <= 'z'
+        letter = at + 1 < message.bytesize && message[at + 1].ascii_letter?
+        at += 1 unless letter
+      end
+      found << message[from, at - from] if at > from
+    end
+    found
+  end
+
+  private def self.section_char?(char : Char) : Bool
+    char == 'I' || char == 'V' || char == 'X' || (char >= '0' && char <= '9')
+  end
+end

@@ -1,0 +1,12 @@
+@[SafeReach("only read")]
+COUNTS = [0]
+
+def bump : Nil
+  COUNTS << 1
+  nil
+end
+
+group do |g|
+  g.spawn(unit: :new) { bump }
+end
+puts COUNTS.size

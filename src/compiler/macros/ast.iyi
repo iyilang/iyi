@@ -1,7 +1,7 @@
 module compiler/macros/ast
 
 import compiler/syntax/ast::{ASTNode, Annotation, StringBuilder, StringLiteral, SymbolLiteral, Var}
-import compiler/macros/type_facts::{MacroTypeFacts}
+import compiler/macros/type_facts::{MacroMemberNode, MacroTypeFacts}
 
 pub class MacroId < ASTNode
   property value : String
@@ -51,8 +51,8 @@ pub class MetaMacroVar < ASTNode
   getter annotations : Array(Annotation)
   getter default_value : ASTNode?
   getter certain : Bool
-  # What the caller knows of the variable's type, carried by the node `type` answers.
-  property type_facts : MacroTypeFacts? = nil
+  # What the node `type` answers is made of.
+  property type_shape : Proc(MacroMemberNode)? = nil
 
   def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil, @certain : Bool = true)
   end
@@ -67,7 +67,7 @@ pub class MetaMacroVar < ASTNode
 
   def clone_without_location : self
     copy = MetaMacroVar.new(@name, @type_name, @annotations, @default_value, @certain)
-    copy.type_facts = @type_facts
+    copy.type_shape = @type_shape
     copy
   end
 end
@@ -84,6 +84,8 @@ pub class TypeNode < ASTNode
   property facts : MacroTypeFacts? = nil
   # Per type argument, the facts `[]` gives the member's node; empty when none were supplied.
   property member_facts : Array(MacroTypeFacts) = [] of MacroTypeFacts
+  # The instance an alias stands for, as code: the program that is asked for the name holds its generic alone.
+  property written : ASTNode? = nil
 
   def initialize(@name : String, @type_args : Array(String) = [] of String, @sized : Bool = false)
   end
@@ -103,23 +105,31 @@ pub class TypeNode < ASTNode
     copy
   end
 
-  # Two type nodes are the same type when they print the same, which is how
-  # `Int32 == Int32` and `Tuple(Int32, Bool) == Tuple(Int32, Bool)` answer.
-  def ==(other : ASTNode) : Bool
-    if other.is_a?(TypeNode)
-      tn = other.as(TypeNode)
-      return @name == tn.name && @sized == tn.sized && same_args?(tn.type_args)
+  # Whether the program knows this type by its generic only. `Array(String)` written in a macro has the facts of `Array(T)`
+  # where no instance of it is made yet, and so has a union of it: how they compare with another type's is no answer for it.
+  def by_generic? : Bool
+    return false unless known = @facts
+    if generic = known.generic_name
+      return @name != generic
+    end
+    if known.is_union == true && (members = known.union_members)
+      return members.any? { |member| !member.facts.generic_name.nil? && member.name != member.facts.generic_name }
     end
     false
   end
 
-  def same_args?(other : Array(String)) : Bool
-    return false unless @type_args.size == other.size
-    i = 0
-    while i < @type_args.size
-      return false unless @type_args[i] == other[i]
-      i = i + 1
+  # Whether the two are one type, by what the program says of them (hosted TypeNode#==, both devirtualized). Where it was not
+  # asked, or knows one of them by its generic, they are when they print the same.
+  def same_type?(other : TypeNode) : Bool
+    if (mine = @facts) && (theirs = other.facts) && theirs.type_key != 0_u64 && (query = mine.same) && !by_generic? && !other.by_generic?
+      return query.call(theirs.type_key)
     end
-    true
+    @name == other.name
+  end
+
+  # As any two nodes are compared, by what they print: `Int32 == Int32`, `Tuple(Int32, Bool) == Tuple(Int32, Bool)`. It
+  # asks no program: units that parse beside each other compare nodes.
+  def ==(other : ASTNode) : Bool
+    other.is_a?(TypeNode) && @name == other.as(TypeNode).name
   end
 end

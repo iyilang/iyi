@@ -2,15 +2,16 @@ module compiler/ir/opt/simplify
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block, IntPredicate, IntrinsicAux}
+import compiler/ir/inst::{Op, Inst, Block, IntPredicate, GepAux, IntrinsicAux}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
-import compiler/ir/opt/analysis::{DefUse, Use, local_value?}
+import compiler/ir/numbering::{Numbering, ValueSet, ValueMap}
+import compiler/ir/opt/analysis::{DefUse, local_value?, KeptTables}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
-import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, fold_cast}
+import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_overflow, value_bound, unsigned_value}
 
 # Constants are not interned: equal incoming constants can be separate objects.
 def same_value?(a : Value, b : Value) : Bool
@@ -89,6 +90,31 @@ def power_of_two(v : Value) : Int32?
   found == -1 ? nil : found
 end
 
+# The bits of an integer that may be set, as the masks, shifts and extensions that make it say.
+def possible_bits(v : Value, depth : Int32 = 0) : UInt64
+  bits = v.type.bits
+  all = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - bits)
+  return all unless v.is_a?(Inst) && depth < 6
+  inst = v.as(Inst)
+  case inst.op
+  when Op::ConstInt
+    unsigned_value(bits, inst.aux_int)
+  when Op::And
+    possible_bits(inst.args[0], depth + 1) & possible_bits(inst.args[1], depth + 1)
+  when Op::Or, Op::Xor
+    possible_bits(inst.args[0], depth + 1) | possible_bits(inst.args[1], depth + 1)
+  when Op::ZExt
+    possible_bits(inst.args[0], depth + 1)
+  when Op::Shl, Op::LShr
+    k = int_value(inst.args[1])
+    return all if k.nil? || k.as(Int64) < 0_i64 || k.as(Int64) >= bits.to_i64
+    from = possible_bits(inst.args[0], depth + 1)
+    inst.op == Op::Shl ? from.unsafe_shl(k.as(Int64).to_i32) & all : from.unsafe_shr(k.as(Int64).to_i32) # possible-shift
+  else
+    all
+  end
+end
+
 def reflexive_icmp(b : Builder, predicate : Int64) : Value?
   if predicate == IntPredicate::EQ.value.to_i64 || predicate == IntPredicate::UGE.value.to_i64 || predicate == IntPredicate::ULE.value.to_i64 || predicate == IntPredicate::SGE.value.to_i64 || predicate == IntPredicate::SLE.value.to_i64
     return b.const_int(b.types.int1, 1_i64)
@@ -104,6 +130,10 @@ def pointer_constant?(root : Value) : Bool
   return false unless root.is_a?(Inst)
   first = root.as(Inst)
   return false unless first.op == Op::ConstExpr || first.op == Op::ConstAggregate
+  return true if first.op == Op::ConstExpr && first.aux_int == Op::PtrToInt.value.to_i64
+  nested = false
+  first.each_arg { |arg| nested = true if arg.is_a?(Inst) && (arg.as(Inst).op == Op::ConstExpr || arg.as(Inst).op == Op::ConstAggregate) }
+  return false unless nested
   work = [first] of Inst
   seen = Hash(Inst, Bool).new
   while !work.empty?
@@ -111,7 +141,7 @@ def pointer_constant?(root : Value) : Bool
     next if seen[inst]?
     seen[inst] = true
     return true if inst.op == Op::ConstExpr && inst.aux_int == Op::PtrToInt.value.to_i64
-    inst.args.each do |arg|
+    inst.each_arg do |arg|
       if arg.is_a?(Inst)
         child = arg.as(Inst)
         work << child if child.op == Op::ConstExpr || child.op == Op::ConstAggregate
@@ -124,33 +154,29 @@ end
 class Simplifier
   def initialize(@mod : Module, @fn : Function)
     @builder = Builder.new(@mod)
-    @du = DefUse.new(@fn)
-    @work = [] of Inst
-    @queued = Hash(Inst, Bool).new
-    @removed = Hash(Inst, Bool).new
-    @before = Hash(Inst, Array(Inst)).new
-    @branches = Hash(Inst, Inst).new
-    @pointer_derived = Hash(Inst, Bool).new
+    @du = KeptTables.uses(@fn)
+    @work = Array(Inst).new(Numbering.value_count)
+    @queued = ValueSet.new
+    @removed = ValueSet.new
+    @before = ValueMap(Array(Inst)).new
+    @branches = ValueMap(Inst).new
+    @pointer_derived = ValueSet.new
     @changed = false
+    # Whether an instruction was made: its uses are counted though it goes nowhere when nothing takes it.
+    @made = false
     @edges_changed = false
     seed_pointer_derivations
   end
 
   # The graph is monotone: a conservative taint remains valid after rewrites.
   def mark_pointer_derived(seed : Inst) : Nil
-    return if @pointer_derived[seed]?
+    return unless @pointer_derived.add?(seed)
     work = [seed] of Inst
-    @pointer_derived[seed] = true
     cursor = 0
     while cursor < work.size
       value = work[cursor]
       cursor = cursor + 1
-      @du.users(value).each do |user|
-        unless @pointer_derived[user]?
-          @pointer_derived[user] = true
-          work << user
-        end
-      end
+      @du.each_user(value) { |user| work << user if @pointer_derived.add?(user) }
     end
   end
 
@@ -158,7 +184,7 @@ class Simplifier
     @fn.blocks.each do |block|
       block.insts.each do |inst|
         derived = inst.op == Op::PtrToInt
-        inst.args.each { |arg| derived = true if pointer_constant?(arg) }
+        inst.each_arg { |arg| derived = true if pointer_constant?(arg) }
         mark_pointer_derived(inst) if derived
       end
     end
@@ -166,18 +192,16 @@ class Simplifier
 
   def pointer_derived?(value : Value) : Bool
     return false unless value.is_a?(Inst)
-    @pointer_derived[value.as(Inst)]? || pointer_constant?(value)
+    @pointer_derived.includes?(value) || pointer_constant?(value)
   end
 
   def enqueue(inst : Inst) : Nil
-    return if @queued[inst]? || @removed[inst]?
-    @queued[inst] = true
-    @work << inst
+    @work << inst if !@removed.includes?(inst) && @queued.add?(inst)
   end
 
   def remove_inputs(inst : Inst) : Nil
     k = 0
-    while k < inst.args.size
+    while k < inst.arg_count
       value = inst.args[k]
       @du.remove(inst, k)
       enqueue(value.as(Inst)) if value.is_a?(Inst) && local_value?(value)
@@ -186,10 +210,8 @@ class Simplifier
   end
 
   def replace(old : Inst, value : Value) : Nil
-    return if old == value || @removed[old]?
-    uses = [] of Use
-    @du.uses(old).each { |use| uses << use }
-    uses.each do |use|
+    return if old == value || @removed.includes?(old)
+    @du.uses(old).each do |use|
       user = use.user
       @du.remove(user, use.index)
       user.args[use.index] = value
@@ -198,19 +220,182 @@ class Simplifier
       enqueue(user)
     end
     remove_inputs(old)
-    @removed[old] = true
+    @removed.add(old)
     @changed = true
   end
 
   def erase_unused(inst : Inst) : Nil
-    return if @removed[inst]?
+    return if @removed.includes?(inst)
     raise "BUG: erase of a used value" unless @du.use_count(inst) == 0
     remove_inputs(inst)
-    @removed[inst] = true
+    @removed.add(inst)
     @changed = true
   end
 
+  # A truncation of a mask that keeps every bit the truncation does: the mask says nothing.
+  def drop_mask(inst : Inst) : Nil
+    return unless inst.type.int? && inst.type.bits < 64 && inst.args[0].is_a?(Inst) && inst.args[0].as(Inst).op == Op::And
+    masked = inst.args[0].as(Inst)
+    kept = int_value(masked.args[1])
+    return if kept.nil?
+    low = 1_i64.unsafe_shl(inst.type.bits) &- 1_i64
+    return unless (kept.as(Int64) & low) == low # mask-keeps-all
+    narrow = new_inst(Op::Trunc, inst.type, [masked.args[0]] of Value)
+    insert_before(inst, narrow)
+    replace(inst, narrow)
+  end
+
+  # Whether a value can be left out of the bits that are read: it is defined, and no address is made from it.
+  def droppable?(value : Value) : Bool
+    !indeterminate?(value) && !pointer_derived?(value)
+  end
+
+  # A compare with a number of one of two numbers that a truth value picks: that truth value, its opposite, or known.
+  def compare_of_choice(inst : Inst) : Value?
+    choice = inst.args[0]
+    by = int_value(inst.args[1])
+    return nil unless choice.is_a?(Inst) && !by.nil?
+    made = choice.as(Inst)
+    if made.op == Op::ZExt && made.args[0].type.int? && made.args[0].type.bits == 1
+      yes = 1_i64
+      no = 0_i64
+    elsif made.op == Op::Select && made.args[0].type.int? && made.args[0].type.bits == 1
+      one = int_value(made.args[1])
+      other = int_value(made.args[2])
+      return nil if one.nil? || other.nil?
+      yes = one.as(Int64)
+      no = other.as(Int64)
+    else
+      return nil
+    end
+    bits = choice.type.bits
+    holds = icmp_holds?(inst.aux_int, bits, yes, by.as(Int64))
+    fails = icmp_holds?(inst.aux_int, bits, no, by.as(Int64))
+    return nil if holds.nil? || fails.nil?
+    return @builder.const_int(inst.type, holds.as(Bool) ? 1_i64 : 0_i64) if holds == fails
+    return made.args[0] if holds.as(Bool) # compare-of-choice
+    opposite = new_inst(Op::Xor, inst.type, [made.args[0], @builder.const_int(inst.type, 1_i64)] of Value)
+    insert_before(inst, opposite)
+    opposite
+  end
+
+  # Twice a float is the float added to itself, with no constant to make.
+  def doubled_float(inst : Inst) : Value?
+    two = inst.type.float32? ? 1073741824_i64 : 4611686018427387904_i64 # float-two
+    at = 1
+    while at >= 0
+      by = inst.args[at]
+      break if by.is_a?(Inst) && by.as(Inst).op == Op::ConstFloat && by.as(Inst).aux_int == two
+      at = at - 1
+    end
+    return nil if at < 0
+    x = inst.args[1 - at]
+    sum = new_inst(Op::FAdd, inst.type, [x, x] of Value, inst.aux_int)
+    insert_before(inst, sum)
+    sum
+  end
+
+  # `!(a < b)` is `a >= b`, where nothing else reads the compare. A compare of floats has no such pair: one with a NaN is neither.
+  def inverted_compare(inst : Inst) : Value?
+    return nil unless inst.type.int? && inst.type.bits == 1 && integer_is?(inst.args[1], 1) && inst.args[0].is_a?(Inst)
+    test = inst.args[0].as(Inst)
+    return nil unless test.op == Op::ICmp && @du.use_count(test) == 1
+    inverse = case test.aux_int
+              when IntPredicate::EQ.value.to_i64  then IntPredicate::NE
+              when IntPredicate::NE.value.to_i64  then IntPredicate::EQ
+              when IntPredicate::UGT.value.to_i64 then IntPredicate::ULE
+              when IntPredicate::UGE.value.to_i64 then IntPredicate::ULT
+              when IntPredicate::ULT.value.to_i64 then IntPredicate::UGE
+              when IntPredicate::ULE.value.to_i64 then IntPredicate::UGT
+              when IntPredicate::SGT.value.to_i64 then IntPredicate::SLE
+              when IntPredicate::SGE.value.to_i64 then IntPredicate::SLT
+              when IntPredicate::SLT.value.to_i64 then IntPredicate::SGE
+              when IntPredicate::SLE.value.to_i64 then IntPredicate::SGT
+              else
+                return nil
+              end
+    compared = new_inst(Op::ICmp, inst.type, [test.args[0], test.args[1]] of Value, inverse.value.to_i64)
+    insert_before(inst, compared)
+    compared
+  end
+
+  def zero_indices?(gep : Inst) : Bool
+    k = 1
+    while k < gep.args.size
+      return false unless int_value(gep.args[k]) == 0_i64
+      k = k + 1
+    end
+    true
+  end
+
+  # The part of a word that is read: of `a | b`, the side whose bits are not all outside `read`; the value itself when it has no such
+  # side.
+  def read_side(value : Value, read : UInt64) : Value
+    current = value
+    while current.is_a?(Inst) && current.as(Inst).op == Op::Or
+      inst = current.as(Inst)
+      if (possible_bits(inst.args[0]) & read) == 0_u64 && droppable?(inst.args[0]) # read-side-first
+        current = inst.args[1]
+      elsif (possible_bits(inst.args[1]) & read) == 0_u64 && droppable?(inst.args[1])
+        current = inst.args[0]
+      else
+        break
+      end
+    end
+    current
+  end
+
+  # Masks and truncations of words put together from parts: what a union kept as words leaves behind.
+  def simplify_word(inst : Inst) : Value?
+    return nil unless inst.type.int? && inst.type.bits <= 64 && inst.args[0].type.int? && inst.args[0].type.bits <= 64
+    value = inst.args[0]
+    if inst.op == Op::Trunc
+      read = 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - inst.type.bits)
+      side = read_side(value, read)
+      if side.is_a?(Inst) && (side.as(Inst).op == Op::ZExt || side.as(Inst).op == Op::SExt)
+        from = side.as(Inst).args[0]
+        return from if from.type == inst.type
+        return nil if from.type.bits < inst.type.bits
+        side = from
+      end
+      return nil if side == value
+      narrow = new_inst(Op::Trunc, inst.type, [side] of Value)
+      insert_before(inst, narrow)
+      return narrow
+    end
+    c = int_value(inst.args[1])
+    return nil if c.nil?
+    mask = unsigned_value(inst.type.bits, c.as(Int64))
+    possible = possible_bits(value)
+    return value if (possible & ~mask) == 0_u64 # word-mask
+    side = read_side(value, mask)
+    return nil if side == value
+    masked = new_inst(Op::And, inst.type, [side, inst.args[1]] of Value)
+    insert_before(inst, masked)
+    masked
+  end
+
+  # The value an extract takes out of an aggregate that was put together here, or a shorter way to it.
+  def taken_from(inst : Inst) : Value?
+    from = inst.args[0]
+    while from.is_a?(Inst) && from.as(Inst).op == Op::InsertValue
+      return from.as(Inst).args[1] if from.as(Inst).aux_int == inst.aux_int # extract-of-insert
+      from = from.as(Inst).args[0]
+    end
+    if from.is_a?(Inst) && from.as(Inst).op == Op::ConstZero
+      return @builder.const_int(inst.type, 0_i64) if inst.type.int?
+      return @builder.const_float(inst.type, 0.0) if inst.type.float?
+      return @builder.const_null(inst.type) if inst.type.pointer?
+      return @builder.const_zero(inst.type)
+    end
+    return nil if from == inst.args[0]
+    shorter = new_inst(Op::ExtractValue, inst.type, [from] of Value, inst.aux_int)
+    insert_before(inst, shorter)
+    shorter
+  end
+
   def insert_before(anchor : Inst, inst : Inst) : Nil
+    @made = true
     list = @before[anchor]?
     unless list
       list = [] of Inst
@@ -218,11 +403,11 @@ class Simplifier
     end
     list << inst
     k = 0
-    while k < inst.args.size
+    while k < inst.arg_count
       @du.add(inst, k)
       k = k + 1
     end
-    inst.args.each { |arg| mark_pointer_derived(inst) if pointer_derived?(arg) }
+    inst.each_arg { |arg| mark_pointer_derived(inst) if pointer_derived?(arg) }
     enqueue(inst)
   end
 
@@ -230,14 +415,14 @@ class Simplifier
     branch = new_inst(Op::Br, @mod.types.void, [] of Value, 0_i64, nil, [target] of Block)
     remove_inputs(inst)
     @branches[inst] = branch
-    @removed[inst] = true
+    @removed.add(inst)
     @changed = true
     @edges_changed = true
   end
 
   def trivial_phi(inst : Inst) : Value?
     candidate = nil.as(Value?)
-    inst.args.each do |arg|
+    inst.each_arg do |arg|
       next if arg == inst
       if first = candidate
         return nil unless same_value?(first, arg)
@@ -317,9 +502,43 @@ class Simplifier
     end
   end
 
+  # An overflow intrinsic of two constants is two constants: its result and whether it overflowed. A sum or a difference with zero
+  # and a product with one are the other operand, and overflow for none.
+  def fold_constant_overflow(inst : Inst, id : IntrinsicId) : Bool
+    return false unless inst.args.size == 2 && inst.args[0].type.int? && inst.args[0].type == inst.args[1].type
+    a = int_value(inst.args[0])
+    b = int_value(inst.args[1])
+    kept = nil.as(Value?)
+    pair = {0_i64, false}
+    if a.nil? || b.nil?
+      op = overflow_op(id)
+      neutral = op == Op::Mul ? 1_i64 : 0_i64
+      kept = inst.args[0] if b == neutral # neutral-overflow
+      kept = inst.args[1] if a == neutral && op != Op::Sub
+      return false if kept.nil?
+    else
+      folded = fold_overflow(id, inst.args[0].type.bits, a.as(Int64), b.as(Int64))
+      return false if folded.nil?
+      pair = folded.as({Int64, Bool})
+    end
+    uses = @du.uses(inst)
+    uses.each do |use|
+      return false unless use.user.op == Op::ExtractValue && use.index == 0 && (use.user.aux_int == 0_i64 || use.user.aux_int == 1_i64)
+    end
+    uses.each do |use|
+      extract = use.user
+      if extract.aux_int == 0_i64
+        replace(extract, kept || @builder.const_int(inst.args[0].type, canonical(inst.args[0].type.bits, pair[0])))
+      else
+        replace(extract, @builder.const_int(extract.type, pair[1] ? 1_i64 : 0_i64))
+      end
+    end
+    erase_unused(inst)
+    true
+  end
+
   def lower_overflow(inst : Inst, op : Op) : Bool
-    uses = [] of Use
-    @du.uses(inst).each { |use| uses << use }
+    uses = @du.uses(inst)
     values = [] of Inst
     flags = [] of Inst
     uses.each do |use|
@@ -373,8 +592,90 @@ class Simplifier
     nil
   end
 
+  # A compare of a value with a known bound against a constant that settles it: `x >> 3 > 2^63 - 1` unsigned, and signed when
+  # the bound leaves the sign clear, `(x & 4095) / 64 < 0`.
+  def fold_bounded_icmp(inst : Inst) : Value?
+    return nil unless inst.args[0].type.int? && inst.args[0].type.bits <= 64
+    c = int_value(inst.args[1])
+    return nil if c.nil?
+    found = value_bound(inst.args[0])
+    return nil if found.nil?
+    limit = found.as(UInt64)
+    bits = inst.args[0].type.bits
+    k = c.as(Int64).unsafe_to_u64 & 0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - bits)
+    pred = inst.aux_int
+    if pred == IntPredicate::SGT.value.to_i64 || pred == IntPredicate::SLE.value.to_i64 || pred == IntPredicate::SLT.value.to_i64 || pred == IntPredicate::SGE.value.to_i64
+      half = 1_u64.unsafe_shl(bits - 1)
+      return nil if limit >= half # signed-bound
+      negative = k >= half
+      greater = pred == IntPredicate::SGT.value.to_i64 || pred == IntPredicate::SGE.value.to_i64
+      return @builder.const_int(@mod.types.int1, greater ? 1_i64 : 0_i64) if negative
+      # Neither side has its sign set: the unsigned predicate says the same.
+      pred = if pred == IntPredicate::SGT.value.to_i64
+               IntPredicate::UGT.value.to_i64
+             elsif pred == IntPredicate::SLE.value.to_i64
+               IntPredicate::ULE.value.to_i64
+             elsif pred == IntPredicate::SLT.value.to_i64
+               IntPredicate::ULT.value.to_i64
+             else
+               IntPredicate::UGE.value.to_i64
+             end
+    end
+    result = if pred == IntPredicate::UGT.value.to_i64 && k >= limit
+               false
+             elsif pred == IntPredicate::ULE.value.to_i64 && k >= limit
+               true
+             elsif pred == IntPredicate::ULT.value.to_i64 && k > limit
+               true
+             elsif pred == IntPredicate::UGE.value.to_i64 && k > limit
+               false
+             elsif pred == IntPredicate::ULT.value.to_i64 && k == 0_u64
+               false
+             elsif pred == IntPredicate::UGE.value.to_i64 && k == 0_u64
+               true
+             else
+               return nil
+             end
+    @builder.const_int(@mod.types.int1, result ? 1_i64 : 0_i64)
+  end
+
+  # `x < -2^(n-1) | x > 2^(n-1) - 1`, the failed range check of a checked narrowing, is `x != sext(trunc x to iN)`: the
+  # truncation and the sign extension are one instruction each, where the two compares and the or are three.
+  def outside_narrow_range(inst : Inst) : Value?
+    return nil unless inst.type.int? && inst.type.bits == 1 && inst.args.size == 2
+    return nil unless inst.args[0].is_a?(Inst) && inst.args[1].is_a?(Inst)
+    low = inst.args[0].as(Inst)
+    high = inst.args[1].as(Inst)
+    return nil unless low.op == Op::ICmp && high.op == Op::ICmp
+    if low.aux_int == IntPredicate::SGT.value.to_i64
+      swapped = low
+      low = high
+      high = swapped
+    end
+    return nil unless low.aux_int == IntPredicate::SLT.value.to_i64 && high.aux_int == IntPredicate::SGT.value.to_i64
+    x = low.args[0]
+    return nil unless x.type.int? && same_value?(x, high.args[0]) && !indeterminate?(x) && !pointer_derived?(x)
+    c1 = int_value(low.args[1])
+    c2 = int_value(high.args[1])
+    return nil if c1.nil? || c2.nil?
+    narrow = 8
+    while narrow <= 32
+      if narrow < x.type.bits && x.type.bits <= 64 && c1.as(Int64) == -(1_i64 << (narrow - 1)) && c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range
+        truncated = new_inst(Op::Trunc, @mod.types.int(narrow), [x] of Value)
+        insert_before(inst, truncated)
+        widened = new_inst(Op::SExt, x.type, [truncated] of Value)
+        insert_before(inst, widened)
+        differs = new_inst(Op::ICmp, inst.type, [x, widened] of Value, IntPredicate::NE.value.to_i64)
+        insert_before(inst, differs)
+        return differs
+      end
+      narrow = narrow * 2
+    end
+    nil
+  end
+
   def simplify(inst : Inst) : Nil
-    return if @removed[inst]? || opaque?(inst)
+    return if @removed.includes?(inst) || opaque?(inst)
     case inst.op
     when Op::Load
       if value = constant_global_load(inst)
@@ -387,6 +688,10 @@ class Simplifier
     when Op::Add, Op::Sub, Op::Mul, Op::SDiv, Op::UDiv, Op::SRem, Op::URem, Op::Shl, Op::LShr, Op::AShr, Op::And, Op::Or, Op::Xor, Op::FAdd, Op::FSub, Op::FMul, Op::FDiv
       value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[1], inst.aux_int)
       value = identity(inst) unless value
+      value = outside_narrow_range(inst) if !value && inst.op == Op::Or
+      value = simplify_word(inst) if !value && inst.op == Op::And
+      value = inverted_compare(inst) if !value && inst.op == Op::Xor
+      value = doubled_float(inst) if !value && inst.op == Op::FMul
       replace(inst, value) if value
     when Op::FNeg
       if value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[0], inst.aux_int)
@@ -394,6 +699,9 @@ class Simplifier
       end
     when Op::ICmp
       value = fold_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1])
+      value = fold_range_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1]) unless value
+      value = fold_bounded_icmp(inst) unless value
+      value = compare_of_choice(inst) unless value
       if !value && inst.args[0].type.int? && !wide_constant_pair?(inst.args[0], inst.args[1]) && same_value?(inst.args[0], inst.args[1]) && !indeterminate?(inst.args[0]) && !pointer_derived?(inst.args[0])
         value = reflexive_icmp(@builder, inst.aux_int)
       end
@@ -401,6 +709,18 @@ class Simplifier
     when Op::Trunc, Op::ZExt, Op::SExt
       if value = fold_cast(@builder, inst.op, inst.args[0], inst.type)
         replace(inst, value)
+      elsif inst.op == Op::Trunc
+        if value = simplify_word(inst)
+          replace(inst, value)
+        else
+          drop_mask(inst)
+        end
+      end
+    when Op::Gep
+      # One index and it is zero: the address is the base, whatever the element type. So is an array's first element, whose address a
+      # program indexes from; that of a struct's first field tells the field, by which a slot is taken apart.
+      if (inst.args.size == 2 || (inst.aux.is_a?(GepAux) && inst.aux.as(GepAux).source_type.array?)) && zero_indices?(inst) && inst.type == inst.args[0].type # gep-zero
+        replace(inst, inst.args[0])
       end
     when Op::Select
       if same_value?(inst.args[1], inst.args[2]) && !indeterminate?(inst.args[0]) && !pointer_derived?(inst.args[0])
@@ -426,6 +746,18 @@ class Simplifier
     when Op::ExtractValue
       if @du.use_count(inst) == 0 && inst.args[0].is_a?(Inst)
         enqueue(inst.args[0].as(Inst))
+      elsif value = taken_from(inst)
+        replace(inst, value)
+      end
+    when Op::IntToPtr, Op::PtrToInt, Op::BitCast
+      # A cast back: the pointer of a pointer's address, the bits of a value made from bits.
+      from = inst.args[0]
+      if from.is_a?(Inst)
+        back = from.as(Inst).op
+        opposite = (inst.op == Op::BitCast && back == Op::BitCast) || (inst.op == Op::IntToPtr && back == Op::PtrToInt) || (inst.op == Op::PtrToInt && back == Op::IntToPtr)
+        # An integer narrower than a pointer keeps a part of it alone.
+        whole = inst.op == Op::BitCast || (from.type.int? ? from.type.bits : inst.type.bits) == @mod.layout.pointer_size(0) * 8 # cast-back-width
+        replace(inst, from.as(Inst).args[0]) if opposite && whole && from.as(Inst).args[0].type == inst.type
       end
     when Op::Intrinsic
       aux = inst.aux
@@ -434,7 +766,7 @@ class Simplifier
         if intrinsic.id == IntrinsicId::ExpectI1
           replace(inst, inst.args[0]) if int_value(inst.args[0])
         elsif op = overflow_op(intrinsic.id)
-          lower_overflow(inst, op)
+          lower_overflow(inst, op) unless fold_constant_overflow(inst, intrinsic.id)
         end
       end
     end
@@ -446,7 +778,7 @@ class Simplifier
     end
     if branch = @branches[inst]?
       rebuilt << branch
-    elsif !@removed[inst]?
+    elsif !@removed.includes?(inst)
       rebuilt << inst
     end
   end
@@ -457,14 +789,20 @@ class Simplifier
     while cursor < @work.size
       inst = @work[cursor]
       cursor = cursor + 1
-      @queued[inst] = false
+      @queued.delete(inst)
       simplify(inst)
     end
-    return false unless @changed
+    unless @changed
+      KeptTables.forget if @made # simplify-left-uses
+      return false
+    end
     @fn.blocks.each do |block|
-      rebuilt = [] of Inst
+      touched = false
+      block.insts.each { |inst| touched = true if @removed.includes?(inst) || @before.has_key?(inst) }
+      next unless touched
+      rebuilt = Array(Inst).new(block.insts.size)
       block.insts.each { |inst| emit_instruction(inst, rebuilt) }
-      block.insts[0, block.insts.size] = rebuilt
+      block.insts = rebuilt
     end
     if @edges_changed
       @fn.relink
@@ -490,6 +828,7 @@ pub def run_simplify(mod : Module, fn : Function) : Bool
     pass = Simplifier.new(mod, fn)
     changed = true if pass.run
     break unless pass.edges_changed?
+    KeptTables.forget
   end
   changed
 end

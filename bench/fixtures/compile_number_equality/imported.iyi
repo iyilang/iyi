@@ -1,0 +1,4 @@
+# main.iyi with std/int and std/float loaded: neither declares again what the prelude has, and every answer is the same.
+import std/int
+import std/float
+require "./main"

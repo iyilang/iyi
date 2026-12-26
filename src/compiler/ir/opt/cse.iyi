@@ -11,7 +11,9 @@ import compiler/ir/function::{Function, Global}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/layout::{DataLayout}
-import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse}
+import compiler/ir/numbering::{Numbering, ValueSet, ValueMap, ValueInts}
+import compiler/ir/rows::{int_row}
+import compiler/ir/opt/analysis::{Cfg, DefUse, KeptTables, BlockIds}
 import compiler/ir/opt/edit::{Editor}
 import compiler/ir/opt/effects::{opaque?, pure?, reads_memory?, writes_memory?, has_side_effects?}
 import compiler/ir/opt/fold::{canonical, int_value}
@@ -112,7 +114,7 @@ def returned_source?(inst : Inst) : Bool
 end
 
 # The byte offset that a getelementptr with constant indices adds to its base, through the data layout.
-def gep_delta(layout : DataLayout, gep : Inst) : Int64?
+pub def gep_delta(layout : DataLayout, gep : Inst) : Int64?
   delta = 0_i64
   current = gep.aux.as(GepAux).source_type
   k = 1
@@ -146,6 +148,56 @@ end
 
 def plain_scalar?(type : IrType) : Bool
   type.int? || type.float? || type.pointer?
+end
+
+# ---- what an array's memory is -----------------------------------------------------------------------------------
+#
+# An `Array` is two allocations (src/iyi/array.iyi): the object, whose fields are the size, the capacity and the
+# buffer, and the buffer its elements are in, which `Pointer(T).malloc`, or a step into one, made, and never an array's
+# own fields (the hosted compiler tells LLVM the same, array_tbaa.cr). So a store of an element cannot change a field of
+# any array, and a store of a field cannot change an element. The classes are read off the addresses:
+#   1  an array field: a getelementptr of the first, second or third field of an `Array(...)` object
+#   2  an element: a scalar slot at an index off a buffer pointer, the pointer loaded from a field of the third kind
+#   0  anything else, which may be either
+# Only a store and a load through such an address are classed. Every other write (a call, an intrinsic, an atomic) writes
+# any class.
+
+def array_object_type?(type : IrType) : Bool
+  return false unless type.struct?
+  name = type.struct_name
+  return false if name.nil? || !name.as(String).starts_with?("Array(")
+  fields = type.struct_element_types
+  fields.size == 3 && fields[0].int? && fields[0].bits == 32 && fields[1].int? && fields[1].bits == 32 && fields[2].pointer?
+end
+
+# The field an address names, 0 to 2, or -1: `getelementptr %Array(...), base, 0, field`.
+pub def array_field_index(value : Value) : Int32
+  return -1 unless value.is_a?(Inst)
+  gep = value.as(Inst)
+  return -1 unless gep.op == Op::Gep && gep.aux.is_a?(GepAux) && gep.args.size == 3
+  return -1 unless array_object_type?(gep.aux.as(GepAux).source_type)
+  zero = int_value(gep.args[1])
+  field = int_value(gep.args[2])
+  return -1 if zero.nil? || field.nil? || zero.as(Int64) != 0_i64 || field.as(Int64) < 0_i64 || field.as(Int64) > 2_i64
+  field.as(Int64).to_i32
+end
+
+# A pointer read from an array's buffer field: where its elements are.
+def array_buffer_pointer?(value : Value) : Bool
+  return false unless value.is_a?(Inst)
+  load = value.as(Inst)
+  load.op == Op::Load && load.type.pointer? && load.args.size == 1 && array_field_index(load.args[0]) == 2
+end
+
+pub def memory_class(pointer : Value) : Int32
+  return 0 unless pointer.is_a?(Inst)
+  return 1 if array_field_index(pointer) >= 0
+  return 2 if array_buffer_pointer?(pointer)
+  gep = pointer.as(Inst)
+  if gep.op == Op::Gep && gep.aux.is_a?(GepAux) && gep.args.size == 2 && plain_scalar?(gep.aux.as(GepAux).source_type) && array_buffer_pointer?(gep.args[0])
+    return 2 # mutation CSE-class: an element is read as any memory
+  end
+  0
 end
 
 # A pointer's root and its byte offset from that root. `exact` is false when a getelementptr index is not constant.
@@ -262,11 +314,12 @@ end
 # that is neither an address nor a derivation is a leak, and sets escaped. Without a use table one is built when a
 # derivation first needs its users.
 class FlagFlow
-  getter derived : Hash(Inst, Bool)
+  getter derived : ValueSet
   getter escaped : Bool
 
   def initialize(@fn : Function, @roots : FlagRoots, @du : DefUse?)
-    @derived = Hash(Inst, Bool).new
+    Numbering.enter(@fn)
+    @derived = ValueSet.new
     @escaped = false
   end
 
@@ -284,9 +337,7 @@ class FlagFlow
 
   # Marks a value that may carry the address and queues it for propagate.
   def derive(inst : Inst, work : Array(Inst)) : Nil
-    return if @derived.has_key?(inst)
-    @derived[inst] = true
-    work << inst
+    work << inst if @derived.add?(inst)
   end
 
   def note_use(user : Inst, index : Int32, work : Array(Inst)) : Nil
@@ -301,8 +352,10 @@ class FlagFlow
   def seed(work : Array(Inst)) : Nil
     @fn.blocks.each do |block|
       block.insts.each do |inst|
-        inst.args.each_with_index do |arg, index|
+        index = 0
+        inst.each_arg do |arg|
           note_use(inst, index, work) if @roots.root?(arg)
+          index = index + 1
         end
       end
     end
@@ -347,29 +400,152 @@ pub def marking_contained?(mod : Module) : Bool
   true
 end
 
+enum KeyKind
+  Integer
+  Float
+  Null
+  Zero
+  Expression
+  Memory
+end
+
+# The keys of constants, expressions and loads: each a list of words, its kind and its type's number the first. A key's
+# id is its place in the order the keys were first met.
+class KeyTable
+  @words : Array(Int64)
+  # Where each key starts in `@words`, and past the last one where the next does.
+  @starts : Array(Int32)
+  @hashes : Array(UInt64)
+  # The value number of a constant's key, -1 for none.
+  @numbers : Array(Int32)
+  # A power of two of slots, at most half of them taken: a key's id from its hash, by linear probing; -1 is free.
+  @slots : Array(Int32)
+
+  def initialize
+    @words = [] of Int64
+    @starts = [0] of Int32
+    @hashes = [] of UInt64
+    @numbers = [] of Int32
+    @slots = Array(Int32).new(64, -1)
+  end
+
+  # A new key is written after the last one, and `finish` keeps it or drops it for the equal one there is.
+  def start(kind : KeyKind, type : IrType) : Nil
+    @words << (kind.value.to_i64 << 32 | type.number.to_i64)
+    nil
+  end
+
+  def <<(word : Int64) : Nil
+    @words << word
+    nil
+  end
+
+  def finish : Int32
+    from = @starts.last
+    hash = 14695981039346656037_u64
+    k = from
+    while k < @words.size
+      hash = (hash ^ @words[k].unsafe_to_u64) &* 1099511628211_u64
+      hash = hash ^ hash.unsafe_shr(29)
+      k = k + 1
+    end
+    slot = slot_of(hash, from)
+    id = @slots[slot]
+    if id >= 0
+      while @words.size > from
+        @words.pop
+      end
+      return id
+    end
+    id = @hashes.size
+    @slots[slot] = id
+    @hashes << hash
+    @numbers << -1
+    @starts << @words.size
+    grow if @hashes.size * 2 > @slots.size
+    id
+  end
+
+  # The slot that holds the key equal to the words from `from` on, or the free one where it belongs.
+  private def slot_of(hash : UInt64, from : Int32) : Int32
+    mask = @slots.size - 1
+    slot = (hash & 1073741823_u64).to_i32 & mask
+    while @slots[slot] >= 0
+      id = @slots[slot]
+      return slot if @hashes[id] == hash && same_words?(id, from) # mutation KT1: a slot is taken by its key alone
+      slot = (slot + 1) & mask
+    end
+    slot
+  end
+
+  private def same_words?(id : Int32, from : Int32) : Bool
+    start = @starts[id]
+    size = @starts[id + 1] - start
+    return false unless @words.size - from == size
+    k = 0
+    while k < size
+      return false unless @words[start + k] == @words[from + k]
+      k = k + 1
+    end
+    true
+  end
+
+  private def grow : Nil
+    @slots = Array(Int32).new(@slots.size * 2, -1)
+    mask = @slots.size - 1
+    id = 0
+    while id < @hashes.size
+      slot = (@hashes[id] & 1073741823_u64).to_i32 & mask
+      while @slots[slot] >= 0
+        slot = (slot + 1) & mask
+      end
+      @slots[slot] = id
+      id = id + 1
+    end
+  end
+
+  def number(id : Int32) : Int32
+    @numbers[id]
+  end
+
+  def set_number(id : Int32, number : Int32) : Nil
+    @numbers[id] = number
+    nil
+  end
+end
+
 class Cse
   def initialize(@mod : Module, @fn : Function, @contained : Bool)
-    @cfg = Cfg.new(@fn)
-    @dom = DomTree.new(@cfg)
-    @du = DefUse.new(@fn)
-    @editor = Editor.new(@fn, @du)
-    @numbers = Hash(Value, Int32).new
-    @constant_numbers = Hash(String, Int32).new
-    @type_numbers = Hash(IrType, Int32).new
+    @cfg = KeptTables.cfg(@fn)
+    @dom = KeptTables.dom(@fn)
+    @du = KeptTables.uses(@fn)
+    # Made at the first edit: most functions have nothing to take out.
+    @editor = nil.as(Editor?)
+    @numbers = ValueInts.new
     @next_number = 1
-    @next_type_number = 1
+    @keys = KeyTable.new
     @flow = FlagFlow.new(@fn, FlagRoots.new, @du)
     @escaped = !@contained # mutation R5-module: an address escaping any function opens every function
-    @addresses = Hash(Value, CseAddress).new
-    @boundaries = Hash(Inst, Int32).new
-    @last_boundary = [] of Int32
-    @entry_version = [] of Int32
-    @exit_version = [] of Int32
-    @available = Hash(String, Value).new
-    @insertions = [] of String
+    @addresses = ValueMap(CseAddress).new
+    @boundaries = ValueInts.new
+    @last_boundary = Array(Array(Int32)).new(3) { int_row(@cfg.size, -1) }
+    @entry_version = Array(Array(Int32)).new(3) { int_row(@cfg.size, 0) }
+    @exit_version = Array(Array(Int32)).new(3) { int_row(@cfg.size, 0) }
+    @classes = ValueInts.new
+    @available = [] of Value?
+    @insertions = [] of Int32
     @changed = false
     find_marking_derivations
     number_memory_versions
+  end
+
+  def editor : Editor
+    if made = @editor
+      return made
+    end
+    made = Editor.new(@fn, @du)
+    @editor = made
+    made
   end
 
   # A derived address of the flag is just as opaque as the direct load. Its derivations follow their users. When the
@@ -398,7 +574,7 @@ class Cse
     pointer = inst.args[0]
     return true if @flow.root?(pointer)
     return true if @escaped && pointer.is_a?(Param) # mutation R5-param: an escaped address may arrive as a parameter
-    pointer.is_a?(Inst) && @flow.derived.has_key?(pointer.as(Inst))
+    pointer.is_a?(Inst) && @flow.derived.includes?(pointer)
   end
 
   # Opaque reads are conservative memory boundaries. Thread-local address
@@ -407,35 +583,55 @@ class Cse
     writes_memory?(inst) || ((opaque?(inst) || marking_read?(inst)) && inst.op != Op::ThreadLocalAddr && inst.op != Op::ThreadPointer)
   end
 
+  # The class of the memory an address names, remembered: the answer is a function of definitions this pass leaves alone.
+  def class_of(pointer : Value) : Int32
+    known = @classes[pointer]
+    return known if known >= 0
+    found = memory_class(pointer)
+    @classes[pointer] = found
+    found
+  end
+
+  # Whether a store writes memory of one class only, and which: a plain store through a classed address.
+  def store_class(inst : Inst) : Int32
+    return 0 unless inst.op == Op::Store && inst.args.size == 2 && !opaque?(inst)
+    class_of(inst.args[1])
+  end
+
+  # Whether a clobber leaves memory of `channel` as it was. Channel 0 is the version of all memory, and nothing leaves
+  # that; channel 1 is the array fields, which a store of an element leaves; channel 2 is the elements, which a store of
+  # a field leaves.
+  def leaves?(inst : Inst, channel : Int32) : Bool
+    return false if channel == 0
+    store_class(inst) == (channel == 1 ? 2 : 1)
+  end
+
   # Number the clobbers first. Entry, per-block join IDs, and clobber IDs
-  # occupy disjoint ranges and stay stable across a dominator-tree walk.
+  # occupy disjoint ranges and stay stable across a dominator-tree walk. A clobber has one number in every channel it
+  # belongs to; the three channels are numbered one after another over the same components.
   def number_memory_versions : Nil
     next_boundary = 1 + @cfg.size
-    components = [] of Array(Int32)
-    component = [] of Int32
-    @fn.blocks.each do |block|
-      last = -1
+    @fn.blocks.each_with_index do |block, b|
       block.insts.each do |inst|
         if memory_boundary?(inst)
           @boundaries[inst] = next_boundary
-          last = next_boundary
+          @last_boundary.each_with_index { |last, channel| last[b] = next_boundary unless leaves?(inst, channel) }
           next_boundary = next_boundary + 1
         end
       end
-      @last_boundary << last
-      @entry_version << 0
-      @exit_version << 0
-      component << -1
     end
 
     # Cfg's RPO is decreasing DFS finish order. A reverse-graph DFS in that
     # order finds SCCs in topological order, without recursion or LoopInfo.
+    count = 0
+    component = int_row(@cfg.size, -1)
+    work = [] of Int32
     @cfg.rpo.each do |start|
       next unless component[start] < 0
-      id = components.size
-      components << [] of Int32
+      id = count
+      count = count + 1
       component[start] = id
-      work = [start] of Int32
+      work << start
       while !work.empty?
         block = work.pop
         @cfg.preds(block).each do |pred|
@@ -447,13 +643,38 @@ class Cse
     end
     # Bucket each SCC in RPO, so forward edges within a clobbered SCC have
     # already been numbered. No decision depends on hash iteration order.
-    @cfg.rpo.each { |block| components[component[block]] << block }
-
+    starts = int_row(count + 1, 0)
+    @cfg.rpo.each { |block| starts[component[block] + 1] = starts[component[block] + 1] + 1 }
     id = 0
-    while id < components.size
-      blocks = components[id]
+    while id < count
+      starts[id + 1] = starts[id + 1] + starts[id]
+      id = id + 1
+    end
+    filled = starts.dup
+    members = int_row(@cfg.rpo.size, 0)
+    @cfg.rpo.each do |block|
+      at = component[block]
+      members[filled[at]] = block
+      filled[at] = filled[at] + 1
+    end
+
+    channel = 0
+    while channel < 3
+      number_channel(channel, members, starts, component)
+      channel = channel + 1
+    end
+  end
+
+  # The blocks of component i are members[starts[i]...starts[i + 1]].
+  def number_channel(channel : Int32, members : Array(Int32), starts : Array(Int32), component : Array(Int32)) : Nil
+    last_boundary = @last_boundary[channel]
+    entry_version = @entry_version[channel]
+    exit_version = @exit_version[channel]
+    id = 0
+    while id + 1 < starts.size
+      blocks = BlockIds.new(members, starts[id], starts[id + 1] - starts[id])
       clobbered = false
-      blocks.each { |block| clobbered = true if @last_boundary[block] >= 0 }
+      blocks.each { |block| clobbered = true if last_boundary[block] >= 0 }
       if !clobbered
         # Every internal path is clobber-free. Merge only external entries;
         # their SCCs have already been processed in topological order.
@@ -464,9 +685,9 @@ class Cse
           @cfg.preds(block).each do |pred|
             next unless @cfg.reachable?(pred) && component[pred] != id
             if !have_pred
-              version = @exit_version[pred]
+              version = exit_version[pred]
               have_pred = true
-            elsif version != @exit_version[pred]
+            elsif version != exit_version[pred]
               fresh = true
             end
           end
@@ -474,8 +695,8 @@ class Cse
         fresh = true if !have_pred && blocks[0] != 0
         version = 1 + blocks[0] if fresh
         blocks.each do |block|
-          @entry_version[block] = version
-          @exit_version[block] = version
+          entry_version[block] = version
+          exit_version[block] = version
         end
       else
         # A clobbered SCC remains conservative at every retreating edge.
@@ -489,30 +710,20 @@ class Cse
               if component[pred] == id && @cfg.rpo_number(pred) >= @cfg.rpo_number(block)
                 fresh = true
               elsif !have_pred
-                version = @exit_version[pred]
+                version = exit_version[pred]
                 have_pred = true
-              elsif version != @exit_version[pred]
+              elsif version != exit_version[pred]
                 fresh = true
               end
             end
             version = 1 + block if fresh || !have_pred
           end
-          @entry_version[block] = version
-          @exit_version[block] = @last_boundary[block] < 0 ? version : @last_boundary[block]
+          entry_version[block] = version
+          exit_version[block] = last_boundary[block] < 0 ? version : last_boundary[block]
         end
       end
       id = id + 1
     end
-  end
-
-  def type_number(type : IrType) : Int32
-    if id = @type_numbers[type]?
-      return id
-    end
-    id = @next_type_number
-    @next_type_number = @next_type_number + 1
-    @type_numbers[type] = id
-    id
   end
 
   def fresh_number : Int32
@@ -523,116 +734,130 @@ class Cse
 
   # Scalar constants are not interned by the IR builder. Canonicalize their
   # contents, including all words of wide integers, before numbering them.
-  def constant_key(inst : Inst) : String?
+  # The key's id, -1 for a constant that has none.
+  def constant_key(inst : Inst) : Int32
+    type = inst.type
     case inst.op
     when Op::ConstInt
-      String.build do |io|
-        io << "I|" << type_number(inst.type) << '|'
-        if inst.type.bits <= 64
-          io << canonical(inst.type.bits, inst.aux_int)
-        else
-          canonical_words(inst.int_words(inst.type.bits), inst.type.bits).each { |word| io << word << ',' }
-        end
+      if type.bits <= 64
+        @keys.start(KeyKind::Integer, type)
+        @keys << canonical(type.bits, inst.aux_int)
+      else
+        @keys.start(KeyKind::Integer, type)
+        canonical_words(inst.int_words(type.bits), type.bits).each { |word| @keys << word }
       end
     when Op::ConstFloat
-      "F|#{type_number(inst.type)}|#{inst.aux_int}"
+      @keys.start(KeyKind::Float, type)
+      @keys << inst.aux_int
     when Op::ConstNull
-      "N|#{type_number(inst.type)}"
+      @keys.start(KeyKind::Null, type)
     when Op::ConstZero
-      if inst.type.int?
-        String.build do |io|
-          io << "I|" << type_number(inst.type) << '|'
-          if inst.type.bits <= 64
-            io << '0'
-          else
-            words = (inst.type.bits + 63) // 64
-            k = 0
-            while k < words
-              io << "0,"
-              k = k + 1
-            end
-          end
+      if type.int?
+        @keys.start(KeyKind::Integer, type)
+        words = (type.bits + 63) // 64
+        k = 0
+        while k < words
+          @keys << 0_i64
+          k = k + 1
         end
-      elsif inst.type.float?
-        "F|#{type_number(inst.type)}|0"
-      elsif inst.type.pointer?
-        "N|#{type_number(inst.type)}"
+      elsif type.float?
+        @keys.start(KeyKind::Float, type)
+        @keys << 0_i64
+      elsif type.pointer?
+        @keys.start(KeyKind::Null, type)
       else
-        "Z|#{type_number(inst.type)}"
+        @keys.start(KeyKind::Zero, type)
       end
     else
-      nil
+      return -1
     end
+    @keys.finish
   end
 
   def number(value : Value) : Int32
-    if id = @numbers[value]?
-      return id
-    end
+    known = @numbers[value]
+    return known if known >= 0
     if value.is_a?(Inst)
       inst = value.as(Inst)
-      if (inst.op == Op::GlobalAddr || inst.op == Op::FunctionAddr) && inst.args.size == 1 && inst.type == inst.args[0].type
-        id = number(inst.args[0])
-        @numbers[value] = id
-        return id
+      if (inst.op == Op::GlobalAddr || inst.op == Op::FunctionAddr) && inst.arg_count == 1 && inst.type == inst.args[0].type
+        return @numbers[value] = number(inst.args[0])
       end
-      if key = constant_key(inst)
-        id = @constant_numbers[key]?
-        unless id
+      key = constant_key(inst)
+      if key >= 0
+        id = @keys.number(key)
+        if id < 0
           id = fresh_number
-          @constant_numbers[key] = id
+          @keys.set_number(key, id)
         end
-        @numbers[value] = id
-        return id
+        return @numbers[value] = id
       end
     end
-    id = fresh_number
-    @numbers[value] = id
-    id
+    @numbers[value] = fresh_number
   end
 
   # Unknown auxiliary forms are deliberately not keyed. Flags and predicates
   # live in aux_int; GEP and intrinsic metadata have additional fields.
-  def expression_key(inst : Inst) : String?
-    return nil if inst.type.void? || terminator_op?(inst.op)
-    inst.args.each { |arg| return nil unless stable_operand?(arg) }
+  # The key's id, -1 for an expression that has none.
+  def expression_key(inst : Inst) : Int32
+    return -1 if inst.type.void? || terminator_op?(inst.op)
+    stable = true
+    inst.each_arg { |arg| stable = false unless stable_operand?(arg) }
+    return -1 unless stable
     aux = inst.aux
     if aux.is_a?(IntrinsicAux)
-      aux.as(IntrinsicAux).param_attrs.each { |attrs| return nil unless attrs.empty? }
+      aux.as(IntrinsicAux).param_attrs.each { |attrs| return -1 unless attrs.empty? }
     elsif !aux.nil? && !aux.is_a?(GepAux)
-      return nil
+      return -1
     end
-    String.build do |io|
-      io << "P|" << inst.op.value << '|' << type_number(inst.type) << '|' << inst.aux_int << '|'
-      if aux.is_a?(GepAux)
-        gep = aux.as(GepAux)
-        io << "G|" << type_number(gep.source_type) << '|' << (gep.inbounds ? 1 : 0) << '|'
-      elsif aux.is_a?(IntrinsicAux)
-        intrinsic = aux.as(IntrinsicAux)
-        io << "I|" << intrinsic.id.value << '|'
-        intrinsic.overload.each { |type| io << type_number(type) << ',' }
-        io << '|'
-      else
-        io << "N|"
-      end
-      inst.args.each { |arg| io << number(arg) << ',' }
+    # The operands first: numbering one may look up a key of its own.
+    inst.each_arg { |arg| number(arg) }
+    @keys.start(KeyKind::Expression, inst.type)
+    @keys << inst.op.value.to_i64
+    @keys << inst.aux_int
+    if aux.is_a?(GepAux)
+      gep = aux.as(GepAux)
+      @keys << gep.source_type.number.to_i64
+      @keys << (gep.inbounds ? 1_i64 : 0_i64)
+    elsif aux.is_a?(IntrinsicAux)
+      intrinsic = aux.as(IntrinsicAux)
+      @keys << intrinsic.id.value.to_i64
+      @keys << intrinsic.overload.size.to_i64
+      intrinsic.overload.each { |type| @keys << type.number.to_i64 }
     end
+    inst.each_arg { |arg| @keys << number(arg).to_i64 }
+    @keys.finish
   end
 
-  def load_key(type : IrType, ptr : Value, version : Int32) : String
-    "L|#{type_number(type)}|#{number(ptr)}|#{version}"
+  def load_key(type : IrType, ptr : Value, version : Int32) : Int32
+    id = number(ptr)
+    @keys.start(KeyKind::Memory, type)
+    @keys << id.to_i64
+    @keys << version.to_i64
+    @keys.finish
   end
 
-  def remember(key : String, value : Value) : Nil
-    return if @available.has_key?(key)
+  def available(key : Int32) : Value?
+    key < @available.size ? @available[key] : nil
+  end
+
+  # The version a load or store of memory of class `cls` sees: that of its own channel, or of all memory.
+  def version_of(cls : Int32, versions : Array(Int32)) : Int32
+    versions[cls == 1 || cls == 2 ? cls : 0]
+  end
+
+  def remember(key : Int32, value : Value) : Nil
+    while @available.size <= key
+      @available << nil
+    end
+    return unless @available[key].nil?
     @available[key] = value
     @insertions << key
   end
 
   def replace(inst : Inst, value : Value) : Nil
     @numbers[inst] = number(value)
-    @editor.replace_all_uses(inst, value)
-    @editor.erase(inst)
+    editor.replace_all_uses(inst, value)
+    editor.erase(inst)
     @changed = true
   end
 
@@ -689,7 +914,7 @@ class Cse
         if length
           target = address_of(insts[index].args[0])
           if target.exact && zeroed_then_overwritten?(insts, index, target, length.as(Int64))
-            @editor.erase(insts[index])
+            editor.erase(insts[index])
             @changed = true
           end
         end
@@ -772,22 +997,23 @@ class Cse
   end
 
   def visit_block(block : Int32) : Nil
-    version = @entry_version[block]
+    versions = [@entry_version[0][block], @entry_version[1][block], @entry_version[2][block]]
     @cfg.block(block).insts.each do |inst|
       if opaque?(inst) || marking_read?(inst) # mutation CSE-opaque: preserve opaque operations
-        version = @boundaries[inst] if @boundaries.has_key?(inst)
+        advance_versions(inst, versions) if @boundaries.has_key?(inst)
       elsif inst.op == Op::Store
-        version = @boundaries[inst] # mutation CSE-store: invalidate loads at each store
+        advance_versions(inst, versions) # mutation CSE-store: invalidate loads at each store
         if inst.args.size == 2 && stable_operand?(inst.args[0]) && stable_operand?(inst.args[1])
           value = inst.args[0]
           unless value.is_a?(Inst) && (opaque?(value.as(Inst)) || marking_read?(value.as(Inst)))
-            remember(load_key(value.type, inst.args[1], version), value)
+            cls = class_of(inst.args[1])
+            remember(load_key(value.type, inst.args[1], version_of(cls, versions)), value)
           end
         end
       elsif inst.op == Op::Load
         if inst.args.size == 1 && stable_operand?(inst.args[0])
-          key = load_key(inst.type, inst.args[0], version)
-          if value = @available[key]?
+          key = load_key(inst.type, inst.args[0], version_of(class_of(inst.args[0]), versions))
+          if value = available(key)
             replace(inst, value)
           else
             number(inst)
@@ -795,10 +1021,11 @@ class Cse
           end
         end
       elsif memory_boundary?(inst)
-        version = @boundaries[inst]
+        advance_versions(inst, versions)
       elsif pure?(inst)
-        if key = expression_key(inst)
-          if value = @available[key]?
+        key = expression_key(inst)
+        if key >= 0
+          if value = available(key)
             replace(inst, value)
           else
             number(inst)
@@ -807,6 +1034,15 @@ class Cse
         end
       end
     end
+  end
+
+  # A clobber's number becomes the version of every channel it writes.
+  def advance_versions(inst : Inst, versions : Array(Int32)) : Nil
+    id = @boundaries[inst]
+    versions[0] = id
+    versions[1] = id unless leaves?(inst, 1)
+    versions[2] = id unless leaves?(inst, 2)
+    nil
   end
 
   def run : Bool
@@ -825,12 +1061,12 @@ class Cse
         frames << CseFrame.new(child, @insertions.size)
       else
         while @insertions.size > frame.mark
-          @available.delete(@insertions.pop)
+          @available[@insertions.pop] = nil
         end
         frames.pop
       end
     end
-    @editor.flush if @changed
+    editor.flush if @changed
     @changed
   end
 end

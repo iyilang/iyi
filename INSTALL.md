@@ -46,13 +46,23 @@ job recorded attestations has none, and `gh` says so. The installers check
 the checksum and not the attestation, which needs `gh`.
 
 The tarball is relocatable and carries every library a program can ask for:
-iyi's own 1,582 KB prelude, the 6,022 KB of `src/std` that `import std/...`
+iyi's own 1,605 KB prelude, the 6,127 KB of `src/std` that `import std/...`
 resolves to, and Crystal's standard library for `--crystal`. `bin/iyi` finds
 all three beside itself, so there is nothing to configure. LLVM is inside the
 binary — a static minimal build from `scripts/build-static-llvm.sh` — so `lib/`
 holds only libstdc++ on Linux and nothing on darwin. The one thing the tarball
 does not bring is a C toolchain, because iyi links through `cc`. CI unpacks it
 in a bare Ubuntu 20.04 image with nothing but `gcc` and builds a program there.
+The archive also carries `bin/iyi-native`, the compiler written in iyi, to try
+beside `bin/iyi`: it reads the same library and cache, takes the same command
+line, and needs no LLVM and no C compiler. What it does not do (Crystal
+sources and `--crystal`, LLVM's output, `daemon`, `bind`, `migrate`, `run
+--sandbox`, and the test receipts of other machines) it hands to `iyi` beside
+it. An archive made with `make iyi-tarball native=1` has the names the other
+way round: `bin/iyi` is the one written in iyi, and `bin/iyi-hosted` the other.
+That archive has no build daemon, which serves only the other compiler:
+`iyi daemon` says so, and an update removes the `iyi-daemon` of an earlier
+release. `make iyi-daemon` still builds one from source.
 The archive also carries `bin/iyi-fetch`, the HTTPS helper, beside `bin/iyi`.
 It verifies certificates with `std/tls` against the platform's roots, or
 `SSL_CERT_FILE` and `SSL_CERT_DIR` when either is set, and has no way to turn
@@ -95,7 +105,7 @@ Visual Studio Build Tools with "Desktop development with C++". iyi links with
 `cl.exe` and finds it, and the SDK's libraries, through the registry, so no
 developer prompt and nothing on `PATH` is needed.
 
-The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, the `LLVM-C.dll` the
+The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, `bin\iyi-native.exe`, the `LLVM-C.dll` the
 compiler loads, iyi's prelude and `src/std`. It does not carry Crystal's standard library, whose
 `.lib` files on Windows only come with Crystal's own package, so `--crystal`
 there needs a checkout of this repository on `IYI_PATH` and that package's
@@ -128,6 +138,7 @@ $ sudo make install_iyi                 # or install it, PREFIX=/usr/local
 which compiles `.cr` files and is what the specs and the benches use. On
 Windows it is `make -f Makefile.win crystal` then `make -f Makefile.win iyi`,
 with Crystal's own Windows package and the Visual C++ build tools.
+`make iyi-native` builds the compiler written in iyi with the `iyi` just built.
 To build only the HTTPS helper from source, use `make iyi-fetch` (on Windows,
 `make -f Makefile.win iyi-fetch`).
 

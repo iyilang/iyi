@@ -1,0 +1,117 @@
+; iyi-ir 1
+module "callee_saved"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [7 x i8] c"%d %d\0A\00"
+
+; Values a loop keeps in registers across its calls. A register the callee must preserve is worth its save and its
+; restore there, so each function below saves what it writes, and its caller, a loop of the same shape, holds its own
+; values in the same registers. %inner and %outer keep four values, %pair two, %callers and %twice three: neighbouring
+; saves are one store pair, and the odd one is a store of its own.
+define internal i32 @leaf(i32 %n) {
+entry:
+  %small = icmp slt i32 %n, 1
+  br i1 %small, label %base, label %rec
+base:
+  ret i32 %n
+rec:
+  %n1 = sub i32 %n, 1
+  %a = call i32 (i32) @leaf(i32 %n1)
+  %s = add i32 %a, 1
+  ret i32 %s
+}
+
+define internal i32 @inner(i32 %n, i32 %step) {
+entry:
+  br label %head
+head:
+  %acc = phi i32 [ 0, label %entry ], [ %acc2, label %body ]
+  %i = phi i32 [ 0, label %entry ], [ %i2, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %l = call i32 (i32) @leaf(i32 %i)
+  %p = mul i32 %l, %step
+  %acc2 = add i32 %acc, %p
+  %i2 = add i32 %i, 1
+  br label %head
+done:
+  ret i32 %acc
+}
+
+define internal i32 @outer(i32 %n, i32 %step) {
+entry:
+  br label %head
+head:
+  %acc = phi i32 [ 0, label %entry ], [ %acc2, label %body ]
+  %i = phi i32 [ 0, label %entry ], [ %i2, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %l = call i32 (i32, i32) @inner(i32 %i, i32 %step)
+  %p = add i32 %l, %step
+  %acc2 = add i32 %acc, %p
+  %i2 = add i32 %i, 1
+  br label %head
+done:
+  ret i32 %acc
+}
+
+define internal i32 @pair(i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i2, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %l = call i32 (i32) @leaf(i32 0)
+  %j = add i32 %i, 1
+  %i2 = add i32 %j, %l
+  br label %head
+done:
+  ret i32 %i
+}
+
+define internal i32 @callers(i32 %n) {
+entry:
+  br label %head
+head:
+  %acc = phi i32 [ 0, label %entry ], [ %acc2, label %body ]
+  %i = phi i32 [ 0, label %entry ], [ %i2, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %l = call i32 (i32) @pair(i32 %i)
+  %acc2 = add i32 %acc, %l
+  %i2 = add i32 %i, 1
+  br label %head
+done:
+  ret i32 %acc
+}
+
+define internal i32 @twice(i32 %n) {
+entry:
+  br label %head
+head:
+  %acc = phi i32 [ 0, label %entry ], [ %acc2, label %body ]
+  %i = phi i32 [ 0, label %entry ], [ %i2, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %l = call i32 (i32) @callers(i32 %i)
+  %acc2 = add i32 %acc, %l
+  %i2 = add i32 %i, 1
+  br label %head
+done:
+  ret i32 %acc
+}
+
+define i32 @main() {
+entry:
+  %a = call i32 (i32, i32) @outer(i32 12, i32 3)
+  %b = call i32 (i32) @twice(i32 9)
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, i32 %a, i32 %b)
+  ret i32 0
+}

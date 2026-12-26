@@ -730,22 +730,11 @@ prove_mutation "a reference union lowered as an integer, not a pointer" "$TYPER_
   -- check_lowering_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "the file's own module answers i1, not i32" "$TYPER_FILE" \
-  "        return @table.int32 if type.iyi_unit" \
-  "        return @table.int1 if type.iyi_unit" \
-  -- check_own_diverges || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-prove_mutation "a reference-only module union lowered as a mixed union, not a pointer" "$TYPER_FILE" \
-  "  return @table.ptr if all_references" \
-  "  return @table.ptr if false" \
+prove_mutation "a module that extends itself is no value of its own type" "$TYPER_FILE" \
+  "      whole = TypeQueries.virtual_type(t)" \
+  "      next if t.is_a?(MetaclassType)
+      whole = TypeQueries.virtual_type(t)" \
   -- check_lowering_diverges || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-prove_mutation "a module's own metaclass counted as an implementor" "$TYPER_FILE" \
-  "    next if t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType)" \
-  "    next if false" \
-  -- check_own_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "headed census drops virtual_type_made? classes" "$HEADED_FILE" \

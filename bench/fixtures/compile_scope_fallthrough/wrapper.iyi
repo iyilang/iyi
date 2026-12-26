@@ -1,0 +1,22 @@
+module wrapper
+
+pub def wrap(a : Int32, b : Int32, c : Int32) : Int32
+  a + b + c
+end
+
+pub def pad(text : String, width : Int32) : String
+  text + ("." * (width - text.size))
+end
+
+pub def mark(text : String) : String
+  "* " + text
+end
+
+pub def each_twice(n : Int32, &block : Int32 -> Nil) : Nil
+  block.call(n)
+  block.call(n)
+end
+
+pub def line(n : Int32) : String
+  "line " + n.to_s
+end

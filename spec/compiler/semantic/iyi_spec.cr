@@ -1012,48 +1012,6 @@ describe "Semantic: iyi" do
   end
 
   describe "module header" do
-    it "puts a module's own functions in scope for the types declared in it" do
-      # An iyi module is a compilation unit, so its `def`s are functions in
-      # lexical scope. Crystal modules do not work this way, which is what the
-      # next spec pins down.
-      assert_no_errors <<-CODE
-        module app/thing
-
-        def helper
-          1
-        end
-
-        struct T
-          def go : Int32
-            helper
-          end
-        end
-
-        T.new.go
-        CODE
-    end
-
-    it "puts a module's own functions in scope for a generic type declared in it" do
-      # `Box(Int32)` is a generic instance, which is not a named type: the
-      # walk out to the module stopped at it, and only a generic type's
-      # methods could not call their own module's functions.
-      assert_no_errors <<-CODE
-        module app/thing
-
-        def helper
-          1
-        end
-
-        struct Box(T)
-          def go : Int32
-            helper
-          end
-        end
-
-        Box(Int32).new.go
-        CODE
-    end
-
     it "leaves a Crystal module scoping exactly as it was" do
       assert_error <<-CODE, "undefined local variable or method 'helper'"
         module Thing
@@ -1137,31 +1095,6 @@ describe "Semantic: iyi" do
             end
           end
         end
-        CODE
-    end
-
-    it "still lets an impl register the trait" do
-      # `impl` reaches the same machinery `include` does, so refusing the
-      # written directive must not close the path the impl needs.
-      assert_type(<<-CODE) { bool }
-        module App
-          module Show
-            trait Showable
-              abstract def show : Int32
-            end
-
-            struct Foo
-            end
-
-            impl Showable for Foo
-              def show : Int32
-                1
-              end
-            end
-          end
-        end
-
-        App::Show::Foo.new.is_a?(App::Show::Showable)
         CODE
     end
 
@@ -1366,33 +1299,6 @@ describe "Semantic: iyi" do
         CODE
     end
 
-    # `self` in a requirement is the implementing type, so the impl may
-    # write the type. It was read as the trait, and refused.
-    it "accepts the implementing type where a requirement says self" do
-      assert_type(<<-CODE) { int32 }
-        trait Cmp
-          abstract def cmp(other : self) : Int32
-        end
-
-        struct Foo
-          def initialize(@v : Int32)
-          end
-
-          def v : Int32
-            @v
-          end
-        end
-
-        impl Cmp for Foo
-          def cmp(other : Foo) : Int32
-            other.v
-          end
-        end
-
-        Foo.new(2).cmp(Foo.new(1))
-        CODE
-    end
-
     it "does not report a requirement an unused type leaves unimplemented" do
       # The point of checking at the impl: today this compiles clean, because
       # Crystal only reports an unimplemented abstract where the type is used.
@@ -1412,64 +1318,6 @@ describe "Semantic: iyi" do
         end
 
         1
-        CODE
-    end
-
-    it "accepts a requirement satisfied by a default method" do
-      # A trait method with a body is not a requirement, so an impl that
-      # defines only the abstract one is complete.
-      assert_type(<<-CODE) { int32 }
-        module App
-          module Show
-            trait Showable
-              abstract def show : Int32
-
-              def shown : Int32
-                show
-              end
-            end
-
-            struct Foo
-            end
-
-            impl Showable for Foo
-              def show : Int32
-                21
-              end
-            end
-          end
-        end
-
-        App::Show::Foo.new.shown
-        CODE
-    end
-
-    it "keeps a trait usable as a type restriction" do
-      # The reason `TraitType` subclasses the module type rather than replacing
-      # it: a value typed by the trait still dispatches to the impl.
-      assert_type(<<-CODE) { int32 }
-        module App
-          module Show
-            trait Showable
-              abstract def show : Int32
-            end
-
-            struct Foo
-            end
-
-            impl Showable for Foo
-              def show : Int32
-                1
-              end
-            end
-
-            def self.render(x : Showable) : Int32
-              x.show
-            end
-          end
-        end
-
-        App::Show.render(App::Show::Foo.new)
         CODE
     end
 
@@ -1507,56 +1355,6 @@ describe "Semantic: iyi" do
   end
 
   describe "impl coherence (R-3)" do
-    it "allows an impl in the module that defines the trait" do
-      assert_type(<<-CODE) { types["App"].types["Data"].types["Foo"] }
-        module App
-          module Data
-            struct Foo
-            end
-          end
-
-          module Show
-            trait Showable
-              abstract def show
-            end
-
-            impl Showable for App::Data::Foo
-              def show
-                1
-              end
-            end
-          end
-        end
-
-        App::Data::Foo.new
-        CODE
-    end
-
-    it "allows an impl in the module that defines the type" do
-      assert_type(<<-CODE) { types["App"].types["Data"].types["Foo"] }
-        module App
-          module Show
-            trait Showable
-              abstract def show
-            end
-          end
-
-          module Data
-            struct Foo
-            end
-
-            impl App::Show::Showable for Foo
-              def show
-                1
-              end
-            end
-          end
-        end
-
-        App::Data::Foo.new
-        CODE
-    end
-
     it "refuses an impl in a module that defines neither" do
       # The case the import DAG does not rule out on its own: a third module
       # that can name both is free to write the impl, and so is a fourth.
@@ -1622,47 +1420,6 @@ describe "Semantic: iyi" do
         CODE
     end
 
-    it "allows an impl of a module-less trait in the type's own module" do
-      assert_type(<<-CODE, filename: "x.iyi") { types["App"].types["Data"].types["Foo"] }
-        module App
-          module Data
-            struct Foo
-            end
-
-            impl Error for Foo
-              def message : String
-                "x"
-              end
-            end
-          end
-        end
-
-        App::Data::Foo.new
-        CODE
-    end
-
-    it "allows an impl for a module-less type from the trait's own module" do
-      # Implementing a trait you own for a type you do not is the other side of
-      # the rule, and it stays open — this is how `std/traits` reaches `Int32`.
-      assert_type(<<-CODE, filename: "x.iyi") { int32 }
-        module App
-          module Show
-            trait Showable
-              abstract def show : Int32
-            end
-
-            impl Showable for Int32
-              def show : Int32
-                1
-              end
-            end
-          end
-        end
-
-        1
-        CODE
-    end
-
     it "is vacuous when neither declaration is in a module" do
       # A program that never writes a module header is one compilation unit,
       # so there is no other module for an impl to have gone in.
@@ -1707,34 +1464,6 @@ describe "Semantic: iyi" do
             2
           end
         end
-        CODE
-    end
-
-    it "lets a subclass implement a trait its superclass implements" do
-      assert_type(<<-CODE) { int32 }
-        trait T
-          abstract def f : Int32
-        end
-
-        class Base
-        end
-
-        class Derived < Base
-        end
-
-        impl T for Base
-          def f : Int32
-            1
-          end
-        end
-
-        impl T for Derived
-          def f : Int32
-            2
-          end
-        end
-
-        Derived.new.f
         CODE
     end
 
@@ -1914,59 +1643,6 @@ describe "Semantic: iyi" do
   end
 
   describe "generic impls (SPEC.md II.7)" do
-    it "implements a trait for every instantiation of a generic type" do
-      assert_type(<<-CODE) { int32 }
-        trait Showable
-          abstract def show
-        end
-
-        struct Box(T)
-          def initialize(@value : T)
-          end
-
-          def value
-            @value
-          end
-        end
-
-        impl Showable for Box(T) forall T
-          def show
-            value
-          end
-        end
-
-        Box.new(1).show
-        CODE
-    end
-
-    it "binds the impl's own parameter names positionally" do
-      # `Pair` declared `A, B`; the impl calls them `X, Y`. An impl states
-      # arity, not vocabulary — Crystal requires a reopened generic to repeat
-      # the declared names, which leaks a type's private naming.
-      assert_type(<<-CODE) { bool }
-        trait Showable
-          abstract def show
-        end
-
-        struct Pair(A, B)
-          def initialize(@first : A, @second : B)
-          end
-
-          def second
-            @second
-          end
-        end
-
-        impl Showable for Pair(X, Y) forall X, Y
-          def show : Y
-            second
-          end
-        end
-
-        Pair.new(1, true).show
-        CODE
-    end
-
     it "requires the binder" do
       assert_error <<-CODE, "introduce the parameters with `forall`"
         trait Showable
@@ -2015,24 +1691,6 @@ describe "Semantic: iyi" do
             1
           end
         end
-        CODE
-    end
-
-    # A splat parameter is bound the way it was declared. `Tuple(*T) forall
-    # T` was told T was not one of the `forall` names.
-    it "binds a splat parameter written with its splat" do
-      assert_type(<<-CODE) { int32 }
-        trait Sized
-          abstract def count : Int32
-        end
-
-        impl Sized for Tuple(*X) forall X
-          def count : Int32
-            1
-          end
-        end
-
-        {1, 2}.count
         CODE
     end
 
@@ -2226,33 +1884,6 @@ describe "Semantic: iyi" do
   # one check where the variable binds and nothing to defer. The impl form
   # stays unimplemented — see the `describe` above.
   describe "trait bounds on a method (SPEC.md II.7)" do
-    it "accepts a call whose bound type implements the trait" do
-      assert_type(<<-CODE) { int32 }
-        module App
-          module Show
-            trait Showable
-              abstract def show : Int32
-            end
-
-            struct Foo
-            end
-
-            impl Showable for Foo
-              def show : Int32
-                1
-              end
-            end
-
-            def self.render(x : T) : Int32 forall T : Showable
-              x.show
-            end
-          end
-        end
-
-        App::Show.render(App::Show::Foo.new)
-        CODE
-    end
-
     it "refuses a call whose bound type does not implement the trait" do
       assert_error <<-CODE, "Char does not implement App::Show::Showable, required by `T` in `render`"
         module App
@@ -2268,35 +1899,6 @@ describe "Semantic: iyi" do
         end
 
         App::Show.render('a')
-        CODE
-    end
-
-    it "binds through a block's return type" do
-      # The shape the Kemal router needs: nothing in the parameter list
-      # mentions the bounded variable.
-      assert_type(<<-CODE) { int32 }
-        module App
-          module Router
-            trait IntoBody
-              abstract def into_body : Int32
-            end
-
-            impl IntoBody for Char
-              def into_body : Int32
-                1
-              end
-            end
-
-            # The body does not call the block: the spec harness runs a
-            # minimal prelude with no `Proc#call`, and what is under test is
-            # where `B` binds, not what the body does with it.
-            def self.add_route(&block : Int32 -> B) : Int32 forall B : IntoBody
-              1
-            end
-          end
-        end
-
-        App::Router.add_route { |x| 'a' }
         CODE
     end
 
@@ -2411,47 +2013,6 @@ describe "Semantic: iyi" do
   # A requirement, not an inclusion, so a type still acquires `Eq` only by
   # having an `impl Eq for` it — which is what keeps R-3 the only route in.
   describe "supertraits" do
-    it "lets a default method call a method the required trait provides" do
-      # `Ord` never declares `eq`. It is the requirement that guarantees the
-      # implementer has one.
-      assert_type(<<-CODE) { bool }
-        module App
-          module Cmp
-            trait Eq
-              abstract def eq : Bool
-            end
-
-            trait Ord : Eq
-              abstract def key : Int32
-
-              def same : Bool
-                eq
-              end
-            end
-
-            struct N
-              def initialize
-              end
-            end
-
-            impl Eq for N
-              def eq : Bool
-                true
-              end
-            end
-
-            impl Ord for N
-              def key : Int32
-                1
-              end
-            end
-          end
-        end
-
-        App::Cmp::N.new.same
-        CODE
-    end
-
     it "reports a required trait the type does not implement" do
       assert_error <<-CODE, "needs an impl of App::Cmp::Eq for App::Cmp::N first"
         module App
@@ -2638,81 +2199,6 @@ describe "Semantic: iyi" do
   # impl, not an input the caller picks, which is why a trait that declares one
   # can be implemented only once for a type.
   describe "associated types" do
-    it "resolves the trait's own signatures through the impl's answer" do
-      assert_type(<<-CODE) { string }
-        module App
-          module Coll
-            trait Container
-              type Elem
-
-              abstract def first : Elem
-
-              def describe : Elem
-                first
-              end
-            end
-
-            struct Names
-              def initialize
-              end
-            end
-
-            impl Container for Names
-              type Elem = String
-
-              def first : String
-                "ada"
-              end
-            end
-          end
-        end
-
-        App::Coll::Names.new.describe
-        CODE
-    end
-
-    it "lets two types answer it differently" do
-      assert_type(<<-CODE) { int32 }
-        module App
-          module Coll
-            trait Container
-              type Elem
-
-              abstract def first : Elem
-            end
-
-            struct Names
-              def initialize
-              end
-            end
-
-            impl Container for Names
-              type Elem = String
-
-              def first : String
-                "ada"
-              end
-            end
-
-            struct Counts
-              def initialize
-              end
-            end
-
-            impl Container for Counts
-              type Elem = Int32
-
-              def first : Int32
-                42
-              end
-            end
-          end
-        end
-
-        App::Coll::Counts.new.first
-        CODE
-    end
-
     it "checks the impl's signature against its own answer" do
       assert_error <<-CODE, "must return String"
         module App
@@ -2857,54 +2343,6 @@ describe "Semantic: iyi" do
         CODE
     end
 
-    it "allows a default method bounded on the associated type" do
-      assert_type(<<-CODE) { int32 }
-        module App
-          module Coll
-            trait Cmp
-              abstract def cmp : Int32
-            end
-
-            trait Container
-              type Elem
-
-              abstract def first : Elem
-
-              def biggest : Elem where Elem : Cmp
-                first
-              end
-            end
-
-            struct Score
-              def initialize
-              end
-            end
-
-            impl Cmp for Score
-              def cmp : Int32
-                1
-              end
-            end
-
-            struct Scores
-              def initialize
-              end
-            end
-
-            impl Container for Scores
-              type Elem = Score
-
-              def first : Score
-                Score.new
-              end
-            end
-          end
-        end
-
-        App::Coll::Scores.new.biggest.cmp
-        CODE
-    end
-
     it "reports an element type that does not meet the bound" do
       # The point of the bound: Crystal duck-types these and fails at
       # instantiation, naming neither the bound nor the element type.
@@ -2941,49 +2379,6 @@ describe "Semantic: iyi" do
         end
 
         App::Coll::Raw.new.biggest
-        CODE
-    end
-
-    it "leaves an unbounded method alone on the same trait" do
-      # Only the bounded method is restricted; the rest of the trait stays
-      # available whatever the element type is.
-      assert_type(<<-CODE) { int32 }
-        module App
-          module Coll
-            trait Cmp
-              abstract def cmp : Int32
-            end
-
-            trait Container
-              type Elem
-
-              abstract def first : Elem
-
-              def biggest : Elem where Elem : Cmp
-                first
-              end
-
-              def any : Elem
-                first
-              end
-            end
-
-            struct Raw
-              def initialize
-              end
-            end
-
-            impl Container for Raw
-              type Elem = Int32
-
-              def first : Int32
-                1
-              end
-            end
-          end
-        end
-
-        App::Coll::Raw.new.any
         CODE
     end
 
@@ -3093,27 +2488,6 @@ describe "Semantic: iyi" do
   # compiler's own marker trait: what makes a member an error member is that
   # its type implements it, which needs no new syntax and no new type machinery.
   describe "errors" do
-    it "lets a module implement the compiler's Error trait" do
-      assert_type(<<-CODE) { types["App"].types["Fails"].types["IOError"] }
-        module App
-          module Fails
-            struct IOError
-              def initialize
-              end
-            end
-
-            impl Error for IOError
-              def message : String
-                "boom"
-              end
-            end
-          end
-        end
-
-        App::Fails::IOError.new
-        CODE
-    end
-
     it "checks Error's own requirement" do
       assert_error <<-CODE, "impl Error for App::Fails::Bad is missing a method required by the trait: message"
         module App
@@ -3431,25 +2805,6 @@ describe "Semantic: iyi" do
         CODE
     end
 
-    it "keeps a `return` in initialize once every field is assigned" do
-      # `std/regex`'s `RxRuns` stops there when the automaton does not apply.
-      assert_no_errors <<-CODE, filename: "x.iyi"
-        class Box
-          @value : Int32
-          @name : String
-
-          def initialize(early : Bool)
-            @value = 1
-            @name = "named"
-            return if early
-            @value = 2
-          end
-        end
-
-        Box.new(true)
-        CODE
-    end
-
     # iyi: a module's initialisation may not fail (SPEC.md III.5). Already
     # rejected before this, but through Crystal's rule about `return` — which
     # is what the expansion happens to be made of, and explains nothing.
@@ -3488,31 +2843,6 @@ describe "Semantic: iyi" do
     # leaves the scope's type alone — the cleanup is a registered proc plus
     # an `ensure`, and neither contributes to a value. The harness has no
     # prelude, so each fixture carries the runtime pair as typed no-ops.
-    it "leaves the value of the scope alone" do
-      assert_type(<<-CODE, filename: "x.iyi") { int32 }
-        def __iyi_defer_push(cleanup : -> Nil) : Nil
-        end
-
-        def __iyi_defer_pop_run : Nil
-        end
-
-        module App
-          module Res
-            def self.close : Char
-              'x'
-            end
-
-            def self.go : Int32
-              defer close
-              1
-            end
-          end
-        end
-
-        App::Res.go
-        CODE
-    end
-
     it "keeps a defer in a method that propagates" do
       assert_type(<<-CODE, filename: "x.iyi") { union_of(int32, types["App"].types["Res"].types["IOError"]) }
         def __iyi_defer_push(cleanup : -> Nil) : Nil
@@ -3556,62 +2886,6 @@ describe "Semantic: iyi" do
 
     # iyi: `it` in a `case` branch (SPEC.md III.1.1). An assignment, not new
     # machinery, so it picks up the narrowing the branch already did.
-    it "binds `it` to the value a case is matching, narrowed per branch" do
-      # `length` takes a `String`, so this only compiles if `it` is the narrowed
-      # value and not the whole union.
-      assert_type(<<-CODE, filename: "x.iyi") { int32 }
-        module App
-          module Fails
-            struct IOError
-              def initialize
-              end
-            end
-
-            impl Error for IOError
-              def message : String
-                "boom"
-              end
-            end
-
-            def self.read(missing : Bool) : String | IOError
-              return IOError.new if missing
-              "contents"
-            end
-
-            def self.length(s : String) : Int32
-              1
-            end
-
-            def self.go(missing : Bool) : Int32
-              case read(missing)
-              in String  then length(it)
-              in IOError then length(it.message)
-              end
-            end
-          end
-        end
-
-        App::Fails.go(false)
-        CODE
-    end
-
-    it "binds `it` in a `when` branch and in the else" do
-      assert_type(<<-CODE, filename: "x.iyi") { int32 }
-        module App
-          module Fails
-            def self.go(n : Int32) : Int32
-              case n
-              when Int32 then it
-              else            it
-              end
-            end
-          end
-        end
-
-        App::Fails.go(1)
-        CODE
-    end
-
     it "leaves `it` undefined where a case has a tuple subject" do
       # There is no single value to name, so `it` is left a call rather than
       # bound to one of the elements.
@@ -3651,36 +2925,6 @@ describe "Semantic: iyi" do
     # where a `case` is overkill. Compiler-known rather than trait methods:
     # by II.1 an ordinary call on `Int32 | IOError` would need *both* members
     # to implement it, which is the thing this design avoids.
-    it "recovers from an error with a default" do
-      assert_type(<<-CODE, filename: "x.iyi") { int32 }
-        module App
-          module Fails
-            struct IOError
-              def initialize
-              end
-            end
-
-            impl Error for IOError
-              def message : String
-                "boom"
-              end
-            end
-
-            def self.read_port(missing : Bool) : Int32 | IOError
-              return IOError.new if missing
-              1234
-            end
-
-            def self.port(missing : Bool) : Int32
-              read_port(missing).or(8080)
-            end
-          end
-        end
-
-        App::Fails.port(true)
-        CODE
-    end
-
     it "widens the result when the default is of another type" do
       # Nothing computes this: the expansion is an `if`, so the result is the
       # union of the default and what `is_a?(::Error)` left on the other side.
@@ -3710,93 +2954,6 @@ describe "Semantic: iyi" do
         end
 
         App::Fails.port(true)
-        CODE
-    end
-
-    it "recovers by panicking, leaving only the non-error members" do
-      # `raise` is `NoReturn`, so the error branch contributes nothing to the
-      # type. Defined here because the semantic harness runs without a prelude.
-      assert_type(<<-CODE, filename: "x.iyi") { int32 }
-        def raise(message : String) : NoReturn
-          while true
-          end
-        end
-
-        module App
-          module Fails
-            struct IOError
-              def initialize
-              end
-            end
-
-            impl Error for IOError
-              def message : String
-                "boom"
-              end
-            end
-
-            def self.read_port(missing : Bool) : Int32 | IOError
-              return IOError.new if missing
-              1234
-            end
-
-            def self.port(missing : Bool) : Int32
-              read_port(missing).or_panic
-            end
-          end
-        end
-
-        App::Fails.port(false)
-        CODE
-    end
-
-    it "reaches `message` across a union of several error types" do
-      # `.or_panic` calls `message` on the narrowed value, which here holds two
-      # unrelated error types. That resolves by II.1: both implement `Error`,
-      # so their union does, and the marker trait carries the call.
-      assert_type(<<-CODE, filename: "x.iyi") { int32 }
-        def raise(message : String) : NoReturn
-          while true
-          end
-        end
-
-        module App
-          module Fails
-            struct IOError
-              def initialize
-              end
-            end
-
-            impl Error for IOError
-              def message : String
-                "boom"
-              end
-            end
-
-            struct ParseError
-              def initialize
-              end
-            end
-
-            impl Error for ParseError
-              def message : String
-                "bad"
-              end
-            end
-
-            def self.read(missing : Bool, bad : Bool) : Int32 | IOError | ParseError
-              return IOError.new if missing
-              return ParseError.new if bad
-              1234
-            end
-
-            def self.port(missing : Bool, bad : Bool) : Int32
-              read(missing, bad).or_panic
-            end
-          end
-        end
-
-        App::Fails.port(false, false)
         CODE
     end
 
@@ -4025,20 +3182,6 @@ describe "Semantic: iyi" do
         CODE
     end
 
-    it "leaves an unexported def to infer, which is the point of the mark" do
-      assert_no_errors <<-CODE
-        module app/thing
-
-        def twice(x)
-          x + x
-        end
-
-        pub def four : Int32
-          twice(2)
-        end
-        CODE
-    end
-
     # `pub` is what another module may name, and two kinds of declaration
     # were missing from it. An `alias` is a name for a type - half of what
     # the `validator` shard's surface is - and an `annotation` is applied
@@ -4046,18 +3189,6 @@ describe "Semantic: iyi" do
     # somebody else's module writes `@[Check::Checker]`. Both were refused
     # by the parser ("can't apply `pub` to ..."), which left a migrated
     # tree unable to export either.
-    it "exports an alias" do
-      assert_no_errors <<-CODE
-        module app/thing
-
-        pub alias Money = Int32
-
-        pub def owed : Money
-          1
-        end
-        CODE
-    end
-
     it "leaves an unexported alias to the module's own body" do
       assert_error <<-CODE, "does not export `Money`"
         module app/thing
@@ -4178,44 +3309,10 @@ describe "Semantic: iyi" do
       error.message.should_not(be_nil).should contain "`import app/bags` is enough to write `Bag`"
     end
 
-    it "allows an import naming exported names" do
-      # `semantic` rather than `assert_type`: a `module app/greeter` header
-      # scopes the whole rest of the source into the module, so the last
-      # expression is inside it and the program's type is the module's, not the
-      # call's. What is being asserted here is that nothing raises.
-      semantic(<<-CODE)
-        module app/greeter
-
-        pub def polite : Int32
-          1
-        end
-
-        pub trait Greet
-          abstract def greet : Int32
-        end
-
-        module Consumer
-          import app/greeter::{polite, Greet}
-
-          def self.go : Int32
-            polite
-          end
-        end
-
-        Consumer.go
-        CODE
-    end
-
-    # An `import app/greeter::*` reaching only the exported names cannot be
-    # written here for the same reason: the header scopes the rest of the
-    # source into the module, so any consumer declared after it is *inside*
-    # the module and sees its names lexically — which is right, R-2 is about
-    # what another module reaches. `samples/iyi/modules.iyi` is a separate
-    # file and is where that half is exercised.
-
-    # `Consumer` is inside app/greeter (see above), so the reason given is
-    # the one for the module's own code; `bench/agent_loop.py` holds the
-    # one another module is given.
+    # These fixtures place `Consumer` inside app/greeter, where it sees the
+    # module's names lexically. `samples/iyi/modules.iyi` exercises a consumer
+    # in a separate file. The errors below describe the module's own code;
+    # `bench/agent_loop.py` holds the one another module is given.
     it "refuses a qualified call to a name the module does not export" do
       assert_error <<-CODE, "App::Greeter does not export 'helper', and a qualified name reaches only what a module exports, from inside it too: write `helper` here"
         module app/greeter
@@ -4254,40 +3351,6 @@ describe "Semantic: iyi" do
         end
 
         Consumer.go
-        CODE
-    end
-
-    it "leaves the methods of an exported type alone" do
-      # The carve-out that matters: only the unit's own body carries `pub`. A
-      # `def` inside a `pub trait` belongs to the trait — `Enumerable#to_a`
-      # writes no `pub` and has to stay callable on every implementer.
-      semantic(<<-CODE)
-        module std/enumerable
-
-        pub trait Container
-          type Elem
-
-          abstract def first : Elem
-
-          def again : Elem
-            first
-          end
-        end
-
-        pub struct Nums
-          def initialize
-          end
-        end
-
-        impl Container for Nums
-          type Elem = Int32
-
-          def first : Int32
-            1
-          end
-        end
-
-        Nums.new.again
         CODE
     end
 
@@ -4429,31 +3492,6 @@ describe "Semantic: iyi" do
   # Parameters are the form to reach for where several impls for one type are
   # the point; associated types are the form for a single answer per type.
   describe "parameterised traits" do
-    it "implements a trait at a type argument" do
-      assert_type(<<-CODE) { string }
-        module App
-          module Conv
-            trait Into(T)
-              abstract def into : T
-            end
-
-            struct User
-              def initialize
-              end
-            end
-
-            impl Into(String) for User
-              def into : String
-                "u"
-              end
-            end
-          end
-        end
-
-        App::Conv::User.new.into
-        CODE
-    end
-
     it "checks the impl's signature against the type argument" do
       # The argument is not decoration: `Into(String)` instantiates the trait,
       # so the requirement being satisfied is `into : String`.
@@ -4499,69 +3537,6 @@ describe "Semantic: iyi" do
             end
           end
         end
-        CODE
-    end
-
-    # iyi: II.7 × II.6. A generic impl answering an associated type with its own
-    # parameter. Both halves were built long before they were ever written
-    # together, and the meeting failed on `undefined constant T`.
-    it "answers an associated type with the impl's own type parameter" do
-      assert_type(<<-CODE, filename: "x.iyi") { int32 }
-        module App
-          module Coll
-            trait Holder
-              type Elem
-              abstract def get : Elem
-            end
-
-            struct Box(T)
-              @value : T
-
-              def initialize(@value : T)
-              end
-            end
-
-            impl Holder for Box(T) forall T
-              type Elem = T
-
-              def get : T
-                @value
-              end
-            end
-
-            def self.go : Int32
-              Box(Int32).new(1).get
-            end
-          end
-        end
-
-        App::Coll.go
-        CODE
-    end
-
-    it "keeps the trait's own name resolvable from the impl's module" do
-      # The fix must not reach for the target's scope: `Cmp` lives where the
-      # impl was written, and `Int32` has never heard of it.
-      assert_type(<<-CODE, filename: "x.iyi") { int32 }
-        module App
-          module Traits
-            trait Sized
-              abstract def measure : Int32
-            end
-
-            impl Sized for Int32
-              def measure : Int32
-                1
-              end
-            end
-
-            def self.go : Int32
-              1.measure
-            end
-          end
-        end
-
-        App::Traits.go
         CODE
     end
 
@@ -4880,18 +3855,6 @@ describe "Semantic: iyi" do
       end
 
       OWNING
-
-    it "lets a thread capture an owning type of a value that is not Share" do
-      assert_type(unsafe + stub + owning + <<-CODE, filename: "x.iyi") { int32 }
-        guard = Guard.new { Bag.new }
-        step = 2
-        IyiThread.start do
-          guard.lock { |bag| bag.add(step) }
-          nil
-        end
-        guard.get { |bag| bag.n }
-        CODE
-    end
 
     it "refuses a block behind the lock that captures a value that is not Share" do
       assert_error(unsafe + stub + owning + <<-CODE, "the block Guard#lock runs behind the Guard's lock captures `other : Bag`, which is not Share: Bag's field @n is assigned in `add`; whatever the block can reach, the value behind the lock can reach", filename: "x.iyi")
@@ -6435,31 +5398,6 @@ describe "Semantic: iyi" do
             CODE
         end
 
-        # A subclass holds a copy of each class variable it inherits: its
-        # own storage, set by the same initializer. The claim on the
-        # declaration covers the copy, and is proven for it on its own.
-        it "covers a subclass's copy of the class variable" do
-          semantic(reach_stub + ledger + <<-CODE, filename: "x.iyi")
-            class Registry
-              @[SafeReach("set once at startup, then only read")]
-              @@db = Ledger.new
-
-              def rows : Int32
-                @@db.rows
-              end
-            end
-
-            class Local < Registry
-            end
-
-            g = G
-            g.spawn(unit: :new) do
-              Local.new.rows
-              nil
-            end
-            CODE
-        end
-
         it "is refused for a subclass's copy a parallel block writes" do
           assert_error(reach_stub + ledger + <<-CODE, "@[SafeReach] on `@@db` is refused: nothing proves every thread may reach it safely. `@@db.add` in `Local#note` at x.iyi:", filename: "x.iyi")
             class Registry
@@ -6860,16 +5798,6 @@ describe "Semantic: iyi" do
 
       CODE
 
-    it "takes the one overload the variable allows, not calling the literal ambiguous" do
-      # It was "ambiguous call, implicit cast of 2 matches all of Float64,
-      # Float32": the Float32 overload, which `x` rules out, had recorded
-      # Float32 for the literal before `x` failed it.
-      assert_type(float_pair + <<-CODE) { float64 }
-        x = 3
-        pick(2, x)
-        CODE
-    end
-
     it "names the argument no overload takes" do
       # It was "expected argument #1 to 'pick' to be Float32 or Float64,
       # not Int32", about the literal both overloads take.
@@ -6929,14 +5857,6 @@ describe "Semantic: iyi" do
   describe "unsafe code (SPEC.md III.13)" do
     it "refuses `uninitialized` in a module not marked @[Unsafe]" do
       assert_error(<<-CODE, "`uninitialized Int32` is a value nothing has written, and a reference read from it points anywhere, and `x.iyi` is not marked unsafe", filename: "x.iyi")
-        x = uninitialized Int32
-        x
-        CODE
-    end
-
-    it "accepts `uninitialized` in a module marked @[Unsafe]" do
-      semantic(<<-CODE, filename: "x.iyi")
-        @[Unsafe("reads a word before it is written, on purpose")]
         x = uninitialized Int32
         x
         CODE

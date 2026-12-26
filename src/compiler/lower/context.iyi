@@ -16,14 +16,18 @@ module compiler/lower/context
 # finished, an alloca block with nothing in it is removed from the function, and an
 # alloca block with allocas branches to the entry block.
 
+import compiler/foundation/errors::{raise}
+import compiler/semantic/local_table::{LocalTable}
 import compiler/ir/module::{Module}
-import compiler/ir/function::{Function}
-import compiler/syntax/ast::{ASTNode, ExceptionHandler, FunDef}
-import compiler/ir/inst::{Block, Inst}
+import compiler/ir/function::{Function, FunctionSink}
+import compiler/syntax/ast::{ASTNode, Def, ExceptionHandler, FunDef}
+import compiler/ir/inst::{Attribute, Block, Inst, DebugLoc}
+import compiler/foundation/location::{Location}
 import compiler/ir/values::{Value}
 import compiler/ir/types::{TypeKind}
 import compiler/ir/builder::{Builder}
 import compiler/ir/types::{IrType}
+import compiler/lower/c_abi::{CPass}
 import compiler/lower/typer::{LowerTyper}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{Const, Type}
@@ -68,22 +72,104 @@ pub class LowerVar
   end
 end
 
+# The variables of a function by name, in the order they were made (hosted `LLVMVars`). Most functions have a few, whose
+# names are found by comparing them; a hash of the names is kept past MANY.
+pub class LowerVars
+  MANY = 12
+
+  def initialize
+    @names = [] of String
+    @vars = [] of LowerVar
+    @places = nil.as(Hash(String, Int32)?)
+  end
+
+  def []?(name : String) : LowerVar?
+    at = place(name)
+    at < 0 ? nil : @vars[at]
+  end
+
+  def [](name : String) : LowerVar
+    var = self[name]?
+    raise "no variable #{name} in the function being lowered" if var.nil?
+    var
+  end
+
+  def []=(name : String, var : LowerVar) : LowerVar
+    at = place(name)
+    if at >= 0
+      @vars[at] = var
+      return var
+    end
+    if places = @places
+      places[name] = @names.size
+    end
+    @names << name
+    @vars << var
+    index if @places.nil? && @names.size > MANY
+    var
+  end
+
+  def has_key?(name : String) : Bool
+    place(name) >= 0
+  end
+
+  def delete(name : String) : Nil
+    at = place(name)
+    return nil if at < 0
+    @names.delete_at(at)
+    @vars.delete_at(at)
+    index unless @places.nil?
+    nil
+  end
+
+  def size : Int32
+    @names.size
+  end
+
+  def each(& : String, LowerVar ->) : Nil
+    @names.each_with_index { |name, at| yield name, @vars[at] }
+    nil
+  end
+
+  private def index : Nil
+    places = Hash(String, Int32).new
+    @names.each_with_index { |name, at| places[name] = at }
+    @places = places
+    nil
+  end
+
+  # Where the variable is, -1 for none.
+  private def place(name : String) : Int32
+    if places = @places
+      return places[name]? || -1
+    end
+    at = @names.size - 1
+    while at >= 0
+      return at if @names[at] == name
+      at -= 1
+    end
+    -1
+  end
+end
+
 # The hosted `CodeGenVisitor::Context`: the function being lowered, the analysed type
 # of `self` (nil at the top level), its variables, and the type it returns.
 pub class LowerContext
   getter fun : Function
   getter fun_type : IrType
   getter type : Type?
-  getter vars : Hash(String, LowerVar)
+  getter vars : LowerVars
   property return_type : Type?
   # The caller's slot a result passed indirectly is written into, the function's last parameter (hosted
   # Context#indirect_return); nil when the function returns its value. A block inlined here keeps it.
   property indirect_return : Value?
+  # How a C function gives its result (c_abi.iyi), nil in any other.
+  property c_return : CPass? = nil
   # True for the unit that begin_main_function makes (`__crystal_main`): a return there has no def to leave.
   property top_level : Bool
   # The union type of each variable the function's body assigns more than one type (the analysis's
   # `def_var_unions` for the instantiated def, keyed by name). A variable in this table is stored as its union.
-  property var_unions : Hash(String, Type)?
+  property var_unions : LocalTable?
   # Locals read while possibly unassigned, initialized to nil at allocation.
   property nil_resets : Set(String)?
   # Heap context shared by the enclosing function and its proc literals.
@@ -115,8 +201,12 @@ pub class LowerContext
   # Hosted Context#iyi_runtime (context.cr:26-29): the code emitted here is the runtime's, or a library def compiled for
   # the runtime to call, so a library def called from here is that def's `$runtime` copy (fun.iyi `target_def_fun`).
   property iyi_runtime : Bool
+  # The file whose code is emitted here (Expressions#code_of), by its identity; 0 for the entry's and for a def's.
+  property file_code : UInt64 = 0_u64
+  # The def the code emitted here is written in; nil for the program's own code and what initialises a constant or a variable.
+  property definition : Def? = nil
 
-  def initialize(@fun : Function, @fun_type : IrType, @type : Type?, @vars : Hash(String, LowerVar))
+  def initialize(@fun : Function, @fun_type : IrType, @type : Type?, @vars : LowerVars)
     @return_type = nil
     @indirect_return = nil
     @top_level = false
@@ -175,6 +265,7 @@ pub class LowerSavedState
   property ensure_contexts : Array(LowerContext) = [] of LowerContext
   property ensure_boundaries : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
   property rescue_block : Block? = nil
+  property debug_loc : DebugLoc? = nil
 
   def initialize(@context : LowerContext?, @alloca_block : Block?, @entry_block : Block?, @insert_block : Block?, @needs_value : Bool, @in_main : Bool)
   end
@@ -257,6 +348,31 @@ pub class MarkRecord
   end
 end
 
+# A function a call to a def was given (fun.iyi target_def_fun), and all its name is made of beside the def.
+pub class DefFun
+  getter fn : Function
+  getter self_type : Type?
+  getter arg_types : Array(Type)
+  getter ret : Type
+  getter class_owner : Type?
+  getter runtime_copy : Bool
+
+  def initialize(@fn : Function, @self_type : Type?, @arg_types : Array(Type), @ret : Type, @class_owner : Type?, @runtime_copy : Bool)
+  end
+
+  def for?(self_type : Type?, arg_types : Array(Type), ret : Type, class_owner : Type?, runtime_copy : Bool) : Bool
+    return false unless @runtime_copy == runtime_copy && @ret.object_id == ret.object_id && @arg_types.size == arg_types.size
+    return false unless DefFun.one?(@self_type, self_type) && DefFun.one?(@class_owner, class_owner)
+    @arg_types.each_with_index { |type, at| return false unless type.object_id == arg_types[at].object_id }
+    true
+  end
+
+  def self.one?(a : Type?, b : Type?) : Bool
+    return a.nil? && b.nil? if a.nil? || b.nil?
+    a.object_id == b.object_id
+  end
+end
+
 # The visitor's state while it lowers one unit: the IR module it writes, the builder
 # positioned in it, the analysed program it reads, and the function being lowered.
 pub class Lowerer
@@ -283,9 +399,22 @@ pub class Lowerer
   property loop_next : Block?
   property loop_break : Block?
   property loop_target : ASTNode?
+  # The phi of the innermost while whose value is wanted and is not nil: a `break` in it gives the value.
+  property loop_phi : BranchPhi?
   # The hosted `@strings`: the program's pointer to each literal, by text. Under iyi's
   # layout that pointer is the object past the header word, not the global.
   property strings : Hash(String, Value)
+  # The module's file table index of each file name a debug place named, by the name as the front end spelled it, and
+  # for a place a pragma named (kept as written) apart.
+  # The hosted `@call_location`: the name's place in the call of the primitive being lowered, where its overflow raise is.
+  property call_location : Location? = nil
+  property debug_files : Hash(String, Int32) = Hash(String, Int32).new
+  property debug_pragma_files : Hash(String, Int32) = Hash(String, Int32).new
+  # The file name debug_loc_of was last asked for, and its index: most places are in the file of the one before.
+  property debug_last_file : String = ""
+  property debug_last_index : Int32 = -1
+  # The functions target_def_fun answered with, by the def's address.
+  getter def_funs : Hash(UInt64, Array(DefFun)) = Hash(UInt64, Array(DefFun)).new
   # The type id of String, which its constants carry first (the hosted `llvm_id.type_id(program.string)`).
   property string_type_id : Int32
   # The type ids of the program (the hosted `llvm_id`), numbered by codegen_program before any function is lowered.
@@ -300,6 +429,9 @@ pub class Lowerer
   # Diagnostic builds only: emitted function name to refusal and attribution.
   property stub_defs : Hash(String, String)
   property stubbed_defs : Hash(String, String)
+  # Whether anything reads the raise marks below: only a call inside an MSVC handler's body does (helpers.iyi
+  # invoke_target?), so no other target keeps them or walks a body for one.
+  getter marks : Bool
   # The hosted `Def#raises?` that the cleanup propagates from callee to caller (cleanup_transformer.cr:782-784), per
   # function name: 1 when a call in its body (or in a proc literal in it) targets a def or fun that raises, 2 when such
   # a target's mark was not settled (a refused stub, a fun lowered later, a constant read out of the cleanup's order),
@@ -314,6 +446,10 @@ pub class Lowerer
   # steps each function or block being lowered appends to, innermost last. Whether each function being lowered
   # appended its steps (enter_marks), innermost last.
   property mark_record : MarkRecord? = nil
+  # Whether the module must be the hosted compiler's, call for call, as the lowering gates compare it: a raise mark that
+  # hosted settles in an order this lowering cannot follow is then refused by name (helpers.iyi invoke_target?). A program
+  # compiled to run is not held to it (lower/program.iyi lower_program).
+  property held_to_hosted : Bool = true
   property mark_windows : Array(MarkWindow) = [] of MarkWindow
   property mark_steps : Array(Array(MarkEvent)) = [] of Array(MarkEvent)
   property mark_entered : Array(Bool) = [] of Bool
@@ -325,15 +461,6 @@ pub class Lowerer
   # The funs with a body the program never calls (hosted @unused_fun_defs): each is declared at its visit and its body is
   # emitted at the end of the module (emit_unused_fun_defs).
   property unused_fun_defs : Array(FunDef)
-  # The hosted struct spill of a call (call.cr:707-713), read by the receiver of a call: the object_id of the call node
-  # that spilled its struct result last (0 for none), and the spill slot, whose pointer is that receiver's self.
-  property spill_node : UInt64
-  property spill_slot : Value?
-  # The object_id of the call node being lowered as a receiver, whose struct result is wanted only as its spill slot (0 for none).
-  property receiver_node : UInt64
-  # The object_id of a receiver whose value an inlined literal body never reads (0 for none): its struct result is
-  # spilled as the hosted call spills it, and no value is read back.
-  property receiver_unused : UInt64
   # The object_id of a struct receiver whose callee takes its address as self (struct_address, call.iyi; 0 for none):
   # a call there whose getter or `self` body is inlined answers with the address hosted's inlined body leaves.
   property address_node : UInt64
@@ -358,14 +485,28 @@ pub class Lowerer
   # Hosted Program#iyi_preempt_flag (program.cr:742-746): the preemption word's global, named at the first back-edge
   # that checks (preempt.iyi `preempt_fun`); nil while none has.
   property preempt_flag : String? = nil
-  # Hosted Program#iyi_preempt_funs (program.cr:747-751): the functions whose loops check, for `mark_recursion`.
-  property preempt_funs : Array(String) = [] of String
+  # Hosted Program#iyi_preempt_funs (program.cr:747-751): the functions whose loops check, for `recursive_functions`.
+  getter preempt_funs : Array(Function) = [] of Function
+  # The functions whose loops have their checks (preempt.iyi `check_loops`), and the anchor those start from where the
+  # function has one for all of them.
+  getter checked_loops : Hash(Function, Bool) = Hash(Function, Bool).new
+  getter preempt_anchors : Hash(Function, Value) = Hash(Function, Value).new
+  # Whether a source file is one of the runtime's (preempt.iyi `runtime_def?`), by the object id of its name.
+  getter runtime_files : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
+  # The attributes every function with a body has (fun.iyi `add_body_attributes`), empty until the first asks.
+  getter body_attributes : Array(Attribute) = [] of Attribute
+  # What takes the functions that are lowered while the others are not (preempt.iyi `hand_over`), nil when nothing does; the
+  # ones it took; and those of them that are on a cycle, whose entry gets its check when it is done (`finish_entries`).
+  property sink : FunctionSink? = nil
+  getter handed_over : Hash(Function, Bool) = Hash(Function, Bool).new
+  getter late_entries : Array(Function) = [] of Function
   # Hosted `@iyi_loop_ids` (codegen.cr:3185): how many `while`s have taken a loop ID; each keeps its own on its header
   # block (`Block#loop_id`).
   property loop_count : Int32 = 0
 
   def initialize(@module : Module, @typer : LowerTyper, @analysed : MainVisitor)
     @builder = Builder.new(@module)
+    @marks = @module.target.msvc?
     @context = nil
     @alloca_block = nil
     @entry_block = nil
@@ -378,14 +519,11 @@ pub class Lowerer
     @loop_next = nil
     @loop_break = nil
     @loop_target = nil
+    @loop_phi = nil
     @strings = Hash(String, Value).new
     @string_type_id = 0
     @type_ids = LowerTypeIds.new
     @globals = LowerGlobals.new
-    @spill_node = 0_u64
-    @spill_slot = nil
-    @receiver_node = 0_u64
-    @receiver_unused = 0_u64
     @address_node = 0_u64
     @last_unique = 0_i64
     @fun_defs_done = Hash(String, Bool).new
@@ -493,7 +631,7 @@ pub class Lowerer
   # alloca and entry blocks; otherwise in a plain entry block.
   def begin_main_function(name : String, fun_type : IrType, needs_alloca : Bool) : Function
     fn = @module.define_function(name, fun_type)
-    ctx = LowerContext.new(fn, fun_type, nil, Hash(String, LowerVar).new)
+    ctx = LowerContext.new(fn, fun_type, nil, LowerVars.new)
     ctx.top_level = true
     # Hosted define_main_function changes only the context's function, so an initialiser keeps the answers of the code
     # it is made from (the program's own main starts with both off: codegen.cr:410, outside `-Diyi_chaos`).
@@ -547,6 +685,7 @@ pub class Lowerer
     saved.ensure_contexts = @ensure_contexts
     saved.ensure_boundaries = @ensure_boundaries
     saved.rescue_block = @rescue_block
+    saved.debug_loc = @builder.debug_loc
     @ensure_nodes = [] of ExceptionHandler
     @ensure_contexts = [] of LowerContext
     @ensure_boundaries = Hash(UInt64, Int32).new
@@ -575,6 +714,7 @@ pub class Lowerer
     @ensure_contexts = saved.ensure_contexts
     @ensure_boundaries = saved.ensure_boundaries
     @rescue_block = saved.rescue_block
+    @builder.set_debug_loc(saved.debug_loc)
     if b = saved.insert_block
       @builder.position_at_end(b.as(Block))
     end

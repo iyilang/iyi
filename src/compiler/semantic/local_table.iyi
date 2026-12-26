@@ -1,0 +1,231 @@
+module compiler/semantic/local_table
+
+import compiler/semantic/top_level::{Type}
+
+# The locals of the flow being typed and the type each has there, in the order they were first bound.
+#
+# Every `if`, `while`, block and `defer` keeps the table from before it and types on in a copy, and most of the copies are
+# never written. So a copy shares its lists with the table it was made from until one of the two writes. A write to a local
+# that is there leaves the names shared, which also tells a merge at once that two branches bound the same locals in the same
+# order (starts_with_names?).
+pub class LocalTable
+  # A table with more names than this finds them by hash. Below it the list is read: a name that is there is nearly always
+  # the very string of the lexer's pool, and one of another length is told without reading either.
+  SCANNED = 128
+
+  @names : Array(String)
+  @types : Array(Type)
+  @names_shared : Bool = false
+  @types_shared : Bool = false
+  # A bit for each name (name_bit), so most names that are not there are told without a look at the list.
+  @bits : UInt64 = 0_u64
+  # Each name's place, in a table of more than SCANNED names; it goes with @names.
+  @places : Hash(String, Int32)? = nil
+
+  def initialize
+    @names = [] of String
+    @types = [] of Type
+  end
+
+  protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @places : Hash(String, Int32)?)
+    @names_shared = true
+    @types_shared = true
+  end
+
+  def self.name_bit(name : String) : UInt64
+    size = name.bytesize
+    return 1_u64 if size == 0
+    1_u64 << ((name.byte_at(0).to_i32 + name.byte_at(size - 1).to_i32 * 5 + size * 11) & 63)
+  end
+
+  def dup : LocalTable
+    @names_shared = true
+    @types_shared = true
+    LocalTable.new(@names, @types, @bits, @places)
+  end
+
+  def size : Int32
+    @names.size
+  end
+
+  def empty? : Bool
+    @names.empty?
+  end
+
+  def name_at(place : Int32) : String
+    @names[place]
+  end
+
+  def type_at(place : Int32) : Type
+    @types[place]
+  end
+
+  # The place of *name*, -1 when it is not there.
+  def place_of(name : String) : Int32
+    return -1 if (@bits & LocalTable.name_bit(name)) == 0_u64
+    if places = @places
+      return places[name]? || -1
+    end
+    # The string itself is looked for first: that reads the list alone, where another string's size is in the string.
+    names = @names
+    count = names.size
+    id = name.object_id
+    place = 0
+    while place < count
+      return place if names[place].object_id == id
+      place = place + 1
+    end
+    size = name.bytesize
+    place = 0
+    while place < count
+      held = names[place]
+      return place if held.bytesize == size && held == name
+      place = place + 1
+    end
+    -1
+  end
+
+  def has_key?(name : String) : Bool
+    place_of(name) >= 0
+  end
+
+  def []?(name : String) : Type?
+    place = place_of(name)
+    place < 0 ? nil : @types[place]
+  end
+
+  def [](name : String) : Type
+    place = place_of(name)
+    raise "BUG: no local #{name}" if place < 0
+    @types[place]
+  end
+
+  def []=(name : String, type : Type) : Type
+    place = place_of(name)
+    if place < 0
+      own_names
+      own_types
+      if places = @places
+        places[name] = @names.size
+      end
+      @names << name
+      @types << type
+      @bits = @bits | LocalTable.name_bit(name)
+      find_places if @names.size == SCANNED + 1
+    elsif @types[place].object_id != type.object_id
+      own_types # locals-copied-on-write
+      @types[place] = type
+    end
+    type
+  end
+
+  def delete(name : String) : Type?
+    place = place_of(name)
+    return nil if place < 0
+    type = @types[place]
+    delete_places([place])
+    type
+  end
+
+  # The places of the names the block holds for, in rising order.
+  def places_where(& : String -> Bool) : Array(Int32)
+    found = [] of Int32
+    @names.each_with_index { |name, place| found << place if yield name }
+    found
+  end
+
+  # Takes out the locals at *places*, which are in rising order.
+  def delete_places(places : Array(Int32)) : Nil
+    return if places.empty?
+    names = Array(String).new(@names.size)
+    types = Array(Type).new(@names.size)
+    @bits = 0_u64
+    next_out = 0
+    each do |name, type|
+      if next_out < places.size && places[next_out] == names.size + next_out
+        next_out = next_out + 1
+      else
+        names << name
+        types << type
+        @bits = @bits | LocalTable.name_bit(name)
+      end
+    end
+    @names = names
+    @types = types
+    @names_shared = false
+    @types_shared = false
+    find_places
+  end
+
+  def clear : Nil
+    @names = [] of String
+    @types = [] of Type
+    @names_shared = false
+    @types_shared = false
+    @bits = 0_u64
+    @places = nil
+  end
+
+  # The names in order, in a list of the caller's own.
+  def keys : Array(String)
+    @names.dup
+  end
+
+  def each(& : String, Type -> Nil) : Nil
+    place = 0
+    while place < @names.size
+      yield @names[place], @types[place]
+      place = place + 1
+    end
+  end
+
+  def each_key(& : String -> Nil) : Nil
+    place = 0
+    while place < @names.size
+      yield @names[place]
+      place = place + 1
+    end
+  end
+
+  # Whether the table begins with the names of *other*, the same strings in the same order.
+  def starts_with_names?(other : LocalTable) : Bool
+    count = other.size
+    return false if @names.size < count
+    return true if @names.object_id == other.names_id
+    place = 0
+    while place < count
+      return false if @names[place].object_id != other.name_at(place).object_id
+      place = place + 1
+    end
+    true
+  end
+
+  protected def names_id : UInt64
+    @names.object_id
+  end
+
+  private def own_names : Nil
+    return unless @names_shared
+    @names = @names.dup
+    if places = @places
+      @places = places.dup
+    end
+    @names_shared = false
+  end
+
+  private def own_types : Nil
+    return unless @types_shared
+    @types = @types.dup
+    @types_shared = false
+  end
+
+  private def find_places : Nil
+    if @names.size <= SCANNED
+      @places = nil
+      return
+    end
+    places = Hash(String, Int32).new
+    @names.each_with_index { |name, place| places[name] = place }
+    @places = places
+  end
+end

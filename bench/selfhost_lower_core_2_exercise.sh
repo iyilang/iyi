@@ -75,7 +75,7 @@ done
 # that mutation, not against a missing or newly generated baseline.
 msvc_handlers="lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer lowcross_defer_overflow lowcross_defer_nested"
 cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 lower_proc_same_line lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer || exit 1
-cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_cycle lowcross_defer_cycleorder lowcross_defer_yieldorder lowcross_defer_recursive lowcross_defer_rethrow_end lowens_invoke lowprim_float_to_int_checked lowprim_float_to_int_sat || exit 1
+cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_cycle lowcross_defer_cycleorder lowcross_defer_yieldorder lowcross_defer_yieldown lowcross_defer_recursive lowcross_defer_rethrow_end lowens_invoke lowprim_float_to_int_checked lowprim_float_to_int_sat || exit 1
 CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_utf8_name || exit 1
 for unsettled in wait_lowcross_defer_cycleplain:def:plain_of wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead wait_lowcross_defer_constfunfolded:fun:late wait_lowcross_defer_yieldheld:def:go wait_lowcross_defer_yieldnever:block; do
   what="${unsettled#*:}"
@@ -158,8 +158,8 @@ prove_mutation "a by-value block call joins by value, not by address" "$REPO/src
   "    merge = passed_by_value?(ret) ? low.module.types.ptr(0) : low.typer.llvm_type(ret)" \
   "    merge = low.typer.llvm_type(ret)" -- lower_core_check || status=1
 prove_mutation "a by-value yield tail joins without its address" "$REPO/src/compiler/lower/block.iyi" \
-  "      low.last = join_pointer(low, value.as(Value), body_type.as(Type), bt.as(Type))" \
-  "      low.last = low.last" -- lower_core_check || status=1
+  "        low.last = join_pointer(low, value.as(Value), body_type.as(Type), join_t)" \
+  "        low.last = low.last" -- lower_core_check || status=1
 # A call on a struct receiver is handed the receiver's own address in every form hosted hands it one
 # (bench/fixtures/lower_struct_receiver.iyi: section 2 finds each function identical to the hosted module, and on
 # darwin-arm64 section 2b runs it to the hosted exit). A broken copy that copies one form makes the function holding
@@ -175,21 +175,38 @@ struct_receiver_check() {
        print "decisive: lower_struct_receiver " at "; " o "; " p; found = 1; exit } END { exit !found }' "$WORK/struct-recv.out" || return 2
   return 1
 }
+# The lowering keeps each owner's instance variable table (OwnerTables), by the owner's object. The fixture reads the fields of
+# several owners (Counter, Wrap, Holder), so a table kept under one key for every owner answers the second owner's field with
+# the first owner's table: the lowering stops on a field it cannot find, which is what decides the proof.
+owner_tables_check() {
+  struct_receiver_check > "$WORK/owner-tables.log" 2>&1
+  rc=$?
+  if [ "$rc" -eq 2 ] && grep -Fq "has no instance variable" "$WORK/owner-tables.log"; then
+    echo "decisive: lower_struct_receiver: a field read finds the instance variable table of another owner"
+    return 1
+  fi
+  cat "$WORK/owner-tables.log"
+  return "$rc"
+}
 if struct_receiver_check; then
+  prove_mutation "an owner's instance variable table is kept under the owner, not under one key for every owner" "$REPO/src/compiler/lower/instance_var.iyi" \
+    "OwnerTables.table_of(owner, owner.object_id) # owner-table-key" "OwnerTables.table_of(owner, 0_u64) # owner-table-key" -- owner_tables_check || status=1
   prove_mutation "a struct instance variable receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "  if o.is_a?(InstanceVar)" "  if false && o.is_a?(InstanceVar)" -- struct_receiver_check || status=1
   prove_mutation "an obj.@x struct receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "  if o.is_a?(ReadInstanceVar)" "  if false && o.is_a?(ReadInstanceVar)" -- struct_receiver_check || status=1
   prove_mutation "an inlined @x getter receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
-    "      field = address ?" "      field = false ?" -- struct_receiver_check || status=1
+    "      field = address && !wider ?" "      field = false ?" -- struct_receiver_check || status=1
   prove_mutation "an inlined self body receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
-    "          keep = self_by_pointer?(st) && (address || low.typer.passed_indirectly?(st))" "          keep = false" -- struct_receiver_check || status=1
+    "          keep = self_by_pointer?(st) && ((address && !wider) || low.typer.passed_indirectly?(st))" "          keep = false" -- struct_receiver_check || status=1
   prove_mutation "the struct owner of an obj.@x receiver is read as a copy" "$REPO/src/compiler/lower/call.iyi" \
-    "  pointer = struct_address(low, read.obj, owner)" "  wants = low.needs_value
+    "  pointer = struct_address(low, read.obj, owner)
+  return pointer if block_ended?(low)" "  wants = low.needs_value
   low.needs_value = true
   visit_node(low, read.obj)
   low.needs_value = wants
-  pointer = self_argument(low, read.obj, low.last.as(Value), owner)" -- struct_receiver_check || status=1
+  pointer = self_argument(low, read.obj, low.last.as(Value), owner)
+  return pointer if block_ended?(low)" -- struct_receiver_check || status=1
   prove_mutation "a struct receiver of a call dispatched on its argument is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "      receiver = struct_address(low, receiver_node, runtime_type)" \
     "      receiver = self_argument(low, receiver_node, lower_receiver(low, node), runtime_type)" -- struct_receiver_check || status=1
@@ -225,7 +242,7 @@ prove_mutation "main returns 1" "$REPO/src/compiler/lower/lower.iyi" \
 prove_mutation "a declared variable's value is not stored" "$REPO/src/compiler/lower/lower.iyi" \
   "assign(low, slot.pointer, slot.type, vt.as(Type), v.as(Value))" "low.last = v" -- lower_core_check || status=1
 prove_mutation "a return of a constant zero" "$REPO/src/compiler/lower/lower.iyi" \
-  "low.builder.ret(returned)" "low.builder.ret(low.builder.const_zero(ret_ir))" -- lower_core_check || status=1
+  "low.builder.ret(c_result(low, returned, ret_type.as(Type)))" "low.builder.ret(low.builder.const_zero(returned.type))" -- lower_core_check || status=1
 prove_mutation "a declared variable is read without a load" "$REPO/src/compiler/lower/lower.iyi" \
   "low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)" "low.last = downcast(low, v.pointer, read_type.as(Type), v.type, true)" -- lower_core_check || status=1
 prove_mutation "the alloca block is named after the entry block" "$REPO/src/compiler/lower/context.iyi" \
@@ -276,7 +293,7 @@ cross_module_check() {
   CROSS_MODULE=1 cross_core_check "$@"
 }
 prove_mutation "an MSVC target's second proc of a name is counted before the escaping" "$REPO/src/compiler/lower/proc.iyi" \
-  '    return name[0, 5] + count.to_s + name[5, name.size - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
+  '    return name[0, 5] + count.to_s + name[5, name.bytesize - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
 prove_mutation "an MSVC target's exception handler leaves its function without the personality" "$REPO/src/compiler/lower/ensure.iyi" \
   '    low.current_context.fun.personality = windows_personality_fun(low)' '    windows_personality_fun(low)' -- cross_core_check $msvc_handlers || status=1
 prove_mutation "an MSVC target's exception handler writes only its normal exits" "$REPO/src/compiler/lower/ensure.iyi" \
@@ -285,7 +302,7 @@ prove_mutation "an MSVC target's nested rethrow is a call, not an invoke into th
   '    low.builder.invoke(throw.fn_type, throw, args, out_block, outer)' '    low.builder.call(throw.fn_type, throw, args)' -- cross_core_check lowcross_defer_nested || status=1
 prove_mutation "an MSVC target's nested catchswitch unwinds to the caller" "$REPO/src/compiler/lower/ensure.iyi" \
   '[catch_body] of Block, low.rescue_block)' '[catch_body] of Block, nil)' -- cross_core_check lowcross_defer_nested || status=1
-prove_mutation "an MSVC target's overflow raise in a handler body is a call, not an invoke" "$REPO/src/compiler/lower/primitives.iyi" \
+prove_mutation "an MSVC target's overflow raise in a handler body is a call, not an invoke" "$REPO/src/compiler/lower/c_proc.iyi" \
   'call_or_invoke(low, function_aux(raise_fn), raise_fn, args, true)' 'call_or_invoke(low, function_aux(raise_fn), raise_fn, args, false)' -- cross_core_check lowcross_defer_overflow || status=1
 prove_mutation "an MSVC target's 128-bit conversion takes an exponent of 127 past the range" "$REPO/src/compiler/lower/primitives.iyi" \
   'past = b.icmp(IntPredicate::SGE, exponent, b.const_int(rep, 128_i64))' 'past = b.icmp(IntPredicate::SGE, exponent, b.const_int(rep, 127_i64))' -- cross_core_check lowprim_float_to_int_checked || status=1
@@ -309,11 +326,13 @@ prove_mutation "a handler whose ensure never returns keeps its body's type" "$RE
 prove_mutation "an MSVC target's call to a def that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
   'invoke_target?(low, mark, "the def #{target.name}", func.name)' 'false' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "an MSVC target's call to a fun that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
-  'invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real)' 'false' -- cross_core_check lowens_invoke || status=1
+  '(lib_fun_raises_itself?(low, lib_fun) || invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real))' 'false' -- cross_core_check lowens_invoke || status=1
 prove_mutation "a call to a target that raises does not mark its caller" "$REPO/src/compiler/lower/helpers.iyi" \
-  '  return if mark == 0' '  return' -- cross_core_check lowcross_defer_invoke || status=1
+  '  return if mark == 0 || !low.marks
+  record_step(' '  return
+  record_step(' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "a cast does not mark its def" "$REPO/src/compiler/lower/helpers.iyi" \
-  '  target.raises || body_casts?(low, target.body)' '  target.raises' -- cross_core_check lowcross_defer_invoke || status=1
+  'low.marks && (target.raises || body_casts?(low, target.body))' 'low.marks && target.raises' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "a call in a proc literal does not mark the def it is written in" "$REPO/src/compiler/lower/proc.iyi" \
   '  note_read(low, name, low.raise_calls[name]? || 2)' '  nil' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "an MSVC target's proc call in a handler body is a call, not an invoke" "$REPO/src/compiler/lower/primitives.iyi" \
@@ -352,9 +371,9 @@ prove_mutation "a yielding def that raises by itself marks its caller before its
   '  set_ensure_exception_handler(low, node)' '  set_ensure_exception_handler(low, node)
   note_raises(low, 1) if def_raises?(low, def_node)' -- cross_core_check lowcross_defer_cycleorder || status=1
 prove_mutation "a raising primitive marks its caller before its receiver is lowered" "$REPO/src/compiler/lower/call.iyi" \
-  '    lower_primitive_call(low, node, def_node, trait_class_receiver)
+  '    lower_primitive_call(low, node, def_node)
     note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)' '    note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
-    lower_primitive_call(low, node, def_node, trait_class_receiver)' -- cross_core_check lowcross_defer_cycleorder || status=1
+    lower_primitive_call(low, node, def_node)' -- cross_core_check lowcross_defer_cycleorder || status=1
 # A call with a block on an MSVC target replays the cleanup's walk when it ends: the block first, then the yielding
 # def's body as a def of its own (lowcross_defer_yieldorder: show_a reads full_a after the block's checked add, show_b
 # before each_b's reaches full_b, the cycles are entered where the block enters them, the block reads VALUE_E first).
@@ -376,6 +395,7 @@ prove_mutation "a default-argument wrapper drops its def's @[Raises]" "$REPO/src
     wrapper.calls_previous_def = rec_def.calls_previous_def
     wrapper.share_annotated = rec_def.share_annotated
     wrapper.no_preempt = rec_def.no_preempt
+    wrapper.effect = rec_def.effect
     wrapper.raises = rec_def.raises' '    wrapper.free_vars = DefaultArguments.copy_free_vars(rec_def.free_vars)
     wrapper.calls_super = rec_def.calls_super
     wrapper.calls_initialize = rec_def.calls_initialize
@@ -417,7 +437,7 @@ redeclared_fun_check() {
   return "$rc"
 }
 prove_mutation "a deferred fun's body does not reuse the declaration an earlier call made" "$REPO/src/compiler/lower/lower.iyi" \
-  '    fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))' '    fn = low.module.define_function(name, fun_def_type(low, rec, ret))' -- redeclared_fun_check || status=1
+  '    fn = declared_or_defined_fun(low, name, c_signature(' '    fn = low.module.define_function(name, c_signature(' -- redeclared_fun_check || status=1
 # The once entry is `__crystal_once` without the iyi prelude: one named otherwise is not in the module, and the port
 # refuses the read by that name.
 once_name_check() {
@@ -439,6 +459,18 @@ const_order_mutant() {
 }
 prove_mutation "a call to a def whose mark is not settled inside an MSVC handler's body is guessed, not refused" "$REPO/src/compiler/lower/helpers.iyi" \
   '  if mark == 2' '  if false' -- const_order_mutant wait_lowcross_defer_constdead || status=1
+# Caught when the call the mark settles is refused: lowcross_defer_yieldown is compared whole above.
+own_mark_mutant() {
+  local rc=0
+  const_order_mutant lowcross_defer_yieldown "def told" || rc=$?
+  case "$rc" in
+    0) echo "decisive: the call to told is refused"; return 1 ;;
+    1) return 0 ;;
+  esac
+  return 2
+}
+prove_mutation "a def's own @[Raises] is held to the replay, which does not know it" "$REPO/src/compiler/lower/call.iyi" \
+  '(own || invoke_target?(' '(invoke_target?(' -- own_mark_mutant || status=1
 prove_mutation "a constant read in a branch of a fun body is cleaned there, as if the branch were kept" "$REPO/src/compiler/lower/const.iyi" \
   '      @now = false
       node.as(If).then.accept(self)' '      node.as(If).then.accept(self)' -- const_order_mutant wait_lowcross_defer_constdead || status=1
@@ -468,11 +500,11 @@ prove_mutation "a well-known fun lowered on entry settles the reads it reaches" 
 prove_mutation "a folded constant a fun body not lowered yet reads marks nothing, as a bare literal does" "$REPO/src/compiler/lower/const.iyi" \
   '    return folded_value_raises?(low, c) ? 2 : 0' '    return 0' -- const_order_mutant wait_lowcross_defer_constfunfolded "fun late" || status=1
 prove_mutation "a call invoked into a def still being emitted holds when the def's body ends without raising" "$REPO/src/compiler/lower/helpers.iyi" \
-  '  return if what.nil? || low.raise_calls[name]? == 1' '  return' -- const_order_mutant wait_lowcross_defer_cycleplain "def plain_of" || status=1
+  '  return if what.nil? || !low.held_to_hosted || low.raise_calls[name]? == 1' '  return' -- const_order_mutant wait_lowcross_defer_cycleplain "def plain_of" || status=1
 prove_mutation "a call in a handler lowered inside a call with a block keeps the mark its target had then" "$REPO/src/compiler/lower/call.iyi" \
   '    if mark == 2 || (mark == 1) != decision.invoked' '    if false' -- const_order_mutant wait_lowcross_defer_yieldheld "def go" || status=1
 prove_mutation "a block its def never yields to is left out of the walk" "$REPO/src/compiler/lower/call.iyi" \
-  '  if !window.as(MarkWindow).block_seen && block_marks?(low, block.body)' '  if false' -- const_order_mutant wait_lowcross_defer_yieldnever block || status=1
+  '  if !window.as(MarkWindow).block_seen && low.held_to_hosted && block_marks?(low, block.body)' '  if false' -- const_order_mutant wait_lowcross_defer_yieldnever block || status=1
 linux_core_check() {
   CROSS_TARGET=x86_64-unknown-linux-gnu cross_core_check "$@"
 }
@@ -937,7 +969,7 @@ if virtual_ivar_check; then
     '  if node.is_a?(ReadInstanceVar)' '  if false' -- virtual_ivar_check '^lower: visit\(ReadInstanceVar\) \(hosted codegen\.cr\) is not ported yet$' || status=1
   prove_mutation "virtual receiver fields cannot be typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)' \
-    '    owner = TypeIndirection.remove_indirection(owner)' -- virtual_ivar_check "^undefined instance variable '@value' for Holder\\+$" src/compiler/semantic/main_visitor.iyi || status=1
+    '    owner = TypeIndirection.remove_indirection(owner)' -- virtual_ivar_check "^can't infer the type of instance variable '@value' of Holder\\+$" src/compiler/semantic/main_visitor.iyi || status=1
 else
   echo "FAIL: virtual receiver field does not match the hosted module"
   status=1
@@ -1570,28 +1602,13 @@ done
 # against the port's, sorted, since the two order their functions apart (a fence leaves no trace in a single-threaded
 # run). A mutation that makes the port refuse a fixture
 # by name is caught as well as one that changes its output.
-LOWTAIL_FIXTURES="lowtail_layouts lowtail_symbol lowtail_fence lowtail_next_value lowtail_module_cvar lowtail_module_cvar_includer_refused"
+LOWTAIL_FIXTURES="lowtail_layouts lowtail_symbol lowtail_fence lowtail_next_value lowtail_module_cvar lowtail_module_cvar_includer"
 lowtail_fences() { # lowtail_fences FILE: the fence instructions of a module, one per line, sorted
   awk '$1 == "fence" { $1 = ""; sub(/^ /, ""); print }' "$1" | sort
 }
-# A *_refused fixture is one the port must refuse with LOWTAIL_REFUSED (the includer's copy of a module's class
-# variable is not ported); building it, or stopping with anything else, is decisive.
-LOWTAIL_REFUSED="which is not a class: its owner is not ported yet"
 # lowtail_one TOOL NAME: 0 runs as hosted's, 1 differs or is refused by name (decisive), 2 no verdict.
 lowtail_one() {
   local tool="$1" n="$2" fixture="$REPO_NATIVE/bench/fixtures/$2.iyi" w="$WORK/lowtail.$2" hs ps=0
-  case "$n" in
-    *_refused)
-      rm -f "$WORK/lowtail.$n.port$EXE"
-      if "$tool" "$fixture" -o "$WORK_NATIVE/lowtail.$n.port$EXE" --pipeline typed --prelude --target "$LOWTAIL_TARGET" > "$w.port.log" 2>&1; then
-        echo "decisive: $n was built; it must be refused: $LOWTAIL_REFUSED"
-        return 1
-      fi
-      grep -Fq -- "$LOWTAIL_REFUSED" "$w.port.log" && return 0
-      echo "decisive: $n is not refused by name: $(awk 'NR == 1' "$w.port.log")"
-      return 1
-      ;;
-  esac
   if [ ! -f "$w.hosted.status" ]; then
     "$IYI" build -o "$WORK_NATIVE/lowtail.$n.hosted$EXE" "$fixture" > "$w.hosted.log" 2>&1 || { cat "$w.hosted.log"; return 2; }
     hs=0
@@ -1647,7 +1664,7 @@ case "$HOST_ID" in
     lowtail_rc=0
     lowtail_check || lowtail_rc=$?
     if [ "$lowtail_rc" -eq 0 ]; then
-      echo "  $LOWTAIL_FIXTURES: built by the port and run to hosted's output and status (a *_refused one refused by name)"
+      echo "  $LOWTAIL_FIXTURES: built by the port and run to hosted's output and status "
       prove_mutation "alignof measures the size" "$REPO/src/compiler/lower/lower.iyi" \
         '  align = subject.is_a?(VoidType) ? 1 : low.typer.align_of(low.typer.llvm_type(subject))' \
         '  align = subject.is_a?(VoidType) ? 1 : low.typer.size_of(low.typer.llvm_type(subject)).to_i32' -- lowtail_check || status=1
@@ -1673,9 +1690,11 @@ case "$HOST_ID" in
         prove_mutation "a native 128-bit to float conversion drops the sticky bit" "$REPO/src/compiler/native/rt/builtins_text.iyi" \
           'lines << "  %v = or i64 %h, %sticky"' 'lines << "  %v = or i64 %h, 0"' -- lowtail_check || status=1
       fi
-      prove_mutation "an includer's read of a module's class variable is a BUG, not a refusal" "$REPO/src/compiler/lower/class_var.iyi" \
-        '      refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is not a class' \
-        '      mod.full_name || refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is not a class' -- lowtail_check || status=1
+      prove_mutation "an includer shares its module's class variable" "$REPO/src/compiler/lower/class_var.iyi" \
+        '      if start.is_a?(ClassType) && !start.full_name.includes?("(")
+        return start' \
+        '      if start.is_a?(ClassType) && !start.full_name.includes?("(")
+        return mod' -- lowtail_check || status=1
       prove_mutation "a module's own class variable read from its class methods is refused" "$REPO/src/compiler/lower/class_var.iyi" \
         '  own_module_read = !o.class_vars[name]?.nil? && ' '  own_module_read = false && ' -- lowtail_check || status=1
     else

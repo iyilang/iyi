@@ -1,0 +1,40 @@
+# A local a proc writes has the types its assignments give it once every type is known, not what one of them gave it while
+# another was still to come.
+def kept : Nil
+  list = 1.5
+  item = "s"
+  write = -> { list = [item]; item = 2 }
+  puts typeof(list), typeof(item)
+  write.call
+  puts list
+  write.call
+  puts list, typeof([list])
+end
+
+def paired(k : Int32) : Nil
+  last = nil
+  seen = 'c'
+  note = -> { last = {seen, k} }
+  while k > 0
+    seen = k > 1 ? nil : "end"
+    note.call
+    k -= 1
+  end
+  puts typeof(last), last
+end
+
+def looped : Nil
+  held = nil
+  row = 0
+  3.times do |i|
+    show = -> { puts typeof(held) }
+    held = [row]
+    row = i == 1 ? "two" : i
+    show.call
+  end
+  puts held
+end
+
+kept
+paired(2)
+looped

@@ -1,0 +1,91 @@
+# What a call's refusal keeps to work out the rest of its text from (compiler/semantic/error_report).
+
+module compiler/semantic/error_hints
+
+import compiler/semantic/error_sites::{ErrorHint}
+import compiler/semantic/top_level::{Type}
+import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, StringLiteral}
+
+# A call's name nothing on *owner* has.
+pub class UndefinedMethodHint < ErrorHint
+  getter call : Call
+  getter name : String
+  getter owner : Type
+  getter argument_count : Int32
+  # The type the call is written in, and what is in reach there: the names the file imported and, for a name that can be
+  # a variable, the variables.
+  getter scope : Type
+  getter imported : Hash(String, Type)
+  getter imported_defs : Hash(String, Array(Def))
+  getter variables : Array(String)?
+
+  def initialize(@call : Call, @name : String, @owner : Type, @argument_count : Int32, @scope : Type, @imported : Hash(String, Type), @imported_defs : Hash(String, Array(Def)), @variables : Array(String)?)
+  end
+end
+
+# A call whose sentence is whole: only a full trace adds to it, with where *owner*, its receiver's type, comes from.
+pub class ReceiverHint < ErrorHint
+  getter call : Call
+  getter owner : Type
+
+  def initialize(@call : Call, @owner : Type)
+  end
+end
+
+# A def that answers a type outside its declared one: *answered* is the type a full trace follows into its body.
+pub class AnswerHint < ErrorHint
+  getter definition : Def
+  getter answered : Type
+
+  def initialize(@definition : Def, @answered : Type)
+  end
+end
+
+# A variable no declaration and no guess gives a type to: *kind* is "instance variable" or "class variable".
+pub class VariableTypeHint < ErrorHint
+  getter kind : String
+  getter name : String
+  getter owner : Type
+  # Whether a variable of a like name is told: hosted tells none for a value the type's body assigns.
+  getter near : Bool
+
+  def initialize(@kind : String, @name : String, @owner : Type, @near : Bool = true)
+  end
+end
+
+# Why an instance variable is Nil in an `initialize` (hosted NilReason), and the nodes that made it so.
+pub class NilReasonHint < ErrorHint
+  getter reason : String
+  getter nodes : Array(ASTNode)
+
+  def initialize(@reason : String, @nodes : Array(ASTNode))
+  end
+end
+
+# A call none of *defs* takes. *actual* and *expected* are the argument *argument*'s types when one is to blame.
+pub class OverloadsHint < ErrorHint
+  getter call : Call
+  getter name : String
+  getter owner : Type
+  getter defs : Array(Def)
+  getter arguments : Array(ASTNode)
+  property argument : ASTNode? = nil
+  property actual : Type? = nil
+  property expected : Array(Type) = [] of Type
+  # The call has the wrong number of arguments.
+  property count : Bool = false
+  # What is said below the overloads: the argument types none of them takes.
+  property missing : String = ""
+
+  # The argument is a one-character string where a character is wanted, or a character where a string is.
+  def one_character? : Bool
+    node = @argument
+    return false unless @expected.size == 1
+    wanted = @expected[0].full_name
+    return wanted == "Char" && node.as(StringLiteral).value.size == 1 if node.is_a?(StringLiteral)
+    node.is_a?(CharLiteral) && wanted == "String"
+  end
+
+  def initialize(@call : Call, @name : String, @owner : Type, @defs : Array(Def), @arguments : Array(ASTNode))
+  end
+end

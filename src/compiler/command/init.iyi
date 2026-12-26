@@ -1,0 +1,101 @@
+# `iyi init [MODULE [DIR]]`, ported from src/compiler/iyi/command/init.cr: the manifest and the root module it names.
+# Nothing that is already there is overwritten: a file in the way is a refusal before anything is written.
+
+module compiler/command/init
+
+import std/unicode::{Unicode}
+import compiler/command/analysis::{Analysis}
+import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
+import compiler/macros/strings::{MacroStrings}
+import compiler/mod/modfile::{ModFile}
+import std/file
+import std/dir::{Dir}
+
+pub class InitCommand
+  # *module_path* nil names the project after the working directory.
+  def self.run(module_path : String?, directory : String?, config_path : String?) : Int32
+    here = hosted_current_dir
+    path = module_path || File.basename(here)
+    unless ModFile.module_path?(path)
+      if module_path.nil?
+        return refuse("no module path given, and this directory's name, '#{path}', is not one: a module " \
+                      "path has letter and digit segments joined by `/`, with `.`, `-` and `_` allowed inside a segment. Name it: " \
+                      "`iyi init example.com/me/hello`, or a bare name like `hello` for a project " \
+                      "nobody else will import")
+      end
+      return refuse(ModFile.path_sentence(path))
+    end
+    target = directory || here
+    if File.file?(target)
+      STDERR.puts "Error: #{target} is a file, not a directory to write the project into"
+      return 1
+    end
+    name = ModFile.package_name(path)
+    unless name
+      whole = ModFile.split_major(path)[0]
+      slash = whole.rindex('/')
+      last = slash ? whole[slash + 1, whole.bytesize - slash - 1] : whole
+      return refuse("'#{last}', the last segment of #{path}, cannot name a module: a module name is " \
+                    "lower-case letters and digits with single `_` between them. Name the project so its last segment is one")
+    end
+    # The root module is a top-level type, its name's camelcase, and so is every type of the prelude.
+    camel = MacroStrings.camelcase(name)
+    if kind = Analysis.prelude_type_kind(camel, config_path)
+      return refuse("#{path} names its root module `#{name}`, which is the type #{camel}, and #{camel} is " \
+                    "already the prelude's #{kind}. Name the project so its last segment is a name the prelude does not take")
+    end
+
+    names = ["iyi.mod", "#{name}.iyi"]
+    texts = ["# `iyi get example.com/someone/lib` adds a dependency here.\nmodule #{path}\n",
+             "module #{name}\n\nputs \"hello from #{name}\"\n"]
+    taken = names.select { |file| File.exists?(File.join(target, file)) }
+    unless taken.empty?
+      quoted = taken.map { |file| "`#{file}`" }.join(", ")
+      STDERR.puts "Error: #{shown(target, here)} already has #{quoted}; init writes a new project and never over an old one"
+      return 1
+    end
+
+    if module_path.nil?
+      STDOUT.puts "no module path given; using #{path}, this directory's name. Pass a path like " \
+                  "example.com/you/#{path} instead if other projects will import this one"
+    end
+    Dir.mkdir_p(target)
+    names.each_with_index do |file, index|
+      written = File.join(target, file)
+      File.write(written, texts[index])
+      STDOUT.puts "wrote #{shown(written, here)}"
+    end
+    # Two lines, not one joined with `&&`: no one separator means the same in cmd, PowerShell and a POSIX shell.
+    STDOUT.puts ""
+    STDOUT.puts "cd #{shell_word(shown(target, here))}" unless File.same?(target, here)
+    STDOUT.puts "iyi run #{name}.iyi    # builds and runs it"
+    0
+  end
+
+  private def self.shown(path : String, here : String) : String
+    relative_to(path, here, {{ flag?(:win32) }})
+  end
+
+  # *path* as one word to `cd`: as it is when every character means itself to every shell, else in double quotes, which
+  # every shell reads alike, unless it holds what double quotes still expand.
+  private def self.shell_word(path : String) : String
+    plain = true
+    single = false
+    path.each_char do |char|
+      plain = false unless Unicode.letter?(char) || Unicode.number?(char) || char.in?('.', '_', '/', '\\', ':', '-')
+      single = true if char.in?('$', '`', '!', '"')
+    end
+    return path if plain
+    return "\"#{path}\"" unless single
+    {% if flag?(:win32) %}
+      "'" + path.gsub("'", "''") + "'"
+    {% else %}
+      "'" + path.gsub("'", "'\\''") + "'"
+    {% end %}
+  end
+
+  private def self.refuse(message : String) : Int32
+    STDERR.puts "Error: init: #{message}"
+    1
+  end
+end

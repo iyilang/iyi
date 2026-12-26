@@ -1,11 +1,13 @@
 module compiler/types/type_system
 
+import compiler/foundation/errors::{raise}
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Call, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Union}
 import compiler/syntax/token
-import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeHook, UnionType, UnresolvedType, VoidType}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeHook, UnionType, UnresolvedType, VoidType}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeParameter, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/merge::{TypeMerge}
+import compiler/types/merge_memo::{MergeMemo}
 import compiler/types/unification::{TypeUnification}
 import compiler/types/filtering::{TypeFiltering}
 import compiler/types/intersect::{TypeIntersect}
@@ -33,6 +35,19 @@ pub class TypeSystem < TypeHook
 
   def merge_members(types : Array(Type)) : Type
     TypeMerge.merge_all(@program, types)
+  end
+
+  @merges : MergeMemo = MergeMemo.new
+
+  def merge_pair(first : Type, second : Type) : Type
+    place = MergeMemo.place(first, second)
+    if known = @merges.find(place, @program.cover_epoch, first, second)
+      return known
+    end
+    merged = TypeMerge.merge(@program, first, second)
+    # The merge itself may make a type: a tuple of merged members.
+    @merges.keep(place, @program.cover_epoch, first, second, merged)
+    merged
   end
 
   def virtual_of(type : Type) : Type
@@ -137,13 +152,14 @@ pub class TypeSystem < TypeHook
   end
 
   # The instance of a generic whose type arguments are resolved: each argument is made virtual, as
-  # lookup_type_args makes it, and the lookup instantiates the base.
+  # lookup_type_args makes it, a constant is the number it stands for, and the lookup instantiates the base.
   def instantiate_type(base : Type, type_args : Array(Type)) : Type
+    lookup = TypeLookup.new(@instances)
     stored = [] of Type
     type_args.each do |t|
-      stored << TypeQueries.virtual_type(t)
+      stored << (t.is_a?(Const) ? lookup.constant_argument(t) : TypeQueries.virtual_type(t))
     end
-    TypeLookup.new(@instances).instantiate(base, stored)
+    lookup.instantiate(base, stored)
   end
 
   def instantiate_generic_module(generic_type : GenericModuleType, type_args : Array(Type)) : GenericModuleInstanceType
@@ -166,8 +182,8 @@ pub class TypeSystem < TypeHook
     @instances.pointer_of(element_type)
   end
 
-  def static_array_of(element_type : Type, size : Int64) : StaticArrayInstanceType
-    @instances.static_array_of(element_type, size)
+  def static_array_of(element_type : Type, size : Int64, literal : NumberLiteral? = nil) : StaticArrayInstanceType
+    @instances.static_array_of(element_type, size, literal)
   end
 
   def metaclass_of(type : Type) : Type

@@ -132,7 +132,8 @@ main() {
   # else lives under the prefix. An install from before this manifest
   # existed leaves no list, and for it the two directories iyi owns whole
   # are cleared instead, which is where the library that poisons a build
-  # lives.
+  # lives, and the daemon, which an archive may not bring any more: one of
+  # another version would go on serving builds.
   manifest="$prefix/share/iyi/installed-files"
   if [ -f "$manifest" ]; then
     while IFS= read -r path; do
@@ -151,10 +152,11 @@ main() {
     done
   elif [ -d "$prefix/share/iyi" ]; then
     say "replacing the install at $prefix (no file list: it predates one)"
-    rm -rf "$prefix/share/iyi" "$prefix/share/licenses/iyi"
+    rm -rf "$prefix/share/iyi" "$prefix/share/licenses/iyi" "$prefix/bin/iyi-daemon"
   fi
 
-  tar -xzf "$tmp/$asset" -C "$prefix"
+  # -o: the files are the installing user's, which root would otherwise not make them.
+  tar -xzof "$tmp/$asset" -C "$prefix"
 
   # And what this install owns, for the next one to remove. Paths as the
   # archive names them, `./` stripped, so they read as prefix-relative.
@@ -163,8 +165,14 @@ main() {
   "$prefix/bin/iyi" version >/dev/null || die "$prefix/bin/iyi does not start"
 
   say "installed $prefix/bin/iyi"
-  command -v cc >/dev/null 2>&1 ||
-    say "note: no C compiler on PATH; iyi links through cc, so install gcc or clang before building"
+  if ! command -v cc >/dev/null 2>&1; then
+    # Beside `iyi-hosted`, `iyi` is the compiler that links a program itself.
+    if [ -e "$prefix/bin/iyi-hosted" ]; then
+      say "note: no C compiler on PATH; iyi needs none, but --crystal and a program that links a C library do: install gcc or clang for those"
+    else
+      say "note: no C compiler on PATH; iyi links through cc, so install gcc or clang before building"
+    fi
+  fi
 
   case ":$PATH:" in
     *":$prefix/bin:"*) ;;

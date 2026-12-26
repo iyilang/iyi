@@ -283,7 +283,7 @@ prove_fails "remainder takes the divisor sign" mod_sign number.iyi \
 #    written from the wrong offset.
 prove_fails "base printing broken" bad_base number.iyi \
   "number: hex" \
-  's/^        buffer\[at\] = d < 10 ? (48 + d).to_u8 : (87 + d).to_u8$/        buffer[at] = d < 10 ? (48 + d).to_u8 : (55 + d).to_u8/'
+  's/^        buffer\[at\] = d &+ (d < 10_u8 ? 48_u8 : 87_u8)$/        buffer[at] = d \&+ (d < 10_u8 ? 48_u8 : 55_u8)/'
 
 # 7. The rounding a column of numbers reads, in the file it lives in: the
 #    conversion's floor truncating, with the instruction out of the way.

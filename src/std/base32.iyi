@@ -92,7 +92,9 @@ BASE32HEX_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUV"
 
 # A data character's value, by byte, in either case; -1 for everything
 # else.
+@[SafeReach("set before the first parallel task starts, then only read")]
 BASE32_VALUES    = Base32Codec.values_of(BASE32_ALPHABET)
+@[SafeReach("set before the first parallel task starts, then only read")]
 BASE32HEX_VALUES = Base32Codec.values_of(BASE32HEX_ALPHABET)
 
 # RFC 4648 section 6, the alphabet authenticator secrets are written in.

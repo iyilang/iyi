@@ -1,0 +1,55 @@
+module compiler/foundation/entry_source
+
+import std/file
+
+# The text of a program's files as the loader reads them. A path may hold a text that is not the disk's: the source
+# `--stdin-filename` names, the empty program `iyi init` and `iyi doc String` read the prelude with, and the buffers of an
+# editor (`iyi lsp`).
+pub class EntrySource
+  # The texts given, by the absolute path each stands for.
+  @@given : Hash(String, String) = Hash(String, String).new
+
+  private def self.key(path : String) : String
+    absolute = File.expand_path(path)
+    {% if flag?(:win32) %}
+      absolute = absolute.downcase
+    {% end %}
+    absolute
+  end
+
+  # Answers *text* for *path* from here on, whatever the disk holds there.
+  def self.give(path : String, text : String) : Nil
+    @@given[key(path)] = text
+  end
+
+  # Answers the disk's text for *path* again.
+  def self.withdraw(path : String) : Nil
+    @@given.delete(key(path))
+  end
+
+  def self.given(path : String) : String?
+    @@given.empty? ? nil : @@given[key(path)]?
+  end
+
+  def self.exists?(path : String) : Bool
+    !given(path).nil? || File.exists?(path)
+  end
+
+  # Whether *path* names a file, and not a directory called like one.
+  def self.file?(path : String) : Bool
+    exists?(path) && !File.directory?(path)
+  end
+
+  def self.read(path : String) : String
+    given(path) || File.read(path)
+  end
+
+  # nil when the file cannot be read.
+  def self.read?(path : String) : String?
+    if text = given(path)
+      return text
+    end
+    text = File.read?(path)
+    text.is_a?(String) ? text.as(String) : nil
+  end
+end

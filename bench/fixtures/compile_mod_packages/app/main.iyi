@@ -1,0 +1,13 @@
+import a::{greeting}
+import a/colors::{favourite}
+import example.test/user/libb::{doubled}
+import example.test/user/libc/ext::{ext}
+import example.test/user/liba/util::{who}
+import util
+
+puts greeting
+puts favourite
+puts doubled
+puts ext
+puts who
+puts App::Util.who

@@ -1,0 +1,291 @@
+module compiler/mod/proxy
+
+import std/file
+import std/dir::{Dir}
+import std/text
+import std/file_utils::{FileUtils}
+import std/process::{Process, ProcessResult, ProcessError}
+import compiler/mod/modfile::{mod_fail}
+import compiler/mod/cache::{ModCache}
+import compiler/command/driver::{CommandDriver}
+
+# Transport shared by module proxies and the checksum database (hosted src/compiler/iyi/mod/proxy.cr). The default,
+# `IYI_PROXY=direct`, asks no proxy: the module is cloned with git.
+
+# One proxy fetch that did not give a body: the HTTP status when there was one (404 and 410 are a missing module).
+pub class ProxyFailure
+  getter message : String
+  getter status : Int32
+
+  def initialize(@message : String, @status : Int32 = 0)
+  end
+
+  def missing? : Bool
+    @status == 404 || @status == 410
+  end
+end
+
+pub class ProxySource
+  getter location : String
+  getter fallback_any : Bool
+
+  def initialize(@location : String, @fallback_any : Bool)
+  end
+end
+
+pub class ModProxy
+  # Per-object caps passed as --max-bytes: Go's 500 MiB for a module zip and 16 MiB for a manifest; a version list,
+  # `.info`, a log lookup or tile gets 1 MiB.
+  DEFAULT_LIMIT =   1_048_576_i64
+  ZIP_LIMIT     = 524_288_000_i64
+  MOD_LIMIT     =  16_777_216_i64
+  # A stall ends a fetch after 30 s. The deadline bounds the whole fetch, redirects and a proxy's CONNECT included.
+  IDLE_TIMEOUT_MS =    30_000
+  DEADLINE_MS     = 1_800_000
+
+  @@fetches = 0
+
+  def self.sources : Array(ProxySource)
+    text = Program.env("IYI_PROXY") || "direct"
+    mod_fail("IYI_PROXY cannot be empty; use direct or off") if text.empty?
+    entries = [] of ProxySource
+    start = 0
+    at = 0
+    while at < text.bytesize
+      c = text.byte_at(at)
+      if c == 44_u8 || c == 124_u8
+        location = text[start, at - start]
+        mod_fail("IYI_PROXY has an empty entry") if location.empty?
+        entries << ProxySource.new(location, c == 124_u8)
+        start = at + 1
+      end
+      at += 1
+    end
+    location = text[start, text.bytesize - start]
+    mod_fail("IYI_PROXY has an empty entry") if location.empty?
+    entries << ProxySource.new(location, false)
+    entries
+  end
+
+  # Go's module escape is byte preserving except for ASCII uppercase.
+  def self.escape(value : String) : String
+    ModCache.escape(value)
+  end
+
+  # Match Go's path globs against a whole path prefix. As in Go, one trailing `/` is dropped, so `corp.example/` still
+  # names corp.example.
+  def self.matches?(path : String, patterns : String) : Bool
+    parts = path.split('/')
+    patterns.split(',').each do |raw|
+      pattern = raw.ends_with?('/') ? raw[0, raw.bytesize - 1] : raw
+      next if pattern.empty?
+      if pattern.includes?("{") || pattern.includes?("}")
+        mod_fail("invalid private module pattern: #{pattern}")
+      end
+      segments = pattern.split('/')
+      next if segments.size > parts.size
+      all = true
+      segments.each_with_index do |segment, i|
+        next unless all
+        if why = ModProxy.malformed_glob(segment, parts[i])
+          mod_fail("invalid private module pattern: #{why}")
+        end
+        all = File.match?(parts[i], segment)
+      end
+      return true if all
+    end
+    false
+  end
+
+  # Why *pattern* is no glob, when matching *name* comes to the place that says so: a set nothing closes, or a `\` with
+  # nothing after it. A pattern that is quietly no match would make a private module public.
+  def self.malformed_glob(pattern : String, name : String) : String?
+    size = pattern.bytesize
+    at = 0
+    while at < size
+      c = pattern.byte_at(at)
+      why : String? = nil
+      stop = at + 1
+      if c == 92_u8
+        why = "Empty escape character" if at + 1 >= size
+        stop = at + 2
+      elsif c == 91_u8
+        stop += 1 if stop < size && pattern.byte_at(stop) == 94_u8
+        first = true
+        while stop < size && (first || pattern.byte_at(stop) != 93_u8)
+          stop += pattern.byte_at(stop) == 92_u8 ? 2 : 1
+          first = false
+        end
+        why = "unterminated character set" if stop == size
+        why = "Invalid pattern" if stop > size
+        stop += 1
+      end
+      if why
+        # Only a name the pattern before it matches, with a character left, comes to it.
+        return File.match?(name, pattern[0, at] + "?*") ? why : nil
+      end
+      at = stop
+    end
+    nil
+  end
+
+  # An empty IYI_NOPROXY or IYI_NOSUMDB is unset, as GONOPROXY and GONOSUMDB are: it falls back to IYI_PRIVATE instead of
+  # making every module public.
+  def self.private?(path : String, variable : String) : Bool
+    named = Program.env(variable)
+    patterns = (named && !named.empty?) ? named : (Program.env("IYI_PRIVATE") || "")
+    ModProxy.matches?(path, patterns)
+  end
+
+  # The body at *suffix* of *path*'s proxy, or nil to use git; an `off` source is never allowed to fall through.
+  def self.get(path : String, suffix : String) : String?
+    return nil if ModProxy.private?(path, "IYI_NOPROXY")
+    entries = ModProxy.sources
+    entries.each_with_index do |source, index|
+      if source.location == "direct"
+        return nil
+      elsif source.location == "off"
+        mod_fail("IYI_PROXY=off: #{path} is not in the module cache")
+      else
+        limit = suffix.ends_with?(".zip") ? ZIP_LIMIT : (suffix.ends_with?(".mod") ? MOD_LIMIT : DEFAULT_LIMIT)
+        location = source.location
+        while location.ends_with?('/')
+          location = location[0, location.bytesize - 1]
+        end
+        got = ModProxy.fetch("#{location}/#{ModProxy.escape(path)}/#{suffix}", limit)
+        return got if got.is_a?(String)
+        failure = got.as(ProxyFailure)
+        if index + 1 < entries.size && (source.fallback_any || failure.missing?)
+          next
+        end
+        mod_fail("IYI_PROXY: #{failure.message}")
+      end
+    end
+    mod_fail("IYI_PROXY has no usable source for #{path}")
+  end
+
+  # The bytes at *url*: a `file:` URL is read directly, an `https:` one through the `iyi-fetch` helper beside the compiler.
+  def self.fetch(url : String, limit : Int64) : String | ProxyFailure
+    scheme_end = url.index(":")
+    scheme = scheme_end ? url[0, scheme_end].downcase : ""
+    rest = scheme_end ? url[scheme_end + 1, url.bytesize - scheme_end - 1] : ""
+    named = rest.starts_with?("//")
+    rest = rest[2, rest.bytesize - 2] if named
+    unless (scheme == "https" || scheme == "file") && !url.includes?("#") && !url.includes?("?")
+      return ProxyFailure.new("unsupported URL #{url.inspect}; use https or file")
+    end
+    slash = named ? rest.index('/') : 0
+    authority = slash ? rest[0, slash] : rest
+    if authority.includes?("@")
+      return ProxyFailure.new("unsupported URL #{url.inspect}; use https or file")
+    end
+    if scheme == "file"
+      host = authority.split(':').first
+      unless host.empty? || host == "localhost"
+        return ProxyFailure.new("unsupported file host #{host}")
+      end
+      path = ModProxy.decode(slash ? rest[slash, rest.bytesize - slash] : "")
+      {% if flag?(:win32) %}
+        if path.bytesize >= 3 && path[0] == '/' && path[1].ascii_letter? && path[2] == ':'
+          path = path[1, path.bytesize - 1]
+        end
+      {% end %}
+      return ProxyFailure.new("#{url}: file not found", 404) unless File.file?(path)
+      size = File.size(path)
+      return ProxyFailure.new("#{url}: response exceeds #{limit} bytes") if size > limit
+      return ModProxy.read_whole(url, path)
+    end
+
+    executable = Process.executable
+    name = {% if flag?(:win32) %} "iyi-fetch.exe" {% else %} "iyi-fetch" {% end %}
+    helper = executable ? File.join(File.dirname(executable), name) : nil
+    unless helper && File.file?(helper) && File.executable?(helper)
+      mod_fail("iyi-fetch fetches https:// module proxies and is not at #{helper || "(unknown)"}, beside the compiler. Reinstall iyi (its package carries it), build it in a checkout with make iyi-fetch, or set IYI_PROXY=direct to fetch with git.")
+    end
+    helper_path = helper.as(String)
+    directory = ""
+    while directory.empty? || File.exists?(directory)
+      @@fetches += 1
+      directory = File.join(ModCache.dir, "iyi-fetch#{Process.pid}-#{@@fetches}")
+    end
+    # Made here and by no other, and the user's alone: what the helper writes there is believed.
+    Dir.mkdir(directory, 0o700)
+    path = File.join(directory, "download")
+    args = ["--contract", "1", "--output", path, "--max-bytes", limit.to_s,
+            "--idle-timeout-ms", IDLE_TIMEOUT_MS.to_s, "--deadline-ms", DEADLINE_MS.to_s,
+            "--user-agent", "iyi/#{CommandDriver::IYI_VERSION}", "--", url]
+    ran = Process.run(helper_path, args)
+    if ran.is_a?(ProcessError)
+      FileUtils.rm_rf(directory)
+      mod_fail("iyi-fetch cannot be started at #{helper_path}: #{ran.message}; reinstall iyi or set IYI_PROXY=direct")
+    end
+    unless ran.is_a?(ProcessResult)
+      FileUtils.rm_rf(directory)
+      mod_fail("iyi-fetch at #{helper_path} was cancelled")
+    end
+    done = ran.as(ProcessResult)
+    said = done.stdout.strip
+    # The helper's error line may name a proxy's host and port, never its credentials.
+    why = done.stderr.strip
+    code = done.signal != 0 ? -1 : done.exit_code
+    # Exits 1 (an HTTP status), 2 (a failed fetch) and 3 (over the cap) are the fetch's; IYI_PROXY's `,` and `|` decide what
+    # follows them. Every other answer - 64, a panic, a signal, exit 0 without a whole body - is a broken installation,
+    # never a missing module.
+    result : String | ProxyFailure
+    if code == 0
+      size = File.file?(path) ? File.size(path) : -1_i64
+      unless said == "200" && size >= 0_i64 && size <= limit
+        FileUtils.rm_rf(directory)
+        mod_fail("iyi-fetch at #{helper_path} exited 0 without a whole body of at most #{limit} bytes; reinstall iyi")
+      end
+      result = ModProxy.read_whole(url, path)
+    elsif code == 1
+      status = said.to_i?
+      unless status && status >= 100 && status <= 599 && status != 200
+        FileUtils.rm_rf(directory)
+        mod_fail("iyi-fetch at #{helper_path} exited 1 without an HTTP status: #{why}; reinstall iyi")
+      end
+      result = ProxyFailure.new("#{url}: #{why} (status #{status})", status.as(Int32))
+    elsif code == 2 || code == 3
+      result = ProxyFailure.new("#{url}: #{why} (iyi-fetch exit #{code})")
+    elsif code == 64
+      FileUtils.rm_rf(directory)
+      mod_fail("iyi-fetch at #{helper_path} refused its arguments or found its output taken (exit 64): #{why}; reinstall iyi")
+    else
+      FileUtils.rm_rf(directory)
+      mod_fail("iyi-fetch at #{helper_path} failed (#{code >= 0 ? "exit #{code}" : "killed by a signal"}): #{why}; reinstall iyi")
+    end
+    # After any exit, what the helper left - a `.partial` a panic or a kill stranded included - goes with the directory.
+    FileUtils.rm_rf(directory)
+    result
+  end
+
+  def self.read_whole(url : String, path : String) : String | ProxyFailure
+    read = File.read?(path)
+    return read if read.is_a?(String)
+    ProxyFailure.new("#{url}: #{read.message}")
+  end
+
+  # A percent-encoded path as the bytes it stands for.
+  def self.decode(text : String) : String
+    return text unless text.includes?("%")
+    bytes = [] of UInt8
+    at = 0
+    while at < text.bytesize
+      c = text.byte_at(at)
+      if c == 37_u8 && at + 2 < text.bytesize
+        pair = text[at + 1, 2].to_i?(16)
+        if pair
+          bytes << pair.to_u8
+          at += 3
+          next
+        end
+      end
+      bytes << c
+      at += 1
+    end
+    String.build(bytes.size) do |io|
+      bytes.each { |byte| io.write_byte(byte) }
+    end
+  end
+end

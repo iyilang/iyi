@@ -1,0 +1,7 @@
+# A member of a NamedTuple binds the free variable the next named argument is held to.
+def pair(first : NamedTuple(side: T), second : T) : T forall T
+  second
+end
+
+puts pair(first: {side: 1}, second: 2)
+puts pair(first: {side: 1}, second: "a")

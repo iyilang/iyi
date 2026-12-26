@@ -1,0 +1,411 @@
+module compiler/mod/zip
+
+import std/file
+import std/dir::{Dir}
+import std/text
+import std/unicode::{Unicode}
+import compiler/mod/modfile::{mod_fail}
+
+# The module archive is a ZIP of stored files, rooted at path@version; it never contains links, devices or paths outside
+# that root (hosted src/compiler/iyi/mod/zip.cr, the reading half). Only local headers followed by their central
+# directory and end record are accepted, and every central entry must describe exactly one local entry.
+pub class ModZip
+  LIMIT     = 524_288_000_i64
+  MOD_LIMIT =  16_777_216_i64
+  # The format's own entry count, enforced while reading rather than only from the end record, and a depth no checkout
+  # plausibly needs.
+  MAX_FILES  =          65535
+  MAX_DEPTH  =            100
+  LOCAL      = 0x04034b50_u32
+  CENTRAL    = 0x02014b50_u32
+  END_RECORD = 0x06054b50_u32
+  # Go's module.CheckFilePath refuses these as a name's part before its first dot, in any case: Windows treats them as
+  # devices.
+  WINDOWS_NAMES = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+                   "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"]
+
+  @@table : Array(UInt32)? = nil
+
+  def self.table : Array(UInt32)
+    if known = @@table
+      return known
+    end
+    made = [] of UInt32
+    i = 0
+    while i < 256
+      value = i.to_u32
+      step = 0
+      while step < 8
+        value = (value & 1_u32) == 1_u32 ? (value >> 1) ^ 0xedb88320_u32 : value >> 1
+        step += 1
+      end
+      made << value
+      i += 1
+    end
+    @@table = made
+    made
+  end
+
+  def self.crc32(data : String, start : Int32, count : Int32) : UInt32
+    table = ModZip.table
+    crc = 0xffffffff_u32
+    i = start
+    stop = start + count
+    while i < stop
+      crc = (crc >> 8) ^ table[((crc ^ data.byte_at(i).to_u32) & 0xff_u32).to_i]
+      i += 1
+    end
+    crc ^ 0xffffffff_u32
+  end
+
+  # A name Windows cannot hold as written: a device name, a trailing dot or space (dropped by Windows, so two names become
+  # one), or an 8.3 short name such as GIT~1, which can alias another file.
+  def self.windows_unsafe?(part : String) : Bool
+    return true if part.ends_with?('.') || part.ends_with?(' ')
+    dot = part.index('.')
+    short = dot ? part[0, dot] : part
+    upper = short.upcase
+    WINDOWS_NAMES.each { |name| return true if name == upper }
+    if tilde = short.rindex('~')
+      suffix = short[tilde + 1, short.bytesize - tilde - 1]
+      if !suffix.empty?
+        digits = true
+        suffix.each_char { |c| digits = false unless c.ascii_number? }
+        return true if digits
+      end
+    end
+    false
+  end
+
+  def self.check_name(relative : String, seen : Hash(String, String)) : Nil
+    parts = relative.split('/')
+    bad = relative.empty? || relative.includes?("\\") || relative.includes?(":") || relative.includes?("\0") ||
+          relative.includes?("\n") || relative.includes?("\r")
+    parts.each do |part|
+      bad = true if part.empty? || part == "." || part == ".." || part.downcase == ".git"
+    end
+    mod_fail("zip: unsafe path #{relative.inspect}") if bad
+    mod_fail("zip: path too deep #{relative.inspect}") if parts.size > MAX_DEPTH
+    parts.each do |part|
+      mod_fail("zip: name Windows cannot hold #{relative.inspect}") if ModZip.windows_unsafe?(part)
+    end
+    # Record every prefix, so A/x and a/y cannot coexist on case-folding filesystems, whose case is every alphabet's. A
+    # file cannot also be a parent of another file.
+    prefix = ""
+    parts.each_with_index do |part, i|
+      prefix = i == 0 ? part : "#{prefix}/#{part}"
+      folded = Unicode.downcase(prefix)
+      last = i == parts.size - 1
+      marker = last ? "f:" : "d:"
+      other = last ? "d:" : "f:"
+      mod_fail("zip: path collision #{relative.inspect}") if seen.has_key?(other + folded)
+      if earlier = seen[marker + folded]?
+        if earlier != prefix || last
+          mod_fail("zip: duplicate or case-colliding path #{relative.inspect}")
+        end
+      else
+        seen[marker + folded] = prefix
+      end
+    end
+  end
+
+  # Whether *text* is well-formed UTF-8.
+  def self.valid_utf8?(text : String) : Bool
+    ModZip.malformed_at(text).nil?
+  end
+
+  # Where the first byte that begins no character of *text* is, or nil when it is well-formed UTF-8.
+  def self.malformed_at(text : String) : Int32?
+    size = text.bytesize
+    i = 0
+    while i < size
+      b = text.byte_at(i)
+      if b < 0x80_u8
+        i += 1
+        next
+      end
+      extra = 0
+      low = 0x80_u8
+      high = 0xbf_u8
+      if b >= 0xc2_u8 && b <= 0xdf_u8
+        extra = 1
+      elsif b == 0xe0_u8
+        extra = 2
+        low = 0xa0_u8
+      elsif b >= 0xe1_u8 && b <= 0xec_u8
+        extra = 2
+      elsif b == 0xed_u8
+        extra = 2
+        high = 0x9f_u8
+      elsif b >= 0xee_u8 && b <= 0xef_u8
+        extra = 2
+      elsif b == 0xf0_u8
+        extra = 3
+        low = 0x90_u8
+      elsif b >= 0xf1_u8 && b <= 0xf3_u8
+        extra = 3
+      elsif b == 0xf4_u8
+        extra = 3
+        high = 0x8f_u8
+      else
+        return i
+      end
+      return i if i + extra >= size
+      return i if text.byte_at(i + 1) < low || text.byte_at(i + 1) > high
+      k = 2
+      while k <= extra
+        return i if text.byte_at(i + k) < 0x80_u8 || text.byte_at(i + k) > 0xbf_u8
+        k += 1
+      end
+      i += extra + 1
+    end
+    nil
+  end
+
+  # Extracts *archive* into the new directory *target*; every name must start with `path@version/`.
+  def self.extract(archive : String, path : String, version : String, target : String) : Nil
+    mod_fail("zip: archive exceeds size limit") if File.size(archive) > LIMIT
+    read = File.read?(archive)
+    unless read.is_a?(String)
+      mod_fail(read.message)
+    end
+    data = read.as(String)
+    reader = ZipReader.new(data)
+    names = [] of String
+    crcs = [] of UInt32
+    sizes = [] of UInt32
+    offsets = [] of UInt32
+    seen = Hash(String, String).new
+    total = 0_i64
+    prefix = "#{path}@#{version}/"
+    Dir.mkdir(target)
+    central_start = 0
+    while true
+      offset = reader.pos
+      signature = reader.u32
+      if signature == CENTRAL
+        central_start = reader.pos - 4
+        break
+      end
+      mod_fail("zip: malformed local header") unless signature == LOCAL
+      mod_fail("zip: too many files") if names.size >= MAX_FILES
+      reader.u16
+      flags = reader.u16
+      method = reader.u16
+      reader.u16
+      reader.u16
+      crc = reader.u32
+      compressed = reader.u32
+      size = reader.u32
+      name_size = reader.u16
+      extra_size = reader.u16
+      unless (flags & 0xf7ff_u16) == 0_u16 && method == 0_u16 && compressed == size
+        mod_fail("zip: only stored files with known sizes are supported")
+      end
+      name = reader.string(name_size.to_i)
+      mod_fail("zip: invalid entry name") unless ModZip.valid_utf8?(name) && name.starts_with?(prefix)
+      relative = name[prefix.bytesize, name.bytesize - prefix.bytesize]
+      ModZip.check_name(relative, seen)
+      reader.skip(extra_size.to_i)
+      total += size.to_i64
+      mod_fail("zip: module exceeds size limit") if total > LIMIT || (relative == "iyi.mod" && size.to_i64 > MOD_LIMIT)
+      mod_fail("zip: file exceeds archive") if reader.pos.to_i64 + size.to_i64 > data.bytesize.to_i64
+      start = reader.pos
+      reader.skip(size.to_i)
+      unless ModZip.crc32(data, start, size.to_i) == crc
+        mod_fail("zip: checksum mismatch for #{relative}")
+      end
+      output = File.join(target, relative)
+      Dir.mkdir_p(File.dirname(output))
+      written = File.write?(output, data[start, size.to_i])
+      mod_fail(written.message) if written.is_a?(Std::File::IOError)
+      names << name
+      crcs << crc
+      sizes << size
+      offsets << offset.to_u32
+    end
+    names.each_with_index do |entry_name, index|
+      mod_fail("zip: missing central directory") unless index == 0 || reader.u32 == CENTRAL
+      reader.u16
+      reader.u16
+      flags = reader.u16
+      method = reader.u16
+      reader.u16
+      reader.u16
+      crc = reader.u32
+      compressed = reader.u32
+      size = reader.u32
+      name_size = reader.u16
+      extra_size = reader.u16
+      comment_size = reader.u16
+      disk = reader.u16
+      reader.u16
+      mode = reader.u32
+      offset = reader.u32
+      name = reader.string(name_size.to_i)
+      reader.skip(extra_size.to_i + comment_size.to_i)
+      kind = (mode >> 16) & 0o170000_u32
+      unless (flags & 0xf7ff_u16) == 0_u16 && method == 0_u16 && disk == 0_u16 && name == entry_name &&
+             crc == crcs[index] && size == sizes[index] && compressed == size && offset == offsets[index] &&
+             (kind == 0_u32 || kind == 0o100000_u32)
+        mod_fail("zip: central directory disagrees for #{entry_name}")
+      end
+    end
+    central_size = reader.pos - central_start
+    mod_fail("zip: missing end record") unless reader.u32 == END_RECORD
+    disk = reader.u16
+    start_disk = reader.u16
+    disk_count = reader.u16
+    count = reader.u16
+    size = reader.u32
+    start = reader.u32
+    comment = reader.u16
+    unless disk == 0_u16 && start_disk == 0_u16 && disk_count.to_i == names.size && count.to_i == names.size &&
+           size.to_i64 == central_size.to_i64 && start.to_i64 == central_start.to_i64 && reader.pos + comment.to_i == data.bytesize
+      mod_fail("zip: invalid end record")
+    end
+  end
+end
+
+# The archive of a checkout, as a proxy serves it (hosted Zip.write): every file stored whole under `path@version/`, in
+# name order, with fixed times, so one tree is one zip.
+pub class ZipWriter
+  @bytes : String::Builder = String::Builder.new
+  @size : Int64 = 0_i64
+  @names : Array(String) = [] of String
+  @crcs : Array(UInt32) = [] of UInt32
+  @sizes : Array(UInt32) = [] of UInt32
+  @offsets : Array(UInt32) = [] of UInt32
+
+  def self.write(root : String, path : String, version : String, output : String) : Nil
+    names = [] of String
+    ZipWriter.collect(root, "", names)
+    mod_fail("zip: too many files") if names.size > 65535
+    ZipWriter.new.archive(root, "#{path}@#{version}/", names.sorted, output)
+  end
+
+  def self.collect(root : String, prefix : String, found : Array(String)) : Nil
+    Dir.children(File.join(root, prefix)).each do |name|
+      relative = prefix.empty? ? name : "#{prefix}/#{name}"
+      path = File.join(root, relative)
+      mod_fail("zip: symlink is not a checkout file: #{relative}") if File.symlink?(path)
+      if File.directory?(path)
+        ZipWriter.collect(root, relative, found)
+      elsif File.file?(path)
+        found << relative
+      else
+        mod_fail("zip: not a regular file: #{relative}")
+      end
+    end
+  end
+
+  def archive(root : String, prefix : String, names : Array(String), output : String) : Nil
+    seen = Hash(String, String).new
+    total = 0_i64
+    names.each do |relative|
+      ModZip.check_name(relative, seen)
+      name = prefix + relative
+      mod_fail("zip: filename too long") if name.bytesize > 65535
+      data = File.read(File.join(root, relative))
+      total += data.bytesize.to_i64
+      if total > ModZip::LIMIT || (relative == "iyi.mod" && data.bytesize > ModZip::MOD_LIMIT)
+        mod_fail("zip: module exceeds size limit")
+      end
+      @names << name
+      @crcs << ModZip.crc32(data, 0, data.bytesize)
+      @sizes << data.bytesize.to_u32
+      @offsets << @size.to_u32
+      u32(ModZip::LOCAL)
+      [20, 0x800, 0, 0, 0x21].each { |value| u16(value) }
+      entry(@names.size - 1)
+      u16(0)
+      text(name)
+      text(data)
+    end
+    start = @size
+    @names.each_with_index do |name, index|
+      u32(ModZip::CENTRAL)
+      [0x0314, 20, 0x800, 0, 0, 0x21].each { |value| u16(value) }
+      entry(index)
+      4.times { u16(0) }
+      u32(0o100644_u32 << 16)
+      u32(@offsets[index])
+      text(name)
+    end
+    ended = @size
+    u32(ModZip::END_RECORD)
+    [0, 0, @names.size, @names.size].each { |value| u16(value) }
+    u32((ended - start).to_u32)
+    u32(start.to_u32)
+    u16(0)
+    mod_fail("zip: archive exceeds size limit") if @size > ModZip::LIMIT
+    File.write(output, @bytes.to_s)
+  end
+
+  # The fields both headers of an entry share: its checksum, its two sizes and its name's length.
+  private def entry(index : Int32) : Nil
+    u32(@crcs[index])
+    u32(@sizes[index])
+    u32(@sizes[index])
+    u16(@names[index].bytesize)
+  end
+
+  private def u16(value : Int32) : Nil
+    @bytes.write_byte((value & 0xff).to_u8)
+    @bytes.write_byte(((value >> 8) & 0xff).to_u8)
+    @size += 2
+  end
+
+  private def u32(value : UInt32) : Nil
+    shift = 0
+    while shift < 32
+      @bytes.write_byte(((value >> shift) & 0xff_u32).to_u8)
+      shift += 8
+    end
+    @size += 4
+  end
+
+  private def text(value : String) : Nil
+    @bytes << value
+    @size += value.bytesize.to_i64
+  end
+end
+
+# A cursor over the archive's bytes: little-endian integers and strings, and a refusal where the archive stops short.
+class ZipReader
+  getter pos : Int32
+
+  def initialize(@data : String)
+    @pos = 0
+  end
+
+  def need(count : Int32) : Nil
+    mod_fail("zip: truncated archive") if count < 0 || @pos + count > @data.bytesize
+  end
+
+  def skip(count : Int32) : Nil
+    need(count)
+    @pos += count
+  end
+
+  def u16 : UInt16
+    need(2)
+    value = @data.byte_at(@pos).to_u16 | (@data.byte_at(@pos + 1).to_u16 << 8)
+    @pos += 2
+    value
+  end
+
+  def u32 : UInt32
+    need(4)
+    value = @data.byte_at(@pos).to_u32 | (@data.byte_at(@pos + 1).to_u32 << 8) | (@data.byte_at(@pos + 2).to_u32 << 16) | (@data.byte_at(@pos + 3).to_u32 << 24)
+    @pos += 4
+    value
+  end
+
+  def string(count : Int32) : String
+    need(count)
+    text = @data[@pos, count]
+    @pos += count
+    text
+  end
+end

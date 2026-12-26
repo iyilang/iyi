@@ -36,6 +36,18 @@ def wc(paths) -> int:
     return sum(len(p.read_text().splitlines()) for p in paths)
 
 
+def upstream_missing() -> int:
+    """How many sources under src/ that crystal-upstream.lock lists are not in this tree.
+
+    git does not track them: `scripts/crystal-upstream.sh ensure`, which make
+    runs, puts them there. In a worktree nobody has built, `bang_names` counted
+    17 names against 50, and the check said README had drifted.
+    """
+    rows = (REPO / "crystal-upstream.lock").read_text().splitlines()
+    paths = [row.split("\t", 1)[1] for row in rows if "\tsrc/" in row and row.endswith(".cr")]
+    return sum(not (REPO / path).is_file() for path in paths)
+
+
 def bang_names() -> int:
     """Distinct method names ending in `!` in Crystal's standard library.
 
@@ -112,6 +124,7 @@ def iyi_spec_lines() -> int:
                 "If it moved, follow it here; the number is not allowed to shrink quietly."
             )
         paths.append(path)
+    paths.extend((REPO / "test").rglob("*_test.iyi"))
     return wc(paths)
 
 
@@ -182,8 +195,11 @@ def measured() -> dict[str, int]:
 # Windows' floor walked 508 lines over it and nothing failed. And to 4,829,
 # owner approved 2026-12-08 for #319: `times`, `odd?` and `even?` on `Int64`,
 # `UInt8` and `UInt64` in one macro, and `String#split(String)` beside the
-# `Char` form's own faster loop.
-CEILING = 4_829
+# `Char` form's own faster loop. And to 4,857, owner approved 2026-12-24:
+# `Hash#dup` copies its arrays. And to 4,906, owner approved 2026-12-25:
+# every number's `==` and `hash`, and the refusal of a comparison between two
+# types of number nothing compares.
+CEILING = 4_906
 
 
 # The runtime's files that `prelude_library_lines` leaves out whole: the
@@ -198,7 +214,7 @@ RUNTIME_FILES = {
 
 
 def prelude_library_lines() -> int:
-    """The figure SPEC.md holds to the 4,829-line ceiling: the library
+    """The figure SPEC.md holds to the 4,906-line ceiling: the library
     without any platform's floor.
 
     Everything under `src/iyi/` except two things. First, what Crystal's
@@ -524,6 +540,13 @@ def version_pins() -> list[str]:
 
 def main() -> int:
     show_all = "--list" in sys.argv
+    if missing := upstream_missing():
+        print(
+            f"doc_numbers: {missing} files of src/ that crystal-upstream.lock lists are not in this "
+            f"tree, so what is measured here is not the library. Run: sh scripts/crystal-upstream.sh ensure",
+            file=sys.stderr,
+        )
+        return 2
     truth = measured()
     # The site reads these rather than transcribing them, so the page and this
     # gate agree by construction: one measurement function, two consumers. A

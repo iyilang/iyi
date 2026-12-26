@@ -24,7 +24,7 @@ import compiler/native/amd64/regs::{hw}
 # A memory operand: [base + index * scale + disp], optionally rip-relative,
 # optionally based on %fs or %gs. A displacement that names a symbol is a
 # relocated field of `sym`.
-pub class XMem
+pub struct XMem
   getter base : Int32  # a gpr, or -1 for no base
   getter index : Int32 # a gpr, or -1 for no index
   getter scale : Int32 # 1, 2, 4 or 8
@@ -224,6 +224,21 @@ end
 
 pub def test_rr(size : Int32, reg : Int32, rm : Int32) : XForm
   op_rr(size == 8 ? 0x84 : 0x85, size, reg, rm)
+end
+
+# test r, imm: the flags of rm and imm, in the shortest form that has them. A mask of the low seven bits asks the low byte, where the register has one without
+# a prefix; one of the low thirty-one asks the low half. The zero, sign and parity flags are those of the wider test.
+pub def test_mask(size : Int32, rm : Int32, imm : Int64) : XForm
+  if rm < 4 && imm >= 0 && imm <= 127
+    return with_imm(rm == 0 ? xf(0xA8, 8) : op_digit(0xF6, 8, 0, rm), imm, 1)
+  end
+  size = 32 if size == 64 && imm >= 0
+  with_imm(rm == 0 ? xf(0xA9, size) : op_digit(0xF7, size, 0, rm), imm, 4)
+end
+
+# bt r/m, r: the bit of rm that reg names, modulo the size, goes to the carry flag.
+pub def bt_rr(size : Int32, reg : Int32, rm : Int32) : XForm
+  two_byte(op_rr(0xA3, size, reg, rm))
 end
 
 pub def test_imm(size : Int32, rm : Int32, imm : Int64) : XForm

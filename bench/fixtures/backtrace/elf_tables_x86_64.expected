@@ -1,0 +1,31 @@
+unwind table: 6 descriptions, sorted
+_start (_start) 40 bytes
+  cfa: +0 rsp+8, +1 rsp+16 rbp@cfa-16, +8 rsp+48 rbp@cfa-16, +30 rsp+16 rbp@cfa-16, +31 rsp+8 rbp@cfa-16, +32 rsp+48 rbp@cfa-16
+  +5 /a/b/c.iyi:15:3
+  +20 /a/d.iyi:400:20
+  +26 /a/b/c.iyi:17:9
+  end +40
+tail_one (tail_one) 24 bytes
+  cfa: +0 rsp+8, +4 rsp+32, +9 rsp+32 rbp@cfa-24, +22 rsp+8 rbp@cfa-24, +23 rsp+32 rbp@cfa-24
+  +2 /a/b/c.iyi:90:1
+  end +24
+alpha (alpha) 40 bytes
+  cfa: +0 rsp+8, +1 rsp+16 rbp@cfa-16, +8 rsp+48 rbp@cfa-16, +30 rsp+16 rbp@cfa-16, +31 rsp+8 rbp@cfa-16, +32 rsp+48 rbp@cfa-16
+  +5 /a/b/c.iyi:15:3
+  +20 /a/d.iyi:400:20
+  +26 /a/b/c.iyi:17:9
+  end +40
+beta (beta) 24 bytes
+  cfa: +0 rsp+8, +4 rsp+32, +9 rsp+32 rbp@cfa-24, +22 rsp+8 rbp@cfa-24, +23 rsp+32 rbp@cfa-24
+  +2 /a/b/c.iyi:90:1
+  end +24
+gamma (gamma) 40 bytes
+  cfa: +0 rsp+8, +1 rsp+16 rbp@cfa-16, +8 rsp+48 rbp@cfa-16, +30 rsp+16 rbp@cfa-16, +31 rsp+8 rbp@cfa-16, +32 rsp+48 rbp@cfa-16
+  +5 /a/b/c.iyi:15:3
+  +20 /a/d.iyi:400:20
+  +26 /a/b/c.iyi:17:9
+  end +40
+delta (delta) 24 bytes
+  cfa: +0 rsp+8, +4 rsp+32, +9 rsp+32 rbp@cfa-24, +22 rsp+8 rbp@cfa-24, +23 rsp+32 rbp@cfa-24
+  +2 /a/b/c.iyi:90:1
+  end +24

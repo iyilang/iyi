@@ -6,10 +6,11 @@ module compiler/lower/ensure
 # the funclet, the ensure, and the caught object thrown again with `_CxxThrowException`. Another target's handler
 # is a landing pad, which this lowering does not write: iyi unwinds nowhere through it (SPEC 2.2), and its
 # comparisons drop the oracle's unwind edges (Module#drop_unwind_edges). Inside an MSVC handler's body, the raises
-# hosted invokes unconditionally (overflow and cast failure, lower/primitives.iyi call_raise; a proc's call), a call
+# hosted invokes unconditionally (overflow and cast failure, lower/c_proc.iyi call_raise; a proc's call), a call
 # whose target raises (`@[Raises]`, a cast, or a call to one that raises: lower/helpers.iyi fun_raises) and the inner
 # rethrow are invoked into its `rescue:` block.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, ExceptionHandler}
 import compiler/ir/function::{Function, Global}
 import compiler/ir/inst::{Block, CallConv, Op}

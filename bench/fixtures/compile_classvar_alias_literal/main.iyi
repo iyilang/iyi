@@ -1,0 +1,57 @@
+# A class variable written `@@row = [] of Alias`, `{} of K => Alias`, where the alias names a union of another alias: the
+# variable's type is the instance of the aliases' types, as the same written in an argument or a return type is.
+class Foo
+end
+
+alias Base = Nil | String | Int32
+alias Any = Base | Foo
+
+class Store
+  @@row = [] of Any
+  @@map = {} of String => Any
+
+  def self.row=(row : Array(Any))
+    @@row = row
+  end
+
+  def self.row : Array(Any)
+    @@row
+  end
+
+  def self.map=(map : Hash(String, Any))
+    @@map = map
+  end
+
+  def self.map : Hash(String, Any)
+    @@map
+  end
+end
+
+Store.row = [1, "x", Foo.new, nil] of Any
+puts Store.row.size
+Store.map = {"a" => 1, "b" => "two"} of String => Any
+puts Store.map.size
+puts Store.row.class
+
+# A recursive alias stays itself: the literal's own type is `Array(Json)`.
+alias Json = Nil | Int32 | Array(Json)
+
+class Tree
+  @@rows = [] of Json
+  @fields = {} of String => Json
+
+  def self.rows
+    @@rows << [1] of Json
+    @@rows
+  end
+
+  def fields
+    @fields["a"] = 1
+    @fields
+  end
+end
+
+puts typeof(Tree.rows)
+puts typeof(Tree.new.fields)
+puts Tree.rows.first(1).inspect
+puts Tree.new.fields["a"].class

@@ -1,11 +1,13 @@
 module compiler/ir/opt/inline
 
-import compiler/ir/values::{Value}
+import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, Attribute, CallAux, AsmAux, IntrinsicAux}
 import compiler/ir/function::{Function, Linkage}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
-import compiler/ir/opt/analysis::{Cfg, DomTree, LoopInfo}
+import compiler/ir/numbering::{Numbering, ValueMap, BlockMap, BlockSet}
+import compiler/ir/rows::{refill}
+import compiler/ir/opt/analysis::{Cfg, DomTree}
 import compiler/ir/opt/callgraph::{CallGraph, cold_blocks}
 import compiler/ir/opt/effects::{runtime_entry?, returns_twice_call?}
 import compiler/ir/opt/edit::{new_inst, new_phi}
@@ -13,6 +15,9 @@ import compiler/ir/opt/edit::{new_inst, new_phi}
 pub class InlineBudget
   getter limit : Int32
   property used : Int32
+  # The copies of callees over the usual size, made for calls inside loops: they have a share of their own, so that they do
+  # not take the room of the small ones.
+  property large_used : Int32
   # The round of run_inline in progress. A recursive callee is copied only in round 0.
   property round : Int32
 
@@ -22,10 +27,12 @@ pub class InlineBudget
       fn.blocks.each { |block| total = total + block.insts.size }
     end
     @used = total
+    @large_used = 0
     @limit = total + total // 2
     @round = 0
     @eligible = Hash(Function, Int32).new
     @costs = Hash(Function, Int32).new
+    @decided = Hash(Function, Array(Bool)).new
   end
 
   # Functions can still change while their own pipeline is running. The
@@ -48,9 +55,25 @@ pub class InlineBudget
     cost
   end
 
+  # What the constants among the call's arguments take off the callee's cost: a parameter the callee decides something by
+  # settles that in the copy.
+  def settled_by(callee : Function, call : Inst) : Int32
+    row = @decided[callee]?
+    if row.nil?
+      row = deciding_params(callee)
+      @decided[callee] = row
+    end
+    settled = 0
+    row.each_with_index do |decides, k|
+      settled = settled + 4 if decides && call.args[k + 1].is_a?(Inst) && call.args[k + 1].as(Inst).op == Op::ConstInt # inline-settled-argument
+    end
+    settled
+  end
+
   def invalidate(fn : Function) : Nil
     @eligible.delete(fn)
     @costs.delete(fn)
+    @decided.delete(fn)
     nil
   end
 
@@ -60,6 +83,22 @@ pub class InlineBudget
     @used = start_used + (instruction_count(fn) - start_size)
     nil
   end
+end
+
+# The parameters a function branches on, compares or chooses by.
+def deciding_params(fn : Function) : Array(Bool)
+  row = Array(Bool).new(fn.params.size, false)
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next unless inst.op == Op::ICmp || inst.op == Op::CondBr || inst.op == Op::Switch || inst.op == Op::Select || inst.op == Op::Phi || (inst.type.int? && inst.type.bits == 1)
+      inst.args.each do |arg|
+        next unless arg.is_a?(Param)
+        k = fn.params.index(arg.as(Param))
+        row[k] = true if k
+      end
+    end
+  end
+  row
 end
 
 def has_attr?(attrs : Array(Attribute), name : String) : Bool
@@ -157,11 +196,12 @@ def inline_cost(fn : Function) : Int32
         region = [k] of Int32
         while !region.empty?
           node = region.pop
-          neighbors = cfg.succs(node) + cfg.preds(node)
-          neighbors.each do |other|
-            if cold[other] && !visited[other]
-              visited[other] = true
-              region << other
+          2.times do |side|
+            (side == 0 ? cfg.succs(node) : cfg.preds(node)).each do |other|
+              if cold[other] && !visited[other]
+                visited[other] = true
+                region << other
+              end
             end
           end
         end
@@ -190,13 +230,71 @@ def top_level?(fn : Function) : Bool
   fn.name == "__iyi_main" || fn.name == "__crystal_main"
 end
 
-def in_loop?(fn : Function, block : Block) : Bool
+# The blocks a caller had when its call sites were collected, and whether each is in a loop. A copy made at one site takes no
+# other block out of a loop and puts none into one, so the loops are found once, the first time a site's cost depends on them.
+class SiteLoops
+  @fn : Function
+  @in_loop : Array(Bool)?
+
+  def initialize(@fn : Function)
+    @in_loop = nil
+  end
+
+  # Whether a site is in a loop: `block` is the block it is in now, `index` the one it was in when the sites were collected.
+  def include?(block : Block, index : Int32) : Bool
+    if known = @in_loop
+      return known[index]
+    end
+    return false unless on_cycle?(@fn, block)
+    found = blocks_in_loops(@fn)
+    @in_loop = found
+    found[index]
+  end
+end
+
+# Whether a path leads from the block back to it, as one does from every block of a loop: most calls are in none, and
+# this answers without the tables of the whole function.
+def on_cycle?(fn : Function, block : Block) : Bool
+  Numbering.enter(fn)
+  seen = BlockSet.new
+  work = [block] of Block
+  while !work.empty?
+    from = work.pop
+    next unless from.terminated?
+    from.terminator.each_target do |to|
+      return true if to == block
+      work << to if seen.add?(to)
+    end
+  end
+  false
+end
+
+# Which blocks a natural loop holds: a header, which dominates a block that branches back to it, and what reaches that
+# back-edge without passing the header.
+def blocks_in_loops(fn : Function) : Array(Bool)
   fn.relink
   cfg = Cfg.new(fn)
   dom = DomTree.new(cfg)
-  loops = LoopInfo.new(cfg, dom)
-  id = cfg.index(block)
-  loops.depth(id) > 0
+  found = Array(Bool).new(cfg.size, false)
+  # The header of the last loop each block was put in.
+  seen = Array(Int32).new(cfg.size, -1)
+  work = [] of Int32
+  cfg.rpo.each do |header|
+    seen[header] = header
+    cfg.preds(header).each do |latch|
+      next unless dom.dominates?(header, latch)
+      found[header] = true
+      work << latch
+    end
+    while !work.empty?
+      block = work.pop
+      next if seen[block] == header
+      seen[block] = header
+      found[block] = true
+      cfg.preds(block).each { |from| work << from if cfg.reachable?(from) } # mutation ILD: every block that reaches the back-edge is in the loop
+    end
+  end
+  found
 end
 
 # A dispatch link has exactly one conditional successor continuing the chain,
@@ -267,7 +365,15 @@ def dispatch_over_four?(target : Block) : Bool
   false
 end
 
-def call_allowed?(fn : Function, block : Block, call : Inst, callee : Function, graph : CallGraph, budget : InlineBudget) : Bool
+# Whether the function is little more than the call it makes: a straight block of at most a dozen instructions with one call. Its
+# callers pay for two frames where one does. That the callee may lead back to it does not matter: the callee is copied once.
+def only_calls?(fn : Function) : Bool
+  return false unless fn.blocks.size == 1 && fn.blocks[0].insts.size <= 12 # wrapper-size
+  fn.blocks[0].insts.count { |inst| inst.op == Op::Call } == 1
+end
+
+# `home` is the index of the block the call was in when the caller's sites were collected.
+def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops, call : Inst, callee : Function, graph : CallGraph, budget : InlineBudget) : Bool
   return false unless call.aux.is_a?(CallAux)
   aux = call.aux.as(CallAux)
   return false unless aux.fn_type == callee.fn_type && aux.cc == callee.cc
@@ -280,29 +386,37 @@ def call_allowed?(fn : Function, block : Block, call : Inst, callee : Function, 
     k = k + 1
   end
   return false unless budget.callee_allowed(callee)
-  return false if callee == fn || graph.same_component?(fn, callee)
+  return false if callee == fn || (graph.same_component?(fn, callee) && !only_calls?(fn))
   # A recursive callee may be copied once into an outside caller, in round 0 only.
   return false if budget.round > 0 && graph.recursive?(callee)
   always = source_mandated?(callee, call)
-  return false if top_level?(fn) && !always && !in_loop?(fn, block)
+  return false if top_level?(fn) && !always && !loops.include?(block, home)
   # Source-mandated inlining is exempt from the cost-model size limits.
   # inline_one still charges its growth, so later ordinary calls see it.
   return true if always
-  cost = budget.callee_cost(callee)
+  cost = budget.callee_cost(callee) - budget.settled_by(callee, call)
   match_helper = callee.name.includes?("~match<")
   return false if !match_helper && cost > 10 && dispatch_over_four?(block)
-  unless match_helper || cost <= 40 || (callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1 && cost <= 400)
+  only_site = callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1
+  # A call inside a loop runs more often than the function around it, so a callee a little over the usual size is
+  # still worth its copy there.
+  unless match_helper || cost <= 40 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit
     return false
   end
   # Removing the call and adding the entry branch cancel; cloning preserves
   # the body's instruction count, plus a result phi for non-void calls.
   growth = instruction_count(callee) + (call.type.void? ? 0 : 1)
   return false if instruction_count(fn) + growth > 3000
-  return false if budget.used + growth > budget.limit
+  if !match_helper && cost > 64 && !only_site
+    return false if budget.large_used + growth > budget.limit // 6
+    budget.large_used = budget.large_used + growth
+    return true
+  end
+  return false if budget.used - budget.large_used + growth > budget.limit
   true
 end
 
-def mapped_value(value : Value, values : Hash(Value, Value)) : Value
+def mapped_value(value : Value, values : ValueMap(Value)) : Value
   found = values[value]?
   found ? found : value
 end
@@ -310,13 +424,15 @@ end
 # Clone the entire callee at one call site. Phis are filled only after every
 # instruction has an identity, so backedges and forward references are safe.
 def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : Inst, callee : Function) : Int32
-  values = Hash(Value, Value).new
+  # The tables hold the callee's parameters, instructions and blocks.
+  Numbering.start(callee)
+  values = ValueMap(Value).new
   k = 0
   while k < callee.params.size
     values[callee.params[k]] = call.args[k + 1] # mutation S6-arg: actual argument to parameter
     k = k + 1
   end
-  blocks = Hash(Block, Block).new
+  blocks = BlockMap(Block).new
   callee.blocks.each do |source|
     copy = fn.append_basic_block(source.name)
     copy.no_vectorize = source.no_vectorize
@@ -327,10 +443,12 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
   clones = [] of Inst
   allocas = [] of Inst
   callee.blocks.each do |source|
-    dest = blocks[source]
+    dest = blocks[source]?.as(Block)
     source.insts.each do |inst|
       next if inst.op == Op::Ret
-      copy = Inst.new(inst.op, inst.type, [] of Value, inst.aux_int, inst.aux, [] of Block, inst.cases[0, inst.cases.size], "")
+      source_cases = inst.stored_cases
+      copy = Inst.new(inst.op, inst.type, nil, inst.aux_int, inst.aux, nil, source_cases ? source_cases[0, source_cases.size] : nil, "")
+      copy.loc = inst.loc
       values[inst] = copy
       originals << inst
       clones << copy
@@ -345,14 +463,18 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
   while k < originals.size
     original = originals[k]
     copy = clones[k]
-    original.args.each { |arg| copy.args << mapped_value(arg, values) }
-    original.targets.each { |target| copy.targets << blocks[target] }
+    if source_args = original.stored_args
+      source_args.each { |arg| copy.args << mapped_value(arg, values) }
+    end
+    if source_targets = original.stored_targets
+      source_targets.each { |target| copy.targets << blocks[target]?.as(Block) }
+    end
     k = k + 1
   end
 
   suffix = block.insts[at + 1, block.insts.size - at - 1]
   prefix = block.insts[0, at]
-  continuation.insts[0, continuation.insts.size] = suffix
+  refill(continuation.insts, suffix)
   old_term = continuation.terminator
   old_term.targets.each do |target|
     target.insts.each do |inst|
@@ -360,8 +482,8 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
       inst.move_incoming(block, continuation)
     end
   end
-  prefix << new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [blocks[callee.blocks[0]]] of Block)
-  block.insts[0, block.insts.size] = prefix
+  prefix << new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [blocks[callee.blocks[0]]?.as(Block)] of Block)
+  refill(block.insts, prefix)
 
   entry = fn.blocks[0]
   if !allocas.empty?
@@ -373,7 +495,7 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
   callee.blocks.each do |source|
     term = source.terminator
     next unless term.op == Op::Ret
-    dest = blocks[source]
+    dest = blocks[source]?.as(Block)
     if result = phi
       result.add_incoming(mapped_value(term.args[0], values), dest) # mutation S6-return: every return edge
     end
@@ -384,7 +506,7 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
     fn.blocks.each do |owner|
       owner.insts.each do |inst|
         j = 0
-        while j < inst.args.size
+        while j < inst.arg_count
           inst.args[j] = result if inst.args[j] == call
           j = j + 1
         end
@@ -402,49 +524,53 @@ pub def run_inline(mod : Module, fn : Function, graph : CallGraph, budget : Inli
   while round < 2
     budget.round = round
     sites = [] of Inst
-    fn.blocks.each do |block|
-      block.insts.each { |inst| sites << inst if inst.op == Op::Call }
+    homes = [] of Int32
+    fn.blocks.each_with_index do |block, index|
+      block.insts.each do |inst|
+        next unless inst.op == Op::Call
+        sites << inst
+        homes << index
+      end
     end
     # Raise paths are cold. Blocks an inline creates later in this round have no entry and count as hot.
     cold = cold_blocks(fn)
+    loops = SiteLoops.new(fn)
     round_changed = false
-    sites.each do |site|
+    # The sites come in block order, and a copy moves what follows its site into the caller's new last block: the block a
+    # site is in now is the one its predecessor in the same block was left in.
+    home = -1
+    block = fn.blocks[0]
+    position = 0
+    moved = false
+    sites.each_with_index do |site, s|
+      if homes[s] != home
+        home = homes[s]
+        block = fn.blocks[home]
+        position = 0
+        moved = false
+      end
+      while block.insts[position] != site
+        position = position + 1
+      end
       next if site.args.empty? || !site.args[0].is_a?(Function)
       callee = site.args[0].as(Function)
-      owner = nil.as(Block?)
-      position = -1
-      owner_index = -1
-      scan = 0
-      fn.blocks.each do |block|
-        k = 0
-        while k < block.insts.size
-          if block.insts[k] == site
-            owner = block
-            position = k
-            owner_index = scan
-            break
-          end
-          k = k + 1
-        end
-        break if owner
-        scan = scan + 1
+      # Leaving an existing alloca in the continuation would violate I4.
+      after_alloca = false
+      k = position + 1
+      while k < block.insts.size
+        after_alloca = true if block.insts[k].op == Op::Alloca
+        k = k + 1
       end
-      if block = owner
-        # Leaving an existing alloca in the continuation would violate I4.
-        after_alloca = false
-        k = position + 1
-        while k < block.insts.size
-          after_alloca = true if block.insts[k].op == Op::Alloca
-          k = k + 1
-        end
-        next if after_alloca
-        # A raise path is cold: only source-mandated inlining may copy into it.
-        next if owner_index < cold.size && cold[owner_index] && !source_mandated?(callee, site)
-        next unless call_allowed?(fn, block, site, callee, graph, budget)
-        budget.used = budget.used + inline_one(mod, fn, block, position, site, callee)
-        changed = true
-        round_changed = true
-      end
+      next if after_alloca
+      # A raise path is cold: only source-mandated inlining may copy into it.
+      next if !moved && cold[home] && !source_mandated?(callee, site)
+      next unless call_allowed?(fn, block, home, loops, site, callee, graph, budget)
+      budget.used = budget.used + inline_one(mod, fn, block, position, site, callee)
+      block = fn.blocks[-1]
+      position = 0
+      moved = true
+      changed = true
+      round_changed = true
     end
     break unless round_changed
     round = round + 1

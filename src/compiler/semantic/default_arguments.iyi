@@ -1,5 +1,6 @@
 module compiler/semantic/default_arguments
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Arg, Assign, Call, Def, Expressions, MagicConstant, NamedArgument, NamedTupleLiteral, Primitive, TupleLiteral, Var}
 import compiler/semantic/match::{CallMatch}
 
@@ -136,13 +137,17 @@ pub class DefaultArguments
       body << Assign.new(Var.new(dsplat.name).at(dsplat), NamedTupleLiteral.new(entries).at(dsplat)).at(dsplat)
     end
     original = rec_def.body
-    expanded_body : ASTNode = if original.is_a?(Primitive)
+    # A header stays one: the assignments would be a body that answers nil.
+    expanded_body : ASTNode = if original.is_a?(Primitive) || rec_def.header_only
       original.clone
     else
       body << original.clone
       Expressions.new(body).at(original)
     end
     wrapper = Def.new(new_name, new_args, expanded_body, copy_node(rec_def.receiver), copy_arg(rec_def.block_arg), copy_node(rec_def.return_type), rec_def.macro_def, rec_def.abstract, nil, nil, copy_free_vars(rec_def.free_vars), rec_def.uses_block_arg)
+    # Hosted checks the bounds of the def the call matched, which this one stands for.
+    wrapper.free_var_bounds = rec_def.free_var_bounds
+    wrapper.where_bounds = rec_def.where_bounds
     wrapper.calls_super = rec_def.calls_super
     wrapper.calls_initialize = rec_def.calls_initialize
     wrapper.calls_previous_def = rec_def.calls_previous_def
@@ -150,9 +155,11 @@ pub class DefaultArguments
     wrapper.raises = rec_def.raises
     # Hosted default_arguments.cr:155 copies the annotations, so `@[NoPreempt]` keeps the expansion's loops unchecked.
     wrapper.no_preempt = rec_def.no_preempt
+    wrapper.effect = rec_def.effect
     wrapper.share_serial = rec_def.share_serial
     wrapper.share_crossing = rec_def.share_crossing
     wrapper.share_elements = rec_def.share_elements
+    wrapper.header_only = rec_def.header_only
     wrapper
   end
 
@@ -270,8 +277,11 @@ pub class DefaultArguments
       return nil if DefaultArguments.all_magic_from?(rec_def, given)
     end
     retain = CallMatch.yields?(rec_def) || rec_def.macro_def
-    rec_def.args.each do |arg|
-      retain = true if arg.default_value && arg.restriction
+    # An artifact's header has no body to keep: the call goes on to the whole def.
+    unless rec_def.header_only
+      rec_def.args.each do |arg|
+        retain = true if arg.default_value && arg.restriction
+      end
     end
 
     new_name = rec_def.name
@@ -331,7 +341,10 @@ pub class DefaultArguments
     wrapper.calls_previous_def = rec_def.calls_previous_def
     wrapper.share_annotated = rec_def.share_annotated
     wrapper.no_preempt = rec_def.no_preempt
+    wrapper.effect = rec_def.effect
     wrapper.raises = rec_def.raises
+    wrapper.free_var_bounds = rec_def.free_var_bounds
+    wrapper.where_bounds = rec_def.where_bounds
     wrapper.share_serial = rec_def.share_serial
     wrapper.share_crossing = rec_def.share_crossing
     wrapper.share_elements = rec_def.share_elements
@@ -341,7 +354,7 @@ pub class DefaultArguments
   # The assignment of a parameter's default (hosted default_arguments.cr 190-194): a parameter with a restriction
   # assigns through it, so the value is checked against the restriction and a number literal takes its type.
   def self.default_assign(arg : Arg, target : Var, default : ASTNode) : Assign
-    assign = Assign.new(target, default.clone)
+    assign = Assign.new(target, default.clone).at(arg)
     if restriction = arg.restriction
       assign.restriction = restriction.clone
     end
@@ -353,6 +366,7 @@ pub class DefaultArguments
     return false if rec_def.splat_index || rec_def.double_splat || CallMatch.yields?(rec_def) || rec_def.macro_def
     return false if given >= rec_def.args.size || !supported_count?(rec_def, given, nil)
     return false if all_magic_from?(rec_def, given)
+    return true if rec_def.header_only
     rec_def.args.each do |arg|
       return false if arg.default_value && arg.restriction
     end

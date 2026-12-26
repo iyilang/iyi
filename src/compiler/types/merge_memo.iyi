@@ -1,0 +1,42 @@
+module compiler/types/merge_memo
+
+import compiler/semantic/top_level::{Type}
+
+# What pairs of types merge to. Where branches meet the same two types are merged again and again, and a merge walks their
+# ancestors. An answer stands while no type, include, superclass or generic instance is added (SemanticProgram#cover_epoch).
+# A pair has one place, which the last pair asked about there holds. The types are held, so no address becomes another's.
+pub class MergeMemo
+  PLACES = 1024
+
+  @firsts : Array(Type?) = [] of Type?
+  @seconds : Array(Type?) = [] of Type?
+  @merged : Array(Type?) = [] of Type?
+  @epochs : Array(Int64) = [] of Int64
+
+  def self.place(first : Type, second : Type) : Int32
+    mix = (first.object_id.unsafe_shr(4_u64) &* 0x9E3779B97F4A7C15_u64) &+ second.object_id.unsafe_shr(4_u64)
+    mix = mix &* 0x9E3779B97F4A7C15_u64
+    mix.unsafe_shr(54_u64).to_i32
+  end
+
+  def find(place : Int32, epoch : Int64, first : Type, second : Type) : Type?
+    return nil if @epochs.empty? || @epochs[place] != epoch
+    return nil unless (one = @firsts[place]) && one.object_id == first.object_id
+    return nil unless (other = @seconds[place]) && other.object_id == second.object_id
+    @merged[place]
+  end
+
+  def keep(place : Int32, epoch : Int64, first : Type, second : Type, merged : Type) : Nil
+    if @epochs.empty?
+      @firsts = Array(Type?).new(PLACES, nil)
+      @seconds = Array(Type?).new(PLACES, nil)
+      @merged = Array(Type?).new(PLACES, nil)
+      @epochs = Array(Int64).new(PLACES, -1_i64)
+    end
+    @firsts[place] = first
+    @seconds[place] = second
+    @merged[place] = merged
+    @epochs[place] = epoch
+    nil
+  end
+end

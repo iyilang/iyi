@@ -14,13 +14,43 @@ pub class LayoutError
   end
 end
 
+# The place of each field of a struct type, its alignment, and its size without the padding after its last field.
+pub class StructLayout
+  getter type : IrType
+  getter align : Int32
+  getter size : Int64
+  getter offsets : Array(Int64)
+
+  def initialize(@type : IrType, @align : Int32, @size : Int64, @offsets : Array(Int64))
+  end
+end
+
+pub class TypeLeaves
+  getter type : IrType
+  getter list : Array({Int64, IrType})
+
+  def initialize(@type : IrType, @list : Array({Int64, IrType}))
+  end
+end
+
 # LLVM's DataLayout for the five targets the IR covers, with the struct, array and pointer rules
 # LLVM uses on them. The strings are the oracle's `target datalayout` lines, byte for byte.
 pub class DataLayout
   getter family : String
   getter llvm_string : String
+  # What is known of the struct types asked about, by the type's address (StructLayout holds the type).
+  @structs : Hash(UInt64, StructLayout)
+  # The scalar leaves of a type, as (byte offset, scalar type): what native/lower's flatten_leaves found.
+  getter leaves : Hash(UInt64, TypeLeaves)
 
   def initialize(@family : String, @llvm_string : String)
+    @structs = Hash(UInt64, StructLayout).new
+    @leaves = Hash(UInt64, TypeLeaves).new
+  end
+
+  # The same layout with nothing found yet. What a layout finds of a type it keeps, so a thread has one of its own.
+  def fresh : DataLayout
+    DataLayout.new(@family, @llvm_string)
   end
 
   def self.for(target : Target) : DataLayout | LayoutError
@@ -78,14 +108,45 @@ pub class DataLayout
     end
     if t.struct?
       return 1 if t.packed_struct?
-      align = 1
-      t.struct_element_types.each do |f|
-        a = abi_align(f)
-        align = a if a > align
-      end
-      return align
+      return struct_layout(t).align
     end
     raise "no alignment for a #{t}"
+  end
+
+  # Whether every struct in a type has its body, which it is given once: only then is what is found of the type kept.
+  def whole?(t : IrType) : Bool
+    if t.struct?
+      return true if @structs.has_key?(t.object_id)
+      return !t.opaque? && t.struct_element_types.all? { |f| whole?(f) }
+    end
+    t.array? ? whole?(t.element_type) : true
+  end
+
+  # The places of a struct's fields.
+  def struct_layout(t : IrType) : StructLayout
+    known = @structs[t.object_id]?
+    return known if known
+    off = 0_i64
+    align = 1
+    offsets = Array(Int64).new(t.struct_element_types.size)
+    size = 0_i64
+    t.struct_element_types.each do |f|
+      unless t.packed_struct?
+        a = abi_align(f)
+        align = a if a > align
+        off = align_up(off, a.to_i64)
+      end
+      offsets << off
+      size = off + (t.packed_struct? ? alloc_size(f) : store_size(f)) # packed-keeps-field-padding
+      off = off + alloc_size(f)
+    end
+    made = StructLayout.new(t, align, size, offsets)
+    @structs[t.object_id] = made if whole?(t) # layout-whole
+    made
+  end
+
+  def align_up(off : Int64, a : Int64) : Int64
+    ((off + a - 1) // a) * a
   end
 
   # LLVM's ABI alignment of an integer of `bits` bits. The five targets' integer specs are i1, i8, i16, i32, i64 and
@@ -113,38 +174,21 @@ pub class DataLayout
     if t.array?
       return t.count * alloc_size(t.element_type)
     end
-    if t.struct?
-      fields = t.struct_element_types
-      return 0_i64 if fields.empty?
-      last = fields.size - 1
-      return offset_of(t, last) + store_size(fields[last])
-    end
+    return struct_layout(t).size if t.struct?
     raise "a #{t} has no size"
   end
 
   # The bytes a value of the type takes up in an array or a struct: its store size, rounded to its alignment.
   def alloc_size(t : IrType) : Int64
-    align = abi_align(t).to_i64
-    size = store_size(t)
-    ((size + align - 1) // align) * align
+    align_up(store_size(t), abi_align(t).to_i64)
   end
 
   # The byte offset of field `field` in a struct type.
   def offset_of(t : IrType, field : Int32) : Int64
     raise "offset_of needs a struct, not a #{t}" unless t.struct?
-    fields = t.struct_element_types
-    off = 0_i64
-    i = 0
-    while i < fields.size
-      unless t.packed_struct?
-        a = abi_align(fields[i]).to_i64
-        off = ((off + a - 1) // a) * a
-      end
-      return off if i == field
-      off = off + alloc_size(fields[i])
-      i = i + 1
-    end
-    raise "field #{field} is out of range for #{t}"
+    offsets = struct_layout(t).offsets
+    raise "field #{field} is out of range for #{t}" if field < 0 || field >= offsets.size
+    offsets[field]
   end
 
   # The size of a whole struct type: its last field's end, rounded up to its alignment.

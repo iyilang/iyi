@@ -1,0 +1,535 @@
+module compiler/ir/opt/stack_share
+
+# Allocas whose contents are never needed at the same time share one frame slot.
+#
+# A union's temporaries leave dozens of allocas in a function, each used on one path or in one short stretch. The
+# frame layout gives every alloca its own bytes, so a method that reads a socket had a 3,000-byte frame, and a fiber
+# keeps every page its deepest call touched.
+#
+# Only an alloca whose every use is seen takes part: plain loads and stores, memset, memcpy and memmove, through
+# getelementptrs, phis and selects of it. An alloca whose address goes anywhere else (a call, a store, a compare)
+# keeps its own slot.
+#
+# Liveness. An alloca is live where a later read may see its contents (backward, ended by the writes that cover all of
+# it before anything reads it) and where an earlier access can have run (forward: before the first one its contents
+# are undefined). A write to one alloca while another is live makes the two interfere. Allocas that do not interfere
+# are put in one slot, the largest first, so a slot never grows.
+#
+# A copy of all of one alloca into another leaves both with the same contents, so it is no write that parts them: only a later
+# write to one while the other is live does. Two such allocas go in one slot before any others do, and the copy goes away.
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, GepAux, MemAux, IntrinsicAux, Ordering}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{refill}
+import compiler/ir/opt/analysis::{Cfg, KeptTables}
+import compiler/ir/opt/effects::{returns_twice_call?}
+import compiler/ir/opt/escape::{SizeTable, size_value, gep_index}
+
+# More allocas than this and the interference rows are not worth their time.
+def most_allocas : Int32
+  1024
+end
+
+class StackSlot
+  getter inst : Inst
+  getter size : Int64
+  getter align : Int64
+  property private_use : Bool
+
+  def initialize(@inst : Inst, @size : Int64, @align : Int64)
+    @private_use = true
+  end
+end
+
+# A pointer into one of some slots; offset -1 when it is not known: an index is not constant, or a phi or a select
+# chose the pointer.
+class SlotAddress
+  getter slots : Array(Int32)
+  getter offset : Int64
+
+  def initialize(@slots : Array(Int32), @offset : Int64)
+  end
+end
+
+# One instruction's use of a slot: the bytes [low, high) it reads or writes, or low -1 when they are not known. `source` is the slot
+# whose front a write copies over all of this one, or -1.
+struct SlotAccess
+  getter at : Int32
+  getter slot : Int32
+  getter write : Bool
+  getter low : Int64
+  getter high : Int64
+  getter source : Int32
+
+  def initialize(@at : Int32, @slot : Int32, @write : Bool, @low : Int64, @high : Int64, @source : Int32)
+  end
+end
+
+# The parts of a slot a run of writes has covered, one bit per 1/64 of it (never less than 4 bytes). A part counts
+# only when a write covers all of it, so an answer of "covered" is exact and "not covered" may be cautious.
+def covered_parts(size : Int64, low : Int64, high : Int64) : UInt64
+  return 0_u64 if low < 0_i64
+  grain = size <= 256_i64 ? 4_i64 : (size + 63_i64) // 64_i64
+  first = (low + grain - 1_i64) // grain
+  last = high >= size ? (size + grain - 1_i64) // grain : high // grain
+  bits = 0_u64
+  while first < last
+    bits = bits | (1_u64 << first.to_i32)
+    first = first + 1_i64
+  end
+  bits
+end
+
+def all_parts(size : Int64) : UInt64
+  covered_parts(size, 0_i64, size)
+end
+
+def slot_row(n : Int32) : Array(UInt64)
+  Array(UInt64).new((n + 63) // 64, 0_u64)
+end
+
+def set?(row : Array(UInt64), k : Int32) : Bool
+  (row[k // 64] & (1_u64 << (k % 64))) != 0_u64
+end
+
+def put(row : Array(UInt64), k : Int32) : Nil
+  row[k // 64] = row[k // 64] | (1_u64 << (k % 64))
+end
+
+def drop(row : Array(UInt64), k : Int32) : Nil
+  row[k // 64] = row[k // 64] & ~(1_u64 << (k % 64))
+end
+
+class StackShare
+  def initialize(@mod : Module, @fn : Function)
+    @sizes = SizeTable.new(@mod)
+    @slots = [] of StackSlot
+    @addresses = Hash(Value, SlotAddress).new
+    @accesses = [] of Array(SlotAccess)
+    @rivals = [] of Array(UInt64)
+    @twins = [] of {Int32, Int32}
+  end
+
+  def run : Bool
+    return false unless collect
+    cfg = KeptTables.cfg(@fn)
+    return false if cfg.rpo.size != cfg.size # an unreachable block's uses are not in the order below
+    follow_addresses(cfg)
+    cfg.size.times do |b|
+      @accesses << [] of SlotAccess
+      scan(b, cfg.block(b))
+    end
+    find_rivals(cfg)
+    share
+  end
+
+  # The fixed-size allocas of the entry block. False when fewer than two can share, or when control can come back into
+  # the function in a way its blocks do not show.
+  private def collect : Bool
+    @fn.blocks.each_with_index do |block, b|
+      block.insts.each do |inst|
+        return false if returns_twice_call?(inst) # stack-share-returns-twice
+        return false if inst.op == Op::CatchPad || inst.op == Op::CleanupPad || inst.op == Op::CatchSwitch
+        next unless inst.op == Op::Alloca && b == 0 && inst.args.empty? && inst.type.address_space == 0
+        type = @sizes.get(inst.aux.as(GepAux).source_type)
+        next if type.nil? || type.alloc <= 0_i64
+        align = inst.alignment.to_i64
+        align = type.align if align < type.align
+        @addresses[inst] = SlotAddress.new([@slots.size], 0_i64)
+        @slots << StackSlot.new(inst, type.alloc, align)
+      end
+    end
+    @slots.size > 1 && @slots.size <= most_allocas
+  end
+
+  # Which slots each getelementptr, phi and select of an alloca may point into, until no set grows.
+  private def follow_addresses(cfg : Cfg) : Nil
+    changed = true
+    while changed
+      changed = false
+      cfg.rpo.each do |b|
+        cfg.block(b).insts.each do |inst|
+          next unless inst.op == Op::Gep || inst.op == Op::Phi || inst.op == Op::Select
+          next unless inst.type.pointer?
+          before = @addresses[inst]?
+          slots = [] of Int32
+          offset = -1_i64
+          if inst.op == Op::Gep
+            base = @addresses[inst.args[0]]?
+            next unless base
+            slots = base.slots
+            offset = offset_of(inst, base.offset)
+          else
+            inst.args.each do |arg|
+              if address = @addresses[arg]?
+                address.slots.each { |slot| slots << slot unless slots.includes?(slot) }
+              end
+            end
+            next if slots.empty?
+          end
+          next if before && before.slots.size == slots.size
+          @addresses[inst] = SlotAddress.new(slots, offset)
+          changed = true
+        end
+      end
+    end
+  end
+
+  private def note(b : Int32, at : Int32, address : SlotAddress, write : Bool, bytes : Int64?, source : Int32 = -1) : Nil
+    low = address.offset
+    address.slots.each do |slot|
+      if low < 0_i64 || bytes.nil? || bytes > @slots[slot].size - low
+        @accesses[b] << SlotAccess.new(at, slot, write, -1_i64, -1_i64, -1)
+      else
+        @accesses[b] << SlotAccess.new(at, slot, write, low, low + bytes, source)
+      end
+    end
+  end
+
+  private def plain?(inst : Inst) : Bool
+    return false unless inst.aux.is_a?(MemAux)
+    aux = inst.aux.as(MemAux)
+    !aux.volatile && aux.ordering == Ordering::NotAtomic
+  end
+
+  private def store_bytes(type : IrType) : Int64?
+    size = @sizes.get(type)
+    size ? size.store : nil
+  end
+
+  # The block's accesses in order, and the slots whose address goes where it is not followed.
+  private def scan(b : Int32, block : Block) : Nil
+    block.insts.each_with_index do |inst, at|
+      k = 0
+      while k < inst.args.size
+        address = @addresses[inst.args[k]]?
+        if address
+          seen = false
+          case inst.op
+          when Op::Load
+            if plain?(inst)
+              note(b, at, address, false, store_bytes(inst.type))
+              seen = true
+            end
+          when Op::Store
+            if k == 1 && plain?(inst) # stack-share-stored-address
+              note(b, at, address, true, store_bytes(inst.args[0].type))
+              seen = true
+            end
+          when Op::Gep
+            seen = k == 0 && inst.type.pointer?
+          when Op::Phi, Op::Select
+            seen = inst.type.pointer?
+          when Op::Intrinsic
+            seen = memory_intrinsic(b, at, inst, k, address)
+          else
+          end
+          address.slots.each { |slot| @slots[slot].private_use = false } unless seen
+        end
+        k = k + 1
+      end
+    end
+  end
+
+  private def memory_intrinsic(b : Int32, at : Int32, inst : Inst, k : Int32, address : SlotAddress) : Bool
+    return false unless inst.aux.is_a?(IntrinsicAux) && inst.args.size == 4
+    return false unless gep_index(inst.args[3]) == 0_i64 # a volatile one
+    size = size_value(@sizes, inst.args[2])
+    case inst.aux.as(IntrinsicAux).id
+    when IntrinsicId::Memset
+      return false unless k == 0
+      note(b, at, address, true, size)
+      true
+    when IntrinsicId::Memcpy, IntrinsicId::Memmove
+      return false unless k < 2
+      from = k == 0 ? @addresses[inst.args[1]]? : nil
+      # A slot copied onto itself is read before it is written: what it held above the copy is needed.
+      size = nil if from && address.slots.any? { |slot| from.slots.includes?(slot) } # stack-share-onto-itself
+      source = copied_from(address, from, size)
+      @twins << {address.slots[0], source} if source >= 0
+      note(b, at, address, k == 0, size, source) # the source after the destination: backward, it is live at the write
+      true
+    else
+      false
+    end
+  end
+
+  # The slot a copy of `size` bytes fills all of `to` from the front of, or -1.
+  private def copied_from(to : SlotAddress, from : SlotAddress?, size : Int64?) : Int32
+    return -1 if from.nil? || size.nil? || to.slots.size != 1 || from.slots.size != 1 || to.slots[0] == from.slots[0]
+    return -1 unless to.offset == 0_i64 && from.offset == 0_i64 && size == @slots[to.slots[0]].size && size <= @slots[from.slots[0]].size # stack-share-twin
+    from.slots[0]
+  end
+
+  # The byte offset a getelementptr adds, or -1 when an index is not constant or it leaves the front of the slot.
+  private def offset_of(inst : Inst, base : Int64) : Int64
+    return -1_i64 if base < 0_i64
+    type = inst.aux.as(GepAux).source_type
+    offset = base
+    k = 1
+    while k < inst.args.size
+      index = gep_index(inst.args[k])
+      return -1_i64 unless index
+      if k > 1
+        if type.struct?
+          layout = @sizes.get(type)
+          return -1_i64 if layout.nil? || index < 0_i64 || index >= layout.offsets.size.to_i64
+          offset = offset + layout.offsets[index.to_i32]
+          type = type.fields[index.to_i32]
+          k = k + 1
+          next
+        end
+        return -1_i64 unless type.array?
+        type = type.element_type
+      end
+      size = @sizes.get(type)
+      return -1_i64 if size.nil? || index < 0_i64 || index > 1073741824_i64 || size.alloc > 1073741824_i64
+      offset = offset + index * size.alloc
+      return -1_i64 if offset > 1073741824_i64
+      k = k + 1
+    end
+    offset
+  end
+
+  # Interference: at each write, the slots live after it.
+  private def find_rivals(cfg : Cfg) : Nil
+    n = @slots.size
+    words = (n + 63) // 64
+    n.times { |_| @rivals << slot_row(n) }
+    reads = [] of Array(UInt64)
+    kills = [] of Array(UInt64)
+    touched = [] of Array(UInt64)
+    live_in = [] of Array(UInt64)
+    live_out = [] of Array(UInt64)
+    begun = [] of Array(UInt64) # the slots an access can have reached at the block's start
+    parts = Array(UInt64).new(n, 0_u64)
+    b = 0
+    while b < cfg.size
+      read = slot_row(n)
+      kill = slot_row(n)
+      touch = slot_row(n)
+      each_access_backward(b, parts) do |access, whole|
+        put(touch, access.slot)
+        if !access.write
+          put(read, access.slot)
+          drop(kill, access.slot)
+        elsif whole
+          drop(read, access.slot)
+          put(kill, access.slot)
+        end
+      end
+      reads << read
+      kills << kill
+      touched << touch
+      live_in << slot_row(n)
+      live_out << slot_row(n)
+      begun << slot_row(n)
+      b = b + 1
+    end
+    changed = true
+    while changed
+      changed = false
+      r = cfg.rpo.size - 1
+      while r >= 0
+        b = cfg.rpo[r]
+        cfg.succs(b).each do |s|
+          w = 0
+          while w < words
+            live_out[b][w] = live_out[b][w] | live_in[s][w]
+            w = w + 1
+          end
+        end
+        w = 0
+        while w < words
+          now = reads[b][w] | (live_out[b][w] & ~kills[b][w])
+          changed = true if now != live_in[b][w]
+          live_in[b][w] = now
+          w = w + 1
+        end
+        r = r - 1
+      end
+    end
+    changed = true
+    while changed
+      changed = false
+      cfg.rpo.each do |b|
+        cfg.succs(b).each do |s|
+          w = 0
+          while w < words
+            now = begun[s][w] | begun[b][w] | touched[b][w]
+            changed = true if now != begun[s][w]
+            begun[s][w] = now
+            w = w + 1
+          end
+        end
+      end
+    end
+    first = Array(Int32).new(n, -1)
+    b = 0
+    while b < cfg.size
+      list = @accesses[b]
+      list.each { |access| first[access.slot] = access.at if first[access.slot] < 0 }
+      live = live_out[b].dup
+      # What has begun at the point reached: a slot whose first access is in this block has not, above that access.
+      seen = begun[b].dup
+      list.each { |access| put(seen, access.slot) }
+      stop = list.size
+      above = list.size
+      each_access_backward(b, parts) do |access, whole|
+        above = above - 1
+        if stop > above + 1 && list[above + 1].at != access.at
+          k = above + 1
+          while k < stop
+            drop(seen, list[k].slot) if first[list[k].slot] == list[k].at && !set?(begun[b], list[k].slot)
+            k = k + 1
+          end
+          stop = above + 1
+        end
+        if access.write
+          row = @rivals[access.slot]
+          parted = access.source >= 0 && !set?(row, access.source) # stack-share-twin-kept
+          w = 0
+          while w < words
+            row[w] = row[w] | (live[w] & seen[w])
+            w = w + 1
+          end
+          drop(row, access.source) if parted
+          drop(live, access.slot) if whole
+        else
+          put(live, access.slot)
+        end
+      end
+      list.each { |access| first[access.slot] = -1 }
+      b = b + 1
+    end
+  end
+
+  # The block's accesses from the last to the first. `whole` is true for the write that, with the writes after it and
+  # before any read, covers all of the slot: above it the contents are not needed.
+  private def each_access_backward(b : Int32, parts : Array(UInt64), & : SlotAccess, Bool -> Nil) : Nil
+    list = @accesses[b]
+    k = list.size - 1
+    while k >= 0
+      access = list[k]
+      whole = false
+      if access.write
+        size = @slots[access.slot].size
+        parts[access.slot] = parts[access.slot] | covered_parts(size, access.low, access.high)
+        whole = parts[access.slot] == all_parts(size) # stack-share-whole
+      else
+        parts[access.slot] = 0_u64 # stack-share-read-between
+      end
+      yield access, whole
+      k = k - 1
+    end
+    list.each { |access| parts[access.slot] = 0_u64 }
+  end
+
+  # The largest slot first, each into the first group none of whose members it interferes with.
+  private def share : Bool
+    n = @slots.size
+    order = [] of Int32
+    k = 0
+    while k < n
+      order << k if @slots[k].private_use # stack-share-private
+      k = k + 1
+    end
+    order.sort_in_place { |a, b| @slots[a].size == @slots[b].size ? a <=> b : @slots[b].size <=> @slots[a].size }
+    leaders = [] of Int32
+    members = [] of Array(UInt64)
+    crowds = [] of Array(UInt64) # what the members interfere with
+    moved = Hash(Value, Value).new
+    aligns = [] of Int64
+    order.each do |slot|
+      group = twin_group(slot, leaders, members, crowds)
+      while group < leaders.size
+        break unless set?(crowds[group], slot) || meets?(@rivals[slot], members[group]) # stack-share-rivals
+        group = group + 1
+      end
+      if group == leaders.size
+        leaders << slot
+        members << slot_row(n)
+        crowds << slot_row(n)
+        aligns << @slots[slot].align
+      else
+        moved[@slots[slot].inst] = @slots[leaders[group]].inst
+        aligns[group] = @slots[slot].align if aligns[group] < @slots[slot].align # stack-share-align
+      end
+      put(members[group], slot)
+      w = 0
+      while w < crowds[group].size
+        crowds[group][w] = crowds[group][w] | @rivals[slot][w]
+        w = w + 1
+      end
+    end
+    return false if moved.empty?
+    rewrite(leaders, aligns, moved)
+    true
+  end
+
+  # The group a copy of all of this slot is to or from, when it is in one whose members it does not interfere with; the first otherwise.
+  private def twin_group(slot : Int32, leaders : Array(Int32), members : Array(Array(UInt64)), crowds : Array(Array(UInt64))) : Int32
+    @twins.each do |pair|
+      other = pair[0] == slot ? pair[1] : (pair[1] == slot ? pair[0] : -1)
+      next if other < 0
+      members.each_with_index do |member, group|
+        return group if set?(member, other) && !set?(crowds[group], slot) && !meets?(@rivals[slot], member)
+      end
+    end
+    0
+  end
+
+  private def meets?(a : Array(UInt64), b : Array(UInt64)) : Bool
+    w = 0
+    while w < a.size
+      return true if (a[w] & b[w]) != 0_u64
+      w = w + 1
+    end
+    false
+  end
+
+  # The allocas that stay go to the front of the entry block: one may stand after the first use of another it replaces.
+  private def rewrite(leaders : Array(Int32), aligns : Array(Int64), moved : Hash(Value, Value)) : Nil
+    front = [] of Inst
+    kept = Hash(Value, Bool).new
+    leaders.each_with_index do |slot, group|
+      inst = @slots[slot].inst
+      inst.alignment = aligns[group].to_i32
+      kept[inst] = true
+      front << inst
+    end
+    @fn.blocks.each_with_index do |block, b|
+      if b == 0
+        body = front
+        block.insts.each { |inst| body << inst unless kept.has_key?(inst) || moved.has_key?(inst) }
+        refill(block.insts, body)
+      end
+      block.insts.each do |inst|
+        k = 0
+        while k < inst.args.size
+          target = moved[inst.args[k]]?
+          inst.args[k] = target if target
+          k = k + 1
+        end
+      end
+      if block.insts.any? { |inst| copy_onto_itself?(inst) }
+        left = block.insts.reject { |inst| copy_onto_itself?(inst) }
+        refill(block.insts, left)
+      end
+    end
+  end
+end
+
+def copy_onto_itself?(inst : Inst) : Bool
+  return false unless inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && inst.args.size == 4 && inst.args[0] == inst.args[1]
+  id = inst.aux.as(IntrinsicAux).id
+  (id == IntrinsicId::Memcpy || id == IntrinsicId::Memmove) && gep_index(inst.args[3]) == 0_i64
+end
+
+pub def run_stack_share(mod : Module, fn : Function) : Bool
+  StackShare.new(mod, fn).run
+end

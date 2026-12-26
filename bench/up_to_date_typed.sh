@@ -1,0 +1,240 @@
+#!/usr/bin/env bash
+# Exercise the self-hosted driver's recorded inputs against real builds.
+set -eu
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+STAGE1="${STAGE1:-$REPO/.build/iyi-stage1}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/tmp" "$WORK/cache" "$WORK/app"
+EXE=""
+NATIVE_TMP="$WORK/tmp"
+NATIVE_CACHE="$WORK/cache"
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    EXE=".exe"
+    STAGE1="$(cygpath -m "$STAGE1")"
+    NATIVE_TMP="$(cygpath -m "$WORK/tmp")"
+    NATIVE_CACHE="$(cygpath -m "$WORK/cache")"
+    ;;
+esac
+export TMPDIR="$NATIVE_TMP" IYI_CACHE_DIR="$NATIVE_CACHE" IYI_PATH="${IYI_PATH:-$REPO/src}"
+cd "$WORK/app"
+printf 'module app\n' > iyi.mod
+cat > main.iyi <<'EOF'
+import dep
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  dep_value
+end
+EOF
+printf 'fun dep_value : Int32\n  20\nend\n' > dep.iyi
+build() { "$STAGE1" build --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1; }
+rebuilt() {
+  build || { cat "$WORK/build.log"; exit 1; }
+  if grep -q ' is up to date' "$WORK/build.log"; then
+    echo "FAIL: $1 skipped"; exit 1
+  fi
+  echo "PASS: $1 rebuilt"
+}
+skipped() {
+  build || { cat "$WORK/build.log"; exit 1; }
+  grep -q ' is up to date' "$WORK/build.log" || { echo "FAIL: $1 rebuilt"; cat "$WORK/build.log"; exit 1; }
+  echo "PASS: $1 skipped"
+}
+rebuilt initial
+skipped unchanged
+python3 - "$STAGE1" "$NATIVE_CACHE" "$EXE" <<'PY'
+import pathlib, subprocess, sys
+
+output = 'program' + sys.argv[3]
+cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', output, 'main.iyi']
+root = pathlib.Path.cwd().resolve()
+records = [p for p in pathlib.Path(sys.argv[2]).glob('up-to-date-*') if not p.name.endswith('.lock')]
+if len(records) != 1:
+    raise SystemExit('FAIL: expected exactly one build record, found %d' % len(records))
+record = records[0]
+cases = []
+for line in record.read_text().splitlines()[1:]:
+    # `f` is a file or a directory the build asked for; the lines before are what it was asked with.
+    if not line.startswith('f '):
+        continue
+    _, encoded, value = line.split(' ')
+    path = pathlib.Path(bytes.fromhex(encoded).decode()).resolve()
+    stamp = bytes.fromhex(value).decode()
+    if not path.is_relative_to(root) or path == root / output:
+        continue
+    if stamp.startswith('file:'):
+        cases.append((path, True))
+    elif stamp == 'absent' and path.parent.is_dir():
+        cases.append((path, False))
+if not cases:
+    raise SystemExit('FAIL: no fixture inputs recorded')
+subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+for path, exists in cases:
+    baseline = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    if b' is up to date' not in baseline.stdout:
+        raise SystemExit('FAIL: mutation baseline rebuilt: ' + str(path))
+    old = path.read_bytes() if exists else None
+    try:
+        path.write_bytes(old + b'\n# mutation\n' if exists else b'\n')
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if b' is up to date' in result.stdout:
+            raise SystemExit('FAIL: mutation skipped: ' + str(path))
+    finally:
+        if exists:
+            path.write_bytes(old)
+        else:
+            path.unlink()
+    subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    print('PASS: recorded input mutation:', path.relative_to(root))
+PY
+printf '\n# source change\n' >> main.iyi
+rebuilt source
+skipped source-stable
+printf '\n# dependency change\n' >> dep.iyi
+rebuilt dependency
+skipped dependency-stable
+printf '\n# manifest change\n' >> iyi.mod
+rebuilt manifest
+skipped manifest-stable
+# iyi.sum is read whenever the manifest is: a change to it, or its first appearance, is a different build.
+printf '\n' > iyi.sum
+rebuilt sum-created
+skipped sum-created-stable
+printf '\n\n' > iyi.sum
+rebuilt sum-changed
+rm iyi.sum
+rebuilt sum-removed
+skipped sum-removed-stable
+# A file the build writes beside the program (a Mach-O's line tables) is part of its output.
+if [ -f "program.dwarf" ]; then
+  rm "program.dwarf"
+  rebuilt companion-deleted
+  skipped companion-stable
+  printf x >> "program.dwarf"
+  rebuilt companion-edited
+  skipped companion-edited-stable
+fi
+if [ -z "$EXE" ]; then
+  chmod a-x "program$EXE"
+  rebuilt output-permissions
+  skipped permissions-stable
+fi
+printf x >> "program$EXE"
+rebuilt output-content
+skipped output-stable
+rm "program$EXE"
+rebuilt missing-output
+skipped missing-output-stable
+python3 - "$NATIVE_CACHE" <<'PY'
+import pathlib, sys
+records = [p for p in pathlib.Path(sys.argv[1]).glob('up-to-date-*') if not p.name.endswith('.lock')]
+assert len(records) == 1
+lines = records[0].read_text().splitlines()
+records[0].write_text('\n'.join(lines[:2]) + '\n')
+PY
+rebuilt truncated-record
+skipped record-stable
+"$STAGE1" build --force --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+! grep -q ' is up to date' "$WORK/build.log" || { echo 'FAIL: force skipped'; exit 1; }
+echo 'PASS: force rebuilt'
+skipped force-successor
+"$STAGE1" build -D --force --no-color --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+"$STAGE1" build -D --no-color --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+! grep -q ' is up to date' "$WORK/build.log" || { echo 'FAIL: literal define collided'; exit 1; }
+echo 'PASS: literal --force define invalidated'
+rebuilt normal-after-define
+skipped normal-after-define-stable
+mkdir mods
+rebuilt workspace-made
+skipped workspace-made-stable
+rmdir mods
+rebuilt workspace-gone
+cat > race.iyi <<'EOF'
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  {% if flag?(:race_a) %} 1 {% else %} 2 {% end %}
+end
+EOF
+"$STAGE1" build --prelude=empty -D race_a -o "race$EXE" race.iyi >"$WORK/a.log" 2>&1 &
+a=$!
+"$STAGE1" build --prelude=empty -D race_b -o "race$EXE" race.iyi >"$WORK/b.log" 2>&1 &
+b=$!
+wait "$a" || { cat "$WORK/a.log"; exit 1; }
+wait "$b" || { cat "$WORK/b.log"; exit 1; }
+for pair in 'race_a 1' 'race_b 2'; do
+  set -- $pair
+  "$STAGE1" build --prelude=empty -D "$1" -o "race$EXE" race.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+  if "./race$EXE"; then rc=0; else rc=$?; fi
+  [ "$rc" -eq "$2" ] || { echo "FAIL: concurrent build left wrong executable for $1: $rc"; exit 1; }
+done
+echo 'PASS: concurrent builds preserve output identity'
+python3 - "$STAGE1" "$NATIVE_TMP" "$EXE" <<'PY'
+import os, pathlib, shutil, subprocess, sys
+
+candidate = pathlib.Path(sys.argv[2]) / ('compiler' + sys.argv[3])
+shutil.copyfile(sys.argv[1], candidate)
+os.chmod(candidate, os.stat(sys.argv[1]).st_mode)
+cmd = [str(candidate), 'build', '--prelude=empty', '-o', 'identity' + sys.argv[3], 'main.iyi']
+def build():
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout
+build()
+if b' is up to date' not in build():
+    raise SystemExit('FAIL: compiler identity baseline rebuilt')
+if sys.platform != 'darwin':
+    # A PE image has no build ID to stand for its content, nor an ELF one this compiler linked: the content is read, and
+    # the file's time says nothing. A new file takes its place: the old one can be busy for a moment after its run, while
+    # something else on the machine reads that process (ETXTBSY).
+    changed = candidate.with_name('changed' + sys.argv[3])
+    changed.write_bytes(candidate.read_bytes() + b'\0')
+    os.chmod(changed, os.stat(sys.argv[1]).st_mode)
+    os.replace(changed, candidate)
+else:
+    stamp = candidate.stat().st_mtime
+    os.utime(candidate, (stamp + 5, stamp + 5))
+if b' is up to date' in build():
+    raise SystemExit('FAIL: changed compiler skipped')
+if b' is up to date' not in build():
+    raise SystemExit('FAIL: compiler identity did not stabilize')
+print('PASS: compiler identity invalidated')
+PY
+# A cache keeps the records of the 256 outputs built last, each with its lock and what a killed build left beside it.
+python3 - "$STAGE1" "$NATIVE_CACHE" "$EXE" <<'PY'
+import hashlib, os, pathlib, subprocess, sys
+
+cache = pathlib.Path(sys.argv[2])
+def build(output):
+    return subprocess.run([sys.argv[1], 'build', '--prelude=empty', '-o', output + sys.argv[3], 'main.iyi'],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout
+def record(i):
+    return 'up-to-date-' + hashlib.sha256(b'%d' % i).hexdigest()
+build('program')
+if b' is up to date' not in build('program'):
+    raise SystemExit('FAIL: rotation baseline rebuilt')
+for i in range(300):
+    for name in (record(i), record(i) + '.lock') + ((record(i) + '.tmp-9-0',) if i == 7 else ()):
+        (cache / name).write_bytes(b'')
+        os.utime(cache / name, (1000 + i, 1000 + i))
+(cache / 'up-to-date-').write_bytes(b'')
+build('rotated')
+names = {p.name for p in cache.glob('up-to-date-*')}
+outputs = {name[:75] for name in names if len(name) >= 75}
+if len(outputs) != 256:
+    raise SystemExit('FAIL: the cache keeps the records of %d outputs, not of 256' % len(outputs))
+old = [name for i in range(40) for name in names if name.startswith(record(i))]
+if old or record(299) not in names or 'up-to-date-' not in names:
+    raise SystemExit('FAIL: the rotation kept %s or dropped the last built' % old[:3])
+if b' is up to date' not in build('rotated') or b' is up to date' not in build('program'):
+    raise SystemExit('FAIL: the rotation dropped the record of a build that had just been made')
+print('PASS: records rotate')
+PY
+python3 - "$STAGE1" "$EXE" <<'PY'
+import statistics, subprocess, sys, time
+cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', 'program' + sys.argv[2], 'main.iyi']
+subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+times = []
+for _ in range(5):
+    start = time.perf_counter()
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    assert b' is up to date' in result.stdout
+    times.append((time.perf_counter() - start) * 1000)
+print('unchanged build median: %.2f ms' % statistics.median(times))
+PY

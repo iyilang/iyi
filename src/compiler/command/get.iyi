@@ -1,0 +1,212 @@
+# `iyi get`, ported from src/compiler/iyi/command/get.cr: a requirement added, moved or brought up to date. Nothing is
+# written until the whole graph has resolved, every selection is checked out and iyi.sum has agreed with each.
+
+module compiler/command/get
+
+import compiler/command/impact::{Impact}
+import compiler/foundation/working_dir::{hosted_current_dir}
+import compiler/mod/fetcher::{Fetcher}
+import compiler/mod/installer::{Installer}
+import compiler/mod/modfile::{mod_fail, ModErrors, ModFile, Requirement}
+import compiler/mod/reach::{ModReach}
+import compiler/mod/resolver::{Selection}
+import compiler/mod/sum::{Sum}
+import std/file::{File}
+import std/semantic_version::{SemanticVersion}
+
+pub class GetCommand
+  @wanted : Array(String)
+  @upgrade_all : Bool
+  @check_only : Bool
+  @short_name : String?
+
+  def initialize(options : Hash(String, String), @config_path : String?)
+    paths = options["paths"]?
+    @wanted = paths ? paths.split('\n') : [] of String
+    @upgrade_all = options["upgrade"]? == "true"
+    @check_only = options["check"]? == "true"
+    @short_name = options["as"]?
+  end
+
+  def run : Int32
+    dir = hosted_current_dir
+    manifest = File.join(dir, Installer::MANIFEST)
+    text = File.read(manifest)
+    root = ModFile.parse(text, manifest)
+    # Every version is known before anything is fetched or written, so a typo in the third path costs nothing the first
+    # two did.
+    chosen = targets(root)
+    return check(chosen, root) if @check_only
+
+    if name = @short_name
+      ModFile.check_module_short_name(name)
+      taken = root.requirements.find { |requirement| requirement.short_name == name }
+      mod_fail("`#{name}` already names #{taken.path}") if taken && taken.path != chosen[0].path
+    end
+    chosen.each { |target| text = ModFile.with_requirement(text, target.path, target.version, @short_name) }
+    updated = ModFile.parse(text, manifest)
+    resolved = Installer.resolve(dir, updated)
+    # What built before. A manifest that no longer resolves has nothing to compare, and every module is new to it.
+    previous = [] of Selection
+    ModErrors.caught { Installer.selections(dir, root).each { |selection| previous << selection } }
+    reaches = reach_lines(dir, root, previous, resolved)
+    changed = Impact.new(dir, updated, @config_path).lines(previous, resolved)
+    File.write(manifest, text)
+    report(chosen, root, updated, resolved.map { |row| row[0] })
+    unless reaches.empty?
+      STDOUT.puts "what the change reaches:"
+      reaches.each { |line| STDOUT.puts "  #{line}" }
+    end
+    unless changed.empty?
+      STDOUT.puts "what the move changes in what this project uses:"
+      changed.each { |line| STDOUT.puts "  #{line}" }
+    end
+    0
+  end
+
+  # Each path this get names at the version it is to have.
+  private def targets(root : ModFile) : Array(Selection)
+    chosen = [] of Selection
+    if @upgrade_all
+      root.requirements.each do |requirement|
+        latest = Fetcher.latest(requirement.path)
+        # `-u` never moves a line down: a requirement past the latest release is as new as a release gets.
+        behind = (requirement.version <=> latest) <= 0
+        chosen << Selection.new(requirement.path, behind ? latest : requirement.version)
+      end
+      return chosen
+    end
+    named = @wanted.map { |spec| target(spec, root) }
+    named.each do |entry|
+      path = entry[0]
+      version = entry[1]
+      if version.nil?
+        chosen << Selection.new(path, Fetcher.latest(path))
+        next
+      end
+      # A pseudo-version is on no tag; its checkout is what proves the commit is there.
+      if Fetcher.pseudo_commit(version).nil? && !Fetcher.has_version?(path, version)
+        known = Fetcher.versions(path)
+        listed = known.empty? ? "none" : known.map { |one| "v#{one}" }.join(", ")
+        mod_fail("#{path} has no v#{version}; its versions are #{listed}")
+      end
+      chosen << Selection.new(path, version)
+    end
+    chosen
+  end
+
+  # One `PATH[@VERSION]`: the version is `vX.Y.Z` or `latest`, which leaving it out means; anything else is a branch, a
+  # tag or a commit, and means the version that commit has.
+  private def target(spec : String, root : ModFile) : Tuple(String, SemanticVersion?)
+    at = spec.index('@')
+    path = at ? spec[0, at] : spec
+    version = at ? spec[at + 1, spec.bytesize - at - 1] : ""
+    ModFile.check_module_path(path)
+    mod_fail("#{path} is this module; a module does not require itself") if path == root.path
+    return {path, nil} if at.nil? || version == "latest"
+    mod_fail("'#{spec}' names no version after `@`; write `@v1.2.3` or `@latest`") if version.empty?
+    # `v1.2` and `1.2.3` are versions mistyped, and are told so.
+    spelled = version.bytesize > 1 && version.starts_with?('v') && version[1].ascii_number?
+    if spelled || SemanticVersion.parse?(version)
+      parsed = ModFile.check_module_version(version)
+    else
+      parsed = Fetcher.version_at(path, version)
+    end
+    ModFile.check_major(path, parsed)
+    {path, parsed}
+  end
+
+  # What the same get would change, from the tags alone.
+  private def check(chosen : Array(Selection), root : ModFile) : Int32
+    behind = 0
+    chosen.each do |target|
+      was = root.requirement_for(target.path)
+      if was.nil?
+        behind += 1
+        STDOUT.puts "would add #{target.path} v#{target.version}"
+        next
+      end
+      order = target.version <=> was.version
+      if order != 0
+        behind += 1
+        STDOUT.puts "would #{order > 0 ? "upgrade" : "downgrade"} #{target.path} v#{was.version} -> v#{target.version}"
+      elsif @upgrade_all
+        STDOUT.puts "#{target.path} is at v#{target.version}, its latest"
+      else
+        STDOUT.puts "#{target.path} is already at v#{target.version}"
+      end
+    end
+    behind > 0 ? 1 : 0
+  end
+
+  private def report(chosen : Array(Selection), root : ModFile, updated : ModFile, selections : Array(Selection)) : Nil
+    chosen.each do |target|
+      was = root.requirement_for(target.path)
+      if was.nil?
+        STDOUT.puts "added #{target.path} v#{target.version}"
+        next
+      end
+      order = target.version <=> was.version
+      if order == 0
+        STDOUT.puts "#{target.path} is already at v#{target.version}"
+      else
+        STDOUT.puts "#{order > 0 ? "upgraded" : "downgraded"} #{target.path} v#{was.version} -> v#{target.version}"
+      end
+    end
+    # The highest minimum builds, so a requirement another module outbids is not the version that does.
+    indirect = 0
+    fetched = 0
+    selections.each do |selection|
+      named = updated.requirement_for(selection.path)
+      indirect += 1 if named.nil?
+      fetched += 1 if updated.replacement(selection.path).nil?
+      if named && (named.version <=> selection.version) != 0
+        STDOUT.puts "#{selection.path} builds at v#{selection.version}: iyi.mod names v#{named.version}, " \
+                    "and another module asks for more"
+      end
+    end
+    updated.replacement_paths.each_with_index do |path, index|
+      STDOUT.puts "#{path} builds from #{updated.replacement_targets[index]}, which replaces it" if updated.requirement_for(path)
+    end
+    STDOUT.puts "#{selections.size} module#{selections.size == 1 ? "" : "s"} selected " \
+                "(#{indirect} through another module's requirements); " \
+                "iyi.sum records the #{fetched} fetched"
+  end
+
+  # One line for each module new to the build, with its reach, and one for each that moved and reaches something it did
+  # not or no longer does. A move that leaves the reach alone says nothing.
+  private def reach_lines(dir : String, root : ModFile, previous : Array(Selection), resolved : Array(Tuple(Selection, String))) : Array(String)
+    lines = [] of String
+    replaced = Installer.replaced_directories(dir, root)
+    resolved.each do |row|
+      selection = row[0]
+      was = Installer.selection_of(previous, selection.path)
+      if was.nil?
+        lines << "#{selection.to_s}, new: #{ModReach.of(row[1]).to_s}"
+        next
+      end
+      next if (was.version <=> selection.version) == 0
+      before = replaced[selection.path]?
+      if before.nil?
+        fetched = [] of String
+        ModErrors.caught { fetched << Installer.checkout(Sum.checker(dir), was) }
+        before = fetched[0]?
+        if before.nil?
+          lines << "#{selection.to_s}, v#{was.version} no longer fetchable: #{ModReach.of(row[1]).to_s}"
+          next
+        end
+      end
+      next if before == row[1]
+      old_reach = ModReach.of(before.as(String))
+      new_reach = ModReach.of(row[1])
+      gained = new_reach - old_reach
+      lost = old_reach - new_reach
+      next if gained.empty? && lost.empty?
+      said = [] of String
+      said << "now reaches #{gained.to_s}" unless gained.empty?
+      said << "no longer reaches #{lost.to_s}" unless lost.empty?
+      lines << "#{selection.path} v#{was.version} -> v#{selection.version}: #{said.join("; ")}"
+    end
+    lines
+  end
+end

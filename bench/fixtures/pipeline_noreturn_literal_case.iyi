@@ -1,0 +1,15 @@
+# The array literal of pipeline_noreturn_literal_array in an arm of a `case`, which is expanded before its arms are typed: the
+# literal is a node of its own there too.
+def foo(x)
+  true
+end
+
+def pick(n : Int32) : Int32
+  case n
+  when 0 then [foo(raise "x")].size
+  else        n
+  end
+end
+
+puts pick(5)
+puts pick(0)

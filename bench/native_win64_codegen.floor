@@ -16,10 +16,12 @@ asm_tied refused addthree: inline asm statement 'add %rax, %rax, #3' is not asse
 asm_yield refused spin: inline asm statement 'yield' is not assembled for x86_64
 atomics run-equal
 byval run-equal
+callee_saved run-equal
 calls refused mkpair: a result of 16 bytes is returned through sret: Win64 returns 1, 2, 4 or 8 bytes in rax
 constexpr run-equal
 constexpr_mul run-equal
 control run-equal
+escape_reentry run-equal
 fp run-equal
 frame64k run-equal
 globals unlinked undefined symbol environ, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
@@ -34,6 +36,7 @@ jump_widths run-equal
 loop run-equal-crt
 mem run-equal
 narrow_argext run-equal
+narrow_argreuse run-equal
 narrow_asm refused main: inline asm statement 'mov %rax, #128' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
 narrow_call run-equal
 narrow_cmpxchg run-equal
@@ -64,3 +67,4 @@ x86_asm_reloc run-equal
 x86_asm_tied run-equal
 x86_asm_yield run-equal
 x86_narrow_asm run-equal
+x86_overflow_order run-equal

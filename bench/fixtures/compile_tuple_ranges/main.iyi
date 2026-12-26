@@ -1,0 +1,31 @@
+# A tuple read by a range the program writes, or by a constant that holds one, is the tuple of those members, also where the
+# index stands in a literal, an interpolation or a branch of a `case`.
+FRONT = 0..1
+TAIL  = 1..
+PAST  = 5..
+
+def tail(*given)
+  "#{given[1..]} #{typeof(given[1..])}"
+end
+
+def front(*given)
+  given[FRONT]
+end
+
+def shown(t : {Int32, String, Int32}, wide : Bool) : String
+  list = [t[1..]]
+  map = {t[0..0] => t[..1]}
+  part = case wide
+         when true then t[0..1]
+         else           t[..0]
+         end
+  ends = t[0..0][0]..t[2..][0]
+  "#{list} #{typeof(list)} #{map} #{part} #{typeof(part)} #{ends} #{-> { t[1..] }.call}"
+end
+
+puts tail(1, "a"), tail('c'), front(1, "b", 2.5)
+puts shown({1, "a", 7}, true), shown({1, "a", 7}, false)
+
+row = {1, "a", 'c'}
+puts row[FRONT], row[TAIL], row[TAIL]?, row[PAST]?.inspect, typeof(row[TAIL])
+puts Tuple(Int32, String, Char)[FRONT]

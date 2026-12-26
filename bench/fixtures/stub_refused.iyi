@@ -1,44 +1,31 @@
-@[Unsafe("exits with the selected result")]
 lib LibC
   fun exit(status : Int32) : NoReturn
-end
 
-struct Proc
-  @[Primitive(:proc_call)]
-  def probe_call(*args : *T) : R
+  struct Hook
+    cb : Int32 -> Int32
   end
 end
 
-# A struct this wide is passed through memory, and a closure over such a self is not ported, so the port
-# refuses StubExercise#refused by name.
+def raise(msg : String) : NoReturn
+  LibC.exit(98)
+end
+
+# A proc stored into a C struct's proc field: hosted stores its function pointer after ~check_proc_is_not_closure. A
+# program with no prelude has no fun that check ends in, so the port refuses StubExercise#refused by name.
 struct StubExercise
   def initialize
-    @a = 1_i64
-    @b = 2_i64
-    @c = 3_i64
-    @d = 4_i64
-    @e = 5_i64
-    @f = 6_i64
-    @g = 7_i64
-    @h = 8_i64
-    @i = 9_i64
-    @j = 10_i64
-    @k = 11_i64
-    @l = 12_i64
-    @m = 13_i64
-    @n = 14_i64
-    @o = 15_i64
-    @p = 16_i64
     @q = 17
   end
 
-  def refused : Proc(Int32, Int32)
-    ->(value : Int32) { value &* @q }
+  def refused : Int32
+    hook = uninitialized LibC::Hook
+    hook.cb = ->(value : Int32) { value &* 3 }
+    @q &* 3
   end
 end
 
 if ARGC_UNSAFE > 1
-  LibC.exit(StubExercise.new.refused.probe_call(3))
+  LibC.exit(StubExercise.new.refused)
 else
   LibC.exit(23)
 end

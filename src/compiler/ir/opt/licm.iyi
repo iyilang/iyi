@@ -1,10 +1,19 @@
 module compiler/ir/opt/licm
 
-import compiler/ir/inst::{Op, Inst, IntrinsicAux}
+import std/indexable
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, IntPredicate, IntrinsicAux, GepAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
-import compiler/ir/opt/analysis::{Cfg, DomTree}
-import compiler/ir/opt/effects::{pure?}
+import compiler/ir/numbering::{ValueInts}
+import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
+import compiler/ir/opt/effects::{pure?, writes_memory?, opaque?}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{refill}
+import compiler/ir/opt/cse::{memory_class}
+import compiler/ir/opt/fold::{int_value, icmp_holds?, canonical}
+import compiler/ir/opt/edit::{new_inst}
 
 # The effects classifier describes side effects, not whether integer division
 # can trap. A zero-trip loop must not execute division in its preheader.
@@ -62,8 +71,10 @@ def irreducible?(cfg : Cfg, dom : DomTree) : Bool
 end
 
 class Licm
-  def initialize(@fn : Function, @cfg : Cfg, @dom : DomTree)
-    @places = Hash(Inst, Int32).new
+  # `guarded` holds the header of each loop that is entered only where its test sends the first turn into the body, by the block it
+  # goes to there.
+  def initialize(@mod : Module, @fn : Function, @cfg : Cfg, @dom : DomTree, @guarded : Hash(Block, Block))
+    @places = ValueInts.new
     @fn.blocks.each_with_index do |block, b|
       block.insts.each { |inst| @places[inst] = b }
     end
@@ -72,7 +83,12 @@ class Licm
     @parents = [] of Int32
     @preheaders = [] of Int32
     @nearest = [] of Int32
+    @writes = [] of Int32
     @jumps = [] of Array(Int32)
+    @first_turns = Hash(Int32, Int32).new
+    @entry_ways = Hash(Int32, Array(Int32)).new
+    @object_ways = Hash(Int32, Array(Int32)).new
+    @calling = [] of Bool
     k = 0
     while k < @cfg.size
       @inner << -1
@@ -235,14 +251,9 @@ class Licm
   # and suffices to test all operands at a proposed destination.
   def latest_operand_block(inst : Inst) : Int32
     latest = -1
-    inst.args.each do |arg|
-      if arg.is_a?(Inst)
-        if location = @places[arg.as(Inst)]?
-          if latest < 0 || @cfg.rpo_number(location) > @cfg.rpo_number(latest)
-            latest = location
-          end
-        end
-      end
+    inst.each_arg do |arg|
+      location = @places[arg]
+      latest = location if location >= 0 && (latest < 0 || @cfg.rpo_number(location) > @cfg.rpo_number(latest))
     end
     latest
   end
@@ -262,10 +273,452 @@ class Licm
     @preheaders[loop_id]
   end
 
-  def run : Bool
+  # What an instruction writes, as bits: 1 anything (a call, an atomic, an access through an unclassed address), 2 an
+  # array's fields, 4 an array's elements. A plain store through an address of a class writes that class alone
+  # (cse.iyi, memory_class).
+  def write_bits(inst : Inst) : Int32
+    return 0 unless writes_memory?(inst) || opaque?(inst)
+    return 1 unless inst.op == Op::Store && inst.args.size == 2 && !opaque?(inst)
+    cls = memory_class(inst.args[1])
+    return 2 if cls == 1
+    return 4 if cls == 2
+    1
+  end
+
+  # What each loop writes: every block of it, and so of the loops around it. A block that ends in unreachable is a way
+  # out of the function, not a part of a loop.
+  def collect_writes : Nil
+    @headers.each do |_|
+      @writes << 0
+      @calling << false
+    end
+    @cfg.rpo.each do |b|
+      owner = @inner[b]
+      next if owner < 0
+      block = @cfg.block(b)
+      next if block.terminator.op == Op::Unreachable
+      bits = 0
+      calls = false
+      block.insts.each do |inst|
+        bits = bits | write_bits(inst)
+        calls = true if inst.op == Op::Call || inst.op == Op::Invoke
+      end
+      next if bits == 0 && !calls
+      loop_id = owner
+      while loop_id >= 0
+        @writes[loop_id] = @writes[loop_id] | bits
+        @calling[loop_id] = true if calls
+        loop_id = @parents[loop_id]
+      end
+    end
+  end
+
+  # A getelementptr of constant indices off `base`: a field of one object.
+  def field_of?(pointer : Value) : Bool
+    return false unless pointer.is_a?(Inst) && pointer.as(Inst).op == Op::Gep && pointer.as(Inst).aux.is_a?(GepAux)
+    gep = pointer.as(Inst)
+    k = 1
+    while k < gep.args.size
+      return false if int_value(gep.args[k]).nil?
+      k = k + 1
+    end
+    true
+  end
+
+  # Whether entering the loop reads or writes the same object through the same type before anything can leave it: the header
+  # does, or, when the header's test sends the first turn into the body whatever the program did, the first blocks of the
+  # body. The loop is then not entered with that object unreadable, so a load of another of its fields may run before it. No
+  # call stands before that touch: a loop with one keeps its loads (collect_writes).
+  def entry_touches?(loop_id : Int32, gep : Inst) : Bool
+    header = @headers[loop_id]
+    return true if block_touches?(@cfg.block(header), gep)
+    b = first_turn(loop_id)
+    steps = 0
+    while b >= 0 && steps < 4
+      return true if block_touches?(@cfg.block(b), gep)
+      term = @cfg.block(b).terminator
+      break unless term.op == Op::Br
+      following = @cfg.succs(b)[0]
+      break if following == header || @cfg.preds(following).size != 1
+      b = following
+      steps = steps + 1
+    end
+    false
+  end
+
+  def block_touches?(block : Block, gep : Inst) : Bool
+    block.insts.each do |inst|
+      next unless inst.op == Op::Load || inst.op == Op::Store
+      pointer = inst.op == Op::Load ? inst.args[0] : inst.args[1]
+      next unless pointer.is_a?(Inst) && field_of?(pointer)
+      other = pointer.as(Inst)
+      return true if other.args[0] == gep.args[0] && other.aux.as(GepAux).source_type == gep.aux.as(GepAux).source_type
+    end
+    false
+  end
+
+  # The block of the loop its header's test goes to on the first turn, when the values the loop starts with settle the test: a
+  # counter that starts at a constant against a constant. -1 when the test is not settled, or leaves the loop.
+  def first_turn(loop_id : Int32) : Int32
+    if known = @first_turns[loop_id]?
+      return known
+    end
+    found = settle_first_turn(loop_id)
+    @first_turns[loop_id] = found
+    found
+  end
+
+  def settle_first_turn(loop_id : Int32) : Int32
+    header = @headers[loop_id]
+    if body = @guarded[@cfg.block(header)]?
+      return @cfg.index(body)
+    end
+    entry = @preheaders[loop_id]
+    term = @cfg.block(header).terminator
+    return -1 unless entry >= 0 && term.op == Op::CondBr && term.args[0].is_a?(Inst)
+    test = term.args[0].as(Inst)
+    return -1 unless test.op == Op::ICmp && test.args[0].type.int? && test.args[0].type.bits <= 64
+    a = entry_value(test.args[0], header, entry)
+    b = entry_value(test.args[1], header, entry)
+    return -1 if a.nil? || b.nil?
+    holds = icmp_holds?(test.aux_int, test.args[0].type.bits, a.as(Int64), b.as(Int64))
+    return -1 if holds.nil?
+    target = @cfg.index(holds.as(Bool) ? term.targets[0] : term.targets[1]) # licm-first-turn
+    target != header && inside?(target, loop_id) ? target : -1
+  end
+
+  # The constant a value of the header is on the first turn: its own, or what a phi of the header takes from the preheader.
+  def entry_value(v : Value, header : Int32, entry : Int32) : Int64?
+    return int_value(v) unless v.is_a?(Inst) && v.as(Inst).op == Op::Phi && @places[v.as(Inst)]? == header
+    phi = v.as(Inst)
+    phi.targets.each_with_index do |from, k|
+      return int_value(phi.args[k]) if @cfg.index(from) == entry
+    end
+    nil
+  end
+
+  def inside?(b : Int32, loop_id : Int32) : Bool
+    l = @inner[b]
+    while l >= 0
+      return true if l == loop_id
+      l = @parents[l]
+    end
+    false
+  end
+
+  # The blocks the loop's first turn goes through whatever the program did before it: the header, the block its test is known
+  # to go to, and those a plain branch leads on to. The last may end in a branch of its own. A call, which may not come
+  # back, and a write end the way before their block.
+  def entry_way(loop_id : Int32) : Array(Int32)
+    if known = @entry_ways[loop_id]?
+      return known
+    end
+    way = [] of Int32
+    b = @headers[loop_id]
+    while way.size < 6 && @cfg.block(b).insts.none? { |inst| inst.op == Op::Call || inst.op == Op::Invoke || writes_memory?(inst) || opaque?(inst) } # entry-way-quiet
+      way << b
+      following = @cfg.block(b).terminator.op == Op::Br ? @cfg.succs(b)[0] : (way.size == 1 ? first_turn(loop_id) : -1)
+      break if following < 0 || @cfg.preds(following).size != 1 || !inside?(following, loop_id)
+      b = following
+    end
+    @entry_ways[loop_id] = way
+    way
+  end
+
+  # The blocks the first turn goes through from `body` on, or to a raise at a check of an index or a sum: what such a check asks says
+  # nothing of whether an object is there. An array's fields may be read ahead of one: what the program has for an array is one.
+  def object_way(loop_id : Int32, body : Int32) : Array(Int32)
+    way = [] of Int32
+    b = body
+    while b >= 0 && way.size < 12 && @cfg.block(b).insts.none? { |inst| (write_bits(inst) & 3) != 0 || inst.op == Op::Call || inst.op == Op::Invoke }
+      way << b
+      term = @cfg.block(b).terminator
+      following = -1
+      if term.op == Op::Br
+        following = @cfg.succs(b)[0]
+      elsif term.op == Op::CondBr && index_check?(term.args[0]) # object-way-check
+        2.times { |side| following = @cfg.index(term.targets[1 - side]) if term.targets[side].terminator.op == Op::Unreachable }
+      end
+      break if following < 0 || @cfg.preds(following).size != 1 || !inside?(following, loop_id)
+      b = following
+    end
+    way
+  end
+
+  # Whether a condition is an overflow flag or an order of an array's size and a number.
+  def index_check?(cond : Value) : Bool
+    return false unless cond.is_a?(Inst)
+    test = cond.as(Inst)
+    if test.op == Op::Intrinsic && test.aux.is_a?(IntrinsicAux) && test.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+      return index_check?(test.args[0])
+    end
+    return test.args[0].is_a?(Inst) && test.args[0].as(Inst).op == Op::Intrinsic if test.op == Op::ExtractValue
+    return false unless test.op == Op::ICmp && test.aux_int != IntPredicate::EQ.value.to_i64 && test.aux_int != IntPredicate::NE.value.to_i64
+    test.args.any? do |arg|
+      size = arg
+      size = size.as(Inst).args[0] if size.is_a?(Inst) && (size.as(Inst).op == Op::SExt || size.as(Inst).op == Op::ZExt)
+      size.is_a?(Inst) && size.as(Inst).op == Op::Load && memory_class(size.as(Inst).args[0]) == 1
+    end
+  end
+
+  # Whether a load reads an array's field, and stands where the first turn comes by with nothing asked but indices.
+  def object_load?(inst : Inst, at : Int32, loop_id : Int32) : Bool
+    return false unless memory_class(inst.args[0]) == 1
+    way = @object_ways[loop_id]?
+    if way.nil?
+      body = first_turn(loop_id)
+      way = body < 0 ? [] of Int32 : object_way(loop_id, body)
+      @object_ways[loop_id] = way
+    end
+    way.includes?(at)
+  end
+
+  # A loop whose test may fail at once runs nothing of its body then, so nothing of the body goes ahead of it. Where an array's
+  # field could, the test is made once more before the loop: past it the first turn is certain. The loop keeps its own test at its
+  # head, as every pass knows a loop. One loop a call; the control flow has changed after it.
+  def guard_loop : Bool
+    loop_id = @headers.size - 1
+    while loop_id >= 0
+      return true if @preheaders[loop_id] >= 0 && !@guarded.has_key?(@cfg.block(@headers[loop_id])) && first_turn(loop_id) < 0 && guard(loop_id)
+      loop_id = loop_id - 1
+    end
+    false
+  end
+
+  def guard(loop_id : Int32) : Bool
+    head = @headers[loop_id]
+    header = @cfg.block(head)
+    term = header.terminator
+    return false unless term.op == Op::CondBr && term.loop_mark == 0 && term.targets[0] != term.targets[1]
+    into = inside?(@cfg.index(term.targets[0]), loop_id) ? 0 : 1
+    body = term.targets[into]
+    leave = term.targets[1 - into]
+    return false if body == header || !inside?(@cfg.index(body), loop_id) || inside?(@cfg.index(leave), loop_id) || @cfg.preds(@cfg.index(body)).size != 1
+    return false unless leave.preds.size == 1 && leave.terminator.op != Op::Unreachable # guard-one-way-out
+    test = [] of Inst
+    header.insts.each do |inst|
+      next if inst.op == Op::Phi || inst == term
+      return false unless speculatable?(inst) || (inst.op == Op::Load && !opaque?(inst)) # guard-test-alone
+      test << inst
+    end
+    return false if test.size > 6
+    entry = @preheaders[loop_id]
+    gains = object_way(loop_id, @cfg.index(body)).any? do |b|
+      @cfg.block(b).insts.any? { |inst| inst.op == Op::Load && memory_class(inst.args[0]) == 1 && (@writes[loop_id] & 3) == 0 && outside_value?(inst.args[0].as(Inst).args[0], entry) }
+    end
+    return false unless gains
+    # What the loop's head makes is read after the loop through a phi of the way out: the head no longer stands on every way there.
+    outside = [] of {Inst, Int32, Inst}
+    @fn.blocks.each_with_index do |block, b|
+      next if block == header
+      block.insts.each do |user|
+        user.args.each_with_index do |arg, k|
+          next unless arg.is_a?(Inst) && @places[arg.as(Inst)]? == head
+          at = user.op == Op::Phi ? @cfg.index(user.targets[k]) : b
+          next if at == head || inside?(at, loop_id)
+          if @dom.dominates?(@cfg.index(leave), at)
+            outside << {user, k, arg.as(Inst)}
+          else
+            return false if reaches?(@cfg.index(leave), at, head) # guard-other-ways-out
+          end
+        end
+      end
+    end
+    before = @cfg.block(entry)
+    values = Hash(Value, Value).new
+    jump = before.insts.pop
+    header.insts.each do |inst|
+      if inst.op == Op::Phi
+        values[inst] = inst.args[inst.targets.index(before).as(Int32)]
+      elsif inst != term
+        same = Inst.new(inst.op, inst.type, inst.args.map { |arg| values[arg]? || arg }, inst.aux_int, inst.aux, [] of Block, [] of Int64, "")
+        same.loc = inst.loc
+        values[inst] = same
+        before.insts << same
+      end
+    end
+    first = @fn.append_basic_block("licm.enter")
+    never = @fn.append_basic_block("licm.never")
+    ended = @fn.append_basic_block("licm.ended")
+    known = values[term.args[0]]? || term.args[0]
+    before.insts << new_inst(Op::CondBr, term.type, [known] of Value, 0_i64, nil, into == 0 ? [first, never] : [never, first]) # guard-side
+    first.insts << jump
+    never.insts << new_inst(Op::Br, term.type, [] of Value, 0_i64, nil, [leave])
+    ended.insts << new_inst(Op::Br, term.type, [] of Value, 0_i64, nil, [leave])
+    header.insts.each do |inst|
+      break unless inst.op == Op::Phi
+      inst.targets.each_with_index { |t, k| inst.targets[k] = first if t == before }
+    end
+    term.targets[1 - into] = ended
+    leave.insts.each do |inst|
+      break unless inst.op == Op::Phi
+      inst.targets.each_with_index do |t, k|
+        next unless t == header
+        inst.targets[k] = ended
+        inst.args << (values[inst.args[k]]? || inst.args[k]) # guard-way-value
+        inst.targets << never
+        break
+      end
+    end
+    merged = Hash(Value, Inst).new
+    outside.each do |use|
+      phi = merged[use[2]]?
+      if phi.nil?
+        phi = new_inst(Op::Phi, use[2].type, [use[2].as(Value), values[use[2]]], 0_i64, nil, [ended, never])
+        merged[use[2]] = phi
+        leave.insts.insert(0, phi)
+      end
+      use[0].args[use[1]] = phi
+    end
+    @guarded[header] = body
+    true
+  end
+
+  # Whether some way leads from one block to another past a third.
+  def reaches?(from : Int32, to : Int32, past : Int32) : Bool
+    seen = Array(Bool).new(@cfg.size, false)
+    seen[past] = true
+    work = [from]
+    until work.empty?
+      b = work.pop
+      next if seen[b]
+      return true if b == to
+      seen[b] = true
+      @cfg.succs(b).each { |s| work << s }
+    end
+    false
+  end
+
+  # The most float constants kept in registers through one loop.
+  def most_floats : Int32
+    6
+  end
+
+  # A float constant is two instructions wherever it is read. In a loop without calls it is made once, ahead of the outermost such
+  # loop around the reader.
+  def hoist_floats : Bool
+    made = Hash({Int32, Int32, Int64}, Inst).new
+    counts = Hash(Int32, Int32).new
+    @cfg.rpo.each do |b|
+      loop_id = @inner[b]
+      target = -1
+      while loop_id >= 0 && !@calling[loop_id] # float-loop-quiet
+        target = @preheaders[loop_id] if @preheaders[loop_id] >= 0
+        loop_id = @parents[loop_id]
+      end
+      next if target < 0
+      @cfg.block(b).insts.each do |inst|
+        next if inst.op == Op::Phi
+        inst.args.each_with_index do |arg, k|
+          next unless arg.is_a?(Inst) && arg.as(Inst).op == Op::ConstFloat
+          bits = arg.type.float32? ? 32 : 64
+          key = {target, bits, arg.as(Inst).aux_int}
+          value = made[key]?
+          if value.nil?
+            next if (counts[target]? || 0) >= most_floats
+            counts[target] = (counts[target]? || 0) + 1
+            pattern = new_inst(Op::ConstInt, @mod.types.int(bits), [] of Value, canonical(bits, arg.as(Inst).aux_int))
+            value = new_inst(Op::BitCast, arg.type, [pattern] of Value)
+            made[key] = value
+            @places[value] = target
+            block = @cfg.block(target)
+            block.insts.insert(block.insts.size - 1, value)
+          end
+          inst.args[k] = value
+        end
+      end
+    end
+    !made.empty?
+  end
+
+  # The block a load may be moved to: the preheader of the outermost loop that does not write what the load reads, in which
+  # the address is available, and whose first turn runs the load itself or touches the same object. -1 when it stays.
+  def load_destination(inst : Inst, location : Int32, owner : Int32) : Int32
+    return -1 if opaque?(inst)
+    field = field_of?(inst.args[0])
+    cls = memory_class(inst.args[0])
+    return -1 unless inst.args[0].is_a?(Inst) # licm-global-stays: another thread's news may come through a global
+    at = @places[inst]
+    blocked = cls == 1 ? 3 : (cls == 2 ? 5 : 7) # a load of a class is changed by a write to it or to anything
+    best = -1
+    loop_id = @nearest[owner]
+    while loop_id >= 0
+      break unless @preheaders[loop_id] >= 0 && available?(location, @preheaders[loop_id])
+      break unless (@writes[loop_id] & blocked) == 0 && (entry_way(loop_id).includes?(at) || (field && entry_touches?(loop_id, inst.args[0].as(Inst))) || object_load?(inst, at, loop_id)) # licm-load-guard
+      best = @preheaders[loop_id]
+      at = best
+      loop_id = @parents[loop_id]
+      while loop_id >= 0 && @preheaders[loop_id] < 0
+        loop_id = @parents[loop_id]
+      end
+    end
+    best
+  end
+
+  # A check the first turn of a loop makes in any case, of a value the loop does not change, is made once, before the loop: every
+  # turn would answer it alike. Its other way ends the program's way here (it raises), and reads nothing the loop makes. One
+  # check a call; the control flow has changed after it.
+  def hoist_check : Bool
+    loop_id = 0
+    while loop_id < @headers.size
+      return true if @preheaders[loop_id] >= 0 && hoist_check_of(loop_id)
+      loop_id = loop_id + 1
+    end
+    false
+  end
+
+  def hoist_check_of(loop_id : Int32) : Bool
+    way = entry_way(loop_id)
+    return false if way.empty?
+    checking = @cfg.block(way[way.size - 1])
+    check = checking.terminator
+    return false unless check.op == Op::CondBr && check.loop_mark == 0 && check.targets.size == 2 && check.targets[0] != check.targets[1]
+    entry = @preheaders[loop_id]
+    return false unless outside_value?(check.args[0], entry) # check-invariant
+    raises = @cfg.block(@cfg.index(check.targets[0])).terminator.op == Op::Unreachable ? 0 : 1
+    raising = check.targets[raises]
+    return false unless raising.terminator.op == Op::Unreachable && raising.preds.size == 1
+    own = Hash(Inst, Bool).new
+    raising.insts.each do |inst|
+      return false if inst.op == Op::Phi || inst.args.any? { |arg| !(arg.is_a?(Inst) && own.has_key?(arg.as(Inst))) && !outside_value?(arg, entry) } # check-raises-alone
+      own[inst] = true
+    end
+    before = @cfg.block(entry)
+    header = @cfg.block(@headers[loop_id])
+    after = @fn.append_basic_block("licm.checked")
+    jump = before.insts.pop
+    before.insts << new_inst(Op::CondBr, check.type, [check.args[0]] of Value, 0_i64, nil, raises == 0 ? [raising, after] : [after, raising]) # check-ways
+    after.insts << jump
+    header.insts.each do |inst|
+      break unless inst.op == Op::Phi
+      k = 0
+      while k < inst.targets.size
+        inst.targets[k] = after if inst.targets[k] == before
+        k = k + 1
+      end
+    end
+    checking.insts.pop
+    checking.insts << new_inst(Op::Br, check.type, [] of Value, 0_i64, nil, [check.targets[1 - raises]])
+    true
+  end
+
+  # Whether a value is there at the end of the block before the loop: a constant is in no block.
+  def outside_value?(value : Value, entry : Int32) : Bool
+    return true unless value.is_a?(Inst)
+    location = @places[value.as(Inst)]?
+    location.nil? || @dom.dominates?(location.as(Int32), entry)
+  end
+
+  # The loops and what each writes. False when there are none.
+  def collect : Bool
     collect_loops
     return false if @headers.empty?
+    collect_writes
     build_jumps
+    true
+  end
+
+  def run : Bool
     moved_from = [] of Bool
     moved_to = [] of Array(Inst)
     k = 0
@@ -281,8 +734,12 @@ class Licm
       block = @cfg.block(b)
       next if block.terminator.op == Op::Unreachable
       block.insts.each do |inst|
-        next unless speculatable?(inst)
-        target = destination(owner, latest_operand_block(inst))
+        target = -1
+        if inst.op == Op::Load
+          target = load_destination(inst, latest_operand_block(inst), owner)
+        elsif speculatable?(inst)
+          target = destination(owner, latest_operand_block(inst))
+        end
         next if target < 0
         @places[inst] = target
         moved_from[b] = true
@@ -296,9 +753,9 @@ class Licm
       rebuilt = [] of Inst
       block.insts.each do |inst|
         moved_to[b].each { |moved| rebuilt << moved } if inst == block.terminator
-        rebuilt << inst if @places[inst]? == b
+        rebuilt << inst if @places[inst] == b
       end
-      block.insts[0, block.insts.size] = rebuilt
+      refill(block.insts, rebuilt)
     end
     true
   end
@@ -306,7 +763,7 @@ end
 
 pub def run_licm(mod : Module, fn : Function) : Bool
   return false if fn.declaration? || fn.blocks.size < 2
-  cfg = Cfg.new(fn)
+  cfg = KeptTables.cfg(fn)
   retreating = false
   cfg.rpo.each do |tail|
     cfg.succs(tail).each do |head|
@@ -318,7 +775,32 @@ pub def run_licm(mod : Module, fn : Function) : Bool
     break if retreating
   end
   return false unless retreating
-  dom = DomTree.new(cfg)
+  dom = KeptTables.dom(fn)
   return false if irreducible?(cfg, dom)
-  Licm.new(fn, cfg, dom).run
+  changed = false
+  rounds = 0
+  guarded = Hash(Block, Block).new
+  guards = 0
+  loop do
+    pass = Licm.new(mod, fn, cfg, dom, guarded)
+    return changed unless pass.collect
+    if guards < 32 && pass.guard_loop
+      changed = true
+      guards = guards + 1
+      fn.relink
+      cfg = Cfg.new(fn)
+      dom = DomTree.new(cfg)
+      next
+    end
+    changed = true if rounds == 0 && pass.hoist_floats
+    changed = true if pass.run
+    # What follows a check that has left the loop may leave it too.
+    break unless rounds < 8 && pass.hoist_check
+    changed = true
+    rounds = rounds + 1
+    fn.relink
+    cfg = Cfg.new(fn)
+    dom = DomTree.new(cfg)
+  end
+  changed
 end

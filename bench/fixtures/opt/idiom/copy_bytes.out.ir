@@ -1,0 +1,62 @@
+; iyi-ir 1
+source_filename = "copy_bytes"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external void @touch()
+
+define internal i32 @f(ptr %dst, ptr %src, i32 %count) {
+entry:
+  %0 = icmp sge i32 %count, 8
+  br i1 %0, label %idiom.check, label %while
+while:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ], [ 0, label %idiom.check ]
+  %c = icmp slt i32 %i, %count
+  br i1 %c, label %body, label %fail
+body:
+  %x = sext i32 %i to i64
+  %sp = getelementptr inbounds i8, ptr %src, i64 %x
+  %v = load i8, ptr %sp, align 1
+  %dp = getelementptr inbounds i8, ptr %dst, i64 %x
+  store i8 %v, ptr %dp, align 1
+  %next = add nsw i32 %i, 1
+  br label %while
+fail:
+  ret i32 0
+idiom.check:
+  %1 = sext i32 %count to i64
+  %2 = ptrtoint ptr %dst to i64
+  %3 = ptrtoint ptr %src to i64
+  %4 = sub i64 %2, %3
+  %5 = shl i64 %1, 1
+  %6 = sub i64 0, %5
+  %7 = sub i64 %4, %1
+  %8 = icmp ule i64 %7, %6
+  %9 = ptrtoint ptr %dst to i64
+  %10 = ptrtoint ptr %src to i64
+  %11 = or i64 %9, %10
+  %12 = and i64 %11, 7
+  %13 = icmp eq i64 %12, 0
+  br i1 %8, label %idiom.way, label %while
+idiom:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %1, i1 false)
+  br label %fail
+idiom.way:
+  %14 = sub i64 %1, 8
+  br i1 %13, label %idiom, label %idiom.words
+idiom.words:
+  %15 = phi i64 [ 0, label %idiom.way ], [ %19, label %idiom.words ]
+  %16 = getelementptr i8, ptr %src, i64 %15
+  %17 = getelementptr i8, ptr %dst, i64 %15
+  %18 = load i64, ptr %16, align 1
+  store i64 %18, ptr %17, align 1
+  %19 = add i64 %15, 8
+  %20 = icmp ult i64 %19, %14
+  br i1 %20, label %idiom.words, label %idiom.tail
+idiom.tail:
+  %21 = getelementptr i8, ptr %src, i64 %14
+  %22 = getelementptr i8, ptr %dst, i64 %14
+  %23 = load i64, ptr %21, align 1
+  store i64 %23, ptr %22, align 1
+  br label %fail
+}
+

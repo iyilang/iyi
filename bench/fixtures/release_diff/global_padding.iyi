@@ -1,0 +1,78 @@
+# A struct is copied whole, with the padding after its last field, so a global that follows one must not start inside that
+# padding: a write of the struct would clear it. Class variables of both kinds of storage, initialised and zero, each a struct
+# whose last field is narrower than its alignment, followed by narrow ones.
+import std/int
+
+struct Rec
+  property wide : Int64
+  property last : Int16
+
+  def initialize(@wide : Int64, @last : Int16)
+  end
+end
+
+class Shared
+  @@first : Rec = Rec.new(1_i64, 2_i16)
+  @@second : Rec = Rec.new(3_i64, 4_i16)
+  @@byte : UInt8 = 200_u8
+  @@half : Int16 = -300_i16
+  @@word : Int32 = 70000
+  @@zero : UInt8 = 0_u8
+
+  def self.show(label : String) : Nil
+    puts "#{label} #{@@first.wide} #{@@first.last} #{@@second.wide} #{@@second.last} #{@@byte} #{@@half} #{@@word} #{@@zero}"
+  end
+
+  def self.narrow : Nil
+    @@byte = 201_u8
+    @@half = -301_i16
+    @@word = 70001
+    @@zero = 7_u8
+  end
+
+  def self.structs : Nil
+    held = @@first
+    @@first = @@second
+    @@second = held
+  end
+end
+
+class Local
+  @[ThreadLocal]
+  @@first : Rec = Rec.new(5_i64, 6_i16)
+  @[ThreadLocal]
+  @@zero : UInt8 = 0_u8
+  @[ThreadLocal]
+  @@half_zero : Int16 = 0_i16
+  @[ThreadLocal]
+  @@pair : {Int64, Int8} = {9_i64, 8_i8}
+  @[ThreadLocal]
+  @@byte : UInt8 = 100_u8
+  @[ThreadLocal]
+  @@half : Int16 = -200_i16
+
+  def self.show(label : String) : Nil
+    puts "#{label} #{@@first.wide} #{@@first.last} #{@@pair[0]} #{@@pair[1]} #{@@zero} #{@@half_zero} #{@@byte} #{@@half}"
+  end
+
+  def self.narrow : Nil
+    @@zero = 11_u8
+    @@half_zero = 12_i16
+    @@byte = 101_u8
+    @@half = -201_i16
+  end
+
+  def self.structs : Nil
+    @@first = Rec.new(@@first.wide &+ 1_i64, 13_i16)
+    @@pair = {@@pair[0] &+ 1_i64, 14_i8}
+  end
+end
+
+Shared.show("start")
+Shared.narrow
+Shared.structs
+Shared.show("after")
+Local.show("start")
+Local.narrow
+Local.structs
+Local.show("after")

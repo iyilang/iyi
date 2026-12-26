@@ -1,0 +1,277 @@
+#!/usr/bin/env bash
+# Fails when the port writes a module's artifact another way than the hosted compiler does, or cannot read one.
+#
+# `--emit-iyimod` writes what a consumer compiles against instead of a module's source: its surface, the bodies that travel,
+# where each node of them was written, what its functions reach and the hashes a stale artifact is known by. For every module
+# of std and of a program of its own (bench/fixtures/artifact), a build that generates no code writes the same bytes under
+# both compilers, but for the numbers of the temporaries in five modules' bodies (bench/selfhost_artifact_compare.py). Then
+# each reads the other's: the program checks against them with no source of its modules there, and an error is told alike.
+#
+# A build that generates code differs, because the hosted compiler puts the module's machine code in the file and the port
+# has none that another program could link: it holds the bodies that machine code would answer for, in a section hosted goes
+# past. The program builds from such artifacts alone and runs as it does from source, hosted refuses to link one by name, and
+# the port refuses to link hosted's.
+#
+#   bash bench/selfhost_artifact_exercise.sh
+set -uo pipefail
+status=0
+REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
+cd "$REPO" || exit 1
+. "$REPO/bench/lib/host.sh" || exit 1
+require_test_host || exit 1
+if [ "$HOST_OS" != linux ]; then
+  host_limited "the hosted compiler names a Mac's and Windows' target by its SDK's version, which the port's triple has none of, so neither reads the other's artifacts there"
+  echo "ALL SELFHOST ARTIFACT CHECKS PASSED"
+  exit 0
+fi
+if [ -z "$PY" ]; then
+  echo "  FAILED: a functional Python interpreter is required" >&2
+  exit 1
+fi
+. "$REPO/bench/lib/mutation.sh"
+export IYI_PATH="$REPO/src"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+export IYI_CACHE_DIR="${IYI_CACHE_DIR:-$WORK/cache}"
+ENTRY="$REPO/src/compiler/stage1.iyi"
+HOSTED="$REPO/bin/iyi"
+PORT="$WORK/stage1"
+FIXTURE="$REPO/bench/fixtures/artifact"
+TRIPLE="$HOST_ARCH-unknown-linux-gnu"
+[ "$HOST_ARCH" = arm64 ] && TRIPLE=aarch64-unknown-linux-gnu
+MUTATIONS_RUN=0
+
+fail() {
+  echo "  FAILED: $*"
+  status=1
+}
+
+compare() {
+  "$PY" "$REPO/bench/selfhost_artifact_compare.py" "$@"
+}
+
+# emit COMPILER DIR ENTRY: the artifacts of what ENTRY imports, from a build that generates no code.
+emit() {
+  rm -rf "$2"
+  IYI_COMPILER_THREADS=1 "$1" build --target "$TRIPLE" --no-codegen --emit-iyimod "$2" "$3"
+}
+
+# alike LABEL ARGS...: both compilers run ARGS here and say the same.
+alike() {
+  local label="$1"
+  shift
+  "$HOSTED" "$@" >"$WORK/said.hosted" 2>&1
+  echo "status $?" >>"$WORK/said.hosted"
+  "$PORT" "$@" >"$WORK/said.port" 2>&1
+  echo "status $?" >>"$WORK/said.port"
+  if cmp -s "$WORK/said.hosted" "$WORK/said.port"; then
+    echo "  $label: alike"
+  else
+    fail "$label"
+    diff "$WORK/said.hosted" "$WORK/said.port" | head -20
+  fi
+}
+
+echo "== 1. Building stage one"
+if ! "$HOSTED" build -o "$PORT" "$ENTRY" >"$WORK/build.log" 2>&1; then
+  echo "  FAILED: stage one did not build"
+  cat "$WORK/build.log"
+  exit 1
+fi
+
+echo
+echo "== 2. Every std module's artifact under both compilers"
+std_entry() {
+  find "$REPO/src/std" -name '*.iyi' | LC_ALL=C sort | while read -r file; do
+    local path="${file#"$REPO/src/"}"
+    path="${path%.iyi}"
+    grep -q "^module $path\$" "$file" && echo "import $path"
+  done
+}
+std_entry >"$WORK/all.iyi"
+if emit "$HOSTED" "$WORK/std.hosted" "$WORK/all.iyi" && emit "$PORT" "$WORK/std.port" "$WORK/all.iyi"; then
+  compare --temporaries -v "$WORK/std.hosted" "$WORK/std.port" || fail "a std module's artifact is not the hosted compiler's"
+else
+  fail "std was not described"
+fi
+
+echo
+echo "== 3. A program's modules, written and read by both"
+cp -R "$FIXTURE" "$WORK/whole"
+cd "$WORK/whole" || exit 1
+emit "$HOSTED" "$WORK/hosted" app/main.iyi && emit "$PORT" "$WORK/port" app/main.iyi || fail "the program was not described"
+compare -v "$WORK/hosted" "$WORK/port" || fail "the program's artifacts are not the hosted compiler's"
+cd pack || exit 1
+emit "$HOSTED" "$WORK/pack.hosted" solo.iyi && emit "$PORT" "$WORK/pack.port" solo.iyi || fail "the package was not described"
+compare -v "$WORK/pack.hosted" "$WORK/pack.port" || fail "the package's artifact is not the hosted compiler's"
+cd ..
+"$PORT" build -o "$WORK/from_source" app/main.iyi || fail "the program did not build from source"
+"$WORK/from_source" >"$WORK/expected"
+# Its own program: the lowered body names temporaries, which the two compilers number apart.
+"$PORT" build -o "$WORK/from_source" app/leaves.iyi || fail "the program with cleanups did not build from source"
+"$WORK/from_source" >"$WORK/left"
+emit "$HOSTED" "$WORK/hosted.left" app/leaves.iyi || fail "the program with cleanups was not described"
+
+# From here on the modules have no source.
+mkdir -p "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$WORK/alone/app"
+cd "$WORK/alone" || exit 1
+for written in hosted port; do
+  alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
+  alike "a wrong program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/wrong.iyi
+  alike "a link against the $written compiler's declarations" build --target "$TRIPLE" --use-iyimod "$WORK/$written" -o "$WORK/none" app/main.iyi
+done
+# Hosted refuses its own here: the cleanup of a `defer` it reads back takes a variable's type from it.
+"$PORT" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/hosted.left" app/leaves.iyi || fail "a body with a \`defer\` against the hosted compiler's artifacts"
+
+echo
+echo "== 4. A build from artifacts alone"
+(cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/coded" -o "$WORK/first" app/main.iyi) || fail "a build that writes artifacts"
+builds_alone() {
+  "$PORT" build --use-iyimod "$WORK/coded" -o "$WORK/second" app/main.iyi || return 1
+  "$WORK/second" >"$WORK/answered" || return 1
+  diff "$WORK/expected" "$WORK/answered"
+}
+if builds_alone; then echo "  the program built from its modules' artifacts prints what it prints from source"; else fail "a build from artifacts"; fi
+(cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/leaves" -o "$WORK/first" app/leaves.iyi) || fail "a build that writes cleanups"
+# leaves_alone TOOL: the program whose module defers, from its artifact.
+leaves_alone() {
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/leaves" -o "$WORK/second" app/leaves.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/left" -
+}
+if leaves_alone "$PORT"; then echo "  and a body that travels keeps its cleanups"; else fail "a build from an artifact whose body defers"; fi
+"$HOSTED" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/coded" app/main.iyi || fail "the hosted compiler reads the declarations of a build's artifacts"
+if "$HOSTED" build --target "$TRIPLE" --use-iyimod "$WORK/coded" -o "$WORK/none" app/main.iyi >"$WORK/refused" 2>&1; then
+  fail "the hosted compiler linked an artifact with no machine code"
+elif grep -q "holds declarations only" "$WORK/refused"; then
+  echo "  the hosted compiler refuses to link one by name"
+else
+  fail "the hosted compiler's refusal: $(cat "$WORK/refused")"
+fi
+(cd "$WORK/whole" && "$HOSTED" build --target "$TRIPLE" --emit-iyimod "$WORK/machine" -o "$WORK/first" app/main.iyi) || fail "a hosted build that writes artifacts"
+"$PORT" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/machine" app/main.iyi || fail "the port reads the declarations beside machine code"
+if "$PORT" build --use-iyimod "$WORK/machine" -o "$WORK/none" app/main.iyi >"$WORK/refused" 2>&1; then
+  fail "the port linked machine code"
+elif grep -q "holds the machine code of the compiler that wrote it, which this one does not link" "$WORK/refused"; then
+  echo "  and the port refuses to link the hosted compiler's"
+else
+  fail "the port's refusal: $(cat "$WORK/refused")"
+fi
+
+echo
+echo "== 5. Mutation proofs"
+cd "$REPO" || exit 1
+mutant() {
+  if ! "$HOSTED" build -o "$WORK/mutant" "$ENTRY" >"$WORK/mutant.log" 2>&1; then
+    echo "  INVALID MUTANT: stage one did not build"
+    tail -20 "$WORK/mutant.log"
+    return 2
+  fi
+}
+# writes_alike: the program's artifacts under a stage one built from the source as it stands; 1 when one differs.
+writes_alike() {
+  mutant || return 2
+  (cd "$WORK/whole" && emit "$WORK/mutant" "$WORK/mutated" app/main.iyi) || return 1
+  compare "$WORK/hosted" "$WORK/mutated"
+}
+# reads_alone: the program from the artifacts of a build, with no source of its modules there.
+reads_alone() {
+  mutant || return 2
+  (cd "$WORK/alone" && "$WORK/mutant" build --use-iyimod "$WORK/coded" -o "$WORK/second" app/main.iyi) >"$WORK/read.log" 2>&1 || return 1
+  "$WORK/second" 2>&1 | diff -q "$WORK/expected" - >/dev/null
+}
+# cleans_alone: a body with a `defer`, from its module's artifact.
+cleans_alone() {
+  mutant || return 2
+  leaves_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# refuses_stale: an artifact of a module whose source changed.
+refuses_stale() {
+  mutant || return 2
+  local shapes="$WORK/whole/app/shapes.iyi" refused=0
+  cp "$shapes" "$WORK/shapes"
+  echo "# changed" >>"$shapes"
+  (cd "$WORK/whole" && ! "$WORK/mutant" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/hosted" app/main.iyi) >/dev/null 2>&1 || refused=1
+  cp "$WORK/shapes" "$shapes"
+  return $refused
+}
+SOURCE="$REPO/src/compiler"
+prove() {
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "$@" || status=1
+}
+
+prove "a block's body stays behind" "$SOURCE/artifact/travel.iyi" \
+  '    return true if item.block_arg || DeclarationOrder.block_arity(item)' '    nil' \
+  -- writes_alike
+prove "a type's name is letters of ASCII" "$SOURCE/artifact/iyimod.iyi" \
+  '            if Lexer.ident_part?(chars[ending])' '            if chars[ending].ascii_alphanumeric?' \
+  -- writes_alike
+prove "a named tuple's key is taken for a type" "$SOURCE/artifact/iyimod.iyi" \
+  " && chars[ending]? != ':'" '' \
+  -- writes_alike
+prove "a named tuple's key in quotes is read for types" "$SOURCE/artifact/iyimod.iyi" \
+  "        if chars[at] == '\"'" "        if chars[at] == '\\0'" \
+  -- writes_alike
+prove "a spawn's block is hashed from a byte, not a character" "$SOURCE/artifact/write.iyi" \
+  'ErrorText.first_chars(line, start.expanded_column - 1)' 'line[0, start.expanded_column - 1]' \
+  -- writes_alike
+prove "a body that asks an open set stays behind" "$SOURCE/artifact/travel.iyi" \
+  '      if facts.open_dispatch' '      if false' \
+  -- writes_alike
+prove "a parameter wider than its calls keeps the body" "$SOURCE/artifact/travel.iyi" \
+  '    declared.is_a?(UnionType) || declared.module? ||' '    declared.is_a?(UnionType) ||' \
+  -- writes_alike
+prove "the place of a node after a line break is one off" "$SOURCE/artifact/travelling_text.iyi" \
+  'SourcePosition.new(mark.pos, ' 'SourcePosition.new(mark.pos + 1, ' \
+  -- writes_alike
+prove "a blank line between statements is dropped" "$SOURCE/syntax/ast.iyi" \
+  'write_extra_newlines(prev.end_location, exp.location, sb)' 'nil' \
+  -- writes_alike
+prove "what a function reaches is no part of the interface" "$SOURCE/artifact/iyimod.iyi" \
+  '    if reaches = artifact.reaches
+      iface_buf' '    if (reaches = artifact.reaches) && reaches.size > 100000
+      iface_buf' \
+  -- writes_alike
+prove "a claim proven for this program holds for every importer" "$SOURCE/semantic/reach_proof.iyi" \
+  '        @robust.add(claim.key) if holds_everywhere?(claim)' '        @robust.add(claim.key)' \
+  -- writes_alike
+prove "a comment is lost" "$SOURCE/syntax/lexer.iyi" \
+  '      @token.doc = line_doc' '      @token.doc = nil' \
+  -- writes_alike
+prove "a member that came with an artifact has no value" "$SOURCE/lower/const.iyi" \
+  ' || literal_of_type(low, member.value, enum_type.as(EnumType).base_type)' '' \
+  -- reads_alone
+prove "a module's own bodies are not in a build's artifact" "$SOURCE/artifact/declarations.iyi" \
+  '    if @whole && body.nil?' '    if false && body.nil?' \
+  -- reads_alone
+prove "a \`defer\` that travelled is a written \`ensure\`" "$SOURCE/artifact/declarations.iyi" \
+  '    node.iyi_defer = true' '    nil' \
+  -- cleans_alone
+prove "the cleanup of a \`defer\` that travelled is any closure" "$SOURCE/artifact/declarations.iyi" \
+  '      cleanup.def.iyi_defer = true' '      nil' \
+  -- cleans_alone
+prove "the claim on a class variable stays behind" "$SOURCE/artifact/declarations.iyi" \
+  '    if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)' '    if claim = nil.as(String?)' \
+  -- cleans_alone
+prove "an impl written in a struct is asked where it lives" "$SOURCE/artifact/declarations.iyi" \
+  '    node.from_artifact = true' '    nil' \
+  -- cleans_alone
+prove "a macro that travelled runs the program beside the artifact" "$SOURCE/macros/confinement.iyi" \
+  '    @@sources[file]? || file' '    file' \
+  -- cleans_alone
+prove "a block's type in parentheses is not the type inside them" "$SOURCE/syntax/transformer.iyi" \
+  '    block_arg.transform(self) if block_arg' '    nil' \
+  -- reads_alone
+prove "an artifact is read whatever its module's source says" "$SOURCE/artifact/shelf.iyi" \
+  'unless IyiMod.digest(File.read(source)) == summary.hashes.source' 'unless true' \
+  -- refuses_stale
+
+echo "  $MUTATIONS_RUN mutations tried"
+echo
+if [ "$status" -eq 0 ]; then
+  echo "ALL SELFHOST ARTIFACT CHECKS PASSED"
+else
+  echo "SELFHOST ARTIFACT CHECKS FAILED"
+fi
+exit $status

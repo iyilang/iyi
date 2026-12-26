@@ -1,0 +1,5 @@
+# A name only the program's file imports, in a body of a module that does not reach the type.
+import parts/tools::{Tool}
+import shop/unreached::{Bench}
+
+puts Bench.new.kept

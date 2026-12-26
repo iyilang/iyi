@@ -10,7 +10,93 @@
 #
 # Every section prints a progress line and raises on mismatch.
 
+@[Unsafe("builds strings from bytes and places their final byte against a protected page")]
 import std/text
+
+module StringEqualityExercise
+  def self.check(a : String, b : String, length : Int32)
+    raise "string equality: equal length #{length}" unless a == b && b == a
+    i = 0
+    while i < length
+      old = b.to_unsafe[i]
+      b.to_unsafe[i] = old ^ 1_u8
+      raise "string equality: difference" if a == b || b == a
+      b.to_unsafe[i] = old
+      i = i + 1
+    end
+  end
+
+  def self.run
+    length = 0
+    while length <= 80
+      a = String.new(length) do |p|
+        i = 0
+        while i < length
+          p[i] = (i & 255).to_u8
+          i = i + 1
+        end
+      end
+      b = String.new(length) do |p|
+        i = 0
+        while i < length
+          p[i] = (i & 255).to_u8
+          i = i + 1
+        end
+      end
+      check(a, b, length)
+      raise "string equality: length" if a == String.new(length + 1) { |p| p[0] = 0_u8 }
+      length = length + 1
+    end
+  end
+
+  {% if flag?(:darwin) || flag?(:linux) %}
+    # The largest page of either: 64 KiB, of an aarch64 Linux.
+    PAGE = 65536
+
+    # No access to the page at *address*. Linux is asked by a system call: a function of libc is not on the library's floor.
+    private def self.close_page(address : UInt64) : Nil
+      {% if flag?(:darwin) %}
+        result = LibC.mprotect(Pointer(Void).new(address), PAGE.to_u64, 0)
+      {% else %}
+        result = __iyi_conc_syscall3(IYI_SYS_MPROTECT, address.to_i64, PAGE.to_i64, 0_i64)
+      {% end %}
+      raise "string equality: protect" unless result == 0
+    end
+
+    def self.page_boundary
+      a_map = __iyi_mmap(PAGE.to_u64 * 2_u64)
+      b_map = __iyi_mmap(PAGE.to_u64 * 2_u64)
+      close_page(a_map.address + PAGE.to_u64)
+      close_page(b_map.address + PAGE.to_u64)
+      length = 0
+      while length <= 80
+        a_header = a_map.as(UInt8*) + (PAGE - length - 8)
+        b_header = b_map.as(UInt8*) + (PAGE - length - 8)
+        a_header.as(Int32*)[0] = length
+        a_header.as(Int32*)[1] = 0
+        b_header.as(Int32*)[0] = length
+        b_header.as(Int32*)[1] = 0
+        a = a_header.as(String)
+        b = b_header.as(String)
+        i = 0
+        while i < length
+          a.to_unsafe[i] = (i & 255).to_u8
+          b.to_unsafe[i] = (i & 255).to_u8
+          i = i + 1
+        end
+        check(a, b, length)
+        length = length + 1
+      end
+      __iyi_munmap(a_map.address, PAGE.to_u64 * 2_u64)
+      __iyi_munmap(b_map.address, PAGE.to_u64 * 2_u64)
+    end
+  {% end %}
+end
+
+StringEqualityExercise.run
+{% if flag?(:darwin) || flag?(:linux) %}
+  StringEqualityExercise.page_boundary
+{% end %}
 
 # 1. Char inspection and ASCII predicates
 raise "char: ascii_letter lowercase" unless 'a'.ascii_letter?

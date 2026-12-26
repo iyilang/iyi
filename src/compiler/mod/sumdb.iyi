@@ -1,0 +1,859 @@
+module compiler/mod/sumdb
+
+import std/file
+import std/dir::{Dir}
+import std/text
+import std/base64::{Base64, Base64Error}
+import std/process::{Process}
+import std/digest::{SHA256}
+import std/curve25519::{Ed25519}
+import compiler/mod/modfile::{mod_fail}
+import compiler/mod/proxy::{ModProxy, ProxyFailure}
+import compiler/mod/cache::{ModCache}
+
+# Verifies a new fact against the signed checksum log before iyi.sum can contain it (hosted src/compiler/iyi/mod/sumdb/*).
+# Checkpoint and record framing follow golang.org/x/mod/sumdb/tlog and note (Copyright 2019 The Go Authors, see
+# src/compiler/iyi/mod/sumdb/GO_LICENSE). RFC 6962 proofs and the Go sumdb height-8 tile layout. This security boundary has
+# not had independent review. Tile bytes are untrusted until checked against the signed checkpoint, including hashes not
+# needed for a particular proof.
+#
+# Raw bytes - hashes, keys, signatures, tiles - are Strings, whose bytes are taken as they are. The port has no exceptions:
+# a check that fails answers a SumDBError, whose message is hosted's `sumdb: ...` sentence.
+
+# Why a check of the log refused (hosted SumDB::Error).
+pub class SumDBError
+  getter message : String
+
+  def initialize(@message : String)
+  end
+end
+
+# Where the bytes of a tile come from: the log's server, or a fixture.
+pub abstract class TileSource
+  abstract def tile(path : String) : String | SumDBError
+end
+
+pub class SumDB
+  HASH_SIZE = 32
+
+  # C2SP requires canonical RFC 4648 base64 including padding.
+  def self.decode_base64(value : String) : String | SumDBError
+    decoded = Base64.decode?(value)
+    return SumDBError.new("sumdb: invalid base64") if decoded.is_a?(Base64Error)
+    return SumDBError.new("sumdb: non-canonical base64") unless Base64.encode(decoded.as(String)) == value
+    decoded.as(String)
+  end
+
+  def self.bytes_of(digest : Array(UInt8)) : String
+    String.build(digest.size) do |io|
+      digest.each { |byte| io.write_byte(byte) }
+    end
+  end
+
+  def self.sha256(data : String) : String
+    SumDB.bytes_of(SHA256.digest(data))
+  end
+
+  # Whether *text* is well-formed UTF-8.
+  def self.valid_utf8?(text : String) : Bool
+    size = text.bytesize
+    i = 0
+    while i < size
+      b = text.byte_at(i)
+      if b < 0x80_u8
+        i += 1
+        next
+      end
+      extra = 0
+      low = 0x80_u8
+      high = 0xbf_u8
+      if b >= 0xc2_u8 && b <= 0xdf_u8
+        extra = 1
+      elsif b == 0xe0_u8
+        extra = 2
+        low = 0xa0_u8
+      elsif b >= 0xe1_u8 && b <= 0xec_u8
+        extra = 2
+      elsif b == 0xed_u8
+        extra = 2
+        high = 0x9f_u8
+      elsif b >= 0xee_u8 && b <= 0xef_u8
+        extra = 2
+      elsif b == 0xf0_u8
+        extra = 3
+        low = 0x90_u8
+      elsif b >= 0xf1_u8 && b <= 0xf3_u8
+        extra = 3
+      elsif b == 0xf4_u8
+        extra = 3
+        high = 0x8f_u8
+      else
+        return false
+      end
+      return false if i + extra >= size
+      return false if text.byte_at(i + 1) < low || text.byte_at(i + 1) > high
+      k = 2
+      while k <= extra
+        return false if text.byte_at(i + k) < 0x80_u8 || text.byte_at(i + k) > 0xbf_u8
+        k += 1
+      end
+      i += extra + 1
+    end
+    true
+  end
+
+  # The digits of *text*, as a number: nil unless it is a canonical decimal (no sign, no leading zero but `0` itself).
+  def self.decimal(text : String) : Int64?
+    SumDB.canonical_digits?(text) ? text.to_i64? : nil
+  end
+
+  def self.canonical_digits?(text : String) : Bool
+    return false if text.empty?
+    text.each_char { |c| return false unless c.ascii_number? }
+    text.bytesize == 1 || text.byte_at(0) != 48_u8
+  end
+
+  def self.hex?(text : String) : Bool
+    text.each_char { |c| return false unless c.ascii_number? || (c >= 'a' && c <= 'f') }
+    true
+  end
+
+  def self.big_endian(text : String) : UInt32
+    (text.byte_at(0).to_u32 << 24) | (text.byte_at(1).to_u32 << 16) | (text.byte_at(2).to_u32 << 8) | text.byte_at(3).to_u32
+  end
+end
+
+# A C2SP verifier key. The key ID binds the name, algorithm and key bytes.
+pub class Verifier
+  getter name : String
+  getter id : UInt32
+  getter public_key : String
+
+  def initialize(@name : String, @id : UInt32, @public_key : String)
+  end
+
+  # The encoded key `name+hexid+base64(1 || key)`, or why it is not one.
+  def self.parse(encoded : String) : Verifier | SumDBError
+    parts = encoded.split('+', 3)
+    return SumDBError.new("sumdb: invalid verifier key") unless parts.size == 3
+    name = parts[0]
+    unless Verifier.valid_name?(name) && parts[1].bytesize == 8 && SumDB.hex?(parts[1])
+      return SumDBError.new("sumdb: invalid verifier key name or ID")
+    end
+    id = parts[1].to_i64?(16)
+    return SumDBError.new("sumdb: invalid verifier key name or ID") if id.nil?
+    key = SumDB.decode_base64(parts[2])
+    return key if key.is_a?(SumDBError)
+    text = key.as(String)
+    return SumDBError.new("sumdb: verifier key must be Ed25519") unless text.bytesize == 33 && text.byte_at(0) == 1_u8
+    expected = SumDB.sha256(name + "\n" + text)
+    unless SumDB.big_endian(expected) == id.as(Int64).to_u32
+      return SumDBError.new("sumdb: verifier key ID does not match key")
+    end
+    Verifier.new(name, id.as(Int64).to_u32, text[1, 32])
+  end
+
+  def self.valid_name?(name : String) : Bool
+    return false if name.empty? || !SumDB.valid_utf8?(name)
+    name.each_char do |c|
+      return false if c.ascii_whitespace? || c == '+' || c.ord < 32 || c.ord == 127
+    end
+    true
+  end
+
+  # The eight points of small order, which a trust key is never: a small-order key admits trivial forgeries, and the
+  # signature equation alone would accept one.
+  SMALL_ORDER = [
+    "0100000000000000000000000000000000000000000000000000000000000000",
+    "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000080",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+    "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+    "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
+  ]
+
+  def self.unhex(text : String) : String
+    String.build(text.bytesize // 2) do |io|
+      i = 0
+      while i + 1 < text.bytesize
+        io.write_byte(text[i, 2].to_i(16).to_u8)
+        i += 2
+      end
+    end
+  end
+
+  def self.hex_of(data : String) : String
+    digits = "0123456789abcdef"
+    String.build(data.bytesize * 2) do |io|
+      data.each_byte do |byte|
+        io.write_byte(digits.byte_at((byte >> 4).to_i))
+        io.write_byte(digits.byte_at((byte & 15_u8).to_i))
+      end
+    end
+  end
+
+  def verify(message : String, signature : String) : Bool
+    return false if SMALL_ORDER.includes?(Verifier.hex_of(@public_key))
+    Ed25519.verify(@public_key, message, signature)
+  end
+end
+
+# Return text only after at least one trusted signature has verified. Unknown keys are ignored; an invalid signature from a
+# known key is not.
+pub class Note
+  def self.open(note : String, keys : Array(Verifier)) : String | SumDBError
+    return SumDBError.new("sumdb: signed note contains CR; expected LF line endings") if note.includes?("\r")
+    control = false
+    note.each_byte { |byte| control = true if byte < 32_u8 && byte != 10_u8 }
+    if !SumDB.valid_utf8?(note) || control
+      return SumDBError.new("sumdb: invalid signed note text")
+    end
+    return SumDBError.new("sumdb: signed note missing final newline") unless note.ends_with?("\n")
+    separator = note.rindex("\n\n")
+    return SumDBError.new("sumdb: signed note missing signature separator") if separator.nil?
+    split = separator.as(Int32)
+    text = note[0, split + 1]
+    lines = [] of String
+    note[split + 2, note.bytesize - split - 2].each_line { |line| lines << line }
+    return SumDBError.new("sumdb: signed note has no signatures") if lines.empty?
+    return SumDBError.new("sumdb: too many note signatures") if lines.size > 100
+    identities = [] of String
+    keys.each do |key|
+      identity = "#{key.name}\n#{key.id}"
+      return SumDBError.new("sumdb: ambiguous verifier key #{key.name}") if identities.includes?(identity)
+      identities << identity
+    end
+    seen = [] of String
+    verified = false
+    lines.each do |line|
+      fields = line.split(' ')
+      unless fields.size == 3 && fields[0] == "\u{2014}" && !fields[1].empty? && !fields[1].includes?("+")
+        return SumDBError.new("sumdb: malformed signature line")
+      end
+      fields[1].each_char do |c|
+        return SumDBError.new("sumdb: malformed signature line") if c.ascii_whitespace?
+      end
+      raw = SumDB.decode_base64(fields[2])
+      return raw if raw.is_a?(SumDBError)
+      signature = raw.as(String)
+      return SumDBError.new("sumdb: malformed signature") if signature.bytesize < 5
+      id = SumDB.big_endian(signature)
+      identity = "#{fields[1]}\n#{id}"
+      return SumDBError.new("sumdb: duplicate note signature") if seen.includes?(identity)
+      seen << identity
+      chosen : Verifier? = nil
+      keys.each { |candidate| chosen = candidate if candidate.name == fields[1] && candidate.id == id }
+      next if chosen.nil?
+      key = chosen.as(Verifier)
+      unless signature.bytesize == 68 && key.verify(text, signature[4, 64])
+        return SumDBError.new("sumdb: invalid signature for #{key.name}")
+      end
+      verified = true
+    end
+    return SumDBError.new("sumdb: no trusted signature") unless verified
+    text
+  end
+end
+
+# RFC 6962 and the Go sumdb height-8 tile layout.
+pub class TLog
+  def self.leaf(data : String) : String
+    SumDB.sha256("\u{0}" + data)
+  end
+
+  def self.node(left : String, right : String) : String
+    SumDB.sha256("\u{1}" + left + right)
+  end
+
+  def self.empty : String
+    SumDB.sha256("")
+  end
+
+  # Largest power of two strictly less than n, with no signed overflow.
+  def self.split(n : Int64) : Int64
+    k = 1_i64
+    while k <= (n - 1) // 2_i64
+      k <<= 1
+    end
+    k
+  end
+
+  def self.hashes?(proof : Array(String)) : Bool
+    proof.each { |hash| return false unless hash.bytesize == SumDB::HASH_SIZE }
+    true
+  end
+
+  def self.check_inclusion(size : Int64, index : Int64, record : String, root : String, proof : Array(String)) : Bool
+    return false unless size > 0 && index >= 0 && index < size && root.bytesize == SumDB::HASH_SIZE
+    return false unless TLog.hashes?(proof)
+    walk = InclusionWalk.new(proof)
+    computed = walk.root(0_i64, size, index, TLog.leaf(record))
+    !computed.nil? && walk.used == proof.size && computed == root
+  end
+
+  def self.check_consistency(old_size : Int64, old_root : String, new_size : Int64, new_root : String, proof : Array(String)) : Bool
+    return false unless old_size >= 0 && new_size >= old_size && old_root.bytesize == SumDB::HASH_SIZE && new_root.bytesize == SumDB::HASH_SIZE
+    return false unless TLog.hashes?(proof)
+    if old_size == 0
+      return old_root == TLog.empty && proof.empty? && (new_size != 0 || new_root == TLog.empty)
+    end
+    walk = ConsistencyWalk.new(proof)
+    roots = walk.roots(0_i64, new_size, old_size, old_root)
+    return false if roots.nil?
+    pair = roots.as(Tuple(String, String))
+    walk.used == proof.size && pair[0] == old_root && pair[1] == new_root
+  end
+end
+
+class InclusionWalk
+  getter used : Int32
+
+  def initialize(@proof : Array(String))
+    @used = 0
+  end
+
+  def root(lo : Int64, hi : Int64, index : Int64, hash : String) : String?
+    return hash if hi - lo == 1
+    k = TLog.split(hi - lo)
+    if index < lo + k
+      inner = root(lo, lo + k, index, hash)
+      return nil if inner.nil? || @used >= @proof.size
+      sibling = @proof[@used]
+      @used += 1
+      TLog.node(inner.as(String), sibling)
+    else
+      inner = root(lo + k, hi, index, hash)
+      return nil if inner.nil? || @used >= @proof.size
+      sibling = @proof[@used]
+      @used += 1
+      TLog.node(sibling, inner.as(String))
+    end
+  end
+end
+
+class ConsistencyWalk
+  getter used : Int32
+
+  def initialize(@proof : Array(String))
+    @used = 0
+  end
+
+  def roots(lo : Int64, hi : Int64, previous : Int64, old_root : String) : Tuple(String, String)?
+    if previous == hi
+      return {old_root, old_root} if lo == 0
+      return nil if @used >= @proof.size
+      hash = @proof[@used]
+      @used += 1
+      return {hash, hash}
+    end
+    k = TLog.split(hi - lo)
+    if previous <= lo + k
+      pair = roots(lo, lo + k, previous, old_root)
+      return nil if pair.nil? || @used >= @proof.size
+      right = @proof[@used]
+      @used += 1
+      {pair.as(Tuple(String, String))[0], TLog.node(pair.as(Tuple(String, String))[1], right)}
+    else
+      pair = roots(lo + k, hi, previous, old_root)
+      return nil if pair.nil? || @used >= @proof.size
+      left = @proof[@used]
+      @used += 1
+      {TLog.node(left, pair.as(Tuple(String, String))[0]), TLog.node(left, pair.as(Tuple(String, String))[1])}
+    end
+  end
+end
+
+# One tile of the log: *width* hashes of the row *level*, from tile number *index*.
+class SumDBTile
+  getter level : Int32
+  getter index : Int64
+  getter width : Int32
+
+  def initialize(@level : Int32, @index : Int64, @width : Int32)
+  end
+
+  def key : String
+    "#{@level}/#{@index}/#{@width}"
+  end
+
+  def path : String
+    n = @index
+    pieces = [SumDBTile.three(n % 1000_i64)]
+    while n >= 1000
+      n //= 1000_i64
+      pieces.unshift("x" + SumDBTile.three(n % 1000_i64))
+    end
+    suffix = @width == 256 ? "" : ".p/#{@width}"
+    "tile/8/#{@level}/#{pieces.join("/")}#{suffix}"
+  end
+
+  def self.three(value : Int64) : String
+    text = value.to_s
+    while text.bytesize < 3
+      text = "0" + text
+    end
+    text
+  end
+
+  def start : Int64
+    (@index * 256_i64) << (@level * 8)
+  end
+
+  def leaf_width : Int64
+    1_i64 << (@level * 8)
+  end
+end
+
+# The checkpoint size fixes which partial tile may be requested. A fetcher may return the full tile in place of a
+# requested partial tile. A proof is read from tiles, and every tile that supplied a hash is authenticated against the signed
+# root before the proof is believed.
+pub class Tiles
+  getter failure : SumDBError?
+
+  def initialize(@size : Int64, @root : String, @source : TileSource)
+    @tile_keys = [] of String
+    @tile_values = [] of String
+    @tile_refs = [] of SumDBTile
+    @failure = nil
+  end
+
+  def self.open(size : Int64, root : String, source : TileSource) : Tiles | SumDBError
+    return SumDBError.new("sumdb: invalid checkpoint tree") unless size >= 0 && root.bytesize == SumDB::HASH_SIZE
+    if size == 0 && root != TLog.empty
+      return SumDBError.new("sumdb: invalid empty checkpoint root")
+    end
+    Tiles.new(size, root, source)
+  end
+
+  def verify_record(index : Int64, record : String) : SumDBError?
+    return SumDBError.new("sumdb: record index outside checkpoint") unless index >= 0 && index < @size
+    reset
+    proof = [] of String
+    record_proof(0_i64, @size, index, proof)
+    return @failure if @failure
+    authenticate_tiles
+    return @failure if @failure
+    unless TLog.check_inclusion(@size, index, record, @root, proof)
+      return SumDBError.new("sumdb: record inclusion proof does not match checkpoint")
+    end
+    nil
+  end
+
+  def verify_consistency(old_size : Int64, old_root : String) : SumDBError?
+    unless old_size >= 0 && old_size <= @size && old_root.bytesize == SumDB::HASH_SIZE
+      return SumDBError.new("sumdb: invalid checkpoint consistency input")
+    end
+    reset
+    proof = [] of String
+    tree_proof(0_i64, @size, old_size, proof) if old_size > 0
+    return @failure if @failure
+    authenticate_tiles
+    return @failure if @failure
+    unless TLog.check_consistency(old_size, old_root, @size, @root, proof)
+      return SumDBError.new("sumdb: forked checkpoint, consistency proof does not match")
+    end
+    nil
+  end
+
+  private def reset : Nil
+    @tile_keys = [] of String
+    @tile_values = [] of String
+    @tile_refs = [] of SumDBTile
+    @failure = nil
+  end
+
+  private def fail(error : SumDBError) : String
+    @failure = error if @failure.nil?
+    ""
+  end
+
+  private def record_proof(lo : Int64, hi : Int64, index : Int64, nodes : Array(String)) : Nil
+    return if hi - lo == 1 || !@failure.nil?
+    k = TLog.split(hi - lo)
+    if index < lo + k
+      record_proof(lo, lo + k, index, nodes)
+      nodes << range_hash(lo + k, hi - lo - k)
+    else
+      record_proof(lo + k, hi, index, nodes)
+      nodes << range_hash(lo, k)
+    end
+  end
+
+  private def tree_proof(lo : Int64, hi : Int64, old_size : Int64, nodes : Array(String)) : Nil
+    return unless @failure.nil?
+    if old_size == hi
+      nodes << range_hash(lo, hi - lo) unless lo == 0
+      return
+    end
+    k = TLog.split(hi - lo)
+    if old_size <= lo + k
+      tree_proof(lo, lo + k, old_size, nodes)
+      nodes << range_hash(lo + k, hi - lo - k)
+    else
+      tree_proof(lo + k, hi, old_size, nodes)
+      nodes << range_hash(lo, k)
+    end
+  end
+
+  # Fetch a complete aligned subtree from the coarsest available tile.
+  private def range_hash(start : Int64, count : Int64) : String
+    return "" unless @failure.nil?
+    if (count & (count - 1_i64)) != 0
+      left = TLog.split(count)
+      return TLog.node(range_hash(start, left), range_hash(start + left, count - left))
+    end
+    height = 0
+    v = count
+    while v > 1
+      v >>= 1
+      height += 1
+    end
+    level = height // 8
+    shift = level * 8
+    hash_index = start >> shift
+    tile_index = hash_index // 256_i64
+    # Tile width and offsets are bounded by 256 before narrowing to Int32.
+    available = (@size >> shift) - tile_index * 256_i64
+    width = (available < 256_i64 ? available : 256_i64).to_i
+    tile = SumDBTile.new(level, tile_index, width)
+    data = tile_data(tile)
+    return "" unless @failure.nil?
+    tile_range(data, (hash_index % 256_i64).to_i, 1 << (height % 8))
+  end
+
+  private def tile_data(tile : SumDBTile) : String
+    key = tile.key
+    at = @tile_keys.index(key)
+    return @tile_values[at.as(Int32)] if at
+    unless tile.width >= 1 && tile.width <= 256
+      fail(SumDBError.new("sumdb: invalid tile width"))
+      return ""
+    end
+    fetched = @source.tile(tile.path)
+    if fetched.is_a?(SumDBError)
+      fail(fetched)
+      return ""
+    end
+    data = fetched.as(String)
+    expected = tile.width * SumDB::HASH_SIZE
+    unless data.bytesize == expected || (tile.width < 256 && data.bytesize == 256 * SumDB::HASH_SIZE)
+      fail(SumDBError.new("sumdb: invalid tile length for #{tile.path}"))
+      return ""
+    end
+    kept = data[0, expected]
+    @tile_keys << key
+    @tile_values << kept
+    @tile_refs << tile
+    kept
+  end
+
+  private def tile_range(data : String, first : Int32, count : Int32) : String
+    if count == 1
+      return data[first * SumDB::HASH_SIZE, SumDB::HASH_SIZE]
+    end
+    left = TLog.split(count.to_i64).to_i
+    TLog.node(tile_range(data, first, left), tile_range(data, first + left, count - left))
+  end
+
+  # Authenticate every byte of each tile that supplied a proof. Other tiles may supply sibling hashes while this check
+  # reconstructs the root; those are never exposed or saved as authenticated data.
+  private def authenticate_tiles : Nil
+    used = @tile_refs.dup
+    used.each do |tile|
+      covering = root_covering(0_i64, @size, tile)
+      return unless @failure.nil?
+      unless covering == @root
+        fail(SumDBError.new("sumdb: inconsistent tile #{tile.path} for signed checkpoint"))
+        return
+      end
+    end
+  end
+
+  private def root_covering(start : Int64, count : Int64, target : SumDBTile) : String
+    return "" unless @failure.nil?
+    tstart = target.start
+    tend = tstart + target.width.to_i64 * target.leaf_width
+    finish = start + count
+    return range_hash(start, count) if finish <= tstart || start >= tend
+    if start >= tstart && finish <= tend && count >= target.leaf_width
+      first = ((start - tstart) // target.leaf_width).to_i
+      width = (count // target.leaf_width).to_i
+      return tile_range(tile_data(target), first, width)
+    end
+    left = TLog.split(count)
+    TLog.node(root_covering(start, left, target), root_covering(start + left, count - left, target))
+  end
+end
+
+# A signed checkpoint: the log's origin, its size and its root.
+pub class Checkpoint
+  getter origin : String
+  getter size : Int64
+  getter root : String
+  getter signed_note : String
+
+  def initialize(@origin : String, @size : Int64, @root : String, @signed_note : String)
+  end
+
+  def self.open(note : String, keys : Array(Verifier), origin : String) : Checkpoint | SumDBError
+    trusted = [] of Verifier
+    keys.each { |key| trusted << key if key.name == origin }
+    opened = Note.open(note, trusted)
+    return opened if opened.is_a?(SumDBError)
+    lines = [] of String
+    opened.as(String).each_line { |line| lines << line }
+    blank = false
+    lines.each { |line| blank = true if line.empty? }
+    if lines.size < 3 || blank || lines[0] != origin
+      return SumDBError.new("sumdb: invalid checkpoint origin or text")
+    end
+    size = SumDB.decimal(lines[1])
+    if size.nil?
+      return SumDBError.new("sumdb: checkpoint size out of range") if SumDB.canonical_digits?(lines[1])
+      return SumDBError.new("sumdb: invalid checkpoint size")
+    end
+    root = SumDB.decode_base64(lines[2])
+    return root if root.is_a?(SumDBError)
+    return SumDBError.new("sumdb: invalid checkpoint hash") unless root.as(String).bytesize == SumDB::HASH_SIZE
+    if size.as(Int64) == 0 && root.as(String) != TLog.empty
+      return SumDBError.new("sumdb: invalid empty checkpoint hash")
+    end
+    Checkpoint.new(origin, size.as(Int64), root.as(String), note)
+  end
+end
+
+# A record is exactly the archive and manifest lines from III.7.
+pub class SumDBRecord
+  getter text : String
+  getter path : String
+  getter version : String
+  getter archive_hash : String
+  getter manifest_hash : String
+
+  def initialize(@text : String, @path : String, @version : String, @archive_hash : String, @manifest_hash : String)
+  end
+
+  def self.parse(text : String) : SumDBRecord | SumDBError
+    return SumDBError.new("sumdb: record contains CR; expected LF line endings") if text.includes?("\r")
+    control = false
+    text.each_byte { |byte| control = true if byte < 32_u8 && byte != 10_u8 }
+    unless SumDB.valid_utf8?(text) && text.ends_with?("\n") && !control
+      return SumDBError.new("sumdb: malformed record")
+    end
+    lines = [] of String
+    text.each_line { |line| lines << line }
+    return SumDBError.new("sumdb: record must contain two lines") unless lines.size == 2
+    archive = lines[0].split(' ')
+    manifest = lines[1].split(' ')
+    unless archive.size == 3 && manifest.size == 3 && !archive[0].empty? && !SumDBRecord.spaced?(archive[0]) &&
+           archive[1].starts_with?('v') && archive[1].size > 1 && !SumDBRecord.spaced?(archive[1]) &&
+           manifest[0] == archive[0] && manifest[1] == "#{archive[1]}/iyi.mod" &&
+           SumDBRecord.valid_hash?(archive[2]) && SumDBRecord.valid_hash?(manifest[2])
+      return SumDBError.new("sumdb: malformed record lines")
+    end
+    SumDBRecord.new(text, archive[0], archive[1], archive[2], manifest[2])
+  end
+
+  def self.spaced?(text : String) : Bool
+    text.each_char { |c| return true if c.ascii_whitespace? }
+    false
+  end
+
+  def self.valid_hash?(hash : String) : Bool
+    hash.bytesize == 67 && hash.starts_with?("h2:") && SumDB.hex?(hash[3, 64])
+  end
+
+  def verify(path : String, version : String, actual : String, manifest : Bool = false) : SumDBError?
+    unless @path == path && @version == version
+      return SumDBError.new("sumdb: wrong record for #{path} #{version}, got #{@path} #{@version}")
+    end
+    expected = manifest ? @manifest_hash : @archive_hash
+    unless expected == actual
+      return SumDBError.new("sumdb: wrong record hash for #{path} #{version}: log says #{expected}, computed #{actual}")
+    end
+    nil
+  end
+end
+
+# Durable newest checkpoint, serialized across processes by a separate lock. The cache re-reads and authenticates the stored
+# note under that lock, so a stale process cannot overwrite a newer checkpoint after another process.
+pub class SumDBCache
+  def initialize(@path : String, @keys : Array(Verifier), @origin : String)
+  end
+
+  def latest : Checkpoint | SumDBError | Nil
+    return nil unless File.file?(@path)
+    read = File.read?(@path)
+    return SumDBError.new(read.message) if read.is_a?(Std::File::IOError)
+    Checkpoint.open(read.as(String), @keys, @origin)
+  end
+
+  def observe(note : String, source : TileSource) : Checkpoint | SumDBError
+    incoming = Checkpoint.open(note, @keys, @origin)
+    return incoming if incoming.is_a?(SumDBError)
+    fresh = incoming.as(Checkpoint)
+    directory = File.dirname(@path)
+    Dir.mkdir_p(directory)
+    # "a+", not "a": Windows locks no handle that can neither read nor write the file's data.
+    opened = File.open?("#{@path}.lock", "a+")
+    return SumDBError.new(opened.message) if opened.is_a?(Std::File::IOError)
+    lock = opened.as(Std::File::FileIO)
+    lock.flock_exclusive
+    answer = observe_locked(fresh, note, source, directory)
+    lock.flock_unlock
+    lock.close
+    answer
+  end
+
+  private def observe_locked(incoming : Checkpoint, note : String, source : TileSource, directory : String) : Checkpoint | SumDBError
+    previous = latest
+    return previous if previous.is_a?(SumDBError)
+    if previous.is_a?(Checkpoint)
+      old = previous.as(Checkpoint)
+      if incoming.size < old.size
+        # Lookup responses are immutable and may carry an older checkpoint. Authenticate it against the newest cached tree
+        # without ever replacing that tree with the older one.
+        tiles = Tiles.open(old.size, old.root, source)
+        return tiles if tiles.is_a?(SumDBError)
+        failed = tiles.as(Tiles).verify_consistency(incoming.size, incoming.root)
+        return failed if failed
+        return old
+      else
+        tiles = Tiles.open(incoming.size, incoming.root, source)
+        return tiles if tiles.is_a?(SumDBError)
+        failed = tiles.as(Tiles).verify_consistency(old.size, old.root)
+        return failed if failed
+        return old if incoming.size == old.size
+      end
+    end
+    # A unique same-directory temporary file prevents clobbering an existing path and keeps rename on the same filesystem.
+    staging = File.join(directory, "sumdb-checkpoint-#{Process.pid}-#{SumDBCache.next_stage}.tmp")
+    opened = File.open?(staging, "w", perm: 0o600)
+    return SumDBError.new(opened.message) if opened.is_a?(Std::File::IOError)
+    file = opened.as(Std::File::FileIO)
+    # On the disk before it has the name, and the name after it: a crash leaves the older checkpoint, never an empty one.
+    failed = file.write?(note) || file.fsync?
+    closed = file.close?
+    if refused = failed || closed
+      File.delete(staging)
+      return SumDBError.new(refused.message)
+    end
+    File.rename(staging, @path)
+    if refused = File.fsync_directory?(directory)
+      return SumDBError.new(refused.message)
+    end
+    incoming
+  end
+
+  @@stages = 0
+
+  def self.next_stage : Int32
+    @@stages += 1
+    @@stages
+  end
+end
+
+# The Go sumdb lookup envelope is ID, record text, a blank line, and a signed checkpoint. The tile source provides tile
+# bytes, never HTTP.
+pub class SumDBClient
+  def initialize(@cache : SumDBCache, @keys : Array(Verifier), @origin : String)
+  end
+
+  def verify_lookup(response : String, path : String, version : String, actual : String, manifest : Bool, source : TileSource) : SumDBRecord | SumDBError
+    return SumDBError.new("sumdb: lookup contains CR; expected LF line endings") if response.includes?("\r")
+    first = response.index("\n")
+    return SumDBError.new("sumdb: malformed lookup record ID") if first.nil?
+    split = first.as(Int32)
+    id = SumDB.decimal(response[0, split])
+    if id.nil?
+      return SumDBError.new("sumdb: lookup record ID out of range") if SumDB.canonical_digits?(response[0, split])
+      return SumDBError.new("sumdb: malformed lookup record ID")
+    end
+    remainder = response[split + 1, response.bytesize - split - 1]
+    separator = remainder.index("\n\n")
+    return SumDBError.new("sumdb: malformed lookup record") if separator.nil?
+    cut = separator.as(Int32)
+    parsed = SumDBRecord.parse(remainder[0, cut + 1])
+    return parsed if parsed.is_a?(SumDBError)
+    record = parsed.as(SumDBRecord)
+    note = remainder[cut + 2, remainder.bytesize - cut - 2]
+    opened = Checkpoint.open(note, @keys, @origin)
+    return opened if opened.is_a?(SumDBError)
+    checkpoint = opened.as(Checkpoint)
+    mismatch = record.verify(path, version, actual, manifest)
+    return mismatch if mismatch
+    tiles = Tiles.open(checkpoint.size, checkpoint.root, source)
+    return tiles if tiles.is_a?(SumDBError)
+    failed = tiles.as(Tiles).verify_record(id.as(Int64), record.text)
+    return failed if failed
+    observed = @cache.observe(note, source)
+    return observed if observed.is_a?(SumDBError)
+    record
+  end
+end
+
+# Where a tile is fetched from: the log's server.
+class ServerTiles < TileSource
+  def initialize(@base : String)
+  end
+
+  def tile(path : String) : String | SumDBError
+    got = ModProxy.fetch("#{@base}/#{path}", ModProxy::DEFAULT_LIMIT)
+    return SumDBError.new(got.message) if got.is_a?(ProxyFailure)
+    got.as(String)
+  end
+end
+
+# Verify a new fact against the signed log before iyi.sum can contain it.
+pub class SumDBTransport
+  def self.verify(path : String, version : String, hash : String, manifest : Bool) : Nil
+    return if ModProxy.private?(path, "IYI_NOSUMDB")
+    setting = Program.env("IYI_SUMDB") || "off"
+    return if setting == "off"
+    parts = setting.split
+    unless parts.size == 1 || parts.size == 2
+      mod_fail("IYI_SUMDB takes a verifier key and optional URL, or off")
+    end
+    parsed = Verifier.parse(parts[0])
+    if parsed.is_a?(SumDBError)
+      SumDBTransport.refuse(path, version, parsed.message)
+    end
+    key = parsed.as(Verifier)
+    unless Verifier.valid_name?(key.name) && SumDBTransport.hostname?(key.name)
+      mod_fail("IYI_SUMDB verifier name must be a hostname")
+    end
+    base = parts.size == 2 ? parts[1] : "https://#{key.name}"
+    while base.ends_with?('/')
+      base = base[0, base.bytesize - 1]
+    end
+    cache_path = ModCache.join("sumdb/#{key.name}/latest")
+    keys = [key]
+    cache = SumDBCache.new(cache_path, keys, key.name)
+    client = SumDBClient.new(cache, keys, key.name)
+    escaped = ModProxy.escape(path)
+    got = ModProxy.fetch("#{base}/lookup/#{escaped}@#{ModProxy.escape(version)}", ModProxy::DEFAULT_LIMIT)
+    if got.is_a?(ProxyFailure)
+      SumDBTransport.refuse(path, version, got.message)
+    end
+    checked = client.verify_lookup(got.as(String), path, version, hash, manifest, ServerTiles.new(base))
+    if checked.is_a?(SumDBError)
+      SumDBTransport.refuse(path, version, checked.message)
+    end
+    nil
+  end
+
+  def self.hostname?(name : String) : Bool
+    return false if name.empty? || name.starts_with?('.') || name.ends_with?('.')
+    name.each_char do |c|
+      return false unless c.ascii_letter? || c.ascii_number? || c == '.' || c == '-'
+    end
+    true
+  end
+
+  def self.refuse(path : String, version : String, message : String) : NoReturn
+    mod_fail("SECURITY: checksum database verification failed for #{path} #{version}: #{message}. " \
+             "To exclude a private module, set IYI_NOSUMDB")
+  end
+end

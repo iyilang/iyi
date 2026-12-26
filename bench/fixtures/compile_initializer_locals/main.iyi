@@ -1,0 +1,56 @@
+# The locals of a constant's, a class variable's and an instance variable's initializer and of a fun's body are stored as
+# the union of what each is given, and one that is read where nothing gave it a value is nil.
+@[Unsafe("a fun is written here")]
+
+class Setup
+  @width : Int32 = (value = 1; value = "wide" if Setup.on?; value.is_a?(String) ? value.size : value)
+  @given : Int32 = (first = 5 if Setup.on?; first || 8)
+  @missed : Int32 = (second = 5 unless Setup.on?; second || 8)
+  @last : String = (seen = nil; [1, 2].each { |i| seen = "seen#{i}" }; seen || "none")
+  getter width, given, missed, last
+
+  @@total : Int32 = (sum = nil; [3, 4].each { |i| sum = (sum || 0) + i }; sum || -1)
+  @@label : String = (text = 7; text = "label" if Setup.on?; text.to_s)
+
+  def self.on? : Bool
+    true
+  end
+
+  def self.show : Nil
+    puts @@total, @@label
+  end
+end
+
+class Slot(T)
+  @kept : T? = (made = nil; made = T.new(3) if Setup.on?; made)
+  getter kept
+end
+
+struct Item
+  getter count : Int32
+
+  def initialize(@count : Int32)
+  end
+end
+
+STEPS = (step = 1; while step.is_a?(Int32)
+  step = "step#{step}"
+end; step)
+FOUND = ([4, 5].each { |i| found = i if i == 5 }; late = "late" unless Setup.on?; late || "early")
+
+fun fixture_mixed(x : Int32) : Int32
+  y = x
+  y = "abc" if x > 2
+  z = 5 if x == 1
+  (y.is_a?(String) ? y.size &* 10 : y) &+ (z || 100)
+end
+
+2.times do
+  setup = Setup.new
+  puts setup.width, setup.given, setup.missed, setup.last
+end
+Setup.show
+kept = Slot(Item).new.kept
+puts kept.count if kept
+puts STEPS, FOUND
+puts fixture_mixed(1), fixture_mixed(2), fixture_mixed(7)

@@ -219,7 +219,7 @@ try {
         # delete below then meets its image still open.
         $installed = @(& $existing version 2>$null)[0]
         Say "replacing what is already at ${Prefix}: $installed"
-        foreach ($name in @('iyi.exe', 'iyi-fetch.exe', 'LLVM-C.dll')) {
+        foreach ($name in @('iyi.exe', 'iyi-hosted.exe', 'iyi-native.exe', 'iyi-fetch.exe', 'LLVM-C.dll')) {
             $path = Join-Path $bin $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
             # The `version` above has just ended, and Windows can hold its
@@ -318,13 +318,15 @@ $toolset = $null
 if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
     $toolset = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
 }
+# Beside `iyi-hosted.exe`, `iyi.exe` is the compiler that links a program itself.
+$needs = if (Test-Path -LiteralPath (Join-Path $bin 'iyi-hosted.exe')) { 'iyi-hosted' } else { 'iyi' }
 if ($toolset) {
-    Say "links through the Visual C++ build tools at $(@($toolset)[0])"
+    Say "$needs links through the Visual C++ build tools at $(@($toolset)[0])"
 } else {
-    Say ("note: no Visual C++ build tools found. iyi links a program with cl.exe, so install " +
+    Say ("note: no Visual C++ build tools found. $needs links a program with cl.exe, so install " +
          "the Visual Studio Build Tools with the workload " +
          "'Desktop development with C++' (https://aka.ms/vs/17/release/vs_BuildTools.exe) " +
-         "before building anything.")
+         "before building anything with it.")
 }
 
 Say "try: iyi run `"$(Join-Path $Prefix 'share\iyi\samples\hello.iyi')`""

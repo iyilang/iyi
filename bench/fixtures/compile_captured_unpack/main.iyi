@@ -1,0 +1,55 @@
+# A block kept as a proc takes a tuple apart for its parameters, as a yielded one does: the proc has the tuple for its
+# argument, and its body starts with the parameters' assignments. A splat parameter has the inputs the others leave as
+# one tuple.
+import std/iterator::{Iterator}
+import std/enumerable
+
+def kept(&work : {Int32, String} -> U) : U forall U
+  work.call({3, "x"})
+end
+
+def done(&work : {Int32, String} -> Nil) : Nil
+  work.call({3, "x"})
+end
+
+def packed(&work : Int32, String -> U) : U forall U
+  work.call({4, "p"})
+end
+
+class Handlers
+  @list = [] of Proc({String, Int32}, String)
+
+  def on(&work : {String, Int32} -> String) : Nil
+    @list << work
+  end
+
+  def run(event : {String, Int32}) : Array(String)
+    @list.map { |work| work.call(event) }
+  end
+end
+
+def scope
+  puts kept { |n, s| "#{n}#{s}" }
+  puts kept { |pair| pair[0] }, kept { |n, _| n }, kept { |_, s| s }
+  puts kept { |n, s| next "early" if n == 3; s }
+  puts typeof(kept { |n, s| n > 3 ? n : s })
+  sum = 1
+  done { |n, s| sum += n + s.size }
+  done { |n, s| puts n, s }
+  puts sum
+  3.times { |i| puts kept { |n, s| "#{s}#{n * i}" } }
+end
+
+scope
+handlers = Handlers.new
+handlers.on { |name, count| "#{name}#{count}" }
+handlers.on { |event| event[0] }
+handlers.on { |name, _| name * 2 }
+puts handlers.run({"go", 2})
+
+pairs = [{"b", 2}, {"a", 1}]
+puts Iterator.of(pairs).map { |k, v| "#{k}#{v}" }.to_a
+puts Iterator.of(pairs).select { |k, v| v > 1 }.map { |k, v| {v, k} }.to_a
+puts Iterator.of(["p", "q"]).with_index.map { |w, i| "#{w}#{i}" }.to_a
+puts Iterator.of(["p", "q"]).zip(Iterator.of([1, 2])).map { |w, i| w * i }.to_a
+puts packed { |*all| all.inspect }

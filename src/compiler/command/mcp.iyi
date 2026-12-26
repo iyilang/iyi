@@ -1,0 +1,222 @@
+# `iyi mcp`: the compiler's verbs as Model Context Protocol tools (hosted command/mcp.cr). Each call runs this program with
+# the verb's arguments and hands its output back, so an agent gets what a shell would. One JSON-RPC message a line, both ways.
+
+module compiler/command/mcp
+
+import compiler/command/driver::{CommandDriver}
+import std/json::{Any, JSON}
+import std/process::{Process, ProcessResult, ProcessError}
+
+pub class McpServer
+  PARSE           = -32700
+  INVALID_REQUEST = -32600
+  UNKNOWN_METHOD  = -32601
+  BAD_PARAMS      = -32602
+
+  # What `tools/list` answers. Each tool is a verb, and its schema the arguments the verb takes.
+  TOOLS = <<-JSON
+    [
+      {
+        "name": "check",
+        "description": "Type-check an iyi file without producing anything. Returns [] when clean, else the compiler's errors as data: file, line, column, size, message, the SPEC sections cited, and suggested_edit (exact replacement span) when the compiler knows the fix.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {"file": {"type": "string", "description": "path to the .iyi file"}},
+          "required": ["file"]
+        }
+      },
+      {
+        "name": "fix",
+        "description": "Apply the compiler's own did-you-mean edits to a file, recompiling after each, until clean or an error carries no edit. Returns the edits applied and whether the file ended clean; when the remaining error lives in another file of the program, `cause` names that file and position, and that is the file to call this on next.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {"file": {"type": "string", "description": "path to the .iyi file"}},
+          "required": ["file"]
+        }
+      },
+      {
+        "name": "context",
+        "description": "The grounding pack for an iyi file: every import's exported surface as data (signatures, docs, interface_hash), read from source without compiling the file itself. What an agent should read before editing.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {"file": {"type": "string", "description": "path to the .iyi file"}},
+          "required": ["file"]
+        }
+      },
+      {
+        "name": "test",
+        "description": "Run *_test.iyi programs: exit 0 is a pass, and each named case's verdict comes back as data. Optionally pass affected=[changed files] to run only the tests whose transitive import closure reaches a change - the selection is exact, computed by parsing - and run=TEXT to run only the named cases whose name holds TEXT.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": {"type": "string", "description": "directory or test file (default: .)"},
+            "affected": {"type": "array", "items": {"type": "string"}, "description": "files that changed; only tests that can reach them run"},
+            "cached": {"type": "boolean", "description": "reuse test receipts when code and environment have not changed"},
+            "run": {"type": "string", "description": "text a named case's name holds; the other named cases do not run"}
+          }
+        }
+      },
+      {
+        "name": "doc",
+        "description": "What can be called: a module's exported surface (functions, types, methods, impls, with their doc comments, no bodies) from a .iyi file or a .iyimod artifact, or a type of the prelude by name - `String`, `Array`, `Hash`, `Float64`, `Program` - the same way. Text.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {"target": {"type": "string", "description": "path to a .iyi module or .iyimod artifact, a prelude type's name, or `prelude` for the list of them"}},
+          "required": ["target"]
+        }
+      }
+    ]
+    JSON
+
+  @names : Array(String)
+
+  def initialize(@executable : String)
+    @names = JSON.parse(TOOLS).as_a.map { |tool| tool["name"].as_s }
+  end
+
+  # Serves until the client asks for the end or closes the stream.
+  def run : Int32
+    while line = STDIN.read_line(chomp: true)
+      next if line.strip.empty?
+      break unless serve(line)
+    end
+    0
+  end
+
+  # Answers one message; false for the last.
+  private def serve(line : String) : Bool
+    message = JSON.parse?(line)
+    if message.nil?
+      refuse("null", PARSE, "parse error")
+      return true
+    end
+    fields = message.as_h?
+    if fields.nil?
+      refuse("null", INVALID_REQUEST, "invalid request: #{message.as_a? ? "a batch is not served; send one message per line" : "a message is a JSON object"}")
+      return true
+    end
+    asked = fields["id"]?
+    id = asked ? asked.to_json : nil
+    named = fields["method"]?
+    method = named ? named.as_s? : nil
+    if method.nil?
+      refuse(id, INVALID_REQUEST, "invalid request: no method")
+      return true
+    end
+    params = fields["params"]?
+    given = params ? params.as_h? : nil
+    arguments = given ? given["arguments"]? : nil
+    if (params && given.nil?) || (method == "tools/call" && arguments && arguments.as_h?.nil?)
+      refuse(id, BAD_PARAMS, "invalid params: #{given ? "arguments" : "params"} is an object when it is given")
+      return true
+    end
+
+    case method
+    when "initialize"
+      version = given ? given["protocolVersion"]? : nil
+      spoken = (version ? version.as_s? : nil) || "2025-06-18"
+      answer(id, "{\"protocolVersion\":#{JSON.to_json(spoken)},\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"iyi\",\"version\":\"#{CommandDriver::IYI_VERSION}\"}}")
+    when "notifications/initialized", "notifications/cancelled"
+    when "ping"
+      answer(id, "{}")
+    when "tools/list"
+      answer(id, "{\"tools\":#{JSON.parse(TOOLS).to_json}}")
+    when "tools/call"
+      tool = given ? given["name"]? : nil
+      name = (tool ? tool.as_s? : nil) || ""
+      if name.empty?
+        told(id, "tools/call needs a name: #{@names.join(", ")}", true)
+      else
+        call(id, name, (arguments ? arguments.as_h? : nil) || Hash(String, Any).new)
+      end
+    when "exit", "shutdown"
+      return false
+    else
+      refuse(id, UNKNOWN_METHOD, "method not found")
+    end
+    true
+  end
+
+  private def call(id : String?, name : String, arguments : Hash(String, Any)) : Nil
+    command = [] of String
+    case name
+    when "check", "fix", "context"
+      file = text(arguments, "file")
+      return told(id, "#{name} needs a file", true) if file.nil?
+      command = {"check" => ["check", "-f", "json"], "fix" => ["fix", "--json"], "context" => ["mod", "context", "--json"]}[name]
+      command << file
+    when "test"
+      command = ["test", "--json"]
+      cached = arguments["cached"]?
+      command << "--cached" if cached && cached.as_bool?
+      affected = arguments["affected"]?
+      if changed = affected ? affected.as_a? : nil
+        changed.each do |one|
+          if path = one.as_s?
+            command << "--affected" << path
+          end
+        end
+      end
+      if only = text(arguments, "run")
+        command << "--run" << only
+      end
+      if path = text(arguments, "path")
+        command << path
+      end
+    when "doc"
+      target = text(arguments, "target")
+      return told(id, "doc needs a target: a .iyi module, a .iyimod artifact, or a prelude type's name", true) if target.nil?
+      command = ["doc", target]
+    else
+      return told(id, "unknown tool: #{name}. This server has #{@names.join(", ")}", true)
+    end
+
+    ran = Process.run(@executable, command)
+    return told(id, "iyi could not be started: #{ran.message}", true) if ran.is_a?(ProcessError)
+    return unless ran.is_a?(ProcessResult)
+    # `check` tells its errors on the standard error and nothing when there are none; every other verb answers on the
+    # standard output.
+    said = ran.stdout
+    said = ran.stderr if said.strip.empty?
+    said = "[]" if said.strip.empty? && name == "check"
+    said = "(exit #{ran.exit_code}, no output)" if said.strip.empty?
+    told(id, said, !answered?(name, said, ran.success?))
+  end
+
+  # Whether *said* is an answer and not a refusal. The status does not say: `check` and `test` end with 1 for what they
+  # found. A verb that answers in JSON refuses in a sentence, and `check` in a frame with no line.
+  private def answered?(name : String, said : String, success : Bool) : Bool
+    return success if name == "doc"
+    parsed = JSON.parse?(said)
+    return false if parsed.nil?
+    frames = name == "check" ? parsed.as_a? : nil
+    return true if frames.nil? || frames.empty?
+    frames.any? do |frame|
+      fields = frame.as_h?
+      line = fields ? fields["line"]? : nil
+      !line.nil? && !line.as_i?.nil?
+    end
+  end
+
+  private def text(arguments : Hash(String, Any), name : String) : String?
+    value = arguments[name]?
+    value ? value.as_s? : nil
+  end
+
+  private def told(id : String?, text : String, error : Bool) : Nil
+    answer(id, "{\"content\":[{\"type\":\"text\",\"text\":#{JSON.to_json(text)}}],\"isError\":#{error}}")
+  end
+
+  # A notification, which has no *id*, is answered nothing.
+  private def answer(id : String?, result : String) : Nil
+    return if id.nil?
+    STDOUT.puts "{\"jsonrpc\":\"2.0\",\"id\":#{id},\"result\":#{result}}"
+    STDOUT.flush
+  end
+
+  private def refuse(id : String?, code : Int32, message : String) : Nil
+    return if id.nil?
+    STDOUT.puts "{\"jsonrpc\": \"2.0\", \"id\": #{id}, \"error\": {\"code\": #{code}, \"message\": \"#{message}\"}}"
+    STDOUT.flush
+  end
+end

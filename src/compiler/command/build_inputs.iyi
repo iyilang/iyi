@@ -1,0 +1,538 @@
+@[Unsafe("unlinks a NUL-terminated record path and ignores an already absent file")]
+module compiler/command/build_inputs
+
+import std/digest::{SHA256, XXH64}
+import std/dir::{Dir}
+import std/env::{ENV}
+import std/file::{File}
+import std/process::{Process}
+import std/text
+import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
+
+# Inputs observed during a build. A record is useful only when every observation
+# still has the same value after compilation and again at the next invocation.
+pub class BuildInputs
+  RECORD = "up-to-date-"
+  # The switches that change what a build prints and not what it builds (hosted UpToDate::DISPLAY_ONLY).
+  DISPLAY_ONLY = ["-s", "--stats", "-p", "--progress", "-t", "--time", "--verbose", "--no-color", "--error-trace", "--force"]
+  # The options that take no value. One that is missing here costs a build that was not needed, no more.
+  VALUELESS = ["--release", "-d", "--debug", "--no-debug", "--static", "--single-module", "--error-on-warnings"]
+
+  @@current : BuildInputs? = nil
+  @compiler : String?
+  @output : String
+  @output_digest : String?
+  @files : Hash(String, String)
+  @directories : Hash(String, String)
+  @written : Set(String) = Set(String).new
+  @cacheable : Bool
+  @arguments : String
+  @record : String
+  # How many files and directories the last check compared.
+  getter checked : Int32 = 0
+
+  def initialize(output : String, cache_root : String)
+    @files = Hash(String, String).new
+    @directories = Hash(String, String).new
+    @output = BuildInputs.path(output)
+    @output_digest = nil
+    @compiler = BuildInputs.compiler_stamp
+    @cacheable = !@compiler.nil?
+    @arguments = BuildInputs.settled(Program.args).map { |arg| BuildInputs.hex(arg) }.join(" ")
+    @record = File.join(cache_root, "#{RECORD}#{SHA256.hexdigest(File.expand_path(output))}")
+  end
+
+  # Whether *name* is a record's, and not its lock's or a staged copy's.
+  def self.record_name?(name : String) : Bool
+    name.starts_with?(RECORD) && name.bytesize == RECORD.bytesize + 64 && !name.includes?(".")
+  end
+
+  # The executable the record at *path* describes, when it was built from this directory, is stored under it and reads as
+  # the build left it; nil otherwise (hosted UpToDate.cleanable_output).
+  def self.cleanable_output(path : String) : String?
+    text = File.read?(path)
+    return nil unless text.is_a?(String)
+    lines = text.lines
+    return nil if lines.size < HEAD + 2 || lines[lines.size - 1] != "end" || lines[1] != "w #{hex(Dir.current)}" # cleaned-from-here
+    parts = lines[lines.size - 2].split(' ')
+    return nil unless parts.size == 3 && parts[0] == "o"
+    output = unhex(parts[1])
+    return nil if output.nil? || !File.file?(output) || File.symlink?(output)
+    return nil unless File.real_path(output).starts_with?(File.join(File.real_path(Dir.current), "")) # cleaned-under-here
+    file_stamp(output) == unhex(parts[2]) ? output : nil                                              # cleaned-unchanged
+  end
+
+  # Read only bounded, little-endian executable metadata. A malformed,
+  # unsupported or absent build ID falls back to hashing the executable.
+  def self.little(data : String, at : Int32, count : Int32) : Int64?
+    return nil if at < 0 || count < 1 || count > 8 || at > data.bytesize - count
+    return nil if count == 8 && data.byte_at(at + 7) >= 128_u8
+    value = 0_i64
+    i = 0
+    while i < count
+      value = value | (data.byte_at(at + i).to_i64 << (i * 8))
+      i += 1
+    end
+    value
+  end
+
+  def self.macho_id(io : Std::File::FileIO, header : String, size : Int64) : String?
+    return nil unless header.bytesize >= 32
+    count = little(header, 16, 4)
+    bytes = little(header, 20, 4)
+    return nil unless count && bytes
+    return nil if count > 4096 || bytes > 1048576 || bytes > size - 32
+    io.seek(32_i64)
+    commands = io.read_bytes(bytes.to_i32)
+    return nil if io.read_failed? || commands.bytesize != bytes
+    at = 0
+    found : String? = nil
+    i = 0_i64
+    while i < count
+      cmd = little(commands, at, 4)
+      length = little(commands, at + 4, 4)
+      return nil unless cmd && length && length >= 8 && length <= commands.bytesize - at
+      if cmd == 0x1b
+        return nil unless length == 24 && found.nil?
+        id = commands[at + 8, 16]
+        return nil if id == "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000"
+        found = "macho:" + hex(id)
+      end
+      at += length.to_i32
+      i += 1
+    end
+    return nil unless at == commands.bytesize
+    found
+  end
+
+  def self.elf_id(io : Std::File::FileIO, header : String, size : Int64) : String?
+    return nil unless header.bytesize >= 64 && header.byte_at(4) == 2_u8 && header.byte_at(5) == 1_u8
+    offset = little(header, 32, 8)
+    entry_size = little(header, 54, 2)
+    count = little(header, 56, 2)
+    return nil unless offset && entry_size && count
+    return nil if entry_size < 56 || entry_size > 1024 || count > 1024
+    length = entry_size * count
+    return nil if offset > size || length > size - offset
+    io.seek(offset)
+    table = io.read_bytes(length.to_i32)
+    return nil if io.read_failed? || table.bytesize != length
+    found : String? = nil
+    i = 0_i64
+    while i < count
+      at = (i * entry_size).to_i32
+      kind = little(table, at, 4)
+      if kind == 4
+        note_offset = little(table, at + 8, 8)
+        note_size = little(table, at + 32, 8)
+        return nil unless note_offset && note_size
+        return nil if note_size > 1048576 || note_offset > size || note_size > size - note_offset
+        io.seek(note_offset)
+        notes = io.read_bytes(note_size.to_i32)
+        return nil if io.read_failed? || notes.bytesize != note_size
+        pos = 0
+        while pos < notes.bytesize
+          names = little(notes, pos, 4)
+          desc = little(notes, pos + 4, 4)
+          note_type = little(notes, pos + 8, 4)
+          return nil unless names && desc && note_type
+          return nil if names > 1048576 || desc > 1048576
+          name_pad = ((names + 3) // 4) * 4
+          desc_pad = ((desc + 3) // 4) * 4
+          return nil if name_pad + desc_pad > notes.bytesize - pos - 12
+          if note_type == 3 && names == 4 && notes[pos + 12, 4] == "GNU\u0000"
+            return nil unless found.nil? && desc > 0 && desc <= 64
+            found = "elf:" + hex(notes[pos + 12 + name_pad.to_i32, desc.to_i32])
+          end
+          pos += 12 + name_pad.to_i32 + desc_pad.to_i32
+        end
+      end
+      i += 1
+    end
+    found
+  end
+
+  def self.compiler_stamp : String?
+    executable = Process.executable
+    return nil unless executable
+    before = File.info?(executable)
+    return nil unless before && before.file?
+    opened = File.open?(executable)
+    return nil if opened.is_a?(Std::File::IOError)
+    io = opened.as(Std::File::FileIO)
+    header = io.read_bytes(64)
+    id : String? = nil
+    if !io.read_failed? && header.bytesize >= 4
+      if header.byte_at(0) == 0xcf_u8 && header.byte_at(1) == 0xfa_u8 && header.byte_at(2) == 0xed_u8 && header.byte_at(3) == 0xfe_u8
+        id = macho_id(io, header, before.size)
+      elsif header[0, 4] == "\u007fELF"
+        id = elf_id(io, header, before.size)
+      end
+    end
+    io.close
+    if id
+      after = File.info?(executable)
+      return nil unless after && before.same_file?(after) && before.size == after.size && before.modification_time == after.modification_time
+      return id + ":" + field(File.real_path(executable)) + field(before.size.to_s) + field(before.modification_time.to_s) + field(before.dev.to_s) + field(before.ino.to_s)
+    end
+    stamp = file_stamp(executable)
+    return nil unless stamp && stamp.starts_with?("file:")
+    stamp
+  end
+
+  def self.current : BuildInputs?
+    @@current
+  end
+
+  def self.current=(inputs : BuildInputs?) : Nil
+    @@current = inputs
+  end
+
+  # Whether a macro ran a program, which says itself what it read: enough for a build's own record, not for a test's.
+  getter trusting : Bool = false
+
+  def self.ran_program : Nil
+    if inputs = @@current
+      inputs.trust
+    end
+  end
+
+  def trust : Nil
+    @trusting = true
+  end
+
+  def self.cannot : Nil
+    if inputs = @@current
+      inputs.disable
+    end
+  end
+
+  def disable : Nil
+    @cacheable = false
+  end
+
+  # The paths a compile reads or looks for, while a caller asks for them with an empty set (`iyi lsp`, whose buffers are no
+  # program to record).
+  @@met : Set(String)? = nil
+
+  def self.met : Set(String)?
+    @@met
+  end
+
+  def self.met=(paths : Set(String)?) : Nil
+    @@met = paths
+  end
+
+  def self.observe(path : String) : Nil
+    if met = @@met
+      met.add(path)
+    end
+    if inputs = @@current
+      inputs.observe(path)
+    end
+  end
+
+  def self.listed(path : String) : Nil
+    if inputs = @@current
+      inputs.listed(path)
+    end
+  end
+
+  # Length prefixes keep argument and environment boundaries unambiguous.
+  def self.field(value : String) : String
+    "#{value.bytesize}:#{value}"
+  end
+
+  def self.environment : String
+    text = String::Builder.new
+    ENV.keys.sorted.each { |name| text << field(name) << field(ENV[name]) }
+    SHA256.hexdigest(text.to_s)
+  end
+
+  # The lines a record begins with: the compiler, the working directory, the command line and the environment.
+  HEAD = 4
+
+  private def head : Array(String)
+    [SHA256.hexdigest(@compiler || ""), "w #{BuildInputs.hex(Dir.current)}", "a #{@arguments}", "e #{BuildInputs.environment}"]
+  end
+
+  # The arguments a program is made of: without the ones that say how the build is told, or that it is made at all. After an
+  # option that may take a value, such a word is that value (`-D --force`), and stays.
+  def self.settled(arguments : Array(String)) : Array(String)
+    kept = [] of String
+    before = ""
+    arguments.each do |argument|
+      value = before.starts_with?("-") && !DISPLAY_ONLY.includes?(before) && !VALUELESS.includes?(before)
+      kept << argument if value || !DISPLAY_ONLY.includes?(argument)
+      before = value ? "" : argument
+    end
+    kept
+  end
+
+  # *argument* as a shell reads it back.
+  private def self.quoted(argument : String) : String
+    plain = !argument.empty? && argument.chars.all? { |char| char.ascii_alphanumeric? || "-_./=+,:@%".includes?(char.to_s) }
+    plain ? argument : "'#{argument.gsub("'", "'\\''")}'"
+  end
+
+  def self.command_line(line : String) : String
+    line[2, line.bytesize - 2].split(' ').map { |arg| quoted(unhex(arg) || "") }.join(" ")
+  end
+
+  def self.path(path : String) : String
+    if path.starts_with?("/")
+      path
+    else
+      File.join(Dir.current, path)
+    end
+  end
+
+  # A name is stored in hex so a newline or space in a path cannot change the
+  # record's structure.
+  def self.hex(text : String) : String
+    digits = "0123456789abcdef"
+    out = ""
+    text.each_byte do |byte|
+      out = out + digits[byte.to_i32 // 16, 1] + digits[byte.to_i32 % 16, 1]
+    end
+    out
+  end
+
+  def self.unhex(text : String) : String?
+    return nil unless text.bytesize % 2 == 0
+    bytes = [] of UInt8
+    i = 0
+    while i < text.bytesize
+      hi = "0123456789abcdef".index(text.byte_at(i).unsafe_chr)
+      lo = "0123456789abcdef".index(text.byte_at(i + 1).unsafe_chr)
+      return nil if hi.nil? || lo.nil?
+      bytes << (hi.as(Int32) * 16 + lo.as(Int32)).to_u8
+      i = i + 2
+    end
+    String.new(bytes)
+  end
+
+  def self.file_stamp(path : String) : String?
+    info = File.info?(path)
+    unless info
+      return nil if File.symlink?(path)
+      return "absent"
+    end
+    if info.file?
+      content = File.read?(path)
+      return nil unless content.is_a?(String)
+      return "file:#{File.real_path(path)}:#{info.permissions.to_i}:#{XXH64.hexdigest(content.as(String))}"
+    end
+    return "dir:#{File.real_path(path)}" if info.directory?
+    nil
+  end
+
+  def self.directory_stamp(path : String) : String?
+    info = File.info?(path)
+    return "absent" unless info
+    return nil unless info.directory?
+    text = field(File.real_path(path))
+    Dir.children(path).sorted.each { |name| text = text + field(name) }
+    SHA256.hexdigest(text)
+  end
+
+  # A file the build wrote beside its program: the record of a build holds it, that of a test, whose program is gone, does not.
+  def self.wrote(path : String) : Nil
+    if inputs = @@current
+      inputs.wrote(path)
+    end
+  end
+
+  def wrote(path : String) : Nil
+    observe(path)
+    @written.add(BuildInputs.path(path))
+  end
+
+  # Every file under *dir* and what each directory holds, for a tree the build checks as a whole.
+  def self.observe_tree(dir : String) : Nil
+    return unless @@current
+    listed(dir)
+    Dir.children(dir).each do |name|
+      path = File.join(dir, name)
+      File.directory?(path) ? observe_tree(path) : observe(path)
+    end
+    nil
+  end
+
+  def observe(name : String) : Nil
+    path = BuildInputs.path(name)
+    stamp = BuildInputs.file_stamp(path)
+    if stamp
+      if prior = @files[path]?
+        @cacheable = false unless prior == stamp
+      else
+        @files[path] = stamp
+      end
+    else
+      @cacheable = false
+    end
+  end
+
+  def self.observed_bytes(name : String, content : String) : Nil
+    if inputs = @@current
+      inputs.observe_bytes(name, content)
+    end
+  end
+
+  def observe_bytes(name : String, content : String) : Nil
+    path = BuildInputs.path(name)
+    observe(path)
+    stamp = @files[path]?
+    unless stamp && stamp.starts_with?("file:") && stamp.ends_with?(":" + XXH64.hexdigest(content))
+      @cacheable = false
+    end
+  end
+
+  def self.emitted(content : String) : Nil
+    if inputs = @@current
+      inputs.output_digest = XXH64.hexdigest(content)
+    end
+  end
+
+  def output_digest=(digest : String) : Nil
+    @output_digest = digest
+  end
+
+  def listed(name : String) : Nil
+    path = BuildInputs.path(name)
+    stamp = BuildInputs.directory_stamp(path)
+    if stamp
+      if prior = @directories[path]?
+        @cacheable = false unless prior == stamp
+      else
+        @directories[path] = stamp
+      end
+    else
+      @cacheable = false
+    end
+  end
+
+  def lock_path : String
+    @record + ".lock"
+  end
+
+  # A competing build can already have removed the record.
+  def forget : Bool
+    removed = __iyi_unlink((@record + "\u0000").to_unsafe)
+    removed >= 0 || !File.exists?(@record)
+  end
+
+  # Nil when the output is what this build would write; otherwise the first thing that says it may not be.
+  def stale_reason : String?
+    return "the compiler's own file cannot be read" unless @cacheable
+    text = File.read?(@record)
+    return "this output has no record of what it was built from" unless text.is_a?(String)
+    lines = text.as(String).lines
+    unread = "the record of what it was built from could not be read"
+    return unread if lines.size < HEAD + 2 || lines[lines.size - 1] != "end"
+    now = head
+    return "the compiler is not the one that built it" unless lines[0] == now[0]
+    return "the working directory is not the one it was built in" unless lines[1] == now[1]
+    return "the command line is `#{BuildInputs.command_line(now[2])}`, and was `#{BuildInputs.command_line(lines[2])}`" unless lines[2] == now[2]
+    return "the environment is not the one it was built in" unless lines[3] == now[3]
+    output_seen = false
+    lines[HEAD, lines.size - HEAD - 1].each do |line|
+      parts = line.split(' ')
+      return unread unless parts.size == 3
+      kind = parts[0]
+      path = BuildInputs.unhex(parts[1])
+      expected = BuildInputs.unhex(parts[2])
+      return unread unless path && expected && (kind == "f" || kind == "d" || kind == "o")
+      if kind == "o"
+        return unread if output_seen || path != @output || !expected.starts_with?("file:")
+        output_seen = true
+      end
+      @checked += 1
+      actual = kind == "d" ? BuildInputs.directory_stamp(path) : BuildInputs.file_stamp(path)
+      return BuildInputs.changed(path, expected, actual, kind == "d") unless actual == expected
+    end
+    output_seen ? nil : unread
+  end
+
+  # What happened to *path*, whose stamp was *was* and is *now*.
+  def self.changed(path : String, was : String, now : String?, directory : Bool) : String
+    name = relative_to(path, hosted_current_dir, {{ flag?(:win32) }})
+    return "#{name} is gone" if now == "absent"
+    return "the entries of #{name} changed" if directory
+    was == "absent" ? "#{name} is new" : "#{name} changed"
+  end
+
+  # What the build read, a line each, or nil when something of it cannot be vouched for or has changed since. *written*:
+  # with what it wrote beside its program.
+  def observed(written : Bool) : String?
+    return nil unless @cacheable && BuildInputs.compiler_stamp == @compiler
+    text = String::Builder.new
+    @files.each do |path, stamp|
+      next if !written && @written.includes?(path)
+      return nil unless BuildInputs.file_stamp(path) == stamp
+      text << "f #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n"
+    end
+    @directories.each do |path, stamp|
+      return nil unless BuildInputs.directory_stamp(path) == stamp
+      text << "d #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n"
+    end
+    text.to_s
+  end
+
+  # The outputs a cache keeps a record of: the last built. A record is 10 KB and has a lock beside it, and nothing else
+  # removes one whose output is never built again (`-o` of a name that is new each time).
+  KEPT = 256
+
+  # Removes the files of every output but the KEPT built last from the cache at *root*. An output that has lost its
+  # record is compiled at its next build; a lock another build holds or waits for goes only when 256 outputs were built
+  # since that build began.
+  def self.rotate(root : String) : Nil
+    newest = Hash(String, Int64).new
+    files = Dir.children(root).select { |name| name.starts_with?(RECORD) && name.bytesize >= RECORD.bytesize + 64 }
+    return if files.size <= KEPT
+    files.each do |name|
+      info = File.info?(File.join(root, name))
+      time = info ? info.modification_time : 0_i64
+      record = name[0, RECORD.bytesize + 64]
+      known = newest[record]?
+      newest[record] = time if known.nil? || time > known
+    end
+    return if newest.size <= KEPT
+    old = Set(String).new
+    newest.to_a.sorted_by { |entry| entry[1] }.first(newest.size - KEPT).each { |entry| old.add(entry[0]) }
+    files.each do |name|
+      next unless old.includes?(name[0, RECORD.bytesize + 64])
+      __iyi_unlink((File.join(root, name) + "\u0000").to_unsafe)
+    end
+  end
+
+  # Keeps the record of a build that has finished; answers why the next build compiles when there is none.
+  def record(output : String) : String?
+    inputs = observed(true)
+    return "this one read or ran what no record can hold" if inputs.nil?
+    digest = @output_digest
+    return "this one wrote no #{output}" unless digest && BuildInputs.path(output) == @output
+    output_stamp = BuildInputs.file_stamp(@output)
+    return "#{output} changed after it was written" unless output_stamp && output_stamp.starts_with?("file:") && output_stamp.ends_with?(":" + digest)
+    text = "#{head.join("\n")}\n#{inputs}o #{BuildInputs.hex(@output)} #{BuildInputs.hex(output_stamp)}\nend\n"
+    # Stage beside the record so publication stays atomic across filesystems.
+    attempt = 0
+    while attempt < 100
+      temp = "#{@record}.tmp-#{Process.pid}-#{attempt}"
+      opened = File.open_new?(temp)
+      if opened.is_a?(Std::File::FileIO)
+        io = opened.as(Std::File::FileIO)
+        written = io.write?(text)
+        closed = io.close?
+        File.rename_new?(temp, @record) if written.nil? && closed.nil?
+        __iyi_unlink((temp + "\u0000").to_unsafe)
+        BuildInputs.rotate(File.dirname(@record))
+        return nil
+      end
+      failed = opened.as(Std::File::IOError)
+      return "its record could not be written (#{failed.message})" unless failed.exists?
+      attempt += 1
+    end
+    "its record could not be written"
+  end
+end

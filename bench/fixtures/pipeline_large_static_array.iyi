@@ -1,0 +1,26 @@
+# Large static arrays: in a variable that is nil in one branch, in a struct, handed on, and as the value the program ends with,
+# which nothing reads. None of them is written out element by element: the gate holds the executable under a megabyte.
+@[Unsafe("reads static arrays it wrote")]
+
+import std/static_array
+
+struct Table
+  getter data : StaticArray(UInt8, 300000)
+
+  def initialize(value : UInt8)
+    @data = StaticArray(UInt8, 300000).new(value)
+  end
+end
+
+def picked(first : Bool) : Int32
+  held = first ? StaticArray(UInt8, 300000).new(7_u8) : nil
+  if held
+    held[299999].to_i + held[0].to_i
+  else
+    -1
+  end
+end
+
+puts picked(true), picked(false), picked(true)
+puts Table.new(3_u8).data[12345]
+wide = uninitialized StaticArray(UInt8, 100000)

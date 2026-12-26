@@ -603,10 +603,29 @@ says so, on standard
 error, with the count, the pool's head, the generation, the permits and
 the helpers done: a count that goes below zero is fatal at the -1 that
 took it there, a round that begins with a worker counted in or a mark
-with work in its pool is fatal at its stop, and a mark in flight past
-ten seconds is reported once per doubling of its age by an assist (every
-64th), a drain with nothing to do, or a `collect` waiting for it - the
-longest mark measured beside the server's shape was 42 ms.
+with work in its pool is fatal at its stop, and a mark in flight is
+looked at every ten seconds by an assist (every 64th), a drain with
+nothing to do, or a `collect` waiting for it, and reported when nothing
+was marked and no helper finished between two looks, then once per
+doubling of its age. The longest mark measured beside the server's shape
+was 42 ms, but age alone does not tell a stuck mark from a long one: the
+compiler building itself past its memory cap, its heap read back from
+swap a page at a time, marked for 10 to 22 s and ended, and was reported
+as a bug while the report went by age.
+
+A helper could also take a finish that was not its own. The first to
+take a permit finishes a mark beside the program, and it read the flag
+that says so after it had counted itself done. The rounds that ask no
+finish - a stopped mark, a second stop's remainder - wait for that count
+alone, so a helper off its core just past it could read the flag of the
+next mark. Come back between that mark's flag and its permits, it closed
+a round nobody had joined, and stopped the program while the mark's
+helpers drained: fatal at the stop, or, where the helper joined after the
+stop's look, a sweep beside a drain. It reads the flag before it counts
+itself done, while the round still waits for it. Walking every
+interleaving of the hand-shake as a small model found it; 100 runs with
+random pauses at every hand-over did not.
+
 `bench/concurrent_mark.sh` runs `bench/mark_stall.iyi` at twelve
 workers with every helper and with one; its watchdog holds the tasks
 once the collections have stood still for 256 MiB of allocation and
@@ -707,6 +726,19 @@ pages back to the kernel with `madvise(MADV_DONTNEED)` (darwin: a fresh
 so, and the carve takes a run up again as its bump region before it
 touches the frontier - which it now carves a slab at a time, 64 KB, so
 that the heap fills from its low addresses and the frontier stays cold.
+On Windows, where a committed page is charged whether it is touched or
+not, a slab is committed as the frontier reaches it, and the arena's
+tables with it: the entries and colour bytes of the slab's chunks, not
+of every chunk the mapping could hold (4 MiB of a 16 MiB arena of
+16-byte chunks). The mark reads the entry of any word that lands in an
+arena, so a word of the header, `OFF_TABLE_END`, says how far the tables
+go, and `shade_word` and the barrier refuse a word past it before they
+read; it is stored after the pages are committed and never lowered, on
+the line of the grid's origin, which both have read by then. Sixteen
+threads with 36 MB live held 510 MB of arena commit with the tables
+whole, 364 MB of it tables, and hold 158 MB (iyilang/iyi#390). A
+partition's arena (`-Dheap_partitions`) still commits its tables whole,
+and its bound is its whole grid.
 A chunk is on a released page when its head is; such a chunk is on no
 list, reads as zero, and the mark, the sweep and the root walk refuse it
 by the bit. Three things the build found. Every free list is dropped at
@@ -1047,6 +1079,22 @@ second of it with no collection in between and runs the idle trim
 turn, the centre's batches holding listed pages are dropped and those
 pages made idle (`IyiHeap.idle_batches`), then every warm run goes cold
 (`IyiHeap.cool_warm`).
+
+`cool_warm` reads the bitmap alone, and keeps a run's first page for the
+chunk that reaches into it from the page before. That holds because no
+idle bit lies under a chunk whose head is on a page that is not idle,
+past the one page it ends on, and one case broke it: a chunk longer than
+a page and no whole number of pages, the first of a run of dead chunks
+that continues no other. `IyiMark.close_run` lists the run's whole pages
+from the boundary past that chunk's head, the chunk's own among them.
+No cache takes the batch, the pause makes the pages idle, and the chunk
+is free on no list; two collections on - its entry wears the parity of
+the epoch between - the sweep links it again by its head and a refill
+hands it out. `close_run` takes the idle bits off the whole pages of
+every run it closes, and their counts with them, before it lists or
+cools them: left set, the trim handed back the pages under the object,
+and the pages were counted idle twice (`bench/trim_rest.iyi`, which
+`bench/sweep_exercise.sh` runs against a copy that leaves the bits).
 
 The trim runs beside threads that allocate, and the page two adjacent
 sweep slices share is where it can go wrong. A slice's run that

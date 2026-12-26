@@ -238,8 +238,8 @@ for fn in ("overflow_zero", "overflow_narrow_zero"):
     expect("deferred", fn, [op("Bcond"), r"^  Cb(n)?z/"], [op("Tbz"), op("Tbnz"), op("Cset")])
 expect("deferred", "overflow_compare", [op("Adds"), op("CmnImm"), op("Bcond")], [op("Cset")])
 expect("deferred", "multi_bit", [op("AndImm"), r"^  Cb(n)?z/"], [op("Tbz"), op("Tbnz"), op("Cset")])
-for fn in ("nested_compare", "hint_compare"):
-    expect("deferred", fn, [op("Cset"), r"^  Cb(n)?z/"], [op("Tbz"), op("Tbnz")])
+expect("deferred", "nested_compare", [op("Bcond")], [op("Cset"), op("Tbz"), op("Tbnz")])
+expect("deferred", "hint_compare", [op("Cset"), r"^  Cb(n)?z/"], [op("Tbz"), op("Tbnz")])
 expect("deferred", "gep_other", [op("AddImm"), op("Ldr"), r"^  Cb(n)?z/"], [op("Tbz"), op("Tbnz")])
 for fn in ("load64", "load32", "load16", "load8"):
     expect("indexed", fn, [op("LdrReg")], [op("Mul")])
@@ -247,8 +247,11 @@ for fn in ("store64", "store32", "store16", "store8"):
     expect("indexed", fn, [op("StrReg")], [op("Mul")])
 expect("indexed", "wrong_scale", [op("Mul"), op("Ldr")], [op("LdrReg")])
 expect("indexed", "shared_address", [op("Mul"), op("Ldr"), op("Str")], [op("LdrReg"), op("StrReg")])
-for fn in ("s8_p3", "s16_m7", "s32_p10", "s64_p7", "u8_p3", "u16_p7", "u32_p10", "u64_p7"):
+for fn in ("s16_m7", "u8_p3", "u16_p7", "u32_p10", "u64_p7"):
     expect("division", fn, [op("Umulh"), op("Msub")], [op("Sdiv"), op("Udiv")])
+# A positive signed divisor takes a signed reciprocal: no magnitude, no sign mask to restore.
+for fn in ("s8_p3", "s32_p10", "s64_p7", "s64_p25"):
+    expect("division", fn, [op("Smulh"), op("Msub")], [op("Sdiv"), op("Udiv"), op("Umulh")])
 for fn in ("u8_p2", "u16_p64", "u32_p2", "u64_p64"):
     expect("division", fn, [op("LsrImm"), op("Msub")], [op("Sdiv"), op("Udiv"), op("Umulh")])
 # A negative signed divisor flips the quotient's sign mask: the magnitude quotient of |d| is negated once more.
@@ -260,6 +263,11 @@ for fn in ("add_left", "add_right", "narrow"):
     expect("mulacc", fn, [op("Madd")], [op("Mul")])
 expect("mulacc", "sub_left", [op("Neg"), op("Madd")], [op("Mul")])
 expect("mulacc", "sub_right", [op("Msub")], [op("Mul")])
+expect("rotate", "rotate", [r"^  RorImm/64 .*#imm=51"], [op("LslImm"), op("LsrImm"), op("Orr")])
+expect("rotate", "rotate_narrow", [r"^  RorImm/32 .*#imm=27"], [op("LslImm"), op("LsrImm"), op("Orr")])
+expect("rotate", "not_rotate_amounts", [op("LslImm"), op("LsrImm"), op("Orr")], [r"^  RorImm/"])
+expect("rotate", "not_rotate_values", [op("LslImm"), op("LsrImm"), op("Orr")], [r"^  RorImm/"])
+expect("rotate", "xor_rotate", [r"^  RorImm/64", op("Eor")], [op("LslImm"), op("LsrImm"), op("Orr")])
 expect("mulacc", "shared_mul", [op("Mul")], [op("Madd"), op("Msub")])
 expect("mulacc", "constant_add", [op("Mul"), op("AddImm")], [op("Madd"), op("Msub")])
 expect("mulacc", "constant_sub", [op("Mul"), op("SubImm")], [op("Madd"), op("Msub")])
@@ -282,8 +290,13 @@ expect("leaf", "plain_leaf", [op("Ret")], [op("StpFpLr"), op("MovFp"), op("LdpFp
 expect("leaf", "slot_leaf", [op("StpFpLr"), op("LdrFrame"), op("StrFrame"), op("LdpFpLr")])
 expect("leaf", "stack_arg", [op("StpFpLr"), r"Ldr/64 .*x29", op("LdpFpLr")])
 expect("leaf", "asm_leaf", [op("StpFpLr"), op("InlineAsm"), op("LdpFpLr")])
-expect("leaf", "saved_leaf", [op("StpFpLr"), op("SpStore"), op("SpLoad"), op("LdpFpLr")])
+expect("leaf", "saved_leaf", [op("StpFpLr"), op("Stp"), op("Ldp"), op("LdpFpLr")])
 expect("leaf", "nonleaf", [op("StpFpLr"), op("Bl"), op("LdpFpLr")])
+# Darwin's `__iyi_main` and initializers keep hosted's frame: the record is saved and x29 is not pointed at it (std/debug's
+# backtrace has no `__iyi_program` and no `__iyi_main` under an initializer).
+expect("leaf", "__iyi_main", [op("StpFpLr"), op("Bl"), op("LdpFpLr")], [op("MovFp")])
+expect("leaf", "~Leaf::value:init", [op("StpFpLr"), op("Bl"), op("LdpFpLr")], [op("MovFp")])
+expect("leaf", "~Leaf::state:const_init", [op("StpFpLr"), op("Bl"), op("LdpFpLr")], [op("MovFp")])
 # R6, narrow selection: a signed i32 checked add or subtract uses the 32-bit flag-setting form and branches on vs;
 # nsw and unsigned constant division skip the canonicalising extension. The entry canonicalisation of the parameters
 # comes before each operation, so each forbidden shape looks after the operation.
@@ -299,6 +312,34 @@ for clean in (0, 1):
     expect("narrow", "urem7", [r"^  Msub/64"], [r"^  Msub/64[\s\S]*^  Sbfm/"], clean)
     expect("narrow", "udiv3", [r"^  Umulh/64"], [r"^  Umulh/64[\s\S]*^  Sbfm/"], clean)
     expect("narrow", "udiv1", [r"^  Ubfm/64[\s\S]*^  Sbfm/"], [], clean)
+# N1: selection changes and their refused forms, before and after MIR cleanup.
+for clean in (0, 1):
+    expect("n1_imm_checked", "sadd", [r"^  AddsImm/64 .*#imm=1", op("Bcond")], [r"^  MovImm/64 .*#imm=1$"], clean)
+    expect("n1_imm_checked", "sneg", [r"^  AddsImm/32 .*#imm=1", op("Cset")], [r"^  SubsImm/"], clean)
+    expect("n1_imm_checked", "uadd", [r"^  AddsImm/32 .*#imm=1", op("Bcond")], [r"^  MovImm/64 .*#imm=1$"], clean)
+    expect("n1_imm_checked", "usub", [r"^  SubsImm/64 .*#imm=1", op("Bcond")], [r"^  MovImm/64 .*#imm=1$"], clean)
+    expect("n1_imm_checked", "outside", [op("Adds"), r"^  MovImm/64 .*#imm=4096"], [op("AddsImm")], clean)
+    expect("n1_imm_checked", "unsigned_negative", [op("Subs"), r"^  MovImm/64 .*#imm=-1"], [op("SubsImm")], clean)
+    for fn, instruction in (("nsw_add", "AddImm"), ("nsw_sub", "SubImm"), ("nsw_shift", "LslImm")):
+        expect("n1_nsw_imm", fn, [op(instruction)], [op(instruction) + r"[\s\S]*^  Sbfm/"], clean)
+    for fn, instruction in (("wrap_add", "AddImm"), ("wrap_shift", "LslImm")):
+        expect("n1_nsw_imm", fn, [op(instruction) + r"[\s\S]*^  Sbfm/"], [], clean)
+    expect("n1_ldpsw", "load_signed_pair", [r"^  Ldp/32 "], [r"^  Ldp/32 [\s\S]*^  Sbfm/"], clean)
+    expect("n1_ldpsw", "load_64_pair", [r"^  Ldp/64 "], [op("Ldr")], clean)
+    expect("n1_movn", "negative_constant", [r"^  MovImm/64 .*#imm=-65538"], [], clean)
+    expect("n1_movn", "positive_constant", [r"^  MovImm/64 .*#imm=4660"], [], clean)
+    expect("n1_pow2", "div2", [op("AsrImm"), op("LsrImm"), op("Add")], [op("Sdiv"), op("Umulh"), op("Eor")], clean)
+    expect("n1_pow2", "rem2", [op("AsrImm"), op("LsrImm"), op("LslImm"), op("Sub")], [op("Sdiv"), op("Msub")], clean)
+    expect("n1_pow2", "negative_divisor", [op("Eor")], [], clean)
+    expect("n1_pow2", "mul4", [op("LslImm"), op("AsrImm"), op("Cmp")], [op("Mul"), op("Smulh")], clean)
+    expect("n1_pow2", "umul4", [op("LslImm"), op("LsrImm"), op("Cset")], [op("Mul"), op("Umulh")], clean)
+    expect("n1_pow2", "mul3", [op("Mul"), op("Smulh")], [op("LslImm")], clean)
+    expect("n1_pow2", "mulmin", [op("Mul"), op("Smulh")], [op("LslImm")], clean)
+    for fn in ("slt_zero", "sge_zero", "sgt_negative_one", "sle_negative_one", "slt_narrow"):
+        expect("n1_sign_branch", fn, [r"^  Tb(n)?z/64 .*#imm=63"], [op("Cset"), op("Cmp"), op("CmpImm"), op("CmnImm")], clean)
+    expect("n1_sign_branch", "shared_sign", [op("Cset")], [op("Tbz"), op("Tbnz")], clean)
+    for fn in ("slt_i1", "sge_i1"):
+        expect("n1_sign_branch_i1", fn, [op("Bcond")], [op("Tbz"), op("Tbnz")], clean)
 for problem in errors:
     print("INVALID: " + problem)
 for problem in defects:
@@ -388,7 +429,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
       exit 1
     fi
   done
-  for key in branches memory immediates overflow deferred indexed division mulacc select pairs leaf; do
+  for key in branches memory immediates overflow deferred indexed division mulacc rotate select pairs leaf n1_imm_checked n1_nsw_imm n1_ldpsw n1_movn n1_pow2 n1_sign_branch n1_sign_branch_i1; do
     source="$FIX/$key.iyi"
     [ "$key" != division ] || source="$WORK/division.iyi"
     if ! ./bin/iyi build -o "$(native_path "$WORK/$key.hosted$EXE")" "$(native_path "$source")" >"$WORK/$key.hosted.log" 2>&1; then
@@ -400,7 +441,9 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
       fail "$key: hosted twin could not be observed"
       continue
     fi
-    if [ "$(cat "$WORK/expected.$key.status")" != 0 ]; then
+    expected_status=0
+    [ "$key" != n1_imm_checked ] || expected_status=133
+    if [ "$(cat "$WORK/expected.$key.status")" != "$expected_status" ]; then
       fail "$key: hosted twin exited nonzero"
       continue
     fi
@@ -527,6 +570,10 @@ prove_shape_mutation "pair: two acquire loads become one Ldp" \
 prove_shape_mutation "pair: an integer load and a floating load share one Ldp" ' && ta.float? == tb.float?' ''
 prove_shape_mutation "narrow overflow: an unsigned i32 add tests the signed V flag" \
   'elsif t.bits == 32 && form.signed && !form.mul' 'elsif t.bits == 32 && !form.mul'
+prove_shape_mutation "entry: darwin's __iyi_main points the frame pointer at its record" \
+  '(@fn.name == "__iyi_main" || ' '(false || '
+prove_shape_mutation "entry: darwin's initializers point the frame pointer at their record" \
+  ' || @fn.name.ends_with?(":init") || @fn.name.ends_with?(":const_init"))' ' || false)'
 prove_shape_mutation "division: a negative divisor leaves the quotient's sign unflipped" \
   'sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64' 'sign = binop(MOp::Eor, sign, const_gpr(0_i64)) if raw < 0_i64'
 
@@ -539,12 +586,24 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "deferred: overflow leaf is not a bit test" src/compiler/native/aarch64/isel.iyi '          if other.is_a?(Inst) && @deferred[other]? == DeferredKind::BitTest && bit_test(other) >= 0 # deferred-bit-test' '          if other.is_a?(Inst) && @deferred.has_key?(other) # deferred-bit-test' deferred
   prove_fold_mutation "indexed: omit access-size scale" src/compiler/native/aarch64/encode.iyi '    base = base | 0x1000_i64 if inst.size > 8 # indexed-access-scale' '    base = base | 0_i64 if inst.size > 8 # indexed-access-scale' indexed
   prove_fold_mutation "division: reciprocal constant off by one" src/compiler/native/aarch64/fold.iyi '  multiplier = quotient &+ 1_u64 # division-magic' '  multiplier = quotient &+ 2_u64 # division-magic' division
+  prove_fold_mutation "division: signed reciprocal constant short by one" src/compiler/native/aarch64/fold.iyi '  multiplier = q2 &+ 1_u64 # signed-magic' '  multiplier = q2 # signed-magic' division
+  prove_fold_mutation "division: signed reciprocal drops the add step" src/compiler/native/aarch64/isel.iyi 'quotient = binop(MOp::Add, quotient, dividend) if magic.adjust # signed-magic-adjust' '# signed-magic-adjust' division
+  prove_fold_mutation "division: a negative dividend's quotient is not rounded toward zero" src/compiler/native/aarch64/isel.iyi 'binop(MOp::Add, quotient, immediate_shift(MOp::LsrImm, quotient, 63)) # signed-magic-sign' 'quotient # signed-magic-sign' division
   prove_fold_mutation "multiply-subtract: exchange the addend" src/compiler/native/aarch64/isel.iyi '    m.uses << vop(addend) # fused-mul-addend' '    m.uses << vop(a)
     a = addend # fused-mul-addend' mulacc
+  prove_fold_mutation "rotate: any two shift amounts are a rotate" src/compiler/native/aarch64/isel.iyi 'k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts' 'k1.as(Int64) + k2.as(Int64) > 0_i64 # rotate-amounts' rotate
+  prove_fold_mutation "rotate: shifts of two values are a rotate" src/compiler/native/aarch64/isel.iyi 'left.args[0] == right.args[0] # rotate-source' 'true # rotate-source' rotate
   prove_fold_mutation "select: exchange conditional arms" src/compiler/native/aarch64/isel.iyi '        regs << csel_cond(tv[k], fv[k], cond) # select-arms' '        regs << csel_cond(fv[k], tv[k], cond) # select-arms' select
   prove_fold_mutation "pair: accept the wrong second offset" src/compiler/native/aarch64/isel.iyi '    return false unless high == low + scale # pair-adjacent-offset' '    return false unless high == low + scale * 2_i64 # pair-adjacent-offset' pairs
   prove_fold_mutation "narrow overflow: branch on the wrong flag" src/compiler/native/aarch64/isel.iyi 'cond = cond_vs # narrow-overflow-cond' 'cond = cond_vc # narrow-overflow-cond' narrow
   prove_fold_mutation "narrow wrap: skip the extension of a plain add" src/compiler/native/aarch64/isel.iyi 'if (op == Op::Add || op == Op::Sub || op == Op::Mul) && i.aux_int & 2_i64 != 0_i64 && t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' 'if (op == Op::Add || op == Op::Sub || op == Op::Mul) # nsw-skip-canon' narrow
+  prove_fold_mutation "n1 checked immediate: exchange unsigned direction" src/compiler/native/aarch64/isel.iyi '    subtract = sub != (signed && value < 0_i64) # n1-unsigned-direction' '    subtract = (sub != (signed && value < 0_i64)) != !signed # n1-unsigned-direction' n1_imm_checked
+  prove_fold_mutation "n1 immediate nsw: accept wrapping arithmetic" src/compiler/native/aarch64/isel.iyi ' && i.aux_int & 2_i64 != 0_i64 && i.type.int?' ' && i.type.int?' n1_nsw_imm
+  prove_fold_mutation "n1 ldpsw: lose sign extension" src/compiler/native/aarch64/encode.iyi '      base = if load && inst.size == 32 && inst.signed' '      base = if false' n1_ldpsw
+  prove_fold_mutation "n1 signed multiply: the least integer is taken for a positive power of two" src/compiler/native/aarch64/isel.iyi '    return -1 if signed && raw <= 0_i64' '    return -1 if signed && raw == 0_i64' n1_pow2
+  prove_fold_mutation "n1 signed division: drop bias" src/compiler/native/aarch64/isel.iyi '        adjusted = binop(MOp::Add, dividend, bias) # n1-div-bias' '        adjusted = dividend # n1-div-bias' n1_pow2
+  prove_fold_mutation "n1 sign branch: test bit 31" src/compiler/native/aarch64/isel.iyi '            bc.imm = 63_i64 # n1-sign-bit' '            bc.imm = 31_i64 # n1-sign-bit' n1_sign_branch
+  prove_fold_mutation "n1 sign branch: accept i1" src/compiler/native/aarch64/isel.iyi 'cmp.args[0].type.bits > 1 # n1-sign-width' 'cmp.args[0].type.bits > 0 # n1-sign-width' n1_sign_branch_i1
   prove_fold_mutation "leaf: discard a required slot frame" src/compiler/native/frame.iyi '  return false unless f.slots.empty? # frameless-no-slots' '  return false unless true # frameless-no-slots' leaf
 else
   host_limited "runtime selector mutation proofs (macOS arm64)"

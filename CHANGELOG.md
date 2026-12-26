@@ -2,6 +2,273 @@
 
 ## Unreleased
 
+### Changed
+
+- **The self-hosted AArch64 back end selects rotates.** A pair of opposite
+  shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
+  fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).
+- **The self-hosted AArch64 back end divides a signed value by a positive
+  constant with a signed reciprocal.** It took the magnitude, divided it and
+  put the sign back. A loop of signed divisions runs 40% fewer instructions
+  and 36% fewer cycles, and `Int32#to_s` 16% fewer cycles (`--release`)
+  (#434, @jwaldrip).
+- **The runtime's `memcpy`, `memmove` and `memset` are faster on AArch64.**
+  They move register pairs, 32 bytes a turn, at any alignment.
+  `bench/fixtures/native_speed`'s `copy256` runs 24% fewer cycles
+  (self-hosted `--release`, Apple silicon). No libc symbol is added; the
+  dependency floor gates are unchanged (#427, @jwaldrip).
+- **`String#strip`, `to_i?` and the other trimming readers skip decoding when
+  the ends are printable ASCII.** A loop of `strip` and `to_i?` over short
+  lines runs 16% fewer instructions (self-hosted, `--release`, AArch64)
+  (#433, @jwaldrip).
+- **`to_s` on the integers is faster.** Base ten divides by the constant
+  ten, a multiply, where the radix read from a register was a hardware
+  division a digit, three times over: a loop of it takes 40% less time on
+  x86_64 Linux and 21% fewer cycles on an M2 (`--release`). `Int64` and
+  `UInt64` share one digit writer (#443, @jwaldrip).
+- **A `StaticArray`'s index check is written where it is read.** A loop that
+  indexes one takes 42% fewer cycles in a default build and 55% fewer with
+  the hosted compiler (AArch64); `--release` inlined it already
+  (#429, @jwaldrip).
+
+- **A Windows program that gets no memory says which request failed.** It
+  ends with "iyi: out of memory (a commit of 65536 bytes, error 1455)": what
+  the runtime asked for, how much, and Windows' own error number.
+
+### Fixed
+
+- **A Windows program whose threads start together no longer ends "out of
+  memory" with memory free.** Two threads that each asked for their first
+  heap arena could take each other's address 64 times running, once in
+  many thousand starts. The self-hosted compiler met it too.
+- **The self-hosted compiler keeps two files' private types of one name
+  apart.** `private struct Item` in two files a program requires was one type
+  with the fields of both, or was refused where both have a method of one
+  name. The same holds for a private type beside a public one.
+- **The self-hosted compiler keeps the type of a large abstract struct's
+  value in a union.** Where an `if`, a `case`, a block or a `break` gives such
+  a value (over 128 bytes) or an object, a number or nil, a call on it trapped
+  or `is_a?` answered wrong.
+- **A method of an abstract class that calls another by its bare name runs
+  in the self-hosted compiler when the first object below the class is of a
+  generic one made later.** `def size; name.size; end` ended the program with
+  "can't execute `name`".
+- **A `to_s` that calls itself through a wider type builds where a subclass
+  adds nothing.** `def to_s` with `@next.to_s` in it and no result type,
+  in a class with an empty subclass, was refused by the self-hosted
+  compiler.
+- **A large `StaticArray` that a program ends with, or that is nil in one
+  branch, builds in the self-hosted compiler.** One of a megabyte took over
+  3 GB to build and could give a program that crashed.
+- **The self-hosted compiler gives each file its own top-level variables.**
+  Two files whose top-level code used one name for a variable shared it once
+  a proc, a kept block, a spawn or a `defer` closed over it: the proc one
+  file kept printed what the other had written. Where the two had different
+  types, or were declared with a type, the program was refused.
+- **The self-hosted compiler gives the value of a branch beside a loop.**
+  `x = if c; while ..; end; else make(7); end` read a random number where
+  `make` returns a struct, a tuple or a union of them.
+- **A struct of more than 128 bytes given back to its variable keeps its
+  value with `--release` in the self-hosted compiler.** `row = ready? ? row :
+  row` or `row = row || other` read zeros where the def had another large
+  value: the optimizer put both in one place on the stack.
+- **A variable assigned just before a `break` keeps that value after the call in
+  the self-hosted compiler.** Where the block was yielded to from inside another
+  block, and a proc beside the call closed over a variable assigned again, the
+  variable was read as the type it had before: a String as a number.
+- **A block that jumps out for the one type a variable has there starts its next
+  turn right in the self-hosted compiler.** With `break if d.is_a?(String)` last
+  in a block that swaps `d` with another variable, a block inside it read `d` as
+  a String on the first turn, when it is nil: the program died or printed a wrong
+  value, and some such programs were refused.
+- **A block may answer with the value a loop is left with in the self-hosted
+  compiler.** `work { |n| while true; break value; end }`, `value` narrowed
+  around the block, was refused with "expected argument .. not Nil".
+- **The self-hosted compiler reads a member of the call that ran.**
+  `shape.pair[0]`, a tuple or a named tuple read straight off a call that
+  subclasses or overloads answer, was read from the last one's result,
+  whichever ran. `x = shape.pair; x[0]` was right.
+- **A method called straight on what several classes' getters give reads the
+  value in the self-hosted compiler.** `owner.side.to_s`, `owner.side == 3`,
+  where one class's `side` is a number and another's is of another type, read
+  the address of the number.
+- **A module's value has the room of its widest includer in the self-hosted
+  compiler.** Where an abstract struct includes the module, a value of one of
+  its subclasses was stored in the room of the abstract struct, over what lies
+  behind it: `holder.held = Wide.new(10)` wrote the next field.
+- **`class` of a module's value works in the self-hosted compiler where one
+  abstract class includes the module.** The program ended there.
+- **The self-hosted compiler takes a def that returns a module's value and a
+  value of a class that includes it.** Where the module had a struct and a
+  class for includers, the def was refused by the IR verifier.
+- **A proc written outside any class calls a def of a module the program
+  extends in the self-hosted compiler.** `extend Greeting` and `-> { greet(2)
+  }` was refused.
+- **Code for a generic class that nothing instantiates compiles with the
+  self-hosted compiler.** `shape.side * 3 if shape.is_a?(Tile)` in a program
+  with no `Tile` was refused with "undefined method '*' for T".
+- **The self-hosted compiler reads a getter of a value narrowed to a generic
+  class with one instance.** `shape.side if shape.is_a?(Tile)` ended it with
+  "llvm_struct_type of Tile is not ported yet".
+- **A proc in an instance variable's initializer shares the initializer's
+  locals in the self-hosted compiler.** `@n : Int32 = (x = 3; f = -> { x += 1
+  }; f.call; x)` was 3, and the proc wrote a variable of its own.
+- **The self-hosted compiler takes a local of more than one type in an
+  initializer.** `N = (y = 1; y = "s" if ready?; y.to_s)`, in a constant, a
+  class or instance variable or a `fun`, was refused as not ported.
+- **The self-hosted compiler builds a function of more than 21,000 blocks.**
+  It stopped with "arithmetic overflow", which named no place. A basic block
+  of 100,000 instructions or more was refused as wrong IR.
+- **The self-hosted compiler keeps a loop variable that only a rescue reads
+  (x86_64 Windows).** Where the loop writes it after the call that raises,
+  its register was taken for free ahead of the loop, and the rescue read
+  another value. No program built from iyi source is known to have had this.
+- **`Pointer(Void)#realloc` compiles with the self-hosted compiler.** It
+  ended the compiler with "a void has no size"; the count is in bytes.
+- **A name is resolved on a Windows machine that once had another adapter
+  (#384).** An adapter that is gone keeps its last lease in the registry, and
+  its three name servers filled the resolver's list, so the machine's own
+  were never asked. The servers of leases that have run out now come last.
+- **A name server that does not answer over UDP is asked once over TCP
+  (#384).** Some networks drop port 53's datagrams and pass its connections.
+  A server that answers neither costs a lookup up to one more `timeout_ms`.
+- **A block that changes the array `sort_in_place` sorts is stopped with a
+  panic.** One that took an element out read a slot that holds none and died
+  of a memory fault, or left a zero among the elements; `shift?` did so
+  before #446 too. `sorted` and `sorted_by` sort a copy and are as they were.
+  Sorting in place costs up to 12% more, 5% as a rule.
+- **The self-hosted compiler gives a task group its tasks' answers.** A group
+  whose block holds macro code answered one task too few and dropped the
+  tasks' errors, and one that holds a task with a group of its own under the
+  same name answered that task's handle.
+- **The self-hosted compiler hands a macro its arguments as they are
+  written.** A parameter with a default after the splat took the last
+  argument, `{{*args}}` was written out as `*args`, a call that names the
+  parameter after `**` gave it the named tuple, and `{{ yield a, b }}` was
+  refused. `id(1)` and the like, which take nothing, are refused.
+- **`iyi fix` and `.iyimod` artifacts of the self-hosted compiler keep
+  letters beyond ASCII.** An `@[Unsafe]` mark written above a line that
+  begins with `ç` replaced the letter by `Ã`. A module with a type or a
+  field such as `Çay` was written as `Ãay` into its artifact, which nothing
+  could be compiled against, and a named tuple's key that begins with a
+  capital or stands in quotes was taken for a type there. An error's caret,
+  hints and long calls are told in characters.
+- **A program built from an artifact may give a symbol for a member of its
+  enum.** `demle(:kirmizi)` was refused as not ported.
+- **`iyi lsp` renames a def where its name is.** Where a call leaves out a
+  default, fills a splat or names an argument, the self-hosted server wrote
+  the new name over the `def` as well, as the hosted one does, and a
+  setter's over its `=`. Hover, completion after a dot, signature help and
+  rename find names beyond ASCII. What has no name of its own to change, an
+  operator or the `red?` of an enum's member, is refused.
+- **A macro of the self-hosted compiler resolves an alias of a generic type.**
+  `alias Rows = Array(Int32)` was an undefined constant to `resolve`, and an
+  alias of a proc was `Proc(*T, R)`.
+- **A range in a macro of the self-hosted compiler is the code written.** Its
+  ends are evaluated where something walks it or cuts by it, as the hosted
+  compiler does: `{{(first..last).stringify}}` printed the numbers, and `0..n`
+  kept before `n` got its value ended at the old one.
+- **A macro of the self-hosted compiler asks a value's type what it is.**
+  Where `T` is a class with subclasses, `T.has_method?`, `T.annotation` and
+  the values of `T.instance_vars` answered for the class alone, so `{% if
+  T.has_method?("x") %}` took the other branch than with the hosted compiler.
+  The methods, superclass and ancestors of the class of a union or of a
+  generic's instance are the hosted ones, and none is refused.
+- **Macros of the self-hosted compiler read the program's own node.**
+  `@top_level` answers `methods`, `has_method?`, `constant` and its other
+  questions, `type_vars` those of a named tuple, a proc, a pointer and a
+  static array, and `debug` prints the expansion formatted.
+- **The self-hosted compiler runs a macro on a list once.** What a macro
+  appended to a list of its call or block at the top level was there twice.
+  `resolve?` is no longer nil for a generic of the program, `resolve` takes
+  `T.class` and `T -> U`, an instance answers `type_vars` and `instance` as
+  itself, and the `id` of `f(a: 1)` is `f`. A def a macro writes out again
+  keeps a block it never reads, and one written in `{% verbatim do %}` has
+  no line breaks of its own around `{{ }}`. Names and text outside ASCII
+  are no longer cut short: `gsub` with a block, a setter a macro writes
+  again, `in .éa?`, and `é_test.iyi`, which `iyi test` passed over.
+- **The self-hosted compiler finds the macro a call names.** `::name` took
+  the enclosing type's macro, a type's body ran the top level's where the
+  type has a method of that name, a macro that writes `i += 1` for a local
+  of the file was refused, and a macro's parameters were locals of the code
+  after it.
+- **A parameter's default may hold any expression with the self-hosted
+  compiler.** `a < b < c`, `||=`, `until`, a block that unpacks and `yield`
+  were refused there, and inside a `typeof` within a type.
+- **The self-hosted compiler reads what stands between brackets as a
+  call's arguments.** `x[&block]` dropped the block, and `x[- 1]` was
+  refused.
+- **The self-hosted compiler types a value held as a module again when a
+  generic class that includes the module got another instance.** A method that
+  takes the generic class, called before and after, ran the first call's code
+  for both: with `Cell(Int32)` made first, a `Cell(Char)`'s `'c'` read 99.
+- **`self` in what a def with a default argument takes is the class that
+  wrote the def in the self-hosted compiler.** Of `m(x : self, y = 1)` and
+  `m(x : Base, y = 1)`, a subclass's call or a `super` that leaves `y` out
+  ran the second one, or was refused where there is no second one.
+- **A class answers an abstract def that takes `self` with one that takes
+  `self` in the self-hosted compiler.** `abstract def same?(other : self)` and
+  `def same?(other : self)` in the subclass was "must be implemented by ..",
+  as `Union(A, B)` for `A | B` was. In a generic class, and where the
+  parameter is a `_` or an `Array(_)`, it was refused as not ported.
+- **The self-hosted compiler reads a number a class gives its generic
+  superclass.** `W` in a def of `class Row < Grid(Char, 6)` was a type named 6.
+- **Overloads stand in the hosted order in the self-hosted compiler** where one
+  takes the class's own `G(T)`, a class method takes a subclass's `H(T)`, one
+  takes `_` beside `self`, or one is written again in front of a wider one.
+- **The self-hosted compiler binds a free variable to the first type of a
+  module's includers by name, not to the first one made.** `f(x : C(T))` given
+  a value held as a module took another overload for some of its classes.
+- **The self-hosted compiler refuses what is wrong in a branch a test rules
+  out also where a later write widens a variable declared above it.** `if s =
+  scope.is_a?(Leaf)` and then `s.parent`, with `scope : Tree? = ..` assigned
+  below, was built. So was a def that answers another type than it declares,
+  when its only call stood in a proc in such a branch.
+- **A block whose value a proc gives is not refused in a branch that no value
+  reaches yet, in the self-hosted compiler.** The variable the proc reads may
+  get its type from a later assignment of the loop.
+- **What a block gives back is of every type a declared variable had when it
+  was read in the self-hosted compiler.** `[1, 2].map { |b| first }`, with
+  `first` read before a later assignment gave its source another type, was
+  refused.
+- **A block of a loop reads a variable with every type the loop gives it in
+  the self-hosted compiler, also in a def with a proc.** The block could keep
+  the first type and read a nil as a String.
+- **A proc made in a block that writes the variable it holds afterwards knows
+  every type the variable is given in the self-hosted compiler.** One given
+  in a later block was missing, and reading it crashed.
+- **A `defer` whose block or branch closed before a later block writes the
+  variable it reads builds with the self-hosted compiler.** The compiler said
+  the variable was captured and assigned again.
+- **The self-hosted compiler takes a def whose parameter names a type only the
+  program's own file imports, as the hosted one does.** It said
+  "undefined constant"; where the name does need an import of its own, the
+  compiler now names the module to import.
+- **A class no longer goes in front of an instance it does not include in
+  the self-hosted compiler.** With `show(x : Source(T))`,
+  `show(x : Source(String))` and `show(x : Ints)`, where `Ints` includes
+  `Source(Int32)`, the last def was called for the first.
+- **A class goes in front of a module it includes with its own type
+  parameters in the self-hosted compiler.** `m(x : Shelf(T))` was taken over
+  `m(x : Box)` in a `Box(T)` that includes `Shelf(T)`.
+- **A cleanup may test a variable of one type that a proc holds.** The
+  self-hosted compiler refused it.
+- **An argument given by name binds a free variable in the self-hosted
+  compiler as one in its place does.** `kind(x: a)` with `a` one of two
+  classes took the def for the rest instead of `x : T.class`.
+- **The self-hosted compiler leaves the uncalled defs of a required file
+  alone, as the hosted one does.** A file a `require` loads that has an
+  `import` of its own had them typed, and what is wrong in them refused.
+- **An error in a block that reads a variable a closure holds is told by the
+  self-hosted compiler where it is.** `map { |x| count + x }`, `count` a
+  String after it was a number, said "undefined constant U" in the library.
+- **The self-hosted compiler builds a `defer` that reads a variable a block
+  has one of its own of.** `defer puts v` beside `each { |(a, v)| ... }` was
+  refused.
+- **A heredoc's name may be one letter or lie outside ASCII with the
+  self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
+  `<<-é` never ended.
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`
@@ -14,6 +281,269 @@
   (unsigned comparisons, `case`, checked arithmetic).
 
 ### Added
+
+- **The self-hosted compiler's Windows link knows C's library and the
+  Win32 functions programs declare.** A lib of a program's own that
+  declares `strlen`, `qsort`, `atoi`, `GetTickCount64` or `FreeConsole`
+  links: 317 names of `ucrtbase.dll` and 292 of `kernel32.dll` where 18
+  and 127 were listed. Every other was `undefined symbol`, where the
+  hosted compiler's link finds it.
+
+- **The release archives carry the compiler written in iyi beside the
+  hosted one.** `make iyi-native` builds it. The archives have it as
+  `iyi-native`, and `iyi` stays the hosted compiler; with `native=1` it is
+  `iyi`, and the hosted one is `iyi-hosted`. It reads the same library and
+  cache, needs no LLVM and no C compiler, and hands what it does not do to
+  the other. `bench/tarball_native.sh` runs both out of an unpacked archive
+  and imports every std module with it. An archive made with `native=1` has
+  no `iyi-daemon`, which is 52 MB of the 125 on Linux: `iyi daemon` says so
+  in one sentence, `IYI_DAEMON_SOCKET` changes no build, and an update
+  removes the server of the release before.
+
+- **The self-hosted compiler hands what it does not do to the hosted one
+  beside it.** A file named `iyi-hosted` in its directory gets the same
+  command line for `bind`, `tool bind`, `migrate`, `daemon`, `run
+  --sandbox`, Crystal sources and `--crystal`, LLVM's output, targets
+  without a native back end and the receipts of other machines. The
+  streams, the exit status and a signal are that program's. It has to be of
+  the same version; where there is none, one sentence says what is needed
+  and where to put it.
+
+- **`iyi test --cached` in the self-hosted compiler.** A test that passed
+  is not built or run again while everything its build read, the compiler,
+  the environment and the timeout are as they were: 0.01 s where the run
+  takes 0.5. A test that asks the clock, a file, the network or anything
+  else no record holds is run each time, and `--explain` says what it asks
+  and where. The compiler reads that off the calls of the program, by the
+  `@[Effect]` marks of the runtime library. `--fresh` writes receipts and
+  reads none, and `--json` says of each test whether a receipt answered.
+
+- **The self-hosted compiler says why it builds again.** `iyi build
+  --stats` and `--verbose` name the file that changed. Asking for more
+  output, or a `--force` before, no longer makes the next build compile,
+  and a program with templates (`std/eiy`) or packages is up to date when
+  nothing changed, where it was built each time.
+
+- **The self-hosted compiler builds for the other two targets from any of
+  the three hosts, and writes objects.** `iyi build --target
+  x86_64-pc-windows-msvc hello.iyi` on Linux writes the program Windows
+  runs, with no linker or SDK of Windows there, and the same goes for
+  `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu`. `--cross-compile`
+  writes the object and prints the command that links it, `--emit obj`
+  writes it beside the program, `--link-flags` gives a Linux program's link
+  to the C compiler driver, and `--mattr` takes the instruction sets a CPU
+  has beyond the ones the code uses. `iyi mcp` serves the verbs as tools and
+  `iyi tool macro_code_coverage` reports the lines of macros that ran. What
+  needs LLVM or Crystal's library is refused in one sentence that says so.
+
+- **The self-hosted compiler runs `iyi lsp`.** Diagnostics as they are
+  typed and on request, for a file and for the workspace, formatting,
+  hover, definition, type definition, implementation, references,
+  highlight, rename, completion with imports, signature help, quick fixes,
+  organizing imports, symbols, folding, selection, semantic tokens, inlay
+  hints, links, lenses and the call and type hierarchies answer as
+  hosted's do. It is one process: a compile no one waits for any more is
+  given up when the next change arrives, and a question after a verdict is
+  answered from the program the verdict was made of, in milliseconds.
+  `bench/selfhost_lsp_exercise.sh` asks both servers every request at
+  every name of a small workspace, 4,100 questions, and types a session
+  into each; what the two answer differently is a line of
+  `bench/selfhost_lsp.floor`. `iyi tool implementations`, `context` and
+  `expand` answer inside an `if`, a `case` and a file's own code below a
+  `module` header, where they found nothing, `iyi check` of a file of the
+  prelude reads its own methods, and `--explain-spawn` names the unsafe
+  modules a spawn reaches.
+
+- **The self-hosted compiler answers the command line as hosted does.**
+  `iyi help` and every verb's help, the version line, `init`, `env`,
+  `clear_cache`, `check` (with `--affected`), `vet`, `fix`, `get`, `mod
+  tidy`, `mod reach`, `mod verify`, `mod download`, `iyi-foo` extensions
+  on `PATH` and `tool` `flags`, `types`, `hierarchy`, `dependencies`,
+  `implementations`, `context`, `expand` and `unreachable` run in it, with
+  hosted's text and exit status. `build`, `run` and `test` take several
+  source files, `IYI_OPTS`, `-D x=y`, every `-O` level (each above 0 is
+  the one release tier), `--debug`, `--mcpu`, `--no-codegen`,
+  `--stdin-filename`, `-f json` with each error's edit, `--stats`,
+  `--progress`, `--time`, `--explain-spawn` and the warning options;
+  `test` takes `--json`, `--timeout`, `--affected`, `-v`, `-p`, `--shard`,
+  `--fresh` and `--chaos`. A use of what is `@[Deprecated]` and an
+  `@[Unsafe]` mark nothing needs are warned about, `iyi check` notes a
+  spawn it kept in its spawner's unit and refuses a spawn or a Share
+  boundary `build` refuses, a source that is not UTF-8 is refused, and a
+  relative path under a stale `PWD` names a file of the directory the
+  compiler runs in, and `iyi run` says which signal or memory fault ended
+  the program and which of its modules are unsafe. A signal to `iyi run`
+  goes on to the program, and one to `iyi test` ends the tests it runs:
+  neither leaves a program behind that keeps its port, and on Windows
+  nothing outlives a runner that is terminated.
+  `bench/selfhost_tools_exercise.sh` runs 693 command lines under both
+  compilers in one fixture tree and compares streams, status and files; 36
+  are not the same, 23 of them left to the hosted compiler, each a line of
+  `bench/selfhost_tools.floor`, and sixty broken copies are caught.
+
+- **The self-hosted compiler writes and reads a module's artifact, and
+  answers what is asked of one.** `--emit-iyimod` in a build that generates
+  no code writes the bytes hosted writes, for every std module but the
+  numbers of the temporaries in five modules' bodies, and `iyi doc`, `mod
+  context` (with `--json` and `--budget`), `mod release` and the lines `get`
+  prints of what a move changed say what hosted says. `--use-iyimod` and a
+  project's own `mods` are read, hosted's artifacts too, and one that is no
+  longer its module is refused with hosted's reason. A build that generates
+  code writes the module's own bodies in place of hosted's machine code: this
+  compiler builds a program from such artifacts alone, hosted reads their
+  declarations and refuses to link them by name, and this one refuses to link
+  hosted's. `iyi check` and `iyi build` note a spawn that changed sides since
+  the artifact was written, a def a module exports is told as exported in a
+  hint, and `{% unless %}` in a def is printed as written.
+  A body with a `defer` in it is read back as what it was, where it was
+  refused for a written `ensure`, and so are an `impl` written inside a
+  struct, a class variable's `@[SafeReach]` and a macro that runs the
+  program beside its file, as `std/eiy`'s do.
+  `bench/selfhost_artifact_exercise.sh` compares both compilers' artifacts of
+  every std module and of a program, reads each with the other, and catches
+  sixteen broken copies.
+
+- **The self-hosted compiler runs `iyi tool format`, and formats every file
+  as hosted does.** Its formatter is the hosted one method for method, over
+  the compiler's own parser: `asm`, typed, splat and nested block parameters,
+  `%w` and `%i` literals, named tuple types, suffix `rescue` and `ensure`,
+  `select`, `verbatim` and fresh macro variables, macros in a C struct, a
+  macro body that is not code (kept as written), fenced code in doc comments
+  and the alignment of wide characters were refused or written differently.
+  Paths, directories, `--check`, `--include`, `--exclude`,
+  `--stdin-filename`, standard input, CRLF files and byte order marks behave
+  as hosted's, with its messages and exit codes. The parser takes a setter
+  call as an operand (`a ? b.c = 1 : d`), a wrapping sign before an operand
+  (`&-1`), a suffix handler and a declaration whose colon follows a line
+  continuation, and no longer loops on `p 1 def`.
+  `bench/selfhost_formatter_exercise.sh` formats the whole checkout, 2,400
+  sources with their layout disturbed and 46 command lines with both.
+
+- **A program the self-hosted compiler builds prints a panic's backtrace as
+  hosted's does.** Lowering stamps each call with its place as hosted sets
+  it, and the encoders record call rows and frame events: an x86_64 or
+  aarch64 ELF program gets `.eh_frame`, `.eh_frame_hdr`, a
+  `PT_GNU_EH_FRAME` header and `.debug_line`, `.debug_info` and
+  `.debug_str`; a Mach-O program gets a `.dwarf` file beside it; an x86_64
+  Windows program gets a CodeView debug directory and a program database
+  with call lines. `--no-debug` drops the line tables and keeps the unwind
+  tables. On macOS `__iyi_main` and the constant and class variable
+  initializers leave the frame pointer alone, as hosted's do (they are made
+  outside code generation's function path there), so the port prints no extra
+  `__iyi_program` or `__iyi_main` frame, and the asm of a naked function
+  carries its source row, so a fiber's root frame is named as hosted names
+  it. `bench/native_backtrace_exercise.sh` builds each program both ways on
+  Linux x86_64 and compares the panics frame for frame, reads the written
+  tables back, and catches eleven broken copies.
+
+- **The self-hosted compiler tells a wrong program as hosted does.** An error
+  names its file, line and column, shows the line with a caret under the word
+  it is about, and says below the sentence what hosted says there: the
+  nearest name, the module that has it, the overloads. `--error-trace` shows
+  the calls that led to it. Several definitions that do not type are told
+  together, each once. It refuses what it took before: a stray `break`, a
+  bound the argument does not meet, a declared type with the wrong number of
+  arguments, a module the file did not import, a type that holds itself. It
+  builds what it refused: a tuple where a trait is asked, a variable an
+  `impl` assigns, an abstract class method at the top level, a call on a
+  trait nothing in the program implements. A derive's macro that fails is told
+  inside the macro, and `Nil` has no `new`. Of 1,000
+  programs made wrong by one mistake a person makes, 997 are told byte for byte
+  as hosted tells them. `bench/selfhost_error_text_exercise.sh` compares
+  the programs of `bench/fixtures/error_text` and catches
+  twenty-five broken copies.
+
+- **The self-hosted compiler resolves `iyi.mod` dependencies.** Packages,
+  minimal version selection, `iyi.sum`, `replace`, the major-version check,
+  the module fetcher (git clone, `IYI_MOD_MIRROR`), the proxy, the zip and
+  checksum readers and the checksum database are ported
+  (`src/compiler/mod/`); the loader resolves an `import` or `require`
+  through packages by short name with hosted's "while importing" trail, a
+  `pub import` re-exports, and the declarations pass keeps hosted's wall of
+  what a file may reach. `bench/selfhost_compile_exercise.sh` builds the
+  package fixtures and the fetch against hosted, with ten broken copies.
+
+- **The self-hosted AArch64 backend selects shorter code** (#399, #405 and
+  #407, Jason Waldrip). Immediate arithmetic, signed loads, some branches
+  and multiplication by a power of two take the shorter forms (#399); bit and
+  flag branches, symbol offsets, low-word stores and multiplication by one
+  are folded before register allocation, and a value used once is retargeted
+  across the copies that match (#405); callee-saved register
+  saves and restores are paired where the frame layout permits, the
+  epilogue kept on each return path (#407). Each has encoder and selection
+  fixtures, native runtime parity programs and mutation proofs in
+  `native_isel_fold_exercise.sh`, `native_regalloc_exercise.sh` and
+  `native_encode_exercise.sh`.
+
+- **`iyi build` in the self-hosted compiler skips a build with nothing
+  changed (#404, Jason Waldrip).** It records what a build read and wrote,
+  and builds again when a source, `iyi.mod`, `iyi.sum`, the compiler, the
+  program or the `.dwarf` file beside it changed. A build that depends on a
+  fetched package is never skipped.
+
+- **The self-hosted compiler's release optimizer makes faster programs**
+  (#398, #400, #416 and #422, Jason Waldrip). The range prover reads
+  arithmetic, the start of an induction and the branches above a use, and
+  marks what cannot overflow (#398). A loop whose test is its one exit has
+  it last, so an iteration takes one branch instead of two; a search that
+  returns from its body keeps its test first (#400). An object that does
+  not escape lives on the stack in a function that a callback may enter
+  again, up to 128 bytes for each entry (#416). A checked step of one under
+  a bit test is a select instead of a branch, and still overflows only
+  where the program took the step (#422).
+
+- **`--release` builds in the self-hosted compiler look assembly symbols up
+  once (#420, Jason Waldrip)** instead of searching every template for
+  every function: compiling `hello` runs 8% fewer instructions.
+
+- **CI keeps the fixed-point compiler as a seed artifact (#402, Jason
+  Waldrip).** When the fixed-point gate builds the compiler by itself, the
+  shard that built it uploads the binary per host (`iyi-seed-<host>`, 30
+  days) with its host and revision. Nothing consumes the seed yet.
+
+- **The self-hosted native backend optimises and allocates better.**
+  A callee-saved register is saved at the one block that dominates every
+  write of it and restored only on the returns that block dominates
+  (`IYI_NATIVE_SHRINKWRAP=0` turns it off); a value that crosses calls may
+  live in a caller-saved register, saved and reloaded around each call it
+  crosses; copy coalescing runs in rounds and merges floating-point copies;
+  amd64 gets indexed addressing, constant division and multiplication, a
+  fused compare and branch, overflow flags straight into their branch, a
+  constant-length `memset` and `memcpy` as stores in line, and a peephole
+  after allocation (`IYI_NATIVE_PEEPHOLE=0`); the optimiser folds a repeated
+  branch on a known value, turns a chain of equality tests into a `switch`,
+  marks narrow adds that cannot wrap `nsw`, hoists loads of array fields out
+  of loops that cannot write them, keeps array fields and elements apart in
+  common subexpression elimination, and inlines a callee of cost up to 64
+  inside a loop. On x86_64, loads and stores of the program's own globals
+  and thread-locals name them in the instruction, a zero extension of a load
+  is part of the load, a spilled operand is read from its slot, a function
+  that spills nothing has two more registers, a `case` no table takes is a
+  binary search over its keys, a checked narrowing's range check is one
+  compare, and a loop that copies or fills one element at a time is a
+  `memmove` or `memset` behind a test that the ranges are apart.
+  `bench/native_release_diff_exercise.sh` builds programs
+  with hosted and with the port at the default tier, `-O0` and `--release`
+  and compares stdout, the first stderr line and the status, with its
+  broken copies.
+- **`IyiPanic.hook`: a program is told of its own panics (#382, #394, @Tuntii).** A proc
+  set once, before any task starts, and called with a panic's message,
+  file and line on the task that panicked, after the report is printed
+  and before the task's defers, so a program can record a crash without a
+  second process reading its error stream. It is called once for each
+  task that dies and cannot resume one. A panic inside it is printed,
+  does not call it again, and changes neither the unwind nor the message
+  `Panicked` carries. On every target; a stack overflow, which unwinds
+  nothing, is not told. `bench/panics.sh` holds what it hears and when,
+  and proves a copy that takes the hook's own panic for the task's is
+  caught.
+- **`File.delete?` answers what the system refuses (#383, #396, @Tuntii).** `File.delete`
+  panics on a directory, a permission or a read-only file system, and had
+  no `?` form beside it as `read`, `write` and `open` have. `delete?`
+  takes a `String` or a `Path` and answers nil, or an `IOError` with the
+  path and the system's number. A read-only file is removed on Windows
+  too, as `delete` removes it. `bench/std_file_exercise.sh` proves that
+  copies which drop the refusal or panic on it are caught.
 
 - **The self-hosted compiler's own collector takes its growth from `IYI_GC_GROWTH`.**
   Growth is what the compiler may allocate before its next collection, in
@@ -40,6 +570,42 @@
   back, the tool's IR and stage one's executable are the same with the
   variable set, the refusals, and a mutation proof that a setter which
   checks the value and never hands it to the collector is caught.
+
+- **`iyi mod graph` and `iyi mod why MODULE` explain the selected module
+  graph** (#380, @MrSpy00; SPEC.md III.7). `graph` prints every requirement
+  edge the resolver read: root edges without a version, dependency edges at
+  the exact version whose manifest wrote them, including a version MVS
+  outbids. `why` names the highest minimum selected for a module and every
+  requirement that asks for it, each with a path from the root. Neither
+  writes `iyi.mod` or `iyi.sum`. The self-hosted compiler answers both;
+  `bench/packages_get.sh` holds them.
+
+- **`iyi build .`, `iyi run .` and `iyi run --sandbox .` find the project's
+  entry file** (#385, @xRookieFight): `src/main.iyi`, then `main.iyi`, then
+  the root module `iyi.mod` names. A directory with none of them is refused
+  by name. The self-hosted compiler does the same for `build` and `run`.
+
+- **`iyi clean` and `iyi doctor`** (#387, @xRookieFight). `clean` removes the
+  executables `iyi build` wrote from this directory, as long as they are
+  stored under it and unchanged since; `--dry-run` lists them. `doctor`
+  checks the prelude and the cache, then builds a program. The self-hosted
+  compiler has both.
+
+- **`@[MustUse]` on a def warns where its result is dropped** (#386,
+  @xRookieFight): `import std/annotations::{MustUse}`, and a call whose value
+  nothing reads is told by name; `--error-on-warnings` makes it the exit
+  code. The self-hosted compiler warns at the same places.
+
+- **`getter?` and `property?` in the prelude** (#373, @MrSpy00; #327): the
+  reader is `name?`, the variable `@name`.
+
+- **The library, from contributors.** `std/html5_entities` holds the full
+  HTML5 table, 2,125 names, beside `std/html`'s 253 (#379, @MrSpy00).
+  `SemanticVersion#satisfies?` answers whether a version fits a range such
+  as `^1.2` or `>=1.0, <2` (#388, @xRookieFight). `UUID.parse?`,
+  `UUID.valid?`, `UUID.v5`, `UUID#timestamp` and comparison (#389,
+  @xRookieFight). `IyiSocket.listen` takes `reuse_port` (#377, @MrSpy00;
+  #352).
 
 - **The self-hosted compiler builds, as the hosted one does, programs it
   refused or built differently** (sdogruyol). The loader takes a program
@@ -242,7 +808,8 @@
   compiler and with stage one on every host and requires each test's
   output to be the same under both. Four examples of
   `iyi_case_equality_spec.cr` stay in `spec/`, because stage one refuses
-  them (#309, jwaldrip).
+  them (#309, jwaldrip). Ninety-four more followed, most of them parser
+  examples and those of traits and their impls (#403, jwaldrip).
 
 - **The self-hosted compiler runs its optimizer when a build asks for it.**
   The passes of `src/compiler/ir/opt` were reached only by the `iyi-opt`
@@ -1198,6 +1765,205 @@
 
 ### Changed
 
+- **Answers that changed in the library** (@MrSpy00). `Float#infinite?` is
+  true or false; it was 1, -1 or nil (#374; #333). `Symbol#inspect` is
+  `:name` without `std/symbol` imported; it was `"name"`, so a printed Hash
+  or Set of symbols reads differently (#365; #334). `sorted`, `sorted_by` and
+  their in-place forms put a NaN after every number (#375; #335). An XML
+  document whose declaration names no encoding reports `UTF-8`; it reported
+  an empty string (#370; #345). `URI::Params.new` refuses keys and values of
+  different lengths instead of dropping the rest (#362).
+
+- **Two strings are compared in 8-byte words to the end** (#421, Jason
+  Waldrip): `==` on equal strings shorter than 16 bytes runs 44% fewer
+  instructions in a `--release` program on Linux x86_64.
+
+- **`std/http` reads and writes through the `Bytes` overloads** (#378,
+  @MrSpy00), so a socket wrapper overrides those and needs no `@[Unsafe]`
+  mark. A wrapper that overrides the `Pointer` overloads only is no longer
+  called by it.
+
+- **`iyi lsp` replaces its worker between analyses while an editor restores
+  many tabs** (#315, Jason Waldrip), instead of after the last: opening 25
+  files at once took it to 1.76 GB.
+
+- **A server's fiber stacks stop growing with the time it runs.** A task may
+  start on one worker and end on another, and each worker kept every stack
+  given back on it, so a worker with none mapped new ones while others filled
+  up. A thread now keeps 16 and hands the rest to the process, where a thread
+  with none looks before it maps one: the stacks mapped stay within the most
+  tasks started and not finished at once plus 16 a worker. An iyi-web server
+  under 32 connections for 14.5 minutes, on 20 cores, held 349 stacks where it
+  had 20,621, and 186 MB where it had 329. A stack handed over stays mapped
+  until the program ends, also when the thread that handed it over ends.
+  `bench/stack_pool.iyi`, in `bench/concurrency_exercise.sh`, holds the bound
+  and catches five broken copies.
+
+- **A program the self-hosted compiler builds uses less stack.** Values that
+  are never needed at the same time share a place in the frame: spilled
+  registers in every build, and the temporaries of unions and structs with
+  `--release`. A task keeps every page its deepest call touched, so a server
+  held them for each task's stack: an iyi-web server under 32 connections for
+  15 minutes held 15.3 KB a stack and 501 MB in all, and holds 7.8 KB and
+  325 MB (hosted's: 7.0 KB and 329 MB). A chain of `||` or `&&` tests whose
+  value is kept is also compiled as compares and branches rather than one
+  boolean per test.
+
+- **The self-hosted compiler refuses and builds more programs as hosted does**
+  (train 19: gaps, types, rest, realworld). A recursive alias stays a type
+  (`typeof` of its value, proc calls, overloads of two recursive aliases and
+  generic arguments follow hosted); an alias is read with the imports of the
+  file that wrote it, and a block parameter written with one is the type it
+  names; a free variable named like a class is told from it by identity (a
+  requirement's `U` beside a class `U` is accepted); a call retried with the
+  arguments restricted in another order binds the free names in that order; a
+  union metaclass given as a named argument is restricted as a positional one
+  is; a module's class variable is the includer's own copy; instances of a
+  generic trait are laid out and dispatched as the union of their
+  implementers; a call missing a late generic subclass that an arm on a
+  virtual owner covers keeps its targets; a call on an abstract type no
+  concrete class descends from has no type and no refusal; the flow after a
+  `defer`, a local assigned only in a branch the narrowing empties, a yielded
+  block typed apart from the callee's defer handler and a closured variable
+  hosted leaves unbound follow hosted. The loader reads a file first required
+  in a module header's body, and a file a macro's finished hook loads, as
+  hosted reads them. A closure over a wide struct `self` and a proc constant
+  lower, a `StaticArray` size keeps how it was written (`2`, `2_u8` and `+2`
+  are three types), the empty prelude's stand-in declares hosted's whole
+  primitive surface, and a failed cast names its place. Every def that does
+  not type is told, and the refusals name what hosted names: a class or enum
+  is no module, a cyclic include, a C struct field assigned another type,
+  `pointerof` of a library call, an unsafe module's report. A class variable
+  only a macro writes into a def is refused, and a generic instance's macros,
+  global paths through imports and aliases as ancestors resolve.
+
+- **Macros read what hosted reads** (train 19). A macro call in a `with ...
+  yield` scope asks that scope first; an annotation a macro writes as a call's
+  argument makes the call a raise; a variable's annotations and default value
+  are hosted's; `TypeNode#includers` of a generic module lists the types that
+  include its instances; a top-level site reads the declarations hosted has
+  read at that point, in its file and in others; `Annotation#[]` takes an
+  index as hosted does and `NamedTupleLiteral#[]` refuses a non-name key; `<<`
+  on an array a `for` or `map` walks and an interpolation in an annotation, a
+  default value or an argument are read as written; `offsetof` is an `Int32`
+  of the layout, as hosted folds it.
+
+- **The self-hosted optimizer and the amd64 back end do more** (train 19).
+  The IR optimizer collapses a branch whose arms forward to one block, folds a
+  repeated branch on a known value, makes a signed division of a non-negative
+  value unsigned, turns a chain of equality tests into a switch (and a
+  constant switch into arithmetic), keeps array fields and elements apart in
+  common-subexpression elimination, hoists loads of array fields out of loops
+  that cannot write them, inlines a callee of cost up to 64 from inside a
+  loop, folds the compares no value can fail or pass, and marks the narrow
+  adds that cannot wrap `nsw` so the selector skips their extension. The
+  register allocator coalesces copies in rounds, merges floating-point copies,
+  and lets a value that crosses calls live in a caller-saved register, saved
+  around them. The amd64 selector uses indexed addressing, constant division
+  and multiplication, sends compares and overflow flags straight into their
+  branch, writes a constant-length `memset` as stores in line and saves
+  callee-saved registers where they are first written; a peephole after
+  allocation forwards copies and drops dead writes and tests.
+
+- **The self-hosted compiler makes native code on several threads, and does
+  less on one** (train 21). The verifier and the native phase take a module's
+  functions on up to eight threads, one for each 4,000 IR instructions of the
+  native phase, so a small module stays on one; what is written is the same
+  bytes at any number, and `IYI_COMPILER_THREADS` names another. Before that
+  phase, the lexer reads words, blanks and comments by the byte, a macro's
+  text is parsed once and not once for the loader and once for the
+  declarations, an `if` merges the variables its branches write and no
+  others, a struct's places, a type's LLVM form and whether a def yields are
+  found once, the register allocator's tables are made at their size, and the
+  first collection waits for 96 MiB. A program linked with libc is the same
+  bytes at every build. `bench/native_parallel_exercise.sh` compares the
+  objects of 1, 2, 8 and 24 threads for three targets, reads every shared
+  object before and after for a thread's write, collects in every step of a
+  phase whose threads start late, and catches fourteen broken copies.
+
+- **The self-hosted compiler types a program's bodies with 45% fewer
+  instructions, and parses its files on several threads** (train 22). A call
+  that matched one overload exactly keeps the match, by receiver, name and
+  argument types, until a definition is added; a node holds its type and a
+  call its target; a def is compared once with each overload of its name. The
+  files a program names are parsed side by side before the loader reads them,
+  a long one in pieces. `bench/selfhost_parse_ahead_exercise.sh` compares every tree of
+  the prelude and the standard library with a whole parse's, and catches
+  seven broken copies.
+
+- **The self-hosted compiler makes native code while it lowers the program**
+  (train 22). A build with no optimizer pass no longer waits for the last
+  function to be lowered: each one goes to the threads once nothing more is
+  written in it, and is verified and compiled beside the lowering, which
+  itself does a third less work. What is written is the same bytes at any
+  number of threads. `bench/native_stream_exercise.sh` compares whole
+  programs for three targets at 1, 2, 8 and 24 threads and catches three
+  broken copies, and `bench/native_parallel_exercise.sh` nine more.
+
+- **A variable a block keeps and assigns again no longer has the
+  self-hosted compiler type the whole program twice** (train 21).
+  `found = nil; hooks.on { |value| found = value }` gives every read of
+  `found` the union of what it holds, which is known only once the block is
+  typed. That was found at the end, and the program was compiled again from
+  source; a chain of such variables took a third time. The def or the
+  top-level code it is in is now typed again by itself.
+  `bench/fixtures/compile_closed_over` is typed once and prints what
+  hosted's build prints.
+
+- **The self-hosted compiler's typer copies the locals of a branch when the
+  branch writes one** (train 21), not at every `if`.
+
+- **`Hash#dup` copies the table's arrays** (train 21). It put every pair into
+  a new table and hashed each key again; a table nothing was deleted from is
+  now copied as it stands, in the same order. The copy, its default, what is
+  deleted or added on either side afterwards and a copy made while the table
+  is walked are checked in `bench/collections_exercise.sh`, with three broken
+  copies caught.
+
+- **A name that starts with a capital letter of any script is a constant in
+  the self-hosted compiler, as in hosted** (train 21). `Ünder` was read as a
+  local variable: only the letters A to Z started a constant.
+
+- **The self-hosted compiler spends less time collecting and building its
+  tables** (train 19). The first collection comes after 48 MiB, not 4 MiB, the
+  collection before the native phase is skipped when the heap is small, and a
+  small live set grows 800 before the next collection; the lexer skips a
+  comment over its ASCII bytes, the instance-variable table of an owner is
+  built once per lowering, `Operand` and `XMem` are structs, and
+  `merge_if_vars` reads its variable tables by position.
+
+- **The self-hosted compiler takes a third less memory for a mid-size or
+  large program, and less time.** The typed program and the syntax trees are
+  dropped before the optimizer, not after it; an IR instruction is 112 bytes,
+  from 144, and a source location 16, from 48; and a compile whose heap is
+  2 GB or more when the optimizer starts collects often enough to stay near
+  5 GiB. On Linux x86_64 the compiler's own source peaks at 5.6 GB, from 9.0,
+  in 112 s of CPU time, from 131. Two iyi-web programs peak at 1.0 and 1.2 GB,
+  from 1.6 and 1.8, and with `--release` at 3.1 and 2.9 GB, from 4.1 and 4.4,
+  in 13% and 11% fewer instructions. What the compiler writes is the same.
+
+- **The self-hosted compiler builds an ordinary program with `--release` in a
+  third of the memory and three fifths of the instructions.** The optimizer
+  keeps its tables by the number a value carries, not in hash tables made
+  again for every pass, a pass that changed nothing is not run again on the
+  same function, a string's bytes share 256 constants, and a function's IR is
+  given up once its code is written. Between functions the compile collects
+  and gives back the pages its front end filled. On Linux x86_64, one CPU,
+  iyi-web's cookies and JSON API examples peak at 0.82 and 0.77 GB, from
+  2.9 and 2.8, in 41% and 39% fewer instructions, and hello and
+  `samples/iyi/collections.iyi` at 174 and 190 MB, from 405 and 487, under
+  what the hosted compiler takes. Without `--release` the two examples peak at
+  1.09 and 0.77 GB, from 1.17 and 0.96. What the compiler writes is the
+  same.
+
+- **A program the self-hosted compiler refuses is typed once or twice, not up
+  to 64 times.** Every def that does not type is found in one pass; a second
+  one runs only when a generic instance made late may have caused the refusal,
+  and the memory of the first is collected before it starts. A def that calls
+  one that did not type is refused for what it says itself, as hosted does. A
+  program that types and is refused for what a spawn or a handler on every
+  worker may not take is typed as often as one that is built.
+
 - **The self-hosted compiler's own source compiles in a third less memory,
   and nested `map`s no longer take time that doubles with their depth.**
   The typed program was still reachable when the native back end ran, so the
@@ -2149,6 +2915,24 @@
 
 ### Gates
 
+- **Gates are limited, named and watched** (train 19). A run, a mutation check
+  and each gate of a lane have a deadline and a heartbeat
+  (`MUTATION_LIMIT`, `GATE_RUN_LIMIT`, `SELFHOST_GATE_LIMIT`, weights per
+  gate): one that hangs is killed with its process tree and named, never
+  counted caught, with its resources in the heartbeat; a run, a check and a
+  lane's gate read no standard input; on MSYS the tree is found by MSYS's own
+  parent links. A partial dispatch (`only_jobs`, shards, `gate_limit`) runs
+  part of the gates of a run.
+
+- **A release differential gate.** `bench/native_release_diff_exercise.sh`
+  builds the programs of `bench/fixtures/release_diff` with the hosted compiler
+  and with the port's tool at every tier and requires the same output and
+  status; its mutation proofs break the optimizer, the register allocator, the
+  frame and the selector and require a difference.
+  `bench/native_regalloc_exercise.sh` proves on MIR, for both instruction
+  sets, that values a call crosses in caller-saved registers are saved and that
+  a copy between two spilled values of different slots is kept.
+
 - **The compiler written in iyi builds and runs the std exercise programs
   (#307).** `bench/selfhost_std_programs_exercise.sh` builds stage one,
   then builds and runs each `bench/std_*_exercise.iyi` with it on macOS,
@@ -2503,6 +3287,800 @@
 
 ### Fixed
 
+- **The self-hosted compiler's cache no longer grows with every new output
+  name.** Each `-o` kept a record and a lock file for good, 12 KB a name;
+  the 256 outputs built last keep theirs.
+
+- **The self-hosted compiler no longer refuses a `defer` around some calls
+  on Windows.** `g.spawn { defer puts "end"; go(n) }`, where `go` raises by
+  a cast alone, and a `defer` in a def that calls one whose block is never
+  yielded to stopped the build with "a call to the def go inside an MSVC
+  handler's body". A call whose raising is not known is now made as one
+  that may raise. `std_process_exercise`, `std_signal_exercise` and
+  `std_tuple_exercise` build for Windows.
+- **`std/base32` decodes in a parallel unit.** `Base32.decode` and
+  `Base32Hex.decode` read two module tables that made no claim, so a
+  `spawn(unit: :new)` that reached them was refused. The tables are filled
+  before the first task and only read, and say so now (#425, reported by
+  @cihadkocasahan). So do the tables of `std/eiy`, `std/mail`, `std/netip`,
+  `std/number_format`, `std/png`, `std/xz` and `std/zip`, which were refused
+  the same way.
+- **`std/option_parser` leaves what is written as a flag to be read as one
+  (#348).** An optional value (`--color [WHEN]`) took the next argument
+  unless it was exactly a flag the parser knew, so `--color -qx` made `-qx`
+  the colour. Anything that starts with `-` and is more than that is left
+  for the next step now; `--color=-qx` still gives it. A flag that needs a
+  value takes the next argument whatever it is, as before (`--link-flags
+  -lm`). After #371 by @MrSpy00.
+- **Two equal numbers are equal without `import std/int`.** `1_u32 == 1_u32`
+  answered false, and so did `==` between two `Int8`, `Int16`, `Int128`,
+  `UInt128` or `Float32`, unless the program had `std/int` or `std/float`
+  loaded; a hash never found such a key. `==` and `hash` of every number are
+  the prelude's now, with the answers those modules gave.
+
+- **Comparing two types of number that nothing compares is a compile
+  error.** For an `x` of `1_u32`, `x == 1` was false, `case x when 1` took
+  the `else`, and so for every pair outside `Int32`, `Int64`, `UInt8`,
+  `UInt16`, `UInt64` and `Float64`. The error names the module that has the
+  comparison, `std/int` or `std/float`.
+
+- **`a[0]?` of an array of an alias that names itself builds again.** With
+  `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method
+  Array(Value)#[]? must return (Array(Value) | String | Nil) but it is
+  returning Value", since `Array#[]?` returns its element before its nil.
+  0.22.0 built it; the driver `iyilang/redis` did not build.
+- **`install.sh` run by root gives the files to root.** They belonged to the
+  user who packed the archive, and in a container that has no such user `tar`
+  refused and ended the install.
+
+- **`ZipReader#extract` refuses a path through a symbolic link** (#357,
+  @canermastan). A link already on disk could carry an entry outside the
+  target directory; `std/tar` refused it already.
+
+- **Fixes in the library** (@MrSpy00).
+  - A `DnsError` prints its message, not its type's name (#359).
+  - `Base64.decode?` says "1 data character" (#360).
+  - `OcspResponse.parse` names the status it read when it is outside 0 to 6
+    (#361).
+  - `Iterator#reduce?` keeps folding after a nil (#363).
+  - `File.tempfile` with a block deletes the file after the block, not
+    before it (#364).
+  - `NamedTuple#clone` copies the arrays and hashes it holds (#366; #337).
+  - `File.touch?` answers false where `touch` refuses instead of panicking
+    (#367; #339).
+  - A UDP receive on a socket with no address is refused on Linux and macOS
+    as on Windows; it waited for ever (#368; #342).
+  - The setters of an XML node keep its name, prefix, parent and children in
+    step (#369; #344).
+  - `StaticArray[...]` builds in a module not marked `@[Unsafe]` (#376;
+    #338).
+  - A function's signature in a `.iyimod` report has one `pub` (#372; #349).
+
+- **A mark helper no longer takes the next mark's finish.** The first
+  helper to join a mark read whether that mark asks a finish after it had
+  counted itself done. Held off its core there until the next mark had
+  begun, it stopped the program while that mark's helpers were at work,
+  and the program ended with "a round of the mark began with a worker
+  counted in". It needs two helpers and an overloaded machine; no run
+  outside a forced one is known to have met it. 0.22.0 has it too.
+
+- **A long mark is no longer reported as one that does not end.** The line
+  "the collector's mark has run 10003 ms and is not over" came of the
+  mark's age alone, and a program whose heap is past the memory it may use
+  waits longer than that for its pages. The collector looks every ten
+  seconds now and says a mark that did nothing since the last look.
+
+- **A Bool passed to a C function on arm64 macOS keeps its value.** In a
+  program of the self-hosted compiler, one passed in a branch and read
+  again after it was read from a register that only the branch had written.
+
+- **An `Int128` or `UInt128` converts to a float on arm64 macOS and
+  Windows.** The self-hosted compiler refused it there, and with it
+  programs that divide such a number or compare it with a `Float64`.
+
+- **`Math.fma` builds on arm64 macOS** with the self-hosted compiler, and
+  with it what uses it in `std/math` and `std/complex`.
+
+- **The self-hosted compiler adds to an atomic float.** The atomic
+  primitives add to, subtract from, swap and compare a `Float32` or
+  `Float64`; it lowered none of them for x86_64.
+
+- **The self-hosted compiler passes C structs and unions by value.** To a
+  lib's functions, to a program's own `fun`, through a proc that C calls or
+  that holds a C function, and as external variables, by the rules clang
+  has for x86_64 Linux, x86_64 Windows and arm64 macOS. It refused them.
+
+- **A negative `Int8` or `Int16` reaches C as it is.** The self-hosted
+  compiler left what lies above the number in its register, and a C function
+  that clang compiled read -3 as 253. An `Int128` through a proc is C's on
+  Windows too.
+
+- **A C function that returns a large struct writes it where the caller
+  asked on arm64 macOS.** With an argument on the stack beside it, the
+  self-hosted compiler reused the register that holds that address before
+  the call, and the program crashed or wrote elsewhere.
+
+- **A packed C struct has room for all of its last field.** Where that
+  field is a struct that ends in padding, the self-hosted compiler left the
+  padding out, so a C function read an array of such structs, and the
+  arguments after one on the stack, at other places than they were written.
+
+- **A C function of more than eight arguments gets them on arm64 macOS.**
+  The self-hosted compiler wrote each one past the registers eight bytes
+  from the last; Apple's convention gives an `Int32` four and a `Bool` one,
+  so the callee read others. A thread-local's address passed after another
+  argument no longer replaces it either.
+
+- **The self-hosted compiler places what a generated `new` does where the
+  `initialize` is written.** A module whose `initialize(@p : Pointer(Int32))`
+  needs `@[Unsafe]` was refused at the parameter, a generic made over a
+  `Pointer` was not refused, and `UInt64x2.new(1_u64)` counted arguments
+  where hosted finds no method.
+
+- **A wrong program ends in its errors in the self-hosted compiler.** One
+  with a mistake in a visitor class ran for minutes and past 9 GB: defs that
+  call one another without a declared type were typed twice as often for each
+  def of the ring, a def that failed was typed again by every loop on the way
+  to it, and a program with a closed over variable was compiled again from
+  its source for an error that had nothing to do with it.
+
+- **A class with subclasses calls its own method in the self-hosted
+  compiler, whatever the program has of the same name.** A call written
+  without a receiver ran the program's def for every subclass that did not
+  define the method itself: a class with a `puts` of its own printed to the
+  terminal from its other methods as soon as it had a subclass. Such a call
+  now asks the class, its subclasses and then the scope around it, as the
+  hosted compiler does: the file's private defs before the program's, with a
+  number literal cast if need be, and also where the class takes only some
+  of an argument's types. One that goes to several functions of a file with a
+  `module` header is no longer refused, nor one of a name a file has a
+  private def of that takes only some of the argument's types.
+
+- **A def takes a module's value in the self-hosted compiler where an
+  abstract class includes the module.** `def weigh(thing : Cube)` was
+  refused a value typed as the module, though every value it can have is a
+  subclass the def takes.
+
+- **A recursion through a block with a free type builds in the self-hosted
+  compiler.** `synchronize { visit(child) }` in an untyped `visit`, with
+  `def synchronize(& : -> T) : T forall T`, stopped with "undefined constant
+  T".
+
+- **A macro in the self-hosted compiler compares types with type
+  arguments.** `{% if T == Array(String) %}` was false for a `T` that is
+  `Array(String)`, and so for a `Hash`, a tuple, a nilable type and an alias
+  that names itself: the branch after it was compiled. `Array(Int32).resolve
+  <= Array(String).resolve` was true. A macro may also write a generic type
+  of the program's own there.
+- **The self-hosted compiler no longer refuses some spawns below a recursion.**
+  A def with a default argument that is called with it and without it in one
+  recursion left a body of an earlier pass in the program, and a spawn in it
+  stopped the build with "spawn classification of ... is not ported".
+
+- **A type that grows without end is refused in the self-hosted
+  compiler.** `a = [a]` in a loop, a hash that holds itself in a block, a
+  proc that wraps the variable it closes over, and defs that return one
+  another's values in arrays or tuples are "too nested", as they are in the
+  hosted compiler. They ran out of memory or time, and a block that did not
+  settle was compiled with the types of its last pass.
+
+- **A mistake in a block is told where it is in the self-hosted compiler
+  when the block was to give a `forall` variable its type.** In a loop the
+  error was "undefined constant R", at the method in the library.
+
+- **The self-hosted compiler's memory does not depend on how busy the
+  machine is.** The compiler's own source took 5.4 to 5.7 GB without
+  `--release`, and up to 8.8 when a collection fell into the lowering; it
+  takes 4.3 to 4.5. An iyi-web program built with `--release` took 0.82 to
+  1.25 GB and takes 0.79.
+
+- **The self-hosted compiler says when a method does not implement an
+  abstract def for a generic or a tuple parameter.** `def pick(client :
+  Array(Int32))` where the abstract def takes a `String` was "not ported:
+  whether ... implements", and so was a parameter type with a typing error in
+  its name and one that takes any instance of a generic, which is right.
+
+- **The self-hosted compiler refuses a type that takes no arguments and is
+  written with some.** `getter title : String(UInt8)` was read as `String`,
+  and so was an instance or class variable, a local and a return type.
+
+- **A derive macro in the self-hosted compiler can ask for the defs it
+  wrote itself.** `{% unless @type.methods.any? { |m| m.name == "link" }
+  %}` further down in the same derive was refused, or the def it guards
+  was left out.
+
+- **The self-hosted compiler writes a macro's block body back as code that
+  parses.** `got = x == 0 ? [] of Int32 : load(x)!` in a block a macro
+  places with `{{ block.body }}` was refused with "unexpected token:
+  =". `case`, `select`, `nil?` and operands over several lines print as
+  the hosted compiler prints them.
+- **A macro in the self-hosted compiler can ask a parameter's type
+  whether it is nilable.** `a.restriction.resolve.nilable?` with `name :
+  String?` or `tags : Array(String)` was refused with "macro method
+  'TypeNode#nilable?' is not ported".
+
+- **The self-hosted compiler keeps the names of a destructured block
+  parameter inside the block.** `rows.each_with_index { |(a, b), i| ... }`
+  beside a variable `a` wrote the row's value into that variable, or was
+  refused when the types differed; the block has an `a` of its own.
+
+- **A def in the self-hosted compiler may yield values of different types
+  to one block and use what each yield answers.** `a = yield 1; b = yield
+  "s"` with `{ |x| x }` was refused with "union into a non-mixed target",
+  `show(yield 1)` ran the overload of the first value alone, and what such
+  a block assigned, returned or broke with was typed once for each yield
+  (`Array(Int32) | Array(Int32 | String)`). A `return [x]` in a loop that
+  widens `x` had the same extra types. So had a block's parameter where the
+  yielded value widens in a loop or by a later line.
+
+- **A def with `*rest : V` called by name in the self-hosted compiler.**
+  `def go(a = 1, *rest : V) forall V` was no match for `go(a: 3)`: the
+  superclass's `go` ran instead, or the call was refused.
+
+- **Restrictions few programs write choose the right overload in the self-hosted
+  compiler.** An argument typed by a recursive alias (`alias Tree = Hash(String,
+  Tree) | String | Nil`, given `{"a" => "b"}`) or a nil for `Union(List(T), Nil)`
+  took another overload. `Union(T, String)` joined what it does not take into
+  `T`, an alias of a generic (`alias List = Array`, `x : List(T)`) bound no
+  variable, and a value held as a lib's `type` had no `typeof` and no place in a
+  union.
+  A def that takes `Union(Int32, String)` ran before a later one that takes
+  `Int32`, and `Box.new(tree)` named the alias where it holds the union.
+
+- **A value of a lib's `type` keeps its type in the self-hosted compiler.**
+  With `type Num = Int32`, `n.class`, `typeof(n + 1)` and the overload chosen
+  for `n + 1` were those of an `Int32`. `n.to_s`, `n.to_i64`, a method of
+  `Num?`, and the fields of a struct with a `type` of its own were refused. A
+  parameter written `Int32*` takes no value of `type Ptr = Int32*`, as in the
+  shipped compiler; one written `Ptr` does.
+
+- **A variable after a `defer` in the self-hosted compiler.** Where the
+  cleanup loops or gives a block to a call, `typeof(v)` after the `defer`'s
+  scope lacked the types `v` had held on the way. A call that answers its
+  block's value, in a `while` whose condition leaves `v` no type, was refused.
+
+- **A `rescue` or `ensure` in an untyped def nothing calls is no error in the
+  self-hosted compiler**, as in the shipped one, and one written after an
+  expression is told at its keyword. A class may declare an instance
+  variable again with another type.
+
+- **What the self-hosted compiler says of a wrong program.** An error in a
+  block that also closes over a variable it assigns (`group do |g| ... n +=
+  1 ... end`) was told as `undefined constant U` at the def the block is
+  given to; `@b : Int32 = @a + 1` and `puts @a` in a class's body ended in
+  `BUG: instance variable @a is read with no self`; and type arguments given
+  to a type that takes none (`@rows : Array(Row(Int32))`), or a class that
+  writes its parent's type parameter (`class Pair(T) < Cell(E | T)`), were
+  taken. `pair(a: 1, b: wide)` of an `a : T, b : T` was refused as not
+  ported, and a block's written output (`-> Int32?`) was told as its type. A
+  `super` or `previous_def` nothing takes, and a call with a splat, marked
+  another place or named another reason. All are told as the shipped compiler
+  tells them.
+
+- **An `if` branch that ends in `while true`, or inside a value
+  (`{1, return}`), in the self-hosted compiler.** What the branch gave a
+  variable was left out of its type after the `if`: `typeof(x)` said `Int32` where the shipped compiler says
+  `Int32 | String`.
+
+- **A tuple read by a range in the self-hosted compiler.** `"#{t[1..]}"`,
+  `[t[1..]]` and a `when` branch with `t[1..]` were refused as an index of
+  the wrong type, and a constant range (`R = 0..1`, `t[R]`) built a program
+  that crashed.
+
+- **Proc literals in the self-hosted compiler.** A parameter with the name of
+  a local declared with a type (`x : Int32? = 1; ->(x : String) { x = "b" +
+  x }`) was held to that type, and a `typeof` in a literal's types was
+  refused. `->(n : Number) { n }` was taken and is refused, as in the shipped
+  one.
+
+- **Numbers beside a type parameter in the self-hosted compiler.**
+  `Pair.new(1, 2_i64)` of a `class Pair(T)` with two `T`s was refused, and
+  so was a number next to an array of a union, `f(1, [n])` for `x : T, y :
+  Array(T)`.
+
+- **The self-hosted compiler takes a tuple apart for a block kept as a
+  proc.** `Iterator.of(pairs).map { |k, v| ... }` and any block given to a
+  `&block : {A, B} -> C` parameter were refused with "read before assignment
+  to local variable", and a splat parameter of one was not ported.
+
+- **The self-hosted compiler gives `typeof` of what never returns.**
+  `typeof(raise "...")`, and of a method that ends every path in `raise` or
+  `exit`, was refused with "NoReturn doesn't have a metaclass".
+
+- **The self-hosted compiler keeps the arguments of `&.abs` apart where a
+  block takes several.** `xs.sort(&.abs)` in a file with another `&.` call
+  before it gave the proc two arguments of one name: refused by the
+  verifier where their types differ from what the body reads.
+
+- **The self-hosted compiler builds a lib that binds LLVM's bit
+  intrinsics.** `fun trailing = "llvm.cttz.i64"(...)`, and `ctlz`,
+  `ctpop`, `bswap`, `fshl` and `fshr` of 8 to 64 bits, were refused with
+  "intrinsic cttz is not lowered for x86_64 yet".
+
+- **The self-hosted compiler lets an `initialize` call a def whose default
+  reads `self`.** `@tabs = default_tabs`, with `def default_tabs(cols :
+  Int32 = self.cols)`, was refused with "instance variable '@tabs' must be
+  Slice(Bool), not Nil".
+
+- **The self-hosted compiler takes an instance variable's type through an
+  alias.** `@storage = Bytes.new(1024)`, `Bytes` being `Slice(UInt8)`, gave
+  the variable the alias for its type, and reading `@storage.size` was
+  refused; `@data = Bytes.of(text)` could not be inferred. A default
+  `values : Array(DBValue) = [] of DBValue` was refused with "can't
+  restrict" when the alias holds arrays of itself.
+
+- **The self-hosted compiler refuses a parallel unit that reaches state
+  other threads change.** A handler of `Server.serve` on several workers,
+  or a `spawn(unit: :new)`, that calls a def reading a `Set` or `Hash`
+  constant or class variable compiled and raced; hosted refuses it, with
+  the way the block reaches the state. A state with a `@[SafeReach]` claim
+  is reached as before.
+
+- **The self-hosted compiler builds a table of procs that use blocks.**
+  `OPS = {"sum" => ->(list : Array(Int32)) : Int32 { ... list.each { |x|
+  ... } ... }}`, a constant or class variable whose first value holds a
+  proc with a block that a def keeps, was refused with "a local of the
+  enclosing code without closure facts".
+
+- **The self-hosted compiler refuses an exported def without its types.**
+  `pub def total(numbers : Array(Int32))` in a module file compiled; hosted
+  asks for the return type, and for each parameter's, where the def is
+  written.
+
+- **The self-hosted compiler accepts a def whose parameter is written with
+  a type no variable holds.** `def attr(value : Number | String | Nil)` with
+  a return type was refused with "can't use Number in unions yet" though the
+  calls give it `Int32` and `Float64`; `{Number, Int32}`,
+  `Tuple(Number, Number)? = nil`, `Number*` and `Hash(String, Int | String)`
+  were as well.
+
+- **The self-hosted compiler passes a proc of any result where
+  `Proc(Int32, Nil)` is asked for.** `->(n : Int32) { list << n }` was
+  refused with "expected argument #1 ... to be Proc(Int32, Nil), not
+  Proc(Int32, Array(Int32))". Written `Int32 -> Nil`, the parameter takes
+  only a proc that returns nil, and `-> Animal` takes a proc of a subclass
+  as it is.
+
+- **The self-hosted compiler splats a tuple in a yield and into a block's
+  parameters.** `yield *pair` and `{ |first, *rest| ... }` were refused by
+  name.
+
+- **The self-hosted compiler answers what a macro asks of an instance
+  variable's type.** `ivar.type.union_types`, `type_vars`, `has_method?`,
+  `name(generic_args: false)` and `instance_vars`, and `instance_vars` of a
+  type the macro names (`Point.instance_vars`, `@type.superclass`,
+  `@type.instance`), were refused by name.
+
+- **The self-hosted compiler tests a module's value against a generic class
+  with subclasses.** `x.is_a?(Shelf)`, `x` a module that `Shelf(T)`
+  includes and `Capped(T) < Shelf(T)`, ended the compiler. `Pick(Animal.class)`,
+  a class as the argument of a generic with an abstract def, was refused, as
+  was `Rule(Array(Int32).class)`.
+
+- **The self-hosted compiler leaves a free variable only what the types
+  beside it do not take, also when an import names them.** A def with
+  `value : T | Bad`, `Bad` brought in by the def's own file, bound `T` to
+  the union with `Bad` in it, and the call was refused or answered the
+  wrong type.
+
+- **The self-hosted compiler types a def that keeps its block once when it
+  calls itself with other blocks.** `def step(n, &rest : Int32 -> Bool)`
+  that calls `step(n - 1) { ... }` in its body was refused with
+  "instantiation depth exceeded", and a backtracking matcher written that
+  way kept the compiler busy without an end.
+
+- **The self-hosted compiler keeps a captured block's parameter apart from
+  a variable of its name.** Given a value of another type in a block inside,
+  beside a `b` around both, `keep(3) { |b| list.each { |z| b = z } }` was
+  refused with "assign String to Int32".
+
+- **The self-hosted compiler lets a proc give a block's parameter another
+  type.** `list.each { |a| change = -> { a = [1]; a } ... }` was refused with
+  "hosted types every read of it as ...", as was a block that reads a
+  variable whose name a block in it uses for a parameter of another type.
+
+- **The self-hosted compiler no longer gives a variable the type of a block
+  parameter of its name after `next`.** `rows.each { |row| row.map { |k, a|
+  next 0 if k == "x"; ... } }` with an `a` around it was refused where that
+  `a` was read next ("downcast ... not ported"), or its `typeof` was wrong.
+
+- **The self-hosted compiler builds a program that imports `std/symbol`
+  alone.** A def a program or a module adds to `Int32`, `Bool`, `Symbol` or
+  another primitive type was typed even when nothing calls it, and
+  `Symbol.quote_for_named_argument(io, name)` read an `IyiIO#<<` only
+  `std/io` declares. That method now prints to the `io` it is given with no
+  other import.
+
+- **The self-hosted compiler takes a proc literal with `&` where the method
+  yields.** `list.each(&->(x : Int32) { total += x })` was refused with
+  "proc literal reads total, a local of the enclosing code without closure
+  facts" whenever the literal read a variable around it.
+
+- **The self-hosted compiler calls a primitive method by its argument's
+  name.** `x.fdiv(other: 2.5)` was refused with "a primitive called with
+  named arguments".
+
+- **The self-hosted compiler takes a range as a tuple's index.** `pair[0..1]`
+  and `t[-2..]` were refused with "primitive tuple_indexer_known_index
+  without a declared return type".
+
+- **The self-hosted compiler indexes a value that is a tuple or something
+  else.** `v[0]`, where `v` is `{Int32, String} | Array(Int32)` or a named
+  tuple beside a hash, was refused with "a dispatched primitive def [] on
+  Tuple(Int32, String) requires AST operands".
+
+- **The self-hosted compiler takes a tuple apart for a block whose def
+  answers what the block does.** `pairs.map { |k, v| v }` on an array of
+  tuples was refused with "read before assignment to local variable 'v'",
+  and `{ |k, v| k }` with "expected block to return Tuple(...)": the block
+  of a def with `& : T -> U` is typed before the def's body, and there the
+  first parameter took the whole tuple.
+
+- **The self-hosted compiler computes the numbers of macro code as hosted
+  does.** `{{ 7 / 2 }}` is `3.5` (it was `3`), `{{ 1.5 + 2 }}` is `3.5`
+  (`2.0`), `{{ 1.5 > 1.2 }}` is true, `{{ 1 == 1_i64 }}` is false and an
+  unsigned 64-bit or a 128-bit literal keeps all of its digits: every
+  literal was read as an `Int64`. `**`, `//`, `<<`, `>>`, `<=>`, `~`,
+  `chr`, `kind`, `to_number` and `zero?` were refused by name. A result
+  that does not fit its kind and a division by zero are refused with
+  hosted's message.
+
+- **The self-hosted compiler changes a struct held in a tuple where the
+  tuple lives.** `@pair[1].bump(1)`, `pair[1].x = 1` through a getter and
+  `h.pair[1].bump(1)` changed a copy of the element, and the program went on
+  with the old value: a tuple or named tuple in an instance variable, in a
+  struct's or a generic's instance variable, or picked by a branch.
+
+- **The self-hosted compiler narrows a variable where hosted does, and only
+  there.** Each of these built and then went wrong. `if x.as?(T) ... else
+  use(x) end` with `Nil` or `Bool` in the union crashed in the `else`: a
+  cast says nothing about the variable. `x.is_a?(B | C)` was true for every
+  class under the class `B` and `C` share. `pointerof` of a local that holds
+  a union read and wrote the type id when a branch had narrowed the local.
+  `[1, Animal.new] << Dog.new` crashed at the first call on the `Dog`: a
+  class in a union stands for the classes below it. A local assigned in a
+  loop or a block after its branch narrowed it out has the type it was given
+  there. A failed cast names the type as it is written.
+
+- **The self-hosted compiler builds more ordinary programs, and one it built
+  wrong.** An argument whose type is a recursive alias (`alias Json = Nil |
+  ... | Array(Json)`) kept the alias in the method: `typeof` named it, the
+  `else` of an `is_a?` did not narrow it and `case ... in` over its members
+  was not exhaustive. A method with no return type that calls itself in a
+  block another method captures (`Stream.new(n) { down(n - 1) }`) typed the
+  block as if the call answered nothing: the block gave nil, or the program
+  trapped. Refused before, and built now: a method with no return
+  type that reaches itself through a call several classes answer
+  (`@left.eval + @right.eval`, `kids.map(&.label)`); a class method called
+  through a class value and by name; a getter whose return type is wider
+  than its variable; `T.class`, and a generic with subclasses, in a generic's
+  instance variables; `|=`, `+=` and `until` in an enum's methods; a bare
+  `new` or class method in a constant of the class body; `initialize(@xs)`
+  over a variable of a trait's type; a `defer` in a spawned block; an
+  abstract method of a generic whose parameter is a class with subclasses, a
+  tuple, a proc or a type of the class's own parameters. A struct that holds
+  itself through a trait, an abstract struct or a recursive alias is refused
+  with hosted's message.
+
+- **The self-hosted compiler asks a class's subclasses for a trait.**
+  `x.is_a?(Drawn)`, `when Drawn` and `x.as?(Drawn)` were false for every value
+  of a class that does not implement `Drawn` itself, though a subclass of it
+  does. The bare name of a trait with an associated type or a parameter
+  matched none of its implementers, and a value of a trait beside one of an
+  implementer made the type `(Drawn | S)` where hosted's is `Drawn`.
+
+- **The self-hosted compiler orders overloads by the names their file
+  imports.** Beside an overload whose parameter is an alias of a union, a
+  parameter whose type the file imports was looked up with another file's
+  imports, and the generic overload was called instead of the specific one.
+
+- **The self-hosted compiler runs the overload and the branch hosted runs in
+  more programs.** `x : Array(T) | T` took no array, and `x : B | C` on a
+  named, `*` or `**` parameter took any class under the one `B` and `C`
+  share, so another overload ran. A variable a loop writes kept a type that
+  only an earlier look at the loop gave it. `x.is_a?(Module)` is true for an
+  instance of a generic class that is made further down in the program, and a
+  call on `Module | Nil` reaches it; hosted misses the first.
+
+- **The self-hosted compiler builds programs it refused or crashed on.** A
+  `break` with a value in a `while`, `self` as the declared type of a class
+  method called on a class picked at run time, `super` with named arguments
+  beside several overloads, a tuple read out of a union that holds a wider
+  one. Code that no type can reach, and that runs all the same
+  (`if x.nil? && (x = f)`), ends in hosted's `can't execute ...` panic, not in
+  an illegal instruction.
+
+- **The self-hosted compiler keeps what a block returns out of a method
+  called in a loop's block.** Under a local declared with a type
+  (`last : Int32? = nil`), `last = list.find { ... }` in an `each` block
+  was typed as `find`'s last value alone: a value stored elsewhere in the
+  same block read as nil, and most such programs were refused with
+  "downcast Nil to (Int32 | Nil)".
+- **The self-hosted compiler types more of the programs that use the `db`
+  library and its drivers as hosted does.** An `Array(V)` of a recursive alias
+  compared with an array of one of its members answered false when another
+  file wrote the alias. A def declared to answer an error type has that type,
+  virtual, whatever its body answers; a call through a virtual receiver that
+  one def of a subclass answers takes that class as `self`; a call on an
+  abstract type with no concrete class leaves what reads it untyped instead
+  of refusing the program; the class of a union and of a generic instance is
+  read in macros and restrictions. Macro code can write
+  `hash[key] = value`, read a named tuple's type by key, write
+  `%name{exps}` and ask a path, a generic or a union to `resolve`, and an
+  import of a moved package gives hosted's warning. A method a lib's typedef
+  does not have is refused with the typedef's name.
+- **The self-hosted compiler types a variable a `defer` or a proc closes
+  over once per instance of its method.** A generic method called with
+  two argument lists was refused when a closure read a variable assigned
+  again, and so was a `defer` that narrows one
+  (`conn = nil; conn = open; defer conn.close if conn`). A `defer` that
+  wrote a variable in a branch, a loop or a block and read it after printed
+  the type of the last write only when a panic ran it.
+- **The self-hosted compiler divides where hosted divides.** `k.v/2`,
+  `list[0]/3`, `(a + b)/2` and `nil/x` read the `/` as the start of a
+  regex literal.
+- **The self-hosted compiler guesses an instance variable's type from the
+  values hosted reads.** A hash, named tuple, range or proc literal, a
+  constant, a `case` or `||`, a class method's body and `@a, @b = pair`
+  give a variable with no written type its type; each was refused.
+- **The self-hosted compiler builds a block in unreachable code that reads
+  a variable a closure writes.** It refused it with `undefined constant T`.
+- **The self-hosted compiler no longer runs `[f(raise "x")]` in a `case`
+  arm with another panic than the program's.** It refuses the literal by
+  name there, as it does everywhere else.
+- **The self-hosted compiler reports an error in a captured block a loop
+  types again.** It ended in an internal message.
+- **The self-hosted compiler types a closure in a yielded block with every
+  type its variables have there.** After `last = 2`, a proc or a
+  `g.spawn { }` made in `2.times { seen = last; ...; last = "w" }` read
+  `seen` as an Int32 in the second round and printed a garbage number.
+- **The self-hosted compiler builds a closure over a variable that a block
+  in a loop declares.** `while true; read do |line|; found = ...; defer
+  found.close; end; end` was refused, as if the loop assigned `found`
+  again; `tools/iyi-fetch` is such a program.
+- **The self-hosted compiler knows an overload's free variable when it takes
+  part of a union.** `x : T | Array(T)`, given `Array(Int32) | String`,
+  takes the array with `T` as `Int32`; `T` was `Array(Int32)` in the body.
+- **The self-hosted compiler calls `value`, `value=`, `+` and `address` on a
+  union of pointers.** Each was refused.
+- **The self-hosted compiler's programs no longer die after a method, a loop
+  or a block that a type test ends early.** A call on an abstract class
+  written after one ended in `can't execute` when the first concrete class
+  is an instance of a generic made further down. An `if` around a `return`
+  that no type passes is no longer refused.
+- **The self-hosted compiler takes code after a call that never returns.**
+  The `!` of a call and an element of an array or hash literal, given a value
+  such a call would have made, were refused though the code is dropped.
+- **The self-hosted compiler builds a class variable set to a call in a class
+  a nested macro site writes.** `{% for n in %w(V) %} class {{n.id}};
+  @@cv = make; end {% end %}` inside a class body stopped the compiler when
+  `make`'s type was known before the body was typed.
+- **The self-hosted compiler builds a constant whose value is an operator
+  on floats or calls.** `RATE = 1.0 / 3.0`, `AREA = 4.0 * Math::PI ** 2`
+  and `N = size + 1` were refused as possible compile-time values.
+- **The self-hosted compiler reads a class variable from a method several
+  subclasses share.** Each class has its own copy, picked by the class of
+  `self` at run time; the read was refused.
+- **The self-hosted compiler's `--release` build runs independent modules in
+  load order.** It ordered them by the hash a debug build uses, so their
+  initialisers ran in another order than the hosted compiler's.
+- **The self-hosted compiler reads the words of `%w`, `%W` and `%i` as the
+  hosted compiler does.** A word ended at every nested bracket, escape and
+  interpolation: `%w(a{b}c d)` had five words, `%W(a#{x}b)` lost `x`, and
+  `%w()` with no word stopped the compiler.
+- **The self-hosted compiler builds a literal of a generic class, and a tuple
+  that splats another.** `Set{1, 2}` and `Hash{"a" => 1}` have the types of
+  their entries, and `{*pair, 3}` has the members of `pair`; the compiler
+  refused both.
+- **The self-hosted compiler keeps a proc or a large value in a class
+  variable.** `@@step = ->(n : Int32) : Int32 { n + 1 }` and a static array of
+  more than 128 bytes were refused, and so was the `typeof` of a class value
+  whose class has subclasses.
+- **The self-hosted compiler answers the macro methods hosted answers.** A
+  macro method of an array, a tuple, a hash, a range, a string, a type or
+  another node gives hosted's value, and hosted's sentence where hosted
+  refuses it. `[3, 1, 2][0..1]` gave one element, `call.receiver` gave `nil`
+  for a call without one, and `push` in an argument ran twice.
+- **The self-hosted compiler accepts a block that ends in a call on an
+  abstract class nothing implements.** A captured block, or a yield whose
+  method's value is the block's, was refused though nothing can reach it.
+- **A class variable after a struct is no longer cleared by a write of the
+  struct.** The self-hosted compiler placed a global right after the last
+  field of the struct before it, inside the struct's trailing padding, and a
+  copy of the whole struct overwrote it: `@@b : UInt8 = 200_u8` after a
+  struct ending in an `Int16` read 0. Thread-local class variables had the
+  same fault.
+
+- **The self-hosted compiler builds, as hosted does, more of the programs
+  real projects write** (sdogruyol). A refused
+  compile keeps no typed program for the next one (kriterm's compile
+  8 GB to about 2 GB flat, `damage_test` 3 GB to 0.5 GB); an `if` whose
+  other branch holds a leaf call is typed again when the leaf gets an
+  instance; a macro one file imports is found by a call another file writes;
+  a captured block's inputs and a generic's arguments under free variables
+  are virtual types (a generic def's proc literal answered the wrong class
+  silently); a proc passed to a C function is its function pointer (a
+  `qsort` callback crashed); `pointerof` in a `Share` block; a recursive
+  alias stays a type (`DBValue`); a union written with free variables and a
+  block's parameters hold the virtual type of each class (`rs.column_count`
+  in `db.query(sql) do |rs|`); a lib's alias and typedef in a `fun`'s
+  signature, `T.class` and `T.type_vars` of a bound type; a trait an `impl`
+  gives a type is a parent in overload comparison (`IndexableMutable`); a
+  generic trait's instance is laid out and dispatched as the union of its
+  implementers; a module's class variable is its includer's own; a free
+  variable named like a class is told from it by identity; the initializers
+  of a generic class are typed in every instance, so `sizeof(G(Int8))`
+  refuses what hosted refuses; `offsetof` is an `Int32` of the layout;
+  `@type` at the top level is the program's `TypeNode` named `main`; a
+  `{{ }}` inside a top-level expression is expanded where the top-level pass
+  reads it; `TypeNode#union_types` lists a nilable hierarchy type in hosted's
+  order where the port can tell; an annotation a macro writes as a call's
+  argument makes the call a raise, as hosted's cleanup does. Each cause has a
+  fixture compared with hosted's output and a broken copy in the compile or
+  pipeline gate.
+
+- **A captured block's types follow the variables it captures when they
+  widen (#415, Jason Waldrip).** `[b].class` read inside a block that a
+  holder stores, where `b = a` and a sibling block later writes a `String`
+  to `a`, printed `Array(Nil)` where hosted prints `Array(String | Nil)`,
+  with no refusal; the self-hosted compiler reused the types the block was
+  first typed with. A block keeps what it read of each captured variable
+  and is typed again when one of them has widened since, in a nested block,
+  a sibling block and the `first ||= current` of a parser's invalid-option
+  handler. `bench/lib/selfhost_pipeline.sh` runs the four fixtures against
+  hosted's output and proves the check with broken copies. A battery of 320 programs (a
+  variable captured by blocks and reassigned, retyped later, nested, in
+  generics, in loops, written with `||=`, read through `typeof`, `class`,
+  `inspect` and `[v].class`) builds and prints as hosted does in 316 cases in
+  the default build and in `--release`, refuses 4 by name and prints a
+  different result in none; the compiler before the fix printed a different
+  result for 6 and refused 67.
+
+- **The self-hosted formatter aligns consecutive inline comments and writes
+  empty and one-line brace blocks as `iyi fmt` does (#411, Jason Waldrip).**
+  Comments that follow code on consecutive lines are padded to one column
+  (a run with a non-ASCII character keeps its spacing until the hosted
+  terminal cell width is measured), `items.each { }` keeps its single space,
+  and a block whose body starts on the next line or ends in a comment keeps
+  its line structure. The formatter gate formats the new fixture against
+  hosted's output and proves the alignment and the empty block with broken
+  copies.
+
+- **The self-hosted parser reads a short block's assignments and
+  operators (#414, Jason Waldrip).** `x.map(&.[0] = 1)`, `x.each(&.name =
+  1)`, `x.each(&.name=(1))`, `x.select(&.!)` and `x.map(&.%(2))` were
+  refused with "expecting token ')', not '='". `bench/fixtures/
+  syntax_short_block.iyi` holds every form, in the parenthesised and the
+  bare argument position, and the parser gate compares its tree with
+  hosted's; two broken copies are caught.
+
+- **A link needs no temporary directory and does not disturb a neighbour
+  (#409, Jason Waldrip).** The linked file's name
+  is made beside the output by an exclusive create, the first of a hundred
+  `.iyi-link_N` names that nothing is at, so a missing or cross-volume
+  temporary directory (an output on another Windows drive) no longer panics
+  with "Cannot resolve realpath" and a file of that name a user keeps is left
+  as it was. The stage-one gate checks a build with a nonexistent temporary
+  directory.
+
+- **An operand that never returns ends the construct that holds it, and a
+  call with a part that never returns is typed as hosted types it.** A
+  call with an argument or receiver that never returns
+  (`foo(raise "x")`), a condition of an `if`, `unless`, `while`, `&&`,
+  `||` or ternary and an element of a tuple literal left instructions after
+  an `unreachable`, which the IR verifier refused: a compiler crash on a
+  valid program. The lowering stops where hosted's cleanup replaces the
+  construct by the operand. A string interpolation is a `String` whatever
+  its parts, a block ending with such a call is "can't infer block return
+  type", and a method of `NoReturn` written as a receiver is refused, as
+  hosted does. An array or hash literal element that is a call with a
+  `NoReturn` argument is refused by name: hosted leaves the stores of the
+  literal untyped, so the statement that holds it panics with "can't
+  execute ..." before the elements ahead of it run, and the port printed the
+  argument's own panic after running them. A battery of 1,292 programs
+  (17 operands in 38 contexts, in a def and at the top level) has 0 programs
+  the port builds that hosted refuses.
+
+- **On Windows, the compiler's own tools end with the runtime's `exit`, not
+  the C library's.** `iyi-compile-native`, the loader's refusals, the stage-one
+  driver and the other tools under `src/compiler/tools/` ended with a declared
+  `LibC.exit`, which on Windows is `ExitProcess`: it ends every other thread
+  first, and a collection of the tool's phase threads that had just suspended
+  the main thread left it suspended with nobody to resume it, one thread in
+  Wait/Suspended, no CPU, and a process neither `taskkill` nor `Stop-Process`
+  could end. One refusal in about sixty hung (34 of 3,000 runs of
+  `lowprim_char_ord.iyi` here), and the pipeline gates, which run the tool
+  over hundreds of refusals, hung four Windows shards at the job's four hours.
+  The tools end with `exit(status)` now, which keeps the runtime lock and
+  ends the process with `TerminateProcess`: 0 in 1,500 of the refusals, and 0
+  in 3,000 of a program that allocates on four threads and ends at once by
+  `exit`, by an unhandled raise or by returning from `main`, built by the
+  hosted compiler and by the self-hosted one (7 in 3,000 by the C library's). A program of
+  yours that declares the C library's `exit` in a `lib` and calls it keeps the
+  hazard on Windows: call `exit` instead. `bench/selfhost_win_exit_exercise.sh`
+  runs the tool over refusals, refuses the C `exit` in `src/compiler`, and runs
+  a stress program (a fifth thread collecting back to back) whose control, the
+  C `exit`, hangs 88 runs in 1,500.
+- **Windows: a thread whose registers cannot be read for a moment no longer
+  ends the program in a memory fault (#397, #423, @Tuntii; cause and
+  retry found by @deAYS).** `GetThreadContext` can refuse
+  a live, suspended thread (`ERROR_GEN_FAILURE`) and answer when asked
+  again. The stop took the refusal for a stack pointer of 0, so the
+  collector scanned up from address 0 and died reading past the shared page
+  at `0x7FFE0000`. It asks again now, and a thread whose registers never
+  come, or one that has ended, ends the program with "a stopped thread's
+  registers could not be read". Reported with the cause and the retry by
+  @deAYS, whose program that draws with Direct2D crashed in 2 of 400 runs
+  and in 0 of 1,000 with it. `bench/windows_exercise.sh` refuses each stop
+  103 times, and its copy that answers 0 again dies.
+- **Windows: an arena's tables are committed with its slabs, not whole
+  (#390, #393, @Tuntii).** An arena committed four bytes for every chunk its 16 MiB could
+  hold when it was mapped - 4 MiB for the 16-byte class - because the mark
+  reads the entry of any word that lands in an arena, and Windows charges a
+  committed page whether it is touched or not. An arena is one thread's and
+  one class's, so the charge grew with threads times classes and not with
+  what the program kept. The entries and colour bytes are committed with
+  the slab they stand behind now (`IyiHeap.commit_tables`), and the mark
+  and the write barrier refuse a word past them by a word of the arena's
+  header (`OFF_TABLE_END`) that they read from a line they had already
+  read. Measured on Windows 10 x86_64, 16 cores, release: sixteen threads
+  with 36 MB live, private bytes 534 MB to 182; two threads with 1 MB
+  live, 93 MB to 34; a program before its first allocation, 28 MB to 17.
+  `bench/parallel_mark.iyi`'s mark reads the same before and after (21.5
+  and 20.8 ms alone, 8.0 and 7.8 with helpers, medians of ten).
+  `bench/windows_exercise.sh` counts what stands committed ahead of each
+  arena's grid, by `VirtualQuery`: 14 to 16 KB an arena, where the whole
+  tables read 598 to 696 KB, on sixteen cores and on four alike, and the
+  bar is 64 KB. The same program hands the mark and the write barrier
+  words that land past an arena's tables, and a copy of the prelude
+  without either bound dies of a memory fault there. A partition's arena
+  (`-Dheap_partitions`) keeps its tables whole. Linux and macOS charge
+  nothing for an untouched page and compile the code they did.
+- **`std/file` builds for an Intel Mac (#381, #395, @Tuntii).** `x86_64-apple-darwin` has
+  no concurrency runtime and so no `sleep`, which the wait of
+  `flock_exclusive` and `flock_shared` named, and every program that
+  imported `std/file` was refused with "undefined method 'sleep'". The
+  wait there is `usleep`: the program is one thread, with no other task
+  to run and none to cancel it. `bench/std_file_exercise.sh`
+  cross-compiles a program that opens and locks a file for that target.
+- **A fault that a DLL handles itself no longer ends a Windows program
+  (#406).**
+  The runtime's fault handler is asked before any frame, and it took every
+  access violation for the program's own: `IsBadReadPtr`, which reads a bad
+  address under its own `__except` and answers 1, ended the program with
+  "died of a memory fault". A fault in a DLL now goes to the frames first
+  and is named when none takes it. In a task it is still named at once,
+  handled or not, because a task's stack has no frame that asks Windows'
+  last filter. `bench/panics.sh` checks both, with the old handler as the
+  proof.
+- **The idle trim no longer hands back pages under a live object.**
+  A pool idle for a second has its warm pages handed back
+  (`IyiMark.trim_idle`), each warm run but the page a chunk reaches into
+  from below. A chunk longer than a page reaches further, and idle bits
+  could lie under one: a run of dead chunks lists its whole pages from
+  the first boundary past its first chunk's head, the pages turn idle at
+  the next pause if no cache took the batch, and two collections later
+  the sweep linked that chunk again and a refill handed it out with the
+  bits still set. The trim then released those pages, and the object
+  read as zero past the page after its head's. It took a class whose
+  chunk is longer than a page and no whole number of pages - 7,168,
+  10,240 and 14,336 bytes on 4 KB pages - and a trim that followed
+  collections it did not run beside, which `bench/trim_stress.iyi`, the
+  trim back to back, never made. `IyiMark.close_run` now takes the idle
+  bits off the whole pages of a run it closes, their counts with them,
+  before it lists or hands back those pages. The same bits had the pages
+  counted twice, so an arena's count of warm pages never returned to
+  zero and every later refill of the class looked for warm runs that
+  were not there. `bench/trim_rest.iyi` makes the shape: before, 5 of
+  its 9 passes read live blocks back as zero (31 of 374 blocks of 7,000
+  bytes, 5,109 words, in the first) and 8 found counts off, in 5
+  runs of 5 on Windows 10 x86-64 and on
+  Linux x86-64 (8 vCPUs); after, none. `bench/sweep_exercise.sh` runs it
+  and proves it fails against a prelude that leaves the bits. darwin's
+  16 KB pages have the same arithmetic in 28,672, 40,960 and 57,344
+  bytes; the program asks for those classes there and was not run there
+  (#392, Tuntii).
+
 - **A package whose last path segment has a `-` can have its root module
   imported (#328).** `iyi init github.com/me/iyi-web` writes `iyi_web.iyi`,
   the CHANGELOG has said since 0.15.1 that a consumer's `import` reads that
@@ -2589,6 +4167,19 @@
   those refusals, first, when the loop settles. What the narrow types
   satisfy (an `Array(Int32)` handed to an `Array(Int32 | String)`
   parameter, a return the declared union admits) still builds.
+
+- **An array and a table let go of what was taken out of them (#439).**
+  `Array#pop`, `shift`, `delete`, `truncate` and `clear`, `Hash#delete` and
+  `shift`, and `Set#delete` changed a size or a flag and left the element
+  where it was. The collector scans that memory whole, so a drained queue
+  or a cache that dropped its oldest entry held all it had ever held: the
+  report's program still had 104 MB after five of its six ways of emptying
+  100 MB, and has none now. The slot is zeroed, by a `Pointer` primitive
+  both compilers answer, which writes nothing where the element's type
+  holds no pointer: an `Array(Int32)` does what it did. `Array#reverse_each`,
+  `rindex`, `bsearch`, `bsearch_index`, `equals?`, `delete_if`, `max_by` and
+  `min_by` do not read an element their own block took out;
+  `Deque#reverse_each` ended in a memory fault there.
 
 - **wasm32's mark queue grows past its second page (#271).** The queue of
   objects still to scan starts with room for 7,936. When it filled it took
@@ -2818,6 +4409,11 @@
   `bench/fixtures/lower_struct_receiver.iyi` lowers to the hosted module and
   runs the same as hosted (exit 68); the lower-core gate catches each of the
   six receiver kinds going back to the copy.
+
+- **`std/png` refuses a gAMA value past 2^31 - 1 (#440).** The value was
+  converted to an `Int32` unchecked, so a file whose gAMA holds 2147483648
+  or more ended the program with "arithmetic overflow". `Png.decode` now
+  answers a `PngError`, as it does for the other malformed chunks.
 
 - **`std/http` bounds what comes beside an answer, and reads a length
   exactly (PR 294).** A client read any number of interim (1xx) answers,
@@ -32592,7 +34188,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,405-line library and nothing else. Every other
+  written against iyi's own 37,944-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

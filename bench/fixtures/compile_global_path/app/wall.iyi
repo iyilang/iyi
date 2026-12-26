@@ -1,0 +1,6 @@
+module app/wall
+
+# This file imports nothing: its `::Base` is no name it reaches.
+pub def show : Nil
+  puts ::Base
+end

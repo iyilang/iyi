@@ -6,7 +6,8 @@ import compiler/ir/inst::{Op, Inst, Block, GepAux, MemAux, Ordering}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/builder::{Builder}
-import compiler/ir/opt/analysis::{DefUse, FunctionIndex, Cfg, DomTree}
+import compiler/ir/numbering::{ValueInts}
+import compiler/ir/opt/analysis::{DefUse, SparePlace, FunctionIndex, Cfg, DomTree}
 import compiler/ir/opt/edit::{Editor, new_phi}
 
 # All maps are lookup tables only. Traversal order comes from uses, blocks, and RPO.
@@ -43,7 +44,7 @@ end
 
 # Only direct ordinary loads and stores of one scalar type can be promoted.
 def allocated_scalar(alloca : Inst) : IrType?
-  return nil unless alloca.op == Op::Alloca && alloca.args.empty?
+  return nil unless alloca.op == Op::Alloca && alloca.arg_count == 0
   aux = alloca.aux
   return nil unless aux.is_a?(GepAux)
   type = aux.as(GepAux).source_type
@@ -130,7 +131,7 @@ def collect_slot_blocks(slot : PromotedSlot, du : DefUse, positions : FunctionIn
 end
 
 # Iterated dominance frontiers, pruned by liveness. Slots are visited in alloca order.
-def place_slot_phis(slot : PromotedSlot, id : Int32, cfg : Cfg, dom : DomTree, editor : Editor, block_phis : Hash(Int32, Array(Inst)), phi_slot : Hash(Inst, Int32)) : Nil
+def place_slot_phis(slot : PromotedSlot, id : Int32, cfg : Cfg, dom : DomTree, editor : Editor, block_phis : Hash(Int32, Array(Inst)), phi_slot : ValueInts) : Nil
   work = [] of Int32
   queued = Hash(Int32, Bool).new
   k = 0
@@ -168,13 +169,13 @@ def place_slot_phis(slot : PromotedSlot, id : Int32, cfg : Cfg, dom : DomTree, e
   end
 end
 
-def promoted_id(value : Value, slots : Hash(Inst, Int32)) : Int32?
-  return nil unless value.is_a?(Inst)
-  slots[value.as(Inst)]?
+def promoted_id(value : Value, slots : ValueInts) : Int32?
+  id = slots[value]
+  id < 0 ? nil : id
 end
 
 # One iterative dominator-tree walk renames all slots, so a large block is scanned once.
-def rename_slots(cfg : Cfg, dom : DomTree, editor : Editor, slots : Array(PromotedSlot), slot_ids : Hash(Inst, Int32), block_phis : Hash(Int32, Array(Inst)), phi_slot : Hash(Inst, Int32)) : Nil
+def rename_slots(cfg : Cfg, dom : DomTree, editor : Editor, slots : Array(PromotedSlot), slot_ids : ValueInts, block_phis : Hash(Int32, Array(Inst)), phi_slot : ValueInts) : Nil
   frames = [RenameFrame.new(0, 0)]
   pushed = [] of Int32
   while !frames.empty?
@@ -264,13 +265,15 @@ end
 pub def run_mem2reg(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
   fn.relink
+  entry = fn.blocks[0]
+  # The analyses are made for a scalar alloca, and most functions have none left after the first run.
+  return false unless entry.insts.any? { |inst| inst.op == Op::Alloca && !allocated_scalar(inst).nil? }
   cfg = Cfg.new(fn)
   positions = FunctionIndex.new(fn)
-  du = DefUse.new(fn)
+  du = DefUse.spare(SparePlace::Mem2Reg, fn)
   builder = Builder.new(mod)
   slots = [] of PromotedSlot
-  slot_ids = Hash(Inst, Int32).new
-  entry = fn.blocks[0]
+  slot_ids = ValueInts.new
   k = 0
   while k < entry.insts.size
     alloca = entry.insts[k]
@@ -287,7 +290,7 @@ pub def run_mem2reg(mod : Module, fn : Function) : Bool
   dom = DomTree.new(cfg)
   editor = Editor.new(fn, du)
   block_phis = Hash(Int32, Array(Inst)).new
-  phi_slot = Hash(Inst, Int32).new
+  phi_slot = ValueInts.new
   k = 0
   while k < slots.size
     slot = slots[k]

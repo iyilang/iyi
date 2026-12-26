@@ -74,7 +74,7 @@ fi
 
 echo
 echo "== every html section reported"
-for phrase in "== escape" "== unescape"; do
+for phrase in "== escape" "== unescape" "== character lookups"; do
   if ! grep -q "$phrase" "$WORK/html-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1

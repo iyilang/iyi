@@ -1,0 +1,89 @@
+; iyi-ir 1
+source_filename = "fold_bounded"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; An unsigned compare of a value whose bound the instruction states against a constant that settles it.
+define internal i1 @shift_over(i64 %x) {
+entry:
+  %s = lshr i64 %x, 3
+  %c = icmp ugt i64 %s, 2305843009213693951
+  ret i1 %c
+}
+
+define internal i1 @shift_within(i64 %x) {
+entry:
+  %s = lshr i64 %x, 3
+  %c = icmp ule i64 %s, 2305843009213693951
+  ret i1 %c
+}
+
+define internal i1 @mask_over(i32 %x) {
+entry:
+  %m = and i32 %x, 255
+  %c = icmp ult i32 %m, 256
+  ret i1 %c
+}
+
+define internal i1 @mask_not_under(i32 %x) {
+entry:
+  %m = and i32 %x, 255
+  %c = icmp uge i32 %m, 256
+  ret i1 %c
+}
+
+define internal i1 @widened(i8 %x) {
+entry:
+  %w = zext i8 %x to i64
+  %c = icmp ugt i64 %w, 1000
+  ret i1 %c
+}
+
+; The bound leaves the sign clear: a signed compare is settled like an unsigned one, and against a negative constant always.
+define internal i1 @signed_over(i64 %x) {
+entry:
+  %s = lshr i64 %x, 3
+  %c = icmp sgt i64 %s, 2305843009213693951
+  ret i1 %c
+}
+
+define internal i1 @signed_under_zero(i64 %x) {
+entry:
+  %m = and i64 %x, 4095
+  %q = udiv i64 %m, 64
+  %c = icmp slt i64 %q, 0
+  ret i1 %c
+}
+
+define internal i1 @signed_over_minus_one(i32 %x) {
+entry:
+  %r = urem i32 %x, 10
+  %c = icmp sgt i32 %r, -1
+  ret i1 %c
+}
+
+define internal i1 @extended(i8 %x) {
+entry:
+  %a = and i8 %x, 100
+  %w = sext i8 %a to i32
+  %c = icmp ule i32 %w, 100
+  ret i1 %c
+}
+
+define internal i1 @either(i1 %which, i32 %x, i32 %y) {
+entry:
+  %a = and i32 %x, 15
+  %b = and i32 %y, 31
+  %v = select i1 %which, i32 %a, i32 %b
+  %c = icmp ult i32 %v, 32
+  ret i1 %c
+}
+
+define internal i1 @sum(i8 %x, i8 %y) {
+entry:
+  %a = and i8 %x, 100
+  %b = and i8 %y, 100
+  %s = add i8 %a, %b
+  %c = icmp ugt i8 %s, 200
+  ret i1 %c
+}

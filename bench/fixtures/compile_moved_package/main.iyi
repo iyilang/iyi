@@ -1,0 +1,6 @@
+# A module of the program's own package read by the name it had before its package's build named it `Appx::Codec`: the old
+# spelling `Codec::Codec` still resolves, and is warned about where it is written (SPEC.md III.7).
+import codec
+
+puts Codec::Codec.name
+puts ::Codec::Codec.name

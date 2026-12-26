@@ -1,0 +1,215 @@
+# The places of the wire and of the compiler (hosted lsp/text.cr and the end of lsp/analysis.cr). The compiler counts lines
+# and characters from 1; the protocol counts lines from 0 and characters in UTF-16 units from 0.
+
+module compiler/lsp/text
+
+import compiler/syntax/lexer::{Lexer}
+import std/json::{Any}
+
+pub class WireText
+  # A frame's body with half of a surrogate pair, `\ud83d` alone, as U+FFFD: an editor's buffer can hold one, and JSON
+  # may write it, but no text can. The two are as wide, so the columns after it stand.
+  def self.mended(body : String) : String
+    return body unless body.includes?("\\u")
+    String.build do |io|
+      from = 0
+      at = 0
+      while at < body.bytesize
+        if body.byte_at(at) != 92_u8
+          at += 1
+          next
+        end
+        unit = escaped_unit(body, at)
+        if unit.nil?
+          at += 2
+        elsif unit < 0xD800 || unit > 0xDFFF
+          at += 6
+        elsif unit <= 0xDBFF && (low = escaped_unit(body, at + 6)) && low >= 0xDC00 && low <= 0xDFFF
+          at += 12
+        else
+          io << body[from, at - from] << "\\ufffd"
+          at += 6
+          from = at
+        end
+      end
+      io << body[from, body.bytesize - from]
+    end
+  end
+
+  # The UTF-16 unit of the `\uXXXX` at *at*, or nil when there is none.
+  private def self.escaped_unit(body : String, at : Int32) : Int32?
+    return nil if at + 6 > body.bytesize || body.byte_at(at) != 92_u8 || body.byte_at(at + 1) != 117_u8
+    body[at + 2, 4].to_i?(16)
+  end
+
+  # The bytes of the character that starts with *byte*.
+  def self.width(byte : UInt8) : Int32
+    return 1 if byte < 0xC0_u8
+    byte < 0xE0_u8 ? 2 : byte < 0xF0_u8 ? 3 : 4
+  end
+
+  # The column of the compiler's at *character* units into *line*; past the line's end, the one after its last character.
+  def self.column_of(line : String, character : Int32) : Int32
+    units = 0
+    column = 1
+    at = 0
+    while at < line.bytesize && units < character
+      width = WireText.width(line.byte_at(at))
+      units += width == 4 ? 2 : 1
+      column += 1
+      at += width
+    end
+    column
+  end
+
+  # The units before *column* of *line*.
+  def self.character_of(line : String, column : Int32) : Int32
+    units = 0
+    met = 1
+    at = 0
+    while at < line.bytesize && met < column
+      width = WireText.width(line.byte_at(at))
+      units += width == 4 ? 2 : 1
+      met += 1
+      at += width
+    end
+    units
+  end
+
+  # The units of the whole of *line*.
+  def self.length(line : String) : Int32
+    character_of(line, line.bytesize + 1)
+  end
+
+  # The byte of *text* at a place of the wire. A place past a line's end is its end, before the `\r` of a `\r\n`.
+  def self.offset_at(text : String, line : Int32, character : Int32) : Int32
+    at = 0
+    met = 0
+    while met < line && at < text.bytesize
+      met += 1 if text.byte_at(at) == 10_u8
+      at += 1
+    end
+    units = 0
+    while units < character && at < text.bytesize
+      byte = text.byte_at(at)
+      break if byte == 10_u8 || (byte == 13_u8 && at + 1 < text.bytesize && text.byte_at(at + 1) == 10_u8)
+      width = WireText.width(byte)
+      units += width == 4 ? 2 : 1
+      at += width
+    end
+    at < text.bytesize ? at : text.bytesize
+  end
+
+  # *text* with one change of a `didChange` made: its range replaced, or the whole when it names none. A change of another
+  # shape changes nothing.
+  def self.apply(text : String, change : Any) : String
+    written = change["text"]?
+    said = written ? written.as_s? : nil
+    return text if said.nil?
+    range = change["range"]?
+    return said if range.nil?
+    first = place(range["start"]?)
+    last = place(range["end"]?)
+    return text if first.nil? || last.nil?
+    from = offset_at(text, first[0], first[1])
+    to = offset_at(text, last[0], last[1])
+    to = from if to < from
+    text[0, from] + said + text[to, text.bytesize - to]
+  end
+
+  private def self.place(at : Any?) : Tuple(Int32, Int32)?
+    return nil if at.nil?
+    line = at["line"]?
+    character = at["character"]?
+    return nil if line.nil? || character.nil?
+    first = line.as_i?
+    second = character.as_i?
+    first.nil? || second.nil? ? nil : {first, second}
+  end
+
+  # *good* laid over the lines of *now*: the lines the two share at the start and at the end stay where *now* has them, and
+  # those between are *good*'s, filled up with blank ones, or all blank where *good* has more than fit. A place outside the
+  # edit then names the same line in both.
+  def self.rebase(good : String, now : String) : String
+    before = good.split('\n')
+    after = now.split('\n')
+    limit = before.size < after.size ? before.size : after.size
+    head = 0
+    while head < limit && before[head] == after[head]
+      head += 1
+    end
+    tail = 0
+    while tail < limit - head && before[before.size - 1 - tail] == after[after.size - 1 - tail]
+      tail += 1
+    end
+    inner = before.size - head - tail
+    room = after.size - head - tail
+    inner = 0 if inner > room
+    lines = before[0, head + inner]
+    (room - inner).times { lines << "" }
+    lines.concat(before[before.size - tail, tail])
+    lines.join("\n")
+  end
+
+  # What ends the lines of *text*, as its first line says.
+  def self.ending(text : String) : String
+    at = text.byte_index("\n")
+    at && at > 0 && text.byte_at(at - 1) == 13_u8 ? "\r\n" : "\n"
+  end
+
+  # The byte *column* starts at.
+  def self.byte_of(line : String, column : Int32) : Int32
+    at = 0
+    met = 1
+    while at < line.bytesize && met < column
+      at += WireText.width(line.byte_at(at))
+      met += 1
+    end
+    at < line.bytesize ? at : line.bytesize
+  end
+
+  # The column *searched* starts at in *line*, looked for from *column* on.
+  def self.index_from(line : String, searched : String, column : Int32) : Int32?
+    at = line.byte_index(searched, byte_of(line, column))
+    at ? line[0, at].size + 1 : nil
+  end
+
+  def self.name_char?(char : Char) : Bool
+    Lexer.ident_part?(char)
+  end
+
+  # The first and last character of the name at *column* of a line, from 0: the letters of a name, the `@` before it and a
+  # `?` or `!` after it. nil where there is none.
+  def self.word_range(chars : Array(Char), column : Int32) : Tuple(Int32, Int32)?
+    at = column - 1
+    at = chars.size - 1 if at >= chars.size
+    return nil if at < 0
+    met = chars[at]
+    return nil unless name_char?(met) || met == '?' || met == '!' || met == '@'
+    from = at
+    while from > 0 && name_char?(chars[from - 1])
+      from -= 1
+    end
+    while from > 0 && chars[from - 1] == '@'
+      from -= 1
+    end
+    to = at
+    while to < chars.size - 1 && name_char?(chars[to + 1])
+      to += 1
+    end
+    to += 1 if to < chars.size - 1 && (chars[to + 1] == '?' || chars[to + 1] == '!')
+    {from, to}
+  end
+
+  def self.word_at(line : String, column : Int32) : String?
+    chars = line.chars
+    if found = word_range(chars, column)
+      return String.build { |io| chars[found[0], found[1] - found[0] + 1].each { |char| io << char } }
+    end
+    nil
+  end
+
+  def self.capital?(word : String) : Bool
+    !word.empty? && Lexer.constant_start?(word.chars[0])
+  end
+end

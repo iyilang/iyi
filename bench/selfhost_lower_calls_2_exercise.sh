@@ -48,13 +48,20 @@ prove_mutation "a class method through the bare generic name names its scope wit
 prove_mutation "TypeNode#name(generic_args: false) keeps the generic arguments" "$REPO/src/compiler/macros/methods.iyi" \
   '              return MacroId.new(bare)' '              return MacroId.new(name)' -- lower_calls_check || status=1
 prove_mutation "a lib call omits the unreachable after NoReturn" "$REPO/src/compiler/lower/call.iyi" \
-  "    low.builder.unreachable" "    low.last = llvm_nil(low)" -- lower_calls_check || status=1
+  "    low.builder.unreachable
+    low.last = llvm_nil(low)
+  elsif ret.is_a?(NilType)
+    low.last = llvm_nil(low)
+  elsif ret.is_a?(ProcInstanceType)" "    low.last = llvm_nil(low)
+  elsif ret.is_a?(NilType)
+    low.last = llvm_nil(low)
+  elsif ret.is_a?(ProcInstanceType)" -- lower_calls_check || status=1
 prove_mutation "the return after a terminated block is not skipped" "$REPO/src/compiler/lower/fun.iyi" \
   "  return if block_ended?(low)" "  low.last = low.last" -- lower_calls_check || status=1
 prove_mutation "a def's unwind table is async on aarch64" "$REPO/src/compiler/lower/fun.iyi" \
   'return "sync"' 'return "async"' -- lower_calls_check || status=1
 prove_mutation "a def loses its darwin frame pointers" "$REPO/src/compiler/lower/fun.iyi" \
-  "  if darwin_triple?(triple)" "  if false" -- lower_calls_check || status=1
+  '"all", nil) if darwin_triple?(triple)' '"all", nil) if false' -- lower_calls_check || status=1
 prove_mutation "a macOS triple loses its frame pointers" "$REPO/src/compiler/lower/fun.iyi" \
   '  triple.includes?("darwin") || triple.includes?("macosx")' '  triple.includes?("darwin")' -- triple_check || status=1
 prove_mutation "the printer writes uwtable as an attribute, not uwtable(sync)" "$REPO/src/compiler/ir/printer.iyi" \
@@ -62,11 +69,10 @@ prove_mutation "the printer writes uwtable as an attribute, not uwtable(sync)" "
 prove_mutation "a NoReturn def carries no noreturn attribute" "$REPO/src/compiler/lower/fun.iyi" \
   'Attribute.new("noreturn", 0_u64, nil, nil)' 'Attribute.new("nounwind", 0_u64, nil, nil)' -- lower_calls_check || status=1
 prove_mutation "a call to a def passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
-  'inst = call_or_invoke(low, function_aux(func), func, args, invoke_target?' 'inst = call_or_invoke(low, function_aux(func), func, [] of Value, invoke_target?' -- lower_calls_check || status=1
+  'inst = call_or_invoke(low, function_aux(func), func, args, !low.rescue_block' 'inst = call_or_invoke(low, function_aux(func), func, [] of Value, !low.rescue_block' -- lower_calls_check || status=1
 prove_mutation "a NoReturn def call is not followed by unreachable" "$REPO/src/compiler/lower/call.iyi" \
-  "  if ret.is_a?(NoReturnType)
-    low.builder.unreachable" "  if ret.is_a?(NilType)
-    low.builder.unreachable" -- lower_calls_check || status=1
+  "  # Hosted codegen_call_or_invoke: a NoReturn call ends its block with \`unreachable\`, and its value is nil.
+  if ret.is_a?(NoReturnType)" "  if false" -- lower_calls_check || status=1
 prove_mutation "a block argument is never stored at a yield" "$REPO/src/compiler/lower/block.iyi" \
   "        store_local(low, var.as(LowerVar), exp_types[i], exp_values[i])" "        low.last = low.last" -- lower_calls_check || status=1
 prove_mutation "a yield of an expression that never returns is lowered as a yield" "$REPO/src/compiler/lower/block.iyi" \
@@ -90,7 +96,7 @@ prove_mutation "a block branch's value is dropped" "$REPO/src/compiler/lower/blo
 prove_mutation "a block break skips its by-value join conversion" "$REPO/src/compiler/lower/block.iyi" \
   '        value = join_pointer(low, branch, got, join_t)' '        value = branch' -- lower_calls_check || status=1
 prove_mutation "a break from a block drops its value" "$REPO/src/compiler/lower/lower.iyi" \
-  "    branch_to_phi(low, block_phi.as(BranchPhi), node.exp, jump_target(node, low.current_context.break_target))" "    branch_to_phi(low, block_phi.as(BranchPhi), nil, jump_target(node, low.current_context.break_target))" -- lower_calls_check '^lower: visit\(upcast Nil to Int32 \(hosted cast\.cr: upcast_distinct\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_break || status=1
+  "    branch_to_phi(low, block_phi.as(BranchPhi), node.exp, jump_target(node, low.current_context.break_target))" "    branch_to_phi(low, block_phi.as(BranchPhi), nil, jump_target(node, low.current_context.break_target))" -- lower_calls_check '^lower: visit\(upcast Nil to Int32 \(hosted cast\.cr: upcast_distinct\)\) \(hosted codegen\.cr\) is not ported yet$' 'lowcall_block_break lowcall_block_break_if' || status=1
 prove_mutation "a return from an inlined def drops its value" "$REPO/src/compiler/lower/lower.iyi" \
   "    branch_to_phi(low, rp.as(BranchPhi), node.exp, jump_target(node, low.current_context.return_target))" "    branch_to_phi(low, rp.as(BranchPhi), nil, jump_target(node, low.current_context.return_target))" -- lower_calls_check '^lower: visit\(upcast Nil to Int32 \(hosted cast\.cr: upcast_distinct\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_return_def || status=1
 prove_mutation "a method's receiver is not passed to the call" "$REPO/src/compiler/lower/call.iyi" \
@@ -102,16 +108,15 @@ prove_mutation "a block call does not bind self in the inlined def" "$REPO/src/c
 prove_mutation "a method's self is not the first parameter" "$REPO/src/compiler/lower/fun.iyi" \
   '    first = 1' '    first = 0' -- lower_calls_check || status=1
 prove_mutation "a lib call passes no arguments" "$REPO/src/compiler/lower/call.iyi" \
-  'func.as(Function).call_convention), func.as(Function), values, invoke_target?' 'func.as(Function).call_convention), func.as(Function), [] of Value, invoke_target?' -- lower_calls_check || status=1
+  'call_or_invoke(low, aux, func, arguments, !low.rescue_block' 'call_or_invoke(low, aux, func, [] of Value, !low.rescue_block' -- lower_calls_check || status=1
 prove_mutation "a lib fun is declared with the iyi calling convention" "$REPO/src/compiler/lower/call.iyi" \
-  'made = low.module.add_function(callee, fn_type, CallConv::C)' 'made = low.module.add_function(callee, fn_type, CallConv::Iyi)' -- lower_calls_check || status=1
-# The mutant's first failing fixture is lowcall_clib_calloc: a nil result type leaves `a` undefined, which the IR printer
-# refuses. lowcall_block_lexical_locals no longer fails under it since a fun the module already defines is called with its
-# own type (main-return-type 512505616, as hosted codegen_call_or_invoke).
-prove_mutation "a lib call's function type returns nil" "$REPO/src/compiler/lower/call.iyi" \
-  'fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' 'fn_type = low.module.types.func(params, low.typer.llvm_return_type(low.analysed.program.nil_type), lib_fun.varargs?)' -- lower_calls_check '^a value is used but not defined in this function$' lowcall_clib_calloc src/compiler/ir/printer.iyi || status=1
-prove_mutation "a lib call's result is declared as an integer (a pointer result is caught)" "$REPO/src/compiler/lower/call.iyi" \
-  'fn_type = low.module.types.func(params, low.typer.llvm_return_type(ret), lib_fun.varargs?)' 'fn_type = low.module.types.func(params, low.module.types.int32, lib_fun.varargs?)' -- lower_calls_check || status=1
+  'made = low.module.add_function(callee, signature.fn_type, CallConv::C)' 'made = low.module.add_function(callee, signature.fn_type, CallConv::Iyi)' -- lower_calls_check || status=1
+# The mutant's first failing fixture is lowcall_block_lexical_locals: a call takes its type from its signature, so the sum its
+# result is added to meets no value.
+prove_mutation "a lib call's function type returns nil" "$REPO/src/compiler/lower/c_abi.iyi" \
+  'params[0, count], returned, !fixed.nil?)' 'params[0, count], typer.table.void, !fixed.nil?)' -- lower_calls_check '^lower: visit\(binary &\+ with operand IR types i32 and void inconsistent with Int32 and Int32 \(hosted codegen_binary_op\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_lexical_locals || status=1
+prove_mutation "a lib call's result is declared as an integer (a pointer result is caught)" "$REPO/src/compiler/lower/c_abi.iyi" \
+  'params[0, count], returned, !fixed.nil?)' 'params[0, count], typer.table.int32, !fixed.nil?)' -- lower_calls_check || status=1
 
 intrinsic_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/intrinsic_mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/intrinsic_mut.build.log" 2>&1; then
@@ -164,9 +169,9 @@ prove_mutation "a virtual struct's field is read at the union's type id" "$REPO/
 prove_mutation "an empty (Nop) body is not inlined" "$REPO/src/compiler/lower/call.iyi" \
   'body.is_a?(Nop) || body.is_a?(NilLiteral)' 'body.is_a?(NilLiteral)' -- lower_calls_check || status=1
 prove_mutation "a def is emitted with the C calling convention (a struct result is then refused)" "$REPO/src/compiler/lower/fun.iyi" \
-  'return CallConv::Iyi if name.starts_with?(safe_mangling(target, "*"))' 'return CallConv::C if name.starts_with?(safe_mangling(target, "*"))' -- lower_calls_check || status=1
+  'signature ? CallConv::C : CallConv::Iyi # fun-is-c' 'CallConv::C # fun-is-c' -- lower_calls_check || status=1
 prove_mutation "a struct call result is returned as the aggregate, not its spill address (hosted call.cr:707-713)" "$REPO/src/compiler/lower/call.iyi" \
-  '        low.last = temp' '        low.last = inst' -- lower_calls_check || status=1
+  '      low.last = temp' '      low.last = inst' -- lower_calls_check || status=1
 cat > "$WORK/build-filter-probe.iyi" <<'IYI'
 import bench/lib/lower_gate::{build_names, normalised_lines}
 build = %(@"Crystal::BUILD_COMMIT" = internal global ptr null)
@@ -219,7 +224,7 @@ noreturn_phi_check() {
     return $?
   fi
   "$WORK/noreturn_phi$EXE" noreturn-phi > "$WORK/noreturn_phi.out" 2>&1
-  driver_assertion_result "$WORK/noreturn_phi.out" "$?" 'NoReturn body left an open block' 99
+  driver_assertion_result "$WORK/noreturn_phi.out" "$?" 'NoReturn body left an open block' 96
 }
 if noreturn_phi_check; then
   prove_mutation "a NoReturn body leaves an open block" "$REPO/src/compiler/lower/call.iyi" \
@@ -229,9 +234,7 @@ else
   status=1
 fi
 prove_mutation "a top-level fun with a body is emitted with the iyi calling convention" "$REPO/src/compiler/lower/fun.iyi" \
-  "  CallConv::C
-end" "  CallConv::Iyi
-end" -- lower_calls_check || status=1
+  'signature ? CallConv::C : CallConv::Iyi # fun-is-c' 'CallConv::Iyi # fun-is-c' -- lower_calls_check || status=1
 prove_mutation "an instantiated generic parameter is resolved in program scope" "$REPO/src/compiler/lower/call.iyi" \
   '    param_type = low.analysed.type_of?(def_node.args[i])' '    param_type = def_node.args[i].restriction ? low.analysed.program.lookup_type_node(def_node.args[i].restriction.as(ASTNode), low.analysed.program) : low.analysed.type_of?(def_node.args[i])' -- lower_calls_check || status=1
 prove_mutation "generic allocation skips preparing its metaclass receiver" "$REPO/src/compiler/lower/call.iyi" \
@@ -243,10 +246,10 @@ prove_mutation "an inherited call loses its defining owner" "$REPO/src/compiler/
 prove_mutation "an inherited dispatch arm loses its defining owner" "$REPO/src/compiler/lower/call.iyi" \
   '        return owner if low.analysed.program.def_owner(target)' '        return owner if false' -- lower_calls_check '^lower: visit\(a call to in\? inherited from a superclass of String \(hosted call\.cr: target_def\.owner is the defining type\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_free_vars || status=1
 prove_mutation "a recursive named call targets an untyped clone" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '@call_target_defs[call] = frame.definition' '@call_target_defs[call] = target_def' -- lower_calls_check '^lower: visit\(an untyped instantiated parameter 0 of recursive_named_mixed \(hosted call\.cr: prepare_call_args\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_recursive_named_mixed || status=1
+  '@call_target_defs[call] = frame.definition' '@call_target_defs[call] = target_def' -- lower_calls_check '^lower: visit\(an untyped instantiated parameter 0 of (recursive_named_mixed|mixed_value) \(hosted call\.cr: prepare_call_args\)\) \(hosted codegen\.cr\) is not ported yet$' 'lowcall_recursive_named_mixed lowcall_recursive_named_mixed_inferred' || status=1
 prove_mutation "a named argument key drops its name" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        entries << "#{arg_name.bytesize}:#{arg_name}=#{text.bytesize}:#{text}"' \
-  '        entries << "#{text.bytesize}:#{text}"' -- lower_calls_check || status=1
+  '        sized_text(key, named[j].name)' \
+  '        nil' -- lower_calls_check || status=1
 prove_mutation "a yielded block loses its writer's narrowed-out locals" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '@untyped_locals = writer_untyped.dup' '@untyped_locals = Hash(String, String).new' -- lower_calls_check "^read before assignment to local variable 'other'$" lowcall_narrowed_block_capture src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a repeated block loses its narrowed-out entry locals" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -265,7 +268,7 @@ nil_phi_check() {
     return $?
   fi
   "$WORK/nil_phi$EXE" nil-phi > "$WORK/nil_phi.out" 2>&1
-  driver_assertion_result "$WORK/nil_phi.out" "$?" 'nil phi collected a value' 82
+  driver_assertion_result "$WORK/nil_phi.out" "$?" 'nil phi collected a value' 79
 }
 if nil_phi_check; then
   prove_mutation "a nil block call collects its body value" "$REPO/src/compiler/lower/phi.iyi" \
@@ -276,21 +279,17 @@ else
 fi
 prove_mutation "an aggregate dispatch result uses a value phi" "$REPO/src/compiler/lower/call.iyi" \
   '  phi_type = passed_by_value?(ret) ? low.module.types.ptr(0) : low.typer.llvm_type(ret) if phi_wants' '  phi_type = low.typer.llvm_type(ret) if phi_wants' -- lower_calls_check || status=1
-prove_mutation "a typed block declaration is refused" "$REPO/src/compiler/lower/call.iyi" \
-  '  block.body.accept(collector)' '  block.body.accept(collector)
-  if collector.declared
-    pending_visit_node("typed block declaration")
-  end' -- lower_calls_check '^lower: visit\(typed block declaration\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+prove_mutation "a typed block declaration is refused" "$REPO/src/compiler/lower/locals.iyi" \
+  '      declaration = node.as(TypeDeclaration)' '      declaration = node.as(TypeDeclaration)
+      refuse_port("lower: visit(typed block declaration) (hosted codegen.cr) is not ported yet") if @typed' -- lower_calls_check '^lower: visit\(typed block declaration\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "primitive dispatch loses its receiver" "$REPO/src/compiler/lower/call.iyi" \
   '      prim_values = [self_value.as(Value)] of Value' '      prim_values = [] of Value' -- lower_calls_check '^lower: visit\(binary primitive with 0 arguments \(hosted codegen_primitive_binary\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_primitive || status=1
 prove_mutation "enum dispatch receivers are refused" "$REPO/src/compiler/lower/call.iyi" \
   '  if owner.is_a?(MetaclassType) || (owner.is_a?(ModuleType) && !owner.is_a?(ClassType) && !owner.is_a?(EnumType))' \
   '  if owner.is_a?(MetaclassType) || (owner.is_a?(ModuleType) && !owner.is_a?(ClassType))' -- lower_calls_check '^lower: visit\(a dispatched call on unsupported receiver Kind\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_enum || status=1
-prove_mutation "global dispatch arms are repeated for virtual subtypes" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return base_matches.matches if global_only' '      return base_matches.matches if false' -- lower_calls_check || status=1
 prove_mutation "global dispatch arms are treated as runtime receivers" "$REPO/src/compiler/lower/call.iyi" \
   '    if receiver_dynamic && !arm.receiver.is_a?(VirtualType) && !global_arm' \
-  '    if receiver_dynamic && !arm.receiver.is_a?(VirtualType)' -- lower_calls_check '^lower: visit\(a dispatched call on unsupported receiver main\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_virtual_global || status=1
+  '    if receiver_dynamic && !arm.receiver.is_a?(VirtualType)' -- lower_calls_check '^lower: visit\(a dispatched call on unsupported receiver main\) \(hosted codegen\.cr\) is not ported yet$' 'lowcall_dispatch_virtual_global lowcall_dispatch_virtual_global_default' || status=1
 prove_mutation "dispatch drops the argument type test" "$REPO/src/compiler/lower/call.iyi" \
   '        matches = low.builder.bitwise_and(matches, match_type_id(low, arg_types[i], params[i], arg_tids[i]))' \
   '        matches = int1(low, 1_i64)' -- lower_calls_check || status=1
@@ -320,11 +319,11 @@ prove_mutation "numeric arguments ignore their matched type" "$REPO/src/compiler
 prove_mutation "dispatched numeric arguments ignore their matched type" "$REPO/src/compiler/lower/call.iyi" \
   '          passed = lib_number_value(low, arguments[i].as(NumberLiteral), params[i])' \
   '          passed = lib_number_value(low, arguments[i].as(NumberLiteral), arg_types[i])' -- lower_calls_check || status=1
-# A typing pass that writes its argument list back over the written one is first seen at the first fixture in order
-# (lowcall_alias_union_redefine): its `&*` and `&+` primitives reach lowering with typing's list, not the written one.
+# A typing pass that writes its argument list back over the written one is first seen at the first fixture in order that
+# types a call with named arguments again (lowcall_dispatch_named_arg, an arm at a time): the names go with a list that has them placed.
 prove_mutation "typing mutates the written argument list" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    CallExpansion.new(target, arguments)' '    node.args = arguments
-    CallExpansion.new(target, arguments)' -- lower_calls_check '^lower: visit\(a primitive called with named arguments or an omitted magic default \(hosted cleanup_transformer\.cr:776-783\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_alias_union_redefine || status=1
+    CallExpansion.new(target, arguments)' -- lower_calls_check '^not ported: splat or unmatched default arguments$' lowcall_dispatch_named_arg src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "named argument match types are dropped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      result << arg.type' '      result << arg.type if false' -- lower_calls_check || status=1
 prove_mutation "magic arguments precede named arguments" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -333,10 +332,10 @@ prove_mutation "magic arguments precede named arguments" "$REPO/src/compiler/sem
 prove_mutation "lowering ignores recorded argument order" "$REPO/src/compiler/lower/call.iyi" \
   '  low.analysed.call_arguments[node]? || node.args' '  node.args' -- lower_calls_check '^lower: visit\(a call with default arguments or a splat \(hosted call\.cr\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_bare_splat_new || status=1
 prove_mutation "recursion keys omit the written overload signature" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    key = key + "|signature(" + restrictions.join(",") + ")"' '    key = key + ""' -- lower_calls_check '^lower: visit\(downcast B to A \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_nested_overload || status=1
+  '        sized_text(key, restriction.as(ASTNode).to_s)' '        nil' -- lower_calls_check '^lower: visit\(downcast B to A \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_dispatch_nested_overload || status=1
 prove_mutation "virtual field reads lose their base scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)' \
-  '    target_type = target_type.as(VirtualType).base_type if false' -- lower_calls_check "^can't infer the type of instance variable '@value' of Base\\+$" lowcall_dispatch_virtual_self_fields src/compiler/semantic/main_visitor.iyi || status=1
+  '    target_type = target_type.as(VirtualType).base_type if false' -- lower_calls_check "^can't use instance variables in Base\\+$" lowcall_dispatch_virtual_self_fields src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "virtual field writes lose their base scope" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      target_type = target_type.as(VirtualType).base_type if target_type.is_a?(VirtualType)' \
   '      target_type = target_type.as(VirtualType).base_type if false' -- lower_calls_check "^can't use instance variables in Base\\+$" lowcall_dispatch_virtual_self_fields src/compiler/semantic/main_visitor.iyi || status=1
@@ -349,7 +348,7 @@ prove_mutation "virtual methods lose priority over global functions" "$REPO/src/
       collect_candidate_defs(rec_type.as(VirtualType).base_type, name, result, visited)' -- lower_calls_check || status=1
 prove_mutation "subtype groups use the base match" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      groups[i].each { |match| result << match }' \
-  '      base_matches.matches.each { |match| result << match }' -- lower_calls_check "^no overload matches 'Answer\\+#code'$" lowcall_block_cached_writes src/compiler/semantic/main_visitor.iyi || status=1
+  '      base_matches.matches.each { |match| result << match }' -- lower_calls_check "^no overload matches '(Answer\\+?|Left)#code'$" lowcall_block_cached_writes src/compiler/semantic/main_visitor.iyi || status=1
 prove_mutation "a nil argument is passed as the visit left it, not as the nil value (hosted zeroinitializer)" "$REPO/src/compiler/lower/call.iyi" \
   'passed = at.is_a?(NilType) ? low.builder.const_zero(low.typer.nil_type).as(Value) : value.as(Value)' 'passed = value.as(Value)' -- lower_calls_check || status=1
 prove_mutation "an unqualified class-method call loses its class owner" "$REPO/src/compiler/lower/call.iyi" \
@@ -423,7 +422,7 @@ generic_frame_owner_check() {
     return $?
   fi
   "$WORK/frame_owner$EXE" generic-frame "$REPO_NATIVE/bench/fixtures/lowcall_generic_self_new.iyi" > "$WORK/frame_owner.out" 2>&1
-  driver_assertion_result "$WORK/frame_owner.out" "$?" 'generic owner lost its metaclass context' 124
+  driver_assertion_result "$WORK/frame_owner.out" "$?" 'generic owner lost its metaclass context' 121
 }
 if ! generic_frame_owner_check; then
   echo "  baseline: generic owner lost its metaclass context"

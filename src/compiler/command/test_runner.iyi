@@ -1,19 +1,70 @@
 module compiler/command/test_runner
 
 import compiler/command/driver::{CommandDriver}
+import compiler/command/endings::{Endings}
+import compiler/command/imports::{SourceImports}
+import compiler/command/receipts::{TestReceipts, TestRecord}
+import compiler/macros/runner::{macro_cache_root}
+import compiler/mod/installer::{Installer}
+import compiler/mod/sum::{Sum}
 import std/process::{Process, ChildProcess, ProcessError, ProcessStatus, Redirect}
 import std/file::{File}
+import std/json::{JSON}
+import std/system::{System}
 import std/text
 
-# One test's verdict as the report prints it: its status, the evidence under it, and whether it reported any
-# named case.
+# What a run of `iyi test` was asked for: the tests, how each is built and run, and how the run is told.
+pub class TestOptions
+  property files : Array(String) = [] of String
+  property build_flags : Array(String) = [] of String
+  property only : String? = nil
+  property timeout : Float64 = 60.0
+  property json : Bool = false
+  property verbose : Bool = false
+  # How many tests are built and run at once.
+  property parallel : Int32 = 1
+  # The changed files `--affected` names, as they were typed.
+  property affected : Array(String) = [] of String
+  # `--shard K/N`: which of how many shares of the tests to run; 0 of 0 is all of them.
+  property shard : Int32 = 0
+  property shards : Int32 = 0
+  # The library directories, for what an import of a test reaches.
+  property roots : Array(String) = [] of String
+  # The first seed and the number of runs of `--chaos`; no runs without it.
+  property chaos_seed : UInt64 = 0_u64
+  property chaos_runs : Int32 = 0
+  # `--cached` answers with a test's receipt while it holds and writes one for a test that passed; `--fresh` only writes.
+  property cached : Bool = false
+  property fresh : Bool = false
+  # Says of each test why it ran or did not.
+  property explain : Bool = false
+end
+
+# One named case a test reported (`test "name" { }`): `ok`, `skip` with why, or `fail` with the message.
+class TestCase
+  getter verdict : String
+  getter name : String
+  getter detail : String
+
+  def initialize(@verdict : String, @name : String, @detail : String)
+  end
+end
+
+# One test's verdict as the report prints it: its status, the evidence under it, how long it took, the named cases it
+# reported and, for a schedule that failed, its seed and which run it was.
 class TestVerdict
   getter file : String
   getter status : String
   getter output : String
-  getter cases : Bool
+  getter cases : Array(TestCase)
+  property seconds : Float64 = 0.0
+  property seed : UInt64? = nil
+  property run : Int32 = 0
+  # Whether a receipt answered, and why none did.
+  property cached : Bool = false
+  property reason : String? = nil
 
-  def initialize(@file : String, @status : String, @output : String, @cases : Bool)
+  def initialize(@file : String, @status : String, @output : String, @cases : Array(TestCase))
   end
 end
 
@@ -24,51 +75,264 @@ class TestCapture
   property hung : Bool = false
 end
 
-# test.cr:685-833: each test is built and then run, one at a time, and the report is printed after every test has
-# run. Nothing is printed to stderr except a failure of the runner itself.
+# test.cr:685-833: each test is built and then run, *parallel* at a time, and the report is printed, in the files' order,
+# after every test has run. Nothing is printed to stderr except a failure of the runner itself.
 pub class TestRunner
-  def self.run(files : Array(String), build_flags : Array(String), only : String?, timeout : Float64) : Int32
+  @options : TestOptions
+  @workers : String
+  # A changed file that is not there, one that moves every requirement, and one no import can name: each makes every
+  # test run, and the report says which it was.
+  @missing : Array(String) = [] of String
+  @manifests : Array(String) = [] of String
+  @unimported : Array(String) = [] of String
+  @skipped : Int32 = 0
+  @receipts : TestReceipts? = nil
+  # The builds and the tests that run now, all on this run's own unit.
+  @running : Array(ChildProcess) = [] of ChildProcess
+
+  def initialize(@options : TestOptions)
+    if root = @options.cached || @options.fresh ? macro_cache_root : nil
+      @receipts = TestReceipts.new(root, @options.timeout)
+    end
+    workers = Program.env("IYI_WORKERS")
+    @workers = workers && !workers.strip.empty? ? workers : "1"
+  end
+
+  # Half as many tests at once as the machine has cores.
+  def self.default_parallel : Int32
+    half = System.cpu_count // 2
+    half < 1 ? 1 : half
+  end
+
+  def run : Int32
     executable = Process.executable
     unless executable
       STDERR.puts "Error: cannot resolve the compiler executable's path to build the tests"
       STDERR.flush
       return 1
     end
-    verdicts = [] of TestVerdict
+    files = selected
+    if @options.shards > 0
+      dealt = [] of String
+      files.each_with_index { |file, at| dealt << file if at % @options.shards == @options.shard - 1 }
+      files = dealt
+      if files.empty?
+        STDOUT.puts "0 to run: shard #{@options.shard}/#{@options.shards} has no tests"
+        return 0
+      end
+    end
+    if files.empty?
+      # An empty selection is a verdict: nothing that runs any changed file exists.
+      if @options.json
+        STDOUT.puts "{\"tests\": [], \"passed\": 0, \"failed\": 0, \"skipped\": #{@skipped}}"
+      else
+        STDOUT.puts "0 to run, #{@skipped} skipped: no test's imports reach the change"
+      end
+      return 0
+    end
+
+    answers = Array(TestVerdict | ProcessError | Nil).new(files.size, nil)
     index = 0
-    while index < files.size
-      result = run_one(executable, files[index], build_flags, only, timeout)
-      index = index + 1
-      if result.is_a?(ProcessError)
-        STDERR.puts "Error: #{result.message}"
+    runners = @options.parallel < files.size ? @options.parallel : files.size
+    Endings.share
+    group do |watch|
+      watch.spawn(unit: :same) do
+        end_when_asked
+        0
+      end
+      group do |g|
+        runners.times do
+          g.spawn(unit: :same) do
+            while index < files.size
+              at = index
+              index = index + 1
+              started = __iyi_monotonic_ns
+              answer = answered(executable, files[at])
+              answer.seconds = (__iyi_monotonic_ns - started).to_f64 / 1000000000.0 if answer.is_a?(TestVerdict)
+              answers[at] = answer
+            end
+            0
+          end
+        end
+      end
+      watch.cancel_children
+    end
+    verdicts = [] of TestVerdict
+    answers.each do |answer|
+      if answer.is_a?(ProcessError)
+        STDERR.puts "Error: #{answer.message}"
         STDERR.flush
         return 1
       end
-      verdicts << result.as(TestVerdict)
+      verdicts << answer if answer.is_a?(TestVerdict)
     end
 
-    failed = 0
-    cases = false
-    verdicts.each do |verdict|
-      cases = true if verdict.cases
-      next if verdict.status == "pass"
-      failed = failed + 1
-      STDOUT.puts "#{verdict.file}: #{verdict.status}"
-      verdict.output.each_line { |line| STDOUT.puts "  #{line}" }
+    failed = verdicts.count { |verdict| verdict.status != "pass" }
+    only = @options.only
+    unmatched = only && verdicts.all? { |verdict| verdict.cases.empty? } ? only : nil
+    if @options.json
+      STDOUT.puts json_report(verdicts, failed, unmatched)
+    else
+      print_report(verdicts, failed, unmatched)
     end
-    unmatched = false
-    if only
-      unmatched = !cases
-    end
-    if unmatched
-      STDOUT.puts "no named case's name holds '#{only}', so --run ran none of them"
-    end
-    suffix = failed == 0 ? "" : " \u{2014} a failing test prints above"
-    STDOUT.puts "#{verdicts.size - failed} passed, #{failed} failed#{suffix}"
     STDOUT.flush
     STDERR.flush
-    return 1 if failed > 0 || unmatched
-    0
+    failed > 0 || unmatched ? 1 : 0
+  end
+
+  # A run that is told to end ends the tests it runs (test.cr TestTree.trap_endings): a test that hangs would outlive the
+  # run that started it.
+  private def end_when_asked : Nil
+    code = Endings.asked
+    return if code.nil?
+    @running.each { |child| child.kill }
+    exit(code)
+  end
+
+  # What *child* says and how it ends, ended with this run while it runs.
+  private def watched(child : ChildProcess, seconds : Float64?) : TestCapture
+    @running << child
+    answer = TestRunner.capture(child, seconds)
+    @running = @running.reject { |one| one.pid == child.pid }
+    answer
+  end
+
+  # The tests to run: every one, or with `--affected` those whose imports reach a changed file.
+  private def selected : Array(String)
+    files = @options.files
+    changed = @options.affected
+    return files if changed.empty?
+    @manifests = changed.select { |path| File.basename(path) == Installer::MANIFEST || File.basename(path) == Sum::FILE }
+    @unimported = changed.select { |path| File.file?(path) && !@manifests.includes?(path) && SourceImports.unimported?(path, @options.roots) }
+    return files unless @manifests.empty? && @unimported.empty?
+    # A file that is gone cannot be proven untouched by anything: a test also depends on what it reads as it runs.
+    @missing = changed.reject { |path| File.file?(path) }
+    return files unless @missing.empty?
+    keys = changed.map { |path| Sum.file_key(File.expand_path(path)) }
+    kept = files.select do |file|
+      closure = SourceImports.closure(file, @options.roots)
+      closure.nil? || closure.any? { |path| keys.includes?(Sum.file_key(path)) }
+    end
+    @skipped = files.size - kept.size
+    kept
+  end
+
+  # One test's verdict: its receipt's, or that of a run.
+  private def answered(executable : String, file : String) : TestVerdict | ProcessError
+    receipts = @receipts
+    return run_one(executable, file, nil) if receipts.nil?
+    stale = @options.cached ? receipts.stale(file) : "fresh run"
+    if stale.nil?
+      verdict = TestVerdict.new(file, "pass", "", [] of TestCase)
+      verdict.cached = true
+      return verdict
+    end
+    kept = File.tempfile("iyi-test-record", ".txt")
+    defer File.delete(kept)
+    verdict = run_one(executable, file, kept)
+    return verdict if verdict.is_a?(ProcessError)
+    if verdict.status == "does not build"
+      receipts.drop(file)
+      verdict.reason = verdict.status
+      return verdict
+    end
+    record = TestRecord.read(kept)
+    verdict.status == "pass" ? receipts.keep(file, record) : receipts.drop(file)
+    verdict.reason = record.reason || stale
+    verdict
+  end
+
+  private def print_report(verdicts : Array(TestVerdict), failed : Int32, unmatched : String?) : Nil
+    if @options.explain
+      verdicts.each do |verdict|
+        reason = verdict.reason
+        told = verdict.cached ? "hit from local (inputs unchanged)" : reason == verdict.status ? reason : "miss: #{reason}"
+        STDOUT.puts "#{verdict.file}: #{told}"
+      end
+    end
+    verdicts.each do |verdict|
+      next if verdict.status == "pass" && !@options.verbose
+      seed = verdict.seed
+      STDOUT.puts "#{verdict.file}: #{verdict.status}#{seed ? " (chaos seed #{seed}, run #{verdict.run} of #{@options.chaos_runs})" : ""}"
+      verdict.output.each_line { |line| STDOUT.puts "  #{line}" }
+      next if seed.nil?
+      # With the flags the test was built with, or the seed reruns another program.
+      flags = @options.build_flags.map { |flag| " " + flag }.join
+      STDOUT.puts "  reproduce: iyi test --chaos=#{seed}#{flags} #{verdict.file}"
+      if @workers != "1"
+        STDOUT.puts "  (IYI_WORKERS=#{@workers}: the pool's threads are real, and the seed does not name one schedule)"
+      end
+    end
+    unless @manifests.empty?
+      STDOUT.puts "#{@manifests.join(", ")} changed, so every test ran: the " \
+                  "requirements are what every package import resolves through"
+    end
+    unless @unimported.empty?
+      STDOUT.puts "#{@unimported.join(", ")} is not a module an import can name, so every test ran: " \
+                  "the prelude, a file a macro reads and a fixture reach a test without an import"
+    end
+    unless @missing.empty?
+      STDOUT.puts "#{@missing.join(", ")} is not there, so every test ran: " \
+                  "a file that is gone cannot be proven untouched by anything"
+    end
+    STDOUT.puts "no named case's name holds '#{unmatched}', so --run ran none of them" if unmatched
+    skipped = @skipped == 0 ? "" : ", #{@skipped} skipped"
+    chaos = ""
+    if @options.chaos_runs > 0
+      first = @options.chaos_seed
+      last = first &+ (@options.chaos_runs - 1).to_u64
+      chaos = @options.chaos_runs == 1 ? " \u{2014} chaos seed #{first}" : " \u{2014} chaos seeds #{first} to #{last}"
+      chaos += ", IYI_WORKERS=#{@workers}" if @workers != "1"
+    end
+    suffix = failed == 0 ? "" : " \u{2014} a failing test prints above"
+    cached = verdicts.count { |verdict| verdict.cached }
+    receipts = cached == 0 ? "" : " (#{cached} from receipts)"
+    STDOUT.puts "#{verdicts.size - failed} passed#{receipts}, #{failed} failed#{skipped}#{chaos}#{suffix}"
+  end
+
+  private def json_report(verdicts : Array(TestVerdict), failed : Int32, unmatched : String?) : String
+    tests = verdicts.map { |verdict| json_test(verdict) }
+    text = "{\"tests\":[#{tests.join(",")}],\"passed\":#{verdicts.size - failed},\"failed\":#{failed},\"skipped\":#{@skipped}"
+    text += ",\"cached\":#{verdicts.count { |verdict| verdict.cached }}" if @receipts
+    if @options.chaos_runs > 0
+      text += ",\"chaos\":{\"first_seed\":#{@options.chaos_seed},\"runs\":#{@options.chaos_runs},\"workers\":#{JSON.to_json(@workers)}}"
+    end
+    text += json_names("affected_not_found", @missing)
+    text += json_names("affected_manifest", @manifests)
+    text += json_names("affected_not_imported", @unimported)
+    text += ",\"run_matched_none\":#{JSON.to_json(unmatched)}" if unmatched
+    text + "}"
+  end
+
+  private def json_names(field : String, names : Array(String)) : String
+    return "" if names.empty?
+    ",\"#{field}\":[#{names.map { |name| JSON.to_json(name) }.join(",")}]"
+  end
+
+  private def json_test(verdict : TestVerdict) : String
+    text = "{\"file\":#{JSON.to_json(verdict.file)},\"status\":#{JSON.to_json(verdict.status)},\"seconds\":#{(verdict.seconds * 1000.0).round / 1000.0}"
+    if seed = verdict.seed
+      text += ",\"chaos_seed\":#{seed},\"chaos_run\":#{verdict.run}"
+    end
+    text += ",\"output\":#{JSON.to_json(verdict.output)}" unless verdict.output.empty?
+    if @receipts
+      text += ",\"cached\":#{verdict.cached}"
+      if reason = verdict.reason
+        text += ",\"reason\":#{JSON.to_json(reason)}"
+      end
+    end
+    unless verdict.cases.empty?
+      cases = verdict.cases.map do |reported|
+        status = case reported.verdict
+                 when "ok"   then "\"pass\""
+                 when "skip" then "\"skip\",\"reason\":#{JSON.to_json(reported.detail)}"
+                 else             "\"fail\",\"message\":#{JSON.to_json(reported.detail)}"
+                 end
+        "{\"name\":#{JSON.to_json(reported.name)},\"status\":#{status}}"
+      end
+      text += ",\"cases\":[#{cases.join(",")}]"
+    end
+    text + "}"
   end
 
   # The files a test leaves beside its program, removed once it has run: the program, its report, and the debug
@@ -84,35 +348,63 @@ pub class TestRunner
     {% end %}
   end
 
-  def self.run_one(executable : String, file : String, build_flags : Array(String), only : String?, timeout : Float64) : TestVerdict | ProcessError
+  # One test, built and run: once, or with `--chaos` once for each seed until one fails. *record* is where the build says
+  # what it read, for a receipt.
+  def run_one(executable : String, file : String, record : String?) : TestVerdict | ProcessError
     suffix = ""
     {% if flag?(:win32) %}
       suffix = ".exe"
     {% end %}
     binary = File.tempfile("iyi-test", suffix)
     report = File.tempfile("iyi-test-report", ".txt")
-    defer cleanup(binary, report)
+    defer TestRunner.cleanup(binary, report)
     # test.cr:695 uses tempname, so the report is absent until the first case writes it.
     File.delete(report)
 
-    arguments = ["build", file, "-o", binary] + build_flags
-    built = Process.spawn(executable, arguments, input: Redirect::Null, output: Redirect::Pipe, error: Redirect::Output)
+    arguments = ["build", file, "-o", binary] + @options.build_flags
+    arguments << "-Diyi_chaos" if @options.chaos_runs > 0
+    building = {"IYI_DISABLE_BUILD_RECORD" => "1"}
+    building[TestRecord::VARIABLE] = record if record
+    built = Process.spawn(executable, arguments, input: Redirect::Null, output: Redirect::Pipe, error: Redirect::Output, env: building)
     return built if built.is_a?(ProcessError)
-    build = capture(built, nil)
+    build = watched(built, nil)
     unless build.status.success?
-      return TestVerdict.new(file, "does not build", build.output, false)
+      return TestVerdict.new(file, "does not build", build.output, [] of TestCase)
     end
 
     environment = {"IYI_TEST_REPORT" => report}
+    only = @options.only
     environment["IYI_TEST_RUN"] = only if only
+    return run_built(binary, file, report, environment, build.output) if @options.chaos_runs == 0
+    environment["IYI_WORKERS"] = @workers
+    passed : TestVerdict? = nil
+    index = 0
+    while index < @options.chaos_runs
+      seed = @options.chaos_seed &+ index.to_u64
+      index += 1
+      environment["IYI_CHAOS"] = seed.to_s
+      File.delete(report) if File.exists?(report)
+      verdict = run_built(binary, file, report, environment, build.output)
+      return verdict if verdict.is_a?(ProcessError)
+      if verdict.status != "pass"
+        verdict.seed = seed
+        verdict.run = index
+        return verdict
+      end
+      passed = verdict
+    end
+    passed || TestVerdict.new(file, "pass", "", [] of TestCase)
+  end
+
+  private def run_built(binary : String, file : String, report : String, environment : Hash(String, String), built : String) : TestVerdict | ProcessError
     spawned = Process.spawn(binary, input: Redirect::Null, output: Redirect::Pipe, error: Redirect::Output, env: environment)
     return spawned if spawned.is_a?(ProcessError)
-    ran = capture(spawned, timeout)
-    evidence = build.output + ran.output
-    cases = reported_cases?(report)
-    return TestVerdict.new(file, "hung: killed at #{timeout}s", evidence, cases) if ran.hung
-    return TestVerdict.new(file, "pass", "", cases) if ran.status.success?
-    sentence = death_sentence(ran.status)
+    ran = watched(spawned, @options.timeout)
+    evidence = built + ran.output
+    cases = TestRunner.reported_cases(report)
+    return TestVerdict.new(file, "hung: killed at #{@options.timeout}s", evidence, cases) if ran.hung
+    return TestVerdict.new(file, "pass", @options.verbose ? evidence : "", cases) if ran.status.success?
+    sentence = TestRunner.death_sentence(ran.status)
     if sentence
       evidence += "\n" unless evidence.empty? || evidence.ends_with?("\n")
       evidence += sentence + "\n"
@@ -120,18 +412,24 @@ pub class TestRunner
     TestVerdict.new(file, "fail", evidence, cases)
   end
 
-  # test.cr:755-770: a report counts its named cases from its first record, and a record cut short counts for none.
-  def self.reported_cases?(report : String) : Bool
-    return false unless File.exists?(report)
+  # test.cr:755-770: each record is a line of the verdict and two lengths, then the name and the detail; a record cut
+  # short ends the list.
+  def self.reported_cases(report : String) : Array(TestCase)
+    cases = [] of TestCase
+    return cases unless File.exists?(report)
     text = File.read(report)
-    newline = text.index('\n')
-    return false unless newline
-    fields = text[0, newline].split(' ')
-    return false unless fields.size == 3
-    name_size = fields[1].to_i?
-    detail_size = fields[2].to_i?
-    return false unless name_size && detail_size && name_size >= 0 && detail_size >= 0
-    (text.bytesize - newline - 1).to_i64 >= name_size.to_i64 + detail_size.to_i64
+    at = 0
+    while newline = text.index('\n', at)
+      fields = text[at, newline - at].split(' ')
+      break unless fields.size == 3
+      name_size = fields[1].to_i?
+      detail_size = fields[2].to_i?
+      break unless name_size && detail_size && name_size >= 0 && detail_size >= 0
+      break if (text.bytesize - newline - 1).to_i64 < name_size.to_i64 + detail_size.to_i64
+      cases << TestCase.new(fields[0], text[newline + 1, name_size], text[newline + 1 + name_size, detail_size])
+      at = newline + 1 + name_size + detail_size
+    end
+    cases
   end
 
   # test.cr:780-833. The child's output is appended as it is read, so everything read before a deadline is kept.
@@ -188,20 +486,21 @@ pub class TestRunner
     answer
   end
 
-  def self.memory_fault : String
-    "the program died of a memory fault. Outside a module marked `@[Unsafe]`, an iyi program cannot reach memory it does not own: this program marks none of its own; on a target without iyi's runtime it can also be the stack running out. If neither, it is a bug in #{CommandDriver.program_name}'s own runtime or std, and ours to fix: https://github.com/iyilang/iyi/issues"
+  def self.memory_fault(unsafe_modules : String) : String
+    where = unsafe_modules.empty? ? "this program marks none of its own" : "this program's own are #{unsafe_modules}, and that is the place to look"
+    "the program died of a memory fault. Outside a module marked `@[Unsafe]`, an iyi program cannot reach memory it does not own: #{where}; on a target without iyi's runtime it can also be the stack running out. If neither, it is a bug in #{CommandDriver.program_name}'s own runtime or std, and ours to fix: https://github.com/iyilang/iyi/issues"
   end
 
   # command.cr:633-653 and status.cr:100-130, 186-235, 427-437: the sentence for an ending that was not a normal
-  # exit, or nil for one that was.
-  def self.death_sentence(status : ProcessStatus) : String?
+  # exit, or nil for one that was. *unsafe_modules* are the program's own, where they are known.
+  def self.death_sentence(status : ProcessStatus, unsafe_modules : String = "") : String?
     {% if flag?(:win32) %}
       # The exit code is the NTSTATUS's 32 bits read as an Int32, so every error status (0x8..., 0xC...) is
       # negative and a checked `to_u32` would panic on it; its low 32 bits are the hosted `system_exit_status`.
       code = status.exit_code.to_i64 & 0xFFFFFFFF_i64
       case code
       when 0xC0000005_i64, 0xC00000FD_i64, 0x80000002_i64
-        memory_fault
+        memory_fault(unsafe_modules)
       when 0x40000015_i64
         "Process terminated abnormally"
       when 0xC000013A_i64
@@ -219,9 +518,9 @@ pub class TestRunner
       number = status.signal
       return nil if number == 0
       {% if flag?(:darwin) %}
-        return memory_fault if number == 11 || number == 10
+        return memory_fault(unsafe_modules) if number == 11 || number == 10
       {% else %}
-        return memory_fault if number == 11 || number == 7
+        return memory_fault(unsafe_modules) if number == 11 || number == 7
       {% end %}
       name = signal_name(number)
       reason = case name

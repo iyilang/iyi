@@ -1,0 +1,429 @@
+# Who calls what, off the typed program (hosted lsp/references.cr and lsp/hierarchy.cr). A def is known by where it is
+# written, so the instances of a generic are one, and by its name, as a `new` stands where the `initialize` it is made from
+# does. A place reads the same in every compile that holds the file.
+
+module compiler/lsp/graph
+
+import compiler/command/cursor::{Cursor}
+import compiler/command/json_report::{JsonReport}
+import compiler/compiler::{Compiler}
+import compiler/foundation/location::{Location}
+import compiler/foundation/working_dir::{HostNames}
+import compiler/loader::{ModuleInfo}
+import compiler/lower/program::{TypedProgram}
+import compiler/lsp/locals::{Site}
+import compiler/semantic/instance_vars::{ancestor_holders}
+import compiler/semantic/method_lookup::{MethodLookup}
+import compiler/semantic/top_level::{MetaclassType, ModuleType, NamedType, SemanticProgram, Type}
+import compiler/syntax/ast::{ASTNode, Call, Def, ImportDecl}
+import compiler/syntax/lexer::{Lexer}
+import compiler/syntax/visitor::{Visitor}
+import compiler/types/types::{TypeQueries, VirtualType}
+
+pub class SourcePlace
+  # The path hosted names the file of *place* by; a place in a macro's expansion is in the file that expanded it.
+  def self.file(place : Location) : String
+    site = place.macro_text ? JsonReport.site(place) : place
+    site ? HostNames.expanded(site.filename) : ""
+  end
+
+  # *place* written so that no other place of any file reads the same.
+  def self.key(place : Location) : String
+    if text = place.macro_text
+      site = text.site
+      return "#{site ? SourcePlace.key(site) : ""}:#{text.name}:#{place.line_number}:#{place.column_number}"
+    end
+    "#{HostNames.expanded(place.filename)}:#{place.line_number}:#{place.column_number}"
+  end
+
+  def self.site(place : Location, size : Int32, write : Bool = false) : Site
+    Site.new(SourcePlace.file(place), place.line_number, place.column_number, size, write)
+  end
+end
+
+# Every def the program typed and then its own code, each call with the defs it reaches.
+pub abstract class GraphWalk < Visitor
+  # The def whose body is being read; nil in the program's own code.
+  @within : Def? = nil
+
+  def initialize(@typed : TypedProgram)
+  end
+
+  def walk : Nil
+    @typed.visitor.typed_instances.each do |instance|
+      next if instance.self_type.is_a?(VirtualType)
+      @within = instance.definition
+      instance.definition.accept(self)
+    end
+    @within = nil
+    @typed.root.accept(self)
+    nil
+  end
+
+  def targets(call : Call) : Array(Def)
+    found = [] of Def
+    if target = @typed.visitor.target_def?(call)
+      found << target
+    end
+    if arms = @typed.visitor.dispatch_targets?(call)
+      arms.each { |arm| found << arm.definition unless found.any? { |known| known.object_id == arm.definition.object_id } }
+    end
+    found
+  end
+
+  # The def as the program writes it. A call that leaves a default out, names an argument or fills a splat reaches one the
+  # compiler makes, which stands where the written one does and does not know where its name is.
+  def written(node : Def) : Def
+    place = node.location
+    return node if node.name_location || place.nil?
+    name = (at = node.name.index(':')) ? node.name[0, at] : node.name
+    key = SourcePlace.key(place)
+    # A private def of the top level is its file's.
+    [@typed.prog.file_module?(place), owner_of(node), @typed.prog].each do |holder|
+      next if holder.nil? || (known = holder.defs[name]?).nil?
+      known.each { |one| return one if one.name_location && (stands = one.location) && SourcePlace.key(stands) == key }
+    end
+    node
+  end
+
+  # The type a def is written on.
+  def owner_of(definition : Def) : ModuleType?
+    @typed.prog.def_owner(definition) || ((made_of = definition.origin) ? @typed.prog.def_owner(made_of) : nil)
+  end
+end
+
+pub class ReferenceGraph < GraphWalk
+  # The struct the compiler types a trait's parameter with, whose defs stand where the trait's do.
+  WITNESS = "IyiDefTypeWitness_"
+
+  getter references : Array(Site) = [] of Site
+  getter declarations : Array(Site) = [] of Site
+  # The defs asked about: their keys, which another program's graph is asked with, their names, and the files they are in.
+  getter keys : Set(String) = Set(String).new
+  getter names : Set(String) = Set(String).new
+  getter files : Set(String) = Set(String).new
+  getter adopted : Array(Def) = [] of Def
+  @owners : Array(ModuleType) = [] of ModuleType
+  # Why the defs cannot be renamed, or nil.
+  getter unrenameable : String? = nil
+  @collecting : Bool = false
+  @seen : Set(String) = Set(String).new
+
+  def initialize(typed : TypedProgram, @modules : Array(ModuleInfo), @cursor : Cursor, @seeds : Set(String))
+    super(typed)
+  end
+
+  # What refers to the def the cursor names in the program *compiler* made, or to the ones *seeds* are the keys of; nil when
+  # it names none.
+  def self.of(typed : TypedProgram, compiler : Compiler, cursor : Cursor, seeds : Set(String) = Set(String).new) : ReferenceGraph?
+    graph = ReferenceGraph.new(typed, compiler.analysed_modules, cursor, seeds)
+    graph.find ? graph : nil
+  end
+
+  def find : Bool
+    walk
+    return false if @keys.empty?
+    link_trait_methods
+    @collecting = true
+    walk
+    @modules.each { |info| info.ast.accept(self) if info.source.includes?("import ") }
+    true
+  end
+
+  def visit(node : Call) : Bool
+    # The compiler's own call of every def is nobody's.
+    return true if node.iyi_synthetic
+    if @collecting
+      if (named = node.name_location) && targets(node).any? { |target| key?(target) }
+        keep(@references, named, ReferenceGraph.name_size(node.name))
+      end
+    elsif @cursor.on_name?(node)
+      targets(node).each { |target| adopt(target) }
+    end
+    true
+  end
+
+  def visit(typed : Def) : Bool
+    node = written(typed)
+    place = node.location
+    return true if place.nil?
+    named = node.name_location || place
+    if @collecting
+      keep(@declarations, named, ReferenceGraph.name_size(node.name)) if key?(node) && !@typed.prog.made_new?(node)
+    elsif @seeds.includes?(key_of(node, place)) || on_name?(named, node.name.size)
+      adopt(node)
+    end
+    true
+  end
+
+  # An `import` that brings one of the names in is of them: it moves with a rename.
+  def visit(node : ImportDecl) : Bool
+    return true unless @collecting
+    names = node.names
+    places = node.name_locations
+    return true if names.nil? || places.nil?
+    ending = "/#{node.path.join("/")}.iyi"
+    return true unless @files.any? { |file| ReferenceGraph.posix(file).ends_with?(ending) }
+    names.each_with_index do |name, index|
+      place = places[index]?
+      keep(@references, place, name.size) if place && @names.includes?(name)
+    end
+    true
+  end
+
+  # The letters of a name a program writes at a def and at its calls: a setter's `=` stands apart.
+  def self.name_size(name : String) : Int32
+    Lexer.setter?(name) ? name.size - 1 : name.size
+  end
+
+  def self.posix(path : String) : String
+    {% if flag?(:win32) %}
+      path.gsub('\\', '/')
+    {% else %}
+      path
+    {% end %}
+  end
+
+  private def on_name?(place : Location, size : Int32) : Bool
+    return false if place.macro_expansion || place.line_number != @cursor.line
+    @cursor.column >= place.column_number && @cursor.column <= place.column_number + size - 1 && @cursor.in_file?(place.filename)
+  end
+
+  private def key_of(node : Def, place : Location) : String
+    "#{SourcePlace.key(place)}:#{node.name}"
+  end
+
+  private def key?(target : Def) : Bool
+    node = written(target)
+    return false unless @names.includes?(node.name)
+    place = node.location
+    place ? @keys.includes?(key_of(node, place)) : false
+  end
+
+  private def keep(into : Array(Site), place : Location, size : Int32) : Nil
+    return unless @seen.add(SourcePlace.key(place))
+    into << SourcePlace.site(place, size) unless place.macro_text
+  end
+
+  private def adopt(target : Def) : Nil
+    node = written(target)
+    place = node.location
+    return if place.nil?
+    @adopted << node if @keys.add(key_of(node, place))
+    @names.add(node.name)
+    @files.add(SourcePlace.file(place))
+    if @typed.prog.made_new?(node)
+      @unrenameable = "#{node.name} is made from initialize and has no declaration of its own to rename" if @unrenameable.nil?
+    elsif place.macro_text
+      @unrenameable = "#{node.name} is written by a macro, and the rename would leave the macro's argument behind" if @unrenameable.nil?
+    elsif node.name_location.nil?
+      @unrenameable = "#{node.name} is made by the compiler and has no declaration of its own to rename" if @unrenameable.nil?
+    elsif !Lexer.ident_start?(node.name[0])
+      @unrenameable = "#{node.name} is an operator, and the rename would leave its calls written as one" if @unrenameable.nil?
+    end
+    if owner = owner_of(node)
+      @owners << owner unless @owners.any? { |known| known.object_id == owner.object_id }
+    end
+  end
+
+  # A trait's requirement and every def that answers it are one method to a caller: one of them asked about, all are.
+  private def link_trait_methods : Nil
+    linked = [] of Tuple(ModuleType, String, Int32)
+    @adopted.each do |definition|
+      owner = owner_of(definition)
+      next if owner.nil?
+      instance = TypeQueries.instance_type(owner)
+      next unless instance.is_a?(ModuleType)
+      ([instance] of ModuleType).concat(ancestor_holders(instance, [] of ModuleType)).each do |holder|
+        next unless holder.trait? && holder.defs.has_key?(definition.name)
+        next if linked.any? { |entry| entry[0].object_id == holder.object_id && entry[1] == definition.name && entry[2] == definition.args.size }
+        linked << {holder, definition.name, definition.args.size}
+      end
+    end
+    return if linked.empty?
+    TypeTree.each(@typed.prog) do |type|
+      next if !type.is_a?(ModuleType) || type.name.starts_with?(WITNESS)
+      above = ancestor_holders(type, [] of ModuleType)
+      linked.each do |entry|
+        wanted = entry[0].object_id
+        next unless type.object_id == wanted || above.any? { |holder| holder.object_id == wanted }
+        if named = type.defs[entry[1]]?
+          named.each { |definition| adopt(definition) if definition.args.size == entry[2] }
+        end
+      end
+    end
+  end
+
+  # Whether *name* is a method where the defs are already: on their type, on what it inherits, or at the top level.
+  def taken?(asked : String) : Bool
+    name = @names.any? { |known| Lexer.setter?(known) } ? "#{asked}=" : asked
+    return false if @names.includes?(name)
+    return true if @owners.any? { |owner| !MethodLookup.all_defs(owner, name, [] of Def).empty? }
+    !MethodLookup.all_defs(@typed.prog, name, [] of Def).empty?
+  end
+
+  # The file that imports one of the defs unqualified and has *name* already, of its own or from another import: renamed,
+  # the two would be one there.
+  def importer_taking(name : String) : String?
+    return nil if @names.includes?(name)
+    @typed.prog.file_import_defs.each do |file, brought|
+      next unless @names.any? { |known| (defs = brought[known]?) ? defs.any? { |definition| key?(definition) } : false }
+      return HostNames.expanded(file) if brought.has_key?(name) || declares?(file, name)
+    end
+    nil
+  end
+
+  private def declares?(file : String, name : String) : Bool
+    path = HostNames.expanded(file)
+    found = false
+    TypeTree.each(@typed.prog) do |type|
+      next if found || !type.is_a?(ModuleType) || !type.iyi_unit
+      place = type.iyi_unit_place
+      found = !MethodLookup.all_defs(type, name, [] of Def).empty? if place && SourcePlace.file(place) == path
+    end
+    found
+  end
+end
+
+pub class TypeTree
+  # Every type the program names, each type's own after it.
+  def self.each(root : NamedType, & : Type -> Nil) : Nil
+    pending = [] of Type
+    root.types.each_value { |type| pending << type }
+    seen = Set(UInt64).new
+    at = 0
+    while at < pending.size
+      type = pending[at]
+      at += 1
+      next unless seen.add(type.object_id)
+      yield type
+      type.types.each_value { |inner| pending << inner } if type.is_a?(NamedType)
+    end
+  end
+end
+
+# A def as a node of the call graph.
+pub class CallNode
+  getter name : String
+  getter file : String
+  getter line : Int32
+  getter column : Int32
+  getter named : Site
+  getter last_line : Int32
+
+  def initialize(@name : String, @file : String, @line : Int32, @column : Int32, @named : Site, @last_line : Int32)
+  end
+
+  # nil for one a macro wrote.
+  def self.of(definition : Def) : CallNode?
+    place = definition.location
+    return nil if place.nil? || place.macro_text
+    last = definition.end_location
+    named = SourcePlace.site(definition.name_location || place, definition.name.size)
+    CallNode.new(definition.name, SourcePlace.file(place), place.line_number, place.column_number, named, last ? last.line_number : place.line_number)
+  end
+
+  def key : String
+    CallNode.key(@file, @line, @column)
+  end
+
+  def self.key(file : String, line : Int32, column : Int32) : String
+    "#{file}:#{line}:#{column}"
+  end
+end
+
+# The calls between two defs: the other one, and where they are written.
+pub class CallEdge
+  # nil for the program's own code.
+  getter node : CallNode?
+  getter calls : Array(Site) = [] of Site
+
+  def initialize(@node : CallNode?)
+  end
+
+  def add(site : Site) : Nil
+    @calls << site unless @calls.any? { |known| known.same?(site) }
+  end
+end
+
+# The defs the cursor names: the one whose name it is on, or those the call it is on reaches.
+pub class CallNodes < GraphWalk
+  getter found : Array(CallNode) = [] of CallNode
+  @seen : Set(String) = Set(String).new
+
+  def initialize(typed : TypedProgram, @cursor : Cursor)
+    super(typed)
+  end
+
+  def visit(node : Call) : Bool
+    targets(node).each { |target| keep(target) } if @cursor.on_name?(node)
+    true
+  end
+
+  def visit(typed : Def) : Bool
+    node = written(typed)
+    place = node.name_location || node.location
+    if place && !place.macro_expansion && place.line_number == @cursor.line && @cursor.column >= place.column_number && @cursor.column <= place.column_number + node.name.size - 1
+      keep(node) if @cursor.in_file?(place.filename)
+    end
+    true
+  end
+
+  private def keep(definition : Def) : Nil
+    if node = CallNode.of(written(definition))
+      @found << node if @seen.add(node.key)
+    end
+  end
+end
+
+# The calls that reach a def, by the def each is in; or, *outgoing*, those in its body by the def each reaches.
+pub class CallEdges < GraphWalk
+  getter found : Hash(String, CallEdge) = Hash(String, CallEdge).new
+
+  # *key* is the def's (CallNode#key).
+  def initialize(typed : TypedProgram, @key : String, @outgoing : Bool)
+    super(typed)
+  end
+
+  def visit(node : Call) : Bool
+    named = node.name_location
+    return true if named.nil? || named.macro_text
+    @outgoing ? leave(node, named) : arrive(node, named)
+    true
+  end
+
+  private def arrive(node : Call, named : Location) : Nil
+    met = false
+    targets(node).each do |target|
+      place = target.location
+      next if place.nil? || place.macro_text
+      # A call that stands where the def it reaches does is the compiler's.
+      return if place.line_number == named.line_number && place.column_number == named.column_number && place.filename == named.filename
+      met = true if CallNode.key(SourcePlace.file(place), place.line_number, place.column_number) == @key
+    end
+    return unless met
+    within = @within
+    from = within ? CallNode.of(written(within)) : nil
+    site = SourcePlace.site(named, node.name.size)
+    edge(from ? from.key : site.file, from).add(site)
+  end
+
+  private def leave(node : Call, named : Location) : Nil
+    within = @within
+    from = within ? CallNode.of(written(within)) : nil
+    return if from.nil? || from.key != @key
+    targets(node).each do |target|
+      if to = CallNode.of(written(target))
+        edge(to.key, to).add(SourcePlace.site(named, node.name.size))
+      end
+    end
+  end
+
+  private def edge(key : String, node : CallNode?) : CallEdge
+    known = @found[key]?
+    return known if known
+    made = CallEdge.new(node)
+    @found[key] = made
+    made
+  end
+end

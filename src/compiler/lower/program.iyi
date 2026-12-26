@@ -16,15 +16,17 @@ module compiler/lower/program
 # No LLVM and no host tool takes part. Each phase returns a refusal by name rather than raising, except
 # where a lowering or a typer raises it (the pipeline catches a raise in a spawned task and names the phase).
 #
-# With --prelude empty, selected hosted primitives are declared before source units:
-# same-type integer arithmetic (src/primitives.cr:496-546), all numeric comparisons
-# (459-476), and Bool and Char comparisons. This is not the bench's broader stand-in.
-# Cross-width integer arithmetic, float arithmetic, conversions, unsafe_chr, and the
-# Symbol, Pointer, Object and Proc primitives are not declared here. A real prelude
-# owns its declarations instead.
+# With --prelude empty, the hosted empty prelude's primitives (src/primitives.cr, which src/empty.cr requires) are
+# declared before source units: the numbers' conversions, comparisons and arithmetic (every pair of integer
+# widths, integers with floats, floats with every number), `unsafe_chr`, Char, Bool and Symbol, Object, Reference
+# and Class, and Pointer. A real prelude owns its declarations instead. `Slice.literal`, `Proc#call` and
+# `pre_initialize` are not declared here.
 
-import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
-import compiler/semantic/top_level::{AliasType, LibType, LinkAnnotationRecord, MetaclassType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
+import compiler/foundation/errors::{raise}
+import compiler/command/build_inputs::{BuildInputs}
+import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, Self, Splat, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
+import compiler/semantic/error_sites::{raise_at}
+import compiler/semantic/top_level::{GenericClassType, GenericModuleType, AliasType, LibType, LinkAnnotationRecord, MetaclassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
 import compiler/types/types::{TypeQueries}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal, TypedInstance, node_class_name}
 import compiler/semantic/match::{YieldFinder}
@@ -33,7 +35,9 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
+import compiler/semantic/lib_checks::{LibChecks}
 import compiler/semantic/abstract_def_checker::{check_abstract_defs}
+import compiler/semantic/deprecations::{DeprecationCheck}
 import compiler/semantic/unsafe_check::{UnsafeCheck}
 import compiler/loader::{ModuleInfo}
 import compiler/ir/module::{Module}
@@ -47,22 +51,22 @@ import compiler/lower/primitives::{primitive_name}
 import compiler/lower/fun::{mangled_name, metaclass_class_owner, next_depth, private_scope_name, safe_mangling, discard_probe_functions}
 import compiler/lower/call::{import_libraries_only?}
 import compiler/native/link/pe_imports::{pe_floor_dlls}
-import compiler/native/driver::{native_program?, native_program_targets, native_program_objects, link_native_objects, libsystem_library?, elf_program?}
+import compiler/foundation/parallel::{ParallelFeed}
+import compiler/lower/preempt::{finish_entries}
+import compiler/native/driver::{NativeStream, native_program?, native_program_targets, native_program_objects, relocatable_program, link_native_objects, libsystem_library?, elf_program?}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}
 import compiler/native/link/libc_link::{shell_words}
 import compiler/backend/native::{NativeBackend}
 import std/file
-import std/dir::{Dir}
-import std/path
-
-alias OutputPath = ::Std::Path::Path
 
 # The declared program: its one root expression, the semantic pass that declared its types and the body visitor.
 pub class TypedProgram
   getter root : ASTNode
   getter prog : SemanticProgram
   getter visitor : MainVisitor
+  # Where the program's spawns run, once settled.
+  property spawns : SpawnAnalysis? = nil
 
   def initialize(@root : ASTNode, @prog : SemanticProgram, @visitor : MainVisitor)
   end
@@ -92,6 +96,7 @@ pub def declare_unit(prog : SemanticProgram, file : String, node : ASTNode) : Ni
   key = normalize_path(file)
   return if prog.loaded_files.includes?(key)
   prog.loaded_files.add(key)
+  prog.load_order.root(key)
   inner = TopLevelVisitor.new(prog, key)
   saved = prog.current_imports
   saved_defs = prog.current_import_defs
@@ -115,6 +120,7 @@ end
 pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : Array(Def), funs : Array(FunDef), top_level : Array(ASTNode), stand_in : Bool, prog : SemanticProgram, units : Array(ModuleInfo)) : TypedProgram
   # Every unit's tree is registered before any unit is declared: a require that reaches a unit early reads this tree.
   units.each do |mod_info|
+    prog.load_order.name(mod_info.filename, normalize_path(mod_info.filename))
     prog.unit_trees[normalize_path(mod_info.filename)] = mod_info.ast
     required = Hash(String, Array(String)).new
     mod_info.requires.each do |text, files|
@@ -132,6 +138,7 @@ pub def declare_program(classes : Array(ClassDef), libs : Array(LibDef), defs : 
     declare_unit(prog, mod_info.filename, mod_info.ast)
   end
   declare_guessed_instance_vars(prog)
+  LibChecks.run(prog)
   check_abstract_defs(prog)
   root = assemble_root(classes, libs, defs, funs, top_level)
   mv = MainVisitor.new(prog)
@@ -140,7 +147,7 @@ end
 
 # Strict typed programs validate every alias after declarations, including
 # aliases no expression references. Bare-file and total probes stay tolerant.
-def validate_aliases(program : SemanticProgram, root : NamedType, seen : Set(UInt64)) : Nil
+def validate_aliases(visitor : MainVisitor, program : SemanticProgram, root : NamedType, seen : Set(UInt64)) : Nil
   id = root.object_id
   return if seen.includes?(id)
   seen.add(id)
@@ -154,13 +161,16 @@ def validate_aliases(program : SemanticProgram, root : NamedType, seen : Set(UIn
           program.current_imports = program.file_imports[filename]? || program.file_imports[normalize_path(filename)]? || saved
         end
       end
-      if message = program.not_generic_error?(written.value, written.namespace || program)
-        raise message
+      # An alias of a generic type's body names no type parameter: it is one type, not one for each instance.
+      holder = written.namespace
+      type_vars = holder.is_a?(GenericClassType) ? holder.as(GenericClassType).type_vars : holder.is_a?(GenericModuleType) ? holder.as(GenericModuleType).type_vars : nil
+      if type_vars && holder && (unbound = visitor.unbound_in(written.value, type_vars, holder.namespace || program))
+        raise_at(unbound, "undefined constant #{unbound}")
       end
       program.remove_alias(written)
       program.current_imports = saved
     elsif type.is_a?(NamedType)
-      validate_aliases(program, type.as(NamedType), seen)
+      validate_aliases(visitor, program, type.as(NamedType), seen)
     end
   end
 end
@@ -169,14 +179,21 @@ end
 # virtual receiver recalculated over every implementer and subclass, then the recursive struct check.
 pub def type_bodies(typed : TypedProgram) : Nil
   unless typed.visitor.total
-    validate_aliases(typed.prog, typed.prog, Set(UInt64).new)
+    validate_aliases(typed.visitor, typed.prog, typed.prog, Set(UInt64).new)
   end
   typed.visitor.preseed_late_instances(LateInstances.seed) unless LateInstances.seed.empty?
   typed.root.accept(typed.visitor)
+  # A call typed again here is any the program has, a probe's too.
+  LateInstances.join_roots
   typed.visitor.recalculate_subclass_calls
-  if LateInstances.discovering?
+  typed.visitor.type_unallocated_instance_initializers
+  typed.visitor.check_leaf_calls
+  typed.visitor.check_late_narrowings
+  if LateInstances.discovering? || LateInstances.deferred
     LateInstances.harvest(typed.prog, typed.visitor.refusals.map { |refusal| refusal.reason })
   end
+  # Neither a struct that holds itself nor an unsafe operation is cured by an instance made earlier.
+  LateInstances.begin_root
   RecursiveStructChecker.new(typed.prog).run
 end
 
@@ -184,32 +201,89 @@ end
 # it is lowered. A module's unsafe operation is refused unless the module is marked `@[Unsafe]`.
 pub def check_unsafe(typed : TypedProgram) : Nil
   UnsafeCheck.run(typed.prog, typed.visitor, typed.root)
+  DeprecationCheck.run(typed.prog, typed.visitor, typed.root)
 end
 
 # Match hosted gc_layouts.cr:40-44: the iyi prelude and its runtime lock select the layout.
-private def iyi_object_layout?(prog : SemanticProgram) : Bool
+pub def iyi_object_layout?(prog : SemanticProgram) : Bool
   prog.iyi_prelude? && !prog.types["IyiRuntimeLock"]?.nil?
 end
 
-# The lowering phase: the program's IR module for the target, with its entry and the rest of the program.
-pub def lower_program(typed : TypedProgram, triple : String, name : String, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil) : Module
+# The lowering phase: the program's IR module for the target, with its entry and the rest of the program. *stream* makes what
+# takes its functions as they are lowered (native/driver NativeStream). *value_names*: whether anything prints the module.
+pub def lower_program(typed : TypedProgram, triple : String, name : String, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil, unwind : Bool = false, lines : Bool = false, stream : LowerStream? = nil, value_names : Bool = true) : Module
   made = Module.for_target(name, Target.new(triple))
   raise made.as(LayoutError).to_s if made.is_a?(LayoutError)
   m = made.as(Module)
+  m.unwind_tables = unwind
+  m.debug_lines = unwind && lines
+  m.value_names = value_names
   typer = LowerTyper.new(m.types, m.layout, iyi_object_layout?(typed.prog))
-  codegen_program(typed.root, typed.visitor, typer, m, stub_defs, stubbed_defs, context_out)
+  sink = stream ? stream.open(m) : nil
+  codegen_program(typed.root, typed.visitor, typer, m, stub_defs, stubbed_defs, context_out, sink, typed.spawns, held_to_hosted: false)
+  sink.finish if sink
   m
+end
+
+# The threads that verify and compile a program's functions while it is lowered (*threads* of them, over *feed*), and their
+# stream once the module is there.
+pub class LowerStream
+  getter feed : ParallelFeed
+  getter threads : Int32
+  getter native : NativeStream? = nil
+
+  def initialize(@threads : Int32)
+    @feed = ParallelFeed.new
+  end
+
+  def open(m : Module) : NativeStream?
+    @native = NativeStream.of(@feed, m, @threads)
+  end
+
+  # Called when the threads are done: the checks written in late (lower/preempt finish_entries) are the last of *low*'s.
+  def settle(low : Lowerer) : Nil
+    if stream = @native
+      stream.settle(finish_entries(low))
+    end
+    nil
+  end
 end
 
 # The native phase: the program's object and the native runtime's, each compiled by the native back end, and on
 # x86_64 Linux the start code's. A refusal is returned by name. The two targets the native back end links are built.
-pub def native_objects(mod : Module, triple : String) : Array(ObjectFile) | String
+pub def native_objects(mod : Module, triple : String, stream : NativeStream? = nil) : Array(ObjectFile) | String
   unless native_program?(mod)
     return "the native backend builds #{native_program_targets}, and #{triple} was asked for"
   end
   runtime = NativeBackend.runtime_module(mod)
   return runtime.as(String) if runtime.is_a?(String)
-  native_program_objects(mod, runtime.as(Module))
+  native_program_objects(mod, runtime.as(Module), stream)
+end
+
+# Writes the program as an object for another linker (`--emit obj`, `--cross-compile`).
+pub def write_relocatable(mod : Module, objects : Array(ObjectFile), path : String) : Nil
+  File.write(path, String.new(relocatable_program(mod, objects)))
+end
+
+# A new, empty file in *dir* and its path, for the link phase to write and rename into place.
+# Made by the exclusive create `File.tempfile` makes its own file with, under a name made here: `File.tempfile` makes
+# its file under the temporary directory, and no relative path leads from there to a directory on another Windows
+# drive. The create refuses a name that anything is at, so the name needs only to be new: the first of a hundred
+# that nothing is at.
+def fresh_link_file(dir : String) : String
+  attempt = 0
+  while attempt < 100
+    path = File.join(dir, ".iyi-link_#{attempt}")
+    made = File.open_new?(path)
+    unless made.is_a?(Std::File::IOError)
+      made.as(Std::File::FileIO).close
+      return path
+    end
+    refused = made.as(Std::File::IOError)
+    raise "Cannot create #{path}: #{refused.reason}" unless refused.exists?
+    attempt = attempt + 1
+  end
+  raise "Cannot create a file for the link in #{dir}: a hundred names were all taken"
 end
 
 # The link phase: the native linker links the objects, with the entry `main` on darwin and the start code's on
@@ -229,8 +303,9 @@ end
 # `link_native_objects`), and so does `thread_call`, the first `pthread_` function the program's own code calls
 # (SemanticProgram#iyi_libc_thread_call), since the C subset's thread functions serve only the runtime's threads.
 # `iyi_funs` names the program's top-level `fun`s with a body: iyi code, which the link never takes for C.
+# `link_flags` is the command line's `--link-flags`, a shell's words for the C compiler driver.
 # Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
-pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil, iyi_funs : Array(String) = [] of String) : String?
+pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil, iyi_funs : Array(String) = [] of String, link_flags : String = "", static_link : Bool = false) : String?
   msvc = mod.target.msvc?
   elf = elf_program?(mod)
   frameworks = [] of String
@@ -267,20 +342,46 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   if elf && !frameworks.empty?
     return "the program links the framework #{frameworks[0]}, and an x86_64 Linux program links none"
   end
-  result = link_native_objects(mod, objects, identifier, frameworks, link_args, thread_call, iyi_funs)
+  driver_flags = shell_words(link_flags)
+  return "--link-flags #{link_flags.inspect} is refused: #{driver_flags}" if driver_flags.is_a?(String)
+  driver_flags << "-static" if static_link
+  result = link_native_objects(mod, objects, identifier, frameworks, link_args, thread_call, iyi_funs, driver_flags)
   return result.as(String) if result.is_a?(String)
   image = result.as(LinkedImage)
   # Create a fresh inode in the output directory. A previously executed inode
   # cannot be rewritten safely on Darwin, and rename must stay on this volume.
-  temp_base = File.real_path(Dir.tempdir)
-  output_dir = File.real_path(File.dirname(File.expand_path(output)))
-  relative_dir = OutputPath.new(output_dir).relative_to(temp_base).to_s
-  temp = File.tempfile(File.join(relative_dir, ".iyi-link"))
-  defer File.delete(temp) if File.exists?(temp)
-  File.write(temp, String.new(image.executable))
+  # The file holds its name until the rename, so no other build into this directory takes it. After the rename the
+  # name is free, and what is there next is another build's file: only a link that ended before that deletes its own.
+  # (`defer x if y` would run at once: the scope of a `defer` is the `if`.)
+  temp = fresh_link_file(File.dirname(File.expand_path(output)))
+  renamed = false
+  defer begin
+    File.delete(temp) if !renamed && File.exists?(temp)
+  end
+  executable = String.new(image.executable)
+  File.write(temp, executable)
+  BuildInputs.emitted(executable)
   File.chmod(temp, 493)
   File.rename(temp, output)
+  renamed = true
+  # What a backtrace reads beside the program (`<program>.dwarf`, the line tables a Mach-O executable holds none of).
+  image.companions.each do |suffix, bytes|
+    companion = suffix.starts_with?("~") ? replace_extension(output, suffix[1, suffix.bytesize - 1]) : output + suffix
+    File.write(companion, String.new(bytes))
+    # A deleted or edited companion is a stale build too: it is recorded beside the inputs, by what was just written.
+    BuildInputs.wrote(companion)
+  end
   nil
+end
+
+# `path` with its extension, when its last component has one, replaced by `extension` (which holds the dot).
+def replace_extension(path : String, extension : String) : String
+  at = path.bytesize - 1
+  while at >= 0 && path.byte_at(at) != 46_u8 && path.byte_at(at) != 47_u8 && path.byte_at(at) != 92_u8
+    at = at - 1
+  end
+  return path + extension if at < 0 || path.byte_at(at) != 46_u8
+  path[0, at] + extension
 end
 
 # The first of a `@[Link]` annotation's `ldflags:`, `pkg_config:`, `dll:` and `static:` it carries, as written, or nil.
@@ -321,26 +422,56 @@ private def collect_link_annotations(types : Hash(String, Type), records : Array
   end
 end
 
-# The selected hosted primitive declarations used without a prelude. Type and operator
+# The hosted empty prelude's primitive declarations used without a prelude (src/primitives.cr). Type and operator
 # lists are built once per program, not once per owner or numeric comparison pair.
 pub def program_stand_in_primitives(prog : SemanticProgram) : Nil
-  int_names = ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"]
-  arithmetic_ops = ["&+", "&-", "&*", "+", "-", "*", "|", "&", "^", "unsafe_shl", "unsafe_shr", "unsafe_div", "unsafe_mod"]
+  int_names = ["Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128"]
+  float_names = ["Float32", "Float64"]
+  numeric_names = int_names + float_names
   comparisons = ["==", "!=", "<", "<=", ">", ">="]
-  int_names.each do |tn|
-    owner = prog.lookup_type_node(Path.new(tn), prog).as(NonGenericClassType)
-    arithmetic_ops.each do |op|
-      owner.add_def(builtin_binary_def(op, tn, tn))
-    end
-  end
-  numeric_names = ["Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128", "Float32", "Float64"]
+  checked_ops = ["+", "-", "*"]
+  # primitives.cr:437-441: the name a conversion has and the type it gives.
+  conversions = [{"to_i", "Int32"}, {"to_u", "UInt32"}, {"to_f", "Float64"}, {"to_i8", "Int8"}, {"to_i16", "Int16"}, {"to_i32", "Int32"}, {"to_i64", "Int64"}, {"to_i128", "Int128"}, {"to_u8", "UInt8"}, {"to_u16", "UInt16"}, {"to_u32", "UInt32"}, {"to_u64", "UInt64"}, {"to_u128", "UInt128"}, {"to_f32", "Float32"}, {"to_f64", "Float64"}]
   numeric_names.each do |tn|
     owner = prog.lookup_type_node(Path.new(tn), prog).as(NonGenericClassType)
+    conversions.each do |conversion|
+      # `to_i32` raises on overflow; `to_i32!` wraps or saturates. The bang is a name an .iyi file cannot spell.
+      owner.add_def(builtin_def(conversion[0], [] of Arg, "convert", Path.new(conversion[1]), true))
+      owner.add_def(builtin_def(conversion[0] + "!", [] of Arg, "unchecked_convert", Path.new(conversion[1])))
+    end
     numeric_names.each do |other|
       comparisons.each do |op|
         owner.add_def(builtin_binary_def(op, other, "Bool"))
       end
     end
+  end
+  int_names.each do |tn|
+    owner = prog.lookup_type_node(Path.new(tn), prog).as(NonGenericClassType)
+    owner.add_def(builtin_def("unsafe_chr", [] of Arg, "unchecked_convert", Path.new("Char")))
+    int_names.each do |other|
+      checked_ops.each do |op|
+        owner.add_def(builtin_binary_def(op, other, tn, true))
+        owner.add_def(builtin_binary_def("&" + op, other, tn))
+      end
+      ["|", "&", "^", "unsafe_shl", "unsafe_shr", "unsafe_div", "unsafe_mod"].each do |op|
+        owner.add_def(builtin_binary_def(op, other, tn))
+      end
+    end
+    float_names.each do |float|
+      checked_ops.each do |op|
+        owner.add_def(builtin_binary_def(op, float, float))
+      end
+    end
+  end
+  float_names.each do |tn|
+    owner = prog.lookup_type_node(Path.new(tn), prog).as(NonGenericClassType)
+    numeric_names.each do |other|
+      checked_ops.each do |op|
+        owner.add_def(builtin_binary_def(op, other, tn))
+      end
+      owner.add_def(builtin_binary_def("fdiv", other, tn))
+    end
+    owner.add_def(builtin_binary_def("/", tn, tn))
   end
   bool = prog.lookup_type_node(Path.new("Bool"), prog).as(NonGenericClassType)
   ["==", "!="].each do |op|
@@ -350,11 +481,48 @@ pub def program_stand_in_primitives(prog : SemanticProgram) : Nil
   comparisons.each do |op|
     char.add_def(builtin_binary_def(op, "Char", "Bool"))
   end
+  char.add_def(builtin_def("ord", [] of Arg, "convert", Path.new("Int32")))
+  symbol = prog.lookup_type_node(Path.new("Symbol"), prog).as(NonGenericClassType)
+  ["==", "!="].each do |op|
+    symbol.add_def(builtin_binary_def(op, "Symbol", "Bool"))
+  end
+  symbol.add_def(builtin_def("to_i", [] of Arg, "convert", Path.new("Int32")))
+  symbol.add_def(builtin_def("to_s", [] of Arg, "symbol_to_s", Path.new("String")))
+  # primitives.cr:9-34 and 154-159.
+  object = prog.lookup_type_node(Path.new("Object"), prog).as(ModuleType)
+  object.add_def(builtin_def("class", [] of Arg, "class", nil))
+  object.add_def(builtin_def("crystal_type_id", [] of Arg, "object_crystal_type_id", Path.new("Int32")))
+  reference = prog.lookup_type_node(Path.new("Reference"), prog).as(ModuleType)
+  reference.add_def(builtin_def("object_id", [] of Arg, "object_id", Path.new("UInt64")))
+  klass = prog.lookup_type_node(Path.new("Class"), prog).as(ModuleType)
+  klass.add_def(builtin_def("crystal_instance_type_id", [] of Arg, "class_crystal_instance_type_id", Path.new("Int32")))
+  # primitives.cr:235-379.
+  pointer = prog.types["Pointer"].as(ModuleType)
+  pointer.metaclass.add_def(builtin_def("malloc", [Arg.new("size", nil, Path.new("UInt64"))] of Arg, "pointer_malloc", nil, false, true))
+  pointer.metaclass.add_def(builtin_def("new", [Arg.new("address", nil, Path.new("UInt64"))] of Arg, "pointer_new", nil, false, true))
+  pointer.add_def(builtin_def("value", [] of Arg, "pointer_get", Path.new("T")))
+  pointer.add_def(builtin_def("value=", [Arg.new("value", nil, Path.new("T"))] of Arg, "pointer_set", nil))
+  pointer.add_def(builtin_def("address", [] of Arg, "pointer_address", Path.new("UInt64")))
+  pointer.add_def(builtin_def("realloc", [Arg.new("size", nil, Path.new("UInt64"))] of Arg, "pointer_realloc", Self.new))
+  pointer.add_def(builtin_def("+", [Arg.new("offset", nil, Path.new("Int64"))] of Arg, "pointer_add", Self.new))
+  pointer.add_def(builtin_def("-", [Arg.new("other", nil, Self.new)] of Arg, "pointer_diff", Path.new("Int64")))
+  # `def call(*args : *T) : R`, as the primitives file writes it.
+  invoke = builtin_def("call", [Arg.new("args", nil, Splat.new(Path.new("T")))] of Arg, "proc_call", Path.new("R"), true)
+  invoke.splat_index = 0
+  prog.types["Proc"].as(ModuleType).add_def(invoke)
+end
+
+# A def whose body is the compiler's own primitive, as the declarations pass makes one of `@[Primitive(:name)]`. A
+# class method has `self` for its receiver; a checked conversion or operation carries `@[Raises]`.
+pub def builtin_def(name : String, args : Array(Arg), primitive : String, result : ASTNode?, raises : Bool = false, class_method : Bool = false) : Def
+  d = Def.new(name, args, Primitive.new(primitive), class_method ? Var.new("self") : nil, nil, result)
+  d.raises = raises
+  d
 end
 
 # The same Primitive body the declarations pass gives a @[Primitive(:binary)] def.
-pub def builtin_binary_def(op : String, operand : String, result : String) : Def
-  Def.new(op, [Arg.new("other", nil, Path.new(operand))] of Arg, Primitive.new("binary"), nil, nil, Path.new(result))
+pub def builtin_binary_def(op : String, operand : String, result : String, raises : Bool = false) : Def
+  builtin_def(op, [Arg.new("other", nil, Path.new(operand))] of Arg, "binary", Path.new(result), raises)
 end
 
 # The slice that owns a refusal, from the words it carries: the table's owner column (PIPELINE.md). A reason no
@@ -490,12 +658,8 @@ end
 
 # The first line of a refusal's reason, so one table row stays on one line.
 def first_line(text : String) : String
-  i = 0
-  while i < text.size
-    return text[0, i] if text[i] == '\n'
-    i = i + 1
-  end
-  text
+  ending = text.index('\n')
+  ending ? text[0, ending] : text
 end
 
 # lower_def_probe reads this type before entering the function. Only replace

@@ -1,11 +1,13 @@
 module compiler/types/types
 
-import compiler/foundation/errors::{refuse_port}
+import compiler/foundation/errors::{raise, refuse_port}
+import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/location::{Location}
-import compiler/syntax/ast::{ASTNode, Def, Generic, Path, Visibility}
+import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibility}
 import compiler/syntax/token::{NumberKind}
+import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
-import compiler/semantic/top_level::{NonGenericModuleType, UnionMetaclassType}
+import compiler/semantic/top_level::{MacroTypeLinks, NonGenericModuleType, UnionMetaclassType}
 
 pub class VirtualType < Type
   property base_type : Type
@@ -276,6 +278,10 @@ pub abstract class GenericInstanceType < Type
     @generic_type
   end
 
+  def name_without_arguments : String?
+    @generic_type.full_name
+  end
+
   def type_var?(name : String) : Type?
     @type_vars[name]?
   end
@@ -319,7 +325,7 @@ pub class GenericClassInstanceType < GenericInstanceType
   @included_modules : Array(Type)
   @included_epoch : Int64 = -1_i64
   # Set by the instantiation of a generic class; a tuple, proc or pointer instance is
-  # built elsewhere and keeps the list it was given.
+  # built elsewhere and is no includer its generic's modules record.
   property tracks_includes : Bool = false
   @metaclass : GenericClassInstanceMetaclassType?
   property virtual_type_cache : Type? = nil
@@ -336,6 +342,10 @@ pub class GenericClassInstanceType < GenericInstanceType
 
   def macro_links? : Bool
     true
+  end
+
+  def macro_instance_metaclass : Type?
+    metaclass
   end
 
   def macro_superclass : Type?
@@ -380,20 +390,24 @@ pub class GenericClassInstanceType < GenericInstanceType
   # as an includer.
   def included_modules : Array(Type)
     epoch = @program.shape_epoch
-    return @included_modules if epoch == @included_epoch || !@tracks_includes
+    return @included_modules if epoch == @included_epoch
     @included_epoch = epoch
     fresh = [] of Type
     parents.each do |parent|
       plain = parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
       next unless plain || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
       fresh << parent
-      next unless plain || parent.is_a?(GenericModuleInstanceType)
+      next unless @tracks_includes
       known = false
       @included_modules.each { |old| known = true if old.object_id == parent.object_id }
       next if known
       if parent.is_a?(GenericModuleInstanceType)
         parent.as(GenericModuleInstanceType).add_including_type(self)
-      else
+      elsif parent.is_a?(GenericTraitInstanceType)
+        parent.as(GenericTraitInstanceType).add_including_type(self)
+      elsif !TypeQueries.unbound?(self)
+        # Hosted NonGenericModuleType#add_including_type (types.cr:1415-1416): an unbound instance is no includer. The
+        # `Shelf(T)` that `Capped(T) < Shelf(T)` names has no type id, so a match over the includers cannot ask for it.
         parent.as(ModuleType).add_including_type(self)
       end
     end
@@ -462,6 +476,8 @@ pub class GenericClassInstanceType < GenericInstanceType
     return true if self == other
     target = other.devirtualize
     return subtype_of?(target) unless target == other
+    # A recursive alias stays a type of its own; an instance is a subtype of it when it is one of the type it stands for.
+    return subtype_of?(@program.remove_alias(other)) if other.is_a?(AliasType)
     return super if other.is_a?(UnionType)
     if other.is_a?(GenericClassInstanceType)
       other_gi = other.as(GenericClassInstanceType)
@@ -481,10 +497,20 @@ pub class GenericClassInstanceType < GenericInstanceType
     included_modules.each do |inc|
       return true if inc.subtype_of?(other)
     end
-    if sc = @superclass
+    if sc = parent_class
       return sc.subtype_of?(other)
     end
     false
+  end
+
+  # The class among this instance's parents, which hosted reads from the generic type (GenericInstanceType#parents). Tuple,
+  # NamedTuple, Proc, Pointer and StaticArray are declared under Value, though the superclass of their instances is
+  # Struct: `{1, 2}` is no Struct.
+  def parent_class : Type?
+    sc = @superclass
+    generic = @generic_type
+    return @program.value_type if generic.is_a?(ClassType) && sc == @program.struct_type && generic.superclass == @program.value_type
+    sc
   end
 
   def implements?(other : Type) : Bool
@@ -502,7 +528,7 @@ pub class GenericClassInstanceType < GenericInstanceType
       generic_type.as(ModuleType).instance_vars.each do |name, source|
         unless (copied = @copied_from[name]?) && copied == source
           if source_type = source.var_type
-            mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)
+            mv = MetaTypeVar.new(name, TypeQueries.declared_type(source_type, @type_vars), source.initializer)
             mv.owner = self
             @instance_vars[name] = mv
             @copied_from[name] = source
@@ -580,6 +606,10 @@ pub class GenericModuleInstanceType < GenericInstanceType
     true
   end
 
+  def macro_instance_metaclass : Type?
+    metaclass
+  end
+
   def macro_includers : Array(Type)
     @including_types
   end
@@ -641,7 +671,7 @@ pub class GenericModuleInstanceType < GenericInstanceType
     generic.instance_vars.each do |name, source|
       unless (copied = @copied_from[name]?) && copied == source
         if source_type = source.var_type
-          mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)
+          mv = MetaTypeVar.new(name, TypeQueries.declared_type(source_type, @type_vars), source.initializer)
           mv.owner = self
           @instance_vars[name] = mv
           @copied_from[name] = source
@@ -673,9 +703,34 @@ pub class GenericModuleInstanceType < GenericInstanceType
   end
 end
 
+# An instance of a generic trait is a generic module instance in hosted (GenericTraitType < GenericModuleType): the types
+# that implement it with its arguments are its including types, so a value of it is laid out and dispatched as the union
+# of them.
 pub class GenericTraitInstanceType < GenericInstanceType
+  getter including_types : Array(Type)
+
   def initialize(program : SemanticProgram, generic_type : Type, type_vars : Hash(String, Type), type_args : Array(Type))
     super(program, generic_type, type_vars, type_args)
+    @including_types = [] of Type
+  end
+
+  # Records a type that implements this instance (as GenericModuleInstanceType#add_including_type does).
+  def add_including_type(type : Type) : Nil
+    return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)
+    return nil if @including_types.any? { |known| known.object_id == type.object_id }
+    @including_types << type
+    nil
+  end
+
+  # As GenericModuleInstanceType#subtype_of?: a class that implements `Tr(Int32)`, or a trait with an associated type,
+  # is a value of the bare `Tr` and of what Tr requires.
+  def subtype_of?(other : Type) : Bool
+    return true if super
+    target = other.devirtualize
+    parents.each do |parent|
+      return true if parent.subtype_of?(target)
+    end
+    @generic_type.as(TraitType).subtype_of?(target)
   end
 
   def trait? : Bool
@@ -718,6 +773,19 @@ pub class GenericClassInstanceMetaclassType < MetaclassType
 
   def type_desc : String
     "metaclass"
+  end
+
+  def macro_ancestry : Array(Type)
+    @parents[0].macro_ancestry
+  end
+
+  def macro_methods(top_site : Bool) : Array(Def)
+    MacroTypeLinks.allocated(super)
+  end
+
+  def macro_superclass : Type?
+    above = generic_instance_type.superclass
+    above ? MacroTypeLinks.metaclass_type(above) : super
   end
 
   # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in
@@ -770,6 +838,10 @@ pub class TupleInstanceType < GenericClassInstanceType
     @struct = true
   end
 
+  def name_without_arguments : String?
+    to_s
+  end
+
   # Hosted TupleInstanceType#implements?(TupleInstanceType) (types.cr:2885-2894): a tuple of the same size
   # whose every element implements the other's.
   def macro_implements?(other : Type) : Bool?
@@ -801,7 +873,7 @@ pub class TupleInstanceType < GenericClassInstanceType
   end
 
   def type_desc : String
-    "struct"
+    "tuple"
   end
 
   def struct? : Bool
@@ -832,25 +904,6 @@ pub class TupleInstanceType < GenericClassInstanceType
   end
 end
 
-# Hosted Symbol.needs_quotes_for_named_argument? (symbol.cr 81-100): a key or external name is written bare only when
-# it is not empty, not `_`, does not start with a digit and holds only ASCII letters, digits and `_`.
-pub def needs_quotes_for_named_argument?(name : String) : Bool
-  return true if name.empty? || name == "_"
-  first = true
-  name.each_char do |char|
-    return true if first && char.ascii_number?
-    return true unless char.ascii_alphanumeric? || char == '_'
-    first = false
-  end
-  false
-end
-
-# Hosted Symbol.quote_for_named_argument (symbol.cr 114-120): the key as a string literal (`String#inspect`) when it
-# needs quotes, else the key itself.
-pub def quote_for_named_argument(name : String) : String
-  needs_quotes_for_named_argument?(name) ? name.inspect : name
-end
-
 pub class NamedArgumentType
   property name : String
   property type : Type
@@ -871,6 +924,10 @@ pub class NamedTupleInstanceType < GenericClassInstanceType
     args = @entries.map(&.type)
     super(program, program.types["NamedTuple"], Hash(String, Type).new, args, program.struct_type)
     @struct = true
+  end
+
+  def name_without_arguments : String?
+    to_s
   end
 
   # Hosted NamedTupleInstanceType#implements?(NamedTupleInstanceType) (types.cr:3009-3022): the same names,
@@ -918,7 +975,7 @@ pub class NamedTupleInstanceType < GenericClassInstanceType
   end
 
   def type_desc : String
-    "struct"
+    "tuple"
   end
 
   def struct? : Bool
@@ -980,8 +1037,26 @@ pub class ProcInstanceType < GenericClassInstanceType
     @struct = true
   end
 
+  def name_without_arguments : String?
+    to_s
+  end
+
   # Hosted ProcInstanceType#implements?(ProcInstanceType) (types.cr:2793-2801): the same argument types, and
-  # a NoReturn result, or the other's result is Void or Nil.
+  # a NoReturn result, or the other's result is Void or Nil. A proc that returns a Dog is none that returns an Animal.
+  def subtype_of?(other : Type) : Bool
+    return true if self == other
+    return super unless other.is_a?(ProcInstanceType)
+    their = other.as(ProcInstanceType)
+    return false unless their.arg_types.size == @arg_types.size
+    i = 0
+    while i < @arg_types.size
+      return false unless @arg_types[i] == their.arg_types[i]
+      i = i + 1
+    end
+    @return_type.is_a?(NoReturnType) || their.return_type.is_a?(VoidType) || their.return_type.is_a?(NilType)
+  end
+
+  # The same rule for a macro's comparison.
   def macro_implements?(other : Type) : Bool?
     return super unless other.is_a?(ProcInstanceType)
     return true if macro_same?(other)
@@ -1020,21 +1095,6 @@ pub class ProcInstanceType < GenericClassInstanceType
   def proc? : Bool
     true
   end
-
-  def subtype_of?(other : Type) : Bool
-    return true if self == other
-    if other.is_a?(ProcInstanceType)
-      ot = other.as(ProcInstanceType)
-      return false unless @arg_types.size == ot.arg_types.size
-      i = 0
-      while i < @arg_types.size
-        return false unless ot.arg_types[i].subtype_of?(@arg_types[i])
-        i = i + 1
-      end
-      return @return_type.subtype_of?(ot.return_type)
-    end
-    super
-  end
 end
 
 pub class PointerInstanceType < GenericClassInstanceType
@@ -1072,14 +1132,21 @@ end
 pub class StaticArrayInstanceType < GenericClassInstanceType
   getter element_type : Type
   getter size_int : Int64
+  # The size as the first spelling that made this instance wrote it: hosted names the instance with that literal
+  # (`StaticArray(Int32, 2_u8)`, `+2`), and a literal of another kind is another type (NumberLiteral#==).
+  getter size_literal : NumberLiteral
+  # The type parameter written as the size where a generic declares one (`@slots : StaticArray(T, N)`); nil once it is a number.
+  getter size_parameter : Type?
 
   # Its element type is the generic's first type variable (`T` inside `struct ::StaticArray(T, N)`'s methods, as hosted
-  # binds it); the size `N` is a number, which a path reads as a literal (MainVisitor visit(Path)).
-  def initialize(program : SemanticProgram, @element_type : Type, @size_int : Int64)
+  # binds it), and its size the second, a number a path reads as a literal (MainVisitor visit(Path)).
+  def initialize(program : SemanticProgram, @element_type : Type, @size_int : Int64, @size_literal : NumberLiteral, @size_parameter : Type? = nil)
     bound = Hash(String, Type).new
     generic = program.types["StaticArray"]
     if generic.is_a?(GenericClassType) && !generic.as(GenericClassType).type_vars.empty?
-      bound[generic.as(GenericClassType).type_vars[0]] = @element_type
+      names = generic.as(GenericClassType).type_vars
+      bound[names[0]] = @element_type
+      bound[names[1]] = @size_parameter || NumberValueType.new(program, @size_literal) if names.size == 2
     end
     super(program, generic, bound, [@element_type] of Type, program.struct_type)
     @struct = true
@@ -1087,11 +1154,23 @@ pub class StaticArrayInstanceType < GenericClassInstanceType
 
   # The size is a type argument too (hosted StaticArray(T, N)).
   def macro_same_args?(other : GenericInstanceType, devirtualized : Bool) : Bool
-    other.is_a?(StaticArrayInstanceType) && other.as(StaticArrayInstanceType).size_int == @size_int && super
+    other.is_a?(StaticArrayInstanceType) && other.as(StaticArrayInstanceType).size_literal == @size_literal && super
+  end
+
+  def size_text : String
+    parameter = @size_parameter
+    parameter ? parameter.full_name : @size_literal.to_s
+  end
+
+  # A StaticArray of another size, or of the same size written another way, is no subtype: the call error names the
+  # parameter's type and the argument's (hosted check_argument_type_mismatch), not "no overload matches".
+  def subtype_of?(other : Type) : Bool
+    return false if other.is_a?(StaticArrayInstanceType) && !(other.as(StaticArrayInstanceType).size_literal == @size_literal)
+    super
   end
 
   def full_name : String
-    "StaticArray(#{@element_type.devirtualize.arg_full_name}, #{@size_int})"
+    "StaticArray(#{@element_type.devirtualize.arg_full_name}, #{size_text})"
   end
 
   def to_s : String
@@ -1241,22 +1320,75 @@ pub class TypeSplat < Type
   end
 end
 
-# What a free variable written at a StaticArray's size is bound to (`other : StaticArray(U, M)`): hosted binds it to the
-# number, a NumberLiteral. It lives only in a def's free bindings, beside the types, and a path naming it is read as the
-# number (main_visitor visit(Path)). Never the type of an expression.
+# A number a generic takes as a type argument (`Ring(Int32, 4)`, `StaticArray(T, 4)`): hosted keeps the NumberLiteral in the
+# instance's type variables. It stands beside the types there and in a def's free bindings, and a path naming it is read as
+# the number (main_visitor type_var_read). Never the type of an expression. Two are one when their literals are.
 pub class NumberValueType < Type
-  getter value : Int64
+  getter literal : NumberLiteral
 
-  def initialize(program : SemanticProgram, @value : Int64)
-    super(program, nil, @value.to_s)
+  def initialize(program : SemanticProgram, @literal : NumberLiteral)
+    super(program, nil, @literal.to_s)
   end
 
   def macro_answerable? : Bool
     false
   end
 
+  def ==(other : Type) : Bool
+    other.is_a?(NumberValueType) && other.literal == @literal
+  end
+
+  def macro_same?(other : Type) : Bool
+    self == other
+  end
+
   def full_name : String
-    @value.to_s
+    @literal.to_s
+  end
+
+  # The size it is in `StaticArray(T, N)`; hosted StaticArrayType#new_generic_instance reads it with `to_i?`.
+  def static_size : Int64
+    size = @literal.value.to_i?
+    raise("can't instantiate StaticArray(T, N) with N = #{full_name} (N must be an integer)") if size.nil?
+    raise("can't instantiate StaticArray(T, N) with N = #{full_name} (N must be positive)") if size < 0
+    size.to_i64
+  end
+end
+
+# How deep the types that the passes of a loop, a block, a closure or a recursion carry are nested. The types of one depth
+# are finitely many, so passes that never settle nest one deeper in every pass: `a = [a]` in a loop. Without a cycle among
+# the *names* that change, a type goes from name to name and is settled after a pass for each: a depth that still grows
+# after more is refused here, as hosted refuses it at 300. The text of such a type doubles in each pass.
+pub class NestGrowth
+  @nests : Hash(String, Int32) = Hash(String, Int32).new
+  @deepest : Type? = nil
+  @passes : Int32 = 0
+
+  # In the pass that ends *name* went from *was* to *now*.
+  def note(name : String, was : Type, now : Type) : Nil
+    nest = now.generic_nest
+    before = @nests[name]? || was.generic_nest
+    @nests[name] = nest > before ? nest : before
+    return nil unless nest > before
+    if held = @deepest
+      return nil unless nest > held.generic_nest
+    end
+    @deepest = now
+    nil
+  end
+
+  # Ends the pass: what to say of a type that grows without end, or nil.
+  def endless : String?
+    grown = @deepest
+    @deepest = nil
+    return nil if grown.nil?
+    @passes += 1
+    return nil unless @passes > @nests.size + 1
+    if grown.is_a?(UnionType)
+      grown = grown.as(UnionType).union_types.max_by { |member| member.generic_nest }
+    end
+    kind = grown.is_a?(TupleInstanceType) ? "tuple" : grown.is_a?(NamedTupleInstanceType) ? "named tuple" : "generic"
+    "#{kind} type too nested: #{grown.to_s}"
   end
 end
 
@@ -1265,8 +1397,9 @@ end
 # Hosted methods reopen classes from other files, which iyi cannot do, so the
 # port carries them as functions taking the receiver as their first argument.
 pub class TypeQueries
+  # A lib's `type H = Void*` is a pointer too (hosted TypeDefType delegates `pointer?` to the type it names).
   def self.pointer?(type : Type) : Bool
-    type.is_a?(PointerInstanceType)
+    type.remove_typedef.is_a?(PointerInstanceType)
   end
 
   def self.proc?(type : Type) : Bool
@@ -1293,6 +1426,11 @@ pub class TypeQueries
   # The generic instance metaclasses derive from MetaclassType here.
   def self.metaclass?(type : Type) : Bool
     type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
+  end
+
+  # Hosted NonGenericModuleType | GenericModuleInstanceType, which a trait and a generic trait's instance are too.
+  def self.module_like?(type : Type) : Bool
+    type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType) || (type.is_a?(TraitType) && !type.is_a?(GenericTraitType))
   end
 
   # A metaclass hosted passes as self (codegen/types.cr passed_as_self?): its generic instance class's, generic
@@ -1332,7 +1470,8 @@ pub class TypeQueries
   # Hosted Type#replace_type_parameters (types.cr): the type with each type parameter replaced by the
   # instance argument of that name, rebuilt only where something changed. A generic instance
   # is rebuilt through the type system's hook, since its arguments may name other instances.
-  # A virtual type is not replaced: its base is the generic's own class, not an argument.
+  # A virtual type is the replaced base's own virtual type, and a metaclass the replaced instance's
+  # metaclass: `property next : Q(T)?` in a `Q(T)` that has a subclass is written `(Q(T)+ | Nil)`.
   def self.replace_type_parameters(type : Type, tv_map : Hash(String, Type)) : Type
     if type.is_a?(TypeParameterType)
       if replacement = tv_map[type.name]?
@@ -1351,7 +1490,7 @@ pub class TypeQueries
       members = [] of Type
       changed = false
       type.as(UnionType).union_types.each do |member|
-        replaced = replace_type_parameters(member, tv_map)
+        replaced = declared_type(member, tv_map)
         changed = true unless replaced.object_id == member.object_id
         members << replaced
       end
@@ -1372,7 +1511,40 @@ pub class TypeQueries
         return hook.instantiate_type(instance.generic_type, args)
       end
     end
+    # Hosted VirtualType, MetaclassType and VirtualMetaclassType replace in the type they stand over (types.cr 3915, 3353,
+    # 3958): `@inner : Gen(T)` of a generic with subclasses, `@klass : T.class`.
+    if type.is_a?(VirtualType)
+      base = type.as(VirtualType).base_type
+      replaced = replace_type_parameters(base, tv_map)
+      return type if replaced.object_id == base.object_id
+      return virtual_type(replaced)
+    end
+    if type.is_a?(VirtualMetaclassType) || type.is_a?(MetaclassType)
+      instance_type = type.is_a?(VirtualMetaclassType) ? type.as(VirtualMetaclassType).instance_type : type.as(MetaclassType).instance_type
+      replaced = replace_type_parameters(instance_type, tv_map)
+      return type if replaced.object_id == instance_type.object_id
+      return virtual_type(metaclass_of(replaced))
+    end
     type
+  end
+
+  # The metaclass of a type a `T.class` names once T is known.
+  def self.metaclass_of(type : Type) : Type
+    if type.is_a?(ModuleType)
+      type.as(ModuleType).metaclass
+    elsif type.is_a?(GenericClassInstanceType)
+      type.as(GenericClassInstanceType).metaclass
+    elsif type.is_a?(GenericModuleInstanceType)
+      type.as(GenericModuleInstanceType).metaclass
+    elsif type.is_a?(VirtualType)
+      type.as(VirtualType).metaclass
+    elsif type.is_a?(UnionType)
+      type.as(UnionType).metaclass
+    elsif type.is_a?(TypeParameterType)
+      type.as(TypeParameterType).metaclass
+    else
+      type.program.types["Class"]
+    end
   end
 
   # The arguments of a replaced list, in order.
@@ -1434,8 +1606,13 @@ pub class TypeQueries
     if inst.is_a?(StaticArrayInstanceType)
       array_type = inst.as(StaticArrayInstanceType)
       replaced = replace_type_parameters(array_type.element_type, tv_map)
+      if parameter = array_type.size_parameter
+        size = replace_type_parameters(parameter, tv_map)
+        return inst if replaced.object_id == array_type.element_type.object_id && size.object_id == parameter.object_id
+        return static_array_sized(inst.program, replaced, size)
+      end
       return inst if replaced.object_id == array_type.element_type.object_id
-      return static_array_of(inst.program, replaced, array_type.size_int)
+      return static_array_of(inst.program, replaced, array_type.size_int, array_type.size_literal)
     end
     generic = inst.generic_type
     if generic.is_a?(GenericClassType)
@@ -1452,7 +1629,18 @@ pub class TypeQueries
   # class of that name does (`class T`, `K`, `V` against Array(T), Hash(K, V) of the prelude), and the two are not one
   # instance: the parameter's name is quoted.
   def self.cache_name(type : Type) : String
+    return "#{type.literal.value_key}:#{type.literal.kind}" if type.is_a?(NumberValueType)
     type.is_a?(TypeParameterType) ? "'" + type.full_name : type.full_name
+  end
+
+  # The type of a variable a generic declares with its own type parameter: a parameter that is a number there is no type
+  # (hosted TypeParameter#replace_type_parameters).
+  def self.declared_type(type : Type, tv_map : Hash(String, Type)) : Type
+    replaced = replace_type_parameters(type, tv_map)
+    if replaced.is_a?(NumberValueType)
+      raise(ErrorSites.looked_up(replaced.literal, "can't declare variable with NumberLiteral"))
+    end
+    replaced
   end
 
   # The built-in instances, one object per spelling (hosted `program.tuple_of`, `named_tuple_of`,
@@ -1483,8 +1671,13 @@ pub class TypeQueries
 
   # A Void result is Nil (hosted ProcType#instantiate).
   def self.proc_of(program : SemanticProgram, arg_types : Array(Type), return_type : Type) : ProcInstanceType
-    ret = return_type
-    ret = program.nil_type if return_type.is_a?(VoidType)
+    # A simple alias is the type it stands for wherever a type is written (hosted type_lookup.cr:176), so two procs that
+    # differ only by one are one type.
+    ret = program.remove_alias_if_simple(return_type)
+    ret = program.nil_type if ret.is_a?(VoidType)
+    if arg_types.any? { |arg| arg.is_a?(AliasType) }
+      arg_types = arg_types.map { |arg| program.remove_alias_if_simple(arg) }
+    end
     generic = program.types["Proc"].as(GenericClassType)
     key = "#{arg_types.map { |arg| cache_name(arg) }.join(", ")} -> #{cache_name(ret)}"
     if cached = generic.builtin_instances[key]?
@@ -1509,16 +1702,24 @@ pub class TypeQueries
     inst
   end
 
-  def self.static_array_of(program : SemanticProgram, element_type : Type, size : Int64) : StaticArrayInstanceType
+  def self.static_array_of(program : SemanticProgram, element_type : Type, size : Int64, literal : NumberLiteral? = nil, parameter : Type? = nil) : StaticArrayInstanceType
     generic = program.types["StaticArray"].as(GenericClassType)
-    key = "#{cache_name(element_type)}, #{size}"
+    written = literal || NumberLiteral.new(size.to_s)
+    key = parameter ? "#{cache_name(element_type)}, #{cache_name(parameter)}" : "#{cache_name(element_type)}, #{written.value_key}:#{written.kind}"
     if cached = generic.builtin_instances[key]?
       return cached.as(StaticArrayInstanceType)
     end
-    inst = StaticArrayInstanceType.new(program, element_type, size)
+    inst = StaticArrayInstanceType.new(program, element_type, size, written, parameter)
     refuse_too_nested(inst)
     record_builtin(generic, key, inst)
     inst
+  end
+
+  # `StaticArray(T, N)` of what its size argument is: a number, or the parameter of the generic that declares it.
+  def self.static_array_sized(program : SemanticProgram, element_type : Type, size : Type) : StaticArrayInstanceType
+    return static_array_of(program, element_type, size.static_size, size.literal) if size.is_a?(NumberValueType)
+    return static_array_of(program, element_type, 0_i64, nil, size) if size.is_a?(TypeParameterType)
+    raise("can't instantiate StaticArray(T, N) with N = #{size.to_s} (N must be an integer)")
   end
 
   # Hosted `GenericType#instantiate` (types.cr 1962): an instance of a generic class, module, trait, Pointer or
@@ -1530,7 +1731,7 @@ pub class TypeQueries
   # raises before it caches the instance.
   def self.refuse_too_nested(inst : Type) : Nil
     return if inst.generic_nest <= 300
-    raise("generic type too nested: #{inst.full_name}")
+    raise("generic type too nested: #{inst.to_s}")
   end
 
   def self.record_builtin(generic : GenericClassType, key : String, inst : Type) : Nil
@@ -1580,6 +1781,24 @@ pub class TypeQueries
 
   def self.leaf?(type : Type) : Bool
     subclasses(type).size == 0
+  end
+
+  # Hosted types.cr:129-141 abstract_leaf?: the type is abstract and no concrete class descends from it. That holds for
+  # an abstract type whose subclasses are all abstract leaves, and for a generic class with no instance (a generic class
+  # is a leaf when it has none, whether abstract or not) or whose instances are all leaves.
+  def self.abstract_leaf?(type : Type) : Bool
+    base = type.devirtualize
+    if base.is_a?(GenericClassType)
+      generic = base.as(GenericClassType)
+      instances = generic.instantiated_types
+      return true if generic.abstract? && instances.empty?
+      return instances.all? { |instance| abstract_leaf?(instance) }
+    end
+    if base.is_a?(ClassType) || base.is_a?(GenericClassInstanceType)
+      return false unless base.abstract?
+      return subclasses(base).all? { |sub| abstract_leaf?(sub) }
+    end
+    false
   end
 
   # Hosted instance_type: the type a metaclass describes. Any other type is its own.
@@ -1666,6 +1885,13 @@ pub class TypeQueries
       return type if is_struct
       return virtual_type_bang(type)
     end
+    if type.is_a?(UnionType)
+      # Hosted UnionType#virtual_type: what holds an Int32 or an Animal (`[1, Animal.new]`) holds any class below Animal too.
+      members = type.as(UnionType).union_types
+      if members.any? { |member| virtual_type(member) != member }
+        return type.program.type_merge(members.map { |member| virtual_type(member) })
+      end
+    end
     type
   end
 
@@ -1747,8 +1973,8 @@ pub class TypeQueries
     false
   end
 
-  # Hosted extern? and extern_union?: a C struct or union (a lib's, or one marked `@[Extern]`). Hosted packed?: one
-  # marked packed, which the port does not build, so it answers false as the hosted base class does.
+  # Hosted extern?, extern_union? and packed?: a C struct or union (a lib's, or one marked `@[Extern]`), and a struct
+  # marked `@[Packed]`.
   def self.extern?(type : Type) : Bool
     type.is_a?(NonGenericClassType) && type.as(NonGenericClassType).extern
   end
@@ -1758,7 +1984,7 @@ pub class TypeQueries
   end
 
   def self.packed?(type : Type) : Bool
-    false
+    type.is_a?(NonGenericClassType) && type.as(NonGenericClassType).packed
   end
 
   # Hosted sizeof_type is computed from layouts, which the port does not build yet.

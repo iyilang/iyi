@@ -13,9 +13,9 @@ module compiler/native/lower
 
 import compiler/ir/types::{IrType, TypeKind}
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Ordering}
+import compiler/ir/inst::{Op, Inst, Block, Ordering}
 import compiler/ir/function::{Function}
-import compiler/ir/layout::{DataLayout}
+import compiler/ir/layout::{DataLayout, TypeLeaves}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/native/target::{TargetDesc}
 
@@ -24,17 +24,10 @@ import compiler/native/target::{TargetDesc}
 # Which IR blocks are reachable from the entry. An invoke's unwind edge is followed when it enters a funclet pad
 # (a catchswitch or a cleanuppad: x86_64 Windows lowers those, AMD64.md "Exception funclets"); into a landingpad it
 # is not, since iyi emits no DWARF exception tables, and its normal successor is the only edge that leaves the block.
+# The blocks are numbered by their place to be asked for it.
 pub def reachable_blocks(fn : Function) : Array(Bool)
-  index = Hash(String, Int32).new
-  k = 0
-  fn.blocks.each do |b|
-    index[b.name] = k
-    k = k + 1
-  end
-  seen = [] of Bool
-  fn.blocks.each do |b|
-    seen << false
-  end
+  fn.blocks.each_with_index { |b, k| b.number = k }
+  seen = Array(Bool).new(fn.blocks.size, false)
   work = [0]
   while !work.empty?
     n = work.pop
@@ -44,18 +37,16 @@ pub def reachable_blocks(fn : Function) : Array(Bool)
     next unless block.terminated?
     t = block.terminator
     if t.op == Op::Invoke
-      work << index[t.targets[0].name]
+      work << t.targets[0].number
       # A pad is the first non-phi instruction of its block: LLVM allows phis ahead of it.
-      insts = fn.blocks[index[t.targets[1].name]].insts
+      insts = t.targets[1].insts
       j = 0
       while j < insts.size && insts[j].op == Op::Phi
         j = j + 1
       end
-      work << index[t.targets[1].name] if j < insts.size && (insts[j].op == Op::CatchSwitch || insts[j].op == Op::CleanupPad)
+      work << t.targets[1].number if j < insts.size && (insts[j].op == Op::CatchSwitch || insts[j].op == Op::CleanupPad)
     else
-      t.targets.each do |s|
-        work << index[s.name]
-      end
+      t.each_target { |s| work << s.number unless seen[s.number] }
     end
   end
   seen
@@ -71,8 +62,9 @@ pub class LeafLoc
   getter bits : Int32   # the leaf's width in bits
   getter fp : Bool      # the leaf is floating point
   getter leaf_type : IrType
+  getter packed : Bool # a stack leaf that lies in its own bytes and no more: what is beside it is another argument's
 
-  def initialize(@kind : Int32, @reg : Int32, @offset : Int64, @bits : Int32, @fp : Bool, @leaf_type : IrType)
+  def initialize(@kind : Int32, @reg : Int32, @offset : Int64, @bits : Int32, @fp : Bool, @leaf_type : IrType, @packed : Bool = false)
   end
 end
 
@@ -90,14 +82,18 @@ end
 # The 64-bit half of an i128. A 128-bit integer is two leaves of this type, low then high (SPEC 2.2: i128
 # values are pairs). The type is built, not interned: the backend reads its kind and width only.
 def half_type : IrType
-  IrType.new(TypeKind::Int, 64, 0, [] of IrType, false, nil, nil, 0_i64, [] of IrType, nil, false, "i64", false)
+  IrType.new(TypeKind::Int, 64, 0, [] of IrType, false, nil, nil, 0_i64, [] of IrType, nil, false, "i64", false, 0)
 end
 
 # The flattened scalar leaves of a type, as (byte offset, scalar type). An aggregate's leaves follow its
-# layout; padding is skipped. Void has none.
+# layout; padding is skipped. Void has none. The list is the layout's own, made once a type: its readers change nothing.
 pub def flatten_leaves(layout : DataLayout, t : IrType) : Array({Int64, IrType})
+  if known = layout.leaves[t.object_id]?
+    return known.list
+  end
   acc = [] of {Int64, IrType}
   flatten_into(layout, t, 0_i64, acc)
+  layout.leaves[t.object_id] = TypeLeaves.new(t, acc) if layout.whole?(t)
   acc
 end
 
@@ -153,10 +149,20 @@ end
 
 # ---- the C-convention walk ----------------------------------------------------------------------------------
 
-# Assigns every argument of a call. `fixed` is the count of named parameters; the rest are variadic.
-# `sret_first` says parameter 0 is the indirect result pointer, which travels in the description's indirect
-# result register. Each leaf takes the next register of its class; what does not fit goes to the stack in
-# order, every leaf in an 8-byte slot.
+# Whether the leaves are a homogeneous floating-point aggregate that travels in floating-point registers, whatever its size.
+private def float_registers?(desc : TargetDesc, t : IrType, leaves : Array({Int64, IrType})) : Bool
+  aggregate?(t) && homogeneous_float?(leaves, desc.fp_aggregate_max)
+end
+
+# Assigns every argument of a call under AAPCS64 and Apple's variant of it. `fixed` is the count of named parameters;
+# the rest are variadic. `sret_first` says parameter 0 is the indirect result pointer, which travels in the
+# description's indirect result register.
+#   - each scalar takes the next register of its class, and an aggregate one register a leaf. An aggregate, or an i128,
+#     that finds too few free goes to the stack whole and leaves none free: no later argument of its class takes one
+#   - an i128 starts at an even register, which Apple's variant does not ask
+#   - on the stack an argument takes 8-byte slots, the leaves of an array lying side by side in theirs (that is how a
+#     homogeneous aggregate, or a small structure, is written). A named argument of Apple's variant takes only its own
+#     bytes, at its own alignment
 pub def assign_call(layout : DataLayout, desc : TargetDesc, params : Array(IrType), fixed : Int32, sret_first : Bool) : CallAssignment | String
   gpr_next = 0
   fpr_next = 0
@@ -176,70 +182,60 @@ pub def assign_call(layout : DataLayout, desc : TargetDesc, params : Array(IrTyp
       i = i + 1
       next
     end
-    needs_stack = desc.variadic_on_stack && variadic
-    if !needs_stack
-      if t.float?
-        if fpr_next < desc.fp_args.size
-          args << [LeafLoc.new(1, desc.fp_args[fpr_next], -1_i64, t.bits, true, t)]
-          fpr_next = fpr_next + 1
-          i = i + 1
-          next
-        end
-      elsif t.int? && t.bits == 128
-        # AAPCS64: a 128-bit integer takes an even-numbered register pair, or else two 8-byte slots on a
-        # 16-byte-aligned stack.
-        gpr_next = gpr_next + 1 if gpr_next % 2 == 1
-        if gpr_next + 2 <= desc.integer_args.size
-          args << [LeafLoc.new(0, desc.integer_args[gpr_next], -1_i64, 64, false, leaves[0][1]), LeafLoc.new(0, desc.integer_args[gpr_next + 1], -1_i64, 64, false, leaves[1][1])]
-          gpr_next = gpr_next + 2
-        else
-          stack = (stack + 15_i64) & -16_i64
-          args << [LeafLoc.new(2, -1, stack, 64, false, leaves[0][1]), LeafLoc.new(2, -1, stack + 8_i64, 64, false, leaves[1][1])]
-          stack = stack + 16_i64
-        end
-        i = i + 1
-        next
-      elsif t.int? || t.pointer?
-        if gpr_next < desc.integer_args.size
-          args << [LeafLoc.new(0, desc.integer_args[gpr_next], -1_i64, t.int? ? t.bits : 64, false, t)]
-          gpr_next = gpr_next + 1
-          i = i + 1
-          next
-        end
-      elsif aggregate?(t)
-        return "an aggregate argument over #{desc.aggregate_reg_bytes} bytes must be passed by pointer" if layout.store_size(t) > desc.aggregate_reg_bytes
-        if homogeneous_float?(leaves, desc.fp_aggregate_max) && fpr_next + leaves.size <= desc.fp_args.size
-          locs = [] of LeafLoc
+    wide = t.int? && t.bits == 128
+    in_floats = t.float? || float_registers?(desc, t, leaves)
+    if aggregate?(t) && !in_floats && layout.store_size(t) > desc.aggregate_reg_bytes
+      return "an aggregate argument over #{desc.aggregate_reg_bytes} bytes must be passed by pointer"
+    end
+    unless desc.variadic_on_stack && variadic
+      locs = [] of LeafLoc
+      if in_floats
+        if fpr_next + leaves.size <= desc.fp_args.size
           leaves.each do |l|
             locs << LeafLoc.new(1, desc.fp_args[fpr_next], -1_i64, l[1].bits, true, l[1])
             fpr_next = fpr_next + 1
           end
-          args << locs
-          i = i + 1
-          next
+        else
+          fpr_next = desc.fp_args.size # floats-exhausted
         end
-        if !homogeneous_float?(leaves, desc.fp_aggregate_max) && gpr_next + leaves.size <= desc.integer_args.size
-          locs = [] of LeafLoc
+      else
+        gpr_next = gpr_next + 1 if wide && !desc.darwin && gpr_next % 2 == 1 # even-register-pair
+        if gpr_next + leaves.size <= desc.integer_args.size
           leaves.each do |l|
             locs << LeafLoc.new(0, desc.integer_args[gpr_next], -1_i64, l[1].int? ? l[1].bits : 64, false, l[1])
             gpr_next = gpr_next + 1
           end
-          args << locs
-          i = i + 1
-          next
+        else
+          gpr_next = desc.integer_args.size # integers-exhausted
         end
       end
+      unless locs.empty? && !leaves.empty?
+        args << locs
+        i = i + 1
+        next
+      end
     end
-    # The stack: every leaf in an 8-byte slot, in argument order.
+    own = desc.darwin && !variadic # apple-packs-named-arguments
+    align = own && !t.struct? ? layout.abi_align(t).to_i64 : 8_i64
+    align = 16_i64 if wide
+    stack = (stack + align - 1_i64) // align * align
     locs = [] of LeafLoc
-    leaves.each do |l|
-      locs << LeafLoc.new(2, -1, stack, l[1].int? ? l[1].bits : (l[1].float? ? l[1].bits : 64), l[1].float?, l[1])
-      stack = stack + 8_i64
+    if t.struct?
+      leaves.each do |l|
+        locs << LeafLoc.new(2, -1, stack, l[1].int? || l[1].float? ? l[1].bits : 64, l[1].float?, l[1])
+        stack = stack + 8_i64
+      end
+    else
+      leaves.each do |l|
+        locs << LeafLoc.new(2, -1, stack + l[0], l[1].int? || l[1].float? ? l[1].bits : 64, l[1].float?, l[1], own || t.array?)
+      end
+      stack = stack + layout.store_size(t)
+      stack = (stack + 7_i64) // 8_i64 * 8_i64 unless own
     end
     args << locs
     i = i + 1
   end
-  CallAssignment.new(args, stack, indirect)
+  CallAssignment.new(args, (stack + 7_i64) // 8_i64 * 8_i64, indirect)
 end
 
 # The return convention of a result type: the leaves and their registers. A result over the register limit
@@ -253,10 +249,9 @@ pub def assign_return(layout : DataLayout, desc : TargetDesc, t : IrType) : Arra
   if (t.int? && t.bits != 128) || t.pointer?
     return [LeafLoc.new(0, desc.integer_results[0], -1_i64, t.int? ? t.bits : 64, false, t)]
   end
-  return "a result over #{desc.aggregate_reg_bytes} bytes is returned through sret" if layout.store_size(t) > desc.aggregate_reg_bytes
   leaves = flatten_leaves(layout, t)
   acc = [] of LeafLoc
-  if homogeneous_float?(leaves, desc.fp_aggregate_max)
+  if float_registers?(desc, t, leaves)
     k = 0
     leaves.each do |l|
       acc << LeafLoc.new(1, desc.fp_results[k], -1_i64, l[1].bits, true, l[1])
@@ -264,6 +259,7 @@ pub def assign_return(layout : DataLayout, desc : TargetDesc, t : IrType) : Arra
     end
     return acc
   end
+  return "a result over #{desc.aggregate_reg_bytes} bytes is returned through sret" if layout.store_size(t) > desc.aggregate_reg_bytes
   return "a result of #{leaves.size} leaves is more than the #{desc.integer_args.size} integer result registers" if leaves.size > desc.integer_args.size
   k = 0
   leaves.each do |l|
@@ -361,6 +357,12 @@ end
 # The integer predicates that compare unsigned, by ordinal (inst.iyi: EQ NE UGT UGE ULT ULE SGT SGE SLT SLE).
 pub def icmp_unsigned?(ordinal : Int64) : Bool
   ordinal == 2_i64 || ordinal == 3_i64 || ordinal == 4_i64 || ordinal == 5_i64
+end
+
+# Whether a signature of these arguments is one a proc can share with a C function: all of them scalars. Nothing says which
+# of the two an indirect call reaches, so the internal convention passes such arguments as C does.
+pub def c_signature?(types : Array(IrType)) : Bool
+  types.all? { |t| (t.int? && (t.bits <= 64 || t.bits == 128)) || t.pointer? || t.float? }
 end
 
 # The internal convention (SPEC 2.2): a scalar takes the platform C rule, and an aggregate is split into its

@@ -16,7 +16,6 @@ branch="$REPO/bench/fixtures/spawnshare_dead_branch.iyi"
 process="$REPO/bench/fixtures/spawnshare_process.iyi"
 names="$REPO/bench/fixtures/spawnshare_names.iyi"
 reach="$REPO/bench/fixtures/spawnshare_reach.iyi"
-argv="$REPO/bench/fixtures/spawnshare_argv.iyi"
 cleanup="$REPO/bench/fixtures/spawnshare_cleanup.iyi"
 
 run_monitored() {
@@ -173,36 +172,6 @@ reach_is "$WORK/branch.refusals" live_else || exit 1
 check_fixture "$reach" "$reach" reach || exit 1
 check_fixture "$cleanup" "$cleanup" cleanup || exit 1
 
-# Hosted refuses the argv fixture at compile (a claim on a constant spelled
-# ARGV_UNSAFE), so only the native sidecar is read: each `# native: P` row is P.
-check_native_rows() {
-  "$PY" - "$(native_path "$1")" "$(native_path "$2")" <<'PY'
-import pathlib, re, sys
-source, refusals = map(pathlib.Path, sys.argv[1:])
-wanted = {i: m.group(1) for i, line in enumerate(source.read_text().splitlines(), 1)
-          if (m := re.search(r'# native: (pooled|as-written|unproven)', line))}
-if not wanted:
-    raise SystemExit(f'FAIL {source.name}: no native sites')
-found = {}
-for line in refusals.read_text().splitlines():
-    cols = line.split('\t')
-    if len(cols) < 5 or cols[0] != 'spawn':
-        continue
-    match = re.match(r'^(.*):(\d+):(\d+)$', cols[1])
-    if match and pathlib.Path(match.group(1)).name == source.name:
-        found.setdefault(int(match.group(2)), []).append(cols[2])
-for number, placement in wanted.items():
-    if not found.get(number) or any(item != placement for item in found[number]):
-        raise SystemExit(f'FAIL {source.name}:{number}: native {found.get(number)!r}, expected {placement}')
-    print(f'{source.name}:{number}: native={placement}')
-PY
-}
-native_probe "$WORK/compiler$EXE" "$argv" "$WORK/argv" > "$WORK/argv.native" 2>&1
-if [ ! -f "$WORK/argv.refusals" ]; then
-  echo 'FAIL: native probe did not finish its sidecar (argv)'; tail -n 30 "$WORK/argv.native"; exit 1
-fi
-check_native_rows "$argv" "$WORK/argv.refusals" || exit 1
-
 # A broken compiler build or interrupted probe is invalid, not a caught mutant.
 # The check returns nonzero only after the mutant compiled and the exact Assign
 # site's placement changed from the already-checked as-written to pooled.
@@ -290,33 +259,33 @@ prove_mutation 'a class variable written after its initializer reads as unwritte
   '      if where = written(cvar)' '      if where = (false ? written(cvar) : nil)' -- check_site_mutation class_var_written pooled m-cvar || exit 1
 prove_mutation 'a receiverless call of a self method captures nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    capture_self if receiverless_self?(node)' '    nil' -- check_site_mutation receiverless_self pooled m-self || exit 1
+prove_mutation "a macro of the type does not answer the program's own call of its name" "$REPO/src/compiler/semantic/share.iyi" \
+  '        asked = node.global ?' '        asked = false ?' -- check_site_mutation normalized_raise pooled m-global || exit 1
 prove_mutation 'the reach walk follows no call' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      @calls << target if @defs.add(target.node_id)' '      @defs.add(target.node_id)' -- check_site_mutation reached_constant pooled m-calls || exit 1
-prove_mutation 'a user @[SafeReach] is trusted unproven' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      next if named.claim && named.proven' '      next if named.claim' -- check_site_mutation safe_reach pooled m-claim || exit 1
-prove_mutation 'a std @[SafeReach] is refused' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      next if named.claim && named.proven' '      next if false && named.claim' -- check_site_mutation std_claim unproven m-std-claim || exit 1
+# A claim is the proof's to hold or to refuse (ReachProof, bench/selfhost_error_text_exercise.sh): the state it covers keeps
+# no spawn in its spawner's unit.
+prove_mutation 'claimed state keeps a spawn in its unit' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      next if named.claim
+      proof = @share.proof(named.type)' '      proof = @share.proof(named.type)' -- check_site_mutation safe_reach as-written m-claim || exit 1
+# A claim that covers state it was not written on: the spawn hosted keeps would run in parallel.
 prove_mutation 'a claim outlives the declaration it precedes' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)' \
-  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign)' -- check_site_mutation stale_claim unproven m-stale || exit 1
+  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign)' -- check_site_mutation stale_claim pooled m-stale || exit 1
 # The declaration pass reads a class variable's value too (`@@a = [0]`'s elements), and a nested node drops a claim
 # as any statement does, so the mutant keeps the claim past the declaration and the nodes inside it.
 prove_mutation 'a class variable claim outlives the declaration it precedes' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop)' \
-  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign) || @exp_nest > 0' -- check_site_mutation class_var_claim unproven m-stale-cvar || exit 1
+  '    return if node.is_a?(Expressions) || node.is_a?(Annotation) || node.is_a?(Nop) || node.is_a?(Assign) || @exp_nest > 0' -- check_site_mutation class_var_claim pooled m-stale-cvar || exit 1
 prove_mutation 'a claim outlives a statement that is not a declaration' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Call) && node.as(Call).expanded' \
-  '    return if node.is_a?(Call) || @exp_nest > 0' -- check_site_mutation claim_dropped unproven m-claim-call || exit 1
+  '    return if node.is_a?(Call) || @exp_nest > 0' -- check_site_mutation claim_dropped pooled m-claim-call || exit 1
 prove_mutation 'a claim is dropped by a call a macro expanded' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(Call) && node.as(Call).expanded' '    nil' -- check_site_mutation claim_macro_call as-written m-claim-expanded || exit 1
 prove_mutation 'a claim is dropped by macro code' "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return if node.is_a?(MacroExpression) || node.is_a?(MacroIf) || node.is_a?(MacroFor)' '    nil' -- check_site_mutation claim_macro_if as-written m-claim-macro || exit 1
-prove_mutation "the program's ARGV_UNSAFE claim is refused" "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '        proven = key == argv.object_id' '        proven = false' -- check_site_mutation argv_claim unproven m-argv || exit 1
-prove_mutation 'a constant spelled ARGV_UNSAFE is trusted' "$REPO/src/compiler/semantic/share_reach.iyi" \
-  '        proven = key == argv.object_id' '        proven = label == "ARGV_UNSAFE"' -- check_site_mutation user_argv pooled m-argv-name "$argv" || exit 1
 prove_mutation 'a class variable written in a class body reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      if root_written(node.name)' '      if false && root_written(node.name)' -- check_site_mutation class_body_write pooled m-root || exit 1
+  '        found[write.var.object_id] = "at line #{write.line}" unless found.has_key?(write.var.object_id)' '        nil' -- check_site_mutation class_body_write pooled m-root || exit 1
 prove_mutation 'a splat handing on a proc is read as no hand' "$REPO/src/compiler/semantic/share_reach.iyi" \
   "          unsure(\"a splat at #{arg.location} hands on a proc, which hosted's cleaned call matches to a parameter\") if type.to_s.includes?(\"Proc(\")" \
   '          nil' -- check_site_mutation splat_proc pooled m-splat || exit 1
@@ -328,31 +297,23 @@ prove_mutation 'a proc handed to a C function reaches nothing' "$REPO/src/compil
           end' -- check_site_mutation lib_pass pooled m-lib-pass || exit 1
 prove_mutation 'a class variable an is_a? folds away is a kept name' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        return if var_like?(is_a.obj) && !spawn_static_is_a(@visitor, is_a).nil?' '        nil' -- check_site_mutation tentative_class_var as-written m-tentative || exit 1
-prove_mutation 'a claim on state the port cannot read is read as unclaimed' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      if named.claim && (proof.reason || proof.uncertain)' '      if named.claim && proof.reason' -- check_site_mutation claim_uncertain 'unproven:holds macro code' m-claim-unsure || exit 1
-prove_mutation 'what self cannot be read for is read as Share' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      if why = proof.uncertain
-        return uncertain(why)
-      end
-    end
-    # ShareReach#reach' \
-  '    end
-    # ShareReach#reach' -- check_site_mutation self_field_macro pooled m-self-unsure || exit 1
+# What a macro of the captured self asks and the port cannot answer leaves the site unproven (spawn_placement.iyi, `proof.uncertain`).
+# No site of the corpora does since macros have TypeNode#methods, so no broken copy shows here.
 prove_mutation 'a virtual type is its base alone' "$REPO/src/compiler/semantic/share.iyi" \
   '      TypeQueries.all_subclasses(base).each do |subclass|' '      ([] of Type).each do |subclass|' -- check_site_mutation virtual_self pooled m-virtual || exit 1
 prove_mutation 'a class variable written in a proc literal reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    @in_proc += 1
     node.def.body.accept(self)' '    @in_proc += 1' -- check_site_mutation class_var_proc_write pooled m-cvar-proc || exit 1
-prove_mutation 'an is_a? its operand always passes is left to the value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '  return true if filtered.as(Type).full_name == ot.full_name' '  return nil if filtered.as(Type).full_name == ot.full_name' -- check_site_mutation isa_fold_class_var as-written m-isa-cvar || exit 1
+prove_mutation 'an is_a? its operand always passes is left to the value' "$REPO/src/compiler/types/indirection.iyi" \
+  '      decided = true' '      decided = nil' -- check_site_mutation isa_fold_class_var as-written m-isa-cvar || exit 1
 prove_mutation 'a lib argument converted by to_unsafe reaches nothing' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      unsure("a lib call at #{node.location} converts an argument by its to_unsafe method, which the port does not type")' '      nil' -- check_site_mutation lib_to_unsafe pooled m-to-unsafe || exit 1
 prove_mutation 'a literal a defer node holds is an ordinary argument' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '        deferred = owner.as(MetaclassType).instance_type.to_s == "IyiDeferNode" && !@reach.prelude_at?(@home)' '        deferred = false' -- check_site_mutation defer_literal pooled m-defer || exit 1
 prove_mutation 'a def calling its own proc parameter reaches every literal of its type' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '    if name = own_param(node.obj)' '    if name = own_param(nil)' -- check_site_mutation own_param_call as-written m-param || exit 1
-prove_mutation 'an is_a? its operand never passes is left to the value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '  return false if filtered.nil?' '  return nil if filtered.nil?' -- check_site_mutation isa_fold as-written m-isa || exit 1
+prove_mutation 'an is_a? its operand never passes is left to the value' "$REPO/src/compiler/types/indirection.iyi" \
+  '      decided = false' '      decided = nil' -- check_site_mutation isa_fold as-written m-isa || exit 1
 # Macro code is read as what it expands to on the type (share.iyi MutationScanner): its sites and the macros it calls,
 # and, where it needs more than the type (a `forall` variable it reads), in the instances the typer kept.
 prove_mutation 'a macro control site is not read' "$REPO/src/compiler/semantic/share.iyi" \
@@ -376,33 +337,31 @@ prove_mutation 'an instance of another type is read' "$REPO/src/compiler/semanti
 prove_mutation 'a site the typer expanded is expanded again' "$REPO/src/compiler/semantic/share.iyi" \
   '    if expanded = @expansions[node]?' '    if expanded = (false ? @expansions[node]? : nil)' -- check_site_mutation forall_nested pooled m-expansions || exit 1
 prove_mutation 'an expansion that failed with no variable to blame is read as expanded' "$REPO/src/compiler/semantic/share.iyi" \
-  '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    nil' -- check_site_mutation self_field_macro pooled m-unsure || exit 1
+  '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    nil' -- check_site_mutation cut_splice pooled m-unsure || exit 1
 prove_mutation 'an expansion that failed in a forall def is unsure' "$REPO/src/compiler/semantic/share.iyi" \
   '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    @unsure = true' -- check_site_mutation forall_uncalled 'unproven:holds macro code' m-unsure-forall || exit 1
 prove_mutation 'a site names no def for @def' "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  'normalizer.top_level_names, false, in_def)
+  'normalizer.program_facts, false, in_def)
   first = report.sites.first
   if f = report.failure
-    return f' 'normalizer.top_level_names, false)
+    return f' 'normalizer.program_facts, false)
   first = report.sites.first
   if f = report.failure
     return f' -- check_site_mutation names_args 'unproven:holds macro code' m-site-def || exit 1
 prove_mutation 'a macro call names no def for @def' "$REPO/src/compiler/macros/engine.iyi" \
-  '    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def)' '    rep = report(a_macro, call, path_lookup, scope_name, facts)' -- check_site_mutation names_call_args 'unproven:holds macro code' m-call-def || exit 1
-prove_mutation "an Arg's name is its inside spelling" "$REPO/src/compiler/macros/methods.iyi" \
-  '        return MacroId.new(arg_node.external_name)' '        return MacroId.new(arg_node.name)' -- check_site_mutation ext_arg_name pooled m-arg-name || exit 1
-prove_mutation "an Arg's internal_name is its outside spelling" "$REPO/src/compiler/macros/methods.iyi" \
-  '        return MacroId.new(arg_node.name)
-      when "default_value"' '        return MacroId.new(arg_node.external_name)
-      when "default_value"' -- check_site_mutation internal_arg_name as-written m-arg-internal || exit 1
+  '    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def, bindings)' '    rep = report(a_macro, call, path_lookup, scope_name, facts, nil, bindings)' -- check_site_mutation names_call_args 'unproven:holds macro code' m-call-def || exit 1
+prove_mutation "an Arg's name is its inside spelling" "$REPO/src/compiler/macros/nodes.iyi" \
+  '      when "name"          then MacroId.new(node.external_name)' '      when "name"          then MacroId.new(node.name)' -- check_site_mutation ext_arg_name pooled m-arg-name || exit 1
+prove_mutation "an Arg's internal_name is its outside spelling" "$REPO/src/compiler/macros/nodes.iyi" \
+  '      when "internal_name" then MacroId.new(node.name)' '      when "internal_name" then MacroId.new(node.external_name)' -- check_site_mutation internal_arg_name as-written m-arg-internal || exit 1
 # `@def` is the def as written (hosted `@untyped_def`), not the typed instance a call rewrote, and what it and its Args
 # print as.
 prove_mutation '@def is the typed instance in a body' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return current.origin || current' '      return current' -- check_site_mutation def_default pooled m-def-instance || exit 1
 prove_mutation 'an Arg prints its outside spelling even when it is its name' "$REPO/src/compiler/syntax/ast.iyi" \
   '    if @external_name != @name' '    if true' -- check_site_mutation def_prints pooled m-arg-print || exit 1
-prove_mutation 'no free variables is an empty list that prints bare' "$REPO/src/compiler/macros/methods.iyi" \
-  '        return ArrayLiteral.new(names, names.empty? ? Path.global(["NoReturn"]) : nil)' '        return ArrayLiteral.new(names)' -- check_site_mutation def_free_vars pooled m-free-vars || exit 1
+prove_mutation 'no free variables is an empty list that prints bare' "$REPO/src/compiler/macros/nodes.iyi" \
+  '    return ArrayLiteral.new([] of ASTNode, Path.global("NoReturn")) if written.nil? || written.empty?' '    return ArrayLiteral.new([] of ASTNode) if written.nil? || written.empty?' -- check_site_mutation def_free_vars pooled m-free-vars || exit 1
 prove_mutation 'a def that yields accepts no block' "$REPO/src/compiler/macros/methods.iyi" \
   '        return BoolLiteral.new(MacroMethods.accepts_block?(def_node))' '        return BoolLiteral.new(false)' -- check_site_mutation def_accepts_block pooled m-accepts-block || exit 1
 # The cleaned block's shapes (spawnshare_cleanup): a captured local assigned again (check_thread_capture_assigned_once),
@@ -425,18 +384,20 @@ prove_mutation "a def's scope is not walked for the capture's assignments" "$SP"
       body = node.as(Def).body' '    if false
       body = node.as(Def).body' -- check_site_mutation assign_def 'as-written:which is assigned again after the capture' m-assign-def "$cleanup" || exit 1
 prove_mutation 'an if hosted keeps whole reads as one it may fold' "$SP" \
-  '          if status == 0' '          if false' -- check_site_mutation fold_none 'unproven:may fold' m-fold-none "$cleanup" || exit 1
+  '        if status == 0' '        if false' -- check_site_mutation fold_none 'unproven:may fold' m-fold-none "$cleanup" || exit 1
 prove_mutation "a folded if's dead branch is not walked" "$SP" \
-  '            walk(branch.then)
-            walk_untransformed(branch.else)' '            walk(branch.then)' -- check_site_mutation fold_dead_capture pooled m-fold-dead "$cleanup" || exit 1
+  '          walk(branch.then)
+          walk_untransformed(branch.else)' '          walk(branch.then)' -- check_site_mutation fold_dead_capture pooled m-fold-dead "$cleanup" || exit 1
 prove_mutation "an is_a? in a folded if's dead branch folds too" "$SP" \
   '      unless @untransformed
         unless @visitor.type_of?(is_a.obj) && @visitor.type_of?(is_a.const)' '      if true
         unless @visitor.type_of?(is_a.obj) && @visitor.type_of?(is_a.const)' -- check_site_mutation fold_dead_class_var pooled m-fold-cvar "$cleanup" || exit 1
 prove_mutation 'a nil condition folds to its then branch' "$SP" \
-  '  type.is_a?(NilType) ? -1 : 0' '  type.is_a?(NilType) ? 1 : 0' -- check_site_mutation fold_nil 'unproven:conditionally retained' m-fold-nil "$cleanup" || exit 1
-prove_mutation 'a local named only in a typeof is a capture' "$SP" \
-  '      next if capture.typeof_only' '      nil' -- check_site_mutation typeof_only as-written m-typeof "$cleanup" || exit 1
+  '  type.is_a?(NilType) ? -1 : 0' '  type.is_a?(NilType) ? 1 : 0' -- check_site_mutation fold_nil pooled m-fold-nil "$cleanup" || exit 1
+prove_mutation 'a local named only in a typeof is closed over' "$REPO/src/compiler/semantic/closures.iyi" \
+  '        return binding if @in_typeof' '        nil' -- check_site_mutation typeof_only as-written m-typeof "$cleanup" || exit 1
+prove_mutation 'what a typeof names is not met in a block that closes over another local' "$SP" \
+  '      node.as(TypeOf).expressions.each { |exp| walk(exp) }' '      nil' -- check_site_mutation typeof_beside pooled m-typeof-beside "$cleanup" || exit 1
 prove_mutation "a tuple literal's elements are not walked" "$SP" \
   '      elements = node.as(TupleLiteral).elements' '      elements = [] of ASTNode' -- check_site_mutation tuple_capture pooled m-tuple "$cleanup" || exit 1
 prove_mutation 'the keyword self written in a plain spawn block captures self' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
@@ -481,7 +442,7 @@ prove_mutation 'pool reach visits the Nil-dead then arm' "$REPO/src/compiler/sem
   def visit(node : Path)' \
   '  def visit(node : If) : Bool
     node.cond.accept(self)
-    truth = literal_truthiness(node.cond)
+    truth = 0
     node.then.accept(self) unless truth == -1
     node.else.accept(self) unless truth == 1
     false
@@ -719,10 +680,11 @@ prove_mutation 'the keyword self written in a block captures self' "$REPO/src/co
 prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        if why = assigned_once_reason(walk, capture, proc_def, start, boundary)' '        if why = (false ? assigned_once_reason(walk, capture, proc_def, start, boundary) : nil)' -- \
   check_boundary_mutation m-assigned new_assigned_after new_assigned_inside new_in_loop thread_assigned_after thread_assigned_inside sdef_assigned_inside || exit 1
-prove_mutation 'a refused call inside a block is not the one named' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      if inner
-        own.reason = inner' '      if inner
-        own.reason = own.reason' -- \
+prove_mutation 'a refused call inside a block is not the one named' "$REPO/src/compiler/semantic/spawn_notes.iyi" \
+  '  def visit(node : Call) : Bool
+    expanded = node.expanded' '  def visit(node : Call) : Bool
+    end_visit(node) unless node.expanded
+    expanded = node.expanded' -- \
   check_boundary_mutation m-inner new_nested_inner new_nested_inner_unit || exit 1
 prove_mutation 'a call is named by the type that declares its def, not the type it is called on' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    return receiver if receiver
@@ -733,11 +695,11 @@ prove_mutation 'the self of an owning type'"'"'s block is not asked' "$REPO/src/
   '    if self_type = walk.self_capture
       proof = @share.proof(self_type)
       if why = proof.reason
-        return ShareProof.new("#{subject} captures `self : #{self_type}`, which is not Share: #{why}; #{consequence}", nil)' \
+        return ShareProof.new("#{subject} captures `self : #{TypeRenderer.type_name(self_type)}`, which is not Share: #{why}; #{consequence}", nil)' \
   '    if self_type = (false ? walk.self_capture : nil)
       proof = @share.proof(self_type)
       if why = proof.reason
-        return ShareProof.new("#{subject} captures `self : #{self_type}`, which is not Share: #{why}; #{consequence}", nil)' -- \
+        return ShareProof.new("#{subject} captures `self : #{TypeRenderer.type_name(self_type)}`, which is not Share: #{why}; #{consequence}", nil)' -- \
   check_boundary_mutation m-owning-self lock_self_ivar || exit 1
 prove_mutation 'a def'"'"'s @[Share(crossing:)] is not read' "$REPO/src/compiler/semantic/top_level.iyi" \
   '          node.share_crossing = crossing' '          nil' -- \
@@ -812,13 +774,13 @@ prove_mutation 'a spawn that reads a local in the block of an untyped call in a 
     walk(body)' '    @as_written += 1 if inlined
     nil' -- check_site_mutation untyped_block pooled m-untyped-block-site "$cleanup" || exit 1
 prove_mutation 'a name read in a block nobody typed is no closured read' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '        return unless binding.captured || @as_written > 0' '        return unless binding.captured' -- \
+  '        return unless binding.captured || (@as_written > 0 && @typeof_depth == 0)' '        return unless binding.captured' -- \
   check_boundary_mutation m-inlined-read untyped_parent_block || exit 1
 prove_mutation 'a parameter of a block nobody typed does not shadow the enclosing local of its name' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    return if @shadowed.includes?(node.name)' '    nil' -- \
   check_boundary_mutation m-param-shadow untyped_parent_block_param || exit 1
 prove_mutation 'the block of a call with an untyped operand is as typed as a call with all typed' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      walk_block(block, !operands_untyped)' '      walk_block(block, true)' -- \
+  '      walk_block(block, !operands_untyped && !macro_call)' '      walk_block(block, true)' -- \
   check_boundary_mutation m-operand-inlined untyped_operand_block || exit 1
 prove_mutation 'the parameters of an untyped block in a folded branch are no names hosted meets' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    names.each { |name| variable(Var.new(name)) }' '    nil' -- \

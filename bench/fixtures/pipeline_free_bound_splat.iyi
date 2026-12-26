@@ -26,6 +26,40 @@ def ints(*xs)
   "other"
 end
 
+# A class a constructor names bare takes its parameter from the elements too.
+class Row(T)
+  @size : Int32
+
+  def initialize(*xs : T)
+    @size = xs.size
+  end
+
+  def show
+    "Row(#{T}) #{@size}"
+  end
+end
+
+# So does a class method called on the bare generic, and a def that calls itself.
+class Pair(A, B)
+  def self.first(*a : A)
+    "#{A} #{a.size}"
+  end
+end
+
+class Bag(T)
+  def self.of(*xs : T) : Bag(T)
+    Bag(T).new
+  end
+end
+
+def again(*xs : T, n : Int32 = 2) : String forall T
+  n == 0 ? "#{T}" : again(*xs, n: n - 1)
+end
+
+puts Row.new(1, 2).show
+puts Row.new("a").show
+puts Pair.first(1, 2), Pair.first("a"), Bag.of(1, 2).class, again("a", "b"), again(1)
+
 [0, 1].each do |k|
   v = k == 0 ? 1 : "s"
   puts count(1)

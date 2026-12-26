@@ -490,6 +490,48 @@ end
   end
 {% end %}
 
+class IyiPanic
+  # What `IyiPanic.hook` is told: the panic's message, and the file and
+  # line of the `raise` - the library's own when the library raised it,
+  # which the report on the error stream leaves out.
+  #
+  # A type of its own, and not three arguments: a panic may come from any
+  # thread, so the compiler takes the hook's call to reach every proc of
+  # the hook's type, and a program's own `Proc(String, String, Int32, Nil)`
+  # beside a parallel task was refused as one that runs on another thread.
+  struct Report
+    getter message : String
+    getter file : String
+    getter line : Int32
+
+    def initialize(@message : String, @file : String, @line : Int32)
+    end
+  end
+
+  # What a program set to be told of its panics, once, before any task
+  # starts:
+  #
+  #     IyiPanic.hook = ->(panic : IyiPanic::Report) { record(panic.message, panic.file, panic.line) }
+  #
+  # It runs on the task that panicked, after the report is printed and
+  # before the task's defers, once for each task that dies: a panic no one
+  # reads is raised again in the task's owner, and the hook hears that one
+  # too. It records and answers; the task dies all the same. A panic
+  # inside it is printed, does not call it again, and changes nothing
+  # else: the defers run and the task's message is the first one. A stack
+  # overflow unwinds nothing and does not call it.
+  @[UnsafeReach("set once, by the program before any task starts, then only read")]
+  @@hook : Proc(Report, Nil)? = nil
+
+  def self.hook=(h : Proc(Report, Nil)?) : Nil
+    @@hook = h
+  end
+
+  def self.hook : Proc(Report, Nil)?
+    @@hook
+  end
+end
+
 class IyiFiber
   property state : IyiFiberState
   property cancelled : Bool
@@ -499,6 +541,8 @@ class IyiFiber
   property defers : IyiDeferNode?
   property panicked : Bool
   property panic_message : String
+  # Inside `IyiPanic.hook`: a panic here is the hook's own.
+  property hooking : Bool
   # Set when a handle read delivered the panic as a `Panicked` value:
   # the join stops owing a re-raise for a bug somebody observed.
   property panic_delivered : Bool
@@ -767,6 +811,7 @@ class IyiFiber
     @defers = nil
     @panicked = false
     @panic_message = ""
+    @hooking = false
     @panic_delivered = false
     @group = nil
     @home = nil
@@ -1400,6 +1445,7 @@ class IyiSchedulerState
   # the pool of the thread its fiber died on, whichever mapped it.
   property dying : IyiFiber?
   property stack_pool : UInt64
+  property stack_count : Int32
   # The fiber this thread switched away from last, whose `on_cpu` the
   # context it switched to clears once it stands on its own stack.
   property left : IyiFiber?
@@ -1546,6 +1592,7 @@ class IyiSchedulerState
     @pollfd = 0_i64
     @events = Pointer(UInt8).new(0_u64)
     @stack_pool = 0_u64
+    @stack_count = 0
     @sleep_seq = 0_u64
     @parks = 0_u64
     @polled_at = 0_i64
@@ -2198,15 +2245,38 @@ class IyiScheduler
   def self.take_stack : UInt64
     st = state
     base = st.stack_pool
-    return 0_u64 if base == 0
-    st.stack_pool = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value
+    if base != 0
+      st.stack_pool = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value
+      st.stack_count = st.stack_count - 1
+      return base
+    end
+    return 0_u64 if Pointer(Atomic(UInt64)).new(pointerof(@@spare_stacks).address).value.get == 0_u64
+    IyiRuntimeLock.lock
+    base = @@spare_stacks
+    @@spare_stacks = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value if base != 0
+    IyiRuntimeLock.unlock
     base
   end
 
+  # Past STACKS_KEPT of its own a thread hands a stack to the process, where
+  # a thread with none looks before one is mapped: a task may start on one
+  # worker and die on another, so the pools alone drift apart.
+  STACKS_KEPT = 16
+  @@spare_stacks : UInt64 = 0_u64
+
   def self.give_stack(base : UInt64) : Nil
     st = state
-    Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value = st.stack_pool
-    st.stack_pool = base
+    link = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64)
+    if st.stack_count < STACKS_KEPT
+      link.value = st.stack_pool
+      st.stack_pool = base
+      st.stack_count = st.stack_count + 1
+      return
+    end
+    IyiRuntimeLock.lock
+    link.value = @@spare_stacks
+    @@spare_stacks = base
+    IyiRuntimeLock.unlock
   end
 
   # Do not create a state just to decide whether the process size is fixed.
@@ -2336,6 +2406,7 @@ class IyiScheduler
       base = following
     end
     state.stack_pool = 0_u64
+    state.stack_count = 0
     {% if flag?(:iyi_observe) %}
       if main.is_a?(IyiFiber)
         Std::Observe.fiber_became_thread(main)
@@ -5513,7 +5584,9 @@ class IyiScheduler
   # main fiber has no boundary above it, so after its drain the process
   # exits 1. Every registered cleanup on the path has run either way,
   # which is the promise `defer` makes.
-  def self.panic_current(message : String) : NoReturn
+  #
+  # *file* and *line* are the `raise`'s, for `IyiPanic.hook`.
+  def self.panic_current(message : String, file : String = "", line : Int32 = 0) : NoReturn
     {% if flag?(:iyi_observe) %}
       Std::Observe.abandon_frames
     {% end %}
@@ -5532,6 +5605,14 @@ class IyiScheduler
     fiber.state = IyiFiberState::Running
     IyiSchedLock.unlock
     again = fiber.panicked
+    # The hook's own panic, printed by now: the task goes on dying of the
+    # panic the hook was told of, and the hook is not asked twice.
+    told = fiber.hooking
+    if told
+      fiber.hooking = false
+      again = false
+      message = fiber.panic_message
+    end
     # Marked before the drain: a boundary the drain itself reaches — a
     # deferred `g.join`, above all — must see that its owner is already
     # dying and keep quiet rather than re-raise into the unwind.
@@ -5539,6 +5620,12 @@ class IyiScheduler
     # Read by whoever joins the task, from any unit (heap22 row 7).
     IyiCross.publish(message)
     fiber.panic_message = message
+    hook = IyiPanic.hook
+    if hook && !again && !told
+      fiber.hooking = true
+      hook.call(IyiPanic::Report.new(message, file, line))
+      fiber.hooking = false
+    end
     # A deadlock found while this fiber waited in a group's join: that join
     # is a cleanup already off the list, and it is finished here as a
     # panicking owner's, its tasks cancelled and their cleanups run.
@@ -7735,7 +7822,7 @@ class IyiGroup
         IyiWasmFibers.install(-> { IyiScheduler.current }, -> { IyiScheduler.first_fiber })
       end
       if IyiPanic.fiber_handler.is_a?(Nil)
-        IyiPanic.fiber_handler = ->(message : String) { IyiScheduler.panic_current(message) }
+        IyiPanic.fiber_handler = ->(message : String, file : String, line : Int32) { IyiScheduler.panic_current(message, file, line) }
       end
     {% end %}
     IyiScheduler.make_stacks_with { |fresh| fresh.prepare_stack } unless IyiScheduler.makes_stacks?

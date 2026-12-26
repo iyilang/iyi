@@ -1,0 +1,15 @@
+def read(path : String) : Striing | Int32
+  path == "a" ? "b" : 1
+end
+
+def list(path : String) : Array(Striing)
+  [path]
+end
+
+def opt(path : String) : Striing?
+  path
+end
+
+puts read("a")
+puts list("a")
+puts opt("a")

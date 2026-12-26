@@ -1,0 +1,74 @@
+# An argument that holds a call on an abstract type no concrete class descends from, below an array, a tuple, an assignment,
+# a branch or an `or_panic`, has no type, and the call that takes it is untyped too, silently, as hosted leaves it. So is
+# the call a captured block is forwarded to when the block's value is such a call, and a call given such a call as its
+# block (`open(&m.factory)`).
+class Failure
+  getter message : String = ""
+end
+
+impl Error for Failure
+  def message : String
+    @message
+  end
+end
+
+class Holder
+end
+
+abstract class Maker
+  abstract def build(n : Int32) : Holder | Failure
+  abstract def make(n : Int32) : Holder
+  abstract def factory : (-> Holder | Failure)
+end
+
+class Pool
+  def self.build(&factory : -> Holder | Failure) : String
+    factory.call
+    "built"
+  end
+
+  def self.open(&factory : -> Holder | Failure) : String
+    build(&factory)
+  end
+end
+
+def one(v : Holder) : String
+  "one"
+end
+
+def many(v : Array(Holder)) : String
+  "many"
+end
+
+def pair(v : Tuple(Holder, Int32)) : String
+  "pair"
+end
+
+def positional(m : Maker?) : String
+  return "none" if m.nil?
+  many([m.make(1)])
+  pair({m.make(1), 1})
+  one((h = m.make(1)))
+  one((1 > 2 ? m.make(1) : m.make(2)))
+  one(m.build(1).or_panic)
+end
+
+def named(m : Maker?) : String
+  return "none" if m.nil?
+  many(v: [m.make(1)])
+  pair(v: {m.make(1), 1})
+  one(v: (h = m.make(1)))
+  one(v: (1 > 2 ? m.make(1) : m.make(2)))
+  one(v: m.build(1).or_panic)
+end
+
+def forwarded(m : Maker?) : String
+  return "none" if m.nil?
+  Pool.open { m.build(4) }
+  Pool.open(&m.factory)
+  "pooled"
+end
+
+puts positional(nil)
+puts named(nil)
+puts forwarded(nil)

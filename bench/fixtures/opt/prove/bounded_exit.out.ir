@@ -10,8 +10,9 @@ head:
   %more = icmp slt i32 %i, 10
   br i1 %more, label %body, label %done
 body:
-  %next = add i32 %i, 1
+  %next = add nsw i32 %i, 1
   br label %head
 done:
   ret i1 false
 }
+

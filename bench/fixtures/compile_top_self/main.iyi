@@ -1,0 +1,37 @@
+# At a file's top level `self` is the program: `def self.name` is `def name`, and the later of the two is the one called.
+def self.first : Int32
+  1
+end
+
+def second : Int32
+  1
+end
+
+def self.second : Int32
+  previous_def + 1
+end
+
+def self.third(a : Int32, *rest : Int32, by : Int32 = 1) : Int32
+  a + rest.size + by
+end
+
+def self.each_twice(&) : Nil
+  yield 4
+  yield 5
+end
+
+class Reader
+  def read : Int32
+    first + ::second
+  end
+end
+
+{% if true %}
+  def self.written : String
+    "by a macro"
+  end
+{% end %}
+
+puts first, second, third(1, 9), third(1, 2, 3, by: 4)
+each_twice { |x| puts x }
+puts Reader.new.read, written

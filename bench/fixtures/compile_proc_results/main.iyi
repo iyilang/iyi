@@ -1,0 +1,106 @@
+# A proc that returns something is taken where one that returns nil is declared: hosted's variable of `Int32 -> Nil` holds it
+# as that, one of a union with it as a member of its own (types.cr ProcInstanceType#implements?, bindings.cr
+# restrict_type_to_freeze_type).
+class Button
+  @hook : Int32 -> Nil
+  @maybe : (Int32 -> Nil)?
+  @@last : (Int32 -> Nil)? = ->(x : Int32) { puts x * 3; x + 1 }
+
+  def initialize(@hook, @maybe = nil)
+  end
+
+  def hook=(other)
+    @hook = other
+  end
+
+  def press(x : Int32) : Nil
+    @hook.call(x)
+    if maybe = @maybe
+      maybe.call(x)
+    end
+  end
+
+  def types
+    typeof(@hook)
+  end
+
+  def self.last(x : Int32) : Nil
+    if last = @@last
+      last.call(x)
+    end
+  end
+end
+
+def answer : (Int32 -> Nil)?
+  ->(x : Int32) { x + 1 }
+end
+
+button = Button.new(->(x : Int32) { puts x; x + 1 }, ->(x : Int32) { puts x * 2; x })
+button.press(1)
+puts button.types
+Button.last(1)
+button.hook = ->(x : Int32) { puts x + 10; "text" }
+button.press(2)
+
+held : (Int32 -> Nil)? = ->(x : Int32) { x + 1 }
+puts typeof(held), typeof(answer)
+hooks = [] of (Int32 -> Nil)?
+hooks << ->(x : Int32) { puts x; x }
+hooks.each { |hook| hook.call(5) if hook }
+made = Array(Int32 -> Nil).new(2) { |i| ->(x : Int32) { puts x + i; 1 } }
+made.each { |hook| hook.call(7) }
+
+# A splatted tuple is a proc's arguments, and a pointer to a method of an instance variable's value reads the value once.
+pair = {1, "a"}
+puts ->(x : Int32, y : String) { "#{x} #{y}" }.call(*pair)
+
+class Counter
+  def initialize(@total : Int32)
+  end
+
+  def add(x : Int32) : Int32
+    @total += x
+  end
+end
+
+class Owner
+  def initialize
+    @counter = Counter.new(5)
+  end
+
+  def adder : Int32 -> Int32
+    ->@counter.add(Int32)
+  end
+end
+
+add = Owner.new.adder
+puts add.call(1), add.call(1)
+
+# A proc that reads no `self` still reads the class variables of the class whose method writes it.
+class Meter
+  @@ticks = 0
+
+  def ticker : -> Int32
+    -> { @@ticks += 1 }
+  end
+end
+
+class Quiet < Meter
+  @@ticks = 10
+end
+
+ticker = Meter.new.ticker
+ticker.call
+puts ticker.call, Quiet.new.ticker.call
+
+# A parameter is a variable of its own, whatever the local it hides was declared.
+hidden : Int32? = 1
+longer = ->(hidden : String) { hidden = "b" + hidden; hidden.size }
+puts longer.call("aa"), typeof(hidden)
+
+# A `typeof` in a literal's types is typed where the literal stands.
+def again(x)
+  ->(y : typeof(x)) : typeof(x) { x = y; x }
+end
+
+puts typeof(again(1)), again("a").call("b"), typeof(->(list : Array(typeof(1, "a"))) { list[0] })

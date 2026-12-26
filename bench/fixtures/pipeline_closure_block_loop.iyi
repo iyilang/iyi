@@ -1,0 +1,115 @@
+# Variables a block or a proc in a loop makes: each round has its own, so one assigned once is not assigned again when a
+# cleanup or a proc closes over it (hosted types each block by a visitor of its own, outside any loop).
+class Held
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+
+  def shut : Nil
+    puts "shut #{@n}"
+  end
+end
+
+def once(&)
+  yield 1
+end
+
+def twice(&)
+  yield 1
+  yield 2
+end
+
+def open(n : Int32) : Held | String
+  n == 3 ? "no #{n}" : Held.new(n)
+end
+
+# A block in a loop closes over a variable it assigns once: each round has its own.
+def closed_by_cleanup : Int32
+  n = 0
+  while n < 4
+    n += 1
+    answer = once do |r|
+      held = open(n)
+      if held.is_a?(String)
+        next held.bytesize
+      end
+      defer held.shut
+      held.n + r
+    end
+    puts answer
+  end
+  n
+end
+
+# The procs each round keeps read the round's own variable.
+def kept : Array(Proc(Int32))
+  procs = [] of Proc(Int32)
+  n = 0
+  while n < 3
+    n += 1
+    twice do |r|
+      held = open(n)
+      next if held.is_a?(String)
+      procs << -> { held.n * 10 + r }
+    end
+  end
+  procs
+end
+
+# One the block assigns again, or a loop in the block, still takes every type.
+def again : Int32
+  total = 0
+  n = 0
+  while n < 2
+    n += 1
+    once do |r|
+      seen = n
+      add = -> { total += seen; nil }
+      seen = n * 100
+      add.call
+      k = 0
+      while k < 2
+        part = k + r
+        more = -> { total += part; nil }
+        more.call
+        k += 1
+      end
+    end
+  end
+  total
+end
+
+# A proc in a loop, with a variable of its own closed over by a proc in it.
+def nested : Int32
+  sum = 0
+  n = 0
+  while n < 3
+    n += 1
+    outer = ->(x : Int32) do
+      mine = open(x)
+      inner = -> { mine.is_a?(Held) ? mine.n : 7 }
+      inner.call
+    end
+    sum += outer.call(n)
+  end
+  sum
+end
+
+# An outer variable the block in the loop assigns.
+def outer : String
+  last = "none"
+  show = -> { last }
+  n = 0
+  while n < 2
+    n += 1
+    once { |r| last = "round #{n + r}" }
+  end
+  show.call
+end
+
+puts closed_by_cleanup
+kept.each { |one| puts one.call }
+puts again
+puts nested
+puts outer

@@ -3,9 +3,12 @@ module compiler/artifact/iyimod
 
 import std/int
 import std/digest::{MD5}
+import std/process::{Process}
 import std/json::{Builder}
-import compiler/syntax/ast::{ASTNode, Def, Arg, Path, Nop}
-import compiler/syntax/visitor::{Visitor}
+import compiler/foundation/errors::{raise}
+import compiler/syntax/ast::{Annotation, ASTNode, Def, Arg, Path, Nop, Visibility}
+import compiler/syntax/lexer::{Lexer}
+import std/text
 
 # iyi: `.iyimod`, the module artifact — SPEC.md Part IV.
 #
@@ -35,7 +38,7 @@ import compiler/syntax/visitor::{Visitor}
 #
 # Section numbers in use at v66: 1-19 as before, 20 Inputs, 21 SymbolLiterals,
 # 64 Layouts, 65 SourcePositions, 66 Spawns, 67 Reaches, 68 Demands, 69 Doc.
-# 22 to 63 are free.
+# 22 to 63 are free. 128 Bodies is the self-hosted compiler's own.
 #
 # Container layout:
 #   magic:          "IYIMOD\0\0" (8 bytes)
@@ -75,6 +78,8 @@ pub enum Section : UInt16
   Reaches         = 67_u16
   Demands         = 68_u16
   Doc             = 69_u16
+  # The self-hosted compiler's own: a reader that does not know it goes past it, as past any other.
+  Bodies = 128_u16
 end
 
 pub TOP_LEVEL_CONTAINER = "::"
@@ -410,6 +415,13 @@ pub class Artifact
   property symbol_literals : Array(String)
   # Whether the build that wrote this artifact generated no code (v55).
   property declarations_only : Bool
+  # The bodies the module's own machine code answers for, with where they were written: a build by the self-hosted
+  # compiler carries them in place of the machine code (`Section::Bodies`), and nil means neither is here.
+  property held_bodies : Hash(String, String)? = nil
+  property held_positions : Hash(String, Array(SourcePosition)) = {} of String => Array(SourcePosition)
+  # The `@[SafeReach]` or `@[UnsafeReach]` those bodies' class variables were declared under, by the type and the name:
+  # hosted's consumer reads what each function reaches (*reaches*), and this one the bodies themselves.
+  property held_claims : Hash(String, String) = {} of String => String
   # The package name the module's types live under, empty for none (v57).
   property package_name : String
   # The reason of the module's `@[Unsafe("why")]`, empty when not marked (v62).
@@ -820,10 +832,14 @@ pub class IyiMod
     end
     iface_buf.write_strings(formatted_imports)
     iface_buf.write_strings(artifact.requires)
+    # A dependent's spawn is placed by what each function reaches.
+    if reaches = artifact.reaches
+      iface_buf.write_raw(encode_reaches(reaches))
+    end
 
     impl_buf = IOBuffer.new
     impl_buf.write_raw(encode_mono_bodies(artifact))
-    impl_buf.write_raw(encode_macro_bodies(artifact))
+    impl_buf.write_raw(encode_macro_bodies(artifact, false))
     impl_buf.write_string(artifact.initialiser)
     impl_buf.write_byte(artifact.has_initialiser ? 1_u8 : 0_u8)
 
@@ -902,12 +918,15 @@ pub class IyiMod
   end
 
   def self.read_table(r : BinaryReader, path : String) : Array(SectionEntry)
-    if r.remaining < 16
+    if r.remaining < 8
       raise Error.new(path + " is too short to be a .iyimod").to_s
     end
     magic = r.read_bytes(8)
     unless magic == MAGIC
       raise Error.new(path + " is not a .iyimod").to_s
+    end
+    if r.remaining < 8
+      raise Error.new(path + " is too short to be a .iyimod").to_s
     end
 
     format_version = r.read_u32_le
@@ -972,6 +991,7 @@ pub class IyiMod
     reaches : Array(ReachRecord)? = nil
     demands = [] of Demand
     doc = ""
+    held : String? = nil
     source_positions : SourcePositionsDecoded? = nil
     body_positions = {} of String => Array(SourcePosition)
     initialiser_positions = [] of SourcePosition
@@ -1024,9 +1044,10 @@ pub class IyiMod
         decoded_spawns = decode_spawns(payload, path)
         spawns = decoded_spawns[0]
         pins = decoded_spawns[1]
-      when 67_u16 then reaches = decode_reaches(payload, path)
-      when 68_u16 then demands = decode_demands(payload, path)
-      when 69_u16 then doc = payload
+      when  67_u16 then reaches = decode_reaches(payload, path)
+      when  68_u16 then demands = decode_demands(payload, path)
+      when  69_u16 then doc = payload
+      when 128_u16 then held = payload
       else
         # Unknown section skipped
       end
@@ -1089,6 +1110,12 @@ pub class IyiMod
     artifact.spawns = spawns
     artifact.pins = pins
     artifact.reaches = reaches
+    if payload = held
+      bodies = BinaryReader.new(payload, path)
+      artifact.held_bodies = decode_mono_bodies(bodies.read_string, path)
+      artifact.held_positions = decode_source_positions(bodies.read_string, path).bodies
+      artifact.held_claims = decode_mono_bodies(bodies.read_string, path)
+    end
     artifact.demands = demands
     artifact
   end
@@ -1191,6 +1218,9 @@ pub class IyiMod
     sections << {19_u16, encode_top_level_funs(artifact)} unless artifact.top_level_funs.empty?
     sections << {16_u16, encode_top_level(artifact)} unless artifact.top_level.empty?
     sections << {7_u16, encode_object_code(artifact)} unless artifact.object_code.empty?
+    if held = artifact.held_bodies
+      sections << {128_u16, encode_held_bodies(held, artifact.held_positions, artifact.held_claims)}
+    end
 
     w = IOBuffer.new
     w.write_raw(MAGIC)
@@ -1214,7 +1244,10 @@ pub class IyiMod
       i = i + 1
     end
 
-    File.write(path, w.to_s)
+    # Moved into place whole: a build that reads the file while it is written sees the old one or the new one.
+    temporary = "#{path}.#{Process.pid}.tmp"
+    File.write(temporary, w.to_s)
+    File.rename(temporary, path)
   end
 
   # ===========================================================================
@@ -1511,17 +1544,21 @@ pub class IyiMod
   # `Section::SourcePositions`: the filenames once, then each body's positions
   # by key and the initialiser's, each position naming its file by index.
   def self.encode_source_positions(artifact : Artifact) : String
+    encode_places(artifact.body_positions, artifact.initialiser_positions)
+  end
+
+  private def self.encode_places(bodies : Hash(String, Array(SourcePosition)), initialiser : Array(SourcePosition)) : String
     filenames = [] of String
     lists = IOBuffer.new
-    keys = artifact.body_positions.keys.sorted
+    keys = bodies.keys.sorted
     lists.write_u32_le(keys.size.to_u64.to_u32)
     i = 0
     while i < keys.size
       lists.write_string(keys[i])
-      write_positions(lists, artifact.body_positions[keys[i]], filenames)
+      write_positions(lists, bodies[keys[i]], filenames)
       i = i + 1
     end
-    write_positions(lists, artifact.initialiser_positions, filenames)
+    write_positions(lists, initialiser, filenames)
 
     io = IOBuffer.new
     io.write_strings(filenames)
@@ -1544,13 +1581,31 @@ pub class IyiMod
     SourcePositionsDecoded.new(bodies, initialiser)
   end
 
+  # `Section::Bodies`: the bodies as `MonoBodies` holds them, their places as `SourcePositions` does, and the claims on the
+  # class variables they read, as the bodies.
+  def self.encode_held_bodies(bodies : Hash(String, String), positions : Hash(String, Array(SourcePosition)), claims : Hash(String, String)) : String
+    w = IOBuffer.new
+    w.write_string(encode_bodies(bodies))
+    w.write_string(encode_places(positions, [] of SourcePosition))
+    w.write_string(encode_bodies(claims))
+    w.to_s
+  end
+
+  # What a class variable's claim is held by: *path* is its type's, inside the module or absolute, without parameters.
+  def self.claim_key(path : String, name : String) : String
+    "#{path.split("::").map { |part| part.split('(').first }.join("::")} #{name}"
+  end
+
   def self.encode_initialiser(artifact : Artifact) : String
     artifact.initialiser
   end
 
   def self.encode_mono_bodies(artifact : Artifact) : String
+    encode_bodies(artifact.mono_bodies)
+  end
+
+  private def self.encode_bodies(bodies : Hash(String, String)) : String
     w = IOBuffer.new
-    bodies = artifact.mono_bodies
     w.write_u32_le(bodies.size.to_u64.to_u32)
     keys = bodies.keys.sorted
     i = 0
@@ -1577,9 +1632,9 @@ pub class IyiMod
     bodies
   end
 
-  def self.encode_macro_bodies(artifact : Artifact) : String
+  def self.encode_macro_bodies(artifact : Artifact, docs : Bool = true) : String
     w = IOBuffer.new
-    w.write_strings(artifact.macro_bodies)
+    w.write_strings(docs ? artifact.macro_bodies : artifact.macro_bodies.map { |source| undocumented_macro(source) })
     w.to_s
   end
 
@@ -1955,7 +2010,7 @@ pub class IyiMod
       write_class_vars(w, decl.class_vars)
       w.write_string(decl.superclass)
       w.write_strings(decl.includes)
-      w.write_strings(decl.macros)
+      w.write_strings(docs ? decl.macros : decl.macros.map { |source| undocumented_macro(source) })
       w.write_strings(decl.funs)
       w.write_strings(decl.annotations)
       w.write_string(docs ? decl.doc : "")
@@ -2115,15 +2170,12 @@ pub class IyiMod
   # The name a call writes: `twice` for `pub macro twice(x)`.
   def self.macro_name(source : String) : String
     rest = drop_prefix(drop_prefix(macro_line(source), "pub "), "macro ").strip
-    res = ""
-    i = 0
-    while i < rest.bytesize
-      c = rest.byte_at(i).unsafe_chr
-      break if c.whitespace? || c == '('
-      res = res + c.to_s
-      i = i + 1
+    ending = 0
+    rest.each_char do |char|
+      break if char.whitespace? || char == '('
+      ending += char.bytesize
     end
-    res
+    rest[0, ending]
   end
 
   # A carried macro's doc comment, as `Signature#doc` holds a def's.
@@ -2223,83 +2275,49 @@ pub class IyiMod
     res
   end
 
-  # Whether the byte at *index* of *text* is an ASCII capital letter.
-  def self.upper_at?(text : String, index : Int32) : Bool
-    byte = text.byte_at(index)
-    byte >= 65_u8 && byte <= 90_u8
-  end
-
   # A resolved type's name, written so that it names that type wherever it is
   # read: each path in it is made global, `::Tuple(::Int32)`, except a single
   # name that is one of the type parameters in scope. A path already global is
   # kept as it is.
   def self.absolute_type(text : String, parameters : Array(String)) : String
     return text if text.empty? || text == "?"
-    res = ""
-    i = 0
-    n = text.bytesize
-    while i < n
-      c = text.byte_at(i).unsafe_chr
-      prev = i > 0 ? text.byte_at(i - 1).unsafe_chr : ' '
-      starts_path = upper_at?(text, i) && !prev.alphanumeric? && prev != '_' && prev != ':'
-      unless starts_path
-        res = res + c.to_s
-        i = i + 1
-        next
-      end
-
-      j = i
-      while j < n
-        d = text.byte_at(j).unsafe_chr
-        if d.alphanumeric? || d == '_'
-          j = j + 1
-        elsif d == ':' && j + 2 < n && text.byte_at(j + 1) == 58_u8 && upper_at?(text, j + 2)
-          j = j + 2
-        else
-          break
+    chars = text.chars
+    String.build(text.bytesize + 16) do |io|
+      at = 0
+      while at < chars.size
+        ending = at + 1
+        if chars[at] == '"'
+          # A named tuple's key that is no name.
+          while ending < chars.size && chars[ending] != '"'
+            ending += chars[ending] == '\\' ? 2 : 1
+          end
+          ending += 1
+        elsif Lexer.ident_start?(chars[at])
+          path = false
+          while ending < chars.size
+            if Lexer.ident_part?(chars[ending])
+              ending += 1
+            elsif chars[ending] == ':' && ending + 2 < chars.size && chars[ending + 1] == ':' && Lexer.ident_start?(chars[ending + 2])
+              path = true
+              ending += 3
+            else
+              break
+            end
+          end
+          # `Name: Type` in a named tuple is a key.
+          named = Lexer.constant_start?(chars[at]) && chars[ending]? != ':' && (at == 0 || chars[at - 1] != ':')
+          io << "::" if named && (path || !parameters.includes?(chars[at, ending - at].join))
         end
+        chars[at, ending - at].each { |char| io << char }
+        at = ending
       end
-      path = text[i, j - i]
-      if !path.includes?("::") && parameters.includes?(path)
-        res = res + path
-      else
-        res = res + "::" + path
-      end
-      i = j
     end
-    res
   end
 
-  # The part of *text* before its first *stop* byte, or all of it.
+  # The part of *text* before its first *stop*, or all of it.
   def self.text_before(text : String, stop : Char) : String
-    res = ""
-    i = 0
-    while i < text.bytesize
-      c = text.byte_at(i).unsafe_chr
-      break if c == stop
-      res = res + c.to_s
-      i = i + 1
-    end
-    res
-  end
-
-  # The segments of a path written `A::B::C`.
-  def self.path_segments(text : String) : Array(String)
-    out = [] of String
-    current = ""
-    i = 0
-    while i < text.bytesize
-      if text.byte_at(i) == 58_u8 && i + 1 < text.bytesize && text.byte_at(i + 1) == 58_u8
-        out << current
-        current = ""
-        i = i + 2
-      else
-        current = current + text.byte_at(i).unsafe_chr.to_s
-        i = i + 1
-      end
-    end
-    out << current
-    out
+    at = text.index(stop)
+    at ? text[0, at] : text
   end
 
   # An impl's declaration line, `impl Enumerable for List(T) forall T`. The trait
@@ -2342,163 +2360,6 @@ pub class IyiMod
   def self.dump_class_var(class_var : ClassVarDecl) : String
     line = render_class_var(class_var)
     class_var.annotations.empty? ? line : class_var.annotations.join(" ") + " " + line
-  end
-
-  # The body *text*, one line at a time, each behind *prefix*.
-  def self.write_body(text : String, prefix : String) : String
-    res = ""
-    lines = text.lines
-    i = 0
-    while i < lines.size
-      res = res + prefix + lines[i] + "\n"
-      i = i + 1
-    end
-    res
-  end
-
-  # One declaration, with the body the key names when one travelled. An empty
-  # body is written `nil`, which is what an empty body answers.
-  def self.render_declaration(signature : Signature, bodies : Hash(String, String), key : String, exported : Bool = false, indent : String = "") : String
-    res = ""
-    unless signature.doc.empty?
-      lines = signature.doc.lines
-      i = 0
-      while i < lines.size
-        res = res + indent + "# " + lines[i] + "\n"
-        i = i + 1
-      end
-    end
-
-    i = 0
-    while i < signature.annotations.size
-      res = res + indent + signature.annotations[i] + "\n"
-      i = i + 1
-    end
-
-    res = res + indent
-    res = res + "pub " if exported
-    res = res + render_signature(signature) + "\n"
-    return res if signature.required
-
-    if bodies.has_key?(key)
-      body = bodies[key]
-      if body.strip.empty?
-        res = res + indent + "  nil\n"
-      else
-        res = res + write_body(body, indent + "  ")
-      end
-    end
-    res = res + indent + "end\n"
-    res
-  end
-
-  def self.render_type_declaration(decl : TypeDecl, bodies : Hash(String, String), indent : String = "", path : String = "", in_lib : Bool = false) : String
-    res = ""
-    unless decl.doc.empty?
-      lines = decl.doc.lines
-      i = 0
-      while i < lines.size
-        res = res + indent + "# " + lines[i] + "\n"
-        i = i + 1
-      end
-    end
-
-    i = 0
-    while i < decl.annotations.size
-      res = res + indent + decl.annotations[i] + "\n"
-      i = i + 1
-    end
-
-    res = res + indent
-    res = res + decl.visibility + " " unless decl.visibility.empty?
-    res = res + render_type_header(decl) + "\n"
-
-    return res if decl.kind == "alias" || decl.kind == "type"
-
-    inner = indent + "  "
-    i = 0
-    while i < decl.usings.size
-      res = res + inner + scoped_import(decl.usings[i]) + "\n"
-      i = i + 1
-    end
-
-    res = res + inner + "extend self\n" if decl.extends_self
-
-    i = 0
-    while i < decl.macros.size
-      m_lines = decl.macros[i].lines
-      j = 0
-      while j < m_lines.size
-        res = res + inner + m_lines[j] + "\n"
-        j = j + 1
-      end
-      i = i + 1
-    end
-
-    i = 0
-    while i < decl.assoc_types.size
-      res = res + inner + "type " + decl.assoc_types[i] + "\n"
-      i = i + 1
-    end
-
-    i = 0
-    while i < decl.fields.size
-      f = decl.fields[i]
-      name = in_lib ? drop_prefix(f[0], "@") : f[0]
-      line = inner + name + " : " + f[1]
-      line = line + " = " + f[2] unless f[2].empty?
-      res = res + line + "\n"
-      i = i + 1
-    end
-
-    i = 0
-    while i < decl.class_vars.size
-      cv = decl.class_vars[i]
-      j = 0
-      while j < cv.annotations.size
-        res = res + inner + cv.annotations[j] + "\n"
-        j = j + 1
-      end
-      res = res + inner + render_class_var(cv) + "\n"
-      i = i + 1
-    end
-
-    i = 0
-    while i < decl.members.size
-      m = decl.members[i]
-      res = res + inner + m[0] + " = " + m[1] + "\n"
-      i = i + 1
-    end
-
-    here = path.empty? ? decl.name : path
-    ordered_types = inheritance_order(decl.types)
-    i = 0
-    while i < ordered_types.size
-      res = res + render_type_declaration(ordered_types[i], bodies, inner, here + "::" + ordered_types[i].name, decl.kind == "lib")
-      i = i + 1
-    end
-
-    i = 0
-    while i < decl.includes.size
-      res = res + inner + "include " + decl.includes[i] + "\n"
-      i = i + 1
-    end
-
-    i = 0
-    while i < decl.funs.size
-      res = res + inner + decl.funs[i] + "\n"
-      i = i + 1
-    end
-
-    ordinals = mono_body_ordinals(decl.methods)
-    i = 0
-    while i < decl.methods.size
-      res = res + render_declaration(decl.methods[i], bodies, mono_body_key(here, decl.methods[i], ordinals[i]), false, inner)
-      i = i + 1
-    end
-
-    res = res + indent + "end\n"
-    res
   end
 
   def self.dump_type_declaration(decl : TypeDecl, indent : String) : String
@@ -2544,19 +2405,16 @@ pub class IyiMod
   # Every name in a piece of declaration text, `Foo::Bar` counted whole.
   def self.iyi_names_in(text : String) : Array(String)
     names = [] of String
-    current = ""
-    i = 0
-    while i < text.bytesize
-      c = text.byte_at(i).unsafe_chr
-      if c.alphanumeric? || c == '_' || c == ':'
-        current = current + c.to_s
-      else
-        names << current unless current.empty?
-        current = ""
+    from = 0
+    at = 0
+    text.each_char do |char|
+      unless Lexer.ident_part?(char) || char == ':'
+        names << text[from, at - from] if at > from
+        from = at + char.bytesize
       end
-      i = i + 1
+      at += char.bytesize
     end
-    names << current unless current.empty?
+    names << text[from, at - from] if at > from
     names
   end
 
@@ -2616,7 +2474,7 @@ pub class IyiMod
       names = iyi_names_in(aliased[a])
       n_idx = 0
       while n_idx < names.size
-        segments = path_segments(drop_prefix(names[n_idx], "::"))
+        segments = drop_prefix(names[n_idx], "::").split("::")
         s_idx = 0
         while s_idx < segments.size
           segment = segments[s_idx]
@@ -3025,227 +2883,6 @@ pub class IyiMod
     io.print(dump_to_s(artifact))
   end
 
-  # The artifact as the iyi declarations it was built from: the text `import`
-  # reads instead of the module's source (R-1).
-  def self.declarations_to_s(artifact : Artifact) : String
-    res = ""
-    res = res + "module " + artifact.module_name + "\n" unless artifact.class_root
-
-    unless artifact.imports.empty?
-      res = res + "\n"
-      i = 0
-      while i < artifact.imports.size
-        edge = artifact.imports[i]
-        res = res + (edge.exported ? "pub import " : "import ") + edge.module_name + "\n"
-        i = i + 1
-      end
-    end
-
-    unless artifact.requires.empty?
-      res = res + "\n"
-      i = 0
-      while i < artifact.requires.size
-        res = res + "require \"" + artifact.requires[i] + "\"\n"
-        i = i + 1
-      end
-    end
-
-    unless artifact.usings.empty?
-      res = res + "\n"
-      i = 0
-      while i < artifact.usings.size
-        res = res + scoped_import(artifact.usings[i]) + "\n"
-        i = i + 1
-      end
-    end
-
-    res = res + "\nextend self\n" if artifact.module_extends_self && !artifact.class_root
-
-    exports = artifact.exports
-    bodies = artifact.mono_bodies
-
-    i = 0
-    while i < artifact.macro_bodies.size
-      source = artifact.macro_bodies[i]
-      res = res + "\n" + (artifact.crystal_library ? exported_macro(source) : source) + "\n"
-      i = i + 1
-    end
-
-    unless exports.class_vars.empty?
-      res = res + "\n"
-      i = 0
-      while i < exports.class_vars.size
-        class_var = exports.class_vars[i]
-        j = 0
-        while j < class_var.annotations.size
-          res = res + class_var.annotations[j] + "\n"
-          j = j + 1
-        end
-        res = res + render_class_var(class_var) + "\n"
-        i = i + 1
-      end
-    end
-
-    i = 0
-    while i < exports.functions.size
-      res = res + "\n"
-      res = res + render_declaration(exports.functions[i], bodies, mono_body_key(artifact.module_name, exports.functions[i]), true)
-      i = i + 1
-    end
-
-    i = 0
-    while i < exports.carried_functions.size
-      res = res + "\n"
-      res = res + render_declaration(exports.carried_functions[i], bodies, mono_body_key(artifact.module_name, exports.carried_functions[i]))
-      i = i + 1
-    end
-
-    ordered = inheritance_order(exports.types)
-    i = 0
-    while i < ordered.size
-      res = res + "\n"
-      res = res + render_type_declaration(ordered[i], bodies)
-      i = i + 1
-    end
-
-    i = 0
-    while i < exports.impls.size
-      record = exports.impls[i]
-      container = mono_body_container(record.trait_name, record.type_name)
-      res = res + "\n" + render_impl_header(record) + "\n"
-      j = 0
-      while j < record.assoc_types.size
-        pair = record.assoc_types[j]
-        res = res + "  type " + pair[0] + " = " + pair[1] + "\n"
-        j = j + 1
-      end
-      j = 0
-      while j < record.methods.size
-        res = res + render_declaration(record.methods[j], bodies, mono_body_key(container, record.methods[j]), false, "  ")
-        j = j + 1
-      end
-      res = res + "end\n"
-      i = i + 1
-    end
-
-    i = 0
-    while i < artifact.reopened.size
-      res = res + "\n"
-      res = res + render_type_declaration(artifact.reopened[i], bodies)
-      i = i + 1
-    end
-
-    unless artifact.initialiser.empty?
-      res = res + "\n" + artifact.initialiser + "\n"
-    end
-    res
-  end
-
-  def self.declarations(artifact : Artifact, io : IyiIO) : Nil
-    io.print(declarations_to_s(artifact))
-  end
-
-  # The shard's top-level `def`s, as their own text: the `fun`s first, then the
-  # defs, each keyed by the top-level container.
-  def self.top_level_declarations_to_s(artifact : Artifact) : String
-    res = ""
-    i = 0
-    while i < artifact.top_level_funs.size
-      res = res + artifact.top_level_funs[i] + "\n"
-      i = i + 1
-    end
-
-    bodies = artifact.mono_bodies
-    i = 0
-    while i < artifact.top_level.size
-      res = res + "\n" if i > 0
-      res = res + render_declaration(artifact.top_level[i], bodies, mono_body_key(TOP_LEVEL_CONTAINER, artifact.top_level[i]))
-      i = i + 1
-    end
-    res
-  end
-
-  def self.top_level_declarations(artifact : Artifact, io : IyiIO) : Nil
-    io.print(top_level_declarations_to_s(artifact))
-  end
-
-  # With summary, the overview's first paragraph alone: `mod context`'s pack (see the hosted `surface`).
-  def self.surface_to_s(artifact : Artifact, docs : Bool = true, summary : Bool = false) : String
-    res = "module " + artifact.module_name + "\n"
-    if docs
-      lines = artifact.doc.lines
-      i = 0
-      while i < lines.size
-        break if summary && lines[i].empty?
-        res = res + (lines[i].empty? ? "#" : "# " + lines[i]) + "\n"
-        i = i + 1
-      end
-    end
-
-    i = 0
-    while i < artifact.exports.functions.size
-      sig = artifact.exports.functions[i]
-      res = res + "\n"
-      if docs && !sig.doc.empty?
-        lines = sig.doc.lines
-        j = 0
-        while j < lines.size
-          res = res + "# " + lines[j] + "\n"
-          j = j + 1
-        end
-      end
-      res = res + "pub " + render_signature(sig) + "\n"
-      i = i + 1
-    end
-
-    i = 0
-    while i < artifact.exports.types.size
-      decl = artifact.exports.types[i]
-      if decl.visibility == "pub"
-        res = res + "\n"
-        if docs && !decl.doc.empty?
-          lines = decl.doc.lines
-          j = 0
-          while j < lines.size
-            res = res + "# " + lines[j] + "\n"
-            j = j + 1
-          end
-        end
-        res = res + "pub " + render_type_header(decl) + "\n"
-        j = 0
-        while j < decl.methods.size
-          m = decl.methods[j]
-          unless m.visibility == "private"
-            if docs && !m.doc.empty?
-              lines = m.doc.lines
-              k = 0
-              while k < lines.size
-                res = res + "  # " + lines[k] + "\n"
-                k = k + 1
-              end
-            end
-            res = res + "  " + render_signature(m) + "\n"
-          end
-          j = j + 1
-        end
-        res = res + "end\n"
-      end
-      i = i + 1
-    end
-
-    i = 0
-    while i < artifact.exports.impls.size
-      rec = artifact.exports.impls[i]
-      res = res + "impl " + rec.trait_name + " for " + rec.type_name + "\n"
-      i = i + 1
-    end
-    res
-  end
-
-  def self.surface(artifact : Artifact, io : IyiIO, docs : Bool = true, summary : Bool = false) : Nil
-    io.print(surface_to_s(artifact, docs, summary))
-  end
-
   # JSON API from iyimod_json.cr
   def self.api_signature(signature : Signature, json : Builder) : Nil
     json.object do
@@ -3451,6 +3088,7 @@ pub class IyiMod
 
   def self.to_json(artifact : Artifact) : String
     b = Builder.new
+    b.indent = 2
     api_json(artifact, b)
     b.to_s
   end
@@ -3459,69 +3097,58 @@ pub class IyiMod
   # AST extraction bridge
   # ===========================================================================
 
-  def self.signature(a_def : Def, check_block : Bool = true) : Signature
-    params = [] of String
-    i = 0
-    while i < a_def.args.size
-      arg = a_def.args[i]
-      if a_def.splat_index == i
-        params << "*" + arg.to_s
-      else
-        params << arg.to_s
-      end
-      i = i + 1
+  # One def's header as an artifact carries it: each parameter whole, with everything that decorates the method.
+  def self.signature(a_def : Def) : Signature
+    parameters = a_def.args.map_with_index { |arg, index| parameter_text(arg, a_def.splat_index == index ? "*" : "") }
+    if double_splat = a_def.double_splat
+      parameters << parameter_text(double_splat, "**")
     end
-
-    if ds = a_def.double_splat
-      params << "**" + ds.to_s
-    end
-
-    rec_str = ""
-    if rec = a_def.receiver
-      rec_str = rec.to_s
-    end
-
-    blk_str = ""
-    if ba = a_def.block_arg
-      blk_str = "&" + ba.to_s
-    end
-
-    ret_str = ""
-    if rt = a_def.return_type
-      ret_str = rt.to_s
-    end
-
+    block_arg = a_def.block_arg
+    # The compiler makes every `initialize` protected once it has made its `new`, and so does the consumer's.
+    visibility = a_def.visibility == Visibility::Private ? "private" : ""
+    visibility = "protected" if a_def.visibility == Visibility::Protected && a_def.name != "initialize"
     Signature.new(
       a_def.name,
-      rec_str,
-      params,
-      blk_str,
-      ret_str,
+      a_def.receiver ? a_def.receiver.to_s : "",
+      parameters,
+      block_arg ? parameter_text(block_arg, "&") : "",
+      a_def.return_type ? a_def.return_type.to_s : "",
       a_def.free_vars || [] of String,
       a_def.abstract,
-      "",
-      "",
+      visibility,
+      a_def.doc || "",
+      carried_annotations(a_def),
+      bound_pairs(a_def.free_var_bounds),
+      bound_pairs(a_def.where_bounds),
     )
   end
-end
 
-class DeclarationMarker < Visitor
-  property bodies_travelled : Set(String)
+  # The annotations the compiler acts on where the def is written: a consumer does not read them.
+  CONSUMED = ["NoInline", "AlwaysInline", "Naked", "ReturnsTwice", "Raises", "TargetFeature"]
 
-  def initialize
-    @bodies_travelled = Set(String).new
+  private def self.carried_annotations(a_def : Def) : Array(String)
+    written = (a_def.annotations || [] of Annotation).reject { |one| one.path.names.size == 1 && CONSUMED.includes?(one.path.names[0]) }
+    written.map { |one| one.to_s }
   end
 
-  def visit(node : Def) : Bool
-    unless node.body.is_a?(Nop)
-      @bodies_travelled.add(node.name)
-      return false
+  private def self.parameter_text(arg : Arg, mark : String) : String
+    mark + arg.to_s
+  end
+
+  # Bounds as `{name, trait}` pairs, in the order written.
+  def self.bound_pairs(bounds : Hash(String, ASTNode)?) : Array({String, String})
+    pairs = [] of {String, String}
+    bounds.each { |name, bound| pairs << {name, bound.to_s} } if bounds
+    pairs
+  end
+
+  # A declaration's text under its comment, as comment lines (hosted IyiMod.macro_source).
+  def self.with_doc(source : String, doc : String?) : String
+    return source if doc.nil? || doc.empty?
+    String.build do |io|
+      doc.each_line { |line| io << (line.empty? ? "#" : "# ") << line << '\n' }
+      io << source
     end
-    false
-  end
-
-  def visit(node : ASTNode) : Bool
-    true
   end
 end
 

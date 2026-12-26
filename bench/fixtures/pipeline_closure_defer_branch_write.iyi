@@ -1,0 +1,112 @@
+# A `defer` cleanup writes a variable of its scope in a branch, a loop or a block, and reads it after: hosted gives the variable
+# after such a construct a new entry, which no longer is the cleanup's own, so the read has the type of every value assigned.
+# The port kept it as the cleanup's entry and typed the read from the last writes: `Array(String)` for the first one below.
+def branch(v : Int32 | String)
+  defer begin
+    if v.is_a?(Int32)
+      v = "x"
+    end
+    puts [v].class
+  end
+  puts "branch"
+end
+
+def run
+  v = 1
+  v = "s"
+  defer begin
+    v = 2.5
+    puts [v].class
+    [1].each { v = 'c' }
+    puts [v].class
+    v = 2.5
+    if v
+      puts [v].class
+    end
+    puts [v].class
+    v = 2.5
+    i = 0
+    while i < 1
+      v = nil
+      i += 1
+    end
+    puts [v].class
+    v = 2.5
+    v = 'k' if v == 2.5
+    puts [v].class
+  end
+  defer puts typeof(v)
+  raise "boom"
+end
+
+# The first read after a block's write is the condition; the branch reads what the condition narrowed.
+def narrowed
+  v = nil
+  v = "abc"
+  defer begin
+    [1, 2].each { v = 5 }
+    if v
+      puts [v].class
+    end
+    puts typeof(v)
+    v = 2.5 unless v.nil?
+    case v
+    when Nil   then puts "nil"
+    when Int32 then puts [v].class
+    else            puts [v].class
+    end
+  end
+  run
+end
+
+# The value written after the first read widens it, so the cleanup is typed again: the read is again one of any value.
+def again
+  v = 1
+  defer begin
+    puts [v].class
+    v = 2.5
+    puts [v].class
+  end
+  v = "s"
+  narrowed
+end
+
+# What a `typeof` names is not closed over, so `v` is no closured variable and is read as a String.
+def named
+  v = 1
+  shown = -> { puts typeof(v) }
+  v = "s"
+  puts [v].class
+  shown.call
+end
+
+# Each instance of a def has a union of its own: `v` is never nil in the one an Int32 is given to.
+def given(first : T) : Nil forall T
+  v = first
+  defer puts [v].class
+  v = [1]
+  again if first.is_a?(Int32)
+end
+
+def word(x : Int32)
+  "a word"
+end
+
+def word(x)
+  raise "no word"
+end
+
+# What only one instance assigns is no value of the other's: the one a nil is given to assigns nothing, as its `word` answers
+# nothing, and `v` is a Nil there and never a String.
+def worded(first) : Nil
+  v = first
+  defer puts [v].class
+  v = word(first)
+end
+
+branch(1)
+worded(1)
+worded(nil) if [1].size > 1
+named
+given(nil)
+given(1)

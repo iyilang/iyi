@@ -1,0 +1,34 @@
+# An alias written as a proc literal's parameter or return type is the type it stands for (hosted resolves the written type),
+# so the literal is a Proc(Int32, Int32) a def takes, its class prints so, and its body returns into the return type.
+alias Count = Int32
+alias Wide = Int32 | Int64
+
+class Item
+  def v : Int32
+    3
+  end
+end
+
+alias Thing = Item
+
+def apply(f : Proc(Int32, Int32), x : Int32) : Int32
+  f.call(x)
+end
+
+def apply_thing(f : Proc(Item, Int32), x : Item) : Int32
+  f.call(x)
+end
+
+def apply_wide(f : Proc(Int32 | Int64, Int32), x : Int32 | Int64) : Int32
+  f.call(x)
+end
+
+add = ->(a : Count) : Count { a + 1 }
+puts apply(add, 1)
+puts add.class
+thing = ->(t : Thing) { t.v }
+puts apply_thing(thing, Item.new)
+puts thing.class
+wide = ->(w : Wide) : Int32 { 5 }
+puts apply_wide(wide, 1)
+puts wide.class

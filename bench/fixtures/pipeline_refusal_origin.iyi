@@ -1,10 +1,13 @@
-class Box
-  def initialize
-  end
+# An LLVM intrinsic bound with variadic arguments, which no intrinsic takes: the port's lowering refuses the call by name in the
+# def that holds it (hosted fails on it). The refusal table attributes it to the def being emitted (pipeline_inner), not to the
+# def that called it.
+lib LibPipelineIntrinsic
+  fun trap = "llvm.trap"(x : Int32, ...)
 end
 
 def pipeline_inner
-  instance_sizeof(typeof(Box.new))
+  LibPipelineIntrinsic.trap(1, 2)
+  1
 end
 
 def pipeline_outer

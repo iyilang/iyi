@@ -363,23 +363,23 @@ class String
     matched == wanted.bytesize
   end
 
-  # Without `Char#whitespace?`'s characters at either end, decoded: it read
-  # bytes, and `"b\u00A0".strip` kept the space the other library takes.
+  # `Char#whitespace?`'s characters off both ends, decoded: not by bytes alone.
   def strip : String
     first = space_end
     byte_slice(first, space_start(first) - first)
   end
 
   # Where the whitespace in front ends, and where the run behind starts no
-  # nearer the front than *floor*; `std/text`'s `lstrip`, `rstrip` and
-  # `blank?` ask them too. A whitespace character is three bytes at most.
+  # nearer the front than *floor* (`std/text` asks too); a space is 1-3 bytes.
   private def space_end : Int32
+    return 0 if @bytesize > 0 && (lead = to_unsafe[0]) > 32_u8 && lead < 127_u8
     each_point { |point, at| return at unless point.unsafe_chr.whitespace? }
     @bytesize
   end
 
   private def space_start(floor : Int32) : Int32
     last = @bytesize
+    return last if last > floor && (tail = to_unsafe[last - 1]) > 32_u8 && tail < 127_u8
     while last > floor
       start = last - 1
       while start > floor && last - start < 3 && (to_unsafe[start] & 0xC0) == 0x80
@@ -519,13 +519,11 @@ class String
     !byte_index(other).nil?
   end
 
-  # Where *search* first starts at or after byte *offset* - counted from
-  # the end when negative - in bytes, as Crystal's `byte_index` answers.
-  # Naive while that is cheap, and Rabin-Karp - one rolling hash per
-  # position, bytes compared only where it matches - once more than four
-  # bytes a position have been compared: a needle that keeps almost
-  # matching, `"a" * 1000 + "b"` in a run of `a`, made the naive loop
-  # n * m, 222 ms for a megabyte.
+  # Where *search* starts at or after byte *offset*, counted from the end
+  # when negative. Start naively, then use Rabin-Karp after comparing more
+  # than four bytes per position, comparing bytes only when hashes match.
+  # A near-matching needle made the naive
+  # loop n * m, 222 ms for a megabyte.
   def byte_index(search : String, offset : Int32 = 0) : Int32?
     offset = offset + bytesize if offset < 0
     return nil if offset < 0 || offset > bytesize
@@ -574,26 +572,28 @@ class String
     end
   end
 
-  # Thirty-two bytes a step while they last, then one at a time, and the
-  # same string is itself: a byte a step was eleven times Python's `==`,
-  # 230 ms for 1,000 compares of equal megabytes. No load needs alignment.
   def ==(other : String) : Bool
     return false unless bytesize == other.bytesize
-    a = to_unsafe
-    b = other.to_unsafe
+    a = to_unsafe; b = other.to_unsafe
     return true if a.address == b.address
     index = 0
     while index + 32 <= bytesize
-      x = (a + index).as(Pointer(UInt64))
-      y = (b + index).as(Pointer(UInt64))
+      x = (a + index).as(Pointer(UInt64)); y = (b + index).as(Pointer(UInt64))
       return false unless (x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3]) == 0_u64
       index = index + 32
     end
-    while index < bytesize
-      return false unless a[index] == b[index]
-      index = index + 1
+    if bytesize >= 8 # by words, the last overlapping: a byte a step was eleven times Python's `==`
+      while index + 8 <= bytesize
+        return false unless (a + index).as(Pointer(UInt64)).value == (b + index).as(Pointer(UInt64)).value
+        index = index + 8
+      end
+      return true if index == bytesize
+      return (a + (bytesize - 8)).as(Pointer(UInt64)).value == (b + (bytesize - 8)).as(Pointer(UInt64)).value
     end
-    true
+    return false if bytesize >= 4 && a.as(Pointer(Int32)).value != b.as(Pointer(Int32)).value
+    index = bytesize >= 4 ? 4 : 0
+    return (a + index).as(Pointer(UInt16)).value == (b + index).as(Pointer(UInt16)).value && (index + 2 == bytesize || a[index + 2] == b[index + 2]) if index + 2 <= bytesize
+    index == bytesize || a[index] == b[index]
   end
 
   # Byte order, which for ASCII is dictionary order with the capitals first;

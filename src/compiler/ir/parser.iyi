@@ -476,7 +476,7 @@ class IrParser
   end
 
   def run : Module | IrParseError
-    @lines.each { |l| @toks << tokenize(l) }
+    tokenize_outside_bodies
     read_loop_ids
     header = read_header
     return header if header.is_a?(IrParseError)
@@ -489,6 +489,35 @@ class IrParser
     err = define_bodies(mod)
     return err if err
     mod
+  end
+
+  # The tokens of every line outside a function. They weigh fifty times their text, and nearly all of a module is bodies: a
+  # body's lines are empty rows here, read when the body is (define_body) and given up with it.
+  def tokenize_outside_bodies : Nil
+    skipped = [] of Tok
+    inside = false
+    @lines.each do |line|
+      if inside
+        inside = !closes_body?(line)
+        @toks << skipped
+      else
+        toks = tokenize(line)
+        @toks << toks
+        inside = !toks.empty? && tok_is_ident?(toks[0], "define")
+      end
+    end
+    nil
+  end
+
+  # Whether the line is the `}` a body ends with.
+  def closes_body?(line : String) : Bool
+    i = 0
+    while i < line.bytesize && (line.byte_at(i) == 32_u8 || line.byte_at(i) == 9_u8)
+      i = i + 1
+    end
+    return false unless i < line.bytesize && line.byte_at(i) == 125_u8
+    toks = tokenize(line)
+    toks.size == 1 && tok_is_punct?(toks[0], "}")
   end
 
   def line_number(index : Int32) : Int32
@@ -895,39 +924,36 @@ class IrParser
         @locals[p.name] = p
       end
     end
+    rows = [] of Array(Tok)
     stop = header + 1
-    while stop < @toks.size && !(@toks[stop].size == 1 && tok_is_punct?(@toks[stop][0], "}"))
+    while stop < @lines.size && !closes_body?(@lines[stop])
+      rows << tokenize(@lines[stop])
       stop = stop + 1
     end
-    return IrParseError.new(line_number(header), "the body of #{fn.name} is never closed with `}`") if stop >= @toks.size
+    return IrParseError.new(line_number(header), "the body of #{fn.name} is never closed with `}`") if stop >= @lines.size
 
     # Blocks first: a branch may name a block that comes later.
-    i = header + 1
-    while i < stop
-      toks = @toks[i]
+    rows.each do |toks|
       if toks.size >= 2 && (toks[0].kind == TokKind::Ident || toks[0].kind == TokKind::Str) && tok_is_punct?(toks[1], ":")
         block = fn.append_basic_block_as_written(toks[0].text)
         @blocks[toks[0].text] = block
         block.no_vectorize = toks.size > 3 && tok_is_ident?(toks[2 + 1], "no_vectorize")
       end
-      i = i + 1
     end
 
     # Instructions: create each with its shape; operand values are resolved once every value exists.
     pending = [] of Pending
     current = nil
-    i = header + 1
-    while i < stop
-      toks = @toks[i]
-      i = i + 1
+    rows.each_with_index do |toks, k|
+      number = line_number(header + 1 + k)
       next if toks.empty?
       if toks.size >= 2 && (toks[0].kind == TokKind::Ident || toks[0].kind == TokKind::Str) && tok_is_punct?(toks[1], ":")
         current = @blocks[toks[0].text]
         next
       end
       block = current
-      return IrParseError.new(line_number(i - 1), "an instruction is outside any block") unless block
-      c = Cursor.new(toks, line_number(i - 1))
+      return IrParseError.new(number, "an instruction is outside any block") unless block
+      c = Cursor.new(toks, number)
       result_name = ""
       result_numeric = false
       has_result = false

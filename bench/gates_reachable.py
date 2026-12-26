@@ -58,6 +58,12 @@ TOOLS = {
     # "What a migration would need, measured"; the application is not in
     # this repository, so there is no tree here to point it at.
     "migrate_count.py",
+    # `python3 bench/native_rule_audit.py run WORK IYI LLC` breaks each rule
+    # of the optimizer and the native back end and asks whether the random
+    # checks alone see it: 350 builds of a compiler tool, some hours, and an
+    # llc. It is run when rules are added, and says which shape the
+    # generators lack.
+    "native_rule_audit.py",
     # `bash bench/ct_timing.sh` times std's secret paths dudect-style and
     # fails loudly past |t| = 10. Run by hand on a quiet machine: on a
     # shared CI runner other jobs' load reaches |t| = 10 with nothing

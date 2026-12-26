@@ -1,0 +1,28 @@
+def hammer : Int32
+  1
+end
+
+class Shed
+  import parts/tools::{hammer, Tool}
+
+  class Box
+    def use : Int32
+      Tool.new
+      hammer
+    end
+  end
+
+  def self.use : Int32
+    hammer
+  end
+end
+
+class Barn < Shed
+  def tool : Bool
+    Tool.new.is_a?(Tool)
+  end
+end
+
+puts Shed::Tool.new.is_a?(Reference)
+puts Barn.new.tool
+puts Shed.use, Shed::Box.new.use, hammer

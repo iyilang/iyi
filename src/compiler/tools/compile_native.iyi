@@ -3,6 +3,7 @@
 # for x86_64-pc-windows-msvc. The target is chosen by --target on any host: the linkers read nothing of the host.
 #
 #   iyi-compile-native <program.iyi> -o <exe> [--prelude] [--backend native] [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc] [-O0|-O3|--release]
+#   iyi-compile-native <program.iyi> -o <exe> --hosted-errors [--error-trace] [--no-color]   writes a refusal as the hosted compiler writes the error: its place, the line and the sentence
 #   iyi-compile-native <program.ir>  -o <exe> [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc]
 #   iyi-compile-native <program.ir>  -o <exe>   with <program.ir>.imports beside it: one library per line, loaded too
 #   iyi-compile-native <program.iyi> -o <exe> --probe-phase   prints the phase each stage reached, and writes no executable on a refusal
@@ -24,7 +25,6 @@
 # IYI_GC_GROWTH=<percent> in the environment sets the collector's growth for this run of the compiler
 # (compiler/collector_growth); what the tool writes does not depend on it.
 
-@[Unsafe("declares the C library exit to set the process status; the tool handles no raw memory")]
 module compiler/tools/compile_native
 
 import compiler/ir/parser::{parse, IrParseError}
@@ -37,16 +37,16 @@ import compiler/native/wasm/codegen::{compile_wasm}
 import compiler/native/emit::{to_bytes}
 import compiler/native/link/link::{LinkedImage}
 import compiler/compiler::{Compiler, CompilerConfig}
-import compiler/collector_growth::{set_collector_growth}
+import compiler/collector_growth::{clear_dead_stack, set_collector_growth}
+import compiler/foundation/error_text::{ErrorText}
+import compiler/foundation/errors::{ErrorTelling}
+import compiler/foundation/working_dir::{settle_working_dir}
 import compiler/loader::{Loader}
+import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/backend/backend::{Backend}
 import compiler/macros/runner::{MacroRunBuild}
 import std/process::{Process}
 import std/file
-
-lib LibC
-  fun exit(status : Int32) : NoReturn
-end
 
 module CompileNative
   TARGET       = "aarch64-apple-darwin"
@@ -59,7 +59,7 @@ module CompileNative
 
   def self.fail(message : String) : Nil
     STDERR.puts "iyi-compile-native: #{message}"
-    LibC.exit(1)
+    exit(1)
   end
 
   # Parses an IR text and verifies it. Every rule it breaks is printed, naming its function.
@@ -112,6 +112,7 @@ module CompileNative
     probe = false
     prelude = false
     emit_ir = false
+    no_debug = false
     print_backend = false
     asked_llvm = false
     pipeline_named = false
@@ -119,6 +120,9 @@ module CompileNative
     stub_refused = false
     stub_also = [] of String
     single_module = false
+    hosted_errors = false
+    error_trace = false
+    no_color = false
     tier_flag = ""
     opt_tier = OptTier::None
     i = 3
@@ -160,6 +164,19 @@ module CompileNative
       elsif args[i] == "--print-backend"
         print_backend = true
         i = i + 1
+      elsif args[i] == "--hosted-errors"
+        # A refusal is written as the hosted compiler writes the error, not after this tool's name and the phase.
+        hosted_errors = true
+        i = i + 1
+      elsif args[i] == "--error-trace"
+        error_trace = true
+        i = i + 1
+      elsif args[i] == "--no-color"
+        no_color = true
+        i = i + 1
+      elsif args[i] == "--no-debug"
+        no_debug = true
+        i = i + 1
       elsif args[i] == "--emit" && i + 1 < args.size && args[i + 1] == "ir"
         emit_ir = true
         i = i + 2
@@ -179,6 +196,7 @@ module CompileNative
         fail("unknown argument #{args[i]}")
       end
     end
+    fail("--error-trace and --no-color go with --hosted-errors") if (error_trace || no_color) && !hosted_errors
     fail("--stub-refused builds a source program, and #{input} is already IR") if stub_refused && !input.ends_with?(".iyi")
     fail("--stub-also requires --stub-refused") if !stub_also.empty? && !stub_refused
     # The tiers are the source pipeline's. An IR input runs no optimizer pass, so a flag that names a tier there
@@ -186,7 +204,7 @@ module CompileNative
     fail("#{tier_flag} optimizes a source program, and #{input} is already IR") if !tier_flag.empty? && !input.ends_with?(".iyi")
     if asked_llvm
       STDERR.puts(Backend.no_backend_message(target))
-      LibC.exit(1)
+      exit(1)
     end
     if print_backend
       print "#{Backend.backend_for(target)}\n"
@@ -211,6 +229,11 @@ module CompileNative
       config.stub_also = stub_also
       config.opt_tier = opt_tier
       config.release = opt_tier == OptTier::Release && single_module
+      config.debug_lines = !no_debug
+      config.tell_errors = hosted_errors
+      ErrorTelling.on = hosted_errors
+      config.error_trace = error_trace
+      config.color = !no_color && ErrorText.colored?
       # A macro's `run` builds the program it names by asking this tool again.
       if executable = Process.executable
         config.macro_run = MacroRunBuild.tool(executable)
@@ -222,7 +245,18 @@ module CompileNative
       compiler.compile(input)
       refusal = compiler.refusal
       unless refusal.nil?
+        if text = compiler.error_text
+          if warned = PortWarnings.report
+            STDERR.puts warned
+          end
+          STDERR.print text
+          STDERR.puts
+          exit(1)
+        end
         fail(refusal.as(String))
+      end
+      if report = PortWarnings.report
+        STDERR.puts report
       end
       print "BUILT #{output}\n" unless probe || emit_ir
       return nil
@@ -267,4 +301,8 @@ module CompileNative
   end
 end
 
+# What ran before leaves addresses under this frame, and the frames of a compile stand as long as it does: one of them in a
+# slot nothing writes names whatever the heap has there by then, once the whole typed program.
+clear_dead_stack
+settle_working_dir
 CompileNative.run

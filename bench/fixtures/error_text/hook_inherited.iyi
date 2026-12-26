@@ -1,0 +1,8 @@
+class Tool
+  macro inherited
+    hammer
+  end
+end
+
+class Saw < Tool
+end

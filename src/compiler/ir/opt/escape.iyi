@@ -7,50 +7,76 @@ import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/module::{Module}
 import compiler/ir/builder::{Builder}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{DefUse}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/fold::{int_value}
-import compiler/ir/opt/effects::{function_returns_twice?, asm_named_functions}
+import compiler/ir/opt/effects::{function_returns_twice?, asm_named_functions, names_held?}
 
 # Publication is not a GC barrier. Look for uses rather than definitions:
 # non-partitioned runtimes also define these helpers without calling them.
 # A single module-wide traversal handles direct calls, constant expressions,
 # globals, personalities and inline assembly without recursion.
 pub def partitioned_heap?(mod : Module) : Bool
-  seen = Hash(Value, Bool).new
-  work = [] of Value
+  search = PublicationSearch.new
   mod.globals.each do |global|
     if init = global.initializer
-      work << init
+      return true if search.reached?(init)
     end
   end
   mod.functions.each do |fn|
     if personality = fn.personality
-      work << personality
+      return true if search.reached?(personality)
     end
     fn.blocks.each do |block|
-      block.insts.each { |inst| work << inst }
-    end
-  end
-  while !work.empty?
-    value = work.pop
-    next if seen.has_key?(value)
-    seen[value] = true
-    if value.is_a?(Function) || value.is_a?(Global)
-      return true if value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here
-    elsif value.is_a?(Inst)
-      inst = value.as(Inst)
-      if inst.aux.is_a?(AsmAux)
-        template = inst.aux.as(AsmAux).template
-        return true if template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")
+      block.insts.each do |inst|
+        return true if search.assembly?(inst)
+        inst.each_arg { |arg| return true if search.reached?(arg) }
       end
-      inst.args.each { |arg| work << arg }
     end
   end
   false
 end
 
-class TypeSize
+# Whether a value names a publication helper itself, through the constants it is made of or in inline assembly. An
+# instruction of a block is not followed as an operand: the caller visits it in its block.
+class PublicationSearch
+  def initialize
+    @seen = Hash(Value, Bool).new
+    @work = [] of Value
+  end
+
+  def reached?(value : Value) : Bool
+    return true if helper?(value)
+    return true if value.is_a?(Inst) && assembly?(value.as(Inst))
+    return false if !names_held?(value) || @seen.has_key?(value)
+    @seen[value] = true
+    @work << value
+    while !@work.empty?
+      @work.pop.as(Inst).each_arg do |arg|
+        return true if helper?(arg)
+        if names_held?(arg) && !@seen.has_key?(arg)
+          @seen[arg] = true
+          @work << arg
+        end
+      end
+    end
+    false
+  end
+
+  def helper?(value : Value) : Bool
+    return false unless value.is_a?(Function) || value.is_a?(Global)
+    value.name == "__iyi_new_shared" || value.name == "__iyi_publish" # mutation S9-partition: return false here
+  end
+
+  def assembly?(inst : Inst) : Bool
+    return false unless inst.aux.is_a?(AsmAux)
+    template = inst.aux.as(AsmAux).template
+    template.includes?("__iyi_new_shared") || template.includes?("__iyi_publish")
+  end
+end
+
+pub class TypeSize
   getter store : Int64
   getter alloc : Int64
   getter align : Int64
@@ -63,7 +89,7 @@ end
 # DataLayout's rules, with overflow, opaque and recursive types refused before
 # asking for their size. Cache each type, including its field offsets, so a
 # wide struct or a repeated GEP is not repeatedly walked.
-class SizeTable
+pub class SizeTable
   def initialize(@mod : Module)
     @sizes = Hash(IrType, TypeSize).new
     @bad = Hash(IrType, Bool).new
@@ -212,7 +238,7 @@ class SlotShapes
 end
 
 # GEP indices are signed, including i1 true, which fold represents as 1.
-def gep_index(value : Value) : Int64?
+pub def gep_index(value : Value) : Int64?
   index = int_value(value)
   return nil unless index
   return -1_i64 if value.type.bits == 1 && index == 1_i64
@@ -234,7 +260,7 @@ def sizeof_type(value : Value) : IrType?
   gep.aux.as(GepAux).source_type
 end
 
-def size_value(sizes : SizeTable, value : Value) : Int64?
+pub def size_value(sizes : SizeTable, value : Value) : Int64?
   if n = int_value(value)
     return n
   end
@@ -304,7 +330,9 @@ class LongLivedFrames
                 callers[callee] = list
               end
               list << fn
-            else
+            elsif operand.is_a?(Function)
+              @addresses[operand.as(Function)] = true
+            elsif names_held?(operand)
               work << operand
             end
             k = k + 1
@@ -319,11 +347,7 @@ class LongLivedFrames
       if value.is_a?(Function)
         @addresses[value.as(Function)] = true
       elsif value.is_a?(Inst)
-        inst = value.as(Inst)
-        op = inst.op
-        if op == Op::ConstExpr || op == Op::ConstAggregate || op == Op::ConstBytes || op == Op::FunctionAddr || op == Op::GlobalAddr
-          inst.args.each { |arg| work << arg }
-        end
+        value.as(Inst).each_arg { |arg| work << arg } if names_held?(value)
       end
     end
     pending = [] of Function
@@ -354,12 +378,13 @@ class LongLivedFrames
   end
 end
 
-# One synthetic hub represents the edges from indirect calls and declarations
-# to address-taken and externally visible definitions, without their Cartesian product.
+# A synthetic hub represents possible callback edges without their Cartesian
+# product. The direct-only graph distinguishes definite recursion from cycles
+# that exist only through the conservative callback relation.
 class CallCycles
   getter edge_count : Int64
 
-  def initialize(mod : Module, addresses : Hash(Function, Bool), count_edges : Bool = false)
+  def initialize(mod : Module, addresses : Hash(Function, Bool), count_edges : Bool = false, callbacks : Bool = true)
     @edge_count = 0_i64
     @recursive = Hash(Function, Bool).new
     ids = Hash(Function, Int32).new
@@ -383,7 +408,7 @@ class CallCycles
     end
     k = 0
     mod.functions.each do |fn|
-      edges[k] << hub if fn.declaration? # mutation S9-declaration: a declaration may call back
+      edges[k] << hub if callbacks && fn.declaration? # mutation S9-declaration: a declaration may call back
       indirect = false
       fn.blocks.each do |block|
         block.insts.each do |inst|
@@ -399,8 +424,8 @@ class CallCycles
         end
       end
       # mutation S9-indirect: indirect calls may reach address-taken functions
-      edges[k] << hub if indirect
-      edges[hub] << k if addresses.has_key?(fn) || (!fn.declaration? && fn.linkage != Linkage::Internal && fn.linkage != Linkage::Private) # mutation S9-hub: externally visible symbols can be called back
+      edges[k] << hub if callbacks && indirect
+      edges[hub] << k if callbacks && (addresses.has_key?(fn) || (!fn.declaration? && fn.linkage != Linkage::Internal && fn.linkage != Linkage::Private)) # mutation S9-hub: externally visible symbols can be called back
       k = k + 1
     end
     if count_edges
@@ -950,17 +975,19 @@ end
 # budget by promoting the candidates left behind by the previous invocation.
 def reserved_frame(fn : Function, sizes : SizeTable) : Int64?
   total = 0_i64
-  fn.blocks[0].insts.each do |inst|
-    next unless inst.op == Op::Alloca
-    return nil unless inst.aux.is_a?(GepAux)
-    info = sizes.get(inst.aux.as(GepAux).source_type)
-    return nil unless info && info.alloc <= 2048_i64
-    align = inst.aux_int > 16_i64 ? inst.aux_int : 16_i64
-    align = info.align if info.align > align
-    return nil if align > 2048_i64
-    bytes = ((info.alloc + align - 1_i64) // align) * align
-    return nil if bytes > 2048_i64 - total
-    total = total + bytes
+  fn.blocks.each do |block| # mutation S9-callback-nonentry: count every block
+    block.insts.each do |inst|
+      next unless inst.op == Op::Alloca
+      return nil unless inst.aux.is_a?(GepAux)
+      info = sizes.get(inst.aux.as(GepAux).source_type)
+      return nil unless info && info.alloc <= 2048_i64
+      align = inst.aux_int > 16_i64 ? inst.aux_int : 16_i64
+      align = info.align if info.align > align
+      return nil if align > 2048_i64
+      bytes = ((info.alloc + align - 1_i64) // align) * align
+      return nil if bytes > 2048_i64 - total
+      total = total + bytes
+    end
   end
   total
 end
@@ -1059,11 +1086,12 @@ end
 pub class EscapeInfo
   def initialize(@mod : Module, @partitioned : Bool)
     @frames = LongLivedFrames.new(@mod)
-    @cycles = CallCycles.new(@mod, @frames.addresses)
+    @cycles = CallCycles.new(@mod, @frames.addresses, false, false)
+    @callback_cycles = CallCycles.new(@mod, @frames.addresses)
   end
 
   def run(fn : Function) : Bool
-    run_escape_with_facts(@mod, fn, @partitioned, @frames, @cycles)
+    run_escape_with_facts(@mod, fn, @partitioned, @frames, @cycles, @callback_cycles)
   end
 end
 
@@ -1081,7 +1109,7 @@ pub def run_escape_checked(mod : Module, fn : Function, partitioned : Bool) : Bo
   EscapeInfo.new(mod, partitioned).run(fn)
 end
 
-def run_escape_with_facts(mod : Module, fn : Function, partitioned : Bool, frames : LongLivedFrames, cycles : CallCycles) : Bool
+def run_escape_with_facts(mod : Module, fn : Function, partitioned : Bool, frames : LongLivedFrames, cycles : CallCycles, callback_cycles : CallCycles) : Bool
   return false if partitioned
   return false if fn.declaration? || frames.protects?(fn) # mutation S9-top-call: remove top-level exclusion
   # mutation S9-recursion: remove this guard
@@ -1219,6 +1247,9 @@ def run_escape_with_facts(mod : Module, fn : Function, partitioned : Bool, frame
     layout = sizes.get(type)
     next unless layout
     bytes = ((layout.alloc + 15_i64) // 16_i64) * 16_i64
+    # Each activation owns its slot. Limit added stack pressure in callback
+    # cycles, counting existing allocas across repeated optimization rounds.
+    next if callback_cycles.recursive?(fn) && frame + bytes > 128_i64 # mutation S9-callback-budget: cap callback cycles
     if frame + bytes > 2048_i64
       mark_capped(insertions, replacements, candidate.call) # mutation S9-cap-mark: preserve a cap rejection
       next
@@ -1251,7 +1282,7 @@ def run_escape_with_facts(mod : Module, fn : Function, partitioned : Bool, frame
       shift = builder.const_int(mod.types.int64, 32_i64)
       word = new_inst(Op::Shl, mod.types.int64, [candidate.call.args[2], shift] of Value)
       add_before(insertions, site, word)
-      header_store = new_inst(Op::Store, mod.types.void, [word, header] of Value, 0_i64, MemAux.new(8))
+      header_store = new_inst(Op::Store, mod.types.void, [word, header] of Value, 0_i64, MemAux.plain(8))
       add_before(insertions, site, header_store) # mutation S9-header: remove this line
     end
     replacements[site] = pointer
@@ -1278,7 +1309,7 @@ def run_escape_with_facts(mod : Module, fn : Function, partitioned : Bool, frame
         k = k + 1
       end
     end
-    block.insts[0, block.insts.size] = output
+    refill(block.insts, output)
     bi = bi + 1
   end
   true

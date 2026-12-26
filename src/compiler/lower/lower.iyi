@@ -16,6 +16,7 @@ module compiler/lower/lower
 # folds it; `!` as an `xor`; `while` with `break` and `next`. Dead code after a `break` or
 # `next` in the same sequence is refused by name.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Alias, And, Assign, BoolLiteral, Break, Cast, CharLiteral, Call, ClassDef, ClassVar, Def, Expressions, If, ImportDecl, InstanceVar, LibDef, Macro, ModuleDef, Next, Nop, Not, NilLiteral, NilableCast, NumberLiteral, Or, Path, PointerOf, Primitive, ProcLiteral, RespondsTo, Return, StringLiteral, SymbolLiteral, TypeDeclaration, Unless, UninitializedVar, Var, While, IsA, Yield}
 import compiler/syntax/ast::{VisibilityModifier, ArrayLiteral, HashLiteral, RangeLiteral, RegexLiteral, MultiAssign, Select, StringInterpolation}
 import compiler/syntax/ast::{NamedTupleLiteral, EnumDef}
@@ -28,25 +29,28 @@ import compiler/syntax/ast::{ExceptionHandler, Case, Unreachable}
 import compiler/syntax/ast::{MacroIf, MacroFor, MacroExpression, MacroVerbatim}
 import compiler/syntax/ast::{Include, Extend}
 import compiler/syntax/ast::{ModuleHeader, UsingDecl}
-import compiler/syntax/ast::{SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf}
-import compiler/types/types::{TupleInstanceType}
+import compiler/syntax/ast::{SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf, OffsetOf}
+import compiler/types/types::{GenericClassInstanceType, TupleInstanceType}
+import compiler/semantic/top_level::{NonGenericClassType}
 import compiler/lower/helpers::{build_string_constant}
 import compiler/lower/symbols::{emit_symbol_table, codegen_symbol}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/ir/module::{Module}
-import compiler/ir/function::{Function, Linkage}
+import compiler/ir/function::{Function, FunctionSink, Linkage}
 import compiler/ir/inst::{Block, CallConv}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/typer::{LowerTyper, passed_by_value?}
+import compiler/lower/instance_var::{OwnerTables}
 import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
-import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar}
+import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar, LowerContext, LowerVars}
 import compiler/lower/locals::{preallocate_locals}
-import compiler/lower/helpers::{abi_name, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun}
+import compiler/lower/helpers::{abi_name, float_constant, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun, describe_internal_function, set_debug_place, set_debug_location}
+import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address}
+import compiler/lower/call::{codegen_call_node, codegen_lib_fun_pointer, codegen_pointerof_read_instance_var, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression, reads_untyped_local?}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
@@ -57,14 +61,15 @@ import compiler/lower/gc_table::{define_gc_layouts}
 import compiler/lower/proc::{lower_proc_literal}
 import compiler/lower/closure::{allocate_closure}
 import compiler/semantic/closures::{ClosureFacts}
+import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?, spawn_retarget}
-import compiler/lower/cast::{assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
+import compiler/lower/cast::{aggregate_field, aggregate_pointer, assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
 import compiler/semantic/top_level::{LibType, VoidType}
-import compiler/lower/const::{clean_fun_consts, codegen_path, codegen_path_assign, initialize_program_constants, path_const, literal_of_type, unsettle_fun_consts}
-import compiler/lower/class_var::{class_body_enter, class_body_leave, module_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
-import compiler/lower/instance_var::{read_instance_var, self_argument}
+import compiler/lower/const::{assigned_const, clean_fun_consts, codegen_path, codegen_path_assign, codegen_pointerof_const, initialize_program_constants, path_const, literal_of_type, unsettle_fun_consts}
+import compiler/lower/class_var::{class_body_leave, type_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
+import compiler/lower/instance_var::{instance_var_type, read_instance_var, self_argument}
 import compiler/lower/instance_var::{codegen_instance_var_read, codegen_pointerof_instance_var, store_instance_var}
 import compiler/syntax/ast::{FunDef}
 import compiler/syntax/ast::{Annotation, AnnotationDef}
@@ -74,7 +79,8 @@ import compiler/lower/asm::{codegen_asm}
 import compiler/semantic/top_level::{LibFun}
 import compiler/ir/inst::{Attribute}
 import compiler/syntax/token::{NumberKind}
-import compiler/lower/fun::{codegen_fun, return_indirect}
+import compiler/lower/c_abi::{c_signature}
+import compiler/lower/fun::{c_result, codegen_fun, return_indirect}
 import compiler/lower/preempt::{back_edge, finish_preemption, pool_reached?, preempt_on?}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{VoidType}
@@ -149,11 +155,14 @@ end
 
 # The hosted `codegen` of a program into `m`: the entry of the unit. `root` is the program's
 # parsed tree, `analysed` the semantic pass that typed it.
-pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyper, m : Module, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil) : Nil
+pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyper, m : Module, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil, sink : FunctionSink? = nil, spawns : SpawnAnalysis? = nil, held_to_hosted : Bool = true) : Nil
   # Hosted marks the constants code that runs reads once the program is typed (semantic.cr:78); a declaration
   # initialises only those (codegen_path_assign).
   analysed.mark_reached_constants
+  OwnerTables.reset
   low = Lowerer.new(m, typer, analysed)
+  low.held_to_hosted = held_to_hosted
+  low.sink = sink
   if contexts = context_out
     contexts << low
   end
@@ -164,7 +173,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
     low.stubbed_defs = emitted
   end
   low.body_visitor = CoreBody.new
-  low.spawn_analysis = SpawnAnalysis.analyse(analysed, root)
+  low.spawn_analysis = spawns || SpawnAnalysis.analyse(analysed, root)
   i32 = m.types.int32
   ptr = m.types.ptr(0)
 
@@ -183,6 +192,10 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
 
   program_type = analysed.type_of?(root)
   raise "BUG: the analysed program has no type for its root expression (hosted codegen.cr: codegen)" if program_type.nil?
+  # Nothing reads the value a program ends with, which hosted returns by value. A large one is not even made: a word at a
+  # time, a StaticArray of 1 MB takes gigabytes and gives a program that crashes.
+  valueless = typer.passed_indirectly?(program_type) && typer.moved_whole?(typer.llvm_type(program_type))
+  program_type = program.nil_type if valueless
   low.main_ret_type = program_type
   ret_ir = typer.llvm_return_type(program_type.as(Type))
   entry_type = m.types.func([i32, ptr] of IrType, ret_ir)
@@ -191,6 +204,11 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   low.current_context.var_unions = analysed.var_unions
   low.current_context.nil_resets = analysed.nil_resets
   fn.linkage = Linkage::Internal
+  # Hosted codegen.cr:351 and 395: the program's code is named after itself, and starts at the root file's line 1.
+  describe_internal_function(low, fn, nil)
+  if root_location = root.location
+    set_debug_place(low, Location.new(root_location.filename, 1, 1))
+  end
   # The hosted constructor gives an MSVC target's entry its personality when it makes it (codegen.cr:322-324).
   fn.personality = windows_personality_fun(low) if m.target.msvc?
   # Both program entries use the internal convention, including aggregate results.
@@ -201,7 +219,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   store_aligned(low, fn.param(1), argv_global)
   initialize_program_constants(low)
   emit_well_known_funs(low)
-  facts = ClosureFacts.new(analysed)
+  facts = low.spawn_analysis.as(SpawnAnalysis).root_facts || ClosureFacts.new(analysed)
   program_frame = facts.analyse_program(root)
   if reason = facts.refusal
     refuse_port(reason)
@@ -211,7 +229,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   program_frame.closured.each { |var| captured << var.name }
   preallocate_locals(low, root, captured)
   allocate_closure(low, program_frame)
-  low.needs_value = true
+  low.needs_value = !valueless
   codegen_node(low, root)
   codegen_return(low, ret_ir)
   low.finish_main_function
@@ -234,6 +252,30 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   function_attributes(m)
   # The recursion marks and the checks (hosted compiler.cr:3866-3872, 5320-5326), once every function is lowered.
   finish_preemption(low)
+end
+
+# The hosted `visit(FileNode)` (codegen.cr:891-905): a file's code runs where it stands, over variables and a closure of its own.
+def codegen_file_code(low : Lowerer, node : Expressions) : Nil
+  outer = low.current_context
+  facts = outer.closure_facts
+  frame = facts ? facts.frame?(node) : nil
+  raise "BUG: a file's code has no closure frame (ClosureFacts#analyse_program)" if frame.nil?
+  context = LowerContext.new(outer.fun, outer.fun_type, outer.type, LowerVars.new)
+  context.top_level = outer.top_level
+  context.return_type = outer.return_type
+  context.indirect_return = outer.indirect_return
+  context.c_return = outer.c_return
+  context.inherit_preempt(outer)
+  context.closure_facts = facts
+  context.file_code = node.object_id
+  context.var_unions = low.analysed.def_var_unions[node]?
+  context.nil_resets = low.analysed.def_nil_resets[node]?
+  low.context = context
+  preallocate_locals(low, node, frame.closured.map { |var| var.name })
+  allocate_closure(low, frame)
+  codegen_node(low, node)
+  low.context = outer
+  low.last = llvm_nil(low)
 end
 
 # The hosted `visit(FunDef)` with a body (codegen.cr:842) for a fun the analysis recorded (lib_fun_of): its arguments and
@@ -274,21 +316,12 @@ pub def codegen_fun_def(low : Lowerer, node : FunDef, well_known : Bool) : Nil
     # Declared here and filled in by the unused-fun pass. A receiverless call lowered before the main code reaches the
     # fun's definition (lowcross_defer_marks' `later_lit`, wait_lowcross_defer_constfunearly) has declared it already:
     # hosted codegen_fun (fun.cr:717-725) reuses that declaration, and so does this.
-    fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))
+    fn = declared_or_defined_fun(low, name, c_signature(low.typer, low.module.target, rec.arg_types, ret).fn_type)
     fn.call_convention = CallConv::C
     low.unused_fun_defs << node
     return
   end
   emit_fun_def(low, node, rec, ret)
-end
-
-# The function type of a fun definition: its record's argument types and its return type, as llvm types.
-pub def fun_def_type(low : Lowerer, rec : LibFun, ret : Type) : IrType
-  params = [] of IrType
-  rec.arg_types.each do |t|
-    params << low.typer.llvm_type(t)
-  end
-  low.module.types.func(params, low.typer.llvm_return_type(ret))
 end
 
 # The body of a fun definition, lowered into its function (the hosted codegen_fun of a External).
@@ -297,8 +330,17 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
   body = node.body
   raise "BUG: fun #{name} has no body (hosted visit(FunDef))" if body.nil?
   target = Def.new(node.name, node.args, body.as(ASTNode)).at(node.location)
+  if unions = low.analysed.def_var_unions[body.as(ASTNode)]?
+    low.analysed.def_var_unions[target] = unions
+  end
+  if resets = low.analysed.def_nil_resets[body.as(ASTNode)]?
+    low.analysed.def_nil_resets[target] = resets
+  end
+  # Only the record holds the types of a fun's parameters; the closure analysis binds those whose node has one.
+  node.args.each_with_index { |arg, i| low.analysed.set_type(arg, rec.arg_types[i]) }
   # A fun is the hosted External: it never checks for preemption, and its location says whether it is the runtime's.
-  fn = codegen_fun(low, name, target, nil, rec.arg_types, fun_def_type(low, rec, ret), low.typer.llvm_return_type(ret), ret, nil, nil, false, true)
+  signature = c_signature(low.typer, low.module.target, rec.arg_types, ret)
+  fn = codegen_fun(low, name, target, nil, rec.arg_types, signature.fn_type, signature.fn_type.return_type, ret, external: true, signature: signature)
   # Hosted fun.cr:842-855 propagates External annotations to the IR function.
   fn.attrs << Attribute.new("naked", 0_u64, nil, nil) if rec.naked
   fn.attrs << Attribute.new("noinline", 0_u64, nil, nil) if rec.no_inline
@@ -384,45 +426,76 @@ end
 # (types.cr:888-896: a struct itself, anything else devirtualized) with `Program#size_of` (codegen.cr:176-185: Void is
 # one byte, any other type its LLVM type's size in bytes, which this port's typer measures the same way). Each
 # instantiation is typed on its own, so `T` is bound by the instance. An unfolded `sizeof` reaches hosted codegen's
-# visit(SizeOf) (codegen.cr:1325-1328) and is refused here by name.
+# visit(SizeOf) (codegen.cr:1325-1328), which measures the same way (layout_subject).
 def codegen_size_of(low : Lowerer, node : SizeOf) : Nil
   measured = low.analysed.type_of?(node.exp)
   raise "BUG: the analysed program has no type for the operand of sizeof (hosted main_visitor.cr: visit(SizeOf))" if measured.nil?
-  type = measured.as(Type)
-  unless folded_size_of?(low, node)
-    pending_visit_node("sizeof of #{type.full_name}, which hosted typing leaves unfolded (hosted codegen.cr: visit(SizeOf))")
-  end
-  subject = type.struct? ? type : type.devirtualize
+  subject = layout_subject(measured.as(Type))
   size = subject.is_a?(VoidType) ? 1_i64 : low.typer.size_of(low.typer.llvm_type(subject))
   low.last = low.builder.const_int(low.module.types.int(32), size)
 end
 
+# The type a `sizeof` or `alignof` of *type* measures: hosted `sizeof_type`, and its layout (llvm_typer.cr llvm_type) of a
+# module or an abstract struct, which holds any type that includes or inherits it.
+def layout_subject(type : Type) : Type
+  return TypeIndirection.remove_indirection(TypeQueries.virtual_type(type)) if type.struct?
+  TypeIndirection.remove_indirection(type.devirtualize)
+end
+
 # `alignof(T)`: hosted typing folds it like `sizeof` (main_visitor.cr:3219-3223, visit_size_or_align_of) to
 # `Program#align_of` of `sizeof_type` (codegen.cr:191-199: Void is one byte, any other type its LLVM type's ABI
-# alignment). An unfolded `alignof` reaches hosted codegen's visit(AlignOf) (codegen.cr:1335-1338) and is refused here
-# by name, as an unfolded `sizeof` is.
+# alignment). An unfolded `alignof` reaches hosted codegen's visit(AlignOf) (codegen.cr:1335-1338), which does the same.
 def codegen_align_of(low : Lowerer, node : AlignOf) : Nil
   measured = low.analysed.type_of?(node.exp)
   raise "BUG: the analysed program has no type for the operand of alignof (hosted main_visitor.cr: visit(AlignOf))" if measured.nil?
-  type = measured.as(Type)
-  unless folded_layout_of?(low, node.exp)
-    pending_visit_node("alignof of #{type.full_name}, which hosted typing leaves unfolded (hosted codegen.cr: visit(AlignOf))")
-  end
-  subject = type.struct? ? type : type.devirtualize
+  subject = layout_subject(measured.as(Type))
   align = subject.is_a?(VoidType) ? 1 : low.typer.align_of(low.typer.llvm_type(subject))
   low.last = low.builder.const_int(low.module.types.int(32), align.to_i64)
+end
+
+# `offsetof(T, @x)` and `offsetof(Tuple, i)`: hosted typing folds it to an Int32 literal (main_visitor.cr:3316-3365) of the
+# layout's offset of the element: a struct's or tuple's field of its LLVM type (`Program#offset_of`, codegen.cr:205-208),
+# a class's field of its struct type (`instance_offset_of`, 210-215), where Crystal's layout puts the type id in front as
+# the first element and iyi's puts it under the object. The element is the variable's place among the type's
+# `all_instance_vars`.
+def codegen_offset_of(low : Lowerer, node : OffsetOf) : Nil
+  measured = low.analysed.type_of?(node.offsetof_type)
+  raise "BUG: the analysed program has no type for the operand of offsetof (hosted main_visitor.cr: visit(OffsetOf))" if measured.nil?
+  type = measured.as(Type)
+  offset = node.offset
+  at = 0_i64
+  if type.is_a?(TupleInstanceType)
+    at = low.typer.offset_of(low.typer.llvm_type(type), offset.as(NumberLiteral).value.to_i)
+  else
+    ivars = type.is_a?(NonGenericClassType) ? type.as(NonGenericClassType).all_instance_vars : type.as(GenericClassInstanceType).all_instance_vars
+    index = 0
+    found = -1
+    ivars.each_key do |name|
+      found = index if name == offset.as(InstanceVar).name
+      index = index + 1
+    end
+    raise "BUG: offsetof names no instance variable of #{type.full_name} (hosted main_visitor.cr: visit(OffsetOf))" if found < 0
+    if type.struct?
+      at = low.typer.offset_of(low.typer.llvm_type(type), found)
+    else
+      at = low.typer.offset_of(low.typer.llvm_struct_type(type.devirtualize), found + (low.typer.iyi_layout ? 0 : 1))
+    end
+  end
+  low.last = low.builder.const_int(low.module.types.int(32), at)
 end
 
 # `instance_sizeof(T)` and `instance_alignof(T)`: hosted typing folds them (main_visitor.cr:3261-3287,
 # visit_instance_size_or_align_of) when the operand is a class (devirtualized), not a metaclass, not a struct and not a
 # `typeof`, to `Program#instance_size_of` / `instance_align_of` of `sizeof_type` (codegen.cr:187-203: the size or ABI
 # alignment of its `llvm_struct_type`). An unfolded one reaches hosted codegen's visit(InstanceSizeOf) /
-# visit(InstanceAlignOf) (codegen.cr:1330-1343) and is refused here by name.
+# visit(InstanceAlignOf) (codegen.cr:1330-1343), which measures `llvm_struct_type(type.sizeof_type)` itself: the same
+# number the fold gives, so an operand that is a class only a `typeof` kept from folding is measured the same way; any
+# other unfolded operand (a struct, a metaclass, a module, a union) is refused here by name.
 def codegen_instance_size_or_align_of(low : Lowerer, exp : ASTNode, kind : String, align : Bool) : Nil
   measured = low.analysed.type_of?(exp)
   raise "BUG: the analysed program has no type for the operand of #{kind} (hosted main_visitor.cr: visit(#{kind}))" if measured.nil?
   type = measured.as(Type)
-  unless folded_instance_layout_of?(low, exp)
+  unless folded_instance_layout_of?(low, exp) || (exp.is_a?(TypeOf) && type.devirtualize.class? && !TypeQueries.metaclass?(type) && !type.struct?)
     pending_visit_node("#{kind} of #{type.full_name}, which hosted typing leaves unfolded (hosted codegen.cr: visit(#{kind}))")
   end
   struct_type = low.typer.llvm_struct_type(type.devirtualize)
@@ -458,6 +531,15 @@ def interpolation_constant(low : Lowerer, node : StringInterpolation) : String?
   end
 end
 
+# Hosted cleanup_transformer.cr transform(TupleLiteral) and transform(NamedTupleLiteral) keep the elements up to the first one
+# that never returns and drop the literal: an element that ended the block ends the literal, and nothing follows its terminator.
+def tuple_literal_ends?(low : Lowerer, element : ASTNode) : Bool
+  return false unless block_ended?(low) || low.analysed.type_of?(element).is_a?(NoReturnType)
+  low.builder.unreachable unless block_ended?(low)
+  low.last = llvm_nil(low)
+  true
+end
+
 # The hosted `codegen` visitor's dispatch over one node. A sequence visits each of its
 # expressions in order; the value of the last one is `low.last`.
 # The hosted visit(NamedTupleLiteral) allocates its aggregate and assigns entries
@@ -473,6 +555,10 @@ def codegen_named_tuple(low : Lowerer, node : NamedTupleLiteral) : Nil
   low.needs_value = true
   node.entries.each do |entry|
     codegen_node(low, entry.value)
+    if tuple_literal_ends?(low, entry.value)
+      low.needs_value = wants
+      return
+    end
     index = tuple_type.entries.index { |field| field.name == entry.key }
     raise "BUG: missing named tuple field #{entry.key}" if index.nil?
     field_index = index.as(Int32)
@@ -485,11 +571,51 @@ def codegen_named_tuple(low : Lowerer, node : NamedTupleLiteral) : Nil
   low.last = tuple
 end
 
+# The splat arm of visit(TupleLiteral) (codegen.cr:971-992): every element is evaluated, a splat's tuple giving one value per
+# member, before the tuple they fill is allocated.
+def codegen_splatted_tuple(low : Lowerer, node : TupleLiteral, type : TupleInstanceType) : Nil
+  wants = low.needs_value
+  low.needs_value = true
+  values = [] of Value
+  types = [] of Type
+  node.elements.each do |element|
+    written = element.is_a?(Splat) ? element.exp : element
+    codegen_node(low, written)
+    if tuple_literal_ends?(low, written)
+      low.needs_value = wants
+      return
+    end
+    value_type = low.analysed.type_of?(element)
+    raise "BUG: tuple entry has no type" if value_type.nil?
+    if element.is_a?(Splat)
+      spread = value_type.as(TupleInstanceType)
+      from = aggregate_pointer(low, spread, low.last.as(Value))
+      spread.tuple_types.each_with_index do |member, i|
+        values << to_lhs(low, aggregate_field(low, spread, from, i), member)
+        types << member
+      end
+    else
+      values << low.last.as(Value)
+      types << value_type.as(Type)
+    end
+  end
+  ir_type = low.typer.llvm_type(type)
+  tuple = low.alloca(ir_type)
+  zero = low.builder.const_int(low.module.types.int32, 0).as(Value)
+  values.each_with_index do |value, index|
+    ptr = low.builder.inbounds_gep(ir_type, tuple, [zero, low.builder.const_int(low.module.types.int32, index).as(Value)] of Value)
+    assign(low, ptr, type.tuple_types[index], types[index], value)
+  end
+  low.needs_value = wants
+  low.last = tuple
+end
+
 # The non-splat arm of visit(TupleLiteral) and allocate_tuple
-# (codegen.cr:974-979, 2812-2820). Splat typing is not yet available.
+# (codegen.cr:974-979, 2812-2820).
 def codegen_tuple(low : Lowerer, node : TupleLiteral) : Nil
   type = low.analysed.type_of?(node)
   raise "BUG: tuple literal has no type" unless type.is_a?(TupleInstanceType)
+  return codegen_splatted_tuple(low, node, type.as(TupleInstanceType)) if node.elements.any? { |element| element.is_a?(Splat) }
   tuple_type = type.as(TupleInstanceType)
   ir_type = low.typer.llvm_type(tuple_type)
   tuple = low.alloca(ir_type)
@@ -497,10 +623,11 @@ def codegen_tuple(low : Lowerer, node : TupleLiteral) : Nil
   wants = low.needs_value
   low.needs_value = true
   node.elements.each_with_index do |element, index|
-    if element.is_a?(Splat)
-      refuse_port("a splatted tuple literal (hosted visit(TupleLiteral), splat typing not ported)")
-    end
     codegen_node(low, element)
+    if tuple_literal_ends?(low, element)
+      low.needs_value = wants
+      return
+    end
     ptr = low.builder.inbounds_gep(ir_type, tuple, [zero, low.builder.const_int(low.module.types.int32, index).as(Value)] of Value)
     value_type = low.analysed.type_of?(element)
     raise "BUG: tuple entry has no type" if value_type.nil?
@@ -511,6 +638,14 @@ def codegen_tuple(low : Lowerer, node : TupleLiteral) : Nil
 end
 
 pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
+  # Whatever a node asks of its parts, what follows it is asked for its value as the node was: the `else` of an `if` whose
+  # `then` is a loop, which asks nothing of its body.
+  wants = low.needs_value
+  codegen_node_of_kind(low, node)
+  low.needs_value = wants
+end
+
+def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
   # Hosted cleanup lowers the expansion already visited by body typing.
   if node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
     # The expansion stands for the macro, its address too (codegen_part).
@@ -520,6 +655,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       return
     end
     pending_visit_node("an unexpanded #{node_class_name(node)} after body typing")
+    return
+  end
+  if (node.is_a?(TupleLiteral) || node.is_a?(NamedTupleLiteral) || node.is_a?(ArrayLiteral) || node.is_a?(Assign)) && reads_untyped_local?(low, node)
+    lower_untyped_expression(low, node)
     return
   end
   if node.is_a?(TupleLiteral)
@@ -547,6 +686,13 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       return
     end
   end
+  if node.is_a?(ProcPointer)
+    if call = low.analysed.proc_pointer_calls[node]?
+      set_debug_location(low, node)
+      codegen_lib_fun_pointer(low, call, low.analysed.type_of?(node).as(Type))
+      return
+    end
+  end
   if node.is_a?(StringInterpolation)
     if constant = interpolation_constant(low, node.as(StringInterpolation))
       low.last = build_string_constant(low, constant)
@@ -554,6 +700,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     end
     # The literal expander's typed result is the node the hosted cleanup lowers.
     if expanded = low.analysed.expansions[node]?
+      if reads_untyped_local?(low, expanded)
+        lower_untyped_expression(low, expanded, node)
+        return
+      end
       codegen_node(low, expanded)
       return
     end
@@ -561,6 +711,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   if node.is_a?(VisibilityModifier)
     # The hosted fallback visits children (codegen.cr:3530-3531); the only child is exp (ast.cr:1931-1933).
     codegen_node(low, node.as(VisibilityModifier).exp)
+    return
+  end
+  if node.is_a?(Expressions) && node.code_of && low.current_context.file_code != node.object_id
+    codegen_file_code(low, node)
     return
   end
   if node.is_a?(Expressions)
@@ -614,7 +768,8 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       owner = owner.as(VirtualType).base_type
     end
     if owner.is_a?(UnionType)
-      pending_visit_node("reading an instance variable of a union (hosted visit(ReadInstanceVar))")
+      codegen_union_instance_var_read(low, read, owner.as(UnionType), node_type.as(Type))
+      return
     end
     wants = low.needs_value
     low.needs_value = true
@@ -637,6 +792,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(Generic)
+    set_debug_location(low, node) # hosted visit(Generic) (codegen.cr:2277)
     typ = low.analysed.type_of?(node)
     raise "BUG: the analysed program has no type for a generic expression (hosted codegen.cr: visit(Generic))" if typ.nil?
     low.last = type_id_value(low, typ.as(Type))
@@ -645,6 +801,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   # Hosted visit(TypeOf) (codegen.cr:1317): the metaclass's type id, devirtualized, since only the non-virtual ids
   # are needed.
   if node.is_a?(TypeOf)
+    set_debug_location(low, node) # hosted visit(TypeOf) (codegen.cr:1320)
     typ = low.analysed.type_of?(node)
     raise "BUG: the analysed program has no type for a typeof expression (hosted codegen.cr: visit(TypeOf))" if typ.nil?
     low.last = type_id_value(low, typ.as(Type).devirtualize)
@@ -656,7 +813,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   end
   if node.is_a?(Assign)
     if node.as(Assign).target.is_a?(Path)
-      codegen_path_assign(low, node.as(Assign))
+      codegen_path_assign(low, node.as(Assign).value)
       return
     end
   end
@@ -762,6 +919,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     codegen_align_of(low, node.as(AlignOf))
     return
   end
+  if node.is_a?(OffsetOf)
+    codegen_offset_of(low, node.as(OffsetOf))
+    return
+  end
   if node.is_a?(InstanceSizeOf)
     codegen_instance_size_or_align_of(low, node.as(InstanceSizeOf).exp, "InstanceSizeOf", false)
     return
@@ -776,7 +937,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     if analysis = low.spawn_analysis
       if boundary = analysis.boundaries[call]?
         if boundary.target == SpawnTarget::Refused
-          pending_visit_node("hosted refuses the block or arguments of #{boundary.placement} (cleanup_transformer.cr check_share_boundary): #{boundary.reason}")
+          SpawnNotes.refuse(call, boundary)
         else
           pending_visit_node("the Share boundary of #{boundary.placement} is not settled (hosted cleanup_transformer.cr check_share_boundary): #{boundary.reason}")
         end
@@ -798,8 +959,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
           return
         end
         if verdict.target == SpawnTarget::Refused
-          pending_visit_node("hosted refuses #{verdict.placement} (cleanup_transformer.cr check_spawn_placement, check_share_boundary): #{verdict.reason}")
-          return
+          SpawnNotes.refuse(call, verdict)
         end
         if verdict.target != SpawnTarget::AsWritten
           pending_visit_node("spawn classification of #{verdict.placement} is not ported (hosted cleanup_transformer.cr classify_spawn): #{verdict.reason}")
@@ -837,9 +997,10 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     return
   end
   if node.is_a?(EnumDef)
-    # Hosted visits only assignments in an enum body (codegen.cr 1257-1265).
+    # Hosted visits only assignments in an enum body (codegen.cr 1291-1300). Its class variables' run in a wrapper of
+    # their own (Compiler.enum_values).
     node.as(EnumDef).members.each do |member|
-      codegen_node(low, member) if member.is_a?(Assign)
+      codegen_node(low, member) if member.is_a?(Assign) && !member.as(Assign).target.is_a?(ClassVar)
     end
     low.last = llvm_nil(low)
     return
@@ -850,7 +1011,8 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # expansion is already in the assembled root, so require that exact unit.
     import_node = node.as(ImportDecl)
     program = low.analysed.program
-    file = TopLevelVisitor.new(program).import_file(import_node.path.join("/"))
+    import_loc = import_node.location
+    file = TopLevelVisitor.new(program).import_file(import_node.path.join("/"), import_loc ? import_loc.filename : nil)
     if file.nil? || !program.unit_trees.has_key?(file.as(String))
       pending_visit_node("import #{import_node.path.join("/")} without its resolved unit")
       return
@@ -862,7 +1024,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # The hosted `visit(ClassDef)`: the body is visited for its declarations; the definition emits nothing and its value is nil.
     wants = low.needs_value
     low.needs_value = false
-    entered = class_body_enter(low, node.as(ClassDef))
+    entered = type_body_enter(low, node.as(ClassDef).name)
     codegen_node(low, node.as(ClassDef).body)
     class_body_leave(low, entered)
     low.needs_value = wants
@@ -873,7 +1035,7 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
     # The hosted `visit(ModuleDef)`: the same as a class.
     wants = low.needs_value
     low.needs_value = false
-    entered = module_body_enter(low, node.as(ModuleDef))
+    entered = type_body_enter(low, node.as(ModuleDef).name)
     codegen_node(low, node.as(ModuleDef).body)
     class_body_leave(low, entered)
     low.needs_value = wants
@@ -959,6 +1121,13 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
       var = low.current_context.vars[exp.as(Var).name]?
       raise "BUG: variable #{exp.as(Var).name} is read before it is assigned (hosted codegen.cr: visit(PointerOf))" if var.nil?
       raise "BUG: pointerof argument #{exp.as(Var).name} has no addressable slot" if var.as(LowerVar).already_loaded
+      # The pointer reads and writes the slot by its element type, which must be the slot's own.
+      if (typed = low.analysed.type_of?(node)) && typed.is_a?(PointerInstanceType)
+        element = typed.as(PointerInstanceType).element_type
+        if element.full_name != var.as(LowerVar).type.full_name
+          refuse_port("lower: pointerof(#{exp.as(Var).name}) is typed over #{element.full_name}, and the variable is stored as #{var.as(LowerVar).type.full_name}: the union of all its assignments (hosted main_visitor.cr: pointerof_var) was not found")
+        end
+      end
       low.last = var.as(LowerVar).pointer
       return
     end
@@ -987,7 +1156,15 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
         end
       end
     end
-    pending_visit_node("pointerof of a #{node_class_name(exp)} (hosted codegen.cr: visit(PointerOf), only a local variable is ported)")
+    if exp.is_a?(ReadInstanceVar)
+      codegen_pointerof_read_instance_var(low, exp.as(ReadInstanceVar))
+      return
+    end
+    if exp.is_a?(Path)
+      codegen_pointerof_const(low, exp.as(Path))
+      return
+    end
+    pending_visit_node("pointerof of a #{node_class_name(exp)} (hosted codegen.cr: visit(PointerOf))")
   end
   if node.is_a?(Primitive) && !node.as(Primitive).extra.nil?
     # A primitive with an `extra` stands for it (hosted cleanup_transformer.cr:2759-2765): the def's body is that node.
@@ -1007,9 +1184,48 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   pending_visit_node(node_class_name(node))
 end
 
+# `value.@x` of a union (hosted end_visit(ReadInstanceVar), codegen.cr:1943-1966): the variable of the member the
+# value's type id names, each member's read converted to the merged type of them all.
+def codegen_union_instance_var_read(low : Lowerer, read : ReadInstanceVar, owner : UnionType, node_type : Type) : Nil
+  wants = low.needs_value
+  low.needs_value = true
+  codegen_node(low, read.obj)
+  low.needs_value = wants
+  return if block_ended?(low)
+  value = low.last
+  raise "BUG: an instance variable receiver has no value" if value.nil?
+  held = value.as(Value)
+  held = pointer_of_value(low, read.obj, held, owner) if owner.is_a?(MixedUnionType)
+  tid = type_id_of_value(low, read.obj, held, owner)
+  by_pointer = passed_by_value?(node_type)
+  phi = LowerPhi.new(wants, by_pointer ? low.module.types.ptr(0) : low.typer.llvm_type(node_type), node_type)
+  owner.union_types.each do |member|
+    matches = match_type_id(low, owner, member, tid)
+    current_match = low.new_block("current_match")
+    next_match = low.new_block("next_match")
+    low.builder.cond_br(matches, current_match, next_match)
+    low.builder.position_at_end(current_match)
+    concrete = downcast(low, held, member, owner, true)
+    own = member.is_a?(VirtualType) ? member.as(VirtualType).base_type : member
+    own_type = instance_var_type(own, read.name)
+    member_value = read_instance_var(low, own_type, own, read.name, self_argument(low, read.obj, concrete, member))
+    member_value = upcast(low, member_value, own_type, node_type)
+    if by_pointer && !member_value.type.pointer?
+      storage = low.alloca(low.typer.llvm_type(node_type))
+      store_aligned(low, member_value, storage)
+      member_value = storage.as(Value)
+    end
+    phi.add(low, member_value, false)
+    low.builder.position_at_end(next_match)
+  end
+  low.builder.unreachable
+  phi.close(low)
+end
+
 # The hosted `visit(TypeDeclaration)` (codegen.cr:1800). A variable declaration is ported (codegen_declare_var). An
 # instance variable emits nothing, as the hosted case has no branch for it; the value is nil. A class variable's
-# initialiser (hosted initialize_class_var) is refused by name until the class-variable slice ports it.
+# initialiser (hosted initialize_class_var) is refused by name until the class-variable slice ports it. A constant's
+# (`LIMIT : Int64 = 5`) is its assignment.
 pub def codegen_type_declaration(low : Lowerer, node : TypeDeclaration) : Nil
   if node.var.is_a?(InstanceVar)
     low.last = llvm_nil(low)
@@ -1021,6 +1237,14 @@ pub def codegen_type_declaration(low : Lowerer, node : TypeDeclaration) : Nil
   end
   if node.var.is_a?(ClassVar)
     codegen_type_declaration_class_var(low, node)
+    return
+  end
+  if node.var.is_a?(Path) && (written = node.value)
+    if assigned_const(low, written).nil?
+      low.last = llvm_nil(low) # one written in a def declares nothing
+    else
+      codegen_path_assign(low, written)
+    end
     return
   end
   pending_visit_node("TypeDeclaration of an unknown kind (hosted codegen.cr: visit(TypeDeclaration))")
@@ -1091,6 +1315,8 @@ pub def codegen_declare_var(low : Lowerer, node : TypeDeclaration) : Nil
   low.needs_value = true
   codegen_part(low, declared_address, value.as(ASTNode))
   low.needs_value = wants
+  # As codegen_assign: a value that ends the block (a call with no type, which traps) is stored nowhere.
+  return if block_ended?(low)
   v = low.last
   raise "BUG: the declared value left no value (hosted codegen.cr: codegen_assign)" if v.nil?
   vt = low.analysed.type_of?(value.as(ASTNode))
@@ -1117,7 +1343,7 @@ pub def codegen_number(low : Lowerer, node : NumberLiteral) : Nil
   raise "BUG: the analysed program has no type for a number literal (hosted codegen.cr: visit(NumberLiteral))" if t.nil?
   ir = low.typer.llvm_type(t.as(Type))
   if ir.float? || node.value.includes?(".")
-    low.last = low.builder.const_float(ir, node.value.to_f)
+    low.last = float_constant(low, ir, node.value)
   elsif ir.int? && ir.bits == 128
     wide = literal_of_type(low, node, t.as(Type), ir)
     raise "BUG: a 128-bit number did not lower as a literal" if wide.nil?
@@ -1149,12 +1375,12 @@ pub def codegen_char(low : Lowerer, node : CharLiteral) : Nil
   low.last = low.builder.const_int(low.typer.llvm_type(t.as(Type)), node.value.ord.to_i64)
 end
 
-# The hosted visit(Var) treats an untyped read and a NoReturn slot as unreachable.
+# The hosted visit(Var) treats an untyped read and a NoReturn slot as unreachable. An untyped read is of a branch the
+# typing found never taken; `x.nil? && (x = 1)` is such a condition and can hold, so here the read panics.
 pub def codegen_var(low : Lowerer, node : Var) : Nil
   read_type = low.analysed.type_of?(node)
   if read_type.nil?
-    low.builder.unreachable
-    low.last = nil
+    lower_untyped_expression(low, node)
     return
   end
   var = low.current_context.vars[node.name]?
@@ -1194,6 +1420,7 @@ pub def codegen_class_var_store(low : Lowerer, node : Assign) : Nil
   raise "BUG: the assigned value left no value (hosted codegen.cr: codegen_assign)" if value.nil?
   value_type = low.analysed.type_of?(node.value)
   raise "BUG: the analysed program has no type for the assigned value (hosted codegen.cr: codegen_assign)" if value_type.nil?
+  set_debug_location(low, node) # hosted codegen_assign (codegen.cr:1586)
   store_class_var(low, target, value.as(Value), value_type.as(Type))
   low.last = value
 end
@@ -1247,6 +1474,7 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
   raise "BUG: the analysed program has no type for the assigned value (hosted codegen.cr: codegen_assign)" if value_type.nil?
   vt = value_type.as(Type)
   return if vt.is_a?(NoReturnType)
+  set_debug_location(low, node) # hosted codegen_assign (codegen.cr:1586)
   if low.current_context.vars[target.name]?.nil?
     # The analysis gives the target no type: the variable takes the value's.
     declare_assign_var(low, target.name, vt)
@@ -1294,9 +1522,11 @@ pub def codegen_instance_var_assign(low : Lowerer, node : Assign, address : Bool
     low.needs_value = true
     codegen_part(low, address, node.value)
     low.needs_value = wants
+    return if block_ended?(low)
     value = low.last
   end
   raise "BUG: the assigned value left no value (hosted codegen.cr: codegen_assign)" if value.nil?
+  set_debug_location(low, node) # hosted codegen_assign (codegen.cr:1586)
   store_instance_var(low, target.name, value.as(Value), value_type.as(Type))
   low.last = value
 end
@@ -1401,6 +1631,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   # A branch's value is the address it lives at when the join's is wanted (codegen_part); asked before the condition,
   # whose calls clear `address_node`.
   join_address = low.address_node == node.object_id
+  set_debug_location(low, node) # hosted visit(If) (codegen.cr:1385)
   if calls_c_question?(low, cond_node)
     # Hosted's answer, Program#iyi_runs_c?: yes for a program whose own code calls C (MainVisitor#note_c_call). Only
     # the Linux runtime asks. Yes, a thread is `pthread_create` on the runtime's stack (IyiThread.start_by_libc): from
@@ -1486,8 +1717,12 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
 
   low.needs_value = true
   codegen_node(low, cond_node)
-  cond_value = cond_bool(low, cond_node, low.last.as(Value))
   low.needs_value = wants
+  # Hosted cleanup_transformer.cr transform(If) makes the `if` of a condition that never returns that condition (a NoReturn call or
+  # one with a NoReturn argument, a `(a; b)` that stops at its first NoReturn expression, an `&&` whose left side never returns):
+  # neither branch exists, and nothing may follow the terminator the condition ended in.
+  return close_dead_blocks(low, [then_block, else_block]) if block_ended?(low)
+  cond_value = cond_bool(low, cond_node, low.last.as(Value))
   low.builder.cond_br(cond_value, then_block, else_block)
 
   merge_type : IrType? = nil
@@ -1495,6 +1730,8 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
   union_join = false
   if wants
     merged = low.analysed.type_of?(node)
+    # Both branches end in a panic (lower_untyped_expression).
+    merged = low.analysed.program.nil_type if merged.nil? && reads_untyped_local?(low, node)
     raise "BUG: the analysed program has no type for a branch (hosted codegen.cr: visit(If))" if merged.nil?
     merged_t = merged.as(Type)
     union_join = joins_by_pointer?(merged_t.as(Type))
@@ -1675,8 +1912,11 @@ pub def codegen_not(low : Lowerer, node : Not) : Nil
   wants = low.needs_value
   low.needs_value = true
   codegen_node(low, node.exp)
-  v = cond_bool(low, node.exp, low.last.as(Value))
   low.needs_value = wants
+  # A NoReturn operand ends the block, and the `!` of it never produces a value (hosted Not#update: a NoReturn operand
+  # gives a NoReturn `!`).
+  return if block_ended?(low)
+  v = cond_bool(low, node.exp, low.last.as(Value))
   low.last = low.builder.bitwise_xor(v, int1(low, 1_i64))
 end
 
@@ -1706,11 +1946,40 @@ pub def jump_target(node : ASTNode, lexical : ASTNode?) : ASTNode?
   lexical
 end
 
+# The blocks a construct made before its condition, when the condition ended the block: they have no way in, and are closed so the
+# function holds no block without a terminator.
+def close_dead_blocks(low : Lowerer, blocks : Array(Block)) : Nil
+  blocks.each do |dead|
+    low.builder.position_at_end(dead)
+    low.builder.unreachable
+  end
+  low.last = llvm_nil(low)
+  nil
+end
+
 # The hosted `visit(While)`. The `while` block tests the condition, the `body` runs and branches
 # back, and `fail` is where the loop leaves. A `break` makes the `exit` block (created at the first
 # break), which `fail` then branches to. `next` branches to the `while` block. The value of a while
-# is nil.
+# is what a `break` gives it, and nil where the condition ends it: a phi merges them when the value is wanted
+# (hosted opens one for every while).
 pub def codegen_while(low : Lowerer, node : While) : Nil
+  saved_phi = low.loop_phi
+  phi = while_phi(low, node)
+  low.loop_phi = phi
+  emit_while(low, node, phi)
+  low.loop_phi = saved_phi
+end
+
+# The phi of a while whose value is wanted and can be other than nil.
+def while_phi(low : Lowerer, node : While) : LowerPhi?
+  return nil unless low.needs_value
+  merged = low.analysed.type_of?(node)
+  return nil if merged.nil? || merged.is_a?(NilType) || merged.is_a?(VoidType) || merged.is_a?(NoReturnType)
+  t = merged.as(Type)
+  LowerPhi.new(true, joins_by_pointer?(t) ? low.module.types.ptr(0) : low.typer.llvm_type(t), t)
+end
+
+def emit_while(low : Lowerer, node : While, phi : LowerPhi?) : Nil
   set_ensure_exception_handler(low, node)
   saved_target = low.loop_target
   low.loop_target = node
@@ -1734,6 +2003,7 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
       low.builder.position_at_end(exit_block.as(Block))
     end
     low.last = llvm_nil(low)
+    phi.close(low) if phi
     low.loop_next = saved_next
     low.loop_break = saved_break
     low.loop_target = saved_target
@@ -1749,7 +2019,15 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
   low.builder.br(while_block)
   low.builder.position_at_end(while_block)
   low.needs_value = true
+  set_debug_location(low, node.cond) # hosted visit(While) (codegen.cr:1439)
   codegen_node(low, node.cond)
+  # As in codegen_branch: a condition that never returns is the whole loop (transform(While)).
+  if block_ended?(low)
+    low.loop_next = saved_next
+    low.loop_break = saved_break
+    low.loop_target = saved_target
+    return close_dead_blocks(low, [body_block, fail_block])
+  end
   cond_value = cond_bool(low, node.cond, low.last.as(Value))
   low.builder.cond_br(cond_value, body_block, fail_block)
 
@@ -1764,14 +2042,22 @@ pub def codegen_while(low : Lowerer, node : While) : Nil
     low.builder.position_at_end(exit_block.as(Block))
   end
   low.last = llvm_nil(low)
+  if phi
+    merged = phi.semantic_join_type.as(Type)
+    nil_type = low.analysed.program.nil_type
+    phi.add(low, joins_by_pointer?(merged) ? union_temp(low, merged, nil_type, llvm_nil(low)) : upcast(low, llvm_nil(low), nil_type, merged), true)
+    phi.close(low)
+  end
 
   low.loop_next = saved_next
   low.loop_break = saved_break
   low.loop_target = saved_target
 end
 
-# The hosted `visit(Break)` without a value: a branch to the loop's exit block, made at the first break.
+# The hosted `visit(Break)`: a branch to the loop's exit block, made at the first break, with the break's value when the
+# loop's is wanted (codegen_while).
 pub def codegen_break(low : Lowerer, node : Break) : Nil
+  set_debug_location(low, node) # hosted visit(Break) (codegen.cr:1477)
   if low.loop_next.nil?
     # A break outside a while leaves the block call it is written in: its value goes to the call's phi (hosted break_phi).
     block_phi = low.current_context.break_phi
@@ -1781,8 +2067,17 @@ pub def codegen_break(low : Lowerer, node : Break) : Nil
     branch_to_phi(low, block_phi.as(BranchPhi), node.exp, jump_target(node, low.current_context.break_target))
     return
   end
-  if node.exp
-    pending_visit_node("break with a value in a while (hosted codegen.cr: visit(Break))")
+  if phi = low.loop_phi
+    branch_to_phi(low, phi, node.exp, jump_target(node, low.loop_target))
+    return
+  end
+  if exp = node.exp
+    # Hosted accept_control_expression computes the value nothing wants.
+    wants = low.needs_value
+    low.needs_value = true
+    codegen_node(low, exp)
+    low.needs_value = wants
+    return if block_ended?(low)
   end
   execute_ensures_until(low, jump_target(node, low.loop_target), nil)
   return if block_ended?(low)
@@ -1818,6 +2113,7 @@ end
 
 # Hosted visit(Next): a captured block returns; a loop or yielded block branches.
 pub def codegen_next(low : Lowerer, node : Next) : Nil
+  set_debug_location(low, node) # hosted visit(Next) (codegen.cr:1501)
   if node.target.is_a?(Def)
     codegen_return_node(low, node)
     return
@@ -1896,7 +2192,7 @@ pub def codegen_return_node(low : Lowerer, node : Return | Next) : Nil
       return
     end
     returned = to_rhs(low, returned, ret_type.as(Type)) if returned.type.pointer?
-    low.builder.ret(returned)
+    low.builder.ret(c_result(low, returned, ret_type.as(Type)))
     return
   end
   wants = low.needs_value
@@ -1922,7 +2218,7 @@ pub def codegen_return_node(low : Lowerer, node : Return | Next) : Nil
     return
   end
   returned = to_rhs(low, returned, ret_type.as(Type)) if returned.type.pointer?
-  low.builder.ret(returned)
+  low.builder.ret(c_result(low, returned, ret_type.as(Type)))
 end
 
 # The hosted `visit(IsA)` (codegen.cr codegen_type_filter): the object is evaluated, and with its value
@@ -1940,6 +2236,8 @@ pub def codegen_is_a(low : Lowerer, node : IsA) : Nil
   obj_t = low.analysed.type_of?(node.obj)
   if obj_t.nil?
     codegen_node(low, node.obj)
+    # A call with no type traps (lower_untyped_expression): nothing tests its value.
+    return if block_ended?(low)
     pending_visit_node("IsA of an object with no analysed type (hosted codegen.cr: codegen_type_filter)")
     return
   end
@@ -2007,6 +2305,8 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
   # `b.s.as(SC).bump` changes the field.
   cast_address = low.address_node == node.object_id
   obj_t = low.analysed.type_of?(node.obj)
+  # The operand is a panic (lower_untyped_expression).
+  return codegen_node(low, node.obj) if obj_t.nil? && reads_untyped_local?(low, node.obj)
   raise "BUG: Cast operand has no analysed type (hosted codegen.cr: visit(Cast))" if obj_t.nil?
   obj_type = TypeIndirection.remove_indirection(obj_t.as(Type))
   val_opt = eval_cast_operand(low, node.obj, obj_type, cast_address)
@@ -2015,7 +2315,7 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
 
   to_raw = low.analysed.type_of?(node.to)
   raise "BUG: Cast target has no analysed type (hosted codegen.cr: visit(Cast))" if to_raw.nil?
-  to_type = TypeQueries.virtual_type(TypeIndirection.remove_indirection(to_raw.as(Type)))
+  to_type = TypeIndirection.remove_indirection(TypeQueries.virtual_type(to_raw.as(Type)))
 
   if to_type.is_a?(PointerInstanceType)
     if obj_type.is_a?(NilType)
@@ -2064,7 +2364,8 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
     doesnt_match_block = low.new_block("doesnt_match")
     low.builder.cond_br(cmp, matches_block, doesnt_match_block)
     low.builder.position_at_end(doesnt_match_block)
-    raise_cast_failed(low, tid, to_type, node)
+    # Hosted names the type as written: a module, not the classes that include it.
+    raise_cast_failed(low, tid, TypeQueries.virtual_type(to_raw.as(Type)), node)
     low.builder.position_at_end(matches_block)
     low.last = downcast(low, down_value, resulting_type, obj_type, true)
     return
@@ -2076,6 +2377,8 @@ end
 # runtime type-checked downcast into a Phi returning `T | Nil`.
 pub def codegen_nilable_cast(low : Lowerer, node : NilableCast) : Nil
   obj_t = low.analysed.type_of?(node.obj)
+  # The operand is a panic (lower_untyped_expression).
+  return codegen_node(low, node.obj) if obj_t.nil? && reads_untyped_local?(low, node.obj)
   raise "BUG: NilableCast operand has no analysed type (hosted codegen.cr: visit(NilableCast))" if obj_t.nil?
   obj_type = TypeIndirection.remove_indirection(obj_t.as(Type))
   val_opt = eval_cast_operand(low, node.obj, obj_type)
@@ -2098,7 +2401,13 @@ pub def codegen_nilable_cast(low : Lowerer, node : NilableCast) : Nil
     low.last = upcast(low, llvm_nil(low), nil_t, resulting_type)
     return
   end
-  result_t = node.upcast ? to_type : filtered.as(Type)
+  # Hosted casts to the type the typing found, kept on the node (`non_nilable_type`): the target itself where no class of the
+  # object was one then, though a generic instance made since is.
+  result_t = node.upcast ? to_raw.as(Type) : filtered.as(Type)
+  if !node.upcast
+    found = TypeIntersect.union_or_nil(low.analysed.program, [TypeQueries.virtual_type(result_t), nil_t] of Type)
+    result_t = to_raw.as(Type) if found.as(Type).full_name != res_t.as(Type).full_name
+  end
   non_nilable_type = TypeIndirection.remove_indirection(TypeQueries.virtual_type(result_t))
 
   if node.upcast

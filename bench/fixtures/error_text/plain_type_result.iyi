@@ -1,0 +1,8 @@
+struct Point
+end
+
+def origin : Point(Int32)
+  Point.new
+end
+
+puts origin

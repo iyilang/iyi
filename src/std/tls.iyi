@@ -497,6 +497,7 @@ module std/tls
 # handshake, the HPKE seal and open and the inner built, encoded and
 # rebuilt.
 
+import std/slice::{Bytes}
 import std/socket::{IyiSocket, SocketError}
 import std/x509::{Certificate, X509, X509Error, X509Purpose}
 import std/system_roots::{SystemRoots}
@@ -1787,7 +1788,7 @@ pub abstract class TlsConnection
       wait = (until_ns - Time.monotonic_nanoseconds.to_i64) // 1000000_i64
       break if wait <= 0
       @socket.read_timeout_ms = wait.to_i32
-      got = @socket.read(@inbox, left < INBOX_SIZE ? left : INBOX_SIZE)
+      got = @socket.read(Bytes.new(@inbox, left < INBOX_SIZE ? left : INBOX_SIZE))
       break unless got.is_a?(Int32) && got > 0
       left = left - got
     end
@@ -2102,13 +2103,13 @@ pub abstract class TlsConnection
   # socket is a panic.
   private def read_socket(buffer : Pointer(UInt8), count : Int32) : Int32 | Cancelled | SocketError | TlsError
     return TlsError.new("the connection is closed") if @socket.closed?
-    return @socket.read(buffer, count) if @deadline_ns == 0_i64
+    return @socket.read(Bytes.new(buffer, count)) if @deadline_ns == 0_i64
     left = (@deadline_ns - Time.monotonic_nanoseconds.to_i64) // 1000000_i64
     return TlsError.new("#{@place} took past the time given to #{@handshaking ? "the handshake" : "the read"}", timed_out: true) if left <= 0
     timeout = @socket.read_timeout_ms
     cut = timeout.nil? || timeout <= 0 || timeout > left
     @socket.read_timeout_ms = left.to_i32 if cut
-    got = @socket.read(buffer, count)
+    got = @socket.read(Bytes.new(buffer, count))
     @socket.read_timeout_ms = timeout
     # A wait the deadline cut short ends at the deadline, not the socket's.
     if cut && got.is_a?(SocketError) && got.timed_out?

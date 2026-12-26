@@ -9,10 +9,10 @@ module compiler/native/target
 # compiler/native/targets.iyi, which imports them; this module cannot, because every selector imports it.
 
 import compiler/native/obj/object::{ObjFormat}
-import compiler/native/mir::{MInst, MOp, Role, RegList, RegFile, MFunction, fpr_id?}
+import compiler/native/mir::{MInst, MOp, Operand, OperandKind, Role, RegList, RegFile, MFunction, fpr_id?}
 import compiler/native/aarch64/opcodes::{aarch64_op, aarch64_role, aarch64_new}
 import compiler/native/aarch64/regs::{cond_invert, reg_name, integer_arg_regs, fp_arg_regs, callee_saved_gprs, callee_saved_fprs, caller_saved_gprs, caller_saved_fprs, scratch_gprs, scratch_fprs, reserved_regs, fp_reg, lr_reg, sp_reg}
-import compiler/native/amd64/opcodes::{amd64_op, amd64_role, amd64_new, amd64_distinct_inputs_and_defs?, amd64_bitwise_gpr_value?, amd64_integer_literal?, amd64_typed_fpr_value?, amd64_invert_branch, amd64_reads_condition?, amd64_reg_name}
+import compiler/native/amd64/opcodes::{amd64_op, amd64_role, amd64_new, amd64_distinct_inputs_and_defs?, amd64_bitwise_gpr_value?, amd64_integer_literal?, amd64_typed_fpr_value?, amd64_invert_branch, amd64_reads_condition?, amd64_reads_frame?, amd64_reg_name}
 
 # How a thread-local variable is reached. Darwin goes through a TLV descriptor in __DATA,__thread_vars, bound to
 # _tlv_bootstrap, and calls the descriptor's thunk. Linux reads the thread pointer and adds a local-exec offset.
@@ -48,6 +48,7 @@ pub class TargetDesc
   getter internal_result : Int32   # the register that carries the address of an internal result that travels in memory
   getter code_align : Int64        # bytes; each function starts at a multiple of this in .text
   getter regs : RegFile            # the register sets the allocator and the frame read
+  property recordless : RegFile?   # those of a function that keeps no frame record (MFunction#no_frame_record)
 
   def initialize(@name : String, @darwin : Bool, @object_format : ObjFormat, @pointer_bits : Int32, @stack_align : Int64, integer_args : Array(Int32), fp_args : Array(Int32), @indirect_result : Int32, @aggregate_reg_bytes : Int64, @fp_aggregate_max : Int32, @variadic_on_stack : Bool, callee_saved : Array(Int32), caller_saved : Array(Int32), scratch_gprs : Array(Int32), scratch_fprs : Array(Int32), @frame_pointer : Int32, @link_register : Int32, @tls : TlsForm, @isa : Int32, integer_results : Array(Int32), fp_results : Array(Int32), @internal_result : Int32, reserved : Array(Int32), @code_align : Int64)
     @integer_args = RegList.new(integer_args)
@@ -126,6 +127,29 @@ pub def frameless_leaves?(isa : Int32) : Bool
   isa == isa_aarch64
 end
 
+# AArch64 pair accesses have a signed seven-bit offset scaled by eight.
+pub def frame_pair(isa : Int32, load : Bool, first : Int32, second : Int32, offset : Int64) : MInst?
+  return nil unless isa == isa_aarch64
+  return nil unless fpr_id?(first) == fpr_id?(second)
+  return nil if offset % 8_i64 != 0_i64 || offset < -512_i64 || offset > 504_i64
+  m = MInst.new((load ? MOp::Ldp : MOp::Stp).value.to_i32)
+  m.fp = fpr_id?(first)
+  m.imm = offset
+  a = Operand.new(OperandKind::Physical, first)
+  b = Operand.new(OperandKind::Physical, second)
+  sp = Operand.new(OperandKind::Physical, sp_reg)
+  if load
+    m.defs << a
+    m.defs << b
+    m.uses << sp
+  else
+    m.uses << a
+    m.uses << b
+    m.uses << sp
+  end
+  m
+end
+
 # Registers that require an established frame when an instruction names them.
 pub def frame_record_regs(isa : Int32) : Array(Int32)
   if isa == isa_aarch64
@@ -202,6 +226,11 @@ pub def distinct_inputs_and_defs?(isa : Int32, inst : MInst) : Bool
   raise "target: no operand constraints for isa #{isa}"
 end
 
+# Whether the instruction reads a spilled value from the frame as well as from a register.
+pub def reads_frame?(isa : Int32, inst : MInst, v : Int32) : Bool
+  isa == isa_amd64 && amd64_reads_frame?(inst, v)
+end
+
 # Bit-preserving transfers through the integer register file, including the
 # integer select used to implement floating-point select.
 pub def bitwise_gpr_value?(isa : Int32, inst : MInst) : Bool
@@ -233,7 +262,7 @@ pub def typed_fpr_value?(isa : Int32, inst : MInst) : Bool
     return true if op == MOp::Ldr || op == MOp::LdrFrame # typed-fpr-load
     return op == MOp::FAdd || op == MOp::FSub || op == MOp::FMul || op == MOp::FDiv ||
       op == MOp::FNeg || op == MOp::FAbs || op == MOp::FSqrt || op == MOp::FRint ||
-      op == MOp::FMinNm || op == MOp::FMaxNm || op == MOp::FCvt ||
+      op == MOp::FMinNm || op == MOp::FMaxNm || op == MOp::FMAdd || op == MOp::FCvt ||
       op == MOp::Scvtf || op == MOp::Ucvtf
   end
   if isa == isa_amd64
@@ -312,4 +341,15 @@ pub def invert_branch(isa : Int32, inst : MInst) : Bool
     return amd64_invert_branch(inst)
   end
   false
+end
+
+# The memory routine *name* of the C library where the symbol table has this entry: the module's own if it defines one, else
+# the native helper, which is known only once the module is whole (native/driver StreamSymbols).
+pub def undecided_routine(name : String) : String
+  case name
+  when "memcpy"  then "memcpy or __iyi_native_memcpy"
+  when "memmove" then "memmove or __iyi_native_memmove"
+  else
+    "memset or __iyi_native_memset"
+  end
 end

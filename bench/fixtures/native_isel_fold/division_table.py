@@ -9,7 +9,9 @@ widths = (8, 16, 32, 64)
 def signed_divisors(bits):
     hi = (1 << (bits - 1)) - 1
     lo = -(1 << (bits - 1))
-    return sorted({lo, lo + 1, -64, -10, -7, -3, -2, -1, 1, 2, 3, 7, 10, 64, hi})
+    # 15 and 25 take the reciprocal's add step, which 3, 7 and 10 do not.
+    wide = {1000} if bits > 8 else set()
+    return sorted({lo, lo + 1, -64, -10, -7, -3, -2, -1, 1, 2, 3, 7, 10, 15, 25, 64, hi} | wide)
 
 def unsigned_divisors(bits):
     hi = (1 << bits) - 1

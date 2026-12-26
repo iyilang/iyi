@@ -1,0 +1,44 @@
+module app/main
+
+import app/shapes::{Box, Gallery, Shape, Stack, Color, LIMIT, describe, shout}
+import app/deep/uses::{total}
+import app/held::{held}
+import app/letters::{Çay, Çeşit, Ölçü, Renk, Sesli, demle, sayı, yaz, ŞEKER, ÖLÇÜLER}
+import app/claims::{codes, lent, lent_size, name, names, plain, reg, shown, text}
+
+struct Disc
+end
+
+impl Shape for Disc
+  def area : Int32
+    300
+  end
+end
+
+box = Box.new(3).grow
+puts box.side, box.area, box.twice, Box.made
+box.each_corner { |c| print c.to_s + " " }
+puts ""
+stack = Stack(String).new
+stack.push("a")
+puts stack.pop.inspect, stack.pop.inspect
+puts describe(Color::Green), LIMIT, total([box, Box.new(2)])
+gallery = Gallery.new
+gallery.hang(box)
+gallery.hang(Disc.new)
+puts gallery.total, gallery.full?
+name("b")
+puts codes, names, shown, lent.size, lent_size, text, plain, reg
+shout("done")
+puts held
+
+def dinle(s : Sesli) : String
+  s.ses(2)
+end
+
+çay = Çay.new("ığdır")
+puts ŞEKER, ÖLÇÜLER, çay.ad, çay.büyük?, çay.büyük?(9), çay.çeşitler[0].ğ.ı
+puts demle(çay), demle(çay, renk: Renk::İnci), demle(çay, renk: :kırmızı)
+çeşit = Çeşit.new("ş").çevir { |ş| ş.size }
+puts çeşit.ğ, typeof(çeşit), typeof(çay.çeşitler), dinle(çay), Renk::Yeşil.yeşil?, sayı(2)
+yaz ö

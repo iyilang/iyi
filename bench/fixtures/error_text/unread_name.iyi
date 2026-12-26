@@ -1,0 +1,5 @@
+def total(items : Array(Int32 | Striing)) : Int32
+  1
+end
+
+puts total(1)

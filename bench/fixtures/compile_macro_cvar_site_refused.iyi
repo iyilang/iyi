@@ -1,0 +1,10 @@
+# The same for the code of an inline macro site in the def.
+class Holder
+  def initialize
+    {% for n in [1] %}
+      @@x = {{ n }}
+    {% end %}
+  end
+end
+
+Holder.new

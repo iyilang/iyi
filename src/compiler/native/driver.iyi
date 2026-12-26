@@ -1,34 +1,40 @@
+@[Unsafe("NativeStream's threads read a module that is still being lowered: only functions nothing more is written in, and of the rest what does not change; what may change is noted and asked again")]
 module compiler/native/driver
 
 # Compiles one IR module to an object (SPEC 2.2): select, allocate, lay acc the frame, encode each function
 # into .text, and lay the globals acc into their sections. Every failure is returned as its reason.
 
-import compiler/ir/types::{IrType}
+import compiler/ir/types::{IrType, TypeTable}
+import compiler/collector_growth::{pace_collector}
+import compiler/foundation/parallel::{ParallelFeed, ParallelPiece, ParallelWork, feed_parallel, parallel_threads, run_parallel}
 import compiler/ir/inst::{Op, Inst}
 import compiler/ir/values::{Value}
-import compiler/ir/function::{Function, Global, Linkage, TlsModel}
+import compiler/ir/function::{Function, FunctionSink, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/platform/target::{Target}
-import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFunc, FrameDesc}
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFunc, FrameDesc, LineRow}
+import compiler/native/obj/dwarf::{add_eh_frame, add_debug_tables}
 import compiler/native/obj/macho::{write_object}
+import compiler/native/obj/merge::{merge_objects, object_bytes}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
 import compiler/native/mir_const::{hoist_constants}
-import compiler/native/target::{op_name, register_name, condition_shown?, TargetDesc, isa_amd64}
+import compiler/native/target::{op_name, register_name, condition_shown?, TargetDesc, isa_amd64, undecided_routine}
 import compiler/native/targets::{target_desc, select_mir, encode_mir}
 import compiler/native/jump_table::{declare_jump_tables, place_jump_tables, jump_table_section_name, jump_table_elf_section_name}
 import compiler/native/regalloc::{allocate}
+import compiler/native/amd64/peephole::{peephole_function}
 import compiler/native/frame::{lay_out}
 import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
-import compiler/native/emit::{SectionWriter, to_bytes, write_initializer, data_section_name, EncodedFunction, EncodeError}
+import compiler/native/emit::{SectionWriter, to_bytes, global_bytes, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
 import compiler/native/link/elf_exe::{exe_link_names, exe_page_size}
 import compiler/native/link/macho_exe::{MachOExe}
 import compiler/ir/parser::{parse, IrParseError}
-import compiler/ir/verifier::{verify}
+import compiler/ir/verifier::{IrError, verify, verify_function}
 import compiler/native/rt/builtins_text::{builtins_ir}
 import compiler/native/rt/start_linux_amd64_text::{start_linux_x86_64_ir}
 import compiler/native/rt/libc_linux_amd64_text::{libc_linux_x86_64_ir}
@@ -105,6 +111,25 @@ def object_name(mod : Module, name : String) : String
   name[1, name.bytesize - 1]
 end
 
+# The symbols isel-generated calls name, whether the module declares them or not. The 128-bit integer-to-float helpers
+# (x86_64 isel wide_to_fp) come after the others, whose indices stay.
+def isel_helpers : Array(String)
+  ["__iyi_native_memcpy", "__iyi_native_memmove", "__iyi_native_memset",
+   "__iyi_native_fptosi_sat_i128", "__iyi_native_fptoui_sat_i128",
+   "__iyi_native_udivti3", "__iyi_native_umodti3", "__iyi_native_divti3", "__iyi_native_modti3",
+   "__iyi_native_floattidf", "__iyi_native_floatuntidf", "__iyi_native_floattisf", "__iyi_native_floatuntisf"]
+end
+
+# The names a Windows function's frame, thread-local accesses and unwind data use.
+def windows_helpers : Array(String)
+  ["__chkstk", "_tls_index", "__CxxFrameHandler3"]
+end
+
+# The C library's routines a selector calls where the module defines them, and the native helper of each where not.
+def memory_routines : Array(String)
+  ["memcpy", "memmove", "memset"]
+end
+
 # The symbol table of a module: every function and global by name, in the object's order.
 pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
   table = Hash(String, Int32).new
@@ -119,15 +144,7 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
   end
   # Isel-generated calls need symbols before selection; the runtime object
   # supplies them and unused undefined entries are pruned after encoding.
-  ["__iyi_native_memcpy", "__iyi_native_memmove", "__iyi_native_memset",
-   "__iyi_native_fptosi_sat_i128", "__iyi_native_fptoui_sat_i128",
-   "__iyi_native_udivti3", "__iyi_native_umodti3", "__iyi_native_divti3", "__iyi_native_modti3"].each do |helper|
-    next if table[helper]?
-    table[helper] = obj.symbols.size
-    obj.symbols << Symbol.new(helper, SymbolKind::Undefined, SymbolBinding::Global)
-  end
-  # The 128-bit integer-to-float helpers (x86_64 isel wide_to_fp) come after the others, whose indices stay.
-  ["__iyi_native_floattidf", "__iyi_native_floatuntidf", "__iyi_native_floattisf", "__iyi_native_floatuntisf"].each do |helper|
+  isel_helpers.each do |helper|
     next if table[helper]?
     table[helper] = obj.symbols.size
     obj.symbols << Symbol.new(helper, SymbolKind::Undefined, SymbolBinding::Global)
@@ -156,7 +173,7 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
   # and a function with exception funclets names `__CxxFrameHandler3` in its unwind data; the C runtime or the start
   # code defines the first, the linker the second, and ucrtbase.dll the third. An unused one is pruned.
   if mod.target.architecture == "x86_64" && mod.target.windows?
-    ["__chkstk", "_tls_index", "__CxxFrameHandler3"].each do |name|
+    windows_helpers.each do |name|
       next if table[name]?
       table[name] = obj.symbols.size
       obj.symbols << Symbol.new(name, SymbolKind::Undefined, SymbolBinding::Global)
@@ -166,11 +183,11 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
 end
 
 # The MIR of one function after allocation and frame layout: what the encoder receives.
-pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool, target : TargetDesc? = nil) : MFunction | String
+pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool, target : TargetDesc? = nil, layout : DataLayout = mod.layout) : MFunction | String
   chosen = target || target_desc(mod, darwin)
   return chosen.as(String) if chosen.is_a?(String)
   desc = chosen.as(TargetDesc)
-  selected = select_mir(desc, mod, fn, syms, darwin)
+  selected = select_mir(desc, mod, fn, syms, darwin, layout)
   if selected.is_a?(String)
     return selected.as(String)
   end
@@ -178,6 +195,7 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
   fold_result_copies(mf)
   hoist_constants(mf)
   allocate(mf)
+  peephole_function(mf) if mf.isa == isa_amd64
   if mf.naked
     if mf.frame.slots.size > 0 || mf.frame.callee_saved.size > 0
       return "#{fn.name}: a naked function holds no value in a frame slot or a callee-saved register"
@@ -217,8 +235,322 @@ def alignment_refusal(mod : Module, desc : TargetDesc) : String?
   nil
 end
 
-# Compiles the whole module. The object is returned, or the reason compilation stopped.
-pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
+# The IR instructions that pay for a thread of the native phase: about 10 ms of selecting, allocating and encoding, where a
+# thread's start and stop take a tenth of one. The start code and the C subset come to less.
+NATIVE_SHARE = 4000_i64
+
+# The functions of a module compiled ahead of compile_module's loop on several threads. A function's MIR reads the module,
+# the symbol table and the target, and its bytes are made of the MIR alone, so the functions are independent of one
+# another; what depends on their order (the jump tables' symbols, the text) stays in the loop that places them. A function
+# that has jump tables is encoded there too, once its tables have symbols. For a function no thread finished (one of them
+# panicked) there is nothing here and the loop makes it itself, so the first panic or refusal in the module's order is the
+# one that is told. The functions go to the threads largest first, because the last step to start is the one everyone
+# waits for.
+pub class NativeWork < ParallelWork
+  getter mfs : Array(MFunction | String | Nil)
+  getter encoded : Array(EncodedFunction | EncodeError | Nil)
+  @pacing : Atomic(Int32)
+
+  def initialize(@mod : Module, @desc : TargetDesc, @syms : Hash(String, Int32), @darwin : Bool, @fns : Array(Function), weights : Array(Int32), threads : Int32)
+    count = @fns.size
+    @mfs = Array(MFunction | String | Nil).new(count, nil)
+    @encoded = Array(EncodedFunction | EncodeError | Nil).new(count, nil)
+    @layouts = Array(DataLayout).new(threads) { @mod.layout.fresh } # a-layout-a-thread
+    @pacing = Atomic(Int32).new(0)
+    @order = Array(Int32).new(count) { |k| k }
+    @order.sort_in_place_by { |k| -weights[k] }
+  end
+
+  def run(step : Int32, worker : Int32) : Nil
+    # A collection is run by the first thread between two functions when it is due, one at a time. Left to one thread, it came
+    # when that one had a turn, on a busy machine or behind a long function after the others had allocated twice as much.
+    if @pacing.compare_and_set(0, 1)[1]
+      pace_collector(task: true)
+      @pacing.set(0)
+    end
+    at = @order[step]
+    made = function_mir(@mod, @fns[at], @syms, @darwin, @desc, @layouts[worker])
+    if made.is_a?(MFunction) && made.jump_tables.empty? # tables-need-symbols
+      @encoded[at] = encode_mir(made)
+      made.blocks = [] of MBlock unless @desc.object_format == ObjFormat::Coff # the encoded bytes are all the loop reads
+    end
+    @mfs[at] = made # function-slot
+    nil
+  end
+end
+
+# NativeWork done for *fns*, or nil when compile_module's loop is to compile them.
+pub def compile_ahead(mod : Module, fns : Array(Function), syms : Hash(String, Int32), darwin : Bool, desc : TargetDesc) : NativeWork?
+  weights = fns.map { |fn| fn.blocks.sum { |block| block.insts.size } }
+  threads = parallel_threads(fns.size, weights.sum { |weight| weight.to_i64 }, NATIVE_SHARE)
+  return nil if threads < 2
+  work = NativeWork.new(mod, desc, syms, darwin, fns, weights, threads)
+  run_parallel(work, fns.size, threads)
+  work
+end
+
+# The symbols one thread of a NativeStream has met, numbered as it met them: the module's own table is not made before the
+# module is whole.
+class StreamSymbols
+  getter table : Hash(String, Int32)
+  getter names : Array(String)
+
+  def initialize
+    @table = Hash(String, Int32).new
+    @names = [] of String
+    isel_helpers.each { |name| add(name) }
+    windows_helpers.each { |name| add(name) }
+    memory_routines.each { |name| add(undecided_routine(name)) }
+  end
+
+  def add(name : String) : Nil
+    return nil if @table.has_key?(name)
+    @table[name] = @names.size
+    @names << name
+    nil
+  end
+
+  # Meets every symbol the function's instructions name, and answers whether it takes the address of one as another
+  # image's (`foreign?`), which the lowering may yet define. A call names its callee, whoever defines it.
+  def meet(fn : Function) : Bool
+    foreign = false
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        called = inst.op == Op::Call || inst.op == Op::Invoke
+        inst.each_arg do |arg|
+          if called && arg.is_a?(Function)
+            add(arg.name)
+          elsif meet_value(arg)
+            foreign = true
+          end
+          called = false
+        end
+      end
+    end
+    foreign
+  end
+
+  private def meet_value(value : Value) : Bool
+    foreign = false
+    if value.is_a?(Function) || value.is_a?(Global)
+      add(value.name)
+      foreign = foreign?(value)
+    elsif value.is_a?(Inst) && (value.op == Op::ConstExpr || value.op == Op::ConstAggregate || value.op == Op::GlobalAddr || value.op == Op::FunctionAddr)
+      value.each_arg { |arg| foreign = true if meet_value(arg) }
+    end
+    foreign
+  end
+end
+
+# Whether a symbol's address is taken as one another image may define: what the selectors ask of a function and a global,
+# and the one answer about them that a lowering changes, when it gives a body or an initializer to what it had declared.
+def foreign?(value : Value) : Bool
+  if value.is_a?(Function)
+    return value.declaration? && value.visibility == Visibility::Default && !value.dso_local
+  end
+  return false unless value.is_a?(Global)
+  value.initializer.nil? && value.linkage == Linkage::External && value.visibility == Visibility::Default && !value.dso_local
+end
+
+# The number a jump table of a streamed function has until its symbol is declared: beyond every symbol.
+STREAM_TABLES = 1073741824
+
+# A few functions of a stream, and what the thread that took them made of each: the rules it breaks, its MIR and its code,
+# whose symbols are the thread's (StreamSymbols). What could not be made is nil, and compile_module's loop makes it.
+@[Share]
+class NativePiece < ParallelPiece
+  getter functions : Array(Function)
+  getter errors : Array(Array(IrError)?)
+  getter mfs : Array(MFunction?)
+  getter encoded : Array(EncodedFunction?)
+  # The functions left because they take an address as another image's while the module is not *whole*.
+  getter left : Array(Function)
+  getter worker : Int32 = 0
+
+  def initialize(@stream : NativeStream, @functions : Array(Function), @whole : Bool)
+    count = @functions.size
+    @errors = Array(Array(IrError)?).new(count, nil)
+    @mfs = Array(MFunction?).new(count, nil)
+    @encoded = Array(EncodedFunction?).new(count, nil)
+    @left = [] of Function
+  end
+
+  def run(worker : Int32) : Nil
+    @worker = worker
+    @functions.each_with_index do |fn, at|
+      errors = verify_function(@stream.module, fn, @stream.types[worker])
+      @errors[at] = errors
+      compile(fn, at) if errors.empty?
+    end
+    nil
+  end
+
+  private def compile(fn : Function, at : Int32) : Nil
+    symbols = @stream.symbols[@worker]
+    if symbols.meet(fn) && !@whole # defined-since
+      @left << fn
+      return nil
+    end
+    made = function_mir(@stream.module, fn, symbols.table, @stream.darwin, @stream.desc, @stream.layouts[@worker])
+    # A function with exception funclets names symbols in its tables too.
+    return nil unless made.is_a?(MFunction) && made.eh.nil?
+    made.jump_tables.each_with_index { |table, k| table.sym = STREAM_TABLES + k }
+    encoded = encode_mir(made)
+    return nil unless encoded.is_a?(EncodedFunction)
+    made.blocks = [] of MBlock unless @stream.desc.object_format == ObjFormat::Coff # the encoded bytes are all the loop reads
+    @encoded[at] = encoded
+    @mfs[at] = made
+    nil
+  end
+end
+
+# The functions of a module verified and compiled while the module is still being lowered. The lowering hands each over once
+# nothing more is written in it (`take`), and the rest when the module is whole (`finish`); compile_module then places all
+# of them in the module's order, so the object is the one it would have made alone.
+# A thread reads the functions it was handed, and of what they name the signature, the name and `foreign?`, the last of
+# which the lowering may still change: a function that turns on it is left until the module is whole (`settle`). The types of a
+# function handed over are whole. The module's type table, its lists and its name tables are the lowering's alone.
+@[Share]
+pub class NativeStream < FunctionSink
+  # The IR instructions of a piece: some milliseconds of work, and a few hundred pieces for a large program.
+  PIECE = 2000
+
+  getter module : Module
+  getter desc : TargetDesc
+  getter darwin : Bool
+  getter layouts : Array(DataLayout)
+  getter symbols : Array(StreamSymbols)
+  getter types : Array(TypeTable)
+
+  def initialize(@feed : ParallelFeed, @module : Module, @desc : TargetDesc, @darwin : Bool, @threads : Int32)
+    @layouts = Array(DataLayout).new(@threads) { @module.layout.fresh }
+    @symbols = Array(StreamSymbols).new(@threads) { StreamSymbols.new }
+    @types = Array(TypeTable).new(@threads) { @module.types.aside }
+    @whole = false
+    @pieces = [] of NativePiece
+    @open = [] of Function
+    @weight = 0
+    @taken = Hash(Function, Bool).new
+    @found = Hash(Function, Tuple(NativePiece, Int32)).new
+    @numbers = [] of Array(Int32)
+  end
+
+  # The stream of a module on *threads* threads, or nil for a target that has no code generator.
+  def self.of(feed : ParallelFeed, mod : Module, threads : Int32) : NativeStream?
+    return nil unless native_program?(mod)
+    darwin = mod.target.darwin?
+    desc = target_desc(mod, darwin)
+    desc.is_a?(TargetDesc) ? NativeStream.new(feed, mod, desc, darwin, threads) : nil
+  end
+
+  def take(fn : Function) : Nil
+    @taken[fn] = true
+    gather(fn)
+  end
+
+  def taken?(fn : Function) : Bool
+    @taken.has_key?(fn)
+  end
+
+  private def gather(fn : Function) : Nil
+    @open << fn
+    fn.blocks.each { |block| @weight += block.insts.size }
+    hand_over if @weight >= PIECE
+    nil
+  end
+
+  private def hand_over : Nil
+    piece = NativePiece.new(self, @open, @whole)
+    @pieces << piece
+    @feed.offer(piece)
+    @open = [] of Function
+    @weight = 0
+    nil
+  end
+
+  # Hands over every function that was not, the module being whole.
+  def finish : Nil
+    hand_over unless @open.empty?
+    @whole = true
+    @module.functions.each { |fn| take(fn) unless fn.declaration? || taken?(fn) }
+    hand_over unless @open.empty?
+    nil
+  end
+
+  # Called when the threads are done, the module being whole, with the functions written in after all (*changed*): threads
+  # compile these again, and the ones left.
+  def settle(changed : Array(Function)) : Nil
+    left = note(0)
+    changed.each do |fn|
+      @found.delete(fn)
+      left << fn unless left.includes?(fn)
+    end
+    return nil if left.empty?
+    first = @pieces.size
+    @feed = ParallelFeed.new
+    feed_parallel(@feed, @threads) do
+      left.each { |fn| gather(fn) }
+      hand_over unless @open.empty?
+    end
+    note(first)
+    nil
+  end
+
+  # Where each function of the pieces from *first* on is, and those the threads left.
+  private def note(first : Int32) : Array(Function)
+    left = [] of Function
+    (first...@pieces.size).each do |k|
+      piece = @pieces[k]
+      piece.functions.each_with_index { |fn, at| @found[fn] = {piece, at} }
+      left.concat(piece.left)
+    end
+    left
+  end
+
+  # What the functions break of the verifier's rules, for each one checked.
+  def errors : Hash(Function, Array(IrError))
+    known = Hash(Function, Array(IrError)).new
+    @found.each do |fn, place|
+      if errors = place[0].errors[place[1]]
+        known[fn] = errors
+      end
+    end
+    known
+  end
+
+  # The object's number of each symbol each thread met, -1 for one it does not have.
+  def number(syms : Hash(String, Int32)) : Nil
+    routines = Hash(String, Int32).new
+    memory_routines.each do |name|
+      defined = @module.function?(name)
+      routines[undecided_routine(name)] = syms[defined.nil? || defined.declaration? ? "__iyi_native_" + name : name]
+    end
+    @numbers = @symbols.map { |met| met.names.map { |name| syms[name]? || routines[name]? || -1 } }
+    nil
+  end
+
+  # The function's MIR, its code and the numbers of the symbols in that code, or nil when no thread made it.
+  def made?(fn : Function) : Tuple(MFunction, EncodedFunction, Array(Int32))?
+    place = @found[fn]?
+    return nil if place.nil?
+    piece, at = place
+    mf = piece.mfs[at]
+    encoded = piece.encoded[at]
+    return nil if mf.nil? || encoded.nil?
+    numbers = @numbers[piece.worker]
+    return nil if encoded.relocs.any? { |reloc| reloc.symbol < STREAM_TABLES && numbers[reloc.symbol] < 0 }
+    {mf, encoded, numbers}
+  end
+end
+
+# Compiles the whole module. The object is returned, or the reason compilation stopped. An ELF object of a module that
+# asks for it (Module#unwind_tables) carries the call frame information a backtrace walks the stack by (`.eh_frame`),
+# and with Module#debug_lines the debug tables that name each function and the source line of each of its calls
+# (obj/dwarf.iyi). The start code and the C subset ask for neither: where the walk reaches them it stops, as it does
+# at the C library's own frames.
+# The module is used up: each function's body is given up when its code is in the object.
+# *stream*: the functions compiled while the module was lowered.
+pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil) : ObjectFile | String
   target = mod.target
   chosen = target_desc(mod, darwin)
   return chosen.as(String) if chosen.is_a?(String)
@@ -243,27 +575,44 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
   # .text states the largest alignment among its functions, and at least the target's own: a function that asks
   # for more (`align 64`) starts on that boundary in the section, and a linker places the section by what it states.
   text_align = desc.code_align
-  mod.functions.each do |fn|
-    next if fn.declaration?
-    mf = function_mir(mod, fn, syms, darwin, desc)
+  fns = mod.functions.reject { |fn| fn.declaration? }
+  ahead = stream ? nil : compile_ahead(mod, fns, syms, darwin, desc)
+  stream.number(syms) if stream
+  fns.each_with_index do |fn, at|
+    pace_collector unless ahead || stream
+    streamed = stream ? stream.made?(fn) : nil
+    mf = (ahead ? ahead.mfs[at] : nil) || (streamed ? streamed[0] : nil) || function_mir(mod, fn, syms, darwin, desc)
     return mf if mf.is_a?(String)
     declare_jump_tables(obj, mf.as(MFunction))
-    encoded = encode_mir(mf.as(MFunction))
+    encoded = (ahead ? ahead.encoded[at] : nil) || (streamed ? streamed[1] : nil) || encode_mir(mf.as(MFunction))
     return "#{fn.name}: #{encoded.as(EncodeError).message}" if encoded.is_a?(EncodeError)
     enc = encoded.as(EncodedFunction)
     align = fn.alignment.to_i64 > desc.code_align ? fn.alignment.to_i64 : desc.code_align
     text_align = align if align > text_align # text-section-alignment
     text.pad_to(align)                       # function-alignment
-    base = text.append(enc.bytes, enc.relocs)
+    if streamed
+      tables = mf.as(MFunction).jump_tables
+      numbers = streamed[2]
+      base = text.append(enc.bytes, enc.relocs) { |symbol| symbol < STREAM_TABLES ? numbers[symbol] : tables[symbol - STREAM_TABLES].sym }
+    else
+      base = text.append(enc.bytes, enc.relocs)
+    end
     index = syms[fn.name]
     place_jump_tables(obj, mf.as(MFunction), index, enc.block_offsets, jump_tables)
     obj.symbols[index].value = base
     obj.symbols[index].size = enc.bytes.size.to_i64
     obj.symbols[index].section = 0
+    if mod.unwind_tables
+      # A naked body has no frame to describe, but hosted's line table has a row at its start (the asm carries the def's place),
+      # and a frame whose address lies just past it (a fiber's root) is named by that row.
+      obj.frame_descs << FrameDesc.new(index, enc.bytes.size, enc.frame_events) if desc.object_format == ObjFormat::Elf && !mf.as(MFunction).naked
+      note_lines(obj, fn, mf.as(MFunction), enc, index) if mod.debug_lines
+    end
     if desc.object_format == ObjFormat::Coff && !mf.as(MFunction).naked
       placed = place_unwind_data(mf.as(MFunction), enc, index, syms["__CxxFrameHandler3"], xdata, unwind_rows)
       return "#{fn.name}: #{placed}" if placed
     end
+    fn.release_body
   end
   layout = mod.layout
   # .rodata, .data and .bss each state the largest alignment among their globals, and at least 8: a linker places
@@ -281,12 +630,12 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
       bss_size = ((bss_size + align - 1_i64) // align) * align
       obj.symbols[index].section = 3
       obj.symbols[index].value = bss_size
-      bss_size = bss_size + layout.store_size(g.value_type)
+      bss_size = bss_size + layout.alloc_size(g.value_type)
       next
     end
-    w = SectionWriter.new
-    message = write_initializer(layout, w, syms, g.value_type, g.initializer, 0_i64, desc.object_format == ObjFormat::Coff)
-    return "#{g.name}: #{message}" if message
+    written = global_bytes(layout, syms, g, desc.object_format == ObjFormat::Coff)
+    return written if written.is_a?(String)
+    w = written.as(SectionWriter)
     # A constant that holds an address (a table of names, a vtable) needs the loader to slide each entry, and no
     # format lets it write into read-only text or .rodata. It goes with the writable data. LLVM gives such a
     # constant its own section (__DATA,__const, .data.rel.ro) that is protected after loading; this places it in
@@ -302,7 +651,7 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     base = target_writer.append(w.bytes, w.relocs)
     obj.symbols[index].section = read_only ? 1 : 2
     obj.symbols[index].value = base
-    obj.symbols[index].size = layout.store_size(g.value_type)
+    obj.symbols[index].size = layout.alloc_size(g.value_type)
   end
   obj.sections << Section.new(".text", SectionKind::Text, text_align.to_i32, to_bytes(text.bytes), text.bytes.size.to_i64, text.relocs)
   obj.sections << Section.new(".rodata", SectionKind::ReadOnly, rodata_align.to_i32, to_bytes(rodata.bytes), rodata.bytes.size.to_i64, rodata.relocs)
@@ -350,7 +699,27 @@ pub def compile_module(mod : Module, darwin : Bool) : ObjectFile | String
     obj.sections << Section.new(".pdata", SectionKind::Unwind, 4, to_bytes(pdata.bytes), pdata.bytes.size.to_i64, pdata.relocs)
   end
   drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64)
+  if desc.object_format == ObjFormat::Elf && mod.unwind_tables
+    add_eh_frame(obj)
+    add_debug_tables(obj, mod.files)
+  end
+  obj.debug_files = mod.files if mod.debug_lines
   obj
+end
+
+# The debug function of one encoded function: its name as a backtrace spells it and the place of each of its calls.
+def note_lines(obj : ObjectFile, fn : Function, mf : MFunction, enc : EncodedFunction, index : Int32) : Nil
+  name = ""
+  if sp = fn.subprogram
+    name = sp.display_name
+  end
+  return if name.empty? && enc.rows.empty?
+  rows = [] of LineRow
+  enc.rows.each do |row|
+    loc = mf.locs[row[1]]
+    rows << LineRow.new(row[0], loc.file, loc.line, loc.column)
+  end
+  obj.debug_funcs << DebugFunc.new(index, name, rows)
 end
 
 # The unwind data of one Windows function: its UNWIND_INFO and its row, and with exception funclets the C++
@@ -443,7 +812,12 @@ pub def pe_program?(mod : Module) : Bool
 end
 
 pub def native_program?(mod : Module) : Bool
-  elf_program?(mod) || pe_program?(mod) || (mod.target.architecture == "aarch64" && mod.target.darwin?)
+  native_target?(mod.target)
+end
+
+# Whether a program is built for *target*, asked before there is a module of it.
+pub def native_target?(target : Target) : Bool
+  target.architecture == "x86_64" ? target.linux? || target.msvc? : target.architecture == "aarch64" && target.darwin?
 end
 
 # The three targets, as a refusal names them.
@@ -586,9 +960,9 @@ end
 # The objects of a native program, in link order: the program's and the runtime's, each compiled by this backend,
 # and on x86_64 Linux and Windows the start code first; on x86_64 Linux the C subset's functions the program calls
 # come last. A refusal comes back as its reason.
-pub def native_program_objects(mod : Module, runtime : Module) : Array(ObjectFile) | String
+pub def native_program_objects(mod : Module, runtime : Module, stream : NativeStream? = nil) : Array(ObjectFile) | String
   darwin = !(elf_program?(mod) || pe_program?(mod))
-  program = compile_module(mod, darwin)
+  program = compile_module(mod, darwin, stream)
   return program.as(String) if program.is_a?(String)
   rt = compile_module(runtime, darwin)
   return rt.as(String) if rt.is_a?(String)
@@ -601,6 +975,14 @@ pub def native_program_objects(mod : Module, runtime : Module) : Array(ObjectFil
   return libc.as(String) if libc.is_a?(String)
   objects << libc.as(ObjectFile) if libc.is_a?(ObjectFile)
   objects
+end
+
+# The program as one relocatable object, for the linker of its target and not this compiler's: its own code and the
+# runtime's, of *objects* in native_program_objects' order. The start code and the C subset are what the C library a
+# linker adds has of its own.
+pub def relocatable_program(mod : Module, objects : Array(ObjectFile)) : Bytes
+  from = elf_program?(mod) || pe_program?(mod) ? 1 : 0
+  object_bytes(merge_objects(objects[from, 2]))
 end
 
 # The library a Windows program names is one of the floor's DLLs, written without `.dll`, in any case: the import
@@ -633,8 +1015,9 @@ end
 # program's and the runtime's objects, by the host's C compiler driver, with each library as `-l` and then
 # `link_args` (link_program's: each used lib's ldflags and `-l` library, in hosted's order). An undefined name the
 # program defines as a top-level `fun` with a body (`iyi_funs`) is iyi code that was not built, no C: the static link
-# refuses it by its name, as it did before the libc link (a dropped import, bench/selfhost_compile_exercise.sh).
-pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifier : String, libraries : Array(String), link_args : Array(String) = [] of String, thread_call : String? = nil, iyi_funs : Array(String) = [] of String) : LinkedImage | String
+# refuses it by its name, as it did before the libc link (a dropped import, bench/selfhost_compile_exercise.sh). `flags`
+# are the command line's for the C compiler driver (`--link-flags`): with any but `-static` it is the driver that links.
+pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifier : String, libraries : Array(String), link_args : Array(String) = [] of String, thread_call : String? = nil, iyi_funs : Array(String) = [] of String, flags : Array(String) = [] of String) : LinkedImage | String
   if elf_program?(mod)
     args = [] of String
     libraries.each { |library| args << "-l#{library}" }
@@ -650,13 +1033,14 @@ pub def link_native_objects(mod : Module, objects : Array(ObjectFile), identifie
       called = nil
     end
     if called # user-pthread-libc
-      return link_with_libc([objects[1], objects[2]], args, "the program calls #{called} itself, and the C subset's thread functions serve only the runtime's threads")
+      return link_with_libc([objects[1], objects[2]], args, "the program calls #{called} itself, and the C subset's thread functions serve only the runtime's threads", flags)
     end
+    asked = flags.find { |flag| flag != "-static" } || "" if asked.empty?
     if names.empty? && asked.empty? # elf-static-link
       result = link(objects, LinkOptions.new(identifier, "_start", [] of String))
     else
       why = names.empty? ? "the program links with #{asked}" : "the program calls #{name_beyond_subset(mod, names)}, which is not in the C subset"
-      return link_with_libc([objects[1], objects[2]], args, why)
+      return link_with_libc([objects[1], objects[2]], args, why, flags)
     end
   elsif pe_program?(mod)
     libraries.each do |library|
@@ -678,9 +1062,10 @@ end
 # compiler driver (link_native_objects). A refusal or link error comes back as its reason, which names the function,
 # object, symbol or library.
 pub def link_native_program(mod : Module, runtime : Module, identifier : String, libraries : Array(String) = [] of String) : LinkedImage | String
+  thread_call = ir_thread_call(mod) # read before the bodies are given up
   objects = native_program_objects(mod, runtime)
   return objects.as(String) if objects.is_a?(String)
-  link_native_objects(mod, objects.as(Array(ObjectFile)), identifier, libraries_of(mod, libraries), [] of String, ir_thread_call(mod))
+  link_native_objects(mod, objects.as(Array(ObjectFile)), identifier, libraries_of(mod, libraries), [] of String, thread_call)
 end
 
 # The first `pthread_` function a function of `mod` calls, other than the runtime's own thread start and join
@@ -748,6 +1133,7 @@ def dump_inst(isa : Int32, inst : MInst) : String
   text = text + " " + parts.join(", ") unless parts.empty?
   text = text + " #imm=#{inst.imm}" if inst.imm != 0_i64
   text = text + " cond=#{inst.cond}" if condition_shown?(isa, inst) # dump-branch-condition
+  text = text + " scale=#{inst.scale}" if inst.scale > 0
   text = text + " target=#{inst.target}" if inst.target >= 0
   text = text + " table=#{inst.table}" if inst.table >= 0
   text = text + " sym=#{inst.sym}" if inst.sym >= 0

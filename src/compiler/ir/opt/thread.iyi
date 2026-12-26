@@ -1,0 +1,350 @@
+module compiler/ir/opt/thread
+
+import std/indexable
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/numbering::{ValueMap}
+import compiler/ir/rows::{refill}
+import compiler/ir/opt/analysis::{KeptTables}
+
+# A test whose answer the way to it already gave: `if c; a; else; b; end; x; if c; ...`. The block that holds the second test
+# goes once behind each way in, and each copy goes on to the side its way knows. What the block does besides is little, or the
+# copies would cost more than the test.
+THREAD_INSTS = 5
+THREAD_WAYS  = 4
+# The most a run of blocks between a join and the test may hold: what an update of an array's element does between its two checks.
+THREAD_RUN = 14
+
+pub def run_thread(mod : Module, fn : Function) : Bool
+  tests = repeated_tests(fn)
+  return false if tests.empty?
+  Threading.new(fn, tests).run
+end
+
+# The blocks that branch on a value more than one block branches on, by that value.
+def repeated_tests(fn : Function) : Hash(Value, Array(Block))
+  tests = Hash(Value, Array(Block)).new
+  fn.blocks.each do |block|
+    cond = tested(block)
+    next if cond.nil?
+    if known = tests[cond]?
+      known << block
+    else
+      tests[cond] = [block]
+    end
+  end
+  repeated = Hash(Value, Array(Block)).new
+  tests.each { |cond, blocks| repeated[cond] = blocks if blocks.size > 1 }
+  repeated
+end
+
+# The value a block's branch asks of, when it is no constant.
+def tested(block : Block) : Value?
+  return nil unless block.terminated? && block.terminator.op == Op::CondBr
+  branch = block.terminator
+  cond = branch.args[0]
+  return nil if branch.loop_mark != 0 || branch.targets[0] == branch.targets[1] || (cond.is_a?(Inst) && cond.as(Inst).op == Op::ConstInt)
+  cond
+end
+
+class Threading
+  def initialize(@fn : Function, @tests : Hash(Value, Array(Block)))
+    @fn.relink
+    @cfg = KeptTables.cfg(@fn)
+    @dom = KeptTables.dom(@fn)
+    @du = KeptTables.uses(@fn)
+    @gone = Hash(Block, Bool).new
+    @behind = Hash(Block, Int32).new
+    @copied = Hash(Block, Block).new
+    @owners = ValueMap(Block).new
+    @owned = false
+    @last_values = Hash(Value, Value).new
+  end
+
+  # Where a block is in the graph as it was: a copy stands behind the block it is entered from.
+  def place(block : Block) : Int32
+    @behind[block]? || @cfg.index(block)
+  end
+
+  # Whether every way to a block leads through `side`. Of a copy it is only known that it stands behind the block it is entered
+  # from, and so does all else that block leads to: nothing but the copy itself is behind it for sure.
+  def behind?(side : Block, block : Block) : Bool
+    return side == block if @copied.has_key?(side) # thread-behind-a-copy
+    @dom.dominates?(place(side), place(block))
+  end
+
+  # A block taken out of the function leaves what dominates what among the others as it was: its copies stand where it stood.
+  def run : Bool
+    @tests.each do |cond, blocks|
+      blocks.each { |block| thread(cond, block, blocks) }
+    end
+    return false if @gone.empty?
+    kept = @fn.blocks.reject { |block| @gone.has_key?(block) }
+    refill(@fn.blocks, kept)
+    @fn.relink
+    true
+  end
+
+  def thread(cond : Value, block : Block, blocks : Array(Block)) : Nil
+    return if @gone.has_key?(block) || thread_run(cond, block, blocks)
+    return if block.preds.size < 2 || block.preds.size > THREAD_WAYS || block.loop_id != 0 || block == @fn.blocks[0]
+    return unless copied?(block)
+    branch = block.terminator
+    at = place(block)
+    # Neither the head of a loop nor a turn's end: the copies would give the loop a second way in or round. A block that goes to a
+    # copy already stays as well: the copy reads what it makes.
+    return if block.preds.any? { |p| @dom.dominates?(at, place(p)) } || branch.targets.any? { |t| t.loop_id != 0 || @dom.dominates?(place(t), at) } # thread-loop
+    ways = [] of Bool
+    block.preds.each do |pred|
+      way = answer(cond, block, pred, blocks)
+      return if way.nil?
+      ways << way
+    end
+    block.preds.dup.each_with_index { |pred, k| copy_onto(block, pred, branch.targets[ways[k] ? 0 : 1]) }
+    branch.targets.each { |to| drop_way(to, block) }
+    drop(block)
+  end
+
+  # The block no longer leads to `to`.
+  def drop_way(to : Block, block : Block) : Nil
+    to.preds.delete(block)
+    to.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      k = phi.targets.index(block)
+      next if k.nil?
+      phi.args.each_with_index { |_, n| @du.remove(phi, n) } # thread-uses-kept
+      phi.targets.delete_at(k)
+      phi.args.delete_at(k)
+      phi.args.each_with_index { |_, n| @du.add(phi, n) }
+    end
+  end
+
+  # A copy of the block leads to `to` too: its phis take what the block brought, as the copy has it.
+  def add_way(to : Block, block : Block, copy : Block, values : Hash(Value, Value)) : Nil
+    to.preds << copy
+    to.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      k = phi.targets.index(block)
+      next if k.nil?
+      value = phi.args[k]
+      phi.args << (values[value]? || value) # thread-run-way-value
+      phi.targets << copy
+      @du.add(phi, phi.args.size - 1)
+    end
+  end
+
+  def drop(block : Block) : Nil
+    block.insts.each { |inst| inst.args.each_with_index { |_, n| @du.remove(inst, n) } }
+    @gone[block] = true
+  end
+
+  # Whether the block is small enough to copy, holds nothing that may not run in two places of the code, and makes nothing any
+  # other block reads.
+  def copied?(block : Block) : Bool
+    count = 0
+    block.insts.each do |inst|
+      next if inst == block.terminator
+      if inst.op != Op::Phi
+        count = count + 1
+        return false if count > THREAD_INSTS || inst.op == Op::Alloca || inst.op == Op::Call || inst.op == Op::VaArg || inst.op == Op::LandingPad # thread-copied
+      end
+      @du.uses(inst).each do |use|
+        user = use.user
+        next if block.insts.any? { |own| own == user }
+        return false unless user.op == Op::Phi # thread-local-values
+        user.args.each_with_index { |arg, k| return false if arg == inst && user.targets[k] != block }
+      end
+    end
+    true
+  end
+
+  # What the way through `pred` says of the condition: the way itself is a side of a test of it, or lies behind one.
+  def answer(cond : Value, block : Block, pred : Block, blocks : Array(Block)) : Bool?
+    return nil if @gone.has_key?(pred) || !pred.terminated? || pred.terminator.targets.count { |t| t == block } != 1
+    return nil unless pred.terminator.op == Op::Br || pred.terminator.op == Op::CondBr
+    return pred.terminator.targets[0] == block if tested(pred) == cond # thread-direct
+    from = place(pred)
+    blocks.each do |test|
+      next if test == block
+      2.times do |side|
+        entry = test.terminator.targets[side]
+        if @copied.has_key?(entry)
+          return side == 0 if entry == pred
+          next # thread-copy-alone
+        end
+        # The test may be gone itself: a copy of it that goes this way says the same.
+        next unless entry.preds.size == 1 && (entry.preds[0] == test || @copied[entry.preds[0]]? == test) # thread-one-way
+        return side == 0 if @dom.dominates?(place(entry), from)                                           # thread-side
+      end
+    end
+    nil
+  end
+
+  # The blocks from a join to the test, each entered from the one before alone, which goes on to it or somewhere else. nil when there
+  # is no join above the test, or the run holds what may not be copied.
+  def run_to(block : Block) : Array(Block)?
+    run = [block]
+    count = 0
+    loop do
+      first = run[0]
+      return nil if first == @fn.blocks[0] || first.loop_id != 0 || @gone.has_key?(first)
+      first.insts.each do |inst|
+        next if inst.op == Op::Phi
+        count = count + 1
+        return nil if count > THREAD_RUN || inst.op == Op::Alloca || inst.op == Op::Call || inst.op == Op::Invoke || inst.op == Op::VaArg || inst.op == Op::LandingPad # thread-run-copied
+      end
+      return run if first.preds.size > 1
+      return nil if first.preds.empty? || run.size >= 4
+      before = first.preds[0]
+      return nil unless before.terminated?
+      term = before.terminator
+      if term.op == Op::CondBr && term.loop_mark == 0 && term.targets[0] != term.targets[1]
+        other = term.targets[term.targets[0] == first ? 1 : 0]
+        return nil if other.loop_id != 0 || run.includes?(other) || @dom.dominates?(place(other), place(before)) # thread-run-way-out
+      elsif term.op != Op::Br || term.loop_mark != 0
+        return nil
+      end
+      run.insert(0, before)
+    end
+  end
+
+  # `sum = a[i] + 1; a[i] = sum`: between the two checks of the index the element is read and the sum is checked. Every way into the
+  # run knows how the index's check comes out again, so the run goes once behind each, and the side it leads to takes over what the
+  # run made.
+  def thread_run(cond : Value, block : Block, blocks : Array(Block)) : Bool
+    run = run_to(block)
+    return false if run.nil?
+    join = run[0]
+    branch = block.terminator
+    return false if join.preds.size > THREAD_WAYS || branch.targets.any? { |t| t.loop_id != 0 || t.preds.size != 1 || run.includes?(t) } # thread-run-sides
+    at = place(join)
+    return false if join.preds.any? { |p| @dom.dominates?(at, place(p)) } # thread-run-loop
+    ways = [] of Int32
+    join.preds.each do |pred|
+      way = answer(cond, join, pred, blocks)
+      return false if way.nil?
+      ways << (way ? 0 : 1)
+    end
+    return false unless ways.includes?(0) && ways.includes?(1)
+    unless @owned
+      @owned = true
+      @fn.blocks.each { |b| b.insts.each { |inst| @owners[inst] = b } }
+    end
+    # What reads a value of the run outside it stands behind one of the two sides.
+    sides = branch.targets
+    readers = [] of {Inst, Int32, Inst, Int32}
+    run.each do |b|
+      b.insts.each do |made|
+        @du.uses(made).each do |use|
+          owner = @owners[use.user]?.as(Block)
+          next if run.includes?(owner)
+          next if use.user.op == Op::Phi && run.includes?(use.user.targets[use.index]) # its copies bring their own
+          from = use.user.op == Op::Phi ? use.user.targets[use.index] : owner
+          side = behind?(sides[0], from) ? 0 : (behind?(sides[1], from) ? 1 : -1)
+          return false if side < 0 # thread-run-readers
+          readers << {use.user, use.index, made, side}
+        end
+      end
+    end
+    copies = [] of {Block, Hash(Value, Value), Int32}
+    join.preds.dup.each_with_index do |pred, k|
+      copies << {copy_run(run, pred, branch.targets[ways[k]]), @last_values, ways[k]}
+    end
+    2.times do |side|
+      to = branch.targets[side]
+      to.preds.delete(block)
+      taken = Hash(Inst, Inst).new
+      readers.each do |reader|
+        next unless reader[3] == side
+        phi = taken[reader[2]]?
+        if phi.nil?
+          phi = Inst.new(Op::Phi, reader[2].type, [] of Value, 0_i64, nil, [] of Block, [] of Int64, "")
+          copies.each do |copy|
+            next unless copy[2] == side
+            phi.args << copy[1][reader[2]]
+            phi.targets << copy[0]
+          end
+          phi.args.each_with_index { |_, n| @du.add(phi, n) }
+          @owners[phi] = to
+          to.insts.insert(0, phi)
+          taken[reader[2]] = phi
+        end
+        @du.remove(reader[0], reader[1])
+        reader[0].args[reader[1]] = phi
+        @du.add(reader[0], reader[1])
+      end
+    end
+    run.each do |b|
+      b.terminator.targets.each { |t| drop_way(t, b) unless run.includes?(t) }
+      drop(b)
+    end
+    true
+  end
+
+  # The run once more, entered from `pred` and gone on to `to`. The last block of it; what each value is there is left in @last_values.
+  def copy_run(run : Array(Block), pred : Block, to : Block) : Block
+    values = Hash(Value, Value).new
+    from = pred
+    last = pred
+    run.each_with_index do |block, n|
+      copy = @fn.append_basic_block("thread")
+      @behind[copy] = place(pred)
+      @copied[copy] = block # thread-run-copies
+      block.insts.each do |inst|
+        break if inst == block.terminator
+        if inst.op == Op::Phi
+          values[inst] = inst.args[inst.targets.index(pred).as(Int32)] # thread-run-way
+          next
+        end
+        same = Inst.new(inst.op, inst.type, inst.args.map { |arg| values[arg]? || arg }, inst.aux_int, inst.aux, [] of Block, [] of Int64, "")
+        same.loc = inst.loc
+        values[inst] = same
+        push(copy, same)
+      end
+      from.terminator.targets.each_with_index { |t, k| from.terminator.targets[k] = copy if t == block }
+      copy.preds << from
+      term = block.terminator
+      leads = n == run.size - 1 ? [to] : term.targets.dup
+      op = n == run.size - 1 ? Op::Br : term.op
+      args = op == Op::CondBr ? [values[term.args[0]]? || term.args[0]] : [] of Value
+      jump = Inst.new(op, term.type, args, 0_i64, nil, leads, [] of Int64, "")
+      jump.loc = term.loc
+      push(copy, jump)
+      leads.each { |t| add_way(t, block, copy, values) unless run.includes?(t) }
+      from = copy
+      last = copy
+    end
+    @last_values = values
+    last
+  end
+
+  def push(block : Block, inst : Inst) : Nil
+    block.insts << inst
+    @owners[inst] = block
+    inst.args.each_with_index { |_, n| @du.add(inst, n) }
+  end
+
+  def copy_onto(block : Block, pred : Block, to : Block) : Nil
+    copy = @fn.append_basic_block("thread")
+    @behind[copy] = place(pred)
+    @copied[copy] = block
+    values = Hash(Value, Value).new
+    block.insts.each do |inst|
+      break if inst == block.terminator
+      if inst.op == Op::Phi
+        values[inst] = inst.args[inst.targets.index(pred).as(Int32)]
+        next
+      end
+      same = Inst.new(inst.op, inst.type, inst.args.map { |arg| values[arg]? || arg }, inst.aux_int, inst.aux, [] of Block, [] of Int64, "")
+      same.loc = inst.loc
+      values[inst] = same
+      push(copy, same)
+    end
+    push(copy, Inst.new(Op::Br, block.terminator.type, [] of Value, 0_i64, nil, [to] of Block, [] of Int64, ""))
+    add_way(to, block, copy, values)
+    copy.preds << pred
+    pred.terminator.targets.each_with_index { |t, k| pred.terminator.targets[k] = copy if t == block }
+  end
+end

@@ -1,0 +1,367 @@
+# What a `break` leaves behind when the statements around it are typed more than once: a proc closes over a local assigned
+# again later, so hosted types every read of it as the union of its values, and the statements are typed again with it.
+alias Held = Int32 | String | Nil
+
+def once(n : Int32, &) : Int32
+  yield n
+end
+
+def times(n : Int32, &) : Int32
+  i = 0
+  while i < n
+    i += 1
+    yield i
+  end
+  i
+end
+
+# The block is yielded to from a block of its own.
+def pairs(n : Int32, &) : Int32
+  times(n) { |a| times(2) { |b| yield a &* b } }
+end
+
+# The variables a `break` leaves the call with.
+def left_with(k : Int32, held : Held) : Int32
+  x = 0
+  s = once((held; 3)) do |g|
+    pairs(3) do |n|
+      if n == 2
+        x = "left"
+        break 9
+      end
+      x = n
+      n
+    end
+    puts x.inspect
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    7
+  end
+  s
+end
+
+# The value it leaves the call with.
+def left_as(k : Int32, held : Held) : Int32
+  s = once((held; 3)) do |g|
+    answer = pairs(3) do |n|
+      break "answer".as(Held) if n == 4
+      k
+    end
+    puts answer.inspect
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    7
+  end
+  s
+end
+
+# A def of one statement, the variable read in the call's own argument.
+def one_statement(k : Int32, held : Held) : Int32
+  once((puts held.inspect; 3)) do |g|
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    puts held.inspect
+    g
+  end
+end
+
+puts left_with(1, "a"), left_as(1, "a"), one_statement(1, "a")
+
+# A local the callee sets on one path only, read in a block of its own.
+def seen_on(n : Int32, &) : Int32
+  i = 0
+  while i < n
+    i += 1
+    if i == 2
+      seen = i
+    end
+    times(1) do |a|
+      puts seen.inspect
+      yield a
+    end
+  end
+  i
+end
+
+def callee_locals(k : Int32) : Int32
+  wide : Int32 | String = 0
+  once((wide; 3)) do |g|
+    puts seen_on(3) { |n| n }
+    wide = "wide"
+    k
+  end
+end
+
+puts callee_locals(1), callee_locals(2)
+
+# Two loops of blocks around a swap, and a local the outer one gives what the swap left: each pass of the inner one reads it
+# with every type it is given, whatever an earlier typing of the block kept.
+def last_of(rows : Array(Array(Int32))) : Nil
+  best : Int32? = nil
+  spare : Int32? = 9
+  last = nil
+  rows.each do |row|
+    row.each do |v|
+      puts "last #{last.inspect} v #{v}"
+      best, spare = spare, best
+    end
+    last = best
+  end
+end
+
+last_of([[1], [2, 3], [4]])
+
+# Locals a block declares with a type, the block taken by a restricted parameter and yielded to from a block of the callee's
+# own, beside a declared local the block writes.
+class Pages
+  def each(& : Int32 -> Nil) : self
+    [1, 2].each { |x| yield x }
+    self
+  end
+end
+
+def declared_in_blocks(title : String) : Int32
+  held = {} of Int32 => Int32
+  current : Int32? = nil
+  Pages.new.each do |page|
+    current = held[page] ||= 5
+    width : Int32 = 1
+    late : String
+    late = title + page.to_s
+    Pages.new.each do |inner|
+      shown : Int32 | String = inner
+      shown = late if inner == 2
+      current = inner
+      puts shown.inspect
+    end
+    puts width, late
+  end
+  Pages.new.each do |width|
+    current = width
+    depth : Int32 = width
+    puts depth
+  end
+  i = 0
+  while i < 2
+    i += 1
+    Pages.new.each do |page|
+      step : Int32? = nil
+      step = page if i == 2
+      current = step
+      puts step.inspect
+    end
+  end
+  current || held.size
+end
+
+puts declared_in_blocks("t")
+
+# A local the blocks of three calls deep write, each call the same def given one more: the call typed to bind `T` is typed in a
+# scope of its own, whose instances write to its tables and not to the program's.
+class Wire
+end
+
+class CopperWire < Wire
+end
+
+abstract class Stage
+  abstract def wire : Wire
+  abstract def inner : Stage
+
+  def staged(& : Stage -> T) : T | Nil | Int32 forall T
+    yield inner
+  end
+end
+
+class Outer < Stage
+  def wire : Wire
+    CopperWire.new
+  end
+
+  def inner : Stage
+    Nested.new
+  end
+end
+
+class Nested < Stage
+  def wire : Wire
+    Wire.new
+  end
+
+  def inner : Stage
+    Nested.new
+  end
+end
+
+def run_later(&block : ->) : Nil
+  block.call
+end
+
+def with_stage(&) : Nil
+  yield Outer.new.as(Stage)
+end
+
+run_later do
+  last : Wire? = nil
+  depth = nil
+  with_stage do |stage|
+    stage.staged do |one|
+      one.staged do |two|
+        two.staged do |three|
+          last = three.wire
+          depth = "three"
+          nil
+        end
+      end
+    end
+    puts last.nil?, last.is_a?(CopperWire), depth.inspect
+  end
+end
+
+# The `break` gives the caller's own parameter, read as what it is when the call is typed first, and the closure over the
+# other one has the statements typed again. What the first typing kept of the block holds this up in two places.
+def handed(n : Int32, &) : Int32
+  once(n) { |q| yield q }
+end
+
+def left_for_a_closure(k : Int32, held : Held) : Int32
+  once((held; 3)) do |g|
+    handed(3) { |n| break k.as(Held) if k; k }
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    7
+  end
+end
+
+puts left_for_a_closure(1, "a")
+
+# A block's own locals set on one path only, read in a block of its own whose write widens a variable of the def.
+def set_on_one_path(k : Int32) : Int32
+  wide = 1
+  once(3) do |g|
+    if k == 1
+      set = 5
+      txt = "abc"
+    end
+    pairs(2) do |n|
+      puts set.inspect, wide.inspect, txt.inspect
+      wide = "s"
+      n
+    end
+    g
+  end
+end
+
+puts set_on_one_path(1), set_on_one_path(2)
+
+def late_in_a_loop(k : Int32) : Nil
+  held : Int32 | String = 1
+  f = -> { held }
+  [1, 2].each do |a|
+    if a == k
+      late = "x"
+    end
+    [1].each { |b| puts late.inspect, held.inspect }
+    held = "h"
+  end
+  puts f.call
+end
+
+late_in_a_loop(1)
+late_in_a_loop(2)
+late_in_a_loop(3)
+
+# The body of a block ends with no type for a variable (a jump taken for the one it has there): the next pass over the block
+# starts with what the block came with, not with what a statement in the middle of the body wrote.
+def left_untyped(k : Int32) : Nil
+  c = "s"
+  d : String? = nil
+  [1, 2].each do |q|
+    [3, 4].each do |e|
+      puts d.inspect
+    end
+    t = c
+    c = d
+    d = t
+    break if d.is_a?(String)
+  end
+  puts c.inspect, d.inspect
+end
+
+left_untyped(1)
+
+def left_untyped_number(k : Int32) : Nil
+  c = 7
+  d : Int32? = nil
+  once(1) do |q|
+    once(2) do |e|
+      puts typeof(d), d.inspect
+      e
+    end
+    c, d = d, c
+    next q if d.is_a?(Int32)
+    k
+  end
+  puts c.inspect, d.inspect
+end
+
+left_untyped_number(1)
+
+abstract class Tone
+  abstract def hue : String
+end
+
+class Warm < Tone
+  def hue : String
+    "warm"
+  end
+end
+
+def shade(tone : Nil) : String
+  "none"
+end
+
+def shade(tone : Tone) : String
+  tone.hue
+end
+
+def left_untyped_overload(k : Int32) : Nil
+  c = Warm.new
+  d : Warm? = nil
+  [1, 2].each do |q|
+    [1].each { |e| puts shade(d) }
+    c, d = d, c
+    break if d.is_a?(Warm)
+  end
+end
+
+left_untyped_overload(1)
+
+# A block in a block reads what the outer one writes after it.
+def swapped_inside : Nil
+  a : Int32? = 1
+  b : Int32? = nil
+  d = nil
+  [1, 2].each do |q|
+    [1, 2].each do |z|
+      puts d.inspect
+      b, a = a, b
+    end
+    d = a
+  end
+  puts d.inspect
+end
+
+swapped_inside

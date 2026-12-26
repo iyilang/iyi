@@ -3,7 +3,7 @@ module compiler/ir/module
 import compiler/ir/types::{IrType, TypeTable}
 import compiler/ir/function::{Function, Global}
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{CallConv, Inst}
+import compiler/ir/inst::{CallConv, Inst, Op}
 import compiler/ir/layout::{DataLayout, LayoutError}
 import compiler/platform/target::{Target}
 
@@ -18,15 +18,45 @@ pub class Module
   getter flags : Hash(String, Int64) # module flags (branch-target-enforcement, cf-protection)
   getter globals : Array(Global)     # emission order is part of determinism
   getter functions : Array(Function)
+  # Whether the lowering gives instructions the source place they came from (DebugLoc), for a backtrace to name, and
+  # whether the object keeps the call frame information its stack walk follows. A program built to run asks for both.
+  property debug_lines : Bool
+  property unwind_tables : Bool
+  # Whether the functions made from now on name their values and blocks: not when nothing prints the module.
+  property value_names : Bool = true
 
   def initialize(@name : String, @target : Target, @layout : DataLayout)
     @types = TypeTable.new
     @files = [] of String
+    @debug_lines = false
+    @unwind_tables = false
     @flags = Hash(String, Int64).new
     @globals = [] of Global
     @functions = [] of Function
     @function_index = Hash(String, Function).new
     @global_index = Hash(String, Global).new
+    @bytes = [] of Inst
+    @small = [] of Array(Inst)
+  end
+
+  # The i8 constant that stands for `byte` in every ConstBytes of the module: its text holds each byte value many times.
+  def byte_constant(byte : UInt8) : Inst
+    while @bytes.size < 256
+      @bytes << Inst.new(Op::ConstInt, @types.int8, nil, @bytes.size.to_i64, nil, nil, nil)
+    end
+    @bytes[byte.to_i32]
+  end
+
+  # The constant of a value from 0 to 63: the module's text holds each many times. The types' numbers are small.
+  def small_constant(type : IrType, value : Int64) : Inst
+    while @small.size <= type.number
+      @small << [] of Inst
+    end
+    known = @small[type.number]
+    if known.empty?
+      64.times { |k| known << Inst.new(Op::ConstInt, type, nil, k.to_i64, nil, nil, nil) }
+    end
+    known[value.to_i32]
   end
 
   # A module for `target`, or the reason the IR has no layout for it.
@@ -70,7 +100,7 @@ pub class Module
 
   def add_function(name : String, type : IrType, cc : CallConv = CallConv::Iyi) : Function
     raise "a function or global named #{name} already exists" if @function_index[name]? || @global_index[name]?
-    fn = Function.new(name, type, @types.ptr(0), cc)
+    fn = Function.new(name, type, @types.ptr(0), cc, @value_names)
     @functions << fn
     @function_index[name] = fn
     fn
@@ -89,15 +119,16 @@ pub class Module
 
   # Remove a set in one traversal while keeping the name index and emission order in sync.
   def remove_functions(dead : Hash(Function, Bool)) : Nil
-    kept = [] of Function
+    kept = Array(Function).new(@functions.size)
+    # A table keeps the value of a key taken out of it, and with it the function's whole body: the names go into a new one.
+    index = Hash(String, Function).new
     @functions.each do |fn|
-      if dead.has_key?(fn)
-        @function_index.delete(fn.name)
-      else
-        kept << fn
-      end
+      next if dead.has_key?(fn)
+      kept << fn
+      index[fn.name] = fn
     end
     @functions = kept
+    @function_index = index
     nil
   end
 

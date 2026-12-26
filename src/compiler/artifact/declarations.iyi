@@ -1,0 +1,233 @@
+# An artifact as the declarations it was built from, the text `import` reads instead of the module's source (hosted
+# IyiMod.declarations). For a parser, with the places the travelling bodies were written as the lexer's location marks.
+
+module compiler/artifact/declarations
+
+import compiler/artifact/iyimod::{Artifact, ClassVarDecl, IyiMod, Signature, SourcePosition, TypeDecl}
+import compiler/foundation/location::{Location, LocMark}
+import compiler/syntax/ast::{Annotation, ASTNode, Call, Def, ExceptionHandler, Expressions, ImplDef, Nop, ProcLiteral, VisibilityModifier}
+import compiler/syntax/visitor::{Visitor}
+import std/text
+
+pub class Declarations
+  # The places of the nodes of the bodies and the initialiser, by the byte of the text each starts at.
+  getter marks : Array(LocMark) = [] of LocMark
+  @io : String::Builder = String::Builder.new
+
+  # *whole* writes the bodies the module keeps too, where the artifact holds them: what a build compiles.
+  def initialize(@artifact : Artifact, @whole : Bool = false)
+  end
+
+  def self.text(artifact : Artifact) : String
+    Declarations.new(artifact).module_text
+  end
+
+  # A shard's top-level `fun`s and `def`s.
+  def self.top_level(artifact : Artifact) : String
+    Declarations.new(artifact).top_level_text
+  end
+
+  def module_text : String
+    artifact = @artifact
+    # A class root is its own namespace and writes no header.
+    line("module #{artifact.module_name}") unless artifact.class_root
+    section(artifact.imports.map { |edge| "#{edge.exported ? "pub " : ""}import #{edge.module_name}" })
+    section(artifact.requires.map { |name| "require #{name.inspect}" })
+    section(artifact.usings.map { |directive| IyiMod.scoped_import(directive) })
+    # After the directives: the parser lifts only a leading run of them out of the module.
+    line("\nextend self") if artifact.module_extends_self && !artifact.class_root
+    # First, because the bodies below are full of code that calls them.
+    artifact.macro_bodies.each { |source| line("\n#{artifact.crystal_library ? IyiMod.exported_macro(source) : source}") }
+
+    exports = artifact.exports
+    unless exports.class_vars.empty?
+      line("")
+      exports.class_vars.each { |class_var| add_class_var(class_var, "", "") }
+    end
+    exports.functions.each { |signature| add_function(signature, true) }
+    exports.carried_functions.each { |signature| add_function(signature, false) }
+    IyiMod.inheritance_order(exports.types).each { |declaration| add_type(declaration, "", declaration.name) }
+    # After the types: an impl needs its target declared.
+    exports.impls.each do |record|
+      container = IyiMod.mono_body_container(record.trait_name, record.type_name)
+      line("\n#{IyiMod.render_impl_header(record)}")
+      record.assoc_types.each { |answer| line("  type #{answer[0]} = #{answer[1]}") }
+      record.methods.each { |signature| add_def(signature, IyiMod.mono_body_key(container, signature), false, "  ") }
+      line("end")
+    end
+    artifact.reopened.each { |declaration| add_type(declaration, "", declaration.name) }
+    # Last, so that everything it can name is declared.
+    unless artifact.initialiser.empty?
+      line("")
+      add_body(artifact.initialiser, artifact.initialiser_positions, "", false)
+      line("")
+    end
+    @io.to_s
+  end
+
+  def top_level_text : String
+    @artifact.top_level_funs.each { |source| line(source) }
+    @artifact.top_level.each_with_index do |signature, index|
+      line("") if index > 0
+      add_def(signature, IyiMod.mono_body_key(IyiMod::TOP_LEVEL_CONTAINER, signature), false, "")
+    end
+    @io.to_s
+  end
+
+  private def line(text : String) : Nil
+    @io << text << "\n"
+  end
+
+  private def section(lines : Array(String)) : Nil
+    return if lines.empty?
+    line("")
+    lines.each { |text| line(text) }
+  end
+
+  private def add_doc(doc : String, indent : String) : Nil
+    doc.each_line { |text| line("#{indent}# #{text}") } unless doc.empty?
+  end
+
+  private def add_function(signature : Signature, exported : Bool) : Nil
+    line("")
+    add_def(signature, IyiMod.mono_body_key(@artifact.module_name, signature), exported, "")
+  end
+
+  private def add_def(signature : Signature, key : String, exported : Bool, indent : String) : Nil
+    add_doc(signature.doc, indent)
+    signature.annotations.each { |source| line("#{indent}#{source}") }
+    line("#{indent}#{exported && signature.visibility.empty? ? "pub " : ""}#{IyiMod.render_signature(signature)}")
+    return if signature.required
+    body = @artifact.mono_bodies[key]?
+    places = @artifact.body_positions[key]?
+    if @whole && body.nil? && (held = @artifact.held_bodies)
+      body = held[key]?
+      places = @artifact.held_positions[key]?
+    end
+    if body
+      # An empty body answers `nil`, and one that says so is not a header.
+      if body.strip.empty?
+        line("#{indent}  nil")
+      else
+        add_body(body, places || [] of SourcePosition, "#{indent}  ", true)
+      end
+    end
+    line("#{indent}end")
+  end
+
+  # *path* is its type's, as add_type names it.
+  private def add_class_var(class_var : ClassVarDecl, indent : String, path : String) : Nil
+    if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)
+      line("#{indent}#{claim}")
+    end
+    class_var.annotations.each { |source| line("#{indent}#{source}") }
+    line("#{indent}#{IyiMod.render_class_var(class_var)}")
+  end
+
+  private def add_type(declaration : TypeDecl, indent : String, path : String, in_lib : Bool = false) : Nil
+    line("") if indent.empty?
+    add_doc(declaration.doc, indent)
+    declaration.annotations.each { |source| line("#{indent}#{source}") }
+    line("#{indent}#{declaration.visibility.empty? ? "" : "#{declaration.visibility} "}#{IyiMod.render_type_header(declaration)}")
+    # The whole declaration.
+    return if declaration.kind == "alias" || declaration.kind == "type"
+
+    inner = "#{indent}  "
+    declaration.usings.each { |directive| line("#{inner}#{IyiMod.scoped_import(directive)}") }
+    line("#{inner}extend self") if declaration.extends_self
+    declaration.macros.each { |source| source.each_line { |text| line("#{inner}#{text}") } }
+    declaration.assoc_types.each { |name| line("#{inner}type #{name}") }
+    declaration.fields.each do |field|
+      name = in_lib ? IyiMod.drop_prefix(field[0], "@") : field[0]
+      line("#{inner}#{name} : #{field[1]}#{field[2].empty? ? "" : " = #{field[2]}"}")
+    end
+    declaration.class_vars.each { |class_var| add_class_var(class_var, inner, path) }
+    declaration.members.each { |member| line("#{inner}#{member[0]} = #{member[1]}") }
+    IyiMod.inheritance_order(declaration.types).each { |nested| add_type(nested, inner, "#{path}::#{nested.name}", declaration.kind == "lib") }
+    declaration.includes.each { |name| line("#{inner}include #{name}") }
+    declaration.funs.each { |source| line("#{inner}#{source}") }
+    ordinals = IyiMod.mono_body_ordinals(declaration.methods)
+    declaration.methods.each_with_index { |signature, index| add_def(signature, IyiMod.mono_body_key(path, signature, ordinals[index]), false, inner) }
+    line("#{indent}end")
+  end
+
+  # Writes *text*, each line behind *prefix* and ended by a newline when *lines* is true and as it stands otherwise, and
+  # marks where each of its nodes was written. The first mark saves the lexer's place in this text, and the last goes back.
+  private def add_body(text : String, positions : Array(SourcePosition), prefix : String, lines : Bool) : Nil
+    index = 0
+    offset = 0
+    while offset < text.bytesize
+      stop = offset
+      while stop < text.bytesize && text.byte_at(stop) != 10_u8
+        stop += 1
+      end
+      raw = text[offset, (stop < text.bytesize ? stop + 1 : stop) - offset]
+      written = raw.chomp
+      @io << prefix if lines
+      base = @io.bytesize
+      while index < positions.size && positions[index].offset < offset + raw.bytesize
+        position = positions[index]
+        within = position.offset - offset
+        within = written.bytesize if within > written.bytesize
+        @marks << LocMark.push(base + within) if index == 0
+        @marks << LocMark.set(base + within, Location.new(position.filename, position.line, position.column))
+        index += 1
+      end
+      @io << (lines ? written : raw)
+      @io << "\n" if lines
+      offset += raw.bytesize
+    end
+    @marks << LocMark.pop(@io.bytesize) if index > 0
+  end
+end
+
+# Marks each def of the declarations whose body stayed behind: it is typed by what it declares (hosted
+# IyiMod::DeclarationMarker). One with a body, or whose body is an instruction, is compiled as any other. An impl is marked
+# as read from here.
+pub class HeaderMarker < Visitor
+  # An annotation is a sibling of the declaration it is written above.
+  @primitive : Bool = false
+
+  def visit(node : Def) : Bool
+    node.header_only = node.body.is_a?(Nop) && !@primitive && !node.abstract
+    @primitive = false
+    false
+  end
+
+  def visit(node : ImplDef) : Bool
+    node.from_artifact = true
+    @primitive = false
+    true
+  end
+
+  def visit(node : Annotation) : Bool
+    @primitive = true if node.path.names.last == "Primitive"
+    false
+  end
+
+  def visit(node : ASTNode) : Bool
+    @primitive = false unless node.is_a?(Expressions) || node.is_a?(VisibilityModifier)
+    true
+  end
+end
+
+# Marks what a `defer` became in the bodies that travel. Their text was written after the `defer`s were lowered
+# (Normalizer#apply_defers), and an iyi module writes no other `ensure`: read back unmarked, the handler is refused as a
+# written one and a variable the cleanup reads loses its narrowing. Not for a Crystal shard, whose handlers are its own.
+pub class DeferMarker < Visitor
+  def visit(node : ExceptionHandler) : Bool
+    node.iyi_defer = true
+    true
+  end
+
+  def visit(node : Call) : Bool
+    if node.name == "__iyi_defer_push" && (args = node.args).size == 1 && (cleanup = args[0]).is_a?(ProcLiteral)
+      cleanup.def.iyi_defer = true
+    end
+    true
+  end
+
+  def visit(node : ASTNode) : Bool
+    true
+  end
+end

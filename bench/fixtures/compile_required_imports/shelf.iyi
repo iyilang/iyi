@@ -1,0 +1,11 @@
+import inventory::{Item, make}
+require "./label"
+
+def on_shelf : String
+  "#{make(6).code} #{answer} #{label}"
+end
+
+# Nobody calls it, so nobody types it: a file that is required is not one the build answers for, whatever it imports.
+def unasked(x : Int32) : Int32
+  x.nowhere
+end

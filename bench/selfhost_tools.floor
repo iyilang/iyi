@@ -1,0 +1,55 @@
+# selfhost_tools floor: the command lines of bench/lib/selfhost_tools_cases.py the port does not answer as the hosted compiler
+# does, one a line: `hosted` (it leaves the line to iyi-hosted beside it, and names that where there is none) or `differs`, a tab,
+# the case. Every case that is not here is the same. A line may only be taken out, or go from `hosted` to `differs`.
+# help: hosted takes `--help` after the subcommand for a daemon's switch, and starts or asks for one
+differs	daemon start --help
+differs	daemon build --help
+# build: `--prelude empty` needs nothing of Crystal's here
+hosted	build bad.txt
+hosted	build cr.cr
+differs	build --prelude empty empty.iyi
+# build flags: the phases are other ones (--stats, --progress), and --verbose has no linker command to show
+differs	build --stats hello.iyi
+differs	build --progress hello.iyi
+differs	build --verbose hello.iyi
+hosted	build --emit asm hello.iyi
+hosted	build --emit llvm-ir hello.iyi
+hosted	build --emit llvm-bc hello.iyi
+hosted	build --ll hello.iyi
+hosted	build --iyi-keep App hello.iyi
+hosted	build -Dgc_none hello.iyi
+hosted	run -Dgc_boehm hello.iyi
+hosted	build -Dheap_partitions hello.iyi
+differs	build --emit-iyimod mods -o a.out app/app.iyi
+hosted	build --crystal cr.cr
+hosted	run --stdin-filename s.cr
+hosted	check --stdin-filename s.cr
+# build
+differs	build twice, --force, --stats
+# run
+differs	run --stats hello.iyi
+hosted	run --sandbox hello.iyi
+hosted	run cr.cr
+# check
+hosted	check cr.cr
+differs	check -s hello.iyi
+# test
+hosted	test --import-index a=b
+hosted	test --export-index a=b
+hosted	test --list-imports
+hosted	test --clear-imports
+# tool
+hosted	tool bind hello.iyi
+# mod: an artifact holds no machine code, whose type names hosted lists
+differs	emit, dump, diff and use an artifact
+# migrate
+hosted	migrate nodir
+hosted	migrate adir
+hosted	migrate --check adir
+# daemon
+hosted	daemon
+hosted	daemon build hello.iyi
+# lsp: hosted ends at the end of its input with the request before it unanswered
+differs	lsp
+# env vars: no linker is looked for on PATH
+differs	run hello.iyi [PATH=/nonexistent]

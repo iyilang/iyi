@@ -189,7 +189,7 @@ nil_test = 0
 group do |g|
   t = g.spawn do # hosted: stays; site: fold_nil
     if nn
-      arr.size
+      site_one(arr)
     else
       h = {"q" => base}
       h.size + site_one(h)
@@ -237,6 +237,14 @@ puts named
 typed = 0
 group do |g|
   t = g.spawn { Array(typeof(arr)).new.size } # hosted: parallel; site: typeof_only
+  typed = t.value.or(0)
+end
+puts typed
+
+# The block closes over `beside`, so what its `typeof` names counts too: other blocks close over `arr`.
+beside = 4
+group do |g|
+  t = g.spawn { Array(typeof(arr)).new.size + beside } # hosted: stays; site: typeof_beside
   typed = t.value.or(0)
 end
 puts typed

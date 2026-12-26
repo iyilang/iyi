@@ -85,12 +85,18 @@ pub class IrType
   getter ret : IrType?          # Func
   getter varargs : Bool         # Func
   getter key : String           # the interning key; not printed
+  getter number : Int32         # its place among the types of its table, from 1
 
-  def initialize(@kind : TypeKind, @bits : Int32, @address_space : Int32, @fields : Array(IrType), @packed : Bool, @name : String?, @element : IrType?, @count : Int64, @params : Array(IrType), @ret : IrType?, @varargs : Bool, @key : String, @opaque : Bool)
+  def initialize(@kind : TypeKind, @bits : Int32, @address_space : Int32, @fields : Array(IrType), @packed : Bool, @name : String?, @element : IrType?, @count : Int64, @params : Array(IrType), @ret : IrType?, @varargs : Bool, @key : String, @opaque : Bool, @number : Int32)
   end
 
   def opaque? : Bool
     @opaque
+  end
+
+  # Whether *other*, which another table may have made (TypeTable#aside), is this type.
+  def alike?(other : IrType) : Bool
+    self == other || @key == other.key
   end
 
   # Gives a named struct its body, once. TypeTable#set_body is the usual route to this.
@@ -244,10 +250,37 @@ pub class TypeTable
     @integers = Hash(Int32, IrType).new
     @by_name = Hash(String, IrType).new
     @named = [] of IrType
+    @made = 0
+    @built = Hash(UInt64, Array(IrType)).new
+    @void = nil.as(IrType?)
+    @single = nil.as(IrType?)
+    @double = nil.as(IrType?)
+    @pointer = nil.as(IrType?)
+  end
+
+  # A table for a thread that reads the module while its own table still grows: it answers with this one's types of no
+  # parts, and makes its own of the others, which are the same as this table's when their keys are.
+  def aside : TypeTable
+    made = TypeTable.new
+    made.adopt([void, pointer, float(32), float(64), int1, int8, int16, int32, int64, int128])
+    made
+  end
+
+  protected def adopt(types : Array(IrType)) : Nil
+    types.each do |type|
+      @interned[type.key] = type
+      @integers[type.bits] = type if type.int?
+    end
+    @void = types[0]
+    @pointer = types[1]
+    nil
   end
 
   def void : IrType
-    canonical("v", TypeKind::Void, 0, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    if known = @void
+      return known
+    end
+    @void = canonical("v", TypeKind::Void, 0, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
   end
 
   def int(bits : Int32) : IrType
@@ -288,7 +321,16 @@ pub class TypeTable
     unless bits == 32 || bits == 64
       raise "no floating-point type of #{bits} bits in the IR"
     end
-    canonical("f#{bits}", TypeKind::Float, bits, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    if known = bits == 32 ? @single : @double
+      return known
+    end
+    type = canonical("f#{bits}", TypeKind::Float, bits, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    if bits == 32
+      @single = type
+    else
+      @double = type
+    end
+    type
   end
 
   def float : IrType
@@ -300,7 +342,12 @@ pub class TypeTable
   end
 
   def pointer(address_space : Int32 = 0) : IrType
-    canonical("p#{address_space}", TypeKind::Ptr, 0, address_space, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    if address_space == 0 && (known = @pointer)
+      return known
+    end
+    type = canonical("p#{address_space}", TypeKind::Ptr, 0, address_space, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    @pointer = type if address_space == 0
+    type
   end
 
   def ptr(address_space : Int32 = 0) : IrType
@@ -308,8 +355,14 @@ pub class TypeTable
   end
 
   def struct_of(fields : Array(IrType), packed : Bool = false) : IrType
+    shape = shape_of(TypeKind::Struct, packed ? 1_u64 : 0_u64, fields)
+    if known = @built[shape]?
+      known.each do |type|
+        return type if type.struct? && type.packed_struct? == packed && same_types?(type.struct_element_types, fields)
+      end
+    end
     key = (packed ? "<" : "{") + fields.map { |f| f.key }.join(",") + (packed ? ">" : "}")
-    canonical(key, TypeKind::Struct, 0, 0, fields, packed, nil, 0_i64, [] of IrType, nil, false)
+    built(shape, canonical(key, TypeKind::Struct, 0, 0, fields, packed, nil, 0_i64, [] of IrType, nil, false))
   end
 
   def struct(fields : Array(IrType), packed : Bool = false) : IrType
@@ -321,7 +374,7 @@ pub class TypeTable
     if existing = @by_name[name]?
       return existing
     end
-    created = IrType.new(TypeKind::Struct, 0, 0, [] of IrType, false, name, nil, 0_i64, [] of IrType, nil, false, "%#{name.bytesize}:#{name}", true)
+    created = IrType.new(TypeKind::Struct, 0, 0, [] of IrType, false, name, nil, 0_i64, [] of IrType, nil, false, "%#{name.bytesize}:#{name}", true, next_number)
     @by_name[name] = created
     @named << created
     created
@@ -337,7 +390,13 @@ pub class TypeTable
   end
 
   def array_of(element : IrType, count : Int64) : IrType
-    canonical("[#{count}x#{element.key}]", TypeKind::Array, 0, 0, [] of IrType, false, element, count, [] of IrType, nil, false)
+    shape = mixed(mixed(TypeKind::Array.value.to_u64, count.to_u64), element.number.to_u64)
+    if known = @built[shape]?
+      known.each do |type|
+        return type if type.array? && type.count == count && type.element_type == element
+      end
+    end
+    built(shape, canonical("[#{count}x#{element.key}]", TypeKind::Array, 0, 0, [] of IrType, false, element, count, [] of IrType, nil, false))
   end
 
   def array(element : IrType, count : Int32) : IrType
@@ -345,15 +404,53 @@ pub class TypeTable
   end
 
   def func(params : Array(IrType), ret : IrType, varargs : Bool = false) : IrType
+    shape = mixed(shape_of(TypeKind::Func, varargs ? 1_u64 : 0_u64, params), ret.number.to_u64)
+    if known = @built[shape]?
+      known.each do |type|
+        if type.function? && type.varargs? == varargs && type.return_type == ret && same_types?(type.param_types, params)
+          return type
+        end
+      end
+    end
     key = "F(" + params.map { |p| p.key }.join(",") + ")" + ret.key + (varargs ? "..." : "")
-    canonical(key, TypeKind::Func, 0, 0, [] of IrType, false, nil, 0_i64, params, ret, varargs)
+    built(shape, canonical(key, TypeKind::Func, 0, 0, [] of IrType, false, nil, 0_i64, params, ret, varargs))
+  end
+
+  # The types made of others, by a number that their parts give: a type that exists is found without writing its key.
+  private def built(shape : UInt64, type : IrType) : IrType
+    if known = @built[shape]?
+      known << type
+    else
+      @built[shape] = [type]
+    end
+    type
+  end
+
+  private def shape_of(kind : TypeKind, flag : UInt64, parts : Array(IrType)) : UInt64
+    shape = mixed(kind.value.to_u64, flag)
+    parts.each { |part| shape = mixed(shape, part.number.to_u64) }
+    shape
+  end
+
+  private def mixed(shape : UInt64, number : UInt64) : UInt64
+    (shape ^ number) &* 0x9e3779b97f4a7c15_u64
+  end
+
+  private def same_types?(one : Array(IrType), other : Array(IrType)) : Bool
+    return false unless one.size == other.size
+    one.each_with_index { |type, i| return false unless type == other[i] }
+    true
+  end
+
+  private def next_number : Int32
+    @made = @made + 1
   end
 
   private def canonical(key : String, kind : TypeKind, bits : Int32, address_space : Int32, fields : Array(IrType), packed : Bool, element : IrType?, count : Int64, params : Array(IrType), ret : IrType?, varargs : Bool) : IrType
     if existing = @interned[key]?
       return existing
     end
-    created = IrType.new(kind, bits, address_space, fields, packed, nil, element, count, params, ret, varargs, key, false)
+    created = IrType.new(kind, bits, address_space, fields, packed, nil, element, count, params, ret, varargs, key, false, next_number)
     @interned[key] = created
     created
   end

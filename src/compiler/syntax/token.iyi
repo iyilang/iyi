@@ -1,6 +1,6 @@
 module compiler/syntax/token
 
-import compiler/foundation/location::{Location}
+import compiler/foundation/location::{Location, LocationTable}
 import compiler/foundation/enums
 
 pub enum Keyword
@@ -257,6 +257,17 @@ pub struct DelimiterState
   getter allow_escapes : Bool
 
   def initialize(@kind : DelimiterKind, @nest : String, @the_end : String, @open_count : Int32 = 0, @heredoc_indent : Int32 = 0, @allow_escapes : Bool = true)
+  end
+
+  # The character that opens the literal once more inside it, as `(` in `%q(a (b) c)`. A heredoc has none, and no
+  # character ends it: its terminator's own line does.
+  def opener : Char?
+    @kind == DelimiterKind::HEREDOC ? nil : @nest.byte_at(0).unsafe_chr
+  end
+
+  # The character that ends the literal.
+  def closer : Char?
+    @kind == DelimiterKind::HEREDOC ? nil : @the_end.byte_at(0).unsafe_chr
   end
 
   def self.default : DelimiterState
@@ -555,7 +566,7 @@ pub class Token
   property number_written : String?
   property line_number : Int32
   property column_number : Int32
-  property filename : String
+  getter filename : String
   property delimiter_state : DelimiterState
   property macro_state : MacroState
   property passed_backslash_newline : Bool
@@ -563,11 +574,64 @@ pub class Token
   property raw : String
   property start : Int32
   property invalid_escape : Bool
-  property macro_expansion : Bool
-  property macro_site_line : Int32
-  property origin_line : Int32
-  property pragma_file : Bool
-  property macro_origin : String
+  getter macro_expansion : Bool
+  getter macro_site_line : Int32
+  getter macro_site_column : Int32
+  getter macro_text : Int32
+  getter origin_line : Int32
+  getter pragma_file : Bool
+  getter macro_origin : String
+  # The place's file and extra in the location tables, -1 until `location` asks: the parser asks once for each level of
+  # precedence the token could start.
+  getter file_index : Int32 = -1
+  @extra_index : Int32 = -1
+
+  # The token is in the file *index* names, where no macro and no pragma has put it elsewhere: what `location` would ask.
+  def in_file(index : Int32) : Nil
+    @file_index = index
+    @extra_index = 0
+    nil
+  end
+
+  def filename=(value : String) : String
+    @file_index = -1
+    @filename = value
+  end
+
+  def pragma_file=(value : Bool) : Bool
+    @file_index = -1
+    @pragma_file = value
+  end
+
+  def macro_origin=(value : String) : String
+    @file_index = -1
+    @macro_origin = value
+  end
+
+  def macro_expansion=(value : Bool) : Bool
+    @extra_index = -1
+    @macro_expansion = value
+  end
+
+  def macro_site_line=(value : Int32) : Int32
+    @extra_index = -1
+    @macro_site_line = value
+  end
+
+  def macro_site_column=(value : Int32) : Int32
+    @extra_index = -1
+    @macro_site_column = value
+  end
+
+  def macro_text=(value : Int32) : Int32
+    @extra_index = -1
+    @macro_text = value
+  end
+
+  def origin_line=(value : Int32) : Int32
+    @extra_index = -1 if value != @origin_line
+    @origin_line = value
+  end
 
   def initialize
     @type = TokenKind::EOF
@@ -588,13 +652,17 @@ pub class Token
     @invalid_escape = false
     @macro_expansion = false
     @macro_site_line = 0
+    @macro_site_column = 0
+    @macro_text = 0
     @origin_line = 0
     @pragma_file = false
     @macro_origin = ""
   end
 
   def location : Location
-    Location.new(@filename, @line_number, @column_number, @macro_expansion, @macro_site_line, @origin_line, @macro_origin, @pragma_file)
+    @file_index = LocationTable.file_index(@filename, @macro_origin, @pragma_file) if @file_index < 0
+    @extra_index = Location.extra_of(@macro_expansion, @macro_site_line, @origin_line, @macro_site_column, @macro_text) if @extra_index < 0
+    Location.new(@file_index, @line_number, @column_number, @extra_index)
   end
 
   def keyword? : Bool
@@ -617,6 +685,13 @@ pub class Token
     @filename = other.filename
     @pragma_file = other.pragma_file
     @macro_origin = other.macro_origin
+    @file_index = other.file_index
+    @macro_expansion = other.macro_expansion
+    @macro_site_line = other.macro_site_line
+    @macro_site_column = other.macro_site_column
+    @macro_text = other.macro_text
+    @origin_line = other.origin_line
+    @extra_index = -1
     @delimiter_state = other.delimiter_state
     @macro_state = other.macro_state
     @passed_backslash_newline = other.passed_backslash_newline

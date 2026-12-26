@@ -1,0 +1,223 @@
+# `iyi vet` and `iyi tool unreachable`, ported from src/compiler/iyi/tools/unreachable.cr: the defs of the program's own
+# files that no call reaches. The walk starts at the program's tree and follows each typed call to the defs it calls.
+
+module compiler/command/unreachable
+
+import compiler/command/path_filter::{PathFilter}
+import compiler/foundation/location::{Location}
+import compiler/lower/program::{TypedProgram}
+import compiler/semantic/top_level::{MetaclassType, ModuleType, NamedType, SemanticProgram, Type}
+import compiler/syntax/ast::{ASTNode, Call, Def, If, Macro}
+import compiler/syntax/visitor::{Visitor}
+import std/csv::{CSV}
+import std/json::{JSON}
+
+# One def of the program's own, its name as a report writes it, and how many calls name it.
+pub class ReachTally
+  getter definition : Def
+  getter name : String
+  getter location : Location
+  getter count : Int32
+
+  def initialize(@definition : Def, @name : String, @location : Location, @count : Int32)
+  end
+
+  def lines : Int32?
+    finish = @definition.end_location
+    return nil if finish.nil? || finish.filename != @location.filename
+    distance = finish.line_number - @location.line_number
+    (distance < 0 ? -distance : distance) + 1
+  end
+
+  def annotations : Array(String)?
+    written = @definition.annotations
+    written ? written.map { |note| note.to_s } : nil
+  end
+end
+
+pub class UnreachableTool < Visitor
+  @used : Hash(String, Int32) = Hash(String, Int32).new
+  @visited : Set(UInt64) = Set(UInt64).new
+  @tallied : Set(UInt64) = Set(UInt64).new
+  @tallies : Array(ReachTally) = [] of ReachTally
+
+  def initialize(@typed : TypedProgram, @filter : PathFilter)
+  end
+
+  def tallies : Array(ReachTally)
+    @typed.root.accept(self)
+    follow_initializers(@typed.prog, Set(UInt64).new)
+    judge(@typed.prog, Set(UInt64).new)
+    @tallies.sorted { |a, b| order(a.location, b.location) }
+  end
+
+  private def order(a : Location, b : Location) : Int32
+    return a.filename <=> b.filename unless a.filename == b.filename
+    return a.line_number <=> b.line_number unless a.line_number == b.line_number
+    a.column_number <=> b.column_number
+  end
+
+  # A node the typing expanded is read as its expansion too.
+  def visit_any(node : ASTNode) : Bool
+    if expanded = @typed.visitor.expansions[node]?
+      unless @visited.includes?(expanded.object_id)
+        @visited.add(expanded.object_id)
+        expanded.accept(self)
+      end
+    end
+    true
+  end
+
+  # A def in the tree is its declaration: what it calls counts once a call reaches it.
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : Macro) : Bool
+    false
+  end
+
+  # The compiler's own call of every def of a module, which types each where it is written, is nobody's.
+  def visit(node : If) : Bool
+    !node.iyi_definition_probe
+  end
+
+  def visit(node : Call) : Bool
+    if expanded = node.expanded
+      expanded.accept(self)
+      return true
+    end
+    if target = @typed.visitor.target_def?(node)
+      reach(target)
+    end
+    if arms = @typed.visitor.dispatch_targets?(node)
+      arms.each { |arm| reach(arm.definition) }
+    end
+    true
+  end
+
+  private def reach(target : Def) : Nil
+    if (location = target.location) && own?(location)
+      key = location.to_s
+      @used[key] = (@used[key]? || 0) + 1
+    end
+    return if @visited.includes?(target.object_id)
+    @visited.add(target.object_id)
+    target.body.accept(self)
+  end
+
+  private def own?(location : Location) : Bool
+    !location.macro_expansion && @filter.own?(location.filename)
+  end
+
+  private def follow_initializers(type : NamedType, seen : Set(UInt64)) : Nil
+    return if seen.includes?(type.object_id)
+    seen.add(type.object_id)
+    if entries = @typed.visitor.instance_var_initializer_lists[type.object_id]?
+      entries.each { |entry| entry.value.accept(self) }
+    end
+    type.types.each_value { |inner| follow_initializers(inner, seen) if inner.is_a?(NamedType) }
+  end
+
+  private def judge(type : Type, seen : Set(UInt64)) : Nil
+    return if seen.includes?(type.object_id)
+    seen.add(type.object_id)
+    if type.is_a?(ModuleType)
+      type.defs.each_value { |overloads| overloads.each { |definition| judge_def(definition, type) } }
+    end
+    type.types.each_value { |inner| judge(inner, seen) } if type.is_a?(NamedType)
+    if type.is_a?(ModuleType) && !type.is_a?(MetaclassType)
+      judge(type.metaclass, seen)
+    end
+  end
+
+  private def judge_def(definition : Def, owner : ModuleType) : Nil
+    return if definition.abstract || @tallied.includes?(definition.object_id)
+    return if @typed.prog.typing_new?(definition) || @typed.prog.generated_initialize?(definition)
+    location = definition.location
+    return if location.nil? || location == definition.body.location || !own?(location)
+    @tallied.add(definition.object_id)
+    previous = definition.previous
+    judge_def(previous, owner) if previous && !definition.calls_previous_def?
+    count = @used[location.to_s]? || 0
+    @tallies << ReachTally.new(definition, UnreachableTool.reference(definition, owner), location, count)
+    judge_def(previous, owner) if previous && definition.calls_previous_def? && count == 0
+  end
+
+  # The def as a report names it (warnings.cr Def#short_reference).
+  def self.reference(definition : Def, owner : Type) : String
+    return "::#{definition.name}" if owner.is_a?(SemanticProgram)
+    return "#{owner.instance_type}.#{definition.name}" if owner.is_a?(MetaclassType)
+    "#{owner}##{definition.name}"
+  end
+
+  # Writes the tallies in *format*: those no call reaches, or every one with *all*.
+  def self.write(found : Array(ReachTally), format : String, all : Bool) : Nil
+    kept = all ? found : found.select { |tally| tally.count == 0 }
+    case format
+    when "json"
+      STDOUT.print "[" + kept.map { |tally| json(tally, all) }.join(",") + "]"
+    when "csv"
+      heading = ["name", "file", "line", "column", "length", "annotations"]
+      heading.unshift("count") if all
+      STDOUT.puts CSV.build([heading] + kept.map { |tally| csv(tally, all) })
+    when "codecov"
+      STDOUT.print codecov(kept)
+    else
+      kept.each { |tally| STDOUT.puts text(tally, all) }
+    end
+  end
+
+  private def self.text(tally : ReachTally, all : Bool) : String
+    line = all ? "#{tally.count}\t" : ""
+    line += "#{PathFilter.shown(tally.location.filename)}:#{tally.location.line_number}:#{tally.location.column_number}\t#{tally.name}\t#{tally.lines} lines"
+    if notes = tally.annotations
+      line += "\t" + notes.join(" ")
+    end
+    line
+  end
+
+  private def self.json(tally : ReachTally, all : Bool) : String
+    place = "#{PathFilter.shown(tally.location.filename, true)}:#{tally.location.line_number}:#{tally.location.column_number}"
+    text = "{\"name\":#{JSON.to_json(tally.name)},\"location\":#{JSON.to_json(place)}"
+    if lines = tally.lines
+      text += ",\"lines\":#{lines}"
+    end
+    text += ",\"count\":#{tally.count}" if all
+    if notes = tally.annotations
+      text += ",\"annotations\":[" + notes.map { |note| JSON.to_json(note) }.join(",") + "]"
+    end
+    text + "}"
+  end
+
+  private def self.csv(tally : ReachTally, all : Bool) : Array(String)
+    cells = all ? [tally.count.to_s] : [] of String
+    lines = tally.lines
+    notes = tally.annotations
+    cells << tally.name
+    cells << PathFilter.shown(tally.location.filename, true)
+    cells << tally.location.line_number.to_s
+    cells << tally.location.column_number.to_s
+    cells << (lines ? lines.to_s : "")
+    cells << (notes ? notes.join(" ") : "")
+    cells
+  end
+
+  # https://docs.codecov.com/docs/codecov-custom-coverage-format: the count of the last def of a line, by file.
+  private def self.codecov(kept : Array(ReachTally)) : String
+    files = Hash(String, Hash(Int32, Int32)).new
+    kept.each do |tally|
+      name = PathFilter.shown(tally.location.filename, true)
+      lines = files[name]? || Hash(Int32, Int32).new
+      lines[tally.location.line_number] = tally.count
+      files[name] = lines
+    end
+    written = [] of String
+    files.each do |name, lines|
+      counts = [] of String
+      lines.each { |line, count| counts << "\"#{line}\":#{count}" }
+      written << "#{JSON.to_json(name)}:{#{counts.join(",")}}"
+    end
+    "{\"coverage\":{#{written.join(",")}}}"
+  end
+end

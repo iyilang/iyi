@@ -1,10 +1,12 @@
 module compiler/macros/engine
 
-import compiler/syntax/ast::{ASTNode, Call, Def, Expressions, Macro, MacroLiteral, Path}
-import compiler/foundation/location::{LocMark}
+import compiler/foundation/errors::{raise}
+import compiler/syntax/ast::{Alias, AnnotationDef, ASTNode, Assign, Call, ClassDef, Def, EnumDef, Expressions, FunDef, Macro, MacroLiteral, ModuleDef, Path}
+import compiler/foundation/location::{LocMark, MacroTexts}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
+import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/ast
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -49,10 +51,23 @@ pub class MacroOrigin < Visitor
   def visit_any(node : ASTNode) : Bool
     if loc = node.location
       if loc.macro_origin.empty?
-        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin, loc.pragma_file)
+        node.location = Location.new(loc.filename, loc.line_number, loc.column_number, loc.macro_expansion, loc.site_line, loc.origin_line, @origin, loc.pragma_file, loc.site_column, loc.parsed_text)
       end
     end
     true
+  end
+end
+
+# The comment above a macro call is the comment of what the call declares (hosted PropagateDocVisitor).
+class MacroDoc < Visitor
+  def initialize(@doc : String)
+  end
+
+  def visit(node : ASTNode) : Bool
+    declares = node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(EnumDef) || node.is_a?(Def) || node.is_a?(FunDef) ||
+               node.is_a?(Macro) || node.is_a?(AnnotationDef) || node.is_a?(Alias) || node.is_a?(Assign) || node.is_a?(Call)
+    node.doc = node.doc || @doc if declares
+    !declares
   end
 end
 
@@ -63,18 +78,16 @@ pub class MacroEngine
   @target_from_host : Bool
   # Whether this expands a derive, or a def one wrote (`run` is refused in one).
   property in_derive : Bool = false
-  # Whether the site being expanded is in a def's body: such a site is expanded once for each instance of the def, and runs
-  # its programs each time. A site anywhere else is one run, however many passes expand it.
-  property site_in_def : Bool = false
+  property silent : Bool = false
   # The program whose counter names the expansions' `%var`s, once the engine has been given one (`adopt`).
   @temp_names : NormalizerProgram? = nil
   property confinement : MacroConfinement? = nil
   # Builds and starts the programs a `run` names. Nil: `run` is refused by name.
   property runner : MacroRunner? = nil
-  # Answers `@top_level.has_constant?` in a macro call's body, as site_report's
-  # `top_level_names` does at an inline site (hosted interpreter.cr 739-740: `@top_level`
-  # is the program's TypeNode wherever a macro runs). Set from the normalizer by expand_or_failure.
-  property top_level_names : Proc(String, Bool)? = nil
+  # What `@top_level` answers in a macro call's body, as site_report's `program_facts` does at an inline site (hosted
+  # interpreter.cr 739-740: it is the program's TypeNode wherever a macro runs). Set from the normalizer by
+  # expand_or_failure.
+  property program_facts : Proc(MacroTypeFacts)? = nil
 
   # Resolve the default target only when a report needs it. A normalizer can
   # supply its per-program host flags before the first expansion.
@@ -144,17 +157,19 @@ pub class MacroEngine
   # names carry from one site to the next, as they do within one expansion.
   # `scope_name` and `facts` are the expansion scope's, what `@type` names: hosted
   # semantic_visitor.cr:2124 expands a call with `macro_scope || @scope || current_type`.
-  def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, macro_def : Def? = nil) : MacroReport
+  def report(a_macro : Macro, call : Call, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, macro_def : Def? = nil, bindings : Array(MacroFreeBinding)? = nil) : MacroReport
     interp = MacroInterpreter.new(call.block, flags, scope_name, host_flags_now, path_lookup)
     interp.type_facts = facts
     interp.confinement = @confinement
     interp.runner = @runner
     interp.in_derive = @in_derive
+    interp.silent = @silent
     interp.temp_names = @temp_names
-    interp.top_level_names = @top_level_names
+    interp.program_facts = @program_facts
     interp.macro_def = macro_def
     interp.macro_file = MacroEngine.file_of(a_macro.location)
     interp.location_file = MacroEngine.shown_file_of(a_macro.location)
+    interp.bind_free_vars(bindings) if bindings
     interp.bind_args(a_macro, call)
 
     body = a_macro.body
@@ -184,6 +199,7 @@ pub class MacroEngine
       end
       i = i + 1
     end
+    MacroCoverage.expanded(call, !interp.failure.nil?, @silent)
 
     rep = MacroReport.new(sites, interp.to_s, interp.skipped, interp.failure)
     rep.marks = interp.marks
@@ -192,14 +208,6 @@ pub class MacroEngine
 
   # The file a node was written in: the file a macro's confinement is judged
   # by. "" when the node has no location.
-  def site_run_key(site : ASTNode) : String
-    if loc = site.location
-      # The site itself too: a pragma can give two sites the same place.
-      return "#{loc.macro_origin}|#{loc.filename}:#{loc.line_number}:#{loc.column_number}|#{site.object_id}"
-    end
-    ""
-  end
-
   def self.shown_file_of(location : Location?) : String
     if loc = location
       loc.filename
@@ -223,14 +231,14 @@ pub class MacroEngine
   # parameters in scope at the site: the instantiated owner's and the free
   # variables of the def the site is written in (hosted macros.cr 143-147:
   # expand_macro(node, scope, path_lookup, free_vars, a_def)). None at the top
-  # level and in a type body. `top_level_names` answers `@top_level.has_constant?`.
-  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, top_level_names : Proc(String, Bool)? = nil, top_site : Bool = false, macro_def : Def? = nil, site_at : Location? = nil, all_declared : Bool = false) : MacroReport
+  # level and in a type body. `program_facts` answers `@top_level`.
+  def site_report(site : ASTNode, scope_name : String = "<Program>", bindings : Array(MacroFreeBinding)? = nil, facts : MacroTypeFacts? = nil, path_lookup : Proc(Path, ASTNode?)? = nil, program_facts : Proc(MacroTypeFacts)? = nil, top_site : Bool = false, macro_def : Def? = nil, site_at : Location? = nil, all_declared : Bool = false) : MacroReport
     interp = MacroInterpreter.new(nil, flags, scope_name, host_flags_now, path_lookup)
     interp.inline_site = true
-    interp.run_site = site_run_key(site) unless @site_in_def
     interp.confinement = @confinement
     interp.runner = @runner
     interp.in_derive = @in_derive
+    interp.silent = @silent
     interp.temp_names = @temp_names
     interp.macro_file = MacroEngine.file_of(site.location)
     interp.top_site = top_site
@@ -238,12 +246,13 @@ pub class MacroEngine
     interp.all_declared = all_declared
     interp.location_file = MacroEngine.shown_file_of(site.location)
     interp.type_facts = facts
-    interp.top_level_names = top_level_names
+    interp.program_facts = program_facts
     interp.macro_def = macro_def
     if bound = bindings
       interp.bind_free_vars(bound)
     end
     interp.interpret(site)
+    MacroCoverage.expanded(site, !interp.failure.nil?, @silent)
 
     line = 0
     column = 0
@@ -284,24 +293,26 @@ pub class MacroEngine
   # with `@vars`' names as its var scope); a name no local has stays a call. *in_def* is the def whose body holds the
   # call: the expansion is parsed as a def body (hosted parse_macro_source `def_nest = 1`) and normalized in that def
   # (macros.cr:197 `current_def:`), so a bare `super` or `previous_def` it writes passes the def's parameters on.
-  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil, macro_def : Def? = nil, in_derive : Bool = false, inside_type : Bool = false) : ASTNode | MacroFailure
+  def expand_or_failure(a_macro : Macro, call : Call, normalizer : NormalizerProgram, path_lookup : Proc(Path, ASTNode?)? = nil, scope_name : String = "<Program>", facts : MacroTypeFacts? = nil, locals : Array(String) = [] of String, in_def : Def? = nil, macro_def : Def? = nil, in_derive : Bool = false, inside_type : Bool = false, bindings : Array(MacroFreeBinding)? = nil) : ASTNode | MacroFailure
     adopt(normalizer)
     @in_derive = in_derive
     use_host_flags(normalizer.host_flags)
-    @top_level_names = normalizer.top_level_names
-    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def)
+    @program_facts = normalizer.program_facts
+    rep = report(a_macro, call, path_lookup, scope_name, facts, macro_def, bindings)
     if f = rep.failure
       return f
     end
     file = ""
     site_line = 0
     site_column = 0
+    site_expanded_column = 0
     written = false
     if loc = call.location
       file = loc.filename
       written = loc.pragma_file
       site_line = loc.expanded_line
       site_column = loc.column_number
+      site_expanded_column = loc.expanded_column
     end
     # Hosted ends the body that holds the call at a `skip_file` in its expansion (top_level_visitor.cr
     # visit(Expressions)). The declarations pass does that for a call written as a statement (the failure's `skipped`);
@@ -324,14 +335,20 @@ pub class MacroEngine
     # "can't require inside type declarations".
     parser.type_nest = 1 if inside_type
     parser.macro_site_line = site_line
+    parser.macro_site_column = site_expanded_column
+    parser.macro_text = MacroTexts.add(a_macro.name, rep.output, a_macro.location, call.location)
     parser.location_marks = rep.marks
     # Hosted expand_macro(visibility: node.visibility): `private getter x` writes a private def.
     parser.visibility = call.visibility
     node = parser.parse
+    if doc = call.doc
+      node.accept(MacroDoc.new(doc))
+    end
     origin = MacroEngine.file_of(a_macro.location)
     node.accept(MacroOrigin.new(origin.empty? ? file : origin))
     normalizing = Normalizer.new(normalizer)
     normalizing.current_def = in_def
+    normalizing.macro_expansion = node
     normalizing.normalize(node)
   end
 

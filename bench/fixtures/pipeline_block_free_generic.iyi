@@ -1,0 +1,8 @@
+# A captured block whose type its output, a generic of a free variable, does not take: nothing binds the variable, and hosted
+# refuses the block (call.cr 1424-1434).
+def w(&block : Int32 -> Array(R)) : Int32 forall R
+  block.call(1)
+  1
+end
+
+puts w { |x| x }

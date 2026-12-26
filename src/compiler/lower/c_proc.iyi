@@ -1,0 +1,69 @@
+module compiler/lower/c_proc
+
+# A proc value is a function and its context; C knows only the function. The two directions between them, and the raise
+# a closure handed to C ends in.
+
+import compiler/ir/function::{Function}
+import compiler/ir/inst::{CallConv, IntPredicate}
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/lower/context::{Lowerer}
+import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, load_aligned, store_aligned}
+import compiler/lower/pending::{pending_visit_node}
+import compiler/semantic/top_level::{Type}
+
+# The hosted `make_fun` (codegen.cr:2378): the proc value of a function and its context, built in an alloca whose
+# two fields are stored, then loaded as one struct. Field 0 is the function, field 1 the context.
+pub def make_fun(low : Lowerer, proc_type : Type, fun_ptr : Value, ctx_ptr : Value) : Value
+  struct_type = low.typer.llvm_type(proc_type)
+  closure_ptr = low.alloca(struct_type)
+  i32 = low.module.types.int32
+  zero = low.builder.const_int(i32, 0).as(Value)
+  fun_field = low.builder.inbounds_gep(struct_type, closure_ptr, [zero, low.builder.const_int(i32, 0).as(Value)] of Value)
+  store_aligned(low, fun_ptr, fun_field)
+  ctx_field = low.builder.inbounds_gep(struct_type, closure_ptr, [zero, low.builder.const_int(i32, 1).as(Value)] of Value)
+  store_aligned(low, ctx_ptr, ctx_field)
+  load_aligned(low, struct_type, closure_ptr).as(Value)
+end
+
+# The hosted `check_c_fun` for a proc type: the proc value of a function pointer C gave, with no context.
+pub def proc_from_c(low : Lowerer, proc_type : Type, fun_ptr : Value) : Value
+  make_fun(low, proc_type, fun_ptr, low.builder.const_null_pointer.as(Value))
+end
+
+# The hosted `check_proc_is_not_closure` (codegen.cr:2401-2447) for a proc C code takes (a lib fun's argument, a field
+# of a C struct, an external variable, the result of a `fun`): the function pointer of a proc whose context is null, and
+# the program's `__iyi_raise_closure_to_c` (the iyi ABI; a prelude-free program has only the hosted AST fallback) for one
+# that closes over something.
+pub def proc_function_for_c(low : Lowerer, value : Value) : Value
+  name = abi_name(low, "raise_closure_to_c")
+  fn = low.module.get_function?(name)
+  if fn.nil?
+    found = false
+    low.analysed.program.global_funs.each do |record|
+      found = true if record.real_name == name
+    end
+    unless found
+      pending_visit_node("a proc passed to a C fun with no #{name} in the program (hosted check_proc_is_not_closure)")
+      return value
+    end
+    fn = low.module.add_function(name, low.module.types.func([] of IrType, low.module.types.void), CallConv::C)
+  end
+  fun_ptr = low.builder.extract_value(value, 0)
+  ctx = low.builder.extract_value(value, 1)
+  null_block = low.new_block("ctx_is_null")
+  context_block = low.new_block("ctx_is_not_null")
+  is_null = low.builder.icmp(IntPredicate::EQ, ctx, low.builder.const_null_pointer)
+  low.builder.cond_br(is_null, null_block, context_block)
+  low.builder.position_at_end(context_block)
+  call_raise(low, fn.as(Function), [] of Value)
+  low.builder.unreachable
+  low.builder.position_at_end(null_block)
+  fun_ptr
+end
+
+# The hosted raise sites (codegen_raise_overflow, codegen_raise_cast_failed) pass `raises = true`: inside an MSVC
+# handler's body the raise is invoked into its `rescue:` block through an `invoke_out` block; elsewhere it is a call.
+pub def call_raise(low : Lowerer, raise_fn : Function, args : Array(Value)) : Nil
+  call_or_invoke(low, function_aux(raise_fn), raise_fn, args, true)
+end

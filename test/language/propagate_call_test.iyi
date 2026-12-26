@@ -1,0 +1,31 @@
+module test/language/propagate_call_test
+
+struct SyntaxFailure
+end
+
+impl Error for SyntaxFailure
+  def message : String
+    "broken"
+  end
+end
+
+class Source
+  def initialize(@bad : Bool)
+  end
+
+  def sort : Int32 | SyntaxFailure
+    return SyntaxFailure.new if @bad
+    7
+  end
+end
+
+def go(bad : Bool) : Int32 | SyntaxFailure
+  a = Source.new(bad)
+  value = a.sort!
+  value + 1
+end
+
+test "reads `!` after a call as propagation" do
+  assert_eq 8, go(false)
+  assert_eq true, go(true).is_a?(SyntaxFailure)
+end

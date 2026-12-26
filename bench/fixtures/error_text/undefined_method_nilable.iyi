@@ -1,0 +1,6 @@
+def find(n : Int32) : String?
+  n > 1 ? "a" : nil
+end
+
+name = find(1)
+puts name.upcase

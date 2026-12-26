@@ -1,0 +1,6 @@
+class Box(T)
+  def initialize(size, fill = nil)
+  end
+end
+
+Box.new(1, fill: 2)

@@ -1,0 +1,57 @@
+# A constant declared with a type: a number literal takes it, and any other value is one of it.
+module main
+
+LIMIT : Int64 = 5
+RATE : Float64 = 1
+NEXT : Int64 = LIMIT + 1
+NAMES : Array(String) = ["a", "b"]
+EITHER : Int32 | String = 1
+WORK : Proc(Int32, Int32) = ->(x : Int32) { x + 1 }
+NONE : Nil = nil
+
+trait Shape
+  abstract def area : Int32
+end
+
+struct Square
+  def initialize(@side : Int32)
+  end
+end
+
+impl Shape for Square
+  def area : Int32
+    @side * @side
+  end
+end
+
+UNIT : Shape = Square.new(3)
+
+class Holder(T)
+  SIZE : UInt8 = 200
+
+  def size : UInt8
+    SIZE
+  end
+end
+
+macro declare
+  {{ yield }}
+end
+
+declare do
+  MADE : Int16 = 7
+end
+
+if true
+  INSIDE : Int32 = 4
+end
+
+# Nothing reads it, so its value is never typed.
+UNREAD : Int32 = "text"
+
+def total : Int64
+  LIMIT + NEXT
+end
+
+puts LIMIT.class, RATE, total, NAMES, typeof(EITHER), WORK.call(1), NONE.nil?, UNIT.area
+puts Holder(Int32).new.size, Holder::SIZE.class, MADE.class, INSIDE

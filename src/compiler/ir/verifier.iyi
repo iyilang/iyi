@@ -6,6 +6,7 @@ import compiler/ir/inst::{Op, Inst, Block, CallConv, CallAux, AsmAux, IntrinsicA
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{intrinsic_accepts?, intrinsic_signature, intrinsic_name}
+import compiler/foundation/parallel::{ParallelWork, parallel_threads, run_parallel}
 
 # A rule the module breaks. `kind` names the rule, so a fixture can be refused for exactly that reason.
 pub class IrError
@@ -26,22 +27,42 @@ pub class IrError
 end
 
 # Every rule the module breaks, in module order. An empty array means the module is well formed.
-pub def verify(m : Module) : Array(IrError)
-  Verifier.new(m).run
+# *known* holds what each function already checked broke (native/driver NativeStream), and that one is not checked again.
+pub def verify(m : Module, known : Hash(Function, Array(IrError))? = nil) : Array(IrError)
+  Verifier.new(m, m.types).run(known)
 end
 
 # The rules one function breaks: what `verify` reports for that function alone.
-pub def verify_function(m : Module, f : Function) : Array(IrError)
-  Verifier.new(m).run_function(f)
+# *types* is the table its rules ask for types: the module's, or one beside it (TypeTable#aside) while the module still grows.
+pub def verify_function(m : Module, f : Function, types : TypeTable = m.types) : Array(IrError)
+  Verifier.new(m, types).run_function(f)
+end
+
+# The IR instructions that pay for a thread of the verifier: a few milliseconds of checking.
+VERIFY_SHARE = 20000_i64
+
+# The functions of a module checked on several threads. A function's rules read the module and write the errors of the
+# verifier that checks them, so each step has a verifier of its own; `errors` holds what each found, nil for a function no
+# thread finished.
+class VerifyWork < ParallelWork
+  getter errors : Array(Array(IrError)?)
+
+  def initialize(@module : Module)
+    @errors = Array(Array(IrError)?).new(@module.functions.size, nil)
+  end
+
+  def run(step : Int32, worker : Int32) : Nil
+    @errors[step] = verify_function(@module, @module.functions[step]) # verify-slot
+    nil
+  end
 end
 
 class Verifier
-  def initialize(@module : Module)
+  def initialize(@module : Module, @types : TypeTable)
     @errors = [] of IrError
-    @types = @module.types
   end
 
-  def run : Array(IrError)
+  def run(known : Hash(Function, Array(IrError))? = nil) : Array(IrError)
     @module.globals.each do |g|
       check_visibility(g.name, g.linkage, g.visibility, nil)
       init = g.initializer
@@ -50,9 +71,23 @@ class Verifier
         report("types", "the initialiser of @#{g.name} is #{init.type}, not #{g.value_type}", nil)
       end
     end
-    @module.functions.each do |f|
-      check_visibility(f.name, f.linkage, f.visibility, f)
-      check_function(f) unless f.declaration?
+    functions = @module.functions
+    weight = functions.sum { |f| f.blocks.sum { |block| block.insts.size }.to_i64 }
+    threads = known ? 1 : parallel_threads(functions.size, weight, VERIFY_SHARE)
+    ahead : VerifyWork? = nil
+    if threads > 1
+      # The two types a rule asks the table for are made before several threads ask.
+      @types.ptr(0)
+      @types.int1
+      ahead = VerifyWork.new(@module)
+      run_parallel(ahead, functions.size, threads)
+    end
+    functions.each_with_index do |f, at|
+      if found = ahead ? ahead.errors[at] : (known ? known[f]? : nil)
+        found.each { |error| @errors << error } # verify-order
+      else
+        run_function(f)
+      end
     end
     @errors
   end
@@ -86,10 +121,10 @@ class Verifier
   def check_function(f : Function) : Nil
     names = Hash(String, Int32).new
     f.blocks.each_with_index do |b, bi|
-      if names[b.name]?
-        report("duplicate-name", "two blocks are named #{b.name}", f)
+      unless b.name.empty?
+        report("duplicate-name", "two blocks are named #{b.name}", f) if names[b.name]?
+        names[b.name] = bi
       end
-      names[b.name] = bi
       unless b.terminated?
         report("terminator", "block #{b.name} does not end with a terminator", f)
       end
@@ -197,13 +232,13 @@ class Verifier
   def check_instructions(f : Function, dom : Dominance, reachable : Array(Bool), index : BlockIndex) : Nil
     # A single identity table keeps both the first and last placement of an instruction.
     # The first is used for phi edges, including void instructions; ordinary uses need the last.
-    positions = Hash(Value, Tuple(Int32, Int32)).new
-    f.params.each { |p| positions[p] = {-1, -1} }
+    positions = Hash(Value, Tuple(Int64, Int64)).new
+    f.params.each { |p| positions[p] = {-1_i64, -1_i64} }
     f.blocks.each_with_index do |b, bi|
       b.insts.each_with_index do |i, k|
         previous = positions[i]?
         next if previous && i.type.void?
-        at = bi * 100000 + k
+        at = place_of(bi, k)
         positions[i] = {previous ? previous[0] : at, at}
       end
     end
@@ -221,6 +256,15 @@ class Verifier
         end
       end
     end
+  end
+
+  # An instruction's place in the function: its block's number above its own in the block, which are as many as there are.
+  def place_of(block : Int32, at : Int32) : Int64
+    (block.to_i64 << 32) + at.to_i64 # verify-place
+  end
+
+  def block_of(place : Int64) : Int32
+    (place >> 32).to_i32
   end
 
   # Whether an operand names a value a block defines. Constants, globals, functions and inline asm are not.
@@ -244,27 +288,26 @@ class Verifier
   end
 
   # A use must be dominated by its definition: earlier in the same block, or in a block that dominates this one.
-  def check_use(f : Function, v : Value, bi : Int32, k : Int32, positions : Hash(Value, Tuple(Int32, Int32)), dom : Dominance) : Nil
+  def check_use(f : Function, v : Value, bi : Int32, k : Int32, positions : Hash(Value, Tuple(Int64, Int64)), dom : Dominance) : Nil
     placement = positions[v]?
     if placement.nil? || (v.is_a?(Inst) && v.type.void?)
       report("dominance", "an instruction uses a value that no instruction defines", f)
       return
     end
     return if v.is_a?(Param)
-    db = placement[1] // 100000
-    dk = placement[1] % 100000
+    db = block_of(placement[1])
     if db == bi
-      report("dominance", "%#{v.name} is used before it is defined", f) if dk >= k
+      report("dominance", "%#{v.name} is used before it is defined", f) if placement[1] >= place_of(bi, k)
     elsif !dom.dominates?(db, bi)
       report("dominance", "%#{v.name} is used where its definition does not dominate", f)
     end
   end
 
-  def check_phi(f : Function, phi : Inst, index : BlockIndex, dom : Dominance, bi : Int32, reachable : Array(Bool), positions : Hash(Value, Tuple(Int32, Int32))) : Nil
+  def check_phi(f : Function, phi : Inst, index : BlockIndex, dom : Dominance, bi : Int32, reachable : Array(Bool), positions : Hash(Value, Tuple(Int64, Int64))) : Nil
     block = f.blocks[bi]
-    expected = block.preds.map { |p| p.name }.sorted
-    got = phi.targets.map { |t| t.name }.sorted
-    unless got == expected
+    unless block.preds.map { |p| index.of(p) }.sorted == phi.targets.map { |t| index.of(t) }.sorted
+      expected = block.preds.map { |p| p.name }.sorted
+      got = phi.targets.map { |t| t.name }.sorted
       report("phi-pred", "a phi in #{block.name} lists #{got.join(", ")} but its predecessors are #{expected.join(", ")}", f)
     end
     phi.args.each_with_index do |v, k|
@@ -276,7 +319,7 @@ class Verifier
       source = index[phi.targets[k]]
       placement = positions[v]?
       next unless placement
-      db = placement[0] // 100000
+      db = block_of(placement[0])
       if db != source && !dom.dominates?(db, source)
         report("dominance", "a phi incoming from #{phi.targets[k].name} uses a value whose definition does not dominate it", f)
       end
@@ -384,14 +427,14 @@ class Verifier
       return
     end
     signature = intrinsic_signature(found.id, found.overload, @types)
-    report("types", "#{name} returns #{signature[0]}, not #{i.type}", f) unless i.type == signature[0]
+    report("types", "#{name} returns #{signature[0]}, not #{i.type}", f) unless i.type.alike?(signature[0])
     params = signature[1]
     if params.size != i.args.size
       report("call-operands", "#{name} takes #{params.size} operands, not #{i.args.size}", f)
       return
     end
     params.each_with_index do |p, k|
-      report("call-operands", "#{name} operand #{k} is #{operand_type(i.args[k])}, not #{p}", f) unless operand_type(i.args[k]) == p
+      report("call-operands", "#{name} operand #{k} is #{operand_type(i.args[k])}, not #{p}", f) unless operand_type(i.args[k]).alike?(p)
     end
   end
 
@@ -494,7 +537,7 @@ end
 class BlockIndex
   def initialize(f : Function, @names : Hash(String, Int32))
     @blocks = Hash(Block, Int32).new
-    f.blocks.each { |b| @blocks[b] = @names[b.name] }
+    f.blocks.each_with_index { |b, at| @blocks[b] = b.name.empty? ? at : @names[b.name] }
   end
 
   def [](block : Block) : Int32
@@ -502,6 +545,11 @@ class BlockIndex
       return index
     end
     @names[block.name]
+  end
+
+  # The block's index, -1 for one that is no block of the function.
+  def of(block : Block) : Int32
+    @blocks[block]? || @names[block.name]? || -1
   end
 end
 

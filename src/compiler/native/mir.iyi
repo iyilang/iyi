@@ -1,5 +1,6 @@
 module compiler/native/mir
 
+import compiler/ir/inst::{DebugLoc}
 import compiler/native/obj/object::{RelocKind}
 import std/slice::{Slice}
 
@@ -121,6 +122,7 @@ pub enum MOp
   FRint # imm: the rounding mode field (0 nearest-even, 1 up, 2 down, 3 toward zero, 4 away, 6 current mode exact)
   FMinNm
   FMaxNm
+  FMAdd  # defs[0] = uses[0] * uses[1] + uses[2], rounded once
   FCmp   # flags <- a ? b (fp); size 32 or 64
   FCvt   # fpr <- fpr; size is the destination width
   Scvtf  # fpr <- signed 64-bit gpr; size is the destination width
@@ -159,9 +161,12 @@ pub enum MOp
   Neg        # dst <- -uses[0]
   Ldp        # two defs <- [uses[0] + imm], then the adjacent element
   Stp        # [uses[2] + imm] <- uses[0], then uses[1]
+  AddsImm    # dst <- a + imm, sets flags; size 32 or 64
+  SubsImm    # dst <- a - imm, sets flags; size 32 or 64
+  RorImm     # aarch64: dst <- a rotated right by imm; size 32 or 64
 end
 
-pub class Operand
+pub struct Operand
   getter kind : OperandKind
   getter reg : Int32
   getter imm : Int64
@@ -267,6 +272,7 @@ pub class MInst
   property fp : Bool      # operates on the floating-point register file
   property signed : Bool  # loads: sign-extending
   property cond : Int32   # aarch64 condition code 0..15
+  property scale : Int32  # x86_64, an indexed access: what the index is multiplied by, 0 for the width of the access
   property imm : Int64
   property defs : Array(Operand)
   property uses : Array(Operand)
@@ -279,15 +285,18 @@ pub class MInst
   property terminator : Bool
   property asm : AsmBody?
   property eh_state : Int32 # an invoke's call: its state in the Windows C++ exception tables; -1 for any other
+  property loc : Int32      # a call's place in MFunction#locs (the source line a backtrace names), or -1
 
   def initialize(@opcode : Int32)
     @size = 64
     @fp = false
     @signed = false
     @cond = 0
+    @scale = 0
     @imm = 0_i64
-    @defs = [] of Operand
-    @uses = [] of Operand
+    # The room most instructions need: a list that begins empty takes room for four at its first operand.
+    @defs = Array(Operand).new(1)
+    @uses = Array(Operand).new(2)
     @clobbers = RegList.new
     @sym = -1
     @reloc = nil
@@ -297,6 +306,7 @@ pub class MInst
     @terminator = false
     @asm = nil
     @eh_state = -1
+    @loc = -1
   end
 end
 
@@ -418,10 +428,14 @@ pub class MFunction
   property vreg_home : Array(Int32)   # regalloc: physical register, or -1 for a spill slot
   property vreg_slot : Array(Int32)   # regalloc: spill slot index when vreg_home is -1
   property vreg_pointer : Array(Bool) # the vreg holds a pointer or a copy of one's bits; see mark_pointer
+  property vreg_wide : Array(Bool)    # the vreg holds 16 bytes, in a floating-point register; its spill slot is as wide
   property naked : Bool               # a naked body: no prologue, epilogue, probe or callee-saved save
+  property omit_frame_pointer : Bool  # the prologue saves the frame record and leaves the frame pointer as it was
+  property no_frame_record : Bool     # the prologue saves no frame record: the frame pointer is a register like any other
   property isa : Int32                # the target whose opcode enum MInst#opcode holds (target.iyi)
   property regs : RegFile?            # the target's register sets, set by the selector (target.iyi: regs_of)
   property eh : EhInfo?               # Windows exception funclets and their tables, or nil
+  property locs : Array(DebugLoc)     # the source places of this function's calls, by MInst#loc
 
   # Hoisted literals can be rebuilt at each use instead of occupying a spill slot.
   property vreg_remat : Array(Int64)
@@ -437,21 +451,38 @@ pub class MFunction
     @vreg_home = [] of Int32
     @vreg_slot = [] of Int32
     @vreg_pointer = [] of Bool
+    @vreg_wide = [] of Bool
     @naked = false
+    @omit_frame_pointer = false
+    @no_frame_record = false
     @isa = 0
     @regs = nil
     @vreg_remat = [] of Int64
     @vreg_rematerializable = [] of Bool
     @spill_count = -1
     @eh = nil
+    @locs = [] of DebugLoc
+  end
+
+  def add_loc(loc : DebugLoc) : Int32
+    @locs << loc
+    @locs.size - 1
   end
 
   def new_vreg(cls : RegClass) : Int32
     @vreg_classes << cls
     @vreg_pointer << false
+    @vreg_wide << false
     @vreg_remat << 0_i64
     @vreg_rematerializable << false
     @vreg_classes.size - 1
+  end
+
+  # A vreg of 16 bytes.
+  def new_wide_vreg : Int32
+    v = new_vreg(RegClass::Fpr)
+    @vreg_wide[v] = true
+    v
   end
 
   # Flags a vreg as holding a pointer, or a copy of one's bits. The collector's constraint is checked on the flag.

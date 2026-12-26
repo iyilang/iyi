@@ -1,13 +1,13 @@
 module compiler/ir/opt/prove
 
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, IntPredicate, IntrinsicAux}
+import compiler/ir/inst::{Op, Inst, Block, IntPredicate, IntrinsicAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
-import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse}
-import compiler/ir/opt/edit::{Editor}
+import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
+import compiler/ir/opt/edit::{Editor, new_inst}
 import compiler/ir/opt/fold::{int_value}
 
 struct Interval
@@ -129,6 +129,14 @@ def sub_fits?(a : Int64, b : Int64, lo : Int64, hi : Int64) : Bool
   a >= lo && a <= hi
 end
 
+def wide?(r : Interval) : Bool
+  r.lo > -4611686018427387904_i64 && r.hi < 4611686018427387904_i64
+end
+
+def narrow?(r : Interval) : Bool
+  r.lo > -2147483648_i64 && r.hi < 2147483648_i64
+end
+
 # This detects irreducible retreating edges without constructing LoopInfo's
 # per-loop block sets. A reducible function may still have several loops.
 def irreducible?(cfg : Cfg, dom : DomTree) : Bool
@@ -165,9 +173,40 @@ def irreducible?(cfg : Cfg, dom : DomTree) : Bool
   false
 end
 
+# What a division by a constant is instead: `x * times >> shift`.
+struct Quotient
+  getter times : Int64
+  getter shift : Int32
+  getter signed : Bool
+
+  def initialize(@times : Int64, @shift : Int32, @signed : Bool)
+  end
+end
+
+# The least shift at which the product is right for every x from 0 (or from -most) to `most`: with times = 2^shift / d rounded up, too
+# much by e / d of a unit, the quotient is off by x * e / (d * 2^shift), which may not reach 1 / d. nil when the product does not
+# fit 64 bits by then, or 63 and a sign.
+def quotient_for(most : Int64, by : Int64, signed : Bool) : Quotient?
+  return nil if most > 4294967295_i64 || by > 2147483647_i64
+  shift = 1
+  while shift < 62
+    power = 1_i64 << shift
+    times = (power + by - 1_i64) // by
+    over = times * by - power
+    if over * most < power # divide-exact
+      room = signed ? 9223372036854775807_u64 : 18446744073709551615_u64
+      return nil if most > 0_i64 && times.to_u64 > room // most.to_u64 # divide-fits
+      return Quotient.new(times, shift, signed)
+    end
+    shift = shift + 1
+  end
+  nil
+end
+
 class Prover
-  def initialize(@mod : Module, @fn : Function, @cfg : Cfg, @dom : DomTree)
-    @du = DefUse.new(@fn)
+  # `divide`: a division by a constant whose operand has a known range becomes a product and a shift (Quotient).
+  def initialize(@mod : Module, @fn : Function, @cfg : Cfg, @dom : DomTree, @divide : Bool = false)
+    @du = KeptTables.uses(@fn)
     @builder = Builder.new(@mod)
     @ranges = Hash(Value, Interval).new
     @facts = Hash(Value, Array(Fact)).new
@@ -177,6 +216,18 @@ class Prover
     @folded = Hash(Inst, Int32).new
     @fold_order = [] of Inst
     @checked = Hash(Inst, Int32).new
+    @known = Hash(Value, Bool).new
+    @known_undo = [] of Value
+    @unsigned_divs = [] of Inst
+    @wraps = [] of Inst
+    @no_wrap = [] of Inst
+    @widened = [] of Inst
+    @quotients = [] of {Inst, Quotient}
+    @unsigned_nsw = Hash(Inst, Bool).new
+    @branch_terms = [] of Inst
+    @branch_truths = [] of Bool
+    @owner = Hash(Inst, Int32).new
+    @owner_ready = false
     @live = [] of Bool
     k = 0
     while k < @cfg.size
@@ -282,6 +333,7 @@ class Prover
       pair = flag.args[0].as(Inst)
       next unless pair.op == Op::Intrinsic
       successor = @cfg.index(term.targets[success_truth ? 0 : 1])
+      next if successor == 0
       next unless @cfg.preds(successor).size == 1 && @cfg.preds(successor)[0] == block
       @checked[pair] = successor unless @checked.has_key?(pair)
     end
@@ -435,7 +487,9 @@ class Prover
 
   def induction(phi : Inst, header : Int32) : Interval?
     return nil unless supported?(phi)
-    start = nil.as(Int64?)
+    start_lo = 0_i64
+    start_hi = 0_i64
+    seen_start = false
     step = nil.as(Int64?)
     lo = min_int(phi.type.bits)
     hi = max_int(phi.type.bits)
@@ -453,6 +507,7 @@ class Prover
           unless value == phi
             increment = step_of(phi, value)
             return nil if increment.nil?
+            return nil if increment == min_int(64)
             return nil if !step.nil? && step != increment
             guard = header_guard(header, pred, phi)
             return nil unless guard
@@ -464,24 +519,123 @@ class Prover
             step = increment
           end
         else
-          initial = int_value(value)
-          return nil if initial.nil?
-          return nil if !start.nil? && start != initial
-          start = initial
+          return nil if indeterminate?(value)
+          entry = base(value)
+          return nil if entry.lo > entry.hi
+          if seen_start
+            start_lo = entry.lo if entry.lo < start_lo
+            start_hi = entry.hi if entry.hi > start_hi
+          else
+            start_lo = entry.lo
+            start_hi = entry.hi
+            seen_start = true
+          end
         end
       end
       k = k + 1
     end
-    return nil unless start
+    return nil unless seen_start
     return nil unless step
-    return nil if uses_unsigned && start < 0_i64
+    return nil if uses_unsigned && start_lo < 0_i64
     return nil if latches == 0
     if step > 0_i64
-      upper = start if upper < start
-      return Interval.new(start, upper)
+      upper = start_hi if upper < start_hi
+      return Interval.new(start_lo, upper)
     end
-    lower = start if lower > start
-    Interval.new(lower, start)
+    lower = start_lo if lower > start_lo
+    Interval.new(lower, start_hi)
+  end
+
+  # The range of a value a loop makes anew from itself each turn, `x = (x * 3877 + 29573) % 139968`: the least one that holds the
+  # values it starts with and, for every value in it, the next one. Tried from the starts outward, a few steps.
+  def recurring(phi : Inst, header : Int32) : Interval?
+    range = nil.as(Interval?)
+    back = [] of {Value, Int32}
+    phi.args.each_with_index do |value, k|
+      pred = @cfg.index(phi.targets[k])
+      next unless @cfg.reachable?(pred)
+      return nil if indeterminate?(value)
+      if @dom.dominates?(header, pred)
+        back << {value, pred}
+        next
+      end
+      return nil if @cfg.rpo_number(pred) >= @cfg.rpo_number(header)
+      range = hull(range, base(value))
+    end
+    tries = 0
+    while !range.nil? && tries < 4
+      wider = range.as(Interval)
+      back.each do |way|
+        following = range_under(way[0], phi, range.as(Interval), way[1], 0)
+        return nil if following.nil? || following.lo > following.hi
+        wider = hull(wider, following).as(Interval)
+      end
+      return range if wider.lo == range.as(Interval).lo && wider.hi == range.as(Interval).hi # prove-recurring-closed
+      range = wider
+      tries = tries + 1
+    end
+    nil
+  end
+
+  def hull(a : Interval?, b : Interval) : Interval?
+    return b if a.nil?
+    Interval.new(a.lo < b.lo ? a.lo : b.lo, a.hi > b.hi ? a.hi : b.hi)
+  end
+
+  # The range of `value` at the end of `latch` when `phi` is in `given` this turn, or nil when nothing bounds it.
+  def range_under(value : Value, phi : Inst, given : Interval, latch : Int32, depth : Int32) : Interval?
+    return given if value == phi
+    return base(value) if depth > 8 || !value.is_a?(Inst) || !int_value(value).nil?
+    inst = value.as(Inst)
+    op = inst.op
+    args = inst.args
+    checked = false
+    if op == Op::ExtractValue && inst.aux_int == 0_i64 && args[0].is_a?(Inst) && args[0].as(Inst).op == Op::Intrinsic && args[0].as(Inst).aux.is_a?(IntrinsicAux)
+      pair = args[0].as(Inst)
+      id = pair.aux.as(IntrinsicAux).id
+      op = id == IntrinsicId::SAddOverflow ? Op::Add : (id == IntrinsicId::SSubOverflow ? Op::Sub : (id == IntrinsicId::SMulOverflow ? Op::Mul : op))
+      args = pair.args
+      # Past the check the exact result is one the type holds.
+      successor = @checked[pair]?
+      checked = !successor.nil? && @dom.dominates?(successor.as(Int32), latch)
+    end
+    return base(value) unless supported?(inst) && !args.empty?
+    case op
+    when Op::Add, Op::Sub, Op::Mul
+      a = range_under(args[0], phi, given, latch, depth + 1)
+      b = range_under(args[1], phi, given, latch, depth + 1)
+      return base(value) if a.nil? || b.nil? || a.lo > a.hi || b.lo > b.hi
+      exact = nil.as(Interval?)
+      if op == Op::Mul
+        return base(value) unless narrow?(a) && narrow?(b)
+        corners = [a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi]
+        corners.each { |c| exact = hull(exact, Interval.new(c, c)) }
+      else
+        return base(value) unless wide?(a) && wide?(b)
+        exact = op == Op::Add ? Interval.new(a.lo + b.lo, a.hi + b.hi) : Interval.new(a.lo - b.hi, a.hi - b.lo)
+      end
+      sum = exact.as(Interval)
+      lo = min_int(inst.type.bits)
+      hi = max_int(inst.type.bits)
+      return sum if sum.lo >= lo && sum.hi <= hi
+      return base(value) unless checked && sum.lo <= hi && sum.hi >= lo # prove-recurring-checked
+      Interval.new(sum.lo < lo ? lo : sum.lo, sum.hi > hi ? hi : sum.hi)
+    when Op::SRem
+      by = int_value(args[1])
+      return base(value) if by.nil? || by <= 0_i64
+      a = range_under(args[0], phi, given, latch, depth + 1)
+      return Interval.new(0_i64, a.hi < by - 1_i64 ? a.hi : by - 1_i64) if !a.nil? && a.lo >= 0_i64 && a.lo <= a.hi # prove-recurring-sign
+      Interval.new(1_i64 - by, by - 1_i64)
+    when Op::SExt
+      return base(value) unless supported?(args[0])
+      range_under(args[0], phi, given, latch, depth + 1)
+    when Op::Trunc
+      a = range_under(args[0], phi, given, latch, depth + 1)
+      return base(value) if a.nil? || a.lo > a.hi || a.lo < min_int(inst.type.bits) || a.hi > max_int(inst.type.bits)
+      a
+    else
+      base(value)
+    end
   end
 
   def structural(inst : Inst, block : Int32) : Interval?
@@ -498,7 +652,7 @@ class Prover
       k = 0
       while k < inst.args.size
         pred = @cfg.index(inst.targets[k])
-        return nil if @cfg.rpo_number(pred) >= @cfg.rpo_number(block)
+        return recurring(inst, block) if @cfg.rpo_number(pred) >= @cfg.rpo_number(block)
         if @cfg.reachable?(pred)
           return nil if indeterminate?(inst.args[k])
           r = base(inst.args[k])
@@ -526,6 +680,12 @@ class Prover
       return nil if indeterminate?(inst.args[0]) || indeterminate?(inst.args[1])
       divisor = base(inst.args[1])
       return Interval.new(0_i64, divisor.hi - 1_i64) if divisor.lo > 0_i64
+    elsif inst.op == Op::SRem
+      return nil if indeterminate?(inst.args[0])
+      by = int_value(inst.args[1])
+      return nil if by.nil? || by <= 0_i64
+      source = base(inst.args[0])
+      return Interval.new(source.lo >= 0_i64 && source.lo <= source.hi ? 0_i64 : 1_i64 - by, by - 1_i64) # prove-remainder
     elsif inst.op == Op::ZExt
       return nil if indeterminate?(inst.args[0])
       source = base(inst.args[0])
@@ -545,9 +705,97 @@ class Prover
     elsif inst.op == Op::Trunc
       return nil if indeterminate?(inst.args[0])
       source = base(inst.args[0])
-      return source if source.lo >= lo && source.hi <= hi
+      return source if source.lo <= source.hi && source.lo >= lo && source.hi <= hi
+    elsif inst.op == Op::Add || inst.op == Op::Sub || inst.op == Op::Mul
+      return nil if indeterminate?(inst.args[0]) || indeterminate?(inst.args[1])
+      exact = arithmetic_range(inst.op, inst.args[0], inst.args[1])
+      return nil unless exact
+      return exact if exact.lo >= lo && exact.hi <= hi # mutation R5-wrap: the exact result must fit the type
+    elsif inst.op == Op::ExtractValue && inst.aux_int == 0_i64 && inst.args[0].is_a?(Inst)
+      return checked_value(inst, lo, hi)
     end
     nil
+  end
+
+  # The exact range of a + b, a - b, or c * x, when no Int64 intermediate can wrap. Nil when an operand is unknown.
+  def arithmetic_range(op : Op, left : Value, right : Value) : Interval?
+    return nil if indeterminate?(left) || indeterminate?(right)
+    a = base(left)
+    b = base(right)
+    return nil if a.lo > a.hi || b.lo > b.hi
+    if op == Op::Mul
+      c = int_value(right)
+      x = a
+      if c.nil?
+        c = int_value(left)
+        x = b
+      end
+      return nil if c.nil? || !narrow?(x) || c <= -2147483648_i64 || c >= 2147483648_i64
+      p = x.lo * c
+      q = x.hi * c
+      return Interval.new(p < q ? p : q, p < q ? q : p)
+    end
+    return nil unless wide?(a) && wide?(b)
+    return Interval.new(a.lo - b.hi, a.hi - b.lo) if op == Op::Sub
+    Interval.new(a.lo + b.lo, a.hi + b.hi)
+  end
+
+  # A signed checked result equals its exact value on the no-overflow edge. It is a range only when every use is on that edge.
+  def checked_value(leaf : Inst, lo : Int64, hi : Int64) : Interval?
+    pair = leaf.args[0].as(Inst)
+    return nil unless pair.op == Op::Intrinsic && pair.aux.is_a?(IntrinsicAux) && pair.args.size == 2
+    succ = @checked[pair]?
+    return nil unless succ
+    id = pair.aux.as(IntrinsicAux).id
+    op = Op::Add
+    if id == IntrinsicId::SSubOverflow
+      op = Op::Sub
+    elsif id == IntrinsicId::SMulOverflow
+      op = Op::Mul
+    elsif id != IntrinsicId::SAddOverflow
+      return nil
+    end
+    exact = arithmetic_range(op, pair.args[0], pair.args[1])
+    return nil unless exact
+    return nil unless uses_dominated_by?(leaf, succ) # mutation R5-edge: every use lies on the no-overflow edge
+    low = exact.lo > lo ? exact.lo : lo
+    high = exact.hi < hi ? exact.hi : hi
+    return nil if low > high
+    Interval.new(low, high)
+  end
+
+  # A use by a phi counts at the block that feeds it; any use outside the block set is not dominated.
+  def uses_dominated_by?(value : Value, block : Int32) : Bool
+    uses = @du.uses(value)
+    k = 0
+    while k < uses.size
+      user = uses[k].user
+      at = owner_block(user)
+      if user.op == Op::Phi
+        at = @cfg.index(user.targets[uses[k].index])
+      end
+      return false if at < 0 || !@dom.dominates?(block, at)
+      k = k + 1
+    end
+    true
+  end
+
+  def owner_block(inst : Inst) : Int32
+    unless @owner_ready
+      bi = 0
+      while bi < @cfg.size
+        insts = @cfg.block(bi).insts
+        k = 0
+        while k < insts.size
+          @owner[insts[k]] = bi
+          k = k + 1
+        end
+        bi = bi + 1
+      end
+      @owner_ready = true
+    end
+    found = @owner[inst]?
+    found ? found : -1
   end
 
   def build_ranges : Nil
@@ -555,7 +803,7 @@ class Prover
     @cfg.rpo.each do |block|
       @cfg.block(block).insts.each do |inst|
         range = structural(inst, block)
-        @ranges[inst] = range if range
+        @ranges[inst] = range if range && range.lo <= range.hi
       end
     end
   end
@@ -594,11 +842,56 @@ class Prover
       fact = Fact.new(pred, left, right)
       push_one(left, fact)
       push_one(right, fact)
+      # A sign extension keeps both orders, so what holds of two extended values holds of the values.
+      if sources = extended_pair(left, right)
+        inner = Fact.new(pred, sources[0], sources[1])
+        push_one(sources[0], inner)
+        push_one(sources[1], inner)
+      end
     end
   end
 
-  def range_at(value : Value) : Interval
+  # The two values that `left` and `right` are the sign extensions of, when both are, from one type.
+  def extended_pair(left : Value, right : Value) : {Value, Value}?
+    return nil unless left.is_a?(Inst) && right.is_a?(Inst) && left.as(Inst).op == Op::SExt && right.as(Inst).op == Op::SExt # prove-extended-pair
+    a = canonical_value(left.as(Inst).args[0])
+    b = canonical_value(right.as(Inst).args[0])
+    return nil unless supported?(a) && a.type == b.type && a.type.bits > 1 && !indeterminate?(a) && !indeterminate?(b) && !same?(a, b)
+    {a, b}
+  end
+
+  # What is known of a value where the walk stands: of the value itself, and of the one it is a constant away from or widens.
+  def range_at(value : Value, depth : Int32 = 0) : Interval
     v = canonical_value(value)
+    original = stated_range(v)
+    return original if depth >= 3 || original.lo > original.hi || !v.is_a?(Inst)
+    if derived = derived_range(v.as(Inst), depth)
+      return Interval.new(original.lo > derived.lo ? original.lo : derived.lo, original.hi < derived.hi ? original.hi : derived.hi)
+    end
+    original
+  end
+
+  def derived_range(inst : Inst, depth : Int32) : Interval?
+    return range_at(inst.args[0], depth + 1) if inst.op == Op::SExt && supported?(inst.args[0])
+    op = inst.op
+    args = inst.args
+    if op == Op::ExtractValue && inst.aux_int == 0_i64 && args[0].is_a?(Inst) && args[0].as(Inst).op == Op::Intrinsic && args[0].as(Inst).aux.is_a?(IntrinsicAux)
+      id = args[0].as(Inst).aux.as(IntrinsicAux).id
+      op = id == IntrinsicId::SAddOverflow ? Op::Add : (id == IntrinsicId::SSubOverflow ? Op::Sub : op)
+      args = args[0].as(Inst).args
+    end
+    return nil unless (op == Op::Add || op == Op::Sub) && args.size == 2 && supported?(args[0])
+    step = int_value(args[1])
+    return nil if step.nil? || step <= -4611686018427387904_i64 || step >= 4611686018427387904_i64
+    step = -step if op == Op::Sub
+    from = range_at(args[0], depth + 1)
+    lo = min_int(inst.type.bits)
+    hi = max_int(inst.type.bits)
+    return nil unless from.lo <= from.hi && add_fits?(from.lo, step, lo, hi) && add_fits?(from.hi, step, lo, hi) # prove-derived-fits
+    Interval.new(from.lo + step, from.hi + step)
+  end
+
+  def stated_range(v : Value) : Interval
     original = base(v)
     lo = original.lo
     hi = original.hi
@@ -653,6 +946,20 @@ class Prover
     Interval.new(lo, hi)
   end
 
+  # Whether `wide` is `x` narrowed and widened again, and `x` has a value here that comes back unchanged: the check of a narrowing
+  # whose operand was compared with a bound before.
+  def round_trip?(x : Value, wide : Value) : Bool
+    return false unless wide.is_a?(Inst) && (wide.as(Inst).op == Op::SExt || wide.as(Inst).op == Op::ZExt) && wide.type == x.type
+    narrow = canonical_value(wide.as(Inst).args[0])
+    return false unless narrow.is_a?(Inst) && narrow.as(Inst).op == Op::Trunc && same?(canonical_value(narrow.as(Inst).args[0]), x)
+    bits = narrow.type.bits
+    return false if bits < 2 || bits > 63
+    range = range_at(x)
+    return false if range.lo > range.hi
+    return range.lo >= min_int(bits) && range.hi <= max_int(bits) if wide.as(Inst).op == Op::SExt # prove-round-trip
+    range.lo >= 0_i64 && range.hi < 1_i64 << bits
+  end
+
   # Returns -1 when the comparison is not established, otherwise its i1 value.
   def compare(pred : Int64, left : Value, right : Value) : Int32
     a = canonical_value(left)
@@ -666,7 +973,7 @@ class Prover
     query = signed_pred(query) if ar.lo >= 0_i64 && br.lo >= 0_i64
     query_mask = outcomes(query)
     return -1 if query_mask == 0
-    if same?(a, b)
+    if same?(a, b) || ((query_mask == 2 || query_mask == 5) && (round_trip?(a, b) || round_trip?(b, a)))
       return (query_mask & 2) != 0 ? 1 : 0
     end
     list = @facts[a]?
@@ -708,8 +1015,14 @@ class Prover
 
   def overflow_safe?(extract : Inst) : Bool
     return false unless extract.aux_int == 1_i64 && extract.args[0].is_a?(Inst)
-    pair = extract.args[0].as(Inst)
+    pair_safe?(extract.args[0].as(Inst))
+  end
+
+  # Decided from the operand ranges at the pair's own block, so the result holds wherever the pair executes.
+  def pair_safe?(pair : Inst) : Bool
     return false unless pair.op == Op::Intrinsic && pair.aux.is_a?(IntrinsicAux) && pair.args.size == 2
+    id = pair.aux.as(IntrinsicAux).id
+    return false unless id == IntrinsicId::SAddOverflow || id == IntrinsicId::UAddOverflow || id == IntrinsicId::SSubOverflow || id == IntrinsicId::SMulOverflow
     a = canonical_value(pair.args[0])
     b = canonical_value(pair.args[1])
     return false unless supported?(a) && a.type == b.type
@@ -739,6 +1052,116 @@ class Prover
       return aa >= lo && aa <= hi && ab >= lo && ab <= hi && ba >= lo && ba <= hi && bb >= lo && bb <= hi
     end
     false
+  end
+
+  def unsigned_division?(inst : Inst) : Bool
+    return false if indeterminate?(inst.args[0]) || indeterminate?(inst.args[1])
+    dividend = canonical_value(inst.args[0])
+    divisor = canonical_value(inst.args[1])
+    return false unless supported?(dividend) && dividend.type == divisor.type
+    d = range_at(divisor)
+    return false if d.lo > d.hi
+    return false if d.lo <= 0_i64 # mutation R5-divisor: a divisor that can be zero or negative stays signed
+    x = range_at(dividend)
+    return false if x.lo > x.hi
+    return false if x.lo < 0_i64 # mutation R5-div: a dividend that can be negative stays signed
+    true
+  end
+
+  # The truth of a value on the edge into a block with one predecessor. The first record for a value wins.
+  def record_known(value : Value, truth : Bool, depth : Int32) : Nil
+    return if depth > 4
+    v = canonical_value(value)
+    return unless v.is_a?(Inst)
+    inst = v.as(Inst)
+    if inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+      record_known(inst.args[0], truth, depth + 1)
+    elsif inst.op == Op::Xor && inst.args.size == 2 && bool_constant(inst.args[0]) == 1
+      record_known(inst.args[1], !truth, depth + 1)
+    elsif inst.op == Op::Xor && inst.args.size == 2 && bool_constant(inst.args[1]) == 1
+      record_known(inst.args[0], !truth, depth + 1)
+    else
+      return if @known.has_key?(v)
+      @known[v] = truth
+      @known_undo << v
+    end
+  end
+
+  # -1 when no dominating edge fixed the value; otherwise 0 or 1.
+  def known_truth(value : Value, depth : Int32) : Int32
+    return -1 if depth > 4
+    v = canonical_value(value)
+    return -1 unless v.is_a?(Inst)
+    inst = v.as(Inst)
+    if inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+      return known_truth(inst.args[0], depth + 1)
+    elsif inst.op == Op::Xor && inst.args.size == 2 && bool_constant(inst.args[0]) == 1
+      child = known_truth(inst.args[1], depth + 1)
+      return child < 0 ? -1 : 1 - child
+    elsif inst.op == Op::Xor && inst.args.size == 2 && bool_constant(inst.args[1]) == 1
+      child = known_truth(inst.args[0], depth + 1)
+      return child < 0 ? -1 : 1 - child
+    end
+    known = @known[v]?
+    return -1 if known.nil?
+    known == true ? 1 : 0
+  end
+
+  # Replace the value leaf of a safe pair by a plain operation with nsw (signed) or nuw (unsigned).
+  def apply_nsw(editor : Editor, pair : Inst) : Nil
+    return unless pair.op == Op::Intrinsic && pair.aux.is_a?(IntrinsicAux) && pair.args.size == 2
+    id = pair.aux.as(IntrinsicAux).id
+    op = Op::Add
+    flags = 2_i64
+    if id == IntrinsicId::UAddOverflow
+      flags = 1_i64
+    elsif id == IntrinsicId::SSubOverflow
+      op = Op::Sub
+    elsif id == IntrinsicId::SMulOverflow
+      op = Op::Mul
+    elsif id != IntrinsicId::SAddOverflow
+      return
+    end
+    leaf = nil.as(Inst?)
+    users = @du.users(pair)
+    k = 0
+    while k < users.size
+      user = users[k]
+      leaf = user if leaf.nil? && user.op == Op::ExtractValue && user.aux_int == 0_i64
+      k = k + 1
+    end
+    return unless leaf
+    flags = flags | 2_i64 if @unsigned_nsw.has_key?(pair) # the unsigned sum also stays inside the signed range here
+    replacement = new_inst(op, leaf.type, [pair.args[0], pair.args[1]] of Value, flags)
+    editor.insert_before(leaf, replacement)
+    editor.replace_all_uses(leaf, replacement)
+    editor.erase(leaf)
+  end
+
+  # An add or subtract of 8, 16 or 32 bits whose operands' ranges here keep the signed result inside the type: it
+  # carries nsw, and its sign-extended 64-bit result is its value.
+  def cannot_wrap?(inst : Inst) : Bool
+    return false unless inst.args[0].type == inst.type
+    sum_fits?(inst.op == Op::Add, inst.args[0], inst.args[1])
+  end
+
+  def sum_fits?(add : Bool, left : Value, right : Value) : Bool
+    a = canonical_value(left)
+    b = canonical_value(right)
+    return false unless supported?(a) && a.type == b.type
+    bits = a.type.bits
+    return false unless bits == 8 || bits == 16 || bits == 32
+    return false if indeterminate?(a) || indeterminate?(b)
+    x = range_at(a)
+    y = range_at(b)
+    return false if x.lo > x.hi || y.lo > y.hi
+    lo = min_int(bits)
+    hi = max_int(bits)
+    if add
+      add_fits?(x.lo, y.lo, lo, hi) && add_fits?(x.hi, y.hi, lo, hi) # prove-no-wrap
+    else
+      sub_fits?(x.lo, y.hi, lo, hi) && sub_fits?(x.hi, y.lo, lo, hi)
+    end
   end
 
   def dead_edge?(from : Int32, to : Int32) : Bool
@@ -775,6 +1198,7 @@ class Prover
       if term.op == Op::CondBr && term.targets[0] != term.targets[1]
         truth = @cfg.index(term.targets[0]) == block # mutation M14: opposite successor fact
         push_facts(term.args[0], truth, 0)
+        record_known(term.args[0], truth, 0) if @cfg.preds(block).size == 1
       end
       @cfg.block(block).insts.each do |inst|
         break unless inst.op == Op::Phi
@@ -789,6 +1213,14 @@ class Prover
         end
       end
     end
+    exit_term = @cfg.block(block).terminator
+    if exit_term.op == Op::CondBr && exit_term.targets[0] != exit_term.targets[1]
+      known = known_truth(exit_term.args[0], 0)
+      if known >= 0
+        @branch_terms << exit_term
+        @branch_truths << (known == 1)
+      end
+    end
     @cfg.block(block).insts.each do |inst|
       next if @du.use_count(inst) == 0
       result = -1
@@ -796,6 +1228,17 @@ class Prover
         result = compare(inst.aux_int, inst.args[0], inst.args[1])
       elsif inst.op == Op::ExtractValue && overflow_safe?(inst)
         result = 0
+      elsif inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && pair_safe?(inst) # mutation R5-nsw: only a pair safe at its own block gets nsw
+        @wraps << inst
+        @unsigned_nsw[inst] = true if inst.aux.as(IntrinsicAux).id == IntrinsicId::UAddOverflow && sum_fits?(true, inst.args[0], inst.args[1])
+      elsif @divide && (quotient = quotient_of(inst))
+        @quotients << {inst, quotient}
+      elsif (inst.op == Op::SDiv || inst.op == Op::SRem) && unsigned_division?(inst)
+        @unsigned_divs << inst
+      elsif (inst.op == Op::SExt || inst.op == Op::ZExt) && inst.args[0].is_a?(Inst) && inst.args[0].as(Inst).op == Op::Trunc && round_trip?(canonical_value(inst.args[0].as(Inst).args[0]), inst)
+        @widened << inst
+      elsif (inst.op == Op::Add || inst.op == Op::Sub) && inst.args.size == 2 && (inst.aux_int & 2_i64) == 0_i64 && cannot_wrap?(inst)
+        @no_wrap << inst
       end
       if result >= 0
         @folded[inst] = result
@@ -805,18 +1248,71 @@ class Prover
     true
   end
 
+  def quotient_of(inst : Inst) : Quotient?
+    return nil unless inst.op == Op::SDiv || inst.op == Op::SRem || inst.op == Op::UDiv || inst.op == Op::URem
+    return nil unless supported?(inst) && inst.type.bits >= 8 && !indeterminate?(inst.args[0])
+    by = int_value(inst.args[1])
+    return nil if by.nil? || by <= 2_i64 || (by & (by - 1_i64)) == 0_i64
+    range = range_at(inst.args[0])
+    return nil if range.lo > range.hi
+    if range.lo < 0_i64
+      return nil unless inst.op == Op::SDiv || inst.op == Op::SRem # divide-unsigned-sign
+      return quotient_for(range.hi > -range.lo ? range.hi : -range.lo, by, true) if range.lo >= -2147483648_i64
+      return nil
+    end
+    quotient_for(range.hi, by, false)
+  end
+
+  # `x / d` is `x * times >> shift` in 64 bits, one more for a negative x. A remainder is what is left of x.
+  def divide(editor : Editor, inst : Inst, quotient : Quotient) : Nil
+    i64 = @mod.types.int64
+    x = inst.args[0]
+    wide = x
+    added = [] of Inst
+    if inst.type.bits < 64
+      wide = new_inst(Op::SExt, i64, [x] of Value)
+      added << wide
+    end
+    product = new_inst(Op::Mul, i64, [wide, @builder.const_int(i64, quotient.times)] of Value, quotient.signed ? 2_i64 : 0_i64)
+    added << product
+    whole = new_inst(quotient.signed ? Op::AShr : Op::LShr, i64, [product, @builder.const_int(i64, quotient.shift.to_i64)] of Value)
+    added << whole
+    if quotient.signed
+      below = new_inst(Op::LShr, i64, [wide, @builder.const_int(i64, 63_i64)] of Value) # divide-toward-zero
+      added << below
+      whole = new_inst(Op::Add, i64, [whole, below] of Value)
+      added << whole
+    end
+    result = whole
+    if inst.type.bits < 64
+      result = new_inst(Op::Trunc, inst.type, [whole] of Value)
+      added << result
+    end
+    if inst.op == Op::SRem || inst.op == Op::URem
+      taken = new_inst(Op::Mul, inst.type, [result, inst.args[1]] of Value)
+      added << taken
+      result = new_inst(Op::Sub, inst.type, [x, taken] of Value)
+      added << result
+    end
+    added.each { |made| editor.insert_before(inst, made) }
+    editor.replace_all_uses(inst, result)
+    editor.erase(inst)
+  end
+
   def run : Bool
     build_ranges
     nodes = [0] of Int32
     next_child = [-1] of Int32
     fact_marks = [0] of Int32
     alias_marks = [0] of Int32
+    known_marks = [0] of Int32
     while !nodes.empty?
       top = nodes.size - 1
       block = nodes[top]
       if next_child[top] == -1
         fact_marks[top] = @undo.size
         alias_marks[top] = @alias_undo.size
+        known_marks[top] = @known_undo.size
         next_child[top] = enter(block) ? 0 : @dom.children(block).size
       end
       index = next_child[top]
@@ -827,6 +1323,7 @@ class Prover
         next_child << -1
         fact_marks << 0
         alias_marks << 0
+        known_marks << 0
       else
         while @undo.size > fact_marks[top]
           value = @undo.pop
@@ -836,35 +1333,79 @@ class Prover
         while @alias_undo.size > alias_marks[top]
           @aliases.delete(@alias_undo.pop)
         end
+        while @known_undo.size > known_marks[top]
+          @known.delete(@known_undo.pop)
+        end
         nodes.pop
         next_child.pop
         fact_marks.pop
         alias_marks.pop
+        known_marks.pop
       end
     end
-    return false if @fold_order.empty?
+    return false if @fold_order.empty? && @unsigned_divs.empty? && @wraps.empty? && @no_wrap.empty? && @branch_terms.empty? && @widened.empty? && @quotients.empty?
     editor = Editor.new(@fn, @du)
+    @quotients.each { |pair| divide(editor, pair[0], pair[1]) }
+    # Each reads the value it widens again as the ones before it left it.
+    @widened.each do |inst|
+      editor.replace_all_uses(inst, inst.args[0].as(Inst).args[0])
+      editor.erase(inst)
+    end
     @fold_order.each do |inst|
       result = @folded[inst]
       editor.replace_all_uses(inst, @builder.const_int(inst.type, result.to_i64))
       editor.erase(inst)
+    end
+    @unsigned_divs.each do |inst|
+      op = inst.op == Op::SDiv ? Op::UDiv : Op::URem
+      replacement = new_inst(op, inst.type, [inst.args[0], inst.args[1]] of Value, inst.aux_int)
+      editor.insert_before(inst, replacement)
+      editor.replace_all_uses(inst, replacement)
+      editor.erase(inst)
+    end
+    @wraps.each do |pair|
+      apply_nsw(editor, pair)
+    end
+    @no_wrap.each do |old|
+      flagged = Inst.new(old.op, old.type, [old.args[0], old.args[1]] of Value, old.aux_int | 2_i64, nil, [] of Block, [] of Int64, old.name)
+      editor.insert_before(old, flagged)
+      editor.replace_all_uses(old, flagged)
+      editor.erase(old)
+    end
+    k = 0
+    while k < @branch_terms.size
+      term = @branch_terms[k]
+      truth = @branch_truths[k] ? 1_i64 : 0_i64
+      editor.set_operand(term, 0, @builder.const_int(term.args[0].type, truth))
+      k = k + 1
     end
     editor.flush
     true
   end
 end
 
-pub def run_prove(mod : Module, fn : Function) : Bool
+# Proves once more, and makes a product of every division by a constant whose operand is known to be small. It comes after the last
+# pass that reads a remainder's range.
+pub def run_divide(mod : Module, fn : Function) : Bool
+  return false unless fn.blocks.any? { |block| block.insts.any? { |inst| division?(inst) && !int_value(inst.args[1]).nil? } }
+  run_prove(mod, fn, true)
+end
+
+def division?(inst : Inst) : Bool
+  inst.op == Op::SDiv || inst.op == Op::SRem || inst.op == Op::UDiv || inst.op == Op::URem
+end
+
+pub def run_prove(mod : Module, fn : Function, divide : Bool = false) : Bool
   return false if fn.declaration? || fn.blocks.empty?
   interesting = false
   fn.blocks.each do |block|
     block.insts.each do |inst|
-      interesting = true if inst.op == Op::ICmp || (inst.op == Op::ExtractValue && inst.aux_int == 1_i64)
+      interesting = true if divide || inst.op == Op::ICmp || (inst.op == Op::ExtractValue && inst.aux_int == 1_i64) || inst.op == Op::SDiv || inst.op == Op::SRem
     end
   end
   return false unless interesting
-  cfg = Cfg.new(fn)
-  dom = DomTree.new(cfg)
+  cfg = KeptTables.cfg(fn)
+  dom = KeptTables.dom(fn)
   return false if irreducible?(cfg, dom)
-  Prover.new(mod, fn, cfg, dom).run
+  Prover.new(mod, fn, cfg, dom, divide).run
 end

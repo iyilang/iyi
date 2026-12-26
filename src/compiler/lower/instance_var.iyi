@@ -21,13 +21,15 @@ module compiler/lower/instance_var
 # a field, so no element is added in front (hosted `instance_var_ptr`: `index += 1` only for a class
 # under Crystal's layout).
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Global}
 import compiler/ir/types::{IrType}
-import compiler/semantic/top_level::{ClassType, NilType, Type, MetaTypeVar, UnionType}
+import compiler/semantic/top_level::{ClassType, NilType, Type, MetaTypeVar, TypeDefType, UnionType}
 import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, TypeQueries, VirtualType}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/syntax/ast::{ASTNode, Var}
+import compiler/lower/c_proc::{proc_from_c, proc_function_for_c}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/lower/cast::{assign, downcast, to_rhs, union_value_ptr}
@@ -39,10 +41,32 @@ import compiler/lower/pending::{pending_visit_node, refuse_port}
 pub def self_by_pointer?(t : Type?) : Bool
   st = t
   return false if st.nil?
-  s = st.as(Type)
+  s = st.as(Type).remove_typedef
   return false unless s.is_a?(ClassType) || s.is_a?(GenericClassInstanceType) || s.is_a?(VirtualType)
   return false unless owner_struct?(s)
   passed_by_value?(s)
+end
+
+# The instance variable tables the lowering has asked for, by the object that owns them. all_instance_vars builds a
+# table at each ask, merging the whole chain of the owner's parents entry by entry, and every read, write and
+# initializer of an instance variable asked it: 65 thousand reads of fields were 2.5 G instructions of rebuilt tables
+# in the compiler's own compile. The typing is over once lowering begins, so no table changes until the next
+# program is typed: the lowering starts the memo anew (`reset`), and the compile drops it with the typed program.
+pub class OwnerTables
+  @@tables : Hash(UInt64, Hash(String, MetaTypeVar)) = Hash(UInt64, Hash(String, MetaTypeVar)).new
+
+  def self.reset : Nil
+    @@tables = Hash(UInt64, Hash(String, MetaTypeVar)).new
+  end
+
+  def self.table_of(owner : Type, key : UInt64) : Hash(String, MetaTypeVar)
+    if kept = @@tables[key]?
+      return kept
+    end
+    table = owner.is_a?(ClassType) ? owner.as(ClassType).all_instance_vars : owner.as(GenericClassInstanceType).all_instance_vars
+    @@tables[key] = table
+    table
+  end
 end
 
 # The instance variables of a class or a generic class instance (hosted all_instance_vars), or nil for any other owner.
@@ -51,12 +75,12 @@ pub def owner_instance_vars(owner : Type) : Hash(String, MetaTypeVar)?
     return owner_instance_vars(owner.as(VirtualType).base_type)
   end
   if owner.is_a?(ClassType)
-    return owner.as(ClassType).all_instance_vars
+    return OwnerTables.table_of(owner, owner.object_id) # owner-table-key
   end
   if owner.is_a?(GenericClassInstanceType)
-    return owner.as(GenericClassInstanceType).all_instance_vars
+    return OwnerTables.table_of(owner, owner.object_id)
   end
-  nil
+  owner.is_a?(TypeDefType) ? owner_instance_vars(owner.remove_typedef) : nil
 end
 
 # Whether the owner is a struct (hosted struct?). A generic class instance answers for itself.
@@ -67,7 +91,7 @@ pub def owner_struct?(owner : Type) : Bool
   if owner.is_a?(GenericClassInstanceType)
     return owner.as(GenericClassInstanceType).struct?
   end
-  owner.as(ClassType).struct?
+  owner.remove_typedef.as(ClassType).struct?
 end
 
 # The value of self as an expression: a struct self is loaded from its pointer, anything else is
@@ -137,6 +161,7 @@ end
 # The hosted `instance_var_ptr`: the address of an instance variable of `owner`, from the pointer to
 # the owner's storage (the object for a class, the struct for a struct self).
 pub def instance_var_pointer(low : Lowerer, owner : Type, name : String, pointer : Value) : Value
+  owner = owner.remove_typedef
   vars = owner_instance_vars(owner)
   instance_var_type_in(owner, name, vars)
   instance_var_pointer_in(low, owner, name, pointer, vars)
@@ -174,12 +199,12 @@ end
 pub def read_instance_var(low : Lowerer, node_type : Type, owner : Type, name : String, pointer : Value) : Value
   vars = owner_instance_vars(owner)
   ivar_t = instance_var_type_in(owner, name, vars)
-  # Hosted read_instance_var ends in check_c_fun for a C struct or union (codegen.cr 1978-1984): a proc field
-  # holds only a function pointer, rebuilt as {fun, null}. The port loads the {fun, ctx} pair, over-reading it.
-  if TypeQueries.extern?(owner) && ivar_t.is_a?(ProcInstanceType)
-    pending_visit_node("a proc read from the C field #{name} of #{owner.full_name} (hosted read_instance_var, check_c_fun)")
-  end
   ptr = instance_var_pointer_in(low, owner, name, pointer, vars)
+  # Hosted read_instance_var ends in check_c_fun for a C struct or union (codegen.cr 1978-1984): a proc field
+  # holds only a function pointer, rebuilt as {fun, null}.
+  if TypeQueries.extern?(owner) && ivar_t.is_a?(ProcInstanceType)
+    return proc_from_c(low, ivar_t, load_aligned(low, low.module.types.ptr(0), ptr, "").as(Value))
+  end
   # The hosted downcast of a field read at its own type leaves the field's address (to_lhs), which a value passed
   # indirectly is copied from.
   return ptr if low.typer.passed_indirectly?(ivar_t) && ivar_t.full_name == node_type.full_name
@@ -195,6 +220,8 @@ end
 pub def instance_var_receiver_pointer(low : Lowerer, owner : Type, name : String, pointer : Value, st : Type) : Value?
   vars = owner_instance_vars(owner)
   return nil if vars.nil? || !vars.as(Hash(String, MetaTypeVar)).has_key?(name)
+  # A proc in a C struct's field is a function pointer there, not the pair a proc's methods take.
+  return nil if TypeQueries.extern?(owner) && instance_var_type_in(owner, name, vars).is_a?(ProcInstanceType)
   # A virtual struct field is stored as the union of its concrete types (hosted remove_indirection).
   return nil unless TypeIndirection.remove_indirection(instance_var_type(owner, name)).full_name == TypeIndirection.remove_indirection(st).full_name
   instance_var_pointer(low, owner, name, pointer)
@@ -253,12 +280,12 @@ pub def store_instance_var(low : Lowerer, name : String, value : Value, value_ty
   end
   vars = owner_instance_vars(owner.as(Type))
   ivar_t = instance_var_type_in(owner.as(Type), name, vars)
-  # Hosted codegen_assign stores a proc into an instance variable of an extern type as its function pointer,
-  # after ~check_proc_is_not_closure (codegen.cr 1619-1621); the port has neither, and the {fun, ctx} pair
-  # overruns the field.
-  if TypeQueries.extern?(owner.as(Type)) && ivar_t.is_a?(ProcInstanceType)
-    pending_visit_node("a proc stored to the C field #{name} of #{owner.as(Type).full_name} (hosted codegen_assign, check_proc_is_not_closure)")
-  end
   ptr = instance_var_pointer_in(low, owner.as(Type), name, self_var.as(LowerVar).pointer, vars)
+  # Hosted codegen_assign stores a proc into an instance variable of an extern type as its function pointer,
+  # after ~check_proc_is_not_closure (codegen.cr 1619-1621).
+  if TypeQueries.extern?(owner.as(Type)) && ivar_t.is_a?(ProcInstanceType)
+    store_aligned(low, proc_function_for_c(low, value), ptr)
+    return
+  end
   assign(low, ptr, ivar_t, value_type, value)
 end

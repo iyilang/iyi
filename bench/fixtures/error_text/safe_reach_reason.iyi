@@ -1,0 +1,4 @@
+class Store
+  @[SafeReach]
+  @@items : Int32 = 1
+end

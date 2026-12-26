@@ -4,6 +4,8 @@ import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, InstAux, Block, terminator_op?}
 import compiler/ir/function::{Function}
+import compiler/ir/numbering::{ValueSet, ValueMap, BlockSet, BlockMap}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{DefUse}
 
 pub class Editor
@@ -11,19 +13,19 @@ pub class Editor
   getter du : DefUse
 
   def initialize(@fn : Function, @du : DefUse)
-    @owners = Hash(Inst, Block).new
-    @blocks = Hash(Block, Bool).new
-    @before = Hash(Inst, Array(Inst)).new
-    @appended = Hash(Block, Array(Inst)).new
-    @phis = Hash(Block, Array(Inst)).new
-    @terminators = Hash(Block, Inst).new
-    @terminator_order = Hash(Block, Array(Inst)).new
-    @inserted = Hash(Block, Array(Inst)).new
-    @erased = Hash(Inst, Bool).new
-    @removed = Hash(Block, Bool).new
-    @touched = Hash(Block, Bool).new
+    @owners = ValueMap(Block).new
+    @blocks = BlockSet.new
+    @before = ValueMap(Array(Inst)).new
+    @appended = BlockMap(Array(Inst)).new
+    @phis = BlockMap(Array(Inst)).new
+    @terminators = BlockMap(Inst).new
+    @terminator_order = BlockMap(Array(Inst)).new
+    @inserted = BlockMap(Array(Inst)).new
+    @erased = ValueSet.new
+    @removed = BlockSet.new
+    @touched = BlockSet.new
     @fn.blocks.each do |b|
-      @blocks[b] = true
+      @blocks.add(b)
       b.insts.each { |i| @owners[i] = b }
     end
   end
@@ -38,20 +40,20 @@ pub class Editor
 
   def set_operand(user : Inst, index : Int32, value : Value) : Nil
     return if user.args[index] == value
-    raise "BUG: edit of an erased instruction" if @erased.has_key?(user)
+    raise "BUG: edit of an erased instruction" if @erased.includes?(user)
     @du.remove(user, index)
     user.args[index] = value
     @du.add(user, index)
   end
 
   def erase(i : Inst) : Nil
-    return if @erased.has_key?(i)
+    return if @erased.includes?(i)
     raise "BUG: erase of a used value" if @du.use_count(i) > 0
     owner = @owners[i]?
     raise "BUG: erase of an unplaced instruction" unless owner
     remove_operands(i)
-    @erased[i] = true
-    @touched[owner] = true
+    @erased.add(i)
+    @touched.add(owner)
   end
 
   def insert_before(anchor : Inst, i : Inst) : Nil
@@ -89,7 +91,7 @@ pub class Editor
 
   def add_incoming(phi : Inst, value : Value, from : Block) : Nil
     raise "BUG: add_incoming requires a phi" unless phi.op == Op::Phi
-    raise "BUG: incoming on an erased phi" if @erased.has_key?(phi)
+    raise "BUG: incoming on an erased phi" if @erased.includes?(phi)
     raise "BUG: duplicate phi predecessor" if phi.targets.includes?(from)
     phi.add_incoming(value, from)
     @du.add(phi, phi.args.size - 1)
@@ -97,7 +99,7 @@ pub class Editor
 
   def set_terminator(b : Block, t : Inst) : Nil
     raise "BUG: not a terminator" unless terminator_op?(t.op)
-    raise "BUG: block is not in the function" unless @blocks.has_key?(b) && !@removed.has_key?(b)
+    raise "BUG: block is not in the function" unless @blocks.includes?(b) && !@removed.includes?(b)
     previous = @terminators[b]?
     if previous
       return if previous == t
@@ -117,32 +119,33 @@ pub class Editor
   end
 
   def remove_block(b : Block) : Nil
-    raise "BUG: block is not in the function" unless @blocks.has_key?(b)
-    return if @removed.has_key?(b)
+    raise "BUG: block is not in the function" unless @blocks.includes?(b)
+    return if @removed.includes?(b)
     raise "BUG: cannot remove the entry block" if !@fn.blocks.empty? && @fn.blocks[0] == b
-    @removed[b] = true
+    @removed.add(b)
     b.insts.each do |i|
-      unless @erased.has_key?(i)
+      unless @erased.includes?(i)
         remove_operands(i)
-        @erased[i] = true
+        @erased.add(i)
       end
     end
     inserted = @inserted[b]?
     if inserted
       inserted.each do |i|
-        unless @erased.has_key?(i)
+        unless @erased.includes?(i)
           remove_operands(i)
-          @erased[i] = true
+          @erased.add(i)
         end
       end
     end
   end
 
+  # Writes the edits into the function. It ends the editor and its use table, which still hold the function before.
   def flush : Nil
     kept = [] of Block
     @fn.blocks.each do |b|
-      next if @removed.has_key?(b)
-      if @touched.has_key?(b)
+      next if @removed.includes?(b)
+      if @touched.includes?(b)
         rebuilt = [] of Inst
         added_phis = false
         added_appends = false
@@ -166,24 +169,22 @@ pub class Editor
         if order = @terminator_order[b]?
           order.each { |t| emit_tree(t, rebuilt) }
         end
-        b.insts[0, b.insts.size] = rebuilt
+        refill(b.insts, rebuilt)
       end
       kept << b
     end
-    @fn.blocks[0, @fn.blocks.size] = kept
+    refill(@fn.blocks, kept)
     @fn.relink
     @fn.blocks.each do |b|
       b.insts.each { |i| i.keep_incoming(b.preds) if i.op == Op::Phi }
     end
-    @du.rebuild(@fn)
-    clear_edits
   end
 
   private def register(b : Block, i : Inst) : Nil
-    raise "BUG: block is not in the function" unless @blocks.has_key?(b) && !@removed.has_key?(b)
+    raise "BUG: block is not in the function" unless @blocks.includes?(b) && !@removed.includes?(b)
     raise "BUG: instruction is already placed" if @owners.has_key?(i)
     @owners[i] = b
-    @touched[b] = true
+    @touched.add(b)
     list = @inserted[b]?
     unless list
       list = [] of Inst
@@ -209,7 +210,7 @@ pub class Editor
   # preserves each anchor's call order without recursive stack growth.
   private def emit_tree(root : Inst, result : Array(Inst)) : Nil
     unless @before.has_key?(root)
-      result << root unless @erased.has_key?(root)
+      result << root unless @erased.includes?(root)
       return
     end
     nodes = [root] of Inst
@@ -224,7 +225,7 @@ pub class Editor
         nodes << children[at]
         next_child << 0
       else
-        result << i unless @erased.has_key?(i)
+        result << i unless @erased.includes?(i)
         nodes.pop
         next_child.pop
       end
@@ -242,28 +243,10 @@ pub class Editor
       list.each { |i| emit_tree(i, result) }
     end
   end
-
-  private def clear_edits : Nil
-    @owners = Hash(Inst, Block).new
-    @blocks = Hash(Block, Bool).new
-    @before = Hash(Inst, Array(Inst)).new
-    @appended = Hash(Block, Array(Inst)).new
-    @phis = Hash(Block, Array(Inst)).new
-    @terminators = Hash(Block, Inst).new
-    @terminator_order = Hash(Block, Array(Inst)).new
-    @inserted = Hash(Block, Array(Inst)).new
-    @erased = Hash(Inst, Bool).new
-    @removed = Hash(Block, Bool).new
-    @touched = Hash(Block, Bool).new
-    @fn.blocks.each do |b|
-      @blocks[b] = true
-      b.insts.each { |i| @owners[i] = b }
-    end
-  end
 end
 
-pub def new_inst(op : Op, type : IrType, args : Array(Value), aux_int : Int64 = 0_i64, aux : InstAux = nil, targets : Array(Block) = [] of Block) : Inst
-  Inst.new(op, type, args, aux_int, aux, targets, [] of Int64, "")
+pub def new_inst(op : Op, type : IrType, args : Array(Value), aux_int : Int64 = 0_i64, aux : InstAux = nil, targets : Array(Block)? = nil) : Inst
+  Inst.new(op, type, args, aux_int, aux, targets, nil, "")
 end
 
 pub def new_phi(type : IrType) : Inst

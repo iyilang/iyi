@@ -1,0 +1,661 @@
+# The surface of one module of a typed program, as its artifact carries it (hosted compiler.cr collect_iyi_exports and
+# collect_iyi_reopened): what it exports, what a body that travels needs beside that, and what it adds to types it does not
+# own. Which bodies travel is Travel's question.
+
+module compiler/artifact/collect
+
+import compiler/artifact/iyimod::{ClassVarDecl, Exports, ImplRecord, IyiMod, Signature, SourcePosition, TypeDecl}
+import compiler/artifact/travel::{Travel}
+import compiler/artifact/travelling_text::{TravellingText}
+import compiler/artifact/written::{WrittenIndex}
+import compiler/foundation/location::{Location}
+import compiler/semantic/definition_typing::{WITNESS_PREFIX}
+import compiler/semantic/error_sites::{raise_at}
+import compiler/semantic/share::{ShareFacts}
+import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
+import compiler/syntax/ast::{Annotation, ASTNode, Def, Macro, NilLiteral, Path, Primitive, Visibility}
+import compiler/types/rendering::{TypeRenderer}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType}
+import std/text
+
+pub class ModuleCollector
+  # The bodies the consumer compiles, by IyiMod.mono_body_key.
+  getter bodies : Hash(String, String) = {} of String => String
+  getter body_positions : Hash(String, Array(SourcePosition)) = {} of String => Array(SourcePosition)
+
+  # The bodies the module's own machine code answers for, where they are asked for (*holds*).
+  getter held : Hash(String, String)? = nil
+  getter held_positions : Hash(String, Array(SourcePosition)) = {} of String => Array(SourcePosition)
+  # The reach claims on the class variables those bodies read, by IyiMod.claim_key.
+  getter held_claims : Hash(String, String) = {} of String => String
+
+  # *file* is the module's source, as TopLevelVisitor.expanded_source names it, and *unit* its type.
+  def initialize(@program : SemanticProgram, @travel : Travel, @share : ShareFacts, @written : WrittenIndex, @module_name : String, @file : String, @unit : ModuleType?, holds : Bool)
+    @held = {} of String => String if holds
+  end
+
+  def exports : Exports
+    functions = [] of Signature
+    carried_functions = [] of Signature
+    types = [] of TypeDecl
+    class_vars = [] of ClassVarDecl
+    if unit = @unit
+      unit.exported_names.to_a.sorted.each do |name|
+        # A name is a function or a type, never both: they share one namespace on the module.
+        if defs = unit.defs[name]?
+          defs.each do |item|
+            signature = surface_of(item)
+            functions << signature
+            record_body(@module_name, signature, item, @travel.with_caller?(unit, item))
+          end
+        elsif type = unit.types[name]?
+          # A constant is written back into the initialiser, which travels as source.
+          types << declaration(name, type) unless type.is_a?(Const)
+        end
+      end
+      # And the defs it keeps to itself, which a body that travels calls.
+      unit.defs.each do |name, defs|
+        next if unit.exported_names.includes?(name)
+        defs.each do |item|
+          next if item.abstract || item.body.is_a?(Primitive)
+          signature = IyiMod.signature(item)
+          carried_functions << signature
+          record_body(@module_name, signature, item, @travel.with_caller?(unit, item))
+        end
+      end
+      carried_functions = carried_functions.sorted { |a, b| a.name <=> b.name }
+      types.concat(carried_types(unit, unit.exported_names))
+      class_vars = class_vars_of(unit)
+    end
+    Exports.new(functions, types, impls, carried_functions, class_vars)
+  end
+
+  # The impls written in the file, and the bodies of theirs no object code of the module holds: those of a generic target,
+  # of a target another module declares, and those the caller compiles (hosted top_level_visitor.cr visit(ImplDef)).
+  private def impls : Array(ImplRecord)
+    found = [] of ImplRecord
+    @written.impls(@file).each do |record|
+      node = record.declaration
+      next if node.nil?
+      target = record.target_type
+      declared_here = (target.locations || [] of Location).any? { |place| written_here?(place) }
+      travels = generic?(target) || !declared_here
+      container = IyiMod.mono_body_container(record.trait_type.to_s, target.to_s)
+      methods = [] of Signature
+      TopLevelVisitor.impl_body_defs(node).each do |item|
+        signature = IyiMod.signature(item)
+        methods << signature
+        record_body(container, signature, item, travels || @travel.caller_instantiated?(item) || @travel.impl_widened?(item))
+      end
+      arguments = node.trait_args ? node.trait_args.as(Array(ASTNode)).map { |arg| arg.to_s } : [] of String
+      answers = [] of {String, String}
+      if written = node.assoc_types
+        written.each { |answer| answers << {answer.name, answer.value.to_s} }
+      end
+      found << ImplRecord.new(record.trait_type.to_s, target.to_s, arguments, node.type_vars || [] of String,
+        IyiMod.bound_pairs(node.type_var_bounds), answers, methods)
+    end
+    found
+  end
+
+  # The structs the compiler made to type the module's traits, which its artifact names (hosted
+  # collect_iyi_witness_type_ids).
+  def type_ids : Array(String)
+    names = [] of String
+    pending = [] of ModuleType
+    if unit = @unit
+      pending << unit
+    end
+    until pending.empty?
+      pending.pop.types.each_value do |type|
+        next unless type.is_a?(ModuleType)
+        if type.is_a?(TraitType)
+          witness = "#{WITNESS_PREFIX}#{type.to_s.split("::").join("_")}"
+          names << witness if @program.types.has_key?(witness)
+        end
+        pending << type.as(ModuleType)
+      end
+    end
+    names.uniq.sorted
+  end
+
+  # What the file adds to types outside the module, each under its absolute name. Every body travels: the machine code is
+  # in the unit of the type's owner.
+  def reopened : Array(TypeDecl)
+    declarations = [] of TypeDecl
+    unit = @unit
+    prefix = unit ? "#{unit}::" : ""
+    @written.types(@file).each do |type|
+      next if unit && (type.object_id == unit.object_id || type.to_s.starts_with?(prefix))
+      container = "::#{type.full_name}"
+      # A type this file declares at an absolute name, and one it reopens: told apart by where it is declared.
+      declared_here = declared_here?(type)
+      if declared_here && type.is_a?(EnumType)
+        declarations << enum_declaration(type.as(EnumType), container, "", container, true)
+        next
+      end
+      next unless type.is_a?(ModuleType)
+      holder = type.as(ModuleType)
+      # A def that uses `{{@type}}` is copied onto each subclass a call reaches and keeps its location: only a type the file
+      # writes down keeps one here.
+      named_here = (type.locations || [] of Location).any? { |place| written_here?(place) }
+      methods = [] of Signature
+      [holder, holder.metaclass].each do |side|
+        next unless side.is_a?(ModuleType)
+        side.as(ModuleType).defs.each_value do |defs|
+          defs.each do |item|
+            next unless written_here?(item.location)
+            next if from_impl?(item) || item.name == "new" && @program.generated_new?(item) || @program.typing_new?(item) || item.abstract
+            next if item.macro_def && !named_here
+            primitive = item.body.is_a?(Primitive)
+            next if primitive && !primitive_written?(item)
+            signature = IyiMod.signature(item)
+            methods << signature
+            record_body(container, signature, item, true) unless primitive
+          end
+        end
+      end
+      included = unit ? included_modules(type).select { |name| IyiMod.drop_prefix(name, "::").starts_with?(prefix) } : [] of String
+      fields = declared_here ? fields_written_here(type) : [] of {String, String, String}
+      class_vars = class_vars_written_here(holder)
+      macros = macros_on(holder, true)
+      next if methods.empty? && included.empty? && fields.empty? && class_vars.empty? && macros.empty?
+      # `Tuple` and `NamedTuple` describe themselves as no keyword does; reopened, they are structs.
+      kind = type.type_desc
+      kind = "struct" if kind == "tuple" || kind == "named tuple"
+      declarations << TypeDecl.new(name: container, kind: kind, type_parameters: type_parameters(type), fields: fields,
+        class_vars: class_vars, methods: by_name(methods), visibility: "", includes: included, usings: type_usings(type), macros: macros)
+    end
+    declarations.sorted { |a, b| a.name <=> b.name }
+  end
+
+  # The module's own macros and its types', each with its comment, in the order of their text.
+  def macros : Array(String)
+    unit = @unit
+    unit ? macros_on(unit) : [] of String
+  end
+
+  # --- one type ---
+
+  private def declaration(name : String, type : Type) : TypeDecl
+    if type.is_a?(AliasType)
+      return TypeDecl.new(name: name, kind: type.type_desc, value: alias_value(type.as(AliasType), name), doc: type.doc || "")
+    end
+    return TypeDecl.new(name: name, kind: type.type_desc, doc: type.doc || "") if type.is_a?(AnnotationType)
+    return enum_declaration(type.as(EnumType), name, "pub", name) if type.is_a?(EnumType)
+
+    holder = type.as(ModuleType)
+    travels = generic?(type) || type.is_a?(TraitType)
+    methods = [] of Signature
+    # Both sides: a `def self.` is on the metaclass, and its signature's receiver says so.
+    collect_methods(name, holder, holder, travels || stencilled?(holder), methods)
+    collect_methods(name, holder, holder.metaclass, travels, methods)
+
+    assoc_types = [] of String
+    parameters = type_parameters(type)
+    if type.is_a?(GenericTraitType)
+      parameters = type.as(GenericTraitType).trait_params
+      assoc_types = type.as(GenericTraitType).assoc_types
+    end
+    storage = type.is_a?(GenericClassType) && type.as(GenericClassType).reference_storage
+    annotations = share_marker(type)
+    annotations << "@[Primitive(:ReferenceStorageType)]" if storage
+    annotations.concat(read_annotations(type))
+    supertraits = [] of String
+    if type.is_a?(TraitType)
+      type.as(TraitType).supertraits.each { |supertrait| supertraits << IyiMod.absolute_type(supertrait.to_s, ModuleCollector.parameter_names(type)) }
+    end
+    TypeDecl.new(name: name, kind: kind_of(type), type_parameters: parameters, assoc_types: assoc_types, supertraits: supertraits,
+      # The storage type's `@type_id` is the compiler's, which refuses to be given one.
+      fields: storage ? [] of {String, String, String} : fields_of(type), class_vars: class_vars_of(holder), methods: by_name(methods),
+      visibility: "pub", types: carried_types(holder, nil, name), macros: macros_on(holder), annotations: annotations,
+      doc: type.doc || "", superclass: superclass_name(type))
+  end
+
+  # An enum's members travel with their numbers, and what the compiler makes from them does not. *travels* is for one
+  # declared under a foreign name, whose unit is not the module's.
+  private def enum_declaration(type : EnumType, name : String, visibility : String, container : String, travels : Bool = false) : TypeDecl
+    members = [] of {String, String}
+    type.types.each do |member, constant|
+      next unless constant.is_a?(Const)
+      next if type.flags && (member == "None" || member == "All")
+      members << {member, constant.as(Const).value.to_s}
+    end
+    methods = [] of Signature
+    collect_methods(container, type, type, travels, methods)
+    collect_methods(container, type, type.metaclass, travels, methods)
+    TypeDecl.new(name: name, kind: type.type_desc, methods: by_name(methods), visibility: visibility, value: type.base_type.to_s,
+      members: members, annotations: type.flags ? ["@[Flags]"] : [] of String, doc: type.doc || "")
+  end
+
+  # The types under *type* a consumer needs to have rather than to call. *path* is the names the type is nested in.
+  private def carried_types(type : ModuleType, exported : Set(String)? = nil, path : String = "") : Array(TypeDecl)
+    declarations = [] of TypeDecl
+    type.types.each do |name, declared|
+      next if exported && exported.includes?(name)
+      # Another module's, which has an artifact of its own.
+      next if declared.is_a?(ModuleType) && declared.as(ModuleType).iyi_unit
+      container = path.empty? ? name : "#{path}::#{name}"
+      hidden = declared.private? ? "private" : ""
+      if declared.is_a?(AliasType)
+        declarations << TypeDecl.new(name: name, kind: declared.type_desc, visibility: hidden,
+          value: alias_value(declared.as(AliasType), name), doc: declared.doc || "")
+      elsif declared.is_a?(AnnotationType)
+        declarations << TypeDecl.new(name: name, kind: declared.type_desc, visibility: "", doc: declared.doc || "")
+      elsif declared.is_a?(EnumType)
+        declarations << enum_declaration(declared.as(EnumType), name, hidden, container)
+      elsif declared.is_a?(LibType)
+        declarations << lib_declaration(declared.as(LibType), name, container)
+      elsif declared.is_a?(NonGenericModuleType) || (declared.is_a?(TraitType) && !declared.is_a?(GenericTraitType))
+        inner = declared.as(ModuleType)
+        declarations << TypeDecl.new(name: name, kind: declared.type_desc, class_vars: class_vars_of(inner),
+          annotations: read_annotations(declared), methods: carried_methods(container, inner), visibility: hidden,
+          types: carried_types(inner, nil, container), macros: macros_on(inner), extends_self: extends_self?(inner),
+          includes: included_modules(declared), doc: declared.doc || "")
+      elsif declared.is_a?(ClassType)
+        inner = declared.as(ModuleType)
+        declarations << TypeDecl.new(name: name, kind: kind_of(declared), type_parameters: type_parameters(declared),
+          fields: fields_of(declared), class_vars: class_vars_of(inner), annotations: share_marker(declared) + read_annotations(declared),
+          methods: carried_methods(container, inner), visibility: hidden, types: carried_types(inner, nil, container),
+          macros: macros_on(inner), superclass: superclass_name(declared), includes: included_modules(declared), doc: declared.doc || "")
+      end
+    end
+    declarations.sorted { |a, b| a.name <=> b.name }
+  end
+
+  # A lib a body that travels calls into, as the lines that declare it.
+  private def lib_declaration(type : LibType, name : String, container : String) : TypeDecl
+    funs = [] of String
+    (type.funs + @program.external_var_funs.select { |entry| same_type?(entry.owner, type) }).uniq.each do |entry|
+      next if entry.external_var && entry.name.ends_with?('=')
+      next unless written_here?(entry.location)
+      funs << (entry.external_var ? external_var_line(entry) : fun_line(entry))
+    end
+    members = [] of {String, String}
+    type.types.each { |member, constant| members << {member, constant.as(Const).value.to_s} if constant.is_a?(Const) }
+    nested = carried_types(type, nil, container)
+    # Inside a lib a struct is C's, and its accessors are the compiler's.
+    nested.each { |inner| inner.methods = [] of Signature }
+    TypeDecl.new(name: name, kind: "lib", visibility: "", types: nested, members: members.sorted { |a, b| a[0] <=> b[0] },
+      funs: funs.sorted, annotations: link_annotations(type))
+  end
+
+  private def same_type?(a : Type?, b : Type) : Bool
+    !a.nil? && a.object_id == b.object_id
+  end
+
+  private def fun_line(entry : LibFun) : String
+    String.build do |io|
+      io << "fun " << entry.name
+      unless entry.name == entry.real_name
+        # Quoted where the C name is no identifier: `llvm.copysign.f32`.
+        plain = !entry.real_name.empty?
+        index = 0
+        entry.real_name.each_char do |char|
+          plain = false unless char.ascii_letter? || char == '_' || (index > 0 && char.ascii_number?)
+          index += 1
+        end
+        io << " = " << (plain ? entry.real_name : entry.real_name.inspect)
+      end
+      unless entry.args.empty? && !entry.varargs?
+        io << "("
+        entry.args.each_with_index do |argument, index|
+          io << ", " if index > 0
+          io << argument << " : " unless argument.empty?
+          io << TypeRenderer.type_name(entry.arg_types[index])
+        end
+        io << ", ..." if entry.varargs?
+        io << ")"
+      end
+      if answer = entry.return_type
+        io << " : " << answer.to_s
+      end
+    end
+  end
+
+  private def external_var_line(entry : LibFun) : String
+    name = entry.name == entry.real_name ? entry.name : "#{entry.name} = #{entry.real_name}"
+    "#{entry.thread_local ? "@[ThreadLocal] " : ""}$#{name} : #{entry.fun_return(@program)}"
+  end
+
+  private def link_annotations(type : LibType) : Array(String)
+    type.link_annotations.map do |written|
+      parts = [] of String
+      package = written.pkg_config
+      if name = written.library
+        parts << name.inspect
+        parts << "pkg_config: #{package.inspect}" if package && package != name
+      elsif package
+        parts << "pkg_config: #{package.inspect}"
+      end
+      if flags = written.ldflags
+        parts << "ldflags: #{flags.inspect}"
+      end
+      if framework = written.framework
+        parts << "framework: #{framework.inspect}"
+      end
+      if dll = written.dll
+        parts << "dll: #{dll.inspect}"
+      end
+      parts << "static: true" if written.is_static
+      "@[Link(#{parts.join(", ")})]"
+    end
+  end
+
+  # --- methods ---
+
+  # One side of a type's methods; *side* is *type* or its metaclass.
+  private def collect_methods(container : String, type : ModuleType, side : Type, travels : Bool, methods : Array(Signature)) : Nil
+    return unless side.is_a?(ModuleType)
+    side.as(ModuleType).defs.each_value do |defs|
+      defs.each do |item|
+        next if from_impl?(item) || compiler_made?(item)
+        signature = surface_of(item)
+        methods << signature
+        record_body(container, signature, item, travels || @travel.travels?(side.as(ModuleType), item))
+      end
+    end
+  end
+
+  private def carried_methods(container : String, type : ModuleType) : Array(Signature)
+    signatures = [] of Signature
+    travels = generic?(type) || type.is_a?(TraitType)
+    stencilled = stencilled?(type)
+    [type, type.metaclass].each do |side|
+      next unless side.is_a?(ModuleType)
+      own = side.object_id == type.object_id
+      side.as(ModuleType).defs.each_value do |defs|
+        defs.each do |item|
+          next if compiler_made?(item) || item.abstract
+          signature = IyiMod.signature(item)
+          signatures << signature
+          record_body(container, signature, item, travels || (stencilled && own) || @travel.travels?(side.as(ModuleType), item))
+        end
+      end
+    end
+    by_name(signatures)
+  end
+
+  # What the consumer's compiler makes for itself: `new` from `initialize`, an instruction no module asked for, an enum's
+  # question methods.
+  private def compiler_made?(item : Def) : Bool
+    return true if item.name == "new" && (@program.generated_new?(item) || @program.typing_new?(item))
+    return true if item.body.is_a?(Primitive) && !primitive_written?(item)
+    @program.enum_questions.includes?(item.object_id)
+  end
+
+  private def primitive_written?(item : Def) : Bool
+    (item.annotations || [] of Annotation).any? { |written| written.path.names.last == "Primitive" }
+  end
+
+  private def from_impl?(item : Def) : Bool
+    @program.impl_def_origins.has_key?(item.object_id)
+  end
+
+  # The signature of a def another module reads, which R-2 asks for full types and a block for its own.
+  private def surface_of(item : Def) : Signature
+    unless item.visibility == Visibility::Private
+      if message = TopLevelVisitor.block_undescribed(item) || TopLevelVisitor.types_unwritten(item)
+        raise_at item, message
+      end
+    end
+    IyiMod.signature(item)
+  end
+
+  # Keeps the body of *item*: among those the consumer compiles when it *travels*, and otherwise, in a build whose artifacts
+  # stand for their modules' machine code, among those the module holds.
+  private def record_body(container : String, signature : Signature, item : Def, travels : Bool) : Nil
+    return if item.abstract
+    held = @held
+    return if !travels && (held.nil? || item.body.is_a?(Primitive))
+    key = IyiMod.mono_body_key(container, signature)
+    text = TravellingText.of(item.body)
+    if travels
+      @bodies[key] = text.text
+      @body_positions[key] = text.positions
+    elsif held
+      held[key] = text.text
+      @held_positions[key] = text.positions
+    end
+  end
+
+  private def by_name(signatures : Array(Signature)) : Array(Signature)
+    signatures.sorted { |a, b| a.name <=> b.name }
+  end
+
+  # Whether a module this file writes is included into a type declared elsewhere: its instance methods are stencilled onto
+  # that type, whose unit is not this module's.
+  private def stencilled?(type : ModuleType) : Bool
+    return false if type.is_a?(ClassType) || type.is_a?(EnumType) || generic?(type)
+    unit = @unit
+    return false if unit.nil?
+    own = unit.to_s
+    type.including_types.any? do |includer|
+      name = includer.devirtualize.to_s
+      name != own && !name.starts_with?("#{own}::")
+    end
+  end
+
+  # --- what a type is written with ---
+
+  private def generic?(type : Type) : Bool
+    type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)
+  end
+
+  private def type_parameters(type : Type) : Array(String)
+    splat = type.is_a?(GenericClassType) ? type.as(GenericClassType).splat_index : type.is_a?(GenericModuleType) ? type.as(GenericModuleType).splat_index : nil
+    ModuleCollector.parameter_names(type).map_with_index { |name, index| index == splat ? "*#{name}" : name }
+  end
+
+  # The names written inside *type* that are its parameters and no type.
+  def self.parameter_names(type : Type) : Array(String)
+    if type.is_a?(GenericClassType)
+      type.as(GenericClassType).type_vars
+    elsif type.is_a?(GenericModuleType)
+      type.as(GenericModuleType).type_vars
+    elsif type.is_a?(GenericTraitType)
+      type.as(GenericTraitType).type_vars
+    else
+      [] of String
+    end
+  end
+
+  private def kind_of(type : Type) : String
+    kind = type.type_desc
+    type.abstract? ? "abstract #{IyiMod.drop_prefix(kind, "generic ")}" : kind
+  end
+
+  # What the alias was written as: a resolved type is not always one a reader can write. The resolved one only where the
+  # written value is the alias's own name, or nothing.
+  private def alias_value(type : AliasType, name : String) : String
+    written = type.value.to_s
+    return written unless written.empty? || written == name
+    IyiMod.absolute_type(type.process_value.to_s, [] of String)
+  end
+
+  private def superclass_name(type : Type) : String
+    return "" unless type.is_a?(ClassType)
+    superclass = type.as(ClassType).superclass
+    return "" if superclass.nil?
+    name = superclass.devirtualize.to_s
+    return name if type.is_a?(GenericClassType) && type.as(GenericClassType).reference_storage
+    return "" if name == "Reference" || name == "Struct" || name == "Value"
+    edge_name(type, name)
+  end
+
+  # A type *type*'s declaration is written in terms of: relative to its namespace where it is declared there too, which is
+  # how the reader places it before *type*, and global everywhere else.
+  private def edge_name(type : Type, name : String) : String
+    absolute = IyiMod.absolute_type(name, ModuleCollector.parameter_names(type))
+    namespace = type.namespace
+    namespace ? IyiMod.drop_prefix(absolute, "::#{namespace}::") : absolute
+  end
+
+  private def included_modules(type : Type) : Array(String)
+    names = [] of String
+    return names unless type.is_a?(ModuleType)
+    superclass = type.is_a?(ClassType) ? type.as(ClassType).superclass : nil
+    type.as(ModuleType).parents.each do |parent|
+      next if superclass && parent.object_id == superclass.object_id
+      next if parent.is_a?(ClassType) || parent.is_a?(GenericClassInstanceType) || parent.trait? || parent.is_a?(GenericTraitInstanceType)
+      next unless parent.is_a?(ModuleType) || parent.is_a?(GenericModuleInstanceType)
+      name = edge_name(type, parent.devirtualize.to_s)
+      names << name unless names.includes?(name)
+    end
+    names
+  end
+
+  private def extends_self?(type : ModuleType) : Bool
+    # Every ancestor, as hosted asks: a module included into `Object` is one of its own metaclass's.
+    ancestors = [] of Type
+    MacroTypeLinks.collect_ancestors(type.metaclass, ancestors)
+    ancestors.any? { |parent| parent.object_id == type.object_id }
+  end
+
+  # The annotations only a macro reads: each of the compiler's own is written by its rule.
+  private def read_annotations(type : Type) : Array(String)
+    written = [] of String
+    if annotations = type.annotations
+      annotations.each do |kind, values|
+        next if kind.namespace.is_a?(SemanticProgram)
+        name = edge_name(type, kind.to_s)
+        path = Path.new(IyiMod.drop_prefix(name, "::").split("::"), name.starts_with?("::"))
+        values.each { |value| written << Annotation.new(path, value.args, value.named_args).to_s }
+      end
+    end
+    written
+  end
+
+  private def share_marker(type : Type) : Array(String)
+    return [] of String unless type.is_a?(ClassType) && @share.proof(type).reason.nil?
+    return ["@[Share(owns: true, lends: true)]"] if type.share_owns && type.share_lends
+    type.share_owns ? ["@[Share(owns: true)]"] : ["@[Share]"]
+  end
+
+  # --- state ---
+
+  # A type's own instance variables in the order declared, which is their layout, each with the default written beside it.
+  private def fields_of(type : Type) : Array({String, String, String})
+    fields = [] of {String, String, String}
+    return fields if type.is_a?(EnumType) || !type.is_a?(ModuleType)
+    defaults = @written.defaults(type)
+    variables = type.as(ModuleType).instance_vars
+    names = [] of String
+    declared_order(type.as(ModuleType), variables, names)
+    variables.each_key { |name| names << name unless names.includes?(name) }
+    names.each do |name|
+      variable = variables[name]
+      resolved = variable.type?
+      fields << {name, resolved ? type_name(resolved, type) : "?", (defaults ? defaults[name]? : nil) || ""}
+    end
+    if guessed = @program.module_guesses[type.object_id]?
+      guessed.each { |name, resolved| fields << {name, type_name(resolved, type), ""} unless variables.has_key?(name) }
+    end
+    fields
+  end
+
+  # Hosted declares the variables of the modules a type includes in it before its own.
+  private def declared_order(type : ModuleType, variables : Hash(String, MetaTypeVar), names : Array(String)) : Nil
+    type.parents.each do |parent|
+      holder = parent.is_a?(GenericInstanceType) ? parent.as(GenericInstanceType).generic_type : parent
+      declared_order(holder.as(ModuleType), variables, names) if holder.is_a?(ModuleType) && holder.module?
+    end
+    order = @program.hosted_ivar_order[type.full_name]?
+    order.each { |name| names << name if variables.has_key?(name) && !names.includes?(name) } if order
+  end
+
+  private def fields_written_here(type : Type) : Array({String, String, String})
+    return [] of {String, String, String} if type.is_a?(EnumType) || !type.is_a?(ModuleType)
+    variables = type.as(ModuleType).instance_vars
+    fields_of(type).select { |field| written_here?(variables[field[0]].location) }
+  end
+
+  private def class_vars_of(type : ModuleType) : Array(ClassVarDecl)
+    found = [] of ClassVarDecl
+    (@written.class_vars(type) + @travel.class_var_copies(type)).each do |name|
+      variable = type.class_vars[name]? || type.lookup_class_var?(name).as(MetaTypeVar)
+      next if type.class_vars.has_key?(name) && !own_class_var?(type, variable)
+      value = initializer_of(type, name, variable)
+      resolved = variable.type?
+      annotations = variable.thread_local ? ["@[ThreadLocal]"] : [] of String
+      found << ClassVarDecl.new(name, resolved ? type_name(resolved, type) : "?", value ? value.to_s : "", annotations)
+      if @held && (mark = @program.class_var_mark?(name, variable))
+        @held_claims[IyiMod.claim_key(path_in_module(type), name)] = mark.annotation.to_s
+      end
+    end
+    found
+  end
+
+  # The path the declarations write *type* under: its own inside the module, an absolute one outside, none for the module.
+  private def path_in_module(type : ModuleType) : String
+    if unit = @unit
+      return "" if type.object_id == unit.object_id
+      prefix = "#{unit}::"
+      return IyiMod.drop_prefix(type.full_name, prefix) if type.full_name.starts_with?(prefix)
+    end
+    "::#{type.full_name}"
+  end
+
+  private def class_vars_written_here(type : ModuleType) : Array(ClassVarDecl)
+    class_vars_of(type).select do |entry|
+      variable = type.lookup_class_var?(entry.name).as(MetaTypeVar)
+      place = variable.location
+      if place.nil? && (value = initializer_of(type, entry.name, variable))
+        place = value.location
+      end
+      written_here?(place) && !inherits_class_var?(type, entry.name)
+    end
+  end
+
+  private def inherits_class_var?(type : ModuleType, name : String) : Bool
+    type.parents.any? do |parent|
+      parent.is_a?(ModuleType) && (parent.as(ModuleType).class_vars.has_key?(name) || inherits_class_var?(parent.as(ModuleType), name))
+    end
+  end
+
+  private def own_class_var?(type : ModuleType, variable : MetaTypeVar) : Bool
+    owner = variable.owner
+    owner.nil? || owner.object_id == type.object_id
+  end
+
+  private def initializer_of(type : ModuleType, name : String, variable : MetaTypeVar) : ASTNode?
+    value = @program.class_var_last_initializer["#{type.full_name} #{name}"]? || variable.initializer
+    # Hosted keeps no initialiser of `nil`.
+    value.is_a?(NilLiteral) ? nil : value
+  end
+
+  # A resolved type as a name a reader can write: a virtual type's base, and every path global but *owner*'s parameters.
+  private def type_name(type : Type, owner : Type) : String
+    text = TypeRenderer.type_name(type.devirtualize)
+    if type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.virtual? }
+      text = type.as(UnionType).union_types.map { |member| TypeRenderer.type_name(member.devirtualize) }.join(" | ")
+    end
+    IyiMod.absolute_type(text, ModuleCollector.parameter_names(owner))
+  end
+
+  # The macros of a type and its hooks, which are declared on its metaclass; *here* only those this file writes.
+  private def macros_on(type : ModuleType, here : Bool = false) : Array(String)
+    found = [] of {String, Macro}
+    type.macros.each_value { |overloads| overloads.each { |item| found << {item.to_s, item} } }
+    type.hooks.each { |hook| found << {hook.a_macro.to_s, hook.a_macro} }
+    found = found.select { |entry| written_here?(entry[1].location) } if here
+    found.sorted { |a, b| a[0] <=> b[0] }.map { |entry| IyiMod.with_doc(entry[0], entry[1].doc) }
+  end
+
+  # --- where things are written ---
+
+  private def written_here?(place : Location?) : Bool
+    !place.nil? && @written.file_of(place) == @file
+  end
+
+  private def declared_here?(type : Type) : Bool
+    places = type.locations
+    return false if places.nil? || places.empty?
+    places.all? { |place| written_here?(place) }
+  end
+
+  # The names an import written inside the type's body brings, for a type reopened under a foreign name.
+  private def type_usings(type : Type) : Array(String)
+    @program.type_import_names["#{type.object_id} #{@file}"]? || [] of String
+  end
+end

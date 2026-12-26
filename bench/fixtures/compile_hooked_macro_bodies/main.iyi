@@ -1,0 +1,76 @@
+# A type whose body is one macro site, with the hooks of the type above it: the site is expanded once.
+class Base
+  SEEN = [] of String
+
+  macro inherited
+    def self.tag : String
+      {{ @type.name.stringify }}
+    end
+  end
+
+  macro method_added(m)
+    SEEN << {{ m.name.stringify }}
+  end
+end
+
+class Made < Base
+  {% begin %}
+    @kept = 3
+    getter kept : Int32
+    {% for name in %w(a b) %}
+      def {{ name.id }} : String
+        {{ name }}
+      end
+    {% end %}
+  {% end %}
+end
+
+module Nested
+  {% begin %}
+    LIMIT = 5
+
+    class Inner
+      {% begin %}
+        @x = 1
+        @@list = [2]
+        getter x : Int32
+
+        def self.first : Int32
+          @@list[0]
+        end
+      {% end %}
+    end
+  {% end %}
+end
+
+# The instance variables a module's site writes are initialized in the class that includes it.
+module Kept
+  {% begin %}
+    @kept = 3
+    @@all = 4
+
+    def kept : Int32
+      @kept
+    end
+
+    def self.all : Int32
+      @@all
+    end
+  {% end %}
+end
+
+module Named
+  {% for name in %w(x y) %}
+    @{{ name.id }} = {{ name }}
+    getter {{ name.id }} : String
+  {% end %}
+end
+
+class Holds
+  include Kept
+  include Named
+end
+
+puts Made.tag, Made.new.a, Made.new.b, Made.new.kept, Base::SEEN
+puts Nested::LIMIT, Nested::Inner.new.x, Nested::Inner.first
+puts Holds.new.kept, Kept.all, Holds.new.y

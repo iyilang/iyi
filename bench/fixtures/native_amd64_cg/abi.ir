@@ -317,17 +317,43 @@ entry:
   ret i64 %s8
 }
 
-; A frame with an odd byte of locals and one 8-byte stack argument: the stack is still 16-byte aligned at the call.
+; A frame with an odd byte of locals, a word of them and one 8-byte stack argument: three eight-byte units, and the stack is
+; still 16-byte aligned at the call. Nothing lives across the call but the stack slots, so the allocator saves no register and the
+; units of the frame are odd.
 define i64 @n_align(i64 %x) {
 entry:
   %slot = alloca i8, align 1
+  %word = alloca i64, align 8
   %lo = trunc i64 %x to i8
   store i8 %lo, ptr %slot, align 1
+  store volatile i64 5, ptr %word, align 8
   %r = call i64 (i64, i64, i64, i64, i64, i64, i64) @c_seven(i64 %x, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7)
   %back = load i8, ptr %slot, align 1
   %be = sext i8 %back to i64
+  %again = load volatile i64, ptr %word, align 8
+  %zero = sub i64 %again, 5
   %s = add i64 %r, %be
-  ret i64 %s
+  %t = add i64 %s, %zero
+  ret i64 %t
+}
+
+; The same frame under a function that reads two arguments from its caller's stack: it keeps a frame record, and the units
+; between that and the call are odd again.
+define i64 @n_align_args(i64 %x, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %a6, i64 %a7, i64 %a8) {
+entry:
+  %slot = alloca i8, align 1
+  %word = alloca i64, align 8
+  %lo = trunc i64 %x to i8
+  store i8 %lo, ptr %slot, align 1
+  %extra = sub i64 %a7, %a8
+  store volatile i64 %extra, ptr %word, align 8
+  %r = call i64 (i64, i64, i64, i64, i64, i64, i64) @c_seven(i64 %x, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7)
+  %back = load i8, ptr %slot, align 1
+  %be = sext i8 %back to i64
+  %again = load volatile i64, ptr %word, align 8
+  %s = add i64 %r, %be
+  %t = add i64 %s, %again
+  ret i64 %t
 }
 
 define i32 @main() {
@@ -439,6 +465,8 @@ entry:
   %p241 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r240)
   %r242 = call i64 (i64) @n_align(i64 41)
   %p243 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r242)
+  %r9001 = call i64 (i64, i64, i64, i64, i64, i64, i64, i64) @n_align_args(i64 41, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7000, i64 -8)
+  %p9002 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r9001)
   %r244 = call i64 () @c_drive()
   %p245 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r244)
   ret i32 0

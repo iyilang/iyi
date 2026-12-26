@@ -1,0 +1,387 @@
+; iyi-ir 1
+source_filename = "fold_icmp_range"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i1 @f1_i8_ult_r(i8 %x) {
+entry:
+  %c = icmp ult i8 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @f2_i8_ult_l(i8 %x) {
+entry:
+  %c = icmp ugt i8 0, %x
+  ret i1 %c
+}
+
+define internal i1 @f3_i8_uge_r(i8 %x) {
+entry:
+  %c = icmp uge i8 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @f4_i8_uge_l(i8 %x) {
+entry:
+  %c = icmp ule i8 0, %x
+  ret i1 %c
+}
+
+define internal i1 @f5_i8_ugt_r(i8 %x) {
+entry:
+  %c = icmp ugt i8 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @f6_i8_ugt_l(i8 %x) {
+entry:
+  %c = icmp ult i8 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @f7_i8_ule_r(i8 %x) {
+entry:
+  %c = icmp ule i8 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @f8_i8_ule_l(i8 %x) {
+entry:
+  %c = icmp uge i8 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @f9_i8_slt_r(i8 %x) {
+entry:
+  %c = icmp slt i8 %x, -128
+  ret i1 %c
+}
+
+define internal i1 @f10_i8_slt_l(i8 %x) {
+entry:
+  %c = icmp sgt i8 -128, %x
+  ret i1 %c
+}
+
+define internal i1 @f11_i8_sge_r(i8 %x) {
+entry:
+  %c = icmp sge i8 %x, -128
+  ret i1 %c
+}
+
+define internal i1 @f12_i8_sge_l(i8 %x) {
+entry:
+  %c = icmp sle i8 -128, %x
+  ret i1 %c
+}
+
+define internal i1 @f13_i8_sgt_r(i8 %x) {
+entry:
+  %c = icmp sgt i8 %x, 127
+  ret i1 %c
+}
+
+define internal i1 @f14_i8_sgt_l(i8 %x) {
+entry:
+  %c = icmp slt i8 127, %x
+  ret i1 %c
+}
+
+define internal i1 @f15_i8_sle_r(i8 %x) {
+entry:
+  %c = icmp sle i8 %x, 127
+  ret i1 %c
+}
+
+define internal i1 @f16_i8_sle_l(i8 %x) {
+entry:
+  %c = icmp sge i8 127, %x
+  ret i1 %c
+}
+
+define internal i1 @f41_i16_ult_r(i16 %x) {
+entry:
+  %c = icmp ult i16 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @f42_i16_ult_l(i16 %x) {
+entry:
+  %c = icmp ugt i16 0, %x
+  ret i1 %c
+}
+
+define internal i1 @f43_i16_uge_r(i16 %x) {
+entry:
+  %c = icmp uge i16 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @f44_i16_uge_l(i16 %x) {
+entry:
+  %c = icmp ule i16 0, %x
+  ret i1 %c
+}
+
+define internal i1 @f45_i16_ugt_r(i16 %x) {
+entry:
+  %c = icmp ugt i16 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @f46_i16_ugt_l(i16 %x) {
+entry:
+  %c = icmp ult i16 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @f47_i16_ule_r(i16 %x) {
+entry:
+  %c = icmp ule i16 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @f48_i16_ule_l(i16 %x) {
+entry:
+  %c = icmp uge i16 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @f49_i16_slt_r(i16 %x) {
+entry:
+  %c = icmp slt i16 %x, -32768
+  ret i1 %c
+}
+
+define internal i1 @f50_i16_slt_l(i16 %x) {
+entry:
+  %c = icmp sgt i16 -32768, %x
+  ret i1 %c
+}
+
+define internal i1 @f51_i16_sge_r(i16 %x) {
+entry:
+  %c = icmp sge i16 %x, -32768
+  ret i1 %c
+}
+
+define internal i1 @f52_i16_sge_l(i16 %x) {
+entry:
+  %c = icmp sle i16 -32768, %x
+  ret i1 %c
+}
+
+define internal i1 @f53_i16_sgt_r(i16 %x) {
+entry:
+  %c = icmp sgt i16 %x, 32767
+  ret i1 %c
+}
+
+define internal i1 @f54_i16_sgt_l(i16 %x) {
+entry:
+  %c = icmp slt i16 32767, %x
+  ret i1 %c
+}
+
+define internal i1 @f55_i16_sle_r(i16 %x) {
+entry:
+  %c = icmp sle i16 %x, 32767
+  ret i1 %c
+}
+
+define internal i1 @f56_i16_sle_l(i16 %x) {
+entry:
+  %c = icmp sge i16 32767, %x
+  ret i1 %c
+}
+
+define internal i1 @f81_i32_ult_r(i32 %x) {
+entry:
+  %c = icmp ult i32 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @f82_i32_ult_l(i32 %x) {
+entry:
+  %c = icmp ugt i32 0, %x
+  ret i1 %c
+}
+
+define internal i1 @f83_i32_uge_r(i32 %x) {
+entry:
+  %c = icmp uge i32 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @f84_i32_uge_l(i32 %x) {
+entry:
+  %c = icmp ule i32 0, %x
+  ret i1 %c
+}
+
+define internal i1 @f85_i32_ugt_r(i32 %x) {
+entry:
+  %c = icmp ugt i32 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @f86_i32_ugt_l(i32 %x) {
+entry:
+  %c = icmp ult i32 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @f87_i32_ule_r(i32 %x) {
+entry:
+  %c = icmp ule i32 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @f88_i32_ule_l(i32 %x) {
+entry:
+  %c = icmp uge i32 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @f89_i32_slt_r(i32 %x) {
+entry:
+  %c = icmp slt i32 %x, -2147483648
+  ret i1 %c
+}
+
+define internal i1 @f90_i32_slt_l(i32 %x) {
+entry:
+  %c = icmp sgt i32 -2147483648, %x
+  ret i1 %c
+}
+
+define internal i1 @f91_i32_sge_r(i32 %x) {
+entry:
+  %c = icmp sge i32 %x, -2147483648
+  ret i1 %c
+}
+
+define internal i1 @f92_i32_sge_l(i32 %x) {
+entry:
+  %c = icmp sle i32 -2147483648, %x
+  ret i1 %c
+}
+
+define internal i1 @f93_i32_sgt_r(i32 %x) {
+entry:
+  %c = icmp sgt i32 %x, 2147483647
+  ret i1 %c
+}
+
+define internal i1 @f94_i32_sgt_l(i32 %x) {
+entry:
+  %c = icmp slt i32 2147483647, %x
+  ret i1 %c
+}
+
+define internal i1 @f95_i32_sle_r(i32 %x) {
+entry:
+  %c = icmp sle i32 %x, 2147483647
+  ret i1 %c
+}
+
+define internal i1 @f96_i32_sle_l(i32 %x) {
+entry:
+  %c = icmp sge i32 2147483647, %x
+  ret i1 %c
+}
+
+define internal i1 @f121_i64_ult_r(i64 %x) {
+entry:
+  %c = icmp ult i64 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @f122_i64_ult_l(i64 %x) {
+entry:
+  %c = icmp ugt i64 0, %x
+  ret i1 %c
+}
+
+define internal i1 @f123_i64_uge_r(i64 %x) {
+entry:
+  %c = icmp uge i64 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @f124_i64_uge_l(i64 %x) {
+entry:
+  %c = icmp ule i64 0, %x
+  ret i1 %c
+}
+
+define internal i1 @f125_i64_ugt_r(i64 %x) {
+entry:
+  %c = icmp ugt i64 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @f126_i64_ugt_l(i64 %x) {
+entry:
+  %c = icmp ult i64 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @f127_i64_ule_r(i64 %x) {
+entry:
+  %c = icmp ule i64 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @f128_i64_ule_l(i64 %x) {
+entry:
+  %c = icmp uge i64 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @f129_i64_slt_r(i64 %x) {
+entry:
+  %c = icmp slt i64 %x, -9223372036854775808
+  ret i1 %c
+}
+
+define internal i1 @f130_i64_slt_l(i64 %x) {
+entry:
+  %c = icmp sgt i64 -9223372036854775808, %x
+  ret i1 %c
+}
+
+define internal i1 @f131_i64_sge_r(i64 %x) {
+entry:
+  %c = icmp sge i64 %x, -9223372036854775808
+  ret i1 %c
+}
+
+define internal i1 @f132_i64_sge_l(i64 %x) {
+entry:
+  %c = icmp sle i64 -9223372036854775808, %x
+  ret i1 %c
+}
+
+define internal i1 @f133_i64_sgt_r(i64 %x) {
+entry:
+  %c = icmp sgt i64 %x, 9223372036854775807
+  ret i1 %c
+}
+
+define internal i1 @f134_i64_sgt_l(i64 %x) {
+entry:
+  %c = icmp slt i64 9223372036854775807, %x
+  ret i1 %c
+}
+
+define internal i1 @f135_i64_sle_r(i64 %x) {
+entry:
+  %c = icmp sle i64 %x, 9223372036854775807
+  ret i1 %c
+}
+
+define internal i1 @f136_i64_sle_l(i64 %x) {
+entry:
+  %c = icmp sge i64 9223372036854775807, %x
+  ret i1 %c
+}

@@ -33,7 +33,8 @@ module compiler/lower/primitives
 # The lowering of the receiver and the arguments is the hosted prepare_call_args order:
 # the receiver first, then each argument, each requested as a value.
 
-import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, NumberLiteral, Path, Primitive, RangeLiteral, SymbolLiteral, Var}
+import compiler/foundation/errors::{raise}
+import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, NumberLiteral, Path, Primitive, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{IntPredicate, RealPredicate, Attribute, Inst, Op, CallAux, CallConv, Ordering, Block}
 import compiler/types/unification::{TypeUnification}
@@ -42,27 +43,31 @@ import compiler/lower/cast::{type_id_global}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/lower/context::{Lowerer, LowerVar}
-import compiler/lower/fun::{visit_node}
-import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name}
+import compiler/lower/c_abi::{c_proc?, c_signature, narrow_extension}
+import compiler/lower/c_call::{c_arguments, c_call_result, c_value}
+import compiler/lower/c_proc::{call_raise, proc_from_c, proc_function_for_c}
+import compiler/lower/context::{Lowerer, LowerVar, LowerVars}
+import compiler/lower/fun::{visit_node, visit_node_address}
+import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name, set_debug_place, set_debug_location, describe_internal_function}
 import compiler/lower/helpers::{build_string_constant, host_location_text, lib_number_value, numeric_literal_autocast?, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
+import compiler/semantic/match::{LiteralCast}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, NilType, Type, TypeDefType, UnionType}
 import compiler/semantic/top_level::{InstanceVarInitializer}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, TupleInstanceType, TypeQueries, VirtualType, VirtualMetaclassType}
 import compiler/lower/helpers::{store_aligned, load_aligned}
 import compiler/lower/symbols::{codegen_symbol_to_s}
 import compiler/lower/typer::{passed_by_value?}
-import compiler/lower/headed::{headed?, headed_candidate?}
+import compiler/lower/headed::{headed_types, headed_with_census?, headed_candidate?}
 import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/lower/context::{BodyVisit, LowerContext}
 import compiler/lower/fun::{block_ended?}
 import compiler/lower/instance_var::{instance_var_pointer, instance_var_type}
-import compiler/lower/locals::{preallocate_locals}
+import compiler/lower/locals::{prepare_initializer}
 import compiler/lower/const::{symbol_enum_member_value}
 import compiler/semantic/top_level::{symbol_enum_target}
 
@@ -96,7 +101,7 @@ end
 # The hosted `visit(Call)` for a call whose target def is a primitive: the receiver and
 # the arguments are lowered in order, then `codegen_primitive` emits the instruction. The
 # value of the call is left in `low.last`.
-pub def lower_primitive_call(low : Lowerer, node : Call, target : Def, trait_class_receiver : Type? = nil) : Nil
+pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
   name = primitive_name(target.body)
   raise "BUG: lower_primitive_call on a def that is not a primitive (hosted call.cr)" if name.nil?
   if name == "load_atomic"
@@ -153,7 +158,7 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def, trait_cla
     end
     return
   end
-  if name == "pointer_malloc" || name == "pointer_new" || name == "pointer_realloc" || name == "pointer_diff" || name == "pointer_get" || name == "pointer_set" || name == "pointer_add" || name == "pointer_address"
+  if name == "pointer_malloc" || name == "pointer_new" || name == "pointer_realloc" || name == "pointer_forget" || name == "pointer_diff" || name == "pointer_get" || name == "pointer_set" || name == "pointer_add" || name == "pointer_address"
     lower_pointer_primitive(low, node, name.as(String))
     return
   end
@@ -200,30 +205,70 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def, trait_cla
       recv = sv.as(LowerVar).pointer
       t1 = sv.as(LowerVar).type
     end
+  elsif name == "struct_or_union_set"
+    # A C struct's field is set where the struct lives: `o.inner.a = 5` changes the `inner` inside `o`, whose getter
+    # hosted inlines to the field's address.
+    t1 = receiver_type(low, obj.as(ASTNode))
+    recv = low.body_visitor.as(BodyVisit).struct_receiver(low, obj.as(ASTNode), TypeIndirection.remove_indirection(t1))
+    if block_ended?(low)
+      low.needs_value = wants
+      return
+    end
   else
     visit_node(low, obj.as(ASTNode))
     got = low.last
     raise "BUG: the receiver of a primitive left no value (hosted call.cr: prepare_call_args)" if got.nil?
     recv = got.as(Value)
-    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))
+    t1 = receiver_type(low, obj.as(ASTNode))
   end
   values = [recv] of Value
   arg_types = [] of Type
   node.args.each do |arg_node|
-    arg_type = low.analysed.type_of?(arg_node)
-    raise "BUG: the analysed program has no type for a primitive argument (hosted call.cr: prepare_call_args)" if arg_type.nil?
-    arg_types << arg_type.as(Type)
+    found = low.analysed.type_of?(arg_node)
+    raise "BUG: the analysed program has no type for a primitive argument (hosted call.cr: prepare_call_args)" if found.nil?
+    arg_type = found.as(Type)
     visit_node(low, arg_node)
-    value = low.last
-    raise "BUG: a primitive argument left no value (hosted call.cr: prepare_call_args)" if value.nil?
-    values << value.as(Value)
+    left = low.last
+    raise "BUG: a primitive argument left no value (hosted call.cr: prepare_call_args)" if left.nil?
+    value = left.as(Value)
+    # The words of a `UInt64x2`.
+    passed = {value, arg_type}
+    passed = passed_operand(low, arg_node, value, arg_type, low.analysed.program.types["UInt64"]) if name == "uint64x2_new" || name == "uint64x2_splat"
+    arg_types << passed[1]
+    values << passed[0]
   end
   low.needs_value = wants
   lower_primitive_with_values(low, node, target, name.as(String), recv, t1, values, arg_types)
 end
 
+# An argument of a primitive at the type its parameter took it at (hosted prepare_call_args), with that type: a number is as
+# wide as the parameter needs it (the 5 of `words.value = 5` on a Pointer(Int64), a UInt8 offset of 200), or as the member
+# of a union that took it is; a symbol is the member of an enum.
+def passed_operand(low : Lowerer, arg_node : ASTNode, value : Value, arg_type : Type, param : Type) : {Value, Type}
+  return {value, arg_type} if param == arg_type
+  if member = symbol_enum_member_value(low, arg_node, param)
+    return {member.as(Value), param}
+  end
+  taken = param
+  if param.is_a?(UnionType)
+    # A member that takes the value as it is (an Int32 in `Float64 | Tr` whose Tr Int32 implements) comes before a cast.
+    return {value, arg_type} if param.as(UnionType).union_types.any? { |own| arg_type.implements?(own) }
+    cast = LiteralCast.of(arg_node, arg_type, param, nil).type
+    return {value, arg_type} if cast.nil?
+    taken = cast.as(Type)
+  end
+  return {value, arg_type} if primitive_kind(taken) == "" || primitive_kind(arg_type) == ""
+  if numeric_literal_autocast?(arg_node, arg_type, taken)
+    return {lib_number_value(low, arg_node.as(NumberLiteral), taken), taken}
+  end
+  {downcast(low, value, taken, arg_type, true), taken}
+end
+
 # Lower a primitive from the already evaluated operands of a dispatch arm.
 pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, name : String, recv : Value, t1 : Type, values : Array(Value), arg_types : Array(Type)) : Nil
+  low.call_location = node.name_location # hosted codegen_primitive (primitives.cr:24)
+  # A lib's `type` is computed with as the type it names (hosted remove_typedef); its `class` is its own.
+  t1 = t1.remove_typedef unless name == "class"
   wants = low.needs_value
   obj = node.obj
   if name == "proc_call"
@@ -263,15 +308,18 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     owner = TypeIndirection.remove_indirection(t1)
     field = "@" + target.name.rchop
     field_type = instance_var_type(owner, field)
-    # Hosted stores a proc into a C field as its function pointer, after ~check_proc_is_not_closure
-    # (primitives.cr 1063-1064); the port has neither, and the {fun, ctx} pair overruns the field.
-    if field_type.is_a?(ProcInstanceType)
-      pending_visit_node("a proc stored to the C field #{field} of #{owner.full_name} (hosted codegen_primitive_struct_or_union_set, check_proc_is_not_closure)")
-    end
     field_pointer = instance_var_pointer(low, owner, field, recv)
     stored = values[1]
     if arg_types[0].is_a?(NilType)
       stored = low.builder.const_null(low.module.types.ptr(0)).as(Value)
+    elsif field_type.is_a?(ProcInstanceType)
+      stored = proc_function_for_c(low, stored)
+    end
+    # A C field holds a proc's function pointer alone, which is no object: the store needs no write barrier.
+    if field_type.is_a?(ProcInstanceType)
+      store_aligned(low, stored, field_pointer)
+      low.last = values[1]
+      return
     end
     # Typing admits only the field's own type, nil to a pointer and a pointer to a void pointer,
     # each stored as is at the field's type (hosted store_value, no conversion).
@@ -311,6 +359,8 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     return
   end
   if name == "class"
+    # A module one class includes is that class; where it has subclasses its values tell theirs.
+    t1 = TypeIndirection.includers_value_type(t1)
     if t1.is_a?(VirtualType)
       tid = type_id_of_value(low, obj || node, recv, t1)
       low.last = primitive_metaclass_id(low, tid)
@@ -331,6 +381,15 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     codegen_symbol_to_s(low, values[0])
     return
   end
+  if name == "class_crystal_instance_type_id" && t1.is_a?(MetaclassType)
+    # Hosted codegen_primitive_class_crystal_instance_type_id (primitives.cr 1226-1228): `type_id(context.type.instance_type)`.
+    low.last = type_id_value(low, t1.as(MetaclassType).instance_type)
+    return
+  end
+  if name.starts_with?("pointer_")
+    lower_pointer_primitive_with_values(low, name, t1, values, arg_types)
+    return
+  end
   pending_visit_node("primitive #{name} (hosted codegen_primitive, primitives.cr)")
 end
 
@@ -340,6 +399,7 @@ pub def primitive_metaclass_id(low : Lowerer, tid : Value) : Value
     ty = low.module.types.func([low.module.types.int32] of IrType, low.module.types.int32)
     saved = low.enter_main
     made = low.begin_main_function("~metaclass", ty, false)
+    describe_internal_function(low, made, nil) # hosted primitives.cr:1260
     made.call_convention = CallConv::Iyi
     made.linkage = Linkage::Internal
     entry = low.builder.insert_block
@@ -375,20 +435,35 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
     pending_visit_node("proc_call on #{receiver_type.full_name}, not a Proc")
   end
   proc_type = receiver_type.as(ProcInstanceType)
+  set_debug_place(low, low.call_location) # hosted codegen_primitive_proc_call (primitives.cr:1302)
   raise "BUG: proc_call argument count mismatch" unless arg_types.size == proc_type.arg_types.size
-  if proc_type.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc_type.return_type)
-    pending_visit_node("proc_call on #{proc_type.full_name}, which passes a value above 128 bytes through memory (hosted primitives.cr: codegen_primitive_proc_call)")
-  end
   args = [] of Value
   params = [] of IrType
+  # A proc of C structs that closes over nothing is a C function (c_proc?).
+  signature = c_proc?(low.typer, proc_type) ? c_signature(low.typer, low.module.target, proc_type.arg_types, proc_type.return_type) : nil
+  given = [] of Value
   arg_types.each_with_index do |arg_type, index|
     expected = proc_type.arg_types[index]
     arg = upcast(low, values[index + 1], arg_type, expected)
-    args << (arg.type.pointer? ? to_rhs(low, arg, expected) : arg)
-    params << low.typer.llvm_type(expected)
+    given << arg
+    if low.typer.passed_indirectly?(expected)
+      # Hosted: an indirect argument is passed as the storage holding it.
+      unless arg.type.pointer?
+        pending_visit_node("an indirectly passed #{expected.full_name} proc argument held as a value, not in memory (hosted primitives.cr: codegen_primitive_proc_call)")
+      end
+      args << arg
+      params << low.module.types.ptr(0)
+    else
+      args << (arg.type.pointer? ? to_rhs(low, arg, expected) : arg)
+      params << low.typer.llvm_type(expected)
+    end
   end
   fun_ptr = low.builder.extract_value(values[0], 0)
   ctx = low.builder.extract_value(values[0], 1)
+  if low.typer.passed_indirectly?(proc_type.return_type)
+    codegen_proc_call_indirect_result(low, proc_type, fun_ptr, ctx, args, params, wants)
+    return
+  end
   null_block = low.new_block("ctx_is_null")
   context_block = low.new_block("ctx_is_not_null")
   is_null = low.builder.icmp(IntPredicate::EQ, ctx, low.builder.const_null_pointer)
@@ -401,10 +476,19 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   low.builder.position_at_end(null_block)
   plain_type = low.module.types.func(params, ret_type)
   # Hosted codegen_primitive_proc_call passes `raises = true`: inside an MSVC handler's body both calls are invoked.
-  plain = call_or_invoke(low, CallAux.new(plain_type, CallConv::Iyi), fun_ptr, args, true)
+  if signature
+    c_values = given.map_with_index { |arg, index| c_value(low, arg, proc_type.arg_types[index]) }
+    arguments, room = c_arguments(low, signature, c_values)
+    called = call_or_invoke(low, signature.call_aux, fun_ptr, arguments, true)
+    plain = c_call_result(low, signature, result_type, called, room)
+    plain = proc_from_c(low, result_type, plain) if result_type.is_a?(ProcInstanceType)
+  else
+    narrow = proc_type.arg_types.map { |type| narrow_extension(low.module.target, type) } # proc-narrow-extended
+    plain = call_or_invoke(low, CallAux.new(plain_type, CallConv::Iyi, param_attrs: narrow), fun_ptr, args, true).as(Value)
+  end
   if merge = phi
     plain_value : Value = plain
-    if wants && aggregate
+    if wants && aggregate && signature.nil?
       slot = low.alloca(ret_type, "")
       store_aligned(low, plain, slot)
       plain_value = slot
@@ -435,6 +519,39 @@ pub def codegen_primitive_proc_call(low : Lowerer, node : Call, receiver_type : 
   end
 end
 
+# A proc call whose result is passed indirectly (hosted codegen_call_or_invoke): the callee writes it into a slot of this
+# frame, passed last, and returns void. Each branch (a plain function, a closure) calls with a slot of its own, and the value is
+# the one of the branch taken.
+def codegen_proc_call_indirect_result(low : Lowerer, proc_type : ProcInstanceType, fun_ptr : Value, ctx : Value, args : Array(Value), params : Array(IrType), wants : Bool) : Nil
+  result_type = proc_type.return_type
+  slot_ptr = low.module.types.ptr(0)
+  plain_slot = low.alloca(low.typer.llvm_type(result_type), "")
+  closure_slot = low.alloca(low.typer.llvm_type(result_type), "")
+  plain_args = args.dup
+  plain_args << plain_slot
+  plain_params = params.dup
+  plain_params << slot_ptr
+  null_block = low.new_block("ctx_is_null")
+  context_block = low.new_block("ctx_is_not_null")
+  is_null = low.builder.icmp(IntPredicate::EQ, ctx, low.builder.const_null_pointer)
+  low.builder.cond_br(is_null, null_block, context_block)
+  phi = LowerPhi.new(wants, slot_ptr, result_type)
+  low.builder.position_at_end(null_block)
+  plain_type = low.module.types.func(plain_params, low.module.types.void)
+  call_or_invoke(low, CallAux.new(plain_type, CallConv::Iyi), fun_ptr, plain_args, true)
+  phi.add(low, plain_slot, false)
+  low.builder.position_at_end(context_block)
+  closure_params = [low.module.types.ptr] of IrType
+  plain_params.each { |param| closure_params << param }
+  closure_args = [ctx] of Value
+  args.each { |arg| closure_args << arg }
+  closure_args << closure_slot
+  closure_type = low.module.types.func(closure_params, low.module.types.void)
+  call_or_invoke(low, CallAux.new(closure_type, CallConv::Iyi), fun_ptr, closure_args, true)
+  phi.add(low, closure_slot, true)
+  phi.close(low)
+end
+
 # Hosted primitives.cr 1272-1317: a literal tuple index names a field; a
 # range constructs another tuple from its selected fields.
 pub def lower_tuple_indexer(low : Lowerer, node : Call, target : Def) : Nil
@@ -461,14 +578,6 @@ pub def lower_tuple_indexer(low : Lowerer, node : Call, target : Def) : Nil
     low.last = type_id_value(low, result.as(Type))
     return
   end
-  elements = [] of Type
-  if typ.is_a?(TupleInstanceType)
-    elements = typ.as(TupleInstanceType).tuple_types
-  elsif typ.is_a?(NamedTupleInstanceType)
-    typ.as(NamedTupleInstanceType).entries.each { |entry| elements << entry.type }
-  else
-    raise "BUG: unsupported tuple indexer on #{typ.full_name}"
-  end
   value = nil.as(Value?)
   address_receiver = receiver
   if expanded = low.analysed.expansions[receiver]?
@@ -485,37 +594,42 @@ pub def lower_tuple_indexer(low : Lowerer, node : Call, target : Def) : Nil
   if value.nil?
     wants = low.needs_value
     low.needs_value = true
-    # Hosted codegen_call leaves a passed-by-value result as its spill pointer
-    # (call.cr:707-711). Asking the call not to reload that struct keeps the gep base a pointer.
-    prev_unused = low.receiver_unused
-    if receiver.is_a?(Call)
-      low.receiver_unused = receiver.as(Call).object_id
-    end
-    visit_node(low, receiver)
-    low.receiver_unused = prev_unused
-    if receiver.is_a?(Call) && low.spill_node == receiver.as(Call).object_id
-      if slot = low.spill_slot
-        value = slot
-      end
-    end
-    if value.nil?
-      value = low.last
-    end
+    # Hosted reads the element where the tuple lives: `@pair[1].bump`, `pair[1].x = 1` through a getter and `h.pair[1].bump`
+    # change the element inside the tuple, not one of a loaded copy.
+    visit_node_address(low, receiver)
+    value = low.last
     low.needs_value = wants
   end
   raise "BUG: tuple indexer receiver left no value" if value.nil?
+  range_type : Type? = nil
+  if primitive.tuple_range
+    range_type = low.analysed.type_of?(node)
+    raise "BUG: tuple range has no result type" if range_type.nil?
+  end
+  low.last = tuple_member(low, typ, value.as(Value), primitive, range_type)
+end
+
+# The member of the tuple or named tuple *value* (of type *typ*, its address or itself) the *primitive* names, or the tuple
+# *range_type* of those a range names, written at the index or in a constant.
+def tuple_member(low : Lowerer, typ : Type, value : Value, primitive : Primitive, range_type : Type?) : Value
+  elements = [] of Type
+  if typ.is_a?(TupleInstanceType)
+    elements = typ.as(TupleInstanceType).tuple_types
+  elsif typ.is_a?(NamedTupleInstanceType)
+    typ.as(NamedTupleInstanceType).entries.each { |entry| elements << entry.type }
+  else
+    raise "BUG: unsupported tuple indexer on #{typ.full_name}"
+  end
   tuple_ir = low.typer.llvm_type(typ)
-  tuple_pointer = value.as(Value)
+  tuple_pointer = value
   unless tuple_pointer.type.pointer?
     tuple_pointer = low.alloca(tuple_ir, "")
-    store_aligned(low, value.as(Value), tuple_pointer)
+    store_aligned(low, value, tuple_pointer)
   end
   zero = low.builder.const_int(low.module.types.int32, 0_i64)
   first = primitive.tuple_index
-  if node.args.size == 1 && node.args[0].is_a?(RangeLiteral)
-    result_type = low.analysed.type_of?(node)
-    raise "BUG: tuple range has no result type" if result_type.nil?
-    result_ir = low.typer.llvm_type(result_type.as(Type))
+  if range_type
+    result_ir = low.typer.llvm_type(range_type)
     result = low.alloca(result_ir, "")
     index = first
     while index <= primitive.tuple_last
@@ -523,15 +637,30 @@ pub def lower_tuple_indexer(low : Lowerer, node : Call, target : Def) : Nil
       dst_index = low.builder.const_int(low.module.types.int32, (index - first).to_i64)
       ptr = low.builder.inbounds_gep(tuple_ir, tuple_pointer, [zero, field] of Value)
       destination = low.builder.inbounds_gep(result_ir, result, [zero, dst_index] of Value)
-      store_pointer_value(low, destination, to_lhs(low, ptr, elements[index]), elements[index])
+      # A member passed by value is copied from where it lies; any other is loaded, a String's or a class's pointer too.
+      if passed_by_value?(elements[index])
+        store_pointer_value(low, destination, ptr, elements[index])
+      else
+        store_aligned(low, to_lhs(low, ptr, elements[index]), destination)
+      end
       index = index + 1
     end
-    low.last = result
-    return
+    return result
   end
   field = low.builder.const_int(low.module.types.int32, first.to_i64)
   ptr = low.builder.inbounds_gep(tuple_ir, tuple_pointer, [zero, field] of Value)
-  low.last = to_lhs(low, ptr, elements[first])
+  to_lhs(low, ptr, elements[first])
+end
+
+# `v[0]` where `v` is a tuple in one arm and, say, an array in another: the arm's receiver is at hand (hosted
+# codegen_dispatch re-issues the call on `%self`, and codegen_primitive reads the member there).
+pub def lower_dispatched_tuple_indexer(low : Lowerer, node : Call, target : Def, self_value : Value, typ : Type, arm_type : Type) : Nil
+  if typ.is_a?(MetaclassType)
+    low.last = type_id_value(low, arm_type)
+    return
+  end
+  primitive = target.body.as(Primitive)
+  low.last = tuple_member(low, typ, self_value, primitive, primitive.tuple_range ? arm_type : nil)
 end
 
 # Hosted codegen_primitive_fence (primitives.cr 1516-1530): the ordering and the singlethread flag are literals, the
@@ -570,6 +699,16 @@ pub def lower_atomic_load(low : Lowerer, node : Call) : Nil
   low.last = is_bool ? low.builder.trunc(value, low.module.types.int1) : value
 end
 
+# A value an atomic instruction stores, adds or compares, as wide as the word it works on.
+def atomic_operand(low : Lowerer, node : ASTNode, elem : Type) : Value
+  visit_node(low, node)
+  left = low.last
+  raise "BUG: an atomic operand left no value" if left.nil?
+  type = low.analysed.type_of?(node)
+  raise "BUG: an atomic operand has no analysed type" if type.nil?
+  passed_operand(low, node, left.as(Value), type.as(Type), elem)[0]
+end
+
 # Hosted codegen_primitive_store_atomic: store the word with the given ordering.
 pub def lower_atomic_store(low : Lowerer, node : Call) : Nil
   raise "BUG: store_atomic needs four arguments" unless node.args.size == 4
@@ -584,12 +723,10 @@ pub def lower_atomic_store(low : Lowerer, node : Call) : Nil
   visit_node(low, node.args[0])
   ptr = low.last
   raise "BUG: atomic pointer has no value" if ptr.nil?
-  visit_node(low, node.args[1])
-  raw = low.last
-  raise "BUG: atomic store has no value" if raw.nil?
+  raw = atomic_operand(low, node.args[1], elem)
   low.needs_value = wants
   is_bool = primitive_kind(elem) == "bool"
-  value = is_bool ? low.builder.zext(raw.as(Value), low.module.types.int8) : raw.as(Value)
+  value = is_bool ? low.builder.zext(raw, low.module.types.int8) : raw
   inst = low.builder.atomic_store(value, ptr.as(Value), ordering, flag.as(BoolLiteral).value)
   inst.alignment = is_bool ? 1 : low.typer.align_of(value.type)
   low.last = llvm_nil(low)
@@ -618,15 +755,57 @@ pub def lower_atomic_rmw(low : Lowerer, node : Call) : Nil
   visit_node(low, node.args[1])
   ptr = low.last
   raise "BUG: atomic pointer has no value" if ptr.nil?
-  visit_node(low, node.args[2])
-  raw = low.last
-  raise "BUG: atomicrmw has no value" if raw.nil?
+  raw = atomic_operand(low, node.args[2], elem)
   low.needs_value = wants
+  if primitive_kind(elem) == "float"
+    low.last = lower_atomic_float_rmw(low, op, ptr.as(Value), raw, ordering, flag.as(BoolLiteral).value)
+    return
+  end
   is_bool = primitive_kind(elem) == "bool"
-  value = is_bool ? low.builder.zext(raw.as(Value), low.module.types.int8) : raw.as(Value)
+  value = is_bool ? low.builder.zext(raw, low.module.types.int8) : raw
   inst = low.builder.atomicrmw(op, ptr.as(Value), value, ordering, flag.as(BoolLiteral).value)
   inst.alignment = is_bool ? 1 : low.typer.align_of(value.type)
   low.last = is_bool ? low.builder.trunc(inst, low.module.types.int1) : inst
+end
+
+# A read-modify-write of a float, on the integer of its size, which is all a processor exchanges: a swap is one
+# instruction, and an addition or a subtraction goes round until nothing wrote the word while it was made (LLVM expands
+# `atomicrmw fadd` the same way). The answer is the float the word held.
+def lower_atomic_float_rmw(low : Lowerer, op : String, pointer : Value, operand : Value, ordering : Ordering, single_thread : Bool) : Value
+  b = low.builder
+  word = low.module.types.int(operand.type.bits)
+  if op == "xchg"
+    swapped = b.atomicrmw(op, pointer, b.bit_cast(operand, word), ordering, single_thread)
+    swapped.alignment = low.typer.align_of(word)
+    return b.bit_cast(swapped, operand.type)
+  end
+  subtracts = op == "sub" || op == "fsub"
+  unless subtracts || op == "add" || op == "fadd"
+    pending_visit_node("an atomic #{op} of a float, which has no such operation")
+  end
+  failure = case ordering
+            when Ordering::AcqRel  then Ordering::Acquire
+            when Ordering::Release then Ordering::Monotonic
+            else                        ordering
+            end
+  first = b.atomic_load(word, pointer, Ordering::Monotonic)
+  first.alignment = low.typer.align_of(word)
+  before = b.insert_block.as(Block)
+  again = low.new_block("atomic_float")
+  done = low.new_block("atomic_float_done")
+  b.br(again)
+  b.position_at_end(again)
+  held = b.phi(word)
+  old = b.bit_cast(held, operand.type)
+  made = subtracts ? b.fsub(old, operand) : b.fadd(old, operand)
+  tried = b.cmpxchg(pointer, held, b.bit_cast(made, word), ordering, failure)
+  tried.alignment = low.typer.align_of(word)
+  found = b.extract_value(tried, 0)
+  b.cond_br(b.extract_value(tried, 1), done, again)
+  held.add_incoming(first, before)
+  held.add_incoming(found, again)
+  b.position_at_end(done)
+  b.bit_cast(held, operand.type)
 end
 
 # Hosted codegen_primitive_cmpxchg: spill the old value and success bit to the tuple.
@@ -647,17 +826,18 @@ pub def lower_atomic_cmpxchg(low : Lowerer, node : Call) : Nil
   visit_node(low, node.args[0])
   ptr = low.last
   raise "BUG: cmpxchg pointer has no value" if ptr.nil?
-  visit_node(low, node.args[1])
-  expected = low.last
-  raise "BUG: cmpxchg expected value is missing" if expected.nil?
-  visit_node(low, node.args[2])
-  desired = low.last
-  raise "BUG: cmpxchg desired value is missing" if desired.nil?
+  expected = atomic_operand(low, node.args[1], elem)
+  desired = atomic_operand(low, node.args[2], elem)
   low.needs_value = wants
   is_bool = primitive_kind(elem) == "bool"
-  compare = expected.as(Value)
-  replacement = desired.as(Value)
-  if is_bool
+  compare = expected
+  replacement = desired
+  is_float = primitive_kind(elem) == "float"
+  if is_float
+    # Only an integer is compared and exchanged: two floats are the same when their bits are.
+    compare = low.builder.bit_cast(compare, low.module.types.int(expected.type.bits))
+    replacement = low.builder.bit_cast(replacement, low.module.types.int(expected.type.bits))
+  elsif is_bool
     compare = low.builder.zext(compare, low.module.types.int8)
     replacement = low.builder.zext(replacement, low.module.types.int8)
   end
@@ -668,7 +848,9 @@ pub def lower_atomic_cmpxchg(low : Lowerer, node : Call) : Nil
   zero = low.builder.const_int(low.module.types.int32, 0_i64)
   one = low.builder.const_int(low.module.types.int32, 1_i64)
   first = low.builder.extract_value(result, 0)
-  first_value = is_bool ? low.builder.trunc(first, low.module.types.int1) : first
+  first_value = first
+  first_value = low.builder.trunc(first, low.module.types.int1) if is_bool
+  first_value = low.builder.bit_cast(first, expected.type) if is_float
   first_ptr = low.builder.inbounds_gep(tuple_ir, slot, [zero, zero] of Value)
   store_aligned(low, first_value, first_ptr)
   second = low.builder.extract_value(result, 1)
@@ -696,8 +878,9 @@ end
 # prepare_call_args does. `pointer_new` is a class method: its call's receiver (the metaclass) is not
 # lowered, and its argument is the address. `pointer_malloc` is a class method too: its argument is the count. Ported: `pointer_address` (ptr2int to Int64), `pointer_add` (a
 # gep of the element type, `pointer_new`, `pointer_get`, and `pointer_set`.
-# `pointer_realloc` uses the program's `realloc64` or C `realloc`; `pointer_diff`
-# divides the byte difference by the embedded element size.
+# `pointer_realloc` uses the program's `realloc64` or C `realloc`; `pointer_forget`
+# zeroes one element, or a count of them, when their type holds a pointer;
+# `pointer_diff` divides the byte difference by the embedded element size.
 pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
   wants = low.needs_value
   low.needs_value = true
@@ -729,15 +912,42 @@ pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
       pt = receiver_type(low, obj.as(ASTNode))
     end
   end
+  raise "BUG: the analysed program has no type for a pointer primitive (hosted call.cr: codegen_primitive)" if pt.nil?
+  arg_types = [] of Type
   node.args.each do |arg_node|
+    found = low.analysed.type_of?(arg_node)
+    raise "BUG: a pointer primitive argument has no analysed type" if found.nil?
+    arg_type = found.as(Type)
     visit_node(low, arg_node)
-    value = low.last
-    raise "BUG: a pointer primitive argument left no value (hosted call.cr: prepare_call_args)" if value.nil?
-    values << value.as(Value)
+    left = low.last
+    raise "BUG: a pointer primitive argument left no value (hosted call.cr: prepare_call_args)" if left.nil?
+    value = left.as(Value)
+    passed = {value, arg_type}
+    if param = pointer_primitive_param(low, name, pt.as(Type))
+      passed = passed_operand(low, arg_node, value, arg_type, param)
+    end
+    arg_types << passed[1]
+    values << passed[0]
   end
   low.needs_value = wants
-  raise "BUG: the analysed program has no type for a pointer primitive (hosted call.cr: codegen_primitive)" if pt.nil?
-  ptr_type = pt.as(Type)
+  lower_pointer_primitive_with_values(low, name, pt.as(Type), values, arg_types)
+end
+
+# The type of the one parameter of a pointer primitive on a *ptr_type* (primitives.iyi Pointer); nil for one with none.
+def pointer_primitive_param(low : Lowerer, name : String, ptr_type : Type) : Type?
+  case name
+  when "pointer_set"
+    TypeIndirection.remove_indirection(pointer_element_of(ptr_type))
+  when "pointer_add"
+    low.analysed.program.types["Int64"]
+  when "pointer_new", "pointer_malloc", "pointer_realloc"
+    low.analysed.program.types["UInt64"]
+  end
+end
+
+# Lower a pointer primitive on a *ptr_type* from its evaluated operands, the pointer first unless it is a class method: a
+# written call's, or those of one arm of a dispatch over a union of pointers.
+def lower_pointer_primitive_with_values(low : Lowerer, name : String, ptr_type : Type, values : Array(Value), arg_types : Array(Type)) : Nil
   if name == "pointer_new"
     low.last = low.builder.int_to_ptr(values[0], low.typer.llvm_type(ptr_type))
     return
@@ -762,6 +972,11 @@ pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
     low.last = pointer_realloc_value(low, elem, values[0], values[1])
     return
   end
+  if name == "pointer_forget"
+    pointer_forget_elements(low, elem, values[0], values[1]?)
+    low.last = llvm_nil(low)
+    return
+  end
   if name == "pointer_address"
     low.last = low.builder.ptr_to_int(values[0], low.module.types.int64)
     return
@@ -783,17 +998,8 @@ pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
     return
   end
   if name == "pointer_set"
-    argument_type = low.analysed.type_of?(node.args[0])
-    raise "BUG: pointer assignment argument has no analysed type" if argument_type.nil?
-    actual = argument_type.as(Type)
+    actual = arg_types[0]
     target = TypeIndirection.remove_indirection(elem)
-    # Hosted pointer_set routes pointer-bearing writes through assign, which
-    # brackets them with the concurrent collector's write barrier.
-    if target.full_name != TypeIndirection.remove_indirection(actual).full_name
-      assign(low, values[0], target, actual, values[1])
-      low.last = values[1]
-      return
-    end
     if elem_kind == "int" || elem_kind == "char" || elem_kind == "float"
       store_aligned(low, values[1], values[0])
       low.last = values[1]
@@ -805,12 +1011,8 @@ pub def lower_pointer_primitive(low : Lowerer, node : Call, name : String) : Nil
       low.last = bool_stored
       return
     end
-    if !passed_by_value?(elem)
-      ref_stored = values[1]
-      assign(low, values[0], target, actual, ref_stored)
-      low.last = ref_stored
-      return
-    end
+    # Hosted pointer_set routes pointer-bearing writes through assign, which
+    # brackets them with the concurrent collector's write barrier.
     assign(low, values[0], target, actual, values[1])
     low.last = values[1]
     return
@@ -833,7 +1035,9 @@ pub def store_pointer_value(low : Lowerer, dest : Value, value : Value, type : T
 end
 
 # The element type of a pointer's analysed type (`Pointer(T)` gives `T`).
-pub def pointer_element_of(t : Type) : Type
+pub def pointer_element_of(type : Type) : Type
+  # A lib's `type H = Void*` is the pointer it names (hosted remove_typedef).
+  t = type.remove_typedef
   if t.is_a?(PointerInstanceType)
     return t.as(PointerInstanceType).element_type
   end
@@ -851,14 +1055,7 @@ pub def pointer_malloc_value(low : Lowerer, elem : Type, count : Value) : Value
     pending_visit_node("Pointer#malloc with a count that is not the size type (hosted generic_array_malloc: builder.mul of the size and the count)")
     return low.builder.const_null_pointer
   end
-  elem_ir = low.typer.llvm_embedded_type(elem)
-  bytes = sizeof_expr(low, elem_ir)
-  size = bytes
-  if count.is_a?(Inst) && count.as(Inst).op == Op::ConstInt && count.as(Inst).aux_int == 0_i64
-    size = low.builder.const_int(low.typer.size_t, 0_i64)
-  elsif !(count.is_a?(Inst) && count.as(Inst).op == Op::ConstInt && count.as(Inst).aux_int == 1_i64)
-    size = low.builder.mul(bytes, count)
-  end
+  size = elements_size(low, elem, count)
   suffix = has_inner_pointers?(elem) ? "malloc64" : "malloc_atomic64"
   prog_alloc = program_allocator(low, suffix)
   callee = prog_alloc.nil? ? c_malloc_function(low) : prog_alloc.as(Function)
@@ -867,6 +1064,38 @@ pub def pointer_malloc_value(low : Lowerer, elem : Type, count : Value) : Value
     memset_size(low, ptr, size)
   end
   ptr
+end
+
+# The bytes of *count* elements: hosted's `builder.mul type.size, count`, which LLVM folds for a count of zero or one.
+def elements_size(low : Lowerer, elem : Type, count : Value) : Value
+  bytes = sizeof_expr(low, low.typer.llvm_embedded_type(elem))
+  if count.is_a?(Inst) && count.as(Inst).op == Op::ConstInt
+    return low.builder.const_int(low.typer.size_t, 0_i64) if count.as(Inst).aux_int == 0_i64
+    return bytes if count.as(Inst).aux_int == 1_i64
+  end
+  low.builder.mul(bytes, count)
+end
+
+# The hosted `codegen_primitive_pointer_forget` (primitives.cr): nothing when the element's type holds no pointer; one
+# element a store of its type's zero, which opt/cse.iyi classes as an array's element when it is a pointer, where it takes
+# a memset for a write of anything; a memset of one that travels through memory, or of *count* of them. The count is the
+# Int64 argument, which is as wide as the size type; any other width is refused.
+def pointer_forget_elements(low : Lowerer, elem : Type, ptr : Value, count : Value?) : Nil
+  return unless has_inner_pointers?(elem)
+  elem_ir = low.typer.llvm_embedded_type(elem)
+  if count.nil?
+    if low.typer.passed_indirectly?(elem)
+      memset_size(low, ptr, sizeof_expr(low, elem_ir))
+    else
+      store_aligned(low, elem_ir.pointer? ? low.builder.const_null_pointer : low.builder.const_zero(elem_ir), ptr)
+    end
+    return
+  end
+  if count.type != low.typer.size_t
+    pending_visit_node("Pointer#forget_run with a count that is not the size type (hosted codegen_primitive_pointer_forget: size_t of the product)")
+    return
+  end
+  memset_size(low, ptr, elements_size(low, elem, count))
 end
 
 # The hosted `codegen_primitive_pointer_realloc` (primitives.cr 951-958) and `realloc` (codegen.cr 3352): the count times
@@ -879,7 +1108,8 @@ pub def pointer_realloc_value(low : Lowerer, elem : Type, ptr : Value, count : V
     pending_visit_node("Pointer#realloc with a count that is not the size type (hosted codegen_primitive_pointer_realloc: builder.mul of the count and the size)")
     return ptr
   end
-  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_type(elem)))
+  # The embedded type, as in elements_size: a Pointer(Void) counts bytes.
+  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_embedded_type(elem)))
   prog_alloc = program_allocator(low, "realloc64")
   callee = prog_alloc.nil? ? c_realloc_function(low) : prog_alloc.as(Function)
   low.builder.call(callee.fn_type, callee, [ptr, size] of Value, "")
@@ -901,6 +1131,8 @@ end
 
 # The hosted `codegen_binary_op` overloads for the types ported so far.
 pub def codegen_binary_op(low : Lowerer, op : String, t1 : Type, t2 : Type, p1 : Value, p2 : Value) : Value
+  # A value held as a lib's `type` has the operators of the type it names.
+  return codegen_binary_op(low, op, t1.remove_typedef, t2.remove_typedef, p1, p2) if t1.is_a?(TypeDefType) || t2.is_a?(TypeDefType)
   kind = primitive_kind(t1)
   if kind == "int" && primitive_kind(t2) == "int"
     # Flow typing can describe an integer while the emitted local still carries a
@@ -1406,6 +1638,7 @@ end
 # The hosted `codegen_raise_overflow`: look up the ABI's overflow function in the main module.
 # A def probe has its own module, so declare the program's function there when it exists.
 pub def raise_overflow(low : Lowerer) : Nil
+  set_debug_place(low, low.call_location) # hosted codegen_raise_overflow (primitives.cr:493)
   name = raise_overflow_name(low)
   fn = low.module.get_function?(name)
   if fn.nil?
@@ -1502,19 +1735,18 @@ pub def raise_cast_failed(low : Lowerer, type_id : Value, target : Type, node : 
   end
   from_name = cast_class_name(low, type_id)
   to_name = build_string_constant(low, cast_type_name(target), "str")
+  set_debug_location(low, node) # hosted codegen_raise_cast_failed (codegen.cr:2111)
   location : Value = low.builder.const_null(low.module.types.ptr(0))
   if loc = node.location
-    location = build_string_constant(low, host_location_text(loc.filename, loc.line_number, loc.column_number, windows_host?, loc.pragma_file), "str")
+    # hosted codegen.cr:2115-2118: the expanded location as `file:line:column` (a macro expansion's node is where the
+    # outermost site that wrote it is), and under the iyi ABI the node's own line after it (`file:3:6:3`).
+    place = host_location_text(loc.filename, loc.expanded_line, loc.expanded_column, windows_host?, loc.pragma_file)
+    place = "#{place}:#{loc.line_number}" if name.starts_with?("__iyi_")
+    location = build_string_constant(low, place, "str")
   end
   raise_fn = fn.as(Function)
   call_raise(low, raise_fn, [from_name, to_name, location] of Value)
   low.builder.unreachable
-end
-
-# The hosted raise sites (codegen_raise_overflow, codegen_raise_cast_failed) pass `raises = true`: inside an MSVC
-# handler's body the raise is invoked into its `rescue:` block through an `invoke_out` block; elsewhere it is a call.
-def call_raise(low : Lowerer, raise_fn : Function, args : Array(Value)) : Nil
-  call_or_invoke(low, function_aux(raise_fn), raise_fn, args, true)
 end
 
 # The hosted `codegen_addsub_with_overflow`: a checked `+` or `-` of two integers. Operands
@@ -1673,7 +1905,14 @@ pub def codegen_primitive_convert(low : Lowerer, from : Type, to : Type, value :
     end
     if primitive_bytes(from) > primitive_bytes(to)
       if checked
-        pending_visit_node("checked float narrowing #{from.full_name} to #{to.full_name} (hosted codegen_out_of_range)")
+        # Hosted codegen_out_of_range(FloatType, FloatType) (primitives.cr 478-489): out of the target's range and not
+        # an infinity: `(arg < -MAX || arg > MAX) && arg != 2 * arg`. The only narrowing is Float64 to Float32.
+        maximum = 3.4028234663852886e+38
+        below = low.builder.fcmp(RealPredicate::OLT, value, low.builder.const_float(value.type, -maximum))
+        above = low.builder.fcmp(RealPredicate::OGT, value, low.builder.const_float(value.type, maximum))
+        doubled = low.builder.fmul(low.builder.const_float(value.type, 2.0), value)
+        finite = low.builder.fcmp(RealPredicate::ONE, value, doubled)
+        raise_overflow_cond(low, low.builder.build_and(low.builder.build_or(below, above), finite))
       end
       return low.builder.fp_trunc(value, low.typer.llvm_type(to))
     end
@@ -1815,6 +2054,7 @@ def msvc_fixint_fun(low : Lowerer, from : Type, to : Type) : Function
   implicit_bit = 1_i64 << (bytes == 4 ? 23 : 52)
   saved = low.enter_main
   f = low.begin_main_function(name, types.func([low.typer.llvm_type(from)] of IrType, wide), false)
+  describe_internal_function(low, f, nil)
   f.call_convention = CallConv::C
   f.linkage = Linkage::Internal
   b = low.builder
@@ -2025,14 +2265,13 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
       saved_needs_value = low.needs_value
       saved_last = low.last
       cur = low.current_context
-      meta = if real.is_a?(GenericClassInstanceType)
-               real.as(GenericClassInstanceType).metaclass
-             else
-               real.as(ClassType).metaclass
-             end
-      low.context = LowerContext.new(cur.fun, cur.fun_type, meta, Hash(String, LowerVar).new)
+      # Its self is the class that writes it, as typed: `@n : Int32 = (@@next += 1)` of A counts A's in a B too.
+      # The context of a class method: the class itself, or a generic instance's metaclass, which is passed.
+      owner : Type = type.is_a?(GenericClassInstanceType) ? type.as(GenericClassInstanceType).metaclass : type
+      low.context = LowerContext.new(cur.fun, cur.fun_type, owner, LowerVars.new)
+      low.current_context.definition = cur.definition
       low.current_context.inherit_preempt(cur)
-      preallocate_locals(low, init.value, [] of String)
+      prepare_initializer(low, init.value)
       low.needs_value = true
       low.body_visitor.as(BodyVisit).visit_body(low, init.value)
       value = low.last
@@ -2161,13 +2400,14 @@ end
 # so a virtual type made after the first `new` is the byte the load reads.
 pub def define_headed_bytes(low : Lowerer) : Nil
   return unless iyi_gc_arena?(low)
+  census = headed_types(low.analysed.program, low.type_ids)
   low.type_ids.numbered_types.each do |type|
-    set_headed_initializer(low, type) if headed_candidate?(type)
+    set_headed_initializer(low, type, census) if headed_candidate?(type)
   end
 end
 
-def set_headed_initializer(low : Lowerer, t : Type) : Nil
-  answer = headed?(t, low.analysed.program, low.type_ids)
+def set_headed_initializer(low : Lowerer, t : Type, census : Hash(UInt64, Bool)) : Nil
+  answer = headed_with_census?(t, low.type_ids, census)
   global = headed_global(low, t)
   global.initializer = low.builder.const_int(low.module.types.int8, answer ? 1_i64 : 0_i64)
 end

@@ -3,6 +3,7 @@ module compiler/ir/opt/pipeline
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify_function}
+import compiler/ir/opt/analysis::{KeptTables}
 import compiler/ir/opt/cfg_simplify::{run_cfg_simplify}
 import compiler/ir/opt/mem2reg::{run_mem2reg}
 import compiler/ir/opt/simplify::{run_simplify}
@@ -10,14 +11,21 @@ import compiler/ir/opt/dce::{run_dce}
 import compiler/ir/opt/callgraph::{CallGraph}
 import compiler/ir/opt/inline::{InlineBudget, run_inline, instruction_count}
 import compiler/ir/opt/sroa::{run_sroa}
-import compiler/ir/opt/deadfn::{run_deadfn}
+import compiler/ir/opt/deadfn::{run_deadfn, run_fixed_params}
 import compiler/ir/opt/cse::{run_cse, marking_contained?}
-import compiler/ir/opt/prove::{run_prove}
+import compiler/ir/opt/prove::{run_prove, run_divide}
+import compiler/ir/opt/ifconv::{run_ifconv}
 import compiler/ir/opt/licm::{run_licm}
+import compiler/ir/opt/switch::{run_switch}
+import compiler/ir/opt/idiom::{run_idiom}
+import compiler/ir/opt/entry::{run_entry}
 import compiler/ir/opt/layout::{run_layout}
+import compiler/ir/opt/thread::{run_thread}
+import compiler/ir/opt/stack_share::{run_stack_share}
 import compiler/ir/opt/escape::{run_escape, EscapeInfo, partitioned_heap?}
 import compiler/ir/opt/barrier::{run_barrier, run_stack_barrier, run_barrier_checked, run_stack_barrier_checked}
 import std/time::{Time}
+import compiler/collector_growth::{pace_collector}
 
 pub enum PassId
   CfgSimplify
@@ -29,11 +37,19 @@ pub enum PassId
   DeadFn
   Cse
   Prove
+  IfConv
   Licm
   Layout
   Escape
   Barrier
   BarrierStack
+  Switch
+  StackShare
+  Idiom
+  Entry
+  Thread
+  Divide
+  FixedParams
 end
 
 pub enum OptTier
@@ -65,11 +81,19 @@ pub def pass_name(id : PassId) : String
   when PassId::DeadFn       then "deadfn"
   when PassId::Cse          then "cse"
   when PassId::Prove        then "prove"
+  when PassId::IfConv       then "ifconv"
   when PassId::Licm         then "licm"
   when PassId::Layout       then "layout"
   when PassId::Escape       then "escape"
   when PassId::Barrier      then "barrier"
   when PassId::BarrierStack then "barrier-stack"
+  when PassId::Switch       then "switch"
+  when PassId::StackShare   then "stack-share"
+  when PassId::Idiom        then "idiom"
+  when PassId::Entry        then "entry"
+  when PassId::Thread       then "thread"
+  when PassId::Divide       then "divide"
+  when PassId::FixedParams  then "fixed-params"
   else
     raise "BUG: unknown IR pass"
   end
@@ -86,11 +110,19 @@ pub def pass_named(name : String) : PassId?
   when "deadfn"        then PassId::DeadFn
   when "cse"           then PassId::Cse
   when "prove"         then PassId::Prove
+  when "ifconv"        then PassId::IfConv
   when "licm"          then PassId::Licm
   when "layout"        then PassId::Layout
   when "escape"        then PassId::Escape
   when "barrier"       then PassId::Barrier
   when "barrier-stack" then PassId::BarrierStack
+  when "switch"        then PassId::Switch
+  when "stack-share"   then PassId::StackShare
+  when "idiom"         then PassId::Idiom
+  when "entry"         then PassId::Entry
+  when "thread"        then PassId::Thread
+  when "divide"        then PassId::Divide
+  when "fixed-params"  then PassId::FixedParams
   else
     nil
   end
@@ -99,13 +131,15 @@ end
 pub def tier_passes(tier : OptTier) : Array(PassId)
   return [] of PassId if tier == OptTier::None
   if tier == OptTier::Release
-    return [PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
+    return [PassId::FixedParams, PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
             PassId::Inline,
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
+            PassId::DeadFn, # over half of the functions were taken in where they were called: nothing behind this need look at them
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
-            PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
-            PassId::Licm, PassId::Cse, PassId::Barrier, PassId::Layout, PassId::DeadFn]
+            PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom,
+            PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify,
+            PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Layout, PassId::StackShare, PassId::DeadFn]
   end
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
 end
@@ -123,13 +157,21 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
     changed
   when PassId::Inline       then run_inline(mod, fn, CallGraph.new(mod), InlineBudget.new(mod))
   when PassId::DeadFn       then run_deadfn(mod)
+  when PassId::FixedParams  then run_fixed_params(mod)
   when PassId::Cse          then run_cse(mod, fn, marking_contained?(mod))
   when PassId::Prove        then run_prove(mod, fn)
+  when PassId::IfConv       then run_ifconv(mod, fn)
   when PassId::Licm         then run_licm(mod, fn)
   when PassId::Layout       then run_layout(mod, fn)
   when PassId::Escape       then run_escape(mod, fn)
   when PassId::Barrier      then run_barrier(mod, fn)
   when PassId::BarrierStack then run_stack_barrier(mod, fn)
+  when PassId::Switch       then run_switch(mod, fn)
+  when PassId::StackShare   then run_stack_share(mod, fn)
+  when PassId::Idiom        then run_idiom(mod, fn)
+  when PassId::Entry        then run_entry(mod, fn)
+  when PassId::Thread       then run_thread(mod, fn)
+  when PassId::Divide       then run_divide(mod, fn)
   else
     raise "BUG: unknown IR pass"
   end
@@ -152,6 +194,65 @@ def run_scheduled_pass(mod : Module, fn : Function, id : PassId, graph : CallGra
   else
     run_function_pass(mod, fn, id)
   end
+end
+
+# A pass over the whole module at once, not a function at a time.
+def module_pass?(id : PassId) : Bool
+  id == PassId::DeadFn || id == PassId::FixedParams
+end
+
+def run_module_pass(mod : Module, id : PassId) : Bool
+  KeptTables.forget
+  id == PassId::DeadFn ? run_deadfn(mod) : run_fixed_params(mod)
+end
+
+# Whether a pass reads nothing but the function it is given (and the module's globals, which no pass changes), so that it
+# does again to an unchanged function what it did before. CSE also reads whether the marking flag's address is contained.
+def local_pass?(id : PassId, contained : Bool) : Bool
+  case id
+  when PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::Sroa, PassId::Switch, PassId::IfConv,
+       PassId::Prove, PassId::Thread, PassId::Licm, PassId::Divide
+    true
+  when PassId::Cse
+    contained
+  else
+    false
+  end
+end
+
+# Whether a pass leaves nothing for itself to do: cfg-simplify runs until a round changes nothing, what dce keeps is live,
+# and what a proof settled brings no other.
+def finishes?(id : PassId) : Bool
+  id == PassId::CfgSimplify || id == PassId::Dce || id == PassId::Prove
+end
+
+# The passes a change by this one gives nothing new to do, a bit each. What dce takes out nothing read, what the barrier pass takes
+# out is a call and its test, and the control flow's own cleanup brings neither pass a value or a fact it had not. A pass left out
+# here costs a chance, never the program: none has to run.
+def undisturbed(id : PassId) : UInt64
+  values = (1_u64 << PassId::Cse.value) | (1_u64 << PassId::Prove.value) | (1_u64 << PassId::Divide.value)
+  case id
+  when PassId::Dce, PassId::Barrier, PassId::CfgSimplify
+    values
+  when PassId::Simplify, PassId::IfConv, PassId::Prove
+    1_u64 << PassId::Prove.value
+  else
+    0_u64
+  end
+end
+
+# Runs one pass unless it is known to change nothing: it changed nothing the last time, or left nothing for itself, and no
+# pass that brings it work has changed the function since. The tiers name the cleanup passes several times, and most
+# functions are done after the first.
+def run_unsettled_pass(mod : Module, fn : Function, id : PassId, graph : CallGraph?, budget : InlineBudget?, escape : EscapeInfo?, partitioned : Bool, contained : Bool) : Bool
+  own = 1_u64 << id.value
+  local = local_pass?(id, contained)
+  return false if local && fn.settled & own != 0_u64
+  changed = run_scheduled_pass(mod, fn, id, graph, budget, escape, partitioned, contained)
+  KeptTables.forget if changed                         # kept-until-changed
+  fn.settled = fn.settled & undisturbed(id) if changed # mutation SP1: a change unsettles the passes it brings work
+  fn.settled = fn.settled | own if local && (!changed || finishes?(id))
+  changed
 end
 
 # Positions, rather than pass names, distinguish repeated passes in one pipeline.
@@ -189,15 +290,16 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
   passes.each { |id| uses_s9 = true if id == PassId::Escape || id == PassId::Barrier || id == PassId::BarrierStack }
   release = uses_s9 && passes == tier_passes(OptTier::Release)
   partitioned = uses_s9 ? partitioned_heap?(mod) : false
+  KeptTables.start(options.verify_each)
   begin_at = 0
   while begin_at < passes.size
-    if passes[begin_at] == PassId::DeadFn
+    if module_pass?(passes[begin_at])
       if clock = timings
         started = Time.monotonic
-        changed = run_deadfn(mod)
+        changed = run_module_pass(mod, passes[begin_at])
         clock.add(begin_at, (Time.monotonic - started).total_nanoseconds.to_i64, changed)
       else
-        changed = run_deadfn(mod)
+        changed = run_module_pass(mod, passes[begin_at])
       end
       if changed && options.verify_each
         mod.functions.each do |fn|
@@ -207,7 +309,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
             if clock = timings
               clock.report(passes)
             end
-            return "deadfn: @#{fn.name}: #{errors[0]}"
+            return "#{pass_name(passes[begin_at])}: @#{fn.name}: #{errors[0]}"
           end
         end
       end
@@ -217,10 +319,10 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
     end_at = begin_at
     has_inline = false
     has_cse = false
-    while end_at < passes.size && passes[end_at] != PassId::DeadFn
+    while end_at < passes.size && !module_pass?(passes[end_at])
       if end_at > begin_at
         id = passes[end_at]
-        break if id == PassId::Prove || id == PassId::Licm || id == PassId::Layout || id == PassId::Escape
+        break if id == PassId::Prove || id == PassId::Licm || id == PassId::Entry || id == PassId::Layout || id == PassId::Escape
         break if id == PassId::Barrier || (id == PassId::BarrierStack && (!release || passes[begin_at] != PassId::Escape))
         break if id == PassId::Inline && passes[begin_at] == PassId::Escape
       end
@@ -237,9 +339,11 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
     f = 0
     while f < functions.size
       fn = functions[f]
+      pace_collector
       unless fn.declaration?
         k = begin_at
         gate_changed = false
+        barrier_changed = false
         group_changed = false
         start_used = 0
         start_size = 0
@@ -248,16 +352,18 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
           start_size = instruction_count(fn)
         end
         while k < end_at
-          break if k > begin_at && selective_escape && !gate_changed
+          # The barrier pass runs after every escape pass; the cleanup after it runs when either rewrote the function.
+          break if k > begin_at + 1 && selective_escape && !gate_changed && !barrier_changed # barrier-gate
           if clock = timings
             started = Time.monotonic
-            changed = run_scheduled_pass(mod, fn, passes[k], graph, budget, escape, partitioned, contained)
+            changed = run_unsettled_pass(mod, fn, passes[k], graph, budget, escape, partitioned, contained)
             clock.add(k, (Time.monotonic - started).total_nanoseconds.to_i64, changed)
           else
-            changed = run_scheduled_pass(mod, fn, passes[k], graph, budget, escape, partitioned, contained)
+            changed = run_unsettled_pass(mod, fn, passes[k], graph, budget, escape, partitioned, contained)
           end
           group_changed = true if changed
           gate_changed = changed if k == begin_at && selective_escape
+          barrier_changed = changed if k == begin_at + 1 && selective_escape
           if changed && options.verify_each
             errors = verify_function(mod, fn)
             unless errors.empty?
@@ -287,6 +393,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
     end
     begin_at = end_at
   end
+  KeptTables.finish
   if clock = timings
     clock.report(passes)
   end

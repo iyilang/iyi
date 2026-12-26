@@ -1,0 +1,56 @@
+# The parameter of a block or a proc, assigned a value of another type by a proc inside: the variable holds the parameter's
+# type and the assigned one's, and every read of it is of both.
+def give(x, &)
+  yield x
+end
+
+def keep(x : T, &work : T -> _) : Nil forall T
+  work.call(x)
+  nil
+end
+
+def pairs(&)
+  yield({1, "one"}, 2)
+  yield({3, "three"}, 4)
+end
+
+def run
+  give(["s"]) do |a|
+    change = -> { a = [1]; a }
+    puts change.call, typeof(a)
+  end
+  give(1) do |a|
+    change = -> { a = "text"; a }
+    puts a, change.call, a
+  end
+  keep(["s"]) do |a|
+    change = -> { a = [1.5]; a }
+    puts change.call
+  end
+  back = ->(a : Array(Int32) | Array(String)) { change = -> { a = [1]; a }; change.call }
+  puts back.call(["s"])
+
+  # The names a parameter takes a tuple apart into, beside a variable of the block around it that is read before.
+  words = [["p", "qq"], ["r"]].map do |x|
+    text = x.size > 1 ? "#{x[1]}" : x[0]
+    pairs { |(x, name), n| text += "#{x + n}#{name}" }
+    -> { "#{text}#{x.size}" }
+  end
+  puts words.map { |word| word.call }
+end
+
+run
+
+# A captured block's parameter that a block in it gives another type, inside a block whose writer has a variable of its name.
+def widened
+  b = [1]
+  give(7) do |x|
+    keep(3) do |b|
+      give("s") { |z| b = z }
+      puts b, typeof(b)
+    end
+  end
+  puts b, typeof(b)
+end
+
+widened

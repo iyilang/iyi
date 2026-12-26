@@ -21,7 +21,8 @@
 #      from 1 to 100000 is refused by name with nothing written
 #   3. stage one builds the same fixtures: no flag and -O 0 are one executable, --release and -O 3 are one
 #      executable and a different one, and each exits as the fixture computes. With IYI_GC_GROWTH set stage one
-#      builds the same executable, and it refuses the value the tool refuses
+#      builds the same executable, and it refuses the value the tool refuses. On 1 and on 8 threads
+#      (IYI_COMPILER_THREADS) it builds the same executables too
 #   4. every samples/iyi/*.iyi program: stage one builds it plain and at --release, the release build verifying the
 #      IR after every pass (IYI_VERIFY_PASSES=1). The two builds refuse with the same first diagnostic, or both build
 #      and the two executables give the same exit status, stdout and stderr. Which samples build is the samples
@@ -64,14 +65,14 @@ STAGE1="$WORK/bin/iyi"
 FIX="$REPO/bench/fixtures/native_opt_pipeline"
 COMPILER_SRC="$REPO/src/compiler/compiler.iyi"
 TOOL_SRC="$REPO/src/compiler/tools/compile_native.iyi"
-EXECUTE_SRC="$REPO/src/compiler/command/execute.iyi"
+EXECUTE_SRC="$REPO/src/compiler/command/analysis.iyi"
 GROWTH_SRC="$REPO/src/compiler/collector_growth.iyi"
 GROWTH_RULE="it is the collector's growth while the compiler runs, a whole percentage from 1 to 100000 (200 when unset)"
 PLAIN_PHASES='parse declarations bodies lower verify'
 RELEASE_PHASES='parse declarations bodies lower verify opt'
 export IYI_PATH="$REPO/src"
 export IYI_CACHE_DIR="$WORK/cache"
-unset IYI_OPTS IYI_NATIVE_REGALLOC IYI_VERIFY_PASSES IYI_TIME_PASSES IYI_GC_GROWTH
+unset IYI_OPTS IYI_NATIVE_REGALLOC IYI_VERIFY_PASSES IYI_TIME_PASSES IYI_GC_GROWTH IYI_COMPILER_THREADS
 mkdir -p "$WORK/bin" "$WORK/ir" "$WORK/mutant" "$WORK/runs" "$WORK/samples/plain" "$WORK/samples/release" "$WORK/growth/exe"
 
 failures=0
@@ -316,6 +317,29 @@ else
   [ "$failures" -ne "$growth_before" ] ||
     echo '  IYI_GC_GROWTH: unset and empty leave 200, a whole percentage from 1 to 100000 is set, 7 other values are refused'
 fi
+# Without the variable the growth follows the live set (CollectorGrowth.growth_for): 800 for a small one, 200 for a larger,
+# and from a live set of 1 GiB on, or in a compile whose heap came to 1.5 GiB, what a ceiling of 4 GiB leaves it, never under
+# 50. A lowered program under 1.5 GiB that is optimized is collected after 1.3 times what the last collection kept, and 96 MiB at the least
+# (CollectorGrowth.paced_for).
+cat >"$WORK/growth/ceiling.iyi" <<'IYI'
+import compiler/collector_growth::{CollectorGrowth}
+
+[1_u64, 33554431_u64, 33554432_u64, 1073741824_u64, 1610612736_u64, 2147483648_u64, 17179869184_u64].each do |live|
+  puts "#{live} #{CollectorGrowth.growth_for(live, false)} #{CollectorGrowth.growth_for(live, true)}"
+end
+[0_u64, 67108864_u64, 77433400_u64, 629145600_u64].each do |live|
+  puts "#{live} #{CollectorGrowth.paced_for(live)}"
+end
+IYI
+if ! "$IYI" build -o "$WORK/growth/ceiling" "$WORK/growth/ceiling.iyi" >"$WORK/growth/ceiling.build.log" 2>&1; then
+  cat "$WORK/growth/ceiling.build.log"
+  fail 'the hosted compiler did not build the program that reads the growth and the pace'
+else
+  printed="$("$WORK/growth/ceiling" 2>&1 | tr '\n' ' ')"
+  expected='1 800 800 33554431 800 800 33554432 200 200 1073741824 100 100 1610612736 55 55 2147483648 50 50 17179869184 50 50 0 100663296 67108864 100663296 77433400 100663420 629145600 817889280 '
+  [ "$printed" = "$expected" ] || fail "the growth and the pace by live set read '$printed'; expected '$expected'"
+  [ "$printed" != "$expected" ] || echo '  the collector growth: 800 under 32 MiB, 200 above, 100 to 50 from 1 GiB on or in a compile of 1.5 GiB; the pace: 1.3 times the live set, 96 MiB at the least'
+fi
 rm -f "$WORK/growth/tier.ir"
 if ! IYI_GC_GROWTH=800 "$TOOL" "$FIX/tier.iyi" -o "$WORK/growth/tier.ir" --pipeline typed --probe-phase --emit ir >"$WORK/growth/tier.trace" 2>&1; then
   cat "$WORK/growth/tier.trace"
@@ -388,6 +412,19 @@ if [ "$rc" -ne 1 ] || [ -e "$WORK/growth/exe/probe" ] || [ -s "$WORK/growth/exe/
 else
   echo '  stage one with IYI_GC_GROWTH=0: refused by name, nothing written'
 fi
+# The compile's own threads (IYI_COMPILER_THREADS, compiler/foundation/parallel) are not in what it writes.
+threads_failures="$failures"
+for spec in 1:plain: 8:plain: 1:release:--release 8:release:--release; do
+  IFS=: read -r threads tier flag <<<"$spec"
+  rm -f "$WORK/growth/exe/probe"
+  if ! IYI_COMPILER_THREADS="$threads" "$STAGE1" build --prelude empty $flag -o "$WORK/growth/exe/probe" "$FIX/tier.iyi" >"$WORK/growth/exe/build.log" 2>&1; then
+    cat "$WORK/growth/exe/build.log"
+    fail "stage one did not make the $tier build on $threads threads"
+  elif ! cmp -s "$WORK/growth/exe/probe" "$WORK/exe/tier/$tier/probe"; then
+    fail "stage one made another $tier executable on $threads threads"
+  fi
+done
+[ "$failures" -ne "$threads_failures" ] || echo '  stage one on 1 and on 8 threads: the plain and the release executable it builds with IYI_COMPILER_THREADS unset'
 
 echo '== 4. every sample: the plain and the release build agree'
 # The comparison is shown to tell two runs apart by each thing it reads, on shell scripts run as a sample is.
@@ -520,10 +557,10 @@ prove_mutation 'the tool runs the release tier with no flag' "$TOOL_SRC" \
   $'    opt_tier = OptTier::None\n    i = 3' \
   $'    opt_tier = OptTier::Release\n    i = 3' -- check_plain_ir_optimized || fail 'mutation: the tool runs the release tier with no flag'
 prove_mutation 'the command gives --release no tier' "$EXECUTE_SRC" \
-  '    config.opt_tier = OptTier::Release if opts.optimization_mode == "3"' \
-  '    config.opt_tier = OptTier::None if opts.optimization_mode == "3"' -- check_release_exe_plain || fail 'mutation: the command gives --release no tier'
+  '    config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"' \
+  '    config.opt_tier = OptTier::None unless opts.optimization_mode == "0"' -- check_release_exe_plain || fail 'mutation: the command gives --release no tier'
 prove_mutation 'the command runs the release tier with no flag' "$EXECUTE_SRC" \
-  '    config.opt_tier = OptTier::Release if opts.optimization_mode == "3"' \
+  '    config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"' \
   '    config.opt_tier = OptTier::Release' -- check_plain_exe_optimized || fail 'mutation: the command runs the release tier with no flag'
 prove_mutation 'a configuration that names no tier gets the release tier' "$COMPILER_SRC" \
   '    @opt_tier : OptTier = OptTier::None,' \

@@ -352,6 +352,19 @@ wide_check() {
   return $status
 }
 
+# A layout is kept once every struct in the type has its body, and not before. The program is built from the sources as
+# they stand, so a mutation of them is in it; the driver is not asked.
+late_body_check() {
+  ./bin/iyi run "$(native_path "$REPO/bench/fixtures/ir/layout/late_body.iyi")" >"$WORK/late_body.out" 2>&1
+  diff - "$WORK/late_body.out" <<'LATE_BODY'
+before: size 1, align 1, field 1 at 1, 1 leaves
+two before: 2, 2 leaves
+after: size 24, align 8, field 1 at 8, 3 leaves
+again: size 24, align 8, field 1 at 8, 3 leaves
+two after: 48, 6 leaves
+LATE_BODY
+}
+
 # Every valid fixture must round-trip. Non-zero when any does not.
 roundtrip_check() {
   local bin="$1" f out
@@ -796,6 +809,13 @@ else
   fi
 fi
 
+echo "== 7b2. a struct asked about before its field's body is laid out again after"
+if late_body_check; then
+  echo "late bodies ok"
+else
+  fail "a struct laid out before a field had its body kept that layout"
+fi
+
 # ---- 7c. predicate names against LLVM's reading -------------------------------------------------
 # The round trip cannot see a swap made in both the parser and the printer, since the text then reads and writes back
 # as before. So the names the port's own enum gives each predicate are compared with the names LLVM reads from the same
@@ -819,9 +839,19 @@ fi
 echo "== 8. mutations are each caught"
 prove_mutation "layout: offset_of drops its alignment rounding" \
   src/compiler/ir/layout.iyi \
-  'off = ((off + a - 1) // a) * a' \
-  'off = off + 0' \
+  '        off = align_up(off, a.to_i64)' \
+  '        off = off + 0' \
   struct_check
+prove_mutation "layout: a struct with a field that has no body yet keeps its size" \
+  src/compiler/ir/layout.iyi \
+  '    @structs[t.object_id] = made if whole?(t) # layout-whole' \
+  '    @structs[t.object_id] = made # layout-whole' \
+  late_body_check
+prove_mutation "layout: the leaves of a type with a field that has no body yet are kept" \
+  src/compiler/native/lower.iyi \
+  '  layout.leaves[t.object_id] = TypeLeaves.new(t, acc) if layout.whole?(t)' \
+  '  layout.leaves[t.object_id] = TypeLeaves.new(t, acc)' \
+  late_body_check
 prove_mutation "layout: an integer wider than 64 bits is 8-byte aligned, not 16" \
   src/compiler/ir/layout.iyi \
   $'    return 8 if bits <= 64\n    16' \
@@ -912,6 +942,29 @@ prove_mutation "verifier: an unreachable block is dominated by nothing, so a phi
   '    return true unless reachable?(b)' \
   '    return false unless reachable?(b)' \
   unreachable_check
+# A function of 25,000 blocks, and one of a block of 120,000 instructions: an instruction's place in either is told.
+check_large_functions() {
+  "$PY" - "$(native_path "$WORK/large.ir")" <<'PY' || return 1
+import sys
+
+out = ["; iyi-ir 1", 'module "large"', 'target triple = "x86_64-unknown-linux-gnu"',
+       'target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"',
+       "define i32 @blocks(i32 %x) {", "entry:", "  %v0 = add i32 %x, 1", "  br label %b1"]
+for k in range(1, 25000):
+    out += [f"b{k}:", f"  %v{k} = add i32 %v{k - 1}, 1", f"  br label %b{k + 1}"]
+out += ["b25000:", "  ret i32 %v0", "}", "define i32 @long(i32 %x) {", "entry:", "  %v0 = add i32 %x, 1"]
+out += [f"  %v{k} = add i32 %v{k - 1}, 1" for k in range(1, 120000)]
+out += ["  br label %next", "next:", "  ret i32 %v119999", "}"]
+open(sys.argv[1], "w", newline="\n").write("\n".join(out) + "\n")
+PY
+  "$1" verify "$(native_path "$WORK/large.ir")"
+}
+
+prove_mutation "verifier: an instruction's place is told in thousands, so a function of many blocks or a long one is refused" \
+  src/compiler/ir/verifier.iyi \
+  '    (block.to_i64 << 32) + at.to_i64 # verify-place' \
+  '    (block.to_i64 << 32) + (at % 100000).to_i64 # verify-place' \
+  check_large_functions
 prove_mutation "verifier: a phi incoming is not checked against the dominance of its value" \
   src/compiler/ir/verifier.iyi \
   '      if db != source && !dom.dominates?(db, source)' \
@@ -940,7 +993,7 @@ prove_mutation "verifier: a use of a void instruction's result is accepted" \
 prove_mutation "inst: an instruction with no targets hands out one list that every such instruction shares" \
   src/compiler/ir/inst.iyi \
   $'  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    blocks = [] of Block\n    @targets = blocks\n    blocks\n  end' \
-  $'  @@no_targets = [] of Block\n\n  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    @@no_targets\n  end' \
+  $'  @[ThreadLocal]\n  @@no_targets = [] of Block\n\n  def targets : Array(Block)\n    if blocks = @targets\n      return blocks\n    end\n    @@no_targets\n  end' \
   builder_check
 prove_mutation "inst: an operand list made on first use is not kept, so a phi's incoming values are lost" \
   src/compiler/ir/inst.iyi \

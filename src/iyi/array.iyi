@@ -81,6 +81,7 @@ class Array(T)
   # :nodoc:
   @[Unsafe(call: "every element below the new size is written before it is read, and the size is within the capacity")]
   def unsafe_set_size(size : Int32) : Nil
+    (@buffer + size).forget(@size - size) if size < @size
     @size = size
   end
 
@@ -140,7 +141,7 @@ class Array(T)
   end
 
   def []?(index : Int32) : T?
-    return @buffer.array_at(index) if index.to_i64.unsafe_to_u64 < @size.to_i64.unsafe_to_u64
+    return @buffer.array_at(index).as(T?) if index.to_i64.unsafe_to_u64 < @size.to_i64.unsafe_to_u64
     at = index < 0 ? @size &+ index : index
     return nil if at < 0 || at >= @size
     @buffer.array_at(at)
@@ -233,10 +234,8 @@ class Array(T)
   end
 
   # Here rather than on `Enumerable`: the trait is iyi's, written in
-  # `src/std`, and every one of its methods that returns a sequence
-  # returns one of these. So an `Array` is what a sample ends up holding, and
-  # `join` is what it ends up calling.
-  # With nothing between: `["a", "b"].join` is `"ab"`.
+  # `src/std`, and its sequence methods return an `Array`. With nothing
+  # between: `["a", "b"].join` is `"ab"`.
   def join : String
     join("")
   end
@@ -348,9 +347,10 @@ class Array(T)
     best_key = yield best
     index = 1
     while index < @size
-      key = yield @buffer.array_at(index)
+      value = @buffer.array_at(index)
+      key = yield value
       if best_key < key || (key.is_a?(Float) && key != key && best_key == best_key)
-        best = @buffer.array_at(index)
+        best = value
         best_key = key
       end
       index = index + 1
@@ -364,9 +364,10 @@ class Array(T)
     best_key = yield best
     index = 1
     while index < @size
-      key = yield @buffer.array_at(index)
+      value = @buffer.array_at(index)
+      key = yield value
       if key < best_key || (key.is_a?(Float) && best_key != best_key && key == key)
-        best = @buffer.array_at(index)
+        best = value
         best_key = key
       end
       index = index + 1
@@ -378,7 +379,9 @@ class Array(T)
   def pop : T
     raise "pop of an empty array" if empty?
     @size = @size - 1
-    @buffer.array_at(@size)
+    value = @buffer.array_at(@size)
+    @buffer.array_forget(@size)
+    value
   end
 
   # The last element or nil, the stack's twin of `shift?`: `while item =
@@ -387,16 +390,15 @@ class Array(T)
     empty? ? nil : pop
   end
 
-  # Removes and returns the first element. The buffer steps past it rather
-  # than the rest moving down: moving them made draining a queue quadratic,
-  # and `while item = queue.shift?` - how the prelude says a queue is
-  # drained - took 1.6 s over 100,000 items. The slot stepped past is still
-  # the buffer's chunk, which the collector keeps by the pointer into it,
-  # and the next growth copies only what is left.
+  # Removes and returns the first element. The buffer steps past it, so a
+  # queue drained with `shift?` is linear (moving the rest down took 1.6 s
+  # over 100,000 items). The slot is still in the chunk the collector keeps,
+  # so it is let go of as `pop`'s is, and the next growth copies what is left.
   def shift : T
     raise "shift of an empty array" if empty?
 
     value = @buffer.array_at(0)
+    @buffer.array_forget(0)
     @buffer = @buffer + 1
     @size = @size - 1
     @capacity = @capacity - 1
@@ -410,19 +412,26 @@ class Array(T)
   end
 
   # Sorts this array, and `sorted` is the one that leaves it alone.
-  #
   # Spelled out for the library beside this one (SPEC.md III.1.7a): its pair
   # is `sort!` and `sort`, so a plain `sort` that mutated here would be one
-  # call with two meanings under `--crystal`, and no error.
-  #
-  # A merge sort, stable, over runs of SORT_RUN that an insertion sort puts
-  # in order first. It was an insertion sort alone, written for the samples'
-  # five elements, and a program that sorted three million integers did not
-  # finish in fifteen minutes; this sorts them in under a second. Equal
-  # elements keep their order, as they did.
+  # call with two meanings under `--crystal`, and no error. A stable merge
+  # sort over runs of SORT_RUN, equal elements keep their order, and a NaN
+  # sorts after every number. A block that changes the array is stopped: the
+  # slot of an element taken out holds none.
+  def sort_in_place(& : T, T -> Int32) : self
+    size, buffer = @size, @buffer
+    merge_sort do |a, b|
+      order = yield a, b
+      raise "the block of a sort changed the array it sorts" if @size != size || @buffer.address != buffer.address
+      order
+    end
+  end
+
   SORT_RUN = 16
 
-  def sort_in_place(& : T, T -> Int32) : self
+  # :nodoc:
+  @[Unsafe(call: "the block does not change this array's size or its buffer")]
+  def merge_sort(& : T, T -> Int32) : self
     return self if @size < 2
     start = 0
     while start < @size
@@ -479,16 +488,16 @@ class Array(T)
   # `yield`, not captured: a captured block is kept to call later, and `!` in
   # it was refused as "maybe by a task" although the sort runs it here.
   def sorted(& : T, T -> Int32) : Array(T)
-    dup.sort_in_place { |a, b| yield a, b }
+    dup.merge_sort { |a, b| yield a, b }
   end
 
-  # Sorted on a key each element answers, ascending by `<`: the same pair
-  # as above, one name longer. Each element's key is computed once, and the
-  # pairs of key and element are what the merge sort orders.
+  # Sorted on a key each element answers, ascending, a NaN key last: the
+  # same pair as above, one name longer. Each element's key is computed once,
+  # and the pairs of key and element are what the merge sort orders.
   def sort_in_place_by(& : T -> U) : self forall U
     keyed = Array(Tuple(U, T)).new(@size)
     each { |value| keyed << {(yield value), value} }
-    keyed.sort_in_place { |a, b| b[0] < a[0] ? 1 : 0 }
+    keyed.merge_sort { |a, b| compare(a[0], b[0]) }
     index = 0
     while index < @size
       @buffer.array_put(index, keyed[index][1])
@@ -519,14 +528,7 @@ class Array(T)
   # question, so it never panics.
   def first(n : Int32) : Array(T)
     raise "negative count: #{n}" if n < 0
-    count = n < @size ? n : @size
-    result = Array(T).new(count)
-    index = 0
-    while index < count
-      result << @buffer.array_at(index)
-      index = index + 1
-    end
-    result
+    copy_span(0, n < @size ? n : @size)
   end
 
   # The last `n`, in their order, or all of them when there are fewer.
@@ -595,7 +597,7 @@ class Array(T)
         kept = kept + 1
       end
     end
-    @size = kept
+    unsafe_set_size(kept) if kept < @size
     found
   end
 
@@ -737,11 +739,7 @@ class Array(T)
   # *other* is refused at its first missing index, as the other library does.
   def zip(other : Array(U)) : Array(Tuple(T, U)) forall U
     result = Array(Tuple(T, U)).new(@size)
-    index = 0
-    while index < @size
-      result << {@buffer.array_at(index), other[index]}
-      index = index + 1
-    end
+    zip(other) { |mine, its| result << {mine, its} }
     result
   end
 
@@ -762,15 +760,24 @@ class Array(T)
     accumulator
   end
 
-  # The pair for elements that already compare, by `<`. SPEC.md III.1.7a
+  # The pair for elements that already compare, by `<`: SPEC.md III.1.7a
   # pairs `sort_in_place` with `sorted` and the hint for `sort!` names both,
-  # but only `sorted` had this form: "expected to be invoked with a block".
+  # but only `sorted` had this form. A NaN sorts after every number.
   def sort_in_place : self
-    sort_in_place { |a, b| b < a ? 1 : 0 }
+    sort_in_place { |a, b| compare(a, b) }
   end
 
   def sorted : Array(T)
-    sorted { |a, b| b < a ? 1 : 0 }
+    dup.merge_sort { |a, b| compare(a, b) }
+  end
+
+  # `<` orders two values, with NaN after every number and equal to NaN.
+  private def compare(a, b) : Int32
+    a_nan = a.is_a?(Float) && a != a
+    b_nan = b.is_a?(Float) && b != b
+    return 1 if a_nan && !b_nan
+    return -1 if b_nan && !a_nan
+    a_nan ? 0 : (b < a ? 1 : 0)
   end
 
   # `[1, 2, 3]`, the way it is written: an array printed is its elements
@@ -785,9 +792,7 @@ class Array(T)
   end
 
   def dup : Array(T)
-    copy = Array(T).new(@size)
-    copy.append(@buffer, @size)
-    copy
+    copy_span(0, @size)
   end
 
   def ==(other : Array(T)) : Bool
@@ -889,7 +894,7 @@ class Array(T)
       @buffer.array_put(index + at, yield at)
       at = at + 1
     end
-    @size = final
+    unsafe_set_size(final)
   end
 
   # An array spliced into itself is read from a copy: the move that makes
@@ -903,6 +908,8 @@ class Array(T)
   # is dropped in front, as `shift` steps past one element, so nothing is
   # moved.
   private def keep_span(start : Int32, count : Int32) : Array(T)
+    unsafe_set_size(start + count)
+    @buffer.forget(start)
     @buffer = @buffer + start
     @capacity = @capacity - start
     @size = count
@@ -952,5 +959,14 @@ struct Pointer(T)
 
   def array_put(offset : Int32, value : T) : T
     (self + offset.to_i64).array_slot = value
+  end
+
+  # *count* elements taken out, a million a run as `copy_from` copies.
+  def forget(count : Int32) : Nil
+    while count > 1048576
+      count = count - 1048576
+      (self + count).forget_run(1048576_i64)
+    end
+    forget_run(count.to_i64)
   end
 end

@@ -206,6 +206,12 @@ class Iyi::Command
     when "tool".starts_with?(command)
       options.shift
       tool
+    when command == "clean" && Command.program_name == "iyi"
+      options.shift
+      clean
+    when command == "doctor" && Command.program_name == "iyi"
+      options.shift
+      doctor
     when command == "clear_cache"
       options.shift
       clear_cache
@@ -580,6 +586,26 @@ class Iyi::Command
     end
   end
 
+  private def project_entry(command : String) : String
+    {"src/main.iyi", "main.iyi"}.each do |entry|
+      return entry if File.file?(entry)
+    end
+
+    manifest = Mod::Installer::MANIFEST
+    if File.file?(manifest)
+      root = Mod::ModFile.parse(File.read(manifest), manifest)
+      if name = Mod::ModFile.package_name(root.path)
+        entry = "#{name}.iyi"
+        return entry if File.file?(entry)
+      end
+    end
+    abort! "#{command}: no entry file found in this directory. Create src/main.iyi or pass a file to `iyi #{command}`.", :USAGE_ERROR
+  rescue ex : Mod::ModError
+    abort! "#{command}: #{ex.message}", :USAGE_ERROR
+  rescue ex : IO::Error
+    abort! ex, :CODE_ERROR
+  end
+
   private def run_command(single_file = false)
     config = create_compiler "run", run: true, single_file: single_file
     if config.specified_output
@@ -856,8 +882,10 @@ class Iyi::Command
     tallies = false
     specified_prelude = false
 
+    accepts_project = Command.program_name == "iyi" && (run || command == "build")
     option_parser = parse_with_iyi_opts do |opts|
-      opts.banner = "Usage: #{Command.program_name} #{command} [options] [programfile] [--] [arguments]\n\nOptions:"
+      entry = accepts_project ? "<programfile | .>" : "[programfile]"
+      opts.banner = "Usage: #{Command.program_name} #{command} [options] #{entry} [--] [arguments]\n\nOptions:"
 
       unless no_codegen
         unless run
@@ -1198,6 +1226,8 @@ class Iyi::Command
     if has_stdin_filename
       sources << Compiler::Source.new(filenames.shift, STDIN.gets_to_end)
       @stdin_source = true
+    elsif accepts_project && filenames == ["."]
+      filenames[0] = project_entry(command)
     end
     sources.concat gather_sources(filenames)
 

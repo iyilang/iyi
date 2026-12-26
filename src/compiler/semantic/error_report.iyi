@@ -1,0 +1,962 @@
+# What a refused program's errors are as hosted tells them: each refusal with the calls it was met in and what is said
+# below its sentence, for compiler/foundation/error_text to write.
+
+module compiler/semantic/error_report
+
+import std/unicode::{Unicode}
+import compiler/foundation/call_marks::{CallMarks}
+import compiler/foundation/error_text::{ErrorFrame, ErrorTrace, KeptNames}
+import compiler/foundation/location::{Location}
+import compiler/foundation/working_dir::{HostNames}
+import compiler/macros/strings::{MacroStrings}
+import compiler/semantic/arrival_hints::{ArrivalHints}
+import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, VariableTypeHint}
+import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites, MacroTextHint}
+import compiler/semantic/main_visitor::{MainVisitor, Refusal}
+import compiler/semantic/match::{CallMatch}
+import compiler/semantic/method_lookup::{MethodLookup}
+import compiler/semantic/owner_trace::{OwnerTrace}
+import compiler/semantic/std_hints::{StdHints}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?}
+import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, TypeQueries, VirtualType}
+import std/levenshtein
+
+# What is told below the sentence on a constant nothing has. It asks the declarations alone, so a program refused before its
+# bodies are typed is answered as well.
+class ConstantHints
+  @program : SemanticProgram
+
+  # *message* with what a hint about a name works out below it; nil when *hint* is of another kind.
+  def self.told(message : String, hint : ErrorHint?) : String?
+    lines : String? = nil
+    if hint.is_a?(UndefinedConstantHint)
+      asked = hint.as(UndefinedConstantHint)
+      lines = ConstantHints.new(asked.scope.program).lines(asked)
+    elsif hint.is_a?(StdNameHint)
+      lines = StdHints.declares(hint.as(StdNameHint).name)
+    else
+      return nil
+    end
+    lines.nil? ? message : "#{message}\n#{lines}"
+  end
+
+  def initialize(@program : SemanticProgram)
+  end
+
+  # What is said below "undefined constant", worked out from what the program declares so far; nil when there is nothing.
+  def lines(hint : UndefinedConstantHint) : String?
+    path = hint.path
+    first = path.names[0]
+    if moved = package_module(first)
+      lead = path.global ? "::" : ""
+      return "`#{lead}#{first}` is `#{lead}#{moved}`: a package's modules live under the package's name, so two packages' modules of one name are two modules (SPEC.md III.7). Did you mean '#{lead}#{moved}'?"
+    end
+    if path.names.size == 1 && (out_of_reach = type_out_of_reach(first))
+      return out_of_reach
+    end
+    if path.names.size >= 2 && (unimported = unimported_module(path))
+      return unimported
+    end
+    if arrival = ArrivalHints.constant(path.to_s)
+      return arrival
+    end
+    if declared = StdHints.declares(first)
+      return declared
+    end
+    if similar = similar_path(path, hint.scope)
+      return "Did you mean '#{similar}'?"
+    end
+    nil
+  end
+
+  def units : Array(ModuleType)
+    found = [] of ModuleType
+    collect_units(@program, found)
+    found
+  end
+
+  private def collect_units(outer : NamedType, found : Array(ModuleType)) : Nil
+    outer.types.each_value do |type|
+      found << type.as(ModuleType) if type.is_a?(ModuleType) && type.as(ModuleType).iyi_unit
+      collect_units(type.as(NamedType), found) if type.is_a?(NamedType)
+    end
+    nil
+  end
+
+  # `App::Greeter` as an import writes it, `app/greeter`.
+  def written_path(type : Type) : String
+    type.to_s.split("::").map { |part| MacroStrings.underscore(part) }.join("/")
+  end
+
+  private def package_module(name : String) : String?
+    found = [] of String
+    @program.types.each_value do |outer|
+      next unless outer.is_a?(ModuleType)
+      inner = outer.as(ModuleType).types[name]?
+      next unless inner.is_a?(ModuleType) && inner.as(ModuleType).iyi_unit
+      next unless canonical = unit_module_path(inner.as(ModuleType))
+      found << "#{outer}::#{name}" if canonical.includes?(".")
+    end
+    found.size == 1 ? found[0] : nil
+  end
+
+  private def unit_module_path(unit : ModuleType) : String?
+    if places = unit.locations
+      if place = places.first?
+        return @program.module_paths[TopLevelVisitor.expanded_source(place.filename)]?
+      end
+    end
+    nil
+  end
+
+  private def type_out_of_reach(name : String) : String?
+    exporting = [] of ModuleType
+    hiding = [] of ModuleType
+    units.each do |unit|
+      next unless unit.types.has_key?(name)
+      if unit.exported_names.includes?(name)
+        exporting << unit
+      else
+        hiding << unit
+      end
+    end
+    unless exporting.empty?
+      written = exporting.map { |unit| written_path(unit) }
+      return "`#{name}` is exported by #{written.map { |path| "`#{path}`" }.join(" and ")}, and this file has not brought it into scope. Import it by name, `import #{written[0]}::{#{name}}`, or write it as `#{exporting[0]}::#{name}` (SPEC.md R-2b)"
+    end
+    unless hiding.empty?
+      return "`#{written_path(hiding[0])}` declares `#{name}` and does not mark it `pub`, so it is the module's own and no other module can reach it (SPEC.md R-2)"
+    end
+    nil
+  end
+
+  private def unimported_module(path : Path) : String?
+    place = path.location
+    return nil if place.nil? || !place.filename.ends_with?(".iyi")
+    written = path.names.map { |part| MacroStrings.underscore(part) }.join("/")
+    return nil unless StdHints.module_file?(written)
+    "`#{path}` is module `#{written}`, which this file has not imported: `import #{written}` (SPEC.md R-2b)"
+  end
+
+  # Hosted Type#lookup_similar_path: the nearest name of the type the path stops at, then of its parents', then of the
+  # types around it.
+  private def similar_path(path : Path, scope : Type) : String?
+    start = path.global ? @program : TypeQueries.instance_type(scope)
+    similar_from(start, path.names, true, path.location)
+  end
+
+  private def similar_from(scope : Type, names : Array(String), outward : Bool, written : Location?) : String?
+    type : Type? = scope
+    index = 0
+    while index < names.size
+      previous = type
+      break if previous.nil?
+      name = names[index]
+      type = previous.is_a?(NamedType) ? previous.as(NamedType).types[name]? : nil
+      type = nil if type && index == 0 && private_elsewhere?(type, written)
+      break if type && index > 0 && type.private?
+      if type.nil?
+        near = [] of String
+        shown = [] of String
+        if previous.is_a?(NamedType)
+          previous.as(NamedType).types.each do |type_name, candidate|
+            next if index > 0 ? candidate.private? : private_elsewhere?(candidate, written)
+            near << Unicode.downcase(type_name)
+            shown << type_name
+          end
+        end
+        if best = Levenshtein.find(Unicode.downcase(name), near)
+          at = near.index { |candidate| candidate == best }
+          return (names[0, index] + [shown[at || 0]]).join("::")
+        end
+        break
+      end
+      index += 1
+    end
+    if scope.is_a?(ModuleType)
+      scope.as(ModuleType).parents.each do |parent|
+        if match = similar_from(parent, names, false, written)
+          return match
+        end
+      end
+    end
+    return nil if !outward || scope.is_a?(SemanticProgram)
+    if around = scope.namespace
+      return similar_from(around, names, true, written)
+    end
+    nil
+  end
+
+  # Whether *type* is another file's private top-level type, which hosted keeps out of the program's names.
+  private def private_elsewhere?(type : Type, written : Location?) : Bool
+    return false unless written && type.private? && type.namespace.is_a?(SemanticProgram)
+    !@program.declared_in_file?(type, TopLevelVisitor.expanded_source(written.filename))
+  end
+end
+
+pub class ErrorReport
+  # The names every value answers that are on no type's list of defs.
+  PSEUDO_METHODS = ["is_a?", "nil?", "responds_to?", "as", "as?", "or_panic", "or"]
+
+  @visitor : MainVisitor
+  @program : SemanticProgram
+  @constants : ConstantHints
+
+  # *root* is the program's own code; *traced* is whether the errors are written with their full trace.
+  def initialize(@visitor : MainVisitor, @program : SemanticProgram, @root : ASTNode, @traced : Bool)
+    @constants = ConstantHints.new(@program)
+  end
+
+  # The frames of the sentence *message*, which typing raised, put off or kept: those of the refusal it is (the string
+  # itself first), else the place it was noted with.
+  def frame(message : String) : ErrorFrame
+    if raised = ErrorSites.macro_raise(message)
+      refusal = refusal_of(message)
+      return ErrorReport.macro_raise(raised, refusal ? sites_around(refusal) : ErrorReport.declaring_site)
+    end
+    if refusal = refusal_of(message)
+      return refusal_frame(refusal)
+    end
+    if site = ErrorSites.of(message)
+      frame = ErrorFrame.new(told(message, site.hint), site.location, site.size)
+      frame.edit = site.edit
+      return called(frame, site.call_frame)
+    end
+    ErrorFrame.new(message, nil)
+  end
+
+  # *told*, what stopped a macro, inside the part of its text that was evaluated and the call that expanded it, *expanded*.
+  def self.in_macro(told : ErrorFrame, site : ErrorSite, expanded : ASTNode?) : ErrorFrame
+    hint = site.hint
+    return told unless hint.is_a?(MacroTextHint)
+    frame = told
+    evaluated = hint.as(MacroTextHint).evaluated
+    if (about = site.about) && about.object_id != evaluated.object_id
+      frame = ErrorReport.at(evaluated, site.message)
+      frame.inner = told
+    end
+    hint.as(MacroTextHint).around.each do |call|
+      outer = ErrorReport.at(call, site.message)
+      outer.inner = frame
+      frame = outer
+    end
+    return frame if expanded.nil?
+    outer = ErrorReport.at(expanded, "expanding macro")
+    outer.inner = frame
+    outer
+  end
+
+  HOOKS = ["inherited", "included", "extended", "finished", "method_added"]
+
+  # *told* inside the macro calls whose expansions hold its place, for what hosted reads after it expanded them.
+  def self.in_expansions(told : ErrorFrame) : ErrorFrame
+    frame = told
+    place = told.location
+    while place && (text = place.macro_text || place.pasted_by) && (site = text.site)
+      # Hosted reads what a hook wrote where the hook is run, inside no expansion of a call.
+      return frame if HOOKS.includes?(text.name)
+      outer = ErrorFrame.new("expanding macro", site, text.name.starts_with?("macro_") ? 0 : text.name.size)
+      outer.inner = frame
+      frame = outer
+      place = site
+    end
+    frame
+  end
+
+  # The node a refusal is about and the calls around it, outwards.
+  private def sites_around(refusal : Refusal) : Array(ASTNode)
+    sites = [refusal.node]
+    call = refusal.call_frame
+    while met = call
+      sites << met.site
+      call = met.outer
+    end
+    sites
+  end
+
+  # The macro call the declarations pass is reading.
+  def self.declaring_site : Array(ASTNode)
+    node = ErrorSites.reading
+    called = node.is_a?(Call) || node.is_a?(Include) || node.is_a?(Extend)
+    node && called ? [node] : [] of ASTNode
+  end
+
+  # What the `raise` of a macro says, expanded in *sites* (outwards). Its own is told at the `raise`, then at the outermost
+  # class or call (hosted TopLevelMacroRaiseException), and alone when no macro call holds it; a node's is told at every call,
+  # from the outermost, then at the class or at the node (MacroRaiseException). A symbol has no place in hosted's tree.
+  def self.macro_raise(raised : ErrorSite, sites : Array(ASTNode)) : ErrorFrame
+    message = raised.message
+    about : ErrorFrame? = nil
+    about = ErrorFrame.new(message, raised.location, raised.size) unless ErrorSites.macro_raise_of_node && raised.about.is_a?(SymbolLiteral)
+    declared = ErrorSites.macro_raise_class
+    unless ErrorSites.macro_raise_of_node
+      frame = about.as(ErrorFrame)
+      last = declared || sites.last?
+      unless last.nil? || last.is_a?(MacroIf) || last.is_a?(MacroFor) || last.is_a?(MacroExpression)
+        frame.inner = ErrorReport.at(last, message)
+      end
+      return frame
+    end
+    about = ErrorReport.at(declared, message) if declared
+    sites.each do |site|
+      outer = ErrorReport.at(site, message)
+      outer.inner = about
+      about = outer
+    end
+    about || ErrorFrame.new(message, nil)
+  end
+
+  def self.at(node : ASTNode, message : String) : ErrorFrame
+    ErrorFrame.new(message, ErrorSites.place(node), ErrorSites.name_size(node))
+  end
+
+  # The frame of a sentence raised where no typed program is.
+  def self.noted(message : String) : ErrorFrame
+    if raised = ErrorSites.macro_raise(message)
+      return ErrorReport.macro_raise(raised, ErrorReport.declaring_site)
+    end
+    if site = ErrorSites.of(message)
+      frame = ErrorFrame.new(ConstantHints.told(message, site.hint) || message, site.location, site.size)
+      # Hosted types the declared variables once every macro call is expanded, and says which it reads them through.
+      return ErrorReport.in_expansions(frame) if ErrorSites.reading.is_a?(TypeDeclaration)
+      return ErrorReport.in_macro(frame, site, ErrorSites.reading)
+    end
+    if node = ErrorSites.reading
+      return ErrorFrame.new(message, ErrorSites.place(node), ErrorSites.name_size(node))
+    end
+    ErrorFrame.new(message, nil)
+  end
+
+  # The refusal that said *message*, where it was first met.
+  private def refusal_of(message : String) : Refusal?
+    refusals = @visitor.refusals
+    i = refusals.size - 1
+    while i >= 0
+      return refusals[i].origin if refusals[i].reason.object_id == message.object_id
+      i -= 1
+    end
+    return nil if ErrorSites.exactly(message)
+    i = refusals.size - 1
+    while i >= 0
+      return refusals[i].origin if refusals[i].reason == message
+      i -= 1
+    end
+    nil
+  end
+
+  def refusal_frame(refusal : Refusal) : ErrorFrame
+    node = refusal.node
+    if site = ErrorSites.exactly(refusal.reason)
+      frame = ErrorFrame.new(told(refusal.reason, site.hint), site.location, site.size)
+      frame.edit = site.edit
+      if (cause = site.hint) && cause.is_a?(NilReasonHint)
+        reason = cause.as(NilReasonHint)
+        nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), met.is_a?(Call) || ErrorSites.name_location(met) ? ErrorSites.name_size(met) : -1) }
+        frame.trace = ErrorTrace.new("", [] of ErrorFrame, reason.reason, nodes)
+      elsif @traced
+        frame.trace = owner_trace(site.hint, refusal)
+      end
+      if (overloads = site.hint) && overloads.is_a?(OverloadsHint) && (near = misspelled_initialize(overloads.as(OverloadsHint)))
+        frame.inner = ErrorFrame.new("do you maybe have a typo in this '#{near.name}' method?", ErrorSites.place(near), ErrorSites.name_size(near))
+      end
+      # What a def's restriction names is read as the call is matched: hosted tells it inside that call.
+      about = site.about || node
+      frame = calling(frame, node, node.as(Call).name, node.as(Call).args) if node.is_a?(Call) && refusal.reason.starts_with?("undefined constant ") && about.object_id != node.object_id
+      frame = ErrorReport.in_macro(frame, site, node)
+    else
+      frame = ErrorFrame.new(refusal.reason, ErrorSites.place(node), ErrorSites.name_size(node))
+    end
+    frame = called(frame, refusal.call_frame)
+    refusal.probe ? frame : ErrorReport.in_expansions(frame)
+  end
+
+  # *told* inside the calls that led to it, as a full trace shows them.
+  private def called(told : ErrorFrame, call_frame : CallFrame?) : ErrorFrame
+    frame = told
+    call = call_frame
+    while met = call
+      site_node = met.site
+      # Hosted leaves out the `initialize` a generated `new` calls.
+      unless site_node.is_a?(Call) && site_node.as(Call).name == "initialize" && !site_node.as(Call).obj.nil?
+        frame = calling(frame, site_node, met.definition.name, met.arguments)
+      end
+      call = met.outer
+    end
+    frame
+  end
+
+  # *told* inside the call *site* of the def *name*.
+  private def calling(told : ErrorFrame, site : ASTNode, name : String, given : Array(ASTNode)) : ErrorFrame
+    outer = ErrorFrame.new("instantiating '#{signature(site, name, given)}'", ErrorSites.place(site), ErrorSites.name_size(site))
+    outer.inner = told
+    outer
+  end
+
+  # Where the type the sentence is about comes from (hosted find_owner_trace): the receiver of an undefined method, the
+  # one argument of a call no overload takes when it can be nil, and what a def answers.
+  private def owner_trace(hint : ErrorHint?, refusal : Refusal) : ErrorTrace?
+    call = refusal.call_frame
+    body = call ? call.definition : nil
+    if hint.is_a?(UndefinedMethodHint)
+      if receiver = hint.as(UndefinedMethodHint).call.obj
+        return OwnerTrace.new(@visitor, hint.as(UndefinedMethodHint).owner, @root).of(receiver, body)
+      end
+    elsif hint.is_a?(ReceiverHint)
+      if receiver = hint.call.obj
+        return OwnerTrace.new(@visitor, hint.owner, @root).of(receiver, body)
+      end
+    elsif hint.is_a?(AnswerHint)
+      return OwnerTrace.new(@visitor, hint.as(AnswerHint).answered, @root).of_answer(hint.as(AnswerHint).definition)
+    elsif hint.is_a?(OverloadsHint)
+      overloads = hint.as(OverloadsHint)
+      return nil if overloads.count || overloads.argument || overloads.arguments.size != 1
+      argument = overloads.arguments[0]
+      type = @visitor.type_of?(argument)
+      if type.is_a?(UnionType) && type.as(UnionType).union_types.any? { |member| member.nil_type? }
+        return OwnerTrace.new(@visitor, @program.types["Nil"], @root).of(argument, body)
+      end
+    end
+    nil
+  end
+
+  # Hosted Call#signature: the call's receiver and name, and the types of its arguments.
+  private def signature(site : ASTNode, name : String, given : Array(ASTNode)) : String
+    arguments = [] of String
+    given.each do |argument|
+      if type = @visitor.type_of?(argument)
+        arguments << type.to_s
+      end
+    end
+    if site.is_a?(Call)
+      call = site.as(Call)
+      name = call.name
+      if named = call.named_args
+        named.each do |argument|
+          if type = @visitor.type_of?(argument.value)
+            arguments << "#{argument.name}: #{type.to_s}"
+          end
+        end
+      end
+      if receiver = call.obj
+        if type = @visitor.type_of?(receiver)
+          return "#{@visitor.format_method_display_name(type, name)}(#{arguments.join(", ")})"
+        end
+      end
+    end
+    "#{name}(#{arguments.join(", ")})"
+  end
+
+  # The sentence *message* with what *hint* works out below it.
+  private def told(message : String, hint : ErrorHint?) : String
+    if hint.is_a?(UndefinedMethodHint)
+      return "#{message}#{undefined_method(hint.as(UndefinedMethodHint))}"
+    elsif said = ConstantHints.told(message, hint)
+      return said
+    elsif hint.is_a?(OverloadsHint)
+      return overloads(message, hint.as(OverloadsHint))
+    elsif hint.is_a?(VariableTypeHint)
+      variable = hint.as(VariableTypeHint)
+      near = variable.near ? similar_variable(variable) : nil
+      return "#{message}#{near ? "\nDid you mean '#{near}'?" : ""}\n\n#{annotation_wanted(variable)}"
+    end
+    message
+  end
+
+  # Hosted lookup_similar_instance_var_name and lookup_similar_class_variable_name: the nearest variable the type has.
+  private def similar_variable(hint : VariableTypeHint) : String?
+    owner = hint.owner.devirtualize
+    if hint.kind == "class variable"
+      return owner.is_a?(ModuleType) ? Levenshtein.find(hint.name, owner.as(ModuleType).class_vars.keys) : nil
+    end
+    return nil unless hint.kind == "instance variable"
+    known = owner.is_a?(ModuleType) ? owner.as(ModuleType).all_instance_vars : owner.all_instance_vars?
+    known.nil? ? nil : Levenshtein.find(hint.name, known.keys.reject { |name| name == hint.name })
+  end
+
+  # Hosted undefined_variable_message.
+  private def annotation_wanted(hint : VariableTypeHint) : String
+    owner = hint.owner
+    keyword = "class"
+    if owner.is_a?(NonGenericModuleType) || owner.is_a?(GenericModuleType) || owner.is_a?(TraitType)
+      keyword = "module"
+    elsif owner.struct?
+      keyword = "struct"
+    end
+    "Could you add a type annotation like this\n\n    #{keyword} #{owner.to_s}\n      #{hint.name} : Type\n    end\n\nreplacing `Type` with the expected type of `#{hint.name}`?"
+  end
+
+  # -- a call no overload takes ----------------------------------------------------------------------------------------
+
+  private def overloads(message : String, hint : OverloadsHint) : String
+    lines = message.split('\n')
+    text = lines[0]
+    index = 1
+    # What the sentence says of its own before the overloads ("Did you mean ...") stays.
+    while index < lines.size && !lines[index].starts_with?("Overloads are:")
+      text = "#{text}\n#{lines[index]}" unless lines[index].empty?
+      index += 1
+    end
+    if hint.count
+      if below = other_module(hint)
+        text = "#{text}\n#{below}\nOverloads are:"
+      else
+        text = "#{text}\n\nOverloads are:"
+      end
+    else
+      if actual = hint.actual
+        argument_hints(hint, actual).each { |below| text = "#{text}\n\n#{below}" }
+      end
+      text = "#{text}\n\nOverloads are:"
+    end
+    types = hint.arguments.map { |argument| @visitor.type_of?(argument) }
+    hint.defs.each do |definition|
+      text = "#{text}\n - #{@visitor.format_overload_signature(hint.owner, definition, types)}" unless definition.abstract
+    end
+    text + hint.missing
+  end
+
+  # The module of the standard library whose def of the name takes this many arguments.
+  private def other_module(hint : OverloadsHint) : String?
+    return nil if hint.call.obj.nil? || hint.call.named_args
+    if numbers = number_module(hint.name, hint.owner, hint.arguments.size)
+      return numbers
+    end
+    return nil unless prelude_type?(hint.owner)
+    StdHints.method(hint.name, bare_name(hint.owner), class_side?(hint.owner), hint.arguments.size)
+  end
+
+  private def argument_hints(hint : OverloadsHint, actual : Type) : Array(String)
+    found = [] of String
+    argument = hint.argument
+    expected = hint.expected
+    sole = expected.size == 1 ? expected[0].full_name : ""
+    if argument.is_a?(StringLiteral) && argument.as(StringLiteral).value.size == 1 && sole == "Char"
+      found << "Did you mean #{argument.as(StringLiteral).value.chars[0].inspect}? A one-character string is still a `String`; `#{hint.name}` takes a `Char`, written in single quotes"
+    elsif argument.is_a?(CharLiteral) && sole == "String"
+      found << "Did you mean #{argument.as(CharLiteral).value.to_s.inspect}? `#{hint.name}` takes a `String`, written in double quotes; single quotes make a `Char`"
+    end
+    if hint.call.obj && hint.call.named_args.nil? && prelude_type?(hint.owner)
+      if reach = StdHints.method(hint.name, bare_name(hint.owner), class_side?(hint.owner), hint.arguments.size)
+        found << reach
+      end
+    end
+    if wanted = expected.find { |type| type.is_a?(TraitType) || type.is_a?(GenericTraitInstanceType) }
+      plain = actual.devirtualize
+      if plain.is_a?(UnionType)
+        found << union_lacks_trait(plain.as(UnionType), wanted, argument)
+      else
+        found << "`#{plain}` does not implement `#{wanted}`. Write `impl #{wanted} for #{plain}` in the module that declares `#{wanted}` or in the one that declares `#{plain}` — R-3 allows those two and no others (SPEC.md IV.4)"
+      end
+    end
+    if hint.owner.is_a?(SemanticProgram) && hint.name == "sleep" && actual.devirtualize.to_s == "Float64"
+      found << "`sleep` takes milliseconds, an `Int32`: `sleep 100` is a tenth of a second."
+    end
+    found
+  end
+
+  private def union_lacks_trait(actual : UnionType, wanted : Type, argument : ASTNode?) : String
+    lacking = [] of Type
+    actual.union_types.each do |member|
+      plain = member.devirtualize
+      lacking << plain unless plain.subtype_of?(wanted) || lacking.includes?(plain)
+    end
+    text = "`#{actual}` does not implement `#{wanted}`: a union implements a trait when every member does"
+    return "#{text} (SPEC.md II.1)" if lacking.empty?
+    text = "#{text}, and #{sentence(lacking.map { |type| "`#{type}`" }, " and ")}#{lacking.size == 1 ? " does not" : " do not"} (SPEC.md II.1). "
+    if lacking.size == 1 && lacking[0].nil_type?
+      if argument.is_a?(Var)
+        value = argument.as(Var).name
+        text = "#{text}#{value} can be nil here: narrow it first (`if #{value}`) or give the nil an answer (`#{value} || default`)"
+      else
+        text = "#{text}Narrow the nil first (`if value = ...`) or give it an answer (`... || default`)"
+      end
+      return "#{text}; a nil with an answer of its own is `impl #{wanted} for Nil`, in the module that declares `#{wanted}`"
+    end
+    "#{text}A union's impl is not writable; write #{sentence(lacking.map { |type| "`impl #{wanted} for #{type}`" }, " and ")}, each in the module that declares `#{wanted}` or in the one that declares the member — R-3 allows those two and no others (SPEC.md IV.4)"
+  end
+
+  private def sentence(parts : Array(String), last : String) : String
+    text = ""
+    parts.each_with_index do |part, index|
+      if index > 0
+        text = "#{text}#{index == parts.size - 1 ? last : ", "}"
+      end
+      text = "#{text}#{part}"
+    end
+    text
+  end
+
+  # -- a method nothing has ----------------------------------------------------------------------------------------------
+
+  private def lookup_defs(type : Type, name : String) : Array(Def)
+    found = [] of Def
+    @visitor.collect_candidate_defs(type, name, found, Set(String).new)
+    found
+  end
+
+  private def class_side?(owner : Type) : Bool
+    owner.is_a?(MetaclassType)
+  end
+
+  private def bare_name(owner : Type) : String
+    TypeQueries.instance_type(owner).to_s.split('(')[0]
+  end
+
+  # A type the compiler or iyi's prelude declares.
+  private def prelude_type?(owner : Type) : Bool
+    return false unless StdHints.prelude?
+    # The metaclass of a generic's instance (`Array(Int32).foo`) is no MetaclassType in hosted: nothing is said of it.
+    return false if owner.is_a?(GenericClassInstanceMetaclassType) || owner.is_a?(GenericModuleInstanceMetaclassType)
+    type = TypeQueries.instance_type(owner)
+    type = type.as(GenericInstanceType).generic_type if type.is_a?(GenericInstanceType)
+    return false unless type.is_a?(NamedType)
+    places = type.locations
+    return true if places.nil? || places.empty?
+    # A macro's text is in no file.
+    return false if places[0].macro_expansion
+    file = HostNames.of(places[0].filename)
+    file = file.split('\\').join("/") if file.includes?("\\")
+    file.includes?("/src/iyi/") || file.starts_with?("src/iyi/") || file.empty?
+  end
+
+  private def number_module(name : String, owner : Type, count : Int32?) : String?
+    shown = TypeQueries.instance_type(owner).to_s
+    family = ""
+    family = "int" if ["Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128"].includes?(shown)
+    family = "float" if shown == "Float32" || shown == "Float64"
+    return nil if family.empty?
+    loaded = [] of String
+    @program.module_paths.each_value { |path| loaded << path }
+    StdHints.number(family, shown, name, loaded, count)
+  end
+
+  # The defs a call of *name* could have meant, the type's own first and then its ancestors' (hosted
+  # iyi_similar_def_candidates).
+  private def similar_candidates(type : Type, hint : UndefinedMethodHint, outside : Bool, into : Array(Def), seen : Set(String)) : Nil
+    return nil if seen.includes?(type.full_name)
+    seen.add(type.full_name)
+    if type.is_a?(VirtualType)
+      similar_candidates(type.as(VirtualType).base_type, hint, outside, into, seen)
+    elsif type.is_a?(GenericInstanceType)
+      similar_candidates(type.as(GenericInstanceType).generic_type, hint, outside, into, seen)
+    elsif type.is_a?(ModuleType)
+      holder = type.as(ModuleType)
+      holder.defs.each do |name, list|
+        next unless @visitor.suggestable_def_name?(name)
+        list.each do |definition|
+          least, most = @visitor.min_max_args_sizes(definition)
+          next unless least <= hint.argument_count && hint.argument_count <= most
+          next unless CallMatch.yields?(definition) == !hint.call.block.nil?
+          next if definition.name == hint.name
+          next if outside && !reachable?(definition, hint.scope, holder)
+          into << definition
+        end
+      end
+      MethodLookup.lookup_parents(holder, hint.name).each { |parent| similar_candidates(parent, hint, outside, into, seen) }
+    end
+    nil
+  end
+
+  private def reachable?(definition : Def, scope : Type, holder : ModuleType) : Bool
+    return false if definition.visibility == Visibility::Private
+    return true unless definition.visibility == Visibility::Protected
+    @visitor.protected_access?(TypeQueries.instance_type(scope), TypeQueries.instance_type(holder))
+  end
+
+  private def similar_def(hint : UndefinedMethodHint) : String?
+    return nil unless @visitor.suggestable_def_name?(hint.name)
+    receiver = hint.call.obj
+    outside = !receiver.nil? && !(receiver.is_a?(Var) && receiver.as(Var).name == "self")
+    found = [] of Def
+    similar_candidates(hint.owner, hint, outside, found, Set(String).new)
+    return nil if found.empty?
+    lower = Unicode.downcase(hint.name)
+    found.each { |definition| return definition.name if Unicode.downcase(definition.name) == lower }
+    Levenshtein.find(hint.name, found.map { |definition| definition.name })
+  end
+
+  # The method a class that takes no such arguments to `new` may have meant for its `initialize`.
+  private def misspelled_initialize(hint : OverloadsHint) : Def?
+    return nil unless hint.name == "new" || hint.name == "initialize"
+    owner = TypeQueries.instance_type(hint.owner)
+    asked = UndefinedMethodHint.new(hint.call, "initialize", owner, hint.arguments.size, owner, @program.current_imports, @program.current_import_defs, nil)
+    found = [] of Def
+    similar_candidates(owner, asked, false, found, Set(String).new)
+    return nil if found.empty?
+    near = Levenshtein.find("initialize", found.map { |definition| definition.name })
+    near.nil? ? nil : found.find { |definition| definition.name == near }
+  end
+
+  # The nearest name the call's module defines or its file imported.
+  private def similar_imported(hint : UndefinedMethodHint) : String?
+    names = [] of String
+    scope : Type? = TypeQueries.instance_type(hint.owner)
+    while scope.is_a?(ModuleType)
+      unit = scope.as(ModuleType)
+      unit.defs.each_key { |name| names << name } if unit.iyi_unit
+      break if unit.is_a?(SemanticProgram)
+      scope = unit.namespace
+    end
+    hint.imported_defs.each_key { |name| names << name unless name.includes?(":") }
+    hint.imported.each_key { |name| names << name unless name.includes?(":") }
+    names = names.reject { |name| name == hint.name }
+    names.empty? ? nil : Levenshtein.find(hint.name, names)
+  end
+
+  private def out_of_reach(name : String) : String?
+    exporting = [] of ModuleType
+    hiding = [] of ModuleType
+    @constants.units.each do |unit|
+      defs = unit.defs[name]?
+      next if defs.nil?
+      if defs.any? { |item| !iyi_unexported?(unit, item.visibility) }
+        exporting << unit
+      else
+        hiding << unit
+      end
+    end
+    unless exporting.empty?
+      written = exporting.map { |unit| @constants.written_path(unit) }
+      return "`#{name}` is exported by #{written.map { |path| "`#{path}`" }.join(" and ")}, and this file has not brought it into scope. Import it by name, `import #{written[0]}::{#{name}}`, or call it as `#{exporting[0]}.#{name}` (SPEC.md R-2b)"
+    end
+    unless hiding.empty?
+      return "`#{@constants.written_path(hiding[0])}` declares `#{name}` and does not mark it `pub`, so it is the module's own and no other module can reach it (SPEC.md R-2)"
+    end
+    nil
+  end
+
+  # A type of the prelude's that a module the program loaded exports another of, with the method.
+  private def shadowed_type(hint : UndefinedMethodHint) : String?
+    receiver = hint.call.obj
+    owner = hint.owner
+    return nil unless owner.is_a?(MetaclassType) && receiver.is_a?(Path) && receiver.as(Path).names.size == 1
+    name = receiver.as(Path).names[0]
+    exporting = [] of ModuleType
+    @constants.units.each do |unit|
+      next unless unit.exported_names.includes?(name)
+      type = unit.types[name]?
+      next unless type.is_a?(ModuleType) && type.object_id != owner.as(MetaclassType).instance_type.object_id
+      exporting << unit unless lookup_defs(type.as(ModuleType).metaclass, hint.name).empty?
+    end
+    return nil if exporting.empty?
+    written = exporting.map { |unit| @constants.written_path(unit) }
+    "`#{name}` here is the prelude's, and #{written.map { |path| "`#{path}`" }.join(" and ")} exports a `#{name}` that has `#{hint.name}`, which this file has not brought into scope. Import it by name, `import #{written[0]}::{#{name}}`, or write it as `#{exporting[0]}::#{name}` (SPEC.md R-2b)"
+  end
+
+  private def declared_by_program?(type : Type) : Bool
+    places = type.locations
+    return false if places.nil? || places.empty?
+    !StdHints.library_file?(HostNames.of(places[0].filename))
+  end
+
+  # A type of the program's with a library type's name, where one of the two has the method and the receiver is the other.
+  private def shadowing_type(hint : UndefinedMethodHint) : String?
+    owner = hint.owner
+    meta = owner.is_a?(MetaclassType)
+    type = TypeQueries.instance_type(owner)
+    return nil unless type.is_a?(NamedType) && !type.is_a?(SemanticProgram)
+    others = [] of Type
+    # The program's own, not another file's private one.
+    name = KeptNames.shown(type.name)
+    if (other = @program.type_read_at(name, nil)) && !other.private?
+      others << other
+    end
+    @constants.units.each do |unit|
+      if other = unit.types[name]?
+        others << other
+      end
+    end
+    shadow : Type? = nil
+    shadowed : Type? = nil
+    if declared_by_program?(type)
+      shadow = type
+      shadowed = others.find { |other| has_method?(other, type, meta, hint.name) }
+    else
+      shadow = others.find { |other| has_method?(other, type, meta, hint.name) && declared_by_program?(other) }
+      shadowed = type
+    end
+    return nil if shadow.nil? || shadowed.nil?
+    return nil unless shadow.is_a?(NonGenericClassType) || shadow.is_a?(NonGenericModuleType)
+    return nil unless shadow.as(ModuleType).all_instance_vars.empty?
+    places = shadow.locations
+    return nil if places.nil? || places.empty?
+    around = shadowed.namespace
+    top = around.is_a?(SemanticProgram)
+    shown = top ? "::#{type.name}" : shadowed.to_s
+    if top
+      add = "A method is added to `#{shown}` with `#{shadow.type_desc} #{shown}`"
+    else
+      add = "Another module's type is closed (SPEC.md R-3): a method for it is a `def` taking one, or a trait of this module's with `impl Trait for #{type.name}`"
+    end
+    "`#{shadow}` is a new type, declared at #{File.basename(places[0].filename)}:#{places[0].line_number}, that shadows `#{shown}`, and `#{hint.name}` is on `#{shadow.object_id == type.object_id ? shown : shadow.to_s}`. #{add}."
+  end
+
+  private def has_method?(other : Type, type : Type, meta : Bool, name : String) : Bool
+    return false if other.object_id == type.object_id
+    return !lookup_defs(other.as(ModuleType).metaclass, name).empty? if meta && other.is_a?(ModuleType)
+    !lookup_defs(other, name).empty?
+  end
+
+  # The library's name for what another spells with a plain verb: `sorted` for `sort`.
+  private def participle(name : String, owner : Type) : String?
+    return nil if name.ends_with?("=") || name.ends_with?("?")
+    at = name.index('_')
+    verb = at ? name[0, at] : name
+    return nil if verb.empty?
+    tail = at ? name[at, name.bytesize - at] : ""
+    ["#{verb}ed#{tail}", "#{verb}d#{tail}", "#{verb}#{verb.chars.last}ed#{tail}"].each do |candidate|
+      return candidate if candidate != name && public_def?(owner, candidate)
+    end
+    nil
+  end
+
+  # The library's name for `name!`, which changes the receiver.
+  private def in_place(name : String, owner : Type) : String?
+    at = name.index('_')
+    verb = at ? name[0, at] : name
+    rest = at ? name[at, name.bytesize - at] : ""
+    ["#{name}_in_place", "#{verb}_in_place#{rest}"].each do |candidate|
+      return candidate if public_def?(owner, candidate)
+    end
+    nil
+  end
+
+  private def public_def?(owner : Type, name : String) : Bool
+    lookup_defs(owner, name).any? { |definition| definition.visibility != Visibility::Private && definition.visibility != Visibility::Protected }
+  end
+
+  private def arrival_key(name : String, owner : Type) : String?
+    key : String? = ArrivalHints.method(name) ? name : nil
+    key = Levenshtein.find(name, ArrivalHints::LONG_METHODS) if key.nil? && name.size >= 5
+    return nil if key.nil?
+    return key if key == "get" && !lookup_defs(owner, "[]?").empty?
+    return key if key == "clone" && !lookup_defs(owner, "dup").empty?
+    return key if (key == "join" || key == "await") && owner.to_s.starts_with?("IyiTask(")
+    key == "get" || key == "clone" || key == "join" || key == "await" ? nil : key
+  end
+
+  # The receiver as a hint can write it in code: its source when that is one short line.
+  private def receiver_code(node : ASTNode) : String?
+    text = node.to_s
+    text.includes?("\n") || text.size > 60 ? nil : text
+  end
+
+  private def nil_receiver(node : ASTNode, name : String) : String
+    lead = ""
+    lead = "There is no `try`. " if name == "try"
+    lead = "There is no `not_nil!`: `!` propagates an error here (SPEC.md III.1.7a). " if name == "not_nil"
+    code = receiver_code(node)
+    if node.is_a?(Var)
+      return "#{lead}#{code} can be nil here: narrow it first (`if #{code}`) or give the nil an answer (`#{code} || default`)"
+    elsif node.is_a?(InstanceVar)
+      return "#{lead}#{code} can be nil here: narrow it first (`if value = #{code}`) or give the nil an answer (`#{code} || default`)"
+    elsif code.nil?
+      return "#{lead}The receiver can be nil here: bind it to a variable and narrow that (`if value = ...`), or give the nil an answer with `||`"
+    elsif node.is_a?(Call)
+      return "#{lead}`#{code}` can be nil here, and a call is made again each time it is written, so `if #{code}` narrows nothing: bind it and narrow the variable (`if value = #{code}`, then use `value`) or give the nil an answer (`#{code} || default`)"
+    end
+    "#{lead}`#{code}` can be nil here: narrow it first (`if value = #{code}`) or give the nil an answer (`#{code} || default`)"
+  end
+
+  private def error_member?(type : Type) : Bool
+    trait_type = @program.types["Error"]?
+    !trait_type.nil? && type.subtype_of?(trait_type)
+  end
+
+  private def error_receiver(node : ASTNode, union : UnionType) : String
+    errors = [] of Type
+    values = [] of Type
+    union.union_types.each { |member| error_member?(member) ? (errors << member) : (values << member) }
+    code = receiver_code(node)
+    it = errors.size == 1 ? "it" : "them"
+    text = "#{code ? "`#{code}`" : "The receiver"} can be #{sentence(errors.map { |type| "`#{type}`" }, " or ")} here, #{errors.size == 1 ? "an error" : "errors"} (SPEC.md III.1): "
+    if code && !values.empty?
+      bound = node.is_a?(Var) || node.is_a?(InstanceVar) ? code : "value = #{code}"
+      return "#{text}give #{it} an answer (`#{code}.or(default)`), tell them apart (`case #{bound}` with `in #{values.map { |type| type.to_s }.join(" | ")}` and `in #{errors.map { |type| type.to_s }.join(", ")}`), or propagate #{it} from a def that returns #{it} (`#{code}!`)"
+    end
+    "#{text}give them an answer with `.or(default)`, tell them apart with `case`, or propagate them from a def that returns them with `!`"
+  end
+
+  # Hosted raise_undefined_method, below its first line.
+  private def undefined_method(hint : UndefinedMethodHint) : String
+    call = hint.call
+    receiver = call.obj
+    owner = hint.owner
+    name = hint.name
+    similar = similar_def(hint)
+    similar = similar_imported(hint) if similar.nil? && receiver.nil?
+    similar = Levenshtein.find(name, PSEUDO_METHODS) if similar.nil? && receiver && name.size >= 3
+    changing = CallMarks.banged?(call.location) ? in_place(name, owner) : nil
+    similar = nil if changing
+    shadowing = shadowing_type(hint)
+    numbers = receiver && shadowing.nil? ? number_module(name, owner, nil) : nil
+    reach : String? = nil
+    if receiver && shadowing.nil? && numbers.nil? && changing.nil? && prelude_type?(owner) && arrival_key(name, owner).nil?
+      reach = StdHints.method(name, bare_name(owner), class_side?(owner))
+    end
+    similar = nil if reach
+    if receiver.nil?
+      logical = name == "and" ? "&&" : name == "or" ? "||" : name == "not" ? "!" : nil
+      if logical
+        similar = logical
+      elsif hint.argument_count == 0 && !call.has_parentheses && similar.nil? && (variables = hint.variables)
+        similar = Levenshtein.find(name, variables)
+      end
+    end
+    text = ""
+    if name == "allocate" && owner.is_a?(MetaclassType) && owner.as(MetaclassType).instance_type.is_a?(NonGenericModuleType)
+      text = " (modules cannot be instantiated)"
+    end
+    hinted = false
+    if receiver && (type = @visitor.type_of?(receiver)) && type.full_name != owner.full_name
+      if owner.nil_type?
+        text = "#{text}\n#{nil_receiver(receiver, name)}"
+        hinted = true
+      elsif type.is_a?(UnionType) && error_member?(owner)
+        text = "#{text}\n#{error_receiver(receiver, type.as(UnionType))}"
+        hinted = true
+      end
+    end
+    if receiver.nil? && (division = CallMarks.after_division(call.location))
+      text = "#{text}\n`//` at #{division.line_number}:#{division.column_number} is integer division, so the words after it are read as code: a comment starts with `#` (`x = 1 # the answer`)."
+    end
+    if near = similar
+      if near == name
+        text = "#{text}\nIf you declared '#{name}' in a suffix if, declare it in a regular if for this to work. If the variable was declared in a macro it's not visible outside it."
+      elsif near.size > 1 && near.ends_with?("!")
+        text = "#{text}\n'#{near}' is what that library calls it, and `!` cannot end a name in iyi (SPEC.md III.1.7): no call written here can spell it. Reach it through a Crystal-side method whose name this language can write."
+      else
+        text = "#{text}\nDid you mean '#{near}'?"
+      end
+    end
+    library = similar.nil? ? (changing || participle(name, owner)) : nil
+    if library
+      text = "#{text}\n'#{library}' is what this library calls it: `!` cannot end a name here, so the copy takes the participle and the one that changes the receiver says so (SPEC.md III.1.7a)"
+    end
+    if receiver.nil? && (hidden = out_of_reach(name))
+      text = "#{text}\n#{hidden}"
+    end
+    if receiver.nil? && similar.nil? && (arrival = ArrivalHints.call(name))
+      text = "#{text}\n#{arrival}"
+    end
+    if shadowing
+      text = "#{text}\n#{shadowing}"
+    elsif numbers
+      text = "#{text}\n#{numbers}"
+    elsif reach
+      text = "#{text}\n#{reach}"
+    elsif receiver && similar.nil? && (key = arrival_key(name, owner))
+      fits = true
+      fits = ["Int8", "Int16", "Int32", "Int64", "Int128", "UInt8", "UInt16", "UInt32", "UInt64", "UInt128"].includes?(owner.to_s) if key == "/"
+      fits = owner.to_s == "String" if key == "%"
+      fits = !hinted if key == "try" || key == "not_nil"
+      text = "#{text}\n#{ArrivalHints.method(key)}" if fits
+    elsif receiver && (shadowed = shadowed_type(hint))
+      text = "#{text}\n#{shadowed}"
+    elsif receiver && similar.nil? && library.nil? && !hinted && prelude_type?(owner)
+      text = "#{text}\niyi's prelude has no `#{name}` on #{owner}: it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc #{bare_name(owner)}` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, \"The library a program has\")."
+    end
+    text
+  end
+end

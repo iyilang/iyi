@@ -32,4 +32,6 @@ zero-disp: 42
 xmm-ret: in the funclet 3
 cpp: xmm_ret 3306 kept 7 33
 loopvar: caught 43 at 43 28
+loopold: caught 40 kept 120 beside 127
+loopold: caught 42 kept 4100 beside 133
 done

@@ -386,6 +386,48 @@ jobs:
           IYI_CACHE_DIR: ${{ runner.temp }}/iyi-test-cache
           # The compiler that executes the tests is an untracked build output.
           STOOP_PROBE: git hash-object .build/iyi
+  # The compiler written in iyi, built by the seed a master run kept (the fixed
+  # point the self-host gates reach), builds itself and then iyi's named tests.
+  # No Crystal compiler, no hosted compiler and no external tool is involved.
+  selfbuilt:
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfbuilt') }}
+    permissions: {contents: read, actions: read, id-token: write}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {host: linux-x86_64, runner: ubuntu-24.04}
+          # GitHub's runner, not the project's Macs: the self-host shards wait on those.
+          - {host: darwin-arm64, runner: macos-15}
+          - {host: windows-x86_64, runner: windows-2025}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    name: "iyi's tests on the self-built compiler, ${{ matrix.host }}"
+    env:
+      SELFHOST_HOST: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Another run's artifact, fetched and checked against its digest: not wrapped.
+      - name: The seed, from master's newest run that kept one
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          IYI_SEED_RUN: ${{ vars.IYI_SEED_RUN }}
+        run: |
+          . bench/lib/host.sh
+          "$PY" bench/seed_fetch.py --host "$SELFHOST_HOST" --out "$RUNNER_TEMP/seed"
+      - uses: jwaldrip/stoop@c1c11e7670c6a01b3c0164f4488a17b176ee86c2 # v0.22.7
+        with:
+          scope: selfbuilt-${{ matrix.host }}
+      - run: bash bench/selfbuilt_tests.sh --seed "$RUNNER_TEMP/seed/iyi-compile-native" --work "$RUNNER_TEMP/selfbuilt"
+        shell: stoop sh {0}
+        env:
+          # The seed is outside the source trace.
+          STOOP_PROBE: git hash-object "$RUNNER_TEMP/seed/iyi-compile-native"
+
 
   iyi:
     needs: [plan, build]
@@ -6904,7 +6946,7 @@ jobs:
   # left out may be skipped. The planner must succeed and supply its job
   # list; scripts/ci_plan.py also checks that needs includes every job.
   result:
-    needs: [plan, docs, build, format, iyi, iyi-tests, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
+    needs: [plan, docs, build, format, iyi, iyi-tests, selfbuilt, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
             stale-darwin, stale-darwin-gates, stale-darwin-fresh, stale-windows, stale-windows-gates, stale-windows-fresh, compiler-specs, stdlib-specs, lsp-positions, samples, samples-surfaces, std,
             std-platforms, std-siblings, targets, cross-objects, cross-run, darwin,
             darwin-std-siblings, darwin-std, windows-probe, windows-collector, windows-runtime,

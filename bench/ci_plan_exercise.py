@@ -267,17 +267,18 @@ actual_jobs = planner.parse_jobs((ROOT / ".github" / "workflows" / "iyi.yml").re
 fast_jobs = set(planner.FAST)
 selfhost_jobs = set(planner.SELFHOST)
 selfhost_plan = selfhost_jobs | {"build", "darwin-build", "docs"}
+port_source_plan = selfhost_plan | {"selfbuilt"}
 for label, files, expected in [
     ("A1: an iyi compiler source", ["src/compiler/semantic/main_visitor.iyi"],
-     selfhost_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+     port_source_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A2: the native IR runtime", ["src/compiler/native/rt/builtins.ir"],
-     selfhost_plan | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+     port_source_plan | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A3: a self-host gate", ["bench/selfhost_parser_exercise.sh"], selfhost_plan),
     ("A4: the self-host weights", ["bench/selfhost_gates.weights"], selfhost_plan),
     ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan),
-    ("A6: the host helper", ["bench/lib/host.sh"], selfhost_plan),
-    ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests"}),
-    ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests"}),
+    ("A6: the host helper", ["bench/lib/host.sh"], port_source_plan),
+    ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests", "selfbuilt"}),
+    ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests", "selfbuilt"}),
     ("A15: test documentation", ["test/README.md"], {"docs"}),
 ]:
     reason, selected = planned(*files)
@@ -320,15 +321,15 @@ for module, driver in [
 ]:
     driver_reason, driver_jobs = planned("bench/" + driver)
     reason, selected = planned(f"src/std/{module}.iyi")
-    expected = fast_jobs | driver_jobs
+    expected = fast_jobs | driver_jobs | {"selfbuilt"}
     check(f"std {module}: a module selects its exercise's jobs and the fast tier",
           selected == expected, f"{reason}: got {sorted(selected)}, expected {sorted(expected)}; {driver_reason}")
 reason, selected = planned("bench/std_docs.py")
 check("the documentation checker selects the job that runs its examples, not the language tests",
       "iyi" in selected and "iyi-tests" not in selected, f"{reason}: {sorted(selected)}")
 reason, selected = planned("src/std/list.iyi")
-check("std list: a module without its own driver selects only the fast tier",
-      not (ROOT / "bench" / "std_list_exercise.sh").is_file() and selected == fast_jobs,
+check("std list: a module without its own driver selects only the fast tier and the self-built tests",
+      not (ROOT / "bench" / "std_list_exercise.sh").is_file() and selected == fast_jobs | {"selfbuilt"},
       f"{reason}: {sorted(selected)}")
 
 reason, selected = planned("src/iyi/string.iyi")
@@ -373,6 +374,21 @@ check("iyi-tests is required by the result and runs the ledger and the tests und
       and "permissions: {contents: read, id-token: write}" in tests_steps
       and stoop_steps(tests_steps, ["make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"])
       and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
+selfbuilt_steps = planner.code(actual_jobs["selfbuilt"]["text"])
+check("selfbuilt is required by the result, fetches the seed, and runs its tests under the pinned stoop action",
+      "selfbuilt" in actual_jobs["result"]["needs"]
+      and actual_jobs["selfbuilt"]["needs"] == ["plan"]
+      and "permissions: {contents: read, actions: read, id-token: write}" in selfbuilt_steps
+      and 'bench/seed_fetch.py --host "$SELFHOST_HOST"' in selfbuilt_steps
+      and stoop_steps(selfbuilt_steps, ['bash bench/selfbuilt_tests.sh --seed "$RUNNER_TEMP/seed/iyi-compile-native" '
+                                        '--work "$RUNNER_TEMP/selfbuilt"']))
+for path in ("src/compiler/probe.iyi", "src/iyi/prelude.iyi", "src/std/bool.iyi", "bench/std_bool_test.iyi",
+             "bench/selfbuilt_tests.sh", "bench/seed_fetch.py"):
+    reason, selected = planned(path)
+    check(f"{path} selects the self-built tests", "selfbuilt" in selected, f"{reason}: {sorted(selected)}")
+for path in ("README.md", "src/compiler/iyi/parser.cr", "bench/selfhost_gates.weights"):
+    reason, selected = planned(path)
+    check(f"{path} does not select the self-built tests", "selfbuilt" not in selected, f"{reason}: {sorted(selected)}")
 check("a release waits for the formatter and iyi's own tests, which ran in the iyi job before they moved",
       {"iyi", "format", "iyi-tests"} <= set(actual_jobs["release"]["needs"]), str(actual_jobs["release"]["needs"]))
 for label, path in [("a hosted compiler source", "src/compiler/iyi/parser.cr"),

@@ -337,7 +337,7 @@ prove_mutation 'an instance of another type is read' "$REPO/src/compiler/semanti
 prove_mutation 'a site the typer expanded is expanded again' "$REPO/src/compiler/semantic/share.iyi" \
   '    if expanded = @expansions[node]?' '    if expanded = (false ? @expansions[node]? : nil)' -- check_site_mutation forall_nested pooled m-expansions || exit 1
 prove_mutation 'an expansion that failed with no variable to blame is read as expanded' "$REPO/src/compiler/semantic/share.iyi" \
-  '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    nil' -- check_site_mutation self_field_macro pooled m-unsure || exit 1
+  '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    nil' -- check_site_mutation cut_splice pooled m-unsure || exit 1
 prove_mutation 'an expansion that failed in a forall def is unsure' "$REPO/src/compiler/semantic/share.iyi" \
   '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    @unsure = true' -- check_site_mutation forall_uncalled 'unproven:holds macro code' m-unsure-forall || exit 1
 prove_mutation 'a site names no def for @def' "$REPO/src/compiler/semantic/inline_macros.iyi" \

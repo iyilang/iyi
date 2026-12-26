@@ -339,7 +339,7 @@ mutations=0
 caught=0
 prove_mutation 'an OR condition incorrectly narrows its left operand' \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        @type_filters = TypeFilters.or_filters(cond_type_filters, else_type_filters)' \
+  '        @type_filters = TypeFilters.or_filters(unassigned_filters(cond_type_filters, node.else, else_frame, true), else_type_filters)' \
   '        @type_filters = cond_type_filters' \
   -- check_body_mutation 'check_choice(' 'Var (Item | Nil)' && caught=$((caught + 1)) || status=1
 mutations=$((mutations + 1))

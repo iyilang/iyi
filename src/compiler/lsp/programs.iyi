@@ -6,7 +6,7 @@
 
 module compiler/lsp/programs
 
-import compiler/collector_growth::{clear_dead_stack, collect_garbage}
+import compiler/collector_growth::{clear_dead_stack, collect_garbage, return_memory}
 import compiler/command/analysis::{Analysis}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/command/diagnostic::{Diagnostic}
@@ -60,8 +60,8 @@ class HeldProgram
 end
 
 pub class BufferPrograms
-  # The programs are held for a question over the workspace, which asks for one after the other, until this many bytes
-  # live; a small one keeps some 20 MB. They are given up together, with the tables their places are read through, and
+  # The programs of the buffers are held, which a hover in one after the other asks for, until this many bytes live; a
+  # small one keeps some 20 MB. They are given up together, with the tables their places are read through, and
   # after so many compiles, since those tables only grow: but for the last program of a buffer that does not type-check,
   # which cannot be made again.
   LIVE     = 268435456_u64
@@ -95,21 +95,42 @@ pub class BufferPrograms
 
   # Makes room for the next program.
   private def give_up : Nil
-    @compiler = nil
-    @answered = nil
     @compiles += 1
     full = IyiStat.get(IyiStat::LAST_MARKED) >= LIVE
-    if full || @compiles >= COMPILES
-      kept = Hash(String, HeldProgram).new
-      @held.each { |path, held| kept[path] = held if last_of_broken?(path) } unless full
-      @held = kept
-      @compiles = 0
-      if kept.empty?
-        LocationTable.reset
-        MacroTrace.reset
-      end
+    full || @compiles >= COMPILES ? drop(!full) : release
+    collect
+  end
+
+  # Gives up every program that can be made again, once the client has asked nothing for a while. The verdicts are kept, so
+  # the first question after it costs one compile.
+  def rest : Nil
+    drop(true)
+    Compiler.forget_typed_program
+    return_memory
+  end
+
+  # What a program is given up in is no part of the frame its memory is collected in, which a slot of it would hold.
+  @[NoInline]
+  private def drop(broken : Bool) : Nil
+    release
+    kept = Hash(String, HeldProgram).new
+    @held.each { |path, held| kept[path] = held if last_of_broken?(path) } if broken
+    @held = kept
+    @compiles = 0
+    if kept.empty?
+      LocationTable.reset
+      MacroTrace.reset
     end
-    # What the last compile made is garbage now, or held.
+  end
+
+  @[NoInline]
+  private def release : Nil
+    @compiler = nil
+    @answered = nil
+  end
+
+  # What the last compile made is garbage now, or held.
+  private def collect : Nil
     Compiler.forget_typed_program
     clear_dead_stack
     collect_garbage

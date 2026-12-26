@@ -100,19 +100,24 @@ pub class Edits
   end
 
   # A def that has no name of its own to change, or that programs outside the workspace call.
+  # What a file is that is not the workspace's to change; nil for one that is.
+  private def elsewhere(file : String) : String?
+    if @library.any? { |dir| Edits.inside?(file, dir) }
+      "the compiler's library"
+    elsif !@workspace.roots.empty? && @workspace.document_at(file).nil? && !@workspace.roots.any? { |root| Edits.inside?(file, root) }
+      "outside the workspace"
+    end
+  end
+
   private def refuse_def(index : CallIndex, named : Array(Int32)) : Nil
     if reason = index.unrenameable(named)
       WireRefusal.refuse(reason)
     end
     name = index.defs[named[0]].name
+    WireRefusal.refuse("`#{name}` is called by the language itself, by that name, and by another nothing would call it") if CALLED_BY_LANGUAGE.includes?(name)
     WireRefusal.refuse("`#{name}` is an operator, and the rename would leave its calls written as one") unless Edits.method?(CallIndex.written(name))
     named.map { |number| index.files[index.defs[number].file] }.uniq.each do |file|
-      where = nil
-      if @library.any? { |dir| Edits.inside?(file, dir) }
-        where = "the compiler's library"
-      elsif !@workspace.roots.empty? && @workspace.document_at(file).nil? && !@workspace.roots.any? { |root| Edits.inside?(file, root) }
-        where = "outside the workspace"
-      end
+      where = elsewhere(file)
       next if where.nil?
       WireRefusal.refuse("'#{index.defs[named[0]].name}' is declared in #{file}, #{where}: a rename would rewrite a file that programs outside this workspace read, and leave their calls behind")
     end
@@ -181,9 +186,17 @@ pub class Edits
     edits(sites, name, wanted.keyword)
   end
 
-  # A place where the def has its name of something else, as `kind.red?` has it of `Red`.
+  # The defs that are called where no program writes their name: by `new`, by the collector, for a name that is not there,
+  # and where a value is handed to C.
+  CALLED_BY_LANGUAGE = ["initialize", "finalize", "method_missing", "to_unsafe"]
+
+  # A place where the def has its name of something else, as `kind.red?` has it of `Red`, and one in a file that is not the
+  # workspace's: a library that calls it by its name.
   private def refuse_unwritten(sites : Array(Site), old : String) : Nil
     sites.each do |site|
+      if where = elsewhere(site.file)
+        WireRefusal.refuse("'#{old}' is called by that name at #{site.file}:#{site.line}, #{where}, which the rename cannot change")
+      end
       line = @workspace.lines_at(site.file)[site.line - 1]? || ""
       next if WireText.word_at(line, site.column) == old
       WireRefusal.refuse("'#{old}' is not what stands at #{site.file}:#{site.line}, where it comes from, and a rename cannot say what is to stand there")

@@ -56,8 +56,10 @@
 - **References and renames of the self-hosted compiler find the calls they
   left out:** those in a `case`, beside `||` and `&&`, in an interpolation, in
   a list, and in what a macro is called with. A rename takes along the defs
-  that override the one renamed, and is refused where a macro writes a call of
-  it and where a call may reach a def of another type.
+  that override the one renamed, and is refused where a call would be left
+  behind: one a macro or the library writes, or one that may reach a def of
+  another type. `initialize`, `finalize`, `method_missing` and `to_unsafe`
+  are refused too, since the language calls them by these names.
 - **A large `StaticArray` that a program ends with, or that is nil in one
   branch, builds in the self-hosted compiler.** One of a megabyte took over
   3 GB to build and could give a program that crashed.

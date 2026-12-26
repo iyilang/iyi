@@ -80,8 +80,9 @@ pub class SurveyRun
 
   # The most files that are programs of their own one question reads.
   ALONE = 200
-  # The most processes at once: each holds a program and the library.
-  AT_ONCE = 3
+  # The most processes at once: each holds a program and the library, up to 1.4 GB for the 155 files of iyi-web. A third
+  # would save nothing there: the largest root takes as long as the others together.
+  AT_ONCE = 2
 
   # The files left unread in lines, and the text of each part; or why there is none.
   private def made : String
@@ -321,6 +322,11 @@ pub class WideQuestions
       run.stop
     end
     true
+  end
+
+  # Whether nobody waits for a file to be read.
+  def idle? : Bool
+    @run.nil?
   end
 
   def close : Nil

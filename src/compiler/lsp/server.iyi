@@ -7,6 +7,7 @@
 
 module compiler/lsp/server
 
+import compiler/collector_growth::{clear_dead_stack}
 import compiler/command/analysis::{Analysis}
 import compiler/command/diagnostic::{Diagnostic}
 import compiler/command/driver::{CommandDriver, CompilerOptions}
@@ -58,6 +59,8 @@ pub class LspServer
   # Since when the client has waited for a verdict.
   @waited : Span? = nil
   @ended : Bool = false
+  # Whether nothing was asked since the programs were given up.
+  @rested : Bool = false
   @initialized : Bool = false
   @shut_down : Bool = false
   # Whether the client is to be asked to tell of files that change on the disk.
@@ -122,7 +125,9 @@ pub class LspServer
           next
         end
         return leave(0) if @ended
-        first = @arrivals.receive
+        # The frame of the wait is laid over zeroes: a word a compile left there would hold its program through the rest.
+        clear_dead_stack
+        first = next_arrival
         return leave(0) unless first.is_a?(Arrival)
         take(first)
         next
@@ -135,6 +140,27 @@ pub class LspServer
       @programs.forget_stamps
     end
     0
+  end
+
+  # How long nothing is asked before the programs of the buffers are given up, in milliseconds.
+  REST = 300_000
+
+  # What arrives next. A client that is quiet gets its memory back meanwhile.
+  @[NoInline]
+  private def next_arrival : Arrival?
+    if @wide.idle? && !@rested
+      told = Program.env("IYI_LSP_REST")
+      select
+      when arrival = @arrivals.receive
+        return arrival.is_a?(Arrival) ? arrival : nil
+      when timeout((told ? told.to_i? : nil) || REST)
+        @programs.rest
+        @rested = true
+      end
+    end
+    arrival = @arrivals.receive
+    @rested = false
+    arrival.is_a?(Arrival) ? arrival : nil
   end
 
   private def leave(status : Int32) : Int32
@@ -201,6 +227,8 @@ pub class LspServer
     found ? found.as_s? : nil
   end
 
+  # Not a part of `serve`'s frame, nor is `settle`: a word a compile left in a slot there would hold its program.
+  @[NoInline]
   private def handle(message : Any, method : String) : Nil
     named = message["id"]?
     id = named ? named.to_json : nil
@@ -387,6 +415,7 @@ pub class LspServer
 
   # Tells what a compile of the buffer *uri* says. The compile is given up when the buffer changes meanwhile, and, made while
   # nothing waited (*idle*), when a question arrives that can be answered without it; it is made again after.
+  @[NoInline]
   private def settle(uri : String, idle : Bool) : Nil
     document = @workspace.documents[uri]?
     return if document.nil?

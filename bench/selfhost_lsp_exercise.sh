@@ -166,8 +166,8 @@ prove_mutation "a def the compiler makes for a call with named arguments is anot
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an import of another root's module of the same name is one of this def" "$LSP/index.iyi" \
-  '@defs[number].name == one.name && (@defs[number].file == one.from || ' \
-  '@defs[number].name == one.name && (one.from >= 0 || ' \
+  '@defs[number].name == one.name && (@defs[number].file == one.from && ' \
+  '@defs[number].name == one.name && (one.from >= 0 && ' \
   -- works everywhere || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -178,8 +178,8 @@ prove_mutation "a def is renamed without those that override it" "$LSP/index.iyi
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a rename leaves the call a macro writes" "$LSP/index.iyi" \
-  '          @index.add_written(number, file_number(site), site.line_number) if number >= 0' \
-  '          number' \
+  '      reached.each { |target| note_written(target, named) }' \
+  '      reached.size' \
   -- works renames || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -211,6 +211,18 @@ prove_mutation "an index stands when a file it was read from has changed" "$LSP/
   ' && searched?(word) && @parts.all? { |part| @programs.current?(part.stamps) }' \
   ' && searched?(word)' \
   -- works stale || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a quiet client's programs stay" "$LSP/programs.iyi" \
+  '    drop(true)' \
+  '    release' \
+  -- works rest || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a def the language calls by its name is given another" "$LSP/edits.iyi" \
+  ' if CALLED_BY_LANGUAGE.includes?(name)' \
+  ' if name.empty?' \
+  -- works renames || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a module's own code is passed by" "$REPO/src/compiler/command/cursor.iyi" \

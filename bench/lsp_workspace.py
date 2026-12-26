@@ -21,9 +21,9 @@ LIMIT = 300
 
 
 class Server:
-    def __init__(self, iyi, root, cache):
+    def __init__(self, iyi, root, cache, settings):
         self.root = root
-        env = dict(os.environ, IYI_CACHE_DIR=str(cache))
+        env = dict(os.environ, IYI_CACHE_DIR=str(cache), **settings)
         self.process = subprocess.Popen([iyi, "lsp"], cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.last = 0
         self.order = []
@@ -88,6 +88,9 @@ class Server:
         # The server waits for one that has not begun its own program yet.
         return [child for child in found if b"--survey" in self.command(child)]
 
+    def memory(self):
+        return int(pathlib.Path(f"/proc/{self.process.pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20
+
     def command(self, pid):
         try:
             return pathlib.Path(f"/proc/{pid}/cmdline").read_bytes()
@@ -129,11 +132,11 @@ class Session:
         self.work = pathlib.Path(tempfile.mkdtemp(prefix="lsp-workspace-")).resolve()
         self.count = 0
 
-    def server(self):
+    def server(self, **settings):
         self.count += 1
         root = self.work / f"w{self.count}"
         shutil.copytree(HERE / "fixtures" / "lsp_workspace", root)
-        return Server(self.iyi, root, self.work / "cache")
+        return Server(self.iyi, root, self.work / "cache", settings)
 
     def close(self, server):
         server.process.kill()
@@ -154,7 +157,7 @@ def expect(what, found, wanted):
 # made in a file read later, a `case`, a file that is wrong, a program that no
 # other imports.
 FED = sorted(["one.iyi:4", "use/a_early.iyi:9", "use/both.iyi:6", "use/both.iyi:8", "use/farm.iyi:8", "use/farm.iyi:9", "use/keys_test.iyi:7",
-       "use/locks_test.iyi:7", "use/wrong.iyi:5", "use/wrong.iyi:7", "zoo/animal.iyi:14", "zoo/hay.iyi:6"])
+       "use/locks_test.iyi:7", "use/wrong.iyi:5", "use/wrong.iyi:7", "zoo/animal.iyi:14", "zoo/hay.iyi:12"])
 
 
 def everywhere(session):
@@ -164,6 +167,8 @@ def everywhere(session):
         expect("references of Car#feed", server.references("zoo/animal.iyi", "def feed(food : String) :", "feed"), ["use/both.iyi:6", "zoo/animal.iyi:43"])
         expect("references of speak", server.references("zoo/animal.iyi", "def speak", "speak"), ["zoo/animal.iyi:19", "zoo/animal.iyi:34"])
         expect("references of what two roots have a module of one name with", server.references("other/zoo/animal.iyi", "def feed", "feed"), ["other/use/farm.iyi:3", "other/use/farm.iyi:5", "other/zoo/animal.iyi:3"])
+        expect("references of a method an import does not name", server.references("zoo/hay.iyi", "  def make_hay", "make_hay"), ["use/order.iyi:7", "zoo/hay.iyi:6"])
+        expect("references of the def it does", server.references("zoo/hay.iyi", "pub def make_hay", "make_hay"), ["use/order.iyi:3", "use/order.iyi:6", "zoo/hay.iyi:11"])
         expect("references of one program's own", server.references("two.iyi", "def helper", "helper"), ["two.iyi:1", "two.iyi:5"])
         expect("references of the other's", server.references("one.iyi", "def helper", "helper"), ["one.iyi:3", "one.iyi:7"])
     finally:
@@ -220,15 +225,34 @@ def stale(session):
         session.close(server)
 
 
+# A client that asks nothing for a while gets the memory of the typed programs back, and its next question an answer.
+def rest(session):
+    server = session.server(IYI_LSP_REST="1000")
+    try:
+        server.open("use/farm.iyi")
+        place = server.place("use/farm.iyi", "dog.feed", "feed")
+        before = server.ask("textDocument/hover", place).get("result")
+        held = server.memory()
+        for _ in range(200):
+            if server.memory() < held * 0.7:
+                break
+            threading.Event().wait(0.05)
+        expect(f"memory given back of {held} MB, {server.memory()} left", server.memory() < held * 0.7, True)
+        expect("a hover after it", server.ask("textDocument/hover", place).get("result"), before)
+    finally:
+        session.close(server)
+
+
 # What is renamed, and the words of the refusal where that would leave a call behind.
 RENAMES = [
     ("zoo/animal.iyi", "def weight=", "weight", "mass", "is called by the same name"),
     ("zoo/animal.iyi", "def feed(food : String, times", "feed", "nourish", "is called by the same name"),
-    ("zoo/animal.iyi", "def speak", "speak", "talk", "a macro writes a call of it"),
+    ("zoo/animal.iyi", "def speak", "speak", "talk", "writes a call of it"),
+    ("zoo/animal.iyi", "def initialize", "initialize", "setup", "called by the language itself"),
+    ("zoo/herd.iyi", "def each", "each", "walk", "the compiler's library"),
     ("zoo/animal.iyi", "def +", "+", "plus", "operator"),
-    ("zoo/animal.iyi", "def honk", "honk", "hoot", "a macro writes a call of it"),
+    ("zoo/animal.iyi", "def honk", "honk", "hoot", "writes a call of it"),
     ("zoo/animal.iyi", "def move", "move", "step", None),
-    ("zoo/hay.iyi", "def make_hay", "make_hay", "make_straw", None),
     ("use/a_early.iyi", "def let_out", "let_out", "free", None),
     ("one.iyi", "def helper", "helper", "assist", None),
 ]
@@ -261,7 +285,7 @@ def renames(session):
             session.close(server)
 
 
-CHECKS = {"everywhere": everywhere, "held": held, "stale": stale, "renames": renames}
+CHECKS = {"everywhere": everywhere, "held": held, "stale": stale, "rest": rest, "renames": renames}
 
 
 def main():

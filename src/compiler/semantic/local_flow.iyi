@@ -451,14 +451,14 @@ pub class LocalFlow < Visitor
     unknown(node)
   end
 
-  # Begins *around*: what is bound may come from its start.
-  private def begin_loop(around : FlowLoop) : Nil
+  # Begins *around*: what is bound may come from its start. A `while` (*turns*) is no scope: what a turn gives a local not bound
+  # before it is there in the next turn.
+  private def begin_loop(around : FlowLoop, turns : Bool) : Nil
     entry = @state.dup
     i = 0
     while i < entry.size
-      if list = entry[i]
-        entry[i] = Reaching.new(nil, around, list)
-      end
+      list = entry[i]
+      entry[i] = Reaching.new(nil, around, list) if list || turns
       i += 1
     end
     @loops << around
@@ -487,7 +487,7 @@ pub class LocalFlow < Visitor
 
   private def walk_loop(cond : ASTNode, body : ASTNode, endless : Bool) : Nil
     around = FlowLoop.new(@ensured.size)
-    begin_loop(around)
+    begin_loop(around, true)
     met = tested(cond)
     unless @live
       @loops.pop
@@ -621,7 +621,7 @@ pub class LocalFlow < Visitor
       end
     end
     around = FlowLoop.new(@ensured.size)
-    begin_loop(around)
+    begin_loop(around, false)
     forget(@state, own)
     block.body.accept(self)
     end_loop(around)

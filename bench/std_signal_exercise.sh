@@ -560,6 +560,7 @@ PY
   }
   if [ "$(uname -s)" = Darwin ]; then
     stop_broken stopusr1 "a stop sent as USR1" 'IYI_SIGSTOP_THE_WORLD = 16_i32' 'IYI_SIGSTOP_THE_WORLD = 30_i32' "wait: "
+    stop_broken stopmask "a stop signal left blocked" 'LibC.pthread_sigmask(2_i32,' 'LibC.pthread_sigmask(1_i32,' "[a-z]*: hung"
   else
     stop_broken stopusr1 "a stop sent as USR1" 'IYI_SIGSTOP_THE_WORLD = 23_i64' 'IYI_SIGSTOP_THE_WORLD = 10_i64' "wait: "
     stop_broken stopmask "a stop signal left blocked" \

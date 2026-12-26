@@ -351,7 +351,8 @@
   {% elsif flag?(:darwin) %}
     # darwin: libSystem's thread, by name, the exact list the thread floor
     # measured — `pthread_create`, `pthread_join`, `pthread_kill`,
-    # `sigaction` — and the park, which is Linux's on libSystem's public
+    # `sigaction` — `pthread_sigmask`, for a program its parent started with
+    # the stop's signal blocked (`install_handler`), and the park, which is Linux's on libSystem's public
     # futex (`park`): `os_sync_wait_on_address` and
     # `os_sync_wake_by_address_all`, declared in prelude.iyi beside the
     # mark helpers' park, which needs the same macOS 14.4. Mach's
@@ -361,6 +362,7 @@
       fun pthread_create(thread : UInt64*, attributes : Void*, start : Void*, argument : Void*) : Int32
       fun pthread_join(thread : Void*, value : Void*) : Int32
       fun pthread_kill(thread : Void*, signal : Int32) : Int32
+      fun pthread_sigmask(how : Int32, set : Void*, previous : Void*) : Int32
       fun sigaction(signal : Int32, action : Void*, previous : Void*) : Int32
       fun sysctlbyname(name : UInt8*, old : Void*, old_size : UInt64*, new : Void*, new_size : UInt64) : Int32
       fun thread_switch(thread : UInt32, option : Int32, time : UInt32) : Int32
@@ -1039,6 +1041,10 @@
         action[1] = IYI_SA_WORD
         result = LibC.sigaction(IYI_SIGSTOP_THE_WORLD, action.as(Void*), Pointer(Void).new(0_u64))
         raise "sigaction failed: #{result}" if result != 0
+        # The mask, as Linux's above says: how 2 is SIG_UNBLOCK here, and the
+        # set is the word's low half.
+        action[0] = 1_u64.unsafe_shl((IYI_SIGSTOP_THE_WORLD - 1_i32).to_u64)
+        LibC.pthread_sigmask(2_i32, action.as(Void*), Pointer(Void).new(0_u64))
       {% elsif flag?(:win32) %}
         # Windows uses SuspendThread / ResumeThread directly
       {% end %}

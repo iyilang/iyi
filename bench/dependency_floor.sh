@@ -109,6 +109,9 @@ COMPILER="$REPO/.build/iyi"
 # stop's name is referenced whether or not the program ever starts one
 # (the plain build keeps it; the optimiser drops it as unreachable with
 # no thread to stop). Linux's stop is syscalls.
+# `pthread_sigmask` joined beside it: a process inherits its parent's
+# signal mask, and one started with the stop's signal blocked waited for
+# good at its first stop. Linux's is a syscall.
 # `pthread_create` and `sysctlbyname` joined with the parallel marker
 # (Stage 7): the collector starts its helpers as kernel threads of its own
 # and sizes them by `hw.ncpu`. `pipe` joined with the concurrent mark

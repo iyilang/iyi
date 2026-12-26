@@ -41,11 +41,10 @@ for mode in ("wait", "ignore"):
         fail(f"{mode}: exit {code}, {out[-300:]!r}")
     print(f"  a program that {mode}s {'for USR1' if mode == 'wait' else 'USR1'} collects")
 
-if sys.platform == "linux":
-    out, code = ended(start("ignore", lambda: signal.pthread_sigmask(signal.SIG_BLOCK, set(range(1, 32)))), "blocked")
-    if code != 0 or "a collection with a second thread ended" not in out:
-        fail(f"blocked: exit {code}, {out[-300:]!r}")
-    print("  a program started with every signal blocked collects")
+out, code = ended(start("ignore", lambda: signal.pthread_sigmask(signal.SIG_BLOCK, set(range(1, 32)))), "blocked")
+if code != 0 or "a collection with a second thread ended" not in out:
+    fail(f"blocked: exit {code}, {out[-300:]!r}")
+print("  a program started with every signal blocked collects")
 
 # To every thread on Linux, so to one inside the allocator, one parked and one that collects; to the process elsewhere.
 number = {"x86_64": 234, "aarch64": 131}.get(platform.machine()) if sys.platform == "linux" else None

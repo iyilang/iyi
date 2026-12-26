@@ -677,7 +677,7 @@ case "$(uname -s)" in
     floor_verdict() {
       local bin="$1" label="$2" undefined libraries allowed found extra runtime thread
       runtime='___error __dyld_get_image_header __dyld_get_image_vmaddr_slide __tlv_bootstrap _backtrace _dladdr _dprintf _clock_gettime_nsec_np _exit _kevent _kqueue _mmap _mprotect _munmap _os_sync_wait_on_address _os_sync_wake_by_address_all _pthread_create _pthread_get_stackaddr_np _pthread_self _sigaction _sigaltstack _sysctlbyname _thread_switch _write'
-      thread='_close _pthread_create _pthread_join _pthread_kill'
+      thread='_close _pthread_create _pthread_join _pthread_kill _pthread_sigmask'
       if ! undefined="$(nm -u "$bin" 2>&1)"; then
         echo "SETUP: dependency floor: nm could not read $label"
         printf '%s\n' "$undefined"

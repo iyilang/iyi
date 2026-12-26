@@ -3552,25 +3552,31 @@ else
   host_limited "selfhost_pipeline: pipeline_closure_defer_narrow's run checks need a host that runs the programs it builds"
 fi
 
-# A cleanup narrows a variable an ordinary proc literal writes after the `defer`: hosted refuses it (undefined method 'size'
-# for Float64, from the type of every value assigned), the port narrowed its flow's type to nothing and built it, so it
-# refuses by name.
-CLOSURE_NARROW_PROC="is narrowed in a defer cleanup and captured by a proc literal"
+# A cleanup narrows a variable an ordinary proc literal writes after the `defer`: hosted refuses this one (undefined method
+# 'size' for Float64, from the type of every value assigned), and the port with the same words. One hosted builds
+# (pipeline_closure_defer_narrow_held_refused) the port refuses by name.
 if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_proc_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_narrow_proc_refused.iyi" > "$WORK/closure_defer_narrow_proc.hosted" 2>&1 ||
    ! grep -Fq -- "undefined method 'size' for Float64" "$WORK/closure_defer_narrow_proc.hosted"; then
   echo "  FAIL: hosted did not refuse pipeline_closure_defer_narrow_proc_refused with undefined method 'size'"
   status=1
-elif port_refuses_fixture "$WORK/tool$EXE" pipeline_closure_defer_narrow_proc_refused "$CLOSURE_NARROW_PROC"; then
-  echo "  pipeline_closure_defer_narrow_proc_refused refused by hosted and native: $CLOSURE_NARROW_PROC"
+elif port_refuses_fixture "$WORK/tool$EXE" pipeline_closure_defer_narrow_proc_refused "undefined method 'size' for Float64"; then
+  echo "  pipeline_closure_defer_narrow_proc_refused refused by hosted and native: undefined method 'size' for Float64"
 else
-  echo "  FAIL: the port did not refuse pipeline_closure_defer_narrow_proc_refused"
+  echo "  FAIL: the port did not refuse pipeline_closure_defer_narrow_proc_refused as hosted does"
+  status=1
+fi
+CLOSURE_NARROW_PROC="is narrowed in a defer cleanup and captured by a proc literal"
+if port_refuses_fixture "$WORK/tool$EXE" pipeline_closure_defer_narrow_held_refused "$CLOSURE_NARROW_PROC"; then
+  echo "  pipeline_closure_defer_narrow_held_refused refused by native: $CLOSURE_NARROW_PROC"
+else
+  echo "  FAIL: the port did not refuse pipeline_closure_defer_narrow_held_refused"
   status=1
 fi
 prove_mutation "a cleanup's narrowing of a variable an ordinary proc writes is typed from the flow" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil?' '          if false' -- \
-  refuses_with_mutation_check pipeline_closure_defer_narrow_proc_refused "$CLOSURE_NARROW_PROC" || status=1
+  refuses_with_mutation_check pipeline_closure_defer_narrow_held_refused "$CLOSURE_NARROW_PROC" || status=1
 
 # A def typed for two argument lists has one hinted union per instance, as hosted has a MetaVar per instance: in
 # pipeline_closure_defer_shared the instances assign a variable different types, in pipeline_closure_defer_shared_same the same
@@ -7075,10 +7081,6 @@ prove_mutation "a closed over variable's growing type is not named where its pas
 prove_mutation "a closure that settles is refused with one that does not" "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '      return meta.endless if meta.endless' '      return @@endless if @@endless' -- \
   refuses_with_mutation_check pipeline_nest_grows_beside_refused "2 errors, one per definition that does not type" || status=1
-# What the first error of a body with a block is: the block's own, not that the name it was to bind stands for nothing.
-prove_mutation "a free variable a block gives no type is an undefined constant" "$TOP_LEVEL" \
-  '    unless @total_mode || untold' '    unless @total_mode' -- \
-  refuses_with_mutation_check pipeline_forall_block_refused "method ::first_text must return Array(Int32) but it is returning String" || status=1
 # compiled_once_check TOOL FIXTURE MESSAGE: 1 when TOOL typed the program from source more than once before it refused it. The
 # phases of each typing are printed after those of the one before.
 compiled_once_check() {

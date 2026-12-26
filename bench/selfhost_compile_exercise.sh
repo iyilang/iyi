@@ -7061,6 +7061,11 @@ mutate_compiler_source "a global path reads the old package spelling" \
   '    imported_type_in(headerless_imports, name) || moved_package_item(name, written)' \
   '    imported_type_in(headerless_imports, name)' \
   -- check_port_fn moved_package_port
+mutate_compiler_source "a module's restriction finds no name the module imports" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '        found = program.imported_in_scope?(scope, name)' \
+  '        found = nil' \
+  -- check_port_fn typing_port imports_apart
 mutate_compiler_source "a restriction compared for the overload order is read with the imports of the file that wrote it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if imports = program.written_imports(path)

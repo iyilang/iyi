@@ -9,11 +9,13 @@ import compiler/native/link/link::{pdb_name_of}
 import std/file::{File}
 import std/process::{Process, ProcessError, ProcessResult}
 
-# What a command line asks that only iyi-hosted does, as the words after "this compiler does not".
+# What a command line asks that only iyi-hosted does, as the words after "this compiler does not". *told* is said on standard
+# error as the line is handed over, where what the user gets would otherwise not show that another compiler made it.
 pub class LeftToHosted
   getter what : String
+  getter told : String?
 
-  def initialize(@what : String)
+  def initialize(@what : String, @told : String? = nil)
   end
 end
 
@@ -40,6 +42,10 @@ pub class HostedCompiler
         # Microsoft's linker opens the program database that is there to write into it, and refuses one it did not make.
         File.delete?(pdb_name_of(output)) if output
       {% end %}
+      if told = left.told
+        STDERR.puts told
+        STDERR.flush
+      end
       # A build that only finds the socket in the environment would ask a daemon an older install left running.
       without = CommandFront.daemon? ? nil : {"IYI_DAEMON_SOCKET" => nil, "CRYSTAL_DAEMON_SOCKET" => nil}
       failed = Process.exec(path, Program.args, env: without)

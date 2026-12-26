@@ -442,6 +442,12 @@
 
 ### Added
 
+- **`--debug` in the self-hosted compiler describes the program's variables
+  and types.** It took the flag and wrote the lines of a plain build: a
+  debugger stopped where it was told to and had no variable to show. `build
+  --debug` and `run --debug` now go to `iyi-hosted`, which writes them, and
+  one line on standard error says so. A plain build keeps the lines and the
+  names that a breakpoint and a backtrace need.
 - **The self-hosted compiler's Windows link knows C's library and the
   Win32 functions programs declare.** A lib of a program's own that
   declares `strlen`, `qsort`, `atoi`, `GetTickCount64` or `FreeConsole`

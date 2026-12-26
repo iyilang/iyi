@@ -119,6 +119,9 @@ def run_case(index, who, inst, case, options):
         text = re.sub(r"ld: warning: object file .* was built for newer .*\n", "", text)
         # The linker hosted finds on this machine and asks the C compiler driver for.
         text = re.sub(r" -fuse-ld=\w+", "", text)
+        # What the port says of --debug: who builds such a program, in its help and as it hands the line over.
+        text = text.replace("Add full symbolic debug info (iyi-hosted builds it)", "Add full symbolic debug info")
+        text = re.sub(r"Note: iyi-hosted, the compiler built on Crystal, builds this one, for --debug\..*\n", "", text)
         # The commit, the date and whether the build was a release's are the build's own.
         text = re.sub(r"(built on \S+ [\w.-]+)( \[\w+\])?( \([\d-]+\))?\)", r"\1)", text)
         # The default triple's vendor is the LLVM build's.

@@ -238,6 +238,11 @@ pub class CommandExecutor
     if allocator = opts.flags.find { |flag| flag == "gc_none" || flag == "gc_boehm" || flag == "heap_partitions" }
       return LeftToHosted.new("build with another heap than the collector's (-D#{allocator})")
     end
+    # The debug information here is the lines of the code and the names of its functions.
+    if opts.debug == "all"
+      told = opts.output_format == "json" ? nil : "Note: iyi-hosted, the compiler built on Crystal, builds this one, for --debug. A build without it has the lines and the backtraces, and none of the variables and types."
+      return LeftToHosted.new("write the variables and types a debugger shows (--debug), only the lines and the backtraces a build without it has", told)
+    end
     named = opts.emit_targets.reject { |kind| kind == "obj" }.map { |kind| "--emit #{kind}" }
     named << "--ll" if opts.dump_ll
     if switch = named.first?

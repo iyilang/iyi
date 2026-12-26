@@ -20,9 +20,16 @@ What that cost, measured rather than reasoned about:
     said every field lived one field along, so a debugger showed the
     neighbour's bytes and the last field's were off the end.
 
-So this gate holds three things: the build works, the offsets are the
-ones iyi's layout requires, and - where the machine has a debugger -
-the debugger reads the values the program actually set.
+So this gate holds four things: the build works, the offsets are the
+ones iyi's layout requires, the debug information names the program's
+variables and fields, and - where the machine has a debugger - the
+debugger reads the values the program actually set.
+
+The third is what a compiler that takes `--debug` and writes the lines
+alone fails: its program runs, and a debugger has no variable to show.
+The compiler written in iyi did that until it left `--debug` to
+iyi-hosted, and bench/selfhost_tools_exercise.sh runs this file through
+it. `--one` leaves out the samples, which say nothing of who is asked.
 
 Teeth: against the commit before the fix, step 1 aborts here and step 3
 reads 32/64/96 where it wants 0/32/64.
@@ -65,12 +72,14 @@ FIXTURE = """class Shape
   getter width : Int32
   getter height : Int32
   getter name : String
+  @plinth : Int32 = 7
 
   def initialize(@width : Int32, @height : Int32, @name : String)
   end
 
   def area : Int32
-    @width * @height
+    gnomon = @width * @height
+    gnomon
   end
 end
 
@@ -80,6 +89,11 @@ puts shape.area.inspect
 
 # name => offset in bits, as `!DIDerivedType` writes it (and omits at 0).
 WANTED = {"width": 0, "height": 32, "name": 64}
+
+# A local variable and a field without a getter: no symbol, line or text
+# of the program has these names, so only what describes it to a debugger
+# can.
+NAMED = (b"gnomon\0", b"plinth\0")
 
 MEMBER = re.compile(
     r'!DIDerivedType\(tag: DW_TAG_member, name: "(\w+)".*?'
@@ -92,6 +106,15 @@ def step(name, ok, detail=""):
     print(f"debug info {'ok' if ok else 'FAIL'} {name}  {detail}")
     if not ok:
         FAILURES.append(name)
+
+
+def described(work, binary):
+    """The names of NAMED in *binary* or what the link wrote beside it:
+    DWARF in the program on Linux and in a `.dwarf` on darwin, CodeView in
+    a `.pdb` on Windows."""
+    data = b"".join(path.read_bytes() for path in sorted(work.iterdir())
+                    if path.stem == binary and path.suffix not in (".iyi", ".ll"))
+    return [name[:-1].decode() for name in NAMED if name in data]
 
 
 def main():
@@ -114,6 +137,19 @@ def main():
         ran = subprocess.run([str(binary)], capture_output=True, text=True)
         step("and runs", ran.stdout.strip() == "12",
              f"printed {ran.stdout.strip()!r}, wanted '12'")
+
+        found = described(work, "shape")
+        step("and describes the program's variables and fields",
+             len(found) == len(NAMED),
+             f"{found}, wanted {[name[:-1].decode() for name in NAMED]}")
+        # What the step above reads is not in every program.
+        subprocess.run([IYI, "build", str(source), "-o",
+                        str(work / "lines")],
+                       capture_output=True, text=True, cwd=REPO)
+        lines = (work / "lines").exists() or (work / "lines.exe").exists()
+        step("a build without --debug describes neither",
+             lines and not described(work, "lines"),
+             f"built: {lines}, {described(work, 'lines')}")
 
     # The offsets, from the compiler's own IR.
     emitted = subprocess.run([IYI, "build", "--debug", "--emit", "llvm-ir",
@@ -139,6 +175,8 @@ def main():
 
     # Every sample, because "every program" is the claim the abort broke.
     samples = sorted((REPO / "samples/iyi").glob("*.iyi"))
+    if "--one" in sys.argv[1:]:
+        samples = samples[:1]
     broken = []
     for sample in samples:
         out = work / (sample.stem + ".bin")
@@ -165,7 +203,7 @@ def main():
               "unchecked; the offsets above are the claim")
     else:
         session = subprocess.run(
-            [debugger, "-q", "-batch", "-ex", "break shape.iyi:15",
+            [debugger, "-q", "-batch", "-ex", "break shape.iyi:17",
              "-ex", "run", "-ex", "print *shape", str(binary)],
             capture_output=True, text=True, cwd=work, timeout=120)
         said = session.stdout

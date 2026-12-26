@@ -20,6 +20,7 @@ hosted	build --iyi-keep App hello.iyi
 hosted	build -Dgc_none hello.iyi
 hosted	run -Dgc_boehm hello.iyi
 hosted	build -Dheap_partitions hello.iyi
+hosted	build --debug hello.iyi
 differs	build --emit-iyimod mods -o a.out app/app.iyi
 hosted	build --crystal cr.cr
 hosted	run --stdin-filename s.cr
@@ -29,6 +30,7 @@ differs	build twice, --force, --stats
 # run
 differs	run --stats hello.iyi
 hosted	run --sandbox hello.iyi
+hosted	run -d flag.iyi
 hosted	run cr.cr
 # check
 hosted	check cr.cr

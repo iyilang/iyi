@@ -1,0 +1,6 @@
+# The generic class a struct is written under is named with the arguments it is written with.
+class Holder(T)
+end
+
+struct Held < Holder(Int32)
+end

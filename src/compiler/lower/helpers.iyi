@@ -21,6 +21,7 @@ import compiler/foundation/working_dir::{HostNames}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{Lowerer, MarkDecision, MarkEvent, MarkRecord, MarkStep}
 import compiler/syntax/ast::{ASTNode, Call, Cast, ClassDef, Def, FunDef, ModuleDef, NilableCast, NumberLiteral, Path, Primitive, ProcLiteral}
+import compiler/syntax/ast::{ArrayLiteral, Assign, Expressions, Generic, HashLiteral, If, NamedArgument, NamedTupleLiteral, Not, RangeLiteral, Splat, StringInterpolation, TupleLiteral, TypeOf, Var, Yield}
 import compiler/syntax/token::{NumberKind}
 import compiler/lower/typer::{primitive_kind}
 import compiler/syntax/visitor::{Visitor}
@@ -734,4 +735,63 @@ pub def numeric_literal_autocast?(node : ASTNode, from : Type, to : Type) : Bool
   from_kind = primitive_kind(from)
   to_kind = primitive_kind(to)
   node.is_a?(NumberLiteral) && (from_kind == "int" || from_kind == "float") && (to_kind == "int" || to_kind == "float")
+end
+
+# The arguments of *node* as it was written, a named one with its name.
+pub def written_operands(node : Call) : Array(ASTNode)
+  operands = [] of ASTNode
+  if obj = node.obj
+    operands << obj
+  end
+  node.args.each { |arg| operands << arg }
+  if named = node.named_args
+    named.each { |arg| operands << arg }
+  end
+  operands
+end
+
+# True when the expression has no type and reads a local that has none. A local read in code that can run
+# always has a type, or its def is refused, so this is the witness of a branch a type filter emptied:
+# `t1 == t2` under `if t2.is_a?(AliasType)` in the instance where `t2` is a VirtualType.
+# So is a call typing left with no type, for its receiver has no value (MainVisitor#leaf_call_untyped?).
+pub def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
+  return false unless low.analysed.type_of?(node).nil?
+  return true if node.is_a?(Var) || low.analysed.leaf_call?(node)
+  return true if untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
+  # A yield is what the block given to the def leaves, whose own yields are its writer's.
+  if node.is_a?(Yield)
+    frame = low.current_context
+    given = frame.block_node
+    writer = frame.block_context
+    return false if writer.nil? || !given.is_a?(Compiler::Syntax::Ast::Block)
+    low.context = writer
+    answer = reads_untyped_local?(low, given.as(Compiler::Syntax::Ast::Block).body)
+    low.context = frame
+    return answer
+  end
+  # A call that answers what its block does: `twice(2) { v }`.
+  block = node.is_a?(Call) ? node.block : nil
+  !block.nil? && reads_untyped_local?(low, block.body)
+end
+
+# What decides whether *node* has a type: the values it is made of, for the nodes a branch a type filter emptied leaves
+# without one.
+pub def untyped_operands(node : ASTNode) : Array(ASTNode)
+  case node
+  when TypeOf              then node.expressions
+  when Call                then written_operands(node).map { |operand| operand.is_a?(NamedArgument) ? operand.value : operand }
+  when Assign              then [node.value]
+  when TupleLiteral        then node.elements
+  when NamedTupleLiteral   then node.entries.map(&.value)
+  when ArrayLiteral        then node.elements
+  when HashLiteral         then node.entries.flat_map { |entry| [entry.key, entry.value] }
+  when If                  then [node.then, node.else]
+  when StringInterpolation then node.expressions
+  when Generic             then node.type_vars
+  when Expressions         then node.expressions
+  when Not                 then [node.exp] of ASTNode
+  when Splat               then [node.exp] of ASTNode
+  when RangeLiteral        then [node.from, node.to] of ASTNode
+  else                          [] of ASTNode
+  end
 end

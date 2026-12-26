@@ -26,14 +26,15 @@ pub class PortWarnings
     nil
   end
 
-  # A place is told of one thing once, unless its caller counts them itself (*once* false).
-  def self.add(location : Location, size : Int32, message : String, edit : ErrorEdit? = nil, once : Bool = true) : Nil
+  # A place is told of one thing once, unless its caller counts them itself (*once* false). What a macro makes may stand
+  # nowhere: its warning is told without a place.
+  def self.add(location : Location?, size : Int32, message : String, edit : ErrorEdit? = nil, once : Bool = true) : Nil
     return if @@silent
-    unless @@excluded.empty?
+    if location && !@@excluded.empty?
       written = File.expand_path(location.filename)
       return if @@excluded.any? { |path| written.starts_with?(path) }
     end
-    if once
+    if once && location
       key = "#{location}:#{message}"
       return if @@seen.includes?(key)
       @@seen.add(key)

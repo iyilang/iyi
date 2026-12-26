@@ -68,3 +68,100 @@ end
 after(3)
 before(3)
 within(3)
+
+# What the loop itself assigns is what the variables are where the loop's body ends, or where an `if` of it begins; an `if`
+# around the `defer` adds what the variable is without it.
+def loops(k : Int32) : Nil
+  v = 'c'
+  w = 1
+  if k == 3
+    defer begin
+      i = 0
+      while i < 2
+        i += 1
+        w = 2.5
+      end
+    end
+    v = true
+    v = "s"
+  end
+  puts typeof(v), typeof(w), v, w
+end
+
+def nested(k : Int32) : Nil
+  v = 'c'
+  w = 1
+  if k == 3
+    defer begin
+      i = 0
+      while i < 2
+        i += 1
+        j = 0
+        while j < 2
+          j += 1
+          w = 2.5
+        end
+        v = nil
+      end
+    end
+    v = "s"
+  end
+  puts typeof(v), typeof(w), w
+end
+
+def branched(k : Int32) : Nil
+  v = 'c'
+  w = 1
+  if k == 3
+    defer begin
+      i = 0
+      while i < 2
+        i += 1
+        v = 2.5 if i == 2
+        w = nil
+      end
+    end
+    v = "s"
+  end
+  puts typeof(v), typeof(w)
+end
+
+def passes(k : Int32) : Nil
+  v = 'c'
+  w = 1
+  z = true
+  if k == 3
+    defer begin
+      i = 0
+      while i < 3
+        i += 1
+        w = v
+        v = z
+        z = 2.5
+      end
+    end
+    v = "s"
+  end
+  puts typeof(v), typeof(w), typeof(z), z
+end
+
+def given_there(k : Int32) : Nil
+  v = 'c'
+  if k == 3
+    defer begin
+      i = 0
+      while i < 2
+        i += 1
+        given(1) { |q| v = 2.5 }
+      end
+    end
+    v = "s"
+  end
+  puts typeof(v), v
+end
+
+loops(3)
+nested(3)
+branched(3)
+passes(3)
+given_there(3)

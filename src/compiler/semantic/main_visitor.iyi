@@ -1699,6 +1699,10 @@ pub class MainVisitor < TypeNodeHost
   # with why a read of their value is refused: hosted reads their slot, which holds that type, as the flow's. A
   # `typeof` and the `class` of a variable of one type read nothing, so they stay. An assignment ends it.
   property misread_vars : Hash(String, String) = Hash(String, String).new
+  # What the slot of each may hold: a flow that holds it all reads it right (an `if` whose other branch adds the rest).
+  @misread_held : LocalTable = LocalTable.new
+  # The handler that noted it, which begins without it when a pass types it again.
+  @misread_from : Hash(String, UInt64) = Hash(String, UInt64).new
   @misread_class_ok : UInt64 = 0_u64
   property handler_inside_ensure : Bool = false
   property handler_inside_defer : Bool = false
@@ -1713,6 +1717,7 @@ pub class MainVisitor < TypeNodeHost
   # an array or hash literal with elements and no `of`, whose expansion types its element type with one) put another hash
   # in its place, and the writes that follow them are lost to the flow after the handler. The first one of the cleanup
   # notes the flow here; the writes of the cleanup that follow it are what hosted drops (see `hosted_drops_cleanup_write`).
+  # A `while` types its condition and body on the hash it finds, and puts another in its place where it ends.
   def note_cleanup_swap : Nil
     writes = @handler_writes.last?
     return if writes.nil?
@@ -1730,6 +1735,29 @@ pub class MainVisitor < TypeNodeHost
   def note_cleanup_renewal : Nil
     if swap = open_cleanup
       @vars.each { |name, _| swap.renewed.add(name) }
+    end
+    nil
+  end
+
+  # A pass over a loop of a cleanup is typed again: what the pass before noted of *swap* is taken back, *writes* being what the
+  # cleanup had written before the loop.
+  private def restart_cleanup_swap(swap : CleanupSwap, writes : Set(String)) : Nil
+    swap.vars = nil
+    swap.writes = nil
+    swap.later = Set(String).new
+    if held = @handler_writes.last?
+      since = [] of String
+      held.each { |name| since << name unless writes.includes?(name) }
+      since.each { |name| held.delete(name) }
+    end
+    nil
+  end
+
+  # Records a write to the handlers it is in; one in a cleanup that has put another flow in place is one hosted drops.
+  private def note_handler_write(writes : Set(String), name : String) : Nil
+    writes.add(name)
+    if (swap = @cleanup_swaps[writes.object_id]?) && swap.vars
+      swap.later.add(name)
     end
     nil
   end
@@ -1784,18 +1812,18 @@ pub class MainVisitor < TypeNodeHost
     writes.each do |name|
       next unless before_body.has_key?(name)
       actual = after_cleanup[name]?
-      expected = swapped.includes?(name) ? held[name]? : after_body[name]?
+      expected = swapped.includes?(name) || swap.renewed.includes?(name) ? held[name]? : after_body[name]?
       next if actual.nil? || expected.nil? || expected == actual
-      if swapped.includes?(name)
+      if swapped.includes?(name) && swap.later.includes?(name)
         # Hosted stores the write after the construct into a slot typed by the variable the construct left, and faults or
         # stores it where the flow's type says: the cleanup's code is not defined.
         refuse(node, "variable '#{name}' is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: its code stores the later write as #{expected.to_s} where the variable holds #{actual.to_s}, which faults or writes outside the slot")
         return kept
       end
       kept[name] = expected
-      unless @program.type_merge(expected, actual) == expected
-        @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup wrote it as #{actual.full_name} after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow: it holds #{expected.full_name} there, and hosted reads the slot, which holds the cleanup's value, as that type"
-      end
+      @misread_held[name] = actual
+      @misread_from[name] = node.object_id
+      @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup wrote it as #{actual.full_name} after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow: it holds #{expected.full_name} there, and hosted reads the slot, which holds the cleanup's value, as that type"
     end
     kept
   end
@@ -1805,18 +1833,20 @@ pub class MainVisitor < TypeNodeHost
   # not hold (`v = 2.5; [1].each { defer [2].each { v = nil } }; puts typeof(v)` prints Float64, the variable holds a Nil).
   # The port types the flow as hosted does; a read of the variable's value there reads the slot as the flow's type, as
   # hosted does, which is refused (misread_vars), and a `typeof` is not.
-  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : LocalTable, after_body : LocalTable) : Nil
+  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : LocalTable) : Nil
     swap.block_writes.each do |name, type|
       next unless before_body.has_key?(name)
-      flow = after_body[name]?
-      next if flow.nil? || @program.type_merge(flow, type) == flow
+      flow = @vars[name]?
+      next if flow.nil?
+      @misread_held[name] = type
+      @misread_from[name] = node.object_id
       @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup runs a block that wrote it as #{type.full_name}, which hosted leaves out of the flow: it holds #{flow.full_name} there, and hosted reads the slot, which holds the block's value, as that type"
     end
     nil
   end
 
   def handler_assign(name : String, type : Type) : Nil
-    @handler_writes.each { |writes| writes.add(name) }
+    @handler_writes.each { |writes| note_handler_write(writes, name) }
     unless @handler_vars.empty?
       vars = @handler_vars.last
       note_settle_entry(vars, name)
@@ -3051,7 +3081,7 @@ pub class MainVisitor < TypeNodeHost
         # An interpolation is typed String whatever its parts (visit(StringInterpolation)): the call the expander makes of it
         # is no such element.
         next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && (made = entry.as(Call).obj).is_a?(Path) && made.as(Path).global
-        if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
+        if entry.is_a?(Call) && no_return_operand?(entry.as(Call)) && !emptied_operand?(entry.as(Call))
           refuse(node, "not ported: #{what} that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
           return
         end
@@ -3596,7 +3626,7 @@ pub class MainVisitor < TypeNodeHost
     # no type there, and what holds it panics with "can't execute" where this port would have it print the raise.
     operand = node.exp
     operand = operand.as(Expressions).expressions[0] if operand.is_a?(Expressions) && operand.as(Expressions).expressions.size == 1
-    if operand.is_a?(Call) && no_return_operand?(operand.as(Call))
+    if operand.is_a?(Call) && no_return_operand?(operand.as(Call)) && !emptied_operand?(operand.as(Call))
       return refuse(node, "not ported: the `!` of a call with a NoReturn argument (`#{node}`): hosted leaves the `!` untyped, and the program panics where it is reached with \"can't execute ...: has no type\"")
     end
     exp_type = type_of?(node.exp)
@@ -4170,7 +4200,9 @@ pub class MainVisitor < TypeNodeHost
         @vars[node.name] = t
       end
       if reason = @misread_vars[node.name]?
-        if @typeof_nest == 0 && !(@misread_class_ok == node.object_id && !t.is_a?(UnionType) && !t.is_a?(VirtualType))
+        held = @misread_held[node.name]?
+        read_right = !held.nil? && @program.type_merge(t, held) == t
+        if @typeof_nest == 0 && !read_right && !(@misread_class_ok == node.object_id && !t.is_a?(UnionType) && !t.is_a?(VirtualType))
           return refuse(node, reason)
         end
       end
@@ -5206,7 +5238,7 @@ pub class MainVisitor < TypeNodeHost
         # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
         # reads this assignment's value (a call through a bare generic's name), so hosted refuses it.
         if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))
-          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, mod_type))
+          return refuse(node, untyped_variable(ivar_node, "instance variable", ivar_node.name, mod_type))
         end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
@@ -5231,7 +5263,7 @@ pub class MainVisitor < TypeNodeHost
       elsif target_type.is_a?(GenericClassInstanceType)
         gen_type = target_type.as(GenericClassInstanceType)
         if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))
-          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, gen_type))
+          return refuse(node, untyped_variable(ivar_node, "instance variable", ivar_node.name, gen_type))
         end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
@@ -5271,7 +5303,7 @@ pub class MainVisitor < TypeNodeHost
           # reads (`@@n += 1` in a subclass's body), where hosted reads the statement: not one inside an `if`, a loop, a `case`,
           # a block or a proc.
           if @scope.nil? && @body_cvar_assigns.includes?(node.object_id) && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
-            return refuse(node, untyped_variable(node, "class variable", cvar_node.name, mod_type))
+            return refuse(node, untyped_variable(cvar_node, "class variable", cvar_node.name, mod_type))
           end
           val_type = assign_autocast(node.value, val_type, cvar.type, node)
           return false if val_type.nil?
@@ -5283,7 +5315,7 @@ pub class MainVisitor < TypeNodeHost
           # Hosted declares a class variable only from a written type or a guess (class_vars_initializer_visitor.cr
           # 95-97, lookup_class_var): no guess reads this value, so hosted refuses the assignment.
           if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}") || InlineMacroLedger.def_hidden_assign?(node)
-            return refuse(node, untyped_variable(node, "class variable", cvar_node.name, mod_type))
+            return refuse(node, untyped_variable(cvar_node, "class variable", cvar_node.name, mod_type))
           end
           # Only a statement of the body is an initializer: the value of an assignment in a def (`@@a = a`) is read where
           # the def runs, with its own locals.
@@ -7159,6 +7191,10 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
+    unless @misread_vars.empty?
+      told = @misread_vars.keys.select { |name| @misread_from[name]? == node.object_id }
+      told.each { |name| @misread_vars.delete(name) }
+    end
     before_body = @vars.dup
     handler_vars = @vars.dup
     @handler_vars << handler_vars
@@ -7208,12 +7244,12 @@ pub class MainVisitor < TypeNodeHost
       @vars = after_body
       unless tail_handler?(node)
         dropped = hosted_drops_cleanup_write(node, swap, writes, before_body, after_body, after_cleanup)
-        hosted_cleanup_block_write(node, swap, before_body, after_body)
         swap.renewed.each do |name|
           if type = (before_body.has_key?(name) ? handler_vars : assigned)[name]?
             @vars[name] = type
           end
         end
+        hosted_cleanup_block_write(node, swap, before_body)
         if outer = open_cleanup
           swap.renewed.each { |name| outer.renewed.add(name) }
         end
@@ -7230,7 +7266,7 @@ pub class MainVisitor < TypeNodeHost
       # handler NoReturn whatever its body's type.
       if cleanup = node.ensure
         cleanup_type = child_type(cleanup)
-        type = cleanup_type if cleanup_type.is_a?(NoReturnType)
+        type = cleanup_type if cleanup_type.is_a?(NoReturnType) && !untyped_in_hosted?(cleanup)
       end
       set_type(node, type)
     end
@@ -7345,7 +7381,8 @@ pub class MainVisitor < TypeNodeHost
     elsif then_var
       if then_unreachable
         if cond_var && !else_unreachable
-          # Narrowed to empty in else; keep nothing here
+          # Hosted binds the variable to the end of the other branch, which has no value (conditional_no_return).
+          merged = @program.no_return_type
         elsif cond_var
           merged = cond_var
         elsif !else_unreachable && !else_untyped.has_key?(name)
@@ -7372,7 +7409,8 @@ pub class MainVisitor < TypeNodeHost
     elsif else_var
       if else_unreachable
         if cond_var && !then_unreachable
-          # Narrowed to empty in then
+          # Hosted binds the variable to the end of the other branch, which has no value (conditional_no_return).
+          merged = @program.no_return_type
         elsif cond_var
           merged = cond_var
         elsif !then_unreachable && !then_untyped.has_key?(name)
@@ -8003,7 +8041,11 @@ pub class MainVisitor < TypeNodeHost
 
   def visit(node : While) : Bool
     note_cleanup_renewal
-    note_cleanup_swap
+    cleanup_swap = open_cleanup
+    cleanup_writes = Set(String).new
+    if cleanup_swap && (written = @handler_writes.last?)
+      written.each { |name| cleanup_writes.add(name) }
+    end
     note_rebind_all
     before_cond_vars_copy = @vars.dup
     before_cond_untyped = @untyped_locals.dup
@@ -8055,6 +8097,7 @@ pub class MainVisitor < TypeNodeHost
       pass_start_vars = @vars.dup
       head_vars = pass_start_vars
       @type_filters = nil
+      restart_cleanup_swap(cleanup_swap, cleanup_writes) if cleanup_swap
       renew_cleanup_entries
       @needs_type_filters = @needs_type_filters + 1
       node.cond.accept(self)
@@ -8076,6 +8119,7 @@ pub class MainVisitor < TypeNodeHost
       @handler_direct_exit = false
       @dead_depth = @dead_depth + 1 if body_dead
       node.body.accept(self)
+      note_cleanup_swap if cleanup_swap
       body_unreachable = @unreachable
       @dead_depth = @dead_depth - 1 if body_dead
       @jump_whiles.pop
@@ -10380,12 +10424,13 @@ pub class MainVisitor < TypeNodeHost
           end
           if missing_name?(r, d)
             left = CallMatch.restrict_by_parts(ts, (@program.def_owner(d) || @current_type).as(ModuleType), r, arg_t, rec_type, [] of String, free_bound, nil)
-            if left.nil? || left.type.nil?
+            kept = left ? left.type : nil
+            if kept.nil? || (arg_t.is_a?(UnionType) && kept.full_name != arg_t.full_name)
               e_def << di
               e_key << keys[i]
               e_actual << arg_t
               e_expected << WrittenRestriction.new(@program, r.to_s)
-              e_extra << false
+              e_extra << !kept.nil?
             end
             i = i + 1
             next
@@ -10411,7 +10456,10 @@ pub class MainVisitor < TypeNodeHost
             e_actual << arg_t
             # Hosted reads the restriction with lookup_type? (call_error.cr:967), which resolves an alias: `t : AB2`
             # of `alias AB2 = AB`, `alias AB = A | B` is named Ty, not AB2.
-            e_expected << @program.remove_alias(exp_t)
+            # A recursive alias stays (type_lookup.cr:169-176), and `Class` is told by its name, not as the class of any Object.
+            class_type = @program.types["Class"]
+            named_class = r.is_a?(Path) && r.names.size == 1 && r.names[0] == "Class" && exp_t == TypeQueries.virtual_type(class_type)
+            e_expected << (named_class ? class_type : @program.remove_alias_if_simple(exp_t))
             e_extra << (r.is_a?(Union) ? !union_keeps_none?(r.as(Union), arg_t, rec_type, d) : !ts.restrict(arg_t, exp_t).nil?)
           end
         end
@@ -10541,6 +10589,10 @@ pub class MainVisitor < TypeNodeHost
   private def writes_underscore?(node : ASTNode) : Bool
     return node.as(Union).types.any? { |member| writes_underscore?(member) } if node.is_a?(Union)
     return node.as(Generic).type_vars.any? { |argument| writes_underscore?(argument) } if node.is_a?(Generic)
+    if node.is_a?(ProcNotation)
+      return true if (output = node.as(ProcNotation).output) && writes_underscore?(output)
+      return (inputs = node.as(ProcNotation).inputs) ? inputs.any? { |input| writes_underscore?(input) } : false
+    end
     node.is_a?(Underscore)
   end
 
@@ -11396,7 +11448,7 @@ pub class MainVisitor < TypeNodeHost
     end
     # A write made while a cleanup is typed is the enclosing handler's (its body holds the cleanup's handler); the
     # flow after the cleanup's own handler keeps the body's variable, as hosted does.
-    writes.each_with_index { |written, index| written.add(name) unless inside_ensure && index == writes.size - 1 }
+    writes.each_with_index { |written, index| note_handler_write(written, name) unless inside_ensure && index == writes.size - 1 }
     unless vars.empty?
       handler = vars.last
       note_settle_entry(handler, name)
@@ -12213,6 +12265,11 @@ pub class MainVisitor < TypeNodeHost
                 # So does one that ends in a call on an abstract type no concrete class descends from, whose literal has no
                 # type either (match_block_arg: the block is the output written, or returns nothing).
                 captured_leaf = block_type.nil? && @dead_depth == 0 && leaf_call_below?(block_body)
+                # Nor has one that ends in a call with an operand that never returns, which hosted does not look up (call.cr:113-114).
+                if block_type.is_a?(NoReturnType) && untyped_in_hosted?(block_body)
+                  block_type = nil
+                  captured_leaf = true
+                end
                 if block_type.nil? && (@dead_depth > 0 || captured_leaf)
                   block_type = @program.nil_type if notation.output.nil?
                   if (output = notation.output) && !output.is_a?(Underscore)
@@ -12281,11 +12338,17 @@ pub class MainVisitor < TypeNodeHost
                       # Hosted restricts the block's type by the output (call.cr 1424-1434) and refuses only when that
                       # leaves nothing: a block type no alternative of the output takes while a name of it stays unbound
                       # (`Int32` for `Array(R)?`) is refused with hosted's message. Anything the restriction matched
-                      # stands (`Array(Int32) | String` for `Array(R)?`, `Nil` for `R?`).
-                      if unbound_output && !output.is_a?(Path) && !bt.is_a?(NoReturnType) && FreeBindings.unbound?(output, free_names, bound)
-                        unless unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)
-                          refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}")
-                        end
+                      # stands (`Array(Int32) | String` for `Array(R)?`, `Nil` for `R?`); a name that was bound does not
+                      # make the rest fit (`{Int32, Int32}` for `{R, String}`).
+                      if unbound_output && !output.is_a?(Path) && !bt.is_a?(NoReturnType)
+                        fits = if FreeBindings.unbound?(output, free_names, bound)
+                                 unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)
+                               else
+                                 writer = (@program.def_owner(target_def) || @current_type).as(ModuleType)
+                                 met = ArgRestriction.restrict_argument(type_node_system(@program), writer, output, bt, rec_type, free_names, bound.dup)
+                                 !met.type.nil? || !met.error.nil?
+                               end
+                        refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}") unless fits
                       end
                     end
                   else
@@ -13812,6 +13875,10 @@ pub class MainVisitor < TypeNodeHost
                 else
                   "::#{definition.name}"
                 end
+    # A def expanded for a call's named arguments is named after them too, `double:a`: told as it is written.
+    if expanded = definition.name.index(':')
+      reference = reference[0, reference.size - definition.name.size + expanded]
+    end
     message = "method #{reference} must return #{mismatch_type_name(held)} but it is returning #{mismatch_type_name(members)}"
     unless extra.empty?
       message += "\n#{extra.map { |member| shown_name(member) }.join(" and ")} #{extra.size == 1 ? "is" : "are"} not in the declared type"
@@ -14200,6 +14267,17 @@ pub class MainVisitor < TypeNodeHost
       return true if named.any? { |arg| type_of?(arg.value).is_a?(NoReturnType) }
     end
     false
+  end
+
+  # Whether an operand of the call is a variable that has no value (merge_if_var).
+  def emptied_operand?(node : Call) : Bool
+    return true if (obj = node.obj) && emptied_read?(obj)
+    return true if node.args.any? { |arg| emptied_read?(arg) }
+    (named = node.named_args) ? named.any? { |arg| emptied_read?(arg.value) } : false
+  end
+
+  private def emptied_read?(node : ASTNode) : Bool
+    node.is_a?(Var) && type_of?(node).is_a?(NoReturnType)
   end
 
   # Whether an operand of the call never returns, so hosted does not look the call up (call.cr:113-114) and leaves it untyped.
@@ -14947,9 +15025,15 @@ pub class MainVisitor < TypeNodeHost
       @call_receivers.delete(node)
       @call_target_defs.delete(node)
       @call_dispatch_targets.delete(node)
-      set_type(node, @program.no_return_type)
-      @unreachable = true
       @type_filters = nil
+      # A variable the tests around it left no value: the call never runs, and what reads it has no type either.
+      if emptied_operand?(node)
+        @node_types.delete(node)
+        @untyped_reasons[node] = LEAF_CALL_REASON
+        return false
+      end
+      # The flow is what the operand visited last left (visit_any): `f(raise "x")` ends it, `f(raise "x") + 1` does not.
+      set_type(node, @program.no_return_type)
       return false
     end
     # What reads a call left untyped for want of a concrete class (leaf_call_untyped?) is untyped too, also through a
@@ -18146,6 +18230,8 @@ end
 class CleanupSwap
   property vars : LocalTable? = nil
   property writes : Set(String)? = nil
+  # The variables written after that.
+  property later : Set(String) = Set(String).new
   # What the blocks the cleanup runs wrote to the variables of the scope.
   getter block_writes : LocalTable = LocalTable.new
   # The variables a call with a block gave new entries before that (MainVisitor#note_cleanup_renewal).

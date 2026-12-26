@@ -1,0 +1,37 @@
+# A def that says `: Nil` answers nil whatever its body ends in, so a `break` out of its block gives the call the only other
+# value there is.
+class Holder
+  property held : Int32 | String | Nil = nil
+
+  def each(&) : Nil
+    yield @held
+  end
+end
+
+def twice(&) : Nil
+  yield 1
+  yield 2
+end
+
+def seen(k : Int32)
+  last = nil
+  Holder.new.each do |x|
+    case last
+    when String
+      break {1, "t"} if k > 1
+    end
+    last = x
+  end
+end
+
+def second
+  last = nil
+  twice do |x|
+    if last.is_a?(String)
+      break {x, "t"}
+    end
+    last = "s"
+  end
+end
+
+puts typeof(seen(1)), seen(1), seen(2), typeof(second), second

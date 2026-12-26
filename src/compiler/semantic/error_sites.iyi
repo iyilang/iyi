@@ -261,8 +261,9 @@ pub class ErrorSites
   def self.name_size(node : ASTNode) : Int32
     if node.is_a?(Call)
       call = node.as(Call)
-      # Hosted parser.cr gives a call written in brackets no name to underline. The compiler's own has one.
-      return 0 if !call.iyi_synthetic && (call.name == "[]" || call.name == "[]?" || call.name == "[]=")
+      # Hosted parser.cr gives a call written in brackets no name to underline. The compiler's own has one, as the calls
+      # `c[1] += 2` stands for do.
+      return 0 if call.args_in_brackets && !call.iyi_synthetic
       return call.name.size - 1 if call.name.ends_with?("=") || call.name.ends_with?("@")
       return call.name.size
     end

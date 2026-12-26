@@ -1,0 +1,6 @@
+# An alternative of the argument no arrow takes: the call is told by the whole argument.
+def take(x : (Int32 -> _) | Nil) : String
+  typeof(x).to_s
+end
+
+take(1 > 2 ? 'c' : ->(x : Int32) { x })

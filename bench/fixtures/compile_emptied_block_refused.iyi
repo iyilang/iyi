@@ -1,0 +1,11 @@
+# A block that ends in a call on a value a test left none has no type for its def's free variable.
+def keep(&b : -> T) : T forall T
+  b.call
+end
+
+def u(x : Array(Int32))
+  return 5 if !x.is_a?(Nil)
+  puts keep { x.size }
+end
+
+u([1])

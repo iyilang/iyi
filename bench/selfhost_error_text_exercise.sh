@@ -178,6 +178,34 @@ prove_mutation "a token put back after a look ahead has lost its macro" "$REPO/s
   '    @macro_text = other.macro_text' \
   '    @macro_text = 0' \
   -- told_the_same expansion_colon || status=1
+prove_mutation "a full trace tells a call with what its def is given" "$SEMANTIC/error_report.iyi" \
+  '    given = site.as(Call).args if site.is_a?(Call)' \
+  '    given = site.as(Call).args if false' \
+  -- told_the_same named_arguments_return || status=1
+prove_mutation "the call that fills a default in stands nowhere" "$SEMANTIC/default_arguments.iyi" \
+  'call_args).at(rec_def.location)' \
+  'call_args)' \
+  -- told_the_same filled_default || status=1
+prove_mutation "a warning without a place is dropped" "$REPO/src/compiler/foundation/port_warnings.iyi" \
+  '    return if @@silent' \
+  '    return if @@silent || location.nil?' \
+  -- told_the_same accept_placeless_warnings || status=1
+prove_mutation "a message's last line end opens a line" "$REPO/src/compiler/foundation/error_text.iyi" \
+  '    lines = ErrorText.split_lines(message)' \
+  "    lines = message.split('\\n')" \
+  -- told_the_same message_line_end || status=1
+prove_mutation "a def is told under the name its named arguments give it" "$SEMANTIC/main_visitor.iyi" \
+  "    if expanded = definition.name.index(':')" \
+  "    if false && (expanded = definition.name.index(':'))" \
+  -- told_the_same named_arguments_return || status=1
+prove_mutation "a struct's generic class is told with its parameters" "$SEMANTIC/top_level.iyi" \
+  '(node.superclass.is_a?(Generic) ? node.superclass : sc_cls).to_s' \
+  'sc_cls.to_s' \
+  -- told_the_same struct_under_class_instance || status=1
+prove_mutation "a macro site that writes nothing is expanded again" "$SEMANTIC/inline_macros.iyi" \
+  '        out << Nop.new.at(n) if keep_empty' \
+  '        out << n if keep_empty' \
+  -- told_the_same accept_macro_output || status=1
 prove_mutation "a stray break is taken" "$SEMANTIC/main_visitor.iyi" \
   '      return refuse(node, "invalid break")' \
   '      return false' \
@@ -418,6 +446,18 @@ prove_mutation "an ensure in a def is told where its body starts" "$REPO/src/com
   '    ex.ensure_location = @ensure_location' \
   '' \
   -- told_only ensure_suffix ensure_suffix || status=1
+prove_mutation "a parameter that is a variable no one types is told at the end of its def" "$SEMANTIC/main_visitor.iyi" \
+  'untyped_variable(ivar_node, "instance variable", ivar_node.name, mod_type)' \
+  'untyped_variable(node, "instance variable", ivar_node.name, mod_type)' \
+  -- told_only ivar_parameter ivar_parameter_place || status=1
+prove_mutation "a recursive alias is told as what it stands for" "$SEMANTIC/main_visitor.iyi" \
+  '(named_class ? class_type : @program.remove_alias_if_simple(exp_t))' \
+  '(named_class ? class_type : @program.remove_alias(exp_t))' \
+  -- told_only expected_alias expected_alias || status=1
+prove_mutation "Class is told as the class of Object" "$SEMANTIC/main_visitor.iyi" \
+  '(named_class ? class_type : @program.remove_alias_if_simple(exp_t))' \
+  '@program.remove_alias_if_simple(exp_t)' \
+  -- told_only expected_class expected_class || status=1
 prove_mutation "a value a type's body assigns is read before its variable is known" "$SEMANTIC/main_visitor.iyi" \
   '      refuse_unguessed_ivar(node, owner)
       collect_initializer(' \
@@ -439,6 +479,18 @@ prove_mutation "Nil has a new" "$SEMANTIC/new.iyi" \
   '"NamedTuple", "Nil", "Bool"' \
   '"NamedTuple", "Bool"' \
   -- told_only nil_new nil_new || status=1
+prove_mutation "a call an index's operator assignment stands for has no name to underline" "$SEMANTIC/error_sites.iyi" \
+  '      return 0 if call.args_in_brackets && !call.iyi_synthetic' \
+  '      return 0 if call.name.starts_with?("[]") && !call.iyi_synthetic' \
+  -- told_only index_assignment_call index_assignment_call || status=1
+prove_mutation "an arrow with a _ in it is told as a type" "$SEMANTIC/main_visitor.iyi" \
+  '      return true if (output = node.as(ProcNotation).output) && writes_underscore?(output)' \
+  '      return false' \
+  -- told_only expected_arrow expected_arrow || status=1
+prove_mutation "an argument a written arrow takes a part of is not told" "$SEMANTIC/main_visitor.iyi" \
+  '            if kept.nil? || (arg_t.is_a?(UnionType) && kept.full_name != arg_t.full_name)' \
+  '            if kept.nil?' \
+  -- told_only expected_arrow_partly expected_arrow_partly || status=1
 prove_mutation "a pass over a statement list drops what a branch nothing enters refused" "$SEMANTIC/main_visitor.iyi" \
   '      if @speculation.depth == @loop_speculation + @settle_depth' \
   '      if @speculation.depth == @loop_speculation' \

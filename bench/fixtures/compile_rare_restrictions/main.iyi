@@ -422,3 +422,16 @@ def kinds(**x) : String
 end
 
 puts kinds(a: Int32), kinds(a: Int32, b: Int32), kinds(a: Int32, b: String), kinds(a: 1)
+# `Union(Array(T), T)` takes T from the first member of the value's type: the Nil, where the other is one class, with subclasses
+# or without; and it is the last beside two.
+def first(x : Union(Array(T), T)) : String forall T
+  "#{typeof(x)} #{T}"
+end
+
+def first(x) : String
+  "rest #{typeof(x)}"
+end
+
+2.times do |k|
+  puts first(k == 1 ? Paw.new : nil), first(k == 1 ? Mule.new : nil), first(k == 1 ? Paw.new : (nil || Mule.new)), first(k == 1 ? 5 : nil)
+end

@@ -11399,8 +11399,10 @@ pub class MainVisitor < TypeNodeHost
       elsif types = write.types
         value = write.value.as(Type)
         now = types[write.name]?
+        # Journaled where it changes nothing too: the instance being typed around this one makes the write again from its own
+        # list, over a table that may not hold it then.
+        note_settle_entry(types, write.name)
         if now.nil? || now.as(Type) != value
-          note_settle_entry(types, write.name)
           types[write.name] = now ? @program.type_merge(now.as(Type), value) : value
         end
       elsif list = write.list

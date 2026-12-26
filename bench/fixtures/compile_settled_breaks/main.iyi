@@ -282,3 +282,38 @@ end
 late_in_a_loop(1)
 late_in_a_loop(2)
 late_in_a_loop(3)
+
+# What a write leaves unchanged is made again too, by an instance taken over for the outer block.
+def swapped_until(k : Int32) : Nil
+  c = "s"
+  d : String? = nil
+  [1, 2].each do |q|
+    [3, 4].each do |e|
+      puts d.inspect
+    end
+    t = c
+    c = d
+    d = t
+    break if d.is_a?(String)
+  end
+  puts c.inspect, d.inspect
+end
+
+swapped_until(1)
+
+# A block in a block reads what the outer one writes after it.
+def swapped_inside : Nil
+  a : Int32? = 1
+  b : Int32? = nil
+  d = nil
+  [1, 2].each do |q|
+    [1, 2].each do |z|
+      puts d.inspect
+      b, a = a, b
+    end
+    d = a
+  end
+  puts d.inspect
+end
+
+swapped_inside

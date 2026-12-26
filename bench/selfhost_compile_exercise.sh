@@ -7945,6 +7945,11 @@ mutate_compiler_source "a call on a generic class no instance is made of is type
   '        return false if rec_type.is_a?(GenericClassType) && leaf_call_untyped?(node, rec_type)' \
   '' \
   -- check_port_fn typing_port extended_program
+mutate_compiler_source "an instance taken again keeps no write that changed nothing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        note_settle_entry(types, write.name)\n        if now.nil? || now.as(Type) != value\n' \
+  $'        if now.nil? || now.as(Type) != value\n          note_settle_entry(types, write.name)\n' \
+  -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a call typed again loses the variables its block's breaks leave it with" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          writer_owner.exits = former.exits' \

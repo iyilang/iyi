@@ -1,0 +1,86 @@
+# The signal the collector stops threads with, against the signals a program names and the ones sent from outside.
+# bench/std_signal_exercise.sh runs it; the argument says how.
+#
+#   wait, ignore   the program waits for USR1, or ignores it, and collects with a second thread alive. The stop was USR1's own:
+#                  the collection never ended.
+#   storm          eight parallel tasks allocate and check what they hold while a ninth collects, until a USR2 ends them; the gate
+#                  sends USR1, which the program waits for, and URG, which is the stop's and asks for nothing.
+import std/gc::{GC}
+import std/signal::{Signal}
+
+STOPPED = Atomic(Int32).new(0)
+ARRIVED = Atomic(Int32).new(0)
+CHECKED = Atomic(Int32).new(0)
+
+# Lists held over many collections, each word read back.
+def churn(task : Int32) : Nil
+  kept = [] of Array(Int64)
+  round = 0_i64
+  while STOPPED.get == 0
+    row = Array(Int64).new(16) { |i| round * 100_i64 + i.to_i64 }
+    kept << row
+    kept.shift if kept.size > 200
+    if round % 64_i64 == 0_i64
+      kept.each do |held|
+        base = held[0]
+        held.each_with_index { |value, i| raise "task #{task}: #{value} where #{base + i.to_i64} was" if value != base + i.to_i64 }
+      end
+      CHECKED.add(1)
+    end
+    round += 1_i64
+  end
+end
+
+def collect_beside_a_thread(name : String) : Nil
+  sleep(50)
+  before = GC.stats.collections
+  GC.collect
+  puts "#{name}: a collection with a second thread ended" if GC.stats.collections > before
+  exit(0)
+end
+
+case Program.args[0]
+when "wait"
+  group do |g|
+    g.spawn(unit: :new) { sleep(60000); 0 }
+    g.spawn { Signal.wait(Signal::USR1); 0 }
+    g.spawn { collect_beside_a_thread("wait"); 0 }
+  end
+when "ignore"
+  Signal.ignore(Signal::USR1)
+  group do |g|
+    g.spawn(unit: :new) { sleep(60000); 0 }
+    g.spawn { collect_beside_a_thread("ignore"); 0 }
+  end
+when "storm"
+  before = GC.stats.collections
+  # Until the wait below takes them, neither ends the program.
+  Signal.ignore(Signal::USR1, Signal::USR2)
+  group do |g|
+    8.times { |task| g.spawn(unit: :new) { churn(task); 0 } }
+    g.spawn do
+      while STOPPED.get == 0
+        GC.collect
+        sleep(1)
+      end
+      0
+    end
+    g.spawn do
+      puts "ready"
+      while true
+        signal = Signal.wait(Signal::USR1, Signal::USR2)
+        break if signal.is_a?(Cancelled)
+        if signal == Signal::USR2
+          STOPPED.set(1)
+          break
+        end
+        ARRIVED.add(1)
+      end
+      0
+    end
+  end
+  raise "no USR1 arrived" if ARRIVED.get == 0
+  raise "nothing was checked" if CHECKED.get < 8
+  raise "#{GC.stats.collections - before} collections" if GC.stats.collections - before < 20
+  puts "storm: every list whole"
+end

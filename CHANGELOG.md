@@ -37,6 +37,18 @@
 
 ### Fixed
 
+- **`SIGUSR1` is the program's, and a server that is sent it no longer
+  hangs.** The runtime stopped its threads for a collection with that
+  signal. A program that waited for it (`Signal.wait(Signal::USR1)`),
+  ignored it, or was sent `kill -USR1` from outside, as some log rotations
+  do, hung for good at its next collection with a second thread. The stop
+  is `SIGURG` now, and one the runtime did not send parks no thread.
+  **What changes for a server: a `USR1` it does not name ends it**, the
+  system's default. If a log rotation sends one, name it: `Signal.each(
+  Signal::USR1) { ... }` to act on it, `Signal.ignore(Signal::USR1)` to
+  drop it. One task waits for signals at a time in a program, so beside a
+  framework that waits for `INT` and `TERM`, ignoring it is the way. Linux
+  and macOS.
 - **A Windows program whose threads start together no longer ends "out of
   memory" with memory free.** Two threads that each asked for their first
   heap arena could take each other's address 64 times running, once in
@@ -34188,7 +34200,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,944-line library and nothing else. Every other
+  written against iyi's own 37,978-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

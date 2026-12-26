@@ -11,7 +11,8 @@
 # and that a broken module is caught: a wait that never takes an arrival,
 # a handler never installed, a `Signal.each` that never runs its block, an
 # arrival an ignore did not drop, an ignore that keeps the default, and a
-# reset that keeps the signal ignored.
+# reset that keeps the signal ignored. Then the signal the collector stops
+# threads with, beside the program's own (bench/stop_signal.iyi).
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -502,6 +503,79 @@ else
       status=1
     fi
   fi
+fi
+
+# The runtime stops its threads for a collection with a signal of its own, SIGURG (iyi/thread.iyi): a program may wait for or
+# ignore every signal `Signal` names, and one sent from outside parks nobody. Windows suspends a thread and sends none.
+if [ "$WINDOWS" -eq 0 ]; then
+  STOP="$REPO/bench/stop_signal.iyi"
+  stop_build() { # stop_build <name> <search path> [flags...]
+    local name="$1" path="$2"
+    shift 2
+    IYI_PATH="$path" "$IYI" build "$@" -o "$WORK/$name" "$STOP" >"$WORK/$name.build.log" 2>&1 && return 0
+    echo "  $name: build failed"
+    tail -12 "$WORK/$name.build.log" | sed 's/^/    /'
+    status=1
+    return 1
+  }
+  for flags in "" --release; do
+    echo
+    echo "== the collector's stop signal beside the program's own${flags:+ ($flags)}"
+    if stop_build "stop$flags" "$IYI_PATH" $flags; then
+      "$PY" "$REPO/bench/stop_signal.py" "$WORK/stop$flags" || status=1
+    fi
+  done
+
+  echo
+  echo "== proving the stop's checks can fail"
+  # A copy of the library with one line of iyi/thread.iyi changed.
+  stop_broken() { # stop_broken <name> <label> <old> <new> <what the driver says>
+    local name="$1" label="$2" old="$3" new="$4" said="$5"
+    rm -rf "$WORK/$name-src"
+    cp -R "$REPO/src" "$WORK/$name-src"
+    if ! OLD="$old" NEW="$new" "$PY" - "$WORK/$name-src/iyi/thread.iyi" <<'PY'
+import os, sys
+path, old, new = sys.argv[1], os.environ["OLD"], os.environ["NEW"]
+text = open(path, encoding="utf-8").read()
+if text.count(old) != 1:
+    sys.exit(1)
+open(path, "w", encoding="utf-8", newline="\n").write(text.replace(old, new))
+PY
+    then
+      echo "  $label: the patch did not apply"
+      status=1
+      return
+    fi
+    stop_build "$name" "$WORK/$name-src${PSEP}$REPO/samples/iyi" || return
+    if "$PY" "$REPO/bench/stop_signal.py" "$WORK/$name" 10000 15 >"$WORK/$name.out" 2>&1; then
+      echo "  $label was not caught"
+      status=1
+    elif ! grep -q "^  $said" "$WORK/$name.out"; then
+      echo "  $label failed, but not where it should have:"
+      tail -3 "$WORK/$name.out" | sed 's/^/    /'
+      status=1
+    else
+      echo "  $label is caught: $(tail -1 "$WORK/$name.out" | cut -c3-80)"
+    fi
+  }
+  if [ "$(uname -s)" = Darwin ]; then
+    stop_broken stopusr1 "a stop sent as USR1" 'IYI_SIGSTOP_THE_WORLD = 16_i32' 'IYI_SIGSTOP_THE_WORLD = 30_i32' "wait: "
+  else
+    stop_broken stopusr1 "a stop sent as USR1" 'IYI_SIGSTOP_THE_WORLD = 23_i64' 'IYI_SIGSTOP_THE_WORLD = 10_i64' "wait: "
+    stop_broken stopmask "a stop signal left blocked" \
+      '__iyi_conc_syscall6(IYI_SYS_RT_SIGPROCMASK, 1_i64,' '__iyi_conc_syscall6(IYI_SYS_RT_SIGPROCMASK, 0_i64,' "[a-z]*: hung"
+  fi
+  stop_broken stopstray "a handler that parks for a signal no stop sent" \
+    '        IyiHeap.request_stop
+        return
+      end
+      return unless asked?(line)' '        IyiHeap.request_stop
+        return
+      end' "storm: "
+  stop_broken stoptwice "a thread that parks twice for one stop" \
+    '        return unless asked?(line)
+      {% end %}' '        nil
+      {% end %}' "storm: "
 fi
 
 echo

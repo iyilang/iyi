@@ -94,6 +94,8 @@
   #      "am I inside the allocator?" for itself, and that answer decides
   #      whether the stop may take it where it stands
   # +80  the pthread_t, on Linux when libc made the thread; 0 for a clone
+  # +88  1 from the stopper's signal until the thread takes it, parking for
+  #      that stop (`asked?`); 0 between stops
   # +128 the spill: 32 words for whatever registers the stop captured
   IYI_TL_HANDLE  =   0_u64
   IYI_TL_NEXT    =   8_u64
@@ -105,6 +107,7 @@
   IYI_TL_OBJECT  =  56_u64
   IYI_TL_CACHE   =  72_u64
   IYI_TL_PTHREAD =  80_u64
+  IYI_TL_ASKED   =  88_u64
   IYI_TL_SPILL   = 128_u64
   IYI_TL_SPILL_END = 384_u64
 
@@ -130,6 +133,7 @@
       IYI_SYS_GETTID       = 186_i64
       IYI_SYS_TGKILL       = 234_i64
       IYI_SYS_RT_SIGACTION =  13_i64
+      IYI_SYS_RT_SIGPROCMASK = 14_i64
       IYI_SYS_SCHED_YIELD  =  24_i64
       IYI_SYS_GETAFFINITY  = 204_i64
       # SA_SIGINFO | SA_RESTORER | SA_RESTART: x86_64 has no vdso
@@ -152,6 +156,7 @@
       IYI_SYS_GETTID       = 178_i64
       IYI_SYS_TGKILL       = 131_i64
       IYI_SYS_RT_SIGACTION = 134_i64
+      IYI_SYS_RT_SIGPROCMASK = 135_i64
       IYI_SYS_SCHED_YIELD  = 124_i64
       IYI_SYS_GETAFFINITY  = 123_i64
       # SA_SIGINFO | SA_RESTART; the vdso supplies the return.
@@ -170,7 +175,11 @@
     # probe's flags: the tid is in the line before `clone` returns to the
     # parent, so a stop that begins the instant after can name the child.
     IYI_CLONE_FLAGS = 0x013d0f00_i64
-    IYI_SIGSTOP_THE_WORLD = 10_i64
+    # SIGURG, which ends nobody by default, which `Signal` does not name, and
+    # which Go stops its threads with. It was SIGUSR1: a program that waited
+    # for that one or ignored it took the stop's handler away, and its next
+    # collection with a second thread never ended.
+    IYI_SIGSTOP_THE_WORLD = 23_i64
     IYI_FUTEX_WAIT = 0_i64
     IYI_FUTEX_WAKE = 1_i64
 
@@ -360,7 +369,7 @@
     # <mach/thread_switch.h>: the caller's priority dropped to the lowest
     # for the time given in milliseconds, or until it runs again.
     IYI_SWITCH_OPTION_DEPRESS = 1_i32
-    IYI_SIGSTOP_THE_WORLD = 30_i32
+    IYI_SIGSTOP_THE_WORLD = 16_i32 # SIGURG here; Linux's says why
     # struct sigaction on darwin arm64 is sixteen bytes: the handler, then
     # `sa_mask` and `sa_flags` packed into the second word. SA_SIGINFO
     # (0x40) | SA_RESTART (0x02), in the high half.
@@ -1019,6 +1028,11 @@
         action[3] = 0_u64
         result = __iyi_conc_syscall6(IYI_SYS_RT_SIGACTION, IYI_SIGSTOP_THE_WORLD, action.address.to_i64, 0_i64, 8_i64, 0_i64, 0_i64)
         raise "rt_sigaction failed: #{result}" if result < 0
+        # A process inherits the mask of the one that started it, and a
+        # thread its starter's: blocked there, no stop ever arrives. How 1
+        # is SIG_UNBLOCK; the word is the set, signal 1 in bit 0.
+        action[0] = 1_u64.unsafe_shl((IYI_SIGSTOP_THE_WORLD - 1_i64).to_u64)
+        __iyi_conc_syscall6(IYI_SYS_RT_SIGPROCMASK, 1_i64, action.address.to_i64, 0_i64, 8_i64, 0_i64, 0_i64)
       {% elsif flag?(:darwin) %}
         action = Pointer(UInt64).malloc(2_u64)
         action[0] = handler_entry
@@ -1199,6 +1213,7 @@
         cursor = @@lines
         while cursor != 0
           if cursor != line
+            word(cursor + IYI_TL_ASKED).value.set(1_u64)
             {% if flag?(:linux) %}
               tid = IyiHeap.read64(cursor + IYI_TL_HANDLE).to_i64
               result = __iyi_conc_syscall3(IYI_SYS_TGKILL, IyiHeap.read64(page + IYI_TC_PID).to_i64, tid, IYI_SIGSTOP_THE_WORLD)
@@ -1584,6 +1599,12 @@
     # The handler. Inside the allocator, leave the request and return:
     # `take` parks on its way out. Otherwise copy the registers the kernel
     # saved, record where the thread stopped, and park.
+    #
+    # A signal nobody's stop sent - `kill -URG` from outside, a socket's
+    # urgent data - finds nothing asked of the thread and returns: parked
+    # for it, the thread waited for a release nobody owed, and counted into
+    # a stop that had not asked it, let that stop scan it while it ran. Inside
+    # the allocator it leaves a request like any, and `stop_here` asks.
     def self.stopped_by_signal(context : UInt64) : Nil
       line = own_line
       return if line == 0
@@ -1591,6 +1612,7 @@
         IyiHeap.request_stop
         return
       end
+      return unless asked?(line)
       {% if flag?(:linux) %}
         regs = context + IYI_UC_REGS
         count = IYI_UC_COUNT
@@ -1613,6 +1635,13 @@
       park(line)
     end
 
+    # Whether a stop waits for this thread, answered once a stop: the line's
+    # registers and the count are written by whoever took the yes, the
+    # handler or the code it interrupted.
+    def self.asked?(line : UInt64) : Bool
+      word(line + IYI_TL_ASKED).value.swap(0_u64) != 0_u64
+    end
+
     # A voluntary stop, from `take`'s exit or the lock's spin: the
     # callee-saved registers are the ones that may hold a value across
     # this call, spilled onto the line the way `IyiRoots` spills the
@@ -1628,6 +1657,11 @@
     @[Effect(:threads)]; def self.stop_here : Nil
       line = @@line
       return if line == 0
+      # A signal that came after the request was cleared has parked the
+      # thread for this stop already.
+      {% unless flag?(:win32) %}
+        return unless asked?(line)
+      {% end %}
       spill = line + IYI_TL_SPILL
       {% if flag?(:win32) && flag?(:x86_64) %}
         asm("movq %rbx, 0($0)

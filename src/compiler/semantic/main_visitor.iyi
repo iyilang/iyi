@@ -254,6 +254,8 @@ pub class BlockFlow
   getter epoch : Int32 = ClosuredHints.active.epoch
   # What the block's `return`s gave the def it is written in.
   property returned : Array(Type?)? = nil
+  # The block as written, whose nodes every typing of it shares (MainVisitor#typed_since?).
+  property block : Block? = nil
 
   def initialize(@storage : LocalTable, @names : Array(String), @entry : LocalTable, @delta : LocalTable, @yield_entry : Array(Type?)? = nil, @writes : LocalTable = LocalTable.new, @reads : Array(Tuple(ClosuredMeta, Int32)) = [] of Tuple(ClosuredMeta, Int32))
   end
@@ -955,6 +957,8 @@ pub class BlockOwner
   property first_types : Array(Type?)? = nil
   # How many refusals there were when a `yield` was found to widen the block (MainVisitor#note_widened), or nil.
   property widened_at : Int32? = nil
+  # The flow this typing of the block was kept with, once its call was typed.
+  property flow : BlockFlow? = nil
   # What an earlier typing of the call left the block's parameters, which this one starts them with (MainVisitor#start_hinted),
   # and what the yields have given them so far.
   property hinted : Array(Type)? = nil
@@ -11132,6 +11136,10 @@ pub class MainVisitor < TypeNodeHost
             instance = held.as(DefInstance)
             @speculation.stale_hits = @speculation.stale_hits + 1
           end
+          if instance.object_id == latest.object_id && typed_since?(flow)
+            return nil if @speculation.fresh || @settle_depth == 0
+            @speculation.stale_hits = @speculation.stale_hits + 1
+          end
         end
         unless active
           @speculation.lean = instance.lean if instance.lean < @speculation.lean
@@ -11193,6 +11201,18 @@ pub class MainVisitor < TypeNodeHost
     @node_types.delete(node)
     @untyped_reasons[node] = LEAF_CALL_REASON
     true
+  end
+
+  # Whether the block of *flow* was typed after it by a call of another key, for another entry: its nodes have that typing's
+  # types. `u = each(u) { puts u }` of a loop calls `each` by a key for each type of u, and every one types the one block.
+  private def typed_since?(flow : BlockFlow) : Bool
+    block = flow.block
+    return false if block.nil?
+    owner = @block_owners[block]?
+    return false if owner.nil?
+    last = owner.flow
+    return false if last.nil? || last.object_id == flow.object_id
+    flow.names.any? { |name| last.entry[name]? != flow.entry[name]? }
   end
 
   # While visit(Expressions) settles, the instance of `key` typed for an earlier entry of its block's flow, when that
@@ -12925,6 +12945,10 @@ pub class MainVisitor < TypeNodeHost
         if cache_key && !target_def.uses_block_arg?
           block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark), old_untyped_locals)
           block_flow.returned = start.returned if old_return_types
+          block_flow.block = blk
+          if typed_owner = @block_owners[blk]?
+            typed_owner.flow = block_flow
+          end
         end
       end
       scan = BlockWrites.new(self)

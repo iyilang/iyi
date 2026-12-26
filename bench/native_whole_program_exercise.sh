@@ -552,7 +552,7 @@ if [ "$runs_linux" -eq 1 ]; then
     # A library beyond libc's own makes the program one that links libc (-lBogus); the host's linker finds none.
     if "$tools/compile_native$EXE" "$(native_path "$work/lib-linux/p.ir")" -o "$(native_path "$work/lib-linux/exe")" --target "$LINUX_TARGET" >"$work/lib-linux/log" 2>&1; then
       fail "a program for $LINUX_TARGET whose sidecar names the library Bogus was built"
-    elif grep -q 'the program links with -lBogus, so it links libc with .*-lBogus' "$work/lib-linux/log" && [ ! -e "$work/lib-linux/exe" ]; then
+    elif grep -q 'the program links with -lBogus, and .* does not find Bogus: ' "$work/lib-linux/log" && [ ! -e "$work/lib-linux/exe" ]; then
       echo "   refused for $LINUX_TARGET: $(head -n 1 "$work/lib-linux/log" | sed 's/^.*p\.ir: //')"
     else
       fail "the refusal for $LINUX_TARGET does not name the library: $(head -n 1 "$work/lib-linux/log")"
@@ -1112,7 +1112,7 @@ check_linux_entry() {
 check_linux_library() {
   local t="$work/mut-linux"
   linux_mutant_hello Bogus || return 2
-  if [ "$(cat "$t/rc")" = 1 ] && [ ! -e "$t/exe" ] && grep -q 'the program links with -lBogus, so it links libc with ' "$t/log"; then
+  if [ "$(cat "$t/rc")" = 1 ] && [ ! -e "$t/exe" ] && grep -q 'the program links with -lBogus, so cc links it, which failed' "$t/log"; then
     return 0
   fi
   if [ "$(cat "$t/rc")" = 0 ] && [ -x "$t/exe" ]; then
@@ -1168,9 +1168,9 @@ else
     '  return builtins_ir unless elf_program?(mod) || pe_program?(mod) # runtime-target-lines' \
     '  return builtins_ir unless pe_program?(mod) # runtime-target-lines' -- check_linux_refusal 'objects for aarch64 and x86_64 cannot link together' || status=1
   prove_whole_mutation "the executable's entry is main, not the start code" src/compiler/native/driver.iyi \
-    'LinkOptions.new(identifier, "_start", [] of String)' 'LinkOptions.new(identifier, "main", [] of String)' -- check_linux_entry || status=1
+    '    entry = elf ? "_start" :' '    entry = elf ? "main" :' -- check_linux_entry || status=1
   prove_whole_mutation "a library named beside an x86_64 Linux program is left off its libc link" src/compiler/native/driver.iyi \
-    '    libraries.each { |library| args << "-l#{library}" }' '    nil' -- check_linux_library || status=1
+    '      ask.add(["-l#{library}"], false)' '      nil' -- check_linux_library || status=1
   prove_whole_mutation "a program's own pthread_create in its imported IR takes the C subset's" src/compiler/native/driver.iyi \
     '        found = callee.as(Function).name if callee.is_a?(Function) && callee.as(Function).name.starts_with?("pthread_")' \
     '        found = nil' -- check_linux_pthread_user || status=1
@@ -1217,13 +1217,13 @@ prove_whole_mutation "the Windows start code's object is not linked" src/compile
   '  objects = [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]' \
   '  objects = [program.as(ObjectFile), rt.as(ObjectFile)]' -- windows_rebuilt check_windows_main || status=1
 prove_whole_mutation "a Windows executable's entry is main, not the start code" src/compiler/native/driver.iyi \
-  'LinkOptions.new(identifier, "__iyi_start", [] of String)) # pe-entry-symbol' \
-  'LinkOptions.new(identifier, "main", [] of String)) # pe-entry-symbol' -- windows_rebuilt check_windows_main || status=1
+  '(pe_program?(mod) ? "__iyi_start" : "main") # pe-entry-symbol' \
+  '"main" # pe-entry-symbol' -- windows_rebuilt check_windows_main || status=1
 prove_whole_mutation "a Windows program's runtime is compiled under its own target lines, not the program's" src/compiler/native/driver.iyi \
   '  return builtins_ir unless elf_program?(mod) || pe_program?(mod) # runtime-target-lines' \
   '  return builtins_ir unless elf_program?(mod) # runtime-target-lines' -- windows_rebuilt check_windows_main || status=1
 prove_whole_mutation "a library outside the floor named beside a Windows program is not refused" src/compiler/native/driver.iyi \
-  '      unless pe_floor_library?(library) # pe-library-floor' \
+  '      unless pe_floor_dlls.includes?(library.downcase + ".dll") # pe-library-floor' \
   '      unless true # pe-library-floor' -- windows_rebuilt check_windows_library || status=1
 prove_whole_mutation "an import the linker's table lists under no DLL is linked" src/compiler/native/link/pe_exe.iyi \
   '            fail("undefined symbol #{name}, referenced from object #{o}: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor")' \

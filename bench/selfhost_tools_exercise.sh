@@ -286,7 +286,7 @@ prove_mutation "an artifact with a changed source is used" "$REPO/src/compiler/a
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a program's object has no runtime" "$REPO/src/compiler/native/driver.iyi" \
-  '  object_bytes(merge_objects(objects[from, 2]))' '  object_bytes(merge_objects(objects[from, 1]))' \
+  '  own = objects[from, 2]' '  own = objects[from, 1]' \
   -- asks "an object brings the runtime its program calls" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

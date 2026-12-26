@@ -515,10 +515,8 @@ check_unsupported_options() {
   [ "$HOST_OS" = darwin ] && needed=neon
   refuse_build "--mattr -$needed" --mattr "+aes,-$needed" || failed=1
   refuse_build --mcmodel --mcmodel large || failed=1
-  # On Linux a C compiler driver takes the flags, once they are a shell's words.
-  local link_flags=-ltest
-  [ "$HOST_OS" = linux ] && link_flags='-L"'
-  refuse_build --link-flags --link-flags "$link_flags" || failed=1
+  # The C compiler driver takes the flags, once they are a shell's words; Microsoft's linker takes every word.
+  if [ "$HOST_OS" != windows ]; then refuse_build --link-flags --link-flags '-L"' || failed=1; fi
   # darwin cannot link libSystem statically; an x86_64 Linux executable is static whether asked or not
   # (check_accepted_options builds with --static there).
   if [ "$HOST_OS" = darwin ]; then refuse_build --static --static || failed=1; fi
@@ -662,17 +660,17 @@ check_release_flag() {
 
 # A program that calls a C function outside the C subset (rt/libc_linux_x86_64.ir, which has getpid): on x86_64 Linux
 # it links libc, by the host's C compiler driver (native/link/libc_link.iyi), so the executable has an interpreter
-# and runs; the PE linker's import table lists no getpid, so a Windows program that calls it is refused by that name
-# and nothing is written. On Windows the fixture takes its process id from kernel32's GetCurrentProcessId, which the
+# and runs; the PE linker's import table lists no getpid and Microsoft's linker, which then looks, finds none in the
+# system's libraries, so a Windows program that calls it is refused by that name and nothing is written. On Windows the fixture takes its process id from kernel32's GetCurrentProcessId, which the
 # table lists, so the case writes a program that calls getpid.
 check_calls_c() {
   rm -f "$WORK/out/calls-c"
   if [ "$HOST_OS" = windows ]; then
     printf 'lib LibC\n  fun getpid : Int32\nend\n\nLibC.getpid\n' >"$WORK/calls-c.iyi"
     invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$WORK/calls-c.iyi"
-    printf 'Error: undefined symbol getpid, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor\n' >"$WORK/calls-c.expected"
-    tr -d '\r' <"$WORK/stderr" >"$WORK/stderr.lf" && cp "$WORK/stderr.lf" "$WORK/stderr"
-    [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] && [ ! -e "$WORK/out/calls-c" ] && cmp -s "$WORK/calls-c.expected" "$WORK/stderr" ||
+    [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] && [ ! -e "$WORK/out/calls-c" ] &&
+      grep -Fq "Error: the program calls getpid, which no library this compiler links itself has, so Microsoft's linker links it, which failed" "$WORK/stderr" &&
+      grep -Fq 'unresolved external symbol getpid' "$WORK/stderr" ||
       { show_failure "a program that calls C was not refused by the symbol's name (exit $RC)"; return 1; }
     return 0
   fi
@@ -689,9 +687,10 @@ IYI
   "$WORK/out/calls-c" >/dev/null 2>&1 || { show_failure "the program that calls getppid, linked with libc, exits $?"; return 1; }
 }
 
-# A used lib's library that is not libSystem: only a used lib's `@[Link]` is linked, as hosted links it. On x86_64
-# Linux it goes on the libc link line as `-lz`, so the executable needs libz and runs; elsewhere the native linker
-# refuses it by its name, and nothing is written.
+# A used lib's library that is not libSystem: only a used lib's `@[Link]` is linked, as hosted links it. On Linux and
+# macOS it goes on the C compiler's link line as `-lz`, so the executable needs libz and runs; Windows has no z.lib, so
+# the library is refused by its name, and nothing is written. bench/selfhost_link_libraries_exercise.sh links libraries
+# on all three.
 check_link_annotation() {
   cat >"$WORK/library.iyi" <<'IYI'
 @[Link("z")]
@@ -701,16 +700,19 @@ end
 LibZ.zlibVersion
 IYI
   rm -f "$WORK/out/library"
-  # On Linux the link runs the host's cc (libc); elsewhere the tripwire still guards it.
-  STAGE1_PATH="$([ "$HOST_OS" = linux ] && printf %s "$ORIGINAL_PATH")" invoke_stage1 build --prelude empty -o "$WORK/out/library" "$WORK/library.iyi"
+  STAGE1_PATH="$ORIGINAL_PATH" invoke_stage1 build --prelude empty -o "$WORK/out/library" "$WORK/library.iyi"
   if [ "$HOST_OS" = linux ]; then
     [ "$RC" -eq 0 ] && [ -x "$WORK/out/library" ] && readelf -dW "$WORK/out/library" 2>/dev/null | grep -q 'NEEDED.*libz\.so' ||
       { show_failure 'the library annotation was not linked as -lz with libc'; return 1; }
-    "$WORK/out/library" >/dev/null 2>&1 || { show_failure "the program linked with libz exits $?"; return 1; }
+  elif [ "$HOST_OS" = darwin ]; then
+    [ "$RC" -eq 0 ] && [ -x "$WORK/out/library" ] && otool -L "$WORK/out/library" | grep -q '/libz\.' ||
+      { show_failure 'the library annotation was not linked as -lz'; return 1; }
+  else
+    [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/library" ] && grep -Fq 'the program links with z.lib, and z.lib is not found' "$WORK/stderr" ||
+      { show_failure 'the library that is nowhere was not refused by its name'; return 1; }
     return 0
   fi
-  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/library" ] && grep -Fq 'library z' "$WORK/stderr" ||
-    { show_failure 'library annotation was not refused by the linker'; return 1; }
+  "$WORK/out/library" >/dev/null 2>&1 || { show_failure "the program linked with libz exits $?"; return 1; }
 }
 
 check_source_protection() {

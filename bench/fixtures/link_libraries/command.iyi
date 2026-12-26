@@ -1,0 +1,8 @@
+# A command in the flags is not run.
+@[Unsafe("calls a C library the compiler does not check")]
+@[Link(ldflags: "`echo -lzork`")]
+lib LibZork
+  fun zork_answer : Int32
+end
+
+puts LibZork.zork_answer

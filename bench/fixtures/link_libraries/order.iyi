@@ -1,0 +1,10 @@
+# Two static libraries, the first of which needs the second and the C runtime: a lib's annotations go last to first on
+# the link line, so the one that is needed is written first.
+@[Unsafe("calls a C library the compiler does not check")]
+@[Link("zorkbase")]
+@[Link("zorkneeds")]
+lib LibZorkNeeds
+  fun zork_needs(n : Int32) : Int32
+end
+
+puts LibZorkNeeds.zork_needs(14)

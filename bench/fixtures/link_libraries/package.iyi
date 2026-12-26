@@ -1,0 +1,8 @@
+# The library as the package of another name: pkg-config's flags link it, and Windows takes the library's name.
+@[Unsafe("calls a C library the compiler does not check")]
+@[Link("zork", pkg_config: "zork-package", static: true)]
+lib LibZork
+  fun zork_answer : Int32
+end
+
+puts LibZork.zork_answer

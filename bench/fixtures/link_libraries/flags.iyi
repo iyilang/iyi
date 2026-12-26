@@ -1,0 +1,12 @@
+# The library as linker flags, in the words of the system's own linker.
+@[Unsafe("calls a C library the compiler does not check")]
+{% if flag?(:win32) %}
+  @[Link(ldflags: "zork.lib")]
+{% else %}
+  @[Link(ldflags: "-lzork")]
+{% end %}
+lib LibZork
+  fun zork_answer : Int32
+end
+
+puts LibZork.zork_answer

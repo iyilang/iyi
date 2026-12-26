@@ -1,5 +1,5 @@
-# A lib whose call is typed but never lowered is still used, and its `ldflags:` is still on hosted's link
-# line: the native linker, which takes no ldflags, refuses it by name.
+# A lib whose call is typed but never lowered is still used, and its `ldflags:` is still on the link line, as on
+# hosted's: a library that is nowhere is refused by its name.
 @[Unsafe("declares a C function the compiler does not check")]
 @[Link(ldflags: "-lzzznonexistent")]
 lib LibLinkFlags

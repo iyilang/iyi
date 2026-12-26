@@ -8452,6 +8452,11 @@ mutate_compiler_source "a module meets a generic by its own parents only" \
   $'    return RestrictResult.no_match if arg_type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(arg_type)\n' \
   $'    return RestrictResult.no_match\n' \
   -- check_port_fn typing_port module_generics
+mutate_compiler_source "a module's first includer binds a free variable" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    included = TypeIntersect.including_union(ts.program, arg_type)' \
+  '    included = TypeIntersect.direct_includers(arg_type).first?' \
+  -- check_port_fn typing_port module_generics
 mutate_compiler_source "an instance of a generic module is one of a class that includes it" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless arg.is_a?(GenericModuleInstanceType) || ArgRestriction' \

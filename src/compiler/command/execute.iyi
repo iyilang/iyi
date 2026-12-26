@@ -202,6 +202,10 @@ pub class CommandExecutor
     if left = other_language(opts)
       return left
     end
+    # The typer's switches this compiler has not: read by nothing here, each would be ignored without a word.
+    if switch = opts.flags.find { |flag| flag == "no_number_autocast" || flag == "preview_overload_order" }
+      return LeftToHosted.new("type a program under other rules (-D#{switch})")
+    end
     target = Analysis.target(opts)
     return "Invalid target triple: #{opts.target_triple}" if target.nil?
     unless opts.no_codegen
@@ -235,6 +239,10 @@ pub class CommandExecutor
     # are written for LLVM's back end.
     if allocator = opts.flags.find { |flag| flag == "gc_none" || flag == "gc_boehm" || flag == "heap_partitions" }
       return LeftToHosted.new("build with another heap than the collector's (-D#{allocator})")
+    end
+    # The runtime then keeps the preemption word in a thread-local, and the checks here read the thread's own block.
+    if target.windows? && opts.flags.includes?("preempt_check_accessor")
+      return LeftToHosted.new("check for preemption through a call (-Dpreempt_check_accessor)")
     end
     named = opts.emit_targets.reject { |kind| kind == "obj" }.map { |kind| "--emit #{kind}" }
     named << "--ll" if opts.dump_ll

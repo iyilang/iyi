@@ -5892,6 +5892,11 @@ pub class SemanticProgram < NonGenericModuleType
     # Hosted keeps the modules a file imports on the program's scope, merged across files (TopLevelVisitor visit(ImportDecl):
     # current_type.add_using_module), so a macro one file imported is found by a call another file wrote, or a macro's
     # expansion wrote in the file of the macro (`content_for` in the code a `run` program prints, in iyi-web's templates).
+    if @surveyed && (reading = SemanticProgram.declaring) && (table = @file_import_macros[reading]?)
+      # The file read now would be the program.
+      found = imported_macro_in(table, call)
+      return found unless found.nil?
+    end
     chosen : Macro? = nil
     chosen_in : ModuleType? = nil
     @file_import_macros.each_value do |each_table|
@@ -5902,6 +5907,10 @@ pub class SemanticProgram < NonGenericModuleType
         next unless result.is_a?(Macro)
         next if chosen_in && chosen_in.object_id == unit.object_id
         if chosen_in
+          if @surveyed
+            @macro_guessed = true
+            return chosen
+          end
           raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.to_s} and #{unit.to_s}. Qualify the call, or narrow one of the imports' name lists.")
         end
         chosen = result.as(Macro)
@@ -5966,6 +5975,21 @@ pub class SemanticProgram < NonGenericModuleType
   # Where each file is read against the others (hosted reads a file where its require or import is written): what a
   # top-level macro site has seen of a declaration in another file.
   getter load_order : LoadOrder
+  # Whether the program is many read as one (CompilerConfig#survey): what only their number makes wrong is not told.
+  property surveyed : Bool = false
+  # Whether a macro's name was more than one macro then, and the first was taken.
+  getter macro_guessed : Bool = false
+  # The file whose declarations are being read, the innermost one: where a raise leaves it, the file that raised.
+  @@declaring : String? = nil
+
+  def self.declaring : String?
+    @@declaring
+  end
+
+  def self.declaring=(file : String?) : String?
+    @@declaring = file
+  end
+
   # The files each unit's requires name, by the unit's normalised path and the text of the require, as the loader found
   # them (ModuleInfo#requires), under normalised paths. A unit with no row here was not read through the loader.
   getter unit_requires : Hash(String, Hash(String, Array(String)))
@@ -9578,6 +9602,8 @@ pub class TopLevelVisitor < Visitor
     if here = @file
       @program.load_order.loaded(file, here.as(String), at, nth)
     end
+    outer = SemanticProgram.declaring
+    SemanticProgram.declaring = file
     # The pipeline holds the file's normalised tree when it declared the units. Reading that tree keeps one tree per file.
     nodes = @program.unit_tree_or_parse(file)
     inner = TopLevelVisitor.new(@program, file)
@@ -9602,6 +9628,7 @@ pub class TopLevelVisitor < Visitor
       @program.file_import_macros[source] = @program.file_import_macros[file]
     end
     nodes.accept(inner)
+    SemanticProgram.declaring = outer
     inner.take_pending_ivars.each { |pi| @pending_ivars << pi }
     @program.current_imports = saved
     @program.current_import_defs = saved_defs
@@ -14158,6 +14185,8 @@ pub class TopLevelVisitor < Visitor
     expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?, inside_type: @current_type.macro_scope_name != "<Program>")
     if expanded_ast.is_a?(MacroFailure)
       failure = expanded_ast.as(MacroFailure)
+      # In a survey the body typer meets the call again, and tells it of its statement alone.
+      return Expressions.new([] of ASTNode) if @program.surveyed && !failure.skipped
       raise failure.message unless failure.skipped
       # Hosted raises SkipMacroException out of the call (semantic_visitor.cr expand_macro); the Expressions that
       # holds it drops the call and everything after it (visit(Expressions)). Nothing the expansion wrote is read.

@@ -25,7 +25,7 @@ import std/dir::{Dir}
 import std/file
 import std/text
 import std/levenshtein
-import compiler/mod/modfile::{ModFile, mod_fail}
+import compiler/mod/modfile::{ModErrors, ModFile, mod_fail}
 import compiler/mod/installer::{Installer}
 import compiler/mod/reach::{ModReach}
 import compiler/mod/resolution::{ImportResolution}
@@ -590,6 +590,13 @@ pub class Loader
   @given_root : String? = nil
   # The other files the command named: each is part of the program, its top level run after those before it.
   property more_entries : Array(String) = [] of String
+  # For a survey (CompilerConfig#survey): why each of those entries that cannot be loaded cannot, by the entry, where it would
+  # end the program; and the files that are not to be loaded, by their absolute paths.
+  property left_out : Hash(String, String)? = nil
+  property barred : Set(String) = Set(String).new
+
+  # How the refusal of a barred file ends.
+  LEFT_OUT = " is left out of the survey"
   property load_prelude : Bool
   # The library a command line named in the prelude's place (`--prelude NAME`), when it is none this compiler has.
   property missing_prelude : String? = nil
@@ -703,12 +710,12 @@ pub class Loader
     end
     of_prelude = @modules.has_key?(spelling(cleaned_root))
     resolve_file(cleaned_root, nil, true)
+    @entry = nil
+    @more_entries.each { |file| resolve_more(file) }
     if ahead = @ahead
       ahead.forget
       @ahead = nil
     end
-    @entry = nil
-    @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }
     resolve_finished_hooks
 
     result = [] of ModuleInfo
@@ -731,6 +738,22 @@ pub class Loader
       return ordered
     end
     result
+  end
+
+  private def resolve_more(file : String) : Nil
+    name = Loader.collapse(Loader.clean_path(file))
+    left = @left_out
+    return resolve_file(name, nil, true) if left.nil?
+    if refusal = ModErrors.caught { resolve_file(name, nil, true) }
+      left[file] = refusal
+      # The files it was loading are loaded by nobody.
+      @import_stack = [] of String
+      @import_chain = [] of String
+      @import_trail = [] of String
+      @package_stack = [] of Tuple(String, String)
+      ErrorTelling.forget_loading
+    end
+    nil
   end
 
   def resolve_single(root_file : String) : Array(ModuleInfo)
@@ -940,6 +963,11 @@ pub class Loader
       header = IyiPath.module_header_of(entry)
       queue << {root, header ? root_package_name_for(header, root) : nil, nil}
     end
+    @more_entries.each do |more|
+      name = Loader.collapse(Loader.clean_path(more))
+      header = (text = EntrySource.read?(name)) ? IyiPath.module_header_of(text) : nil
+      queue << {name, header ? root_package_name_for(header, name) : nil, nil}
+    end
     parsed = @entry
     at = 0
     while at < queue.size
@@ -1010,6 +1038,7 @@ pub class Loader
       refuse_load("import cycle\n\n    #{chain.join(" -> ")}\n\n`import` forms a DAG (R-1). A cycle has no initialisation order — a module initialises after every module it imports (SPEC.md III.5 rule 1), and here each would have to go after the other — and it is what makes at most one module able to define any given impl (SPEC.md IV.4). Move what the modules in the cycle share into a module they both import.", @loading_import)
     end
 
+    refuse_load("#{clean_fn}#{LEFT_OUT}") if !@barred.empty? && @barred.includes?(File.expand_path(clean_fn))
     BuildInputs.observe(clean_fn)
     unless EntrySource.exists?(clean_fn)
       refuse_load("input file does not exist: #{clean_fn}")

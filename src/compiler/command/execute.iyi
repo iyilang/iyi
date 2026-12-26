@@ -32,6 +32,7 @@ import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{IyiPath}
 import compiler/lower/run_effects::{RunEffects}
 import compiler/lsp/server::{LspServer}
+import compiler/lsp/survey::{WorkspaceSurvey}
 import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/semantic/top_level::{LinkAnnotationRecord}
@@ -85,7 +86,7 @@ pub class CommandExecutor
     when "fix"
       return FixCommand.new(config_path, options["json"]? == "true").run((options["target"]? || "").split('\n'))
     when "lsp"
-      return LspServer.run(config_path)
+      return options["survey"]? == "true" ? WorkspaceSurvey.run(config_path) : LspServer.run(config_path)
     when "get"
       ModReach.roots = Analysis.search_path(config_path).entries
       return ModCommands.guarded("get: ") { GetCommand.new(options, config_path).run }

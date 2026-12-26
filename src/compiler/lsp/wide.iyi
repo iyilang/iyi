@@ -1,0 +1,416 @@
+# The questions over the whole workspace: references, rename, and who calls a def. Each is asked of an index another process
+# makes (compiler/lsp/survey), and waits for it beside the loop, which goes on answering what is asked of one buffer. The
+# index is kept, and answers at once until a file it read has changed.
+
+module compiler/lsp/wide
+
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/lsp/edits::{Edits, WideRename}
+import compiler/lsp/index::{CallIndex, IndexText}
+import compiler/lsp/programs::{BufferPrograms}
+import compiler/lsp/questions::{Pointed, Questions}
+import compiler/lsp/survey::{WorkspaceSurvey}
+import compiler/lsp/wire::{Arrival, Asked, Wire, WireRefusal}
+import compiler/lsp/workspace::{Workspace}
+import compiler/mod/modfile::{ModErrors}
+import std/process::{ChildProcess, Process, ProcessStatus, Redirect}
+import std/system::{System}
+
+# What a question is asked of: the files there are and the buffers' texts, as the client has them and as they are read.
+pub class WorkspaceState
+  getter files : Array(String)
+  getter written : Hash(String, String)
+  getter read : Hash(String, String)
+
+  def initialize(@files : Array(String), @written : Hash(String, String), @read : Hash(String, String))
+  end
+
+  def same?(other : WorkspaceState) : Bool
+    @files == other.files && @read == other.read
+  end
+end
+
+# The processes that make an index, one for each root, some at a time.
+pub class SurveyRun
+  getter state : WorkspaceState
+  # The files to be read; the others are known.
+  getter files : Array(String)
+  # What a file's text must hold to be read when it is a program of its own: what the question asks for, and nothing of a
+  # file nobody imports is an answer when it does not name it.
+  getter word : String
+  @wrong : Hash(String, String)
+  @stopped : Channel(Int32) = Channel(Int32).new(1)
+
+  def initialize(@state : WorkspaceState, @files : Array(String), @word : String, @wrong : Hash(String, String))
+  end
+
+  # Whether nobody waits for it any more.
+  getter ending : Bool = false
+
+  def stop : Nil
+    return if @ending
+    @ending = true
+    @stopped.send(0)
+    nil
+  end
+
+  # Starts each run of *asked* beside the loop, what it made to *arrivals*, until the channel is closed.
+  def self.serve(asked : Channel(SurveyRun), arrivals : Channel(Arrival)) : Nil
+    group do |g|
+      while true
+        run = asked.receive
+        break unless run.is_a?(SurveyRun)
+        run.start(g, arrivals)
+      end
+      0
+    end
+    nil
+  end
+
+  def start(g : IyiGroup, arrivals : Channel(Arrival)) : Nil
+    g.spawn do
+      arrivals.send(Arrival.new(Arrival::INDEX, made))
+      0
+    end
+    nil
+  end
+
+  # What the reason there is no index starts with.
+  FAILED = "failed: "
+
+  # The most files that are programs of their own one question reads.
+  ALONE = 200
+  # The most processes at once: each holds a program and the library, up to 1.4 GB for the 155 files of iyi-web. A third
+  # would save nothing there: the largest root takes as long as the others together.
+  AT_ONCE = 2
+
+  # The files left unread in lines, and the text of each part; or why there is none.
+  private def made : String
+    left = [] of String
+    groups = [] of Array(String)
+    alone = 0
+    WorkspaceSurvey.roots(@files, @state.read).each do |root, files|
+      if root != WorkspaceSurvey::ALONE
+        groups << files
+      elsif alone < ALONE && holds?(files[0])
+        groups << files
+        alone += 1
+      else
+        left << files[0]
+      end
+    end
+    asked = Channel(Array(String)).new(groups.size + 1)
+    groups.each { |files| asked.send(files) }
+    asked.close
+    lanes = System.cpu_count // 4
+    lanes = AT_ONCE if lanes > AT_ONCE
+    lanes = 1 if lanes < 1
+    started = Channel(ChildProcess).new(lanes)
+    ended = Channel(Int32).new(1)
+    parts = [] of String
+    group do |g|
+      watch = g.spawn do
+        watch(started, ended)
+        0
+      end
+      made = [] of IyiTask(Array(String))
+      lanes.times { made << g.spawn { lane(asked, started) } }
+      made.each do |lane|
+        read = lane.value
+        parts.concat(read) if read.is_a?(Array(String))
+      end
+      ended.send(0)
+      watch.value
+      0
+    end
+    if failed = parts.find { |part| part.starts_with?(FAILED) }
+      return failed
+    end
+    String.build do |io|
+      io << left.size << '\n'
+      left.each { |file| io << BufferPrograms.stamp_of(file) << ' ' << file << '\n' }
+      parts.each { |part| io << part }
+    end
+  end
+
+  private def holds?(file : String) : Bool
+    return true if @word.empty?
+    text = @state.read[file]? || EntrySource.read?(file)
+    text ? text.includes?(@word) : false
+  end
+
+  # Ends every process there is when the run is stopped, and those started then.
+  private def watch(started : Channel(ChildProcess), ended : Channel(Int32)) : Nil
+    children = [] of ChildProcess
+    stopped = false
+    while true
+      select
+      when child = started.receive
+        if child.is_a?(ChildProcess)
+          stopped ? child.kill : (children << child)
+        end
+      when stop = @stopped.receive
+        stopped = true
+        children.each { |child| child.kill }
+      when done = ended.receive
+        return
+      end
+    end
+  end
+
+  # What the processes made that were started one after another here.
+  private def lane(asked : Channel(Array(String)), started : Channel(ChildProcess)) : Array(String)
+    parts = [] of String
+    while true
+      files = asked.receive
+      break unless files.is_a?(Array(String))
+      break if @ending
+      parts << part(files, started)
+    end
+    parts
+  end
+
+  private def part(files : Array(String), started : Channel(ChildProcess)) : String
+    child = Process.spawn(Process.executable || "iyi", ["lsp", "--survey"], Redirect::Pipe, Redirect::Pipe, Redirect::Pipe)
+    return FAILED + child.message unless child.is_a?(ChildProcess)
+    started.send(child)
+    text = ""
+    error = ""
+    group do |g|
+      g.spawn do
+        child.stdin.write(WorkspaceSurvey.asked(files, @state.read, @wrong))
+        child.stdin.close
+        0
+      end
+      said = g.spawn { child.stdout.read_all }
+      blamed = g.spawn { child.stderr.read_all }
+      read = said.value
+      text = read if read.is_a?(String)
+      read = blamed.value
+      error = read if read.is_a?(String)
+      0
+    end
+    status = child.wait
+    status.is_a?(ProcessStatus) && status.success? && !text.empty? ? text : FAILED + (error.empty? ? "it was ended" : error.strip)
+  end
+end
+
+# A question that waits for an index.
+class WideQuestion
+  getter id : String
+  getter state : WorkspaceState
+  # The name it asks for, or nothing when that is not a word.
+  getter word : String
+  getter answer : CallIndex -> String
+
+  def initialize(@id : String, @state : WorkspaceState, @word : String, @answer : CallIndex -> String)
+  end
+end
+
+# What a run read of the files under one root.
+class WorkspacePart
+  getter files : Array(String)
+  # A stamp of every file read or looked for.
+  getter stamps : Hash(String, UInt64)
+  # The files that are wrong of their own, with what they say.
+  getter wrong : Hash(String, String)
+  # Its index, as the run wrote it.
+  getter text : String
+
+  def initialize(@files : Array(String), @stamps : Hash(String, UInt64), @wrong : Hash(String, String), @text : String)
+  end
+
+  def read?(path : String) : Bool
+    @stamps.has_key?(path)
+  end
+end
+
+pub class WideQuestions
+  # The parts as one, and what they were made of.
+  @index : CallIndex? = nil
+  @state : WorkspaceState? = nil
+  @parts : Array(WorkspacePart) = [] of WorkspacePart
+  # The files that are programs of their own and were not read, with a stamp of each, and the names they were searched for.
+  @left : Hash(String, UInt64) = Hash(String, UInt64).new
+  @searched : Set(String) = Set(String).new
+  @waiting : Array(WideQuestion) = [] of WideQuestion
+  @run : SurveyRun? = nil
+
+  def initialize(@workspace : Workspace, @programs : BufferPrograms, @questions : Questions, @edits : Edits, @runs : Channel(SurveyRun))
+  end
+
+  # The answer of the request *id*, or an empty one when it waits.
+  def ask(method : String, asked : Asked, id : String) : String
+    case method
+    when "textDocument/references"
+      at = Pointed.new(asked, @workspace)
+      if local = @edits.local_references(asked, at)
+        return local
+      end
+      over(id, at.path, Edits.called(at)) { |index| @edits.references(asked, at, index) }
+    when "textDocument/rename"
+      wanted = @edits.rename(asked)
+      return wanted if wanted.is_a?(String)
+      over(id, wanted.at.path, Edits.called(wanted.at)) { |index| @edits.renamed(wanted, index) }
+    else
+      place = @questions.called(asked)
+      return "null" if place.nil?
+      over(id, place[0], @questions.def_name(place[0], place[1])) { |index| @questions.incoming(index, place[0], place[1], place[2]) }
+    end
+  end
+
+  private def over(id : String, path : String, word : String, &answer : CallIndex -> String) : String
+    state = now(path)
+    if (index = @index) && (made_of = @state) && made_of.same?(state) && searched?(word) && @parts.all? { |part| @programs.current?(part.stamps) }
+      return answer.call(index)
+    end
+    @waiting << WideQuestion.new(id, state, word, answer)
+    start if @run.nil?
+    ""
+  end
+
+  # The workspace as it stands, *path* among its files.
+  private def now(path : String) : WorkspaceState
+    files = @workspace.files(false).map { |file| file.path }
+    written = Hash(String, String).new
+    read = Hash(String, String).new
+    @workspace.documents.each_value do |document|
+      files << document.path unless files.any? { |file| Workspace.same_path?(file, document.path) }
+      written[document.path] = document.text
+      read[document.path] = @programs.offered(document)
+    end
+    files << path unless files.any? { |file| Workspace.same_path?(file, path) }
+    WorkspaceState.new(files, written, read)
+  end
+
+  # Whether every file that is a program of its own and holds *word* was read.
+  private def searched?(word : String) : Bool
+    @left.empty? || ((@searched.includes?(word) || @searched.includes?("")) && @programs.current?(@left))
+  end
+
+  private def start : Nil
+    question = @waiting.first?
+    return if question.nil?
+    kept = @parts.select { |part| stands?(part, question.state) }
+    known = Set(String).new
+    kept.each { |part| part.files.each { |file| known.add(file) } }
+    wrong = Hash(String, String).new
+    @parts.each { |part| part.wrong.each { |file, said| wrong[file] = said } }
+    @searched = Set(String).new unless kept.size == @parts.size && @programs.current?(@left) && (made_of = @state) && made_of.same?(question.state)
+    @parts = kept
+    run = SurveyRun.new(question.state, question.state.files.reject { |file| known.includes?(file) }, question.word, wrong)
+    @run = run
+    @runs.send(run)
+    nil
+  end
+
+  # Whether every file *part* was read from is in *state* as it was.
+  private def stands?(part : WorkspacePart, state : WorkspaceState) : Bool
+    before = @state
+    return false if before.nil? || !@programs.current?(part.stamps)
+    before.read.each { |path, text| return false if part.read?(path) && state.read[path]? != text }
+    state.read.each_key { |path| return false if part.read?(path) && !before.read.has_key?(path) }
+    true
+  end
+
+  # The client cancelled *id*: whether it waited here. A run nobody waits for any more is ended.
+  def cancel(id : String) : Bool
+    question = @waiting.find { |one| one.id == id }
+    return false if question.nil?
+    @waiting = @waiting.reject { |one| one.id == id }
+    if (run = @run) && @waiting.none? { |one| one.state.same?(run.state) }
+      run.stop
+    end
+    true
+  end
+
+  # Whether nobody waits for a file to be read.
+  def idle? : Bool
+    @run.nil?
+  end
+
+  def close : Nil
+    if run = @run
+      run.stop
+    end
+    nil
+  end
+
+  # What a run made: the answer, or what the client is refused, of every request that waited for it.
+  def arrived(text : String) : Array(String)
+    run = @run
+    @run = nil
+    answers = [] of String
+    return answers if run.nil?
+    if run.ending
+      start
+      return answers
+    end
+    if !text.starts_with?(SurveyRun::FAILED) && (ended = ModErrors.caught { read(text, run) })
+      text = SurveyRun::FAILED + ended
+    end
+    failed = text.starts_with?(SurveyRun::FAILED)
+    index = @index
+    left = [] of WideQuestion
+    @waiting.each do |question|
+      if !question.state.same?(run.state) || !failed && !searched?(question.word)
+        left << question
+      elsif failed || index.nil?
+        answers << Wire.error(question.id, WireRefusal::INTERNAL, "the workspace could not be read: #{text[SurveyRun::FAILED.bytesize, text.bytesize - SurveyRun::FAILED.bytesize]}")
+      else
+        answers << answered(question, index)
+      end
+    end
+    @waiting = left
+    start
+    answers
+  end
+
+  private def read(text : String, run : SurveyRun) : Nil
+    state = run.state
+    from = IndexText.new(text)
+    @left = stamps(from, state)
+    @searched.add(run.word)
+    until from.ended?
+      files = from.lines
+      stamps = stamps(from, state)
+      wrong = Hash(String, String).new
+      from.count do
+        file = from.line
+        wrong[file] = from.line
+      end
+      @parts << WorkspacePart.new(files, stamps, wrong, from.paragraph)
+    end
+    index = CallIndex.new
+    @parts.each { |part| index.read(IndexText.new(part.text)) }
+    @index = index
+    @state = state
+    nil
+  end
+
+  # Files with a stamp of each. A buffer that does not parse was read as another text than the client's, and stands while the
+  # client's does.
+  private def stamps(from : IndexText, state : WorkspaceState) : Hash(String, UInt64)
+    stamps = Hash(String, UInt64).new
+    from.lines.each do |line|
+      blank = line.index(' ') || 0
+      path = line[blank + 1, line.bytesize - blank - 1]
+      written = state.written[path]?
+      stamps[path] = written ? BufferPrograms.text_stamp(written) : line[0, blank].to_u64? || 0_u64
+    end
+    stamps
+  end
+
+  private def answered(question : WideQuestion, index : CallIndex) : String
+    result = ""
+    WireRefusal.reset
+    # The places are those of the texts the question was asked of.
+    question.state.written.each { |path, text| @workspace.lay(path, text) }
+    ended = ModErrors.caught do
+      result = question.answer.call(index)
+      nil
+    end
+    @workspace.forget_lines
+    ended ? Wire.error(question.id, WireRefusal.code, ended) : Wire.answer(question.id, result)
+  end
+end

@@ -7,6 +7,7 @@
 
 module compiler/lsp/server
 
+import compiler/collector_growth::{clear_dead_stack}
 import compiler/command/analysis::{Analysis}
 import compiler/command/diagnostic::{Diagnostic}
 import compiler/command/driver::{CommandDriver, CompilerOptions}
@@ -20,6 +21,7 @@ import compiler/lsp/questions::{Questions}
 import compiler/lsp/runs::{VerbRun}
 import compiler/lsp/text::{WireText}
 import compiler/lsp/tokens::{TokenColors}
+import compiler/lsp/wide::{SurveyRun, WideQuestions}
 import compiler/lsp/wire::{Arrival, Asked, Wire, WireRefusal}
 import compiler/lsp/workspace::{OpenDocument, Workspace}
 import compiler/macros/interpreter::{MacroInterpreter}
@@ -38,10 +40,14 @@ pub class LspServer
   @completion : Completion
   @edits : Edits
   @files : FileAnswers
+  @wide : WideQuestions
   # What the client sends and what is made beside the loop; the verbs to be run, and how many are.
   @arrivals : Channel(Arrival) = Channel(Arrival).new(64)
   @runs : Channel(VerbRun) = Channel(VerbRun).new(VerbRun::AT_ONCE)
   @running : Int32 = 0
+  # The runs that read the whole workspace, and what they made that no question was answered from yet.
+  @surveys : Channel(SurveyRun) = Channel(SurveyRun).new(4)
+  @made : Array(String) = [] of String
   @inbox : Array(Any) = [] of Any
   # The ids the client cancelled, as JSON.
   @cancelled : Set(String) = Set(String).new
@@ -53,6 +59,8 @@ pub class LspServer
   # Since when the client has waited for a verdict.
   @waited : Span? = nil
   @ended : Bool = false
+  # Whether nothing was asked since the programs were given up.
+  @rested : Bool = false
   @initialized : Bool = false
   @shut_down : Bool = false
   # Whether the client is to be asked to tell of files that change on the disk.
@@ -73,12 +81,18 @@ pub class LspServer
     library = Analysis.search_path(config_path).entries.select { |dir| dir.starts_with?("/") || (dir.bytesize > 1 && dir[1] == ':') }
     @edits = Edits.new(@workspace, @programs, @questions, library)
     @files = FileAnswers.new(@workspace, @programs)
+    @wide = WideQuestions.new(@workspace, @programs, @questions, @edits, @surveys)
   end
 
   def run : Int32
     arrivals = @arrivals
     runs = @runs
+    surveys = @surveys
     group do |g|
+      g.spawn do
+        SurveyRun.serve(surveys, arrivals)
+        0
+      end
       g.spawn do
         VerbRun.serve(runs, arrivals)
         0
@@ -100,6 +114,9 @@ pub class LspServer
   private def serve : Int32
     while true
       drain
+      while text = @made.shift?
+        @wide.arrived(text).each { |answer| Wire.send(answer) }
+      end
       if @inbox.empty?
         if uri = @owed.first?
           settle(uri, true)
@@ -107,20 +124,48 @@ pub class LspServer
           @programs.forget_stamps
           next
         end
-        return 0 if @ended
-        first = @arrivals.receive
-        return 0 unless first.is_a?(Arrival)
+        return leave(0) if @ended
+        # The frame of the wait is laid over zeroes: a word a compile left there would hold its program through the rest.
+        clear_dead_stack
+        first = next_arrival
+        return leave(0) unless first.is_a?(Arrival)
         take(first)
         next
       end
       message = @inbox.shift
       method = text_in(message, "method")
-      return @shut_down ? 0 : 1 if method == "exit"
+      return leave(@shut_down ? 0 : 1) if method == "exit"
       handle(message, method || "")
       @workspace.forget_lines
       @programs.forget_stamps
     end
     0
+  end
+
+  # How long nothing is asked before the programs of the buffers are given up, in milliseconds.
+  REST = 300_000
+
+  # What arrives next. A client that is quiet gets its memory back meanwhile.
+  @[NoInline]
+  private def next_arrival : Arrival?
+    if @wide.idle? && !@rested
+      told = Program.env("IYI_LSP_REST")
+      select
+      when arrival = @arrivals.receive
+        return arrival.is_a?(Arrival) ? arrival : nil
+      when timeout((told ? told.to_i? : nil) || REST)
+        @programs.rest
+        @rested = true
+      end
+    end
+    arrival = @arrivals.receive
+    @rested = false
+    arrival.is_a?(Arrival) ? arrival : nil
+  end
+
+  private def leave(status : Int32) : Int32
+    @wide.close
+    status
   end
 
   # What has arrived, without waiting for more.
@@ -148,6 +193,10 @@ pub class LspServer
       Wire.send(arrival.text)
       return
     end
+    if arrival.kind == Arrival::INDEX
+      @made << arrival.text
+      return
+    end
     message = JSON.parse?(arrival.text) || JSON.parse?(WireText.mended(arrival.text))
     if message.nil?
       Wire.send(Wire.error("null", WireRefusal::PARSE, "parse error: the frame's body is not JSON"))
@@ -160,11 +209,16 @@ pub class LspServer
     end
   end
 
-  # A cancel names a request by its id: one that waits, or the pull being answered. Any other was answered.
+  # A cancel names a request by its id: one that waits, here or for the workspace to be read, or the one being answered. Any
+  # other was answered.
   private def cancel(params : Any?) : Nil
     named = params ? params["id"]? : nil
     return if named.nil?
     id = named.to_json
+    if @wide.cancel(id)
+      Wire.send(Wire.error(id, WireRefusal::CANCELLED, "the client cancelled the request"))
+      return
+    end
     @cancelled.add(id) if id == @answering || @inbox.any? { |queued| (other = queued["id"]?) ? other.to_json == id : false }
   end
 
@@ -173,6 +227,8 @@ pub class LspServer
     found ? found.as_s? : nil
   end
 
+  # Not a part of `serve`'s frame, nor is `settle`: a word a compile left in a slot there would hold its program.
+  @[NoInline]
   private def handle(message : Any, method : String) : Nil
     named = message["id"]?
     id = named ? named.to_json : nil
@@ -340,8 +396,13 @@ pub class LspServer
     method == "textDocument/completion" || method == "textDocument/signatureHelp"
   end
 
+  # What is asked of the workspace, whose files another process reads.
+  def self.wide?(method : String) : Bool
+    method == "textDocument/references" || method == "callHierarchy/incomingCalls"
+  end
+
   def self.needs_verdict?(method : String) : Bool
-    !off_text?(method) && !typed_on?(method) && method != "initialize" && method != "shutdown"
+    !off_text?(method) && !typed_on?(method) && !wide?(method) && method != "initialize" && method != "shutdown"
   end
 
   private def cancelled? : Bool
@@ -354,6 +415,7 @@ pub class LspServer
 
   # Tells what a compile of the buffer *uri* says. The compile is given up when the buffer changes meanwhile, and, made while
   # nothing waited (*idle*), when a question arrives that can be answered without it; it is made again after.
+  @[NoInline]
   private def settle(uri : String, idle : Bool) : Nil
     document = @workspace.documents[uri]?
     return if document.nil?
@@ -484,8 +546,8 @@ pub class LspServer
       @questions.selections(asked)
     when "textDocument/prepareCallHierarchy"
       @questions.call_nodes(asked)
-    when "callHierarchy/incomingCalls"
-      @questions.incoming(asked)
+    when "callHierarchy/incomingCalls", "textDocument/references", "textDocument/rename"
+      @wide.ask(method, asked, id)
     when "callHierarchy/outgoingCalls"
       @questions.outgoing(asked)
     when "textDocument/prepareTypeHierarchy"
@@ -498,12 +560,8 @@ pub class LspServer
       @completion.offers(asked)
     when "textDocument/signatureHelp"
       @completion.signatures(asked)
-    when "textDocument/references"
-      @edits.references(asked)
     when "textDocument/prepareRename"
       @edits.prepare_rename(asked)
-    when "textDocument/rename"
-      @edits.rename(asked)
     when "textDocument/codeAction"
       @edits.actions(asked)
     when "workspace/willRenameFiles"

@@ -7,6 +7,8 @@
 # samples/iyi are asked what needs no compile. A second round, of one file and the sessions, has the workspace under a name with
 # a space and letters past ASCII, its lines ended in CR LF and every URI written as VS Code writes one. Linux, macOS and
 # Windows run it all.
+# samples/iyi are asked what needs no compile. bench/lsp_workspace.py asks the port alone what a comparison has no hosted
+# answer for: the calls hosted misses, and what is answered while the workspace is read.
 #
 # Each mutation proof breaks one answer in the port's source, builds that stage one and asks for that answer.
 #
@@ -88,7 +90,14 @@ renames() {
 renames "$WORK/instP" || status=1
 
 echo
-echo "== 6. Mutation proofs"
+echo "== 6. The questions that need every file of a workspace"
+workspace() {
+  "$PY" "$REPO/bench/lsp_workspace.py" "$@"
+}
+(unset IYI_PATH; workspace "$WORK/instP/bin/iyi") || status=1
+
+echo
+echo "== 7. Mutation proofs"
 # asks ARGUMENT...: that part of the comparison under a stage one built from the source as it stands; 1 when it differs.
 mutant() {
   if ! "$REPO/bin/iyi" build -o "$WORK/mutant$EXE" "$(native_path "$ENTRY")" >"$WORK/mutant.log" 2>&1; then
@@ -111,6 +120,12 @@ renames_right() {
   mutant || return 2
   renames "$WORK/instM"
 }
+# works CHECK...: those of bench/lsp_workspace.py.
+works() (
+  mutant || exit 2
+  unset IYI_PATH
+  workspace "$WORK/instM/bin/iyi" "$@"
+)
 LSP="$REPO/src/compiler/lsp"
 
 finish() {
@@ -157,9 +172,9 @@ prove_mutation "a character past the first plane is one unit" "$LSP/text.iyi" \
   -- asks --only app.iyi --request completion --no-sessions || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "a requirement and its answers are renamed apart" "$LSP/graph.iyi" \
-  $'    link_trait_methods\n    @collecting = true' \
-  '    @collecting = true' \
+prove_mutation "a requirement and its answers are renamed apart" "$LSP/index.iyi" \
+  '        next if !asked.add(requirement) || !family && @overridden.includes?(requirement)' \
+  '        next' \
   -- asks --only geo/shape.iyi --request rename --no-sessions || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -169,16 +184,76 @@ prove_mutation "a name is letters of ASCII" "$LSP/text.iyi" \
   -- asks --only letters.iyi --request hover --no-sessions || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "a def that fills a default in is renamed at its keyword" "$LSP/graph.iyi" \
-  '    return node if node.name_location || place.nil?' \
-  '    return node if place.nil? || true' \
+prove_mutation "a def the compiler makes for a call with named arguments is another one" "$LSP/index.iyi" \
+  '    colon ? definition.name[0, colon] : definition.name' \
+  '    definition.name' \
   -- renames_right || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "references stop at the files that import" "$LSP/programs.iyi" \
-  '        if imports[index].any? { |path| reached.includes?(path) }' \
-  '        if false' \
-  -- asks --only geo/shape.iyi --request references --no-sessions || status=1
+prove_mutation "an import of another root's module of the same name is one of this def" "$LSP/index.iyi" \
+  '@defs[number].name == one.name && (@defs[number].file == one.from && ' \
+  '@defs[number].name == one.name && (one.from >= 0 && ' \
+  -- works everywhere || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a def is renamed without those that override it" "$LSP/index.iyi" \
+  '      note_overriding(type, holder)' \
+  '      holder.defs' \
+  -- works renames || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a rename leaves the call a macro writes" "$LSP/index.iyi" \
+  '      reached.each { |target| note_written(target, named) }' \
+  '      reached.size' \
+  -- works renames || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "what a case is typed as has no calls" "$LSP/graph.iyi" \
+  '    return true if written.nil?' \
+  '    return true if written' \
+  -- works everywhere || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a call on a generic is typed over the instances there are when it is met" "$REPO/src/compiler/lower/survey.iyi" \
+  '  wanting = met.numbers.concat(met.late).uniq.sorted' \
+  '  wanting = met.numbers' \
+  -- works everywhere || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "one file that is wrong takes the others with it" "$LSP/survey.iyi" \
+  '    compiler.config.survey = true' \
+  '    compiler.config.survey = false' \
+  -- works everywhere || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a def nobody calls is not read in a file nobody imports" "$REPO/src/compiler/compiler.iyi" \
+  '(Loader.clean_path(file)))) } if typed.prog.surveyed' \
+  '(Loader.clean_path(file)))) } if user_files.empty?' \
+  -- works everywhere || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a cancelled question leaves the processes that answer it" "$LSP/wide.iyi" \
+  '        children.each { |child| child.kill }' \
+  '        children.size' \
+  -- works held || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an index stands when a file it was read from has changed" "$LSP/wide.iyi" \
+  ' && searched?(word) && @parts.all? { |part| @programs.current?(part.stamps) }' \
+  ' && searched?(word)' \
+  -- works stale || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a quiet client's programs stay" "$LSP/programs.iyi" \
+  '    drop(true)' \
+  '    release' \
+  -- works rest || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a def the language calls by its name is given another" "$LSP/edits.iyi" \
+  ' if CALLED_BY_LANGUAGE.includes?(name)' \
+  ' if name.empty?' \
+  -- works renames || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a module's own code is passed by" "$REPO/src/compiler/command/cursor.iyi" \

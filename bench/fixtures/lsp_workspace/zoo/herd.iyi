@@ -1,0 +1,17 @@
+module zoo/herd
+
+import std/enumerable::{Enumerable}
+import zoo/animal::*
+
+pub class Herd
+  def initialize(@animals : Array(Animal))
+  end
+end
+
+impl Enumerable for Herd
+  type Elem = Animal
+
+  def each(& : Animal -> Nil) : Nil
+    @animals.each { |animal| yield animal }
+  end
+end

@@ -1,0 +1,5 @@
+def helper(text : String) : Int32
+  text.size
+end
+
+puts helper("two")

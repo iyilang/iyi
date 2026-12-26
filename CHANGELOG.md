@@ -61,6 +61,21 @@
 
 ### Fixed
 
+- **`iyi lsp` of the self-hosted compiler answers while it looks through a
+  workspace.** References, renames and incoming calls are read by processes of
+  their own; hover, completion and diagnostics go on beside them, and
+  `$/cancelRequest` ends the reading. Every file under one root is typed once,
+  as one program: the first references in iyi-web (161 files) come after
+  8 s on a desktop and 18 s on a machine at three times its load, where they
+  took 7 and a half minutes and a hover waited as long. The next ones take
+  milliseconds until a file changes, and 5 s then.
+- **References and renames of the self-hosted compiler find the calls they
+  left out:** those in a `case`, beside `||` and `&&`, in an interpolation, in
+  a list, and in what a macro is called with. A rename takes along the defs
+  that override the one renamed, and is refused where a call would be left
+  behind: one a macro or the library writes, or one that may reach a def of
+  another type. `initialize`, `finalize`, `method_missing` and `to_unsafe`
+  are refused too, since the language calls them by these names.
 - **The self-hosted compiler builds over a Windows program that is
   running.** `iyi build` ended with "Access is denied" where 0.22.0 moves the
   running program to `prog.exe.old`. It does the same now, waits two seconds

@@ -205,6 +205,9 @@
   scope.is_a?(Leaf)` and then `s.parent`, with `scope : Tree? = ..` assigned
   below, was built. So was a def that answers another type than it declares,
   when its only call stood in a proc in such a branch.
+- **The self-hosted compiler leaves the uncalled defs of a required file
+  alone, as the hosted one does.** A file a `require` loads that has an
+  `import` of its own had them typed, and what is wrong in them refused.
 - **An error in a block that reads a variable a closure holds is told by the
   self-hosted compiler where it is.** `map { |x| count + x }`, `count` a
   String after it was a number, said "undefined constant U" in the library.

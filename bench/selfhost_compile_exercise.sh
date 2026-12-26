@@ -8406,6 +8406,12 @@ mutate_compiler_source "self is stricter than _" \
       first.as(Union).types.each do |member|
         return false unless restriction_of?' \
   -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a required file that imports has its uncalled defs typed" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }' \
+  '      user_files.add(normalize_path(mod_info.filename)) unless mod_info.user_imports.empty?
+      mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }' \
+  -- check_port_fn typing_port required_imports
 mutate_compiler_source "self in a def super reaches is the receiver" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    arms = lookup_call_arms(lookup_in, lookup_in, name, node.args, node, walk, false, false)' \

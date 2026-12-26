@@ -125,8 +125,9 @@ end
 assert_true matched, "case {1, y} when {1, 2} matches"
 assert_true ({a: 1, b: y}) == ({a: 1, b: 2}) && ({a: 1, b: 2}) == ({a: 1, b: y}), "{a: 1, b: y} and {a: 1, b: 2} are equal both ways"
 assert_true ({b: 2, a: 1}) == ({a: 1, b: y}), "a named tuple equal whichever order the keys were written in"
-# Unrelated member types stay unequal, as they hash apart.
-assert_true ({-1}) != ({-1_i64}) && ({a: -1}) != ({a: -1_i64}), "Int32 and Int64 members are unequal"
+# Members of two types are equal by their own `==`, and hash alike then.
+assert_true ({-1}) == ({-1_i64}) && ({a: -1}) == ({a: -1_i64}), "Int32 and Int64 members are equal"
+assert_true ({-1}).hash == ({-1_i64}).hash && ({a: -1}).hash == ({a: -1_i64}).hash, "and hash alike"
 assert_true ({1, 2}) != ({1, 2, 3}) && ({a: 1}) != ({a: 1, b: 2}) && ({a: 1}) != ({b: 1}), "another size or other keys are unequal"
 puts "  {1, y} == {1, 2} both ways, a case over them matches, named alike"
 

@@ -565,12 +565,8 @@ pub class Deque(T)
     copy
   end
 
-  # As tuples compare (src/iyi/object.iyi). Restricted to
-  # `Deque(T)`, a `Deque(Int32)` was taken for a `Deque(Int32?)` and not
-  # back: the one equality answered true one way and false the other.
-
-  # Whether *other* holds equal elements in the same order. Deques whose
-  # element types are unrelated are never equal.
+  # Whether *other* holds equal elements in the same order, whatever the
+  # two element types are.
   #
   # ```iyi
   # import std/deque::{Deque}
@@ -579,7 +575,7 @@ pub class Deque(T)
   # Deque{1, 2} == Deque(Int32?).new(2) { |i| i + 1 } # => true
   # ```
   def ==(other : Deque(U)) : Bool forall U
-    return false unless {{ T <= U || U <= T }} && @size == other.size
+    return false unless @size == other.size
     i = 0
     while i < @size
       return false unless unsafe_fetch(i) == other.unsafe_fetch(i)

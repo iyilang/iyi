@@ -15061,7 +15061,8 @@ pub class MainVisitor < TypeNodeHost
       if scope = @program.private_def_scope(current.as(Def))
         lookup_owner = scope
       end
-      found = lookup_call_arms(lookup_owner, rec_type, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+      # `self` in what it takes is that owner too, as it was for the call the expansion stands for when `super` made it.
+      found = lookup_call_arms(lookup_owner, lookup_owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
       unless found.cover_all?
         if message = found.error
           refuse_call(node, message)
@@ -15782,9 +15783,10 @@ pub class MainVisitor < TypeNodeHost
     target_def = arm.definition
     original_def = target_def
     ut = arm.owner
-    # A `super` arm is typed with the call's own self; the ancestor it was found in is only the def's owner.
-    if node.super?
-      ut = @scope.as(Type)
+    # The arm of a `super`, or of the call an expanded default argument makes, is typed with the call's own self; the type it
+    # was found in is only the def's owner.
+    if node.super? || (node.expansion && node.obj.nil?)
+      ut = @scope || @program
     end
     bound_types = take_match(node, arm)
     union_instance_owner : Type = ut

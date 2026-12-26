@@ -8326,6 +8326,16 @@ mutate_compiler_source "self in a def super reaches is the receiver" \
   '    arms = lookup_call_arms(lookup_in, lookup_in, name, node.args, node, walk, false, false)' \
   '    arms = lookup_call_arms(lookup_in, scope.as(Type), name, node.args, node, walk, false, false)' \
   -- check_port_fn typing_port super_order
+mutate_compiler_source "self in a def with a default argument is the receiver" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      found = lookup_call_arms(lookup_owner, lookup_owner, node.name' \
+  '      found = lookup_call_arms(lookup_owner, rec_type, node.name' \
+  -- check_port_fn typing_port super_order
+mutate_compiler_source "a default argument's dispatch is typed for the class that wrote the def" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if node.super? || (node.expansion && node.obj.nil?)' \
+  '    if node.super?' \
+  -- check_port_fn typing_port super_order
 mutate_compiler_source "a free variable restricts a union it is in" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' && free_flag(member.as(Path), vars) != true' \

@@ -11235,6 +11235,13 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # A clone typed again is given a block that may leave another type now: the free variable its output bound the last time is
+  # bound anew (`keep(3) { |b| first }` where a later write has widened `first`), as the ones the arguments bind are.
+  private def forget_block_output(clone : Def) : Nil
+    @def_free_types.delete(clone)
+    nil
+  end
+
   # The empty list the values of *block*'s `break`s are kept in. While visit(Expressions) settles, a call typed again keeps the
   # list it had: an instance the callee's own blocks were typed for,
   # taken again as it is, leaves the `break`s of this block in the list it knows (DefInstance#redo).
@@ -15950,6 +15957,8 @@ pub class MainVisitor < TypeNodeHost
     else
       if reused = reusable_clone(dkey)
         instantiated_def = reused
+        forget_block_output(reused)
+        defaults_bind_splat(original_def, reused, supplied_args, node, union_instance_owner)
       else
         instantiated_def = target_def.clone
         # Hosted call.cr:702: the instance is typed with the written def as its untyped def (`previous_def`).
@@ -16764,6 +16773,8 @@ pub class MainVisitor < TypeNodeHost
     else
       if reused = reusable_clone(dkey)
         instantiated_def = reused
+        forget_block_output(reused)
+        defaults_bind_splat(original_def, reused, node.args, node, instance_owner)
       else
         instantiated_def = target_def.clone
         instantiated_def.origin = original_def

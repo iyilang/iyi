@@ -50,6 +50,12 @@ while round < 10
   6.times { lost.add(1) unless whole?(chain(4000), 4000) }
   IyiMark.collect if round % 3 == 1
   threads.each { |thread| thread.join }
+  # Rows of 160 to 1,600 bytes, full of ones and dropped: the next ones are made where they lay.
+  400.times do |n|
+    row = Array(Int64).new(20 + n % 180)
+    (20 + n % 180).times { row << -1_i64 }
+    lost.add(1) if row.size != 20 + n % 180
+  end
   lost.add(1) unless whole?(kept, 60000)
   round += 1
 end

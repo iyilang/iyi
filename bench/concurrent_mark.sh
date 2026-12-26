@@ -3153,6 +3153,10 @@ done
 step "failure proofs: a place in the index one off, and the odd word of a small chunk not cleared"
 checked_run index-one-off "" "CHECK: the index and the search give two layouts for one type"
 checked_run odd-word-kept "" "CHECK: a chunk off a list is handed out with old words in it"
+step "failure proofs: a block's fourth word not cleared, and a carved page's worth linked past its end or numbered wrongly"
+checked_run fourth-word-kept "" "CHECK: a cleared block has old bytes in it"
+checked_run last-link-kept "" "CHECK: a carved list leaves its page's worth"
+checked_run carved-place-off "" "CHECK: a carved chunk has another's place"
 
 # Four proofs and the failed-query control follow. They exist only where the
 # wake boost in thread.iyi and the helper cap and thread counts in prelude.iyi

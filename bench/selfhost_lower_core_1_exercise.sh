@@ -1538,8 +1538,8 @@ if nil_flow_check $nil_storage_fixtures; then
     '    @nil_candidates.add(name)' \
     '    merge_var_union(name, @program.nil_type) if @var_unions.has_key?(name)' -- nil_flow_check $nil_storage_fixtures || status=1
   prove_mutation "a nilable read leaves its slot nonnilable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        unions[name] = @program.type_merge(stored, @program.nil_type)' \
-    '        nil' -- nil_flow_check --refusal '^lower: visit\(downcast Int32 to \(Int32 \| Nil\) \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' $nil_storage_fixtures || status=1
+    '      unions[name] = @program.type_merge(stored, @program.nil_type) unless stored.nilable?' \
+    '      nil' -- nil_flow_check --refusal '^lower: visit\(downcast Int32 to \(Int32 \| Nil\) \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' $nil_storage_fixtures || status=1
   prove_mutation "an unassigned local has no entry nil value" "$REPO/src/compiler/lower/locals.iyi" \
     '      reset_nil_slot(low, pointer, type) if r.includes?(name) && type.nilable?' \
     '      nil' -- nil_flow_check $nil_storage_fixtures || status=1

@@ -76,6 +76,11 @@
   before it writes the program.** A read whose type leaves out what the variable
   can hold there stops the build with the variable, its place and a way around
   it, where the program would have died or printed a wrong value.
+- **Three kinds of programs with a kept block, or a variable set on one path,
+  compile in the self-hosted compiler.** A block kept as a proc with a local of
+  a declared type or a parameter given another type, a block below a kept one,
+  and a variable set on one path and read in a block were refused with "is not
+  ported yet" where the code around them gave a variable another type later.
 - **A variable a block reads through two calls has every type it is given in the
   self-hosted compiler.** Where the variable took another type later in the
   block around it, in a loop or beside a proc, a program could read it as the

@@ -254,6 +254,8 @@ pub class BlockFlow
   getter epoch : Int32 = ClosuredHints.active.epoch
   # What the block's `return`s gave the def it is written in.
   property returned : Array(Type?)? = nil
+  # Where a write to each of `names`, and to each name of the blocks its yields run, was kept (MainVisitor#written_tables).
+  property tables : Array(LocalTable) = [] of LocalTable
   # The block as written, whose nodes every typing of it shares (MainVisitor#typed_since?).
   property block : Block? = nil
 
@@ -2023,6 +2025,24 @@ pub class MainVisitor < TypeNodeHost
 
   def note_settle_states(states : Array(LocalTable)) : Nil
     @settle_undo << SettleUndo.new(nil, nil, "", nil, nil, states, states.size) if @settle_depth > 0
+    nil
+  end
+
+  # The body of a captured block is typed, its locals kept in *own*, which this typing alone has: the pass around it does not take
+  # its writes there back, since the next one leaves the block as it is when it would be typed the same (closure_typing_holds?).
+  def keep_settled_locals(mark : Int32, own : LocalTable) : Nil
+    kept = mark
+    i = mark
+    while i < @settle_undo.size
+      undo = @settle_undo[i]
+      i += 1
+      if types = undo.types
+        next if types.object_id == own.object_id
+      end
+      @settle_undo[kept] = undo
+      kept += 1
+    end
+    @settle_undo.truncate(0, kept)
     nil
   end
 
@@ -5649,10 +5669,9 @@ pub class MainVisitor < TypeNodeHost
       resets = @nil_resets
     end
     if stored = unions[name]?
-      unless stored.nilable?
-        note_settle_entry(unions, name)
-        unions[name] = @program.type_merge(stored, @program.nil_type)
-      end
+      # Journaled where it changes nothing too: an instance typed in this pass and taken in the next has to make it again.
+      note_settle_entry(unions, name)
+      unions[name] = @program.type_merge(stored, @program.nil_type) unless stored.nilable?
     end
     resets.add(name) if candidates.includes?(name)
     nil
@@ -11292,6 +11311,11 @@ pub class MainVisitor < TypeNodeHost
     return false unless flow.epoch == ClosuredHints.active.epoch && ClosuredHints.active.reads_current?(flow.reads)
     return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)
     return false unless block_entry_holds?(flow)
+    # The writes made again are for the tables it knew, and the scope typed now may keep the locals around the block in others: a
+    # block typed again has a storage of its own, and so has a call typed to bind its def's free variable.
+    tables = written_tables(flow.names, @var_owners, @var_unions, flow.yield_entry ? @current_call_block : nil)
+    return false unless tables.size == flow.tables.size
+    tables.each_with_index { |table, index| return false unless table.object_id == flow.tables[index].object_id }
     if recorded = flow.yield_entry
       now = yield_entry(@current_call_block, @current_block_context_vars)
       return false unless now.size == recorded.size
@@ -11307,6 +11331,30 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     true
+  end
+
+  # The table a write to each of *names* is kept in, in a scope whose own locals are in *storage*; then the same for the names
+  # of `call_block`, the block its yields run, in its writer's scope, and on up while that block yields too (yield_entry).
+  def written_tables(names : Array(String), owners : Hash(String, LocalStorage)?, storage : LocalTable, call_block : Block?) : Array(LocalTable)
+    tables = [] of LocalTable
+    names.each { |name| tables << written_table(name, owners, storage) }
+    blk = call_block
+    while b = blk
+      owner = @block_owners[b]?
+      break if owner.nil?
+      walk = BlockNames.new(self)
+      b.body.accept(walk)
+      walk.names.each { |name| tables << written_table(name, owner.var_owners, owner.local_storage.unions) }
+      blk = walk.yields ? owner.call_block : nil
+    end
+    tables
+  end
+
+  def written_table(name : String, owners : Hash(String, LocalStorage)?, storage : LocalTable) : LocalTable
+    if owners && (owner = owners[name]?)
+      return owner.unions
+    end
+    storage
   end
 
   # What the names of `call_block`, the block a yield in the def being typed runs, hold in its writer's flow
@@ -12169,8 +12217,10 @@ pub class MainVisitor < TypeNodeHost
                 captured_read_mark = ClosuredHints.active.read_log.size
                 captured_refusals = @refusals.size
                 captured_blanks = @speculation.blanks
+                captured_undo = @settle_undo.size
                 closured_params(literal_def, literal_def.args)
                 accept_settled_body(block_body)
+                keep_settled_locals(captured_undo, @var_unions)
                 @init_block_depth = @init_block_depth - 1
                 @init_found_self = saved_init_found_self
                 @init_used_ivars = saved_init_used_ivars
@@ -12921,6 +12971,7 @@ pub class MainVisitor < TypeNodeHost
         if cache_key && !target_def.uses_block_arg?
           block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark), old_untyped_locals)
           block_flow.returned = start.returned if old_return_types
+          block_flow.tables = written_tables(block_flow.names, old_var_owners, old_var_unions, block_flow.yield_entry ? old_block_call : nil)
           block_flow.block = blk
           if typed_owner = @block_owners[blk]?
             typed_owner.flow = block_flow

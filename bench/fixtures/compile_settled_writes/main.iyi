@@ -1,0 +1,84 @@
+# What a pass over statements wrote to a local's table and the next pass takes over with a call or a kept block it need not type
+# again: the write has to be there after that pass too.
+def twice_apart(&)
+  yield 1
+  yield "z"
+end
+
+def two_turns(&)
+  [1, 2].each { |x| yield x }
+end
+
+def kept(&b : ->) : Nil
+  b.call
+end
+
+def answered(&b : -> T) : T forall T
+  b.call
+end
+
+def given(&b : Int32 -> Nil) : Nil
+  b.call(2)
+end
+
+abstract class Coin
+end
+
+class Penny < Coin
+end
+
+# A kept block's own local, and its parameter, in a block typed twice.
+def in_a_kept_block : Nil
+  twice_apart do |a|
+    kept do
+      coin : Coin = Penny.new
+      puts coin.is_a?(Penny)
+    end
+    given do |n|
+      n ||= Penny.new.as(Coin)
+      puts n.inspect
+    end
+    puts answered { a }.inspect
+    a = 'c'
+  end
+end
+
+# A kept block typed again gives the block in it another table than the call in between knew.
+def below_a_kept_block : Nil
+  last = nil
+  kept do
+    two_turns do |v|
+      v = "two" if v == 2
+      puts v.inspect
+    end
+    last = 'c'
+    nil
+  end
+  puts last.inspect
+end
+
+# A read that finds its local unassigned on a path, in a block a later pass takes as it is.
+def read_unassigned(k : Int32) : Nil
+  wide = 1
+  f = -> { wide }
+  q = 0
+  while q < 3
+    q += 1
+    unless k == q
+      late = 5
+    end
+    [1, 2].each do |z|
+      if wide.nil?
+        wide = 1
+      end
+      wide = "w"
+      puts late.inspect
+      wide = "s"
+    end
+    wide = "w"
+  end
+end
+
+in_a_kept_block
+below_a_kept_block
+read_unassigned(1)

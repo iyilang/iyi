@@ -2838,7 +2838,7 @@ pub class CommandDriver
           opts.cross_compile = true
         end
       end
-      parser.on("-d", "--debug", "Add full symbolic debug info") do
+      parser.on("-d", "--debug", "Add full symbolic debug info (iyi-hosted builds it)") do
         opts.debug = "all"
       end
       parser.on("--no-debug", "Skip any symbolic debug info") do
@@ -3348,7 +3348,7 @@ pub class CommandDriver
       abort "Missing option: #{flag}", Exit::USAGE_ERROR
       opts.stop
     end
-    opts.on("-d", "--debug", "Add full symbolic debug info") do
+    opts.on("-d", "--debug", "Add full symbolic debug info (iyi-hosted builds it)") do
       compiler_opts.debug = "all"
     end
     opts.on("--no-debug", "Skip any symbolic debug info") do

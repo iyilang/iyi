@@ -309,6 +309,13 @@
   the same version; where there is none, one sentence says what is needed
   and where to put it.
 
+- **`--debug` in the self-hosted compiler describes the program's variables
+  and types.** It took the flag and wrote the lines of a plain build: a
+  debugger stopped where it was told to and had no variable to show. `build
+  --debug` and `run --debug` now go to `iyi-hosted`, which writes them, and
+  one line on standard error says so. A plain build keeps the lines and the
+  names that a breakpoint and a backtrace need.
+
 - **`iyi test --cached` in the self-hosted compiler.** A test that passed
   is not built or run again while everything its build read, the compiler,
   the environment and the timeout are as they were: 0.01 s where the run

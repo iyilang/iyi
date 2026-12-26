@@ -56,10 +56,14 @@ in a bare Ubuntu 20.04 image with nothing but `gcc` and builds a program there.
 The archive also carries `bin/iyi-native`, the compiler written in iyi, to try
 beside `bin/iyi`: it reads the same library and cache, takes the same command
 line, and needs no LLVM and no C compiler. What it does not do (Crystal
-sources and `--crystal`, LLVM's output, `daemon`, `bind`, `migrate`, `run
---sandbox`, and the test receipts of other machines) it hands to `iyi` beside
-it. An archive made with `make iyi-tarball native=1` has the names the other
-way round: `bin/iyi` is the one written in iyi, and `bin/iyi-hosted` the other.
+sources and `--crystal`, LLVM's output, `--debug`, `daemon`, `bind`, `migrate`,
+`run --sandbox`, and the test receipts of other machines) it hands to `iyi`
+beside it. Of these `--debug` says so on standard error: a plain build has the
+lines a breakpoint and a backtrace need, and none of the variables and types,
+and a `--debug` build links through the C toolchain, as every build of the
+other compiler does. An archive made with `make iyi-tarball native=1` has the
+names the other way round: `bin/iyi` is the one written in iyi, and
+`bin/iyi-hosted` the other.
 That archive has no build daemon, which serves only the other compiler:
 `iyi daemon` says so, and an update removes the `iyi-daemon` of an earlier
 release. `make iyi-daemon` still builds one from source.

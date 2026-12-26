@@ -128,6 +128,7 @@ selfhost_formatter_exercise                  788   # linux 321 (n=5); windows 65
 selfhost_gate_limits_exercise                65    # linux 23 (n=5); windows 54 (n=5); darwin 22 (n=2)
 selfhost_iyimod_exercise                     253   # linux 195 (n=5); windows 211 (n=4); darwin 69 (n=2)
 selfhost_lexer_exercise                      120   # linux 50 (n=5); windows 100 (n=5); darwin 31 (n=2)
+selfhost_link_libraries_exercise             1500  # an estimate: 6 to 8 builds of stage one on a host
 selfhost_linea_corpus_exercise               1097  # linux 497 (n=5); windows 914 (n=5); darwin 463 (n=2)
 selfhost_llvm_exercise                       23    # linux 8 (n=5); windows 19 (n=5); darwin 13 (n=2)
 selfhost_lower_asm_exercise                  209   # linux 130 (n=5); windows 174 (n=5); darwin 59 (n=2)

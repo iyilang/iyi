@@ -1926,12 +1926,7 @@ end
 
 # Contract 6b (hosted `import_library`): the library a fun of this lib is imported from. It is the framework
 # the lib's first `@[Link]` names, else its library, else nil for a lib with no `@[Link]`. A lib with several
-# annotations takes the first that names one. Its `ldflags:`, `pkg_config:`, `dll:` and `static:` arguments
-# are refused by name: the hosted link line is not ported. Two forms of `ldflags:` are not refused here. For an
-# MSVC target, words that each name an import library (`msvcrt.lib ucrt.lib vcruntime.lib`, which the prelude's
-# LibC names for the C runtime's entry): the native PE linker reads no import library, it binds each import by its
-# own table (native/link/pe_imports.iyi) and refuses a name outside it, and its start code is the entry. For an x86_64
-# Linux target, any: they go on the program's libc link line (lower/program.iyi `link_program`).
+# annotations takes the first that names one. What else they say is the link's (lower/program.iyi `link_ask`).
 pub def lib_import_library(low : Lowerer, node : Compiler::Syntax::Ast::Call) : String?
   recv = node.obj
   # No receiver: the lib call record names a top-level fun with a body (`__iyi_main` and the like, the hosted External
@@ -1941,28 +1936,11 @@ pub def lib_import_library(low : Lowerer, node : Compiler::Syntax::Ast::Call) : 
   raise "BUG: the analysed program has no type for the lib of #{node.name} (hosted call.cr: codegen_extern_call)" if t.nil?
   owner_lib = t.as(Type)
   raise "BUG: the receiver of #{node.name} is not a lib (hosted call.cr: codegen_extern_call)" unless owner_lib.is_a?(LibType)
-  name : String? = nil
-  target = low.module.target
-  elf = target.linux? && target.architecture == "x86_64"
   owner_lib.as(LibType).link_annotations.each do |ann|
-    flags = ann.ldflags
-    libs_only = target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags
-
-    libs_only = true if elf # elf-ldflags-linked
-    if (!flags.nil? && !libs_only) || !ann.pkg_config.nil? || !ann.dll.nil? || ann.is_static
-      pending_visit_node("a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)")
-    end
-    if name.nil?
-      name = ann.framework || ann.library
-    end
+    named = ann.framework || ann.library
+    return named if named
   end
-  name
-end
-
-# True when every word of an `ldflags:` argument names an import library (`name.lib`), and there is at least one.
-pub def import_libraries_only?(flags : String) : Bool
-  words = flags.split(' ').reject { |word| word.empty? }
-  !words.empty? && words.all? { |word| word.ends_with?(".lib") && !word.starts_with?("-") && !word.starts_with?("/") }
+  nil
 end
 
 # Declare the C storage shared by a lib variable's getter, setter and pointerof.
@@ -1979,6 +1957,7 @@ pub def declare_lib_var(low : Lowerer, lib_fun : LibFun, node : Compiler::Syntax
   made = low.module.add_global(lib_fun.real_name, storage)
   made.tls = TlsModel::GeneralDynamic if lib_fun.thread_local
   made.import_library = lib_import_library(low, node)
+  made.dll_import = low.module.target.windows? && !low.analysed.program.normalizer.has_flag?("static") && !lib_fun.thread_local && !lib_fun.real_name.starts_with?("__iyi_") # dll-variable-imported
   made
 end
 

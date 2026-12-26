@@ -1,0 +1,21 @@
+# A panic's frames have their files and lines in a program the system's linker linked.
+@[Unsafe("calls a C library the compiler does not check")]
+module lines
+
+import std/debug
+
+@[Link("zork")]
+lib LibZork
+  fun zork_answer : Int32
+end
+
+def inner(n : Int32) : Int32
+  found = [LibZork.zork_answer]
+  found[n]
+end
+
+def outer(n : Int32) : Int32
+  inner(n + 1) + 1
+end
+
+puts outer(2)

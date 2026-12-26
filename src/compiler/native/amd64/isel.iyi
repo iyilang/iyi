@@ -49,7 +49,7 @@ import compiler/native/amd64/abi::{sysv_assign_call, sysv_assign_return, win64_a
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/aarch64/fold::{division_magic}
 import compiler/native/amd64/asm::{assemble_att, att_any_register}
-import compiler/native/asm/constraints::{parse_operand, parse_clobber, ConstraintClass, ConstraintError, OperandConstraint}
+import compiler/native/asm/constraints::{ASM_ELSEWHERE, parse_operand, parse_clobber, ConstraintClass, ConstraintError, OperandConstraint}
 
 def vop(id : Int32) : Operand
   Operand.new(OperandKind::Virtual, id)
@@ -216,6 +216,10 @@ class X64Isel
   end
 
   # ---- failure and register bookkeeping ----------------------------------------------------------
+
+  def fail_asm(message : String) : Nil
+    fail("#{message}; #{ASM_ELSEWHERE}")
+  end
 
   def fail(message : String) : Nil
     unless @failure
@@ -681,6 +685,7 @@ class X64Isel
       # A thread-local global written as an operand, which is how the hosted compiler's module names one: each
       # use computes the address afresh, as on aarch64.
       return [thread_local_address(g)] if g.tls != TlsModel::None
+      return [load_leaf_sym(symbol_index(g.name), 0_i64, g.type)] if imported_data?(g) # dll-variable-slot
       return [symbol_address(g.name, g.initializer.nil? && g.linkage == Linkage::External && preemptible?(g.visibility, g.dso_local))]
     end
     if v.is_a?(Function)
@@ -1411,8 +1416,13 @@ class X64Isel
     g = pointer.as(Global)
     return nil if g.tls != TlsModel::None
     external = g.initializer.nil? && g.linkage == Linkage::External && preemptible?(g.visibility, g.dso_local)
-    return nil if external && !win64?
+    return nil if external && !win64? || imported_data?(g)
     symbol_index(g.name)
+  end
+
+  # Whether a global is C's in another image of a Windows program: its symbol is the import table's slot for it.
+  def imported_data?(g : Global) : Bool
+    g.dll_import && g.initializer.nil?
   end
 
   # The base operand of an access through `pointer`: the alloca's frame slot, or the register holding the address.
@@ -1762,6 +1772,18 @@ class X64Isel
   # none outlives a call that may have moved the fiber to another thread.
   def thread_local_address(g : Global) : Int32
     return windows_thread_local_address(g) if win64?
+    if @desc.tls == TlsForm::LocalExec && g.initializer.nil? && g.linkage == Linkage::External && g.tls == TlsModel::GeneralDynamic
+      # C's, in an object or a library of the program's own: the linker or the loader writes its offset (initial-exec,
+      # which a library loaded with the program allows).
+      offset = gpr
+      m = xop(XOp::LoadGotTpOff) # initial-exec-offset
+      m.sym = symbol_index(g.name)
+      m.defs << vop(offset)
+      emit(m)
+      address = tied(XOp::Add, thread_pointer, offset)
+      @mf.mark_pointer(address)
+      return address
+    end
     unless @desc.tls == TlsForm::LocalExec && g.tls == TlsModel::LocalExec
       fail("thread-local #{g.name} has the #{g.tls} model; x86_64 Linux lowers only the local-exec model")
       return gpr
@@ -3864,7 +3886,7 @@ class X64Isel
       return
     end
     if aux.dialect == AsmDialect::Intel
-      fail("the Intel asm dialect is not lowered for x86_64 yet")
+      fail_asm("the Intel asm dialect is not lowered for x86_64 yet")
       return
     end
     # The one template whose operand is a symbol (`s`, written with the `P` modifier): the hosted front end's read
@@ -3887,7 +3909,7 @@ class X64Isel
       else
         parsed = parse_operand(item, item.starts_with?("="), out_count)
         if parsed.is_a?(ConstraintError)
-          fail(parsed.as(ConstraintError).message)
+          fail_asm(parsed.as(ConstraintError).message)
           return
         end
         c = parsed.as(OperandConstraint)
@@ -3962,7 +3984,7 @@ class X64Isel
       if c.cls == ConstraintClass::Specific
         reg = att_any_register(c.register)
         if reg < 0
-          fail("'#{c.register}' is not an x86_64 register the native backend maps")
+          fail_asm("'#{c.register}' is not an x86_64 register the native backend maps")
           return
         end
         if (reg >= 32) != t.float?
@@ -4023,7 +4045,7 @@ class X64Isel
       elsif c.cls == ConstraintClass::Specific
         reg = att_any_register(c.register)
         if reg < 0
-          fail("'#{c.register}' is not an x86_64 register the native backend maps")
+          fail_asm("'#{c.register}' is not an x86_64 register the native backend maps")
           return
         end
         if (reg >= 32) != src_fp
@@ -4060,21 +4082,21 @@ class X64Isel
     clobbers.each do |item|
       name = parse_clobber(item)
       if name.is_a?(ConstraintError)
-        fail(name.as(ConstraintError).message)
+        fail_asm(name.as(ConstraintError).message)
         return
       end
       text = name.as(String)
       next if text == "cc" || text == "memory" || text == "dirflag" || text == "fpsr" || text == "flags"
       reg = att_any_register(text)
       if reg < 0
-        fail("clobber '#{text}' is not an x86_64 register the native backend maps")
+        fail_asm("clobber '#{text}' is not an x86_64 register the native backend maps")
         return
       end
       defs << phys(reg)
     end
     encoding = assemble_att(aux.template, names)
     if msg = encoding.failure
-      fail(msg)
+      fail_asm(msg)
       return
     end
     encoding.relocs.each do |r|

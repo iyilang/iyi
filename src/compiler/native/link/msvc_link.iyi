@@ -1,0 +1,294 @@
+@[Unsafe("reads two strings of the Windows registry through advapi32, each into a buffer of the size it answered")]
+module compiler/native/link/msvc_link
+
+# The link Microsoft's linker does, for a Windows program that needs more than the own PE linker binds (ask.iyi): the
+# link line of the hosted compiler (compiler.cr, the msvc line). The C runtime's start code calls the program's `main`,
+# so a static library that needs the runtime has it; the own start object, which stands for it otherwise, takes no part.
+#
+# The tools are found as hosted finds them (link.cr `msvc_compiler_and_flags`): `%CC%`, else the newest Visual C++
+# toolset `vswhere` names, remembered in the cache directory, and the Windows SDK the registry names. What a developer
+# command prompt sets (`LIB`, `cl.exe` on the path) serves where neither is found.
+
+import compiler/command/build_inputs::{BuildInputs}
+import compiler/native/link/ask::{LinkAsk}
+import compiler/native/link/link::{LinkedImage, pdb_name_of}
+import compiler/native/link/pe_imports::{pe_floor_dlls}
+import compiler/native/obj/codeview::{add_codeview}
+import compiler/native/obj/merge::{object_bytes}
+import compiler/native/obj/object::{ObjectFile}
+import compiler/platform/linker::{Linker}
+import std/dir::{Dir}
+import std/file
+import std/process::{Process, ProcessResult, ProcessError}
+import std/slice::{Slice, Bytes}
+
+{% if flag?(:win32) %}
+  @[Link("advapi32")]
+  lib LibToolRegistry
+    fun RegOpenKeyExW(key : Void*, path : UInt16*, options : UInt32, rights : UInt32, opened : Void**) : Int32
+    fun RegQueryValueExW(key : Void*, name : UInt16*, reserved : Void*, type : UInt32*, data : UInt8*, size : UInt32*) : Int32
+    fun RegCloseKey(key : Void*) : Int32
+  end
+{% end %}
+
+# The linker, with the arguments that always come first, and the directories of the toolset's and the system's libraries.
+class MsvcTools
+  getter command : Array(String)
+  getter library_paths : Array(String)
+
+  def initialize(@command : Array(String), @library_paths : Array(String))
+  end
+end
+
+INSTALL_TOOLS = "install the Visual Studio Build Tools with \"Desktop development with C++\", or name a linker in CC"
+
+# The words the C runtime of a Windows program reads in *text*: split at spaces and tabs outside quotes, where `\"` is a
+# quote and the backslashes before a quote count by two.
+pub def windows_words(text : String) : Array(String)
+  words = [] of String
+  word = [] of UInt8
+  begun = false
+  quoted = false
+  slashes = 0
+  i = 0
+  while i < text.bytesize
+    c = text.byte_at(i)
+    if c == 92_u8
+      slashes += 1
+      begun = true
+      i += 1
+      next
+    end
+    literal = false
+    if c == 34_u8
+      literal = slashes % 2 == 1
+      slashes = slashes // 2
+    end
+    slashes.times { word << 92_u8 }
+    slashes = 0
+    if c == 34_u8 && !literal
+      quoted = !quoted
+      begun = true
+    elsif (c == 32_u8 || c == 9_u8 || c == 10_u8 || c == 13_u8) && !quoted # windows-word-separators
+      words << String.new(word) if begun
+      word = [] of UInt8
+      begun = false
+    else
+      word << c
+      begun = true
+    end
+    i += 1
+  end
+  slashes.times { word << 92_u8 }
+  words << String.new(word) if begun
+  words
+end
+
+# Whether an `ldflags:` word or a library's file names what the own PE linker binds by its table: the C runtime the
+# prelude's LibC names for its entry, and the DLLs of the floor.
+pub def floor_import_library?(name : String) : Bool
+  lower = name.downcase
+  return true if lower == "msvcrt.lib" || lower == "ucrt.lib" || lower == "vcruntime.lib" # msvc-crt-library
+  lower.ends_with?(".lib") && pe_floor_dlls.includes?(lower[0, lower.bytesize - 4] + ".dll")
+end
+
+# The Visual C++ toolset's directory, asked of `vswhere` once and remembered while it is there; nil when none is.
+def toolset(cache_root : String?) : String?
+  probe = cache_root ? File.join(cache_root, "msvc-probe") : nil
+  if probe
+    remembered = File.read?(probe)
+    if remembered.is_a?(String)
+      found = remembered.strip
+      return found if !found.empty? && Dir.exists?(File.join(found, "bin"))
+    end
+  end
+  vswhere = "vswhere.exe"
+  if programs = Program.env("ProgramFiles(x86)")
+    installed = File.join([programs, "Microsoft Visual Studio", "Installer", "vswhere.exe"])
+    vswhere = installed if File.file?(installed)
+  end
+  ran = Process.run(vswhere, ["-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-products", "*", "-sort", "-utf8", "-property", "installationPath"])
+  return nil unless ran.is_a?(ProcessResult) && ran.success?
+  ran.stdout.lines.each do |line|
+    installation = line.strip
+    next if installation.empty?
+    version = File.read?(File.join([installation, "VC", "Auxiliary", "Build", "Microsoft.VCToolsVersion.default.txt"]))
+    next unless version.is_a?(String) && !version.strip.empty?
+    found = File.join([installation, "VC", "Tools", "MSVC", version.strip])
+    File.write?(probe, found) if probe
+    return found
+  end
+  nil
+end
+
+# A string of the Windows SDK's registry key, nil when it is not there.
+def sdk_value(name : String) : String?
+  {% if flag?(:win32) %}
+    ["SOFTWARE\\WOW6432Node\\Microsoft\\Microsoft SDKs\\Windows\\v10.0", "SOFTWARE\\Microsoft\\Microsoft SDKs\\Windows\\v10.0"].each do |path|
+      [0x80000002_u64, 0x80000001_u64].each do |hive| # HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER
+        nothing = Pointer(Void).new(0_u64)
+        key = nothing
+        wide = __iyi_win_env_wide(path.to_unsafe, path.bytesize)
+        next if LibToolRegistry.RegOpenKeyExW(Pointer(Void).new(hive), wide, 0_u32, 0x20019_u32, pointerof(key)) != 0 # KEY_READ
+        wide = __iyi_win_env_wide(name.to_unsafe, name.bytesize)
+        type = 0_u32
+        size = 0_u32
+        text : String? = nil
+        if LibToolRegistry.RegQueryValueExW(key, wide, nothing, pointerof(type), Pointer(UInt8).new(0_u64), pointerof(size)) == 0 && type == 1_u32 && size >= 2_u32 # REG_SZ
+          data = Pointer(UInt8).malloc(size.to_u64 + 2_u64)
+          if LibToolRegistry.RegQueryValueExW(key, wide, nothing, pointerof(type), data, pointerof(size)) == 0
+            chars = data.as(Pointer(UInt16))
+            count = (size // 2_u32).to_i32
+            count -= 1 if chars[count - 1] == 0_u16 # the value's own end
+            text = __iyi_win_env_text(chars, count)
+          end
+        end
+        LibToolRegistry.RegCloseKey(key)
+        return text if text
+      end
+    end
+  {% end %}
+  nil
+end
+
+# The directory of the Windows SDK's libraries, nil when no SDK is installed.
+def sdk_library_path : String?
+  folder = sdk_value("InstallationFolder")
+  version = sdk_value("ProductVersion")
+  return nil if folder.nil? || version.nil?
+  path = File.join(folder, "Lib", "#{version}.0")
+  Dir.exists?(File.join(path, "um")) ? path : nil
+end
+
+# The directories *LIB* names, where a linker looks last.
+def lib_paths : Array(String)
+  (Program.env("LIB") || "").split(';').reject { |path| path.empty? }
+end
+
+# The linker and the libraries that belong to it, or what is not installed.
+def msvc_tools(cache_root : String?) : MsvcTools | String
+  named = Program.env("CC")
+  command = named ? windows_words(named) : [] of String
+  tools = toolset(cache_root)
+  sdk = sdk_library_path
+  if tools.nil? || sdk.nil?
+    # A developer command prompt has both on its path and in LIB.
+    if command.empty?
+      (Program.env("PATH") || "").split(';').each do |directory|
+        next if directory.empty? || !command.empty? || !File.file?(File.join(directory, "cl.exe"))
+        command = [File.join(directory, "link.exe")]
+      end
+    end
+    return tools.nil? ? "it is not installed" : "the Windows SDK is not installed" if command.empty? || (named.nil? && lib_paths.empty?)
+    return MsvcTools.new(command, [] of String)
+  end
+  command = [File.join([tools, "bin", "Hostx64", "x64", "link.exe"])] if command.empty?
+  MsvcTools.new(command, [File.join([tools, "atlmfc", "lib", "x64"]), File.join(tools, "lib", "x64"), File.join(sdk, "ucrt", "x64"), File.join(sdk, "um", "x64")])
+end
+
+# Where the import or static library *file* is: as it is written when it names a directory, else in the first of *paths*
+# that has it. A name with `-dynamic` or `-static` for the kind of link comes first, as hosted looks (loader/msvc.cr).
+def library_file(file : String, paths : Array(String), static_link : Bool) : String?
+  return File.file?(file) ? File.expand_path(file) : nil if file.includes?("\\") || file.includes?("/")
+  kind = file[0, file.bytesize - 4] + (static_link ? "-static.lib" : "-dynamic.lib")
+  paths.each do |directory|
+    [kind, file].each do |name|
+      path = File.join(directory, name)
+      return path if File.file?(path)
+    end
+  end
+  nil
+end
+
+# Links `objects` by Microsoft's linker and answers the executable with its program database, or the reason the link
+# failed. `why` names what made the program need it, for a refusal to say, and `identifier` is the executable's name.
+pub def link_with_msvc(objects : Array(ObjectFile), ask : LinkAsk, why : String, identifier : String) : LinkedImage | String
+  found = msvc_tools(ask.cache_root)
+  return "#{why}, so Microsoft's linker links it, and #{found}: #{INSTALL_TOOLS}" if found.is_a?(String)
+  tools = found
+  static_link = ask.flags.includes?("-static")
+  options = [] of String
+  libraries = [] of String
+  # The floor's DLLs last: what the own linker binds with no library named is bound here too.
+  words = ask.args + ask.flags.reject { |flag| flag == "-static" }
+  pe_floor_dlls.each { |dll| words << dll[0, dll.bytesize - 4].sub("ucrtbase", "ucrt") + ".lib" }
+  words.each do |word|
+    if word.downcase.ends_with?(".lib") && !word.starts_with?("/") && !word.starts_with?("-")
+      libraries << word unless libraries.any? { |known| known.downcase == word.downcase }
+    else
+      options << word
+    end
+  end
+  given = options.select { |word| word.upcase.starts_with?("/LIBPATH:") }.map { |word| word[9, word.bytesize - 9] }
+  searched = tools.library_paths + ask.library_paths + given + lib_paths
+  files = [] of String
+  libraries.each do |name|
+    file = library_file(name, searched, static_link)
+    # A linker of CC's that finds the tools itself is given the bare name.
+    if file.nil? && !tools.library_paths.empty?
+      return "#{why}, and #{name} is not found: put its directory in IYI_LIBRARY_PATH"
+    end
+    files << (file || name)
+  end
+  marker = File.tempfile("iyi-link-", "")
+  dir = marker + ".d"
+  Dir.mkdir(dir)
+  output = File.join(dir, identifier)
+  database = File.join(dir, pdb_name_of(identifier))
+  linker = tools.command[0]
+  direct = Linker.direct_msvc_linker?(linker)
+  args = tools.command[1, tools.command.size - 1]
+  args << "/nologo"
+  objects.each_with_index do |obj, k|
+    add_codeview(obj) if ask.debug
+    path = File.join(dir, "iyi-link-#{k}.obj")
+    File.write(path, String.new(object_bytes(obj)))
+    args << path
+  end
+  args << (direct ? "/OUT:#{output}" : "/Fe#{output}")
+  args << "/link" unless direct
+  (tools.library_paths + ask.library_paths).each { |path| args << "/LIBPATH:#{path}" }
+  if ask.debug
+    args << "/DEBUG:FULL"
+    args << "/PDBALTPATH:%_PDB%"
+  end
+  args << "/Brepro"
+  args << "/INCREMENTAL:NO"
+  args << "/STACK:0x800000"
+  args.concat(options)
+  args.concat(files)
+  # The linker reads libraries, and the ones those name, which are not recorded: the next build links again.
+  BuildInputs.cannot
+  ran = Process.run(linker, args)
+  answer = msvc_answer(linker, ran, output, database, why)
+  Dir.children(dir).each { |name| File.delete?(File.join(dir, name)) }
+  Dir.delete?(dir)
+  File.delete?(marker)
+  answer
+end
+
+def msvc_answer(linker : String, ran : ProcessResult | ProcessError | Cancelled, output : String, database : String, why : String) : LinkedImage | String
+  return "#{why}, so #{linker} links it, which could not be started: #{INSTALL_TOOLS}" if ran.is_a?(ProcessError)
+  return "#{why}, so #{linker} links it, and the link was cancelled" if ran.is_a?(Cancelled)
+  result = ran.as(ProcessResult)
+  unless result.success?
+    lines = (result.stdout + "\n" + result.stderr).lines
+    said = lines.find { |line| line.includes?("error ") } || lines[0]? || ""
+    at = said.index("error ")
+    return "#{why}, so Microsoft's linker links it, which failed (exit #{result.exit_code}): #{at ? said[at + 6, said.bytesize - at - 6].strip : said.strip}"
+  end
+  companions = Hash(String, Bytes).new
+  companions["~.pdb"] = file_bytes(database) if File.file?(database)
+  LinkedImage.new(file_bytes(output), companions)
+end
+
+def file_bytes(path : String) : Bytes
+  text = File.read(path)
+  bytes = Slice(UInt8).new(text.bytesize)
+  i = 0
+  while i < text.bytesize
+    bytes[i] = text.byte_at(i)
+    i = i + 1
+  end
+  bytes
+end

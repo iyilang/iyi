@@ -1,0 +1,11 @@
+@[Unsafe("calls a C library the compiler does not check")]
+module boundary/zork
+
+@[Link("zork", dll: "zork.dll")]
+lib LibZork
+  fun zork_answer : Int32
+end
+
+pub def answer : Int32
+  LibZork.zork_answer
+end

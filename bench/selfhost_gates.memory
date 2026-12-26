@@ -147,6 +147,7 @@ selfhost_gate_limits_exercise 33
 selfhost_iyimod_exercise 6364
 selfhost_lexer_exercise 920
 selfhost_linea_corpus_exercise 7287
+selfhost_link_libraries_exercise 7129
 selfhost_llvm_exercise 269
 selfhost_lower_asm_exercise 5964
 selfhost_lower_calls_1_exercise 5958

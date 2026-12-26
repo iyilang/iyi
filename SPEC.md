@@ -9530,6 +9530,13 @@ C gets the libc branch of the thread start too, as hosted answers
 `program_calls_c?`, and the subset's `pthread_create` (a raw clone on the
 runtime's stack, covering only what the runtime calls) keeps it static.
 
+macOS and Windows have the same rule. A program that names no library of its own
+and calls only what the floor's libraries have is linked by the compiler, which
+starts no other program. One that names another library or framework, or a
+function of the system's that the compiler's own linker does not know, is linked
+by the system's linker: `cc` on macOS, Microsoft's `link.exe` on Windows, which a
+machine then has to have.
+
 #### The four that needed a real decision
 
 Everything else in the table is either already owned or a feature not to offer.

@@ -3,16 +3,16 @@
 # libc) and run-equal (equal through the ELF executable linker with the native start code too).
 # A state may only rise. Raise with NATIVE_AMD64_CODEGEN_RAISE=1 bash bench/native_amd64_codegen_exercise.sh
 arith run-equal
-asm_addone refused addone: inline asm statement 'add %rax, %rax, #1' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
-asm_clobber refused clobbered: clobber 'x19' is not an x86_64 register the native backend maps
-asm_explicit refused addfive: 'x3' is not an x86_64 register the native backend maps
-asm_memclob refused main: clobber 'x9' is not an x86_64 register the native backend maps
-asm_naked_addimm refused addimm: inline asm statement 'add x0, x0, #7' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
-asm_naked_const refused const42: inline asm statement 'mov x0, #42' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
-asm_naked_pair refused pair: clobber 'x19' is not an x86_64 register the native backend maps
-asm_reloc refused main: 'x0' is not an x86_64 register the native backend maps
-asm_tied refused addthree: inline asm statement 'add %rax, %rax, #3' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
-asm_yield refused spin: inline asm statement 'yield' is not assembled for x86_64
+asm_addone refused addone: inline asm statement 'add %rax, %rax, #1' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads; `iyi-hosted build` has the whole assembler (LLVM's)
+asm_clobber refused clobbered: clobber 'x19' is not an x86_64 register the native backend maps; `iyi-hosted build` has the whole assembler (LLVM's)
+asm_explicit refused addfive: 'x3' is not an x86_64 register the native backend maps; `iyi-hosted build` has the whole assembler (LLVM's)
+asm_memclob refused main: clobber 'x9' is not an x86_64 register the native backend maps; `iyi-hosted build` has the whole assembler (LLVM's)
+asm_naked_addimm refused addimm: inline asm statement 'add x0, x0, #7' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads; `iyi-hosted build` has the whole assembler (LLVM's)
+asm_naked_const refused const42: inline asm statement 'mov x0, #42' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads; `iyi-hosted build` has the whole assembler (LLVM's)
+asm_naked_pair refused pair: clobber 'x19' is not an x86_64 register the native backend maps; `iyi-hosted build` has the whole assembler (LLVM's)
+asm_reloc refused main: 'x0' is not an x86_64 register the native backend maps; `iyi-hosted build` has the whole assembler (LLVM's)
+asm_tied refused addthree: inline asm statement 'add %rax, %rax, #3' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads; `iyi-hosted build` has the whole assembler (LLVM's)
+asm_yield refused spin: inline asm statement 'yield' is not assembled for x86_64; `iyi-hosted build` has the whole assembler (LLVM's)
 atomics run-equal
 byval run-equal
 callee_saved run-equal
@@ -57,7 +57,7 @@ loop run-equal-libc
 mem run-equal
 narrow_argext run-equal
 narrow_argreuse run-equal
-narrow_asm refused main: inline asm statement 'mov %rax, #128' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads
+narrow_asm refused main: inline asm statement 'mov %rax, #128' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads; `iyi-hosted build` has the whole assembler (LLVM's)
 narrow_call run-equal
 narrow_cmpxchg run-equal
 narrow_i1 run-equal

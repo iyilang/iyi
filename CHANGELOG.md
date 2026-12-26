@@ -61,6 +61,18 @@
 
 ### Fixed
 
+- **The self-hosted compiler links a program's own C libraries on macOS and
+  Windows.** `@[Link("sqlite3")]`, another framework, `ldflags:`,
+  `--link-flags` or a Windows system function it did not know was refused
+  there. `cc` or Microsoft's linker now links such a program; any other
+  still needs no linker. A Windows program can read a DLL's variables.
+- **The self-hosted compiler takes `dll:`, `pkg_config:` and `static:` in
+  `@[Link]`, and looks for libraries in `IYI_LIBRARY_PATH` and with
+  pkg-config.** On Linux a library outside the system's directories was not
+  found, and a C library's thread-local variable was refused.
+- **The self-hosted compiler names a missing library or linker and says what
+  to install.** An `asm` instruction it does not know is refused with the way
+  out, `iyi-hosted build`.
 - **`iyi check` in the self-hosted compiler reads what an artifact says its
   functions reach.** With `--no-codegen --use-iyimod`, a `spawn(unit: :new)`
   that reached a class variable or a constant through a function of a module

@@ -1,0 +1,8 @@
+# A library that is nowhere.
+@[Unsafe("calls a C library the compiler does not check")]
+@[Link("nosuchzork")]
+lib LibZork
+  fun zork_answer : Int32
+end
+
+puts LibZork.zork_answer

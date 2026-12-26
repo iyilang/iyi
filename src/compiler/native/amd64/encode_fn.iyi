@@ -208,6 +208,8 @@ pub class FnEncoder
       put(with_mem(mov_load(64, reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::X86GotPcRel, inst.sym, 0_i64)))
     elsif op == XOp::Load
       load(inst, reg(inst.defs[0]), mem_base(reg(inst.uses[0]), inst.imm))
+    elsif op == XOp::LoadGotTpOff
+      put(with_mem(mov_load(64, reg(inst.defs[0]), 0), mem_rip_sym(RelocKind::X86GotTpOff, inst.sym, 0_i64)))
     elsif op == XOp::LoadTp
       put(with_mem(mov_load(64, reg(inst.defs[0]), 0), mem_abs(1, 0_i64))) # thread-pointer-from-fs
     elsif op == XOp::LeaTpOff

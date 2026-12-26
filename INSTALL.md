@@ -102,7 +102,7 @@ Expand-Archive iyi-0.22.0-windows-x86_64.zip -DestinationPath "$env:LOCALAPPDATA
 
 You need the Visual C++ build tools: the MSVC toolset and the Windows SDK, e.g.
 Visual Studio Build Tools with "Desktop development with C++". iyi links with
-`cl.exe` and finds it, and the SDK's libraries, through the registry, so no
+Microsoft's linker and finds it, and the SDK's libraries, through the registry, so no
 developer prompt and nothing on `PATH` is needed.
 
 The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, `bin\iyi-native.exe`, the `LLVM-C.dll` the

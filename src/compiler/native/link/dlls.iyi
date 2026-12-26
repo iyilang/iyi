@@ -1,0 +1,52 @@
+module compiler/native/link/dlls
+
+# The DLLs a Windows program's libs name (`@[Link(dll: "NAME.dll")]`), copied beside the program, where Windows looks
+# first (hosted compiler.cr `copy_dlls`, `place_dll`).
+
+import compiler/command/build_inputs::{BuildInputs}
+import std/dir::{Dir}
+import std/file
+import std/process::{Process}
+
+# Copies each of *names* beside *program*, from the first of *library_paths*, the compiler's own directory and `PATH`
+# that has it, and warns of one none has. Only a Windows host has them to give.
+pub def place_dlls(names : Array(String), program : String, library_paths : Array(String)) : Nil
+  {% if flag?(:win32) %}
+    return if names.empty?
+    # Another DLL of a name is another program: the next build looks again.
+    BuildInputs.cannot
+    searched = library_paths.dup
+    if own = Process.executable
+      searched << File.dirname(own)
+    end
+    (Program.env("PATH") || "").split(';').each { |directory| searched << directory unless directory.empty? }
+    missing = [] of String
+    names.each do |name|
+      directory = searched.find { |path| File.file?(File.join(path, name)) }
+      directory ? place_dll(File.join(directory, name), File.join(File.dirname(program), name)) : (missing << name)
+    end
+    return if missing.empty?
+    STDERR.puts "Warning: the program needs #{missing.sorted.join(", ")} to run, not found in IYI_LIBRARY_PATH, the compiler's directory or PATH"
+  {% end %}
+  nil
+end
+
+# One DLL there already is kept when its size and its time say it is this one. One a running program holds can be
+# moved aside but not written, and what earlier moves left goes once nothing holds it.
+def place_dll(source : String, dest : String) : Nil
+  info = File.info(source)
+  if there = File.info?(dest)
+    return if there.same_file?(info) || (there.size == info.size && there.modification_time == info.modification_time) # dll-already-there
+    aside = "#{File.basename(dest)}.old-"
+    Dir.children(File.dirname(dest)).each do |name|
+      File.delete?(File.join(File.dirname(dest), name)) if name.starts_with?(aside)
+    end
+    File.rename(dest, "#{dest}.old-#{Process.pid}") if File.delete?(dest) # dll-in-use
+  end
+  if refused = File.write?(dest, File.read(source))
+    STDERR.puts "Warning: #{dest} is not the DLL the program was linked against (#{source}) and could not be replaced: #{refused.reason}"
+    return
+  end
+  File.touch?(dest, info.modification_time)
+  nil
+end

@@ -5562,7 +5562,9 @@ echo "== 4k. The link loads what the called libs' @[Link] annotations name, as h
 # is fixture|kind|detail:
 #   loads     the tool links it, and the executable names each framework in detail (an install path in a load
 #             command, read on every host); on macOS arm64 it runs equal with hosted.
-#   refused   the link is refused with exactly detail, on every host, and nothing is written.
+#   platform  the own linker leaves detail to the system's (native/link/ask.iyi): on macOS arm64 cc links it and it runs
+#             equal with hosted; a cross link is refused by detail's name, and nothing is written.
+#   nowhere   as platform, and on macOS arm64 cc does not find the library either: refused by its name, nothing written.
 #   unlinked  the framework in detail is not linked: on macOS arm64 the link refuses one of its functions, as the
 #             hosted build fails; a cross link (it cannot ask a libSystem) writes an executable that does not name it.
 #   bothrefuse  hosted's build fails and the tool exits 1 before writing anything, each saying detail (any host).
@@ -5570,18 +5572,20 @@ LINK_CASES="pipeline_framework_link|loads|CoreFoundation Security
 pipeline_link_libsystem|loads|
 pipeline_link_unused|loads|
 pipeline_link_pointerof_var|loads|CoreFoundation
-pipeline_link_cocoa|refused|the native floor does not provide the framework Cocoa
-pipeline_link_library|refused|the program links the library z, and the native linker links no library but libSystem
-pipeline_link_ldflags|refused|the program links with ldflags: \"-lzzznonexistent\", and the native linker takes no ldflags, pkg_config, dll or static
+pipeline_link_cocoa|platform|the framework Cocoa
+pipeline_link_library|platform|-lz
+pipeline_link_ldflags|nowhere|-lzzznonexistent
 pipeline_link_private|unlinked|Security
 pipeline_link_fun_annotation|bothrefuse|funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention
 pipeline_link_fun_raises|loads|"
 
 # link_case_check TOOL FIXTURE KIND DETAIL: 0 as expected, 1 decisive (printed), 2 invalid.
 link_case_check() {
-  local tool="$1" fixture="$2" kind="$3" detail="$4" exe="$WORK/$2$EXE" rc=0 first fw
+  local tool="$1" fixture="$2" kind="$3" detail="$4" exe="$WORK/$2$EXE" rc=0 first fw driver=cc
+  # What the own linker links needs no other: there is none by this name.
+  [ "$kind" != loads ] || driver=no-such-linker
   rm -f "$exe"
-  gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture$EXE" --pipeline typed --prelude --probe-phase \
+  CC="$driver" gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture$EXE" --pipeline typed --prelude --probe-phase \
     >"$WORK/$fixture.log" 2>"$WORK/$fixture.build.err" || rc=$?
   first="$(awk 'NR == 1 { print; exit }' "$WORK/$fixture.build.err")"
   if [ "$kind" = bothrefuse ]; then
@@ -5625,17 +5629,33 @@ link_case_check() {
         diff "$WORK/$fixture.hosted" "$WORK/$fixture.run.out"
         return 1
       fi ;;
-    refused)
-      if [ "$rc" -eq 0 ]; then echo "decisive: $fixture linked instead of refusing: $detail"; return 1; fi
-      if [ "$first" != "iyi-compile-native: link: $detail" ]; then
-        echo "decisive: $fixture: refused as '${first#iyi-compile-native: }', not 'link: $detail'"
-        return 1
+    platform | nowhere)
+      if [ "$CAN_RUN_MACHO" -ne 1 ]; then
+        if [ "$rc" -eq 0 ]; then echo "decisive: $fixture linked instead of refusing: $detail"; return 1; fi
+        if [ "$first" != "iyi-compile-native: link: the program links with $detail, and only a linker of aarch64-apple-darwin links that: --cross-compile writes the object and the command that links it there" ]; then
+          echo "decisive: $fixture: refused as '${first#iyi-compile-native: }', not by $detail"
+          return 1
+        fi
+      elif [ "$kind" = nowhere ]; then
+        if [ "$rc" -eq 0 ]; then echo "decisive: $fixture linked instead of refusing: $detail"; return 1; fi
+        case "$first" in
+          "iyi-compile-native: link: the program links with $detail, and cc does not find ${detail#-l}: "*) ;;
+          *) echo "decisive: $fixture: refused as '${first#iyi-compile-native: }', not by $detail"; return 1 ;;
+        esac
+      else
+        if [ "$rc" -ne 0 ]; then echo "decisive: $fixture: the link was refused: ${first#iyi-compile-native: }"; return 1; fi
+        run_fixture "$exe" "$fixture.run" || return 2
+        if [ "$RUN_KIND" != exit ] || [ "$RUN_STATUS" -ne 0 ] || ! cmp -s "$WORK/$fixture.hosted" "$WORK/$fixture.run.out"; then
+          echo "decisive: $fixture does not run equal with hosted ($RUN_KIND $RUN_STATUS)"
+          diff "$WORK/$fixture.hosted" "$WORK/$fixture.run.out"
+          return 1
+        fi
       fi ;;
     unlinked)
       if [ "$CAN_RUN_MACHO" -eq 1 ]; then
         if [ "$rc" -eq 0 ]; then echo "decisive: $fixture linked, and the hosted build of it fails"; return 1; fi
         case "$first" in
-          "iyi-compile-native: link: undefined symbol "*": no object defines it, and this system's libSystem does not export it") ;;
+          "iyi-compile-native: link: the program calls Sec"*", which no library this compiler links itself has, so cc links it, which failed"*) ;;
           *) echo "decisive: $fixture: refused as '${first#iyi-compile-native: }', not by an undefined $detail function"; return 1 ;;
         esac
       else
@@ -5665,7 +5685,7 @@ EOF
 link_baseline=1
 while IFS='|' read -r fixture kind detail; do
   case "$CAN_RUN_MACHO:$kind" in
-    1:loads)
+    1:loads | 1:platform)
       if ! gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2> "$WORK/$fixture.hosted.err"; then
         echo "  FAIL: hosted does not run $fixture"
         cat "$WORK/$fixture.hosted" "$WORK/$fixture.hosted.err"
@@ -5698,25 +5718,25 @@ if [ "$link_baseline" -eq 1 ] && link_cases_check "$WORK/tool$EXE"; then
     link_cases_check "$WORK/link_tool$EXE"
   }
   prove_mutation "the link drops the frameworks the called libs name" "$PROGRAM_SRC" \
-    '      frameworks << framework unless frameworks.includes?(framework)' '      nil' -- link_mutation_check || status=1
+    '      ask.frameworks << framework if own && !ask.frameworks.includes?(framework)' '      nil' -- link_mutation_check || status=1
   prove_mutation "the walk does not enter a type's nested types" "$PROGRAM_SRC" \
     '    collect_link_annotations(type.as(NamedType).types, records, false) if type.is_a?(NamedType)' '    nil' -- link_mutation_check || status=1
   prove_mutation "a lib no call reaches is linked" "$PROGRAM_SRC" \
     '    if type.is_a?(LibType) && type.as(LibType).used' '    if type.is_a?(LibType)' -- link_mutation_check || status=1
   prove_mutation "a library libSystem already is is refused" "$PROGRAM_SRC" \
-    '      elsif !libsystem_library?(library)' '      elsif false' -- link_mutation_check || status=1
+    '    if library && libsystem_library?(library)' '    if library && false' -- link_mutation_check || status=1
   prove_mutation "a top-level private lib is linked" "$PROGRAM_SRC" \
     '    next if top && type.private?' '    nil' -- link_mutation_check || status=1
   prove_mutation "a library is handed to the linker as a framework" "$PROGRAM_SRC" \
-    '        return "the program links the library #{library}, and the native linker links no library but libSystem"' \
-    '        frameworks << library' -- link_mutation_check || status=1
+    '      ask.add(found || ["-l#{library}"], false)' \
+    '      ask.frameworks << library' -- link_mutation_check || status=1
   prove_mutation "a fun takes any annotation" "$REPO/src/compiler/semantic/top_level.iyi" \
     '            raise_at(ann, "funs can only be annotated with: NoInline, AlwaysInline, Naked, ReturnsTwice, Raises, CallConvention")' \
     '            nil' -- link_mutation_check || status=1
   prove_mutation "pointerof of a lib variable leaves the lib unused" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '                    owner.as(LibType).used = true' '                    nil' -- link_mutation_check || status=1
   prove_mutation "a used lib's ldflags is ignored at the link" "$PROGRAM_SRC" \
-    '      return "the program links with #{argument}, and the native linker takes no ldflags, pkg_config, dll or static"' \
+    '      ask.add(words, words.all? { |word| libc_own_link_arg?(word) }) # ldflags-linked' \
     '      nil' -- link_mutation_check || status=1
 else
   echo "  FAIL: the link of the called libs' @[Link] annotations"
@@ -5725,23 +5745,26 @@ fi
 
 echo
 echo "== 4k. An MSVC target's link: a library is one of the floor's DLLs, and the C runtime's import libraries load nothing"
-# lower/program.iyi link_program (pe_floor_dlls) and unported_link_argument (import_libraries_only?), cross-linked for
+# lower/program.iyi link_ask and native/link/msvc_link.iyi floor_import_library?, cross-linked for
 # x86_64-pc-windows-msvc on every host. Each case is fixture|kind|detail:
-#   refused  the link is refused with exactly detail, and nothing is written.
+#   refused  the own linker leaves detail to Microsoft's, which no host but Windows has and which finds no such file
+#            there: refused by its name, and nothing is written.
 #   writes   the tool writes the PE executable.
 #   runs     the tool writes the PE executable, and on a Windows host it prints exactly detail.
-MSVC_LINK_CASES="pipeline_link_msvc_library|refused|the program links the library z, and the native linker links no DLL but the floor's (kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll)
+MSVC_LINK_CASES="pipeline_link_msvc_library|refused|z.lib
 pipeline_link_msvc_crt|writes|
 pipeline_msvc_raise_marks|runs|1o033
 pipeline_msvc_libc|runs|[1, 2, 5, 9] 14 42 65 1.5"
 
 # msvc_link_cases_check TOOL: every case; 2 when one is invalid, else 1 when one is decisive (printed).
 msvc_link_cases_check() {
-  local tool="$1" worst=0 r fixture kind detail rc first exe
+  local tool="$1" worst=0 r fixture kind detail rc first exe why="only a linker of x86_64-pc-windows-msvc links that: --cross-compile"
+  [ "$HOST_ID" != windows-x86_64 ] || why="z.lib is not found: put its directory in IYI_LIBRARY_PATH"
   while IFS='|' read -r fixture kind detail; do
     r=0 rc=0 exe="$WORK/$fixture.msvc.exe"
     rm -f "$exe"
-    gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.msvc.exe" --pipeline typed --prelude --probe-phase \
+    # No case needs a linker but the own one: there is none by this name.
+    CC=no-such-linker gate_run "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.msvc.exe" --pipeline typed --prelude --probe-phase \
       --target x86_64-pc-windows-msvc >"$WORK/$fixture.msvc.log" 2>"$WORK/$fixture.msvc.err" || rc=$?
     first="$(awk 'NR == 1 { print; exit }' "$WORK/$fixture.msvc.err")"
     case "$rc:$first" in
@@ -5767,8 +5790,8 @@ msvc_link_cases_check() {
         elif [ "$kind" != refused ]; then
           echo "decisive: $fixture: the link was refused: ${first#iyi-compile-native: }"
           r=1
-        elif [ "$first" != "iyi-compile-native: link: $detail" ]; then
-          echo "decisive: $fixture: refused as '${first#iyi-compile-native: }', not 'link: $detail'"
+        elif [ "${first#"iyi-compile-native: link: the program links with $detail, and $why"}" = "$first" ]; then
+          echo "decisive: $fixture: refused as '${first#iyi-compile-native: }', not by $detail"
           r=1
         fi ;;
       "1:"*"MSVC"*)
@@ -5793,10 +5816,10 @@ if msvc_link_cases_check "$WORK/tool$EXE"; then
     msvc_link_cases_check "$WORK/msvc_link_tool$EXE"
   }
   prove_mutation "an MSVC target links a DLL the floor does not have" "$PROGRAM_SRC" \
-    '        unless pe_floor_dlls.includes?("#{library.downcase}.dll")' '        if false' -- msvc_link_mutation_check || status=1
+    '        ask.add(["#{library}.lib"], floor_import_library?("#{library}.lib")) # msvc-library-linked' '        nil' -- msvc_link_mutation_check || status=1
   prove_mutation "an MSVC target's import-library ldflags is refused" "$PROGRAM_SRC" \
-    '    return "ldflags: #{flags.inspect}" unless elf || (msvc && import_libraries_only?(flags))' \
-    '    return "ldflags: #{flags.inspect}"' -- msvc_link_mutation_check || status=1
+    '      windows_words(written).each { |word| ask.add([word], floor_import_library?(word)) }' \
+    '      windows_words(written).each { |word| ask.add([word], false) }' -- msvc_link_mutation_check || status=1
   prove_mutation "a program compiled to run is refused for a raise mark hosted's order settles" "$PROGRAM_SRC" \
     'typed.spawns, held_to_hosted: false)' 'typed.spawns)' -- msvc_link_mutation_check || status=1
   prove_mutation "the PE import table leaves C's qsort out" "$REPO/src/compiler/native/link/pe_imports.iyi" \

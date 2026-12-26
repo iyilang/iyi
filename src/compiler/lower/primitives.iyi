@@ -38,6 +38,7 @@ import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, NumberLit
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{IntPredicate, RealPredicate, Attribute, Inst, Op, CallAux, CallConv, Ordering, Block}
 import compiler/types/unification::{TypeUnification}
+import compiler/lower/argument_order::{address_again?, argument_as_written}
 import compiler/lower/cast::{assign, copy_value, downcast, type_id_value, type_id_of_value, to_lhs, to_rhs, upcast}
 import compiler/lower/cast::{type_id_global}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -211,19 +212,23 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
   end
   values = [recv] of Value
   arg_types = [] of Type
-  node.args.each do |arg_node|
+  node.args.each_with_index do |arg_node, at|
     found = low.analysed.type_of?(arg_node)
     raise "BUG: the analysed program has no type for a primitive argument (hosted call.cr: prepare_call_args)" if found.nil?
     arg_type = found.as(Type)
     visit_node(low, arg_node)
     left = low.last
     raise "BUG: a primitive argument left no value (hosted call.cr: prepare_call_args)" if left.nil?
-    value = left.as(Value)
+    value = argument_as_written(low, left.as(Value), arg_type, node.args, at)
     # The words of a `UInt64x2`.
     passed = {value, arg_type}
     passed = passed_operand(low, arg_node, value, arg_type, low.analysed.program.types["UInt64"]) if name == "uint64x2_new" || name == "uint64x2_splat"
     arg_types << passed[1]
     values << passed[0]
+  end
+  if name == "struct_or_union_set" && !block_ended?(low) && address_again?(low, obj.as(ASTNode), node.args)
+    recv = low.body_visitor.as(BodyVisit).struct_receiver(low, obj.as(ASTNode), TypeIndirection.remove_indirection(t1))
+    values[0] = recv
   end
   low.needs_value = wants
   lower_primitive_with_values(low, node, target, name.as(String), recv, t1, values, arg_types)

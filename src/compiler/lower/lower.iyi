@@ -202,6 +202,8 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   entry_type = m.types.func([i32, ptr] of IrType, ret_ir)
 
   fn = low.begin_main_function(main_function_name(analysed), entry_type, true)
+  low.main_body = root
+  low.main_fun = fn
   low.current_context.var_unions = analysed.var_unions
   low.current_context.nil_resets = analysed.nil_resets
   fn.linkage = Linkage::Internal

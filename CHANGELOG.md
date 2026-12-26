@@ -4,6 +4,15 @@
 
 ### Changed
 
+- **A struct argument keeps the value it had where it is written
+  (self-hosted compiler).** In `shape.add(v, v.move(7))`, `add` gets the
+  `v` from before `move`, as a direct call always did. A call decided at run time, `yield` and
+  `Proc#call` passed the changed struct, and still do in the shipped
+  compiler. An argument nothing later can change has no copy. SPEC III.14
+  says when a call reads its receiver and its arguments.
+- **A method called on a `@[ThreadLocal]` struct changes the variable of the
+  thread it runs on (self-hosted compiler).** `@@slot.set(channel.receive)`
+  wrote the thread the task had left when the wait moved it to another.
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).

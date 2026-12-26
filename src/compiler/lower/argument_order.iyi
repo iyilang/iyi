@@ -1,0 +1,359 @@
+module compiler/lower/argument_order
+
+# When a call reads its arguments and its receiver (SPEC, "When a call reads its receiver and its arguments"). An
+# argument's value is the one it had where it is written: a later argument that changes `v` does not change an earlier
+# `v`. The value of a struct, a tuple or a mixed union is the address it lives at until something copies it, so one that
+# a later argument may change is copied into a slot of the call's own. `lower_args` copies as hosted does; hosted leaves
+# out the other forms (a dispatched call, `yield`, `Proc#call`), which are right here and wrong there (H111).
+#
+# A receiver is not copied: `v.bump(n)` changes `v`. One that lives in a thread-local is addressed again after the
+# arguments, which may have waited and gone on on another thread (H86).
+
+import compiler/foundation/errors::{raise}
+import compiler/ir/inst::{Inst, Op}
+import compiler/ir/values::{Value}
+import compiler/lower/cast::{copy_value}
+import compiler/lower/class_var::{class_var_of}
+import compiler/lower/context::{Lowerer}
+import compiler/lower/helpers::{primitive_name}
+import compiler/lower/instance_var::{self_by_pointer?}
+import compiler/lower/typer::{passed_by_value?}
+import compiler/semantic/top_level::{NoReturnType, Type}
+import compiler/syntax/ast::{And, Asm, ASTNode, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, Expressions, Generic, If, InstanceVar, IsA, MacroLiteral, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilableCast, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Out, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, RespondsTo, Return, SizeOf, StringLiteral, SymbolLiteral, TupleLiteral, TypeOf, UninitializedVar, Var, While, Yield}
+import compiler/syntax/visitor::{Visitor}
+
+# *value*, the value of the argument at *index* of *arguments*, as the call is to read it: itself when nothing the later
+# arguments do can change it, or its copy.
+pub def argument_as_written(low : Lowerer, value : Value, type : Type, arguments : Array(ASTNode), index : Int32) : Value
+  return value unless index + 1 < arguments.size && passed_by_value?(type) && value.type.pointer?
+  place = StoredPlace.of(low, value)
+  return value if place.nil?
+  return value unless place.as(StoredPlace).changed_by?(low, arguments, index + 1)
+  slot = low.alloca(low.typer.llvm_type(type))
+  copy_value(low, slot, value, type, true)
+  slot
+end
+
+# Whether *receiver* names storage of this thread (`@@pair`, `@@pair.inner`) and an argument from *from* on may wait: its
+# address is then taken again after the arguments.
+pub def address_again?(low : Lowerer, receiver : ASTNode, arguments : Array(ASTNode), from : Int32 = 0) : Bool
+  return false unless from < arguments.size && thread_local_place?(low, receiver)
+  scan = ChangeScan.new(low, nil)
+  arguments.each_with_index { |argument, at| argument.accept(scan) if at >= from }
+  scan.runs
+end
+
+private def thread_local_place?(low : Lowerer, node : ASTNode) : Bool
+  while true
+    if node.is_a?(ClassVar)
+      return class_var_of(low, node.as(ClassVar)).thread_local
+    elsif node.is_a?(ReadInstanceVar)
+      node = node.as(ReadInstanceVar).obj
+      return false unless struct_value?(low, node)
+    elsif node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
+      node = node.as(Expressions).expressions.first
+    elsif node.is_a?(Call)
+      obj = node.as(Call).obj
+      return false if obj.nil? || !field_read?(low, node.as(Call))
+      node = obj.as(ASTNode)
+      return false unless struct_value?(low, node)
+    else
+      return false
+    end
+  end
+  false
+end
+
+# Whether *node* is a struct, whose fields are where it is; the fields of a class instance are on the heap.
+private def struct_value?(low : Lowerer, node : ASTNode) : Bool
+  type = low.analysed.type_of?(node)
+  !type.nil? && self_by_pointer?(type.as(Type))
+end
+
+# Whether *call* is a getter of a field, which is inlined to the field's address.
+private def field_read?(low : Lowerer, call : Call) : Bool
+  return false unless call.block.nil? && low.analysed.dispatch_targets?(call).nil?
+  target = low.analysed.target_def?(call)
+  !target.nil? && plain_body(low, target.as(Def)).is_a?(InstanceVar)
+end
+
+# *definition*'s body, a lone expression or an expanded macro taken for what it holds.
+private def plain_body(low : Lowerer, definition : Def) : ASTNode
+  body = definition.body
+  while true
+    if expanded = low.analysed.expansions[body]?
+      body = expanded.as(ASTNode)
+    elsif body.is_a?(Expressions) && body.as(Expressions).expressions.size == 1
+      body = body.as(Expressions).expressions.first
+    else
+      return body
+    end
+  end
+  body
+end
+
+# Where an argument's value lives: a local variable that only code naming it changes, or a place other code can reach (a
+# field, a class variable, a captured variable). A value in a temporary of its own has no place.
+class StoredPlace
+  getter variable : String?
+
+  def initialize(@variable : String?)
+  end
+
+  def self.of(low : Lowerer, value : Value) : StoredPlace?
+    root = value
+    while root.is_a?(Inst) && root.as(Inst).op == Op::Gep
+      root = root.as(Inst).args[0]
+    end
+    return StoredPlace.new(nil) unless root.is_a?(Inst) && root.as(Inst).op == Op::Alloca
+    found = nil.as(String?)
+    shared = false
+    low.current_context.vars.each do |name, var|
+      if var.pointer == root
+        # The storage of a receiver has another name where the receiver is written.
+        shared = true if name == "self" || name == "%scope"
+        found = name
+      end
+    end
+    return nil if found.nil?
+    StoredPlace.new(shared ? nil : found)
+  end
+
+  # Whether an argument from *from* on may write here.
+  def changed_by?(low : Lowerer, arguments : Array(ASTNode), from : Int32) : Bool
+    scan = ChangeScan.new(low, @variable)
+    arguments.each_with_index { |argument, at| argument.accept(scan) if at >= from }
+    return true if scan.changes
+    name = @variable
+    return scan.runs if name.nil?
+    # A pointer taken to the variable earlier can be written through by any code that runs.
+    scan.runs && address_taken?(low, name.as(String))
+  end
+
+  private def address_taken?(low : Lowerer, name : String) : Bool
+    context = low.current_context
+    body = low.main_body
+    if definition = context.definition
+      body = definition.as(Def).body
+    elsif context.fun != low.main_fun
+      return true
+    end
+    return true if body.nil?
+    key = body.as(ASTNode).object_id
+    names = low.pointed_names[key]?
+    if names.nil?
+      scan = PointedScan.new(low)
+      body.as(ASTNode).accept(scan)
+      low.pointed_names[key] = scan.names
+      names = scan.names
+    end
+    names.as(Array(String)).includes?(name)
+  end
+end
+
+# What evaluating an expression does to a place: `changes` when it writes the local variable *variable* by its name,
+# `runs` when it runs code this scan does not see through, or writes a place that is not a local variable's.
+class ChangeScan < Visitor
+  getter changes : Bool
+  getter runs : Bool
+  # The defs a call is followed into: past it, a call runs unknown code.
+  FOLLOWED = 4
+
+  def initialize(@low : Lowerer, @variable : String?, @depth : Int32 = 0)
+    @changes = false
+    @runs = false
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if @changes || node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef)
+    # Making a proc runs none of its body.
+    return false if node.is_a?(ProcLiteral)
+    if expanded = @low.analysed.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Call)
+      if expanded = node.as(Call).expanded
+        expanded.accept(self)
+        return false
+      end
+      return call(node.as(Call))
+    end
+    if node.is_a?(Assign)
+      written(node.as(Assign).target)
+    elsif node.is_a?(OpAssign)
+      written(node.as(OpAssign).target)
+    elsif node.is_a?(MultiAssign)
+      node.as(MultiAssign).targets.each { |target| written(target) }
+    elsif node.is_a?(PointerOf)
+      written(node.as(PointerOf).exp)
+    elsif node.is_a?(Out)
+      written(node.as(Out).exp)
+    elsif node.is_a?(UninitializedVar)
+      written(node.as(UninitializedVar).var)
+    elsif node.is_a?(Asm)
+      @runs = true
+      if outputs = node.as(Asm).outputs
+        outputs.each { |output| written(output.exp) }
+      end
+    elsif node.is_a?(Yield)
+      @runs = true
+    elsif node.is_a?(Path)
+      # The first read of a constant may run what it is made with.
+      const = @low.analysed.target_const?(node.as(Path))
+      @runs = true unless const.nil? || const.value.is_a?(NumberLiteral)
+    elsif !quiet?(node)
+      @runs = true
+    end
+    true
+  end
+
+  # The nodes that by themselves only read or choose. Any other one not expanded yet (`"#{x}"`) runs code.
+  private def quiet?(node : ASTNode) : Bool
+    case node
+    when Var, InstanceVar, ClassVar, ReadInstanceVar, NilLiteral, BoolLiteral, NumberLiteral, CharLiteral, StringLiteral,
+         SymbolLiteral, TupleLiteral, NamedTupleLiteral, NamedArgument, Expressions, And, Or, Not, If, While, IsA, Cast,
+         NilableCast, RespondsTo, Nop, Block, Generic, SizeOf, TypeOf, Return, Break, Next
+      true
+    else
+      false
+    end
+  end
+
+  # A write to *target*, a whole variable or a field of one. A followed def's own variables are nobody else's.
+  private def written(target : ASTNode) : Nil
+    name = root_variable(target)
+    if name.nil?
+      @runs = true
+    elsif name == @variable
+      @changes = true
+    elsif @depth == 0 && @variable.nil?
+      @runs = true
+    end
+    nil
+  end
+
+  # The local variable *node* is, or is a field of; nil for any other expression.
+  private def root_variable(node : ASTNode) : String?
+    while true
+      if node.is_a?(Var)
+        return node.as(Var).name == "self" ? nil : node.as(Var).name
+      elsif node.is_a?(ReadInstanceVar)
+        node = node.as(ReadInstanceVar).obj
+      elsif node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
+        node = node.as(Expressions).expressions.first
+      elsif node.is_a?(Call) && (obj = node.as(Call).obj)
+        node = obj.as(ASTNode)
+      else
+        return nil
+      end
+    end
+    nil
+  end
+
+  private def call(node : Call) : Bool
+    # Nothing is read after a call that never returns.
+    type = @low.analysed.type_of?(node)
+    return false if type.is_a?(NoReturnType)
+    return true if reads_only?(node)
+    @runs = true
+    # The receiver may be written by the call: a struct method's `self` is the variable. One that is not a plain path to
+    # a variable may still answer with its address (`(a ? v : w).bump`), so any mention in it counts.
+    if (name = @variable) && (obj = node.obj)
+      mention = MentionScan.new(name.as(String))
+      obj.accept(mention)
+      @changes = true if mention.found
+    end
+    true
+  end
+
+  # Whether *node*'s call itself writes nothing, whichever def answers it. Its receiver and arguments are scanned apart.
+  private def reads_only?(node : Call) : Bool
+    return false unless @low.analysed.lib_call_target(node).nil?
+    if targets = @low.analysed.dispatch_targets?(node)
+      return targets.all? { |target| def_reads_only?(target.definition) } unless targets.empty?
+    end
+    target = @low.analysed.target_def?(node)
+    !target.nil? && def_reads_only?(target.as(Def))
+  end
+
+  private def def_reads_only?(definition : Def) : Bool
+    known = @low.reading_defs[definition.object_id]?
+    return known.as(Bool) unless known.nil?
+    return false if @depth >= FOLLOWED || definition.abstract
+    # A def that reaches itself is taken for one that writes.
+    @low.reading_defs[definition.object_id] = false
+    body = plain_body(@low, definition)
+    answer = if body.is_a?(Primitive) || body.is_a?(MacroLiteral)
+               reading_primitive?(body)
+             else
+               scan = ChangeScan.new(@low, nil, @depth + 1)
+               body.accept(scan)
+               !scan.runs
+             end
+    @low.reading_defs[definition.object_id] = answer
+    answer
+  end
+end
+
+private def reading_primitive?(body : ASTNode) : Bool
+  case primitive_name(body) || ""
+  when "binary", "convert", "unchecked_convert", "enum_value", "enum_new", "tuple_indexer_known_index", "class",
+       "object_id", "object_crystal_type_id", "symbol_to_s", "pointer_new", "pointer_get", "pointer_add", "pointer_diff",
+       "pointer_address"
+    true
+  else
+    false
+  end
+end
+
+# Whether an expression names the variable, in its blocks and expansions too.
+class MentionScan < Visitor
+  getter found : Bool
+
+  def initialize(@variable : String)
+    @found = false
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    @found = true if node.is_a?(Var) && node.as(Var).name == @variable
+    !@found
+  end
+end
+
+# The variables a body takes a pointer to, in its procs too.
+class PointedScan < Visitor
+  getter names : Array(String)
+
+  def initialize(@low : Lowerer)
+    @names = [] of String
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef)
+    if expanded = @low.analysed.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Call) && (expanded = node.as(Call).expanded)
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(PointerOf)
+      note(node.as(PointerOf).exp)
+    elsif node.is_a?(Out)
+      note(node.as(Out).exp)
+    elsif node.is_a?(Asm) && (outputs = node.as(Asm).outputs)
+      outputs.each { |output| note(output.exp) }
+    end
+    true
+  end
+
+  private def note(place : ASTNode) : Nil
+    while place.is_a?(ReadInstanceVar)
+      place = place.as(ReadInstanceVar).obj
+    end
+    @names << place.as(Var).name if place.is_a?(Var)
+    nil
+  end
+end

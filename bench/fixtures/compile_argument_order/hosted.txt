@@ -1,0 +1,23 @@
+direct: 1008
+direct, wide: 1008
+dispatched: 8008
+dispatched, wide: 8008
+dispatched, a field: 8008
+dispatched, a wide field: 8008
+dispatched, a class variable: 8008
+dispatched, a method of its own: 8008
+dispatched, a field of a struct: 8008
+dispatched, self: 8008
+dispatched, self and a block: 8008
+dispatched, one of two: 8008
+dispatched, assigned: 5008
+dispatched, with a block: 8008
+dispatched, wide, with a block: 8008
+dispatched, a captured variable: 8008
+dispatched, a union: 4008
+overloads, a union: 6008
+yield: 8008008008
+yield, a splat: 9108
+a proc: 8008
+a proc, wide: 8008
+three: 16008

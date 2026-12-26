@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **A loop that reads and writes one array element computes its address once,
+  inside each access, on AArch64.** A getelementptr folded into its load or
+  store only when one instruction read it, so `values[i] &+ 1` kept a
+  multiply and an add in a register each turn. Every access of an address
+  only loads and stores read now names the base and scaled index, or the base
+  and constant offset; a power-of-two stride shifts instead of multiplying;
+  and a truncation back to a value's own width emits nothing (@jwaldrip).
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).

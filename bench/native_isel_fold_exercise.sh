@@ -245,8 +245,13 @@ for fn in ("load64", "load32", "load16", "load8"):
     expect("indexed", fn, [op("LdrReg")], [op("Mul")])
 for fn in ("store64", "store32", "store16", "store8"):
     expect("indexed", fn, [op("StrReg")], [op("Mul")])
-expect("indexed", "wrong_scale", [op("Mul"), op("Ldr")], [op("LdrReg")])
-expect("indexed", "shared_address", [op("Mul"), op("Ldr"), op("Str")], [op("LdrReg"), op("StrReg")])
+expect("indexed", "wrong_scale", [op("LslImm"), op("Ldr")], [op("LdrReg"), op("Mul")])
+expect("indexed", "shared_address", [op("LdrReg"), op("StrReg")], [op("Mul"), op("LslImm")])
+for fn in ("shared_mixed", "shared_value", "shared_across"):
+    expect("indexed", fn, [op("Ldr")], [op("LdrReg")])
+expect("indexed", "shared_field", [r"Ldr/64 .*#imm=8", r"Str/64 .*#imm=8"], [op("AddImm")])
+for fn in ("trunc_zext", "trunc_sext"):
+    expect("indexed", fn, [], [op("Ubfm") + r".*#imm=32", op("Sbfm") + r".*#imm=32"])
 for fn in ("s16_m7", "u8_p3", "u16_p7", "u32_p10", "u64_p7"):
     expect("division", fn, [op("Umulh"), op("Msub")], [op("Sdiv"), op("Udiv")])
 # A positive signed divisor takes a signed reciprocal: no magnitude, no sign mask to restore.
@@ -567,6 +572,9 @@ prove_shape_mutation() {
   fi
   [ ! -e "$MUTATION_INVALID" ] || fail "mutation check had invalid setup: $label"
 }
+prove_shape_mutation "address: a shared address read as a value is folded away" \
+  '(@uses[v]? || 0) == (@mem_uses[v]? || 0) # address-only-uses' 'true # address-only-uses'
+prove_shape_mutation "address: a shared index folds outside its own block" '@inst_blocks[gep]? == block && ' ''
 prove_shape_mutation "pair: two volatile loads become one Ldp" 'a.volatile || b.volatile || ' ''
 prove_shape_mutation "pair: two acquire loads become one Ldp" \
   ' || a.ordering != Ordering::NotAtomic || b.ordering != Ordering::NotAtomic' ''
@@ -588,6 +596,8 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "inversion: leave zero branch unchanged" src/compiler/native/target.iyi '      inst.opcode = MOp::Cbnz.value.to_i32 # invert-zero-branch' '      inst.opcode = inst.opcode # invert-zero-branch' branches
   prove_fold_mutation "deferred: overflow leaf is not a bit test" src/compiler/native/aarch64/isel.iyi '          if other.is_a?(Inst) && @deferred[other]? == DeferredKind::BitTest && bit_test(other) >= 0 # deferred-bit-test' '          if other.is_a?(Inst) && @deferred.has_key?(other) # deferred-bit-test' deferred
   prove_fold_mutation "indexed: omit access-size scale" src/compiler/native/aarch64/encode.iyi '    base = base | 0x1000_i64 if inst.size > 8 # indexed-access-scale' '    base = base | 0_i64 if inst.size > 8 # indexed-access-scale' indexed
+  prove_fold_mutation "indexed: a mixed-width shared address stays indexed" src/compiler/native/aarch64/isel.iyi '      @deferred.delete(gep) # mixed-width-address' '      0 # mixed-width-address' indexed
+  prove_fold_mutation "cast: a zero extension's own width is taken for canonical" src/compiler/native/aarch64/isel.iyi 'from.bits <= t.bits : from.bits < t.bits # canonical-extension' 'from.bits <= t.bits : from.bits <= t.bits # canonical-extension' indexed
   prove_fold_mutation "division: reciprocal constant off by one" src/compiler/native/aarch64/fold.iyi '  multiplier = quotient &+ 1_u64 # division-magic' '  multiplier = quotient &+ 2_u64 # division-magic' division
   prove_fold_mutation "division: signed reciprocal constant short by one" src/compiler/native/aarch64/fold.iyi '  multiplier = q2 &+ 1_u64 # signed-magic' '  multiplier = q2 # signed-magic' division
   prove_fold_mutation "division: signed reciprocal drops the add step" src/compiler/native/aarch64/isel.iyi 'quotient = binop(MOp::Add, quotient, dividend) if magic.adjust # signed-magic-adjust' '# signed-magic-adjust' division

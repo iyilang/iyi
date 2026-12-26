@@ -79,6 +79,62 @@ entry:
   ret i64 %v
 }
 
+define internal i64 @shared_mixed(ptr %base, i64 %index) {
+entry:
+  %p = getelementptr i64, ptr %base, i64 %index
+  %v = load i64, ptr %p, align 8
+  %w = load i32, ptr %p, align 4
+  %wide = sext i32 %w to i64
+  %sum = add i64 %v, %wide
+  ret i64 %sum
+}
+
+define internal i64 @shared_value(ptr %base, i64 %index) {
+entry:
+  %p = getelementptr i64, ptr %base, i64 %index
+  %v = load i64, ptr %p, align 8
+  %x = call i64 (ptr, i64) @load64(ptr %p, i64 0)
+  %sum = add i64 %v, %x
+  ret i64 %sum
+}
+
+define internal i64 @shared_across(ptr %base, i64 %index) {
+entry:
+  %p = getelementptr i64, ptr %base, i64 %index
+  %v = load i64, ptr %p, align 8
+  br label %next
+next:
+  %w = load i64, ptr %p, align 8
+  %sum = add i64 %v, %w
+  ret i64 %sum
+}
+
+define internal i64 @shared_field(ptr %base) {
+entry:
+  %p = getelementptr { i64, i64 }, ptr %base, i64 0, i32 1
+  %v = load i64, ptr %p, align 8
+  br label %next
+next:
+  store i64 %v, ptr %p, align 8
+  ret i64 %v
+}
+
+define internal i64 @trunc_zext(i8 %value) {
+entry:
+  %wide = zext i8 %value to i64
+  %narrow = trunc i64 %wide to i8
+  %back = sext i8 %narrow to i64
+  ret i64 %back
+}
+
+define internal i64 @trunc_sext(i8 %value) {
+entry:
+  %wide = sext i8 %value to i64
+  %narrow = trunc i64 %wide to i32
+  %back = sext i32 %narrow to i64
+  ret i64 %back
+}
+
 define i32 @main() {
 entry:
   %a64 = alloca [4 x i64], align 8
@@ -99,6 +155,12 @@ entry:
   %g = call i64 (ptr, i64) @shared_address(ptr %a64, i64 2)
   %at2 = getelementptr i64, ptr %a64, i64 2
   %h = call i64 (ptr, i64) @load64(ptr %at2, i64 -1)
+  %i = call i64 (ptr, i64) @shared_mixed(ptr %a64, i64 2)
+  %j = call i64 (ptr, i64) @shared_value(ptr %a64, i64 2)
+  %k = call i64 (ptr, i64) @shared_across(ptr %a64, i64 2)
+  %l = call i64 (ptr) @shared_field(ptr %a64)
+  %m = call i64 (i8) @trunc_zext(i8 -13)
+  %n = call i64 (i8) @trunc_sext(i8 -13)
   %p0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a)
   %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %b)
   %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %c)
@@ -107,5 +169,11 @@ entry:
   %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %f)
   %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %g)
   %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %h)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %i)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %j)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %k)
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %l)
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %m)
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %n)
   ret i32 0
 }

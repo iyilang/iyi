@@ -252,6 +252,9 @@ pub class BlockFlow
   getter reads : Array(Tuple(ClosuredMeta, Int32))
   # The hints' epoch it was typed in (ClosuredHints#epoch).
   getter epoch : Int32 = ClosuredHints.active.epoch
+  # The tables its typing wrote locals to, of the block's own names and then of the names in `yield_entry`, each with its
+  # place among them (MainVisitor#written_tables_hold?).
+  getter written : Array(Tuple(Int32, LocalTable)) = [] of Tuple(Int32, LocalTable)
   # What the block's `return`s gave the def it is written in.
   property returned : Array(Type?)? = nil
   # The block as written, whose nodes every typing of it shares (MainVisitor#typed_since?).
@@ -11344,8 +11347,10 @@ pub class MainVisitor < TypeNodeHost
     return false unless flow.epoch == ClosuredHints.active.epoch && ClosuredHints.active.reads_current?(flow.reads)
     return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)
     return false unless block_entry_holds?(flow)
+    tables = [] of Tuple(String, LocalTable)?
+    flow.names.each { |name| tables << {name, written_table(name, @var_owners, @var_unions)} }
     if recorded = flow.yield_entry
-      now = yield_entry(@current_call_block, @current_block_context_vars)
+      now = yield_entry(@current_call_block, @current_block_context_vars, tables)
       return false unless now.size == recorded.size
       i = 0
       while i < now.size
@@ -11358,33 +11363,58 @@ pub class MainVisitor < TypeNodeHost
         i = i + 1
       end
     end
+    written_tables_hold?(flow, tables)
+  end
+
+  # Whether the instance of *flow* would write where its locals are kept now. A call typed again gives its block a new owner with
+  # a storage of its own: the writes, made again, would go to the former one, and the block's locals had no type and not
+  # the nil they start with.
+  private def written_tables_hold?(flow : BlockFlow, now : Array(Tuple(String, LocalTable)?)) : Bool
+    flow.written.each do |place, table|
+      held = now[place]?
+      return false if held.nil? || held[1].object_id != table.object_id
+    end
     true
+  end
+
+  # The table a write to local *name* goes to in a scope with these *owners* and its own locals in *storage*.
+  private def written_table(name : String, owners : Hash(String, LocalStorage)?, storage : LocalTable) : LocalTable
+    if owners && (owner = owners[name]?)
+      return owner.unions
+    end
+    storage
   end
 
   # What the names of `call_block`, the block a yield in the def being typed runs, hold in its writer's flow
   # `context`, in order; while that block yields too, the same for its own writer's block (BlockOwner#call_block).
-  def yield_entry(call_block : Block?, context : LocalTable?) : Array(Type?)
+  # *tables* gets each name with the table it is written to, nil where it has none.
+  def yield_entry(call_block : Block?, context : LocalTable?, tables : Array(Tuple(String, LocalTable)?)) : Array(Type?)
     entry = [] of Type?
     blk = call_block
     ctx = context
     while b = blk
       walk = BlockNames.new(self)
       b.body.accept(walk)
+      owner = @block_owners[b]?
       walk.names.each do |name|
         held : Type? = nil
         if vars = ctx
           held = vars[name]?
         end
         entry << held
+        tables << (owner.nil? ? nil : {name, written_table(name, owner.var_owners, owner.local_storage.unions)})
       end
       # What its yields left the parameters of a block they give more to is a part of what typing them did.
-      b.args.each { |arg| entry << type_of?(arg) }
+      b.args.each do |arg|
+        entry << type_of?(arg)
+        # A parameter the block assigns another type is a local it writes; one it only takes is not.
+        own = owner ? owner.local_storage.unions : nil
+        tables << (own && own[arg.name]? != type_of?(arg) ? {arg.name, own} : nil)
+      end
       blk = nil
-      if walk.yields
-        if owner = @block_owners[b]?
-          blk = owner.call_block
-          ctx = owner.context_vars
-        end
+      if walk.yields && owner
+        blk = owner.call_block
+        ctx = owner.context_vars
       end
     end
     entry
@@ -11461,8 +11491,9 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # `outer_block` and `outer_context` are the caller's block and its writer's flow, which the block's yields run.
-  def capture_block_flow(blk : Block, caller_vars : LocalTable, storage : LocalTable, ctx : LocalTable, outer_block : Block?, outer_context : LocalTable?, reads : Array(Tuple(ClosuredMeta, Int32)), untyped : Hash(String, String)) : BlockFlow
+  # `outer_block` and `outer_context` are the caller's block and its writer's flow, which the block's yields run; `owners`
+  # keeps the caller's locals that are not in its own `storage`.
+  def capture_block_flow(blk : Block, caller_vars : LocalTable, owners : Hash(String, LocalStorage), storage : LocalTable, ctx : LocalTable, outer_block : Block?, outer_context : LocalTable?, reads : Array(Tuple(ClosuredMeta, Int32)), untyped : Hash(String, String)) : BlockFlow
     walk = BlockNames.new(self)
     blk.body.accept(walk)
     entry = LocalTable.new
@@ -11481,7 +11512,13 @@ pub class MainVisitor < TypeNodeHost
     end
     scan = BlockWrites.new(self)
     blk.body.accept(scan)
-    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil, scan.types, reads)
+    tables = [] of Tuple(String, LocalTable)?
+    walk.names.each { |name| tables << {name, written_table(name, owners, storage)} }
+    flow = BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context, tables) : nil, scan.types, reads)
+    tables.each_with_index do |local, place|
+      flow.written << {place, local[1]} if local && local[1].has_key?(local[0])
+    end
+    flow
   end
 
   # Makes again, journaled, the writes a reused instance's typing made in a pass thrown away (DefInstance#redo).
@@ -12976,7 +13013,7 @@ pub class MainVisitor < TypeNodeHost
           exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk, old_untyped_locals) }
         end
         if cache_key && !target_def.uses_block_arg?
-          block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark), old_untyped_locals)
+          block_flow = capture_block_flow(blk, old_vars, old_var_owners, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark), old_untyped_locals)
           block_flow.returned = start.returned if old_return_types
           block_flow.block = blk
           if typed_owner = @block_owners[blk]?

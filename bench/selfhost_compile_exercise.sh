@@ -7852,6 +7852,16 @@ mutate_compiler_source "a block typed again keeps its own locals of the pass bef
   '      blk_vars.delete_places(blk_vars.places_where { |name| !block_entry.has_key?(name) && !ctx.has_key?(name) })' \
   '' \
   -- check_port_fn typing_port block_own_locals
+mutate_compiler_source "an instance is taken over whose writes go to a table nothing reads" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return false if held.nil? || held[1].object_id != table.object_id' \
+  '      break if held.nil?' \
+  -- check_port_fn typing_port block_own_locals
+mutate_compiler_source "a parameter the block of a yield writes binds the instance to no table" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        tables << (own && own[arg.name]? != type_of?(arg) ? {arg.name, own} : nil)' \
+  '        tables << nil' \
+  -- check_port_fn typing_port block_own_locals
 mutate_compiler_source "a captured local keeps every type an assignment had while the others were typed" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '      given = program.type_merge(before, type) if @version >= REPLACES' \
@@ -7866,8 +7876,8 @@ mutate_compiler_source "a generic class binds its variable to each argument's ow
   -- check_port_fn typing_port bound_literals
 mutate_compiler_source "a call whose block yields is taken again whatever it gave the block it yields to" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      b.args.each { |arg| entry << type_of?(arg) }' \
-  '      nil' \
+  '        entry << type_of?(arg)' \
+  '        nil' \
   -- check_port_fn typing_port yield_answers
 mutate_compiler_source "a variable of a splat that takes nothing is asked for" \
   "$REPO/src/compiler/semantic/match.iyi" \

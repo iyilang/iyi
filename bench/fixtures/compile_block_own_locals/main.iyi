@@ -199,3 +199,161 @@ end
   set_before_too(k)
   of_the_name_behind(k)
 end
+
+# The block goes through a second block, and a proc behind it sets the locals the block writes: the list is typed again with
+# the block's locals in a storage of their own, which the instance of the second call does not know.
+def twice(&) : Nil
+  [1, 2].each { |x| yield x }
+end
+
+def set_on_one_path(k : Int32) : Nil
+  last = 2
+  before = 5
+  twice do |x|
+    if k == 1
+      found = x
+    end
+    puts found.nil?, found.inspect
+    last = before
+    before = 1
+    found = "t"
+  end
+  clear = -> {
+    before = nil
+    last = "none"
+    nil
+  }
+  clear.call
+  puts before.inspect, last.inspect
+end
+
+def of_one_type(k : Int32) : Nil
+  last = 2
+  before = 5
+  twice do |x|
+    found = x if k == 1
+    puts found.inspect
+    last = before
+    before = 1
+    found = 9
+  end
+  clear = -> {
+    before = nil
+    last = "none"
+    nil
+  }
+  clear.call
+  puts before.inspect, last.inspect
+end
+
+def of_two_calls(k : Int32) : Nil
+  last = 2
+  before = 5
+  twice do |x|
+    twice do |y|
+      found = y if k == 1
+      puts found.inspect
+      last = before
+      before = 1
+      found = "t"
+    end
+    own = 2.5 if k == 2
+    puts own.inspect
+  end
+  clear = -> {
+    before = nil
+    last = "none"
+    nil
+  }
+  clear.call
+  puts before.inspect, last.inspect
+end
+
+3.times do |k|
+  set_on_one_path(k)
+  of_one_type(k)
+  of_two_calls(k)
+end
+
+# The inner block reads what the outer one wrote in its last turn: an instance typed before that write holds no more.
+def read_a_turn_later : Nil
+  a : Int32? = 1
+  b : Int32? = nil
+  d = nil
+  [1, 2].each do |q|
+    [1, 2].each do |z|
+      puts d.inspect
+      b, a = a, b
+    end
+    d = a
+  end
+end
+
+def read_through_twice : Nil
+  a : Int32? = 1
+  b : Int32? = nil
+  d = nil
+  twice do |q|
+    twice do |z|
+      puts d.nil? ? "nil" : d
+      b, a = a, b
+    end
+    d = a
+  end
+end
+
+def blocks_in_blocks(k : Int32) : Nil
+  last = 2
+  before = 5
+  twice do |x|
+    outer = x if k == 1
+    twice do |y|
+      inner = y if k == 1
+      puts outer.inspect, inner.inspect
+      last = before
+      before = 1
+      inner = "t"
+    end
+    outer = 2.5
+  end
+  clear = -> {
+    before = nil
+    last = "none"
+    nil
+  }
+  clear.call
+  puts before.inspect, last.inspect
+end
+
+read_a_turn_later
+read_through_twice
+blocks_in_blocks(0)
+blocks_in_blocks(1)
+
+# A parameter the block writes is a local of it as well, beside a local around the block of its name.
+def once(&) : Nil
+  yield 1
+end
+
+def of_a_parameter(k : Int32) : Nil
+  c = 1
+  a = k > 5 ? 1 : nil
+  held do |q|
+    set = -> {
+      a = "s"
+      nil
+    }
+    puts a.inspect
+    twice do |c|
+      once do |a|
+        puts c.inspect
+        c = "t"
+      end
+      puts c.inspect
+    end
+    set.call
+  end
+  puts a.inspect, c.inspect
+end
+
+of_a_parameter(1)

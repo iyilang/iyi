@@ -1,0 +1,10 @@
+module use/a_early
+
+import zoo/animal::*
+import zoo/cage::*
+
+# Read before any file that makes a cage.
+pub def let_out(kept : Keeper) : Int32
+  animal = kept.open(Animal)
+  animal ? animal.feed("grass") : 0
+end

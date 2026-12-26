@@ -1,0 +1,7 @@
+module use/locks_test
+
+import zoo/animal::*
+import zoo/locks::*
+
+puts turn(Car.new)
+Dog.new("c").feed("c")

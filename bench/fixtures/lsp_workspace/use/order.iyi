@@ -1,0 +1,6 @@
+module use/order
+
+import zoo/hay::{make_hay}
+import zoo/animal::{Dog}
+
+puts make_hay(Dog.new("k"))

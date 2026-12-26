@@ -1,0 +1,9 @@
+module zoo/keys
+
+pub macro turn(value)
+  {{value}}.speak
+end
+
+pub macro silence(value)
+  {{value}}.name
+end

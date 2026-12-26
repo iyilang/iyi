@@ -1,0 +1,16 @@
+module zoo/cage
+
+# What holds something, whatever that is: the instances are made by who uses it.
+pub abstract class Keeper
+  abstract def open(type : V.class) : V? forall V
+end
+
+pub class Cage(T) < Keeper
+  def initialize(@held : T)
+  end
+
+  def open(type : V.class) : V? forall V
+    held = @held
+    held.is_a?(V) ? held : nil
+  end
+end

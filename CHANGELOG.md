@@ -45,6 +45,19 @@
   in the self-hosted compiler when the first object below the class is of a
   generic one made later.** `def size; name.size; end` ended the program with
   "can't execute `name`".
+- **`iyi lsp` of the self-hosted compiler answers while it looks through a
+  workspace.** References, renames and incoming calls are read by processes of
+  their own; hover, completion and diagnostics go on beside them, and
+  `$/cancelRequest` ends the reading. Every file under one root is typed once,
+  as one program: the first references in iyi-web (161 files) come after 14 to
+  20 s on a busy 16-core machine, where they took 7 and a half minutes and a
+  hover waited as long; the next ones take milliseconds until a file changes,
+  and 9 to 12 s then.
+- **References and renames of the self-hosted compiler find the calls they
+  left out:** those in a `case`, beside `||` and `&&`, in an interpolation, in
+  a list, and in what a macro is called with. A rename takes along the defs
+  that override the one renamed, and is refused where a macro writes a call of
+  it and where a call may reach a def of another type.
 - **A large `StaticArray` that a program ends with, or that is nil in one
   branch, builds in the self-hosted compiler.** One of a megabyte took over
   3 GB to build and could give a program that crashed.

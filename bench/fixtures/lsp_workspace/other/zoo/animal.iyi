@@ -1,0 +1,5 @@
+module zoo/animal
+
+pub def feed(food : String) : Int32
+  food.size
+end

@@ -1,0 +1,7 @@
+module zoo/hay
+
+import zoo/animal::*
+
+pub def make_hay(animal : Animal) : Int32
+  animal.feed("hay")
+end

@@ -1,0 +1,9 @@
+module use/both
+
+import zoo/animal::*
+
+any = [Dog.new("d"), Car.new]
+any.each { |one| one.feed("d") }
+case any.size
+when 2 then puts Dog.new("i").feed("i")
+end

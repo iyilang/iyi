@@ -1,0 +1,7 @@
+module use/wrong
+
+import zoo/animal::*
+
+Dog.new("e").feed("e")
+Dog.new("f").flies
+Dog.new("g").feed("g")

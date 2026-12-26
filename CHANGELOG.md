@@ -30,6 +30,11 @@
   indexes one takes 42% fewer cycles in a default build and 55% fewer with
   the hosted compiler (AArch64); `--release` inlined it already
   (#429, @jwaldrip).
+- **The self-hosted AArch64 back end no longer sign-extends a bitwise or
+  arithmetic-shift result.** An `and`, `or`, `xor` or `>>` of canonical
+  values is already canonical, as the amd64 selector knows. A string- or
+  object-keyed `Hash` loop runs 5% to 6% fewer instructions, and 8% or 3%
+  fewer cycles (`--release`, Apple silicon) (@jwaldrip).
 
 - **A Windows program that gets no memory says which request failed.** It
   ends with "iyi: out of memory (a commit of 65536 bytes, error 1455)": what

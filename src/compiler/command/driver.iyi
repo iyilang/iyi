@@ -4,6 +4,7 @@ import compiler/command/json_report::{JsonReport}
 import compiler/foundation/output_files::{OutputFiles}
 import compiler/mod/modfile::{ModErrors, ModFile}
 import compiler/platform/cpu_names::{CpuNames}
+import std/colorize::{Colorize}
 import std/option_parser::{OptionParser}
 import compiler/platform/target::{Target}
 import std/dir::{Dir}
@@ -3485,7 +3486,7 @@ pub class CommandDriver
       @stderr.puts(JsonReport.array([JsonReport.message(msg)]))
       return
     end
-    @stderr.puts("Error: #{msg}")
+    @stderr.puts(@color && Colorize.enabled? ? "\e[31;1mError: \e[39;22m\e[1m#{msg}\e[22m" : "Error: #{msg}")
   end
 
   private def exit(status : Int32 = 0) : Nil

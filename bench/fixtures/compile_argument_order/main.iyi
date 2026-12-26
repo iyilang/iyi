@@ -153,6 +153,8 @@ v = small
 puts "dispatched, self: #{v.give(p)}"
 w = wide
 puts "dispatched, self and a block: #{w.held(p) { w.bump(7) }}"
+i = Pair.new(wide)
+puts "dispatched, a field that is self, and a block: #{i.inner.held(p) { i.inner.bump(7) }}"
 w = wide
 other = Wide.new(3_i64)
 puts "dispatched, one of two: #{p.two(k == 0 ? w : other, w.bump(7))}"

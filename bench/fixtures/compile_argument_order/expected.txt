@@ -9,6 +9,7 @@ dispatched, a method of its own: 1008
 dispatched, a field of a struct: 1008
 dispatched, self: 1008
 dispatched, self and a block: 1008
+dispatched, a field that is self, and a block: 1008
 dispatched, one of two: 1008
 dispatched, assigned: 1008
 dispatched, with a block: 1008

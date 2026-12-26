@@ -101,22 +101,27 @@ class StoredPlace
   end
 
   def self.of(low : Lowerer, value : Value) : StoredPlace?
-    root = value
-    while root.is_a?(Inst) && root.as(Inst).op == Op::Gep
-      root = root.as(Inst).args[0]
-    end
+    root = storage(value)
     return StoredPlace.new(nil) unless root.is_a?(Inst) && root.as(Inst).op == Op::Alloca
     found = nil.as(String?)
     shared = false
     low.current_context.vars.each do |name, var|
-      if var.pointer == root
-        # The storage of a receiver has another name where the receiver is written.
+      if storage(var.pointer) == root
+        # A receiver is a variable, or a field of one, that has another name where the call is written.
         shared = true if name == "self" || name == "%scope"
         found = name
       end
     end
     return nil if found.nil?
     StoredPlace.new(shared ? nil : found)
+  end
+
+  # What *pointer* points into: the variable, for a field of it.
+  private def self.storage(pointer : Value) : Value
+    while pointer.is_a?(Inst) && pointer.as(Inst).op == Op::Gep
+      pointer = pointer.as(Inst).args[0]
+    end
+    pointer
   end
 
   # Whether an argument from *from* on may write here.

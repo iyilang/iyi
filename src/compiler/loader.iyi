@@ -42,7 +42,7 @@ pub class IyiPath
     CONFIG_PATH = "$ORIGIN\\..\\share\\iyi\\src;$ORIGIN\\..\\src"
   {% else %}
     PATH_DELIMITER = ':'
-    CONFIG_PATH = "$ORIGIN/../share/iyi/src:$ORIGIN/../src"
+    CONFIG_PATH    = "$ORIGIN/../share/iyi/src:$ORIGIN/../src"
   {% end %}
 
   property entries : Array(String)

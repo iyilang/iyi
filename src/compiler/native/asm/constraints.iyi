@@ -6,6 +6,9 @@ module compiler/native/asm/constraints
 # the options `volatile`, `alignstack`, `intel` and `can_throw`, and the
 # template references `$N` and `$$`. Anything else is refused by name.
 
+# What follows a refusal of an instruction, a register or a form of `asm` that LLVM's assembler has.
+pub ASM_ELSEWHERE = "`iyi-hosted build` has the whole assembler (LLVM's)"
+
 # How an operand is allowed into a register.
 pub enum ConstraintClass
   Gpr      # r: any general register

@@ -580,10 +580,10 @@ prove_shape_mutation() {
 }
 prove_shape_mutation "address: a shared address read as a value is folded away" \
   '(@uses[v]? || 0) == (@mem_uses[v]? || 0) # address-only-uses' 'true # address-only-uses'
-prove_shape_mutation "address: a shared index folds outside its own block" '(here && scales_by_access?' '(scales_by_access?'
+prove_shape_mutation "address: a shared index folds outside its own block" '(@inst_blocks[gep]? == block && scales_by_access?' '(scales_by_access?'
 prove_shape_mutation "address: one that leaves its base is named by its parts behind a call" \
-  'folds = false if leaves_base?(gep) && !(here && @places[gep] > @called) # held-over-call' 'nil # held-over-call'
-prove_shape_mutation "address: a call is not seen between an address and its load" '@called = @places[i] # held-call' 'nil # held-call'
+  'if folds && !(leaves_base?(gep) && held_over_call?(gep)) # held-address' 'if folds # held-address'
+prove_shape_mutation "address: a call is not seen between an address and its load" '@stretch = @stretch + 1 # held-call' 'nil # held-call'
 prove_shape_mutation "pair: two loads name the base their addresses leave" \
   'return {pointer, 0_i64} if leaves_base?(gep) && @deferred[gep]? != DeferredKind::Address # held-pair' 'nil # held-pair'
 prove_shape_mutation "pair: two volatile loads become one Ldp" 'a.volatile || b.volatile || ' ''

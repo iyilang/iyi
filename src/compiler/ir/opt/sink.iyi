@@ -8,7 +8,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/numbering::{ValueInts}
 import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse, KeptTables}
-import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?, leaves_base?}
+import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?, held_itself?}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/dce::{run_dce}
@@ -165,7 +165,7 @@ class Sink
         next if written || opaque?(inst) # sink-written
       else
         next unless pure?(inst)
-        next if called && inst.op == Op::Gep && leaves_base?(inst) # sink-held
+        next if called && held_itself?(inst, @uses) # sink-held
       end
       next if @uses.use_count(inst) == 0
       if @uses.uses(inst).all? { |use| there?(use.user, use.index) }

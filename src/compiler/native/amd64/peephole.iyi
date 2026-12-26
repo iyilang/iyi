@@ -803,7 +803,7 @@ def fold_addresses(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) :
 end
 
 # The last reader of the address instruction k makes, when it and every one before it has a form that reads the address' own
-# registers, or -1.
+# registers, or -1. None behind a call: over it the address may be all that holds an object (ir/opt/effects.iyi, `leaves_base?`).
 def last_through(insts : Array(MInst), after : Array(UInt64), k : Int32) : Int32
   lea = insts[k]
   lop = amd64_op(lea.opcode)
@@ -814,6 +814,7 @@ def last_through(insts : Array(MInst), after : Array(UInt64), k : Int32) : Int32
   j = k + 1
   while j < insts.size && j <= k + ADDRESS_REACH
     inst = insts[j]
+    return -1 if inst.call # address-over-call
     if (reads_of(inst, amd64_op(inst.opcode)) & r) != 0_u64
       return -1 if changed || through_address(lea, lop, inst).nil? # address-parts-kept
       return j if (after[j] & r) == 0_u64

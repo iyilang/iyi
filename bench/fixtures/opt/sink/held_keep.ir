@@ -32,3 +32,19 @@ no:
   %r = add i64 %v, %sum
   ret i64 %r
 }
+
+; The number of an address, with the pointer made in the block that reads it.
+define external i64 @number(i64 %finish, i32 %at, i32 %count) {
+entry:
+  %last = sub i64 %finish, 8
+  %sum = call i64 (i64, i64) @mix(i64 1, i64 2)
+  %c = icmp ult i32 %at, %count
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 %sum
+no:
+  %p = inttoptr i64 %last to ptr
+  %v = load i64, ptr %p, align 8
+  %r = add i64 %v, %sum
+  ret i64 %r
+}

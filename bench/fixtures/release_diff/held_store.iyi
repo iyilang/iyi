@@ -1,0 +1,76 @@
+@[Unsafe("addresses in a buffer that nothing else holds, across a collection")]
+# A store whose value a call makes: the address is made ahead of the call and has to hold the buffer over it, or the store lands in a
+# buffer that is somebody else's by then. `finish[-1] = call` is another thing: the element's address is made behind the call.
+import std/gc::{GC}
+import std/int
+import std/indexable
+
+@[NoInline]
+def filled(size : Int32, value : Int64) : Pointer(Int64)
+  start = Pointer(Int64).malloc(size.to_u64)
+  i = 0
+  while i < size
+    start[i] = value
+    i += 1
+  end
+  start + size
+end
+
+class Held
+  @@all = Array(Pointer(Int64)).new
+
+  def self.all : Array(Pointer(Int64))
+    @@all
+  end
+end
+
+# Collects, takes the freed buffers and keeps them.
+@[NoInline]
+def grab(size : Int32) : Int64
+  GC.collect
+  i = 0
+  while i < 200
+    Held.all << (filled(size, 9_i64) + (0 - size))
+    i += 1
+  end
+  77_i64
+end
+
+# How many words of the buffers that are held were written by somebody else.
+def spoiled(size : Int32) : Int32
+  bad = 0
+  Held.all.each do |p|
+    i = 0
+    while i < size
+      bad += 1 if p[i] != 9_i64
+      i += 1
+    end
+  end
+  Held.all.clear
+  bad
+end
+
+@[NoInline]
+def store_behind(size : Int32) : Nil
+  (filled(size, 41_i64) + -1).value = grab(size)
+end
+
+@[NoInline]
+def store_by(size : Int32, by : Int32) : Nil
+  (filled(size, 41_i64) + by).value = grab(size)
+end
+
+@[NoInline]
+def from_local(size : Int32) : Nil
+  finish = filled(size, 41_i64)
+  (finish + -1).value = grab(size)
+end
+
+{% for call in ["store_behind(6)", "store_by(6, -2)", "from_local(6)"] %}
+  bad = 0
+  30.times do
+    {{call.id}}
+    bad += 1 if spoiled(6) > 0
+  end
+  puts "{{call.id}} #{bad} of 30 spoiled"
+{% end %}

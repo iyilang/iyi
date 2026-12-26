@@ -11,12 +11,13 @@
   only loads and stores read now names the base and scaled index, or the base
   and constant offset; a power-of-two stride shifts instead of multiplying;
   and a truncation back to a value's own width emits nothing (@jwaldrip).
-- **A buffer reached only from its end stays alive in `--release`.** With
-  `last = finish + -1` and nothing else holding the buffer, each load of
-  `last.value` was made from `finish`, which points past the buffer, so a
-  collection between the two freed what `last` pointed into. An address
-  that can leave its base's object is now held itself over a call, on
-  x86-64 and AArch64. Only modules marked `@[Unsafe]` can write one.
+- **A buffer reached only from its end stays alive.** With
+  `last = finish + -1` and nothing else holding the buffer, a load or a
+  store of `last.value` behind a call was made from `finish`, which points
+  past the buffer, so a collection in the call freed what `last` pointed
+  into, and a store landed in somebody else's buffer. An address that can
+  lie outside its base's object is now held itself over a call, on x86-64
+  and AArch64. Only modules marked `@[Unsafe]` can write one.
 - **An AArch64 load or store close behind its base is one instruction.** A
   distance of -256 to 255 that is not a multiple of the width, or below
   zero, took three; every question for an object's type is such a load.

@@ -3188,10 +3188,15 @@ prove_mutation 'SK2: a value is made behind the phi that reads it' src/compiler/
   -- mutation_check SK2 sink raise || fail 'SK2 was not caught'
 mutation_result SK2
 prove_mutation 'SK3: an address that leaves its base is made behind the call it is held over' src/compiler/ir/opt/sink.iyi \
-  '        next if called && inst.op == Op::Gep && leaves_base?(inst) # sink-held' \
+  '        next if called && held_itself?(inst, @uses) # sink-held' \
   '        nil # sink-held' \
   -- mutation_check SK3 sink held_keep || fail 'SK3 was not caught'
 mutation_result SK3
+prove_mutation 'SK4: the number an address is made of is made behind the call' src/compiler/ir/opt/effects.iyi \
+  '  (inst.op == Op::Add || inst.op == Op::Sub) && uses.uses(inst).any? { |use| use.user.op == Op::IntToPtr } # held-sum' \
+  '  false # held-sum' \
+  -- mutation_check SK4 sink held_keep || fail 'SK4 was not caught'
+mutation_result SK4
 # The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
 # and the programs print other bytes.
 optimized_mutation_check() {

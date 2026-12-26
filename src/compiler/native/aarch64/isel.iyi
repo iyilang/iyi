@@ -135,9 +135,11 @@ class Isel
     @index = FunctionInts.new(own)
     @uses = FunctionInts.new(own)
     @mem_uses = FunctionInts.new(own)
-    @places = FunctionInts.new(own)
-    @called = -1
-    @unfolded = FunctionMap(Bool).new(own)
+    @stretches = FunctionInts.new(own)
+    @stretch = 0
+    @calls = false
+    @far = FunctionMap(Bool).new(own)
+    @unindexed = FunctionMap(Bool).new(own)
     @users = FunctionMap(Array(Inst)).new(own)
     @inst_blocks = FunctionInts.new(own)
     @deferred = FunctionMap(DeferredKind).new(own)
@@ -749,16 +751,33 @@ class Isel
     nil
   end
 
+  # Notes an access whose address was made ahead of a call, or in another block. The instructions of one stretch have no call among them.
+  def note_far(address : Value) : Nil
+    @far[address] = true if address.is_a?(Inst) && !is_const_op?(address.as(Inst).op) && @stretches[address]? != @stretch # held-over-call
+  end
+
+  # Whether an address has to be a value of its own: a call may stand between it and one of its accesses.
+  def held_over_call?(address : Inst) : Bool
+    @calls && @far.has_key?(address)
+  end
+
   # Counts operand slots, including phi operands and unreachable blocks. The
   # block map lets a fold decline any producer that crosses a block boundary.
   def plan_folds : Nil
     block = 0
     @fn.blocks.each do |b|
-      place = 0
+      @stretch = @stretch + 1
       b.insts.each do |i|
         @inst_blocks[i] = block
-        @places[i] = place
-        place = place + 1
+        @stretches[i] = @stretch
+        if i.op == Op::Call || i.op == Op::Invoke
+          @calls = true
+          @stretch = @stretch + 1 # held-call
+        elsif i.op == Op::Load
+          note_far(i.args[0])
+        elsif i.op == Op::Store
+          note_far(i.args[1])
+        end
         if i.op == Op::Load && !acquire_on_load?(i.aux.as(MemAux).ordering)
           @mem_uses.count(i.args[0])
         elsif i.op == Op::Store && !release_on_store?(i.aux.as(MemAux).ordering) && i.args[0] != i.args[1]
@@ -780,11 +799,8 @@ class Isel
     end
     block = 0
     @fn.blocks.each do |b|
-      @called = -1
       b.insts.each do |i|
-        if i.op == Op::Call
-          @called = @places[i] # held-call
-        elsif i.op == Op::CondBr
+        if i.op == Op::CondBr
           plan_branch(i, block)
         elsif i.op == Op::Load && !acquire_on_load?(i.aux.as(MemAux).ordering)
           plan_address(i.args[0], i.type, block)
@@ -951,13 +967,11 @@ class Isel
     return if plan.is_a?(String)
     shape = plan.as(GepPlan)
     fixed = shape.terms.empty?
-    here = @inst_blocks[gep]? == block
-    folds = !@unfolded.has_key?(gep) && (fixed || (here && scales_by_access?(gep, shape, access)))
-    folds = false if leaves_base?(gep) && !(here && @places[gep] > @called) # held-over-call
-    if folds
+    folds = !@unindexed.has_key?(gep) && (fixed || (@inst_blocks[gep]? == block && scales_by_access?(gep, shape, access)))
+    if folds && !(leaves_base?(gep) && held_over_call?(gep)) # held-address
       @deferred[gep] = fixed ? DeferredKind::Address : DeferredKind::IndexedAddress
     else
-      @unfolded[gep] = true
+      @unindexed[gep] = true
       @deferred.delete(gep) # mixed-width-address
     end
   end

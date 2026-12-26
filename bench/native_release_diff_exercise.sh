@@ -71,7 +71,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma word_forms shifted_pairs raise_ways held_ahead"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma word_forms shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store"
 
 echo '== 2. every program equals the hosted run at every tier'
 if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
@@ -532,16 +532,22 @@ X86_PRESSURE=1 mutation 'peephole: a result goes to its place over a value read 
   '  true # result-move-between' default,release coalesce_spill addr_fold address_forms pressure_frame
 # frame-end
 
-# An address made from a buffer's end, with nothing else to hold the buffer over a collection.
-mutation 'effects: an address ahead of its base is taken to lie in the base' src/compiler/ir/opt/effects.iyi \
-  '    return true if at.nil? || at.as(Int64) < 0_i64 # held-ahead' \
-  '    return true if at.nil? # held-ahead' release held_ahead
+# An address made from a buffer's end, or off a pointer ahead of its start, with nothing else to hold the buffer over a collection.
+mutation 'effects: an address at a distance is taken to lie in its base' src/compiler/ir/opt/effects.iyi \
+  '  return false if int_value(first) == 0_i64 # held-first' \
+  '  return false if !int_value(first).nil? # held-first' release held_ahead held_kinds
 mutation 'isel: a call between an address and its load is not seen' "$ISEL" \
-  '          @called = @places[i] unless thread_offset_read?(i) # held-call' \
-  '          nil # held-call' release held_ahead
-mutation 'isel: an address that leaves its base is named by its parts in another block' "$ISEL" \
-  '    if leaves_base?(gep) && !(@inst_blocks[gep]? == block && @places[gep] > @called) # held-over-call' \
-  '    if leaves_base?(gep) && @inst_blocks[gep]? == block && @places[gep] <= @called # held-over-call' release held_ahead
+  '          @stretch = @stretch + 1 # held-call' \
+  '          nil # held-call' default,release held_ahead held_store
+mutation 'isel: an address that leaves its base is named by its parts' "$ISEL" \
+  '    return if leaves_base?(gep) && held_over_call?(gep) # held-address' \
+  '    nil # held-address' release held_ahead
+mutation 'isel: an address made of a number is named by the number of its base' "$ISEL" \
+  '    held = held_over_call?(p) || made_ahead?(p, p.args[0])' \
+  '    held = false' release held_kinds held_numbers
+mutation 'peephole: an address is folded back into its loads behind a call' "$PEEP" \
+  '    return -1 if inst.call # address-over-call' \
+  '    nil # address-over-call' release held_kinds
 
 # Words read in part, joined and put together again.
 mutation 'isel: a wrapped product times one keeps the high half of its register' "$ISEL" \

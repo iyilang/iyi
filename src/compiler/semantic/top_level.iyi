@@ -5414,6 +5414,9 @@ pub class SemanticProgram < NonGenericModuleType
   # type_assign(ClassVar), main_visitor.cr 1125-1142).
   getter thread_local_class_vars : Set(String) = Set(String).new
 
+  # Every `@[ThreadLocal]` class variable where it is written: its owner, its name and its place.
+  getter thread_locals : Array(Tuple(ModuleType, String, Location?)) = [] of Tuple(ModuleType, String, Location?)
+
   def thread_local_class_var?(owner : ModuleType, name : String) : Bool
     @thread_local_class_vars.includes?("#{owner.full_name} #{name}")
   end
@@ -12904,6 +12907,7 @@ pub class TopLevelVisitor < Visitor
       @program.note_class_var_claim(@current_type, node.target.as(ClassVar).name, reach_claim(@pending_annotations, "this class variable"))
       if @pending_annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
         @program.thread_local_class_vars.add("#{@current_type.full_name} #{node.target.as(ClassVar).name}")
+        @program.thread_locals << {@current_type, node.target.as(ClassVar).name, node.location}
       end
     end
     # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
@@ -12986,8 +12990,9 @@ pub class TopLevelVisitor < Visitor
       unsafe_reach_site(annotations, node.var.as(ClassVar).name)
       @program.note_class_var_claim(@current_type, node.var.as(ClassVar).name, reach_claim(annotations, "this class variable"))
       @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
+      thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
+      @program.thread_locals << {@current_type, node.var.as(ClassVar).name, node.location} if thread_local
       if @imported_unit || @defer_class_vars
-        thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
         @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local, node.location)
         return false
       end
@@ -12996,9 +13001,7 @@ pub class TopLevelVisitor < Visitor
       cvar_name = node.var.as(ClassVar).name
       mv = MetaTypeVar.new(cvar_name, decl_type, node.value, node.location)
       mv.owner = @current_type
-      annotations.each do |ann|
-        mv.thread_local = true if ann.path.names.last == "ThreadLocal"
-      end
+      mv.thread_local = thread_local
       @current_type.class_vars[cvar_name] = mv
       @program.declared_cvars << DeclaredIvar.new(@current_type, cvar_name, node.declared_type, node.value, true, @program.current_imports)
     end

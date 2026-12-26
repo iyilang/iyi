@@ -1,0 +1,99 @@
+# A `@[ThreadLocal]` class variable holds no reference (SPEC.md III.4.5): the collector's roots are the globals, the stacks
+# and the stopped threads' registers, so an object only a thread's own memory names is freed while the thread uses it.
+# Hosted refuses none.
+
+module compiler/semantic/thread_locals
+
+import compiler/foundation/location::{Location}
+import compiler/semantic/error_sites::{raise_at_place}
+import compiler/semantic/share::{ShareFacts}
+import compiler/semantic/top_level::{AliasType, ClassType, EnumType, MetaTypeVar, MetaclassType, NilType, NoReturnType, TopLevelVisitor, Type, TypeDefType, UnionType}
+import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/types/intersect::{TypeIntersect}
+import compiler/types/rendering::{TypeRenderer}
+import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, PrimitiveType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import std/file::{File}
+
+pub class ThreadLocals
+  def initialize(@visitor : MainVisitor)
+    @share = ShareFacts.new(@visitor)
+  end
+
+  # Refuses the first thread-local class variable of the program that may hold a reference.
+  def self.refuse(visitor : MainVisitor) : Nil
+    ThreadLocals.new(visitor).refuse
+  end
+
+  def refuse : Nil
+    @visitor.program.thread_locals.each do |entry|
+      owner, name, place = entry
+      next unless (var = owner.class_vars[name]?) && (type = var.type?)
+      next unless held = reference_in(type)
+      next if runtime?(place)
+      raise_at_place place, "`#{name} : #{TypeRenderer.type_name(type)}` is `@[ThreadLocal]` and may hold a reference (#{held}). The collector does not look for references in a thread's own memory, so it frees what only this variable holds. Keep numbers, `Bool`, `Char`, enums, and structs or tuples of them there, and keep the object in the task that uses it (SPEC.md III.4.5)"
+    end
+  end
+
+  # The runtime's own files: its scheduler's state is on a list the collector reads as well.
+  private def runtime?(place : Location?) : Bool
+    return false if place.nil?
+    file = File.expand_path(TopLevelVisitor.expanded_source(place.filename))
+    File.exists?(File.join(File.dirname(file), "prelude.iyi"))
+  end
+
+  # The reference a value of *type* may hold, as a reader finds it; nil when it holds none.
+  private def reference_in(type : Type) : String?
+    name = TypeRenderer.type_name(type)
+    case type
+    when NilType, PrimitiveType, EnumType, NoReturnType, MetaclassType, VirtualMetaclassType
+      nil
+    when AliasType
+      reference_in(type.process_value)
+    when TypeDefType
+      reference_in(type.typedef)
+    when PointerInstanceType
+      "#{name} is an address the collector may own"
+    when ProcInstanceType
+      "#{name} keeps what it captured"
+    when StaticArrayInstanceType
+      reference_in(type.element_type)
+    when TupleInstanceType
+      first(type.tuple_types)
+    when NamedTupleInstanceType
+      first(type.entries.map { |entry| entry.type })
+    when UnionType
+      first(type.union_types)
+    when VirtualType
+      type.struct? ? first([type.base_type] + TypeQueries.all_subclasses(type.base_type)) : "#{name} is a class"
+    when GenericClassInstanceType
+      type.struct? ? in_fields(name, type.all_instance_vars) : "#{name} is a class"
+    when ClassType
+      return nil if @share.builtin_value?(type)
+      type.struct? ? in_fields(name, type.all_instance_vars) : "#{name} is a class"
+    else
+      # A module or a trait stands for the types that include it.
+      members = [] of Type
+      TypeIntersect.add_including_types(type, members)
+      first(members)
+    end
+  end
+
+  private def first(types : Array(Type)) : String?
+    types.each do |member|
+      if held = reference_in(member)
+        return held
+      end
+    end
+    nil
+  end
+
+  private def in_fields(holder : String, fields : Hash(String, MetaTypeVar)) : String?
+    fields.each do |name, var|
+      next unless type = var.type?
+      if held = reference_in(type)
+        return "#{holder}'s field #{name}: #{held}"
+      end
+    end
+    nil
+  end
+end

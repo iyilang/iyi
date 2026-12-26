@@ -3468,6 +3468,16 @@ rule is the rest of what the block can reach, and it is a refusal, where
   thread's first touch of the scheduler, before it runs any unit's fiber,
   and kept on the runtime's list of states as well; the other eleven in
   `src/iyi` and the seven in `bench` hold numbers.
+- **A `@[ThreadLocal]` holds no reference: PROPOSED text, built in the
+  self-hosted compiler.** The collector's roots are the globals, the stacks
+  and the stopped threads' registers, not a thread's own memory, so an
+  object only a thread-local names is freed while the thread uses it: a
+  String kept in one printed another string's text. A thread-local class
+  variable's type is a number, `Bool`, `Char`, `Symbol`, an enum, `Nil`, or a
+  struct, a tuple, a union or a `StaticArray` of these; a class, a proc, a
+  `Pointer`, or a struct with a field of one is refused at the variable's
+  declaration, read or not. The runtime's own files are exempt, for
+  `IyiScheduler.@@state` above.
 - **The error** is one, raised once every block is checked, for the first
   piece of state a claim would be proven for, or the first reached:
   ``the block spawn(unit: :new) runs in a unit of its own, on another

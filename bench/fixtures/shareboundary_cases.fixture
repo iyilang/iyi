@@ -1616,3 +1616,68 @@ end
 
 run_all
 LATE = fill
+
+#=== thread_local_values: builds
+enum Colour
+  Red
+  Green
+end
+
+struct Place
+  def initialize(@x : Int32, @mark : Char, @colour : Colour)
+  end
+end
+
+class Kept
+  @[ThreadLocal]
+  @@count : Int64 = 0_i64
+  @[ThreadLocal]
+  @@place : Place = Place.new(1, 'a', Colour::Green)
+  @[ThreadLocal]
+  @@pair : Tuple(Float64, Bool)? = nil
+
+  def self.step : Int64
+    @@pair = {1.5, true}
+    @@place = Place.new(2, 'b', Colour::Red)
+    @@count += 1
+  end
+end
+
+group do |g|
+  4.times { g.spawn(unit: :new) { Kept.step } }
+end
+
+#=== thread_local_string: port refuses `@@name : String` is `@[ThreadLocal]` and may hold a reference (String is a class)
+class Kept
+  @[ThreadLocal]
+  @@name : String = "a"
+
+  def self.name : String
+    @@name
+  end
+end
+
+puts Kept.name
+
+#=== thread_local_guessed: port refuses is `@[ThreadLocal]` and may hold a reference (Array(Int32) is a class)
+class Kept
+  @[ThreadLocal]
+  @@rows = [1]
+end
+
+#=== thread_local_struct: port refuses may hold a reference (Place's field @name: String is a class)
+struct Place
+  def initialize(@x : Int32, @name : String)
+  end
+end
+
+class Kept
+  @[ThreadLocal]
+  @@place : Tuple(Int32, Place)? = nil
+
+  def self.place : Tuple(Int32, Place)?
+    @@place
+  end
+end
+
+puts Kept.place.nil?

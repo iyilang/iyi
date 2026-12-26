@@ -725,6 +725,14 @@ prove_mutation 'a block may run before the statement that makes it' "$REPO/src/c
 prove_mutation "a Unit's subclass is a Unit" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      return owner if owner.reason || owner.uncertain' '      nil' -- \
   check_boundary_mutation m-unit-subclass in_unit_subclass || exit 1
+prove_mutation 'a thread-local may hold a reference' "$REPO/src/compiler/semantic/thread_locals.iyi" \
+  '      next unless held = reference_in(type)' '      next unless (held = reference_in(type)) && false' -- \
+  check_boundary_mutation m-thread-local thread_local_string thread_local_guessed thread_local_struct || exit 1
+prove_mutation "a struct's fields are not asked for a reference" "$REPO/src/compiler/semantic/thread_locals.iyi" \
+  '      type.struct? ? in_fields(name, type.all_instance_vars) : "#{name} is a class"
+    else' '      type.struct? ? nil : "#{name} is a class"
+    else' -- \
+  check_boundary_mutation m-thread-local-struct thread_local_struct || exit 1
 prove_mutation 'what a trusted type guards is read from any module' "$REPO/src/compiler/semantic/unsafe_check.iyi" \
   '          kept = trusted && (owns || (held ? !@share.witness(held).nil? : false))' '          kept = false' -- \
   check_boundary_mutation m-guarded-field unit_of_subclass mutex_field_read || exit 1

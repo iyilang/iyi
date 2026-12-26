@@ -3356,6 +3356,11 @@
   the task's to answer for.
 - **`g.spawn(in: u)` asks that `u` is `Share`** (self-hosted compiler), as a
   `Unit` is. A subclass with a method that lends the value is not.
+- **A `@[ThreadLocal]` class variable that may hold a reference is refused**
+  (self-hosted compiler): the collector does not look in a thread's own
+  memory, and freed a String or an Array only such a variable held while the
+  thread used it. Numbers, `Bool`, `Char`, enums, and structs, tuples and
+  unions of them stay.
 - **What a trusted type guards is its own module's to touch** (self-hosted
   compiler): `mutex.@value`, `@items` in an `impl` for `List`, and a private
   method such as `List(T).owning` need `@[Unsafe("why")]` anywhere else. So

@@ -16,6 +16,7 @@ import compiler/semantic/error_sites::{ErrorSites, raise_at, raise_at_place}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/reach_proof::{ReachCells, ReachProof, ReachState}
 import compiler/semantic/spawn_placement::{ReachedState, SpawnAnalysis, SpawnTarget, SpawnVerdict}
+import compiler/semantic/thread_locals::{ThreadLocals}
 import compiler/semantic/top_level::{MetaclassType, SemanticProgram, TopLevelVisitor, Type}
 import compiler/syntax/ast::{AnnotationDef, ASTNode, Block, Call, Def, If, Macro, ProcLiteral, TypeOf}
 import compiler/syntax/visitor::{Visitor}
@@ -96,6 +97,7 @@ pub class SpawnNotes < Visitor
   # paths whose warnings are not shown.
   def self.settle(visitor : MainVisitor, root : ASTNode, level : String, own : String, std : Array(String), excluded : Array(String), packages : Array(Tuple(String, String))) : SpawnAnalysis
     @@notes = [] of SpawnNote
+    ThreadLocals.refuse(visitor) if visitor.program.iyi_prelude?
     analysis = SpawnAnalysis.analyse(visitor, root, ReachCells.new)
     walk = SpawnNotes.new(visitor, analysis, root, packages)
     root.accept(walk)

@@ -728,6 +728,10 @@ lib_to_unsafe_port() {
 const_path_value_port() {
   prelude_port const_path_value "$REPO/bench/fixtures/compile_const_path_value" main.iyi
 }
+# An instance typed with a call on a generic class that had no instance yet, taken by code the first typing refuses for it.
+late_taken_port() {
+  prelude_port late_taken "$REPO/bench/fixtures/compile_late_taken" main.iyi
+}
 # A call on a virtual receiver typed before its generic subclass had an instance: the program is compiled again with the instances made first.
 late_branch_port() {
   prelude_port late_branch "$REPO/bench/fixtures/compile_late_branch" main.iyi
@@ -1850,6 +1854,13 @@ if prelude_shipped virtual_args "$REPO/bench/fixtures/compile_virtual_args" main
   echo "  compile_virtual_args: identical stdout ($(tr -d '\r' < "$WORK/out_cr_virtual_args.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a class with subclasses written in a block's input or a generic's arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped late_taken "$REPO/bench/fixtures/compile_late_taken" main.iyi && late_taken_port; then
+  echo "  compile_late_taken: identical stdout ($(tr -d '\r' < "$WORK/out_cr_late_taken.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_late_taken diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6637,7 +6648,7 @@ mutate_compiler_source "an instance typed with a call on a generic class does no
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        LateInstances.take_noted if latest.late_noted' \
   '        LateInstances.take_noted if false && latest.late_noted' \
-  -- check_port_fn refusal_typed_twice_port
+  -- check_port_fn late_taken_port
 mutate_compiler_source "a program that typed is typed again for what its spawns may not take" \
   "$REPO/src/compiler/compiler.iyi" \
   '      break if @typed_through' \
@@ -7933,6 +7944,33 @@ mutate_compiler_source "a call typed again loses the values of its block's break
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if @settle_depth > 0 && (held = @block_breaks[block]?)' \
   '    if false && (held = @block_breaks[block]?)' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a block typed again loses the types of its own locals" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          writer_owner.local_storage = LocalStorage.new(held_locals.unions, ' \
+  '          writer_owner.local_storage = LocalStorage.new(LocalTable.new, ' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a block typed again loses which of its locals are read unset" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'Set(String).new, held_locals.nil_resets, Hash(String, DeclaredLocal).new)' \
+  'Set(String).new, Set(String).new, Hash(String, DeclaredLocal).new)' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a callee typed again loses which of its locals are read unset" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @nil_resets = reused_resets || Set(String).new' \
+  '    @nil_resets = Set(String).new' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a reused instance does not make again the writes a pass thrown away took back" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          redo_settle_writes(writes)' \
+  '          nil' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a write made again that changes nothing is not journaled" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        note_settle_entry(types, write.name)
+        if now.nil? || now.as(Type) != value' \
+  '        if now.nil? || now.as(Type) != value
+          note_settle_entry(types, write.name)' \
   -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a def of one statement is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

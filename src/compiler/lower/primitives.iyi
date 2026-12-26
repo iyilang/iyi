@@ -101,7 +101,7 @@ end
 # The hosted `visit(Call)` for a call whose target def is a primitive: the receiver and
 # the arguments are lowered in order, then `codegen_primitive` emits the instruction. The
 # value of the call is left in `low.last`.
-pub def lower_primitive_call(low : Lowerer, node : Call, target : Def, trait_class_receiver : Type? = nil) : Nil
+pub def lower_primitive_call(low : Lowerer, node : Call, target : Def) : Nil
   name = primitive_name(target.body)
   raise "BUG: lower_primitive_call on a def that is not a primitive (hosted call.cr)" if name.nil?
   if name == "load_atomic"
@@ -219,7 +219,7 @@ pub def lower_primitive_call(low : Lowerer, node : Call, target : Def, trait_cla
     got = low.last
     raise "BUG: the receiver of a primitive left no value (hosted call.cr: prepare_call_args)" if got.nil?
     recv = got.as(Value)
-    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))
+    t1 = receiver_type(low, obj.as(ASTNode))
   end
   values = [recv] of Value
   arg_types = [] of Type
@@ -359,7 +359,7 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     return
   end
   if name == "class"
-    # A module one class with subclasses includes is that class, whose values tell theirs.
+    # A module one class includes is that class; where it has subclasses its values tell theirs.
     t1 = TypeIndirection.includers_value_type(t1)
     if t1.is_a?(VirtualType)
       tid = type_id_of_value(low, obj || node, recv, t1)

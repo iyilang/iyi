@@ -956,11 +956,8 @@ body_prove prove_mutation "a receiverless call in a method of Nil's metaclass is
   $'      if ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType) || TypeQueries.class_itself?(ct)' \
   $'      if ((ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)) || TypeQueries.class_itself?(ct)' -- dead_untyped_literals_at_expected bodies_module_class || status=1
 body_prove prove_mutation "class of a value typed as a module with one includer is evaluated as that includer's metaclass" "$REPO/src/compiler/lower/call.iyi" \
-  $'    if primitive == "class" && node.obj\n' \
-  $'    if false && node.obj\n' -- dead_untyped_literals_at_expected bodies_module_class || status=1
-body_prove prove_mutation "class of a value typed as a module with one includer is the includer's metaclass, not the module's" "$REPO/src/compiler/lower/primitives.iyi" \
-  $'    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))' \
-  $'    t1 = receiver_type(low, obj.as(ASTNode))' -- dead_untyped_literals_at_expected bodies_module_class || status=1
+  $'    unless primitive == "class" && node.obj\n' \
+  $'    unless false && node.obj\n' -- dead_untyped_literals_at_expected bodies_module_class || status=1
 body_prove prove_mutation "an instance of a generic trait is laid out as the union of its implementers" "$REPO/src/compiler/lower/typer.iyi" \
   '    if type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
       implementors = module_implementors(type)' \

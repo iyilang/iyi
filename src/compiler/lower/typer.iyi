@@ -399,7 +399,6 @@ pub class LowerTyper
       return llvm_type(TypeMerge.remove_alias(type), wants_size)
     end
     if type.is_a?(UnionType)
-      return @table.ptr if reference_union?(type.as(UnionType))
       return mixed_union_struct(type, wants_size)
     end
     if type.is_a?(GenericClassType)

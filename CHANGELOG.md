@@ -45,6 +45,9 @@
   in the self-hosted compiler when the first object below the class is of a
   generic one made later.** `def size; name.size; end` ended the program with
   "can't execute `name`".
+- **A large `StaticArray` that a program ends with, or that is nil in one
+  branch, builds in the self-hosted compiler.** One of a megabyte took over
+  3 GB to build and could give a program that crashed.
 - **The self-hosted compiler gives each file its own top-level variables.**
   Two files whose top-level code used one name for a variable shared it once
   a proc, a kept block, a spawn or a `defer` closed over it: the proc one
@@ -60,7 +63,8 @@
 - **A variable assigned just before a `break` keeps that value after the call in
   the self-hosted compiler.** Where the block was yielded to from inside another
   block, and a proc beside the call closed over a variable assigned again, the
-  variable was read as the type it had before: a String as a number.
+  variable was read as the type it had before: a String as a number. A local such
+  a block may read unset was garbage and is nil.
 - **A block may answer with the value a loop is left with in the self-hosted
   compiler.** `work { |n| while true; break value; end }`, `value` narrowed
   around the block, was refused with "expected argument .. not Nil".

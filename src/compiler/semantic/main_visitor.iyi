@@ -948,7 +948,7 @@ pub class BlockOwner
   # the yielding method's receiver (hosted: `method ::f` for a block passed to `[1].each` in `f`).
   getter return_owner : Type?
   # Storage belongs to the block, including writes from its nested blocks.
-  getter local_storage : LocalStorage
+  property local_storage : LocalStorage
   # Break flow joins the caller only after every yield has been typed.
   property exits : Array(LocalTable)
   # The types the first `yield` to type the block gave its parameters (MainVisitor#yields_widened?).
@@ -11376,8 +11376,10 @@ pub class MainVisitor < TypeNodeHost
       elsif types = write.types
         value = write.value.as(Type)
         now = types[write.name]?
+        # Journaled where it changes nothing too: the instance being typed around this one makes the write again from its own
+        # list, over a table that may not hold it then.
+        note_settle_entry(types, write.name)
         if now.nil? || now.as(Type) != value
-          note_settle_entry(types, write.name)
           types[write.name] = now ? @program.type_merge(now.as(Type), value) : value
         end
       elsif list = write.list
@@ -12391,7 +12393,8 @@ pub class MainVisitor < TypeNodeHost
       @var_unions = LocalTable.new
     end
     @nil_candidates = Set(String).new
-    @nil_resets = Set(String).new
+    reused_resets = reused_unions ? @def_nil_resets[target_def]? : nil
+    @nil_resets = reused_resets || Set(String).new
     @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
     old_break_types = @break_types
@@ -12442,10 +12445,13 @@ pub class MainVisitor < TypeNodeHost
         writer_owner.typedef_self = @typedef_self
         writer_owner.inert_depth = @inert_depth
         if @settle_depth > 0 && (former = @block_owners[blk]?)
-          # The instances the callee's own blocks were typed for leave the flows of this block's `break`s there again, as its
-          # values (start_breaks).
+          # The instances the callee's own blocks were typed for, taken again as they are, leave the flows of this block's
+          # `break`s, and what it writes to its own locals and reads unset, where they left them before (start_breaks).
           former.exits.truncate(0, 0)
           writer_owner.exits = former.exits
+          held_locals = former.local_storage
+          held_locals.unions.clear
+          writer_owner.local_storage = LocalStorage.new(held_locals.unions, Set(String).new, held_locals.nil_resets, Hash(String, DeclaredLocal).new)
         end
         @block_owners[blk] = writer_owner
         enter_block_path(blk, target_def)

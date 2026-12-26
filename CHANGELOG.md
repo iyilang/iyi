@@ -61,6 +61,16 @@
 
 ### Fixed
 
+- **`iyi test --chaos` works with the self-hosted compiler.** A program
+  with a task, built by it with `-Diyi_chaos`, ended with "stack overflow" as
+  soon as a seed was set (seen on Linux and Windows). It now runs the seeds,
+  and takes the schedule the hosted compiler's program takes in a default
+  build.
+- **The self-hosted compiler no longer ignores a `-D` switch of the
+  compiler's own.** `-Dstrict_multi_assign` is read.
+  `-Dno_number_autocast`, `-Dpreview_overload_order` and, on Windows,
+  `-Dpreempt_check_accessor` go to `iyi-hosted`, or are refused by name
+  where it is not installed.
 - **`iyi lsp` of the self-hosted compiler answers while it looks through a
   workspace.** References, renames and incoming calls are read by processes of
   their own; hover, completion and diagnostics go on beside them, and

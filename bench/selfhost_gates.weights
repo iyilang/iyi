@@ -112,6 +112,7 @@ selfhost_bodies_3b_exercise                  5726  # linux 3337 (n=5); windows 4
 selfhost_bodies_4_exercise                   1782  # linux 995 (n=5); windows 1485 (n=5); darwin 599 (n=2)
 selfhost_call_cover_exercise                 116   # linux 60 (n=5); windows 97 (n=5); darwin 29 (n=2)
 selfhost_captured_yield_exercise             71    # linux 24 (n=5); windows 59 (n=5); darwin 16 (n=2)
+selfhost_chaos_exercise                      396   # one run a host, 26 December: linux 180; windows 330; darwin not run
 selfhost_closures_exercise                   522   # linux 261 (n=5); windows 435 (n=5); darwin 174 (n=2)
 selfhost_command_exercise                    150   # linux 84 (n=5); windows 125 (n=5); darwin 41 (n=2)
 selfhost_compile_exercise                    11479 # linux 8004 (n=5); windows 9566 (n=4); darwin 2869 (n=2)

@@ -207,6 +207,10 @@ pub class CommandExecutor
     if left = other_language(opts)
       return left
     end
+    # The typer's switches this compiler has not: read by nothing here, each would be ignored without a word.
+    if switch = opts.flags.find { |flag| flag == "no_number_autocast" || flag == "preview_overload_order" }
+      return LeftToHosted.new("type a program under other rules (-D#{switch})")
+    end
     target = Analysis.target(opts)
     return "Invalid target triple: #{opts.target_triple}" if target.nil?
     unless opts.no_codegen
@@ -245,6 +249,10 @@ pub class CommandExecutor
     if opts.debug == "all"
       told = opts.output_format == "json" ? nil : "Note: iyi-hosted, the compiler built on Crystal, builds this one, for --debug. A build without it has the lines and the backtraces, and none of the variables and types."
       return LeftToHosted.new("write the variables and types a debugger shows (--debug), only the lines and the backtraces a build without it has", told)
+    end
+    # The runtime then keeps the preemption word in a thread-local, and the checks here read the thread's own block.
+    if target.windows? && opts.flags.includes?("preempt_check_accessor")
+      return LeftToHosted.new("check for preemption through a call (-Dpreempt_check_accessor)")
     end
     named = opts.emit_targets.reject { |kind| kind == "obj" }.map { |kind| "--emit #{kind}" }
     named << "--ll" if opts.dump_ll

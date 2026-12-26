@@ -84,7 +84,7 @@ import compiler/ir/inst::{Attribute}
 import compiler/syntax/token::{NumberKind}
 import compiler/lower/c_abi::{c_signature}
 import compiler/lower/fun::{c_result, codegen_fun, return_indirect}
-import compiler/lower/preempt::{back_edge, finish_preemption, pool_reached?, preempt_on?}
+import compiler/lower/preempt::{back_edge, chaos?, finish_preemption, pool_reached?, preempt_on?}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{VoidType}
 import compiler/types/indirection::{TypeIndirection}
@@ -207,6 +207,8 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   fn = low.begin_main_function(main_function_name(analysed), entry_type, true)
   low.main_body = root
   low.main_fun = fn
+  # Hosted codegen.cr:405-410: the main thread is no pool worker, but the chaos scheduler runs every task on it.
+  low.current_context.iyi_preempt = chaos?(low) && preempt_on?(low)
   low.current_context.var_unions = analysed.var_unions
   low.current_context.nil_resets = analysed.nil_resets
   fn.linkage = Linkage::Internal

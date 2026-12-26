@@ -66,6 +66,7 @@ import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invo
 import compiler/lower/const::{fun_const_mark, replay_folded_read, symbol_enum_member_value, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
+import compiler/lower/preempt::{runtime_chaos_point?}
 import compiler/lower/c_abi::{CSignature, c_aggregate?, c_signature}
 import compiler/lower/c_call::{c_arguments, c_call_result, c_value}
 import compiler/lower/c_proc::{proc_from_c}
@@ -355,6 +356,10 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   target = low.analysed.target_def?(retarget || node)
   raise "BUG: the call to #{node.name} has no target def (hosted call.cr: visit(Call))" if target.nil?
   def_node = single_dispatch ? single_dispatch.as(DispatchTarget).definition : target.as(Def)
+  if runtime_chaos_point?(low, def_node)
+    low.last = llvm_nil(low)
+    return
+  end
   arguments = call_args(low, retarget || node)
 
   # Only an implementer answers an abstract call; its Nop body must never inline nil.

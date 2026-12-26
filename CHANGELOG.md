@@ -811,7 +811,8 @@
   reader is `name?`, the variable `@name`.
 
 - **The library, from contributors.** `std/html5_entities` holds the full
-  HTML5 table, 2,125 names, beside `std/html`'s 253 (#379, @MrSpy00).
+  HTML5 table, 2,125 names, beside `std/html`'s 253, and
+  `HTML.named_entity` answers a name's characters (#379, @MrSpy00).
   `SemanticVersion#satisfies?` answers whether a version fits a range such
   as `^1.2` or `>=1.0, <2` (#388, @xRookieFight). `UUID.parse?`,
   `UUID.valid?`, `UUID.v5`, `UUID#timestamp` and comparison (#389,
@@ -1978,8 +1979,9 @@
 
 - **Answers that changed in the library** (@MrSpy00). `Float#infinite?` is
   true or false; it was 1, -1 or nil (#374; #333). `Symbol#inspect` is
-  `:name` without `std/symbol` imported; it was `"name"`, so a printed Hash
-  or Set of symbols reads differently (#365; #334). `sorted`, `sorted_by` and
+  `:name` without `std/symbol` imported; it was `name`, so a printed Hash
+  or Set of symbols reads differently: `{:a => 1}`, not `{a => 1}` (#365;
+  #334). `sorted`, `sorted_by` and
   their in-place forms put a NaN after every number (#375; #335). An XML
   document whose declaration names no encoding reports `UTF-8`; it reported
   an empty string (#370; #345). `URI::Params.new` refuses keys and values of
@@ -3553,10 +3555,12 @@
   - `Base64.decode?` says "1 data character" (#360).
   - `OcspResponse.parse` names the status it read when it is outside 0 to 6
     (#361).
-  - `Iterator#reduce?` keeps folding after a nil (#363).
+  - `Iterator#reduce?` keeps folding after a nil (#363). It began again with
+    the next element, so a block that answers nil at the end gave a value.
   - `File.tempfile` with a block deletes the file after the block, not
     before it (#364).
   - `NamedTuple#clone` copies the arrays and hashes it holds (#366; #337).
+    The copy shared them, and writing into it changed the original.
   - `File.touch?` answers false where `touch` refuses instead of panicking
     (#367; #339).
   - A UDP receive on a socket with no address is refused on Linux and macOS

@@ -186,8 +186,8 @@ src/compiler/lower/layouts.iyi 34
 # file shrank: the file holds 37 nodes and every one matches; this row was 38 while the file held more
 src/compiler/lower/locals.iyi 37
 # file shrank: the file holds 193 nodes and every one matches; this row was 194 while the file held more
-# file shrank: the file holds 200 nodes and every one matches; this row was 202 while the file held more
-src/compiler/lower/lower.iyi 223
+# file shrank: the file holds 221 nodes and every one matches; this row was 223 while the file held more
+src/compiler/lower/lower.iyi 221
 src/compiler/lower/pending.iyi 7
 src/compiler/lower/phi.iyi 35
 src/compiler/lower/preempt.iyi 79
@@ -359,7 +359,8 @@ src/compiler/semantic/local_table.iyi 48
 # file shrank: the file holds 23 nodes and every one matches; this row was 24 while the file held more
 src/compiler/semantic/macro_bindings.iyi 46
 # t13 batch: regex measured 924 on its own base (c5b293393, 919); master 918 and metaclass (919 -> 918) each hold one node less: 918 + 5 - 1 = 922, then allocate (919 -> 921) + 2 and the batch's own c340b5694 dead-yield code (replaced by allocate's at the merge) - 1: 923, measured
-src/compiler/semantic/main_visitor.iyi 1741
+# 1741 -> 1732: what a block typed twice kept is taken back (c44c84f59b): the file went from 1748 to 1739 nodes, and 7 differ as before
+src/compiler/semantic/main_visitor.iyi 1732
 src/compiler/semantic/match.iyi 140
 src/compiler/semantic/math_interpreter.iyi 77
 src/compiler/semantic/method_lookup.iyi 51

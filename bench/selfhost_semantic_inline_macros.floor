@@ -190,8 +190,8 @@ src/compiler/lower/instance_var.iyi 21
 src/compiler/lower/layouts.iyi 19
 # file shrank: the file holds 13 declarations and every one agrees; this row was 14 while the file held more
 src/compiler/lower/locals.iyi 13
-# file shrank: the file holds 74 declarations and every one agrees; this row was 76 while the file held more
-src/compiler/lower/lower.iyi 77
+# file shrank: the file holds 76 declarations and every one agrees; this row was 77 while the file held more
+src/compiler/lower/lower.iyi 76
 # file shrank: the file holds 4 declarations and every one agrees; this row was 5 while the file held more
 src/compiler/lower/pending.iyi 4
 src/compiler/lower/phi.iyi 18
@@ -360,7 +360,8 @@ src/compiler/semantic/literal_expander.iyi 82
 src/compiler/semantic/local_table.iyi 30
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 33
-src/compiler/semantic/main_visitor.iyi 1452
+# 1452 -> 1437: what a block typed twice kept is taken back (c44c84f59b): the file went from 1460 to 1445 declarations, and 8 differ as before
+src/compiler/semantic/main_visitor.iyi 1437
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 121
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more

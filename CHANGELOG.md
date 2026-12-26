@@ -71,9 +71,12 @@
 - **A variable assigned just before a `break` keeps that value after the call in
   the self-hosted compiler.** Where the block was yielded to from inside another
   block, and a proc beside the call closed over a variable assigned again, the
-  variable was read as the type it had before: a String as a number. A local such
-  a block may read unset was garbage and is nil. Where the code after a block
-  declares a name the block declares too, the block's is a local of its own.
+  variable was read as the type it had before: a String as a number.
+- **A block that jumps out for the one type a variable has there starts its next
+  turn right in the self-hosted compiler.** With `break if d.is_a?(String)` last
+  in a block that swaps `d` with another variable, a block inside it read `d` as
+  a String on the first turn, when it is nil: the program died or printed a wrong
+  value, and some such programs were refused.
 - **A block may answer with the value a loop is left with in the self-hosted
   compiler.** `work { |n| while true; break value; end }`, `value` narrowed
   around the block, was refused with "expected argument .. not Nil".

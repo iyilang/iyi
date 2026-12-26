@@ -282,7 +282,7 @@ table: hello defs-reached=996 defs-typed-clean=996 root-refusals=0 refusal-sites
 table: hello defs-lowered-clean=812 defs-probed=812 lowering-refusal-sites=0
 table: parse defs-reached=8960 defs-typed-clean=8960 root-refusals=0 refusal-sites=0
 table: parse defs-lowered-clean=7832 defs-probed=7832 lowering-refusal-sites=0
-table: compile_native defs-reached=80301 defs-typed-clean=80301 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=72718 defs-probed=72718 lowering-refusal-sites=0
+table: compile_native defs-reached=80265 defs-typed-clean=80265 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=72682 defs-probed=72682 lowering-refusal-sites=0
 ```
 <!-- table:end -->

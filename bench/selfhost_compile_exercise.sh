@@ -1436,7 +1436,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="abstract_answers closure_carried widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts extended_program"
+TYPING_FIXTURES="abstract_answers closure_carried widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -7799,9 +7799,9 @@ mutate_compiler_source "a block typed again keeps what its yields gave the block
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      restore_blocks(held_blocks)
       truncate_yields(yields_mark)
-      forget_declared(declared_mark)' \
+      accept_settled_body(blk.body)' \
   '      truncate_yields(yields_mark)
-      forget_declared(declared_mark)' \
+      accept_settled_body(blk.body)' \
   -- check_port_fn typing_port yield_answers
 mutate_compiler_source "every variable of a loop is bound at once where a test kept a whole type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7945,42 +7945,20 @@ mutate_compiler_source "a call on a generic class no instance is made of is type
   '        return false if rec_type.is_a?(GenericClassType) && leaf_call_untyped?(node, rec_type)' \
   '' \
   -- check_port_fn typing_port extended_program
-mutate_compiler_source "a block typed again takes an instance that writes to another scope's locals" \
+mutate_compiler_source "a block visited again starts with what a statement in its body wrote" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    tables.each_with_index { |table, index| return false unless table.object_id == flow.tables[index].object_id }' \
-  '    tables.each_with_index { |table, index| return false if false && table.object_id != flow.tables[index].object_id }' \
+  '        elsif !blk.declares?(name)' \
+  '        elsif false' \
   -- check_port_fn typing_port settled_breaks
-mutate_compiler_source "a block typed again loses which of its locals are read unset" \
+mutate_compiler_source "a call typed again loses the variables its block's breaks leave it with" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'Set(String).new, held_locals.nil_resets, held_locals.declared)' \
-  'Set(String).new, Set(String).new, held_locals.declared)' \
-  -- check_port_fn typing_port settled_breaks
-mutate_compiler_source "a block typed again meets the local it declares as one declared before" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'Set(String).new, held_locals.nil_resets, held_locals.declared)' \
-  'Set(String).new, held_locals.nil_resets, Hash(String, DeclaredLocal).new)' \
-  -- check_port_fn typing_port settled_breaks
-mutate_compiler_source "a block typed again has declared what its first typing did" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      @var_declared = owner.local_storage.declared
-      forget_declared(0)' \
-  '      @var_declared = owner.local_storage.declared' \
-  -- check_port_fn typing_port settled_breaks
-mutate_compiler_source "statements typed again have declared what the pass before did" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          forget_declared(pass.declared_mark)' \
+  '          writer_owner.exits = former.exits' \
   '          nil' \
   -- check_port_fn typing_port settled_breaks
-mutate_compiler_source "a loop typed again has declared what the pass before did" \
+mutate_compiler_source "a call typed again loses the values of its block's breaks" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      forget_declared(declared_mark)
-      @kept_unfalsy = false' \
-  '      @kept_unfalsy = false' \
-  -- check_port_fn typing_port settled_breaks
-mutate_compiler_source "a block visited again starts with the locals its last visit left" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      blk_vars = entry_now.dup' \
-  '      nil' \
+  '    if @settle_depth > 0 && (held = @block_breaks[block]?)' \
+  '    if false && (held = @block_breaks[block]?)' \
   -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a callee typed again loses which of its locals are read unset" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7991,13 +7969,6 @@ mutate_compiler_source "a reused instance does not make again the writes a pass 
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          redo_settle_writes(writes)' \
   '          nil' \
-  -- check_port_fn typing_port settled_breaks
-mutate_compiler_source "a write made again that changes nothing is not journaled" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        note_settle_entry(types, write.name)
-        if now.nil? || now.as(Type) != value' \
-  '        if now.nil? || now.as(Type) != value
-          note_settle_entry(types, write.name)' \
   -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a def of one statement is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -8186,11 +8157,6 @@ mutate_compiler_source "what a defer in a cleanup renews is not renewed for the 
   '          swap.renewed.each { |name| outer.renewed.add(name) }' \
   '' \
   -- check_port_fn typing_port cleanup_entries
-mutate_compiler_source "a variable is read as no more than its slot holds" \
-  "$REPO/src/compiler/lower/lower.iyi" \
-  '  if widening_read?(read_type.as(Type), v.type)' \
-  '  if false && widening_read?(read_type.as(Type), v.type)' \
-  -- check_port_fn typing_port cleanup_names
 mutate_compiler_source "an instance includes no module instance its superclass includes" \
   "$REPO/src/compiler/types/instances.iyi" \
   $'    include_in_inherited(inst)\n    generic_type' \

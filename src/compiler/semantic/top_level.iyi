@@ -4111,8 +4111,14 @@ pub class TypeDefType < NamedType
     super(program, namespace, name)
   end
 
+  # A typedef has the parents of the type it names and is not that type (hosted TypeDefType#parents): `type N = Int32` is a
+  # Number and no Int32.
   def macro_answerable? : Bool
-    false
+    @typedef.macro_answerable?
+  end
+
+  def macro_parents : Array(Type)
+    @typedef.macro_parents
   end
 
   def remove_typedef : Type

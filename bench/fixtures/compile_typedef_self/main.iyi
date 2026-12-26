@@ -86,6 +86,11 @@ class Keep
   end
 end
 
+# What a macro reads of a typedef: the parents of the type it names, and not that type.
+def relations(x : T) : String forall T
+  {{ "#{T}: #{T < Number} #{T <= Number} #{T > Number}, #{T < Int32} #{T <= Int32} #{T > Int32}, #{T <= T} #{T < T}, #{T < Value} #{T < Struct}" }}
+end
+
 def run(n, f, h, p, s) : Nil
   puts n, n.class, typeof(n.me), n.twice, typeof(n.twice), n.kind.to_s
   puts pick(n), pick(n + 1), pick(1 + n), pick(n.me), pick(7)
@@ -101,6 +106,7 @@ def run(n, f, h, p, s) : Nil
   spot.x = 4
   puts s.value.x, spot.x, spot.class, spot == spot
   puts [n, "a", nil].map(&.class), [n, 1].map { |x| x + 1 }, [h, nil].map(&.nil?)
+  puts relations(n), relations(f), relations(h), relations(p), relations(s.value), relations(1)
   puts Keep.new(n, h).kinds, Keep.new(n, nil).kinds, Keep.new(n, h).n.class
 end
 

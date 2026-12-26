@@ -5336,7 +5336,7 @@ require "./file"
         # limit, 87 a size that cannot be, 487 an address that is taken.
         # One write from the stack, since there is no memory to put it in.
         @[NoInline]
-        def self.out_of_memory(what : String, size : UInt64) : NoReturn
+        @[Effect(:collector)]; def self.out_of_memory(what : String, size : UInt64) : NoReturn
           error = LibC.GetLastError
           line = uninitialized UInt64[16]
           at = pointerof(line).address

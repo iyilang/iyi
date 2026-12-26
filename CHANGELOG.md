@@ -16,9 +16,10 @@
 
 - **A program with one thread allocating collects half as often.** The next
   collection comes after at least 8 MiB of allocation, not 4. Programs with
-  little live data took up to 24% less CPU time and 26% less wall time, and
-  peaked 1 to 5 MB higher. A program with two or more threads allocating
-  keeps the budget it had, 4 MiB a thread.
+  little live data take up to 33% less CPU time and mostly the same wall
+  time, up to 13% less, and peak 4 to 13 MB higher (a ten-core Mac). A
+  program with two or more threads allocating keeps the budget it had, 4 MiB
+  a thread.
 
 ### Removed
 

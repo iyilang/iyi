@@ -8929,11 +8929,11 @@ require "./file"
       # The least a collection leaves, whatever the threads. With one thread
       # allocating beside a small live set a collection is nearly all fixed
       # price: at 8 MiB instead of the thread's 4, binary trees (3 MiB live)
-      # took .84 of the processor time and .91 of the wall, a program of
-      # short strings .87 and .93, small trees .76 and .74, arrays of a few
-      # numbers .97 and .95, and they peaked 1 to 5 MB higher (Linux x86_64,
-      # 24 threads, a loaded machine, medians of 9). Two threads' floor is
-      # the same 8 MiB, so nothing changes from there on.
+      # took .96 of the processor time and of the wall, a program of short
+      # strings .94 and .98, small trees .80 and .87, arrays of a few numbers
+      # .92 and .99, and Base64 .78 and .98 (M2 Pro, a quiet machine, medians
+      # of 21 and 7). Small programs peak 4 to 13 MB higher. Two threads'
+      # floor is the same 8 MiB, so nothing changes from there on.
       LEAST_BUDGET = 8388608_u64
 
       @@collecting : Bool = false

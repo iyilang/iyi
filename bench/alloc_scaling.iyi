@@ -120,8 +120,8 @@
   end
 
   # With no arguments it checks rather than measures - two workers, 5,000
-  # rounds each, which is a collection or more, every answer read back - and prints one fixed line, the
-  # way every bench program's bare run does on CI.
+  # rounds each, which is a collection or more, every answer read back - and
+  # prints one fixed line, the way every bench program's bare run does on CI.
   arguments = Program.args
   quiet = arguments.empty?
   fail("usage: alloc_scaling WORKERS ROUNDS") unless quiet || arguments.size == 2

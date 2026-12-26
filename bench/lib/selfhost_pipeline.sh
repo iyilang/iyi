@@ -6701,7 +6701,9 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      return arg.is_a?(GenericInstanceType) ? ArgRestriction.restrict_generic(ts, scope, written, arg, owner, free, bound, self_type) : RestrictResult.no_match' \
     -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
   prove_mutation "a path is a restriction of a generic written with the other def's free variables" "$TOP_LEVEL_SRC" \
-    '        return false if writes_free?(second, second_vars)' '        nil' \
+    '        return false if writes_free?(second, second_vars)' \
+    '        return true if writes_free?(second, second_vars)
+        return false if false' \
     -- decl_mutation pipeline_generic_restriction_bind 254 || status=1
   prove_mutation "an instance of another generic does not meet a generic restriction through its parents" "$REPO/src/compiler/semantic/restrictions.iyi" \
     '    if base_type.full_name != inst.generic_type.full_name

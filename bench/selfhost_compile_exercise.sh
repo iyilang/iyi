@@ -6268,8 +6268,12 @@ mutate_compiler_source "a parameter written _ takes nothing" \
   -- check_port_fn overload_order_port
 mutate_compiler_source "a generic written alone goes before an instance of its superclass" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        return false if base.nil? || first_type.is_a?(GenericClassType) || first_type.is_a?(GenericModuleType) || first_type.is_a?(GenericTraitType)' \
-  '        return false if base.nil? || first_type == base' \
+  '        return false if base.nil? || first_type.is_a?(GenericClassType) || first_type.is_a?(GenericModuleType) || first_type.is_a?(GenericTraitType)
+        return false unless first_type.as(Type).subtype_of?(base.as(Type))
+        # `Ints`, which includes `Source(Int32)`, is no restriction of `Source(String)`.
+        return hosted_restriction_of?(path, second, owner, first_vars, second_vars, RestrictionResolver.new(owner.program))' \
+  '        return false if base.nil? || first_type == base
+        return first_type.as(Type).subtype_of?(base.as(Type))' \
   -- check_port_fn overload_order_port
 mutate_compiler_source "an instance goes before its generic's superclass" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -8643,7 +8647,8 @@ mutate_compiler_source "an instance of a generic module is one of a class that i
 mutate_compiler_source "a class is stricter than a generic of _" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' || writes_underscore?(second)' \
-  '' \
+  '
+        return true if writes_underscore?(second)' \
   -- check_port_fn typing_port module_generics
 mutate_compiler_source "a break of the loop binds nothing to itself" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

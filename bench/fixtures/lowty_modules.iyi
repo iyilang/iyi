@@ -1,6 +1,6 @@
 # Modules with implementors (NEEDS.md row 5). A module lowers as the hosted union of its implementors:
 # a struct among them makes a mixed union struct named `(A | B)`, and all classes make a reference union,
-# a pointer. A module's own metaclass is not an implementor. Under iyi's object layout (IyiRuntimeLock).
+# a pointer. A module that extends itself is an implementor of its own. Under iyi's object layout (IyiRuntimeLock).
 class IyiRuntimeLock
 end
 
@@ -28,7 +28,7 @@ class Plain
   end
 end
 
-# Its own metaclass includes it as well.
+# Its own metaclass includes it as well, and is one of its values.
 module Extended
   extend self
 end

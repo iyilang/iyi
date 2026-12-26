@@ -1,0 +1,95 @@
+# A variable a proc holds, written after it: from that write on it is of every type the variable is ever given, and the
+# block the write is in starts again from there, so its earlier reads and the proc's are too.
+def once(&)
+  yield 1
+end
+
+def held(&b : -> T) : Proc(T) forall T
+  b
+end
+
+def told : Nil
+  v = "a"
+  kept = [] of Proc(String)
+  once do |b|
+    puts typeof([v])
+    kept << -> { "#{typeof(v)} #{v.inspect}" }
+    v = 100
+  end
+  once { |b| v = nil }
+  puts kept[0].call
+end
+
+def captured : Nil
+  v = "a"
+  once do |b|
+    puts typeof(held { v })
+    v = "b"
+  end
+  once { |b| v = nil }
+  puts typeof(v)
+end
+
+def nested : Nil
+  v = "a"
+  once do |b|
+    once do |c|
+      puts typeof(-> { v })
+      v = 100
+    end
+  end
+  once { |b| v = 2.5 }
+end
+
+# No write follows the proc in its block: it is what it was made with.
+def before : Nil
+  v = "a"
+  once { |b| puts typeof(-> { v }) }
+  once { |b| v = nil }
+end
+
+# A cleanup that closed before a block wrote the variable reads it as it was; one that narrows it does so from every type
+# it is given.
+def show(x) : String
+  "#{typeof(x)} #{x.inspect}"
+end
+
+def cleaned(k : Int32) : Nil
+  v = k > 1 ? 1 : "s"
+  if k > 0
+    puts "in"
+    defer puts show(v)
+  end
+  once { |b| v = nil }
+  puts show(v)
+end
+
+def narrowed(k : Int32) : Nil
+  v = k > 1 ? 1 : "s"
+  once do |b|
+    puts "again"
+    defer puts(v.is_a?(Int32) ? "number" : "other " + show(v))
+    raise "out" if k > 0
+  end
+  once { |b| v = nil }
+end
+
+# The cleanups a panic runs are typed on their own.
+def panicked(k : Int32) : Nil
+  group do |g|
+    task = g.spawn(unit: :same) do
+      narrowed(k)
+      0
+    end
+    puts task.value.is_a?(Panicked) ? "panicked" : "ended"
+  end
+end
+
+told
+captured
+nested
+before
+cleaned(1)
+cleaned(2)
+panicked(0)
+panicked(1)

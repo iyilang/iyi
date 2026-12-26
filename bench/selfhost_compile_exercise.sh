@@ -1177,20 +1177,21 @@ class_var_pointer_port() {
 # Constants whose first value may need the constant itself. Where it does, the program ends in a panic that names the two: the
 # shipped compiler reads the zero or the null that is there, so the port is held to the written answer.
 constant_cycle_port() {
-  local fixtures="$REPO/bench/fixtures/compile_constant_cycle" name rc
-  printf 'made\n2\ntrue\n1\n7\n' > "$WORK/out_cr_constant_cycle.txt"
-  prelude_port constant_cycle "$fixtures" main.iyi || return 1
-  for name in two itself in_task class_var; do
+  local fixtures="$REPO/bench/fixtures/compile_constant_cycle" name rc want
+  for name in main two itself in_task class_var; do
     rm -f "$WORK/iyi_cycle_$name$EXE"
     (cd "$fixtures" && "$COMPILE" "$name.iyi" -o "$WORK_NATIVE/iyi_cycle_$name$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_cycle_$name.log" 2>&1 || {
       printf '%s\n' "$name is refused: $(port_message "$WORK/iyi_cycle_$name.log")" > "$WORK/why"
       return 1
     }
     rc=0
-    timeout 20 "$WORK/iyi_cycle_$name$EXE" > "$WORK/iyi_cycle_$name.out" 2> "$WORK/iyi_cycle_$name.err" || rc=$?
-    head -n 1 "$WORK/iyi_cycle_$name.err" | tr -d '\r' > "$WORK/iyi_cycle_$name.said"
-    if [ "$rc" -ne 1 ] || [ -s "$WORK/iyi_cycle_$name.out" ] || ! cmp -s "$WORK/iyi_cycle_$name.said" "$fixtures/$name.expected"; then
-      printf '%s\n' "$name ended with rc=$rc and said: $(cat "$WORK/iyi_cycle_$name.out" "$WORK/iyi_cycle_$name.said")" > "$WORK/why"
+    # A compiler that lets a task wait for its maker leaves the program waiting for good.
+    timeout -k 5 20 "$WORK/iyi_cycle_$name$EXE" > "$WORK/iyi_cycle_$name.out" 2> "$WORK/iyi_cycle_$name.err" || rc=$?
+    want=1
+    if [ "$name" = main ]; then want=0; else head -n 1 "$WORK/iyi_cycle_$name.err" >> "$WORK/iyi_cycle_$name.out"; fi
+    tr -d '\r' < "$WORK/iyi_cycle_$name.out" > "$WORK/iyi_cycle_$name.said"
+    if [ "$rc" -ne "$want" ] || ! cmp -s "$WORK/iyi_cycle_$name.said" "$fixtures/$name.expected"; then
+      printf '%s\n' "$name ended with rc=$rc and said: $(cat "$WORK/iyi_cycle_$name.said")" > "$WORK/why"
       return 1
     fi
   done

@@ -47,7 +47,7 @@ import compiler/lower/typer::{LowerTyper}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/lower/lower::{codegen_program, emit_probe_well_known, lower_def_probe}
-import compiler/lower/primitives::{primitive_name}
+import compiler/lower/helpers::{primitive_name}
 import compiler/lower/fun::{mangled_name, metaclass_class_owner, next_depth, private_scope_name, safe_mangling, discard_probe_functions}
 import compiler/lower/call::{import_libraries_only?}
 import compiler/native/link/pe_imports::{pe_floor_dlls}

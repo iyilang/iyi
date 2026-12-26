@@ -7699,7 +7699,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   if [ "$allocate_abstract_baseline" -eq 1 ]; then
     # An abstract base's primitive with its `extra` is no primitive: its def's body is the raise. Read as the primitive
     # it allocates the abstract class instead of panicking.
-    prove_mutation "a primitive that has an extra is still a primitive" "$REPO/src/compiler/lower/primitives.iyi" \
+    prove_mutation "a primitive that has an extra is still a primitive" "$REPO/src/compiler/lower/helpers.iyi" \
       '    return nil unless body.as(Primitive).extra.nil?' '    return body.as(Primitive).name unless body.as(Primitive).extra.nil?' \
       -- closure_run_mutation_check pipeline_allocate_abstract panic || status=1
     # Typed without its `extra`, the abstract arm has no body to lower.

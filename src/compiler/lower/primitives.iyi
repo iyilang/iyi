@@ -34,7 +34,7 @@ module compiler/lower/primitives
 # the receiver first, then each argument, each requested as a value.
 
 import compiler/foundation/errors::{raise}
-import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, MacroLiteral, NumberLiteral, Path, Primitive, SymbolLiteral, Var}
+import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, NumberLiteral, Path, Primitive, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{IntPredicate, RealPredicate, Attribute, Inst, Op, CallAux, CallConv, Ordering, Block}
 import compiler/types/unification::{TypeUnification}
@@ -49,7 +49,7 @@ import compiler/lower/c_proc::{call_raise, proc_from_c, proc_function_for_c}
 import compiler/lower/context::{Lowerer, LowerVar, LowerVars}
 import compiler/lower/fun::{visit_node, visit_node_address}
 import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name, set_debug_place, set_debug_location, describe_internal_function}
-import compiler/lower/helpers::{build_string_constant, host_location_text, lib_number_value, numeric_literal_autocast?, windows_host?}
+import compiler/lower/helpers::{build_string_constant, host_location_text, lib_number_value, numeric_literal_autocast?, primitive_name, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
 import compiler/semantic/match::{LiteralCast}
 import compiler/lower/typer::{primitive_kind, primitive_bytes}
@@ -86,18 +86,6 @@ end
 # The name in a Primitive node or a built-in argument constant, or nil for other nodes. A primitive that has an
 # `extra` is no primitive any more: the hosted cleanup replaced it by that node (cleanup_transformer.cr:2759-2765),
 # so its def is an ordinary one whose body is the extra.
-pub def primitive_name(body : ASTNode) : String?
-  # Built-in argument constants still carry their name as MacroLiteral text.
-  if body.is_a?(Primitive)
-    return nil unless body.as(Primitive).extra.nil?
-    return body.as(Primitive).name
-  end
-  return nil unless body.is_a?(MacroLiteral)
-  parts = body.as(MacroLiteral).value.split(": ")
-  return nil unless parts.size == 2 && parts[0] == "# primitive"
-  parts[1]
-end
-
 # The hosted `visit(Call)` for a call whose target def is a primitive: the receiver and
 # the arguments are lowered in order, then `codegen_primitive` emits the instruction. The
 # value of the call is left in `low.last`.

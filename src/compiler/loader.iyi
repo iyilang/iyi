@@ -1321,9 +1321,9 @@ pub class Loader
       tail = "/#{rest}"
       shown = expanded.ends_with?(tail) ? expanded[0, expanded.bytesize - tail.bytesize] : expanded
       here = @working_dir || hosted_current_dir
-      mod_fail("`#{written}` names two modules: `#{name}` is iyi.mod's short name for " \
-               "#{shown}, and #{relative_to(local, here, false)} " \
-               "is this project's own. Rename the short name, or the directory")
+      refuse_load("`#{written}` names two modules: `#{name}` is iyi.mod's short name for " \
+                  "#{shown}, and #{relative_to(HostNames.of(local), here, {{ flag?(:win32) }})} " \
+                  "is this project's own. Rename the short name, or the directory", @loading_written)
     end
     expanded
   end
@@ -1429,10 +1429,10 @@ pub class Loader
         above = repositories[1, repositories.size - 1].map { |prefix| "`#{prefix}`" }.join(" or ")
         inside = ", or the package the module is inside (#{above}) - `iyi mod tidy` finds which"
       end
-      mod_fail("no requirement covers '#{path}'. A dotted path is a " \
-               "package (SPEC.md III.7); the file that declares one is " \
-               "`iyi.mod`, at the root the entry's `module` header names or beside " \
-               "the entry, as `require #{repositories[0]} v1.2.3`#{inside}")
+      refuse_load("no requirement covers '#{path}'. A dotted path is a " \
+                  "package (SPEC.md III.7); the file that declares one is " \
+                  "`iyi.mod`, at the root the entry's `module` header names or beside " \
+                  "the entry, as `require #{repositories[0]} v1.2.3`#{inside}", @loading_written)
     end
     if hit = package
       # A package module registers under its canonical path - the requirement's prefix plus the in-package path - so the file

@@ -3395,6 +3395,9 @@
 - **A def written again replaces the first in the self-hosted compiler,
   whatever its parameters say.** With `x : Int32 | Array(Int32)`, `T | Nil`
   or `*x : Int32, k : Int32` the hosted compiler keeps running the first.
+- **The self-hosted compiler starts a `@[ThreadLocal]` class variable on
+  every thread.** `@@limit : Int32 = "12345".size` was worked out on the first
+  thread alone, and any other thread read 0. The hosted compiler still does so.
 
 - **`a[0]?` of an array of an alias that names itself builds again.** With
   `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method

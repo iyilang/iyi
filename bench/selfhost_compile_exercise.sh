@@ -1201,6 +1201,11 @@ untyped_reached_port() {
   printf '%s\n' "the port's panics say: $(tr '\n' ' ' < "$WORK/iyi_untyped_reached.said")" > "$WORK/why"
   return 1
 }
+# A thread-local class variable starts on every thread with its first value. The shipped compiler gives it to the first alone.
+thread_local_start_port() {
+  cp "$REPO/bench/fixtures/compile_thread_local_start/main.expected" "$WORK/out_cr_thread_local_start.txt"
+  prelude_port thread_local_start "$REPO/bench/fixtures/compile_thread_local_start" main.iyi
+}
 # A pointer to a class variable points at the value the program left there: its first value is made once. The shipped compiler
 # makes it again at a `pointerof`, so the port is held to the written answer.
 class_var_pointer_port() {
@@ -2510,6 +2515,13 @@ if constant_cycle_port; then
   echo "  compile_constant_cycle: made once, or a panic that names the constants"
 else
   echo "  FAIL: compile_constant_cycle: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if thread_local_start_port; then
+  echo "  compile_thread_local_start: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_thread_local_start.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_thread_local_start: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6743,6 +6755,11 @@ mutate_compiler_source "a task the maker waits for waits for the maker" \
   '          if awaited?(current)' \
   '          if false' \
   -- check_port_fn constant_cycle_port
+mutate_compiler_source "a thread-local class variable starts on the first thread alone" \
+  "$REPO/src/compiler/lower/class_var.iyi" \
+  '  if st.read || each_thread_initializes?(low, cvar)' \
+  '  if st.read' \
+  -- check_port_fn thread_local_start_port
 # A field of a C struct held by another C struct is set where the outer one lives.
 mutate_compiler_source "a field of a nested C struct is set in a loaded value, not where the struct lives" \
   "$REPO/src/compiler/lower/primitives.iyi" \

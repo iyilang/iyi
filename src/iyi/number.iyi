@@ -66,24 +66,16 @@ struct Int32
     0 - self
   end
 
-  # Shifts, and the magnitude: what a bit of arithmetic past the four
-  # operators asks for first. A shift by the width or more answers zero (the
-  # sign, for a negative shifted right), which the processor does not
-  # promise, and a negative count shifts the other way, as `8 >> -2` is 32.
-  # Each does both itself: written by the other, the two called each other,
-  # so neither was copied into its caller and each asked for a stop.
+  # Shifts, and the magnitude. A shift by the width or more answers zero (the
+  # sign, for a negative shifted right), which the processor does not promise,
+  # and a negative count shifts the other way, as `8 >> -2` is 32: in the def
+  # itself, as two that called each other were never copied into a caller.
   def <<(count : Int32) : Int32
-    return unsafe_shl(count) if count >= 0 && count < 32
-    return 0 if count >= 0
-    back = 0 - count
-    back >= 32 ? (self < 0 ? -1 : 0) : unsafe_shr(back)
+    count >= 0 && count < 32 ? unsafe_shl(count) : (count >= 0 ? 0 : (0 - count >= 32 ? (self < 0 ? -1 : 0) : unsafe_shr(0 - count)))
   end
 
   def >>(count : Int32) : Int32
-    return unsafe_shr(count) if count >= 0 && count < 32
-    return self < 0 ? -1 : 0 if count >= 0
-    back = 0 - count
-    back >= 32 ? 0 : unsafe_shl(back)
+    count >= 0 && count < 32 ? unsafe_shr(count) : (count >= 0 ? (self < 0 ? -1 : 0) : (0 - count >= 32 ? 0 : unsafe_shl(0 - count)))
   end
 
   def abs : Int32
@@ -246,17 +238,11 @@ struct Int64
   end
 
   def <<(count : Int32) : Int64
-    return unsafe_shl(count.to_i64) if count >= 0 && count < 64
-    return 0_i64 if count >= 0
-    back = 0 - count
-    back >= 64 ? (self < 0_i64 ? -1_i64 : 0_i64) : unsafe_shr(back.to_i64)
+    count >= 0 && count < 64 ? unsafe_shl(count.to_i64) : (count >= 0 ? 0_i64 : (0 - count >= 64 ? (self < 0_i64 ? -1_i64 : 0_i64) : unsafe_shr((0 - count).to_i64)))
   end
 
   def >>(count : Int32) : Int64
-    return unsafe_shr(count.to_i64) if count >= 0 && count < 64
-    return self < 0_i64 ? -1_i64 : 0_i64 if count >= 0
-    back = 0 - count
-    back >= 64 ? 0_i64 : unsafe_shl(back.to_i64)
+    count >= 0 && count < 64 ? unsafe_shr(count.to_i64) : (count >= 0 ? (self < 0_i64 ? -1_i64 : 0_i64) : (0 - count >= 64 ? 0_i64 : unsafe_shl((0 - count).to_i64)))
   end
 
   def abs : Int64

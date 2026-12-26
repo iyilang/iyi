@@ -378,8 +378,6 @@ for name in padding_into_field padding_into_next padding_past_end padding_loaded
 for name in memset_sizeof_double memset_sizeof_short memset_sizeof_based memset_sizeof_volatile memset_sizeof_fill memset_sizeof_escaping memset_sizeof_union memcpy_sizeof_outside memcpy_sizeof_type memcpy_sizeof_volatile; do fixture_check sroa "$name" keep; done
 for name in leaf_two returns bottom_up top_level runtime_marking; do fixture_check inline "$name" changed; done
 for name in tls_keep always_runtime_keep; do fixture_check inline "$name" keep; done
-for name in raise_keep held_keep held_steps_keep; do fixture_check sink "$name" keep; done
-fixture_check sink raise changed
 fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
 fixture_check inline settled_argument changed

@@ -170,6 +170,9 @@
   # 1. Below the budget, nothing runs. A quarter MiB of garbage is a quarter
   # of the floor, and a collector that fires under its own stated budget is
   # spending pauses nobody bought.
+  #
+  # Before the first collection the budget is the least one, 8 MiB.
+  raise "least: the program began with a #{count(IyiMark.budget)}-byte budget, not #{count(IyiMark::LEAST_BUDGET)}" if IyiMark.budget != IyiMark::LEAST_BUDGET
   churn(262144_u64)
   if IyiMark.collections != 0
     raise "quiet: #{count(IyiMark.collections)} collections ran under a #{count(IyiMark.budget)}-byte budget"
@@ -209,6 +212,13 @@
     raise "scheduler state: marked black, and still not a live chunk after the first collection" if IyiRoots.base_of(first_marks[0] ^ 0x5A5A5A5A5A5A5A5A_u64) == 0_u64
     puts "    scheduler's state: the object its thread-local names lived through the first collection"
   {% end %}
+
+  # With a few KB live and this thread alone allocating, a collection leaves
+  # the least budget again and not a thread's 4 MiB.
+  churn(262144_u64)
+  IyiMark.collect
+  raise "least: a collection with one thread allocating left a #{count(IyiMark.budget)}-byte budget, not #{count(IyiMark::LEAST_BUDGET)}" if IyiMark.budget != IyiMark::LEAST_BUDGET
+  puts "    least: #{count(IyiMark.budget)} bytes before the first collection and after one with a single thread allocating"
 
   # 1c. Partitions (heap22): a program that never makes one keeps the
   # budget of the build without them, so a collection after this thread and
@@ -550,12 +560,13 @@
       # in the shared heap on every worker, and a floor a thread would
       # count every one of them again. The four threads here are
       # `IyiThread`s, which allocate in the shared heap and feed the
-      # trigger as they did. Counting the four would quadruple the floor.
+      # trigger as they did. Counting the four would quadruple the floor,
+      # and the build's without partitions doubles it.
       # Idle, with a few KB live, the budget is the floor exactly.
       if budget_busy < IyiHeap::SHARED_MIN
         raise "floor: four allocators left a #{count(budget_busy)}-byte budget, under the shared floor's #{count(IyiHeap::SHARED_MIN)}"
       end
-      if budget_busy >= IyiHeap::SHARED_MIN * 3_u64
+      if budget_busy >= busy_floor
         raise "floor: four allocators, #{count(threads_now)} registered, left a #{count(budget_busy)}-byte budget, so the shared floor grows with the threads"
       end
       if budget_idle != IyiHeap::SHARED_MIN

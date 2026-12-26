@@ -92,13 +92,13 @@ fi
 
 echo
 echo "== every check reported"
-for phrase in quiet trigger bounded_or_budget fiber scavenge pauses threads floor; do
+for phrase in quiet least trigger bounded_or_budget fiber scavenge pauses threads floor; do
   case "$phrase" in
     bounded_or_budget) grep -q "budget:" "$WORK/trigger.out" || { echo "  MISSING: budget"; status=1; } ;;
     *) grep -q "$phrase:" "$WORK/trigger.out" || { echo "  MISSING: $phrase"; status=1; } ;;
   esac
 done
-[ "$status" -eq 0 ] && echo "  quiet, trigger, budget, fiber, scavenge, pauses, threads and floor all reported"
+[ "$status" -eq 0 ] && echo "  quiet, least, trigger, budget, fiber, scavenge, pauses, threads and floor all reported"
 if [ "$PARTITIONS" -eq 1 ] && ! grep -q "partitions:" "$WORK/trigger.out"; then
   echo "  MISSING: partitions"
   status=1
@@ -272,6 +272,13 @@ prove_fails() {
 # the churn's check names the leak.
 prove_fails "nothing triggers" notrigger "trigger:" \
   '{ sub(/IyiMark\.pressure\(slice\)/, "# removed"); print }'
+
+# The least budget gone from either place it stands: a program starts on a
+# thread's 4 MiB, or a collection leaves it.
+prove_fails "a program starts on a thread's budget" firstbudget "least: the program began" \
+  '{ if (sub(/budget == 0 \? LEAST_BUDGET : budget/, "budget == 0 ? MIN_BUDGET : budget")) found = 1; print } END { if (!found) exit 3 }'
+prove_fails "a collection leaves a thread's budget" leastfloor "least: a collection" \
+  '{ if (/^        floor = LEAST_BUDGET if floor < LEAST_BUDGET$/) { found = 1; next } print } END { if (!found) exit 3 }'
 
 # The budget pinned at the floor: the live set stops mattering, and the same
 # churn buys the same collections either way. Under partitions the floor

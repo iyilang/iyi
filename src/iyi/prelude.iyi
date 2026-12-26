@@ -8958,9 +8958,8 @@ require "./file"
 
       # The survivors grown by the percentage, floored at MIN_BUDGET for
       # every thread that filled a slice since the last collection and at
-      # LEAST_BUDGET in all, so a
-      # small program pays nothing and a collection's fixed price is bought
-      # with allocation.
+      # LEAST_BUDGET in all, so a small program pays nothing and a
+      # collection's fixed price is bought with allocation.
       # That price grows with the threads, not with the live set: each
       # thread's cache has a fill arena of its own in every class it
       # allocates in, a collection sweeps every arena before it marks
@@ -8996,8 +8995,8 @@ require "./file"
         # Until the program makes its first partition the budget is the
         # build's without the flag: a program with no pool unit (the main
         # thread, `IyiThread`s) has no lock blocks on workers to count, and
-        # `SHARED_MIN` alone halved its collections - churn's peak RSS 6.6
-        # to 10.8 MB (tmac), JsonGenerate 1.036 of the build without it.
+        # `SHARED_MIN` alone would collect more often than that build does
+        # as soon as three of its threads allocate.
         {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
           if IyiHeap.partitions_made?
             partitioned = partition_survived

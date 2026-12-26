@@ -7,9 +7,10 @@ module compiler/native/obj/pdb
 # module's stream, which holds a procedure record for each function (`S_GPROC32`) and each function's lines
 # (`DEBUG_S_LINES`) beside the file checksums they name (`DEBUG_S_FILECHKSMS`).
 #
-# Microsoft's linker opens the database it finds under the name it is to write, and refuses the link when the two hash
-# tables of names are not the ones it would make (LNK1207), so they are: a program this compiler built can be built
-# again under the same name by the compiler that links with link.exe.
+# Microsoft's linker opens the database it finds under the name it is to write. It refuses the link when the hash table
+# of the streams' names is full (LNK1207) or the one of the files' names has no bucket or no count (LNK1102), so both
+# are written as the format has them: a program this compiler built can be built again under the same name by the
+# compiler that links with link.exe.
 #
 # Only calls have lines, as in the DWARF tables (obj/dwarf.iyi): a line entry at the first byte of each call that has a
 # place, which lasts until the next. The reader asks for a return address less one, and that is inside a call.

@@ -386,10 +386,10 @@ if [ "$HOST_OS" = windows ]; then
     '    return if there.same_file?(info) || (there.size' '    return if true || (there.size' -- mutant dll
   prove "the C runtime's import libraries, which the prelude names, need Microsoft's linker" "$LINK/msvc_link.iyi" \
     '  return true if lower == "msvcrt.lib" || lower == "ucrt.lib" || lower == "vcruntime.lib" # msvc-crt-library' '  nil' -- mutant no_library
-  prove "the database's file names have no hash table" "$REPO/src/compiler/native/obj/pdb.iyi" \
-    '    buckets[at] = offsets[n]' '    nil' -- mutant over
-  prove "the database's stream names have no room for another" "$REPO/src/compiler/native/obj/pdb.iyi" \
-    '  w.put_le(0_i64, 4)        # the next free name number' '  nil' -- mutant over
+  prove "the database's table of streams is full" "$REPO/src/compiler/native/obj/pdb.iyi" \
+    '  w.put_le(4_i64, 4) # capacity' '  w.put_le(1_i64, 4) # capacity' -- mutant over
+  prove "the database's file names are not counted" "$REPO/src/compiler/native/obj/pdb.iyi" \
+    '  w.put_le(files.size.to_i64, 4)' '  nil' -- mutant over
   prove "the object says nothing of lines" "$LINK/msvc_link.iyi" \
     '    add_codeview(obj) if ask.debug' '    nil' -- mutant lines
 else

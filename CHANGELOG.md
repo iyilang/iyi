@@ -49,10 +49,10 @@
   workspace.** References, renames and incoming calls are read by processes of
   their own; hover, completion and diagnostics go on beside them, and
   `$/cancelRequest` ends the reading. Every file under one root is typed once,
-  as one program: the first references in iyi-web (161 files) come after 14 to
-  20 s on a busy 16-core machine, where they took 7 and a half minutes and a
-  hover waited as long; the next ones take milliseconds until a file changes,
-  and 9 to 12 s then.
+  as one program: the first references in iyi-web (161 files) come after
+  8 s on a desktop and 18 s on a machine at three times its load, where they
+  took 7 and a half minutes and a hover waited as long. The next ones take
+  milliseconds until a file changes, and 5 s then.
 - **References and renames of the self-hosted compiler find the calls they
   left out:** those in a `case`, beside `||` and `&&`, in an interpolation, in
   a list, and in what a macro is called with. A rename takes along the defs

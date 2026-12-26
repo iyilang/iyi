@@ -158,16 +158,7 @@ def apart(k : Bool) : Nil
   end
 end
 
-def weigh(v : Int32 | Float64 | Nil) : Nil
-end
-
-# A `while` is no scope: a local first bound in it holds in one turn what the turn before gave it.
-def by_turns(c : Bool) : Nil
-  while c
-    late = 1 if c
-    weigh(late)
-    late = 2.5
-  end
+def weigh(v : Int32 | Float64) : Nil
 end
 
 # What a test rules out does not run, so what is written there reaches nothing: the typing leaves the Float out of `v`
@@ -194,5 +185,4 @@ nexted(true)
 deferred(true)
 copied
 apart(true)
-by_turns(true)
 ruled_out

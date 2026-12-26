@@ -1174,23 +1174,6 @@ class_var_pointer_port() {
   printf 'made 8\n23\n23\n38\n38\n' > "$WORK/out_cr_class_var_pointer.txt"
   prelude_port class_var_pointer "$REPO/bench/fixtures/compile_class_var_pointer" main.iyi
 }
-# What a turn of a `while` leaves in a local first bound in it is there in the next turn. The shipped compiler types a read of
-# it without that and reads the wrong memory, so the port is held to what it answers with each local declared before its loop.
-kept_turns_port() {
-  local fixture="$REPO/bench/fixtures/compile_kept_turns/main.iyi"
-  mkdir -p "$WORK/kept_turns"
-  awk '{ if ($0 == "  k = 0") print "  late = nil"; print }' "$fixture" > "$WORK/kept_turns/declared.iyi"
-  prelude_shipped kept_turns "$WORK/kept_turns" declared.iyi || { set_why "the shipped compiler does not build or run the declared form"; return 1; }
-  prelude_port kept_turns "$REPO/bench/fixtures/compile_kept_turns" main.iyi || return 1
-  # The shipped compiler's wrong answer, beside the right one: when it mends this, the two need no telling apart.
-  prelude_shipped kept_apart "$REPO/bench/fixtures/compile_kept_turns" hosted_apart.iyi || return 1
-  printf '(String | Nil)\n(String | Nil)\n' | cmp -s - "$WORK/out_cr_kept_apart.txt" || {
-    printf '%s\n' "the shipped compiler no longer answers (String | Nil) for hosted_apart.iyi: $(cat "$WORK/out_cr_kept_apart.txt")" > "$WORK/why"
-    return 1
-  }
-  printf '(Int32 | String | Nil)\n(Int32 | String | Nil)\n' > "$WORK/out_cr_kept_apart.txt"
-  prelude_port kept_apart "$REPO/bench/fixtures/compile_kept_turns" hosted_apart.iyi
-}
 # A def that says `: Nil` answers nil where no `break` is taken. The shipped compiler takes what it ends in where that has the
 # `break`'s type: its wrong answer is held beside the right one, and when it mends this the two need no telling apart.
 nil_answer_apart_port() {
@@ -2457,12 +2440,6 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if kept_turns_port; then
-  echo "  compile_kept_turns: the port's stdout is the shipped build's with the locals declared before their loops ($(tr -d '\r' < "$WORK/out_iyi_kept_turns.txt" | tr '\n' ' '))"
-else
-  echo "  FAIL: compile_kept_turns: $(cat "$WORK/why" 2>/dev/null)"
-  status=1
-fi
 if nil_answer_apart_port; then
   echo "  compile_nil_answer/hosted_apart: the port answers nil where the shipped build takes what the def ends in"
 else
@@ -7995,21 +7972,6 @@ mutate_compiler_source "a block visited again starts with what a statement in it
   '        elsif !blk.declares?(name)' \
   '        elsif false' \
   -- check_port_fn typing_port settled_breaks
-mutate_compiler_source "a turn of a while forgets what the one before left in a local first bound in it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          if kept_for_next_turn?(node, name, end_t, turns_mark)' \
-  '          if false' \
-  -- check_port_fn kept_turns_port
-mutate_compiler_source "what a next leaves in a local first bound in a while is forgotten" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '              end_t = @program.type_merge(end_t, next_t)' \
-  '              nil' \
-  -- check_port_fn kept_turns_port
-mutate_compiler_source "a loop typed again asks again what its turns keep" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if (kept = @kept_turns[loop]?) && kept.includes?(name)' \
-  '    if false' \
-  -- check_port_fn kept_turns_port
 mutate_compiler_source "a call typed again loses the variables its block's breaks leave it with" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          writer_owner.exits = former.exits' \

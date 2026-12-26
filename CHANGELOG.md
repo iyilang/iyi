@@ -58,11 +58,6 @@
   not taken, in the self-hosted compiler.** `hit = (1..3).each { |i| break i if
   i > 20; i * 100 }` gave 300, what the block ended in, as if it had been found;
   with a `break` of another type it was a wrong value or a refusal.
-- **What a turn of a `while` leaves in a variable is there in the next turn in
-  the self-hosted compiler.** A variable first assigned inside the loop, on one
-  path only, was read without the type it was given later in the body, and the
-  program printed a wrong value or died. It prints the value now, and `typeof`
-  names its type.
 - **The self-hosted compiler prints what a def's `{% puts %}` says once.** It
   printed it again for every time the def was typed. A macro's warning about a
   value that stands nowhere, `x.id.warning`, is told, and the warnings of a

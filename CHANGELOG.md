@@ -46,6 +46,9 @@
   `@[Link]`, and looks for libraries in `IYI_LIBRARY_PATH` and with
   pkg-config.** On Linux a library outside the system's directories was not
   found, and a C library's thread-local variable was refused.
+- **The self-hosted compiler starts no command that `ldflags:` names.** It
+  refuses the program and names the ways out: `pkg_config:` for a library's
+  flags, or `iyi-hosted build`, which runs the command as 0.22.0 does.
 - **The self-hosted compiler names a missing library or linker and says what
   to install.** An `asm` instruction it does not know is refused with the way
   out, `iyi-hosted build`.

@@ -8937,6 +8937,10 @@ pub class MainVisitor < TypeNodeHost
         base = passes <= SHRINKING_PASSES ? before : entry_now[name]? || before
         if after = @vars[name]?
           blk_vars[name] = @program.type_merge(base, after)
+        elsif !blk.declares?(name)
+          # The body's end leaves it no type (`break if d.is_a?(String)`): blk_vars, which the pass wrote to, holds what a
+          # statement before that gave it.
+          blk_vars[name] = base
         end
         @block_next_states.each do |state|
           if after = state[name]?

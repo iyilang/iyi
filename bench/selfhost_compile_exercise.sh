@@ -7945,6 +7945,11 @@ mutate_compiler_source "a call on a generic class no instance is made of is type
   '        return false if rec_type.is_a?(GenericClassType) && leaf_call_untyped?(node, rec_type)' \
   '' \
   -- check_port_fn typing_port extended_program
+mutate_compiler_source "a block visited again starts with what a statement in its body wrote" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        elsif !blk.declares?(name)' \
+  '        elsif false' \
+  -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a call typed again loses the variables its block's breaks leave it with" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          writer_owner.exits = former.exits' \

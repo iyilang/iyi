@@ -8521,6 +8521,8 @@ pub class TopLevelVisitor < Visitor
   property witness_impls : Bool = false
   # Filled by AbstractDefChecker#base_nodes.
   getter impl_scopes : NodeMap(ImplScope) = NodeMap(ImplScope).new
+  # What a requirement's restriction said before a generic's parameters in it were replaced (AbstractDefChecker#method_for).
+  getter impl_written : NodeMap(ASTNode) = NodeMap(ASTNode).new
   @enum_flags : Bool = false
   # The annotations written since the last declaration (hosted process_annotations).
   @pending_annotations : Array(Annotation) = [] of Annotation
@@ -10816,24 +10818,41 @@ pub class TopLevelVisitor < Visitor
     r2 = a2.restriction
     return 0 if r1 && r2.nil?
     return 1 if r1.nil? || r2.nil?
-    if r1.to_s == r2.to_s
-      return 1 if r2.is_a?(Self) || !r2.to_s.includes?("self")
+    # Hosted compares what is written first, and reads only what differs. `self` within a trait's requirement is replaced by the
+    # implementer before.
+    text = (@impl_written[r2]? || r2).to_s
+    if r1.to_s == text
+      return 1 if r2.is_a?(Self) || !t2.is_a?(TraitType) || !text.includes?("self")
     end
     return 1 if impl_names_free_var?(r1, free1) || impl_names_free_var?(r2, free2)
-    implementer = impl_implementer_term(target)
+    # No type is looked up from a `_`, nor from an uninstantiated generic, which `self` is, among type arguments.
+    return 1 if impl_unreadable?(r1, !t1.generic_type_vars.nil?, false)
+    return 1 if impl_unreadable?(r2, !t2.is_a?(TraitType) && !t2.generic_type_vars.nil?, false)
     own_self : ImplTerm? = nil
-    if t1.object_id == target.object_id
-      own_self = implementer
-    elsif t1.generic_type_vars.nil? && !t1.is_a?(MetaclassType)
-      own_self = impl_plain_term(t1)
+    if t1.object_id == target.object_id || (t1.generic_type_vars.nil? && !t1.is_a?(MetaclassType))
+      own_self = impl_own_term(t1)
     end
     rt1 = impl_term(r1, t1, impl_root(t1, target), own_self, 0)
-    rt2 = impl_term(r2, t2, impl_root(t2, target), implementer, 0)
+    rt2 = impl_term(r2, t2, impl_root(t2, target), t2.is_a?(TraitType) ? impl_implementer_term(target) : impl_own_term(t2), 0)
     if rt1.nil? || rt2.nil?
       return 1 if impl_names_nothing?(r1, t1, impl_root(t1, target)) || impl_names_nothing?(r2, t2, impl_root(t2, target))
       return -1
     end
     impl_term_implements(rt2, rt1)
+  end
+
+  # Whether *restriction* has a `_`, or a `self` that is an uninstantiated generic (*bare_self*) as a type argument.
+  def impl_unreadable?(restriction : ASTNode, bare_self : Bool, in_args : Bool) : Bool
+    return true if restriction.is_a?(Underscore)
+    return bare_self && in_args if restriction.is_a?(Self)
+    return restriction.types.any? { |member| impl_unreadable?(member, bare_self, in_args) } if restriction.is_a?(Union)
+    return impl_unreadable?(restriction.name, bare_self, in_args) if restriction.is_a?(Metaclass)
+    return restriction.type_vars.any? { |arg| impl_unreadable?(arg, bare_self, true) } if restriction.is_a?(Generic)
+    if restriction.is_a?(ProcNotation)
+      return true if (output = restriction.output) && impl_unreadable?(output, bare_self, true)
+      return (inputs = restriction.inputs) ? inputs.any? { |input| impl_unreadable?(input, bare_self, true) } : false
+    end
+    false
   end
 
   # Whether *restriction* writes a name that stands for no type, which the hosted lookup raises on: the def that writes it is
@@ -10898,6 +10917,14 @@ pub class TopLevelVisitor < Visitor
   def impl_plain_term(type : ModuleType) : ImplTerm
     term = ImplTerm.new
     term.add("T#{type.object_id}", type)
+    term
+  end
+
+  # `self` as the lookup in *type* reads it: the type, a generic one uninstantiated.
+  def impl_own_term(type : ModuleType) : ImplTerm
+    return impl_plain_term(type) if type.generic_type_vars.nil?
+    term = ImplTerm.new
+    term.add("U#{type.object_id}", nil, type)
     term
   end
 
@@ -11000,6 +11027,8 @@ pub class TopLevelVisitor < Visitor
       end
       return nil unless generic.name.is_a?(Path)
       base = @program.lookup_written_type?(generic.name, owner, generic)
+      # `Union(A, B)` is the union it writes.
+      return impl_term(Union.new(generic.type_vars), owner, root, self_term, depth + 1) if base && base.object_id == @program.types["Union"].object_id
       return nil unless base.is_a?(GenericClassType) || base.is_a?(GenericModuleType)
       vars = base.as(ModuleType).generic_type_vars.as(Array(String))
       return nil unless impl_splat_index(base) || vars.size == generic.type_vars.size

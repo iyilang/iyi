@@ -10,14 +10,22 @@ import json
 import os
 import pathlib
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import urllib.parse
+import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE / "lib"))
+from children import children, resident, stop
 LIMIT = 300
+
+
+def path_of(uri):
+    """The file an answer names: `file:///C:/..` on Windows."""
+    return pathlib.Path(urllib.request.url2pathname(urllib.parse.urlparse(uri).path))
 
 
 class Server:
@@ -80,22 +88,12 @@ class Server:
     def ask(self, method, params):
         return self.wait(self.post(method, params))
 
+    # The processes that read the workspace: the server has no others.
     def workers(self):
-        pid = self.process.pid
-        found = []
-        for task in os.listdir(f"/proc/{pid}/task"):
-            found += pathlib.Path(f"/proc/{pid}/task/{task}/children").read_text().split()
-        # The server waits for one that has not begun its own program yet.
-        return [child for child in found if b"--survey" in self.command(child)]
+        return children(self.process.pid)
 
     def memory(self):
-        return int(pathlib.Path(f"/proc/{self.process.pid}/statm").read_text().split()[1]) * os.sysconf("SC_PAGE_SIZE") >> 20
-
-    def command(self, pid):
-        try:
-            return pathlib.Path(f"/proc/{pid}/cmdline").read_bytes()
-        except OSError:
-            return b""
+        return resident(self.process.pid) >> 20
 
     def open(self, path, version=1):
         uri = (self.root / path).as_uri()
@@ -116,7 +114,7 @@ class Server:
         raise AssertionError(f"{path} has no line with {line!r}")
 
     def relative(self, uri):
-        return os.path.relpath(uri[7:], self.root)
+        return os.path.relpath(path_of(uri), self.root).replace(os.sep, "/")
 
     # `file:line` of every place the name is called at, the declaration's among them, but those in the library.
     def references(self, path, line, name):
@@ -186,7 +184,7 @@ def held(session):
             threading.Event().wait(0.002)
         working = server.workers()
         for pid in working:
-            os.kill(int(pid), signal.SIGSTOP)
+            stop(pid)
         hover = server.ask("textDocument/hover", server.place("two.iyi", "helper(\"two\")", "helper"))
         expect("a hover meanwhile", "helper" in json.dumps(hover.get("result")), True)
         server.change("two.iyi", "puts 1.nothing\n", 2)
@@ -271,14 +269,14 @@ def renames(session):
             programs = ["one.iyi", "two.iyi", "use/farm.iyi", "use/both.iyi"]
             before = [session.run(server.root, program) for program in programs]
             for uri, edits in answer["result"]["changes"].items():
-                file = pathlib.Path(uri[7:])
+                file = path_of(uri)
                 lines = file.read_text().split("\n")
                 for edit in sorted(edits, key=lambda one: -one["range"]["start"]["character"]):
                     start, end = edit["range"]["start"], edit["range"]["end"]
                     text = lines[start["line"]]
                     lines[start["line"]] = text[:start["character"]] + edit["newText"] + text[end["character"]:]
                 file.write_text("\n".join(lines))
-            left = [f"{file.relative_to(server.root)}" for file in sorted(server.root.rglob("*.iyi")) if name in file.read_text() and (path != "one.iyi" or file.name == "one.iyi")]
+            left = [f"{file.relative_to(server.root).as_posix()}" for file in sorted(server.root.rglob("*.iyi")) if name in file.read_text() and (path != "one.iyi" or file.name == "one.iyi")]
             expect(f"files that still say {name}", left, [])
             expect(f"what the programs say after the rename of {line}", [session.run(server.root, program) for program in programs], before)
         finally:

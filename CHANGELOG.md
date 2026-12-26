@@ -4,6 +4,15 @@
 
 ### Changed
 
+- **Collections of two element types compare element by element.** `[1] ==
+  [1_i64]` was false although `1 == 1_i64` is true, and so were tuples, sets,
+  tables, slices, deques, lists and named tuples. Each now asks its elements'
+  own `==`. `[1] == [1_u32]` without `std/int` is refused, as `1 == 1_u32` is.
+- **Three refusals say their rule (self-hosted compiler).** `x, *y = array`
+  said "must be an Indexable, not Array(Int32)" or "undefined constant
+  ::IndexError"; it says now that one value is not taken apart. A call that
+  leaves `*rest : Int32` empty says it takes at least one value. A parent's
+  value for a `B | C` parameter read "to be A, not A" and is explained.
 - **Concurrent marking asks for fewer helper threads.** A single-threaded
   program now asks for two marking helpers and one more for every 8 MiB of
   live data, instead of the whole pool. Three programs that allocate took 11
@@ -43,6 +52,80 @@
 
 ### Fixed
 
+- **Equal numbers of two types have one hash.** A `Hash(Int32 | Int64, V)`
+  that held `-1` answered nil for `-1_i64`, and a `Float64` key was not found
+  by the whole number it equals.
+- **The self-hosted compiler sees four more ways tasks race.** A task that
+  makes an object runs what its instance variables start with; `self.bump`
+  and `Kind.work(self)` in a task's block capture `self` as `bump` does; a
+  class variable assigned after its initializer is one cell to every task
+  that reaches it through a def, whatever its type; and a claim
+  (`@[SafeReach]`) on a constant that is another constant, or a class
+  variable, holds for both names or for neither. A plain `g.spawn` stays in
+  its unit then, `unit: :new` and `IyiThread.start` are refused. The hosted
+  compiler runs these in parallel.
+- **The self-hosted compiler asks what a module's includers write.** A field,
+  a generic argument or a channel's element typed as a module or a trait
+  counted as `Share` whatever the types that include it do: four tasks adding
+  through `box.shape.up` lost up to half of their additions. It is `Share`
+  now when every includer is, as a class typed as its base is when every
+  subclass is. The hosted compiler takes them all for `Share`.
+- **An `initialize` that writes a field when others have the object makes the
+  field mutable** (self-hosted compiler): one run again by a method, one that
+  assigns in a block or a proc it hands on, and one that assigns after it has
+  handed `self` to other code. The hosted compiler reads no `initialize`.
+- **A dependency's class that its `.iyimod` says is `Share` is asked again**
+  (self-hosted compiler), since the program may add an includer, a subclass
+  or an `impl` that writes a field. Built from artifacts such a program ran in
+  parallel and lost additions; built from source it was refused.
+- **`Mutex.new { rows }` is refused where `rows` answers module state**
+  (self-hosted compiler), as are `Unit.new`, `Mutex#update` and a
+  `Mutex#lock` whose block stores it in the value: other code reaches the
+  array by its name, and two locks on it do not exclude each other. A copy is
+  accepted.
+- **A constant declared after a task has started is read as made by the
+  task** (self-hosted compiler): the module state its initializer writes is
+  the task's to answer for.
+- **`g.spawn(in: u)` asks that `u` is `Share`** (self-hosted compiler), as a
+  `Unit` is. A subclass with a method that lends the value is not.
+- **A `@[ThreadLocal]` class variable that may hold a reference is refused**
+  (self-hosted compiler): the collector does not look in a thread's own
+  memory, and freed a String or an Array only such a variable held while the
+  thread used it. Numbers, `Bool`, `Char`, enums, and structs, tuples and
+  unions of them stay.
+- **Two constants that need each other end the program with their names**
+  (self-hosted compiler): ``the first value of `FIRST` needs `SECOND`, and the
+  first value of `SECOND` needs `FIRST` ``. The program died of signal 11, or
+  went on with a 0. A class variable that reads itself panics too, under both
+  compilers, instead of overflowing the stack.
+- **A constant whose first value starts tasks that read another constant not
+  made yet no longer hangs.**
+- **What a trusted type guards is its own module's to touch** (self-hosted
+  compiler): `mutex.@value`, `@items` in an `impl` for `List`, and a private
+  method such as `List(T).owning` need `@[Unsafe("why")]` anywhere else. So
+  does assigning a field of a class that keeps raw memory: a subclass of
+  `Array` that set `@size` read past its elements and died of signal 11.
+- **The self-hosted compiler gives a variable a closure reads every type it
+  is assigned after the closure is made.** `p = -> { x }; list.each { x =
+  "s" }; p.call` read the string as the number `x` was. A program whose
+  closure may meet a nil this way, `while line = gets; g.spawn {
+  line.size } end`, is now refused; copy the variable first. The hosted
+  compiler builds both, and the second can crash.
+- **The self-hosted compiler reads a variable a condition assigned as what
+  was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
+  `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler
+  still does.
+- **The self-hosted compiler keeps a kept block's parameters apart from the
+  variables around it.** `b = "outer"; on { |(a, b)| ... }` left the
+  block's `b` in the outer one; the hosted compiler still does. A kept
+  block may have a splat parameter, `{ |first, *rest| ... }`, and a proc
+  or a `defer` may read a class variable in a method that subclasses share.
+- **A def written again replaces the first in the self-hosted compiler,
+  whatever its parameters say.** With `x : Int32 | Array(Int32)`, `T | Nil`
+  or `*x : Int32, k : Int32` the hosted compiler keeps running the first.
+- **The self-hosted compiler starts a `@[ThreadLocal]` class variable on
+  every thread.** `@@limit : Int32 = "12345".size` was worked out on the first
+  thread alone, and any other thread read 0. The hosted compiler still does so.
 - **`getter if : Int32` compiles with the self-hosted compiler.** A declared
   name could not be `if`, `unless`, `while`, `until` or `case`, in `getter`,
   `property`, `record` or a macro's arguments: "unexpected token ':'".
@@ -34229,7 +34312,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,015-line library and nothing else. Every other
+  written against iyi's own 38,114-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

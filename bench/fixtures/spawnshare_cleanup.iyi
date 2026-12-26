@@ -257,8 +257,8 @@ end
 puts hashed
 puts Tally.spawn_reading(2)
 
-# The keyword `self` written in a block is no capture hosted lists: only an instance variable, or a receiverless call of
-# a method that takes self, reaches it.
+# The keyword `self` written in a block captures it, as an instance variable and a receiverless call of a method that takes
+# self do. Hosted lists only those two.
 class SelfHolder
   @items = [] of Int32
 
@@ -268,14 +268,14 @@ class SelfHolder
 
   def keyword : Int32
     group do |g|
-      t = g.spawn { self.helper } # hosted: parallel; site: self_keyword
+      t = g.spawn { self.helper } # hosted: parallel; port: stays; site: self_keyword
       t.value.or(0)
     end
   end
 
   def keyword_nested : Int32
     group do |g|
-      t = g.spawn { [1].map { |i| self.helper + i }.size } # hosted: parallel; site: self_keyword_nested
+      t = g.spawn { [1].map { |i| self.helper + i }.size } # hosted: parallel; port: stays; site: self_keyword_nested
       t.value.or(0)
     end
   end

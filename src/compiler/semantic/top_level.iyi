@@ -1007,16 +1007,20 @@ pub abstract class ModuleType < NamedType
       replaced = false
       i = 0
       while i < l.size
-        # Written alike is not enough where hosted finds the def no stricter than itself: both stay, the first one first.
-        if same_def_signature?(l[i], a_def) && DeclarationOrder.replaces_itself?(a_def)
-          # In front of the one written alike may stand one the new def is stricter than: it goes there, and both stay.
-          break if less_strict_before?(l, i, a_def)
+        # Hosted keeps both, and runs the first, where a parameter is a union with a generic, a proc, a metaclass or a free
+        # variable, or a typed splat stands before a named argument (Union#restriction_of? is none of itself there).
+        if same_def_signature?(l[i], a_def)
           old = l[i]
           a_def.previous = old
           a_def.doc = old.doc if a_def.doc.nil?
           old.next = a_def
-          l[i] = a_def
-          replaced = true
+          # In front of the one written alike may stand one the new def is stricter than, which would take its calls.
+          if less_strict_before?(l, i, a_def)
+            l.delete_at(i)
+          else
+            l[i] = a_def
+            replaced = true
+          end
           break
         end
         i = i + 1
@@ -1699,37 +1703,6 @@ pub class DeclarationOrder
       i += 1
     end
     names.sorted_by(&.external_name)
-  end
-
-  # Whether a def written as *definition* takes its place: hosted Def#old_restriction_of? of the def and itself. It is false for
-  # a parameter restricted by a union with a member that is no plain type (restricts_itself?) and for a typed splat before a
-  # named argument the call must write, which the walk of the positional parameters reaches.
-  def self.replaces_itself?(definition : Def) : Bool
-    vars = definition.free_vars
-    splat = definition.splat_index
-    limit = splat ? min_size(definition) : definition.args.size
-    definition.args.each_with_index do |arg, i|
-      written = arg.restriction
-      next if written.nil?
-      return false if i == splat && i < limit
-      # A named argument with a default is not compared.
-      next if splat && i > splat && arg.default_value
-      return false unless restricts_itself?(written, vars)
-    end
-    if (double = definition.double_splat) && (written = double.restriction) && named_args(definition).nil?
-      return restricts_itself?(written, vars)
-    end
-    true
-  end
-
-  # Hosted Union#restriction_of? asks every member, and only a path that names a type is a restriction of a union it is in: a
-  # generic, a proc, a metaclass, `self` or a free variable is none (restrictions.cr:34, 580, 676).
-  def self.restricts_itself?(written : ASTNode, vars : Array(String)?) : Bool
-    return restricts_itself?(written.as(Metaclass).name, vars) if written.is_a?(Metaclass)
-    return true unless written.is_a?(Union)
-    written.as(Union).types.all? do |member|
-      member.is_a?(Union) ? restricts_itself?(member, vars) : member.is_a?(Path) && free_flag(member.as(Path), vars) != true
-    end
   end
 
   def self.stricter?(first : Def, second : Def, owner : ModuleType) : Bool
@@ -3762,6 +3735,9 @@ pub class Const < NamedType
   # MainVisitor#mark_reached_constants). A used constant nothing reached reads is initialised at its first read, not
   # at its declaration.
   property reached : Bool = false
+  # iyi: whether its first value may need the constant itself (constant_cycles.iyi). Every read of it then asks whether the
+  # value is made.
+  property needs_itself : Bool = false
 
   def used? : Bool
     @used
@@ -5357,6 +5333,8 @@ pub class SemanticProgram < NonGenericModuleType
   # whose body declares it (hosted MetaTypeVar#iyi_safe_reach, set by iyi_mark_class_var_reach).
   getter class_var_claims : Hash(String, Array(ClassVarClaim)) = Hash(String, Array(ClassVarClaim)).new
 
+  # The types whose `initialize` a def runs on an object already made, `o.initialize(1)`, by the def that does.
+  getter initialized_again : Hash(UInt64, String) = Hash(UInt64, String).new
   # The state whose claim holds in every program that imports its module, by identity (hosted Program#iyi_reach_robust).
   getter reach_robust : Set(UInt64) = Set(UInt64).new
   # Every reach claim written, in the order the declarations were met (hosted Program#iyi_reach_claims).
@@ -5477,6 +5455,9 @@ pub class SemanticProgram < NonGenericModuleType
   # assigned without a declared type: the class variable the guess makes of them is thread-local (hosted
   # type_assign(ClassVar), main_visitor.cr 1125-1142).
   getter thread_local_class_vars : Set(String) = Set(String).new
+
+  # Every `@[ThreadLocal]` class variable where it is written: its owner, its name and its place.
+  getter thread_locals : Array(Tuple(ModuleType, String, Location?)) = [] of Tuple(ModuleType, String, Location?)
 
   def thread_local_class_var?(owner : ModuleType, name : String) : Bool
     @thread_local_class_vars.includes?("#{owner.full_name} #{name}")
@@ -12981,6 +12962,7 @@ pub class TopLevelVisitor < Visitor
       @program.note_class_var_claim(@current_type, node.target.as(ClassVar).name, reach_claim(@pending_annotations, "this class variable"))
       if @pending_annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
         @program.thread_local_class_vars.add("#{@current_type.full_name} #{node.target.as(ClassVar).name}")
+        @program.thread_locals << {@current_type, node.target.as(ClassVar).name, node.location}
       end
     end
     # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
@@ -13063,8 +13045,9 @@ pub class TopLevelVisitor < Visitor
       unsafe_reach_site(annotations, node.var.as(ClassVar).name)
       @program.note_class_var_claim(@current_type, node.var.as(ClassVar).name, reach_claim(annotations, "this class variable"))
       @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
+      thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
+      @program.thread_locals << {@current_type, node.var.as(ClassVar).name, node.location} if thread_local
       if @imported_unit || @defer_class_vars
-        thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
         @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local, node.location)
         return false
       end
@@ -13073,9 +13056,7 @@ pub class TopLevelVisitor < Visitor
       cvar_name = node.var.as(ClassVar).name
       mv = MetaTypeVar.new(cvar_name, decl_type, node.value, node.location)
       mv.owner = @current_type
-      annotations.each do |ann|
-        mv.thread_local = true if ann.path.names.last == "ThreadLocal"
-      end
+      mv.thread_local = thread_local
       @current_type.class_vars[cvar_name] = mv
       @program.declared_cvars << DeclaredIvar.new(@current_type, cvar_name, node.declared_type, node.value, true, @program.current_imports)
     end

@@ -1,0 +1,13 @@
+Showing last frame. Use --error-trace for full trace.
+
+In typed_splat_named.iyi:6:6
+
+ 6 | puts f(last: 1)
+          ^
+Error: missing argument: rest
+
+`*rest : Int32` takes at least one value; written `*rest`, without a type, it takes none too
+
+Overloads are:
+ - f(*rest : Int32, last : Int32)
+status 1

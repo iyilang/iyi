@@ -1,0 +1,13 @@
+class Ring
+  @@one : Int32 = Ring.two
+
+  def self.two : Int32
+    @@one + 1
+  end
+
+  def self.one : Int32
+    @@one
+  end
+end
+
+puts Ring.one

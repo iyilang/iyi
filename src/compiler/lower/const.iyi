@@ -472,21 +472,31 @@ end
 # and the initialiser are passed, and the entry calls the initialiser once. The three-parameter legacy form is refused
 # by name. The function is in the module when the program's own visit declared it (lower.iyi emit_fun_def); a missing
 # one is refused by name.
-pub def run_once(low : Lowerer, flag : Global, fn : Function) : Nil
+#
+# A constant whose first value may need itself (Const#needs_itself) goes through `__iyi_once_named`, which takes its *name*
+# too, so that the panic says which one it is; hosted has no such entry and reads a value that is not made.
+pub def run_once(low : Lowerer, flag : Global, fn : Function, name : String? = nil) : Nil
   once_name = low.analysed.program.lookup_type("IyiRuntimeLock").nil? ? "__crystal_once" : "__iyi_once"
+  once_name = "__iyi_once_named" if name
   once = low.module.get_function?(once_name)
   if once.nil?
     refuse_port("lower: #{once_name} is not declared in the module: the program's once entry (hosted run_once, once.cr:22) was not visited")
   end
   once_fn = once.as(Function)
-  if once_fn.fn_type.param_types.size != 2
+  if once_fn.fn_type.param_types.size != (name ? 3 : 2)
     refuse_port("lower: #{once_name} does not take the flag and the initialiser: the legacy three-parameter form is refused (hosted once.cr:29-44)")
   end
   ptr = low.module.types.ptr(0)
-  ft = low.module.types.func([ptr, ptr] of IrType, low.module.types.void)
+  params = [ptr, ptr] of IrType
+  given = [flag.as(Value), fn.as(Value)] of Value
+  if name
+    params << ptr
+    given << build_string_constant(low, name).as(Value)
+  end
+  ft = low.module.types.func(params, low.module.types.void)
   # The declaration may still carry the default convention when this call is emitted (an unused fun's body waits
   # until the end). The hosted call is the C convention, which is what a `fun` is, so the call says so itself.
-  low.builder.call_aux(CallAux.new(ft, CallConv::C), once_fn, [flag.as(Value), fn.as(Value)] of Value, "")
+  low.builder.call_aux(CallAux.new(ft, CallConv::C), once_fn, given, "")
 end
 
 # The hosted `initialize_const` (const.cr:158-179). A constant nothing read before its assignment is initialised
@@ -495,7 +505,7 @@ end
 pub def initialize_const(low : Lowerer, const : Compiler::Semantic::TopLevel::Const) : Nil
   name = program_const_name(const)
   st = low.globals.const_state(name)
-  st.no_init_flag = !st.read
+  st.no_init_flag = !st.read && !const.needs_itself
   ir = const_ir_type(low, const)
   check_const_type(low, const, ir)
   global = declare_const_global(low, name, ir, st)
@@ -514,7 +524,7 @@ pub def initialize_const(low : Lowerer, const : Compiler::Semantic::TopLevel::Co
     ft = low.module.types.func([] of IrType, low.module.types.void)
     low.builder.call(ft, fn.as(Function), [] of Value, "")
   else
-    run_once(low, flag, fn.as(Function))
+    run_once(low, flag, fn.as(Function), const.needs_itself ? const.full_name : nil)
   end
 end
 

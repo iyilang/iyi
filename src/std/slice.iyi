@@ -739,23 +739,17 @@ pub struct Slice(T)
     @pointer.address == other.to_unsafe.address && @size == other.size
   end
 
-  # A slice of its own element type, as `Array#==` takes an `Array(T)`. It
-  # took any `Slice(U)`, and numbers that compare equal across types hash
-  # apart: `Slice[-1, -2]` of `Int32` was `==` to the same of `Int64` with
-  # hashes 204952928 and -1576659145, so a table missed one by the other.
-
-  # Whether *other* has the same size and equal elements; a slice of
-  # another element type is never equal, even with equal numbers.
+  # Whether *other* has the same size and equal elements.
   #
   # ```iyi
   # import std/slice::{Slice}
   #
   # Slice.new(2, 1) == Slice.new(2, 1)     # => true
-  # Slice.new(2, 1) == Slice.new(2, 1_i64) # => false
+  # Slice.new(2, 1) == Slice.new(2, 1_i64) # => true
   # ```
-  def ==(other : Slice(T)) : Bool
+  def ==(other : Slice(U)) : Bool forall U
     return false if @size != other.size
-    return true if @pointer.address == other.to_unsafe.address
+    return true if {{ T == U }} && @pointer.address == other.to_unsafe.address
     i = 0
     while i < @size
       return false unless @pointer[i] == other.to_unsafe[i]
@@ -764,7 +758,7 @@ pub struct Slice(T)
     true
   end
 
-  # Always false: a slice equals only another slice of its element type.
+  # Always false: a slice equals only another slice.
   def ==(other : Object) : Bool
     false
   end

@@ -72,6 +72,8 @@
   # keeps every byte in memory across the calls rather than answering
   # the comparisons from what it stored.
   class StackSink
+    # The checks run on parallel tasks, which a plain cell would keep in their spawner's unit.
+    @[UnsafeReach("a sink nothing reads: a write lost to another thread loses nothing")]
     @@kept = 0_u64
 
     @[NoInline]

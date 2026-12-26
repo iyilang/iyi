@@ -11,6 +11,7 @@ import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/macros/strings::{MacroStrings}
 import compiler/semantic/arrival_hints::{ArrivalHints}
+import compiler/semantic/closured_hints::{ClosuredHints}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, VariableTypeHint}
 import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites, MacroTextHint}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal}
@@ -857,6 +858,9 @@ pub class ErrorReport
     lead = "There is no `not_nil!`: `!` propagates an error here (SPEC.md III.1.7a). " if name == "not_nil"
     code = receiver_code(node)
     if node.is_a?(Var)
+      if ClosuredHints.late_read?(node)
+        return "#{lead}#{code} can be nil here: the closure reads it when it runs, and it is assigned again after the closure is made. Copy it first (`value = #{code}`) and read `value` in the closure"
+      end
       return "#{lead}#{code} can be nil here: narrow it first (`if #{code}`) or give the nil an answer (`#{code} || default`)"
     elsif node.is_a?(InstanceVar)
       return "#{lead}#{code} can be nil here: narrow it first (`if value = #{code}`) or give the nil an answer (`#{code} || default`)"

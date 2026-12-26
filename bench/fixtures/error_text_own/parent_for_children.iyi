@@ -1,0 +1,17 @@
+# Two overload classes under one parent are shown as the parent, so the error read "to be A, not A".
+class A
+end
+
+class B < A
+end
+
+class C < A
+end
+
+def t(x : Int32 | Nil | B | C) : Int32
+  1
+end
+
+a : A | Int32 | Nil = 1
+a = A.new if ARGV.size > 5
+puts t(a)

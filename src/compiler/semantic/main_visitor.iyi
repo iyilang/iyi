@@ -1155,7 +1155,11 @@ pub class RebindFrame
   end
 
   def rebound?(name : String) : Bool
-    return true if @all
+    @all || assigned?(name)
+  end
+
+  # Whether *name* itself was bound anew, not every variable by a loop or a call with a block.
+  def assigned?(name : String) : Bool
     return false if (@names_bits & LocalTable.name_bit(name)) == 0_u64
     (names = @names) ? names.includes?(name) : false
   end
@@ -1258,12 +1262,9 @@ pub class TypeFilters
     return truthy(name) if filters.nil?
     spec = TypeFilterSpec.new("truthy")
     nf = filters.as(TypeFilters).dup
-    if pf = and_spec(nf.pos[name]?, spec)
-      nf.pos[name] = pf
-    end
-    if negf = and_spec(nf.neg[name]?, TypeFilter.negate(spec))
-      nf.neg[name] = negf
-    end
+    # What the value says of *name* it says of what the variable held before (`x = x.is_a?(A)`).
+    nf.pos[name] = spec
+    nf.neg[name] = TypeFilter.negate(spec)
     nf
   end
 
@@ -1886,6 +1887,26 @@ pub class MainVisitor < TypeNodeHost
     end
     @rebind_frames << frame
     frame
+  end
+
+  # What the left side of a `&&` (of a `||`: *negative*) says of its variables where the right side ran too, without those
+  # the right side assigned: it tested the value they held before (`x.nil? && (x = compute)`). Hosted keeps it, and the
+  # branch reads the new value as the old one's type, or as none.
+  def unassigned_filters(filters : TypeFilters?, right : ASTNode, frame : RebindFrame, negative : Bool) : TypeFilters?
+    return filters if filters.nil?
+    sides = filters.as(TypeFilters)
+    tested = negative ? sides.neg : sides.pos
+    gone = [] of String
+    tested.each_key { |name| gone << name if frame.assigned?(name) || (frame.all && assigns_local?(right, name)) }
+    return filters if gone.empty?
+    kept = tested.reject { |name, _| gone.includes?(name) }
+    negative ? TypeFilters.new(sides.pos, kept) : TypeFilters.new(kept, sides.neg)
+  end
+
+  def assigns_local?(node : ASTNode, name : String) : Bool
+    scan = AssignedLocalScan.new(name)
+    node.accept(scan)
+    scan.found
   end
 
   def needs_type_filters? : Bool
@@ -3439,17 +3460,23 @@ pub class MainVisitor < TypeNodeHost
     if node.values.size == 1 && (node.targets.any? { |target| target.is_a?(Splat) } || @program.normalizer.has_flag?("strict_multi_assign"))
       value = node.values[0]
       value.accept(self)
-      # A splat between two targets checks the size first and raises an IndexError, which this prelude has not.
+      # Hosted's sentences here, "undefined constant ::IndexError" and "must be an Indexable, not Array(Int32)", name what
+      # iyi has not; the port says the rule instead (SPEC.md II.1a, "What a parameter does not take").
       splat_at = node.targets.index { |target| target.is_a?(Splat) }
       if splat_at && splat_at > 0 && splat_at < node.targets.size - 1 && !@program.types.has_key?("IndexError")
-        return refuse(node, ErrorSites.at_place(nil, "undefined constant ::IndexError"))
+        return refuse(value, splat_target_rule(node.targets[splat_at], value))
       end
       # Hosted cleanup_transformer.cr transform(MultiAssign): a value whose elements are named from its end is Indexable.
       if (given = child_type(value)) && !given.is_a?(NoReturnType) && !TypeRestrictions.parent_instantiates?(given, @program.types["Indexable"], 0)
-        cleanup_refuse(value, "right-hand side of one-to-many assignment must be an Indexable, not #{shown_name(given)}")
+        cleanup_refuse(value, splat_target_rule(node.targets[splat_at || 0], value))
       end
     end
     expand_literal(node)
+  end
+
+  private def splat_target_rule(target : ASTNode, value : ASTNode) : String
+    given = child_type(value)
+    "`#{target}` takes what is left of several values, as in `x, *y = 1, 2, 3`: one value#{given ? " (#{shown_name(given)})" : ""} is not taken apart, so read its parts by index"
   end
 
   # iyi: an annotation is a sibling of the def it annotates, not an expression.
@@ -7597,7 +7624,7 @@ pub class MainVisitor < TypeNodeHost
     @type_filters = nil
     if needs_type_filters?
       if node.from_and
-        and_filters = TypeFilters.and_filters(cond_type_filters, then_type_filters)
+        and_filters = TypeFilters.and_filters(unassigned_filters(cond_type_filters, node.then, then_frame, false), then_type_filters)
         then_names.each do |name|
           next if cond_vars.has_key?(name)
           and_filters = TypeFilters.and_filters(and_filters, TypeFilters.truthy(name))
@@ -7609,7 +7636,7 @@ pub class MainVisitor < TypeNodeHost
         end
         @type_filters = and_filters
       elsif node.from_or
-        @type_filters = TypeFilters.or_filters(cond_type_filters, else_type_filters)
+        @type_filters = TypeFilters.or_filters(unassigned_filters(cond_type_filters, node.else, else_frame, true), else_type_filters)
       end
     end
 
@@ -10227,7 +10254,7 @@ pub class MainVisitor < TypeNodeHost
     # Hosted checks the names a call misses, adds or repeats before the number of arguments (call_error.cr:443-445).
     if named.nil? || named.empty? || call_named_types(call_node)
       if reason = CallError.named_arguments_message(compatible, args.size, call_named_types(call_node), written_named_types(call_node), written_count(call_node, args))
-        told_overloads(call_node, reason, OverloadsHint.new(call_node, name, diagnostic_type, candidates, args))
+        told_overloads(call_node, reason + CallError.empty_splat_rule(compatible, args.size), OverloadsHint.new(call_node, name, diagnostic_type, candidates, args))
         return nil
       end
     end
@@ -10236,7 +10263,7 @@ pub class MainVisitor < TypeNodeHost
       if wrong = CallError.wrong_number_for(method_name, args.size, compatible, candidates.size)
         hint = OverloadsHint.new(call_node, name, diagnostic_type, candidates, args)
         hint.count = true
-        told_overloads(call_node, wrong, hint)
+        told_overloads(call_node, wrong + CallError.empty_splat_rule(compatible, args.size), hint)
         return nil
       end
     end
@@ -10534,6 +10561,8 @@ pub class MainVisitor < TypeNodeHost
         reason = "to match a member of enum #{enums[0].to_s}.\n\n#{enum_member_hint(argument.as(SymbolLiteral).value, enums[0].as(EnumType))}"
       else
         reason = "to be #{expected_types_str}, not #{actual_type_str}"
+        # Two classes under one parent are shown as the parent: `B | C` for an `A` reads "to be A, not A".
+        reason += "\n\nThe parameter takes only the classes its overload names, and a value typed as their parent may be of another" if expected_types_str == actual_type_str
       end
       told_overloads(call_node, "expected argument #{found_key} to '#{method_disp}' #{reason}\n\n#{overloads_str}", hint)
     else
@@ -12096,17 +12125,21 @@ pub class MainVisitor < TypeNodeHost
                   end
                 end
               else
-                # Hosted call.cr 1724-1731: a splat parameter takes the inputs the others leave as one tuple.
-                if blk.splat_index
+                block_body = blk.body
+                # Hosted call.cr 1724-1731: a splat parameter takes the inputs the others leave as one tuple. The proc still takes
+                # the inputs one by one, as its caller hands them over, and its body starts with the tuple (hosted makes the proc
+                # take the tuple, and the call of it is refused).
+                splat_names : Array(String)? = nil
+                if splat_index = blk.splat_index
                   if input_types.size < blk.args.size - 1
                     refuse(blk, "too many block parameters (given #{blk.args.size - 1}+, expected maximum #{input_types.size})")
                     return nil
                   end
-                  input_types = block_parameter_types(blk, input_types)
+                  splat_names = splat_input_names(blk, splat_index, input_types.size)
+                  block_body = splat_block_body(blk, splat_index, splat_names)
                 end
                 # Hosted call.cr 1758-1768, 1813-1860: a lone tuple input goes to several parameters. The proc takes the
                 # tuple, and its body starts with an assignment of each member to the parameter's name.
-                block_body = blk.body
                 tuple_name : String? = nil
                 if input_types.size == 1 && blk.args.size > 1 && blk.splat_index.nil? && (lone = input_types[0]).is_a?(TupleInstanceType)
                   members = lone.as(TupleInstanceType).tuple_types
@@ -12116,7 +12149,7 @@ pub class MainVisitor < TypeNodeHost
                   end
                   tuple_name = @program.normalizer.new_temp_var_name
                   block_body = unpacked_block_body(blk, tuple_name)
-                elsif blk.args.size > input_types.size
+                elsif splat_names.nil? && blk.args.size > input_types.size
                   refuse(call_node || blk, "wrong number of block parameters (given #{blk.args.size}, expected #{input_types.size})")
                   return nil
                 end
@@ -12127,11 +12160,22 @@ pub class MainVisitor < TypeNodeHost
                 saved_untyped = @untyped_locals
                 @vars = @vars.dup
                 @untyped_locals = saved_untyped.dup
+                # The parameters a tuple is taken apart into are the block's own, as the others are and as a yielded block's:
+                # hosted assigns them in the body, and the write went to the writer's variable of the name.
+                own_names = tuple_name || splat_names ? blk.args.map { |arg| arg.name } : [] of String
+                own_names += blk.unpacked_names
+                own_names.each do |name|
+                  @vars.delete(name)
+                  @untyped_locals.delete(name)
+                end
                 if tuple_name
                   @vars[tuple_name] = input_types[0]
                   input_types[0].as(TupleInstanceType).tuple_types.each_with_index do |member, index|
                     set_type(blk.args[index], member) if index < blk.args.size
                   end
+                elsif names = splat_names
+                  names.each_with_index { |name, index| @vars[name] = input_types[index] }
+                  block_parameter_types(blk, input_types).each_with_index { |type, index| set_type(blk.args[index], type) }
                 else
                   blk.args.each_with_index do |arg, index|
                     if index < input_types.size
@@ -12149,13 +12193,14 @@ pub class MainVisitor < TypeNodeHost
                 literal_args = [] of Arg
                 input_types.each_with_index do |input_type, index|
                   # A name of its own: `&.abs` calls its parameter `__arg0`, `__arg1` and so on through the file.
-                  name = tuple_name || (index < blk.args.size ? blk.args[index].name : @program.normalizer.new_temp_var_name)
+                  name = tuple_name || (splat_names ? splat_names[index] : index < blk.args.size ? blk.args[index].name : @program.normalizer.new_temp_var_name)
                   literal_arg = Arg.new(name)
                   set_type(literal_arg, input_type)
                   literal_args << literal_arg
                 end
                 literal_def = Def.new("->", literal_args, block_body).at(blk)
                 literal_def.captured_block = true
+                literal_def.unpacked = own_names unless own_names.empty?
                 # Hosted types a captured block as a proc literal (main_visitor.cr:1451-1457).
                 @literal_enclosing = @literal_enclosing || @current_def
                 @literal_def = literal_def
@@ -12183,15 +12228,17 @@ pub class MainVisitor < TypeNodeHost
                 @jump_block = nil
                 # The parameters are this proc's own, whatever variables of their names a block around it routes to its writer.
                 saved_proc_var_owners = @var_owners
-                if literal_args.any? { |arg| saved_proc_var_owners.has_key?(arg.name) }
+                if literal_args.any? { |arg| saved_proc_var_owners.has_key?(arg.name) } || own_names.any? { |name| saved_proc_var_owners.has_key?(name) }
                   @var_owners = saved_proc_var_owners.dup
                   literal_args.each { |arg| @var_owners.delete(arg.name) }
+                  own_names.each { |name| @var_owners.delete(name) }
                 end
                 @var_unions = LocalTable.new
                 @nil_candidates = Set(String).new
                 @nil_resets = Set(String).new
                 # Hosted visit(ProcLiteral) types the body with `@meta_vars.dup`.
                 @var_declared = @var_declared.dup
+                own_names.each { |name| @var_declared.delete(name) }
                 @jump_whiles = [] of While
                 @next_types = proc_nexts
                 @break_types = nil
@@ -13482,6 +13529,25 @@ pub class MainVisitor < TypeNodeHost
       return lone.as(TupleInstanceType).tuple_types
     end
     inputs
+  end
+
+  # The names a kept block with a splat parameter gives its proc's inputs: the parameters' own, and one of its own for each
+  # input the splat takes.
+  def splat_input_names(blk : Block, splat_index : Int32, inputs : Int32) : Array(String)
+    packed = inputs - (blk.args.size - 1)
+    names = blk.args[0, splat_index].map { |arg| arg.name }
+    packed.times { |_| names << @program.normalizer.new_temp_var_name }
+    blk.args[splat_index + 1, blk.args.size - splat_index - 1].each { |arg| names << arg.name }
+    names
+  end
+
+  # The body of a kept block whose splat parameter takes the inputs in the variables *names* of its place as one tuple.
+  def splat_block_body(blk : Block, splat_index : Int32, names : Array(String)) : ASTNode
+    splat = blk.args[splat_index]
+    members = [] of ASTNode
+    names[splat_index, names.size - (blk.args.size - 1)].each { |name| members << Var.new(name).at(splat) }
+    whole = Assign.new(Var.new(splat.name).at(splat), TupleLiteral.new(members).at(splat)).at(splat)
+    Expressions.new([whole, blk.body] of ASTNode).at(blk.body)
   end
 
   # The body of a captured block whose parameters take the tuple in the variable *tuple_name* apart: an assignment of each
@@ -16902,6 +16968,9 @@ pub class MainVisitor < TypeNodeHost
     end
     unless protected_access?(caller.scope, visibility_instance_type(owner))
       return refuse(node, "protected method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}")
+    end
+    if node.name == "initialize" && !caller.in_new && node.obj && (by = @current_def)
+      @program.initialized_again[owner.object_id] = by.name.split(':').first
     end
     true
   end

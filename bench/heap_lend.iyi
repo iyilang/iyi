@@ -547,6 +547,9 @@
   # The order the list's cleanups ran in, one decimal digit each: a
   # scalar, which names nothing.
   class DeferRan
+    # Unproven, and said so: the cleanups run one after another in one
+    # unit, which its spawner waits for before it reads the order.
+    @[UnsafeReach("one unit's cleanups write it in turn, and the reader waits for the unit")]
     @@order = 0_u64
 
     def self.reset : Nil

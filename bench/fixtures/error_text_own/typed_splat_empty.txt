@@ -1,0 +1,13 @@
+Showing last frame. Use --error-trace for full trace.
+
+In typed_splat_empty.iyi:6:6
+
+ 6 | puts f(1)
+          ^
+Error: wrong number of arguments for 'f' (given 1, expected 2+)
+
+`*rest : Int32` takes at least one value; written `*rest`, without a type, it takes none too
+
+Overloads are:
+ - f(a : Int32, *rest : Int32)
+status 1

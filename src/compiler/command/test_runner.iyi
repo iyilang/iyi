@@ -4,6 +4,7 @@ import compiler/command/driver::{CommandDriver}
 import compiler/command/endings::{Endings}
 import compiler/command/imports::{SourceImports}
 import compiler/command/receipts::{TestReceipts, TestRecord}
+import compiler/foundation/output_files::{OutputFiles}
 import compiler/macros/runner::{macro_cache_root}
 import compiler/mod/installer::{Installer}
 import compiler/mod/sum::{Sum}
@@ -228,7 +229,7 @@ pub class TestRunner
       return verdict
     end
     kept = File.tempfile("iyi-test-record", ".txt")
-    defer File.delete(kept)
+    defer OutputFiles.remove(kept)
     verdict = run_one(executable, file, kept)
     return verdict if verdict.is_a?(ProcessError)
     if verdict.status == "does not build"
@@ -338,13 +339,13 @@ pub class TestRunner
   # The files a test leaves beside its program, removed once it has run: the program, its report, and the debug
   # information the link wrote beside it.
   def self.cleanup(binary : String, report : String) : Nil
-    File.delete(binary) if File.exists?(binary)
-    File.delete(report) if File.exists?(report)
+    OutputFiles.remove(binary)
+    OutputFiles.remove(report)
     dwarf = "#{binary}.dwarf"
-    File.delete(dwarf) if File.exists?(dwarf)
+    OutputFiles.remove(dwarf)
     {% if flag?(:win32) %}
       pdb = binary[0, binary.bytesize - 4] + ".pdb"
-      File.delete(pdb) if File.exists?(pdb)
+      OutputFiles.remove(pdb)
     {% end %}
   end
 
@@ -383,7 +384,7 @@ pub class TestRunner
       seed = @options.chaos_seed &+ index.to_u64
       index += 1
       environment["IYI_CHAOS"] = seed.to_s
-      File.delete(report) if File.exists?(report)
+      OutputFiles.remove(report)
       verdict = run_built(binary, file, report, environment, build.output)
       return verdict if verdict.is_a?(ProcessError)
       if verdict.status != "pass"

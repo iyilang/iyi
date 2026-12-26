@@ -27,6 +27,7 @@ import compiler/artifact/write::{ArtifactWriter}
 import compiler/compiler::{Compiler}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/error_text::{ErrorText}
+import compiler/foundation/output_files::{OutputFiles}
 import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{IyiPath}
 import compiler/lower/run_effects::{RunEffects}
@@ -347,12 +348,12 @@ pub class CommandExecutor
 
   # A run's temporary program, and the debug information the link wrote beside it.
   def self.remove_temporary(path : String) : Nil
-    File.delete(path) if File.exists?(path)
+    OutputFiles.remove(path)
     dwarf = "#{path}.dwarf"
-    File.delete(dwarf) if File.exists?(dwarf)
+    OutputFiles.remove(dwarf)
     {% if flag?(:win32) %}
       pdb = path[0, path.bytesize - 4] + ".pdb"
-      File.delete(pdb) if File.exists?(pdb)
+      OutputFiles.remove(pdb)
     {% end %}
   end
 
@@ -380,6 +381,9 @@ pub class CommandExecutor
     {% end %}
     # In the cache, as hosted: a temporary directory may be missing, or be one no program may be started from.
     temp = File.join(macro_cache_root || Dir.tempdir, "iyi-run-#{name}-#{Process.pid}#{suffix}")
+    # A run that was killed leaves its program, and another process gets its number.
+    OutputFiles.sweep(File.dirname(temp), "iyi-run-")
+    OutputFiles.remove(temp)
     if File.exists?(temp) || File.symlink?(temp)
       return fail("temporary output already exists: #{temp}")
     end

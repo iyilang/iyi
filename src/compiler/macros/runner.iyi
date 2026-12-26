@@ -1,10 +1,10 @@
 module compiler/macros/runner
 
 import compiler/command/build_inputs::{BuildInputs}
+import compiler/foundation/output_files::{OutputFiles}
 import std/process::{Process, ProcessResult, ProcessError}
 import std/file::{File}
 import std/dir::{Dir}
-import std/time::{Time}
 import std/text
 
 # `run("./program", args...)` in a macro: the named program is built, started with the arguments, and what it prints is
@@ -668,14 +668,16 @@ module MacroRunCache
     if dir = directory
       final = exe.as(String)
       MacroRunCache.install(staging, final, requires, record.as(String), basis)
-      MacroRunCache.sweep(dir, "macro_run-port-")
+      # What compilers that no longer match built.
+      OutputFiles.sweep(dir, "macro_run-port-")
       return File.file?(final) ? final : staging
     end
     staging
   end
 
+  # One that runs in another compile on Windows stays.
   def self.remove(path : String) : Nil
-    File.delete(path) if File.exists?(path)
+    File.delete?(path)
     nil
   end
 
@@ -724,21 +726,6 @@ module MacroRunCache
     moved = File.rename_new?(staging, final)
     return nil unless moved.nil?
     File.write(record, basis + "--\n" + text.as(String))
-    nil
-  end
-
-  # The files built before this one by compilers that no longer match, an hour after they were last written.
-  def self.sweep(dir : String, prefix : String) : Nil
-    cutoff = Time.utc.to_unix - 3600_i64
-    Dir.each_child(dir) do |name|
-      if name.starts_with?(prefix)
-        path = "#{dir}/#{name}"
-        info = File.info?(path)
-        if info && info.modification_time < cutoff
-          MacroRunCache.remove(path)
-        end
-      end
-    end
     nil
   end
 

@@ -234,10 +234,10 @@ def rest(session):
         before = server.ask("textDocument/hover", place).get("result")
         held = server.memory()
         for _ in range(200):
-            if server.memory() < held * 0.7:
+            if server.memory() < held * 0.6:
                 break
             threading.Event().wait(0.05)
-        expect(f"memory given back of {held} MB, {server.memory()} left", server.memory() < held * 0.7, True)
+        expect(f"memory given back of {held} MB, {server.memory()} left", server.memory() < held * 0.6, True)
         expect("a hover after it", server.ask("textDocument/hover", place).get("result"), before)
     finally:
         session.close(server)

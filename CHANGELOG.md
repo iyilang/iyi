@@ -60,6 +60,10 @@
   behind: one a macro or the library writes, or one that may reach a def of
   another type. `initialize`, `finalize`, `method_missing` and `to_unsafe`
   are refused too, since the language calls them by these names.
+- **A `to_s` that calls itself through a wider type builds where a subclass
+  adds nothing.** `def to_s` with `@next.to_s` in it and no result type,
+  in a class with an empty subclass, was refused by the self-hosted
+  compiler.
 - **A large `StaticArray` that a program ends with, or that is nil in one
   branch, builds in the self-hosted compiler.** One of a megabyte took over
   3 GB to build and could give a program that crashed.
@@ -160,6 +164,9 @@
   setter's over its `=`. Hover, completion after a dot, signature help and
   rename find names beyond ASCII. What has no name of its own to change, an
   operator or the `red?` of an enum's member, is refused.
+- **A macro of the self-hosted compiler resolves an alias of a generic type.**
+  `alias Rows = Array(Int32)` was an undefined constant to `resolve`, and an
+  alias of a proc was `Proc(*T, R)`.
 - **A range in a macro of the self-hosted compiler is the code written.** Its
   ends are evaluated where something walks it or cuts by it, as the hosted
   compiler does: `{{(first..last).stringify}}` printed the numbers, and `0..n`
@@ -198,6 +205,52 @@
   generic class that includes the module got another instance.** A method that
   takes the generic class, called before and after, ran the first call's code
   for both: with `Cell(Int32)` made first, a `Cell(Char)`'s `'c'` read 99.
+- **`self` in what a def with a default argument takes is the class that
+  wrote the def in the self-hosted compiler.** Of `m(x : self, y = 1)` and
+  `m(x : Base, y = 1)`, a subclass's call or a `super` that leaves `y` out
+  ran the second one, or was refused where there is no second one.
+- **A class answers an abstract def that takes `self` with one that takes
+  `self` in the self-hosted compiler.** `abstract def same?(other : self)` and
+  `def same?(other : self)` in the subclass was "must be implemented by ..",
+  as `Union(A, B)` for `A | B` was. In a generic class, and where the
+  parameter is a `_` or an `Array(_)`, it was refused as not ported.
+- **The self-hosted compiler reads a number a class gives its generic
+  superclass.** `W` in a def of `class Row < Grid(Char, 6)` was a type named 6.
+- **Overloads stand in the hosted order in the self-hosted compiler** where one
+  takes the class's own `G(T)`, a class method takes a subclass's `H(T)`, one
+  takes `_` beside `self`, or one is written again in front of a wider one.
+- **The self-hosted compiler binds a free variable to the first type of a
+  module's includers by name, not to the first one made.** `f(x : C(T))` given
+  a value held as a module took another overload for some of its classes.
+- **The self-hosted compiler refuses what is wrong in a branch a test rules
+  out also where a later write widens a variable declared above it.** `if s =
+  scope.is_a?(Leaf)` and then `s.parent`, with `scope : Tree? = ..` assigned
+  below, was built. So was a def that answers another type than it declares,
+  when its only call stood in a proc in such a branch.
+- **A proc made in a block that writes the variable it holds afterwards knows
+  every type the variable is given in the self-hosted compiler.** One given
+  in a later block was missing, and reading it crashed.
+- **A `defer` whose block or branch closed before a later block writes the
+  variable it reads builds with the self-hosted compiler.** The compiler said
+  the variable was captured and assigned again.
+- **The self-hosted compiler takes a def whose parameter names a type only the
+  program's own file imports, as the hosted one does.** It said
+  "undefined constant"; where the name does need an import of its own, the
+  compiler now names the module to import.
+- **A class goes in front of a module it includes with its own type
+  parameters in the self-hosted compiler.** `m(x : Shelf(T))` was taken over
+  `m(x : Box)` in a `Box(T)` that includes `Shelf(T)`.
+- **A cleanup may test a variable of one type that a proc holds.** The
+  self-hosted compiler refused it.
+- **An argument given by name binds a free variable in the self-hosted
+  compiler as one in its place does.** `kind(x: a)` with `a` one of two
+  classes took the def for the rest instead of `x : T.class`.
+- **The self-hosted compiler leaves the uncalled defs of a required file
+  alone, as the hosted one does.** A file a `require` loads that has an
+  `import` of its own had them typed, and what is wrong in them refused.
+- **An error in a block that reads a variable a closure holds is told by the
+  self-hosted compiler where it is.** `map { |x| count + x }`, `count` a
+  String after it was a number, said "undefined constant U" in the library.
 - **The self-hosted compiler builds a `defer` that reads a variable a block
   has one of its own of.** `defer puts v` beside `each { |(a, v)| ... }` was
   refused.

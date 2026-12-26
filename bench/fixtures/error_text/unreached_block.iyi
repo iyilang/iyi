@@ -1,0 +1,5 @@
+# The same name in what a def of that module gives its block.
+import parts/tools::{Tool}
+import shop/unreached_block::{Bench}
+
+puts Bench.new.each { |tool| 1 }

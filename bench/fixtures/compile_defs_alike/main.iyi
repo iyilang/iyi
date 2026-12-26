@@ -293,3 +293,151 @@ def by_entry(x : {a: _}) : String
 end
 
 puts by_kid(Kid(Int32).new), by_kid(Cell(Int32).new), by_entry({a: 1}), by_entry({a: "s"})
+
+# A def written again stands in front of one it is stricter than, where that comes before the def written alike.
+def again(x : T | Array(T)) forall T
+  "free"
+end
+
+def again(x : Array(Int32 | String))
+  "first"
+end
+
+def again(x : Array)
+  "bare"
+end
+
+def again(x : Array(Int32 | String))
+  "again"
+end
+
+puts again([1]), again(['a']), again(1)
+
+# An instance written with the class's own parameter is none a class that names its argument descends from, and in a class
+# method the parameter names nothing. `self` is no stricter than `_`.
+class Rack(T)
+end
+
+class Shelf < Rack(Int32)
+end
+
+class Tray(T) < Rack(T)
+end
+
+class Rack(T)
+  def put(x : Rack(T)) : String
+    "rack"
+  end
+
+  def put(x : Shelf) : String
+    "shelf"
+  end
+
+  def self.told(x : Rack) : String
+    "rack"
+  end
+
+  def self.told(x : Tray(T)) : String
+    "tray"
+  end
+
+  def any(x : _) : String
+    "any"
+  end
+
+  def any(x : self) : String
+    "self"
+  end
+end
+
+puts Rack(Int32).new.put(Shelf.new), Rack(Int32).told(Tray(Int32).new), Rack(Int32).told(Rack(Int32).new), Rack(Int32).new.any(Rack(Int32).new)
+
+# An argument given by name binds a free variable as one in its place does: each member of a union by itself.
+def kind(*, x : T.class) : String forall T
+  "T #{T}"
+end
+
+def kind(*, x) : String
+  "rest #{x}"
+end
+
+def sort(x : T.class) : String forall T
+  "T #{T}"
+end
+
+def sort(x) : String
+  "rest #{x}"
+end
+
+puts kind(x: [Int32, String][0]), kind(x: [Int32, String][1])
+puts sort(x: [Int32, String][0]), sort(x: [Int32, String][1]), sort([Int32, String][0])
+
+# A def that wants a name the call gives none of is passed by before its restrictions are read, whatever is wrong in them.
+class Sorter
+  def self.put(x : W | Sorter | V, *, y : Int32) : String forall V, W
+    "two"
+  end
+
+  def self.put(*a) : String
+    "rest #{typeof(a)}"
+  end
+end
+
+puts Sorter.put('z')
+
+# A class goes in front of a module it includes with its own parameters, as it is written there or through a parent.
+module Ledge(T)
+end
+
+module Rim(T)
+  include Ledge(T)
+end
+
+module Pair(T, U)
+end
+
+class Below(T)
+  include Rim(T)
+end
+
+class Over(T) < Below(T)
+  def put(x : Ledge(T)) : String
+    "ledge"
+  end
+
+  def put(x : Over) : String
+    "over"
+  end
+
+  def under(x : Below(T)) : String
+    "below"
+  end
+
+  def under(x : Over) : String
+    "over"
+  end
+end
+
+class Twin(T, U)
+  include Pair(Array(T), U)
+
+  def join(x : Pair(Array(T), U)) : String
+    "pair"
+  end
+
+  def join(x : Twin) : String
+    "twin"
+  end
+
+  def turn(x : Pair(Array(U), T)) : String
+    "pair"
+  end
+
+  def turn(x : Twin) : String
+    "twin"
+  end
+end
+
+over = Over(Int32).new
+twin = Twin(Int32, Int32).new
+puts over.put(over), over.under(over), twin.join(twin), twin.turn(twin)

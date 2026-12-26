@@ -1351,9 +1351,11 @@ pub class MacroInterpreter
           return resolve_free_binding(bound)
         end
       end
+      return TypeNode.new(path.names.join("::")) if path.written_type
       if lookup = @path_lookup
         if constant = lookup.call(path)
-          return constant
+          return constant unless constant.is_a?(TypeNode) && (written = constant.written)
+          return resolve_written_type(written)
         end
       end
       if path.names.size == 1 && MacroAnswers.builtin_type?(path.names[0])
@@ -1812,12 +1814,7 @@ pub class MacroInterpreter
       return instance if halted?
       return MacroMethods.interpret_method(@flags, instance, "class", [] of ASTNode, nil, nil) || evaluate(node)
     when ProcNotation
-      args = [] of ASTNode
-      if inputs = node.inputs
-        args.concat(inputs)
-      end
-      args << (node.output || Path.global("Nil"))
-      return evaluate(Generic.new(Path.global("Proc"), args).at(node))
+      return evaluate(written_proc(node))
     end
     evaluate(node)
   end
@@ -2058,6 +2055,8 @@ pub class MacroInterpreter
     end
     if facts = node.facts
       facts.instance_of = -> : ASTNode? { node }
+      # These three print their arguments whatever they are asked (hosted to_s_with_options).
+      facts.bare_name = node.name if sized || base == "Proc"
       # The compiler keeps these under Value; what their source says is `struct`.
       if (lookup = @path_lookup) && ["Pointer", "Tuple", "NamedTuple", "StaticArray", "Proc"].includes?(base)
         facts.superclass_of = -> : ASTNode? { lookup.call(Path.global("Struct")) }
@@ -2073,24 +2072,67 @@ pub class MacroInterpreter
 
   # The node of a union as the program holds it. Before the program makes instances, it holds a member written `Array(String)`
   # as its generic, `Array(T)`: the member is named as it is written.
-  def written_union_node(written : Array(ASTNode)) : TypeNode?
+  def written_union_node(given : Array(ASTNode)) : TypeNode?
+    written = [] of ASTNode
+    given.each { |type| add_union_member(type, written) }
     node = written_type_node(Union.new(written))
     return nil if node.nil?
     facts = node.facts
-    return node if facts.nil?
+    made = [] of TypeNode
+    written.each do |type|
+      next unless type.is_a?(Generic)
+      instance = evaluate_generic_type(type)
+      made << instance if instance.is_a?(TypeNode) && made.none? { |other| other.name == instance.name }
+    end
+    return node if facts.nil? || made.empty?
     members = facts.union_members
-    return node if members.nil? || !written.any? { |type| type.is_a?(Generic) }
-    named = members.map do |member|
-      shown = written.find { |type| type.is_a?(Generic) && member.name.starts_with?("#{generic_base_name(type.as(Generic).name)}(") }
-      next member if shown.nil?
-      made = evaluate_generic_type(shown.as(Generic))
-      next member unless made.is_a?(TypeNode)
-      MacroMemberNode.new(made.name, made.type_args, made.sized, member.facts, member.member_facts)
+    if members.nil?
+      return made[0] if made.size == 1
+      fail_at(given[0], "a union of #{made.map { |instance| instance.name }.sorted.join(" and ")} alone is not ported to macros")
+      return node
+    end
+    named = [] of MacroMemberNode
+    members.each do |member|
+      shown = made.select { |instance| member.name.starts_with?("#{instance.name[0, instance.name.index('(') || 0]}(") }
+      named << member if shown.empty?
+      shown.sorted_by { |instance| instance.name }.each { |instance| named << MacroMemberNode.new(instance.name, instance.type_args, instance.sized, member.facts, member.member_facts) }
     end
     facts.union_members = named
     renamed = TypeNode.new("(#{named.map { |member| member.name }.sorted.reject { |name| name == "Nil" }.join(" | ")}#{named.any? { |member| member.name == "Nil" } ? " | Nil" : ""})")
+    facts.bare_name = renamed.name
     renamed.facts = facts
     renamed
+  end
+
+  # Adds the members *type* writes: those of a union, and the instance an alias or an arrow stands for.
+  private def add_union_member(type : ASTNode, into : Array(ASTNode)) : Nil
+    value = alias_value(type)
+    if value.is_a?(Union)
+      value.types.each { |member| add_union_member(member, into) }
+    elsif value.is_a?(Generic) && generic_base_name(value.name) == "Union"
+      value.type_vars.each { |member| add_union_member(member, into) }
+    else
+      into << (value.is_a?(ProcNotation) ? written_proc(value) : value)
+    end
+    nil
+  end
+
+  # `T -> U` as the instance of `Proc` it writes.
+  private def written_proc(type : ProcNotation) : Generic
+    args = [] of ASTNode
+    if inputs = type.inputs
+      args.concat(inputs)
+    end
+    args << (type.output || Path.global("Nil"))
+    Generic.new(Path.global("Proc"), args).at(type)
+  end
+
+  # The instance *type* writes where it is the name of an alias of one; *type* itself otherwise.
+  private def alias_value(type : ASTNode) : ASTNode
+    return type if !type.is_a?(Path) || type.written_type || (type.names.size == 1 && @free_bindings.has_key?(type.names[0]))
+    lookup = @path_lookup
+    found = lookup ? lookup.call(type) : nil
+    found.is_a?(TypeNode) ? found.written || type : type
   end
 
   # The node of a type as the program holds it; nil where no program is asked, or it does not know the type yet.

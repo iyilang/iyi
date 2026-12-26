@@ -1207,11 +1207,10 @@ pub class Compiler
     root = assemble_root(classes, libs, all_defs, funs, top_level)
     user_files = Set(String).new
     user_files.add(normalize_path(entry.filename))
+    # A file a `require` loads is none of them, whatever it imports: hosted keeps its imports as the module's or the entry's
+    # that requires it (iyi_module_imports), so its defs are typed where they are called.
     resolved.each do |mod_info|
-      unless mod_info.user_imports.empty?
-        user_files.add(normalize_path(mod_info.filename))
-        mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }
-      end
+      mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }
     end
     typed.prog.user_files = user_files
     append_definition_probes(typed.prog, root, user_files) if probes

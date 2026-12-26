@@ -275,7 +275,7 @@ pub class IyiPath
       next unless Dir.exists?(dir)
       Dir.children(dir).each do |name|
         next unless name.ends_with?(".iyi")
-        module_name = "#{prefix}#{name[0, name.size - 4]}"
+        module_name = "#{prefix}#{name[0, name.bytesize - 4]}"
         names << module_name unless names.includes?(module_name)
       end
     end
@@ -308,7 +308,7 @@ pub class IyiPath
       found = find(mod_path, relative_to, header_root)
       return found.nil? ? nil : [found.as(String)]
     end
-    slash = Loader.last_index_of(mod_path, '/') || 0
+    slash = mod_path.rindex('/') || 0
     # The directory is asked of the file system as written: a `..` after a directory that is missing, a file or a link
     # means what the kernel says (hosted File.exists?), not what the text collapses to.
     unless relative
@@ -1595,17 +1595,8 @@ pub class Loader
     nil
   end
 
-  def self.last_index_of(s : String, c : Char) : Int32?
-    i = s.bytesize - 1
-    while i >= 0
-      return i if s[i] == c
-      i = i - 1
-    end
-    nil
-  end
-
   def self.dirname(path : String) : String
-    idx = last_index_of(path, '/')
+    idx = path.rindex('/')
     if i = idx
       if i == 0
         "/"
@@ -1625,7 +1616,7 @@ pub class Loader
       stop = stop - 1
     end
     path = path[0, stop] if stop < path.bytesize
-    idx = last_index_of(path, '/')
+    idx = path.rindex('/')
     if i = idx
       path[i + 1, path.bytesize - i - 1]
     else
@@ -1889,7 +1880,7 @@ pub class Loader
     modules.each { |info| all[info.filename] = info }
     modules.each do |info|
       next if info.filename == entry.filename || reached.has_key?(info.filename) || imported.has_key?(info.filename)
-      Loader.splice(info, 0, -1, all, imported, runtime, placed, into)
+      Loader.splice_file(info, all, imported, runtime, placed, into)
     end
     nodes = runtime[entry.filename]? || [] of ASTNode
     header = entry.header_requires
@@ -1900,7 +1891,7 @@ pub class Loader
     end
     Loader.splice(entry, 0, cut, all, imported, runtime, placed, into)
     Loader.initialiser_order(modules, release).each do |info|
-      Loader.splice(info, 0, -1, all, imported, runtime, placed, into) if imported.has_key?(info.filename)
+      Loader.splice_file(info, all, imported, runtime, placed, into) if imported.has_key?(info.filename)
     end
     Loader.splice(entry, cut, -1, all, imported, runtime, placed, into)
   end
@@ -1913,8 +1904,15 @@ pub class Loader
     modules.each { |info| all[info.filename] = info }
     placed[fn] = true
     if dep = all[fn]?
-      Loader.splice(dep, 0, -1, all, Loader.imported_files(modules), runtime, placed, into)
+      Loader.splice_file(dep, all, Loader.imported_files(modules), runtime, placed, into)
     end
+  end
+
+  # Appends the code of a file other than the entry, whose variables are its own (Expressions#code_of).
+  def self.splice_file(info : ModuleInfo, all : Hash(String, ModuleInfo), imported : Hash(String, Bool), runtime : Hash(String, Array(ASTNode)), placed : Hash(String, Bool), into : Array(ASTNode)) : Nil
+    nodes = [] of ASTNode
+    Loader.splice(info, 0, -1, all, imported, runtime, placed, nodes)
+    into << Expressions.of_file(nodes, info.filename) unless nodes.empty?
   end
 
   # Appends *info*'s top-level code from index *from* up to *to* (-1: its end) to *into*, a require that loads a file
@@ -1933,7 +1931,7 @@ pub class Loader
             unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)
               placed[fn] = true
               if dep = all[fn]?
-                Loader.splice(dep, 0, -1, all, imported, runtime, placed, into)
+                Loader.splice_file(dep, all, imported, runtime, placed, into)
               end
             end
           end

@@ -107,11 +107,16 @@ mutant_check() {
 }
 proof() { prove_mutation "$@" || failed=1; }
 PREEMPT=src/compiler/lower/preempt.iyi
+# The loops get their checks at the module's end here, so what is wrong shows in a function a thread has read by then. The copy
+# sleeps a millisecond at each function: on a runner with one free core the threads had read none, and it passed.
 proof "a function is handed over before its loops have their checks" "$PREEMPT" \
   '    check_loops(low, fn)
   end
-  low.handed_over[fn] = true' '  end
-  low.handed_over[fn] = true' -- mutant_check probe
+  low.handed_over[fn] = true
+  sink.take(fn)' '  end
+  low.handed_over[fn] = true
+  sink.take(fn)
+  sleep(1)' -- mutant_check probe
 proof "a function on a cycle is not compiled again when its entry gets its check" "$PREEMPT" \
   '  low.late_entries.each { |fn| check_entry(low, fn) }
   low.late_entries' '  low.late_entries.each { |fn| check_entry(low, fn) }

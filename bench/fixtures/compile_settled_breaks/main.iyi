@@ -1,0 +1,187 @@
+# What a `break` leaves behind when the statements around it are typed more than once: a proc closes over a local assigned
+# again later, so hosted types every read of it as the union of its values, and the statements are typed again with it.
+alias Held = Int32 | String | Nil
+
+def once(n : Int32, &) : Int32
+  yield n
+end
+
+def times(n : Int32, &) : Int32
+  i = 0
+  while i < n
+    i += 1
+    yield i
+  end
+  i
+end
+
+# The block is yielded to from a block of its own.
+def pairs(n : Int32, &) : Int32
+  times(n) { |a| times(2) { |b| yield a &* b } }
+end
+
+# The variables a `break` leaves the call with.
+def left_with(k : Int32, held : Held) : Int32
+  x = 0
+  s = once((held; 3)) do |g|
+    pairs(3) do |n|
+      if n == 2
+        x = "left"
+        break 9
+      end
+      x = n
+      n
+    end
+    puts x.inspect
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    7
+  end
+  s
+end
+
+# The value it leaves the call with.
+def left_as(k : Int32, held : Held) : Int32
+  s = once((held; 3)) do |g|
+    answer = pairs(3) do |n|
+      break "answer".as(Held) if n == 4
+      k
+    end
+    puts answer.inspect
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    7
+  end
+  s
+end
+
+# A def of one statement, the variable read in the call's own argument.
+def one_statement(k : Int32, held : Held) : Int32
+  once((puts held.inspect; 3)) do |g|
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    puts held.inspect
+    g
+  end
+end
+
+puts left_with(1, "a"), left_as(1, "a"), one_statement(1, "a")
+
+# A local the callee sets on one path only, read in a block of its own that yields nothing.
+def seen_on(n : Int32, &) : Int32
+  i = 0
+  while i < n
+    i += 1
+    if i == 2
+      seen = i
+    end
+    times(1) do |a|
+      puts seen.inspect
+      a
+    end
+    yield i
+  end
+  i
+end
+
+# The block's own locals: one it writes as another type in a block of its own, one it sets on one path only.
+def own_locals(k : Int32) : Int32
+  wide : Int32 | String = 1
+  once((wide; 3)) do |g|
+    x = 1
+    pairs(3) do |n|
+      x = "own"
+      n
+    end
+    puts x.inspect
+    if k == 1
+      set = 5
+    end
+    pairs(1) do |n|
+      puts set.inspect
+      n
+    end
+    seen_on(3) do |n|
+      puts wide.inspect
+      n
+    end
+    wide = "wide"
+    g
+  end
+end
+
+# A declared local written in a loop, in a block of its own.
+def in_a_loop : Int32
+  wide : Int32 | String = 1
+  once((wide; 3)) do |g|
+    held : Int32 | String = 0
+    i = 0
+    while i < 2
+      i += 1
+      puts held.inspect
+      pairs(1) do |n|
+        held = "looped"
+        n
+      end
+    end
+    puts held.inspect
+    wide = "wide"
+    g
+  end
+end
+
+puts own_locals(1), own_locals(2), in_a_loop
+
+# Locals a block declares with a type, the block taken by a restricted parameter and yielded to from a block of the callee's
+# own, beside a declared local the block writes.
+class Pages
+  def each(& : Int32 -> Nil) : self
+    [1, 2].each { |x| yield x }
+    self
+  end
+end
+
+def declared_in_blocks(title : String) : Int32
+  held = {} of Int32 => Int32
+  current : Int32? = nil
+  Pages.new.each do |page|
+    current = held[page] ||= 5
+    width : Int32 = 1
+    late : String
+    late = title + page.to_s
+    Pages.new.each do |inner|
+      shown : Int32 | String = inner
+      shown = late if inner == 2
+      current = inner
+      puts shown.inspect
+    end
+    puts width, late
+  end
+  Pages.new.each do |width|
+    current = width
+    depth : Int32 = width
+    puts depth
+  end
+  i = 0
+  while i < 2
+    i += 1
+    Pages.new.each do |page|
+      step : Int32? = nil
+      step = page if i == 2
+      current = step
+      puts step.inspect
+    end
+  end
+  current || held.size
+end
+
+puts declared_in_blocks("t")

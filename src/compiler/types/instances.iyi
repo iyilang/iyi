@@ -4,6 +4,8 @@ import compiler/foundation/errors::{raise}
 import compiler/semantic/top_level::{GenericClassType, GenericModuleType, GenericTraitType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/semantic/top_level::{ClassType, TypeParameterType}
 import compiler/syntax/ast::{NumberLiteral}
+import compiler/types/intersect::{TypeIntersect}
+import compiler/types/merge::{TypeMerge}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, NamedArgumentType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
 
 # The instances of the type model, one object per spelling. The lookup of
@@ -54,6 +56,7 @@ pub class TypeInstances
     # records the instance as an includer (the hosted instance's `include`).
     inst.tracks_includes = true
     inst.included_modules
+    include_in_inherited(inst)
     generic_type.instantiated_types << inst
     inst.announced_at = @program.tick_type_clock
     # Hosted GenericClassType#instantiate copies the generic's declared instance variables onto the new instance,
@@ -62,6 +65,19 @@ pub class TypeInstances
     # instance as it processes them); the port's copy is then made when the variables are first read.
     inst.instance_vars if @program.declarations_resolved
     inst
+  end
+
+  # Hosted GenericClassInstanceType#after_initialize: an instance is an includer of the module instances its superclasses
+  # include as well, beside the class that wrote the include (`typeof(x)` of a `Hol(String)` taken as that class names both).
+  private def include_in_inherited(inst : GenericClassInstanceType) : Nil
+    above = inst.superclass
+    while klass = above
+      TypeIntersect.parents_of(klass).each do |parent|
+        parent.add_including_type(inst) if parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
+      end
+      above = TypeMerge.superclass_of(klass)
+    end
+    nil
   end
 
   # The type each parameter of a generic names in its instance at *type_args* (hosted GenericType#instantiate, types.cr

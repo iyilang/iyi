@@ -463,7 +463,7 @@ prove_mutation "a captured block's locals are not stored as their union" "$REPO/
   '                nil' -- check_later_refusal closure_local_unions '^lower: visit\(assign Bool to Int32 ' || status=1
 prove_mutation "a closure's slot for a local a read found unassigned keeps the assigned type" "$REPO/src/compiler/semantic/closures.iyi" \
   '          if held.size > binding.assigned_types.size' \
-  '          if false' -- check_later_refusal closure_local_unions '^lower: visit\(downcast Int32 to \(Int32 \| Nil\) ' || status=1
+  '          if false' -- check_self_ir_mutant closure_local_unions 33 || status=1
 prove_mutation "a proc literal's nilable locals are not reset" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @def_nil_resets[def_node] = inner.nil_resets
 ' '' -- check_self_ir_mutant closure_local_unions 33 || status=1
@@ -472,7 +472,7 @@ prove_mutation "a captured block's nilable locals are not reset" "$REPO/src/comp
 ' '' -- check_self_ir_mutant closure_local_unions 33 || status=1
 echo 'refused closure forms: refused without an output binary (nested literals and a primitive self run in selfhost_pipeline)'
 prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.iyi" \
-  'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1
+  'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_specific_refusal lower_closure_top_level src/compiler/lower/lower.iyi "^BUG: a file's code has no closure frame" || status=1
 prove_mutation 'yielded block loses closure context' "$REPO/src/compiler/lower/block.iyi" \
   'body.copy_closure_from(caller)' 'nil' -- check_specific_refusal lower_closure_nested_block src/compiler/lower/pending.iyi '^proc literal reads outer, a local of the enclosing code without closure facts$' || status=1
 # The prelude's runtime funs assign `result`; walked as the program's code, that local is the one the proc literal in

@@ -1,0 +1,20 @@
+module kept
+
+# Procs that outlive the code that made them.
+pub class Kept
+  @@all : Array(Proc(String)) = [] of Proc(String)
+  @@hooks : Array(Proc(Int32, Nil)) = [] of Proc(Int32, Nil)
+
+  def self.add(f : Proc(String)) : Nil
+    @@all << f
+  end
+
+  def self.on(&block : Int32 -> Nil) : Nil
+    @@hooks << block
+  end
+
+  def self.show(at : String) : Nil
+    @@hooks.each { |hook| hook.call(1) }
+    puts "#{at}: #{@@all.map { |f| f.call }.join(" ")}"
+  end
+end

@@ -1,0 +1,5 @@
+# The same name in what a def of that module says it answers.
+import parts/tools::{Tool}
+import shop/unreached_result::{Bench}
+
+puts Bench.new.first.nil?

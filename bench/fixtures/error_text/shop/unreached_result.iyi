@@ -1,0 +1,7 @@
+module shop/unreached_result
+
+pub class Bench
+  def first : Tool?
+    nil
+  end
+end

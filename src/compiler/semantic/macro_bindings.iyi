@@ -359,11 +359,15 @@ pub class MacroBindings
     owner = type.devirtualize
     # What a macro reads of the type besides its name (`T.class`, `T.superclass`, `T.has_method?`), as of a type named in a
     # path.
-    MacroTypeLinks.add(owner, result.facts.as(MacroTypeFacts))
-    if members = type_var_nodes(owner)
-      result.facts.as(MacroTypeFacts).type_var_members = members
+    facts = MacroTypeLinks.named(owner, result.facts.as(MacroTypeFacts))
+    facts.type_var_lookup = -> { type_var_nodes(owner) }
+    facts.instance_vars_lookup = fields_lookup(owner)
+    if type.virtual?
+      MacroTypeLinks.virtual(owner, facts)
+      if fields = facts.instance_vars_lookup
+        facts.instance_vars_lookup = -> : Array(MacroInstanceVarFact) { fields.call.map { |field| field.without_value } }
+      end
     end
-    result.facts.as(MacroTypeFacts).instance_vars_lookup = fields_lookup(owner)
     result
   end
 
@@ -380,7 +384,15 @@ pub class MacroBindings
       # base type's.
       return -> : Array(MacroInstanceVarFact) { instance_var_facts(owner) }
     end
-    if owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(StaticArrayInstanceType) || owner.is_a?(UnionType)
+    if owner.is_a?(StaticArrayInstanceType)
+      elements = owner.as(StaticArrayInstanceType).element_type
+      return -> : Array(MacroInstanceVarFact) do
+        buffer = MacroInstanceVarFact.new("buffer", elements.devirtualize.to_s)
+        buffer.type_shape = -> : MacroMemberNode { member_shape(elements) }
+        [buffer]
+      end
+    end
+    if owner.is_a?(EnumType) || owner.is_a?(MetaclassType) || owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(UnionType)
       # Hosted TypeNode.instance_vars answers an empty array for a type that holds none (these are not InstanceVarContainers, or have no variables).
       return -> : Array(MacroInstanceVarFact) { [] of MacroInstanceVarFact }
     end
@@ -427,8 +439,9 @@ pub class MacroBindings
     members : Array(Type)
     if type.is_a?(TupleInstanceType)
       members = type.as(TupleInstanceType).tuple_types
-    elsif type.is_a?(NamedTupleInstanceType) || type.is_a?(PointerInstanceType) || type.is_a?(ProcInstanceType) || type.is_a?(StaticArrayInstanceType)
-      return nil
+    elsif type.is_a?(NamedTupleInstanceType)
+      # Hosted binds the one parameter of NamedTuple to the instance itself.
+      members = [type.as(Type)]
     elsif type.is_a?(GenericInstanceType)
       members = [] of Type
       type.as(GenericInstanceType).type_vars.each_value { |var| members << var }

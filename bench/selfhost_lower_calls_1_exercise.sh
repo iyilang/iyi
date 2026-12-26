@@ -1212,9 +1212,9 @@ else
   # ancestor it was found in. The mutant sets that ancestor in the branch. Switching the branch off proves nothing:
   # the arms are looked up with the call's self as their owner already (lookup_call_arms in the super lookup).
   prove_mutation "a super dispatch arm is typed with the ancestor, not the call's self" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if node.super?
-      ut = @scope.as(Type)' '    if node.super?
-      ut = @super_lookups[node]' -- lower_calls_check || status=1
+    '      ut = @scope || @program
+' '      ut = @super_lookups[node]? || @scope || @program
+' -- lower_calls_check || status=1
   # A super arm needs no comparison of the receiver's type id with the arm's owner (hosted codegen_dispatch, call.cr:473-475).
   prove_mutation "a super dispatch arm compares the receiver's type id" "$REPO/src/compiler/lower/call.iyi" \
     ' || node.super?

@@ -16,6 +16,7 @@ import compiler/semantic/instance_vars::{ancestor_holders}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, NamedType, SemanticProgram, Type}
 import compiler/syntax/ast::{ASTNode, Call, Def, ImportDecl}
+import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/types/types::{TypeQueries, VirtualType}
 
@@ -70,6 +71,21 @@ pub abstract class GraphWalk < Visitor
     found
   end
 
+  # The def as the program writes it. A call that leaves a default out, names an argument or fills a splat reaches one the
+  # compiler makes, which stands where the written one does and does not know where its name is.
+  def written(node : Def) : Def
+    place = node.location
+    return node if node.name_location || place.nil?
+    name = (at = node.name.index(':')) ? node.name[0, at] : node.name
+    key = SourcePlace.key(place)
+    # A private def of the top level is its file's.
+    [@typed.prog.file_module?(place), owner_of(node), @typed.prog].each do |holder|
+      next if holder.nil? || (known = holder.defs[name]?).nil?
+      known.each { |one| return one if one.name_location && (stands = one.location) && SourcePlace.key(stands) == key }
+    end
+    node
+  end
+
   # The type a def is written on.
   def owner_of(definition : Def) : ModuleType?
     @typed.prog.def_owner(definition) || ((made_of = definition.origin) ? @typed.prog.def_owner(made_of) : nil)
@@ -119,7 +135,7 @@ pub class ReferenceGraph < GraphWalk
     return true if node.iyi_synthetic
     if @collecting
       if (named = node.name_location) && targets(node).any? { |target| key?(target) }
-        keep(@references, named, node.name.size)
+        keep(@references, named, ReferenceGraph.name_size(node.name))
       end
     elsif @cursor.on_name?(node)
       targets(node).each { |target| adopt(target) }
@@ -127,12 +143,13 @@ pub class ReferenceGraph < GraphWalk
     true
   end
 
-  def visit(node : Def) : Bool
+  def visit(typed : Def) : Bool
+    node = written(typed)
     place = node.location
     return true if place.nil?
     named = node.name_location || place
     if @collecting
-      keep(@declarations, named, node.name.size) if key?(node) && !@typed.prog.made_new?(node)
+      keep(@declarations, named, ReferenceGraph.name_size(node.name)) if key?(node) && !@typed.prog.made_new?(node)
     elsif @seeds.includes?(key_of(node, place)) || on_name?(named, node.name.size)
       adopt(node)
     end
@@ -154,6 +171,11 @@ pub class ReferenceGraph < GraphWalk
     true
   end
 
+  # The letters of a name a program writes at a def and at its calls: a setter's `=` stands apart.
+  def self.name_size(name : String) : Int32
+    Lexer.setter?(name) ? name.size - 1 : name.size
+  end
+
   def self.posix(path : String) : String
     {% if flag?(:win32) %}
       path.gsub('\\', '/')
@@ -171,7 +193,8 @@ pub class ReferenceGraph < GraphWalk
     "#{SourcePlace.key(place)}:#{node.name}"
   end
 
-  private def key?(node : Def) : Bool
+  private def key?(target : Def) : Bool
+    node = written(target)
     return false unless @names.includes?(node.name)
     place = node.location
     place ? @keys.includes?(key_of(node, place)) : false
@@ -182,7 +205,8 @@ pub class ReferenceGraph < GraphWalk
     into << SourcePlace.site(place, size) unless place.macro_text
   end
 
-  private def adopt(node : Def) : Nil
+  private def adopt(target : Def) : Nil
+    node = written(target)
     place = node.location
     return if place.nil?
     @adopted << node if @keys.add(key_of(node, place))
@@ -192,6 +216,10 @@ pub class ReferenceGraph < GraphWalk
       @unrenameable = "#{node.name} is made from initialize and has no declaration of its own to rename" if @unrenameable.nil?
     elsif place.macro_text
       @unrenameable = "#{node.name} is written by a macro, and the rename would leave the macro's argument behind" if @unrenameable.nil?
+    elsif node.name_location.nil?
+      @unrenameable = "#{node.name} is made by the compiler and has no declaration of its own to rename" if @unrenameable.nil?
+    elsif !Lexer.ident_start?(node.name[0])
+      @unrenameable = "#{node.name} is an operator, and the rename would leave its calls written as one" if @unrenameable.nil?
     end
     if owner = owner_of(node)
       @owners << owner unless @owners.any? { |known| known.object_id == owner.object_id }
@@ -227,7 +255,8 @@ pub class ReferenceGraph < GraphWalk
   end
 
   # Whether *name* is a method where the defs are already: on their type, on what it inherits, or at the top level.
-  def taken?(name : String) : Bool
+  def taken?(asked : String) : Bool
+    name = @names.any? { |known| Lexer.setter?(known) } ? "#{asked}=" : asked
     return false if @names.includes?(name)
     return true if @owners.any? { |owner| !MethodLookup.all_defs(owner, name, [] of Def).empty? }
     !MethodLookup.all_defs(@typed.prog, name, [] of Def).empty?
@@ -331,7 +360,8 @@ pub class CallNodes < GraphWalk
     true
   end
 
-  def visit(node : Def) : Bool
+  def visit(typed : Def) : Bool
+    node = written(typed)
     place = node.name_location || node.location
     if place && !place.macro_expansion && place.line_number == @cursor.line && @cursor.column >= place.column_number && @cursor.column <= place.column_number + node.name.size - 1
       keep(node) if @cursor.in_file?(place.filename)
@@ -340,7 +370,7 @@ pub class CallNodes < GraphWalk
   end
 
   private def keep(definition : Def) : Nil
-    if node = CallNode.of(definition)
+    if node = CallNode.of(written(definition))
       @found << node if @seen.add(node.key)
     end
   end
@@ -373,17 +403,17 @@ pub class CallEdges < GraphWalk
     end
     return unless met
     within = @within
-    from = within ? CallNode.of(within) : nil
+    from = within ? CallNode.of(written(within)) : nil
     site = SourcePlace.site(named, node.name.size)
     edge(from ? from.key : site.file, from).add(site)
   end
 
   private def leave(node : Call, named : Location) : Nil
     within = @within
-    from = within ? CallNode.of(within) : nil
+    from = within ? CallNode.of(written(within)) : nil
     return if from.nil? || from.key != @key
     targets(node).each do |target|
-      if to = CallNode.of(target)
+      if to = CallNode.of(written(target))
         edge(to.key, to).add(SourcePlace.site(named, node.name.size))
       end
     end

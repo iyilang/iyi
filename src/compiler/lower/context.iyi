@@ -201,6 +201,8 @@ pub class LowerContext
   # Hosted Context#iyi_runtime (context.cr:26-29): the code emitted here is the runtime's, or a library def compiled for
   # the runtime to call, so a library def called from here is that def's `$runtime` copy (fun.iyi `target_def_fun`).
   property iyi_runtime : Bool
+  # The file whose code is emitted here (Expressions#code_of), by its identity; 0 for the entry's and for a def's.
+  property file_code : UInt64 = 0_u64
   # The def the code emitted here is written in; nil for the program's own code and what initialises a constant or a variable.
   property definition : Def? = nil
 

@@ -28,6 +28,20 @@ class Plain
   end
 end
 
+# Its own metaclass includes it as well.
+module Extended
+  extend self
+end
+
+struct Inch
+  include Extended
+  @z : Int64
+
+  def initialize
+    @z = 0_i64
+  end
+end
+
 class Aa
   include Pointed
 end
@@ -38,5 +52,6 @@ end
 
 # type: Drawable
 # type: Pointed
+# type: Extended
 # type: Dot
 # type: Plain

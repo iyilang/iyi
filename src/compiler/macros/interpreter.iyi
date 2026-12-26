@@ -13,6 +13,7 @@ import compiler/semantic/error_sites::{ErrorSites, MacroTextHint}
 import compiler/foundation/working_dir::{HostNames, hosted_current_dir}
 import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/ast::{MacroId, TypeNode}
+import compiler/tools/formatter::{Formatter}
 import compiler/macros/type_facts::{MacroLayout, MacroMemberNode, MacroTypeFacts}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/methods::{MacroMethods}
@@ -100,9 +101,8 @@ pub class MacroInterpreter
   property type_facts : MacroTypeFacts? = nil
   # Whether this expands a `{% %}` written in place (hosted: not `in_macro`), not a call of a macro def.
   property inline_site : Bool = false
-  # Whether the program's types table has a name (`@top_level.has_constant?`). Nil
-  # when the embedder knows no program; `@top_level` is then a bare MacroId.
-  property top_level_names : Proc(String, Bool)? = nil
+  # What `@top_level` answers. Nil when the embedder knows no program.
+  property program_facts : Proc(MacroTypeFacts)? = nil
   # `@def`: the def the macro runs in. nil reads as nil.
   property macro_def : Def? = nil
   # The paths this expansion's file methods and `env` may use. Nil when the
@@ -169,7 +169,6 @@ pub class MacroInterpreter
       @flags = host_flags_now
     end
     @free_bindings = Hash(String, MacroFreeBinding).new
-    @unread_ends = Set(UInt64).new
   end
 
   def host_flags_now : Array(String)
@@ -263,6 +262,7 @@ pub class MacroInterpreter
   def range_to_a_call(receiver : ASTNode, call : Call) : ASTNode
     return Nop.new if checked_args(receiver, call, false, 0, 0).nil?
     found = range_values(receiver.as(RangeLiteral), call)
+    ErrorSites.macro_stopped_in(call) if found.nil? && ErrorTelling.on?
     return Nop.new if found.nil? || halted?
     ArrayLiteral.new(found)
   end
@@ -631,10 +631,10 @@ pub class MacroInterpreter
       match.size.times { |group| groups << MacroStrings.group_text(match[group]?) }
       value = run_block(block, StringLiteral.new(match[0]), ArrayLiteral.new(groups))
       return Nop.new if halted?
-      built << text[at, match.begin(0) - at] << MacroStrings.macro_id(value)
-      at = match.end(0)
+      built << text[at, match.byte_begin(0) - at] << MacroStrings.macro_id(value)
+      at = match.byte_end(0)
     end
-    built << text[at, text.size - at]
+    built << text[at, text.bytesize - at]
     return MacroId.new(built.to_s) if receiver.is_a?(MacroId)
     return SymbolLiteral.new(built.to_s) if receiver.is_a?(SymbolLiteral)
     StringLiteral.new(built.to_s)
@@ -642,14 +642,14 @@ pub class MacroInterpreter
 
   # The nodes a range yields where `map` or `to_a` walks it, or nil after the failure of an end that is read there
   # (hosted reports it at the call, with the end's message); a range that cannot be walked fails with the elements empty.
-  def range_values(range : RangeLiteral, call : Call) : Array(ASTNode)?
+  def range_values(written : RangeLiteral, call : Call) : Array(ASTNode)?
     elements = [] of ASTNode
-    unless range_ends_read(range)
-      # Hosted reports a failure while `map` reads the range at the call (its dump: `map`, 4:22 in
-      # macro_range_read_map.iyi), with the end's message.
+    range = read_range(written)
+    if range.nil?
+      # The failure of hosted's call is the one of the end it reads, which is told at the end (macro_range_read_map.iyi).
       if failure = @failure
         @failure = nil
-        fail_at(call, failure.message)
+        fail_at(call, failure.message, placed: false)
       end
       return nil
     end
@@ -711,11 +711,12 @@ pub class MacroInterpreter
   # Records the first failure, at the node that failed. A later one is not
   # reported: the expansion stopped at the first. Hosted reports a node at its
   # name when it has one (exception.cr:46, `node.name_location || node.location`).
-  # *receiver* is what a method was called on, which hosted tells the error at when it is a node of the program.
-  def fail_at(node : ASTNode, message : String, noted : Bool = true, receiver : ASTNode? = nil) : Nil
+  # *receiver* is what a method was called on, which hosted tells the error at when it is a node of the program. A failure
+  # that is not *placed* was told already, at a node inside this one.
+  def fail_at(node : ASTNode, message : String, noted : Bool = true, receiver : ASTNode? = nil, placed : Bool = true) : Nil
     if @failure.nil?
       # The place inside the macro's text; a `raise` of the macro's own is told where the macro was called instead.
-      if ErrorTelling.on?
+      if placed && ErrorTelling.on?
         if noted
           written = node.is_a?(Call) ? node.as(Call).obj : nil
           read = receiver && receiver.location && (written.is_a?(Var) || written.is_a?(Call)) ? receiver : node
@@ -1173,21 +1174,18 @@ pub class MacroInterpreter
       format = true
       if node.args.size > 0
         format = MacroMethods.truthy?(evaluate(node.args[0]))
+      elsif named = node.named_args
+        given = named.find { |arg| arg.name == "format" }
+        format = MacroMethods.truthy?(evaluate(given.value)) if given
       end
-      if named = node.named_args
-        named.each do |named_arg|
-          if named_arg.name == "format"
-            format = MacroMethods.truthy?(evaluate(named_arg.value))
-          end
-        end
-      end
+      return Nop.new if halted? || @silent
+      text = @str.to_s
       if format
-        # The hosted compiler prints the expansion formatted. This engine has
-        # no formatter, so a formatted debug would print different text.
-        fail_at(node, "debug with formatting is not ported: write debug(format: false)")
-        return Nop.new
+        # In the language of the file the macro expands in; text that does not parse is printed as it is.
+        formatted = Formatter.format?(text, (place = node.location) ? place.filename : "")
+        text = formatted if formatted.is_a?(String)
       end
-      MacroInterpreter.say(@str.to_s, true) unless @silent
+      MacroInterpreter.say(text, true)
       return Nop.new
     end
     if name == "puts" || name == "print"
@@ -1322,6 +1320,7 @@ pub class MacroInterpreter
       if val = @vars[v.name]?
         return val
       end
+      return evaluate(Call.new(nil, "debug").at(v)) if v.name == "debug"
       # The parser reads a bare `skip_file` (`{% skip_file %}`, `{% skip_file unless ... %}`) as a variable; hosted
       # calls the macro method (macros.cr `def skip_file`).
       if v.name == "skip_file"
@@ -1352,9 +1351,11 @@ pub class MacroInterpreter
           return resolve_free_binding(bound)
         end
       end
+      return TypeNode.new(path.names.join("::")) if path.written_type
       if lookup = @path_lookup
         if constant = lookup.call(path)
-          return constant
+          return constant unless constant.is_a?(TypeNode) && (written = constant.written)
+          return resolve_written_type(written)
         end
       end
       if path.names.size == 1 && MacroAnswers.builtin_type?(path.names[0])
@@ -1445,12 +1446,10 @@ pub class MacroInterpreter
       return HashLiteral.new(new_entries)
     end
 
-    # Hosted clones a range as it is (interpreter.cr:787) and evaluates its ends only where it reads them; the
-    # port evaluates them here, but leaves an end holding a node hosted could not execute as written instead of
-    # refusing it.
+    # Hosted clones a range as it is (interpreter.cr:787): its ends are the code written, evaluated where they are read.
     if node.is_a?(RangeLiteral)
       rng = node.as(RangeLiteral)
-      return RangeLiteral.new(range_end(rng.from), range_end(rng.to), rng.exclusive)
+      return RangeLiteral.new(rng.from, rng.to, rng.exclusive)
     end
 
     if node.is_a?(Assign)
@@ -1537,6 +1536,14 @@ pub class MacroInterpreter
         return range_to_a_call(receiver, cl)
       end
       eval_args = cl.args.map { |a| evaluate(a) }
+      if cl.name == "[]" && eval_args.size == 1 && (cut = eval_args[0]).is_a?(RangeLiteral) && (receiver.is_a?(ArrayLiteral) || receiver.is_a?(TupleLiteral) || MacroMethods.text_like?(receiver))
+        range = read_range(cut)
+        if range.nil?
+          ErrorSites.macro_stopped_in(cl) if ErrorTelling.on?
+          return Nop.new
+        end
+        eval_args[0] = range
+      end
       eval_named : Hash(String, ASTNode)? = nil
       if named = cl.named_args
         values = {} of String => ASTNode
@@ -1675,32 +1682,13 @@ pub class MacroInterpreter
     node
   end
 
-  # A range's end, evaluated; an end the evaluation refuses as a node hosted cannot execute stays as written,
-  # since hosted never visits it (`(-> { 2 })..3`, macro_range_proc_end.iyi). Such an end is remembered as
-  # unread.
-  def range_end(node : ASTNode) : ASTNode
-    return node unless @failure.nil?
-    value = evaluate(node)
-    if failure = @failure
-      if failure.message.starts_with?("can't execute ")
-        @failure = nil
-        @unread_ends.add(node.object_id)
-        return node
-      end
-    end
-    value
-  end
-
-  # Hosted reads a range's ends only where it iterates it (`for`, `map`; interpreter.cr:787,
-  # methods.cr interpret_to_range), and refuses there an end it cannot execute. An end range_end kept as
-  # written (a proc literal, or one in parentheses) is evaluated again here, failing as hosted does at that end;
-  # every other end is a value already and is not read again (`(0..x)` with `x` bound to a call keeps that
-  # call, macro_range_value_end_map.iyi). False once the expansion stopped.
-  def range_ends_read(rng : RangeLiteral) : Bool
-    {rng.from, rng.to}.each do |e|
-      evaluate(e) if @unread_ends.includes?(e.object_id) && !halted?
-    end
-    !halted?
+  # The range with its ends evaluated, where something walks it or cuts by it (hosted interpret_to_range and
+  # interpret_to_nilable_range, methods.cr); nil once the expansion stopped.
+  def read_range(range : RangeLiteral) : RangeLiteral?
+    first = evaluate(range.from)
+    return nil if halted?
+    last = evaluate(range.to)
+    halted? ? nil : RangeLiteral.new(first, last, range.exclusive)
   end
 
   # Hosted interpret_to_range(from, to), methods.cr:1723: an iterated range holds two numbers or two chars.
@@ -1765,10 +1753,11 @@ pub class MacroInterpreter
   # `has_constant?`, from the program's types table, when the embedder supplied it (a semantic program's expansions do).
   def program_type_node : TypeNode
     program_node = TypeNode.new("<Program>")
-    if names = @top_level_names
-      program_facts = MacroTypeFacts.new
-      program_facts.has_type = names
-      program_node.facts = program_facts
+    if known = @program_facts
+      facts = known.call
+      facts.metaclass_of = -> : ASTNode? { program_node }
+      facts.instance_of = facts.metaclass_of
+      program_node.facts = facts
     end
     program_node
   end
@@ -1801,6 +1790,7 @@ pub class MacroInterpreter
       !lookup.nil? && !lookup.call(node).nil?
     when Generic
       return false unless resolves?(node.name) && node.type_vars.all? { |written| resolves?(written) }
+      return false if wrong_argument_count(node)
       named = node.named_args
       named.nil? || named.all? { |arg| resolves?(arg.value) }
     when Union     then node.types.all? { |written| resolves?(written) }
@@ -1824,12 +1814,7 @@ pub class MacroInterpreter
       return instance if halted?
       return MacroMethods.interpret_method(@flags, instance, "class", [] of ASTNode, nil, nil) || evaluate(node)
     when ProcNotation
-      args = [] of ASTNode
-      if inputs = node.inputs
-        args.concat(inputs)
-      end
-      args << (node.output || Path.global("Nil"))
-      return evaluate(Generic.new(Path.global("Proc"), args).at(node))
+      return evaluate(written_proc(node))
     end
     evaluate(node)
   end
@@ -1864,7 +1849,7 @@ pub class MacroInterpreter
       first = 0
       after = 1
     elsif base != "Tuple" && (open = generic.index("(")) && generic.includes?("*")
-      params = generic[open + 1, generic.size - open - 2].split(", ")
+      params = generic[open + 1, generic.bytesize - open - 2].split(", ")
       first = params.index { |param| param.starts_with?("*") }
       after = params.size - first - 1 if first
     end
@@ -1979,6 +1964,26 @@ pub class MacroInterpreter
     MacroLayout.of_key(facts.type_key)
   end
 
+  # What is wrong with the number of arguments a generic is written with, nil when it takes them.
+  private def wrong_argument_count(g : Generic) : String?
+    return nil if g.named_args || g.type_vars.any? { |arg| arg.is_a?(Splat) }
+    declared = evaluate(g.name)
+    return nil unless declared.is_a?(TypeNode)
+    shown = declared.name
+    open = shown.index("(")
+    return nil if open.nil? || shown.starts_with?("NamedTuple") || shown.starts_with?("Proc")
+    params = shown[open + 1, shown.bytesize - open - 2].split(", ")
+    given = g.type_vars.size
+    if params.any? { |param| param.starts_with?("*") }
+      return nil if given >= params.size - 1
+      expected = "#{params.size - 1}+"
+    else
+      return nil if given == params.size
+      expected = params.size.to_s
+    end
+    "wrong number of type vars for #{shown} (given #{given}, expected #{expected})"
+  end
+
   # A generic built-in type (`Tuple(Int32, Bool)`, `NamedTuple(a: Int32)`,
   # `Union(Int32, Bool)`) becomes the TypeNode the hosted interpreter would
   # resolve. Tuple and named tuple instances keep their arguments so `size`
@@ -1997,6 +2002,10 @@ pub class MacroInterpreter
     if base.nil? || (known.nil? && !MacroAnswers.builtin_type?(base))
       shown = base || "type"
       fail_at(g, "undefined constant #{shown}")
+      return Nop.new
+    end
+    if wrong = wrong_argument_count(g)
+      fail_at(g, wrong)
       return Nop.new
     end
     args = [] of String
@@ -2046,35 +2055,84 @@ pub class MacroInterpreter
     end
     if facts = node.facts
       facts.instance_of = -> : ASTNode? { node }
+      # These three print their arguments whatever they are asked (hosted to_s_with_options).
+      facts.bare_name = node.name if sized || base == "Proc"
       # The compiler keeps these under Value; what their source says is `struct`.
       if (lookup = @path_lookup) && ["Pointer", "Tuple", "NamedTuple", "StaticArray", "Proc"].includes?(base)
         facts.superclass_of = -> : ASTNode? { lookup.call(Path.global("Struct")) }
       end
-      facts.type_var_members = written_type_members(base, found ? found.name : "", g.type_vars) if g.named_args.nil? && facts.type_var_members.nil?
+      if g.named_args
+        facts.type_var_members = [MacroMemberNode.new(node.name, node.type_args, node.sized, facts, node.member_facts)]
+      elsif facts.type_var_members.nil?
+        facts.type_var_members = written_type_members(base, found ? found.name : "", g.type_vars)
+      end
     end
     node
   end
 
   # The node of a union as the program holds it. Before the program makes instances, it holds a member written `Array(String)`
   # as its generic, `Array(T)`: the member is named as it is written.
-  def written_union_node(written : Array(ASTNode)) : TypeNode?
+  def written_union_node(given : Array(ASTNode)) : TypeNode?
+    written = [] of ASTNode
+    given.each { |type| add_union_member(type, written) }
     node = written_type_node(Union.new(written))
     return nil if node.nil?
     facts = node.facts
-    return node if facts.nil?
+    made = [] of TypeNode
+    written.each do |type|
+      next unless type.is_a?(Generic)
+      instance = evaluate_generic_type(type)
+      made << instance if instance.is_a?(TypeNode) && made.none? { |other| other.name == instance.name }
+    end
+    return node if facts.nil? || made.empty?
     members = facts.union_members
-    return node if members.nil? || !written.any? { |type| type.is_a?(Generic) }
-    named = members.map do |member|
-      shown = written.find { |type| type.is_a?(Generic) && member.name.starts_with?("#{generic_base_name(type.as(Generic).name)}(") }
-      next member if shown.nil?
-      made = evaluate_generic_type(shown.as(Generic))
-      next member unless made.is_a?(TypeNode)
-      MacroMemberNode.new(made.name, made.type_args, made.sized, member.facts, member.member_facts)
+    if members.nil?
+      return made[0] if made.size == 1
+      fail_at(given[0], "a union of #{made.map { |instance| instance.name }.sorted.join(" and ")} alone is not ported to macros")
+      return node
+    end
+    named = [] of MacroMemberNode
+    members.each do |member|
+      shown = made.select { |instance| member.name.starts_with?("#{instance.name[0, instance.name.index('(') || 0]}(") }
+      named << member if shown.empty?
+      shown.sorted_by { |instance| instance.name }.each { |instance| named << MacroMemberNode.new(instance.name, instance.type_args, instance.sized, member.facts, member.member_facts) }
     end
     facts.union_members = named
     renamed = TypeNode.new("(#{named.map { |member| member.name }.sorted.reject { |name| name == "Nil" }.join(" | ")}#{named.any? { |member| member.name == "Nil" } ? " | Nil" : ""})")
+    facts.bare_name = renamed.name
     renamed.facts = facts
     renamed
+  end
+
+  # Adds the members *type* writes: those of a union, and the instance an alias or an arrow stands for.
+  private def add_union_member(type : ASTNode, into : Array(ASTNode)) : Nil
+    value = alias_value(type)
+    if value.is_a?(Union)
+      value.types.each { |member| add_union_member(member, into) }
+    elsif value.is_a?(Generic) && generic_base_name(value.name) == "Union"
+      value.type_vars.each { |member| add_union_member(member, into) }
+    else
+      into << (value.is_a?(ProcNotation) ? written_proc(value) : value)
+    end
+    nil
+  end
+
+  # `T -> U` as the instance of `Proc` it writes.
+  private def written_proc(type : ProcNotation) : Generic
+    args = [] of ASTNode
+    if inputs = type.inputs
+      args.concat(inputs)
+    end
+    args << (type.output || Path.global("Nil"))
+    Generic.new(Path.global("Proc"), args).at(type)
+  end
+
+  # The instance *type* writes where it is the name of an alias of one; *type* itself otherwise.
+  private def alias_value(type : ASTNode) : ASTNode
+    return type if !type.is_a?(Path) || type.written_type || (type.names.size == 1 && @free_bindings.has_key?(type.names[0]))
+    lookup = @path_lookup
+    found = lookup ? lookup.call(type) : nil
+    found.is_a?(TypeNode) ? found.written || type : type
   end
 
   # The node of a type as the program holds it; nil where no program is asked, or it does not know the type yet.
@@ -2098,7 +2156,7 @@ pub class MacroInterpreter
     resolved = written_type?(node) ? resolve_written_type(node) : evaluate(node)
     text = resolved.to_s
     # A union among a type's arguments stands without its parentheses: `Box(Int32 | Nil)`.
-    node.is_a?(Union) && text.starts_with?("(") ? text[1, text.size - 2] : text
+    node.is_a?(Union) && text.starts_with?("(") ? text[1, text.bytesize - 2] : text
   end
 
   # Runs a `for` body once per element. `firsts`, `seconds` and `thirds` hold
@@ -2181,8 +2239,8 @@ pub class MacroInterpreter
       end
       run_for_body(mf, firsts, seconds, thirds)
     elsif exp_val.is_a?(RangeLiteral)
-      rng = exp_val.as(RangeLiteral)
-      return Nop.new unless range_ends_read(rng)
+      rng = read_range(exp_val.as(RangeLiteral))
+      return Nop.new if rng.nil?
       first = rng.from
       last = rng.to
       # Hosted raises this without a node (interpreter.cr:264, methods.cr:1724), so it has no location.
@@ -2350,8 +2408,13 @@ pub class MacroInterpreter
     end
 
     if node.is_a?(MacroVerbatim)
-      mv = node.as(MacroVerbatim)
-      mv.exp.to_s(@str)
+      written = node.exp
+      # Piece by piece: a list of nodes prints each on a line of its own.
+      if written.is_a?(Expressions)
+        written.expressions.each { |piece| piece.to_s(@str) }
+      else
+        written.to_s(@str)
+      end
       @last = Nop.new
       return @last
     end

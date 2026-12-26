@@ -8,6 +8,15 @@ def f(x : _) : String
   "other"
 end
 
+# Among the alternatives of a type argument.
+def f(x : Array((Int32 -> _) | Nil)) : String
+  "listed #{typeof(x)}"
+end
+
+def f(x : {(Int32 -> _) | Nil, Int32}) : String
+  "paired #{typeof(x)}"
+end
+
 class Slot
   @f : (Int32 -> Nil) | (String -> Nil) | Nil
 
@@ -47,6 +56,8 @@ def both(x : T, & : T -> V) : {(T -> V), (-> T)?, Hash(String, -> V)} forall T, 
 end
 
 puts f(->(x : Int32) { x }), f(nil), f(->(x : String) { nil }), f(->(x : Char) { nil }), f(3)
+puts f([->(x : Int32) { x }]), f([nil]), f([->(x : Char) { nil }])
+puts f({->(x : Int32) { x }, 1}), f({nil, 2}), f({->(x : Char) { nil }, 1})
 s = Slot.new
 puts s.run
 s.put(->(x : Int32) { x })

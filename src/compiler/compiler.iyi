@@ -43,7 +43,7 @@ import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_current_dir}
-import compiler/foundation/error_text::{ErrorFrame, ErrorText}
+import compiler/foundation/error_text::{ErrorFrame, ErrorText, KeptNames}
 import compiler/semantic/error_report::{ErrorReport}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/std_hints::{StdHints}
@@ -144,7 +144,7 @@ pub class Compiler
   property config : CompilerConfig
   property loader : Loader
   property emit_ir : Bool
-  property refusal : String?
+  @refusal : String?
   # The program a CompilerConfig#no_codegen or #top_level_only compile ended with, and the files it read.
   getter analysed : TypedProgram? = nil
   getter analysed_modules : Array(ModuleInfo) = [] of ModuleInfo
@@ -894,6 +894,10 @@ pub class Compiler
     nil
   end
 
+  def refusal : String?
+    (message = @refusal) ? KeptNames.shown(message) : nil
+  end
+
   # Records the start of a phase when probing. A phase that exits the process (refuse_port) leaves its start as the last line.
   def typed_start(phase : String) : Nil
     adapt_collector_growth
@@ -1009,7 +1013,7 @@ pub class Compiler
           next if dep.nil?
           moved[fn] = true
           taken = dep.ast.is_a?(Expressions) ? dep.ast.as(Expressions).expressions : [dep.ast]
-          expand_body_requires(Expressions.new(taken), dep, by_file, moved, true).as(Expressions).expressions.each { |inner| nodes << inner }
+          nodes << Expressions.of_file(expand_body_requires(Expressions.new(taken), dep, by_file, moved, true).as(Expressions).expressions, fn)
           dep.ast = Expressions.new([] of ASTNode)
         end
       else
@@ -1171,11 +1175,10 @@ pub class Compiler
     root = assemble_root(classes, libs, all_defs, funs, top_level)
     user_files = Set(String).new
     user_files.add(normalize_path(entry.filename))
+    # A file a `require` loads is none of them, whatever it imports: hosted keeps its imports as the module's or the entry's
+    # that requires it (iyi_module_imports), so its defs are typed where they are called.
     resolved.each do |mod_info|
-      unless mod_info.user_imports.empty?
-        user_files.add(normalize_path(mod_info.filename))
-        mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }
-      end
+      mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }
     end
     typed.prog.user_files = user_files
     append_definition_probes(typed.prog, root, user_files) if probes
@@ -1222,7 +1225,7 @@ pub class Compiler
 
   # Flatten unit-level expression groups without entering a declaration's scope.
   def self.unit_tops(node : ASTNode, tops : Array(ASTNode)) : Nil
-    if node.is_a?(Expressions)
+    if node.is_a?(Expressions) && node.code_of.nil?
       node.as(Expressions).expressions.each { |child| Compiler.unit_tops(child, tops) }
     elsif !node.is_a?(Nop)
       tops << node
@@ -1265,6 +1268,13 @@ pub class Compiler
     children.each do |child|
       if child.is_a?(Annotation)
         annotations << child
+        next
+      end
+      # A file required in the body: what it declares is the module's, and its code has variables of its own.
+      if child.is_a?(Expressions) && (file = child.code_of)
+        parts = Compiler.module_parts(ModuleDef.new(md.name, Expressions.new(child.expressions)), flags, host_flags)
+        declarations.concat(parts[0])
+        runtime << Expressions.of_file(parts[1], file) unless parts[1].empty?
         next
       end
       # A `require` written below a header's first code loads nothing (a file already loaded) or is refused by name
@@ -1423,24 +1433,10 @@ pub class Compiler
 
   # --- Helper utilities ---
 
-  def self.last_index_of(s : String, char : Char) : Int32?
-    i = s.size - 1
-    while i >= 0
-      return i if s[i] == char
-      i = i - 1
-    end
-    nil
-  end
-
   def self.module_name_from_path(fn : String) : String
-    idx = last_index_of(fn, '/')
-    base = if i = idx
-             fn[i + 1, fn.size - i - 1]
-           else
-             fn
-           end
+    base = Loader.basename(fn)
     if base.ends_with?(".iyi")
-      base[0, base.size - 4]
+      base[0, base.bytesize - 4]
     else
       base
     end

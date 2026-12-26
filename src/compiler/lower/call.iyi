@@ -416,12 +416,9 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     pending_visit_node("super to the primitive #{primitive} (hosted call.cr: codegen_primitive with the scope as owner)")
   end
   # `class` on a module-typed value of one includer is that includer's metaclass id (hosted type_id(type.metaclass) of
-  # the one lookup match); the receiver is still evaluated. The other primitives read the value as the module's.
-  trait_class_receiver : Type? = nil
+  # the one lookup match), which lower_primitive_call reads off the module. The other primitives read the value as the module's.
   if single_dispatch && !primitive.nil? && !single_dispatch.as(DispatchTarget).receiver.is_a?(VirtualType) && !single_dispatch.as(DispatchTarget).receiver.is_a?(VirtualMetaclassType)
-    if primitive == "class" && node.obj
-      trait_class_receiver = single_dispatch.as(DispatchTarget).receiver
-    else
+    unless primitive == "class" && node.obj
       pending_visit_node("a primitive dispatched on trait receiver #{single_dispatch.as(DispatchTarget).receiver.full_name} (hosted call.cr: trait dispatch)")
     end
   end
@@ -460,7 +457,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       return
     end
     # The receiver and arguments are lowered first: the hosted cleanup transforms them before it marks the caller.
-    lower_primitive_call(low, node, def_node, trait_class_receiver)
+    lower_primitive_call(low, node, def_node)
     note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
     return
   end
@@ -778,7 +775,7 @@ end
 def check_receiver_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, rt : Type, dispatch : Array(DispatchTarget)?) : Nil
   trait_type : Type? = nil
   trait_type = rt if TypeIndirection.includer_dispatch?(rt)
-  layout = TypeIndirection.remove_indirection(rt)
+  layout = trait_type.nil? ? TypeIndirection.remove_indirection(rt) : TypeIndirection.includers_value_type(rt)
   return if !trait_type.nil? && layout.object_id == rt.object_id
   members = layout.is_a?(UnionType) ? layout.as(UnionType).union_types : [layout]
   members.each do |member|
@@ -873,7 +870,8 @@ def virtual_arm_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call, concret
       return level if dispatch_owned_by?(targets, level)
       converts = !low.analysed.unconverted_calls.includes?(node.object_id)
       found = low.analysed.lookup_call_arms(lookup_in, owner, node.name, node.args, node, ArmWalk::Modules, false, false, converts)
-      return level unless found.matches.empty?
+      # A copy of the inherited def, made for another call, is what the call runs above this level.
+      return level unless found.matches.all? { |match| low.analysed.program.inherited_copy?(match.definition) }
     end
     if level.is_a?(ClassType)
       current = level.as(ClassType).superclass
@@ -1134,6 +1132,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     arm_type = low.analysed.call_result(node, arm.return_type)
     raise "BUG: a dispatched arm of #{node.name} has no call type (hosted call.cr: codegen_dispatch)" if arm_type.nil?
     arm_ret = arm_type.as(Type)
+    # A getter of a number or an object leaves its value: only one held in memory is worth its address.
+    arm_address = address && passed_by_value?(arm_ret)
     if prim = primitive_name(arm.definition.body)
       unless node.block.nil?
         pending_visit_node("a block passed to a dispatched primitive (hosted call.cr: codegen_call, Primitive body)")
@@ -1166,11 +1166,11 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
           emit_def_call(low, node, arm.definition, func, passed_self, arm_values, arm_ret)
         end
       else
-        codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, passed_self, params, arm_values, arm_class_owner, address)
+        codegen_call_with_block(low, node, block.as(Block), arm.definition, arm_ret, self_type, passed_self, params, arm_values, arm_class_owner, arm_address)
       end
     else
       self_type = passed_self.nil? ? nil : arm.receiver
-      emit_single_call(low, node, arm.definition, arm_ret, self_type, passed_self, arm_class_owner, params, arm_values, address)
+      emit_single_call(low, node, arm.definition, arm_ret, self_type, passed_self, arm_class_owner, params, arm_values, arm_address)
     end
     unless block_ended?(low)
       if phi_wants
@@ -1214,7 +1214,7 @@ def dispatch_receiver_storage(low : Lowerer, obj : ASTNode, runtime_type : Type)
   return nil if slot.nil?
   lv = slot.as(LowerVar)
   return nil if lv.already_loaded
-  return nil if TypeIndirection.includers_value_type(lv.type).full_name != runtime_type.full_name
+  return nil if TypeIndirection.remove_indirection(lv.type).full_name != runtime_type.full_name
   lv.pointer
 end
 
@@ -1374,6 +1374,8 @@ pub def receiver_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Type
   t = low.analysed.type_of?(obj.as(ASTNode))
   raise "BUG: the analysed program has no type for the receiver of #{node.name} (hosted call.cr: prepare_call_args)" if t.nil?
   owner = t.as(Type)
+  # A value narrowed to a generic class (`shape.is_a?(Tile)`) is one of its instances: the only one, as the call has one target.
+  owner = TypeIndirection.remove_indirection(owner) if owner.is_a?(GenericClassType)
   if owner.is_a?(MetaclassType)
     return checked_metaclass_receiver(low, node, owner.as(MetaclassType), low.analysed.target_def?(node))
   end

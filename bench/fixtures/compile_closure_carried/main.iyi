@@ -41,7 +41,8 @@ def nested : Nil
   once { |b| v = 2.5 }
 end
 
-# No write follows the proc in its block: it is what it was made with.
+# No write follows the proc in its block, but one may run before the proc does: it is of that type too. The shipped compiler
+# says what it was made with.
 def before : Nil
   v = "a"
   once { |b| puts typeof(-> { v }) }

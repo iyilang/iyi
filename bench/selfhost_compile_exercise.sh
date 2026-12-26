@@ -1079,6 +1079,11 @@ dead_block_closured_port() {
 block_closures_port() {
   prelude_port block_closures "$REPO/bench/fixtures/compile_block_closures" main.iyi
 }
+# What a write after a proc was made leaves of the variable, by the port's own answers: `typeof(-> { v })` counts a later write.
+closure_carried_port() {
+  cp "$REPO/bench/fixtures/compile_closure_carried/main.expected" "$WORK/out_cr_closure_carried.txt"
+  prelude_port closure_carried "$REPO/bench/fixtures/compile_closure_carried" main.iyi
+}
 # A closure's read of a variable takes what is assigned after the closure is made. The shipped compiler reads the memory as the
 # type the variable had before.
 late_closure_reads_port() {
@@ -1448,7 +1453,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="abstract_answers closure_carried widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program"
+TYPING_FIXTURES="abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -2393,6 +2398,13 @@ if prelude_shipped case_it "$REPO/bench/fixtures/compile_case_it" main.iyi \
   echo "  compile_case_it: identical stdout ($(tr -d '\r' < "$WORK/out_cr_case_it.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_case_it diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if closure_carried_port; then
+  echo "  compile_closure_carried: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_closure_carried.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_closure_carried: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8454,7 +8466,7 @@ mutate_compiler_source "a write a proc already holds the variable of carries on 
   end' \
   '    meta.merged
   end' \
-  -- check_port_fn typing_port closure_carried
+  -- check_port_fn closure_carried_port
 mutate_compiler_source "a block's output stays bound to what an earlier pass's block left" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @def_free_types.delete(clone)' \
@@ -8464,7 +8476,7 @@ mutate_compiler_source "a block another key's call typed since is taken as it is
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          if instance.object_id == latest.object_id && typed_since?(flow)' \
   '          if false && typed_since?(flow)' \
-  -- check_port_fn typing_port closure_carried
+  -- check_port_fn closure_carried_port
 mutate_compiler_source "a named argument's free variable is bound by all of its type" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '(FreeBindings.mentions?(union_written.as(ASTNode), match_free) || named_arg.type.is_a?(UnionMetaclassType))' \
@@ -8480,7 +8492,7 @@ mutate_compiler_source "a cleanup narrows the variable from what it was where th
   "$REPO/src/compiler/semantic/closures.iyi" \
   '            elsif off = binding.narrowing_cleanup_off(whole)' \
   '            elsif !decided && (off = binding.narrowing_cleanup_off(whole))' \
-  -- check_port_fn typing_port closure_carried
+  -- check_port_fn closure_carried_port
 mutate_compiler_source "what a def takes is read by the imports of the def's own file alone" \
   "$REPO/src/compiler/types/lookup.iyi" \
   '      curr = program.headerless_import?(path.names[0]) if curr.nil?' \
@@ -8515,12 +8527,12 @@ mutate_compiler_source "a variable of one type narrowed in a cleanup is refused 
   "$REPO/src/compiler/semantic/closures.iyi" \
   ' && binding.variable.type.is_a?(UnionType)' \
   '' \
-  -- check_port_fn typing_port closure_carried
+  -- check_port_fn closure_carried_port
 mutate_compiler_source "a cleanup closed before the variable is written again is refused" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '            if !decided || binding.bound_odd_read?(whole)' \
   '            if !decided || binding.cleanup_reads.size > 0 || binding.bound_odd_read?(whole)' \
-  -- check_port_fn typing_port closure_carried
+  -- check_port_fn closure_carried_port
 mutate_compiler_source "a required file that imports has its uncalled defs typed" \
   "$REPO/src/compiler/compiler.iyi" \
   '      mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }' \

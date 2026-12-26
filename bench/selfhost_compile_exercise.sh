@@ -8450,6 +8450,11 @@ mutate_compiler_source "a write a proc already holds the variable of carries on 
   '    meta.merged
   end' \
   -- check_port_fn typing_port closure_carried
+mutate_compiler_source "a block another key's call typed since is taken as it is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if instance.object_id == latest.object_id && typed_since?(flow)' \
+  '          if false && typed_since?(flow)' \
+  -- check_port_fn typing_port closure_carried
 mutate_compiler_source "a named argument's free variable is bound by all of its type" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '(FreeBindings.mentions?(union_written.as(ASTNode), match_free) || named_arg.type.is_a?(UnionMetaclassType))' \

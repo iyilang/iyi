@@ -16,8 +16,15 @@ end
 abstract class Shape
   getter wide : Wide
   getter count : Int64 = 3_i64
+  @@kept : Wide = Wide.new(1_i64)
 
   def initialize(@wide : Wide)
+  end
+
+  # A class variable, which any code may write, beside arguments that only read.
+  @[NoInline]
+  def self.a_class_variable(p : Shape, n : Int64) : Int64
+    p.two(@@kept, n &+ 1_i64) &+ p.two(@@kept, p.count) &+ p.two(@@kept, @@kept.far? ? @@kept.rest[2] : -n)
   end
 end
 
@@ -45,12 +52,6 @@ def a_variable(p : Shape, w : Wide) : Int64
   p.two(w, twice(w.a))
 end
 
-# A field, beside arguments that only read.
-@[NoInline]
-def a_field(p : Shape, n : Int64) : Int64
-  p.two(p.wide, n &+ 1_i64) &+ p.two(p.wide, p.count) &+ p.two(p.wide, p.wide.far? ? p.wide.rest[2] : -n)
-end
-
 # The answer of a call is in a place of its own.
 @[NoInline]
 def an_answer(p : Shape, n : Int64) : Int64
@@ -59,5 +60,5 @@ end
 
 p = Program.args.size == 0 ? Round.new(Wide.new(1_i64)) : Square.new(Wide.new(1_i64))
 puts a_variable(p, Wide.new(1_i64))
-puts a_field(p, 4_i64)
+puts Shape.a_class_variable(p, 4_i64)
 puts an_answer(p, 5_i64)

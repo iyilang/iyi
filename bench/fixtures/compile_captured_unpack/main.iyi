@@ -1,6 +1,5 @@
 # A block kept as a proc takes a tuple apart for its parameters, as a yielded one does: the proc has the tuple for its
-# argument, and its body starts with the parameters' assignments. A splat parameter has the inputs the others leave as
-# one tuple.
+# argument, and its body starts with the parameters' assignments. (A splat parameter: compile_kept_block_parameters.)
 import std/iterator::{Iterator}
 import std/enumerable
 
@@ -10,10 +9,6 @@ end
 
 def done(&work : {Int32, String} -> Nil) : Nil
   work.call({3, "x"})
-end
-
-def packed(&work : Int32, String -> U) : U forall U
-  work.call({4, "p"})
 end
 
 class Handlers
@@ -52,4 +47,3 @@ puts Iterator.of(pairs).map { |k, v| "#{k}#{v}" }.to_a
 puts Iterator.of(pairs).select { |k, v| v > 1 }.map { |k, v| {v, k} }.to_a
 puts Iterator.of(["p", "q"]).with_index.map { |w, i| "#{w}#{i}" }.to_a
 puts Iterator.of(["p", "q"]).zip(Iterator.of([1, 2])).map { |w, i| w * i }.to_a
-puts packed { |*all| all.inspect }

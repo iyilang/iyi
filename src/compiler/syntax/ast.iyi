@@ -4483,6 +4483,9 @@ pub class Def < ASTNode
   property origin : Def? = nil
   # Set on the `->` def of a captured block's literal (hosted semantic/ast.cr 151). A clone does not carry it.
   property captured_block : Bool = false
+  # The names a captured block's parameters take a tuple apart into: its own, though its body assigns them and the code
+  # around it may have variables of those names. A clone does not carry it.
+  property unpacked : Array(String)? = nil
   # The `->` def of the proc a `defer` registers under the iyi prelude (hosted syntax/ast.cr 1658): it runs
   # only when its frame will never resume.
   property iyi_defer : Bool = false

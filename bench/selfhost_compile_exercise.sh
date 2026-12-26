@@ -7951,8 +7951,13 @@ mutate_compiler_source "a block typed again loses the types of its own locals" \
   -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a block typed again loses which of its locals are read unset" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'Set(String).new, held_locals.nil_resets, held_locals.declared)' \
+  'Set(String).new, Set(String).new, held_locals.declared)' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a block typed again meets the local it declares as one declared before" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'Set(String).new, held_locals.nil_resets, held_locals.declared)' \
   'Set(String).new, held_locals.nil_resets, Hash(String, DeclaredLocal).new)' \
-  'Set(String).new, Set(String).new, Hash(String, DeclaredLocal).new)' \
   -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a callee typed again loses which of its locals are read unset" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

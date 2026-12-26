@@ -7043,6 +7043,16 @@ require "./file"
         IyiHeap.write64(w + W_LIVE_ARENA, 0_u64)
       end
 
+      # The helpers a mark in the stop asks for, by the work: one per MiB
+      # the last mark found live, up to the number wanted — fifteen helpers
+      # on a three-MiB heap spent the mark waking, contending for the pool
+      # and detecting the end (94 ms across binary trees against 47 with
+      # three), and a large live set is where they pay.
+      def self.mark_helpers : UInt64
+        helpers = IyiStat.get(IyiStat::LAST_MARKED).unsafe_div(PARALLEL_FROM)
+        helpers > @@helpers_wanted ? @@helpers_wanted : helpers
+      end
+
       # One mark phase. Returns how many objects came out black, which is the
       # live count the exercise checks and the number Stage 6 will sweep
       # against.
@@ -7066,13 +7076,7 @@ require "./file"
         # mark's clock started (`watch_overdue`).
         expect_idle(w, true)
         mark_begins
-        # Helpers by the work: one per MiB the last mark found live, up to
-        # the number wanted — fifteen helpers on a three-MiB heap spent
-        # the mark waking, contending for the pool and detecting the end
-        # (94 ms across binary trees against 47 with three), and a large
-        # live set is where they pay.
-        helpers = IyiStat.get(IyiStat::LAST_MARKED).unsafe_div(PARALLEL_FROM)
-        helpers = @@helpers_wanted if helpers > @@helpers_wanted
+        helpers = mark_helpers
         if helpers > 0_u64
           start_helpers(helpers)
           helpers = @@helpers if @@helpers < helpers
@@ -9555,14 +9559,6 @@ require "./file"
 
       def self.collect_locked(eager : Bool) : Nil
         decide_helpers
-        {% if flag?(:win32) && flag?(:x86_64) %}
-          # Every helper a mark may ask for, made before anything stops.
-          # `mark` makes the ones missing inside the stop, and a thread
-          # made there runs the C runtime's and every DLL's thread attach
-          # under the loader lock, which a thread suspended while holding
-          # it would never release.
-          start_helpers(@@helpers_wanted)
-        {% end %}
         # Debt left from the last epoch: an unswept arena wears the last
         # mark's colours, and a mark over them would call last cycle's
         # black this cycle's live — and, worse, never re-count it, so an
@@ -9577,6 +9573,15 @@ require "./file"
         while sweep_one_before_stop
           IyiStat.bump(IyiStat::DEBT_PAID_BEFORE_STOP, 1_u64)
         end
+        {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
+          # Every helper this mark asks for, made before anything stops.
+          # `mark` makes the ones missing inside the stop, and a thread made
+          # there needs what a stopped thread may hold and never release:
+          # the loader lock on Windows, where it runs every DLL's thread
+          # attach, and the C library's allocator everywhere else, where
+          # `pthread_create` calls it.
+          start_helpers(mark_helpers)
+        {% end %}
         started = now_ns
         {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
           others = IyiThread.stop_others
@@ -9777,19 +9782,20 @@ require "./file"
             finish_stopped(started, others)
             return false
           end
-          # A large live set. Every helper there is, and the reason is the
-          # opposite of the stop's: a mark inside a pause pays for waking
-          # and for detecting its end on the critical path, so fifteen
-          # helpers over a three-megabyte heap cost twice what three did;
-          # beside the program the mark's length is what the mutator pays
-          # for - in barrier work, in assists and in a budget it cannot
-          # reset - and the cores are otherwise idle. Sized by the last
-          # mark's live bytes here, binary trees ran a tenth slower than
-          # with all of them.
+          # A mark beyond the bound goes beside the program. For a single
+          # program thread, ask for two helpers and one more for every 8 MiB
+          # the last mark found live: held at three, a program with 100 MiB
+          # live ran a tenth longer on eight cores. A multithreaded program
+          # may need the whole pool to keep up with allocation and barrier
+          # work.
           helpers = @@helpers
+          if IyiThread.program_threads <= 1_u64
+            helpers = 2_u64 &+ IyiStat.get(IyiStat::LAST_MARKED).unsafe_div(8388608_u64)
+            helpers = @@helpers if helpers > @@helpers
+          end
           {% if flag?(:win32) %}
-            # Every helper there is, while the cores are otherwise idle -
-            # and not past them: a program running threads of its own has
+            # Do not ask for more helpers than there are cores available:
+            # a program running threads of its own has
             # them on those cores, and each helper beyond the cores it
             # leaves took one from a thread of the program's. Measured on
             # twelve cores with eleven helpers, four threads allocating

@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **Concurrent marking asks for fewer helper threads.** A single-threaded
+  program now asks for two marking helpers and one more for every 8 MiB of
+  live data, instead of the whole pool. Three programs that allocate took 11
+  to 12% less CPU time on an eight-thread Windows machine, with wall time
+  unchanged. A program running threads of its own still gets the whole pool
+  (#430, @jwaldrip).
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).
@@ -37,6 +43,11 @@
 
 ### Fixed
 
+- **A collection no longer starts a helper thread while the program is
+  stopped.** On Linux and macOS a collection the program asked for made its
+  missing helpers inside the pause. In a program with threads in C, a
+  stopped thread could hold the C library's allocator, which starting a
+  thread needs, and the program hung. Windows already started them first.
 - **A Windows program whose threads start together no longer ends "out of
   memory" with memory free.** Two threads that each asked for their first
   heap arena could take each other's address 64 times running, once in
@@ -34188,7 +34199,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,944-line library and nothing else. Every other
+  written against iyi's own 37,950-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

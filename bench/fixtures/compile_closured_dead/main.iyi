@@ -73,6 +73,24 @@ def unreached(k : Int32) : Nil
   puts k
 end
 
+# A block whose value a proc gives, in a branch nothing enters before the loop's body is typed with what it assigns.
+def one(& : Int32 -> T) : T forall T
+  yield 1
+end
+
+def later : Nil
+  seen = "a"
+  [1, 2].each do |z|
+    if seen.is_a?(Int32)
+      seen = nil
+    elsif seen.nil?
+      puts one { |x| -> { seen }.call.inspect }
+    end
+  end
+  puts seen.nil?
+end
+
+later
 taken(3)
 taken("a")
 unreached(2)
@@ -80,3 +98,23 @@ before(3)
 once(3)
 kept(3)
 alike(3)
+
+top = "a"
+[1, 2].each do |z|
+  if top.is_a?(Int32)
+    top = nil
+  elsif top.nil?
+    puts one { |x| -> { top }.call.inspect }
+  end
+end
+puts top.nil?
+
+held = -> { top }
+[1, 2].each do |z|
+  if top.is_a?(Int32)
+    top = 'c'
+  elsif top.is_a?(Char)
+    puts one { |x| top.inspect }
+  end
+end
+puts held.call.inspect

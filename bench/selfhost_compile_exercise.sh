@@ -8350,6 +8350,11 @@ mutate_compiler_source "a splat in a task's block is not known" \
   '    elsif node.is_a?(Splat)' \
   '    elsif node.is_a?(Splat) && false' \
   -- check_port_fn typing_port task_names
+mutate_compiler_source "a block in a branch nothing enters is refused beside a closure" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if @dead_depth > 0 && beside_closure?(node)' \
+  '    if false' \
+  -- check_port_fn typing_port closured_dead
 mutate_compiler_source "a captured local a test leaves no type is read as nothing" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '          if odd.nil? && binding.untyped_reads.any? { |entry| binding.bound.has_key?(entry) }' \

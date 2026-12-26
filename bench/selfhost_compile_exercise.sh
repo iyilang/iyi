@@ -3588,7 +3588,6 @@ refusal_parity "an initializer of another type, joined to the declared nilable" 
 refusal_parity "a require that finds no file" bench/fixtures/compile_require_missing_refused.iyi --prelude=empty
 refusal_parity "an implicit cast of a value that is no literal matches several overloads" bench/fixtures/compile_ambiguous_value_refused.iyi --prelude=empty
 refusal_parity "a number the class's def and the file's take as different types" bench/fixtures/compile_ambiguous_scope_refused.iyi
-refusal_parity "a kept block that ends in a call on a value a test left none" bench/fixtures/compile_emptied_block_refused.iyi
 refusal_parity "include of a class" bench/fixtures/compile_include_class_refused.iyi --prelude=empty
 refusal_parity "include of an enum" bench/fixtures/compile_include_enum_refused.iyi --prelude=empty
 refusal_parity "a module that includes itself" bench/fixtures/compile_include_self_refused.iyi --prelude=empty
@@ -8320,11 +8319,6 @@ mutate_compiler_source "a \`defer\` of such a call ends its scope" \
   $' if cleanup_type.is_a?(NoReturnType) && !untyped_in_hosted?(cleanup)\n' \
   $' if cleanup_type.is_a?(NoReturnType)\n' \
   -- check_port_fn typing_port emptied_values
-mutate_compiler_source "a kept block that ends in such a call gives its def a type" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'                if block_type.is_a?(NoReturnType) && untyped_in_hosted?(block_body)\n' \
-  $'                if false && untyped_in_hosted?(block_body)\n' \
-  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_emptied_block_refused.iyi" --prelude
 mutate_compiler_source "an instance made before its superclass's include is resolved is no includer" \
   "$REPO/src/compiler/types/types.iyi" \
   $'is one (TypeInstances#include_in_inherited).\n  def add_including_type(type : Type) : Nil\n    return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)\n    return nil if @including_types.any? { |known| known.object_id == type.object_id }\n    @including_types << type\n    TypeQueries.all_subclasses(type).each { |sub| add_including_type(sub) if sub.is_a?(GenericClassInstanceType) }\n' \

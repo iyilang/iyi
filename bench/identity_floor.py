@@ -425,6 +425,7 @@ ALLOWED_LINES: list[tuple[str, str]] = [
     # may not write down. Same table, same language, one predicate apart.
     (r"crystal_types|crystal_requires|crystal_private", "what a --crystal consumer already has, carried by name"),
     (r"a \*Crystal\* source", "a sentence about the other language"),
+    (r'TRIPWIRE_TOOLS="\$TRIPWIRE_TOOLS crystal iyi"', "the seeded tests deny the Crystal compiler by its name"),
 ]
 
 PATH_RES = [(re.compile(p), why) for p, why in ALLOWED_PATHS]

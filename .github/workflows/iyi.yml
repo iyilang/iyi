@@ -388,7 +388,7 @@ jobs:
           STOOP_PROBE: git hash-object .build/iyi
   # The compiler written in iyi, built by the seed a master run kept (the fixed
   # point the self-host gates reach), builds itself and then iyi's named tests.
-  # No Crystal compiler, no hosted compiler and no external tool is involved.
+  # No bootstrap compiler, no hosted compiler and no external tool is involved.
   selfbuilt:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfbuilt') }}

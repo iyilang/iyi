@@ -312,6 +312,9 @@ for clean in (0, 1):
     expect("narrow", "urem7", [r"^  Msub/64"], [r"^  Msub/64[\s\S]*^  Sbfm/"], clean)
     expect("narrow", "udiv3", [r"^  Umulh/64"], [r"^  Umulh/64[\s\S]*^  Sbfm/"], clean)
     expect("narrow", "udiv1", [r"^  Ubfm/64[\s\S]*^  Sbfm/"], [], clean)
+    for fn, instruction in (("and32", "And"), ("or16", "Orr"), ("xor8", "Eor"), ("and_mask32", "AndImm"), ("ashr8", "Asr"), ("ashr_imm16", "AsrImm"), ("lshr_imm32", "LsrImm")):
+        expect("narrow", fn, [op(instruction)], [op(instruction) + r"[\s\S]*^  Sbfm/"], clean)
+    expect("narrow", "lshr_zero32", [r"^  LsrImm/64[\s\S]*^  Sbfm/"], [], clean)
 # N1: selection changes and their refused forms, before and after MIR cleanup.
 for clean in (0, 1):
     expect("n1_imm_checked", "sadd", [r"^  AddsImm/64 .*#imm=1", op("Bcond")], [r"^  MovImm/64 .*#imm=1$"], clean)
@@ -597,6 +600,8 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "pair: accept the wrong second offset" src/compiler/native/aarch64/isel.iyi '    return false unless high == low + scale # pair-adjacent-offset' '    return false unless high == low + scale * 2_i64 # pair-adjacent-offset' pairs
   prove_fold_mutation "narrow overflow: branch on the wrong flag" src/compiler/native/aarch64/isel.iyi 'cond = cond_vs # narrow-overflow-cond' 'cond = cond_vc # narrow-overflow-cond' narrow
   prove_fold_mutation "narrow wrap: skip the extension of a plain add" src/compiler/native/aarch64/isel.iyi 'if (op == Op::Add || op == Op::Sub || op == Op::Mul) && i.aux_int & 2_i64 != 0_i64 && t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' 'if (op == Op::Add || op == Op::Sub || op == Op::Mul) # nsw-skip-canon' narrow
+  prove_fold_mutation "canon: an add is taken for closed" src/compiler/native/aarch64/isel.iyi 'if op == Op::And || op == Op::Or || op == Op::Xor || op == Op::AShr # canon-closed' 'if op != Op::Mul # canon-closed' narrow
+  prove_fold_mutation "canon: a logical shift by zero is taken for extended" src/compiler/native/aarch64/isel.iyi '(op == Op::LShr && value >= 1_i64) # canon-immediate' '(op == Op::LShr && value >= 0_i64) # canon-immediate' narrow
   prove_fold_mutation "n1 checked immediate: exchange unsigned direction" src/compiler/native/aarch64/isel.iyi '    subtract = sub != (signed && value < 0_i64) # n1-unsigned-direction' '    subtract = (sub != (signed && value < 0_i64)) != !signed # n1-unsigned-direction' n1_imm_checked
   prove_fold_mutation "n1 immediate nsw: accept wrapping arithmetic" src/compiler/native/aarch64/isel.iyi ' && i.aux_int & 2_i64 != 0_i64 && i.type.int?' ' && i.type.int?' n1_nsw_imm
   prove_fold_mutation "n1 ldpsw: lose sign extension" src/compiler/native/aarch64/encode.iyi '      base = if load && inst.size == 32 && inst.signed' '      base = if false' n1_ldpsw

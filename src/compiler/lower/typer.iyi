@@ -601,6 +601,12 @@ pub class LowerTyper
     mixed_union_value_area(llvm_type(type))
   end
 
+  # Whether a value of *type* is too large for loads and stores of its words: up to here the module is hosted's, above it
+  # hosted's own takes seconds and gigabytes, or ends the compiler.
+  def moved_whole?(type : IrType) : Bool
+    size_of(type) > 4096
+  end
+
   # The hosted `passed_indirectly?`: a value of more than INDIRECT_ABOVE (128) bytes travels
   # through memory, not as an aggregate (types.cr). A C type's and an extern's are not here.
   def passed_indirectly?(type : Type) : Bool

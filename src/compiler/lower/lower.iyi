@@ -192,9 +192,9 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
 
   program_type = analysed.type_of?(root)
   raise "BUG: the analysed program has no type for its root expression (hosted codegen.cr: codegen)" if program_type.nil?
-  # Nothing reads the value a program ends with. One that travels in memory is not even made: hosted returns it by value,
-  # which for a StaticArray of 1 MB takes gigabytes and gives a program that crashes.
-  valueless = typer.passed_indirectly?(program_type)
+  # Nothing reads the value a program ends with, which hosted returns by value. A large one is not even made: a word at a
+  # time, a StaticArray of 1 MB takes gigabytes and gives a program that crashes.
+  valueless = typer.passed_indirectly?(program_type) && typer.moved_whole?(typer.llvm_type(program_type))
   program_type = program.nil_type if valueless
   low.main_ret_type = program_type
   ret_ir = typer.llvm_return_type(program_type.as(Type))

@@ -1975,6 +1975,7 @@ pub def declare_lib_var(low : Lowerer, lib_fun : LibFun, node : Compiler::Syntax
   made = low.module.add_global(lib_fun.real_name, storage)
   made.tls = TlsModel::GeneralDynamic if lib_fun.thread_local
   made.import_library = lib_import_library(low, node)
+  made.dll_import = low.module.target.windows? && !low.analysed.program.normalizer.has_flag?("static") && !lib_fun.thread_local && !lib_fun.real_name.starts_with?("__iyi_") # dll-variable-imported
   made
 end
 

@@ -685,6 +685,7 @@ class X64Isel
       # A thread-local global written as an operand, which is how the hosted compiler's module names one: each
       # use computes the address afresh, as on aarch64.
       return [thread_local_address(g)] if g.tls != TlsModel::None
+      return [load_leaf_sym(symbol_index(g.name), 0_i64, g.type)] if imported_data?(g) # dll-variable-slot
       return [symbol_address(g.name, g.initializer.nil? && g.linkage == Linkage::External && preemptible?(g.visibility, g.dso_local))]
     end
     if v.is_a?(Function)
@@ -1415,8 +1416,13 @@ class X64Isel
     g = pointer.as(Global)
     return nil if g.tls != TlsModel::None
     external = g.initializer.nil? && g.linkage == Linkage::External && preemptible?(g.visibility, g.dso_local)
-    return nil if external && !win64?
+    return nil if external && !win64? || imported_data?(g)
     symbol_index(g.name)
+  end
+
+  # Whether a global is C's in another image of a Windows program: its symbol is the import table's slot for it.
+  def imported_data?(g : Global) : Bool
+    g.dll_import && g.initializer.nil?
   end
 
   # The base operand of an access through `pointer`: the alloca's frame slot, or the register holding the address.

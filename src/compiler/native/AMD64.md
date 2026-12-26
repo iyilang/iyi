@@ -849,7 +849,7 @@ What is refused, by name and with nothing written:
 | Construct | Refusal |
 |---|---|
 | a call of a function no object defines and the table lists under no DLL | `undefined symbol Beep, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor` |
-| imported data: the table lists functions, so a data symbol of a DLL (libc's `environ`) is such a name, and none is reached through `__imp_` | the same text, with the symbol's name |
+| imported data: the table lists functions, so a data symbol of a DLL (libc's `environ`) is such a name | the same text, with the symbol's name |
 | a library named for the program (`@[Link]`, or a line of `<p.ir>.imports`) that is not a DLL of the floor; one that is (`kernel32`) adds nothing and is accepted | `the program links the library z, and an x86_64 Windows program imports from kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll only: the dependency floor` |
 | another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for` |
 | the same, asked of stage one on any host | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc, and x86_64-pc-windows-gnu was asked for` |

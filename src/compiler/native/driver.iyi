@@ -158,7 +158,8 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
     table[g.name] = obj.symbols.size
     binding = g.linkage == Linkage::External ? SymbolBinding::Global : SymbolBinding::Local
     if g.initializer.nil? && g.linkage == Linkage::External
-      obj.symbols << Symbol.new(object_name(mod, g.name), SymbolKind::Undefined, SymbolBinding::Global)
+      name = object_name(mod, g.name)
+      obj.symbols << Symbol.new(g.dll_import ? "__imp_" + name : name, SymbolKind::Undefined, SymbolBinding::Global)
     else
       kind = g.tls == TlsModel::None ? SymbolKind::Object : SymbolKind::Tls
       obj.symbols << Symbol.new(object_name(mod, g.name), kind, binding, -1)

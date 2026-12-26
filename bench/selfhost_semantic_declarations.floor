@@ -188,8 +188,8 @@ src/compiler/lower/instance_var.iyi 21
 src/compiler/lower/layouts.iyi 22
 # file shrank: the file holds 17 declarations and every one agrees; this row was 18 while the file held more
 src/compiler/lower/locals.iyi 17
-# file shrank: the file holds 74 declarations and every one agrees; this row was 76 while the file held more
-src/compiler/lower/lower.iyi 77
+# file shrank: the file holds 76 declarations and every one agrees; this row was 77 while the file held more
+src/compiler/lower/lower.iyi 76
 # file shrank: the file holds 4 declarations and every one agrees; this row was 5 while the file held more
 src/compiler/lower/pending.iyi 4
 src/compiler/lower/phi.iyi 19
@@ -358,7 +358,8 @@ src/compiler/semantic/local_table.iyi 37
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 34
 # t13 batch + allocate: 812 -> 813 measured; expected 811 (master 809 + allocate 2); the extra +2 is from the batch branches' main_visitor declarations whose own floors were not raised (not attributed per branch)
-src/compiler/semantic/main_visitor.iyi 1410
+# 1410 -> 1401: what a block typed twice kept is taken back (c44c84f59b): the file went from 1428 to 1419 declarations, and 18 differ as before
+src/compiler/semantic/main_visitor.iyi 1401
 # file shrank: the file holds 70 declarations and every one agrees; this row was 73 while the file held more
 src/compiler/semantic/match.iyi 120
 # file shrank: the file holds 64 declarations and every one agrees; this row was 67 while the file held more

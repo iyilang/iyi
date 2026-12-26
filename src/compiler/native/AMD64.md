@@ -31,7 +31,7 @@ normalised (`Movsx`, or `AndImm 1` for i1).
 | Group | Opcodes |
 |---|---|
 | copies and constants | `Mov` `MovF` `MovToF` `MovFromF` `MovImm` |
-| addresses | `Lea` `LeaFrame` `LeaOutgoing` `LeaSym` `LoadGot` `LoadTp` `LeaTpOff` |
+| addresses | `Lea` `LeaFrame` `LeaOutgoing` `LeaSym` `LoadGot` `LoadTp` `LeaTpOff` `LoadGotTpOff` |
 | memory | `Load` `Store` `LoadFrame` `StoreFrame` `StoreOutgoing` |
 | frame | `PushFp` `MovFp` `SpAdjust` `ProbeSp` `SpStore` `SpLoad` `PopFp` |
 | tied integer | `Add` `Sub` `And` `Or` `Xor` `Imul` `Adc` `Sbb`, the `Imm` forms, `Shl` `Shr` `Sar` and their `Imm` forms, `Shld` `Shrd`, `Neg` `Not` |

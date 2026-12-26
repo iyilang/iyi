@@ -7,7 +7,7 @@ module compiler/native/amd64/encode
 # way: segment, mandatory or operand-size prefix, lock, REX, opcode, ModRM, SIB,
 # displacement, immediate. A field that names a symbol is written as zero and
 # recorded as a relocation, with the object model's addend:
-#   - a pc-relative field (PcRel32, X86Branch32, X86GotPcRel) has addend
+#   - a pc-relative field (PcRel32, X86Branch32, X86GotPcRel, X86GotTpOff) has addend
 #     value - 4 - (bytes after the field), the ELF convention;
 #   - an absolute field (Abs64, X86TpOff32) has addend value.
 #
@@ -584,7 +584,7 @@ pub class XWriter
 end
 
 pub def pc_relative?(kind : RelocKind) : Bool
-  kind == RelocKind::PcRel32 || kind == RelocKind::X86Branch32 || kind == RelocKind::X86GotPcRel
+  kind == RelocKind::PcRel32 || kind == RelocKind::X86Branch32 || kind == RelocKind::X86GotPcRel || kind == RelocKind::X86GotTpOff
 end
 
 # A relocated field of `count` bytes. `after` is the number of bytes the

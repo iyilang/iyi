@@ -1762,6 +1762,18 @@ class X64Isel
   # none outlives a call that may have moved the fiber to another thread.
   def thread_local_address(g : Global) : Int32
     return windows_thread_local_address(g) if win64?
+    if @desc.tls == TlsForm::LocalExec && g.initializer.nil? && g.linkage == Linkage::External && g.tls == TlsModel::GeneralDynamic
+      # C's, in an object or a library of the program's own: the linker or the loader writes its offset (initial-exec,
+      # which a library loaded with the program allows).
+      offset = gpr
+      m = xop(XOp::LoadGotTpOff) # initial-exec-offset
+      m.sym = symbol_index(g.name)
+      m.defs << vop(offset)
+      emit(m)
+      address = tied(XOp::Add, thread_pointer, offset)
+      @mf.mark_pointer(address)
+      return address
+    end
     unless @desc.tls == TlsForm::LocalExec && g.tls == TlsModel::LocalExec
       fail("thread-local #{g.name} has the #{g.tls} model; x86_64 Linux lowers only the local-exec model")
       return gpr

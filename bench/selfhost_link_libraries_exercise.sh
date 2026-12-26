@@ -308,7 +308,15 @@ case_artifact() {
 case_missing() { refused "a library that is nowhere" missing "the program links with $LIBRARY, and" "$WITH_LIBS" -- && grep -Fq "$NAME" "$WORK/out/own.txt" && grep -Fq "put its directory in IYI_LIBRARY_PATH" "$WORK/out/own.txt"; }
 case_no_linker() { refused "no linker" named "so the C compiler no-such-linker links it, which could not be started" "$WITH_LIBS" CC=no-such-linker --; }
 [ "$HOST_OS" != windows ] || case_no_linker() { refused "no linker" named "so no-such-linker links it, which could not be started: install the Visual Studio Build Tools" "$WITH_LIBS" CC=no-such-linker --; }
-case_command() { refused "a command in ldflags" command "is refused" "$WITH_LIBS" -- && grep -Fq 'pkg_config: "NAME"' "$WORK/out/own.txt"; }
+case_command() {
+  local way
+  refused "a command in ldflags" command "is refused" "$WITH_LIBS" -- || return
+  for way in 'pkg_config: "NAME"' 'iyi-hosted build'; do
+    grep -Fq "$way" "$WORK/out/own.txt" && continue
+    echo "decisive: the refusal of a command in ldflags does not name $way: $(cat "$WORK/out/own.txt")"
+    return 1
+  done
+}
 case_package_name() {
   [ "$HOST_OS" != windows ] || return 0
   : >"$WORK/asked"

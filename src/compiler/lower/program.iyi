@@ -352,7 +352,7 @@ def link_ask(mod : Module, annotations : Array(LinkAnnotationRecord), link_flags
 end
 
 def command_refusal(flags : String, why : String) : String
-  "the program links with ldflags: #{flags.inspect}, which is refused: #{why}; `pkg_config: \"NAME\"` asks pkg-config for a library's flags"
+  "the program links with ldflags: #{flags.inspect}, which is refused: #{why}; `pkg_config: \"NAME\"` asks pkg-config for a library's flags, and `iyi-hosted build` has a shell read them"
 end
 
 # The link phase: links the objects (native/driver.iyi `link_native_objects`) and writes the executable, what its

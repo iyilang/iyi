@@ -1436,7 +1436,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts extended_program"
+TYPING_FIXTURES="abstract_answers declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts extended_program"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -6362,8 +6362,8 @@ mutate_compiler_source "a closure refused in a pass thrown away is taken as it w
 # A pass thrown away leaves its refusal behind: the next one may type the block.
 mutate_compiler_source "an untyped block in unreachable code is refused in the last pass only" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      if @dead_depth > 0 || leaf_call_below?(blk.body)\n        refuse(anchor, UNTYPED_BLOCK)' \
-  $'      if @dead_depth > 0 && @speculation.depth == 0\n        refuse(anchor, UNTYPED_BLOCK)' \
+  $'      if @dead_depth > 0 || leaf_call_below?(blk.body)\n        refuse_untyped_block(anchor)' \
+  $'      if @dead_depth > 0 && @speculation.depth == 0\n        refuse_untyped_block(anchor)' \
   -- check_port_fn dead_block_closured_port
 # A closure in a closure.
 mutate_compiler_source "a proc literal in a proc literal keeps the types of its first typing" \
@@ -6993,7 +6993,7 @@ mutate_compiler_source "a captured block that nothing reaches, with no output wr
   -- check_port_fn abstract_leaf_port
 mutate_compiler_source "a captured block with no type to give its call is taken" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                refuse(call_node || blk, UNTYPED_BLOCK) if block_type.nil? && (captured_leaf || @dead_depth > 0)
+  '                refuse_untyped_block(call_node || blk) if block_type.nil? && (captured_leaf || @dead_depth > 0)
 ' \
   '' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_untyped_block_refused.iyi"
@@ -8351,8 +8351,8 @@ mutate_compiler_source "Union(A, B) among type arguments takes the class they sh
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a generic with a _ in it is an instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  ' && !writes_free?(generic, first_vars) && !writes_underscore?(generic)' \
-  ' && !writes_free?(generic, first_vars)' \
+  '            unread = writes_free?(generic, first_vars) || writes_underscore?(generic)' \
+  '            unread = writes_free?(generic, first_vars)' \
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a named tuple with a _ in it names a type" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -8364,10 +8364,67 @@ mutate_compiler_source "self in a field of a generic class is the bare generic" 
   '    return current_type if hook.nil? || !(current_type.is_a?(GenericClassType) || current_type.is_a?(GenericModuleType))' \
   '    return current_type if hook.nil? || true' \
   -- check_port_fn typing_port widened_fields
+mutate_compiler_source "what is written alike is compared by the types it names" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return 1 if r2.is_a?(Self) || !t2.is_a?(TraitType) || !text.includes?("self")' \
+  '      return 1 if !text.includes?("self")' \
+  -- check_port_fn typing_port abstract_answers
+mutate_compiler_source "a parameter restricted by _ answers no abstract def" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return true if restriction.is_a?(Underscore)' \
+  '    return false if restriction.is_a?(Underscore)' \
+  -- check_port_fn typing_port abstract_answers
+mutate_compiler_source "Union(A, B) for an abstract def is a generic of its own" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' if base && base.object_id == @program.types["Union"].object_id' \
+  ' if false && base && base.object_id == @program.types["Union"].object_id' \
+  -- check_port_fn typing_port abstract_answers
+mutate_compiler_source "a number a superclass was given is a type in a def" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return number_read(node, t) if t.is_a?(NumberValueType)' \
+  '    return number_read(node, t) if false && t.is_a?(NumberValueType)' \
+  -- check_port_fn typing_port number_arguments
+mutate_compiler_source "a def written again takes the place of the one written alike wherever it stands" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          break if less_strict_before?(l, i, a_def)' \
+  '' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a class is stricter than an instance of the class's own parameter" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' || writes_free?(second, owner.generic_type_vars) || writes_underscore?(second)' \
+  ' || writes_underscore?(second)' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a class method's Sub(T) is an instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' || (owner.is_a?(MetaclassType) && writes_free?(generic, owner.generic_type_vars))' \
+  '' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "self is stricter than _" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    # Anything but `self`, whose Self#restriction_of?(ASTNode) answers no.
+    return !first.is_a?(Self) if second.is_a?(Underscore)
+    if first.is_a?(Union)
+      first.as(Union).types.each do |member|
+        return false unless restriction_of?' \
+  '    return true if second.is_a?(Underscore)
+    if first.is_a?(Union)
+      first.as(Union).types.each do |member|
+        return false unless restriction_of?' \
+  -- check_port_fn typing_port defs_alike
 mutate_compiler_source "self in a def super reaches is the receiver" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    arms = lookup_call_arms(lookup_in, lookup_in, name, node.args, node, walk, false, false)' \
   '    arms = lookup_call_arms(lookup_in, scope.as(Type), name, node.args, node, walk, false, false)' \
+  -- check_port_fn typing_port super_order
+mutate_compiler_source "self in a def with a default argument is the receiver" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      found = lookup_call_arms(lookup_owner, lookup_owner, node.name' \
+  '      found = lookup_call_arms(lookup_owner, rec_type, node.name' \
+  -- check_port_fn typing_port super_order
+mutate_compiler_source "a default argument's dispatch is typed for the class that wrote the def" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if node.super? || (node.expansion && node.obj.nil?)' \
+  '    if node.super?' \
   -- check_port_fn typing_port super_order
 mutate_compiler_source "a free variable restricts a union it is in" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -8494,6 +8551,11 @@ mutate_compiler_source "a module meets a generic by its own parents only" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   $'    return RestrictResult.no_match if arg_type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(arg_type)\n' \
   $'    return RestrictResult.no_match\n' \
+  -- check_port_fn typing_port module_generics
+mutate_compiler_source "a module's first includer binds a free variable" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    included = TypeIntersect.including_union(ts.program, arg_type)' \
+  '    included = TypeIntersect.direct_includers(arg_type).first?' \
   -- check_port_fn typing_port module_generics
 mutate_compiler_source "an instance of a generic module is one of a class that includes it" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -8972,12 +9034,6 @@ mutate_compiler_source "{{*args}} writes the name, not the arguments" \
   '    return written_splat(node, node.exp, "splat", "") if node.is_a?(Splat)' \
   '    return node if node.is_a?(Splat)' \
   -- check_port_fn typing_port written_forms
-# The values a block returns while the def it is written in is typed again go to that def's list.
-mutate_compiler_source "a clone typed again keeps its returned values in a new list" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if held = @speculation.block_returns[definition]?' \
-  '    if (held = @speculation.block_returns[definition]?) && false' \
-  -- check_port_fn settled_returns_port
 
 # The refusal of an explicit raise: renaming the raise makes the refused message
 # change, so the refusal check must notice.

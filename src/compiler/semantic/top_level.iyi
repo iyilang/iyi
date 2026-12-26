@@ -1009,6 +1009,8 @@ pub abstract class ModuleType < NamedType
       while i < l.size
         # Written alike is not enough where hosted finds the def no stricter than itself: both stay, the first one first.
         if same_def_signature?(l[i], a_def) && DeclarationOrder.replaces_itself?(a_def)
+          # In front of the one written alike may stand one the new def is stricter than: it goes there, and both stay.
+          break if less_strict_before?(l, i, a_def)
           old = l[i]
           a_def.previous = old
           a_def.doc = old.doc if a_def.doc.nil?
@@ -1024,6 +1026,16 @@ pub abstract class ModuleType < NamedType
         @program.note_alias_restricted(self, a_def.name) if @program.merge_hook.nil? && names_union_alias?(a_def)
       end
     end
+  end
+
+  private def less_strict_before?(l : Array(Def), count : Int32, a_def : Def) : Bool
+    yields = DeclarationOrder.yields?(a_def)
+    i = 0
+    while i < count
+      return true if yields == DeclarationOrder.yields?(l[i]) && DeclarationOrder.stricter?(a_def, l[i], self)
+      i += 1
+    end
+    false
   end
 
   # Hosted types.cr:1138-1155, one walk: a def that is as strict as the new one both
@@ -1953,7 +1965,8 @@ pub class DeclarationOrder
   # Hosted's AST dispatch (restrictions.cr:30-56, 559-776, 820-833) with every lookup answered by
   # RestrictionResolver.
   def self.hosted_restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?, resolver : RestrictionResolver) : Bool
-    return true if second.is_a?(Underscore)
+    # Anything but `self`, whose Self#restriction_of?(ASTNode) answers no.
+    return !first.is_a?(Self) if second.is_a?(Underscore)
     if first.is_a?(Union)
       first.as(Union).types.each do |member|
         return false unless hosted_restriction_of?(member, second, owner, first_vars, second_vars, resolver)
@@ -2090,7 +2103,8 @@ pub class DeclarationOrder
     if generic_alias_restriction?(first, owner, first_vars) || generic_alias_restriction?(second, owner, second_vars)
       return hosted_restriction_of?(first, second, owner, first_vars, second_vars, RestrictionResolver.new(owner.program))
     end
-    return true if second.is_a?(Underscore)
+    # Anything but `self`, whose Self#restriction_of?(ASTNode) answers no.
+    return !first.is_a?(Self) if second.is_a?(Underscore)
     if first.is_a?(Union)
       first.as(Union).types.each do |member|
         return false unless restriction_of?(member, second, owner, first_vars, second_vars)
@@ -2140,7 +2154,8 @@ pub class DeclarationOrder
         # Hosted Path#restriction_of?(Generic) (restrictions.cr 587-604) compares against `owner.lookup_type?(other)`,
         # which a generic written with the other def's free variables (`Named(T) forall T`) does not resolve: `Kid` is
         # then no restriction of it, and the defs keep their written order.
-        return false if writes_free?(second, second_vars) || writes_underscore?(second)
+        # So is one written with the parameters of the generic class the def is in: no other type descends from that.
+        return false if writes_free?(second, second_vars) || writes_free?(second, owner.generic_type_vars) || writes_underscore?(second)
         first_type = path_type(path, owner)
         generic_name = second.as(Generic).name
         return false if first_type.nil? || !generic_name.is_a?(Path)
@@ -2212,8 +2227,10 @@ pub class DeclarationOrder
             base = path_type(base_node.as(Path), owner)
             other_type = path_type(other, owner)
             # An instance of a class is a restriction of its own generic alone (GenericClassInstanceType#restriction_of?):
-            # `Sub(Int32)` keeps its place after a `Base` written before it. `Sub(T)` and `Sub(_)` name no instance and go first.
-            if base.is_a?(GenericClassType) && other_type.is_a?(GenericClassType) && !writes_free?(generic, first_vars) && !writes_underscore?(generic)
+            # `Sub(Int32)` keeps its place after a `Base` written before it. `Sub(T)` and `Sub(_)` name no instance and go first,
+            # T being the class's own too in a class method, which has none of its class's parameters.
+            unread = writes_free?(generic, first_vars) || writes_underscore?(generic) || (owner.is_a?(MetaclassType) && writes_free?(generic, owner.generic_type_vars))
+            if base.is_a?(GenericClassType) && other_type.is_a?(GenericClassType) && !unread
               return base == other_type
             end
             if base && other_type && (base.is_a?(GenericClassType) || base.is_a?(GenericModuleType) || base.is_a?(GenericTraitType))
@@ -6933,7 +6950,6 @@ pub class SemanticProgram < NonGenericModuleType
     start : Type = path.global ? self : base
     names = path.names
     curr : Type = start
-    file_private : Type? = nil
     @reading_at = path.location
     i = 0
     while i < names.size
@@ -6942,15 +6958,6 @@ pub class SemanticProgram < NonGenericModuleType
       # A private top-level type is its file's alone (hosted keeps it in the file's scope, not the program's).
       if i == 0 && item.private? && item.namespace.is_a?(SemanticProgram)
         return nil unless declared_in_file?(item, written_in)
-        file_private = item
-      end
-      # The port keeps one type for a private `Foo` and a public `Foo` of another file, where hosted has two: a type
-      # nested in it that none of this file's declarations wrote belongs to the other.
-      if i > 0 && file_private
-        member_of = item.namespace
-        if member_of && member_of.object_id == file_private.object_id && !declared_in_file?(item, written_in)
-          return nil
-        end
       end
       curr = item
       i = i + 1
@@ -8544,6 +8551,8 @@ pub class TopLevelVisitor < Visitor
   property witness_impls : Bool = false
   # Filled by AbstractDefChecker#base_nodes.
   getter impl_scopes : NodeMap(ImplScope) = NodeMap(ImplScope).new
+  # What a requirement's restriction said before a generic's parameters in it were replaced (AbstractDefChecker#method_for).
+  getter impl_written : NodeMap(ASTNode) = NodeMap(ASTNode).new
   @enum_flags : Bool = false
   # The annotations written since the last declaration (hosted process_annotations).
   @pending_annotations : Array(Annotation) = [] of Annotation
@@ -10660,7 +10669,8 @@ pub class TopLevelVisitor < Visitor
         next unless result.nil?
         found = [] of Def
         owners = [] of ModuleType
-        impl_lookup_defs(target, name, found, owners, Set(UInt64).new)
+        seen = Set(UInt64).new
+        impl_lookup_defs(target, name, found, owners, seen)
         answered = false
         unknown = false
         found.each_with_index do |candidate, index|
@@ -10673,6 +10683,8 @@ pub class TopLevelVisitor < Visitor
           result = "not ported: impl #{trait_label} for #{target_label}, whether #{name} answers the trait's requirement (hosted AbstractDefChecker#answers?)"
           next
         end
+        # The trait's own defs of the name do not answer for it, but they are named: hosted asks after the include.
+        impl_lookup_defs(trait_mod, name, found, owners, seen)
         names = [] of String
         found.each_with_index { |candidate, index| names << impl_def_full_name(owners[index], candidate) }
         result = "impl #{trait_label} for #{target_label} does not answer #{impl_def_full_name(trait_mod, required)}: #{names.join(" and ")} #{names.size == 1 ? "takes" : "take"} other parameters, so a call through #{trait_label} has no method to run. Write the method with the requirement's parameters; where it says `self`, #{target_label} will do"
@@ -10839,24 +10851,41 @@ pub class TopLevelVisitor < Visitor
     r2 = a2.restriction
     return 0 if r1 && r2.nil?
     return 1 if r1.nil? || r2.nil?
-    if r1.to_s == r2.to_s
-      return 1 if r2.is_a?(Self) || !r2.to_s.includes?("self")
+    # Hosted compares what is written first, and reads only what differs. `self` within a trait's requirement is replaced by the
+    # implementer before.
+    text = (@impl_written[r2]? || r2).to_s
+    if r1.to_s == text
+      return 1 if r2.is_a?(Self) || !t2.is_a?(TraitType) || !text.includes?("self")
     end
     return 1 if impl_names_free_var?(r1, free1) || impl_names_free_var?(r2, free2)
-    implementer = impl_implementer_term(target)
+    # No type is looked up from a `_`, nor from an uninstantiated generic, which `self` is, among type arguments.
+    return 1 if impl_unreadable?(r1, !t1.generic_type_vars.nil?, false)
+    return 1 if impl_unreadable?(r2, !t2.is_a?(TraitType) && !t2.generic_type_vars.nil?, false)
     own_self : ImplTerm? = nil
-    if t1.object_id == target.object_id
-      own_self = implementer
-    elsif t1.generic_type_vars.nil? && !t1.is_a?(MetaclassType)
-      own_self = impl_plain_term(t1)
+    if t1.object_id == target.object_id || (t1.generic_type_vars.nil? && !t1.is_a?(MetaclassType))
+      own_self = impl_own_term(t1)
     end
     rt1 = impl_term(r1, t1, impl_root(t1, target), own_self, 0)
-    rt2 = impl_term(r2, t2, impl_root(t2, target), implementer, 0)
+    rt2 = impl_term(r2, t2, impl_root(t2, target), t2.is_a?(TraitType) ? impl_implementer_term(target) : impl_own_term(t2), 0)
     if rt1.nil? || rt2.nil?
       return 1 if impl_names_nothing?(r1, t1, impl_root(t1, target)) || impl_names_nothing?(r2, t2, impl_root(t2, target))
       return -1
     end
     impl_term_implements(rt2, rt1)
+  end
+
+  # Whether *restriction* has a `_`, or a `self` that is an uninstantiated generic (*bare_self*) as a type argument.
+  def impl_unreadable?(restriction : ASTNode, bare_self : Bool, in_args : Bool) : Bool
+    return true if restriction.is_a?(Underscore)
+    return bare_self && in_args if restriction.is_a?(Self)
+    return restriction.types.any? { |member| impl_unreadable?(member, bare_self, in_args) } if restriction.is_a?(Union)
+    return impl_unreadable?(restriction.name, bare_self, in_args) if restriction.is_a?(Metaclass)
+    return restriction.type_vars.any? { |arg| impl_unreadable?(arg, bare_self, true) } if restriction.is_a?(Generic)
+    if restriction.is_a?(ProcNotation)
+      return true if (output = restriction.output) && impl_unreadable?(output, bare_self, true)
+      return (inputs = restriction.inputs) ? inputs.any? { |input| impl_unreadable?(input, bare_self, true) } : false
+    end
+    false
   end
 
   # Whether *restriction* writes a name that stands for no type, which the hosted lookup raises on: the def that writes it is
@@ -10921,6 +10950,14 @@ pub class TopLevelVisitor < Visitor
   def impl_plain_term(type : ModuleType) : ImplTerm
     term = ImplTerm.new
     term.add("T#{type.object_id}", type)
+    term
+  end
+
+  # `self` as the lookup in *type* reads it: the type, a generic one uninstantiated.
+  def impl_own_term(type : ModuleType) : ImplTerm
+    return impl_plain_term(type) if type.generic_type_vars.nil?
+    term = ImplTerm.new
+    term.add("U#{type.object_id}", nil, type)
     term
   end
 
@@ -11023,6 +11060,8 @@ pub class TopLevelVisitor < Visitor
       end
       return nil unless generic.name.is_a?(Path)
       base = @program.lookup_written_type?(generic.name, owner, generic)
+      # `Union(A, B)` is the union it writes.
+      return impl_term(Union.new(generic.type_vars), owner, root, self_term, depth + 1) if base && base.object_id == @program.types["Union"].object_id
       return nil unless base.is_a?(GenericClassType) || base.is_a?(GenericModuleType)
       vars = base.as(ModuleType).generic_type_vars.as(Array(String))
       return nil unless impl_splat_index(base) || vars.size == generic.type_vars.size

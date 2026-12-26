@@ -1,0 +1,33 @@
+# selfhost_places floor: the cases of bench/lib/selfhost_host_cases.py the port does not answer as the hosted compiler does, as
+# in bench/selfhost_tools.floor: `differs`, or `differs@windows` and `differs@darwin` for one system alone, a tab, the case.
+# A line may only be taken out.
+# hosted shows a cache's name as it is written, a last slash and all
+differs	home: a cache with a slash behind
+# a mark that nothing needs: hosted takes the mark and leaves its line's LF, which the port takes too
+differs	CRLF: marked
+# hosted passes over the library by the directory its search path names, and an install's search path spells it another way than the files
+differs	CRLF: doc and context
+# a cache that may only be read: the port says that of IYI_CACHE_DIR, and runs a test, which writes nothing there
+differs	read-only: the cache
+# the port's warnings have the colours of its errors; the phases are other ones
+differs	console: check warn.iyi
+differs	console: build --progress hello.iyi
+# a stream that is closed ends hosted with a trace
+differs	shell: streams that are closed
+# Windows: hosted opens no name of more than 260 characters
+differs@windows	long path: files past it
+differs@windows	long path: a cache past it
+differs@windows	long path: a temporary directory past it
+# Windows: Microsoft's linker, which hosted runs, wants a temporary directory
+differs@windows	home: a temporary directory with a space
+differs@windows	home: a temporary directory that is not there
+# Windows: hosted makes a directory where it may write no file, and says so of the file
+differs@windows	read-only: a directory
+# Windows: the port says of IYI_CACHE_DIR what cannot be, hosted of a file there; and of a program that runs, its name and no more
+differs@windows	read-only: a cache below it
+differs@windows	busy: clean while a program runs
+# Windows: CON.exe is a name as any other on Windows 11
+differs@windows	spelled: build -o CON hello.iyi
+# Windows: no daemon in the package; hosted ends a source that is typed with 259
+differs@windows	console: help
+differs@windows	console: a source typed

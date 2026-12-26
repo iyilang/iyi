@@ -5,12 +5,14 @@ one fixture tree, and compares what a person or a script can see: the exit statu
   selfhost_tools_compare.py --hosted DIR --port DIR --work DIR [--floor FILE] [--only NAME]... [-j N] [-v] [-o TSV]
 
 DIR is an install: DIR/bin/iyi and DIR/share/iyi/src. The floor names each case that is not the same, `hosted` (the port leaves
-it to iyi-hosted by name) or `differs`; every other case is the same. A case below its line fails, and so does one above it: the
+it to iyi-hosted by name) or `differs`, `@windows` or `@darwin` behind it where one system alone has it so (`same@windows`: every
+other); every case that is not there is the same. A case below its line fails, and so does one above it: the
 line is taken out in the commit that raises it. --only runs the cases of those names and takes no floor: each must be the same.
 --handed runs the floor's `hosted` cases alone, for a port with iyi-hosted beside it: each must be the same.
 """
 import argparse
 import difflib
+import importlib
 import os
 import re
 import shutil
@@ -20,10 +22,13 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
-from selfhost_tools_cases import CASES, TREE  # noqa: E402
+import selfhost_tools_cases  # noqa: E402
+
+CASES, TREE = selfhost_tools_cases.CASES, selfhost_tools_cases.TREE
 
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
+HOST = "windows" if WINDOWS else sys.platform
 # What `iyi foo` runs when there is an `iyi-foo` on PATH: a program, which Windows wants.
 EXTENSION = 'puts "ext #{Program.args.join(" ")}"\nputs (Program.env("IYI_EXEC_PATH") || "").split("inst").last[1, 9]\nexit(4)\n'
 RANK = {"hosted": 0, "differs": 1, "same": 2}
@@ -43,30 +48,54 @@ def name(case):
 
 
 def content(text):
-    """A file of the tree: its text, or the one that is no UTF-8."""
-    return b'puts "\xe9"\n' if text == "LATIN1" else text.encode()
+    """A file of the tree: its text or bytes, or the one that is no UTF-8."""
+    return b'puts "\xe9"\n' if text == "LATIN1" else text if isinstance(text, bytes) else text.encode()
 
 
-def write_tree(root):
-    for path, text in TREE.items():
-        full = os.path.join(root, path)
+def long(path):
+    """*path* as Windows opens one of more than 260 characters."""
+    return "\\\\?\\" + os.path.normpath(path) if WINDOWS else path
+
+
+def write_tree(root, tree):
+    for path, text in tree.items():
+        full = long(os.path.join(root, path))
         os.makedirs(os.path.dirname(full), exist_ok=True)
         with open(full, "wb") as out:
             out.write(content(text))
 
 
-def left_behind(root):
+def remove(path):
+    """Removes a tree, what a case made read-only in it too."""
+    def again(call, name, _):
+        try:
+            os.chmod(os.path.dirname(name), 0o700)
+            os.chmod(name, 0o700)
+            call(name)
+        except OSError:
+            pass
+    shutil.rmtree(long(path), onerror=again)
+
+
+def left_behind(root, tree):
     """The files a run made or changed. A program is named and not read: the two compilers' differ."""
     found = []
+    root = long(root)
     for folder, folders, files in os.walk(root):
         folders[:] = sorted(entry for entry in folders if entry not in ("cache", "cc", "mirror"))
+        # A cache of another name: that it is there, and not what each compiler keeps in it.
+        for entry in [one for one in folders if one in (".iyi", "my cache", "xdg ş")]:
+            folders.remove(entry)
+            found.append(f"{os.path.relpath(os.path.join(folder, entry), root)} <cache>")
         for entry in sorted(files):
             full = os.path.join(folder, entry)
             shown = os.path.relpath(full, root)
             data = open(full, "rb").read() if os.path.isfile(full) else b"?"
-            if shown in TREE and content(TREE[shown]) == data:
+            if WINDOWS:
+                shown = shown.replace("\\", "/")
+            if shown in tree and content(tree[shown]) == data:
                 continue
-            if shown.endswith((".pdb", ".dwarf")):
+            if shown.endswith((".pdb", ".pdb.old", ".dwarf")):
                 said = "<debug information>"
             elif data[:4] == b"\x7fELF" or data[:4] == b"\xcf\xfa\xed\xfe" and not shown.endswith(".o") or data[:2] == b"MZ":
                 said = "<program>"
@@ -82,12 +111,13 @@ def run_case(index, who, inst, case, options):
     # A name of its own: Windows keeps a directory an earlier run's program was started in a while longer.
     os.makedirs(os.path.join(options.work, "w"), exist_ok=True)
     base = tempfile.mkdtemp(prefix=f"{index}{who}-", dir=os.path.join(options.work, "w"))
-    root = os.path.join(base, "p")
+    root = os.path.join(base, case.get("root", "p"))
+    tree = dict(TREE, **case.get("tree", {}))
     tmp = os.path.join(base, "tmp")
     cache = os.path.join(options.work, "cache" + who)
-    os.makedirs(root)
+    os.makedirs(long(root))
     os.makedirs(tmp)
-    write_tree(root)
+    write_tree(root, tree)
     env = {key: value for key, value in os.environ.items() if not key.startswith(("IYI_", "CRYSTAL_")) and key != "NO_COLOR"}
     # PWD stays the caller's: a program that changes directory for a child and leaves it is a caller iyi has.
     env.update(TMPDIR=tmp, IYI_CACHE_DIR=cache, HOME=os.path.join(options.work, "home"), LC_ALL="C.UTF-8")
@@ -98,17 +128,25 @@ def run_case(index, who, inst, case, options):
     tools = [os.environ["PATH"]] if WINDOWS else ["/usr/local/bin", "/usr/bin", "/bin"]
     env["PATH"] = os.pathsep.join([os.path.join(inst, "bin"), os.path.join(options.work, "ext")] + tools)
     for key, value in case.get("env", {}).items():
-        env[key] = value.replace("@ROOT@", root).replace("@INST@", inst)
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = value.replace("@ROOT@", root).replace("@INST@", inst).replace("@BASE@", base)
 
     def plain(text):
         text = text.replace("\r\n", "\n")
         for path, shown in ((base, "<W>"), (inst, "<INST>"), (cache, "<CACHE>")):
             # As Windows, a JSON string and a shell write it.
-            for spelled in dict.fromkeys((os.path.realpath(path), path, path.replace("\\", "\\\\"), path.replace("\\", "/"))):
+            for spelled in dict.fromkeys((os.path.realpath(path), path, path.replace("\\", "\\\\\\\\"), path.replace("\\", "\\\\"), path.replace("\\", "/"))):
                 text = text.replace(spelled, shown)
+        if WINDOWS:
+            # The same on a share, by a drive in the other case, as Git's shell writes it and by its short name.
+            for spelled in (base[2:], base[2:].replace("\\", "/")):
+                text = text.replace(spelled, "<W>")
+            text = re.sub(r"\\w\\\d+[HP]-[\w~]+", r"\\w\\<W>", text)
         text = re.sub(r"\binst[A-Z]\b", "inst", text)
         # The other toolchain's library, a directory the port has no program for.
-        text = text.replace("<INST>/bin/../share/iyi/crystal:", "").replace("<INST>/bin/../share/iyi/crystal, ", "")
+        text = re.sub(r"<INST>([/\\])bin\1\.\.\1share\1iyi\1crystal(:|;|, )", "", text)
         text = re.sub(r"iyi-(run|test|check|doctor)-[\w.-]+", r"iyi-\1-X", text)
         text = re.sub(r"\d+(\.\d+)?(ms|s)\b", "Ns", text)
         text = re.sub(r"\d\d:\d\d:\d\d\.\d+", "TIME", text)
@@ -131,17 +169,28 @@ def run_case(index, who, inst, case, options):
         command = [os.path.join(inst, "bin", "iyi" + EXE)] + argv
         if argv and argv[0] == "$":
             command = [SHELL, "-c", argv[1]]
+        elif argv and argv[0] == "cmd":
+            command = 'cmd /d /s /c "' + argv[1] + '"'
+        elif argv and argv[0] == "powershell":
+            script = os.path.join(base, "script.ps1")
+            with open(script, "w", encoding="utf-8-sig") as out:
+                out.write(argv[1])
+            command = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script]
+        elif argv and argv[0] == "python":
+            command = [sys.executable, "-c", argv[1]]
+        elif argv and argv[0] == "program":
+            command = [sys.executable if arg == "@PYTHON@" else arg for arg in argv[1:]]
         try:
-            ran = subprocess.run(command, cwd=os.path.join(root, case.get("cwd", ".")), env=env, input=case.get("stdin", "").encode(),
+            ran = subprocess.run(command, cwd=os.path.normpath(os.path.join(root, case.get("cwd", "."))), env=env, input=case.get("stdin", "").encode(),
                                  capture_output=True, timeout=600)
             status, out, err = ran.returncode, ran.stdout, ran.stderr
         except subprocess.TimeoutExpired as late:
             status, out, err = "timeout", late.stdout or b"", late.stderr or b""
         out, err = (plain(stream.decode("utf8", "replace")) for stream in (out, err))
         parts.append(f"--- status {status}\n--- stdout\n{out}\n--- stderr\n{err}\n")
-    parts.append("--- files\n" + plain(left_behind(root)))
+    parts.append("--- files\n" + plain(left_behind(root, tree)))
     parts.append("\n--- tmp\n" + "\n".join(sorted(os.listdir(tmp))))
-    shutil.rmtree(base, ignore_errors=True)
+    remove(base)
     return "".join(parts)
 
 
@@ -166,7 +215,14 @@ def main():
     parser.add_argument("-n", type=int, default=20, help="lines of a difference to show")
     parser.add_argument("-v", action="store_true")
     parser.add_argument("-o")
+    parser.add_argument("--table", help="another module of cases, and of files when it has its own")
     options = parser.parse_args()
+    if options.table:
+        table = importlib.import_module(options.table)
+        CASES[:] = table.CASES
+        if table.TREE is not TREE:
+            TREE.clear()
+            TREE.update(table.TREE)
     # A Windows console's code page has no place for what a program printed.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     options.work = os.path.abspath(options.work)
@@ -195,7 +251,10 @@ def main():
             if line.startswith("#") or not line.strip():
                 continue
             held, _, case = line.rstrip("\n").partition("\t")
-            if held not in ("hosted", "differs") or case not in names:
+            held, _, host = held.partition("@")
+            if host and host != HOST:
+                continue
+            if held not in ("hosted", "differs") + (("same",) if host else ()) or case not in names:
                 sys.exit(f"  FAILED: {options.floor}:{number}: `hosted` or `differs`, a tab and the name of a case: {line.rstrip()!r}")
             floor[case] = held
 

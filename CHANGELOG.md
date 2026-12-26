@@ -37,6 +37,26 @@
 
 ### Fixed
 
+- **The self-hosted compiler builds over a Windows program that is
+  running.** `iyi build` ended with "Access is denied" where 0.22.0 moves the
+  running program to `prog.exe.old`. It does the same now, waits two seconds
+  for a file that a virus scanner or a debugger holds, and then names it. When
+  a file cannot be replaced, the program that was there stays, with its
+  `.pdb`. `iyi run` and `iyi test` no longer fail over a temporary program
+  that is held after it has ended, and a run takes away what killed runs left
+  in the cache an hour ago.
+- **The self-hosted compiler says where an import is that no requirement
+  covers.** The error had no file and no line, in the editor too.
+- **The self-hosted compiler names a file it may not write.** `iyi fix`,
+  `get`, `mod tidy`, `init`, `clear_cache`, `--emit-iyimod` and a test with no
+  temporary directory ended with a panic. A cache that may only be read serves
+  `iyi check` again.
+- **On Windows and macOS the self-hosted compiler takes a source's name in
+  any case.** `iyi run HELLO.IYI` was refused and `iyi fix Main.iyi` did not
+  fix `main.iyi`. On Windows `-o out\` is a directory, as `-o out/` is.
+- **The self-hosted compiler's language server completes imported types on
+  Windows.** `Color::` offered nothing where `Color` comes from another file,
+  and a call of `new` showed no names for its arguments.
 - **A Windows program whose threads start together no longer ends "out of
   memory" with memory free.** Two threads that each asked for their first
   heap arena could take each other's address 64 times running, once in

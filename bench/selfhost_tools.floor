@@ -1,6 +1,7 @@
 # selfhost_tools floor: the command lines of bench/lib/selfhost_tools_cases.py the port does not answer as the hosted compiler
 # does, one a line: `hosted` (it leaves the line to iyi-hosted beside it, and names that where there is none) or `differs`, a tab,
-# the case. Every case that is not here is the same. A line may only be taken out, or go from `hosted` to `differs`.
+# the case. `@windows` or `@darwin` behind the word is that system's alone, and `same@windows` takes a line back there. Every
+# case that is not here is the same. A line may only be taken out, or go from `hosted` to `differs`.
 # help: hosted takes `--help` after the subcommand for a daemon's switch, and starts or asks for one
 differs	daemon start --help
 differs	daemon build --help
@@ -53,3 +54,29 @@ hosted	daemon build hello.iyi
 differs	lsp
 # env vars: no linker is looked for on PATH
 differs	run hello.iyi [PATH=/nonexistent]
+# Windows: the package has no daemon, so the port neither lists it nor says what one would do
+differs@windows	
+differs@windows	--help
+differs@windows	-h
+differs@windows	help
+differs@windows	daemon --help
+differs@windows	daemon -h
+differs@windows	help daemon
+differs@windows	help help
+differs@windows	daemon stop --help
+differs@windows	daemon status --help
+differs@windows	daemon
+differs@windows	daemon status
+differs@windows	daemon stop
+differs@windows	daemon nonesuch
+differs@windows	daemon build hello.iyi
+# Windows: the command that links an object is `cl.exe`, for a developer's prompt; hosted names the link.exe it found and its libraries
+differs@windows	build --cross-compile hello.iyi
+differs@windows	an object of a program is linked by the host's linker
+differs@windows	an object brings the runtime its program calls
+differs@windows	objects of other targets
+# Windows: the port links a Linux program by itself, where hosted finds no `cc`; Microsoft's linker is not run (t23-link-libraries does)
+differs@windows	build --target x86_64-unknown-linux-gnu hello.iyi
+hosted@windows	build --link-flags -s hello.iyi
+# Windows: hosted finds its linker with no PATH too
+same@windows	run hello.iyi [PATH=/nonexistent]

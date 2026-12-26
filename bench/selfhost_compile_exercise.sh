@@ -8647,7 +8647,8 @@ mutate_compiler_source "an instance of a generic module is one of a class that i
 mutate_compiler_source "a class is stricter than a generic of _" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' || writes_underscore?(second)' \
-  '' \
+  '
+        return true if writes_underscore?(second)' \
   -- check_port_fn typing_port module_generics
 mutate_compiler_source "a break of the loop binds nothing to itself" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

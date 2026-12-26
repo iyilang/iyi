@@ -619,9 +619,10 @@ pub class CallIndexer < GraphWalk
     end
     named = node.name_location
     if named.nil?
-      # The language writes some calls itself: the `to_s` of an interpolation.
+      # The language writes some calls itself: the `to_s` of an interpolation. The one a call's defaults or argument
+      # names are filled in with (DefaultArguments) stands at the def it goes to, and is renamed with it.
       place = node.location
-      targets(node).each { |target| note_written(target, place) } if place
+      targets(node).each { |target| note_written(target, place) unless target.location == place } if place
       return true
     end
     reached = targets(node)

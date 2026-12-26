@@ -104,3 +104,19 @@ def emptied : Nil
 end
 
 emptied
+
+# And a def that has a value of its own after the yield, its block ending in a call on the variable.
+def counted(k : Int32, &)
+  puts yield k
+  k
+end
+
+def numbered : Nil
+  v = "a"
+  while v.nil?
+    puts counted(1) { |a| v.size }
+  end
+  puts counted(2) { |a| v.size }
+end
+
+numbered

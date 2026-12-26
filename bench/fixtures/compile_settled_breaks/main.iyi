@@ -185,3 +185,65 @@ def declared_in_blocks(title : String) : Int32
 end
 
 puts declared_in_blocks("t")
+
+# A local the blocks of three calls deep write, each call the same def given one more: the call typed to bind `T` is typed in a
+# scope of its own, whose instances write to its tables and not to the program's.
+class Wire
+end
+
+class CopperWire < Wire
+end
+
+abstract class Stage
+  abstract def wire : Wire
+  abstract def inner : Stage
+
+  def staged(& : Stage -> T) : T | Nil | Int32 forall T
+    yield inner
+  end
+end
+
+class Outer < Stage
+  def wire : Wire
+    CopperWire.new
+  end
+
+  def inner : Stage
+    Nested.new
+  end
+end
+
+class Nested < Stage
+  def wire : Wire
+    Wire.new
+  end
+
+  def inner : Stage
+    Nested.new
+  end
+end
+
+def run_later(&block : ->) : Nil
+  block.call
+end
+
+def with_stage(&) : Nil
+  yield Outer.new.as(Stage)
+end
+
+run_later do
+  last : Wire? = nil
+  depth = nil
+  with_stage do |stage|
+    stage.staged do |one|
+      one.staged do |two|
+        two.staged do |three|
+          last = three.wire
+          depth = "three"
+          nil
+        end
+      end
+    end
+    puts last.nil?, last.is_a?(CopperWire), depth.inspect
+  end
+end

@@ -7949,6 +7949,11 @@ mutate_compiler_source "a block typed again loses the types of its own locals" \
   '          writer_owner.local_storage = LocalStorage.new(held_locals.unions, ' \
   '          writer_owner.local_storage = LocalStorage.new(LocalTable.new, ' \
   -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a block typed again takes an instance that writes to another scope's locals" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    tables.each_with_index { |table, index| return false unless table.object_id == flow.tables[index].object_id }' \
+  '    tables.each_with_index { |table, index| return false if false && table.object_id != flow.tables[index].object_id }' \
+  -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a block typed again loses which of its locals are read unset" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'Set(String).new, held_locals.nil_resets, held_locals.declared)' \

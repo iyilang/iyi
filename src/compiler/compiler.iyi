@@ -679,7 +679,8 @@ pub class Compiler
     casts = group do |g|
       task = g.spawn do
         typed.visitor.refuse_pending_casts
-        LocalFlow.verify(typed.visitor, typed.root) if LateInstances.deferred.nil? && !@config.keep_going
+        # For work on the typer alone: it finds a read typed too narrow, but names some that are right as well.
+        LocalFlow.verify(typed.visitor, typed.root) if flags.includes?("iyi_check_locals") && LateInstances.deferred.nil? && !@config.keep_going
         @typed_through = LateInstances.deferred.nil?
         settle_spawns(typed, root_filename)
         @typed_through = false

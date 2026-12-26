@@ -74,10 +74,6 @@
   written.** A def called with named arguments was `double:a`, a struct under
   `G(Int32)` stood under `G(T)`, and a macro's message that ends a line left
   an empty one.
-- **The self-hosted compiler checks the types of variables in loops and blocks
-  before it writes the program.** A read whose type leaves out what the variable
-  can hold there stops the build with the variable, its place and a way around
-  it, where the program would have died or printed a wrong value.
 - **`std/xml`, `std/colorize` and `std/time` may be used from tasks on
   several threads.** Nodes made by parallel tasks could get the same `id`;
   the first question whether colour is on, and the machine's zone, were

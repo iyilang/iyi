@@ -1,0 +1,32 @@
+# A block in a loop has a local of a name that a local after the loop takes again, with another type, in a def and at the top level.
+def report(names : Array(String), verbose : Bool) : Nil
+  round = 0
+  while round < 2
+    round += 1
+    names.each do |name|
+      size = name.size
+      puts "#{name} #{size}"
+    end
+  end
+  size = "none" if verbose
+  wide = 1
+  wide = "w" if verbose
+  puts size.inspect, wide.inspect
+end
+
+report(["a", "bc"], true)
+report(["a", "bc"], false)
+
+names = ["a", "bc"]
+round = 0
+while round < 2
+  round += 1
+  names.each do |name|
+    size = name.size
+    puts size
+  end
+end
+size = "none" if round == 2
+wide = 1
+wide = "w" if round == 2
+puts size.inspect, wide.inspect

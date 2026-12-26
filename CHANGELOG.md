@@ -3373,6 +3373,12 @@
   method such as `List(T).owning` need `@[Unsafe("why")]` anywhere else. So
   does assigning a field of a class that keeps raw memory: a subclass of
   `Array` that set `@size` read past its elements and died of signal 11.
+- **The self-hosted compiler gives a variable a closure reads every type it
+  is assigned after the closure is made.** `p = -> { x }; list.each { x =
+  "s" }; p.call` read the string as the number `x` was. A program whose
+  closure may meet a nil this way, `while line = gets; g.spawn {
+  line.size } end`, is now refused; copy the variable first. The hosted
+  compiler builds both, and the second can crash.
 
 - **`a[0]?` of an array of an alias that names itself builds again.** With
   `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method

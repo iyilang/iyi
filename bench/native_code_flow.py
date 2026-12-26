@@ -9,8 +9,9 @@ they may change and of functions generated before it. No result is undefined: in
 bounded, and a double stays finite.
 
 Each batch is one module. OPT (iyi-opt) runs the passes, CG (native_cg) makes the object; llc -O0 makes the other from the same
-text in LLVM's spelling. The C program runs every function on the same inputs and prints a hash of its results and of the
-block. Exits 1 when a function differs, and prints its seed.
+text in LLVM's spelling, without its combiner: LLVM 21's makes one read of bytes whose narrow index wraps between them. The C
+program runs every function on the same inputs and prints a hash of its results and of the block. Exits 1 when a function
+differs, and prints its seed.
 
 With --known the other side is FILE, which holds what LLVM's build printed, and LLC is not run: a host needs no LLVM. The file
 names the text it was made from; --write makes it.
@@ -817,7 +818,7 @@ def batch(options, first, last):
     mark = f"{first} {last} {hashlib.sha256(text.encode()).hexdigest()[:16]}"
     if known is None:
         sides.insert(0, "llvm")
-        steps.append(["llc", [options["llc"], "-O0", "-filetype=obj", "-relocation-model=pic", work / "m.ll", "-o", work / "llvm.o"]])
+        steps.append(["llc", [options["llc"], "-O0", "-combiner-disabled", "-filetype=obj", "-relocation-model=pic", work / "m.ll", "-o", work / "llvm.o"]])
     elif known[0] != mark:
         return [(first, f"seeds {first} to {last - 1}: the generator writes another text than the file was made from")]
     else:

@@ -1160,8 +1160,11 @@ class RuleFunction(code.Function):
         if from_memory:
             count = rng.choice([4, 4, n // 8])
             base, at = "%m", rng.randrange(8)
-            how = rng.randrange(3)
-            if how:
+            how = 3 if count == 4 and rng.random() < .08 else rng.randrange(3)
+            if how == 3:  # an index of eight bits whose sum wraps on the way: the bytes lie at both ends of 256
+                x = self.make(f"sub i8 127, {self.make(f'and i8 {self.integer(8, 1)}, 3')}")
+                middle = self.make(f"getelementptr i8, ptr %m, i64 {rng.randrange(128, 700)}")
+            elif how:
                 x = self.make(f"mul nsw i32 {self.make(f'and i32 {self.integer(32, 1)}, 7')}, 4")
             order = list(range(count)) if rng.random() < .5 else list(range(count))[::-1]
             if rng.random() < .1:
@@ -1174,8 +1177,10 @@ class RuleFunction(code.Function):
                     p = self.make(f"getelementptr i8, ptr %m, i64 {at + off}")
                 elif how == 1:
                     p = self.make(f"getelementptr i8, ptr %m, i64 {self.make(f'sext i32 {self.make(f"add nsw i32 {x}, {off}") if off else x} to i64')}")
-                else:
+                elif how == 2:
                     p = self.make(f"getelementptr i8, ptr {self.make(f'getelementptr i8, ptr %m, i64 {self.make(f"sext i32 {x} to i64")}')}, i64 {off}")
+                else:
+                    p = self.make(f"getelementptr i8, ptr {middle}, i64 {self.make(f'sext i8 {self.make(f"add i8 {x}, {off}") if off else x} to i64')}")
                 pieces.append((k, self.make(f"zext i8 {self.make(f'load i8, ptr {p}, align 1')} to i{n}")))
         else:
             w = rng.choice([32, 64])
@@ -1194,7 +1199,14 @@ class RuleFunction(code.Function):
                 pieces.append((k, part))
             if not pieces:
                 return
-        parts = [self.make(f"shl i{n} {p}, {8 * k}") if k else p for k, p in pieces]
+        crooked = rng.choice([1, 4, 7]) if rng.random() < .08 else 0  # one of them does not lie on a byte of the word
+        odd = rng.randrange(len(pieces))
+        parts = []
+        for at, (k, p) in enumerate(pieces):
+            by = min(8 * k + (crooked if at == odd else 0), n - 1)
+            parts.append(self.make(f"shl i{n} {p}, {by}") if by else p)
+        if rng.random() < .08:  # two for one byte
+            parts.append(self.make(f"shl i{n} {self.make(f'and i{n} {self.integer(n, 0)}, 255')}, {8 * rng.choice(pieces)[0]}"))
         if rng.random() < .5:
             rng.shuffle(parts)
         while len(parts) > 1:

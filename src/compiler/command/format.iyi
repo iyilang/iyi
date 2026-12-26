@@ -5,6 +5,7 @@ module compiler/command/format
 import compiler/command/driver::{CommandDriver, CommandResult}
 import compiler/foundation/errors::{SyntaxException}
 import compiler/foundation/working_dir::{hosted_current_dir}
+import compiler/mod/modfile::{ModErrors}
 import compiler/tools/formatter::{Formatter}
 import std/colorize::{Colorize}
 import std/dir::{Dir}
@@ -72,7 +73,7 @@ pub class FormatCommand
       end
       source = File.read?(name)
       if source.is_a?(IOError)
-        fail("cannot read '#{name}': #{reason(source)}")
+        fail("cannot read '#{name}': #{ModErrors.reason(source)}")
       else
         format_source(name, source, from_stdin: false)
       end
@@ -141,7 +142,7 @@ pub class FormatCommand
     elsif !from_stdin
       failure = File.write?(filename, result)
       if failure.is_a?(IOError)
-        fail("cannot write '#{filename}': #{reason(failure)}")
+        fail("cannot write '#{filename}': #{ModErrors.reason(failure)}")
       else
         STDOUT.puts "#{@color ? "\e[32mFormat\e[39m" : "Format"} #{filename}"
       end
@@ -163,12 +164,6 @@ pub class FormatCommand
     STDOUT.flush
     STDERR.puts(@color ? "\e[1m#{message}\e[22m" : message)
     @status = 1
-  end
-
-  # The system's sentence for *error*, begun with a capital as the C library writes it.
-  private def reason(error : IOError) : String
-    text = error.reason
-    text[0].upcase.to_s + text[1, text.bytesize - 1]
   end
 
   # Whether *error* is at a place the reader reaches before the byte *offset* of *source*.

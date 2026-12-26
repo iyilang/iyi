@@ -3,6 +3,7 @@ module compiler/mod/cache
 import std/file
 import std/dir::{Dir}
 import std/text
+import compiler/foundation/output_files::{OutputFiles}
 import compiler/mod/modfile::{mod_fail}
 
 # The compiler's cache directory, where the module cache lives under `mod/` (hosted CacheDir#compute_dir, which
@@ -60,15 +61,15 @@ pub class ModCache
     candidates.each { |candidate| unique << candidate unless unique.includes?(candidate) }
 
     unique.each_with_index do |candidate, index|
-      if ModCache.usable?(candidate)
+      # One that is there and may only be read is a cache to read: what must write says so (`shut`).
+      if ModCache.usable?(candidate) || (index == 0 && named && File.directory?(candidate))
         Dir.mkdir_p(candidate)
         @@dir = candidate
         return candidate
       end
       # The one the author named is an instruction, not a default to fall through.
       if index == 0 && named
-        mod_fail("#{ModCache.variable} is #{candidate} and that cannot be a directory. " \
-                 "Point it somewhere writable, or unset it for #{PROGRAM}'s own")
+        mod_fail(ModCache.refusal(candidate))
       end
     end
 
@@ -82,6 +83,16 @@ pub class ModCache
     STDOUT.puts ""
     STDOUT.puts "Please specify a writable cache directory by setting the IYI_CACHE_DIR environment variable."
     exit(1)
+  end
+
+  # Why this compile cannot write into its cache, or nil.
+  def self.shut : String?
+    dir = ModCache.dir
+    OutputFiles.writable_directory?(dir) ? nil : ModCache.refusal(dir)
+  end
+
+  def self.refusal(dir : String) : String
+    "#{ModCache.variable} is #{dir} and that cannot be a directory. Point it somewhere writable, or unset it for #{PROGRAM}'s own"
   end
 
   # Whether *path* is, or can be made, a directory this process may write.

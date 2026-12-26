@@ -6,9 +6,11 @@ import compiler/command/imports::{SourceImports}
 import compiler/command/receipts::{TestReceipts, TestRecord}
 import compiler/foundation/output_files::{OutputFiles}
 import compiler/macros/runner::{macro_cache_root}
+import compiler/mod/cache::{ModCache}
 import compiler/mod/installer::{Installer}
 import compiler/mod/sum::{Sum}
 import std/process::{Process, ChildProcess, ProcessError, ProcessStatus, Redirect}
+import std/dir::{Dir}
 import std/file::{File}
 import std/json::{JSON}
 import std/system::{System}
@@ -110,6 +112,10 @@ pub class TestRunner
     unless executable
       STDERR.puts "Error: cannot resolve the compiler executable's path to build the tests"
       STDERR.flush
+      return 1
+    end
+    if @receipts && (refusal = ModCache.shut)
+      STDERR.puts "Error: #{refusal}"
       return 1
     end
     files = selected
@@ -218,9 +224,20 @@ pub class TestRunner
     kept
   end
 
+  # Why no program can be written where a test's is, or nil.
+  private def temporary_refusal(file : String) : String?
+    directory = Dir.tempdir
+    return "there is no #{directory} to write iyi-test-#{File.basename(file)} into" unless Dir.exists?(directory)
+    "#{directory} will not take iyi-test-#{File.basename(file)}: no permission to write there" unless OutputFiles.writable_directory?(directory)
+  end
+
   # One test's verdict: its receipt's, or that of a run.
   private def answered(executable : String, file : String) : TestVerdict | ProcessError
     receipts = @receipts
+    if refusal = temporary_refusal(file)
+      receipts.drop(file) if receipts
+      return TestVerdict.new(file, "does not build", "Error: #{refusal}\n", [] of TestCase)
+    end
     return run_one(executable, file, nil) if receipts.nil?
     stale = @options.cached ? receipts.stale(file) : "fresh run"
     if stale.nil?

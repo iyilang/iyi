@@ -356,7 +356,7 @@ pub class ModTidy
       return 0
     end
     return 1 if @check
-    File.write(path, text) unless text == original
+    ModErrors.write(path, text) unless text == original
     # Record the final graph, including every manifest it read, then prune.
     Installer.resolve(dir, final)
     Sum.prune(dir, fetched, checks.manifests)

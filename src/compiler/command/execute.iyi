@@ -36,6 +36,7 @@ import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/semantic/top_level::{LinkAnnotationRecord}
 import compiler/macros/runner::{macro_cache_root}
+import compiler/mod/cache::{ModCache}
 import compiler/mod/reach::{ModReach}
 import compiler/platform/cpu_features::{CpuFeatures}
 import compiler/platform/linker::{LinkAnnotation, Linker}
@@ -280,7 +281,9 @@ pub class CommandExecutor
     end
     cache_root = macro_cache_root
     return compile(opts, output, config_path) unless cache_root
-    Dir.mkdir_p(cache_root)
+    if refusal = ModCache.shut
+      return fail(refusal)
+    end
     inputs = BuildInputs.new(output, cache_root)
     # "a+", not "a": Windows locks no handle that can neither read nor write the file's data.
     lock = File.open?(inputs.lock_path, "a+")
@@ -379,6 +382,9 @@ pub class CommandExecutor
       suffix = ".exe"
       name = name[0, name.bytesize - 4] if name.ends_with?(".exe")
     {% end %}
+    if refusal = ModCache.shut
+      return fail(refusal)
+    end
     # In the cache, as hosted: a temporary directory may be missing, or be one no program may be started from.
     temp = File.join(macro_cache_root || Dir.tempdir, "iyi-run-#{name}-#{Process.pid}#{suffix}")
     # A run that was killed leaves its program, and another process gets its number.

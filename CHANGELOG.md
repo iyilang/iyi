@@ -215,6 +215,9 @@
   program's own file imports, as the hosted one does.** It said
   "undefined constant"; where the name does need an import of its own, the
   compiler now names the module to import.
+- **A class goes in front of a module it includes with its own type
+  parameters in the self-hosted compiler.** `m(x : Shelf(T))` was taken over
+  `m(x : Box)` in a `Box(T)` that includes `Shelf(T)`.
 - **An argument given by name binds a free variable in the self-hosted
   compiler as one in its place does.** `kind(x: a)` with `a` one of two
   classes took the def for the rest instead of `x : T.class`.

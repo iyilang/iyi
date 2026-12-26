@@ -384,3 +384,60 @@ class Sorter
 end
 
 puts Sorter.put('z')
+
+# A class goes in front of a module it includes with its own parameters, as it is written there or through a parent.
+module Ledge(T)
+end
+
+module Rim(T)
+  include Ledge(T)
+end
+
+module Pair(T, U)
+end
+
+class Below(T)
+  include Rim(T)
+end
+
+class Over(T) < Below(T)
+  def put(x : Ledge(T)) : String
+    "ledge"
+  end
+
+  def put(x : Over) : String
+    "over"
+  end
+
+  def under(x : Below(T)) : String
+    "below"
+  end
+
+  def under(x : Over) : String
+    "over"
+  end
+end
+
+class Twin(T, U)
+  include Pair(Array(T), U)
+
+  def join(x : Pair(Array(T), U)) : String
+    "pair"
+  end
+
+  def join(x : Twin) : String
+    "twin"
+  end
+
+  def turn(x : Pair(Array(U), T)) : String
+    "pair"
+  end
+
+  def turn(x : Twin) : String
+    "twin"
+  end
+end
+
+over = Over(Int32).new
+twin = Twin(Int32, Int32).new
+puts over.put(over), over.under(over), twin.join(twin), twin.turn(twin)

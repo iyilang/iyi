@@ -1867,6 +1867,37 @@ pub class DeclarationOrder
     false
   end
 
+  # Whether the generic type *mod* includes the module *included* at the arguments *written*, itself or through a parent;
+  # *given* is what a type below it writes for *mod*'s parameters.
+  def self.includes_written?(mod : ModuleType, included : Type, written : Array(String), given : Hash(String, String)?) : Bool
+    mod.program.pending_generic_includes.each do |entry|
+      next unless entry.owner.object_id == mod.object_id
+      arguments = written_arguments(entry.node, given)
+      return true if entry.base.object_id == included.object_id && arguments == written
+      return true if includes_through?(entry.base, arguments, included, written)
+    end
+    return false unless mod.is_a?(ClassType)
+    parent = mod.as(ClassType).superclass
+    node = mod.as(ClassType).superclass_node
+    !parent.nil? && !node.nil? && includes_through?(parent, written_arguments(node, given), included, written)
+  end
+
+  private def self.includes_through?(parent : Type, arguments : Array(String), included : Type, written : Array(String)) : Bool
+    return false unless parent.is_a?(ModuleType)
+    names = parent.generic_type_vars
+    return false if names.nil? || names.size != arguments.size
+    given = Hash(String, String).new
+    names.each_with_index { |name, i| given[name] = arguments[i] }
+    includes_written?(parent, included, written, given)
+  end
+
+  private def self.written_arguments(node : Generic, given : Hash(String, String)?) : Array(String)
+    node.type_vars.map do |argument|
+      text = argument.to_s
+      given.nil? ? text : (given[text]? || text)
+    end
+  end
+
   # Whether a generic has `_` for an argument, at any depth: such a one names no type to look up.
   def self.writes_underscore?(node : ASTNode) : Bool
     return true if node.is_a?(Underscore)
@@ -2154,8 +2185,16 @@ pub class DeclarationOrder
         # Hosted Path#restriction_of?(Generic) (restrictions.cr 587-604) compares against `owner.lookup_type?(other)`,
         # which a generic written with the other def's free variables (`Named(T) forall T`) does not resolve: `Kid` is
         # then no restriction of it, and the defs keep their written order.
-        # So is one written with the parameters of the generic class the def is in: no other type descends from that.
-        return false if writes_free?(second, second_vars) || writes_free?(second, owner.generic_type_vars) || writes_underscore?(second)
+        return false if writes_free?(second, second_vars) || writes_underscore?(second)
+        # What is written with the parameters of the generic type the def is in is a parent of that type alone.
+        if writes_free?(second, owner.generic_type_vars)
+          written = second.as(Generic).name
+          named = path_type(path, owner)
+          return false unless written.is_a?(Path) && !named.nil? && named.object_id == owner.object_id
+          module_type = path_type(written.as(Path), owner)
+          return false unless module_type.is_a?(GenericModuleType)
+          return includes_written?(owner, module_type.as(Type), second.as(Generic).type_vars.map { |argument| argument.to_s }, nil)
+        end
         first_type = path_type(path, owner)
         generic_name = second.as(Generic).name
         return false if first_type.nil? || !generic_name.is_a?(Path)

@@ -8435,6 +8435,26 @@ mutate_compiler_source "what a def takes is read by the imports of the def's own
   '      curr = program.headerless_import?(path.names[0]) if curr.nil?' \
   '      nil' \
   -- check_port_fn typing_port restriction_imports
+mutate_compiler_source "a class is no restriction of a module it includes with its own parameters" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if entry.base.object_id == included.object_id && arguments == written' \
+  '      nil' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a class is a restriction of a module it includes, whatever the arguments" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if entry.base.object_id == included.object_id && arguments == written' \
+  '      return true if entry.base.object_id == included.object_id' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a module a class's parent includes is not the class's" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    !parent.nil? && !node.nil? && includes_through?(' \
+  '    !parent.nil? && parent.object_id == mod.object_id && !node.nil? && includes_through?(' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a module's own includes are not looked at" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if includes_through?(entry.base, arguments, included, written)' \
+  '      nil' \
+  -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a cleanup closed before the variable is written again is refused" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '            if !decided || binding.bound_odd_read?(whole)' \

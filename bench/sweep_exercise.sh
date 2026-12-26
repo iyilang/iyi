@@ -256,7 +256,7 @@ prove_fails "idle classes' arenas kept" idlearena "idle class:" \
 # The carve's batch left unstamped: the listed chunks read as nothing the
 # sweep or the mark can tell from an uncarved one.
 prove_fails "a batch left unstamped" batchstamp "batch:" \
-  '{ if ($0 ~ /^            write8\(entry, CARVED_FLAG \| FREE_FLAG \| epoch\)$/) { print "            # removed"; next } print }'
+  '{ if ($0 ~ /^            write8\(entry, state\)$/) { print "            # removed"; next } print }'
 
 # And not listed at all: every allocation carves again. darwin arm64's
 # sixteen-kilobyte pages make the carving show first in the warm check's

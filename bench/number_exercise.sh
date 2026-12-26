@@ -368,13 +368,13 @@ prove_fails "int64 against a double rounded first" i64_rounded primitives.iyi \
 #     and the Int64 pair the same way.
 prove_fails "a negative count shifts nowhere" neg_shr number.iyi \
   "number: a negative count shifts the other way" \
-  's/^    count < 0 ? self << (0 - count) : (count >= 32 ? /    count < 0 ? 0 : (count >= 32 ? /'
+  's/^    back >= 32 ? 0 : unsafe_shl(back)$/    0/'
 prove_fails "a negative count shifts nowhere, left" neg_shl number.iyi \
   "number: a negative count shifts back" \
-  's/^    count < 0 ? self >> (0 - count) : (count >= 32 ? 0 : unsafe_shl(count))$/    count >= 32 || count < 0 ? 0 : unsafe_shl(count)/'
+  's/^    back >= 32 ? (self < 0 ? -1 : 0) : unsafe_shr(back)$/    0/'
 prove_fails "an int64 negative count shifts nowhere" neg_shr64 number.iyi \
   "number: an int64 negative count shifts the other way" \
-  's/^    count < 0 ? self << (0 - count) : (count >= 64 ? /    count < 0 ? 0_i64 : (count >= 64 ? /'
+  's/^    back >= 64 ? 0_i64 : unsafe_shl(back.to_i64)$/    0_i64/'
 
 # 12. `chr` held to ASCII again, so `'é'.ord.chr` panics.
 prove_fails "chr only ASCII" ascii_chr number.iyi \

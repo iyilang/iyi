@@ -187,10 +187,10 @@ PY
   "$PY" - <<PY
 from pathlib import Path
 src = Path("$REPO/src/std/int.iyi").read_text()
-old = "count < 0 ? self << (0 - count) : (count >= {{ bits }} ? (self < 0"
+old = "return back >= {{ bits }} ? 0_{{ suffix.id }} : unsafe_shl(back)"
 if old not in src:
     raise SystemExit("patch site missing")
-Path("$WORK/shift/std/int.iyi").write_text(src.replace(old, "count < 0 ? 0_{{ suffix.id }} : (count >= {{ bits }} ? (self < 0", 1))
+Path("$WORK/shift/std/int.iyi").write_text(src.replace(old, "return 0_{{ suffix.id }}", 1))
 PY
   if [ $? -ne 0 ]; then
     echo "  the shift patch did not apply"

@@ -213,7 +213,7 @@ prove_fails "no pointer follow" nofollow "should be black" \
 # and follows the addresses their integer fields hold — the retention the
 # typed-fields check exists to refuse.
 prove_fails "no layout lookup" nolayout "typed fields:" \
-  '{ sub(/entry = layout_entry\(w, type_id\)/, "entry = 0_u64"); print }'
+  '{ sub(/entry = layout_entry\(type_id\)/, "entry = 0_u64"); print }'
 
 echo
 if [ "$status" -eq 0 ]; then

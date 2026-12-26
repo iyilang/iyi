@@ -728,6 +728,10 @@ lib_to_unsafe_port() {
 const_path_value_port() {
   prelude_port const_path_value "$REPO/bench/fixtures/compile_const_path_value" main.iyi
 }
+# An instance typed with a call on a generic class that had no instance yet, taken by code the first typing refuses for it.
+late_taken_port() {
+  prelude_port late_taken "$REPO/bench/fixtures/compile_late_taken" main.iyi
+}
 # A call on a virtual receiver typed before its generic subclass had an instance: the program is compiled again with the instances made first.
 late_branch_port() {
   prelude_port late_branch "$REPO/bench/fixtures/compile_late_branch" main.iyi
@@ -1850,6 +1854,13 @@ if prelude_shipped virtual_args "$REPO/bench/fixtures/compile_virtual_args" main
   echo "  compile_virtual_args: identical stdout ($(tr -d '\r' < "$WORK/out_cr_virtual_args.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a class with subclasses written in a block's input or a generic's arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped late_taken "$REPO/bench/fixtures/compile_late_taken" main.iyi && late_taken_port; then
+  echo "  compile_late_taken: identical stdout ($(tr -d '\r' < "$WORK/out_cr_late_taken.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_late_taken diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6637,7 +6648,7 @@ mutate_compiler_source "an instance typed with a call on a generic class does no
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        LateInstances.take_noted if latest.late_noted' \
   '        LateInstances.take_noted if false && latest.late_noted' \
-  -- check_port_fn refusal_typed_twice_port
+  -- check_port_fn late_taken_port
 mutate_compiler_source "a program that typed is typed again for what its spawns may not take" \
   "$REPO/src/compiler/compiler.iyi" \
   '      break if @typed_through' \

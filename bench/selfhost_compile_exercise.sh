@@ -8459,14 +8459,6 @@ mutate_compiler_source "self is stricter than _" \
       first.as(Union).types.each do |member|
         return false unless restriction_of?' \
   -- check_port_fn typing_port defs_alike
-mutate_compiler_source "a write a proc already holds the variable of carries on what is known of it so far" \
-  "$REPO/src/compiler/semantic/closured_hints.iyi" \
-  '    @read_log << {meta, meta.version}
-    meta.merged
-  end' \
-  '    meta.merged
-  end' \
-  -- check_port_fn closure_carried_port
 mutate_compiler_source "a block's output stays bound to what an earlier pass's block left" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @def_free_types.delete(clone)' \

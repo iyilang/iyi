@@ -43,12 +43,13 @@ PACKAGES = [["$", MIRROR]] + [["$", "cd user && " + one] for one in (
 MIRRORED = {"IYI_MOD_MIRROR": "@ROOT@/mirror", "IYI_CACHE_DIR": "@ROOT@/cache"}
 
 
-def everywhere(group, **kw):
+def everywhere(group, cache="@ROOT@/cache", **kw):
     kw["tree"] = SOUND
+    mirrored = dict(MIRRORED, IYI_CACHE_DIR=cache)
     for name, lines in PROJECT:
         r(group, name, *lines, **dict(kw, cwd="proj") if name == "project" else kw)
-    r(group, "packages", *PACKAGES, **dict(kw, env=dict(kw.get("env", {}), **MIRRORED)))
-    r(group, "releases", ["$", RELEASES], ["$", KIT + "iyi mod release"], **dict(kw, env=dict(kw.get("env", {}), **MIRRORED)))
+    r(group, "packages", *PACKAGES, **dict(kw, env=dict(kw.get("env", {}), **mirrored)))
+    r(group, "releases", ["$", RELEASES], ["$", KIT + "iyi mod release"], **dict(kw, env=dict(kw.get("env", {}), **mirrored)))
 
 
 everywhere("spaces", root="my  project (1)")
@@ -56,7 +57,8 @@ everywhere("letters", root="çalışma şğ 日本 é")
 everywhere("signs", root="a&b^c %TEMP% !x! 'q' $H [z] #1;2,=+@~" if WINDOWS else "a&b %x 'q' \"d\" $H [z] #1;2 *? \\b:c")
 # No program is started in a directory of more than 260 characters on Windows, and a file below one has a longer name.
 LONG = "/".join(["a rather long directory name that a person did not choose"] * (2 if WINDOWS else 4) + ["and its end"])
-everywhere("long path", root=LONG)
+# git has its own end there, which the name of a download decides: the cache is beside the long directory.
+everywhere("long path", root=LONG, cache="@ROOT@/../../../cache" if WINDOWS else "@ROOT@/cache")
 # As Python opens a name of any length: the call it begins takes the path and two brackets more.
 PREFIXED = r"'\\?\\' * (__import__('os').name == 'nt') + __import__('os').path.abspath(__import__('os').path.normpath("
 DEEP = "/".join(["a rather long directory name that a person did not choose"] * 4)

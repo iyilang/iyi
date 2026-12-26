@@ -1,7 +1,7 @@
 module compiler/types/indirection
 
-import compiler/semantic/top_level::{AliasType, FileModule, GenericClassType, GenericModuleType, GenericTraitType, LibType, NonGenericModuleType, SemanticProgram, TraitType, Type}
-import compiler/types/types::{GenericModuleInstanceType, TypeQueries, VirtualType}
+import compiler/semantic/top_level::{AliasType, FileModule, GenericClassType, GenericModuleType, GenericTraitType, LibType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType}
+import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType, TypeQueries, VirtualType}
 import compiler/types/intersect::{TypeIntersect}
 
 # Port of the hosted remove_indirection (src/compiler/iyi/types.cr). Each class
@@ -37,7 +37,7 @@ pub class TypeIndirection
       end
       return type
     end
-    if type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleInstanceType) || (type.is_a?(TraitType) && !type.is_a?(GenericTraitType))
+    if type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType) || (type.is_a?(TraitType) && !type.is_a?(GenericTraitType))
       if including = TypeIntersect.including_union(type.program, type)
         return including
       end
@@ -96,8 +96,14 @@ pub class TypeIndirection
   # union of its includers. The program, a file's module and a lib are namespaces, not values.
   def self.includer_dispatch?(type : Type) : Bool
     return true if type.is_a?(TraitType) && !type.is_a?(GenericTraitType)
-    return true if type.is_a?(GenericModuleInstanceType)
+    return true if type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
     type.is_a?(NonGenericModuleType) && !type.is_a?(SemanticProgram) && !type.is_a?(FileModule) && !type.is_a?(LibType)
+  end
+
+  # Whether *type* is such a type or a union that holds one.
+  def self.includer_dispatch_member?(type : Type) : Bool
+    return type.as(UnionType).union_types.any? { |member| includer_dispatch?(member) } if type.is_a?(UnionType)
+    includer_dispatch?(type)
   end
 
   # The union of the includers a call through *type* dispatches over (see includer_dispatch?); *type* itself

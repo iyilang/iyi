@@ -158,8 +158,8 @@ prove_mutation "a by-value block call joins by value, not by address" "$REPO/src
   "    merge = passed_by_value?(ret) ? low.module.types.ptr(0) : low.typer.llvm_type(ret)" \
   "    merge = low.typer.llvm_type(ret)" -- lower_core_check || status=1
 prove_mutation "a by-value yield tail joins without its address" "$REPO/src/compiler/lower/block.iyi" \
-  "      low.last = join_pointer(low, value.as(Value), body_type.as(Type), bt.as(Type))" \
-  "      low.last = low.last" -- lower_core_check || status=1
+  "        low.last = join_pointer(low, value.as(Value), body_type.as(Type), join_t)" \
+  "        low.last = low.last" -- lower_core_check || status=1
 # A call on a struct receiver is handed the receiver's own address in every form hosted hands it one
 # (bench/fixtures/lower_struct_receiver.iyi: section 2 finds each function identical to the hosted module, and on
 # darwin-arm64 section 2b runs it to the hosted exit). A broken copy that copies one form makes the function holding
@@ -175,15 +175,30 @@ struct_receiver_check() {
        print "decisive: lower_struct_receiver " at "; " o "; " p; found = 1; exit } END { exit !found }' "$WORK/struct-recv.out" || return 2
   return 1
 }
+# The lowering keeps each owner's instance variable table (OwnerTables), by the owner's object. The fixture reads the fields of
+# several owners (Counter, Wrap, Holder), so a table kept under one key for every owner answers the second owner's field with
+# the first owner's table: the lowering stops on a field it cannot find, which is what decides the proof.
+owner_tables_check() {
+  struct_receiver_check > "$WORK/owner-tables.log" 2>&1
+  rc=$?
+  if [ "$rc" -eq 2 ] && grep -Fq "has no instance variable" "$WORK/owner-tables.log"; then
+    echo "decisive: lower_struct_receiver: a field read finds the instance variable table of another owner"
+    return 1
+  fi
+  cat "$WORK/owner-tables.log"
+  return "$rc"
+}
 if struct_receiver_check; then
+  prove_mutation "an owner's instance variable table is kept under the owner, not under one key for every owner" "$REPO/src/compiler/lower/instance_var.iyi" \
+    "OwnerTables.table_of(owner, owner.object_id) # owner-table-key" "OwnerTables.table_of(owner, 0_u64) # owner-table-key" -- owner_tables_check || status=1
   prove_mutation "a struct instance variable receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "  if o.is_a?(InstanceVar)" "  if false && o.is_a?(InstanceVar)" -- struct_receiver_check || status=1
   prove_mutation "an obj.@x struct receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "  if o.is_a?(ReadInstanceVar)" "  if false && o.is_a?(ReadInstanceVar)" -- struct_receiver_check || status=1
   prove_mutation "an inlined @x getter receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
-    "      field = address ?" "      field = false ?" -- struct_receiver_check || status=1
+    "      field = address && !wider ?" "      field = false ?" -- struct_receiver_check || status=1
   prove_mutation "an inlined self body receiver is passed as a copy" "$REPO/src/compiler/lower/call.iyi" \
-    "          keep = self_by_pointer?(st) && (address || low.typer.passed_indirectly?(st))" "          keep = false" -- struct_receiver_check || status=1
+    "          keep = self_by_pointer?(st) && ((address && !wider) || low.typer.passed_indirectly?(st))" "          keep = false" -- struct_receiver_check || status=1
   prove_mutation "the struct owner of an obj.@x receiver is read as a copy" "$REPO/src/compiler/lower/call.iyi" \
     "  pointer = struct_address(low, read.obj, owner)" "  wants = low.needs_value
   low.needs_value = true
@@ -937,7 +952,7 @@ if virtual_ivar_check; then
     '  if node.is_a?(ReadInstanceVar)' '  if false' -- virtual_ivar_check '^lower: visit\(ReadInstanceVar\) \(hosted codegen\.cr\) is not ported yet$' || status=1
   prove_mutation "virtual receiver fields cannot be typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)' \
-    '    owner = TypeIndirection.remove_indirection(owner)' -- virtual_ivar_check "^undefined instance variable '@value' for Holder\\+$" src/compiler/semantic/main_visitor.iyi || status=1
+    '    owner = TypeIndirection.remove_indirection(owner)' -- virtual_ivar_check "^can't infer the type of instance variable '@value' of Holder\\+$" src/compiler/semantic/main_visitor.iyi || status=1
 else
   echo "FAIL: virtual receiver field does not match the hosted module"
   status=1
@@ -1570,28 +1585,13 @@ done
 # against the port's, sorted, since the two order their functions apart (a fence leaves no trace in a single-threaded
 # run). A mutation that makes the port refuse a fixture
 # by name is caught as well as one that changes its output.
-LOWTAIL_FIXTURES="lowtail_layouts lowtail_symbol lowtail_fence lowtail_next_value lowtail_module_cvar lowtail_module_cvar_includer_refused"
+LOWTAIL_FIXTURES="lowtail_layouts lowtail_symbol lowtail_fence lowtail_next_value lowtail_module_cvar lowtail_module_cvar_includer"
 lowtail_fences() { # lowtail_fences FILE: the fence instructions of a module, one per line, sorted
   awk '$1 == "fence" { $1 = ""; sub(/^ /, ""); print }' "$1" | sort
 }
-# A *_refused fixture is one the port must refuse with LOWTAIL_REFUSED (the includer's copy of a module's class
-# variable is not ported); building it, or stopping with anything else, is decisive.
-LOWTAIL_REFUSED="which is not a class: its owner is not ported yet"
 # lowtail_one TOOL NAME: 0 runs as hosted's, 1 differs or is refused by name (decisive), 2 no verdict.
 lowtail_one() {
   local tool="$1" n="$2" fixture="$REPO_NATIVE/bench/fixtures/$2.iyi" w="$WORK/lowtail.$2" hs ps=0
-  case "$n" in
-    *_refused)
-      rm -f "$WORK/lowtail.$n.port$EXE"
-      if "$tool" "$fixture" -o "$WORK_NATIVE/lowtail.$n.port$EXE" --pipeline typed --prelude --target "$LOWTAIL_TARGET" > "$w.port.log" 2>&1; then
-        echo "decisive: $n was built; it must be refused: $LOWTAIL_REFUSED"
-        return 1
-      fi
-      grep -Fq -- "$LOWTAIL_REFUSED" "$w.port.log" && return 0
-      echo "decisive: $n is not refused by name: $(awk 'NR == 1' "$w.port.log")"
-      return 1
-      ;;
-  esac
   if [ ! -f "$w.hosted.status" ]; then
     "$IYI" build -o "$WORK_NATIVE/lowtail.$n.hosted$EXE" "$fixture" > "$w.hosted.log" 2>&1 || { cat "$w.hosted.log"; return 2; }
     hs=0
@@ -1647,7 +1647,7 @@ case "$HOST_ID" in
     lowtail_rc=0
     lowtail_check || lowtail_rc=$?
     if [ "$lowtail_rc" -eq 0 ]; then
-      echo "  $LOWTAIL_FIXTURES: built by the port and run to hosted's output and status (a *_refused one refused by name)"
+      echo "  $LOWTAIL_FIXTURES: built by the port and run to hosted's output and status "
       prove_mutation "alignof measures the size" "$REPO/src/compiler/lower/lower.iyi" \
         '  align = subject.is_a?(VoidType) ? 1 : low.typer.align_of(low.typer.llvm_type(subject))' \
         '  align = subject.is_a?(VoidType) ? 1 : low.typer.size_of(low.typer.llvm_type(subject)).to_i32' -- lowtail_check || status=1
@@ -1673,9 +1673,11 @@ case "$HOST_ID" in
         prove_mutation "a native 128-bit to float conversion drops the sticky bit" "$REPO/src/compiler/native/rt/builtins_text.iyi" \
           'lines << "  %v = or i64 %h, %sticky"' 'lines << "  %v = or i64 %h, 0"' -- lowtail_check || status=1
       fi
-      prove_mutation "an includer's read of a module's class variable is a BUG, not a refusal" "$REPO/src/compiler/lower/class_var.iyi" \
-        '      refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is not a class' \
-        '      mod.full_name || refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is not a class' -- lowtail_check || status=1
+      prove_mutation "an includer shares its module's class variable" "$REPO/src/compiler/lower/class_var.iyi" \
+        '      if start.is_a?(ClassType) && !start.full_name.includes?("(")
+        return start' \
+        '      if start.is_a?(ClassType) && !start.full_name.includes?("(")
+        return mod' -- lowtail_check || status=1
       prove_mutation "a module's own class variable read from its class methods is refused" "$REPO/src/compiler/lower/class_var.iyi" \
         '  own_module_read = !o.class_vars[name]?.nil? && ' '  own_module_read = false && ' -- lowtail_check || status=1
     else

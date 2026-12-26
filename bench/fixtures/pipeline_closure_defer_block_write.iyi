@@ -1,0 +1,13 @@
+# A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold. Hosted
+# binds that write to the handlers the cleanup stands in and keeps the body's variable after the `defer`, so it types
+# `typeof(v)` as Float64 where the variable holds a Nil: the port types the flow as hosted does and builds this as hosted
+# does (it prints Float64). A read of the value there is not defined (pipeline_closure_defer_block_misread_refused).
+def f
+  v = 2.5
+  [1].each do |_i|
+    defer [2].each { |_j| v = nil }
+  end
+  puts typeof(v)
+end
+
+f

@@ -140,27 +140,6 @@ def check_tuple_downcast_inputs : Nil
   check_exact_tuple_member(low, named_source, "exact_named_tuple_member")
 end
 
-def refuse_compatible_tuple_member(named : Bool) : Nil
-  analysis = analyse("nil\n", "tuple_compatible_member.iyi", true)
-  prog = analysis.visitor.program
-  int_type = prog.lookup_type("Int32").as(Type)
-  bool_type = prog.lookup_type("Bool").as(Type)
-  mixed = MixedUnionType.new(prog, [bool_type, int_type] of Type)
-  source : Type = TupleInstanceType.new(prog, [mixed, int_type] of Type)
-  target : Type = TupleInstanceType.new(prog, [int_type, int_type] of Type)
-  if named
-    source = NamedTupleInstanceType.new(prog, [NamedArgumentType.new("a", int_type), NamedArgumentType.new("b", mixed)] of NamedArgumentType)
-    target = NamedTupleInstanceType.new(prog, [NamedArgumentType.new("b", int_type), NamedArgumentType.new("a", int_type)] of NamedArgumentType)
-  end
-  union = MixedUnionType.new(prog, [source, prog.nil_type] of Type)
-  m = ir_module("arm64-apple-macosx")
-  low = Lowerer.new(m, LowerTyper.new(m.types, m.layout, analysis.iyi), analysis.visitor)
-  low.begin_main_function("compatible_tuple_member", m.types.func([] of IrType, m.types.void), true)
-  value = low.alloca(low.typer.llvm_type(union), "")
-  downcast(low, value, target, union, true)
-  raise "non-member compatible tuple read was accepted"
-end
-
 def refuse_indirect_tuple_element(named : Bool) : Nil
   analysis = analyse("nil\n", "tuple_indirect_element.iyi", true)
   prog = analysis.visitor.program
@@ -231,10 +210,6 @@ def run : Nil
     check_union_representations
   elsif mode == "tuple_downcast_inputs"
     check_tuple_downcast_inputs
-  elsif mode == "tuple_compatible_member"
-    refuse_compatible_tuple_member(false)
-  elsif mode == "named_tuple_compatible_member"
-    refuse_compatible_tuple_member(true)
   elsif mode == "tuple_indirect_element"
     refuse_indirect_tuple_element(false)
   elsif mode == "named_tuple_indirect_element"

@@ -4,7 +4,8 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode}
 import compiler/syntax/token
 import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, UnionType, VoidType}
-import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeParameter, TypeSplat, VirtualMetaclassType, VirtualType, quote_for_named_argument}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, TypeParameter, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/foundation/named_key::{quote_for_named_argument}
 
 # The hosted `Iyi.symbol_text` (util.cr:59): a text someone else chose, written into a symbol with `%`, `@` and
 # `^` escaped, so that the join `^` is never the text's.
@@ -34,6 +35,15 @@ pub class TypeRenderer
         io << type_var
       end
     end
+  end
+
+  # A type as hosted's messages print it (types.cr to_s_with_options): the members of a union a generic instance holds, as
+  # the element type of `[1, Animal.new]`, are written without the `+` this compiler's names keep.
+  def self.message_name(type : Type) : String
+    name = type.to_s
+    return name unless name.includes?("+")
+    return "#{message_name(type.as(MetaclassType).instance_type)}.class" if type.is_a?(MetaclassType) && name.ends_with?(".class")
+    render(type)
   end
 
   def self.render(type : Type, skip_union_parens : Bool = false, generic_args : Bool = true, codegen : Bool = false) : String
@@ -103,7 +113,7 @@ pub class TypeRenderer
 
     if type.is_a?(StaticArrayInstanceType)
       sary = type.as(StaticArrayInstanceType)
-      return "StaticArray(#{render(shown(sary.element_type, codegen), skip_union_parens: true, generic_args: generic_args, codegen: codegen)}, #{sary.size_int})"
+      return "StaticArray(#{render(shown(sary.element_type, codegen), skip_union_parens: true, generic_args: generic_args, codegen: codegen)}, #{sary.size_literal.to_s})"
     end
 
     if type.is_a?(GenericInstanceType)
@@ -111,23 +121,8 @@ pub class TypeRenderer
       base_name = gi.generic_type.full_name
       if generic_args
         parts = [] of String
-        splat : Int32? = nil
-        if gi.generic_type.is_a?(GenericClassType)
-          splat = gi.generic_type.as(GenericClassType).splat_index
-        elsif gi.generic_type.is_a?(GenericModuleType)
-          splat = gi.generic_type.as(GenericModuleType).splat_index
-        end
-        i = 0
-        while i < gi.type_args.size
-          arg = gi.type_args[i]
-          if splat && splat == i && arg.is_a?(TupleInstanceType)
-            arg.as(TupleInstanceType).tuple_types.each do |tuple_type|
-              parts << render(shown(tuple_type, codegen), skip_union_parens: false, generic_args: true, codegen: codegen)
-            end
-          else
-            parts << render(shown(arg, codegen), skip_union_parens: true, generic_args: true, codegen: codegen)
-          end
-          i = i + 1
+        gi.type_args.each do |arg|
+          parts << render(shown(arg, codegen), skip_union_parens: true, generic_args: true, codegen: codegen)
         end
         return "#{base_name}(#{parts.join(", ")})"
       else

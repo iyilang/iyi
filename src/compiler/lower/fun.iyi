@@ -20,8 +20,10 @@ module compiler/lower/fun
 # The body is lowered through the dispatch the lowering installed (`BodyVisit`,
 # context.iyi), because iyi refuses an import cycle and the dispatch imports this file.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Arg, Asm, Assign, Call, ClassDef, Def, ModuleDef, PointerOf, ProcLiteral, Var}
 import compiler/syntax/visitor::{Visitor}
+import compiler/collector_growth::{settle_growth}
 import compiler/ir/function::{Function, Linkage}
 import compiler/ir/inst::{Attribute, Block, CallConv}
 import compiler/ir/types::{IrType}
@@ -35,7 +37,7 @@ import compiler/lower/closure::{allocate_closure, closure_self_type, setup_closu
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
 import compiler/lower/pending::{refuse_port}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, unique_global_name}
+import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, unique_global_name, describe_function, set_debug_location}
 import compiler/lower/instance_var::{self_by_pointer?}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/lower/preempt::{preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
@@ -423,6 +425,7 @@ end
 # A `fun` (*external*, hosted External) never checks for preemption; a `$runtime` copy (*runtime_copy*) neither, and the
 # library defs it calls are copies too (hosted fun.cr:329-330).
 pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type?, arg_types : Array(Type), fn_type : IrType, ret_ir : IrType, ret : Type, class_owner : Type? = nil, closure_source : LowerContext? = nil, runtime_copy : Bool = false, external : Bool = false) : Function
+  settle_growth
   fn = declared_or_defined_fun(low, name, fn_type)
   low.emitting[name] = true
   fn.call_convention = def_convention(low.module.target, name)
@@ -490,6 +493,9 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   low.alloca_block = nil
   low.entry_block = nil
   low.new_entry_block
+  # Hosted fun.cr:468-471: the def is named in the debug tables at its own place, and its code is at it.
+  describe_function(low, fn, target.name, target.location)
+  set_debug_location(low, target)
   # Hosted fun.cr:489-492: a function that checks at its back-edges, for the recursion pass (preempt.iyi
   # `mark_recursion`). Asking for the slow half names the word, as the hosted call does here.
   if low.current_context.iyi_preempt && !preempt_fun(low).nil?
@@ -502,7 +508,7 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
             ClosureFacts.new(low.analysed)
           end
   # A closure literal keeps the frame recorded by its enclosing walk.
-  found = closure_source.nil? ? facts.analyse_def(target, self_type) : facts.frame?(target)
+  found = closure_source.nil? ? facts.lowered_def(target, self_type) : facts.frame?(target)
   raise "BUG: a closure literal has no closure frame (closures.iyi visit(ProcLiteral))" if found.nil?
   if reason = facts.refusal
     refuse_port(reason)

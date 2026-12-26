@@ -1,0 +1,13 @@
+module test/language/unexported_inference_test
+
+def twice(x)
+  x + x
+end
+
+pub def four : Int32
+  twice(2)
+end
+
+test "leaves an unexported def to infer, which is the point of the mark" do
+  assert_eq 4, four
+end

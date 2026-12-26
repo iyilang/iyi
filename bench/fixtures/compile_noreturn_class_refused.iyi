@@ -1,0 +1,3 @@
+# `NoReturn` as a receiver is the class NoReturn.class, which has no methods (hosted call.cr looks the call up there):
+# a block that never returns makes `sum` call `U.zero` on it (bench/selfhost_compile_exercise.sh).
+puts NoReturn.zork

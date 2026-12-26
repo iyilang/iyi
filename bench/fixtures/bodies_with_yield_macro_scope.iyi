@@ -1,0 +1,93 @@
+# A macro call in a `with ... yield` block asks the block's scope first and that alone (hosted Call#in_macro_target,
+# call.cr:1665-1669): its own macros and its ancestors', not the program's. A macro it has wins over the one the call's own
+# scope has, a def of the name in it ends the lookup with no macro, and the expansion reads the scope the call is written
+# in. The port refused a macro only the block's scope has by name.
+macro pick
+  1
+end
+
+macro top_only
+  5
+end
+
+class Base
+  macro inherited_pick
+    40
+  end
+end
+
+class A < Base
+  macro pick
+    2
+  end
+
+  macro who
+    {{ @type.name.stringify }}
+  end
+
+  def go(&) : Int32
+    with self yield
+  end
+
+  def go_s(&) : String
+    with self yield
+  end
+end
+
+class B
+  macro pick
+    3
+  end
+
+  macro inherited_pick
+    41
+  end
+
+  def run : Int32
+    A.new.go { pick }
+  end
+
+  def run_top : Int32
+    A.new.go { top_only }
+  end
+
+  def run_who : String
+    A.new.go_s { who }
+  end
+
+  def run_inherited : Int32
+    A.new.go { inherited_pick }
+  end
+
+  def run_own : Int32
+    pick
+  end
+end
+
+class C
+  def go(&) : Int32
+    with self yield
+  end
+
+  def pick : Int32
+    9
+  end
+end
+
+class D
+  macro pick
+    7
+  end
+
+  def run : Int32
+    C.new.go { pick }
+  end
+end
+
+puts B.new.run
+puts B.new.run_top
+puts B.new.run_who
+puts B.new.run_inherited
+puts B.new.run_own
+puts D.new.run
+puts A.new.go { pick }

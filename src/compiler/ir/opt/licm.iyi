@@ -1,10 +1,14 @@
 module compiler/ir/opt/licm
 
-import compiler/ir/inst::{Op, Inst, IntrinsicAux}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, IntrinsicAux, GepAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
+import compiler/ir/numbering::{ValueInts}
 import compiler/ir/opt/analysis::{Cfg, DomTree}
-import compiler/ir/opt/effects::{pure?}
+import compiler/ir/opt/effects::{pure?, writes_memory?, opaque?}
+import compiler/ir/opt/cse::{memory_class}
+import compiler/ir/opt/fold::{int_value}
 
 # The effects classifier describes side effects, not whether integer division
 # can trap. A zero-trip loop must not execute division in its preheader.
@@ -63,7 +67,7 @@ end
 
 class Licm
   def initialize(@fn : Function, @cfg : Cfg, @dom : DomTree)
-    @places = Hash(Inst, Int32).new
+    @places = ValueInts.new
     @fn.blocks.each_with_index do |block, b|
       block.insts.each { |inst| @places[inst] = b }
     end
@@ -72,6 +76,7 @@ class Licm
     @parents = [] of Int32
     @preheaders = [] of Int32
     @nearest = [] of Int32
+    @writes = [] of Int32
     @jumps = [] of Array(Int32)
     k = 0
     while k < @cfg.size
@@ -235,14 +240,9 @@ class Licm
   # and suffices to test all operands at a proposed destination.
   def latest_operand_block(inst : Inst) : Int32
     latest = -1
-    inst.args.each do |arg|
-      if arg.is_a?(Inst)
-        if location = @places[arg.as(Inst)]?
-          if latest < 0 || @cfg.rpo_number(location) > @cfg.rpo_number(latest)
-            latest = location
-          end
-        end
-      end
+    inst.each_arg do |arg|
+      location = @places[arg]
+      latest = location if location >= 0 && (latest < 0 || @cfg.rpo_number(location) > @cfg.rpo_number(latest))
     end
     latest
   end
@@ -262,9 +262,88 @@ class Licm
     @preheaders[loop_id]
   end
 
+  # What an instruction writes, as bits: 1 anything (a call, an atomic, an access through an unclassed address), 2 an
+  # array's fields, 4 an array's elements. A plain store through an address of a class writes that class alone
+  # (cse.iyi, memory_class).
+  def write_bits(inst : Inst) : Int32
+    return 0 unless writes_memory?(inst) || opaque?(inst)
+    return 1 unless inst.op == Op::Store && inst.args.size == 2 && !opaque?(inst)
+    cls = memory_class(inst.args[1])
+    return 2 if cls == 1
+    return 4 if cls == 2
+    1
+  end
+
+  # What each loop writes: every block of it, and so of the loops around it. A block that ends in unreachable is a way
+  # out of the function, not a part of a loop.
+  def collect_writes : Nil
+    @headers.each { |_| @writes << 0 }
+    @cfg.rpo.each do |b|
+      owner = @inner[b]
+      next if owner < 0
+      block = @cfg.block(b)
+      next if block.terminator.op == Op::Unreachable
+      bits = 0
+      block.insts.each { |inst| bits = bits | write_bits(inst) }
+      next if bits == 0
+      loop_id = owner
+      while loop_id >= 0
+        @writes[loop_id] = @writes[loop_id] | bits
+        loop_id = @parents[loop_id]
+      end
+    end
+  end
+
+  # A getelementptr of constant indices off `base`: a field of one object.
+  def field_of?(pointer : Value) : Bool
+    return false unless pointer.is_a?(Inst) && pointer.as(Inst).op == Op::Gep && pointer.as(Inst).aux.is_a?(GepAux)
+    gep = pointer.as(Inst)
+    k = 1
+    while k < gep.args.size
+      return false if int_value(gep.args[k]).nil?
+      k = k + 1
+    end
+    true
+  end
+
+  # Whether the header of the loop reads or writes the same object through the same type: the loop is not entered with
+  # that object unreadable, so a load of another of its fields may run before the header does.
+  def header_touches?(loop_id : Int32, gep : Inst) : Bool
+    @cfg.block(@headers[loop_id]).insts.each do |inst|
+      next unless inst.op == Op::Load || inst.op == Op::Store
+      pointer = inst.op == Op::Load ? inst.args[0] : inst.args[1]
+      next unless pointer.is_a?(Inst) && field_of?(pointer)
+      other = pointer.as(Inst)
+      return true if other.args[0] == gep.args[0] && other.aux.as(GepAux).source_type == gep.aux.as(GepAux).source_type
+    end
+    false
+  end
+
+  # The block a load of a field may be moved to: the preheader of the outermost loop that does not write what the load
+  # reads, whose header touches the same object, and in which the address is available. -1 when it stays.
+  def load_destination(inst : Inst, location : Int32, owner : Int32) : Int32
+    return -1 if opaque?(inst) || !field_of?(inst.args[0])
+    gep = inst.args[0].as(Inst)
+    cls = memory_class(gep)
+    blocked = cls == 1 ? 3 : (cls == 2 ? 5 : 7) # a load of a class is changed by a write to it or to anything
+    best = -1
+    loop_id = @nearest[owner]
+    while loop_id >= 0
+      break unless @preheaders[loop_id] >= 0 && available?(location, @preheaders[loop_id])
+      break unless (@writes[loop_id] & blocked) == 0 && header_touches?(loop_id, gep) # licm-load-guard
+      best = @preheaders[loop_id]
+      loop_id = @parents[loop_id]
+      while loop_id >= 0 && @preheaders[loop_id] < 0
+        loop_id = @parents[loop_id]
+      end
+    end
+    best
+  end
+
   def run : Bool
     collect_loops
     return false if @headers.empty?
+    collect_writes
     build_jumps
     moved_from = [] of Bool
     moved_to = [] of Array(Inst)
@@ -281,8 +360,12 @@ class Licm
       block = @cfg.block(b)
       next if block.terminator.op == Op::Unreachable
       block.insts.each do |inst|
-        next unless speculatable?(inst)
-        target = destination(owner, latest_operand_block(inst))
+        target = -1
+        if inst.op == Op::Load
+          target = load_destination(inst, latest_operand_block(inst), owner)
+        elsif speculatable?(inst)
+          target = destination(owner, latest_operand_block(inst))
+        end
         next if target < 0
         @places[inst] = target
         moved_from[b] = true
@@ -296,7 +379,7 @@ class Licm
       rebuilt = [] of Inst
       block.insts.each do |inst|
         moved_to[b].each { |moved| rebuilt << moved } if inst == block.terminator
-        rebuilt << inst if @places[inst]? == b
+        rebuilt << inst if @places[inst] == b
       end
       block.insts[0, block.insts.size] = rebuilt
     end

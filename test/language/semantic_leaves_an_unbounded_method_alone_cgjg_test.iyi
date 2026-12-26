@@ -1,0 +1,46 @@
+module test/language/semantic_leaves_an_unbounded_method_alone_cgjg_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Coll
+    trait Cmp
+      abstract def cmp : Int32
+    end
+
+    trait Container
+      type Elem
+
+      abstract def first : Elem
+
+      def biggest : Elem where Elem : Cmp
+        first
+      end
+
+      def any : Elem
+        first
+      end
+    end
+
+    struct Raw
+      def initialize
+      end
+    end
+
+    impl Container for Raw
+      type Elem = Int32
+
+      def first : Int32
+        1
+      end
+    end
+  end
+end
+
+test "leaves an unbounded method alone on the same trait" do
+  assert_eq "Int32", static_type(begin
+    App::Coll::Raw.new.any
+  end)
+end

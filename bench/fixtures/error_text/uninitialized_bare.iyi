@@ -1,0 +1,11 @@
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+class Hold
+  @b : Box(Int32)
+  def initialize
+    @b = uninitialized Box
+  end
+end
+Hold.new

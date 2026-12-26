@@ -1,0 +1,20 @@
+@[Unsafe("a C function calls back into iyi")]
+module bt
+
+import std/debug
+
+lib Cq
+  fun qsort(base : Void*, n : UInt64, size : UInt64, cmp : Void*, Void* -> Int32) : Void
+end
+
+def compare(n : Int32) : Int32
+  raise "in a callback" if n > 0
+  n
+end
+
+def run
+  a = [3, 1, 2]
+  Cq.qsort(a.to_unsafe.as(Void*), 3_u64, 4_u64, ->(x : Void*, y : Void*) { compare(1) })
+end
+
+run

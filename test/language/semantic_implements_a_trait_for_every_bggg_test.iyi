@@ -1,0 +1,30 @@
+module test/language/semantic_implements_a_trait_for_every_bggg_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+trait Showable
+  abstract def show
+end
+
+struct Box(T)
+  def initialize(@value : T)
+  end
+
+  def value
+    @value
+  end
+end
+
+impl Showable for Box(T) forall T
+  def show
+    value
+  end
+end
+
+test "implements a trait for every instantiation of a generic type" do
+  assert_eq "Int32", static_type(begin
+    Box.new(1).show
+  end)
+end

@@ -1,0 +1,9 @@
+module app/greeter
+
+pub def polite : Int32
+  1
+end
+
+pub trait Greet
+  abstract def greet : Int32
+end

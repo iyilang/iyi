@@ -274,7 +274,7 @@ lower_calls_check() {
     result=$?
     if [ "$result" -ne 0 ]; then
       if [ -n "$expected_mutant_refusal" ] &&
-         { [ -z "$expected_fixture" ] || [ "$name" = "$expected_fixture" ]; } &&
+         { [ -z "$expected_fixture" ] || case " $expected_fixture " in *" $name "*) true ;; *) false ;; esac; } &&
          summary_check "$WORK/$name.port.out" >/dev/null &&
          expected_refusal "$result" "$WORK/mut.err" "$expected_site" "$expected_mutant_refusal"; then
         if [ "$expected_site" = refuse_port ]; then

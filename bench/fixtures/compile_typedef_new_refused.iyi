@@ -1,0 +1,11 @@
+# `new` on a C typedef's name is told about the typedef's metaclass, as hosted tells it (bench/selfhost_compile_exercise.sh).
+@[Unsafe("fixture declares a C struct and a typedef of it")]
+lib LibNet
+  struct Buf
+    len : Int32
+  end
+
+  type BufT = Buf
+end
+
+LibNet::BufT.new(len: 4)

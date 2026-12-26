@@ -1,0 +1,8 @@
+module app/x
+
+import libs/parser
+import endpoint/handler::*
+
+pub def value : Int32
+  Libs::Parser.value + answer
+end

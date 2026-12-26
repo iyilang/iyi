@@ -1,0 +1,1774 @@
+# Calls of the standard library: contexts. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/traits::{Comparable, Hashable}
+import std/indexable
+import std/text
+import std/random
+import std/set
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+class Ver
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+
+  def label : String
+    "v#{@n}"
+  end
+end
+
+impl Comparable for Ver
+  def <=>(other : self) : Int32
+    @n <=> other.n
+  end
+end
+
+def mkset(items : Array(T)) : Set(T) forall T
+  made = Set(T).new
+  items.each { |item| made.add(item) }
+  made
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# in a begin
+def use_0
+  a = {'c' => true, 'a' => false, 'b' => true}
+  r = begin
+    a.map do |x, y|
+      next "skip" if x.ord == 1
+      "#{x.to_s}-#{y.to_s}"
+    end
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_0
+
+def use_1
+  a = [:b, :a, :c]
+  r = begin
+    a.count do |x|
+      break "early" if x.to_s.size == 1
+      (x.to_s.size) > 2
+    end
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_1
+
+def use_2
+  a = [Ver.new(2), Ver.new(1), Ver.new(3)]
+  r = begin
+    a.min_by? do |x|
+      next "skip" if x.n == 1
+      "#{x.label}"
+    end
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_2
+
+def use_3
+  a = {:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String
+  r = begin
+    a.all? do |x, y|
+      break if x.to_s.size == 1
+      (x.to_s.size + y.to_s.size) > 2
+    end
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_3
+
+def use_4
+  a = {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}
+  r = begin
+    a.select_in_place do |x, y|
+      w = (x.size + y[1]) > 2
+      w
+    end
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_4
+
+def use_5
+  a = mkset([Color::Green, Color::Red, Color::Blue, Color::Green])
+  r = begin
+    a.accumulate(2.5) do |x, y|
+      break if x.to_i == 1
+      x
+    end
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_5
+
+def use_6
+  a = [3, "pear", 2] of Int32 | String
+  r = begin
+    a.map_with_index do |x, y|
+      break "early" if x.to_s.size == 1
+      "#{x.to_s}-#{y.to_s}"
+    end
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_6
+
+def use_7
+  a = mkset([3, 1, 2, 3])
+  r = begin
+    a.partition do |x|
+      next false if x == 1
+      (x) > 2
+    end
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_7
+
+# as a condition
+def use_8
+  a = {"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}
+  if r = a.fetch("pear") do |x|
+       w = "#{x}"
+       w
+     end
+    puts r.inspect
+  else
+    puts "none"
+  end
+end
+
+use_8
+
+def use_9
+  a = ['c', 'a', 'b']
+  if r = a.index { (7) > 2 }
+    puts r.inspect
+  else
+    puts "none"
+  end
+end
+
+use_9
+
+def use_10
+  a = [Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)]
+  if r = a.max_by { |x| x.x }
+    puts r.inspect
+  else
+    puts "none"
+  end
+end
+
+use_10
+
+def use_11
+  log = [] of String
+  a = [[3, 1, 2], [3, 1], [2]]
+  if r = a.each_slice(3) { log << "k" }
+    puts r.inspect
+  else
+    puts "none"
+  end
+  puts log.inspect
+end
+
+use_11
+
+def use_12
+  f = ->(x : String) { (x.size) > 2 }
+  a = ["pear", "fig", "apple"]
+  if r = a.take_while(&f)
+    puts r.inspect
+  else
+    puts "none"
+  end
+end
+
+use_12
+
+def use_13
+  a = [{3, 3}, {1, 1}, {2, 2}]
+  if r = a.index_by { |x| [x] }
+    puts r.inspect
+  else
+    puts "none"
+  end
+end
+
+use_13
+
+def use_14
+  a = [{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}]
+  if r = a.minmax_by? do |x|
+       w = "#{x[0]}"
+       w
+     end
+    puts r.inspect
+  else
+    puts "none"
+  end
+end
+
+use_14
+
+def use_15
+  log = [] of String
+  a = {"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}
+  if r = a.each do |x, y|
+       next if x.size == 1
+       log << "#{x}-#{y.inspect}"
+     end
+    puts r.inspect
+  else
+    puts "none"
+  end
+  puts log.inspect
+end
+
+use_15
+
+# on a constant
+LIST_16 = [{"pear", 3}, {"fig", 1}, {"apple", 2}]
+
+def use_16
+  r_16 = LIST_16.uniq(&.size)
+  puts "#{typeof(r_16)} #{r_16.inspect}"
+end
+
+use_16
+LIST_17 = [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]
+
+def use_17
+  r_17 = LIST_17.take(1)
+  puts "#{typeof(r_17)} #{r_17.inspect}"
+end
+
+use_17
+LIST_18 = [Item.new("b", 2), nil, Item.new("a", 1)] of Item?
+
+def use_18
+  r_18 = LIST_18.cartesian(other: [Item.new("b", 2), nil, Item.new("a", 1)] of Item?)
+  puts "#{typeof(r_18)} #{r_18.inspect}"
+end
+
+use_18
+LIST_19 = [Sq.new(2), Ci.new(1), Sq.new(3)] of Shape
+
+def use_19
+  r_19 = LIST_19.sort_in_place_by do |x|
+    break "early" if x.area == 1
+    "#{x.label}"
+  end
+  puts "#{typeof(r_19)} #{r_19.inspect}"
+end
+
+use_19
+LIST_20 = [{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}]
+
+def use_20
+  r_20 = LIST_20.delete_if do |x|
+    next false if x[0] == 1
+    (x[0]) > 2
+  end
+  puts "#{typeof(r_20)} #{r_20.inspect}"
+end
+
+use_20
+LIST_21 = [{"pear" => 3, "fig" => 1, "apple" => 2}, {"pear" => 2}]
+
+def use_21
+  r_21 = LIST_21.dig?(2)
+  puts "#{typeof(r_21)} #{r_21.inspect}"
+end
+
+use_21
+LIST_22 = {Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}
+
+def use_22
+  r_22 = LIST_22.key_for(1.25)
+  puts "#{typeof(r_22)} #{r_22.inspect}"
+end
+
+use_22
+LIST_23 = {"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape
+
+def use_23
+  r_23 = LIST_23.empty?
+  puts "#{typeof(r_23)} #{r_23.inspect}"
+end
+
+use_23
+
+# on the answer of a generic method
+def pass_24(a : T) : T forall T
+  a
+end
+
+def use_24
+  r_24 = pass_24([2.5, 1.25, -3.75]).unshift(2.5)
+  puts "#{typeof(r_24)} #{r_24.inspect}"
+end
+
+use_24
+
+def pass_25(a : T) : T forall T
+  a
+end
+
+def use_25
+  r_25 = pass_25({3 => "pear", 1 => "fig", 2 => "apple"}).any?(&.even?)
+  puts "#{typeof(r_25)} #{r_25.inspect}"
+end
+
+use_25
+
+def pass_26(a : T) : T forall T
+  a
+end
+
+def use_26
+  r_26 = pass_26([3, 2.5, 2] of Int32 | Float64).select { |x| (x.to_s.size) > 2 }
+  puts "#{typeof(r_26)} #{r_26.inspect}"
+end
+
+use_26
+
+def pass_27(a : T) : T forall T
+  a
+end
+
+def use_27
+  r_27 = pass_27([3, nil, 1] of Int32?).flatten
+  puts "#{typeof(r_27)} #{r_27.inspect}"
+end
+
+use_27
+
+def pass_28(a : T) : T forall T
+  a
+end
+
+def use_28
+  r_28 = pass_28({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}).delete("fig")
+  puts "#{typeof(r_28)} #{r_28.inspect}"
+end
+
+use_28
+
+def pass_29(a : T) : T forall T
+  a
+end
+
+def use_29
+  r_29 = pass_29({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}).merge({3_i64 => {name: "apple", n: 2}}) { |x, y, z| y }
+  puts "#{typeof(r_29)} #{r_29.inspect}"
+end
+
+use_29
+
+def pass_30(a : T) : T forall T
+  a
+end
+
+def use_30
+  r_30 = pass_30([true, false]).tally_by { |x| (x ? 1 : 0) }
+  puts "#{typeof(r_30)} #{r_30.inspect}"
+end
+
+use_30
+
+def pass_31(a : T) : T forall T
+  a
+end
+
+def use_31
+  r_31 = pass_31([3_i64, 1_i64, 12_i64]).first(1)
+  puts "#{typeof(r_31)} #{r_31.inspect}"
+end
+
+use_31
+
+# in a method of a generic class
+class Box_32(T)
+  def initialize(@a : T)
+  end
+
+  def run
+    @a.has_value?(3)
+  end
+
+  def twice
+    [run, run]
+  end
+end
+
+def use_32
+  a_32 = {"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?
+  x_32 = Box_32.new(a_32)
+  r_32 = x_32.run
+  puts "#{typeof(r_32)} #{r_32.inspect}"
+  puts typeof(x_32.twice)
+end
+
+use_32
+
+class Box_33(T)
+  def initialize(@a : T)
+  end
+
+  def run
+    @a.find_value { |x| x[:n] }
+  end
+
+  def twice
+    [run, run]
+  end
+end
+
+def use_33
+  a_33 = [{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]
+  x_33 = Box_33.new(a_33)
+  r_33 = x_33.run
+  puts "#{typeof(r_33)} #{r_33.inspect}"
+  puts typeof(x_33.twice)
+end
+
+use_33
+
+class Box_34(T)
+  def initialize(@a : T)
+  end
+
+  def run
+    @a.sorted_by do |x, y|
+      next "skip" if x.to_i == 1
+      "#{x.to_s}-#{y[:name]}"
+    end
+  end
+
+  def twice
+    [run, run]
+  end
+end
+
+def use_34
+  a_34 = {3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}
+  x_34 = Box_34.new(a_34)
+  r_34 = x_34.run
+  puts "#{typeof(r_34)} #{r_34.inspect}"
+  puts typeof(x_34.twice)
+end
+
+use_34
+
+class Box_35(T)
+  def initialize(@a : T)
+  end
+
+  def run
+    @a.intersects?(mkset([:b, :a]))
+  end
+
+  def twice
+    [run, run]
+  end
+end
+
+def use_35
+  a_35 = mkset([:b, :a, :c, :b])
+  x_35 = Box_35.new(a_35)
+  r_35 = x_35.run
+  puts "#{typeof(r_35)} #{r_35.inspect}"
+  puts typeof(x_35.twice)
+end
+
+use_35
+
+class Box_36(T)
+  def initialize(@a : T)
+  end
+
+  def run
+    @a["pear"]?
+  end
+
+  def twice
+    [run, run]
+  end
+end
+
+def use_36
+  a_36 = {"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}
+  x_36 = Box_36.new(a_36)
+  r_36 = x_36.run
+  puts "#{typeof(r_36)} #{r_36.inspect}"
+  puts typeof(x_36.twice)
+end
+
+use_36
+
+class Box_37(T)
+  def initialize(@a : T)
+  end
+
+  def run
+    @a.one? { (7) > 2 }
+  end
+
+  def twice
+    [run, run]
+  end
+end
+
+def use_37
+  a_37 = [3, nil, 1] of Int32?
+  x_37 = Box_37.new(a_37)
+  r_37 = x_37.run
+  puts "#{typeof(r_37)} #{r_37.inspect}"
+  puts typeof(x_37.twice)
+end
+
+use_37
+
+class Box_38(T)
+  def initialize(@a : T)
+  end
+
+  def run
+    @a.max_of? { "k" }
+  end
+
+  def twice
+    [run, run]
+  end
+end
+
+def use_38
+  a_38 = [{3, 3}, {1, 1}, {2, 2}]
+  x_38 = Box_38.new(a_38)
+  r_38 = x_38.run
+  puts "#{typeof(r_38)} #{r_38.inspect}"
+  puts typeof(x_38.twice)
+end
+
+use_38
+
+class Box_39(T)
+  def initialize(@a : T)
+  end
+
+  def run
+    @a.group_by(&.last)
+  end
+
+  def twice
+    [run, run]
+  end
+end
+
+def use_39
+  a_39 = mkset([{"pear", 3}, {"fig", 1}, {"apple", 2}, {"pear", 3}])
+  x_39 = Box_39.new(a_39)
+  r_39 = x_39.run
+  puts "#{typeof(r_39)} #{r_39.inspect}"
+  puts typeof(x_39.twice)
+end
+
+use_39
+
+# in a string
+def use_40
+  a = [Sq.new(2), Ci.new(1), Sq.new(3)] of Shape
+  puts "<#{(a.reduce(3) { 7 }).inspect}>"
+end
+
+use_40
+
+def use_41
+  a = ['c', 'a', 'b']
+  puts "<#{(a.minmax_of?(&.ord)).inspect}>"
+end
+
+use_41
+
+def use_42
+  a = [2.5, 1.25, -3.75]
+  puts "<#{(a.first?).inspect}>"
+end
+
+use_42
+
+def use_43
+  a = [{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}]
+  puts "<#{(a.reject { |a, _| (a.size) > 2 }).inspect}>"
+end
+
+use_43
+
+def use_44
+  a = [Ver.new(2), Ver.new(1), Ver.new(3)]
+  puts "<#{(a.rotated(n: 2)).inspect}>"
+end
+
+use_44
+
+def use_45
+  a = {"pear" => 3, "fig" => 1, "apple" => 2}
+  puts "<#{(a.key_for?(3)).inspect}>"
+end
+
+use_45
+
+def use_46
+  a = [{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}]
+  puts "<#{(a.bsearch_index { |(a, b)| (a + b[0].size) > 2 }).inspect}>"
+end
+
+use_46
+
+def use_47
+  a = [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]
+  puts "<#{(a.chunk_while { |x| (x.n) > 2 }).inspect}>"
+end
+
+use_47
+
+# on an instance variable
+class Hold_48
+  @a : Hash(String, Hash(String, Int32)) = {"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}
+
+  def run
+    @a.to_s
+  end
+end
+
+def use_48
+  r_48 = Hold_48.new.run
+  puts "#{typeof(r_48)} #{r_48.inspect}"
+end
+
+use_48
+
+class Hold_49
+  @a : Array(Pt) = [Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)]
+
+  def run
+    @a.to_h do |x|
+      break "early" if x.x == 1
+      {"#{x.label}", x.x}
+    end
+  end
+end
+
+def use_49
+  r_49 = Hold_49.new.run
+  puts "#{typeof(r_49)} #{r_49.inspect}"
+end
+
+use_49
+
+class Hold_50
+  @a : Array({name: String, n: Int32}) = [{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]
+
+  def run
+    @a.in_groups_of(2, {name: "apple", n: 2})
+  end
+end
+
+def use_50
+  r_50 = Hold_50.new.run
+  puts "#{typeof(r_50)} #{r_50.inspect}"
+end
+
+use_50
+
+class Hold_51
+  @a : Array(String) = ["pear", "fig", "apple"]
+
+  def run
+    @a.pop
+  end
+end
+
+def use_51
+  r_51 = Hold_51.new.run
+  puts "#{typeof(r_51)} #{r_51.inspect}"
+end
+
+use_51
+
+class Hold_52
+  @a : Hash(String, {String, Int32}) = {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}
+
+  def run
+    @a.merge_in_place({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}) { |x, y, (a, b)| y }
+  end
+end
+
+def use_52
+  r_52 = Hold_52.new.run
+  puts "#{typeof(r_52)} #{r_52.inspect}"
+end
+
+use_52
+
+class Hold_53
+  @a : Hash(String, Array(Int32)) = {"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}
+
+  def run
+    @a.put_if_absent("fig", [3, 1])
+  end
+end
+
+def use_53
+  r_53 = Hold_53.new.run
+  puts "#{typeof(r_53)} #{r_53.inspect}"
+end
+
+use_53
+
+class Hold_54
+  @a : Array(Item?) = [Item.new("b", 2), nil, Item.new("a", 1)] of Item?
+
+  def run
+    @a + [Item.new("a", 1)] of Item?
+  end
+end
+
+def use_54
+  r_54 = Hold_54.new.run
+  puts "#{typeof(r_54)} #{r_54.inspect}"
+end
+
+use_54
+
+class Hold_55
+  @a : Array(Int32) = [3, 1, 2]
+
+  def run
+    @a.sorted { |x, y| x }
+  end
+end
+
+def use_55
+  r_55 = Hold_55.new.run
+  puts "#{typeof(r_55)} #{r_55.inspect}"
+end
+
+use_55
+
+# in a loop
+def use_56
+  a = [true, false]
+  k = 0
+  while k < 2
+    r = a.min_by do |x|
+      if ((x ? 1 : 0)) > 2
+        "#{x.to_s}"
+      else
+        "no"
+      end
+    end
+    puts r.inspect
+    k += 1
+  end
+end
+
+use_56
+
+def use_57
+  log = [] of String
+  a = mkset([Color::Green, Color::Red, Color::Blue, Color::Green])
+  k = 0
+  while k < 2
+    r = a.each_with_index do |x, y|
+      break "early" if x.value == 1
+      log << "#{x.to_s}-#{y.to_s}"
+    end
+    puts r.inspect
+    k += 1
+  end
+  puts log.inspect
+end
+
+use_57
+
+def use_58
+  a = [[3, 1, 2], [3, 1], [2]]
+  k = 0
+  while k < 2
+    r = a.max_of do |x|
+      break if x.size == 1
+      "#{x.inspect}"
+    end
+    puts r.inspect
+    k += 1
+  end
+end
+
+use_58
+
+def use_59
+  a = [3, 2.5, 2] of Int32 | Float64
+  k = 0
+  while k < 2
+    r = a.minmax_by do |x|
+      break "early" if x.to_s.size == 1
+      "#{x.to_s}"
+    end
+    puts r.inspect
+    k += 1
+  end
+end
+
+use_59
+
+def use_60
+  log = [] of String
+  a = [3_i64, 1_i64, 12_i64]
+  k = 0
+  while k < 2
+    r = a.each_cons(3) do |x|
+      break "early" if x.size == 1
+      log << "#{x.inspect}"
+    end
+    puts r.inspect
+    k += 1
+  end
+  puts log.inspect
+end
+
+use_60
+
+def use_61
+  a = [3, "pear", 2] of Int32 | String
+  k = 0
+  while k < 2
+    r = a.none? do |x|
+      next false if x.to_s.size == 1
+      (x.to_s.size) > 2
+    end
+    puts r.inspect
+    k += 1
+  end
+end
+
+use_61
+
+def use_62
+  a = [:b, :a, :c]
+  k = 0
+  while k < 2
+    r = a.minmax_of do |x|
+      next "skip" if x.to_s.size == 1
+      "#{x.to_s}"
+    end
+    puts r.inspect
+    k += 1
+  end
+end
+
+use_62
+
+def use_63
+  a = [Ver.new(2), Ver.new(1), Ver.new(3)]
+  k = 0
+  while k < 2
+    r = a.min_of? do |x|
+      next "skip" if x.n == 1
+      "#{x.label}"
+    end
+    puts r.inspect
+    k += 1
+  end
+end
+
+use_63
+
+# in the block of another call
+def use_64
+  a = {"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?
+  [1, 2].each do |q|
+    r = a.update("pear") do |x|
+      break if ((x || nil) ? 1 : 0) == 1
+      x
+    end
+    puts "#{q}#{r.inspect}"
+  end
+end
+
+use_64
+
+def use_65
+  a = {3 => "pear", 1 => "fig", 2 => "apple"}
+  [1, 2].each do |q|
+    r = a.reject_in_place do |x, y|
+      w = (x + y.size) > 2
+      w
+    end
+    puts "#{q}#{r.inspect}"
+  end
+end
+
+use_65
+
+def use_66
+  a = {:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String
+  [1, 2].each do |q|
+    r = a.dig?(:a, 1, "a")
+    puts "#{q}#{r.inspect}"
+  end
+end
+
+use_66
+
+def use_67
+  a = {Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}
+  [1, 2].each do |q|
+    r = a.shift?
+    puts "#{q}#{r.inspect}"
+  end
+end
+
+use_67
+
+def use_68
+  a = {"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape
+  [1, 2].each do |q|
+    r = a["fig"] = Ci.new(1)
+    puts "#{q}#{r.inspect}"
+  end
+end
+
+use_68
+
+def use_69
+  a = {'c' => true, 'a' => false, 'b' => true}
+  [1, 2].each do |q|
+    r = a.transform_values_in_place do |x, y|
+      break "early" if (x ? 1 : 0) == 1
+      x
+    end
+    puts "#{q}#{r.inspect}"
+  end
+end
+
+use_69
+
+def use_70
+  a = {"pear" => 3, "fig" => 1, "apple" => 2}
+  [1, 2].each do |q|
+    r = a.values
+    puts "#{q}#{r.inspect}"
+  end
+end
+
+use_70
+
+def use_71
+  log = [] of String
+  a = mkset([{"pear", 3}, {"fig", 1}, {"apple", 2}, {"pear", 3}])
+  [1, 2].each do |q|
+    r = a.each_with_object(3) do |x, y|
+      break if x[1] == 1
+      log << "#{x[0]}-#{y.to_s}"
+    end
+    puts "#{q}#{r.inspect}"
+  end
+  puts log.inspect
+end
+
+use_71
+
+# as the answer of another block
+def use_72
+  a = mkset([3, 1, 2, 3])
+  r = [1, 2].map do |q|
+    a.reduce? { 7 }
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_72
+
+def use_73
+  a = {:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String
+  r = [1, 2].map do |q|
+    a.inspect
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_73
+
+def use_74
+  f = ->(x : Color) { (x.value) > 2 ? "#{x.to_s}" : nil }
+  a = mkset([Color::Green, Color::Red, Color::Blue, Color::Green])
+  r = [1, 2].map do |q|
+    a.compact_map(&f)
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_74
+
+def use_75
+  a = [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]
+  r = [1, 2].map do |q|
+    a.first
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_75
+
+def use_76
+  a = [Item.new("b", 2), nil, Item.new("a", 1)] of Item?
+  r = [1, 2].map do |q|
+    a.each_cartesian(["pear", "fig", "apple"]) { |x, y| ((x || nil) ? 1 : 0) + y.size }
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_76
+
+def use_77
+  a = {"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape
+  r = [1, 2].map do |q|
+    a.dig(key: "pear")
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_77
+
+def use_78
+  a = [3, nil, 1] of Int32?
+  r = [1, 2].map do |q|
+    a.index(nil)
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_78
+
+def use_79
+  a = [2.5, 1.25, -3.75]
+  r = [1, 2].map do |q|
+    a.sort_in_place do |x, y|
+      break "early" if x.to_i == 1
+      x.to_i + y.to_i
+    end
+  end
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_79
+
+# with variables outside the block written
+def use_80
+  n = 0
+  last = nil
+  a = [{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}]
+  r = a.flat_map { |a, b, c| n += 1; last = a; [a, a] }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts "#{n} #{last.inspect}"
+end
+
+use_80
+
+def use_81
+  log = [] of String
+  n = 0
+  last = nil
+  a = [{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}]
+  r = a.each_step(3) { |_, b| n += 1; last = b; log << "#{b[0]}" }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts "#{n} #{last.inspect}"
+  puts log.inspect
+end
+
+use_81
+
+def use_82
+  n = 0
+  last = nil
+  a = [{3, 3}, {1, 1}, {2, 2}]
+  r = a.keep_if { |(a, b)| n += 1; last = a; (a + b) > 2 }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts "#{n} #{last.inspect}"
+end
+
+use_82
+
+def use_84
+  log = [] of String
+  n = 0
+  last = nil
+  a = [true, false]
+  r = a.each_index { |x| n += 1; last = x; log << "#{x.to_s}" }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts "#{n} #{last.inspect}"
+  puts log.inspect
+end
+
+use_84
+
+def use_85
+  n = 0
+  last = nil
+  a = [3_i64, 1_i64, 12_i64]
+  r = a.skip_while { |x| n += 1; last = x; (x.to_i) > 2 }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts "#{n} #{last.inspect}"
+end
+
+use_85
+
+def use_86
+  log = [] of String
+  n = 0
+  last = nil
+  a = ['c', 'a', 'b']
+  r = a.each_cons_pair { |_, y| n += 1; last = y; log << "#{y.to_s}" }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts "#{n} #{last.inspect}"
+  puts log.inspect
+end
+
+use_86
+
+def use_87
+  log = [] of String
+  n = 0
+  last = nil
+  a = ["pear", "fig", "apple"]
+  r = a.cycle(2) { |x| n += 1; last = x; log << "#{x}" }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts "#{n} #{last.inspect}"
+  puts log.inspect
+end
+
+use_87
+
+# on a parameter
+def call_88(a)
+  a.bsearch do |x|
+    break if x[:n] == 1
+    (x[:n]) > 2
+  end
+end
+
+def use_88
+  a_88 = [{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]
+  r_88 = call_88(a_88)
+  puts "#{typeof(r_88)} #{r_88.inspect}"
+end
+
+use_88
+
+def call_89(a)
+  a["fig"]
+end
+
+def use_89
+  a_89 = {"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}
+  r_89 = call_89(a_89)
+  puts "#{typeof(r_89)} #{r_89.inspect}"
+end
+
+use_89
+
+def call_90(a)
+  a.put_if_absent(3) { |x| "#{x.to_s}" }
+end
+
+def use_90
+  a_90 = {3 => "pear", 1 => "fig", 2 => "apple"}
+  r_90 = call_90(a_90)
+  puts "#{typeof(r_90)} #{r_90.inspect}"
+end
+
+use_90
+
+def call_91(a)
+  a | [Pt.new(2, 5), Pt.new(1, 7)]
+end
+
+def use_91
+  a_91 = [Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)]
+  r_91 = call_91(a_91)
+  puts "#{typeof(r_91)} #{r_91.inspect}"
+end
+
+use_91
+
+def call_92(a)
+  a.keys
+end
+
+def use_92
+  a_92 = {'c' => true, 'a' => false, 'b' => true}
+  r_92 = call_92(a_92)
+  puts "#{typeof(r_92)} #{r_92.inspect}"
+end
+
+use_92
+
+def call_93(a)
+  a.sum(&.size)
+end
+
+def use_93
+  a_93 = {"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}
+  r_93 = call_93(a_93)
+  puts "#{typeof(r_93)} #{r_93.inspect}"
+end
+
+use_93
+
+def call_94(a)
+  a.compact
+end
+
+def use_94
+  a_94 = {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}
+  r_94 = call_94(a_94)
+  puts "#{typeof(r_94)} #{r_94.inspect}"
+end
+
+use_94
+
+def call_95(a)
+  a.to_a
+end
+
+def use_95
+  a_95 = {Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}
+  r_95 = call_95(a_95)
+  puts "#{typeof(r_95)} #{r_95.inspect}"
+end
+
+use_95
+
+# in a proc
+def use_96
+  a = mkset([3, "pear", 2, 3])
+  g = -> { a.superset_of?(mkset([3, "pear"])) }
+  r = g.call
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_96
+
+def use_97
+  log = [] of String
+  a = {"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}
+  g = -> { a.each_value { |x| log << "#{x.inspect}" } }
+  r = g.call
+  puts "#{typeof(r)} #{r.inspect}"
+  puts log.inspect
+end
+
+use_97
+
+def use_98
+  a = [3, 2.5, 2] of Int32 | Float64
+  g = -> { a - [2] of Int32 | Float64 }
+  r = g.call
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_98
+
+def use_99
+  a = {"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?
+  g = -> { a.fetch("apple", 2) }
+  r = g.call
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_99
+
+def use_100
+  a = [Sq.new(2), Ci.new(1), Sq.new(3)] of Shape
+  g = -> { a.last(n: 3) }
+  r = g.call
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_100
+
+def use_101
+  a = mkset([{"pear", 3}, {"fig", 1}, {"apple", 2}, {"pear", 3}])
+  g = -> { a.present? }
+  r = g.call
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_101
+
+def use_102
+  a = [{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}]
+  g = -> { a.find { |_, b, c| (b + c.to_i) > 2 } }
+  r = g.call
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_102
+
+def use_103
+  a = ["pear", "fig", "apple"]
+  g = -> { a.truncate(3, 3) }
+  r = g.call
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_103
+
+# with a return from the block
+def early_104(a_104)
+  a_104.min_of { |(a, b)| return a if a.inspect.size > 3; "#{a.to_s}-#{b.to_s}" }
+  "done"
+end
+
+def use_104
+  a_104 = [{3, 3}, {1, 1}, {2, 2}]
+  r_104 = early_104(a_104)
+  puts "#{typeof(r_104)} #{r_104.inspect}"
+end
+
+use_104
+
+def early_105(a_105)
+  a_105.rindex { |a, (p, q)| return a if a.inspect.size > 3; (a + p.size + (q ? 1 : 0)) > 2 }
+  "done"
+end
+
+def use_105
+  a_105 = [{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}]
+  r_105 = early_105(a_105)
+  puts "#{typeof(r_105)} #{r_105.inspect}"
+end
+
+use_105
+
+def early_106(a_106)
+  a_106.sum_by { |x| return x if x.inspect.size > 3; x[1] }
+  "done"
+end
+
+def use_106
+  a_106 = mkset([{"pear", 3}, {"fig", 1}, {"apple", 2}, {"pear", 3}])
+  r_106 = early_106(a_106)
+  puts "#{typeof(r_106)} #{r_106.inspect}"
+end
+
+use_106
+
+def early_107(a_107)
+  a_107.merge({3_i64 => {name: "apple", n: 2}}) { |x, y, z| return x if x.inspect.size > 3; y }
+  "done"
+end
+
+def use_107
+  a_107 = {3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}
+  r_107 = early_107(a_107)
+  puts "#{typeof(r_107)} #{r_107.inspect}"
+end
+
+use_107
+
+def early_108(a_108)
+  a_108.max_by? { |a, b, c| return a if a.inspect.size > 3; "#{a}-#{b.to_s}-#{c.to_s}" }
+  "done"
+end
+
+def use_108
+  a_108 = [{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}]
+  r_108 = early_108(a_108)
+  puts "#{typeof(r_108)} #{r_108.inspect}"
+end
+
+use_108
+
+def early_109(a_109)
+  a_109.fetch(key: "pear") { |x| return x if x.inspect.size > 3; "#{x}" }
+  "done"
+end
+
+def use_109
+  a_109 = {"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}
+  r_109 = early_109(a_109)
+  puts "#{typeof(r_109)} #{r_109.inspect}"
+end
+
+use_109
+
+def early_110(a_110)
+  a_110.accumulate(1) { |x, y| return x if x.inspect.size > 3; x }
+  "done"
+end
+
+def use_110
+  a_110 = mkset([3, 1, 2, 3])
+  r_110 = early_110(a_110)
+  puts "#{typeof(r_110)} #{r_110.inspect}"
+end
+
+use_110
+
+def early_111(a_111)
+  a_111.reject { |x| return x if x.inspect.size > 3; (x.ord) > 2 }
+  "done"
+end
+
+def use_111
+  a_111 = ['c', 'a', 'b']
+  r_111 = early_111(a_111)
+  puts "#{typeof(r_111)} #{r_111.inspect}"
+end
+
+use_111
+
+# with a variable outside of the parameter's name
+def use_112
+  log = [] of String
+  x = "outer"
+  a = {"pear" => 3, "fig" => 1, "apple" => 2}
+  r = a.each_key { |x| log << "#{x}" }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts x
+  puts log.inspect
+end
+
+use_112
+
+def use_113
+  log = [] of String
+  a = "outer"
+  a = [{3, 3}, {1, 1}, {2, 2}]
+  r = a.reverse_each { |a, b| log << "#{a.to_s}-#{b.to_s}" }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts a
+  puts log.inspect
+end
+
+use_113
+
+def use_114
+  log = [] of String
+  x = "outer"
+  a = [3_i64, 1_i64, 12_i64]
+  r = a.each_cartesian(["pear", "fig", "apple"]) { |x| log << "#{x.to_s}" }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts x
+  puts log.inspect
+end
+
+use_114
+
+def use_115
+  x = "outer"
+  a = {"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}
+  r = a.count { |x, _| (x.size) > 2 }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts x
+end
+
+use_115
+
+def use_116
+  x = "outer"
+  a = [:b, :a, :c]
+  r = a.reduce(2.5) { |x, _| x }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts x
+end
+
+use_116
+
+def use_117
+  x = "outer"
+  a = [2.5, 1.25, -3.75]
+  r = a.partition { |x| (x.to_i) > 2 }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts x
+end
+
+use_117
+
+def use_118
+  x = "outer"
+  a = {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}
+  r = a.map { |x, y| "#{x}-#{y[0]}" }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts x
+end
+
+use_118
+
+def use_119
+  x = "outer"
+  a = {Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}
+  r = a.update(Color::Red) { |x| x }
+  puts "#{typeof(r)} #{r.inspect}"
+  puts x
+end
+
+use_119
+
+# in a ternary
+def use_120
+  a = [Item.new("b", 2), nil, Item.new("a", 1)] of Item?
+  r = a.inspect.size > 3 ? (a.includes?(Item.new("b", 2))) : nil
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_120
+
+def use_122
+  a = [3, "pear", 2] of Int32 | String
+  r = a.inspect.size > 3 ? (a[3, 3]) : nil
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_122
+
+def use_123
+  a = [3, nil, 1] of Int32?
+  r = a.inspect.size > 3 ? (a[2, 2] = 1) : nil
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_123
+
+def use_124
+  a = [3, 2.5, 2] of Int32 | Float64
+  r = a.inspect.size > 3 ? (a.push(2.5)) : nil
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_124
+
+def use_125
+  a = [Sq.new(2), Ci.new(1), Sq.new(3)] of Shape
+  r = a.inspect.size > 3 ? (a.join(", ")) : nil
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_125
+
+def use_126
+  a = {'c' => true, 'a' => false, 'b' => true}
+  r = a.inspect.size > 3 ? (a.first_key) : nil
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_126
+
+def use_127
+  a = [true, false]
+  r = a.inspect.size > 3 ? (a.truncate(0...2)) : nil
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_127
+
+# in a yielded block, assigned to a variable outside it
+def give_128(&)
+  yield 1
+  yield 2
+end
+
+def use_128
+  n_128 = 0
+  a_128 = {"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape
+  give_128 { |q_128| r_128 = a_128.values_at("pear", "fig", "apple"); n_128 += q_128; puts r_128.inspect }
+  puts n_128
+end
+
+use_128
+
+def give_129(&)
+  yield 1
+  yield 2
+end
+
+def use_129
+  n_129 = 0
+  a_129 = mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)])
+  give_129 { |q_129| r_129 = a_129.proper_superset_of?(mkset([Item.new("b", 2), Item.new("a", 1)])); n_129 += q_129; puts r_129.inspect }
+  puts n_129
+end
+
+use_129
+
+def give_130(&)
+  yield 1
+  yield 2
+end
+
+def use_130
+  n_130 = 0
+  a_130 = {"pear" => 3, "fig" => 1, "apple" => 2}
+  give_130 { |q_130| r_130 = a_130.has_key?(key: "pear"); n_130 += q_130; puts r_130.inspect }
+  puts n_130
+end
+
+use_130
+
+def give_131(&)
+  yield 1
+  yield 2
+end
+
+def use_131
+  n_131 = 0
+  a_131 = [{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}]
+  give_131 { |q_131| r_131 = a_131.concat([{3, {"pear", true}}, {1, {"fig", false}}]); n_131 += q_131; puts r_131.inspect }
+  puts n_131
+end
+
+use_131
+
+def give_132(&)
+  yield 1
+  yield 2
+end
+
+def use_132
+  n_132 = 0
+  a_132 = mkset([3, "pear", 2, 3])
+  give_132 { |q_132| r_132 = a_132.disjoint?(mkset([3, "pear"])); n_132 += q_132; puts r_132.inspect }
+  puts n_132
+end
+
+use_132
+
+def give_133(&)
+  yield 1
+  yield 2
+end
+
+def use_133
+  n_133 = 0
+  a_133 = [Item.new("b", 2), nil, Item.new("a", 1)] of Item?
+  give_133 { |q_133| r_133 = a_133 & [Item.new("b", 2), nil] of Item?; n_133 += q_133; puts r_133.inspect }
+  puts n_133
+end
+
+use_133
+
+def give_134(&)
+  yield 1
+  yield 2
+end
+
+def use_134
+  n_134 = 0
+  a_134 = mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)])
+  give_134 { |q_134| r_134 = a_134.proper_subset_of?(mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)])); n_134 += q_134; puts r_134.inspect }
+  puts n_134
+end
+
+use_134
+
+def give_135(&)
+  yield 1
+  yield 2
+end
+
+def use_135
+  n_135 = 0
+  a_135 = {:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String
+  give_135 { |q_135| r_135 = a_135.dig?(:a, 1, "a"); n_135 += q_135; puts r_135.inspect }
+  puts n_135
+end
+
+use_135

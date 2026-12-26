@@ -2,7 +2,7 @@ module compiler/semantic/macro_bindings
 
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
-import compiler/semantic/top_level::{ClassType, EnumType, MetaTypeVar, GenericClassType, GenericModuleType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
+import compiler/semantic/top_level::{ClassType, EnumType, InstanceVarInitializer, MetaTypeVar, GenericClassType, GenericModuleType, GenericTraitType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, NumberValueType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
 import compiler/syntax/ast::{ASTNode, Annotation, Def}
 
@@ -82,21 +82,30 @@ pub class MacroBindings
     if owner.is_a?(ModuleType)
       owner.as(ModuleType).all_instance_vars.each do |name, var|
         initial = initializer_of(owner, name, var)
-        out << ivar_fact(name, var, written_annotations(owner, var, name), initial.value, initial.certain && !annotations_ambiguous?(owner, name))
+        out << ivar_fact(name, var, written_annotations(owner, var, name), initial.value, initial.certain && annotations_certain?(owner, name))
       end
     elsif owner.is_a?(GenericClassInstanceType)
-      generic = owner.as(GenericClassInstanceType)
-      generic.all_instance_vars.each do |name, var|
-        out << ivar_fact(name, var, owner.program.ivar_annotations_of(var, name, generic.generic_type), nil, false)
+      owner.as(GenericClassInstanceType).all_instance_vars.each do |name, var|
+        initial = initializer_of(owner, name, var)
+        out << ivar_fact(name, var, written_annotations(owner, var, name), initial.value, initial.certain && annotations_certain?(owner, name))
       end
     end
     out
   end
 
+  # The class *step* inherits from, a generic class's instance included (hosted ClassType#superclass).
+  def self.superclass_of(step : Type) : Type?
+    return step.as(ClassType).superclass if step.is_a?(ClassType)
+    return step.as(GenericClassInstanceType).superclass if step.is_a?(GenericClassInstanceType)
+    nil
+  end
+
   def self.ivar_fact(name : String, var : MetaTypeVar, annotations : Array(Annotation), default_value : ASTNode?, certain : Bool) : MacroInstanceVarFact
     var_type = var.type?
     fact = MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.devirtualize.to_s : nil, annotations, default_value, certain)
-    fact.type_facts = MacroTypeKeys.keyed(var_type.as(Type), MacroTypeFacts.new) unless var_type.nil?
+    if held = var_type
+      fact.type_shape = -> : MacroMemberNode { member_shape(held, true) }
+    end
     fact
   end
 
@@ -106,6 +115,18 @@ pub class MacroBindings
   # a variable declared by a generic type, or a value a module or another parent also writes.
   def self.initializer_of(owner : Type, name : String, var : MetaTypeVar) : IvarInitial
     program = owner.program
+    # Hosted copies a value written for a variable into every type it reaches (a module's into each includer, a generic's into
+    # each instance and each class that inherits an instance, a class's into the types below it by the ancestors walk), and
+    # `get_instance_var_initializer` answers the first one it finds. With every value written by one type among those *owner*
+    # reaches, the first of them is the one to find, whatever the shape of the types between.
+    reach = reaching_owners(owner)
+    written = [] of InstanceVarInitializer
+    program.instance_var_initializers.each do |entry|
+      written << entry if entry.name == name && reach.includes?(entry.owner.object_id)
+    end
+    return IvarInitial.new(written.empty? ? nil : written[0].value, true) if written.size <= 1
+    # Several values written by one type are copied in the order written, so the first is the one hosted finds.
+    return IvarInitial.new(written[0].value, true) if written.all? { |entry| entry.owner.object_id == written[0].owner.object_id }
     chain = [] of Type
     current : Type? = owner
     while step = current
@@ -143,36 +164,93 @@ pub class MacroBindings
     IvarInitial.new(found, certain)
   end
 
-  # The annotations written before a variable's declaration: where its own type recorded them, else (a variable the
-  # port guessed from an assignment has no owner) where the least derived class of *owner*'s chain that wrote it did.
-  # Hosted keeps the declaration that made the variable, an ancestor's, so a subclass's annotated assignment of an
-  # inherited variable adds none, and an ancestor's plain declaration is the answer even when a subclass annotates.
-  def self.written_annotations(owner : Type, var : MetaTypeVar, name : String) : Array(Annotation)
-    program = owner.program
-    found = program.ivar_annotations_of(var, name, nil)
-    return found unless found.empty?
-    chain = [] of Type
-    current : Type? = owner
-    while step = current
-      chain << step
-      current = step.is_a?(ClassType) ? step.as(ClassType).superclass : nil
-    end
-    chain.reverse_each do |step|
-      if recorded = program.ivar_annotations_recorded(step, name)
-        return recorded
+  # The types a copy of a value or a declaration written for a variable of *owner* comes from (hosted's copies reach a type
+  # from its superclass chain, the modules these include, and the generic type of an instance among them), *owner* first.
+  def self.reaching_types(owner : Type) : Array(Type)
+    seen = Set(UInt64).new
+    order = [] of Type
+    pending = [owner] of Type
+    while step = pending.shift?
+      next if seen.includes?(step.object_id)
+      seen.add(step.object_id)
+      order << step
+      if generic = step.generic_base
+        pending << generic
       end
+      if step.is_a?(ModuleType)
+        step.as(ModuleType).parents.each { |parent| pending << parent }
+      elsif step.is_a?(GenericClassInstanceType)
+        instance = step.as(GenericClassInstanceType)
+        instance.included_modules.each { |parent| pending << parent }
+        if superclass = instance.superclass
+          pending << superclass
+        end
+      end
+    end
+    order
+  end
+
+  def self.reaching_owners(owner : Type) : Set(UInt64)
+    reach = Set(UInt64).new
+    reaching_types(owner).each { |step| reach.add(step.object_id) }
+    reach
+  end
+
+  # The types among those *owner* reaches that wrote a declaration of the variable *name* (each by the generic it is an
+  # instance of, which holds the record).
+  def self.annotation_declarers(owner : Type, name : String) : Array(Type)
+    program = owner.program
+    seen = Set(UInt64).new
+    found = [] of Type
+    reaching_types(owner).each do |step|
+      held = step.generic_base || step
+      next if seen.includes?(held.object_id)
+      seen.add(held.object_id)
+      found << held unless program.ivar_annotations_recorded(held, name).nil?
     end
     found
   end
 
-  # Whether a variable of the chain was declared twice with annotations on either (hosted takes the first declaration).
-  def self.annotations_ambiguous?(owner : Type, name : String) : Bool
+  # The classes *owner* inherits from, itself first.
+  def self.class_chain(owner : Type) : Array(Type)
+    chain = [] of Type
     current : Type? = owner
     while step = current
-      return true if owner.program.ivar_annotations_ambiguous?(step, name)
-      current = step.is_a?(ClassType) ? step.as(ClassType).superclass : nil
+      chain << step
+      current = superclass_of(step)
     end
-    false
+    chain
+  end
+
+  # Whether the port knows which declaration of the variable hosted gives its annotations: one type wrote it, or every type that
+  # did is a class *owner* inherits from (a module or a type beside the chain that also wrote it is a declaration whose
+  # order against the others is not ported).
+  def self.annotations_certain?(owner : Type, name : String) : Bool
+    declarers = annotation_declarers(owner, name)
+    return true if declarers.size <= 1
+    chain = class_chain(owner).map { |step| (step.generic_base || step).object_id }
+    declarers.all? { |held| chain.includes?(held.object_id) }
+  end
+
+  # The annotations written before a variable's declaration: where the one type that wrote it recorded them, else where its
+  # own type recorded them (a variable the port guessed from an assignment has no owner), else where the least derived class of
+  # *owner*'s chain that wrote it did. Hosted keeps the declaration that made the variable, an ancestor's, so a subclass's
+  # annotated assignment of an inherited variable adds none, and an ancestor's plain declaration is the answer even when a
+  # subclass annotates.
+  def self.written_annotations(owner : Type, var : MetaTypeVar, name : String) : Array(Annotation)
+    program = owner.program
+    declarers = annotation_declarers(owner, name)
+    if declarers.size == 1
+      return program.ivar_annotations_recorded(declarers[0], name).as(Array(Annotation))
+    end
+    found = program.ivar_annotations_of(var, name, owner.generic_base)
+    return found unless found.empty?
+    class_chain(owner).reverse_each do |step|
+      if recorded = program.ivar_annotations_recorded(step.generic_base || step, name)
+        return recorded
+      end
+    end
+    found
   end
 
   def self.collect_methods(owner : ModuleType, methods : Array(Def)) : Nil
@@ -211,7 +289,7 @@ pub class MacroBindings
   # `free` the def's free variables as the call's arguments bound them. A free
   # variable hides an owner's parameter of the same name, as hosted looks the
   # free variables up first.
-  def self.of(scope : Type?, free : Hash(String, Type)) : Array(MacroFreeBinding)
+  def self.of(scope : Type?, free : Hash(String, Type), written : Set(String) = Set(String).new) : Array(MacroFreeBinding)
     out = [] of MacroFreeBinding
     splat_name : String? = nil
     if receiver = scope
@@ -247,7 +325,7 @@ pub class MacroBindings
         out << MacroFreeBinding.new(name, type.as(NumberValueType).value.to_s, "number", [] of String, false)
         next
       end
-      out << binding(name, type, name == splat_name)
+      out << binding(name, type, name == splat_name, written.includes?(name))
     end
     out
   end
@@ -256,7 +334,7 @@ pub class MacroBindings
   # else is its printed name. The bound type and each tuple or union member are keyed
   # (MacroTypeKeys), so `T <= U`, `T[i] <= U[i]` and `T.nilable?` ask the type (hosted
   # TypeNode#interpret, methods.cr:2407, 2536-2556) whichever node the other side came from.
-  def self.binding(name : String, type : Type, splat : Bool) : MacroFreeBinding
+  def self.binding(name : String, type : Type, splat : Bool, written : Bool = false, held_virtual : Bool = false) : MacroFreeBinding
     result = if type.is_a?(NamedTupleInstanceType)
                entries = [] of String
                type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{entry.name}:#{entry.type.devirtualize.to_s}" }
@@ -269,38 +347,115 @@ pub class MacroBindings
                MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)
              end
     result.facts = MacroTypeKeys.keyed(type, MacroTypeFacts.new)
-    # A hierarchy type with Nil is listed Nil first when hosted made the union from the type as written (`A?` passed as a
-    # type) and Nil last when it made it from a variable's type (`[] of A?`); the port makes both the second, so
-    # the order of that union is not known and its members are left unanswered. A hierarchy type is a virtual type,
-    # or a class that has subclasses or is abstract (the plain class a `T.class` argument binds).
-    if type.is_a?(UnionType) && !(type.as(UnionType).union_types.size == 2 && type.as(UnionType).union_types.any? { |member| member.full_name == "Nil" } && type.as(UnionType).union_types.any? { |member| hierarchy_type?(member) })
-      # Hosted TypeNode#union_types: each member is a node of its own type (keyed, so `<` and `nilable?` ask it).
-      nodes = [] of MacroMemberNode
-      type.as(UnionType).union_types.each do |member|
-        shape = binding(member.to_s, member, false)
-        nodes << MacroMemberNode.new(shape.printed, shape.members, shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts.as(MacroTypeFacts), shape.member_facts)
-      end
-      result.facts.as(MacroTypeFacts).union_members = nodes
+    if type.is_a?(UnionType)
+      set_union_members(result.facts.as(MacroTypeFacts), type.as(UnionType), written, held_virtual)
     end
     owner = type.devirtualize
+    # What a macro reads of the type besides its name (`T.class`, `T.superclass`, `T.has_method?`), as of a type named in a
+    # path.
+    MacroTypeLinks.add(owner, result.facts.as(MacroTypeFacts))
+    if members = type_var_nodes(owner)
+      result.facts.as(MacroTypeFacts).type_var_members = members
+    end
+    result.facts.as(MacroTypeFacts).instance_vars_lookup = fields_lookup(owner)
+    result.facts.as(MacroTypeFacts).bare_name = owner.generic_type.full_name if owner.is_a?(GenericClassInstanceType)
+    result
+  end
+
+  # The node of *type*, a type another holds, as a macro reads it.
+  def self.member_shape(type : Type, held_virtual : Bool = false) : MacroMemberNode
+    shape = binding(type.to_s, type, false, false, held_virtual)
+    MacroMemberNode.new(shape.printed, shape.members, shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts.as(MacroTypeFacts), shape.member_facts)
+  end
+
+  # What answers `T.instance_vars` for *owner*; nil for a type whose variables the port does not list.
+  def self.fields_lookup(owner : Type) : Proc(Array(MacroInstanceVarFact))?
     if has_instance_vars?(owner)
       # Hosted TypeNode.instance_vars: read when the macro asks, as the type then holds them; a virtual type holds its
       # base type's.
-      result.facts.as(MacroTypeFacts).instance_vars_lookup = -> : Array(MacroInstanceVarFact) { instance_var_facts(owner) }
+      return -> : Array(MacroInstanceVarFact) { instance_var_facts(owner) }
     end
-    result
+    if owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(StaticArrayInstanceType) || owner.is_a?(UnionType)
+      # Hosted TypeNode.instance_vars answers an empty array for a type that holds none (these are not InstanceVarContainers, or have no variables).
+      return -> : Array(MacroInstanceVarFact) { [] of MacroInstanceVarFact }
+    end
+    nil
+  end
+
+  # Hosted TypeNode#union_types: each member is a node of its own type (keyed, so `<` and `nilable?` ask it), in the order the
+  # union lists them. A union whose order is not known is left unanswered, and the macro method is refused by name.
+  def self.set_union_members(facts : MacroTypeFacts, union : UnionType, written : Bool = false, held_virtual : Bool = false) : Nil
+    order = union_member_order(union, written, held_virtual)
+    return nil if order.nil?
+    nodes = [] of MacroMemberNode
+    order.as(Array(Type)).each do |member|
+      nodes << member_shape(member)
+    end
+    facts.union_members = nodes
+    nil
+  end
+
+  # The order hosted's `union_types` lists a union in (program.cr make_union_type): a union of Nil and one reference-like
+  # type that is not virtual is a NilableType, which lists Nil first; every other union lists its members sorted by name with
+  # Nil last. A hierarchy type (abstract, or with subclasses) is a virtual type where hosted holds a variable's type, an
+  # array's element type or an instance variable's, and the plain class where a type is written as `X?` or `Union(X, Nil)`: the
+  # first lists Nil last, the second Nil first. This port holds the plain class for both, so the order of such a union is
+  # known when its member is virtual here, when it is an instance variable's (*held_virtual*), or when the call wrote the type
+  # argument itself (*written*), and is otherwise nil.
+  def self.union_member_order(union : UnionType, written : Bool, held_virtual : Bool = false) : Array(Type)?
+    members = union.union_types
+    return members unless members.size == 2
+    nil_at = members.index { |member| member.full_name == "Nil" }
+    return members if nil_at.nil?
+    nil_member = members[nil_at.as(Int32)]
+    other = members[1 - nil_at.as(Int32)]
+    return members unless hierarchy_type?(other)
+    return [other, nil_member] of Type if other.virtual? || held_virtual
+    return [nil_member, other] of Type if written
+    nil
+  end
+
+  # Hosted TypeNode.type_vars (methods.cr:2602-2632): a tuple's members, a generic instance's arguments, nothing for a class
+  # with none. Nil for the types whose arguments are not all types (a static array's size) or that the port does not list
+  # as hosted does (a named tuple, a proc, a pointer, a generic that is not instantiated).
+  def self.type_var_nodes(type : Type) : Array(MacroMemberNode)?
+    members : Array(Type)
+    if type.is_a?(TupleInstanceType)
+      members = type.as(TupleInstanceType).tuple_types
+    elsif type.is_a?(NamedTupleInstanceType) || type.is_a?(PointerInstanceType) || type.is_a?(ProcInstanceType) || type.is_a?(StaticArrayInstanceType)
+      return nil
+    elsif type.is_a?(GenericInstanceType)
+      members = [] of Type
+      type.as(GenericInstanceType).type_vars.each_value { |var| members << var }
+    elsif type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)
+      return nil
+    else
+      members = [] of Type
+    end
+    nodes = [] of MacroMemberNode
+    members.each do |member|
+      nodes << member_shape(member)
+    end
+    nodes
   end
 
   def self.hierarchy_type?(type : Type) : Bool
     return true if type.virtual? || type.abstract?
-    type.is_a?(ClassType) && !type.as(ClassType).subclasses.empty?
+    return !type.as(ClassType).subclasses.empty? if type.is_a?(ClassType)
+    # A generic class instance is a hierarchy type when its generic class has a subclass (hosted virtual_type: `generic_type.leaf?`).
+    if type.is_a?(GenericClassInstanceType)
+      generic = type.as(GenericClassInstanceType).generic_type
+      return generic.is_a?(ClassType) && !generic.as(ClassType).subclasses.empty?
+    end
+    false
   end
 
   # A class or struct that is no tuple, proc, pointer or static array: what hosted's InstanceVarContainer is, with a
   # `T.instance_vars` the port answers.
   def self.has_instance_vars?(type : Type) : Bool
     return false if type.is_a?(TupleInstanceType) || type.is_a?(NamedTupleInstanceType) || type.is_a?(PointerInstanceType) || type.is_a?(ProcInstanceType) || type.is_a?(StaticArrayInstanceType)
-    return type.macro_class? if type.is_a?(NonGenericClassType)
+    # The primitives are InstanceVarContainers in hosted too (`Int32.instance_vars` is empty), though `class?` is false for them.
+    return true if type.is_a?(NonGenericClassType)
     type.is_a?(GenericClassInstanceType)
   end
 

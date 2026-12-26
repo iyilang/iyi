@@ -1,0 +1,22 @@
+# A struct asked about before the struct inside it has its body, and again after: the second answer is the body's.
+
+import compiler/ir/layout::{DataLayout}
+import compiler/ir/types::{IrType, TypeTable}
+import compiler/native/lower::{flatten_leaves}
+
+def report(when : String, layout : DataLayout, type : IrType) : Nil
+  puts "#{when}: size #{layout.alloc_size(type)}, align #{layout.abi_align(type)}, field 1 at #{layout.offset_of(type, 1)}, #{flatten_leaves(layout, type).size} leaves"
+end
+
+table = TypeTable.new
+layout = DataLayout.new("x86_64-linux", "")
+inner = table.named_struct("Inner")
+outer = table.named_struct("Outer")
+table.set_body(outer, [table.int8, inner])
+pair = table.array_of(outer, 2_i64)
+report("before", layout, outer)
+puts "two before: #{layout.alloc_size(pair)}, #{flatten_leaves(layout, pair).size} leaves"
+table.set_body(inner, [table.int32, table.ptr])
+report("after", layout, outer)
+report("again", layout, outer)
+puts "two after: #{layout.alloc_size(pair)}, #{flatten_leaves(layout, pair).size} leaves"

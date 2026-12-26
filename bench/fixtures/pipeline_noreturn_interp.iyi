@@ -1,0 +1,89 @@
+# A string interpolation with a part that never returns is typed String (hosted main_visitor.cr visit(StringInterpolation)),
+# and hosted's cleanup replaces it, and the call or assignment that holds it, by the part. Each case is a def of its own
+# (see pipeline_noreturn_loops). None of them is reached but the last, which panics as hosted's program does.
+def foo(x)
+  true
+end
+
+def foo2(a, b)
+  a
+end
+
+class K
+  def m(x)
+    1
+  end
+end
+
+def nr : NoReturn
+  raise "n"
+end
+
+def side : String
+  puts "side"
+  "s"
+end
+
+def case0(run : Bool) : Int32
+  return 0 unless run
+  s = "a#{raise "x"}b"
+  puts(s.size)
+  0
+end
+
+def case1(run : Bool) : Int32
+  return 0 unless run
+  b = foo("a#{nr}")
+  puts(b)
+  0
+end
+
+def case2(run : Bool) : Int32
+  return 0 unless run
+  puts(foo2("a#{raise "x"}", side))
+  0
+end
+
+def case3(run : Bool) : Int32
+  return 0 unless run
+  puts(K.new.m("a#{raise "x"}"))
+  0
+end
+
+def case4(run : Bool) : Int32
+  return 0 unless run
+  a = ["a#{raise "x"}", side]
+  puts(a.size)
+  0
+end
+
+def case5(run : Bool) : Int32
+  return 0 unless run
+  puts(foo({1, "a#{raise "x"}"}))
+  0
+end
+
+def case6(run : Bool) : Int32
+  return 0 unless run
+  puts(("a#{raise "x"}" + side).size)
+  0
+end
+
+def case7(run : Bool) : Int32
+  return 0 unless run
+  h = {"a#{raise "x"}" => raise "y"}
+  puts(h.size)
+  0
+end
+
+puts case0(false)
+puts case1(false)
+puts case2(false)
+puts case3(false)
+puts case4(false)
+puts case5(false)
+puts case6(false)
+puts case7(false)
+puts "start"
+puts(foo2("a#{side}#{raise "x"}", side))
+puts "end"

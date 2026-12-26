@@ -1,0 +1,9 @@
+module inventory
+
+import pieces::{Part}
+
+pub class Item
+  def part : Part
+    Part.new
+  end
+end

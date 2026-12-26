@@ -1,0 +1,67 @@
+module cold_cross
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, Role, RegList}
+import compiler/native/target::{isa_amd64, is_role?, regs_of}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{allocate_linear}
+
+# A value that lives across a call only a conditional branch reaches is kept in a caller-saved register and saved around
+# that call: the function saves no callee-saved register. The same call made in every run of the function takes one.
+# `shape` 0: the call is in a block a branch can jump over; 1: the call is in the entry block; 2: the call is in a loop
+# that the branch skips.
+# Prints the callee-saved registers the function saves and whether a value was stored before the call.
+def crossing(amd64 : Bool, shape : Int32) : String
+  fn = MFunction.new("cold")
+  if amd64
+    fn.isa = isa_amd64
+    fn.regs = x86_64_target(false).regs
+  end
+  movimm = amd64 ? XOp::MovImm.value.to_i32 : MOp::MovImm.value.to_i32
+  cmpimm = amd64 ? XOp::CmpImm.value.to_i32 : MOp::CmpImm.value.to_i32
+  call_op = amd64 ? XOp::Call.value.to_i32 : MOp::Bl.value.to_i32
+  branch = amd64 ? XOp::Jcc.value.to_i32 : MOp::Bcond.value.to_i32
+  jump = amd64 ? XOp::Jmp.value.to_i32 : MOp::B.value.to_i32
+  regs = regs_of(fn)
+  entry = MBlock.new(0, "entry")
+  middle = MBlock.new(1, "middle")
+  last = MBlock.new(2, "last")
+  fn.blocks << entry
+  fn.blocks << middle
+  fn.blocks << last
+  v = fn.new_vreg(RegClass::Gpr)
+  init = MInst.new(movimm)
+  init.imm = 7_i64
+  init.defs << Operand.new(OperandKind::Virtual, v)
+  entry.insts << init
+  call = MInst.new(call_op)
+  call.call = true
+  call.clobbers = RegList.new(regs.caller_gprs.to_a + regs.caller_fprs.to_a)
+  skip = MInst.new(branch)
+  skip.target = 2
+  if shape == 1
+    entry.insts << call
+  else
+    entry.insts << skip
+    middle.insts << call
+  end
+  if shape == 2
+    back = MInst.new(branch)
+    back.target = 1
+    middle.insts << back
+  end
+  read = MInst.new(cmpimm)
+  read.imm = 1_i64
+  read.uses << Operand.new(OperandKind::Virtual, v)
+  last.insts << read
+  allocate_linear(fn)
+  saved = false
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      saved = true if is_role?(fn.isa, inst, Role::SlotStore) && inst.uses.size > 0 && inst.uses[0].kind == OperandKind::Physical
+    end
+  end
+  "#{fn.frame.callee_saved.size} #{saved ? "saved" : "none"}"
+end
+
+puts "aarch64 #{crossing(false, 0)} #{crossing(false, 1)} #{crossing(false, 2)} amd64 #{crossing(true, 0)} #{crossing(true, 1)} #{crossing(true, 2)}"

@@ -1,0 +1,40 @@
+module test/language/semantic_answers_an_associated_type_with_ebee_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Coll
+    trait Holder
+      type Elem
+
+      abstract def get : Elem
+    end
+
+    struct Box(T)
+      @value : T
+
+      def initialize(@value : T)
+      end
+    end
+
+    impl Holder for Box(T) forall T
+      type Elem = T
+
+      def get : T
+        @value
+      end
+    end
+
+    def self.go : Int32
+      Box(Int32).new(1).get
+    end
+  end
+end
+
+test "answers an associated type with the impl's own type parameter" do
+  assert_eq "Int32", static_type(begin
+    App::Coll.go
+  end)
+end

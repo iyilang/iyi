@@ -1,0 +1,9 @@
+module test/language/negation_predicate_test
+
+test "leaves the other uses of `!` and `?` alone" do
+  a = ""
+  b = "other"
+  assert_eq false, !a
+  assert_eq true, a != b
+  assert_eq true, a.empty?
+end

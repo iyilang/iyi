@@ -1,0 +1,80 @@
+@[Unsafe("sets the fields of C structs that hold C structs")]
+# A field of a C struct inside another is set where the outer one lives: through a local, an instance variable, a pointer and
+# a union. A compound assignment, and a field of a call's result or of an array element, change a copy.
+import std/int
+
+lib L
+  struct In
+    a : UInt8
+    b : Int16
+  end
+
+  union Un
+    i : Int32
+    s : In
+  end
+
+  struct Mid
+    k : UInt8
+    m : In
+    u : Un
+  end
+
+  struct Out
+    x : In
+    z : Int64
+    y : Mid
+  end
+end
+
+class Hold
+  property n : UInt8
+  property o : L::Out
+
+  def initialize
+    @n = 200_u8
+    @o = L::Out.new
+  end
+
+  def go : Nil
+    @o.x.b = 77_i16
+    @o.y.m.a = 9_u8
+  end
+end
+
+def made(k : UInt8) : L::Out
+  puts "made"
+  r = L::Out.new
+  r.x.a = k
+  r
+end
+
+def show(o : L::Out) : String
+  "#{o.x.a} #{o.x.b} #{o.z} #{o.y.k} #{o.y.m.a} #{o.y.m.b} #{o.y.u.i}"
+end
+
+o = L::Out.new
+o.x.a = 5_u8
+o.y.m.b = -3_i16
+o.y.u.s.b = 1_i16
+o.y.k = 3_u8
+puts show(o)
+c = o
+c.x.a &+= 1_u8
+c.y.m.b = 40_i16
+puts show(c)
+puts show(o)
+made(4_u8).x.a = 6_u8
+h = Hold.new
+h.go
+h.o.x.a = 1_u8
+puts show(h.o)
+puts h.n
+q = pointerof(o)
+q.value.y.m.a = 8_u8
+puts show(o)
+list = [o, c]
+list[0].x.a = 99_u8
+puts show(list[0])
+(o.z > 0 ? o : c).x.a = 55_u8
+puts show(c)

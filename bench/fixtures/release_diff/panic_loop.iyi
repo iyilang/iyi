@@ -1,0 +1,27 @@
+# A loop in optimised code that stops on a panic: what was printed before it, and the exit status, are the program's.
+def run(limit : Int32) : Int64
+  items = Array(Int32).new(8)
+  total = 0_i64
+  i = 0
+  while i < limit
+    items << i
+    total = total &+ items[i].to_i64
+    if i % 3 == 0
+      print "step "
+      puts i
+    end
+    i += 1
+  end
+  total
+end
+
+puts run(10)
+puts run(40)
+small = Array(Int32).new(4)
+small << 1
+j = 0
+while j < 100
+  puts small[j]
+  j += 1
+end
+puts "not reached"

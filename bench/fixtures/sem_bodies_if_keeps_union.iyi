@@ -123,6 +123,21 @@ def ucol_untyped(t : Ty?)
   t
 end
 
+# The inner branch makes a local and leaves, so the local is not there after the inner `if`: the outer `if` merges the
+# other branch's String with nil, and no Int32.
+def ucol_left(outer : Bool, inner : Bool)
+  if outer
+    if inner
+      made = 1
+      return made
+    end
+  else
+    made = "text"
+  end
+  kept = made
+  kept
+end
+
 v = ucol_pick(2)
 if v.is_a?(Meta) && !v.is_a?(GMeta)
   w = 0
@@ -136,3 +151,4 @@ else
   dead = ucol_dead(v)
   untyped = ucol_untyped(v)
 end
+left = ucol_left(ucol_pick(1).nil?, false)

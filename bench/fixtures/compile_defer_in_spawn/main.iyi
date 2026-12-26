@@ -1,0 +1,43 @@
+order = [] of String
+group do |g|
+  t = g.spawn do
+    defer order << "cleanup"
+    order << "work"
+    7
+  end
+  puts t.value.is_a?(Int32)
+end
+puts order
+n = 0
+group do |g|
+  3.times do |i|
+    g.spawn do
+      defer n += 1
+      i * 2
+    end
+  end
+end
+puts n
+group do |g|
+  t = g.spawn do
+    x = 5
+    defer puts "bye #{x}"
+    x += 1
+    x
+  end
+  v = t.value
+  puts v if v.is_a?(Int32)
+end
+
+class C
+  @n = 0
+
+  def go
+    group do |g|
+      g.spawn { defer @n += 1; @n += 10; nil }
+    end
+    @n
+  end
+end
+
+puts C.new.go

@@ -1,0 +1,41 @@
+# A block's output binds the free variable of a union restriction that writes a nil beside it (`R?`, `R | Nil`), from a
+# block that answers a union with a nil, without one, or with other members the restriction writes (hosted
+# UnionType#restrict: the free name is matched last and takes the members the written alternatives left).
+def mixed(c : Int32) : Int32 | Bool | Nil
+  return 5 if c == 0
+  return true if c == 1
+  nil
+end
+
+def no_nil(c : Int32) : Int32 | Bool
+  return 5 if c == 0
+  true
+end
+
+def arrays(c : Int32) : Array(Int32) | Int32
+  return [1] if c == 0
+  5
+end
+
+def pick(c : Int32, & : Int32 -> R?) : String forall R
+  yield(c).class.to_s
+end
+
+def beside(c : Int32, & : Int32 -> R | Bool) : String forall R
+  yield(c).class.to_s
+end
+
+def captured(c : Int32, &block : Int32 -> R?) : String forall R
+  block.call(c).class.to_s
+end
+
+def unreached(c : Int32) : String
+  pick(c) { |q| mixed(q) }
+end
+
+3.times { |i| puts pick(i) { |q| mixed(q) } }
+2.times { |i| puts pick(i) { |q| no_nil(q) } }
+2.times { |i| puts pick(i) { |q| arrays(q) } }
+2.times { |i| puts beside(i) { |q| no_nil(q) } }
+2.times { |i| puts captured(i) { |q| no_nil(q) } }
+3.times { |i| puts captured(i) { |q| mixed(q) } }

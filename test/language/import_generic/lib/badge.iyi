@@ -1,0 +1,12 @@
+module lib/badge
+
+pub struct Badge
+  @name : String
+
+  def initialize(@name : String)
+  end
+
+  pub def name : String
+    @name
+  end
+end

@@ -1,0 +1,72 @@
+# `it` in an arm of a `case` is that case's subject: a case written in the arm names its own, and a block or a proc with a
+# parameter `it` reads that parameter.
+def nested(a : Int32 | String, b : Int32 | String | Nil) : Nil
+  case a
+  when Int32
+    case b
+    when String then puts "inner #{it.size}"
+    when Int32  then puts "inner #{it + 1}"
+    else             puts "inner #{it.inspect}"
+    end
+    puts "outer #{it + 1}"
+  when String
+    size = case it.size
+           when 1 then it + 10
+           else        it
+           end
+    puts "outer #{it.size} #{size}"
+  end
+end
+
+def exhaustive(a : Int32 | Nil, b : Char | Bool) : Nil
+  case a
+  in Int32
+    case b
+    in Char then puts it.ord + a
+    in Bool then puts it
+    end
+    puts it
+  in Nil
+    puts it.inspect
+  end
+end
+
+def parameters(a : Int32 | String) : Nil
+  case a
+  when Int32
+    [7, 8].each { |it| puts it }
+    add = ->(it : Int32) { it + 1 }
+    puts add.call(20), it
+  when String
+    kept = -> { it.size }
+    [it].each { |text| puts text, it.size }
+    puts kept.call
+  end
+end
+
+# A case with no subject, or with a tuple's, has no `it` of its own.
+def outer_again(a : Int32 | String) : Nil
+  case a
+  when Int32
+    case
+    when it > 2 then puts "more #{it}"
+    else             puts "less #{it}"
+    end
+    case {it, 1}
+    when {3, 1} then puts "three #{it}"
+    end
+  end
+end
+
+nested(1, "abc")
+nested(1, 5)
+nested(1, nil)
+nested("a", nil)
+nested("ab", 1)
+exhaustive(3, 'a')
+exhaustive(3, true)
+exhaustive(nil, true)
+parameters(1)
+parameters("four")
+outer_again(3)
+outer_again(1)

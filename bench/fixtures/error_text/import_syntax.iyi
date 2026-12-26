@@ -1,0 +1,3 @@
+puts 1
+import geo/c::{shout}
+puts shout

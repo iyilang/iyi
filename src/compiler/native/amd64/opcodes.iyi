@@ -16,7 +16,7 @@ module compiler/native/amd64/opcodes
 # selector moves values into and out of those registers around the operation, and the operation names them as
 # physical operands, which the allocator reserves from the move in to the move out.
 #
-# Flags. Mov, MovF, MovToF, MovFromF, MovImm, Lea and its forms, every load and store, Movsx, Movzx, Setcc and Cmov
+# Flags. Mov, MovF, MovToF, MovFromF, MovImm, Lea and its forms (LeaIdx too), every load and store (LoadIdx and StoreIdx too), Movsx, Movzx, Setcc and Cmov
 # leave the flags alone; the encoder never writes a zero as `xor`. So a compare may be separated from the Setcc,
 # Cmov or Jcc that reads it by copies, by constants and by the allocator's spill moves, and by nothing else.
 
@@ -46,6 +46,14 @@ pub enum XOp
   LeaSym
   # gpr <- contents of the GOT entry of sym (mov, rip-relative)
   LoadGot
+  # dst <- [sym + imm], rip-relative: a load from a global the program itself defines; size bits, signed and fp as Load
+  LoadSym
+  # [sym + imm] <- uses[0], rip-relative; size bits
+  StoreSym
+  # dst <- %fs:[sym@TPOFF + imm]: a load from a local-exec thread-local of this thread; size bits, signed and fp as Load
+  LoadTpOff
+  # %fs:[sym@TPOFF + imm] <- uses[0]; size bits
+  StoreTpOff
   # gpr <- the thread pointer: mov r64, %fs:0 (the TCB's first word holds the thread pointer itself)
   LoadTp
   # gpr <- uses[0] + the local-exec offset of sym (lea with the TPOFF32 relocation)
@@ -195,103 +203,46 @@ pub enum XOp
   # rax <- the address of block `target`: `lea rax, [rip + target]`, before a catch funclet's epilogue, so that
   # the epilogue is the form the unwinder recognises, ending in `ret` (amd64/win64.iyi)
   LeaCont
+  # dst <- [uses[0] + uses[1] * (size / 8) + imm]; size bits, as for Load, which also says how it extends and whether it is fp
+  LoadIdx
+  # [uses[1] + uses[2] * (size / 8) + imm] <- uses[0]; size bits
+  StoreIdx
+  # gpr <- uses[0] + uses[1] * (size / 8) + imm, where size is 8, 16, 32 or 64: the index scaled by 1, 2, 4 or 8
+  LeaIdx
+  # tied: dst <- dst * imm (imm a signed 32-bit value)
+  ImulImm
+  # gpr <- uses[0] rotated left by imm, in 32 or 64 bits (size): the flags other than carry and overflow are kept
+  RolImm
+  # [uses[0] + disp] <- value; size bits (8, 16, 32 or 64: a sign-extended 32-bit value). imm holds the displacement in
+  # its upper half and the value in its lower half, each a signed 32-bit number (see store_imm_operand)
+  StoreImm
+  # [frame slot uses[0]] <- [frame slot] op imm, with a 64-bit read-modify-write or compare: cond is the operation's digit
+  # (add 0, or 1, and 4, sub 5, xor 6, cmp 7), imm a signed 32-bit value
+  FrameAluImm
+  # dst <- dst op [frame slot] (cond is the ALU digit; defs[0] the register, uses[0] it again, uses[1] the FrameSlot), or
+  # flags <- uses[0] - [frame slot] for the compare (digit 7, no defs); size 32 or 64
+  FrameAlu
 end
 
+# The members are numbered from 0 with no gap.
+XOP_COUNT = XOp.values.size
+
 pub def amd64_op(v : Int32) : XOp
-  return XOp::Label if v == XOp::Label.value.to_i32
-  return XOp::Mov if v == XOp::Mov.value.to_i32
-  return XOp::MovF if v == XOp::MovF.value.to_i32
-  return XOp::MovToF if v == XOp::MovToF.value.to_i32
-  return XOp::MovFromF if v == XOp::MovFromF.value.to_i32
-  return XOp::MovImm if v == XOp::MovImm.value.to_i32
-  return XOp::Lea if v == XOp::Lea.value.to_i32
-  return XOp::LeaFrame if v == XOp::LeaFrame.value.to_i32
-  return XOp::LeaOutgoing if v == XOp::LeaOutgoing.value.to_i32
-  return XOp::LeaSym if v == XOp::LeaSym.value.to_i32
-  return XOp::LoadGot if v == XOp::LoadGot.value.to_i32
-  return XOp::Load if v == XOp::Load.value.to_i32
-  return XOp::Store if v == XOp::Store.value.to_i32
-  return XOp::LoadFrame if v == XOp::LoadFrame.value.to_i32
-  return XOp::StoreFrame if v == XOp::StoreFrame.value.to_i32
-  return XOp::StoreOutgoing if v == XOp::StoreOutgoing.value.to_i32
-  return XOp::SpLoad if v == XOp::SpLoad.value.to_i32
-  return XOp::SpStore if v == XOp::SpStore.value.to_i32
-  return XOp::PushFp if v == XOp::PushFp.value.to_i32
-  return XOp::PopFp if v == XOp::PopFp.value.to_i32
-  return XOp::MovFp if v == XOp::MovFp.value.to_i32
-  return XOp::SpAdjust if v == XOp::SpAdjust.value.to_i32
-  return XOp::ProbeSp if v == XOp::ProbeSp.value.to_i32
-  return XOp::Add if v == XOp::Add.value.to_i32
-  return XOp::Sub if v == XOp::Sub.value.to_i32
-  return XOp::And if v == XOp::And.value.to_i32
-  return XOp::Or if v == XOp::Or.value.to_i32
-  return XOp::Xor if v == XOp::Xor.value.to_i32
-  return XOp::Imul if v == XOp::Imul.value.to_i32
-  return XOp::Adc if v == XOp::Adc.value.to_i32
-  return XOp::LoadTp if v == XOp::LoadTp.value.to_i32
-  return XOp::LeaTpOff if v == XOp::LeaTpOff.value.to_i32
-  return XOp::Sbb if v == XOp::Sbb.value.to_i32
-  return XOp::AddImm if v == XOp::AddImm.value.to_i32
-  return XOp::SubImm if v == XOp::SubImm.value.to_i32
-  return XOp::AndImm if v == XOp::AndImm.value.to_i32
-  return XOp::OrImm if v == XOp::OrImm.value.to_i32
-  return XOp::XorImm if v == XOp::XorImm.value.to_i32
-  return XOp::Shl if v == XOp::Shl.value.to_i32
-  return XOp::Shr if v == XOp::Shr.value.to_i32
-  return XOp::Sar if v == XOp::Sar.value.to_i32
-  return XOp::Shld if v == XOp::Shld.value.to_i32
-  return XOp::Shrd if v == XOp::Shrd.value.to_i32
-  return XOp::ShlImm if v == XOp::ShlImm.value.to_i32
-  return XOp::ShrImm if v == XOp::ShrImm.value.to_i32
-  return XOp::SarImm if v == XOp::SarImm.value.to_i32
-  return XOp::Neg if v == XOp::Neg.value.to_i32
-  return XOp::Not if v == XOp::Not.value.to_i32
-  return XOp::Cqo if v == XOp::Cqo.value.to_i32
-  return XOp::Idiv if v == XOp::Idiv.value.to_i32
-  return XOp::Div if v == XOp::Div.value.to_i32
-  return XOp::Mul1 if v == XOp::Mul1.value.to_i32
-  return XOp::Movsx if v == XOp::Movsx.value.to_i32
-  return XOp::Movzx if v == XOp::Movzx.value.to_i32
-  return XOp::Cmp if v == XOp::Cmp.value.to_i32
-  return XOp::CmpImm if v == XOp::CmpImm.value.to_i32
-  return XOp::Test if v == XOp::Test.value.to_i32
-  return XOp::Setcc if v == XOp::Setcc.value.to_i32
-  return XOp::Cmov if v == XOp::Cmov.value.to_i32
-  return XOp::Jmp if v == XOp::Jmp.value.to_i32
-  return XOp::Jcc if v == XOp::Jcc.value.to_i32
-  return XOp::Call if v == XOp::Call.value.to_i32
-  return XOp::CallInd if v == XOp::CallInd.value.to_i32
-  return XOp::JmpInd if v == XOp::JmpInd.value.to_i32
-  return XOp::LeaTable if v == XOp::LeaTable.value.to_i32
-  return XOp::JmpTable if v == XOp::JmpTable.value.to_i32
-  return XOp::Ret if v == XOp::Ret.value.to_i32
-  return XOp::Ud2 if v == XOp::Ud2.value.to_i32
-  return XOp::FAdd if v == XOp::FAdd.value.to_i32
-  return XOp::FSub if v == XOp::FSub.value.to_i32
-  return XOp::FMul if v == XOp::FMul.value.to_i32
-  return XOp::FDiv if v == XOp::FDiv.value.to_i32
-  return XOp::FSqrt if v == XOp::FSqrt.value.to_i32
-  return XOp::Ucomi if v == XOp::Ucomi.value.to_i32
-  return XOp::CvtI2F if v == XOp::CvtI2F.value.to_i32
-  return XOp::CvtF2I if v == XOp::CvtF2I.value.to_i32
-  return XOp::CvtF2F if v == XOp::CvtF2F.value.to_i32
-  return XOp::LockCmpxchg if v == XOp::LockCmpxchg.value.to_i32
-  return XOp::LockXadd if v == XOp::LockXadd.value.to_i32
-  return XOp::Xchg if v == XOp::Xchg.value.to_i32
-  return XOp::Mfence if v == XOp::Mfence.value.to_i32
-  return XOp::InlineAsm if v == XOp::InlineAsm.value.to_i32
-  return XOp::Push if v == XOp::Push.value.to_i32
-  return XOp::Pop if v == XOp::Pop.value.to_i32
-  return XOp::LoadGs if v == XOp::LoadGs.value.to_i32
-  return XOp::LeaSecRel if v == XOp::LeaSecRel.value.to_i32
-  return XOp::CatchRet if v == XOp::CatchRet.value.to_i32
-  return XOp::CleanupRet if v == XOp::CleanupRet.value.to_i32
-  return XOp::LeaCont if v == XOp::LeaCont.value.to_i32
-  raise "amd64: opcode #{v} is not an XOp member"
+  raise "amd64: opcode #{v} is not an XOp member" if v < 0 || v >= XOP_COUNT
+  XOp.new(v)
+end
+
+# The role of each opcode, one byte each: the passes ask it of every instruction several times.
+XOP_ROLES = String.build do |io|
+  XOp.values.each { |op| io << listed_role(op).value.to_u8.unsafe_chr }
 end
 
 # The role of an x86_64 opcode. Roles are the only thing the shared passes read about an opcode.
 pub def amd64_role(op : XOp) : Role
+  Role.new(XOP_ROLES.byte_at(op.value.to_i32).to_i32)
+end
+
+def listed_role(op : XOp) : Role
   return Role::Copy if op == XOp::Mov || op == XOp::MovF
   return Role::GprToFpr if op == XOp::MovToF
   return Role::Branch if op == XOp::Jmp
@@ -346,7 +297,7 @@ end
 # The instructions that produce a typed floating value in an xmm register, which is never a pointer's bits.
 pub def amd64_typed_fpr_value?(inst : MInst) : Bool
   op = amd64_op(inst.opcode)
-  return true if op == XOp::Load || op == XOp::LoadFrame
+  return true if op == XOp::Load || op == XOp::LoadFrame || op == XOp::LoadIdx || op == XOp::LoadSym || op == XOp::LoadTpOff
   op == XOp::FAdd || op == XOp::FSub || op == XOp::FMul || op == XOp::FDiv || op == XOp::FSqrt || op == XOp::CvtI2F || op == XOp::CvtF2F
 end
 
@@ -373,4 +324,17 @@ pub def amd64_reg_name(reg : Int32) : String
     return names[reg]
   end
   "r?#{reg}"
+end
+
+# The imm of a StoreImm: the displacement above, the value below. Both are signed 32-bit numbers.
+pub def store_imm_operand(disp : Int64, value : Int64) : Int64
+  (disp << 32) | (value & 4294967295_i64)
+end
+
+pub def store_imm_disp(imm : Int64) : Int64
+  imm >> 32
+end
+
+pub def store_imm_value(imm : Int64) : Int64
+  (imm << 32) >> 32
 end

@@ -1,0 +1,579 @@
+; iyi-ir 1
+source_filename = "fold_icmp_range_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i1 @k17_i8_ult_r(i8 %x) {
+entry:
+  %c = icmp ult i8 %x, 1
+  ret i1 %c
+}
+
+define internal i1 @k18_i8_ult_l(i8 %x) {
+entry:
+  %c = icmp ugt i8 1, %x
+  ret i1 %c
+}
+
+define internal i1 @k19_i8_uge_r(i8 %x) {
+entry:
+  %c = icmp uge i8 %x, 1
+  ret i1 %c
+}
+
+define internal i1 @k20_i8_uge_l(i8 %x) {
+entry:
+  %c = icmp ule i8 1, %x
+  ret i1 %c
+}
+
+define internal i1 @k21_i8_ugt_r(i8 %x) {
+entry:
+  %c = icmp ugt i8 %x, -2
+  ret i1 %c
+}
+
+define internal i1 @k22_i8_ugt_l(i8 %x) {
+entry:
+  %c = icmp ult i8 -2, %x
+  ret i1 %c
+}
+
+define internal i1 @k23_i8_ule_r(i8 %x) {
+entry:
+  %c = icmp ule i8 %x, -2
+  ret i1 %c
+}
+
+define internal i1 @k24_i8_ule_l(i8 %x) {
+entry:
+  %c = icmp uge i8 -2, %x
+  ret i1 %c
+}
+
+define internal i1 @k25_i8_slt_r(i8 %x) {
+entry:
+  %c = icmp slt i8 %x, -127
+  ret i1 %c
+}
+
+define internal i1 @k26_i8_slt_l(i8 %x) {
+entry:
+  %c = icmp sgt i8 -127, %x
+  ret i1 %c
+}
+
+define internal i1 @k27_i8_sge_r(i8 %x) {
+entry:
+  %c = icmp sge i8 %x, -127
+  ret i1 %c
+}
+
+define internal i1 @k28_i8_sge_l(i8 %x) {
+entry:
+  %c = icmp sle i8 -127, %x
+  ret i1 %c
+}
+
+define internal i1 @k29_i8_sgt_r(i8 %x) {
+entry:
+  %c = icmp sgt i8 %x, 126
+  ret i1 %c
+}
+
+define internal i1 @k30_i8_sgt_l(i8 %x) {
+entry:
+  %c = icmp slt i8 126, %x
+  ret i1 %c
+}
+
+define internal i1 @k31_i8_sle_r(i8 %x) {
+entry:
+  %c = icmp sle i8 %x, 126
+  ret i1 %c
+}
+
+define internal i1 @k32_i8_sle_l(i8 %x) {
+entry:
+  %c = icmp sge i8 126, %x
+  ret i1 %c
+}
+
+define internal i1 @k33_i8_ult_r(i8 %x) {
+entry:
+  %c = icmp ult i8 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @k34_i8_ult_l(i8 %x) {
+entry:
+  %c = icmp ugt i8 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @k35_i8_ugt_r(i8 %x) {
+entry:
+  %c = icmp ugt i8 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @k36_i8_ugt_l(i8 %x) {
+entry:
+  %c = icmp ult i8 0, %x
+  ret i1 %c
+}
+
+define internal i1 @k37_i8_slt_r(i8 %x) {
+entry:
+  %c = icmp slt i8 %x, 127
+  ret i1 %c
+}
+
+define internal i1 @k38_i8_slt_l(i8 %x) {
+entry:
+  %c = icmp sgt i8 127, %x
+  ret i1 %c
+}
+
+define internal i1 @k39_i8_sgt_r(i8 %x) {
+entry:
+  %c = icmp sgt i8 %x, -128
+  ret i1 %c
+}
+
+define internal i1 @k40_i8_sgt_l(i8 %x) {
+entry:
+  %c = icmp slt i8 -128, %x
+  ret i1 %c
+}
+
+define internal i1 @k57_i16_ult_r(i16 %x) {
+entry:
+  %c = icmp ult i16 %x, 1
+  ret i1 %c
+}
+
+define internal i1 @k58_i16_ult_l(i16 %x) {
+entry:
+  %c = icmp ugt i16 1, %x
+  ret i1 %c
+}
+
+define internal i1 @k59_i16_uge_r(i16 %x) {
+entry:
+  %c = icmp uge i16 %x, 1
+  ret i1 %c
+}
+
+define internal i1 @k60_i16_uge_l(i16 %x) {
+entry:
+  %c = icmp ule i16 1, %x
+  ret i1 %c
+}
+
+define internal i1 @k61_i16_ugt_r(i16 %x) {
+entry:
+  %c = icmp ugt i16 %x, -2
+  ret i1 %c
+}
+
+define internal i1 @k62_i16_ugt_l(i16 %x) {
+entry:
+  %c = icmp ult i16 -2, %x
+  ret i1 %c
+}
+
+define internal i1 @k63_i16_ule_r(i16 %x) {
+entry:
+  %c = icmp ule i16 %x, -2
+  ret i1 %c
+}
+
+define internal i1 @k64_i16_ule_l(i16 %x) {
+entry:
+  %c = icmp uge i16 -2, %x
+  ret i1 %c
+}
+
+define internal i1 @k65_i16_slt_r(i16 %x) {
+entry:
+  %c = icmp slt i16 %x, -32767
+  ret i1 %c
+}
+
+define internal i1 @k66_i16_slt_l(i16 %x) {
+entry:
+  %c = icmp sgt i16 -32767, %x
+  ret i1 %c
+}
+
+define internal i1 @k67_i16_sge_r(i16 %x) {
+entry:
+  %c = icmp sge i16 %x, -32767
+  ret i1 %c
+}
+
+define internal i1 @k68_i16_sge_l(i16 %x) {
+entry:
+  %c = icmp sle i16 -32767, %x
+  ret i1 %c
+}
+
+define internal i1 @k69_i16_sgt_r(i16 %x) {
+entry:
+  %c = icmp sgt i16 %x, 32766
+  ret i1 %c
+}
+
+define internal i1 @k70_i16_sgt_l(i16 %x) {
+entry:
+  %c = icmp slt i16 32766, %x
+  ret i1 %c
+}
+
+define internal i1 @k71_i16_sle_r(i16 %x) {
+entry:
+  %c = icmp sle i16 %x, 32766
+  ret i1 %c
+}
+
+define internal i1 @k72_i16_sle_l(i16 %x) {
+entry:
+  %c = icmp sge i16 32766, %x
+  ret i1 %c
+}
+
+define internal i1 @k73_i16_ult_r(i16 %x) {
+entry:
+  %c = icmp ult i16 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @k74_i16_ult_l(i16 %x) {
+entry:
+  %c = icmp ugt i16 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @k75_i16_ugt_r(i16 %x) {
+entry:
+  %c = icmp ugt i16 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @k76_i16_ugt_l(i16 %x) {
+entry:
+  %c = icmp ult i16 0, %x
+  ret i1 %c
+}
+
+define internal i1 @k77_i16_slt_r(i16 %x) {
+entry:
+  %c = icmp slt i16 %x, 32767
+  ret i1 %c
+}
+
+define internal i1 @k78_i16_slt_l(i16 %x) {
+entry:
+  %c = icmp sgt i16 32767, %x
+  ret i1 %c
+}
+
+define internal i1 @k79_i16_sgt_r(i16 %x) {
+entry:
+  %c = icmp sgt i16 %x, -32768
+  ret i1 %c
+}
+
+define internal i1 @k80_i16_sgt_l(i16 %x) {
+entry:
+  %c = icmp slt i16 -32768, %x
+  ret i1 %c
+}
+
+define internal i1 @k97_i32_ult_r(i32 %x) {
+entry:
+  %c = icmp ult i32 %x, 1
+  ret i1 %c
+}
+
+define internal i1 @k98_i32_ult_l(i32 %x) {
+entry:
+  %c = icmp ugt i32 1, %x
+  ret i1 %c
+}
+
+define internal i1 @k99_i32_uge_r(i32 %x) {
+entry:
+  %c = icmp uge i32 %x, 1
+  ret i1 %c
+}
+
+define internal i1 @k100_i32_uge_l(i32 %x) {
+entry:
+  %c = icmp ule i32 1, %x
+  ret i1 %c
+}
+
+define internal i1 @k101_i32_ugt_r(i32 %x) {
+entry:
+  %c = icmp ugt i32 %x, -2
+  ret i1 %c
+}
+
+define internal i1 @k102_i32_ugt_l(i32 %x) {
+entry:
+  %c = icmp ult i32 -2, %x
+  ret i1 %c
+}
+
+define internal i1 @k103_i32_ule_r(i32 %x) {
+entry:
+  %c = icmp ule i32 %x, -2
+  ret i1 %c
+}
+
+define internal i1 @k104_i32_ule_l(i32 %x) {
+entry:
+  %c = icmp uge i32 -2, %x
+  ret i1 %c
+}
+
+define internal i1 @k105_i32_slt_r(i32 %x) {
+entry:
+  %c = icmp slt i32 %x, -2147483647
+  ret i1 %c
+}
+
+define internal i1 @k106_i32_slt_l(i32 %x) {
+entry:
+  %c = icmp sgt i32 -2147483647, %x
+  ret i1 %c
+}
+
+define internal i1 @k107_i32_sge_r(i32 %x) {
+entry:
+  %c = icmp sge i32 %x, -2147483647
+  ret i1 %c
+}
+
+define internal i1 @k108_i32_sge_l(i32 %x) {
+entry:
+  %c = icmp sle i32 -2147483647, %x
+  ret i1 %c
+}
+
+define internal i1 @k109_i32_sgt_r(i32 %x) {
+entry:
+  %c = icmp sgt i32 %x, 2147483646
+  ret i1 %c
+}
+
+define internal i1 @k110_i32_sgt_l(i32 %x) {
+entry:
+  %c = icmp slt i32 2147483646, %x
+  ret i1 %c
+}
+
+define internal i1 @k111_i32_sle_r(i32 %x) {
+entry:
+  %c = icmp sle i32 %x, 2147483646
+  ret i1 %c
+}
+
+define internal i1 @k112_i32_sle_l(i32 %x) {
+entry:
+  %c = icmp sge i32 2147483646, %x
+  ret i1 %c
+}
+
+define internal i1 @k113_i32_ult_r(i32 %x) {
+entry:
+  %c = icmp ult i32 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @k114_i32_ult_l(i32 %x) {
+entry:
+  %c = icmp ugt i32 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @k115_i32_ugt_r(i32 %x) {
+entry:
+  %c = icmp ugt i32 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @k116_i32_ugt_l(i32 %x) {
+entry:
+  %c = icmp ult i32 0, %x
+  ret i1 %c
+}
+
+define internal i1 @k117_i32_slt_r(i32 %x) {
+entry:
+  %c = icmp slt i32 %x, 2147483647
+  ret i1 %c
+}
+
+define internal i1 @k118_i32_slt_l(i32 %x) {
+entry:
+  %c = icmp sgt i32 2147483647, %x
+  ret i1 %c
+}
+
+define internal i1 @k119_i32_sgt_r(i32 %x) {
+entry:
+  %c = icmp sgt i32 %x, -2147483648
+  ret i1 %c
+}
+
+define internal i1 @k120_i32_sgt_l(i32 %x) {
+entry:
+  %c = icmp slt i32 -2147483648, %x
+  ret i1 %c
+}
+
+define internal i1 @k137_i64_ult_r(i64 %x) {
+entry:
+  %c = icmp ult i64 %x, 1
+  ret i1 %c
+}
+
+define internal i1 @k138_i64_ult_l(i64 %x) {
+entry:
+  %c = icmp ugt i64 1, %x
+  ret i1 %c
+}
+
+define internal i1 @k139_i64_uge_r(i64 %x) {
+entry:
+  %c = icmp uge i64 %x, 1
+  ret i1 %c
+}
+
+define internal i1 @k140_i64_uge_l(i64 %x) {
+entry:
+  %c = icmp ule i64 1, %x
+  ret i1 %c
+}
+
+define internal i1 @k141_i64_ugt_r(i64 %x) {
+entry:
+  %c = icmp ugt i64 %x, -2
+  ret i1 %c
+}
+
+define internal i1 @k142_i64_ugt_l(i64 %x) {
+entry:
+  %c = icmp ult i64 -2, %x
+  ret i1 %c
+}
+
+define internal i1 @k143_i64_ule_r(i64 %x) {
+entry:
+  %c = icmp ule i64 %x, -2
+  ret i1 %c
+}
+
+define internal i1 @k144_i64_ule_l(i64 %x) {
+entry:
+  %c = icmp uge i64 -2, %x
+  ret i1 %c
+}
+
+define internal i1 @k145_i64_slt_r(i64 %x) {
+entry:
+  %c = icmp slt i64 %x, -9223372036854775807
+  ret i1 %c
+}
+
+define internal i1 @k146_i64_slt_l(i64 %x) {
+entry:
+  %c = icmp sgt i64 -9223372036854775807, %x
+  ret i1 %c
+}
+
+define internal i1 @k147_i64_sge_r(i64 %x) {
+entry:
+  %c = icmp sge i64 %x, -9223372036854775807
+  ret i1 %c
+}
+
+define internal i1 @k148_i64_sge_l(i64 %x) {
+entry:
+  %c = icmp sle i64 -9223372036854775807, %x
+  ret i1 %c
+}
+
+define internal i1 @k149_i64_sgt_r(i64 %x) {
+entry:
+  %c = icmp sgt i64 %x, 9223372036854775806
+  ret i1 %c
+}
+
+define internal i1 @k150_i64_sgt_l(i64 %x) {
+entry:
+  %c = icmp slt i64 9223372036854775806, %x
+  ret i1 %c
+}
+
+define internal i1 @k151_i64_sle_r(i64 %x) {
+entry:
+  %c = icmp sle i64 %x, 9223372036854775806
+  ret i1 %c
+}
+
+define internal i1 @k152_i64_sle_l(i64 %x) {
+entry:
+  %c = icmp sge i64 9223372036854775806, %x
+  ret i1 %c
+}
+
+define internal i1 @k153_i64_ult_r(i64 %x) {
+entry:
+  %c = icmp ult i64 %x, -1
+  ret i1 %c
+}
+
+define internal i1 @k154_i64_ult_l(i64 %x) {
+entry:
+  %c = icmp ugt i64 -1, %x
+  ret i1 %c
+}
+
+define internal i1 @k155_i64_ugt_r(i64 %x) {
+entry:
+  %c = icmp ugt i64 %x, 0
+  ret i1 %c
+}
+
+define internal i1 @k156_i64_ugt_l(i64 %x) {
+entry:
+  %c = icmp ult i64 0, %x
+  ret i1 %c
+}
+
+define internal i1 @k157_i64_slt_r(i64 %x) {
+entry:
+  %c = icmp slt i64 %x, 9223372036854775807
+  ret i1 %c
+}
+
+define internal i1 @k158_i64_slt_l(i64 %x) {
+entry:
+  %c = icmp sgt i64 9223372036854775807, %x
+  ret i1 %c
+}
+
+define internal i1 @k159_i64_sgt_r(i64 %x) {
+entry:
+  %c = icmp sgt i64 %x, -9223372036854775808
+  ret i1 %c
+}
+
+define internal i1 @k160_i64_sgt_l(i64 %x) {
+entry:
+  %c = icmp slt i64 -9223372036854775808, %x
+  ret i1 %c
+}

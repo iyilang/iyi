@@ -1,0 +1,16 @@
+module return_type_called
+
+# Each missing name is told once: a def that calls one of these is told nothing.
+pub def address(name : String) : Strng
+  "to #{name}"
+end
+
+pub def parcel(name : String) : Boxx
+  "box of #{name}"
+end
+
+pub def both(name : String) : String
+  address(name) + parcel(name)
+end
+
+puts both("ada")

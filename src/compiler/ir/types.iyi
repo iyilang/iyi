@@ -85,8 +85,9 @@ pub class IrType
   getter ret : IrType?          # Func
   getter varargs : Bool         # Func
   getter key : String           # the interning key; not printed
+  getter number : Int32         # its place among the types of its table, from 1
 
-  def initialize(@kind : TypeKind, @bits : Int32, @address_space : Int32, @fields : Array(IrType), @packed : Bool, @name : String?, @element : IrType?, @count : Int64, @params : Array(IrType), @ret : IrType?, @varargs : Bool, @key : String, @opaque : Bool)
+  def initialize(@kind : TypeKind, @bits : Int32, @address_space : Int32, @fields : Array(IrType), @packed : Bool, @name : String?, @element : IrType?, @count : Int64, @params : Array(IrType), @ret : IrType?, @varargs : Bool, @key : String, @opaque : Bool, @number : Int32)
   end
 
   def opaque? : Bool
@@ -244,10 +245,16 @@ pub class TypeTable
     @integers = Hash(Int32, IrType).new
     @by_name = Hash(String, IrType).new
     @named = [] of IrType
+    @made = 0
+    @void = nil.as(IrType?)
+    @pointer = nil.as(IrType?)
   end
 
   def void : IrType
-    canonical("v", TypeKind::Void, 0, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    if known = @void
+      return known
+    end
+    @void = canonical("v", TypeKind::Void, 0, 0, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
   end
 
   def int(bits : Int32) : IrType
@@ -300,7 +307,12 @@ pub class TypeTable
   end
 
   def pointer(address_space : Int32 = 0) : IrType
-    canonical("p#{address_space}", TypeKind::Ptr, 0, address_space, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    if address_space == 0 && (known = @pointer)
+      return known
+    end
+    type = canonical("p#{address_space}", TypeKind::Ptr, 0, address_space, [] of IrType, false, nil, 0_i64, [] of IrType, nil, false)
+    @pointer = type if address_space == 0
+    type
   end
 
   def ptr(address_space : Int32 = 0) : IrType
@@ -321,7 +333,7 @@ pub class TypeTable
     if existing = @by_name[name]?
       return existing
     end
-    created = IrType.new(TypeKind::Struct, 0, 0, [] of IrType, false, name, nil, 0_i64, [] of IrType, nil, false, "%#{name.bytesize}:#{name}", true)
+    created = IrType.new(TypeKind::Struct, 0, 0, [] of IrType, false, name, nil, 0_i64, [] of IrType, nil, false, "%#{name.bytesize}:#{name}", true, next_number)
     @by_name[name] = created
     @named << created
     created
@@ -349,11 +361,15 @@ pub class TypeTable
     canonical(key, TypeKind::Func, 0, 0, [] of IrType, false, nil, 0_i64, params, ret, varargs)
   end
 
+  private def next_number : Int32
+    @made = @made + 1
+  end
+
   private def canonical(key : String, kind : TypeKind, bits : Int32, address_space : Int32, fields : Array(IrType), packed : Bool, element : IrType?, count : Int64, params : Array(IrType), ret : IrType?, varargs : Bool) : IrType
     if existing = @interned[key]?
       return existing
     end
-    created = IrType.new(kind, bits, address_space, fields, packed, nil, element, count, params, ret, varargs, key, false)
+    created = IrType.new(kind, bits, address_space, fields, packed, nil, element, count, params, ret, varargs, key, false, next_number)
     @interned[key] = created
     created
   end

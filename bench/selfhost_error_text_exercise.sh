@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# Proves a wrong program is told the same by the self-hosted compiler as by the hosted one, byte for byte.
+#
+#   bash bench/selfhost_error_text_exercise.sh
+#
+# 1. The compile tool, built from this tree, and the hosted compiler are given every program of
+#    bench/fixtures/error_text, plainly and with --error-trace: the whole text (the frames shown, each place and its
+#    line, the caret under it, the sentence, its hints and what follows) is equal, and both refuse. The programs named
+#    accept_* are ones a rule must not catch: both compilers build them.
+#    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: they lack the frames of a
+#    `getter` with a missing type. One that became equal fails the gate until it leaves the list.
+# 2. Each kind of rule and of text, taken out of the port, is caught by section 1's check.
+#
+# A program is given by its name, from the fixtures' own directory, so the text carries no path of this machine. The number
+# of a macro's expansion (macro_94001234567890) is an address in hosted and is read as macro_N on both sides.
+#
+# Environment: ERROR_TEXT_JOBS (default 4).
+set -u
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+. "$REPO/bench/lib/host.sh" || exit 1
+require_test_host || exit 1
+REPO_NATIVE="$(native_path "$REPO")" || exit 1
+IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
+# Python starts the compiler itself on Windows, where bin/iyi, a shell script, is no program.
+[ ! -x "$REPO/.build/iyi.exe" ] || IYI="${IYI_COMPILER:-$REPO_NATIVE/.build/iyi.exe}"
+WORK="$(mktemp -d)"
+WORK_NATIVE="$(native_path "$WORK")" || exit 1
+export IYI_PATH="$REPO_NATIVE/src"
+trap 'rm -rf "$WORK"' EXIT
+. "$REPO/bench/lib/mutation.sh"
+exec 9>&1
+status=0
+JOBS="${ERROR_TEXT_JOBS:-4}"
+FIXTURES="$REPO/bench/fixtures/error_text"
+TRACE_OPEN=" field_type_near expansion_getter "
+SEMANTIC="$REPO/src/compiler/semantic"
+
+case "$HOST_ID" in
+  darwin-arm64) PORT_TARGET=aarch64-apple-darwin ;;
+  linux-x86_64) PORT_TARGET=x86_64-unknown-linux-gnu ;;
+  windows-x86_64) PORT_TARGET=x86_64-pc-windows-msvc ;;
+  *) echo "FAIL: the native back end has no target for $HOST_ID"; exit 1 ;;
+esac
+
+# texts DIR COMMAND...: what COMMAND writes of each fixture, plainly and with --error-trace, in DIR/<name>.<mode>, with
+# its status on the last line. FILE and OUT in COMMAND stand for the program and a file it may write.
+texts() {
+  local dir="$1"
+  shift
+  mkdir -p "$dir"
+  (cd "$FIXTURES" && "$PY" - "$dir" "$JOBS" "$@" <<'PY'
+import glob, os, re, subprocess, sys
+from concurrent.futures import ThreadPoolExecutor
+out, jobs, command = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+programs = sorted(glob.glob("*.iyi"))
+
+def one(job):
+    name, mode = job
+    kept = os.path.join(out, "%s.%s" % (name[:-4], mode))
+    argv = [name if a == "FILE" else kept + ".built" if a == "OUT" else a for a in command]
+    if mode == "trace":
+        argv.append("--error-trace")
+    try:
+        ran = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
+        text, rc = ran.stdout.replace(b"\r\n", b"\n"), ran.returncode
+    except subprocess.TimeoutExpired:
+        text, rc = b"no answer in 300 s", 124
+    text = re.sub(rb"macro_\d+", b"macro_N", text).rstrip(b"\n")
+    with open(kept, "wb") as f:
+        f.write(text + b"\nstatus %d\n" % rc)
+
+with ThreadPoolExecutor(jobs) as pool:
+    list(pool.map(one, [(p, m) for p in programs for m in ("plain", "trace")]))
+PY
+  )
+}
+
+# build_tool NAME: the compile tool of the tree as it is now; 2 when it does not build.
+build_tool() {
+  "$IYI" build -o "$WORK_NATIVE/$1$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/$1.build.log" 2>&1 || {
+    echo "INVALID: the tool did not build"
+    cat "$WORK/$1.build.log"
+    return 2
+  }
+}
+
+# told_the_same NAME: builds the tool and holds what it says of every fixture against what hosted said. 1 with a
+# `decisive:` line for each text that differs.
+told_the_same() {
+  local name="$1" differ=0 program mode
+  build_tool "$name" || return 2
+  texts "$WORK/$name.texts" "$WORK_NATIVE/$name$EXE" FILE -o OUT --prelude --hosted-errors --no-color --emit ir \
+    --target "$PORT_TARGET" || return 2
+  for program in "$FIXTURES"/*.iyi; do
+    program="$(basename "$program" .iyi)"
+    for mode in plain trace; do
+      if [ "$mode" = trace ] && [ "${TRACE_OPEN#* $program }" != "$TRACE_OPEN" ]; then
+        cmp -s "$WORK/hosted/$program.$mode" "$WORK/$name.texts/$program.$mode" || continue
+        echo "decisive: $program (trace) is told as hosted tells it now: take it off TRACE_OPEN"
+        differ=$((differ + 1))
+        continue
+      fi
+      cmp -s "$WORK/hosted/$program.$mode" "$WORK/$name.texts/$program.$mode" && continue
+      [ "$differ" -ge 4 ] || {
+        echo "decisive: $program ($mode) is told otherwise than hosted tells it (< hosted, > port)"
+        diff "$WORK/hosted/$program.$mode" "$WORK/$name.texts/$program.$mode" | head -12
+      }
+      differ=$((differ + 1))
+    done
+  done
+  rm -rf "$WORK/$name$EXE" "$WORK/$name.texts"
+  [ "$differ" -eq 0 ] || { echo "decisive: $differ texts differ"; return 1; }
+}
+
+echo "== 1. The port tells every program of bench/fixtures/error_text as hosted does"
+texts "$WORK/hosted" "$IYI" build --no-codegen --no-color FILE || exit 1
+asked=0
+for text in "$WORK"/hosted/*.plain; do
+  program="$(basename "$text" .plain)"
+  asked=$((asked + 1))
+  case "$program" in
+    accept_*) want="status 0" ;;
+    *) want="status 1" ;;
+  esac
+  [ "$(tail -n 1 "$text")" = "$want" ] || {
+    echo "  FAIL: hosted does not answer $program with '$want'"
+    cat "$text"
+    status=1
+  }
+done
+if told_the_same tool; then
+  echo "  $asked programs, plainly and with --error-trace: every text is hosted's, but the traces of$TRACE_OPEN(open)"
+else
+  echo "  FAIL: the port tells a program otherwise"
+  status=1
+fi
+# A broken copy is caught by a text that differs: with one that differs already the proofs would prove nothing.
+if [ "$status" -ne 0 ]; then
+  echo "SOME SELFHOST ERROR TEXT CHECKS FAILED (no broken copy was tried)"
+  exit 1
+fi
+
+echo
+echo "== 2. A rule or a text taken out of the port is caught"
+prove_mutation "a caret is one dash short" "$REPO/src/compiler/foundation/error_text.iyi" \
+  'paint(size > 0 ? "^#{rest * (size - 1)}" : "^", "32;1")' \
+  'paint(size > 1 ? "^#{rest * (size - 2)}" : "^", "32;1")' \
+  -- told_the_same caret || status=1
+prove_mutation "a stray break is taken" "$SEMANTIC/main_visitor.iyi" \
+  '      return refuse(node, "invalid break")' \
+  '      return false' \
+  -- told_the_same break || status=1
+prove_mutation "an exported def need not say its types" "$SEMANTIC/top_level.iyi" \
+  '    if @current_type.iyi_unit && node.visibility == Visibility::Public' \
+  '    if false && @current_type.iyi_unit' \
+  -- told_the_same exported || status=1
+prove_mutation "a type parameter's bound is not checked" "$SEMANTIC/main_visitor.iyi" \
+  '    check_bounds(call_node || site || target_def, rec_type, target_def) if target_def.free_var_bounds' \
+  '    check_bounds(call_node || site || target_def, rec_type, target_def) if false && target_def.free_var_bounds' \
+  -- told_the_same bound || status=1
+prove_mutation "a struct that holds itself is not looked for" "$REPO/src/compiler/lower/program.iyi" \
+  '  RecursiveStructChecker.new(typed.prog).run' \
+  '  RecursiveStructChecker.new(typed.prog)' \
+  -- told_the_same recursive || status=1
+prove_mutation "an answer's trace is not told" "$SEMANTIC/error_report.iyi" \
+  '      return OwnerTrace.new(@visitor, hint.as(AnswerHint).answered, @root).of_answer(hint.as(AnswerHint).definition)' \
+  '      return nil' \
+  -- told_the_same trace || status=1
+prove_mutation "a module's def is told as an instance's" "$SEMANTIC/main_visitor.iyi" \
+  '      return format_method_display_name(owner.metaclass, name) if owner && owner.iyi_unit' \
+  '      return format_method_display_name(owner, name) if owner && owner.iyi_unit' \
+  -- told_the_same unit || status=1
+prove_mutation "a missing name is told at each call of its def" "$SEMANTIC/main_visitor.iyi" \
+  '      if (collect = @probe_collect) && collect.live && collect.told_name?(type)' \
+  '      if (collect = @probe_collect) && collect.live && false' \
+  -- told_the_same told || status=1
+prove_mutation "what an impl assigns is its module's variable" "$SEMANTIC/instance_vars.iyi" \
+  $'  def visit(node : ImplDef) : Bool\n    false' \
+  $'  def visit(node : ImplDef) : Bool\n    true' \
+  -- told_the_same impl || status=1
+prove_mutation "a written generic takes any number of arguments" "$SEMANTIC/top_level.iyi" \
+  '    return nil if wanted == written.type_vars.size' \
+  '    return nil if wanted >= 0' \
+  -- told_the_same arguments || status=1
+prove_mutation "a module no import reaches is named" "$SEMANTIC/top_level.iyi" \
+  '    if walled && !@total_mode && !@private_paths_unresolved && (message' \
+  '    if false && walled && !@total_mode && !@private_paths_unresolved && (message' \
+  -- told_the_same wall || status=1
+prove_mutation "a missing module names no near one" "$REPO/src/compiler/loader.iyi" \
+  '    similar.nil? ? "" : "\nDid you mean `#{similar}`?"' \
+  '    ""' \
+  -- told_the_same near || status=1
+prove_mutation "a yield in a block is told at the call that types it" "$SEMANTIC/main_visitor.iyi" \
+  '    while frame && !same_written_def?(frame.definition)' \
+  '    while false && frame && !same_written_def?(frame.definition)' \
+  -- told_the_same yield_in_block || status=1
+prove_mutation "a restriction's associated type is looked up outside its def" "$SEMANTIC/main_visitor.iyi" \
+  '      result = trait_def ? lookup_def_return(node, receiver, definition) : lookup_under(node, receiver)' \
+  '      result = lookup_under(node, receiver)' \
+  -- told_the_same assoc_argument || status=1
+prove_mutation "a macro's raise in a def is told at the macro's call" "$SEMANTIC/error_report.iyi" \
+  '      sites << met.site
+      call = met.outer' \
+  '      call = met.outer' \
+  -- told_the_same macro_raise_def || status=1
+prove_mutation "a macro's raise of an argument is told at the macro's call alone" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          ErrorSites.macro_raised(receiver, said, true) if ErrorTelling.on?' \
+  '          ErrorSites.macro_raised(receiver, said) if ErrorTelling.on?' \
+  -- told_the_same macro_raise_node || status=1
+prove_mutation "a macro method's error is told in the macro alone" "$REPO/src/compiler/macros/interpreter.iyi" \
+  '          ErrorSites.at(read, message, MacroTextHint.new(node))' \
+  '          ErrorSites.at(node, message, MacroTextHint.new(node))' \
+  -- told_the_same macro_method || status=1
+prove_mutation "a type parameter nothing introduces is any missing name" "$SEMANTIC/match.iyi" \
+  '    message = ArgRestriction.unbound_name(written, message) if written' \
+  '    nil' \
+  -- told_the_same forall_wanted || status=1
+prove_mutation "an error in a module is not told inside its import" "$REPO/src/compiler/compiler.iyi" \
+  '    i = loading.size - 1
+    while i >= 0
+      frames = frames.map do |frame|' \
+  '    i = -1
+    while i >= 0
+      frames = frames.map do |frame|' \
+  -- told_the_same import_impl || status=1
+prove_mutation "a macro's arguments are not counted" "$SEMANTIC/main_visitor.iyi" \
+  '    return nil if macros.nil? || macros.empty?' \
+  '    return nil' \
+  -- told_the_same macro_count || status=1
+prove_mutation "a union's alternatives after the one that takes the argument are not read" "$SEMANTIC/match.iyi" \
+  '          taken[index] = whole' \
+  '          return RestrictResult.matched(piece) unless whole' \
+  -- told_the_same missing_alternative || status=1
+prove_mutation "a name nothing has is read where no argument asks for it" "$SEMANTIC/match.iyi" \
+  '          next unless CallMatch.evaluates_restriction?(ts, scope, owner || scope, alternative, member)' \
+  '' \
+  -- told_the_same accept_unread_name || status=1
+prove_mutation "a default's restriction with a missing name is no error" "$SEMANTIC/main_visitor.iyi" \
+  '        refuse(node, ArgRestriction.unbound_name(restriction, failure))' \
+  '        return val_type' \
+  -- told_the_same missing_default || status=1
+prove_mutation "a class variable's value of the wrong type is told at its declaration" "$SEMANTIC/main_visitor.iyi" \
+  '    ErrorSites.at(value, "class variable' \
+  '    ErrorSites.at(declared || value, "class variable' \
+  -- told_the_same class_var_type || status=1
+prove_mutation "a proc or a tuple is not restricted by its parts" "$SEMANTIC/restrictions.iyi" \
+  '    return nil if parts.nil? || parts.size != types.size' \
+  '    return nil if parts.nil? || parts.size == types.size' \
+  -- told_the_same accept_bare_parts || status=1
+
+echo
+if [ "$status" -eq 0 ]; then
+  echo "SELFHOST ERROR TEXT CHECKS PASSED"
+else
+  echo "SOME SELFHOST ERROR TEXT CHECKS FAILED"
+fi
+exit "$status"

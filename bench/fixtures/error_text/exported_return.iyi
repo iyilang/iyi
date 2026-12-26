@@ -1,0 +1,6 @@
+# R-2: an exported def says what it returns.
+module app/thing
+
+pub def twice(x : Int32)
+  x + x
+end

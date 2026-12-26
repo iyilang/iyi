@@ -1,8 +1,7 @@
 annotation Tag
 end
 
-# `args` hands the interpreter a tuple of the arguments, whose elements it evaluates: the interpolation would fold to
-# "x1" where hosted keeps it, so the read is refused.
+# `args` is a tuple of the arguments as written: the interpolation stays `"x#{1}"`, not "x1".
 @[Tag("x#{1}")]
 class Marked
 end

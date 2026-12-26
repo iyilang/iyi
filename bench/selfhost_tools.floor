@@ -1,0 +1,83 @@
+# selfhost_tools floor: the command lines of bench/lib/selfhost_tools_cases.py the port does not answer as the hosted compiler
+# does yet, one a line: `missing` (it refuses by name) or `differs`, a tab, the case. Every case that is not here is the
+# same. A line may only be taken out, or go from `missing` to `differs`.
+# help
+differs	daemon start --help
+differs	daemon build --help
+# build
+missing	build bad.txt
+missing	build cr.cr
+differs	build --prelude empty empty.iyi
+# build flags
+differs	build --stats hello.iyi
+differs	build --progress hello.iyi
+differs	build --verbose hello.iyi
+missing	build --emit asm hello.iyi
+missing	build --emit obj hello.iyi
+missing	build --emit llvm-ir hello.iyi
+missing	build --emit llvm-bc hello.iyi
+missing	build --cross-compile hello.iyi
+missing	build --cross-compile --target aarch64-apple-darwin hello.iyi
+missing	build --target zz hello.iyi
+missing	build --mattr +avx2 hello.iyi
+missing	build --link-flags -s hello.iyi
+missing	build --ll hello.iyi
+missing	build --iyi-keep App hello.iyi
+missing	build --emit-iyimod mods -o a.out app/app.iyi
+missing	build --use-iyimod adir -o a.out app/app.iyi
+differs	build --crystal cr.cr
+missing	build --prelude nope hello.iyi
+differs	build --emit-bind adir hello.iyi
+# build
+differs	build twice, --force, --stats
+# run
+differs	run --stats hello.iyi
+missing	run --sandbox hello.iyi
+missing	run --emit obj hello.iyi
+missing	run cr.cr
+# check
+missing	check cr.cr
+differs	check -s hello.iyi
+# test
+missing	test --cached app
+missing	test --explain app
+missing	test --import-index a=b
+missing	test --export-index a=b
+missing	test --list-imports
+missing	test --clear-imports
+# tool
+missing	tool macro_code_coverage macro.iyi
+missing	tool bind hello.iyi
+# doc
+missing	doc app/lib.iyi
+missing	doc String
+missing	doc Nonesuch
+missing	doc hello.iyi
+differs	doc std/file
+differs	doc adir
+missing	doc Int32
+missing	doc lib.iyi [cwd app]
+differs	doc lib [cwd app]
+# mod
+missing	mod release
+missing	mod release v0.1.0
+missing	mod context hello.iyi
+missing	mod context app/app.iyi
+missing	mod context --json app/app.iyi
+missing	mod context app/lib.iyi
+missing	mod release [cwd app]
+missing	mod release v0.1.0 [cwd app]
+missing	emit, dump, diff and use an artifact
+# migrate
+missing	migrate nodir
+missing	migrate adir
+missing	migrate --check adir
+# daemon
+missing	daemon
+missing	daemon build hello.iyi
+# lsp
+missing	lsp
+# mcp
+missing	mcp
+# env vars
+differs	run hello.iyi [PATH=/nonexistent]

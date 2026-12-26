@@ -15,6 +15,7 @@ module compiler/lower/typer
 # pointer answers with a word instead of its layout. Caches are keyed by the
 # type's full name, which the port's type model keeps unique.
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/types::{IrType, TypeTable}
 import compiler/ir/layout::{DataLayout}
 import compiler/semantic/top_level::{Type, ClassType, EnumType, LibType, MetaclassType, NilType, NonGenericClassType, NonGenericModuleType, GenericClassType, NoReturnType, VoidType, AliasType, TypeDefType, ModuleType, TraitType, UnionType}
@@ -37,6 +38,8 @@ import compiler/types/rendering::{TypeRenderer}
 pub def primitive_kind(type : Type) : String
   return "" unless type.is_a?(NonGenericClassType)
   name = type.full_name
+  # The longest of the names below has seven bytes; most classes asked about are none of them.
+  return "" if name.bytesize > 7
   if name == "Int8" || name == "UInt8" || name == "Int16" || name == "UInt16" || name == "Int32" || name == "UInt32" || name == "Int64" || name == "UInt64" || name == "Int128" || name == "UInt128"
     return "int"
   end
@@ -94,7 +97,7 @@ pub def passed_by_value?(type : Type) : Bool
     concrete = TypeIndirection.includers_value_type(type)
     return passed_by_value?(concrete) unless concrete.object_id == type.object_id
   end
-  if type.is_a?(NonGenericModuleType) || type.is_a?(TraitType) || type.is_a?(GenericModuleInstanceType)
+  if type.is_a?(NonGenericModuleType) || type.is_a?(TraitType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
     # The hosted rule (codegen/types.cr; TraitType < NonGenericModuleType there): the union of the
     # implementors is passed by value when it is a mixed union, and one implementor answers for
     # itself (NEEDS.md row 5).
@@ -172,7 +175,7 @@ pub def expand_union_types(union : UnionType) : Array(Type)
   return members unless members.any? { |member| member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) }
   expanded = [] of Type
   members.each do |member|
-    if member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) || member.is_a?(GenericModuleInstanceType)
+    if member.is_a?(NonGenericModuleType) || member.is_a?(TraitType) || member.is_a?(GenericModuleInstanceType) || member.is_a?(GenericTraitInstanceType)
       includers = [] of Type
       TypeIntersect.add_including_types(member, includers)
       if includers.empty?
@@ -196,6 +199,10 @@ pub class LowerTyper
   getter iyi_layout : Bool
 
   @cache : Hash(String, IrType)
+  # The same by the type's address, for one asked for before: its name is not made and hashed again. The types are held,
+  # so that no other type is ever at the address of one of them.
+  @by_type : Hash(UInt64, IrType)
+  @types_held : Array(Type)
   @wants_size_cache : Hash(String, IrType)
   @struct_cache : Hash(String, IrType)
   @wants_size_struct_cache : Hash(String, IrType)
@@ -206,6 +213,8 @@ pub class LowerTyper
 
   def initialize(@table : TypeTable, @layout : DataLayout, @iyi_layout : Bool)
     @cache = Hash(String, IrType).new
+    @by_type = Hash(UInt64, IrType).new
+    @types_held = [] of Type
     @wants_size_cache = Hash(String, IrType).new
     @struct_cache = Hash(String, IrType).new
     @wants_size_struct_cache = Hash(String, IrType).new
@@ -217,6 +226,9 @@ pub class LowerTyper
 
   # The hosted `llvm_type(type, wants_size)`: the IR type of a value of *type*.
   def llvm_type(type : Type, wants_size : Bool = false) : IrType
+    if !wants_size && (known = @by_type[type.object_id]?)
+      return known
+    end
     key = type.full_name
     if wants_size
       if cached = @wants_size_cache[key]?
@@ -226,11 +238,13 @@ pub class LowerTyper
       @wants_size_cache[key] = made
       return made
     end
-    if cached = @cache[key]?
-      return cached
+    made = @cache[key]?
+    if made.nil?
+      made = create_llvm_type(type, false)
+      @cache[key] = made
     end
-    made = create_llvm_type(type, false)
-    @cache[key] = made
+    @types_held << type
+    @by_type[type.object_id] = made
     made
   end
 
@@ -388,8 +402,10 @@ pub class LowerTyper
       return llvm_type(concrete, wants_size) unless concrete.object_id == type.object_id
     end
     # An instance of a generic module with includers is the union of them as well (hosted remove_indirection).
-    if type.is_a?(GenericModuleInstanceType)
+    if type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
       implementors = module_implementors(type)
+      # One implementor answers for itself (hosted remove_indirection of a single including type).
+      return llvm_type(implementors[0], wants_size) if implementors.size == 1
       return module_union_struct(type, implementors, wants_size) unless implementors.empty?
       # Nothing includes it: no value of it exists, and a union with Nil that names it holds only Nil (hosted builds
       # `@m : Gm(Int32)?` that nothing assigns); it answers `i1`, as a module without includers does.
@@ -416,12 +432,6 @@ pub class LowerTyper
       final_type = llvm_struct_type(type, wants_size)
       return final_type if type.struct?
       return @table.ptr
-    end
-    # An instance of a generic trait (`Enumerable(Int32)`) holding a value is hosted's union of the types that implement it
-    # with those arguments; the port does not find the implementers of a trait instance, so a variable, element or
-    # field of that type is refused by name (a parameter or receiver of it reads the argument's own type).
-    if type.is_a?(GenericTraitInstanceType)
-      raise "not ported: #{type.full_name}, an instance of a generic trait, as the type of a stored value (hosted llvm_typer.cr lays it out as the union of the types implementing it)"
     end
     raise "BUG: create_llvm_type for #{type.full_name} is not ported yet (hosted llvm_typer.cr)"
   end
@@ -502,6 +512,7 @@ pub class LowerTyper
       @table.set_body(named, c_union_fields(type), false)
       return named
     end
+    raise "not ported: the layout of #{type.full_name}, which is marked @[Packed]" if TypeQueries.packed?(type)
     id_in_front = !type.struct? && !@iyi_layout
     fields = [] of IrType
     if id_in_front

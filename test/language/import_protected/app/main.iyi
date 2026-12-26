@@ -1,0 +1,7 @@
+module app/main
+
+import app/dep::*
+
+pub def result : Int32
+  asked
+end

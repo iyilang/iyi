@@ -5,7 +5,8 @@ import compiler/ir/inst::{Op, Inst, Block, Attribute, CallAux, AsmAux, Intrinsic
 import compiler/ir/function::{Function, Linkage}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
-import compiler/ir/opt/analysis::{Cfg, DomTree, LoopInfo}
+import compiler/ir/numbering::{Numbering, ValueMap, BlockMap, BlockSet}
+import compiler/ir/opt/analysis::{Cfg, DomTree}
 import compiler/ir/opt/callgraph::{CallGraph, cold_blocks}
 import compiler/ir/opt/effects::{runtime_entry?, returns_twice_call?}
 import compiler/ir/opt/edit::{new_inst, new_phi}
@@ -157,11 +158,12 @@ def inline_cost(fn : Function) : Int32
         region = [k] of Int32
         while !region.empty?
           node = region.pop
-          neighbors = cfg.succs(node) + cfg.preds(node)
-          neighbors.each do |other|
-            if cold[other] && !visited[other]
-              visited[other] = true
-              region << other
+          2.times do |side|
+            (side == 0 ? cfg.succs(node) : cfg.preds(node)).each do |other|
+              if cold[other] && !visited[other]
+                visited[other] = true
+                region << other
+              end
             end
           end
         end
@@ -192,11 +194,56 @@ end
 
 def in_loop?(fn : Function, block : Block) : Bool
   fn.relink
+  return false unless on_cycle?(fn, block)
   cfg = Cfg.new(fn)
   dom = DomTree.new(cfg)
-  loops = LoopInfo.new(cfg, dom)
   id = cfg.index(block)
-  loops.depth(id) > 0
+  # The header of a natural loop dominates its blocks.
+  header = id
+  while header >= 0
+    return true if loop_holds?(cfg, dom, header, id)
+    header = dom.idom(header)
+  end
+  false
+end
+
+# Whether a path leads from the block back to it, as one does from every block of a loop: most calls are in none, and
+# this answers without the tables of the whole function.
+def on_cycle?(fn : Function, block : Block) : Bool
+  Numbering.enter(fn)
+  seen = BlockSet.new
+  work = [block] of Block
+  while !work.empty?
+    from = work.pop
+    next unless from.terminated?
+    from.terminator.each_target do |to|
+      return true if to == block
+      work << to if seen.add?(to)
+    end
+  end
+  false
+end
+
+# Whether `header`, which dominates block `id`, heads a natural loop with the block in it: it is the header, or reaches
+# a back-edge to it without passing it.
+def loop_holds?(cfg : Cfg, dom : DomTree, header : Int32, id : Int32) : Bool
+  latched = false
+  cfg.preds(header).each { |pred| latched = true if dom.dominates?(header, pred) }
+  return latched if !latched || id == header
+  seen = Array(Bool).new(cfg.size, false)
+  seen[id] = true
+  work = [id] of Int32
+  while !work.empty?
+    from = work.pop
+    cfg.succs(from).each do |to|
+      return true if to == header && dom.dominates?(header, from)
+      if to != header && !seen[to] # mutation ILD: every block that reaches the back-edge is in the loop
+        seen[to] = true
+        work << to
+      end
+    end
+  end
+  false
 end
 
 # A dispatch link has exactly one conditional successor continuing the chain,
@@ -291,7 +338,9 @@ def call_allowed?(fn : Function, block : Block, call : Inst, callee : Function, 
   cost = budget.callee_cost(callee)
   match_helper = callee.name.includes?("~match<")
   return false if !match_helper && cost > 10 && dispatch_over_four?(block)
-  unless match_helper || cost <= 40 || (callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1 && cost <= 400)
+  # A call inside a loop runs more often than the function around it, so a callee a little over the usual size is
+  # still worth its copy there.
+  unless match_helper || cost <= 40 || (cost <= 64 && in_loop?(fn, block)) || (callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1 && cost <= 400) # loop-site-limit
     return false
   end
   # Removing the call and adding the entry branch cancel; cloning preserves
@@ -302,7 +351,7 @@ def call_allowed?(fn : Function, block : Block, call : Inst, callee : Function, 
   true
 end
 
-def mapped_value(value : Value, values : Hash(Value, Value)) : Value
+def mapped_value(value : Value, values : ValueMap(Value)) : Value
   found = values[value]?
   found ? found : value
 end
@@ -310,13 +359,15 @@ end
 # Clone the entire callee at one call site. Phis are filled only after every
 # instruction has an identity, so backedges and forward references are safe.
 def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : Inst, callee : Function) : Int32
-  values = Hash(Value, Value).new
+  # The tables hold the callee's parameters, instructions and blocks.
+  Numbering.start(callee)
+  values = ValueMap(Value).new
   k = 0
   while k < callee.params.size
     values[callee.params[k]] = call.args[k + 1] # mutation S6-arg: actual argument to parameter
     k = k + 1
   end
-  blocks = Hash(Block, Block).new
+  blocks = BlockMap(Block).new
   callee.blocks.each do |source|
     copy = fn.append_basic_block(source.name)
     copy.no_vectorize = source.no_vectorize
@@ -327,10 +378,12 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
   clones = [] of Inst
   allocas = [] of Inst
   callee.blocks.each do |source|
-    dest = blocks[source]
+    dest = blocks[source]?.as(Block)
     source.insts.each do |inst|
       next if inst.op == Op::Ret
-      copy = Inst.new(inst.op, inst.type, [] of Value, inst.aux_int, inst.aux, [] of Block, inst.cases[0, inst.cases.size], "")
+      source_cases = inst.stored_cases
+      copy = Inst.new(inst.op, inst.type, nil, inst.aux_int, inst.aux, nil, source_cases ? source_cases[0, source_cases.size] : nil, "")
+      copy.loc = inst.loc
       values[inst] = copy
       originals << inst
       clones << copy
@@ -345,8 +398,12 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
   while k < originals.size
     original = originals[k]
     copy = clones[k]
-    original.args.each { |arg| copy.args << mapped_value(arg, values) }
-    original.targets.each { |target| copy.targets << blocks[target] }
+    if source_args = original.stored_args
+      source_args.each { |arg| copy.args << mapped_value(arg, values) }
+    end
+    if source_targets = original.stored_targets
+      source_targets.each { |target| copy.targets << blocks[target]?.as(Block) }
+    end
     k = k + 1
   end
 
@@ -360,7 +417,7 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
       inst.move_incoming(block, continuation)
     end
   end
-  prefix << new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [blocks[callee.blocks[0]]] of Block)
+  prefix << new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [blocks[callee.blocks[0]]?.as(Block)] of Block)
   block.insts[0, block.insts.size] = prefix
 
   entry = fn.blocks[0]
@@ -373,7 +430,7 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
   callee.blocks.each do |source|
     term = source.terminator
     next unless term.op == Op::Ret
-    dest = blocks[source]
+    dest = blocks[source]?.as(Block)
     if result = phi
       result.add_incoming(mapped_value(term.args[0], values), dest) # mutation S6-return: every return edge
     end
@@ -384,7 +441,7 @@ def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : In
     fn.blocks.each do |owner|
       owner.insts.each do |inst|
         j = 0
-        while j < inst.args.size
+        while j < inst.arg_count
           inst.args[j] = result if inst.args[j] == call
           j = j + 1
         end

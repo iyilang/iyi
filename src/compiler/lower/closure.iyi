@@ -1,5 +1,6 @@
 module compiler/lower/closure
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/inst::{CallConv, Op}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
@@ -40,7 +41,9 @@ def captured_self_type(low : Lowerer, context : LowerContext) : Type
   if reference_owner && !st.is_a?(MetaclassType) && !owner_struct?(st)
     return st
   end
-  if self_by_pointer?(st) && !st.is_a?(VirtualType) && !low.typer.passed_indirectly?(st)
+  # A struct self is stored in the context whole: copied from the receiver's storage address (store_value: a value passed
+  # indirectly is copied from memory to memory), and the closure's own self is that slot (setup_closure_vars).
+  if self_by_pointer?(st) && !st.is_a?(VirtualType)
     return st
   end
   # A primitive self is a value (hosted PrimitiveType#passed_by_value? is false): malloc_closure stores it and

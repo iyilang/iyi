@@ -10,7 +10,6 @@
 #   ir_core emit NAME        build the NAME fixture module with the Builder, verify it as built and print it; a module
 #                            the verifier refuses prints its errors on stderr and exits 1
 
-@[Unsafe("declares the C library exit to set the process status; the tool handles no raw memory")]
 module compiler/tools/ir_core
 
 import compiler/ir/printer::{print}
@@ -26,16 +25,12 @@ import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/intrinsics::{IntrinsicId, all_intrinsic_ids, intrinsic_candidates, intrinsic_signature, intrinsic_name}
 import compiler/platform/target::{Target}
 
-lib LibC
-  fun exit(status : Int32) : NoReturn
-end
-
 module IrCore
   def self.run : Nil
     args = Program.args
     if args.empty?
       STDERR.puts "usage: ir_core print|roundtrip|verify|drop-unwind|layout|structs|predicates FILE | emit NAME | intrinsics"
-      LibC.exit(2)
+      exit(2)
     end
     command = args[0]
     if command == "intrinsics"
@@ -44,7 +39,7 @@ module IrCore
     end
     if args.size < 2
       STDERR.puts "usage: ir_core print|roundtrip|verify|drop-unwind|layout|structs|predicates FILE | emit NAME | intrinsics"
-      LibC.exit(2)
+      exit(2)
     end
     argument = args[1]
     if command == "emit"
@@ -54,13 +49,13 @@ module IrCore
     elsif command == "print" || command == "roundtrip" || command == "verify" || command == "drop-unwind" || command == "structs" || command == "predicates"
       unless File.exists?(argument)
         STDERR.puts "ir_core: no such file: #{argument}"
-        LibC.exit(2)
+        exit(2)
       end
       text = File.read(argument)
       parsed = parse(text)
       if parsed.is_a?(IrParseError)
         STDERR.puts "ir_core: #{argument}: #{parsed.to_s}"
-        LibC.exit(1)
+        exit(1)
       end
       mod = parsed.as(Module)
       if command == "print"
@@ -71,21 +66,21 @@ module IrCore
           STDOUT.puts "identical"
         else
           STDOUT.puts "differs: #{argument}"
-          LibC.exit(1)
+          exit(1)
         end
       elsif command == "verify"
         errors = verify(mod)
         errors.each { |e| STDOUT.puts e.to_s }
-        LibC.exit(1) unless errors.empty?
+        exit(1) unless errors.empty?
         STDOUT.puts "verified"
       elsif command == "drop-unwind"
         if reason = mod.drop_unwind_edges
           STDOUT.puts "refused: #{reason}"
-          LibC.exit(1)
+          exit(1)
         end
         errors = verify(mod)
         errors.each { |e| STDOUT.puts e.to_s }
-        LibC.exit(1) unless errors.empty?
+        exit(1) unless errors.empty?
         STDOUT.print(print(mod))
       elsif command == "predicates"
         predicates(mod)
@@ -94,7 +89,7 @@ module IrCore
       end
     else
       STDERR.puts "ir_core: unknown command #{command}"
-      LibC.exit(2)
+      exit(2)
     end
   end
 
@@ -102,12 +97,12 @@ module IrCore
     found = Target.parse?(triple)
     unless found
       STDERR.puts "ir_core: unknown target #{triple}"
-      LibC.exit(1)
+      exit(1)
     end
     built = DataLayout.for(found)
     if built.is_a?(LayoutError)
       STDERR.puts "ir_core: #{built.to_s}"
-      LibC.exit(1)
+      exit(1)
     end
     STDOUT.puts "target datalayout = " + "\"" + built.as(DataLayout).llvm_string + "\""
   end
@@ -226,12 +221,12 @@ module IrCore
     found = Target.parse?(triple)
     unless found
       STDERR.puts "ir_core: unknown target #{triple}"
-      LibC.exit(1)
+      exit(1)
     end
     built = Module.for_target(name, found)
     if built.is_a?(LayoutError)
       STDERR.puts "ir_core: #{built.to_s}"
-      LibC.exit(1)
+      exit(1)
     end
     built.as(Module)
   end
@@ -253,14 +248,14 @@ module IrCore
       mod = void_use_module
     else
       STDERR.puts "ir_core: no fixture named #{name}"
-      LibC.exit(2)
+      exit(2)
     end
     # The module is verified as the Builder left it: an operand list no text form shows (a target every
     # instruction shares, a void result used as a value) is caught here, not hidden by printing.
     errors = verify(mod)
     unless errors.empty?
       errors.each { |e| STDERR.puts e.to_s }
-      LibC.exit(1)
+      exit(1)
     end
     STDOUT.print(print(mod))
   end

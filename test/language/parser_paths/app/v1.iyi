@@ -1,0 +1,5 @@
+module app/v1
+
+pub def value : Int32
+  2
+end

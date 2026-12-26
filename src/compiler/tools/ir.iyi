@@ -30,20 +30,16 @@ import compiler/backend/llvm/emit::{read_ll_file, LlFileError, print_llvm_module
 import compiler/backend/llvm/import::{import_llvm_module, ImportError, ir_enum_attribute_names, ir_string_attribute_names, ir_module_flag_behavior, llvm_opcode_name, vk_inline_asm, llvm_value_kind, llvm_linkage, llvm_calling_convention}
 import compiler/backend/llvm/translate::{translate, TranslateError}
 
-lib LibC
-  fun exit(status : Int32) : NoReturn
-end
-
 module IrTool
   def self.run : Nil
     args = Program.args
     if args.size == 1 && args[0] == "version"
       print_version
-      LibC.exit(0)
+      exit(0)
     end
     if args.size < 2
       STDERR.puts "usage: iyi-ir import|print|verify|translate|drop-unwind|roundtrip FILE | coverage FILES... | version"
-      LibC.exit(2)
+      exit(2)
     end
     command = args[0]
     if command == "coverage"
@@ -62,7 +58,7 @@ module IrTool
       roundtrip_file(args[1])
     else
       STDERR.puts "iyi-ir: unknown command #{command}"
-      LibC.exit(2)
+      exit(2)
     end
   end
 
@@ -78,7 +74,7 @@ module IrTool
   def self.read_text(path : String) : String
     unless File.exists?(path)
       STDERR.puts "iyi-ir: no such file: #{path}"
-      LibC.exit(2)
+      exit(2)
     end
     File.read(path)
   end
@@ -87,7 +83,7 @@ module IrTool
     parsed = parse(read_text(path))
     if parsed.is_a?(IrParseError)
       STDERR.puts "iyi-ir: #{path}: #{parsed.to_s}"
-      LibC.exit(1)
+      exit(1)
     end
     parsed.as(Module)
   end
@@ -96,7 +92,7 @@ module IrTool
     read = read_ll_file(path)
     if read.is_a?(LlFileError)
       STDERR.puts "iyi-ir: #{path}: #{read.to_s}"
-      LibC.exit(2)
+      exit(2)
     end
     read.as(LibLLVM::ModuleRef)
   end
@@ -106,7 +102,7 @@ module IrTool
     imported = import_llvm_module(llvm)
     if imported.is_a?(ImportError)
       STDOUT.puts "refused: #{imported.to_s}"
-      LibC.exit(1)
+      exit(1)
     end
     STDOUT.print(print(imported.as(Module)))
   end
@@ -116,12 +112,12 @@ module IrTool
     imported = import_llvm_module(llvm)
     if imported.is_a?(ImportError)
       STDOUT.puts "refused: #{imported.to_s}"
-      LibC.exit(1)
+      exit(1)
     end
     mod = imported.as(Module)
     if reason = mod.drop_unwind_edges
       STDOUT.puts "refused: #{reason}"
-      LibC.exit(1)
+      exit(1)
     end
     STDOUT.print(print(mod))
   end
@@ -133,7 +129,7 @@ module IrTool
   def self.verify_file(path : String) : Nil
     errors = verify(parsed_module(path))
     errors.each { |e| STDOUT.puts e.to_s }
-    LibC.exit(1) unless errors.empty?
+    exit(1) unless errors.empty?
     STDOUT.puts "verified"
   end
 
@@ -141,13 +137,13 @@ module IrTool
     translated = translate(parsed_module(path))
     if translated.is_a?(TranslateError)
       STDOUT.puts "refused: #{translated.to_s}"
-      LibC.exit(1)
+      exit(1)
     end
     llvm = translated.as(LibLLVM::ModuleRef)
     problem = verify_llvm_module(llvm)
     if problem
       STDOUT.puts "invalid: #{problem}"
-      LibC.exit(1)
+      exit(1)
     end
     STDOUT.print(print_llvm_module(llvm))
   end
@@ -203,7 +199,7 @@ module IrTool
     imported = import_llvm_module(llvm)
     if imported.is_a?(ImportError)
       STDOUT.puts "refused: #{imported.to_s}"
-      LibC.exit(1)
+      exit(1)
     end
     ir = imported.as(Module)
     imported_locations = ir_locations(ir)
@@ -213,7 +209,7 @@ module IrTool
       right = i < imported_locations.size ? imported_locations[i] : "<none>"
       if left != right
         STDOUT.puts "locations differ at location #{i}: LLVM #{left.split('\t').join(" ")} / IR #{right.split('\t').join(" ")}"
-        LibC.exit(1)
+        exit(1)
       end
       i = i + 1
     end
@@ -225,7 +221,7 @@ module IrTool
     translated = translate(ir)
     if translated.is_a?(TranslateError)
       STDOUT.puts "refused by the translator: #{translated.to_s}"
-      LibC.exit(1)
+      exit(1)
     end
     printed = print_llvm_module(translated.as(LibLLVM::ModuleRef))
     if original == printed
@@ -242,12 +238,12 @@ module IrTool
         STDOUT.puts "differs in #{function_of_line(left_lines, j)} at line #{j + 1}"
         STDOUT.puts "  LLVM: #{left}"
         STDOUT.puts "  IR:   #{right}"
-        LibC.exit(1)
+        exit(1)
       end
       j = j + 1
     end
     STDOUT.puts "differs"
-    LibC.exit(1)
+    exit(1)
   end
 
   def self.coverage(paths : Array(String)) : Nil

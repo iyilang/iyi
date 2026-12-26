@@ -28,10 +28,9 @@
 # over the lanes by weight. So lane 1 holds the shard's largest gate and
 # whatever cannot run beside it, one after another.
 #
-# The shards use these rows too. A gate is large when its peak plus the
-# largest measured peak exceeds the default 12500 MB. Such gates cannot run
-# beside that largest gate, so the deal spreads them first and then the rest
-# by weight, whatever SELFHOST_LANE_MEMORY_MB says.
+# The shards use these rows too: each gate goes to the shard whose longest lane
+# is the shortest with it, by the lanes two gates at a time take under the
+# default 12500 MB, whatever SELFHOST_LANE_MEMORY_MB says.
 #
 # Why: a 16 GB runner has 15.7 GB, and one of the runners measured had no swap.
 # 21 of the 83 gates then had a process of 6 GB or more, nineteen of them between
@@ -46,118 +45,145 @@
 # python's resource module, which Windows does not have).
 # bench/ci_plan_exercise.py holds the lanes to the rule.
 #
-# The row of selfhost_pipeline_table_exercise is the whole gate's, from jwaldrip/iyi run 46688594534 (job
-# 142790711274, ubuntu-24.04, the gate alone at ba793c6a5b): with the
-# compile_native root, section 6's --keep-going table build is its largest
-# process, 5,555 MB resident (5,736 MB working set on windows-2025). Without
-# the root it was 2,781. The rows of selfhost_pipeline_1_exercise to _6_ are an
-# estimate no run has measured: the parts leave the table out, so their largest
-# process is the compile_native root's build in sections 3 and 3b, 3.49 GiB
-# (3,574 MB) on 2026-12-01 (bench/lib/selfhost_pipeline.sh), and 4,500 MB leaves room.
-# A part is not large, and can run beside the 7,204 MB gates. Measure them
-# with SELFHOST_GATE_PEAKS=1.
+# Measured again on 2026-12-23 at 0ba824e12, with the release hosted compiler
+# the shards take, two lanes, ubuntu-24.04 (runs 51357646739, 51365889623 and
+# 51342193890): every gate but native_selfcompile, each without its mutation
+# proofs (MUTATION_MATCH that no label matches). Forty gates were measured with
+# their proofs too (51342193890 and 51412478044) and are within 220 MB of it, but
+# for four that build compile_native: 3.3 GB in the first run and 4.2 GB in the
+# next. A row is the largest of these and the row before. Nearly all of them
+# rose, because most gates were weighed before the compiler written in iyi had
+# its present size:
+#   - building src/compiler/tools/compile_native.iyi takes 4.2 to 4.4 GB, not
+#     2.7. About thirty gates do it, and native_naked_source and
+#     selfhost_lowering_census, which read 3.3 GB, are given the 4.2;
+#   - the hosted oracle of selfhost_typed_oracle.cr takes 6.4 GB, not 5.1;
+#   - compile_native compiling itself takes 5.2 to 5.5 GB in the pipeline parts,
+#     10.8 GB with --keep-going in selfhost_pipeline_table_exercise;
+#   - the native back end building the compiler from its imported IR takes
+#     11.8 GB in native_whole_program_exercise.
+# By the old rows 16 GB of gates could meet on a runner, which then dies with
+# its logs: "The runner has received a shutdown signal".
 #
-# selfhost_fixed_point_exercise's row is the largest stage peak it printed:
-# 4,797 MB working set on Windows (tssh at e469cad44, stage three; the
-# proof's stage three 4,781; 4,717 at 79c032852). On Linux: 4,264 MB at
-# ec2079975, 3,964 MB at 2664c4c1b and 4,067 MB at e93962b29 (stage three,
-# the gate's largest process each time).
+# native_aarch64_peephole_exercise's row is the build of native_cg it makes on an
+# arm64 host; on Linux x86_64 its largest process was 400 MB. native_backtrace's
+# is a local measurement.
+#
+# selfhost_compile_exercise and _2_ measured 4,351 MB there and keep the 4,500
+# they were given. native_selfcompile_exercise's row is the 9 GB of its largest
+# probe on Windows (run 51317740171, shard 8: 19 MB left on the host).
 #
 # gate MB
-native_amd64_codegen_exercise 835
-native_asm_exercise 558
-native_backend_select_exercise 2699
-native_codegen_exercise 747
+native_aarch64_peephole_exercise 900
+native_amd64_codegen_exercise 897
+native_asm_exercise 707
+native_backend_select_exercise 4214
+native_backtrace_exercise 5800
+native_codegen_exercise 861
 native_coff_exercise 790
-native_copy_fill_exercise 744
-native_elf_exercise 799
-native_encode_exercise 761
-native_first_light_exercise 2084
-native_ir_exercise 805
-native_isel_fold_exercise 745
+native_copy_fill_exercise 860
+native_elf_exercise 897
+native_encode_exercise 860
+native_first_light_exercise 4215
+native_ir_exercise 829
+native_flow_exercise 1134
+native_isel_fold_exercise 879
 native_link_exercise 773
 native_llvm_roundtrip_exercise 470
-native_macro_exercise 2816
-native_mir_clean_exercise 744
-native_naked_source_exercise 2091
+native_macro_exercise 4215
+native_mir_clean_exercise 860
+native_naked_source_exercise 4215
 native_obj_exercise 773
-native_opt_exercise 745
+native_opt_exercise 860
+native_opt_pipeline_exercise 4344
+native_parallel_exercise 1300
 native_pe_exercise 791
-native_regalloc_exercise 695
-native_selfcompile_exercise 2859
-native_source_exercise 2819
-native_wasm_exercise 2701
-native_whole_program_exercise 6899
+native_regalloc_exercise 859
+native_release_diff_exercise 4354
+native_release_exercise 11
+native_selfcompile_exercise 9000
+native_source_exercise 4215
+native_speed_exercise 11
+native_wasm_exercise 4214
+native_whole_program_exercise 11776
+native_win64_codegen_exercise 879
+native_win64_eh_exercise 861
 native_x86_64_exercise 372
-selfhost_arg_arms_exercise 2703
-selfhost_ast_exercise 987
-selfhost_bodies_1a_exercise 6310
-selfhost_bodies_1b_exercise 6310
-selfhost_bodies_2_exercise 6310
-selfhost_bodies_3a_exercise 6310
-selfhost_bodies_3b_exercise 6310
-selfhost_bodies_4_exercise 6310
-selfhost_call_cover_exercise 1010
-selfhost_closures_exercise 7132
-selfhost_command_exercise 7051
-selfhost_compile_exercise 2819
-selfhost_daemon_exercise 5117
-selfhost_default_values_exercise 2699
-selfhost_diagnostic_total_exercise 1254
-selfhost_enum_primitive_exercise 7131
-selfhost_external_address_exercise 7133
-selfhost_fixed_point_exercise 4797
-selfhost_formatter_exercise 613
-selfhost_iyimod_exercise 5109
-selfhost_lexer_exercise 885
-selfhost_linea_corpus_exercise 7137
+selfhost_arg_arms_exercise 4209
+selfhost_ast_exercise 1013
+selfhost_bodies_1a_exercise 6359
+selfhost_bodies_1b_exercise 6363
+selfhost_bodies_2_exercise 6367
+selfhost_bodies_3a_exercise 6359
+selfhost_bodies_3b_exercise 6362
+selfhost_bodies_4_exercise 6361
+selfhost_call_cover_exercise 1372
+selfhost_captured_yield_exercise 4213
+selfhost_closures_exercise 7257
+selfhost_command_exercise 7110
+selfhost_compile_2_exercise 4500
+selfhost_compile_exercise 4500
+selfhost_daemon_exercise 6367
+selfhost_default_values_exercise 4275
+selfhost_diagnostic_total_exercise 2008
+selfhost_enum_primitive_exercise 7269
+selfhost_error_text_exercise 5000
+selfhost_external_address_exercise 7267
+selfhost_fixed_point_exercise 5540
+selfhost_formatter_exercise 774
+selfhost_gate_limits_exercise 33
+selfhost_iyimod_exercise 6364
+selfhost_lexer_exercise 910
+selfhost_linea_corpus_exercise 7263
 selfhost_llvm_exercise 269
-selfhost_lower_asm_exercise 2705
-selfhost_lower_calls_1_exercise 2699
-selfhost_lower_calls_2_exercise 2699
-selfhost_lower_cast_exercise 2700
-selfhost_lower_closure_exercise 2859
-selfhost_lower_core_1_exercise 2702
-selfhost_lower_core_2_exercise 2702
-selfhost_lower_ensure_exercise 2701
-selfhost_lower_gc_barrier_exercise 2778
-selfhost_lower_gc_table_exercise 5116
-selfhost_lower_globals_exercise 2699
-selfhost_lower_group_output_exercise 2778
-selfhost_lower_primitives_exercise 2702
-selfhost_lower_types_exercise 5112
-selfhost_lowering_census_exercise 2698
-selfhost_macros_exercise 7131
-selfhost_native_process_exercise 2752
-selfhost_normalizer_exercise 7146
-selfhost_parser_exercise 1354
-selfhost_pipeline_1_exercise 4500
-selfhost_pipeline_2_exercise 4500
-selfhost_pipeline_3_exercise 4500
-selfhost_pipeline_4_exercise 4500
-selfhost_pipeline_5_exercise 4500
-selfhost_pipeline_6_exercise 4500
-selfhost_pipeline_table_exercise 5555
-selfhost_platform_exercise 5095
-selfhost_prelude_exercise 2817
-selfhost_prelude_whole_exercise 2798
-selfhost_proc_declaration_exercise 5110
-selfhost_samples_exercise 2839
-selfhost_semantic_calls_exercise 7119
-selfhost_semantic_declarations_exercise 7139
-selfhost_semantic_exercise 7138
-selfhost_semantic_inline_macros_exercise 7204
-selfhost_semantic_new_exercise 7133
-selfhost_semantic_transform_exercise 7169
-selfhost_semantic_type_nodes_exercise 7132
-selfhost_semantic_types_exercise 7115
-selfhost_spawn_share_exercise 2699
-selfhost_stage_one_exercise 2755
-selfhost_streaming_refusals_exercise 2136
-selfhost_stub_refused_exercise 2092
-# Provisional: one local darwin-arm64 run, Linux and Windows unmeasured.
-selfhost_tests_exercise 3561
-selfhost_tuple_scalar_exercise 7132
-selfhost_typed_bodies_exercise 7139
-selfhost_typed_parity_exercise 7136
-selfhost_types_exercise 7127
+selfhost_lower_asm_exercise 4214
+selfhost_lower_calls_1_exercise 4210
+selfhost_lower_calls_2_exercise 4213
+selfhost_lower_cast_exercise 4214
+selfhost_lower_closure_exercise 4342
+selfhost_lower_core_1_exercise 4216
+selfhost_lower_core_2_exercise 4218
+selfhost_lower_ensure_exercise 4209
+selfhost_lower_gc_barrier_exercise 4210
+selfhost_lower_gc_table_exercise 6363
+selfhost_lower_globals_exercise 4216
+selfhost_lower_group_output_exercise 4220
+selfhost_lower_primitives_exercise 4216
+selfhost_lower_types_exercise 6367
+selfhost_lowering_census_exercise 4215
+selfhost_macros_exercise 7257
+selfhost_native_process_exercise 4271
+selfhost_normalizer_exercise 7274
+selfhost_parser_exercise 1376
+selfhost_pipeline_1_exercise 5502
+selfhost_pipeline_2_exercise 5185
+selfhost_pipeline_3_exercise 5174
+selfhost_pipeline_4_exercise 5177
+selfhost_pipeline_5_exercise 5192
+selfhost_pipeline_6_exercise 5467
+selfhost_pipeline_table_exercise 10779
+selfhost_platform_exercise 6357
+selfhost_prelude_exercise 4215
+selfhost_prelude_whole_exercise 4215
+selfhost_proc_declaration_exercise 6360
+selfhost_samples_exercise 4400
+selfhost_semantic_calls_exercise 7243
+selfhost_semantic_declarations_exercise 7266
+selfhost_semantic_exercise 7272
+selfhost_semantic_inline_macros_exercise 7260
+selfhost_semantic_new_exercise 7260
+selfhost_semantic_transform_exercise 7286
+selfhost_semantic_type_nodes_exercise 7267
+selfhost_semantic_types_exercise 7251
+selfhost_spawn_share_exercise 4351
+selfhost_stage_one_exercise 4270
+selfhost_std_programs_exercise 4406
+selfhost_streaming_refusals_exercise 4215
+selfhost_stub_refused_exercise 4215
+selfhost_tests_exercise 4270
+selfhost_tools_exercise 4270
+selfhost_tuple_scalar_exercise 7260
+selfhost_typed_bodies_exercise 7264
+selfhost_typed_parity_exercise 9225
+selfhost_types_exercise 7261
+selfhost_win_exit_exercise 4214

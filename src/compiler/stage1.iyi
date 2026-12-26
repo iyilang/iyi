@@ -6,21 +6,25 @@
 # The command driver parses argv and the executor runs supported commands
 # through the native typed pipeline. Other commands refuse by name.
 
-@[Unsafe("The stage-one entry point binds libc exit(3) in lib LibC, the one C call it makes to end the process with the driver's status. The compiler does not check that C declaration.")]
 module compiler/stage1
 
-import compiler/command/driver::{CommandDriver, OutputBuffer, CommandResult}
+import compiler/command/driver::{CommandDriver}
+import compiler/command/front::{CommandFront}
 import compiler/command/execute::{CommandExecutor}
+import compiler/foundation/errors::{ErrorTelling}
+import compiler/foundation/working_dir::{settle_working_dir}
+import compiler/mod/modfile::{ModErrors}
 
-lib LibC
-  fun exit(status : Int32) : NoReturn
-end
-
-def run_driver : Nil
+# The driver's status: the process ends with it by the prelude's `exit` below, which keeps the runtime lock (the C library's
+# `exit` is ExitProcess on Windows, and ends the thread a collection resumes the main thread with).
+def run_driver : Int32
   IyiFiber.stack_bytes = CommandExecutor::PHASE_STACK_BYTES
   CommandDriver.program_name = "iyi"
-  driver = CommandDriver.new(Program.args)
-  result = driver.run
+  settle_working_dir
+  # What ends a phase is told once, by the compile or the verb it ends.
+  ErrorTelling.on = true
+  # Only the entry package may read the build environment, so what the build baked in is handed on from here.
+  result = CommandFront.new({{ env("IYI_CONFIG_BUILD_COMMIT") || "" }}, {{ env("SOURCE_DATE_EPOCH") || "" }}).run(Program.args)
   stdout_text = result.stdout_output
   if !stdout_text.empty?
     print stdout_text
@@ -30,14 +34,16 @@ def run_driver : Nil
     STDERR.print stderr_text
   end
   code = result.exit_code
-  if code
-    LibC.exit(code)
-  end
+  return code if code
   STDOUT.flush
   STDERR.flush
-  # Only the entry package may read the build environment. Pass the baked
-  # value into the loader instead of reading it in the compiler dependency.
-  LibC.exit(CommandExecutor.execute(result, {{ env("IYI_CONFIG_PATH") }}))
+  status = 1
+  refusal = ModErrors.caught do
+    status = CommandExecutor.execute(result, {{ env("IYI_CONFIG_PATH") }}, {{ env("IYI_CONFIG_LIBRARY_PATH") }})
+  end
+  # What no compile and no verb told: a file that could not be written, a program that could not be started.
+  STDERR.puts "Error: #{refusal}" if refusal
+  status
 end
 
-run_driver
+exit(run_driver)

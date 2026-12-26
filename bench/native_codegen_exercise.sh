@@ -970,6 +970,8 @@ check_probe() {
   [ "$n" -ge 16 ]
 }
 check_tls_init() { check_fixture "$1" tls_init; }
+# The thread's C start code keeps the place of the result in a callee-saved register while the worker, which uses one, runs.
+check_saved_register() { check_fixture "$1" tls_threads; }
 check_constmul() { check_fixture "$1" constexpr_mul; }
 check_tlvp_kind() {
   rm -f "$WORK/m.kind.o" || return 124
@@ -1122,9 +1124,9 @@ prove_mutation "isel: the subtraction's operands swap" \
   check_arith
 prove_mutation "frame: callee-saved registers are not saved in the prologue" \
   src/compiler/native/frame.iyi \
-  '    m = new_inst(fn.isa, Role::SaveReg)' \
-  '    m = MInst.new(Compiler::Native::Mir::MOp::Label.value.to_i32)' \
-  check_recursion
+  '    if wrap[i] == 0' \
+  '    if false' \
+  check_saved_register
 prove_mutation "frame: the stack probe is dropped" \
   src/compiler/native/frame.iyi \
   '    acc << new_inst(fn.isa, Role::Probe)' \
@@ -1275,8 +1277,8 @@ prove_mutation "objects: the ELF executable linker's symbols are declared in eve
 echo "a mutation that changes nothing is refused by the proof helper:"
 noop_output=$(prove_mutation "no-op: the same text on both sides" \
     src/compiler/native/frame.iyi \
-    '    m = new_inst(fn.isa, Role::SaveReg)' \
-    '    m = new_inst(fn.isa, Role::SaveReg)' \
+    '  m = new_inst(fn.isa, Role::SaveReg)' \
+    '  m = new_inst(fn.isa, Role::SaveReg)' \
     check_probe 2>&1)
 noop_status=$?
 if [ "$noop_status" -ne 0 ] && printf '%s\n' "$noop_output" | grep -q 'PATCH CHANGED NOTHING'; then

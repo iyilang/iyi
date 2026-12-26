@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Differential run: each program, built by the hosted compiler and by the port's tool at the default tier, -O0 and
+--release, prints the same stdout, writes the same first line of stderr and exits with the same status.
+
+usage: native_release_diff.py WORK HOSTED TOOL REPO --target TRIPLE [--exe .exe] [--tiers a,b,c] [--jobs N] [--list FILE] [--report FILE] PROGRAM...
+A program the hosted compiler refuses, or that does not finish or does not repeat its own output when run twice, is
+set aside and counted. A program the port refuses is counted and listed: a refusal is legal, a difference is not.
+Exit 0 when nothing differs, 1 when any build's output or status differs from the hosted program's."""
+import concurrent.futures
+import hashlib
+import os
+import subprocess
+import sys
+
+TARGET = []  # set from --target: the triple the port's tool builds for (its default is aarch64-apple-darwin everywhere)
+SUFFIX = ""  # ".exe" on Windows
+# Seconds a build of the port's tool may take. One program of the corpus holds the compiler's own body checker: its --release
+# build is 90 s and 5.4 GB on an idle machine (the same before and after a change to the back end), and passed 600 s beside
+# five other builds.
+BUILD_LIMIT = 600
+BUILD_LIMITS = {"bodies_forward_block_key_probe.iyi": 2400}
+TIER_FLAGS = {"default": [], "O0": ["-O0"], "release": ["--release"]}
+
+
+def run(path, limit):
+    try:
+        result = subprocess.run([path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                timeout=limit, cwd=os.path.dirname(path))
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    err = result.stderr.decode("utf-8", "replace").splitlines()
+    return result.stdout, (err[0] if err else ""), result.returncode
+
+
+def process(task):
+    program, work, hosted, tool, repo, tiers = task
+    stem = os.path.basename(program)[:-4]
+    name = stem + "-" + hashlib.sha1(program.encode()).hexdigest()[:8]
+    env = dict(os.environ)
+    env["IYI_PATH"] = os.path.join(repo, "src")
+    env["IYI_CACHE_DIR"] = os.path.join(work, "cache", name)
+    clean = {k: v for k, v in os.environ.items() if k != "IYI_PATH"}
+    clean["IYI_CACHE_DIR"] = os.path.join(work, "cache-hosted", name)
+    ref_exe = os.path.join(work, "exe", name + ".hosted" + SUFFIX)
+    os.makedirs(os.path.dirname(ref_exe), exist_ok=True)
+    rows = []
+    try:
+        built = subprocess.run([hosted, "build", program, "-o", ref_exe], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, env=clean, timeout=300)
+    except subprocess.TimeoutExpired:
+        return [("set-aside", program, "hosted build timed out")]
+    if built.returncode != 0 or not os.path.exists(ref_exe):
+        return [("set-aside", program, "hosted refuses")]
+    reference = run(ref_exe, 20)
+    again = run(ref_exe, 20) if reference is not None else None
+    if reference is None or again != reference:
+        os.remove(ref_exe)
+        return [("set-aside", program, "hosted program does not finish or does not repeat itself")]
+    for tier in tiers:
+        exe = os.path.join(work, "exe", f"{name}.{tier}{SUFFIX}")
+        try:
+            built = subprocess.run([tool, program, "-o", exe] + TARGET + TIER_FLAGS[tier], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, env=env,
+                                   timeout=BUILD_LIMITS.get(os.path.basename(program), BUILD_LIMIT), cwd=os.path.dirname(program))
+        except subprocess.TimeoutExpired:
+            rows.append(("differs", program, f"[{tier}] the port's build did not finish"))
+            continue
+        if built.returncode != 0 or not os.path.exists(exe):
+            text = built.stdout.decode("utf-8", "replace").strip().splitlines()
+            rows.append(("port-refuses", program, f"[{tier}] " + (text[-1][:200] if text else "no output")))
+            continue
+        got = run(exe, 20)
+        if got != reference:
+            detail = "did not finish" if got is None else (
+                f"status {got[2]} (hosted {reference[2]}), stderr {got[1]!r} (hosted {reference[1]!r}), "
+                f"stdout {'equal' if got[0] == reference[0] else 'differs'}")
+            rows.append(("differs", program, f"[{tier}] {detail}"))
+        else:
+            rows.append(("equal", program, f"[{tier}]"))
+        os.remove(exe)
+    os.remove(ref_exe)
+    return rows
+
+
+def main():
+    args = sys.argv[1:]
+    work, hosted, tool, repo = args[:4]
+    rest = args[4:]
+    tiers = ["default", "O0", "release"]
+    jobs = 1
+    report = None
+    programs = []
+    k = 0
+    while k < len(rest):
+        if rest[k] == "--target":
+            TARGET[:] = ["--target", rest[k + 1], "--pipeline", "typed", "--prelude"]
+            k += 2
+        elif rest[k] == "--exe":
+            global SUFFIX
+            SUFFIX = rest[k + 1]
+            k += 2
+        elif rest[k] == "--tiers":
+            tiers = rest[k + 1].split(",")
+            k += 2
+        elif rest[k] == "--jobs":
+            jobs = int(rest[k + 1])
+            k += 2
+        elif rest[k] == "--report":
+            report = rest[k + 1]
+            k += 2
+        elif rest[k] == "--list":
+            programs += [line.strip() for line in open(rest[k + 1]) if line.strip()]
+            k += 2
+        else:
+            programs.append(rest[k])
+            k += 1
+    if not TARGET:
+        sys.exit("native_release_diff.py: --target names the triple the tool builds for")
+    os.makedirs(work, exist_ok=True)
+    counts = {"equal": 0, "differs": 0, "port-refuses": 0, "set-aside": 0}
+    programs_equal = 0
+    lines = []
+    programs = [os.path.abspath(p) for p in programs]
+    work, hosted, tool, repo = (os.path.abspath(v) for v in (work, hosted, tool, repo))
+    tasks = [(p, work, hosted, tool, repo, tiers) for p in programs]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        for rows in pool.map(process, tasks):
+            for kind, program, detail in rows:
+                counts[kind] += 1
+                if kind != "equal":
+                    lines.append(f"{kind}\t{program}\t{detail}")
+                    if kind == "differs":
+                        print(f"DIFFERS {program} {detail}", flush=True)
+            if rows and all(r[0] == "equal" for r in rows):
+                programs_equal += 1
+    if report:
+        open(report, "w").write("\n".join(lines) + "\n")
+    print(f"differential: {len(programs)} programs, {programs_equal} equal at every tier; builds: {counts['equal']} equal, "
+          f"{counts['differs']} differ, {counts['port-refuses']} refused by the port, {counts['set-aside']} set aside "
+          f"(hosted refuses or not repeatable)")
+    sys.exit(1 if counts["differs"] else 0)
+
+
+main()

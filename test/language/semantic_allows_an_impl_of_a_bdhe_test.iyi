@@ -1,0 +1,24 @@
+module test/language/semantic_allows_an_impl_of_a_bdhe_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Data
+    struct Foo
+    end
+
+    impl Error for Foo
+      def message : String
+        "x"
+      end
+    end
+  end
+end
+
+test "allows an impl of a module-less trait in the type's own module" do
+  assert_eq "Test::Language::SemanticAllowsAnImplOfABdheTest::App::Data::Foo", static_type(begin
+    App::Data::Foo.new
+  end)
+end

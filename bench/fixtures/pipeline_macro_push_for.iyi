@@ -1,5 +1,4 @@
-# Hosted's `for` over an array visits what its body appends; the port walks a snapshot, so a `<<` on the array a loop is
-# walking is refused by name rather than run differently.
+# Hosted's `for` over an array visits what its body appends (the walk reads the array's size at every step).
 macro grow
   {% items = [1, 2] %}
   {% for x in items %}{% items << x + 10 if items.size < 6 %}{% end %}

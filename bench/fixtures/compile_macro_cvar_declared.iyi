@@ -1,0 +1,46 @@
+# What hosted does take: a class variable the macro assigns that a written type declares, a class body's own assignment
+# (a guess), or a plain assignment in another def (a guess).
+class Typed
+  @@x : Int32 = 0
+
+  macro fill
+    @@x = 1
+  end
+
+  def self.run : Int32
+    fill
+    @@x
+  end
+end
+
+class Guessed
+  @@x = 0
+
+  macro fill
+    @@x = 2
+  end
+
+  def self.run : Int32
+    fill
+    @@x
+  end
+end
+
+class Other
+  macro fill
+    @@x = 3
+  end
+
+  def other
+    @@x = 5
+  end
+
+  def run
+    fill
+    @@x
+  end
+end
+
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  Typed.run &* 100 &+ Guessed.run &* 10 &+ (Other.new.run || 0)
+end

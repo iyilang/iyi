@@ -1,0 +1,16 @@
+module main
+
+import shop/errors::{Bad, Refused, Gold, Silver}
+import shop/reader::{Reader, shape_or}
+
+[1, -1, 9].each do |i|
+  x = Reader.read(i)
+  puts x.is_a?(Array(Int32)) ? x.inspect : x.message
+end
+mixed = [1, "a", Bad.new("b"), Refused.new("r")]
+puts Reader.rest(mixed[0]), typeof(mixed)
+coins = [Gold.new, Silver.new, 'c', 2]
+puts Reader.coinless(coins[2])
+lists = [[1], "x", nil]
+puts Reader.listless(lists[0]), Reader.listless(3)
+puts Reader.named(shape_or(1))

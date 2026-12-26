@@ -1,0 +1,9 @@
+# The smallest program the two compilers answer apart on purpose: in the second turn `late` holds the 5 of the first. Hosted
+# says (String | Nil), and dies where the program prints `late` in place of its type; self-hosted says (Int32 | String | Nil).
+k = 0
+while k < 2
+  k += 1
+  late = "s" if k == 3
+  puts typeof(late)
+  late = 5
+end

@@ -69,6 +69,18 @@ if ! refusal_check; then
   printf '%s\n' 'MISSING REFUSAL: changing captured variable type'
   exit 1
 fi
+# LocalFlow, the check of the locals' types before the lowering: what it says of each read when the read has a type too narrow.
+LOCAL_FLOW_READS="$REPO/bench/fixtures/local_flow_reads"
+local_flow_check() {
+  "$PORT" --local-flow bench/fixtures/local_flow_reads.iyi > "$WORK/local_flow.out" 2> "$WORK/local_flow.err" || { awk 'NR<=10' "$WORK/local_flow.err"; return 2; }
+  tr -d '\r' < "$LOCAL_FLOW_READS.txt" > "$WORK/local_flow.expected"
+  diff -u "$WORK/local_flow.expected" "$WORK/local_flow.out"
+}
+if ! local_flow_check; then
+  printf '%s\n' 'DIFFERENT: what LocalFlow says of the reads'
+  exit 1
+fi
+printf '  local flow: %s reads judged\n' "$(awk '/^[0-9]/ { n++ } END { print n + 0 }' "$WORK/local_flow.out")"
 # A frame's facts cost its own bindings. ClosureFrame#finish once listed every name visible from the frame, kept
 # unique with Array#includes?, so each block and proc frame paid the square of the program frame's names; the
 # definition probes bind a program local per definition, and std_http's stage-one build spent over 300 s there
@@ -213,6 +225,46 @@ prove_mutation 'a proc that captures a variable has no closure context' "$REPO/s
             part.closure = false if part.kind == FrameKind::Proc' -- mutation_check || status=1
 prove_mutation 'program frame omits captured thread block' "$REPO/src/compiler/semantic/closures.iyi" \
   'roots << {frame, "top"} if frame.kind == FrameKind::Program' 'roots << {frame, "top"} if false && frame.kind == FrameKind::Program' -- mutation_check || status=1
+local_flow_mutant() {
+  if ! build_port; then
+    invalid_mutant "closure driver failed to build"
+    return $?
+  fi
+  local rc=0
+  local_flow_check || rc=$?
+  if [ "$rc" -gt 1 ]; then
+    invalid_mutant "closure driver could not run"
+    return $?
+  fi
+  return "$rc"
+}
+LOCAL_FLOW="$REPO/src/compiler/semantic/local_flow.iyi"
+prove_mutation "a loop's end reaches no read at its start" "$LOCAL_FLOW" \
+  '    turn(around, @state) if @live' '    nil' -- local_flow_mutant || status=1
+prove_mutation "a next reaches no read at the loop's start" "$LOCAL_FLOW" \
+  '    around.nexts.each { |left| turn(around, left) }' '    nil' -- local_flow_mutant || status=1
+prove_mutation 'one way of a branch alone reaches what follows it' "$LOCAL_FLOW" \
+  '      join_state(@state, after) if after_live' '      nil' -- local_flow_mutant || status=1
+prove_mutation 'a condition says nothing of the locals it mentions' "$LOCAL_FLOW" \
+  '    return unless @live
+    forget(@state, met)' '    return unless @live' -- local_flow_mutant || status=1
+prove_mutation 'code behind a call that never returns is followed' "$LOCAL_FLOW" \
+  '    @live = false if ends' '    nil' -- local_flow_mutant || status=1
+prove_mutation 'a jump leaves an ensure unrun' "$LOCAL_FLOW" \
+  '        forget(left, @ensured[i])' '        nil' -- local_flow_mutant || status=1
+prove_mutation "a block's parameter is the variable around it" "$LOCAL_FLOW" \
+  '    forget(@state, own)' '    nil' -- local_flow_mutant || status=1
+prove_mutation 'the locals a block binds itself are not followed' "$LOCAL_FLOW" \
+  '    track_own(block)' '    nil' -- local_flow_mutant || status=1
+prove_mutation "a block's own local is there when the block is run again" "$LOCAL_FLOW" \
+  '          left[i] = held ? without(left[i], around) : nil' '          left[i] = without(left[i], around)' -- local_flow_mutant || status=1
+prove_mutation 'a local first bound in a while has nothing of the turn before' "$LOCAL_FLOW" \
+  '      entry[i] = Reaching.new(nil, around, list) if list || turns' \
+  '      entry[i] = Reaching.new(nil, around, list) if list' -- local_flow_mutant || status=1
+prove_mutation 'a branch the test before it rules out is followed' "$LOCAL_FLOW" \
+  '    if @visitor.ruled_out[arm]?' '    if false' -- local_flow_mutant || status=1
+prove_mutation 'no def is marked as one whose locals took a second type' "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @speculation.widened.add(owner.object_id)' '      nil' -- local_flow_mutant || status=1
 scale_mutation_check() {
   if ! build_port; then
     invalid_mutant "closure driver failed to build"

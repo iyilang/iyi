@@ -3,7 +3,7 @@
 #
 #     bash bench/parallel_mark.sh
 #
-# Ten steps, seven of them failure proofs:
+# Twelve steps, eight of them failure proofs:
 #   1. The program holds, release: a million-node tree survives five marks
 #      alone and five with helpers, and the helpers blackened nodes; a
 #      mark's round of permits, closed, gives none to a late helper; the
@@ -36,6 +36,10 @@
 #      mark's counts are reset, as every round had them; the late helpers'
 #      finished drains are wiped from the takers done before the third
 #      collection waits for them, so it never ends, and the bound ends it.
+#  11. The helpers a mark in the stop asks for are there before the stop,
+#      on a copy of the prelude that counts them on both sides of the mark.
+#  12. Failure proof: that copy without the start before the stop makes
+#      them inside it, and the count says so.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -268,6 +272,76 @@ if [ "$CORES" -gt 1 ]; then
 else
   step "a helper a round late is counted, on a copy where every helper is late"
   echo "  one core here: a mark asks no helper, so no helper is late and nothing is proved"
+fi
+
+# A helper made inside the stop is made by a libc whose allocator a
+# stopped thread may hold: the program then waits for good, which a run
+# meets once in a few. So the helpers are counted instead: at the stop,
+# and when the mark is over. The second collection of a program with
+# 8 MiB live asks for every helper there may be, and the first had none.
+cat > before.iyi <<'IYI'
+@[Unsafe("the program keeps an 8 MiB block from Pointer#malloc live as an address, so its second mark asks for every helper")]
+class Held
+  @@block : UInt64 = 0_u64
+
+  def self.block : UInt64
+    @@block
+  end
+
+  def self.block=(value : UInt64) : Nil
+    @@block = value
+  end
+end
+
+IyiMark.auto = false
+IyiMark.workers = 7_u64
+Held.block = Pointer(UInt8).malloc(8388608_u64).address
+IyiMark.collect
+IyiMark.collect
+raise "before: the live block was lost" if Held.block == 0_u64
+raise "SETUP: before: the second mark asked for no helper" if IyiMark.mark_helpers == 0_u64
+puts "before: a mark asked for #{IyiMark.mark_helpers.to_i64} helpers, and none was made inside its stop"
+IYI
+# $1 the copy's directory, $2 an awk program that breaks it first.
+before_copy() {
+  mkdir -p "$1/iyi"
+  cp "$REPO"/src/iyi/*.iyi "$1/iyi/"
+  awk "$2" "$REPO/src/iyi/prelude.iyi" > before-prelude.iyi || { echo "the start before the stop is not where the proof takes it from"; exit 1; }
+  awk '
+    /^      def self\.collect_locked\(eager : Bool\) : Nil$/ { inside = 1 }
+    { print }
+    inside && /^          others = IyiThread\.stop_others$/ { print "          helpers_at_stop = @@helpers"; stops++ }
+    inside && /^        mark$/ {
+      print "        if @@helpers != helpers_at_stop"
+      print "          IyiRoots.fatal(\"before: a helper was made inside the stop\\n\")"
+      print "        end"
+      marks++; inside = 0 }
+    END { if (stops != 1 || marks != 1) exit 3 }' before-prelude.iyi > "$1/iyi/prelude.iyi" ||
+    { echo "the stop or its mark is not where the copy counts the helpers any more"; exit 1; }
+  if ! IYI_PATH="$WORK/$1${PSEP}$REPO/src" "$IYI" build before.iyi -o "$1/before" > "$1/build.log" 2>&1; then
+    cat "$1/build.log"; exit 1
+  fi
+}
+if [ "$CORES" -gt 1 ]; then
+  step "a mark's helpers are there before its stop"
+  before_copy before-copy '{ print }'
+  timeout -k 5 60 ./before-copy/before > before.txt 2>&1
+  code=$?
+  if [ "$code" -ne 0 ] || ! grep -q '^before: a mark asked for' before.txt; then
+    echo "  the counted copy did not hold (exit $code):"; tail -3 before.txt; exit 1
+  fi
+  sed 's/^/  /' before.txt
+  step "failure proof: helpers made inside the stop are refused"
+  before_copy before-inside '/^          start_helpers\(mark_helpers\)$/ { gone++; next } { print } END { if (gone != 1) exit 3 }'
+  timeout -k 5 60 ./before-inside/before > before-inside.txt 2>&1
+  code=$?
+  if [ "$code" -ne 1 ] || ! grep -q 'made inside the stop' before-inside.txt; then
+    echo "the check did not fire (exit $code, wanted 1):"; tail -3 before-inside.txt; exit 1
+  fi
+  printf '  exits %s at "%s"\n' "$code" "$(grep -m1 'made inside the stop' before-inside.txt)"
+else
+  step "a mark's helpers are there before its stop"
+  echo "  one core here: a mark asks no helper, so none is made and nothing is proved"
 fi
 
 echo "workdir $WORK"

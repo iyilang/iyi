@@ -1,12 +1,15 @@
 module bench/selfhost_closures_exercise
 
+import compiler/syntax/ast::{ASTNode, Assign, Call, TypeDeclaration, Var}
 import compiler/syntax/parser::{Parser}
+import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
-import compiler/semantic/top_level::{SemanticProgram, TopLevelVisitor}
+import compiler/semantic/top_level::{SemanticProgram, TopLevelVisitor, UnionType}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/closures::{ClosureFacts}
+import compiler/semantic/local_flow::{LocalFlow}
 
-def analyse(source : String, filename : String, prelude : String? = nil, show_refusals : Bool = false) : Array(String)
+def typed(source : String, filename : String, prelude : String? = nil) : {ASTNode, MainVisitor}
   root = Normalizer.new(NormalizerProgram.new(false)).normalize(Parser.new(source, filename).parse)
   program = SemanticProgram.new
   declarations = TopLevelVisitor.new(program, filename)
@@ -18,6 +21,11 @@ def analyse(source : String, filename : String, prelude : String? = nil, show_re
   declarations.finish
   visitor = MainVisitor.new(program)
   root.accept(visitor)
+  {root, visitor}
+end
+
+def analyse(source : String, filename : String, prelude : String? = nil, show_refusals : Bool = false) : Array(String)
+  root, visitor = typed(source, filename, prelude)
   facts = ClosureFacts.new(visitor)
   facts.analyse_program(root)
   lines = facts.dump_lines(filename)
@@ -29,11 +37,85 @@ def analyse(source : String, filename : String, prelude : String? = nil, show_re
   lines
 end
 
+# The reads of the typed bodies, each with the union it was typed as.
+class UnionReads < Visitor
+  getter found : Array({Var, UnionType}) = [] of {Var, UnionType}
+
+  def initialize(@visitor : MainVisitor)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    true
+  end
+
+  def visit(node : Assign) : Bool
+    node.value.accept(self)
+    false
+  end
+
+  def visit(node : TypeDeclaration) : Bool
+    if value = node.value
+      value.accept(self)
+    end
+    false
+  end
+
+  def visit(node : Var) : Bool
+    type = @visitor.type_of?(node)
+    @found << {node, type} if type.is_a?(UnionType)
+    false
+  end
+end
+
+# What the build is stopped with.
+def refusal(visitor : MainVisitor, root : ASTNode) : String
+  answer = group do |g|
+    task = g.spawn { LocalFlow.verify(visitor, root) }
+    task.value
+  end
+  answer.is_a?(Panicked) ? answer.message : "nothing"
+end
+
+# What LocalFlow says when a read has one of its narrower types, for every read and every type.
+def narrowed_reads(source : String, filename : String, prelude : String) : Array(String)
+  root, visitor = typed(source, filename, prelude)
+  lines = LocalFlow.check(visitor, root).map do |fault|
+    place = fault.node.location
+    "as typed: #{place ? place.line_number : 0} #{fault.message.split(':')[0]}"
+  end
+  reads = UnionReads.new(visitor)
+  visitor.typed_instances.each { |instance| instance.definition.body.accept(reads) }
+  told = ""
+  reads.found.each do |read|
+    node, whole = read
+    said = whole.union_types.map do |member|
+      visitor.set_type(node, member)
+      fault = LocalFlow.check(visitor, root).find { |found| found.node.object_id == node.object_id }
+      "#{member.to_s}: #{fault ? "lacks #{fault.held.to_s}" : "-"}"
+    end
+    if told.empty? && whole.union_types.any? { |member| visitor.set_type(node, member); !LocalFlow.check(visitor, root).empty? }
+      told = refusal(visitor, root)
+    end
+    visitor.set_type(node, whole)
+    place = node.location
+    lines << "#{place ? place.line_number : 0} #{node.name} : #{whole.to_s} | #{said.join(", ")}"
+  end
+  lines << "told: #{told}"
+  lines
+end
+
 def run : Nil
   if Program.args.empty?
     lines = analyse("def probe(x : Int32) : Int32\n  x\nend\nprobe(1)\n", "probe.iyi")
     expected = "1:1 Def in top#probe(Int32) closure=0 self=0 vars= mut="
     raise "closure self-check failed" unless lines.includes?(expected)
+  elsif Program.args[0] == "--local-flow"
+    prelude = File.read("bench/fixtures/semclos_prelude/iyi/prelude.iyi")
+    narrowed_reads(File.read(Program.args[1]), Program.args[1], prelude).each { |line| puts line }
   else
     show_refusals = Program.args[0] == "--refusals"
     filename = Program.args[show_refusals ? 1 : 0]

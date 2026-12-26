@@ -17,10 +17,9 @@ struct Range(B, E)
     @exclusive
   end
 
-  # The inclusive walk stops *at* the end rather than stepping past it: with
-  # `value <= @end` the last step left the type on the checked `+`, so
-  # `(2147483645..2147483647).each` panicked with "arithmetic overflow" at
-  # the value it was asked to yield last.
+  # The inclusive walk stops *at* the end: with `value <= @end` the last step
+  # of `(2147483645..2147483647).each` left the type on the checked `+` and
+  # panicked. The `nil` is what a call whose `break` is not taken answers.
   def each(& : B -> Nil) : Nil
     value = @begin
     while value < @end
@@ -28,6 +27,7 @@ struct Range(B, E)
       value = value + 1
     end
     yield value if !@exclusive && value == @end
+    nil
   end
 
   def size : Int32

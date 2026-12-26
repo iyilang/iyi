@@ -1,0 +1,32 @@
+# A def that says `: Nil` answers nil where no `break` is taken, whatever the block or the def ends in. Hosted takes that value
+# for the call's where a `break` gives the same type.
+def once(n : Int32, & : Int32 -> Nil) : Nil
+  yield n
+end
+
+def last_call(h : Hash(Int32, Int32), & : Int32 -> Nil) : Nil
+  yield 5
+  h.delete(1)
+end
+
+def last_branch(n : Int32, & : Int32 -> Nil) : Nil
+  if n > 3
+    yield n
+  end
+end
+
+def find(n : Int32) : Int32?
+  once(3) do |i|
+    break i * 10 if i == n
+    i
+  end
+end
+
+hit = once(3) do |i|
+  break i if i > 20
+  i * 100
+end
+puts hit.inspect
+puts last_call({1 => 1}) { |q| break 9 if q > 5 }.inspect
+puts last_branch(4) { |q| break q if q > 5; 7 }.inspect
+puts find(3).inspect, find(9).inspect

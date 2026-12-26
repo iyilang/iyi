@@ -4570,6 +4570,10 @@ pub class MacroTypeKeys
     attached
   end
 
+  def self.made_type(key : UInt64) : Type?
+    @@described[key.to_i32 - 1].made_type
+  end
+
   # The key of a made type, devirtualized as hosted devirtualizes both sides of a comparison; made once.
   def self.key_of(type : Type) : UInt64
     plain = type.devirtualize
@@ -4707,6 +4711,10 @@ pub class MacroTypeLinks
     if bare = type.name_without_arguments
       facts.bare_name = bare
     end
+    if pointers = type.program.macro_pointers
+      facts.inner_pointers_of = -> : Bool { pointers.call(type) }
+    end
+    facts.overrides_of = ->(target : UInt64, name : String) : Bool? { overrides?(type, target, name) }
     unless type.macro_links?
       if type.is_a?(UnionType)
         # Hosted UnionType: its one parent and superclass is Value, whose defs are the only ones it has.
@@ -4719,6 +4727,8 @@ pub class MacroTypeLinks
         facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { all_methods(base, top_site) }
         facts.all_annotations_of = -> : Array(Annotation) { [] of Annotation }
         facts.instance_of = -> : ASTNode? { node(type, scope) }
+        facts.overrides_of = ->(target : UInt64, name : String) : Bool? { overrides?(base, target, name) }
+        facts.class_vars_of = -> : Array(MacroInstanceVarFact) { [] of MacroInstanceVarFact }
         facts.type_var_members = [] of MacroMemberNode
         facts.ancestors_of = -> : Array(ASTNode)? { ([node(base, scope)] of ASTNode).concat(ancestor_nodes(base, scope) || [] of ASTNode) }
         facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) do
@@ -4754,7 +4764,58 @@ pub class MacroTypeLinks
     if fields = type.program.macro_fields
       facts.instance_vars_lookup = fields.call(type)
     end
+    facts.class_vars_of = -> : Array(MacroInstanceVarFact) { class_var_facts(type) }
     facts
+  end
+
+  # Hosted TypeNode.overrides? (methods.cr): whether a def of the name is of no type *target* is; nil where that is not known.
+  private def self.overrides?(type : Type, target : UInt64, name : String) : Bool?
+    over = MacroTypeKeys.made_type(target)
+    # Hosted stops at the first type that has one of these two.
+    return nil if over.nil? || name == "new" || name == "initialize"
+    found = [] of Def
+    type.macro_defs_named(name, found)
+    known = true
+    found.each do |definition|
+      owner = type.program.def_owner(definition)
+      return nil if owner.nil?
+      next if owner.object_id == over.object_id
+      written_in = type.program.written_owner(definition)
+      next if written_in && written_in.object_id == over.object_id
+      implemented = over.macro_implements?(owner)
+      return true if implemented == false
+      known = false if implemented.nil?
+    end
+    known ? false : nil
+  end
+
+  # Hosted TypeNode.class_vars (methods.cr): none before the program's class variables are declared, which is after every
+  # site outside a def, and none of a type that is no ClassVarContainer.
+  private def self.class_var_facts(type : Type) : Array(MacroInstanceVarFact)
+    found = Hash(String, MetaTypeVar).new
+    collect_class_vars(type, found) unless MacroMethods.top_site?
+    found.map do |name, var|
+      held = var.type?
+      value = var.initializer
+      # A `nil` is what the variable has without one.
+      value = nil if value.is_a?(NilLiteral)
+      fact = MacroInstanceVarFact.new(name[2, name.bytesize - 2], held ? held.devirtualize.to_s : nil, [] of Annotation, value)
+      if held
+        fact.type_shape = -> : MacroMemberNode do
+          shape = node(held)
+          MacroMemberNode.new(shape.name, shape.type_args, shape.sized, shape.facts || MacroTypeFacts.new, shape.member_facts)
+        end
+      end
+      fact
+    end
+  end
+
+  # Hosted all_class_vars (types.cr): the type's own, then those of its parents, a name met again keeping its place.
+  private def self.collect_class_vars(type : Type, found : Hash(String, MetaTypeVar)) : Nil
+    return unless type.is_a?(ModuleType) && !type.is_a?(MetaclassType)
+    type.class_vars.each { |name, var| found[name] = var }
+    type.parents.each { |parent| collect_class_vars(parent, found) }
+    nil
   end
 
   # Whether hosted, which reads a top-level site where it stands, has not yet seen the declaration of *type*.
@@ -5196,6 +5257,8 @@ pub class SemanticProgram < NonGenericModuleType
   # What answers `T.instance_vars` for a type a macro names (MacroBindings.fields_lookup), once bodies are typed: hosted
   # refuses the question before the instance variables are known.
   property macro_fields : Proc(Type, Proc(Array(MacroInstanceVarFact))?)? = nil
+  # Whether a value of a type holds a pointer (lower/layouts).
+  property macro_pointers : Proc(Type, Bool)? = nil
   # The annotations written before each instance variable, by the type that declares it and its name
   # (record_ivar_annotations): what a macro's `annotation` on the variable reads. Hosted keeps a variable's annotations as
   # its declaration gave them (type_declaration_processor.cr:157-196, type_guess_visitor.cr:422): the last explicit
@@ -9880,7 +9943,7 @@ pub class TopLevelVisitor < Visitor
     if superclass && (created_new_type || type.superclass.nil?)
       sc_cls = superclass
       if node.struct != sc_cls.struct?
-        raise("can't make #{node.struct ? "struct" : "class"} '#{node.name.names.last}' inherit #{sc_cls.type_desc} '#{sc_cls.to_s}'")
+        raise("can't make #{node.struct ? "struct" : "class"} '#{node.name.names.last}' inherit #{sc_cls.type_desc} '#{(node.superclass.is_a?(Generic) ? node.superclass : sc_cls).to_s}'")
       end
 
       if sc_cls.struct? && !sc_cls.abstract?

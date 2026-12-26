@@ -2827,7 +2827,7 @@ require_idle_pool answers.txt || exit "$?"
 step "the idle pool fills when workers wait for task arrival"
 mkdir -p latestart/iyi
 cp "$REPO"/src/iyi/*.iyi latestart/iyi/
-awk '/^  (@\[Effect\([^)]*\)\]; )?def self\.work : Nil$/ {
+awk '/^  (@\[Effect\([^)]*\)\]; )?def self\.work(\(.*\))? : Nil$/ {
     print "  @[UnsafeReach(\"copy-only: idle start rendezvous\")]"
     print "  @@idle_starts : Int64 = 0_i64"
     print "  @[UnsafeReach(\"copy-only: idle start rendezvous\")]"
@@ -2951,7 +2951,7 @@ awk -v called="$turn_called" -v lost="$turn_lost" 'function held() {
   /^  def self\.stop_spinning\(st : IyiSchedulerState, found : Bool\) : Nil$/ { in_stop = 1; stop_methods++ }
   /^  private def self\.turn_wanted\?\(st : IyiSchedulerState, fiber : IyiFiber\) : Bool$/ { in_turn = 1; turn_methods++ }
   in_stop && $0 == "    wake_one if found && work_waiting?" { uncalled++; prev = $0; next }
-  /^  (@\[Effect\([a-z_:]+\)\]; )?def self\.work : Nil$/ {
+  /^  (@\[Effect\([a-z_:]+\)\]; )?def self\.work(\(.*\))? : Nil$/ {
     held(); declared++; print
     if (getline <= 0 || $0 != "    {% if !flag?(:gc_none) && !flag?(:gc_boehm) %}") exit 3
     print; print "      hold_first"; inserted++; prev = $0; next

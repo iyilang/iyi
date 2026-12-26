@@ -17,6 +17,11 @@ def f(x : {(Int32 -> _) | Nil, Int32}) : String
   "paired #{typeof(x)}"
 end
 
+# What a `**` collects.
+def named(**x : (Int32 -> _) | Nil) : String
+  typeof(x).to_s
+end
+
 class Slot
   @f : (Int32 -> Nil) | (String -> Nil) | Nil
 
@@ -58,6 +63,7 @@ end
 puts f(->(x : Int32) { x }), f(nil), f(->(x : String) { nil }), f(->(x : Char) { nil }), f(3)
 puts f([->(x : Int32) { x }]), f([nil]), f([->(x : Char) { nil }])
 puts f({->(x : Int32) { x }, 1}), f({nil, 2}), f({->(x : Char) { nil }, 1})
+puts named(a: ->(x : Int32) { [x] }, b: nil)
 s = Slot.new
 puts s.run
 s.put(->(x : Int32) { x })

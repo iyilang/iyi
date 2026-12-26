@@ -47,6 +47,31 @@ if one.is_a?(Plain)
 end
 puts typeof(one.as?(Leaf))
 
+# So are the ones a superclass names, made before any include is read, with subclasses of their own.
+class Shelf(T)
+  include Holds(T)
+end
+
+class Case(T) < Shelf(T)
+end
+
+class Chest < Case(Int32)
+end
+
+class Page < Cell(Bool)
+end
+
+def shelf(x : Shelf) : String
+  "shelf #{typeof(x)}"
+end
+
+def shelf(x) : String
+  "any"
+end
+
+shelves = [Shelf(Int32).new, Chest.new] of Holds(Int32)
+shelves.each { |x| puts shelf(x) }
+
 # One made between two calls is there for the second.
 puts plain(Plain.new.as(Holds(String)))
 Leaf(Bool).new

@@ -1,0 +1,4 @@
+def made_by(x : Class)
+end
+
+made_by(1)

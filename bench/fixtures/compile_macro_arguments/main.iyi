@@ -235,6 +235,56 @@ end
 
 shown
 
+# A `for` and a `verbatim` in a macro's text stand nowhere; the same two in a program's code stand where they are.
+macro places(d, &b)
+  {% for node in d.body.expressions + b.body.expressions %}
+    puts {{node.class_name}}, {{node.line_number}}.inspect, {{node.end_column_number}}
+  {% end %}
+end
+
+places(macro written
+  {% for a in [1] %} {{a}} {% end %}
+  {% verbatim do %} 4 {% end %}
+end) do
+  {% for a in [1] %} {{a}} {% end %}
+  {% verbatim do %} 4 {% end %}
+end
+
+# The class variables of a type stand before those it inherits; a site outside a def is read before any is declared.
+class Kept
+  @@count = 1
+  @@name : String = "a" + "b"
+  @@none : Int32? = nil
+  @field = 1
+  puts {{@type.class_vars.size}}
+
+  def told : Nil
+    {% for var in @type.class_vars + @type.instance_vars %}
+      puts {{var.class_name}}, {{var.name.stringify}}, {{var.type.stringify}}, {{var.default_value.stringify}}, {{var.has_default_value?}}
+    {% end %}
+  end
+end
+
+class KeptBelow < Kept
+  @@list = [1, 2]
+  @@count = 2
+end
+
+Kept.new.told
+KeptBelow.new.told
+
+def compared(value : T) : Nil forall T
+  puts {{T.overrides?(Kept, "told")}}, {{T.overrides?(Object, "to_s")}}, {{T.overrides?(Kept, "inspect")}}, {{T.has_inner_pointers?}}, {{T.class_vars.size}}
+end
+
+compared(KeptBelow.new)
+compared(Kept.new)
+compared([1])
+compared({1, 'a'})
+compared({1, "a"})
+compared(1 > 0 ? 1 : nil)
+compared(StaticArray(Int32, 2).new)
+
 # A range in macro code is the code written: its ends are read where something walks it or cuts by it.
 macro ranges(first, last)
   puts {{(first..last).stringify}}, {{(first..last).end.class_name}}, {{ {first, first...last}.stringify }}

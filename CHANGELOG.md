@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **Concurrent marking asks for fewer helper threads.** A single-threaded
+  program now asks for two marking helpers and one more for every 8 MiB of
+  live data, instead of the whole pool. Three programs that allocate took 11
+  to 12% less CPU time on an eight-thread Windows machine, with wall time
+  unchanged. A program running threads of its own still gets the whole pool
+  (#430, @jwaldrip).
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).
@@ -44,7 +50,51 @@
   there, `{{ @type.annotation(Zone) }}` answered for the wrong `Zone` and
   said nothing; without one the program was refused, `undefined constant
   Zone`. `previous_def` in such a method is found too.
-
+- **`hit = (1..3).each do |i| ... end` is nil when its `break` with a value
+  is not taken.** It was what the block's last run answered: 300 for `break i
+  if i > 20` and then `i * 100`, bytes of memory read as text for `break "x"`
+  beside a number, or the end of the program. The same for `File.open`,
+  `File.tempfile`, `Dir.open` and `Dir.cd` with a block, `each_slice`,
+  `String#each_line`, `Char#each_byte`, the walks of a tuple and a named
+  tuple, `Unicode`'s case mappings with a block, and the JSON builder's
+  `field`.
+- **A call of a def that says `: Nil` answers nil where its block's `break` is
+  not taken, in the self-hosted compiler.** `hit = (1..3).each { |i| break i if
+  i > 20; i * 100 }` gave 300, what the block ended in, as if it had been found;
+  with a `break` of another type it was a wrong value or a refusal.
+- **What a turn of a `while` leaves in a variable is there in the next turn in
+  the self-hosted compiler.** A variable first assigned inside the loop, on one
+  path only, was read without the type it was given later in the body, and the
+  program printed a wrong value or died. It prints the value now, and `typeof`
+  names its type.
+- **The self-hosted compiler prints what a def's `{% puts %}` says once.** It
+  printed it again for every time the def was typed. A macro's warning about a
+  value that stands nowhere, `x.id.warning`, is told, and the warnings of a
+  file that does not parse stand before its syntax error.
+- **`TypeNode#class_vars`, `overrides?` and `has_inner_pointers?` are ported
+  to the self-hosted compiler.** The first lists a type's class variables and
+  those it inherits, with type and value.
+- **The self-hosted compiler's errors name calls and classes as they are
+  written.** A def called with named arguments was `double:a`, a struct under
+  `G(Int32)` stood under `G(T)`, and a macro's message that ends a line left
+  an empty one.
+- **The self-hosted compiler checks the types of variables in loops and blocks
+  before it writes the program.** A read whose type leaves out what the variable
+  can hold there stops the build with the variable, its place and a way around
+  it, where the program would have died or printed a wrong value.
+- **A variable a block reads through two calls has every type it is given in the
+  self-hosted compiler.** Where the variable took another type later in the
+  block around it, in a loop or beside a proc, a program could read it as the
+  type it had before, and died.
+- **`std/xml`, `std/colorize` and `std/time` may be used from tasks on
+  several threads.** Nodes made by parallel tasks could get the same `id`;
+  the first question whether colour is on, and the machine's zone, were
+  kept in variables another thread could read half written.
+- **A collection no longer starts a helper thread while the program is
+  stopped.** On Linux and macOS a collection the program asked for made its
+  missing helpers inside the pause. In a program with threads in C, a
+  stopped thread could hold the C library's allocator, which starting a
+  thread needs, and the program hung. Windows already started them first.
 - **A Windows program whose threads start together no longer ends "out of
   memory" with memory free.** Two threads that each asked for their first
   heap arena could take each other's address 64 times running, once in
@@ -34196,7 +34246,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,944-line library and nothing else. Every other
+  written against iyi's own 38,015-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

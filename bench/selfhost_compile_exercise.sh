@@ -1174,6 +1174,34 @@ class_var_pointer_port() {
   printf 'made 8\n23\n23\n38\n38\n' > "$WORK/out_cr_class_var_pointer.txt"
   prelude_port class_var_pointer "$REPO/bench/fixtures/compile_class_var_pointer" main.iyi
 }
+# What a turn of a `while` leaves in a local first bound in it is there in the next turn. The shipped compiler types a read of
+# it without that and reads the wrong memory, so the port is held to what it answers with each local declared before its loop.
+kept_turns_port() {
+  local fixture="$REPO/bench/fixtures/compile_kept_turns/main.iyi"
+  mkdir -p "$WORK/kept_turns"
+  awk '{ if ($0 == "  k = 0") print "  late = nil"; print }' "$fixture" > "$WORK/kept_turns/declared.iyi"
+  prelude_shipped kept_turns "$WORK/kept_turns" declared.iyi || { set_why "the shipped compiler does not build or run the declared form"; return 1; }
+  prelude_port kept_turns "$REPO/bench/fixtures/compile_kept_turns" main.iyi || return 1
+  # The shipped compiler's wrong answer, beside the right one: when it mends this, the two need no telling apart.
+  prelude_shipped kept_apart "$REPO/bench/fixtures/compile_kept_turns" hosted_apart.iyi || return 1
+  printf '(String | Nil)\n(String | Nil)\n' | cmp -s - "$WORK/out_cr_kept_apart.txt" || {
+    printf '%s\n' "the shipped compiler no longer answers (String | Nil) for hosted_apart.iyi: $(cat "$WORK/out_cr_kept_apart.txt")" > "$WORK/why"
+    return 1
+  }
+  printf '(Int32 | String | Nil)\n(Int32 | String | Nil)\n' > "$WORK/out_cr_kept_apart.txt"
+  prelude_port kept_apart "$REPO/bench/fixtures/compile_kept_turns" hosted_apart.iyi
+}
+# A def that says `: Nil` answers nil where no `break` is taken. The shipped compiler takes what it ends in where that has the
+# `break`'s type: its wrong answer is held beside the right one, and when it mends this the two need no telling apart.
+nil_answer_apart_port() {
+  prelude_shipped nil_answer_apart "$REPO/bench/fixtures/compile_nil_answer" hosted_apart.iyi || return 1
+  printf '300\n1\n7\n30\n3\n' | cmp -s - "$WORK/out_cr_nil_answer_apart.txt" || {
+    printf '%s\n' "the shipped compiler no longer answers 300 1 7 30 3 for hosted_apart.iyi: $(tr '\n' ' ' < "$WORK/out_cr_nil_answer_apart.txt")" > "$WORK/why"
+    return 1
+  }
+  printf 'nil\nnil\nnil\n30\nnil\n' > "$WORK/out_cr_nil_answer_apart.txt"
+  prelude_port nil_answer_apart "$REPO/bench/fixtures/compile_nil_answer" hosted_apart.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1436,7 +1464,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="abstract_answers closure_carried widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program"
+TYPING_FIXTURES="abstract_answers closure_carried widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -2426,6 +2454,19 @@ if class_var_pointer_port; then
   echo "  compile_class_var_pointer: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_class_var_pointer.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_class_var_pointer: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if kept_turns_port; then
+  echo "  compile_kept_turns: the port's stdout is the shipped build's with the locals declared before their loops ($(tr -d '\r' < "$WORK/out_iyi_kept_turns.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_kept_turns: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+if nil_answer_apart_port; then
+  echo "  compile_nil_answer/hosted_apart: the port answers nil where the shipped build takes what the def ends in"
+else
+  echo "  FAIL: compile_nil_answer/hosted_apart: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -3547,6 +3588,7 @@ refusal_parity "an initializer of another type, joined to the declared nilable" 
 refusal_parity "a require that finds no file" bench/fixtures/compile_require_missing_refused.iyi --prelude=empty
 refusal_parity "an implicit cast of a value that is no literal matches several overloads" bench/fixtures/compile_ambiguous_value_refused.iyi --prelude=empty
 refusal_parity "a number the class's def and the file's take as different types" bench/fixtures/compile_ambiguous_scope_refused.iyi
+refusal_parity "a kept block that ends in a call on a value a test left none" bench/fixtures/compile_emptied_block_refused.iyi
 refusal_parity "include of a class" bench/fixtures/compile_include_class_refused.iyi --prelude=empty
 refusal_parity "include of an enum" bench/fixtures/compile_include_enum_refused.iyi --prelude=empty
 refusal_parity "a module that includes itself" bench/fixtures/compile_include_self_refused.iyi --prelude=empty
@@ -4545,7 +4587,7 @@ mutate_compiler_source "a class variable no declaration holds is declared by a h
 mutate_compiler_source "the generic's class variable is named without its type variables" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '|| InlineMacroLedger.def_hidden_assign?(node)
-            return refuse(node, untyped_variable(node, "class variable", cvar_node.name, mod_type))' \
+            return refuse(node, untyped_variable(cvar_node, "class variable", cvar_node.name, mod_type))' \
   '|| InlineMacroLedger.def_hidden_assign?(node)
             return refuse(node, "can'"'"'t infer the type of class variable '"'"'#{cvar_node.name}'"'"' of #{mod_type.full_name}")' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_macro_cvar_generic_refused.iyi"
@@ -5749,7 +5791,7 @@ mutate_compiler_source "a trait nothing implements lacks the defs every type has
   '    TypeQueries.abstract_leaf?(type)' \
   -- check_port_fn trait_nobody_port
 mutate_compiler_source "a cast of what a value nothing implements answers has no operand" \
-  "$REPO/src/compiler/lower/call.iyi" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
   '  return true if node.is_a?(Var) || low.analysed.leaf_call?(node)' \
   '  return true if node.is_a?(Var)' \
   -- check_port_fn trait_nobody_port
@@ -5760,8 +5802,8 @@ mutate_compiler_source "a proc whose body a value nothing descends from leaves w
   -- check_port_fn trait_nobody_port
 mutate_compiler_source "a block that a value nothing descends from leaves with no type is a BUG" \
   "$REPO/src/compiler/lower/block.iyi" \
-  '  bt = low.analysed.program.no_return_type if bt.nil? && low.analysed.leaf_call_below?(block.body)' \
-  '  nil' \
+  'if bt.nil? && reads_untyped_local?(low, block.body)' \
+  'if false' \
   -- check_port_fn trait_nobody_port
 mutate_compiler_source "a value of a trait nothing implements is stored in a union" \
   "$REPO/src/compiler/lower/cast.iyi" \
@@ -7949,11 +7991,38 @@ mutate_compiler_source "a call on a generic class no instance is made of is type
   '        return false if rec_type.is_a?(GenericClassType) && leaf_call_untyped?(node, rec_type)' \
   '' \
   -- check_port_fn typing_port extended_program
+# The build stops at the read before the program is lowered (semantic/local_flow.iyi): built, the program would die.
+named_read_port() {
+  typing_port "$1" && return 0
+  grep -q "is read as .* here, but it can hold" "$WORK/why" && return 1
+  echo "    not named by the check of the locals: $(cat "$WORK/why")"
+  return 0
+}
 mutate_compiler_source "a block visited again starts with what a statement in its body wrote" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        elsif !blk.declares?(name)' \
   '        elsif false' \
-  -- check_port_fn typing_port settled_breaks
+  -- check_port_fn named_read_port settled_breaks
+mutate_compiler_source "a body that took an instance typed for another entry is taken where none of those is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return nil if latest.stale && @speculation.fresh' \
+  '' \
+  -- check_port_fn named_read_port settled_breaks
+mutate_compiler_source "a turn of a while forgets what the one before left in a local first bound in it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if kept_for_next_turn?(node, name, end_t, turns_mark)' \
+  '          if false' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "what a next leaves in a local first bound in a while is forgotten" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '              end_t = @program.type_merge(end_t, next_t)' \
+  '              nil' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a loop typed again asks again what its turns keep" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if (kept = @kept_turns[loop]?) && kept.includes?(name)' \
+  '    if false' \
+  -- check_port_fn kept_turns_port
 mutate_compiler_source "a call typed again loses the variables its block's breaks leave it with" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          writer_owner.exits = former.exits' \
@@ -8007,6 +8076,11 @@ mutate_compiler_source "an arrow with a _ in it takes no proc" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      arrow = found.is_a?(LookupError) ? alternative.as?(ProcNotation) : nil' \
   '      arrow = false ? alternative.as?(ProcNotation) : nil' \
+  -- check_port_fn typing_port arrow_restrictions
+mutate_compiler_source "an arrow with a _ in it takes nothing of a \`**\`" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  'if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, dsplat_restriction,' \
+  'if false && (by_parts = CallMatch.restrict_by_parts(ts, defining, dsplat_restriction,' \
   -- check_port_fn typing_port arrow_restrictions
 mutate_compiler_source "a written proc reads no free variable" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -8137,7 +8211,7 @@ mutate_compiler_source "\`Union(A, B)\` written out goes before a def of a membe
   '      return true if false && name.is_a?(Path) && name.names.last == "Union" &&' \
   -- check_port_fn typing_port alias_order
 mutate_compiler_source "a call that answers a block with no type is a value that can run" \
-  "$REPO/src/compiler/lower/call.iyi" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
   '  !block.nil? && reads_untyped_local?(low, block.body)' \
   '  false' \
   -- check_port_fn typing_port narrowed_values
@@ -8201,14 +8275,99 @@ mutate_compiler_source "a recursive alias is related to no other restriction" \
   '      return !expanded.nil? && restriction_of?(expanded[0], expanded[1])' \
   '      return false' \
   -- check_port_fn typing_port alias_overloads
+mutate_compiler_source "a cleanup's loop leaves the variables as its cleanup's end does" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      note_cleanup_swap if cleanup_swap' \
+  '' \
+  -- check_port_fn typing_port cleanup_entries
+mutate_compiler_source "a cleanup's loop is what its first pass left" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      restart_cleanup_swap(cleanup_swap, cleanup_writes) if cleanup_swap\n' \
+  '' \
+  -- check_port_fn typing_port cleanup_entries
+mutate_compiler_source "a variable a cleanup's loop writes after an \`if\` is as before the loop" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      expected = swapped.includes?(name) || swap.renewed.includes?(name) ? held[name]? : after_body[name]?\n' \
+  $'      expected = swapped.includes?(name) ? held[name]? : after_body[name]?\n' \
+  -- check_port_fn typing_port cleanup_entries
+mutate_compiler_source "a variable a cleanup wrote is never read again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        read_right = !held.nil? && @program.type_merge(t, held) == t\n' \
+  $'        read_right = false\n' \
+  -- check_port_fn typing_port cleanup_entries
+mutate_compiler_source "the Nil beside one class with subclasses is the last" \
+  "$REPO/src/compiler/types/unification.iyi" \
+  $'            return NilableReferenceUnionType.new(program, [program.nil_type, not_nil_t] of Type)\n' \
+  $'            return NilableReferenceUnionType.new(program, all_sorted)\n' \
+  -- check_port_fn typing_port rare_restrictions
+mutate_compiler_source "a variable an \`if\` leaves no value keeps none, not a NoReturn" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        if cond_var && !else_unreachable\n          # Hosted binds the variable to the end of the other branch, which has no value (conditional_no_return).\n          merged = @program.no_return_type\n' \
+  $'        if cond_var && !else_unreachable\n          merged = nil\n' \
+  -- check_port_fn typing_port emptied_values
+mutate_compiler_source "a call given a value that never comes ends the flow" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'ends it, `f(raise "x") + 1` does not.\n' \
+  $'ends it, `f(raise "x") + 1` does not.\n      @unreachable = true\n' \
+  -- check_port_fn typing_port emptied_values
+mutate_compiler_source "a call on a variable the tests left no value is a NoReturn" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if emptied_operand?(node)' \
+  '      if false' \
+  -- check_port_fn leaf_arguments_port
+mutate_compiler_source "a \`defer\` of such a call ends its scope" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $' if cleanup_type.is_a?(NoReturnType) && !untyped_in_hosted?(cleanup)\n' \
+  $' if cleanup_type.is_a?(NoReturnType)\n' \
+  -- check_port_fn typing_port emptied_values
+mutate_compiler_source "a kept block that ends in such a call gives its def a type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'                if block_type.is_a?(NoReturnType) && untyped_in_hosted?(block_body)\n' \
+  $'                if false && untyped_in_hosted?(block_body)\n' \
+  -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_emptied_block_refused.iyi" --prelude
+mutate_compiler_source "an instance made before its superclass's include is resolved is no includer" \
+  "$REPO/src/compiler/types/types.iyi" \
+  $'is one (TypeInstances#include_in_inherited).\n  def add_including_type(type : Type) : Nil\n    return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)\n    return nil if @including_types.any? { |known| known.object_id == type.object_id }\n    @including_types << type\n    TypeQueries.all_subclasses(type).each { |sub| add_including_type(sub) if sub.is_a?(GenericClassInstanceType) }\n' \
+  $'is one (TypeInstances#include_in_inherited).\n  def add_including_type(type : Type) : Nil\n    return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)\n    return nil if @including_types.any? { |known| known.object_id == type.object_id }\n    @including_types << type\n' \
+  -- check_port_fn typing_port inherited_includes
+mutate_compiler_source "an instance with subclasses is no instance of the generic it descends from" \
+  "$REPO/src/compiler/types/intersect.iyi" \
+  $'    return t1 if base.is_a?(GenericInstanceType) && t2.is_a?(GenericClassType) && !instance_and_generic(program, base, t2).nil?\n' \
+  '' \
+  -- check_port_fn typing_port inherited_includes
+mutate_compiler_source "a block that reads a variable a loop's condition leaves no value has a type" \
+  "$REPO/src/compiler/lower/block.iyi" \
+  'if bt.nil? && reads_untyped_local?(low, block.body)' \
+  'if false' \
+  -- check_port_fn typing_port emptied_values
+mutate_compiler_source "what a Nil def's body ends in is the call's value" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '&& answers_nil?(def_node)' \
+  '&& answers_nil?(def_node) && false' \
+  -- check_port_fn typing_port nil_answer
+mutate_compiler_source "what a Nil def's body ends in is the call's value where a break gives the same type" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '&& answers_nil?(def_node)' \
+  '&& answers_nil?(def_node) && !(ret.is_a?(UnionType) && ret.union_types.includes?(given))' \
+  -- check_port_fn nil_answer_apart_port
+mutate_compiler_source "a yield whose block leaves nothing is no value a test took away" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
+  '    return false if writer.nil? || !given.is_a?(Compiler::Syntax::Ast::Block)' \
+  '    return false if true || writer.nil? || !given.is_a?(Compiler::Syntax::Ast::Block)' \
+  -- check_port_fn typing_port emptied_values
+mutate_compiler_source "a variable a block nothing reaches gives its parameter is no longer there" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          blk_vars[name] = base' \
+  '          nil' \
+  -- check_port_fn typing_port emptied_values
 mutate_compiler_source "a block's jump says nothing beside a value a test leaves no type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    partial = @speculation.depth > 0 || @dead_depth > 0' \
   '    partial = @speculation.depth > 0' \
   -- check_port_fn typing_port narrowed_values
 mutate_compiler_source "a hash of a value a test leaves no type is not one" \
-  "$REPO/src/compiler/lower/call.iyi" \
-  '  when HashLiteral                 then node.entries.flat_map { |entry| [entry.key, entry.value] }' \
+  "$REPO/src/compiler/lower/helpers.iyi" \
+  '  when HashLiteral         then node.entries.flat_map { |entry| [entry.key, entry.value] }' \
   '' \
   -- check_port_fn typing_port narrowed_values
 mutate_compiler_source "a number a trait of a union takes is cast to the number beside it" \
@@ -8948,6 +9107,26 @@ mutate_compiler_source "a task whose own group names its parameter alike uses th
   '      node.args.none? { |arg| arg.name == @name }' \
   '      true' \
   -- check_port_fn typing_port group_shapes
+mutate_compiler_source "a for in a macro's text stands where it is written" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '      return MacroFor.new(vars, exp, body).at_end(token_end_location)' \
+  '      return MacroFor.new(vars, exp, body).at(location).at_end(token_end_location)' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a def of a type's parent overrides the parent's own" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if implemented == false' \
+  '      return true' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a type's class variables leave out the ones it inherits" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    type.parents.each { |parent| collect_class_vars(parent, found) }' \
+  '    nil' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a macro's for in a program's code stands nowhere" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '      macro_control.at(location)' \
+  '      macro_control' \
+  -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "the parameter after a macro's splat takes the last argument" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '      while i < call.args.size' \

@@ -76,6 +76,10 @@
   before it writes the program.** A read whose type leaves out what the variable
   can hold there stops the build with the variable, its place and a way around
   it, where the program would have died or printed a wrong value.
+- **A variable a block reads through two calls has every type it is given in the
+  self-hosted compiler.** Where the variable took another type later in the
+  block around it, in a loop or beside a proc, a program could read it as the
+  type it had before, and died.
 - **A block that jumps out for the one type a variable has there starts its next
   turn right in the self-hosted compiler.** With `break if d.is_a?(String)` last
   in a block that swaps `d` with another variable, a block inside it read `d` as

@@ -7957,6 +7957,11 @@ mutate_compiler_source "a block visited again starts with what a statement in it
   '        elsif !blk.declares?(name)' \
   '        elsif false' \
   -- check_port_fn named_read_port settled_breaks
+mutate_compiler_source "a body that took an instance typed for another entry is taken where none of those is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return nil if latest.stale && @speculation.fresh' \
+  '' \
+  -- check_port_fn named_read_port settled_breaks
 mutate_compiler_source "a call typed again loses the variables its block's breaks leave it with" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          writer_owner.exits = former.exits' \

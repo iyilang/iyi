@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Changed
+
+- **CI builds iyi with the compiler written in iyi, from the last seed.** The
+  new `selfbuilt` job takes the fixed-point compiler master's self-host gates
+  kept, has it build the branch's compile tool twice to identical bytes, and
+  builds and runs every test under `test/` and `bench/std_*_test.iyi` with it,
+  on Linux x86_64, macOS arm64 and Windows x86_64. No Crystal compiler runs.
+  A branch that needs a compiler feature the seed lacks fails with that
+  message until master keeps a newer seed (@jwaldrip).
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`

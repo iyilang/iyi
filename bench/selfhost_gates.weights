@@ -115,7 +115,7 @@ selfhost_captured_yield_exercise             71    # linux 24 (n=5); windows 59 
 selfhost_closures_exercise                   522   # linux 261 (n=5); windows 435 (n=5); darwin 174 (n=2)
 selfhost_command_exercise                    150   # linux 84 (n=5); windows 125 (n=5); darwin 41 (n=2)
 selfhost_compile_exercise                    11479 # linux 8004 (n=5); windows 9566 (n=4); darwin 2869 (n=2)
-selfhost_compile_2_exercise                  11848 # linux 7482 (n=5); windows 9404 (n=5); darwin 2956 (n=2)
+selfhost_compile_2_exercise                  11848 # raised for the deal, by its seconds 11285: linux 7482, darwin 2956, windows 9404
 selfhost_compile_3_exercise                  10973 # linux 5248 (n=5); windows 9144 (n=5); darwin 2669 (n=1)
 selfhost_daemon_exercise                     86    # linux 74 (n=5); windows 72 (n=4); darwin 27 (n=2)
 selfhost_default_values_exercise             1592  # linux 883 (n=5); windows 1327 (n=5); darwin 476 (n=2)
@@ -153,7 +153,7 @@ selfhost_parse_ahead_exercise                86    # linux 50 (n=5); windows 72 
 selfhost_parser_exercise                     1520  # linux 598 (n=5); windows 1267 (n=5); darwin 323 (n=2)
 selfhost_pipeline_1_exercise                 5834  # linux 5596 (n=5); windows 4862 (n=4); darwin 3191 (n=2)
 selfhost_pipeline_2_exercise                 7338  # linux 5990 (n=5); windows 6115 (n=5); darwin 4857 (n=2)
-selfhost_pipeline_3_exercise                 5317  # linux 4707 (n=5); windows 3896 (n=5); darwin 3326 (n=2)
+selfhost_pipeline_3_exercise                 5317  # raised for the deal, by its seconds 4989: linux 4707, darwin 3326, windows 3896
 selfhost_pipeline_4_exercise                 4774  # linux 4046 (n=5); windows 3978 (n=3); darwin 2707 (n=2)
 selfhost_pipeline_5_exercise                 6737  # linux 6737 (n=5); windows 5283 (n=5); darwin 3808 (n=2)
 selfhost_pipeline_6_exercise                 5500  # linux 4413 (n=5); windows 4583 (n=5); darwin 2674 (n=2)

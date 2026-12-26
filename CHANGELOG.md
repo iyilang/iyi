@@ -31,6 +31,10 @@
   the hosted compiler (AArch64); `--release` inlined it already
   (#429, @jwaldrip).
 
+- **A Windows program that gets no memory says which request failed.** It
+  ends with "iyi: out of memory (a commit of 65536 bytes, error 1455)": what
+  the runtime asked for, how much, and Windows' own error number.
+
 ### Fixed
 
 - **The self-hosted compiler keeps two files' private types of one name
@@ -34171,7 +34175,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,887-line library and nothing else. Every other
+  written against iyi's own 37,932-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

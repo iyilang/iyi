@@ -7794,9 +7794,9 @@ mutate_compiler_source "a block typed again keeps what its yields gave the block
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      restore_blocks(held_blocks)
       truncate_yields(yields_mark)
-      accept_settled_body(blk.body)' \
+      forget_declared(declared_mark)' \
   '      truncate_yields(yields_mark)
-      accept_settled_body(blk.body)' \
+      forget_declared(declared_mark)' \
   -- check_port_fn typing_port yield_answers
 mutate_compiler_source "every variable of a loop is bound at once where a test kept a whole type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7949,6 +7949,11 @@ mutate_compiler_source "a block typed again loses the types of its own locals" \
   '          writer_owner.local_storage = LocalStorage.new(held_locals.unions, ' \
   '          writer_owner.local_storage = LocalStorage.new(LocalTable.new, ' \
   -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a block typed again takes an instance that writes to another scope's locals" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    tables.each_with_index { |table, index| return false unless table.object_id == flow.tables[index].object_id }' \
+  '    tables.each_with_index { |table, index| return false if false && table.object_id != flow.tables[index].object_id }' \
+  -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a block typed again loses which of its locals are read unset" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'Set(String).new, held_locals.nil_resets, held_locals.declared)' \
@@ -7958,6 +7963,28 @@ mutate_compiler_source "a block typed again meets the local it declares as one d
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'Set(String).new, held_locals.nil_resets, held_locals.declared)' \
   'Set(String).new, held_locals.nil_resets, Hash(String, DeclaredLocal).new)' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a block typed again has declared what its first typing did" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @var_declared = owner.local_storage.declared
+      forget_declared(0)' \
+  '      @var_declared = owner.local_storage.declared' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "statements typed again have declared what the pass before did" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          forget_declared(pass.declared_mark)' \
+  '          nil' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a loop typed again has declared what the pass before did" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      forget_declared(declared_mark)
+      @kept_unfalsy = false' \
+  '      @kept_unfalsy = false' \
+  -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a block visited again starts with the locals its last visit left" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      blk_vars = entry_now.dup' \
+  '      nil' \
   -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a callee typed again loses which of its locals are read unset" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

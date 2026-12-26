@@ -254,6 +254,8 @@ pub class BlockFlow
   getter epoch : Int32 = ClosuredHints.active.epoch
   # What the block's `return`s gave the def it is written in.
   property returned : Array(Type?)? = nil
+  # Where a write to each of `names`, and to each name of the blocks its yields run, was kept (MainVisitor#written_tables).
+  property tables : Array(LocalTable) = [] of LocalTable
 
   def initialize(@storage : LocalTable, @names : Array(String), @entry : LocalTable, @delta : LocalTable, @yield_entry : Array(Type?)? = nil, @writes : LocalTable = LocalTable.new, @reads : Array(Tuple(ClosuredMeta, Int32)) = [] of Tuple(ClosuredMeta, Int32))
   end
@@ -891,6 +893,9 @@ pub class SpeculationLedger
   property stale_hits : Int32 = 0
   property fresh : Bool = false
 
+  # How many times a declaration of a local was typed (DeclaredLocal#met).
+  property declared_clock : Int32 = 0
+
   # No recursive frame: what was typed read no type that may still grow.
   SETTLED = 2147483647
 
@@ -1034,6 +1039,10 @@ pub class DeclaredLocal
   # The refusal count when a write first took `assigned` past `flow` in the pass typing the declaration, -1 before:
   # hosted typed every statement before that write with what the local held there, and reported what failed.
   property widened_at : Int32
+  # When it was last met (SpeculationLedger#declared_clock), and whether the pass now typing its scope has met it. One an earlier
+  # pass left is no local yet: a block before it writes a local of its own by that name (MainVisitor#forget_declared).
+  property met : Int32 = 0
+  property live : Bool = true
 
   def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?)
     @flow = nil
@@ -1058,6 +1067,8 @@ pub class DeclaredSettle
   property passes : Int32
   # SpeculationLedger#stale_hits when this pass started, and #fresh before the list started settling.
   property stale_mark : Int32 = 0
+  # SpeculationLedger#declared_clock when the first pass started.
+  property declared_mark : Int32 = 0
   property fresh_before : Bool = false
   # ClosuredHints#read_log's size when this pass started, and whether the list's passes settle closured reads too.
   property closured_mark : Int32 = 0
@@ -5510,10 +5521,23 @@ pub class MainVisitor < TypeNodeHost
   # The written type of local `name` in the storage being typed (hosted MetaVar#freeze_type), routed as
   # merge_var_union routes the storage.
   def declared_local(name : String) : DeclaredLocal?
-    if owner = @var_owners[name]?
-      return owner.declared[name]?
-    end
-    @var_declared[name]?
+    owner = @var_owners[name]?
+    found = (owner ? owner.declared : @var_declared)[name]?
+    return nil if found.nil? || !found.live
+    found
+  end
+
+  # The entry the declaration *node* of the local *name* has, met in this pass or in an earlier one.
+  def declared_here(name : String, node : ASTNode) : DeclaredLocal?
+    owner = @var_owners[name]?
+    found = (owner ? owner.declared : @var_declared)[name]?
+    found && found.node.object_id == node.object_id ? found : nil
+  end
+
+  # A pass over statements begins: what an earlier pass over them declared, the declarations met since *mark*, is not declared yet.
+  def forget_declared(mark : Int32) : Nil
+    @var_declared.each { |name, declared| declared.live = false if declared.met >= mark }
+    nil
   end
 
   # The local *name* is assigned *value*, which has no type: its reads report why. The type it had before does not
@@ -5530,19 +5554,23 @@ pub class MainVisitor < TypeNodeHost
   # Hosted visit(TypeDeclaration) and visit(UninitializedVar) record the written type on the MetaVar; typing the
   # same declaration again (a loop's next pass, a block's next yield) keeps the entry, as hosted visits it once.
   def declare_local(name : String, node : ASTNode, type : Type, assigned : Type?, site : ASTNode?) : Nil
-    if existing = declared_local(name)
-      if existing.node.object_id == node.object_id
-        if written = assigned
-          existing.assigned = (before = existing.assigned) ? @program.type_merge(before, written) : written
-        end
-        return nil
+    owner = @var_owners[name]?
+    declared = owner ? owner.declared : @var_declared
+    clock = @speculation.declared_clock
+    @speculation.declared_clock = clock + 1
+    if existing = declared_here(name, node)
+      # The list it settles in now may be another than when it was met before: it is logged again.
+      existing.flow = nil unless existing.live
+      existing.met = clock
+      existing.live = true
+      if written = assigned
+        existing.assigned = (before = existing.assigned) ? @program.type_merge(before, written) : written
       end
+      return nil
     end
-    declared = @var_declared
-    if owner = @var_owners[name]?
-      declared = owner.declared
-    end
-    declared[name] = DeclaredLocal.new(type, node, assigned, site)
+    made = DeclaredLocal.new(type, node, assigned, site)
+    made.met = clock
+    declared[name] = made
     nil
   end
 
@@ -5558,13 +5586,12 @@ pub class MainVisitor < TypeNodeHost
   # a local written before, cannot be declared ("variable 'x' already declared"). The declaration typed again is not
   # another one.
   def local_already_declared?(name : String, node : ASTNode) : Bool
-    if existing = declared_local(name)
-      return existing.node.object_id != node.object_id
+    owner = @var_owners[name]?
+    if existing = (owner ? owner.declared : @var_declared)[name]?
+      return false if existing.node.object_id == node.object_id
+      return true if existing.live
     end
-    unions = @var_unions
-    if owner = @var_owners[name]?
-      unions = owner.unions
-    end
+    unions = owner ? owner.unions : @var_unions
     @vars.has_key?(name) || unions.has_key?(name) || @untyped_locals.has_key?(name)
   end
 
@@ -5919,7 +5946,7 @@ pub class MainVisitor < TypeNodeHost
         # Typed again (a loop's next pass, a block's next yield, a settling pass of visit(Expressions)), the
         # declaration's reads start from every value written to the local so far, as hosted's MetaVar holds them.
         flow = stored
-        if (existing = declared_local(v.name)) && existing.node.object_id == node.object_id
+        if existing = declared_here(v.name, node)
           if before = existing.assigned
             flow = merge_flow(before, stored)
           end
@@ -6571,6 +6598,7 @@ pub class MainVisitor < TypeNodeHost
           if i == settle_from && settle.nil?
             started = DeclaredSettle.new(@vars.dup, @untyped_locals.dup, @unreachable, @flow_dead, dead_here, cut_here, @dead_depth, @inert_depth, @refusals.size, @speculation.entries.size, @declared_log.size, @settle_undo.size)
             started.stale_mark = @speculation.stale_hits
+            started.declared_mark = @speculation.declared_clock
             started.fresh_before = @speculation.fresh
             started.closured = closured_from >= 0
             started.in_place = in_place_from >= 0
@@ -6673,6 +6701,7 @@ pub class MainVisitor < TypeNodeHost
           pass.stale_mark = @speculation.stale_hits
           @speculation.depth = @speculation.depth + 1
           ClosuredHints.active.truncate_log(pass.closured_mark) if pass.closured
+          forget_declared(pass.declared_mark)
           i = settle_from
           next
         end
@@ -8009,8 +8038,10 @@ pub class MainVisitor < TypeNodeHost
     yields_mark = (nodes = @current_yield_nodes) ? nodes.size : 0
     growth = NestGrowth.new
     endless : String? = nil
+    declared_mark = @speculation.declared_clock
     while pass < 32 && endless.nil?
       pass = pass + 1
+      forget_declared(declared_mark)
       @kept_unfalsy = false
       refusal_mark = @refusals.size
       entry_mark = @speculation.entries.size
@@ -8759,6 +8790,7 @@ pub class MainVisitor < TypeNodeHost
       @nil_candidates = owner.local_storage.nil_candidates
       @nil_resets = owner.local_storage.nil_resets
       @var_declared = owner.local_storage.declared
+      forget_declared(0)
       if unpacked.any? { |name| @var_declared.has_key?(name) }
         @var_declared = @var_declared.dup
         unpacked.each { |name| @var_declared.delete(name) }
@@ -8896,6 +8928,7 @@ pub class MainVisitor < TypeNodeHost
     breaks_mark = (breaks = @break_types) ? breaks.size : 0
     returns_mark = (returned = @return_types) ? returned.size : 0
     closured_params(blk, blk.args)
+    declared_mark = @speculation.declared_clock
     accept_settled_body(blk.body)
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
@@ -8933,6 +8966,9 @@ pub class MainVisitor < TypeNodeHost
     endless : String? = nil
     while revisit && (ctx = callee_context_vars) && passes < ctx.size * 4 + 4 && endless.nil?
       passes += 1
+      # The block starts with what its last visit did, not with the locals of its own that visit left: a block in it before one is
+      # written has a local of its own by that name.
+      blk_vars = entry_now.dup
       ctx.each do |name, before|
         base = passes <= SHRINKING_PASSES ? before : entry_now[name]? || before
         if after = @vars[name]?
@@ -8966,6 +9002,7 @@ pub class MainVisitor < TypeNodeHost
       truncate_returns(returns_mark)
       restore_blocks(held_blocks)
       truncate_yields(yields_mark)
+      forget_declared(declared_mark)
       accept_settled_body(blk.body)
       revisit = false
       ctx.each do |name, before|
@@ -11227,6 +11264,11 @@ pub class MainVisitor < TypeNodeHost
     return false unless flow.epoch == ClosuredHints.active.epoch && ClosuredHints.active.reads_current?(flow.reads)
     return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)
     return false unless block_entry_holds?(flow)
+    # A block typed again keeps its own storage, but may be typed in a scope that keeps the locals around it in other tables:
+    # a call typed to bind its def's free variable is typed in one of its own. The writes made again are for those it knew.
+    tables = written_tables(flow.names, @var_owners, @var_unions, flow.yield_entry ? @current_call_block : nil)
+    return false unless tables.size == flow.tables.size
+    tables.each_with_index { |table, index| return false unless table.object_id == flow.tables[index].object_id }
     if recorded = flow.yield_entry
       now = yield_entry(@current_call_block, @current_block_context_vars)
       return false unless now.size == recorded.size
@@ -11242,6 +11284,30 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     true
+  end
+
+  # The table a write to each of *names* is kept in, in a scope whose own locals are in *storage*; then the same for the names
+  # of `call_block`, the block its yields run, in its writer's scope, and on up while that block yields too (yield_entry).
+  def written_tables(names : Array(String), owners : Hash(String, LocalStorage)?, storage : LocalTable, call_block : Block?) : Array(LocalTable)
+    tables = [] of LocalTable
+    names.each { |name| tables << written_table(name, owners, storage) }
+    blk = call_block
+    while b = blk
+      owner = @block_owners[b]?
+      break if owner.nil?
+      walk = BlockNames.new(self)
+      b.body.accept(walk)
+      walk.names.each { |name| tables << written_table(name, owner.var_owners, owner.local_storage.unions) }
+      blk = walk.yields ? owner.call_block : nil
+    end
+    tables
+  end
+
+  def written_table(name : String, owners : Hash(String, LocalStorage)?, storage : LocalTable) : LocalTable
+    if owners && (owner = owners[name]?)
+      return owner.unions
+    end
+    storage
   end
 
   # What the names of `call_block`, the block a yield in the def being typed runs, hold in its writer's flow
@@ -12440,7 +12506,7 @@ pub class MainVisitor < TypeNodeHost
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets, old_var_declared)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         # A local declared without a value is not in @vars until its first write, which may be the block's.
-        old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
+        old_var_declared.each { |name, declared| writer_owners[name] = writer_storage if declared.live && !writer_owners.has_key?(name) }
         # Nor is one the branch the block is written in narrowed out, which the block can write and the branch read after.
         old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         writer_owner = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, old_dead_depth, @reach_owner)
@@ -12861,6 +12927,7 @@ pub class MainVisitor < TypeNodeHost
         if cache_key && !target_def.uses_block_arg?
           block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark), old_untyped_locals)
           block_flow.returned = start.returned if old_return_types
+          block_flow.tables = written_tables(block_flow.names, old_var_owners, old_var_unions, block_flow.yield_entry ? old_block_call : nil)
         end
       end
       scan = BlockWrites.new(self)
@@ -17333,7 +17400,7 @@ pub class MainVisitor < TypeNodeHost
     # its freeze_type, and one that already has another type refuses. Typed again (a loop's next pass), it is the
     # same declaration, which hosted visits once.
     name = var.as(Var).name
-    existing = declared_local(name)
+    existing = declared_here(name, node) || declared_local(name)
     revisit = !existing.nil? && existing.as(DeclaredLocal).node.object_id == node.object_id
     @vars.delete(name) if revisit
     unions = @var_unions

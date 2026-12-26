@@ -7949,11 +7949,23 @@ mutate_compiler_source "a call on a generic class no instance is made of is type
   '        return false if rec_type.is_a?(GenericClassType) && leaf_call_untyped?(node, rec_type)' \
   '' \
   -- check_port_fn typing_port extended_program
+# The build stops at the read before the program is lowered (semantic/local_flow.iyi): built, the program would die.
+named_read_port() {
+  typing_port "$1" && return 0
+  grep -q "is read as .* here, but it can hold" "$WORK/why" && return 1
+  echo "    not named by the check of the locals: $(cat "$WORK/why")"
+  return 0
+}
 mutate_compiler_source "a block visited again starts with what a statement in its body wrote" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        elsif !blk.declares?(name)' \
   '        elsif false' \
-  -- check_port_fn typing_port settled_breaks
+  -- check_port_fn named_read_port settled_breaks
+mutate_compiler_source "a body that took an instance typed for another entry is taken where none of those is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return nil if latest.stale && @speculation.fresh' \
+  '' \
+  -- check_port_fn named_read_port settled_breaks
 mutate_compiler_source "a call typed again loses the variables its block's breaks leave it with" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          writer_owner.exits = former.exits' \

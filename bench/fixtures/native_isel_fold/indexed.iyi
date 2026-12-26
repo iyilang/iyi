@@ -27,3 +27,8 @@ puts "#{values64[2] * 2_i64}"
 puts "#{values64[1]}"
 puts "#{values8[2].to_i64}"
 puts "#{values8[2].to_i64}"
+# held_behind reads values64[2] twice, held_index values64[1], held_pair both, named_behind both.
+puts "#{values64[2] * 2_i64}"
+puts "#{values64[1]}"
+puts "#{values64[1] + values64[2]}"
+puts "#{values64[1] + values64[2]}"

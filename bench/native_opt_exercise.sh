@@ -3187,6 +3187,11 @@ prove_mutation 'SK2: a value is made behind the phi that reads it' src/compiler/
   '    return to if @cfg.preds(@to).size == 1 # sink-ahead-of-phi' \
   -- mutation_check SK2 sink raise || fail 'SK2 was not caught'
 mutation_result SK2
+prove_mutation 'SK3: an address that leaves its base is made behind the call it is held over' src/compiler/ir/opt/sink.iyi \
+  '        next if called && inst.op == Op::Gep && leaves_base?(inst) # sink-held' \
+  '        nil # sink-held' \
+  -- mutation_check SK3 sink held_keep || fail 'SK3 was not caught'
+mutation_result SK3
 # The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
 # and the programs print other bytes.
 optimized_mutation_check() {

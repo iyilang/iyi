@@ -5,6 +5,7 @@ import compiler/ir/inst::{Op, Inst, MemAux, CallAux, IntrinsicAux, AsmAux, Order
 import compiler/ir/function::{Function, Global}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/module::{Module}
+import compiler/ir/opt/fold::{int_value}
 
 pub def returns_twice_call?(inst : Inst) : Bool
   return false unless inst.op == Op::Call || inst.op == Op::Invoke
@@ -130,6 +131,25 @@ end
 pub def pure?(i : Inst) : Bool
   return false if i.op == Op::Alloca || i.op == Op::Freeze || i.op == Op::Phi
   !has_side_effects?(i) && !reads_memory?(i) && !writes_memory?(i) && !opaque?(i)
+end
+
+# Whether an address may lie in an object that its base is not in: `finish + -1`, where `finish` is the end of a buffer, or an element
+# at a number the program computes. The collector keeps what a register or the stack points into, and such a base points past it. Where
+# a load behind a call names the base and the distance, or the address is made only there, nothing holds the buffer over the call.
+# A frame and a global need nobody to hold them, a type's id (the one distance of 32 bits) lies ahead of the object the base is, and an
+# address made of a number holds what the number does.
+pub def leaves_base?(gep : Inst) : Bool
+  base = gep.args[0]
+  return false if base.is_a?(Global)
+  return false if base.is_a?(Inst) && (base.as(Inst).op == Op::Alloca || base.as(Inst).op == Op::IntToPtr || base.as(Inst).op == Op::ThreadLocalAddr)
+  return false if gep.args.size == 2 && gep.args[1].type.bits == 32 && !int_value(gep.args[1]).nil? # held-type-id
+  k = 1
+  while k < gep.args.size
+    at = int_value(gep.args[k])
+    return true if at.nil? || at.as(Int64) < 0_i64 # held-ahead
+    k = k + 1
+  end
+  false
 end
 
 pub def runtime_entry?(f : Function) : Bool

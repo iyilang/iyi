@@ -1,0 +1,34 @@
+; iyi-ir 1
+source_filename = "held_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; An address ahead of its base is held itself over the call, where the base may be the end of a buffer: it is not made on the way
+; that alone reads it.
+declare external i64 @mix(i64, i64)
+define external i64 @back(ptr %finish, i32 %at, i32 %count) {
+entry:
+  %last = getelementptr inbounds i64, ptr %finish, i64 -1
+  %sum = call i64 (i64, i64) @mix(i64 1, i64 2)
+  %c = icmp ult i32 %at, %count
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 %sum
+no:
+  %v = load i64, ptr %last, align 8
+  %r = add i64 %v, %sum
+  ret i64 %r
+}
+
+define external i64 @computed(ptr %base, i64 %by, i32 %at, i32 %count) {
+entry:
+  %place = getelementptr inbounds i64, ptr %base, i64 %by
+  %sum = call i64 (i64, i64) @mix(i64 1, i64 2)
+  %c = icmp ult i32 %at, %count
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 %sum
+no:
+  %v = load i64, ptr %place, align 8
+  %r = add i64 %v, %sum
+  ret i64 %r
+}

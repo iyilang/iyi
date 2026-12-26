@@ -32,6 +32,7 @@ import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_m
 import compiler/native/target::{TargetDesc, TlsForm, undecided_routine}
 import compiler/native/aarch64/abi::{aarch64_target}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, c_signature?, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
+import compiler/ir/opt/effects::{leaves_base?}
 import compiler/ir/opt/fold::{high_word_zero?}
 import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic, signed_magic}
 import compiler/native/aarch64/peephole::{fold_peepholes}
@@ -134,7 +135,9 @@ class Isel
     @index = FunctionInts.new(own)
     @uses = FunctionInts.new(own)
     @mem_uses = FunctionInts.new(own)
-    @unindexed = FunctionMap(Bool).new(own)
+    @places = FunctionInts.new(own)
+    @called = -1
+    @unfolded = FunctionMap(Bool).new(own)
     @users = FunctionMap(Array(Inst)).new(own)
     @inst_blocks = FunctionInts.new(own)
     @deferred = FunctionMap(DeferredKind).new(own)
@@ -751,8 +754,11 @@ class Isel
   def plan_folds : Nil
     block = 0
     @fn.blocks.each do |b|
+      place = 0
       b.insts.each do |i|
         @inst_blocks[i] = block
+        @places[i] = place
+        place = place + 1
         if i.op == Op::Load && !acquire_on_load?(i.aux.as(MemAux).ordering)
           @mem_uses.count(i.args[0])
         elsif i.op == Op::Store && !release_on_store?(i.aux.as(MemAux).ordering) && i.args[0] != i.args[1]
@@ -774,8 +780,11 @@ class Isel
     end
     block = 0
     @fn.blocks.each do |b|
+      @called = -1
       b.insts.each do |i|
-        if i.op == Op::CondBr
+        if i.op == Op::Call
+          @called = @places[i] # held-call
+        elsif i.op == Op::CondBr
           plan_branch(i, block)
         elsif i.op == Op::Load && !acquire_on_load?(i.aux.as(MemAux).ordering)
           plan_address(i.args[0], i.type, block)
@@ -828,6 +837,7 @@ class Isel
       return nil if plan.is_a?(String)
       shape = plan.as(GepPlan)
       return nil unless shape.terms.empty?
+      return {pointer, 0_i64} if leaves_base?(gep) && @deferred[gep]? != DeferredKind::Address # held-pair
       return {gep.args[0], shape.const_off}
     end
     {pointer, 0_i64}
@@ -931,6 +941,8 @@ class Isel
     bind_result(o, [canon(d, o.type)])
   end
 
+  # An address that only loads and stores read is named by each of them, base and distance: a fixed one in any block, one scaled by the
+  # width of all its accesses in its own block. Where one access cannot, none does.
   def plan_address(v : Value, access : IrType, block : Int32) : Nil
     return unless v.is_a?(Inst) && (@uses[v]? || 0) == (@mem_uses[v]? || 0) # address-only-uses
     gep = v.as(Inst)
@@ -938,14 +950,14 @@ class Isel
     plan = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args)
     return if plan.is_a?(String)
     shape = plan.as(GepPlan)
-    if shape.terms.empty?
-      @deferred[gep] = DeferredKind::Address
-      return
-    end
-    if @inst_blocks[gep]? == block && !@unindexed.has_key?(gep) && scales_by_access?(gep, shape, access)
-      @deferred[gep] = DeferredKind::IndexedAddress
+    fixed = shape.terms.empty?
+    here = @inst_blocks[gep]? == block
+    folds = !@unfolded.has_key?(gep) && (fixed || (here && scales_by_access?(gep, shape, access)))
+    folds = false if leaves_base?(gep) && !(here && @places[gep] > @called) # held-over-call
+    if folds
+      @deferred[gep] = fixed ? DeferredKind::Address : DeferredKind::IndexedAddress
     else
-      @unindexed[gep] = true
+      @unfolded[gep] = true
       @deferred.delete(gep) # mixed-width-address
     end
   end

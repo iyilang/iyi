@@ -250,6 +250,12 @@ expect("indexed", "shared_address", [op("LdrReg"), op("StrReg")], [op("Mul"), op
 for fn in ("shared_mixed", "shared_value", "shared_across"):
     expect("indexed", fn, [op("Ldr")], [op("LdrReg")])
 expect("indexed", "shared_field", [r"Ldr/64 .*#imm=8", r"Str/64 .*#imm=8"], [op("AddImm")])
+# An address ahead of its base, or at a number of elements the program computes, is held itself over a call: the collector may be
+# asked in it, and the base can be the end of the buffer.
+expect("indexed", "held_behind", [op("SubImm") + r".*#imm=8", op("Ldr")], [r"Ldr/64 .*#imm=-8"])
+expect("indexed", "held_index", [op("Ldr")], [op("LdrReg")])
+expect("indexed", "held_pair", [op("SubImm") + r".*#imm=8", op("SubImm") + r".*#imm=16"], [op("Ldp")])
+expect("indexed", "named_behind", [r"Ldr/64 .*#imm=-8", r"Str/64 .*#imm=-8"], [op("SubImm") + r".*#imm=8$"])
 for fn in ("trunc_zext", "trunc_sext"):
     expect("indexed", fn, [], [op("Ubfm") + r".*#imm=32", op("Sbfm") + r".*#imm=32"])
 for fn in ("s16_m7", "u8_p3", "u16_p7", "u32_p10", "u64_p7"):
@@ -574,7 +580,12 @@ prove_shape_mutation() {
 }
 prove_shape_mutation "address: a shared address read as a value is folded away" \
   '(@uses[v]? || 0) == (@mem_uses[v]? || 0) # address-only-uses' 'true # address-only-uses'
-prove_shape_mutation "address: a shared index folds outside its own block" '@inst_blocks[gep]? == block && ' ''
+prove_shape_mutation "address: a shared index folds outside its own block" '(here && scales_by_access?' '(scales_by_access?'
+prove_shape_mutation "address: one that leaves its base is named by its parts behind a call" \
+  'folds = false if leaves_base?(gep) && !(here && @places[gep] > @called) # held-over-call' 'nil # held-over-call'
+prove_shape_mutation "address: a call is not seen between an address and its load" '@called = @places[i] # held-call' 'nil # held-call'
+prove_shape_mutation "pair: two loads name the base their addresses leave" \
+  'return {pointer, 0_i64} if leaves_base?(gep) && @deferred[gep]? != DeferredKind::Address # held-pair' 'nil # held-pair'
 prove_shape_mutation "pair: two volatile loads become one Ldp" 'a.volatile || b.volatile || ' ''
 prove_shape_mutation "pair: two acquire loads become one Ldp" \
   ' || a.ordering != Ordering::NotAtomic || b.ordering != Ordering::NotAtomic' ''

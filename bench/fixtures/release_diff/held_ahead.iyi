@@ -1,0 +1,102 @@
+@[Unsafe("addresses in a buffer that nothing else holds, across a collection")]
+# A buffer reached only through an address made from its end: `finish + -1`, `finish + by`. The end lies past the buffer, so what is
+# kept over a call has to be the address itself; the parts of it named in each load leave the buffer to the collector.
+import std/gc::{GC}
+import std/int
+
+@[NoInline]
+def filled(size : Int32, value : Int64) : Pointer(Int64)
+  start = Pointer(Int64).malloc(size.to_u64)
+  i = 0
+  while i < size
+    start[i] = value
+    i += 1
+  end
+  start + size
+end
+
+# A collection, and as many buffers of the size as take the place of one it freed.
+@[NoInline]
+def reuse(size : Int32) : Int64
+  GC.collect
+  sum = 0_i64
+  i = 0
+  while i < 200
+    sum &+= filled(size, 9_i64)[-1]
+    i += 1
+  end
+  sum
+end
+
+@[NoInline]
+def read_once(size : Int32) : Int64
+  last = filled(size, 41_i64) + -1
+  sum = reuse(size)
+  last.value &+ sum
+end
+
+@[NoInline]
+def read_again(size : Int32) : Int64
+  last = filled(size, 41_i64) + -1
+  last.value = last.value &+ 1_i64
+  sum = reuse(size)
+  last.value = last.value &+ sum
+  last.value
+end
+
+@[NoInline]
+def computed(size : Int32, by : Int32) : Int64
+  place = filled(size, 41_i64) + by
+  place.value = place.value &+ 1_i64
+  sum = reuse(size)
+  place.value = place.value &+ sum
+  place.value
+end
+
+@[NoInline]
+def computed_once(size : Int32, by : Int32) : Int64
+  place = filled(size, 41_i64) + by
+  sum = reuse(size)
+  place.value &+ sum
+end
+
+@[NoInline]
+def in_a_branch(size : Int32, ask : Int32) : Int64
+  last = filled(size, 41_i64) + -1
+  if ask > 3
+    sum = reuse(size)
+    return last.value &+ sum
+  end
+  last.value
+end
+
+@[NoInline]
+def two_words(size : Int32) : Int64
+  finish = filled(size, 41_i64)
+  last = finish + -1
+  ahead = finish + -2
+  sum = reuse(size)
+  last.value &+ ahead.value &+ sum
+end
+
+# The way of a number that does not fit is hardly ever gone, and what it alone reads is made there.
+@[NoInline]
+def in_a_seldom_way(size : Int32, at : UInt32, count : UInt32) : Int64
+  last = filled(size, 41_i64) + -1
+  sum = reuse(size)
+  if at < count
+    sum &+ 41_i64
+  else
+    last.value &+ sum
+  end
+end
+
+def tell(name : String, wrong : Int32) : Nil
+  puts "#{name}: #{wrong} of 30 lost"
+end
+
+{% for call in ["read_once(6)", "read_again(6)", "computed(6, -2)", "computed_once(6, -2)", "in_a_branch(6, lost + 5)", "two_words(6)", "in_a_seldom_way(6, lost.to_u32 + 9_u32, 5_u32)"] %}
+  lost = 0
+  30.times { lost += 1 if {{call.id}} < 1800_i64 + 41_i64 || {{call.id}} > 1800_i64 + 82_i64 }
+  tell({{call}}, lost)
+{% end %}

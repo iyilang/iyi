@@ -37,6 +37,7 @@ import compiler/ir/module::{Module}
 import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionMap}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
+import compiler/ir/opt/effects::{leaves_base?}
 import compiler/ir/opt/fold::{not_negative?, high_word_zero?}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/native/mir::{seldom_way, MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
@@ -207,6 +208,8 @@ class X64Isel
     @overflow_cc = Hash(Value, Int32).new
     @fused_overflow = Hash(Value, Bool).new
     @places = FunctionInts.new(own)
+    @called = -1
+    @unfolded = FunctionMap(Bool).new(own)
     @users = FunctionMap(Array(Inst)).new(own)
     @block_index = Hash(Block, Int32).new
     @edge_count = 0
@@ -3291,8 +3294,11 @@ class X64Isel
     end
     block = 0
     @fn.blocks.each do |b|
+      @called = -1
       b.insts.each do |i|
-        if i.op == Op::CondBr
+        if i.op == Op::Call
+          @called = @places[i] unless thread_offset_read?(i) # held-call
+        elsif i.op == Op::CondBr
           plan_branch(i, block)
         elsif i.op == Op::Or
           plan_rotate(i, block)
@@ -3532,6 +3538,12 @@ class X64Isel
     return if plan.is_a?(String)
     shape = plan.as(GepPlan)
     return unless shape.const_off >= -1073741824_i64 && shape.const_off <= 1073741824_i64
+    return if @unfolded.has_key?(gep)
+    if leaves_base?(gep) && !(@inst_blocks[gep]? == block && @places[gep] > @called) # held-over-call
+      @unfolded[gep] = true
+      @deferred.delete(gep)
+      return
+    end
     if shape.terms.empty?
       @deferred[gep] = DeferredKind::Address
       return

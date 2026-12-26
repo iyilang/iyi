@@ -8,7 +8,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/numbering::{ValueInts}
 import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse, KeptTables}
-import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?}
+import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?, leaves_base?}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/dce::{run_dce}
@@ -152,17 +152,20 @@ class Sink
     @to = @cfg.index(block.terminator.targets[way])
     @made.clear
     written = false
+    called = false
     moved = 0
     k = block.insts.size - 2
     while k >= 0
       inst = block.insts[k]
       k = k - 1
       written = true if writes_memory?(inst)
+      called = true if inst.op == Op::Call
       next if inst.type.void? || inst.op == Op::Phi || inst.op == Op::Alloca
       if inst.op == Op::Load
         next if written || opaque?(inst) # sink-written
       else
         next unless pure?(inst)
+        next if called && inst.op == Op::Gep && leaves_base?(inst) # sink-held
       end
       next if @uses.use_count(inst) == 0
       if @uses.uses(inst).all? { |use| there?(use.user, use.index) }

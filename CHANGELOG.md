@@ -11,6 +11,12 @@
   only loads and stores read now names the base and scaled index, or the base
   and constant offset; a power-of-two stride shifts instead of multiplying;
   and a truncation back to a value's own width emits nothing (@jwaldrip).
+- **A buffer reached only from its end stays alive in `--release`.** With
+  `last = finish + -1` and nothing else holding the buffer, each load of
+  `last.value` was made from `finish`, which points past the buffer, so a
+  collection between the two freed what `last` pointed into. An address
+  that can leave its base's object is now held itself over a call, on
+  x86-64 and AArch64. Only modules marked `@[Unsafe]` can write one.
 - **`x % 2 == 0` is a bit test in `--release`.** A signed remainder by a power
   of two that is only compared with zero was six instructions; it is now a
   mask, so a loop asking it twice an item runs 42% fewer instructions and 12%

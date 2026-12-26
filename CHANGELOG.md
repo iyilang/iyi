@@ -37,6 +37,10 @@
 
 ### Fixed
 
+- **A Windows program whose threads start together no longer ends "out of
+  memory" with memory free.** Two threads that each asked for their first
+  heap arena could take each other's address 64 times running, once in
+  many thousand starts. The self-hosted compiler met it too.
 - **The self-hosted compiler keeps two files' private types of one name
   apart.** `private struct Item` in two files a program requires was one type
   with the fields of both, or was refused where both have a method of one
@@ -34184,7 +34188,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,932-line library and nothing else. Every other
+  written against iyi's own 37,944-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

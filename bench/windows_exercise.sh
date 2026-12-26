@@ -887,15 +887,42 @@ EOF
     else
       for probe in bigmap filler; do
         "$JOBPY" "$WORK/job.py" 300 "$(cygpath -w "$WORK/$probe.exe")" > "$WORK/$probe.streams" 2>&1 || true
-        if grep -qx "exit 1" "$WORK/$probe.streams" && grep -qx "stderr: iyi: out of memory|" "$WORK/$probe.streams" &&
+        # And which call it was, for how much, with Windows' own number: 1455 is the commit limit.
+        said='a commit of [0-9]+'
+        [ "$probe" = bigmap ] && said='a mapping of 4[0-9]{8}'
+        if grep -qx "exit 1" "$WORK/$probe.streams" && grep -Eqx "stderr: iyi: out of memory \($said bytes, error 1455\)\|" "$WORK/$probe.streams" &&
            ! grep -q "^stdout: .*out of memory" "$WORK/$probe.streams"; then
-          echo "  $probe: 'iyi: out of memory' on standard error, and none of it on standard output"
+          echo "  $probe: $(sed -n 's/^stderr: \(.*\)|$/\1/p' "$WORK/$probe.streams") on standard error, and none of it on standard output"
         else
           echo "  $probe: the sentence is not on standard error alone:"
           sed -n '1,3p' "$WORK/$probe.streams"
           status=1
         fi
       done
+      # words_broken LABEL DIR LINE: the mapping probe against a copy of the prelude without LINE still ends with status 1 and
+      # the first words, and no longer says what was refused, so the match above holds the size and the number.
+      words_broken() {
+        mkdir -p "$WORK/$2/iyi"
+        cp -R "$REPO/src/iyi/." "$WORK/$2/iyi/"
+        awk -v line="$3" '$0 == line { found++; next } { print } END { exit found != 1 }' "$REPO/src/iyi/prelude.iyi" > "$WORK/$2/iyi/prelude.iyi" || {
+          echo "  $1: the line to take out is not there once"; status=1; return; }
+        if ! IYI_PATH="$WORK/$2${PSEP}$REPO/src" "$IYI" build -o "$WORK/$2/bigmap.exe" "$WORK/bigmap.iyi" > "$WORK/$2/build.log" 2>&1; then
+          echo "  $1: the patched prelude did not build"
+          sed -n '1,12p' "$WORK/$2/build.log"
+          status=1; return
+        fi
+        "$JOBPY" "$WORK/job.py" 300 "$(cygpath -w "$WORK/$2/bigmap.exe")" > "$WORK/$2/streams" 2>&1 || true
+        if grep -qx "exit 1" "$WORK/$2/streams" && grep -q "^stderr: iyi: out of memory (a mapping of " "$WORK/$2/streams" &&
+           ! grep -Eq "a mapping of 4[0-9]{8} bytes, error 1455\)" "$WORK/$2/streams"; then
+          echo "  failure proof: $1"
+        else
+          echo "  $1: not told from the whole sentence:"
+          sed -n '1,3p' "$WORK/$2/streams"
+          status=1
+        fi
+      }
+      words_broken "the sentence leaves out the bytes asked for" words-size '          put = put_number(put, size)'
+      words_broken "the sentence leaves out Windows' error number" words-error '          put = put_number(put, error.to_i64.to_u64)'
     fi
 
     # 2h. A stopped thread whose context Windows refuses for a moment.

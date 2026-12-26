@@ -118,3 +118,23 @@ held = -> { top }
   end
 end
 puts held.call.inspect
+
+# An interpolation is a String in a branch the type argument rules out, whatever its parts are there.
+def held(& : -> T) : T forall T
+  yield
+end
+
+def told(x : T) : Nil forall T
+  case x
+  when Int32
+    puts [1, 2].map { |t| "#{t}-#{x}" }.inspect, held { {1, "#{x}"} }, held { "#{x}".size }
+  when nil
+    puts held { "<#{x}>" }
+  else
+    puts "other"
+  end
+end
+
+told(1)
+told("s")
+told(nil)

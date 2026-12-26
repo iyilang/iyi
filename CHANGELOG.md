@@ -213,6 +213,9 @@
   scope.is_a?(Leaf)` and then `s.parent`, with `scope : Tree? = ..` assigned
   below, was built. So was a def that answers another type than it declares,
   when its only call stood in a proc in such a branch.
+- **`map { |t| "#{t}-#{x}" }` is built in a `when` branch that the type of
+  `x` rules out, in the self-hosted compiler.** In a def called with several
+  types the block was refused with "can't infer block return type".
 - **A block whose value a proc gives is not refused in a branch that no value
   reaches yet, in the self-hosted compiler.** The variable the proc reads may
   get its type from a later assignment of the loop.

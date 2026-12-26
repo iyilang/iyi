@@ -8355,6 +8355,11 @@ mutate_compiler_source "a block in a branch nothing enters is refused beside a c
   '    if @dead_depth > 0 && beside_closure?(node)' \
   '    if false' \
   -- check_port_fn typing_port closured_dead
+mutate_compiler_source "an interpolation of a case branch nothing enters has no type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    set_type(node, @program.string_type) if @dead_depth > 0 && interpolation_call?(node) && type_of?(node).nil?' \
+  '    nil' \
+  -- check_port_fn typing_port closured_dead
 mutate_compiler_source "a captured local a test leaves no type is read as nothing" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '          if odd.nil? && binding.untyped_reads.any? { |entry| binding.bound.has_key?(entry) }' \

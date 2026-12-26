@@ -3052,7 +3052,7 @@ pub class MainVisitor < TypeNodeHost
       candidates.each do |entry|
         # An interpolation is typed String whatever its parts (visit(StringInterpolation)): the call the expander makes of it
         # is no such element.
-        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && (made = entry.as(Call).obj).is_a?(Path) && made.as(Path).global
+        next if entry.is_a?(Call) && interpolation_call?(entry.as(Call))
         if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
           refuse(node, "not ported: #{what} that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
           return
@@ -3076,6 +3076,12 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, @program.string_type)
     end
     expanded
+  end
+
+  # Whether *call* is what the expander makes of an interpolation; it stands in the interpolation's place inside a `case`.
+  private def interpolation_call?(call : Call) : Bool
+    path = call.obj
+    call.name == "interpolation" && path.is_a?(Path) && path.as(Path).global
   end
 
   # Hosted LiteralExpander#expand(RegexLiteral) for an iyi program (iyi_regex_literal): `Std::Regex::Regex.compile`
@@ -14858,6 +14864,8 @@ pub class MainVisitor < TypeNodeHost
     written_named = node.named_args
     @call_depth = @call_depth + 1
     result = visit_call(node)
+    # In a branch nothing enters a part may have no type, and the string is one all the same (visit(StringInterpolation)).
+    set_type(node, @program.string_type) if @dead_depth > 0 && interpolation_call?(node) && type_of?(node).nil?
     @call_depth = @call_depth - 1
     renew_cleanup_entries if node.block || node.block_arg
     written.each { |arg| cleanup_refuse(arg, "passing Void return value of lib fun call has no effect") if void_lib_call?(arg) }

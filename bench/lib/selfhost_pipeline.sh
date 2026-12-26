@@ -2750,7 +2750,7 @@ fi
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "an interpolation with a part that never returns is a literal's untyped element" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && (made = entry.as(Call).obj).is_a?(Path) && made.as(Path).global' '        nil' -- \
+    '        next if entry.is_a?(Call) && interpolation_call?(entry.as(Call))' '        nil' -- \
     closure_run_refusal_check pipeline_noreturn_interp panic || status=1
 fi
 

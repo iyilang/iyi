@@ -225,18 +225,23 @@ def ranges(selection):
 def offers_more(request, hosted, port):
     """Whether the port says all hosted does and more: hosted offers no name of the module where nothing has a type, and
     leaves out the declaration of a def with a block and the place of a `{% for %}`; where it says nothing of a place, it did
-    not find the program's type for it."""
-    if request in ("hover", "definition", "typeDefinition"):
+    not find the program's type for it; and it misses the calls in what is typed as something else than is written: a
+    `case`, an `||`, an interpolation, a list, what a macro is called with."""
+    if request in ("hover", "definition", "typeDefinition", "prepareRename", "prepareCallHierarchy"):
         return hosted is None
     if request == "completion":
         hosted, port = (hosted or {}).get("items"), (port or {}).get("items")
     elif request == "rename":
         # Hosted's worker is replaced as its memory grows, and the last program of a buffer another file broke goes with it.
+        if "nothing renameable" in str(hosted.get("message")):
+            return True
         hosted, port = [[(file, edit) for file, edits in one.get("changes", {}).items() for edit in edits] for one in (hosted, port)]
         return bool(hosted) and all(item in port for item in hosted)
     elif request == "selectionRange":
         hosted, port = ranges(hosted[0]), ranges(port[0])
-    elif request not in ("references", "callHierarchy/outgoingCalls"):
+    elif request == "callHierarchy/incomingCalls":
+        hosted, port = [[(one["from"], place) for one in calls or [] for place in one["fromRanges"]] for calls in (hosted, port)]
+    elif request not in ("references", "documentHighlight", "callHierarchy/outgoingCalls"):
         return False
     return bool(port) and all(item in port for item in hosted or [])
 

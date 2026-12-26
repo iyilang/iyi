@@ -2104,7 +2104,7 @@ pub class CommandDriver
     index = 0
     while index < @options.size
       option = @options[index]
-      unless option.in?("--help", "-h", "--worker", "--stdio")
+      unless option.in?("--help", "-h", "--worker", "--survey", "--stdio")
         if option.starts_with?("-")
           abort "lsp: unknown flag #{option}", Exit::USAGE_ERROR
           return
@@ -2119,7 +2119,7 @@ pub class CommandDriver
       exit(0)
       return
     end
-    @subcommand_options["worker"] = "true" if @options.first? == "--worker"
+    @subcommand_options["survey"] = "true" if @options.first? == "--survey"
   end
 
   # mcp.cr: `--help` and `-h` are the whole of the command line; anything else

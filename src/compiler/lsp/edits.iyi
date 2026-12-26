@@ -6,7 +6,7 @@ module compiler/lsp/edits
 import compiler/command/diagnostic::{Diagnostic}
 import compiler/loader::{IyiPath}
 import compiler/lsp/completion::{Completion}
-import compiler/lsp/graph::{ReferenceGraph}
+import compiler/lsp/index::{CallIndex, CallIndexer}
 import compiler/lsp/locals::{LocalSites, Site}
 import compiler/lsp/outline::{Syntax}
 import compiler/lsp/programs::{BufferPrograms, Verdict}
@@ -16,12 +16,24 @@ import compiler/lsp/wire::{Asked, Wire, WireRefusal}
 import compiler/lsp/workspace::{Workspace}
 import compiler/macros/strings::{MacroStrings}
 import compiler/mod/modfile::{ModErrors}
-import compiler/syntax/ast::{ASTNode, Path}
+import compiler/semantic/method_lookup::{MethodLookup}
+import compiler/syntax/ast::{ASTNode, Def, Path}
 import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/token::{Keyword, TokenKind}
 import compiler/syntax/visitor::{Visitor}
 import std/file::{File}
 import std/json::{Any}
+
+# A def to be renamed, once the workspace is read.
+pub class WideRename
+  getter at : Pointed
+  getter name : String
+  # Whether the name is a word the language keeps.
+  getter keyword : Bool
+
+  def initialize(@at : Pointed, @name : String, @keyword : Bool)
+  end
+end
 
 pub class Edits
   # *library* are the directories the compiler's own library is read from.
@@ -30,59 +42,32 @@ pub class Edits
 
   # -- references ------------------------------------------------------------------------------------------------------
 
-  def references(asked : Asked) : String
-    at = Pointed.new(asked, @workspace)
+  private def declared?(asked : Asked) : Bool
     context = asked.option("context")
     wanted = context ? context["includeDeclaration"]? : nil
-    declared = wanted ? wanted.as_bool? == true : false
-    if local = at.local
-      first = local.declaration
-      sites = local.sites.select { |site| first.nil? || !site.same?(first) }
-      sites << first if declared && first
-      return Wire.list(sites.map { |site| @questions.location(site) })
-    end
-    graph = graph_at(at)
-    if graph.nil?
+    wanted ? wanted.as_bool? == true : false
+  end
+
+  # What refers to the local variable at a place, or nil when there is none.
+  def local_references(asked : Asked, at : Pointed) : String?
+    local = at.local
+    return nil if local.nil?
+    first = local.declaration
+    sites = local.sites.select { |site| first.nil? || !site.same?(first) }
+    sites << first if first && declared?(asked)
+    Wire.list(sites.map { |site| @questions.location(site) })
+  end
+
+  # What refers to the def at a place, in an index over the workspace.
+  def references(asked : Asked, at : Pointed, index : CallIndex) : String
+    named = index.named_at(at.path, at.line, at.column)
+    if named.empty?
       refuse_type_name(at)
       return "null"
     end
-    found = [] of Site
-    declarations = [] of Site
-    gather(at, graph, nil, found, declarations)
-    found.concat(declarations) if declared
+    found = index.references(named)
+    found.concat(index.declarations(named)) if declared?(asked)
     Wire.list(found.map { |site| @questions.location(site) })
-  end
-
-  private def graph_at(at : Pointed) : ReferenceGraph?
-    typed = @programs.answering(at.path, at.text)
-    compiler = @programs.compiler
-    typed && compiler ? ReferenceGraph.of(typed, compiler, at.cursor) : nil
-  end
-
-  # What refers to the defs of *graph* in the program of every file that can. *renamed* is the name they are to get, which
-  # no module that imports one may have.
-  private def gather(at : Pointed, graph : ReferenceGraph, renamed : String?, references : Array(Site), declarations : Array(Site)) : Nil
-    seen = Set(String).new
-    keep(graph, seen, references, declarations)
-    # Read before the next compile takes the program's places.
-    files = graph.files.to_a
-    keys = graph.keys
-    cursor = at.cursor
-    @programs.reaching(files).each do |entry|
-      next if entry[0] == at.path
-      typed = @programs.answering(entry[0], entry[1])
-      compiler = @programs.compiler
-      next if typed.nil? || compiler.nil?
-      other = ReferenceGraph.of(typed, compiler, cursor, keys)
-      next if other.nil?
-      refuse_importer(other, renamed) if renamed
-      keep(other, seen, references, declarations)
-    end
-  end
-
-  private def keep(graph : ReferenceGraph, seen : Set(String), references : Array(Site), declarations : Array(Site)) : Nil
-    graph.references.each { |site| references << site if seen.add("#{Workspace.native(site.file)}:#{site.line}:#{site.column}") }
-    graph.declarations.each { |site| declarations << site if seen.add("#{Workspace.native(site.file)}:#{site.line}:#{site.column}") }
   end
 
   # The typed graph has the calls of defs, and not the uses of a type.
@@ -102,23 +87,26 @@ pub class Edits
     if local = at.local
       return "null" if local.instance_var?
     else
-      graph = graph_at(at)
-      if graph.nil?
+      calls = @questions.calls(at)
+      named = calls ? calls.index.named_at(at.path, at.line, at.column) : [] of Int32
+      if calls.nil? || named.empty?
         refuse_type_name(at)
         return "null"
       end
-      refuse_def(graph)
+      refuse_def(calls.index, named)
     end
     word = String.build { |io| chars[span[0], span[1] - span[0] + 1].each { |char| io << char } }
     "{\"range\":#{Wire.span(at.line_text, at.line, span[0] + 1, span[1] - span[0] + 1)},\"placeholder\":#{Wire.quoted(word)}}"
   end
 
   # A def that has no name of its own to change, or that programs outside the workspace call.
-  private def refuse_def(graph : ReferenceGraph) : Nil
-    if reason = graph.unrenameable
+  private def refuse_def(index : CallIndex, named : Array(Int32)) : Nil
+    if reason = index.unrenameable(named)
       WireRefusal.refuse(reason)
     end
-    graph.files.each do |file|
+    name = index.defs[named[0]].name
+    WireRefusal.refuse("`#{name}` is an operator, and the rename would leave its calls written as one") unless Edits.method?(CallIndex.written(name))
+    named.map { |number| index.files[index.defs[number].file] }.uniq.each do |file|
       where = nil
       if @library.any? { |dir| Edits.inside?(file, dir) }
         where = "the compiler's library"
@@ -126,8 +114,7 @@ pub class Edits
         where = "outside the workspace"
       end
       next if where.nil?
-      name = graph.names.to_a.first? || "this method"
-      WireRefusal.refuse("'#{name}' is declared in #{file}, #{where}: a rename would rewrite a file that programs outside this workspace read, and leave their calls behind")
+      WireRefusal.refuse("'#{index.defs[named[0]].name}' is declared in #{file}, #{where}: a rename would rewrite a file that programs outside this workspace read, and leave their calls behind")
     end
   end
 
@@ -141,37 +128,69 @@ pub class Edits
     path == under || path.starts_with?(under.ends_with?("/") ? under : under + "/")
   end
 
-  private def refuse_importer(graph : ReferenceGraph, name : String) : Nil
-    file = graph.importer_taking(name)
-    return if file.nil?
-    text = @workspace.text_at(file)
-    header = text ? IyiPath.module_header_of(text) : nil
-    WireRefusal.refuse("'#{name}' is already a name in #{header || file}, which imports this method, and the rename would make the two one there")
+  # Whether *name* is a method where the defs are already: on their type, on what it inherits, or at the top level.
+  private def taken?(calls : CallIndexer, named : Array(Int32), name : String) : Bool
+    return false if named.any? { |number| calls.index.defs[number].name == name }
+    owners = named.compact_map { |number| calls.owner_of(calls.definitions[number]) }
+    return true if owners.any? { |owner| !MethodLookup.all_defs(owner, name, [] of Def).empty? }
+    !MethodLookup.all_defs(calls.program, name, [] of Def).empty?
   end
 
-  def rename(asked : Asked) : String
+  # The edits that rename a variable, or for a def what is still to be asked of the workspace.
+  def rename(asked : Asked) : String | WideRename
     name = asked.text("newName")
     at = Pointed.new(asked, @workspace)
     read = Edits.lexed(name, at.path)
-    sites = [] of Site
+    keyword = read ? read.keyword : false
     if local = at.local
       WireRefusal.refuse("#{local.name} is not renamed on its own: its accessors carry the name as methods") if local.instance_var?
       WireRefusal.refuse("'#{name}' is not an iyi variable name") unless Edits.variable?(name) && read
       WireRefusal.refuse("'#{name}' is already a name where '#{local.name}' lives, and the rename would make the two one") if local.taken?(name, at.lines)
-      sites = local.sites
-    else
-      refuse_type_name(at)
-      WireRefusal.refuse("'#{name}' is not an iyi method name") unless Edits.method?(name) && read
-      graph = graph_at(at)
-      if graph
-        WireRefusal.refuse("'#{name}' is already a method where this one is, and the rename would make the two one") if graph.taken?(name)
-        refuse_def(graph)
-        refuse_importer(graph, name)
-        declarations = [] of Site
-        gather(at, graph, name, sites, declarations)
-        sites = declarations.concat(sites)
-      end
+      return edits(local.sites, name, keyword)
     end
+    refuse_type_name(at)
+    WireRefusal.refuse("'#{name}' is not an iyi method name") unless Edits.method?(name) && read
+    calls = @questions.calls(at)
+    named = calls ? calls.index.named_at(at.path, at.line, at.column) : [] of Int32
+    return edits([] of Site, name, keyword) if calls.nil? || named.empty?
+    refuse_def(calls.index, named)
+    whole = Lexer.setter?(calls.index.defs[named[0]].name) ? name + "=" : name
+    WireRefusal.refuse("'#{name}' is already a method where this one is, and the rename would make the two one") if taken?(calls, named, whole)
+    WideRename.new(at, name, keyword)
+  end
+
+  # The edits that rename a def over the workspace *index* was read from.
+  def renamed(wanted : WideRename, index : CallIndex) : String
+    at = wanted.at
+    name = wanted.name
+    WireRefusal.modified("#{at.path} has changed since the rename was asked for") unless @workspace.text_at(at.path) == at.text
+    named = index.family_at(at.path, at.line, at.column)
+    return edits([] of Site, name, wanted.keyword) if named.empty?
+    refuse_def(index, named)
+    old = index.defs[named[0]].name
+    if torn = index.torn_at(named)
+      WireRefusal.refuse("'#{old}' is not renamed alone: at #{torn[0]}:#{torn[1]} #{torn[2]}, and the rename would leave it behind")
+    end
+    if file = index.importer_taking(named, Lexer.setter?(old) ? name + "=" : name)
+      text = @workspace.text_at(file)
+      header = text ? IyiPath.module_header_of(text) : nil
+      WireRefusal.refuse("'#{name}' is already a name in #{header || file}, which imports this method, and the rename would make the two one there")
+    end
+    sites = index.named_sites(named)
+    refuse_unwritten(sites, CallIndex.written(old))
+    edits(sites, name, wanted.keyword)
+  end
+
+  # A place where the def has its name of something else, as `kind.red?` has it of `Red`.
+  private def refuse_unwritten(sites : Array(Site), old : String) : Nil
+    sites.each do |site|
+      line = @workspace.lines_at(site.file)[site.line - 1]? || ""
+      next if WireText.word_at(line, site.column) == old
+      WireRefusal.refuse("'#{old}' is not what stands at #{site.file}:#{site.line}, where it comes from, and a rename cannot say what is to stand there")
+    end
+  end
+
+  private def edits(sites : Array(Site), name : String, keyword : Bool) : String
     WireRefusal.refuse("nothing renameable under the cursor: rename serves defs, their calls and local variables") if sites.empty?
     files = Hash(String, Array(Site)).new
     sites.each do |site|
@@ -180,7 +199,7 @@ pub class Edits
       known ? (known << site) : (files[file] = [site])
     end
     # A word the language keeps is a name in some places and not in others, and the parser says where.
-    files.each { |file, changed| refuse_unparsable(file, changed, name) } if read && read.keyword
+    files.each { |file, changed| refuse_unparsable(file, changed, name) } if keyword
     written = Hash(String, Array(String)).new
     files.each { |file, changed| written[@workspace.uri_of(file)] = changed.map { |site| Wire.edit(@questions.range(site), name) } }
     Wire.changes(written)
@@ -205,6 +224,12 @@ pub class Edits
   def self.variable?(name : String) : Bool
     return false if name.empty? || Completion::KEYWORDS.includes?(name) || !Lexer.ident_start?(name[0]) || WireText.capital?(name)
     name.chars.all? { |char| Lexer.ident_part?(char) }
+  end
+
+  # The name a call of what is at the place has in it, or nothing when it is none a text can be searched for.
+  def self.called(at : Pointed) : String
+    word = at.word
+    word == "initialize" ? "new" : word || ""
   end
 
   def self.method?(name : String) : Bool

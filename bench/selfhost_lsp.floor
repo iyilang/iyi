@@ -17,8 +17,6 @@ completion app.iyi:33:3
 completion app.iyi:34:8
 # Hosted reads a name as letters of ASCII: it knows no type `Çay`, shows no parameters in the parentheses of `ş_ekle`, and
 # one of the two constructors of `Çay`; `"ğ🎉b"` is a word that ends in `b`.
-prepareRename letters.iyi:*
-rename letters.iyi:*
 prepareTypeHierarchy letters.iyi:*
 signatureHelp letters.iyi:*
 completion app.iyi:24:21

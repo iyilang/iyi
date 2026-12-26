@@ -7,11 +7,13 @@ import compiler/foundation/errors::{raise}
 import compiler/lsp/text::{WireText}
 import std/json::{Any, JSON}
 
-# Something for the loop: a frame of the client's, the end of its stream, or an answer made beside the loop.
+# Something for the loop: a frame of the client's, the end of its stream, an answer made beside the loop, or an index of the
+# workspace's calls.
 pub struct Arrival
   FRAME  = 0
   END    = 1
   ANSWER = 2
+  INDEX  = 3
 
   getter kind : Int32
   getter text : String
@@ -29,6 +31,7 @@ pub class WireRefusal
   INTERNAL        = -32603
   NOT_INITIALIZED = -32002
   CANCELLED       = -32800
+  MODIFIED        = -32801
   RETRIGGER       = -32802
   REFUSED         = -32803
 
@@ -52,6 +55,12 @@ pub class WireRefusal
   # The request is understood and not carried out.
   def self.refuse(message : String) : NoReturn
     @@code = REFUSED
+    raise(message)
+  end
+
+  # What was asked about has changed since.
+  def self.modified(message : String) : NoReturn
+    @@code = MODIFIED
     raise(message)
   end
 end

@@ -1,0 +1,809 @@
+# Who calls what, read off typed programs once and asked many times (hosted lsp/references.cr and lsp/hierarchy.cr walk the
+# program for each question). An index holds one program's calls for the questions about a buffer, or those of every file of
+# the workspace (compiler/lsp/survey), and then it is made by another process and travels as text.
+#
+# A def is known by where it is written, so the instances of a generic are one, and by its name, as a `new` stands where the
+# `initialize` it is made from does. A place reads the same in every program that holds the file.
+
+module compiler/lsp/index
+
+import compiler/command/json_report::{JsonReport}
+import compiler/compiler::{Compiler}
+import compiler/foundation/location::{Location}
+import compiler/loader::{ModuleInfo}
+import compiler/lower/program::{TypedProgram}
+import compiler/lsp/graph::{GraphWalk, SourcePlace, TypeTree}
+import compiler/lsp/locals::{Site}
+import compiler/lsp/workspace::{Workspace}
+import compiler/semantic/definition_typing::{WITNESS_PREFIX}
+import compiler/semantic/instance_vars::{ancestor_holders}
+import compiler/semantic/top_level::{ModuleType, SemanticProgram, Type}
+import compiler/syntax/ast::{Call, Def, ImportDecl}
+import compiler/syntax/lexer::{Lexer}
+import compiler/syntax/visitor::{Visitor}
+import compiler/types/types::{TypeQueries}
+
+# A def the programs hold.
+pub class IndexedDef
+  # Written in a file, and not made from an `initialize`: its name is a declaration.
+  DECLARED =  1
+  MADE_NEW =  2
+  IN_MACRO =  4
+  ABSTRACT =  8
+  ON_TRAIT = 16
+  # The compiler calls it itself, from the word its declaration starts with.
+  PROBED = 32
+
+  getter name : String
+  getter key : String
+  getter file : Int32
+  getter line : Int32
+  getter column : Int32
+  getter last_line : Int32
+  property named_line : Int32
+  property named_column : Int32
+  property flags : Int32
+  # The requirements of traits it answers, or is (CallIndex#answers).
+  getter requirements : Array(Int32) = [] of Int32
+
+  def initialize(@name : String, @key : String, @file : Int32, @line : Int32, @column : Int32, @last_line : Int32, @named_line : Int32, @named_column : Int32, @flags : Int32)
+  end
+
+  def is?(flag : Int32) : Bool
+    @flags & flag != 0
+  end
+end
+
+# A name an `import` brings in, or names.
+pub class IndexedImport
+  getter file : Int32
+  # The file it imports.
+  getter from : Int32
+  getter name : String
+  getter line : Int32
+  getter column : Int32
+
+  def initialize(@file : Int32, @from : Int32, @name : String, @line : Int32, @column : Int32)
+  end
+end
+
+pub class CallIndex
+  getter files : Array(String) = [] of String
+  @file_numbers : Hash(String, Int32) = Hash(String, Int32).new
+  getter defs : Array(IndexedDef) = [] of IndexedDef
+  @def_numbers : Hash(String, Int32) = Hash(String, Int32).new
+  # The calls, each place once: where its name is written, how much of it a cursor names it by (0 for `a[i]`, which has its
+  # name nowhere), the def it is written in (-1 for a file's own code) and the first def it reaches; the others are in `also`.
+  @places : Hash(Int64, Int32) = Hash(Int64, Int32).new
+  @call_files : Array(Int32) = [] of Int32
+  @lines : Array(Int32) = [] of Int32
+  @columns : Array(Int32) = [] of Int32
+  @reaches : Array(Int32) = [] of Int32
+  @within : Array(Int32) = [] of Int32
+  @targets : Array(Int32) = [] of Int32
+  @also : Hash(Int32, Array(Int32)) = Hash(Int32, Array(Int32)).new
+  # A trait's requirement, by the trait, the name and the number of parameters, and the defs that are it or answer it.
+  @requirement_numbers : Hash(String, Int32) = Hash(String, Int32).new
+  @answers : Array(Array(Int32)) = [] of Array(Int32)
+  getter imports : Array(IndexedImport) = [] of IndexedImport
+  @import_places : Set(Int64) = Set(Int64).new
+  # Those that are no trait's: the defs of a name that a type has and those of its subtypes, for a rename (`family_at`).
+  @overridden : Set(Int32) = Set(Int32).new
+  OVERRIDDEN = "over "
+  # The calls that are written with another word than the name of the def, `super`, and how long that is.
+  @worded : Hash(Int32, Int32) = Hash(Int32, Int32).new
+  # A def that code a macro wrote calls: the file and the line of the macro's call.
+  @written : Hash(Int32, Tuple(Int32, Int32)) = Hash(Int32, Tuple(Int32, Int32)).new
+  # For a rename: the defs each file has in unqualified by an import, by name, and the names it has of its own.
+  getter brought : Hash(Int32, Hash(String, Array(Int32))) = Hash(Int32, Hash(String, Array(Int32))).new
+  getter own_names : Hash(Int32, Set(String)) = Hash(Int32, Set(String)).new
+
+  def file_number(file : String) : Int32
+    if known = @file_numbers[file]?
+      return known
+    end
+    @file_numbers[file] = @files.size
+    @files << file
+    @files.size - 1
+  end
+
+  # The def *key* names, or -1.
+  def def_number(key : String) : Int32
+    @def_numbers[key]? || -1
+  end
+
+  def add_def(made : IndexedDef) : Int32
+    @def_numbers[made.key] = @defs.size
+    @defs << made
+    @defs.size - 1
+  end
+
+  def self.place(file : Int32, line : Int32, column : Int32) : Int64
+    file.to_i64 * 4398046511104_i64 + line.to_i64 * 1048576_i64 + column.to_i64
+  end
+
+  # The call at a place, made when there is none.
+  def call_number(file : Int32, line : Int32, column : Int32, reach : Int32, within : Int32) : Int32
+    place = CallIndex.place(file, line, column)
+    if known = @places[place]?
+      return known
+    end
+    number = @lines.size
+    @places[place] = number
+    @call_files << file
+    @lines << line
+    @columns << column
+    @reaches << reach
+    @within << within
+    @targets << -1
+    number
+  end
+
+  def add_target(call : Int32, target : Int32) : Nil
+    first = @targets[call]
+    return if first == target
+    if first < 0
+      @targets[call] = target
+    elsif more = @also[call]?
+      more << target unless more.includes?(target)
+    else
+      @also[call] = [target]
+    end
+    nil
+  end
+
+  # Where the name of one of the *defs* is written: at each, at the calls but those by another word, and in imports.
+  def named_sites(defs : Array(Int32)) : Array(Site)
+    found = declarations(defs)
+    each_call_of(defs) { |call, target| found << site(call, target) unless @worded.has_key?(call) }
+    add_imports(defs, found)
+    found
+  end
+
+  def add_written(number : Int32, file : Int32, line : Int32) : Nil
+    @written[number] = {file, line} unless @written.has_key?(number)
+  end
+
+  def add_answer(requirement : String, number : Int32, answers : Bool) : Nil
+    known = @requirement_numbers[requirement]?
+    if known.nil?
+      known = @answers.size
+      @requirement_numbers[requirement] = known
+      @overridden.add(known) if requirement.starts_with?(OVERRIDDEN)
+      @answers << [] of Int32
+    end
+    asked = @defs[number].requirements
+    asked << known unless asked.includes?(known)
+    @answers[known] << number if answers && !@answers[known].includes?(number)
+    nil
+  end
+
+  def add_import(made : IndexedImport) : Nil
+    @imports << made if @import_places.add(CallIndex.place(made.file, made.line, made.column))
+  end
+
+  # -- questions -------------------------------------------------------------------------------------------------------
+
+  # The defs the name at a place is of, a declaration's or those a call reaches, and with them all that a caller cannot tell
+  # from them: a trait's requirement, every def that answers it, and what else those answer.
+  def named_at(file : String, line : Int32, column : Int32) : Array(Int32)
+    found = [] of Int32
+    number = number_of(file)
+    return found if number < 0
+    named_alone(number, line, column, found)
+    with_answers(found, false)
+  end
+
+  # The same with the defs a rename must take along though a caller can tell them: those a subclass's def overrides and
+  # those that override it. `super` finds them by the name.
+  def family_at(file : String, line : Int32, column : Int32) : Array(Int32)
+    found = [] of Int32
+    number = number_of(file)
+    return found if number < 0
+    named_alone(number, line, column, found)
+    with_answers(found, true)
+  end
+
+  # The same without those a caller cannot tell from them, and at the word a declaration starts with, where hosted answers too.
+  def nodes_at(file : String, line : Int32, column : Int32) : Array(Int32)
+    found = [] of Int32
+    number = number_of(file)
+    return found if number < 0
+    named_alone(number, line, column, found)
+    @defs.each_with_index do |known, index|
+      next unless known.is?(IndexedDef::PROBED)
+      found << index if known.line == line && known.file == number && column >= known.column && column <= known.column + known.name.size - 1 && !found.includes?(index)
+    end
+    found
+  end
+
+  private def named_alone(number : Int32, line : Int32, column : Int32, found : Array(Int32)) : Nil
+    @lines.each_with_index do |at, call|
+      next unless at == line && @call_files[call] == number && column >= @columns[call] && column <= @columns[call] + @reaches[call] - 1
+      each_target(call) { |target| found << target unless found.includes?(target) }
+    end
+    @defs.each_with_index do |known, index|
+      next unless known.named_line == line && known.file == number && known.is?(IndexedDef::DECLARED | IndexedDef::MADE_NEW) && !known.is?(IndexedDef::IN_MACRO)
+      found << index if column >= known.named_column && column <= known.named_column + known.name.size - 1 && !found.includes?(index)
+    end
+    nil
+  end
+
+  private def number_of(file : String) : Int32
+    @files.each_with_index { |known, index| return index if Workspace.same_path?(known, file) }
+    -1
+  end
+
+  private def with_answers(found : Array(Int32), family : Bool) : Array(Int32)
+    all = found.dup
+    seen = Set(Int32).new
+    found.each { |number| seen.add(number) }
+    asked = Set(Int32).new
+    at = 0
+    while at < all.size
+      @defs[all[at]].requirements.each do |requirement|
+        next if !asked.add(requirement) || !family && @overridden.includes?(requirement)
+        @answers[requirement].each { |answer| all << answer if seen.add(answer) }
+      end
+      at += 1
+    end
+    all
+  end
+
+  def each_target(call : Int32, & : Int32 -> Nil) : Nil
+    first = @targets[call]
+    return if first < 0
+    yield first
+    if more = @also[call]?
+      more.each { |target| yield target }
+    end
+  end
+
+  # The calls that reach one of the *defs*, and the names of them in imports.
+  def references(defs : Array(Int32)) : Array(Site)
+    found = [] of Site
+    each_call_of(defs) { |call, target| found << site(call, target) }
+    add_imports(defs, found)
+    found
+  end
+
+  private def add_imports(defs : Array(Int32), found : Array(Site)) : Nil
+    @imports.each do |one|
+      next unless defs.any? { |number| @defs[number].name == one.name && (@defs[number].file == one.from || brings?(one, number)) }
+      found << Site.new(@files[one.file], one.line, one.column, one.name.size)
+    end
+    nil
+  end
+
+  # Whether the file of an import has the def in by its name: a module may export another's.
+  private def brings?(one : IndexedImport, number : Int32) : Bool
+    table = @brought[one.file]?
+    known = table ? table[one.name]? : nil
+    known ? known.includes?(number) : false
+  end
+
+  # The calls that reach one of the *defs*, each with the first it does.
+  def each_call_of(defs : Array(Int32), & : Int32, Int32 -> Nil) : Nil
+    wanted = Array(Bool).new(@defs.size, false)
+    defs.each { |number| wanted[number] = true }
+    call = 0
+    while call < @targets.size
+      met = @targets[call]
+      met = -1 if met >= 0 && !wanted[met]
+      if met < 0 && !@also.empty? && (more = @also[call]?)
+        met = more.find { |target| wanted[target] } || -1
+      end
+      yield call, met if met >= 0
+      call += 1
+    end
+  end
+
+  # The calls written in one of the *defs*.
+  def each_call_in(defs : Array(Int32), & : Int32 -> Nil) : Nil
+    @within.each_with_index { |within, call| yield call if within >= 0 && defs.includes?(within) }
+  end
+
+  # Where the call is that reaches the def *target*: `x.sum += 1` calls `sum` and `sum=` at one place.
+  def site(call : Int32, target : Int32) : Site
+    Site.new(@files[@call_files[call]], @lines[call], @columns[call], @worded[call]? || CallIndex.written(@defs[target].name).size)
+  end
+
+  # The letters of a def's name that are written at it and at its calls: a setter's `=` stands apart.
+  def self.written(name : String) : String
+    Lexer.setter?(name) ? name[0, name.bytesize - 1] : name
+  end
+
+  def note_worded(call : Int32, size : Int32) : Nil
+    @worded[call] = size
+  end
+
+  def declarations(defs : Array(Int32)) : Array(Site)
+    found = [] of Site
+    defs.each do |number|
+      known = @defs[number]
+      found << Site.new(@files[known.file], known.named_line, known.named_column, CallIndex.written(known.name).size, true) if known.is?(IndexedDef::DECLARED) && !known.is?(IndexedDef::IN_MACRO)
+    end
+    found
+  end
+
+  # The def a call is written in; -1 for a file's own code.
+  def within(call : Int32) : Int32
+    @within[call]
+  end
+
+  # The defs written at a place, a `new` and its `initialize` both.
+  def written_at(file : String, line : Int32, column : Int32) : Array(Int32)
+    number = number_of(file)
+    found = [] of Int32
+    @defs.each_with_index { |known, index| found << index if known.line == line && known.file == number && known.column == column && !known.is?(IndexedDef::IN_MACRO) }
+    found
+  end
+
+  # Why the defs cannot be renamed, or nil.
+  def unrenameable(defs : Array(Int32)) : String?
+    defs.each do |number|
+      known = @defs[number]
+      return "#{known.name} is made from initialize and has no declaration of its own to rename" if known.is?(IndexedDef::MADE_NEW)
+      return "#{known.name} is written by a macro, and the rename would leave the macro's argument behind" if known.is?(IndexedDef::IN_MACRO)
+    end
+    nil
+  end
+
+  # A place that calls one of the defs and that a rename of their names would leave without a def, with what is there: code a
+  # macro writes, whose text is the macro's; a call that reaches another def too (`x.size += 1` is `size` and `size=`).
+  def torn_at(defs : Array(Int32)) : Tuple(String, Int32, String)?
+    defs.each do |number|
+      if place = @written[number]?
+        return {@files[place[0]], place[1], "a macro writes a call of it"}
+      end
+    end
+    wanted = Set(Int32).new
+    defs.each { |number| wanted.add(number) }
+    found : Tuple(String, Int32, String)? = nil
+    each_call_of(defs) do |call, _|
+      next if found
+      each_target(call) do |target|
+        found = {@files[@call_files[call]], @lines[call], "`#{@defs[target].name}` of #{@files[@defs[target].file]}:#{@defs[target].line} is called by the same name"} unless found || wanted.includes?(target)
+      end
+    end
+    found
+  end
+
+  # The file that imports one of the defs unqualified and has *name* already, of its own or from another import: renamed,
+  # the two would be one there.
+  def importer_taking(defs : Array(Int32), name : String) : String?
+    names = Set(String).new
+    defs.each { |number| names.add(@defs[number].name) }
+    return nil if names.includes?(name)
+    @brought.each do |file, table|
+      next unless names.to_a.any? { |known| (found = table[known]?) ? found.any? { |one| defs.includes?(one) } : false }
+      own = @own_names[file]?
+      return @files[file] if table.has_key?(name) || (own && own.includes?(name))
+    end
+    nil
+  end
+
+  # -- on the wire -----------------------------------------------------------------------------------------------------
+
+  # Numbers and lines of text, each table by its size first.
+  def write(io : String::Builder) : Nil
+    write_lines(io, @files)
+    write_lines(io, @requirement_numbers.keys)
+    io << @defs.size << '\n'
+    @defs.each do |one|
+      io << one.name << '\n' << one.key.tr("\n", " ") << '\n' << one.file << ' ' << one.line << ' ' << one.column << ' ' << one.last_line << ' ' << one.named_line << ' ' << one.named_column << ' ' << one.flags
+      write_numbers(io, one.requirements)
+    end
+    @answers.each do |answers|
+      io << answers.size
+      write_numbers(io, answers)
+    end
+    io << @lines.size << '\n'
+    @lines.each_with_index do |line, call|
+      io << @call_files[call] << ' ' << line << ' ' << @columns[call] << ' ' << @reaches[call] << ' ' << @within[call] + 1 << ' ' << @targets[call] + 1
+      more = @also[call]?
+      more ? write_numbers(io, more) : (io << '\n')
+    end
+    io << @worded.size << '\n'
+    @worded.each { |call, size| io << call << ' ' << size << '\n' }
+    io << @written.size << '\n'
+    @written.each { |number, place| io << number << ' ' << place[0] << ' ' << place[1] << '\n' }
+    io << @imports.size << '\n'
+    @imports.each { |one| io << one.name << '\n' << one.file << ' ' << one.from << ' ' << one.line << ' ' << one.column << '\n' }
+    io << @brought.size << '\n'
+    @brought.each do |file, table|
+      io << file << '\n' << table.size << '\n'
+      table.each do |name, found|
+        io << name << '\n' << found.size
+        write_numbers(io, found)
+      end
+    end
+    io << @own_names.size << '\n'
+    @own_names.each do |file, names|
+      io << file << '\n'
+      write_lines(io, names.to_a)
+    end
+  end
+
+  private def write_lines(io : String::Builder, lines : Array(String)) : Nil
+    io << lines.size << '\n'
+    # An empty line ends the index.
+    lines.each { |line| io << (line.empty? ? " " : line.tr("\n", " ")) << '\n' }
+  end
+
+  private def write_numbers(io : String::Builder, numbers : Array(Int32)) : Nil
+    numbers.each { |number| io << ' ' << number }
+    io << '\n'
+  end
+
+  # Adds what `write` wrote to what is here: a file, a def and a place that both know are one.
+  def read(from : IndexText) : Nil
+    files = from.lines.map { |file| file_number(file) }
+    asked = from.lines
+    defs = [] of Int32
+    from.count { defs << read_def(from, files, asked) }
+    asked.each { |requirement| from.numbers.each { |number| add_answer(requirement, defs[number], true) } }
+    calls = [] of Int32
+    from.count do
+      call = call_number(files[from.number], from.number, from.number, from.number, (within = from.number) > 0 ? defs[within - 1] : -1)
+      calls << call
+      target = from.number
+      add_target(call, defs[target - 1]) if target > 0
+      while from.more?
+        add_target(call, defs[from.number])
+      end
+    end
+    from.count { note_worded(calls[from.number], from.number) }
+    from.count { add_written(defs[from.number], files[from.number], from.number) }
+    from.count do
+      name = from.line
+      add_import(IndexedImport.new(files[from.number], files[from.number], name, from.number, from.number))
+    end
+    from.count do
+      table = brought_to(files[from.number])
+      from.count do
+        numbers = table[name = from.line]? || (table[name] = [] of Int32)
+        from.numbers.each { |number| numbers << defs[number] unless numbers.includes?(defs[number]) }
+      end
+    end
+    from.count do
+      names = names_of(files[from.number])
+      from.lines.each { |name| names.add(name) }
+    end
+  end
+
+  private def read_def(from : IndexText, files : Array(Int32), asked : Array(String)) : Int32
+    made = IndexedDef.new(from.line, from.line, files[from.number], from.number, from.number, from.number, from.number, from.number, from.number)
+    number = def_number(made.key)
+    if number < 0
+      number = add_def(made)
+    else
+      @defs[number].flags |= made.flags
+    end
+    while from.more?
+      add_answer(asked[from.number], number, false)
+    end
+    number
+  end
+
+  # The defs a file has in unqualified, by name, and the names it has of its own; both to be added to.
+  def brought_to(file : Int32) : Hash(String, Array(Int32))
+    @brought[file]? || (@brought[file] = Hash(String, Array(Int32)).new)
+  end
+
+  def names_of(file : Int32) : Set(String)
+    @own_names[file]? || (@own_names[file] = Set(String).new)
+  end
+end
+
+# The text of an index, read from its start on: a number ends at a blank or its line's end.
+pub class IndexText
+  @text : String
+  @at : Int32 = 0
+  # Whether the number read last ended its line.
+  @ended : Bool = true
+
+  def initialize(@text : String)
+  end
+
+  def ended? : Bool
+    @at >= @text.bytesize
+  end
+
+  # What is up to the next empty line, which ends the text of one index.
+  def paragraph : String
+    from = @at
+    ending = @text.byte_index("\n\n", from) || @text.bytesize
+    @at = ending + 2
+    @text[from, ending + 1 - from]
+  end
+
+  def line : String
+    from = @at
+    ending = @text.byte_index("\n", from) || @text.bytesize
+    @at = ending + 1
+    @ended = true
+    @text[from, ending - from]
+  end
+
+  def number : Int32
+    value = 0
+    while @at < @text.bytesize
+      byte = @text.byte_at(@at)
+      @at += 1
+      if byte == 32_u8 || byte == 10_u8
+        @ended = byte == 10_u8
+        return value
+      end
+      value = value * 10 + byte.to_i32 - 48
+    end
+    @ended = true
+    value
+  end
+
+  # Whether the line the last number is on has another.
+  def more? : Bool
+    !@ended
+  end
+
+  # As many lines as the number here says.
+  def lines : Array(String)
+    size = number
+    found = Array(String).new(size)
+    size.times { found << line }
+    found
+  end
+
+  # As many numbers as the first one says.
+  def numbers : Array(Int32)
+    size = number
+    found = Array(Int32).new(size)
+    size.times { found << number }
+    found
+  end
+
+  # As many times as the number here says.
+  def count(& : -> Nil) : Nil
+    number.times { yield }
+  end
+end
+
+# Reads typed programs into an index.
+pub class CallIndexer < GraphWalk
+  getter index : CallIndex
+  # The defs met, by their numbers in the index: one of each.
+  getter definitions : Array(Def) = [] of Def
+  @numbers : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
+  @file_numbers : Hash(String, Int32) = Hash(String, Int32).new
+  @within_number : Int32 = -1
+  @within_id : UInt64 = 0_u64
+  # The file whose imports are being read.
+  @importing : ModuleInfo? = nil
+
+  def initialize(typed : TypedProgram, @index : CallIndex)
+    super(typed)
+  end
+
+  # What *typed*, the program *compiler* made, holds, for the index of a program or beside what *index* has.
+  def self.read(typed : TypedProgram, compiler : Compiler, index : CallIndex = CallIndex.new) : CallIndexer
+    reader = CallIndexer.new(typed, index)
+    reader.walk
+    reader.read_requirements
+    compiler.analysed_modules.each { |info| reader.read_imports(info) if info.source.includes?("import ") }
+    reader
+  end
+
+  def read_imports(info : ModuleInfo) : Nil
+    @importing = info
+    info.ast.accept(self)
+    @importing = nil
+  end
+
+  def program : SemanticProgram
+    @typed.prog
+  end
+
+  def visit(node : Call) : Bool
+    if node.iyi_synthetic
+      # The compiler's own call of every def is nobody's.
+      targets(node).each do |target|
+        number = number_of(target)
+        @index.defs[number].flags |= IndexedDef::PROBED if number >= 0
+      end
+      return true
+    end
+    if written = node.expanded
+      written.accept(self)
+    end
+    named = node.name_location
+    return true if named.nil?
+    reached = targets(node)
+    return true if reached.empty?
+    if named.macro_text
+      if site = JsonReport.site(named)
+        reached.each do |target|
+          number = number_of(target)
+          @index.add_written(number, file_number(site), site.line_number) if number >= 0
+        end
+      end
+      return true
+    end
+    size = node.name.size
+    reach = node.args_in_brackets ? 0 : node.name.ends_with?('=') || node.name.ends_with?('@') ? size - 1 : size
+    call = @index.call_number(file_number(named), named.line_number, named.column_number, reach, within_number)
+    @index.note_worded(call, size) if node.name == "super" || node.name == "previous_def"
+    reached.each do |target|
+      number = number_of(target)
+      @index.add_target(call, number) if number >= 0
+    end
+    true
+  end
+
+  def visit(node : Def) : Bool
+    number = number_of(node)
+    return true if number < 0
+    known = @index.defs[number]
+    known.flags |= IndexedDef::DECLARED unless known.is?(IndexedDef::MADE_NEW)
+    # The copy of an `initialize` that a `new` is made with does not say where its name is.
+    if named = node.name_location
+      known.named_line = named.line_number
+      known.named_column = named.column_number
+    end
+    true
+  end
+
+  def visit(node : ImportDecl) : Bool
+    names = node.names
+    places = node.name_locations
+    importing = @importing
+    return true if names.nil? || places.nil? || importing.nil?
+    ending = "/#{node.path.join("/")}.iyi"
+    found = importing.user_imports.find { |file| Workspace.posix(file).ends_with?(ending) }
+    return true if found.nil?
+    from = @index.file_number(SourcePlace.path(found))
+    names.each_with_index do |name, at|
+      if place = places[at]?
+        @index.add_import(IndexedImport.new(file_number(place), from, name, place.line_number, place.column_number)) unless place.macro_text
+      end
+    end
+    true
+  end
+
+  private def within_number : Int32
+    within = @within
+    return -1 if within.nil?
+    if within.object_id != @within_id
+      @within_id = within.object_id
+      @within_number = number_of(within)
+    end
+    @within_number
+  end
+
+  private def file_number(place : Location) : Int32
+    name = place.filename
+    if !place.macro_text && (known = @file_numbers[name]?)
+      return known
+    end
+    number = @index.file_number(SourcePlace.file(place))
+    @file_numbers[name] = number unless place.macro_text
+    number
+  end
+
+  # The number of a def that has a place; -1 for any other.
+  private def number_of(definition : Def) : Int32
+    if known = @numbers[definition.object_id]?
+      return known
+    end
+    number = -1
+    if place = definition.location
+      key = "#{SourcePlace.key(place)}:#{CallIndexer.name(definition)}"
+      number = @index.def_number(key)
+      number = add(definition, place, key) if number < 0
+    end
+    @numbers[definition.object_id] = number
+    if number >= 0
+      while @definitions.size <= number
+        @definitions << definition
+      end
+    end
+    number
+  end
+
+  # The name a def is written with: the one made for a call with named arguments has theirs after a `:`.
+  def self.name(definition : Def) : String
+    colon = definition.name.index(':')
+    colon ? definition.name[0, colon] : definition.name
+  end
+
+  private def add(definition : Def, place : Location, key : String) : Int32
+    named = definition.name_location || place
+    last = definition.end_location
+    flags = 0
+    flags |= IndexedDef::MADE_NEW if @typed.prog.made_new?(definition)
+    flags |= IndexedDef::IN_MACRO if place.macro_text
+    flags |= IndexedDef::ABSTRACT if definition.abstract
+    owner = owner_of(definition)
+    flags |= IndexedDef::ON_TRAIT if owner && TypeQueries.instance_type(owner).trait?
+    @index.add_def(IndexedDef.new(CallIndexer.name(definition), key, file_number(place), place.line_number, place.column_number,
+      last ? last.line_number : place.line_number, named.line_number, named.column_number, flags))
+  end
+
+  # A trait's requirement and every def that answers it are one method to a caller.
+  def read_requirements : Nil
+    TypeTree.each(@typed.prog) do |type|
+      # The struct the compiler types a trait's parameter with has its defs where the trait's are.
+      next if !type.is_a?(ModuleType) || type.name.starts_with?(WITNESS_PREFIX)
+      read_answers(type)
+    end
+  end
+
+  private def read_answers(type : ModuleType) : Nil
+    above = ancestor_holders(type, [] of ModuleType)
+    above.each do |holder|
+      note_overriding(type, holder)
+      own = type.metaclass
+      held = holder.metaclass
+      note_overriding(own, held) if own.is_a?(ModuleType) && held.is_a?(ModuleType)
+    end
+    traits = ([type] of ModuleType).concat(above).select { |holder| holder.trait? && !holder.defs.empty? }
+    return if traits.empty?
+    note_answers(type, traits, true)
+    # A type's own method of a requirement's name asks for the requirement too, as hosted has it, and answers none.
+    meta = type.metaclass
+    note_answers(meta, traits, false) if meta.is_a?(ModuleType)
+  end
+
+  private def note_answers(type : ModuleType, traits : Array(ModuleType), answers : Bool) : Nil
+    type.defs.each do |name, overloads|
+      traits.each do |holder|
+        next unless holder.defs.has_key?(name)
+        overloads.each do |definition|
+          number = number_of(definition)
+          @index.add_answer("#{holder.full_name}##{name}/#{definition.args.size}", number, answers) if number >= 0
+        end
+      end
+    end
+  end
+
+  private def note_overriding(type : ModuleType, holder : ModuleType) : Nil
+    return if type.object_id == holder.object_id || holder.defs.empty?
+    type.defs.each do |name, overloads|
+      # Every type has its own `new`, and calls its parent's `initialize` by no name.
+      next if name == "initialize" || name == "new"
+      next unless overridden = holder.defs[name]?
+      requirement = "#{CallIndex::OVERRIDDEN}#{holder.full_name}##{name}"
+      overloads.each { |definition| note_answer(requirement, definition) }
+      overridden.each { |definition| note_answer(requirement, definition) }
+    end
+  end
+
+  private def note_answer(requirement : String, definition : Def) : Nil
+    number = number_of(definition)
+    @index.add_answer(requirement, number, true) if number >= 0
+  end
+
+  # For the renames over a workspace: what each of *files* has in by an import, and of its own.
+  def read_names(files : Set(String)) : Nil
+    prog = @typed.prog
+    prog.file_import_defs.each do |file, table|
+      path = SourcePlace.path(file)
+      next if table.empty? || !files.includes?(path)
+      number = @index.file_number(path)
+      known = @index.brought_to(number)
+      table.each do |name, found|
+        numbers = known[name]? || (known[name] = [] of Int32)
+        found.each do |definition|
+          one = number_of(definition)
+          numbers << one if one >= 0 && !numbers.includes?(one)
+        end
+      end
+    end
+    TypeTree.each(prog) do |type|
+      next if !type.is_a?(ModuleType) || !type.iyi_unit
+      place = type.iyi_unit_place
+      next if place.nil? || !files.includes?(SourcePlace.file(place))
+      own = @index.names_of(@index.file_number(SourcePlace.file(place)))
+      ([type] of ModuleType).concat(ancestor_holders(type, [] of ModuleType)).each { |holder| holder.defs.each_key { |name| own.add(name) } }
+    end
+  end
+end

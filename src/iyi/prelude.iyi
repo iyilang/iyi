@@ -11616,9 +11616,10 @@ require "./file"
 # and a join of 1,000,000 strings took 6.6 ms against 5.1.
 struct Pointer(T)
   def copy_run(source : Pointer(T), count : Int32) : Nil
-    {% if !flag?(:release) && T < Number %}
+    {% if !flag?(:release) && T < Number && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (!flag?(:gc_none) && (flag?(:darwin) || flag?(:win32)))) %}
       # A number is its bytes, and only a release build makes the loop below a copy of them by itself. A run
-      # that meets its own source goes on element by element.
+      # that meets its own source goes on element by element, and so does every run where `memcpy` is not the
+      # prelude's own.
       bytes = count.unsafe_to_u64 &* sizeof(T).unsafe_to_u64
       if count >= 8 && address &- source.address >= bytes && source.address &- address >= bytes
         memcpy(self.as(Void*), source.as(Void*), bytes)

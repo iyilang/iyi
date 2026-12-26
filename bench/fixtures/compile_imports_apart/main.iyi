@@ -1,0 +1,7 @@
+# The program's file imports none of what the modules' restrictions and aliases are written with, so those names are found by
+# the imports of the file that wrote them alone.
+import lib/reader::{Reader}
+import lib/held::{values}
+
+puts Reader.of_key(1), Reader.of_other(1)
+puts values == ["a", 1, nil], values == ["a", 2, nil], ["a", 1, nil] == values, values == values

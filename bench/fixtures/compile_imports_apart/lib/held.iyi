@@ -1,0 +1,13 @@
+module lib/held
+
+import std/slice::{Bytes}
+
+pub alias Held = Nil | String | Int32 | Bytes | Array(Held)
+
+pub def values : Array(Held)
+  all = [] of Held
+  all << "a"
+  all << 1
+  all << nil
+  all
+end

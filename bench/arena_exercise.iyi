@@ -165,9 +165,14 @@ end
       end
     end
 
+    # As `@@kept`.
+    @[UnsafeReach("one thread writes it, joined before the main thread reads it")]
     @@dirty_at : Int32 = -1
+    @[UnsafeReach("one thread writes it, joined before the main thread reads it")]
     @@dirty_value : Int32 = 0
+    @[UnsafeReach("one thread writes it, joined before the main thread reads it")]
     @@taken : Int32 = 0
+    @[UnsafeReach("one thread writes it, joined before the main thread reads it")]
     @@cold : UInt64 = 0_u64
 
     def self.dirty_at : Int32

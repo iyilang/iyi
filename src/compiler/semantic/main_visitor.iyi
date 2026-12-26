@@ -11984,6 +11984,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def type_method_body_in_file(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode?, cache_key : String?, writer_type : ModuleType, call_node : Call?, retyping : Bool) : Type?
+    @program.typed_defs = @program.typed_defs + 1
     # The value of a lib's typedef is the self of the def it is the receiver of, whose names are those of the type it stands for.
     self_type = rec_type
     rec_type = rec_type.remove_typedef

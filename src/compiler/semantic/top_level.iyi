@@ -5188,6 +5188,9 @@ pub class SemanticProgram < NonGenericModuleType
   # can tell which of its including types hosted's lookup saw (MainVisitor#generic_notice_missed).
   getter type_clock : Int32 = 0
 
+  # How many times the body of a def was typed, again or for the first time (`--probe-phase`, bench/typed_defs.py).
+  property typed_defs : Int64 = 0_i64
+
   def tick_type_clock : Int32
     @type_clock += 1
   end

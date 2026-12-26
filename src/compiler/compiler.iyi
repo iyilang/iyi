@@ -667,6 +667,7 @@ pub class Compiler
       return nil
     end
     reached = typed_pass("bodies")
+    puts "typed defs: #{typed.prog.typed_defs}" if @config.probe_phase
     if closured_retry?(typed)
       # Not a refusal: compile types the program again, and a probe reads the phases of that run, printed after these.
       @refusal = "bodies: reads of a mutably closured variable are typed again with the union of its assignments"

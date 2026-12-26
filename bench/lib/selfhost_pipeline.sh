@@ -9802,6 +9802,21 @@ else
   status=1
 fi
 
+# Typing stays linear in how deep calls nest, over more shapes than the two chains and by the bodies typed, not by a time.
+typed_defs_mutation_check() {
+  build_tool "$TOOL_SRC" "$WORK/typed_defs_tool" || return 2
+  python3 "$REPO/bench/typed_defs.py" "$WORK_NATIVE/typed_defs_tool$EXE" "$WORK_NATIVE"
+}
+echo "  the def bodies typed grow with the depth of the calls, not with its power:"
+if python3 "$REPO/bench/typed_defs.py" "$WORK_NATIVE/tool$EXE" "$WORK_NATIVE"; then
+  echo "    unmutated: pass"
+  prove_mutation "a pass that takes no other entry's typings types every call again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        LateInstances.take_noted if latest.late_noted' '        return nil if @speculation.fresh' -- typed_defs_mutation_check || status=1
+else
+  echo "    unmutated: FAIL"
+  status=1
+fi
+
 echo "== 4i-d. A loop's refusal met before its variables widen"
 # Hosted types a loop body once, at the types before the loop, and widens through bindings, raising the first
 # error an intermediate type meets. The port types the body in passes until the types settle; a refusal from a

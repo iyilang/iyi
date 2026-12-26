@@ -37,6 +37,14 @@
 
 ### Fixed
 
+- **`hit = (1..3).each do |i| ... end` is nil when its `break` with a value
+  is not taken.** It was what the block's last run answered: 300 for `break i
+  if i > 20` and then `i * 100`, bytes of memory read as text for `break "x"`
+  beside a number, or the end of the program. The same for `File.open`,
+  `File.tempfile`, `Dir.open` and `Dir.cd` with a block, `each_slice`,
+  `String#each_line`, `Char#each_byte`, the walks of a tuple and a named
+  tuple, `Unicode`'s case mappings with a block, and the JSON builder's
+  `field`.
 - **A Windows program whose threads start together no longer ends "out of
   memory" with memory free.** Two threads that each asked for their first
   heap arena could take each other's address 64 times running, once in

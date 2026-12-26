@@ -247,7 +247,7 @@ for fn in ("store64", "store32", "store16", "store8"):
     expect("indexed", fn, [op("StrReg")], [op("Mul")])
 expect("indexed", "wrong_scale", [op("LslImm"), op("Ldr")], [op("LdrReg"), op("Mul")])
 expect("indexed", "shared_address", [op("LdrReg"), op("StrReg")], [op("Mul"), op("LslImm")])
-for fn in ("shared_mixed", "shared_value", "shared_across"):
+for fn in ("shared_mixed", "shared_value", "shared_across", "frame_across"):
     expect("indexed", fn, [op("Ldr")], [op("LdrReg")])
 expect("indexed", "shared_field", [r"Ldr/64 .*#imm=8", r"Str/64 .*#imm=8"], [op("AddImm")])
 # An address ahead of its base, or at a number of elements the program computes, is held itself over a call: the collector may be

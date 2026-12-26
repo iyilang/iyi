@@ -281,7 +281,7 @@ if [ "$PARTITIONS" -eq 1 ]; then
     "{ if (sub(/$SHARED_RETURN/, \"return IyiHeap::SHARED_MIN\")) found = 1; print } END { if (!found) exit 3 }"
 else
   prove_fails "budget never grows" nogrow "budget:" \
-    '{ sub(/IyiStat\.set\(IyiStat::BUDGET, next_budget\(.*\)\)/, "IyiStat.set(IyiStat::BUDGET, MIN_BUDGET)"); print }'
+    '{ sub(/IyiStat\.set\(IyiStat::BUDGET, next_budget\(.*\)\)/, "IyiStat.set(IyiStat::BUDGET, LEAST_BUDGET)"); print }'
 fi
 
 # The scavenge disabled: sweeps keep reclaiming chunks, mappings never go
@@ -339,8 +339,8 @@ if [ "$PARTITIONS" -eq 1 ]; then
     "{ if (sub(/$SHARED_RETURN/, \"return grown_shared < IyiHeap::SHARED_MIN * IyiThread.program_threads ? IyiHeap::SHARED_MIN * IyiThread.program_threads : grown_shared\")) found = 1; print } END { if (!found) exit 3 }"
 
   # The shared heap's rule from the program's start: a program with no
-  # partition yet has its budget floored at `SHARED_MIN` rather than a
-  # thread's, and step 1c names the collection that left it.
+  # partition yet has its budget floored at `SHARED_MIN` rather than at
+  # what its four allocating threads set, and step 1c names it.
   prove_fails "the shared rule before any partition" sharedfirst "partitions:" \
     '{ if (sub(/if IyiHeap\.partitions_made\?$/, "if true")) found = 1; print } END { if (!found) exit 3 }'
 

@@ -14,6 +14,12 @@
   programs that allocate took 28 to 52% less CPU time on a 24-thread Linux
   machine and 19 to 47% less on a ten-core Mac, with wall time no longer.
 
+- **A program with one thread allocating collects half as often.** The next
+  collection comes after at least 8 MiB of allocation, not 4. Programs with
+  little live data took up to 24% less CPU time and 26% less wall time, and
+  peaked 1 to 5 MB higher. A program with two or more threads allocating
+  keeps the budget it had, 4 MiB a thread.
+
 ### Removed
 
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`

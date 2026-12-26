@@ -444,7 +444,8 @@ the single-thread gates kept their arithmetic exactly (64 MiB of churn
 is 64 collections), and eight threads went from 634 ns an allocation
 to 239. The lazy sweep took that floor out again (its feedback took
 binary trees' heap to 160 MiB for 3 MiB live), and the budget is the
-mark's live bytes times the growth, floored at 4 MiB. The stop's own
+mark's live bytes times the growth, floored at 4 MiB (8 since 0.23,
+for a program with one thread allocating). The stop's own
 cost is the floor's table: 22 µs for seven threads, 7% of the pause.
 The frame question was answered by use
 rather than by a mechanism: the handler runs on whatever stack the

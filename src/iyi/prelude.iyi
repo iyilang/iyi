@@ -8926,6 +8926,16 @@ require "./file"
       # its own memory until it turns it back on.
       MIN_BUDGET = 4194304_u64
 
+      # The least a collection leaves, whatever the threads. With one thread
+      # allocating beside a small live set a collection is nearly all fixed
+      # price: at 8 MiB instead of the thread's 4, binary trees (3 MiB live)
+      # took .84 of the processor time and .91 of the wall, a program of
+      # short strings .87 and .93, small trees .76 and .74, arrays of a few
+      # numbers .97 and .95, and they peaked 1 to 5 MB higher (Linux x86_64,
+      # 24 threads, a loaded machine, medians of 9). Two threads' floor is
+      # the same 8 MiB, so nothing changes from there on.
+      LEAST_BUDGET = 8388608_u64
+
       @@collecting : Bool = false
       @@auto : Bool = true
 
@@ -8947,7 +8957,8 @@ require "./file"
       end
 
       # The survivors grown by the percentage, floored at MIN_BUDGET for
-      # every thread that filled a slice since the last collection, so a
+      # every thread that filled a slice since the last collection and at
+      # LEAST_BUDGET in all, so a
       # small program pays nothing and a collection's fixed price is bought
       # with allocation.
       # That price grows with the threads, not with the live set: each
@@ -9001,6 +9012,7 @@ require "./file"
         {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
           floor = MIN_BUDGET * allocating_threads
         {% end %}
+        floor = LEAST_BUDGET if floor < LEAST_BUDGET
         grown < floor ? floor : grown
       end
 
@@ -9528,7 +9540,7 @@ require "./file"
         {% end %}
         IyiHeap.allocated_word.value.set(0_u64)
         # The next budget: what the mark found live times `GROWTH` - twice
-        # it by default, Go's GOGC=200 - floored at MIN_BUDGET so a small
+        # it by default, Go's GOGC=200 - floored at LEAST_BUDGET so a small
         # program pays nothing. The mark knows the live bytes — it added
         # each object's size as it blackened it — which is what lets the
         # sweep be lazy: the budget no longer waits on a sweep to count.
@@ -9564,7 +9576,7 @@ require "./file"
 
       def self.budget : UInt64
         budget = IyiStat.get(IyiStat::BUDGET)
-        budget == 0 ? MIN_BUDGET : budget
+        budget == 0 ? LEAST_BUDGET : budget
       end
 
       {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}

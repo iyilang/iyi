@@ -576,24 +576,24 @@ class String
     return false unless bytesize == other.bytesize
     a = to_unsafe; b = other.to_unsafe
     return true if a.address == b.address
+    # Steps wrap, never passing the size. Short, so a loop takes a copy of `==`.
     index = 0
-    while index + 32 <= bytesize
+    while index <= bytesize &- 32
       x = (a + index).as(Pointer(UInt64)); y = (b + index).as(Pointer(UInt64))
       return false unless (x[0] ^ y[0]) | (x[1] ^ y[1]) | (x[2] ^ y[2]) | (x[3] ^ y[3]) == 0_u64
-      index = index + 32
+      index = index &+ 32
     end
     if bytesize >= 8 # by words, the last overlapping: a byte a step was eleven times Python's `==`
-      while index + 8 <= bytesize
+      while index <= bytesize &- 8
         return false unless (a + index).as(Pointer(UInt64)).value == (b + index).as(Pointer(UInt64)).value
-        index = index + 8
+        index = index &+ 8
       end
-      return true if index == bytesize
-      return (a + (bytesize - 8)).as(Pointer(UInt64)).value == (b + (bytesize - 8)).as(Pointer(UInt64)).value
+      return index == bytesize || (a + (bytesize &- 8)).as(Pointer(UInt64)).value == (b + (bytesize &- 8)).as(Pointer(UInt64)).value
     end
-    return false if bytesize >= 4 && a.as(Pointer(Int32)).value != b.as(Pointer(Int32)).value
-    index = bytesize >= 4 ? 4 : 0
-    return (a + index).as(Pointer(UInt16)).value == (b + index).as(Pointer(UInt16)).value && (index + 2 == bytesize || a[index + 2] == b[index + 2]) if index + 2 <= bytesize
-    index == bytesize || a[index] == b[index]
+    if bytesize >= 4 # the first four and the last four; below, the first, middle and last
+      return a.as(Pointer(Int32)).value == b.as(Pointer(Int32)).value && (a + (bytesize &- 4)).as(Pointer(Int32)).value == (b + (bytesize &- 4)).as(Pointer(Int32)).value
+    end
+    bytesize == 0 || a[0] == b[0] && a[bytesize >> 1] == b[bytesize >> 1] && a[bytesize &- 1] == b[bytesize &- 1]
   end
 
   # Byte order, which for ASCII is dictionary order with the capitals first;

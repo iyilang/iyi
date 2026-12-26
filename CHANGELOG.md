@@ -15,6 +15,12 @@
   of two that is only compared with zero was six instructions; it is now a
   mask, so a loop asking it twice an item runs 42% fewer instructions and 12%
   fewer cycles (self-hosted, AArch64) (@jwaldrip).
+- **String comparisons in a loop are inline in `--release`.** `String#==` was
+  a few instructions over the size a loop takes a copy of, so every
+  comparison was a call. Shorter, it is copied in: a loop of comparisons runs
+  29% fewer instructions and 32% fewer cycles, and a string-keyed `Hash`
+  loop 18% fewer cycles (self-hosted, AArch64), with no change to the
+  compiler's size (@jwaldrip).
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).

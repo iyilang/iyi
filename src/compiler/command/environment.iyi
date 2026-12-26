@@ -20,7 +20,7 @@ pub class EnvironmentCommand
 
   # Prints every variable as a shell script, or the value of each one *names* names (env.cr). *config_path* and
   # *config_library* are the search paths baked into this compiler.
-  def self.env(names : Array(String), config_path : String?, config_library : String?) : Int32
+  def self.env(names : Array(String), config_path : String?) : Int32
     keys = [] of String
     values = [] of String
     origin = EnvironmentCommand.origin
@@ -28,7 +28,7 @@ pub class EnvironmentCommand
     add(keys, values, "IYI_EXEC_PATH", CommandFront.exec_path || "")
     add(keys, values, "IYI_PATH", search_path(config_path || IyiPath::CONFIG_PATH, origin))
     add(keys, values, "CRYSTAL_VERSION", CommandDriver::BASE_VERSION)
-    add(keys, values, "IYI_LIBRARY_PATH", library_paths(config_library).join(CommandFront.delimiter))
+    add(keys, values, "IYI_LIBRARY_PATH", library_paths.join(CommandFront.delimiter))
     add(keys, values, "IYI_OPTS", CommandFront.either("OPTS") || "")
     add(keys, values, "IYI_PROXY", Program.env("IYI_PROXY") || "direct")
     add(keys, values, "IYI_SUMDB", Program.env("IYI_SUMDB") || "off")
@@ -51,9 +51,16 @@ pub class EnvironmentCommand
     0
   end
 
-  # Where a linker looks for libraries (iyi_path.cr IyiLibraryPath). *config_library* is the path baked into this compiler.
-  def self.library_paths(config_library : String?) : Array(String)
-    expanded(parts(CommandFront.either("LIBRARY_PATH") || config_library || LIBRARY_PATH), origin)
+  # The libraries' search path baked into this compiler, nil for LIBRARY_PATH.
+  @@config_library : String? = nil
+
+  def self.config_library=(path : String?) : Nil
+    @@config_library = path
+  end
+
+  # Where a linker looks for libraries (iyi_path.cr IyiLibraryPath).
+  def self.library_paths : Array(String)
+    expanded(parts(CommandFront.either("LIBRARY_PATH") || @@config_library || LIBRARY_PATH), origin)
   end
 
   def self.clear_cache(verbose : Bool) : Int32

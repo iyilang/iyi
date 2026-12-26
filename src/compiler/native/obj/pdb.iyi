@@ -11,6 +11,7 @@ module compiler/native/obj/pdb
 # place, which lasts until the next. The reader asks for a return address less one, and that is inside a call.
 
 import compiler/native/emit::{SectionWriter}
+import compiler/native/obj/object::{RelocKind}
 import std/slice::{Bytes, Slice}
 
 # A function of the image, by its place: the 1-based section it is in and its offset there. `rows` are the calls with a
@@ -21,20 +22,22 @@ pub class PdbFunction
   getter offset : Int64
   getter size : Int64
   getter rows : Array({Int64, Int32, Int32})
+  # In an object (codeview.iyi), whose functions have no place yet: the symbol whose place the linker writes, else -1.
+  getter symbol : Int32
 
-  def initialize(@name : String, @section : Int32, @offset : Int64, @size : Int64, @rows : Array({Int64, Int32, Int32}))
+  def initialize(@name : String, @section : Int32, @offset : Int64, @size : Int64, @rows : Array({Int64, Int32, Int32}), @symbol : Int32 = -1)
   end
 end
 
 BLOCK = 4096_i64
 
-def pdb_pad4(w : SectionWriter) : Nil
+pub def pdb_pad4(w : SectionWriter) : Nil
   while (w.offset % 4_i64) != 0_i64
     w.put_le(0_i64, 1)
   end
 end
 
-def pdb_cstring(w : SectionWriter, text : String) : Nil
+pub def pdb_cstring(w : SectionWriter, text : String) : Nil
   i = 0
   while i < text.bytesize
     w.put_le(text.byte_at(i).to_i64, 1)
@@ -102,7 +105,15 @@ def pdb_names_stream(files : Array(String), offsets : Array(Int64)) : Array(UInt
   w.bytes
 end
 
-def pdb_symbol_record(w : SectionWriter, f : PdbFunction) : Nil
+# Where a function is: its offset in its section, then the section's number.
+def pdb_place(w : SectionWriter, f : PdbFunction) : Nil
+  w.reloc(RelocKind::CoffSecRel32, f.symbol, 0_i64) if f.symbol >= 0
+  w.put_le(f.offset, 4)
+  w.reloc(RelocKind::CoffSection, f.symbol, 0_i64) if f.symbol >= 0
+  w.put_le(f.section.to_i64, 2)
+end
+
+pub def pdb_symbol_record(w : SectionWriter, f : PdbFunction) : Nil
   start = w.offset
   w.put_le(0_i64, 2)      # length, patched below
   w.put_le(0x1110_i64, 2) # S_GPROC32
@@ -113,16 +124,15 @@ def pdb_symbol_record(w : SectionWriter, f : PdbFunction) : Nil
   w.put_le(0_i64, 4)
   w.put_le(f.size, 4)
   w.put_le(0_i64, 4) # function type
-  w.put_le(f.offset, 4)
-  w.put_le(f.section.to_i64, 2)
+  pdb_place(w, f)
   w.put_le(0_i64, 1)
   pdb_cstring(w, f.name)
   pdb_pad4(w)
   length = w.offset - start - 2_i64
   w.bytes[start.to_i32] = (length & 255_i64).to_u8
   w.bytes[(start + 1_i64).to_i32] = ((length >> 8_i64) & 255_i64).to_u8
-  w.put_le(2_i64, 2) # S_PROC_ID_END: a record of its kind alone
-  w.put_le(0x114f_i64, 2)
+  w.put_le(2_i64, 2)                              # the end of its scope, a record of its kind alone
+  w.put_le(f.symbol >= 0 ? 6_i64 : 0x114f_i64, 2) # S_END in an object, S_PROC_ID_END
 end
 
 def pdb_subsection(sink : SectionWriter, kind : Int64, body : SectionWriter) : Nil
@@ -130,6 +140,28 @@ def pdb_subsection(sink : SectionWriter, kind : Int64, body : SectionWriter) : N
   sink.put_le(body.offset, 4)
   body.bytes.each { |b| sink.put_le(b.to_i64, 1) }
   pdb_pad4(sink)
+end
+
+# The lines of one function's calls (`DEBUG_S_LINES`).
+pub def pdb_line_blocks(body : SectionWriter, f : PdbFunction) : Nil
+  pdb_place(body, f)
+  body.put_le(0_i64, 2)
+  body.put_le(f.size, 4)
+  # One block for each file the function's rows name, in the order the files first appear.
+  order = [] of Int32
+  f.rows.each { |row| order << row[1] unless order.includes?(row[1]) }
+  order.each do |file|
+    count = 0_i64
+    f.rows.each { |row| count = count + 1_i64 if row[1] == file }
+    body.put_le(file.to_i64 * 8_i64, 4) # the file's entry in the checksums list
+    body.put_le(count, 4)
+    body.put_le(12_i64 + count * 8_i64, 4)
+    f.rows.each do |row|
+      next unless row[1] == file
+      body.put_le(row[0], 4)
+      body.put_le(row[2].to_i64 & 0xffffff_i64 | 0x80000000_i64, 4) # the line, a statement
+    end
+  end
 end
 
 def pdb_module_stream(functions : Array(PdbFunction), files : Array(String), name_offsets : Array(Int64), sym_bytes : Array(Int64), c13_bytes : Array(Int64)) : Array(UInt8)
@@ -141,25 +173,7 @@ def pdb_module_stream(functions : Array(PdbFunction), files : Array(String), nam
   functions.each do |f|
     next if f.rows.empty?
     body = SectionWriter.new
-    body.put_le(f.offset, 4)
-    body.put_le(f.section.to_i64, 2)
-    body.put_le(0_i64, 2)
-    body.put_le(f.size, 4)
-    # One block for each file the function's rows name, in the order the files first appear.
-    order = [] of Int32
-    f.rows.each { |row| order << row[1] unless order.includes?(row[1]) }
-    order.each do |file|
-      count = 0_i64
-      f.rows.each { |row| count = count + 1_i64 if row[1] == file }
-      body.put_le(file.to_i64 * 8_i64, 4) # the file's entry in the checksums list
-      body.put_le(count, 4)
-      body.put_le(12_i64 + count * 8_i64, 4)
-      f.rows.each do |row|
-        next unless row[1] == file
-        body.put_le(row[0], 4)
-        body.put_le(row[2].to_i64 & 0xffffff_i64 | 0x80000000_i64, 4) # the line, a statement
-      end
-    end
+    pdb_line_blocks(body, f)
     pdb_subsection(lines, 0xf2_i64, body)
   end
   checks = SectionWriter.new

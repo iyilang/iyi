@@ -49,11 +49,14 @@ import compiler/lower/type_id::{LowerTypeIds}
 import compiler/lower/lower::{codegen_program, emit_probe_well_known, lower_def_probe}
 import compiler/lower/primitives::{primitive_name}
 import compiler/lower/fun::{mangled_name, metaclass_class_owner, next_depth, private_scope_name, safe_mangling, discard_probe_functions}
-import compiler/lower/call::{import_libraries_only?}
-import compiler/native/link/pe_imports::{pe_floor_dlls}
+import compiler/native/link/ask::{LinkAsk, host_links?}
+import compiler/native/link/dlls::{place_dlls}
+import compiler/native/link/imports::{framework_allowed}
+import compiler/native/link/msvc_link::{floor_import_library?, windows_words}
+import compiler/native/link/pkg_config::{package_failure, package_flags}
 import compiler/foundation/parallel::{ParallelFeed}
 import compiler/lower/preempt::{finish_entries}
-import compiler/native/driver::{NativeStream, native_program?, native_program_targets, native_program_objects, relocatable_program, link_native_objects, libsystem_library?, elf_program?}
+import compiler/native/driver::{NativeStream, native_program?, native_program_targets, native_program_objects, relocatable_program, link_native_objects, libc_own_link_arg?, libsystem_library?, elf_program?}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}
 import compiler/native/link/libc_link::{shell_words}
@@ -286,66 +289,86 @@ def fresh_link_file(dir : String) : String
   raise "Cannot create a file for the link in #{dir}: a hundred names were all taken"
 end
 
-# The link phase: the native linker links the objects, with the entry `main` on darwin and the start code's on
-# Linux, and writes the executable, signed on darwin. `annotations` are the used libs' `@[Link]` annotations
-# (link_annotations). They are read last first, as hosted's link line has them (link.cr `lib_flags_posix`), each
-# giving its library and then its framework. `ldflags:`, `pkg_config:`, `dll:` and `static:` are refused by name,
-# for every used lib whether or not a call of it is lowered: the native linker takes none of them. A library
-# libSystem already is (`c`, `m`, `pthread`, `dl`, `System`) loads nothing more; any other is refused by name, the
-# first on hosted's link line, because the native linker links no library but libSystem. A framework is loaded on
-# darwin, where the linker refuses one the native floor does not provide, and is refused by name on x86_64 Linux.
-# The linker orders what it loads by the first import bound to each, so the order shows only in which name a refusal
-# names. On an MSVC target a library is a DLL: one of the floor's (native/link/pe_imports.iyi `pe_floor_dlls`,
-# kernel32 and the like) loads nothing more, as the PE linker binds each import by its own table; any other is
-# refused by name. On x86_64 Linux a lib's ldflags (split into words as the shell splits hosted's line,
-# native/link/libc_link.iyi `shell_words`, or refused by its reason) and then its library as `-l` go on the link line
-# in hosted's order; a library beyond libc's own, or ldflags, make the program one that links libc (native/driver.iyi
-# `link_native_objects`), and so does `thread_call`, the first `pthread_` function the program's own code calls
-# (SemanticProgram#iyi_libc_thread_call), since the C subset's thread functions serve only the runtime's threads.
-# `iyi_funs` names the program's top-level `fun`s with a body: iyi code, which the link never takes for C.
-# `link_flags` is the command line's `--link-flags`, a shell's words for the C compiler driver.
-# Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
-pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil, iyi_funs : Array(String) = [] of String, link_flags : String = "", static_link : Bool = false) : String?
+# What the used libs' `@[Link]` annotations and the command line ask of the link (native/link/ask.iyi), or a refusal by
+# name. `annotations` (link_annotations) are read last first, as hosted's link line has them (link.cr
+# `lib_flags_posix`, `lib_flags_windows`), and each gives its `ldflags:`, then its library, then its framework:
+# - The library is what pkg-config says of the package `pkg_config:` names, else of the library's own name, else `-l`
+#   and the name. What libSystem or libc already is (`c`, `m`, `pthread`, `dl`) is not asked about.
+# - `ldflags:` is split into words as the shell splits hosted's line (native/link/libc_link.iyi `shell_words`), and one
+#   that would start a command is refused: no `.iyi` file starts one while it is compiled.
+# - `static:` changes nothing (it is deprecated: top_level.iyi warns), and `dll:` nothing here (place_dlls).
+# - A Windows link takes the library's `.lib` file and the `ldflags:`, and reads no package and no framework.
+def link_ask(mod : Module, annotations : Array(LinkAnnotationRecord), link_flags : String, static_link : Bool, library_paths : Array(String)) : LinkAsk | String
+  ask = LinkAsk.new
+  ask.library_paths = library_paths
   msvc = mod.target.msvc?
-  elf = elf_program?(mod)
-  frameworks = [] of String
-  link_args = [] of String
+  flags = msvc ? windows_words(link_flags) : shell_words(link_flags)
+  return "--link-flags #{link_flags.inspect} is refused: #{flags}" if flags.is_a?(String)
+  flags << "-static" if static_link
+  ask.flags = flags
   i = annotations.size - 1
   while i >= 0
     ann = annotations[i]
-    if argument = unported_link_argument(ann, msvc, elf)
-      return "the program links with #{argument}, and the native linker takes no ldflags, pkg_config, dll or static"
-    end
-    if elf
-      if flags = ann.ldflags
-        words = shell_words(flags)
-        return "the program links with ldflags: #{flags.inspect}, which is refused: #{words.as(String)}" if words.is_a?(String)
-        words.as(Array(String)).each { |flag| link_args << flag }
+    i -= 1
+    if msvc
+      written = ann.ldflags || ""
+      return command_refusal(written, "it starts a command") if written.includes?("`")
+      windows_words(written).each { |word| ask.add([word], floor_import_library?(word)) }
+      if library = ann.library
+        ask.add(["#{library}.lib"], floor_import_library?("#{library}.lib")) # msvc-library-linked
       end
+      next
     end
-    if library = ann.library
-      if msvc
-        unless pe_floor_dlls.includes?("#{library.downcase}.dll")
-          return "the program links the library #{library}, and the native linker links no DLL but the floor's (#{pe_floor_dlls.join(", ")})"
-        end
-      elsif elf
-        link_args << "-l#{library}"
-      elsif !libsystem_library?(library)
-        return "the program links the library #{library}, and the native linker links no library but libSystem"
-      end
+    if written = ann.ldflags
+      words = shell_words(written)
+      return command_refusal(written, words) if words.is_a?(String)
+      ask.add(words, words.all? { |word| libc_own_link_arg?(word) }) # ldflags-linked
+    end
+    library = ann.library
+    package = ann.pkg_config
+    host = host_links?(mod.target)
+    found = package && host ? package_flags(package, static_link) : nil
+    if library && libsystem_library?(library)
+      ask.add(found || ["-l#{library}"], found.nil? && (library != "System" || mod.target.darwin?))
+    elsif library
+      found = package_flags(library, static_link) if found.nil? && host # library-asked-as-package
+      ask.add(found || ["-l#{library}"], false)
+    elsif package && found.nil?
+      return package_failure(package) if host
+      ask.add(["pkg_config: #{package.inspect}"], false)
+    elsif found
+      ask.add(found, false)
     end
     if framework = ann.framework
-      frameworks << framework unless frameworks.includes?(framework)
+      if elf_program?(mod)
+        return "the program links the framework #{framework}, and an x86_64 Linux program links none"
+      end
+      own = framework_allowed(framework)
+      ask.frameworks << framework if own && !ask.frameworks.includes?(framework)
+      ask.add(["-framework", framework], own, "the framework #{framework}") # framework-linked
     end
-    i -= 1
   end
-  if elf && !frameworks.empty?
-    return "the program links the framework #{frameworks[0]}, and an x86_64 Linux program links none"
-  end
-  driver_flags = shell_words(link_flags)
-  return "--link-flags #{link_flags.inspect} is refused: #{driver_flags}" if driver_flags.is_a?(String)
-  driver_flags << "-static" if static_link
-  result = link_native_objects(mod, objects, identifier, frameworks, link_args, thread_call, iyi_funs, driver_flags)
+  ask
+end
+
+def command_refusal(flags : String, why : String) : String
+  "the program links with ldflags: #{flags.inspect}, which is refused: #{why}; `pkg_config: \"NAME\"` asks pkg-config for a library's flags"
+end
+
+# The link phase: links the objects (native/driver.iyi `link_native_objects`) and writes the executable, what its
+# backtraces read beside it, and on Windows the DLLs its libs name. `annotations` are the used libs' `@[Link]`
+# annotations, for every used lib whether or not a call of it is lowered. `thread_call` is the first `pthread_` function
+# the program's own code calls (SemanticProgram#iyi_libc_thread_call) and `iyi_funs` names its top-level `fun`s with a
+# body: iyi code, which the link never takes for C. `link_flags` are the command line's `--link-flags`.
+# Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
+pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil, iyi_funs : Array(String) = [] of String, link_flags : String = "", static_link : Bool = false, library_paths : Array(String) = [] of String, cache_root : String? = nil) : String?
+  ask = link_ask(mod, annotations, link_flags, static_link, library_paths)
+  return ask if ask.is_a?(String)
+  ask.thread_call = thread_call
+  ask.iyi_funs = iyi_funs
+  ask.debug = mod.debug_lines
+  ask.cache_root = cache_root
+  result = link_native_objects(mod, objects, identifier, ask)
   return result.as(String) if result.is_a?(String)
   image = result.as(LinkedImage)
   # Create a fresh inode in the output directory. A previously executed inode
@@ -371,6 +394,7 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
     # A deleted or edited companion is a stale build too: it is recorded beside the inputs, by what was just written.
     BuildInputs.wrote(companion)
   end
+  place_dlls(annotations.compact_map { |ann| ann.dll }, output, library_paths) if mod.target.msvc? && !static_link
   nil
 end
 
@@ -382,24 +406,6 @@ def replace_extension(path : String, extension : String) : String
   end
   return path + extension if at < 0 || path.byte_at(at) != 46_u8
   path[0, at] + extension
-end
-
-# The first of a `@[Link]` annotation's `ldflags:`, `pkg_config:`, `dll:` and `static:` it carries, as written, or nil.
-# An MSVC target's `ldflags:` that only names import libraries (call.iyi `import_libraries_only?`, the prelude LibC's
-# C runtime) is not one: the native PE linker binds each import by its own table and reads no library. An x86_64
-# Linux program's ldflags are not one either: they go on its libc link line (link_program).
-def unported_link_argument(ann : LinkAnnotationRecord, msvc : Bool, elf : Bool) : String?
-  if flags = ann.ldflags
-    return "ldflags: #{flags.inspect}" unless elf || (msvc && import_libraries_only?(flags))
-  end
-  if name = ann.pkg_config
-    return "pkg_config: #{name.inspect}"
-  end
-  if name = ann.dll
-    return "dll: #{name.inspect}"
-  end
-  return "static: true" if ann.is_static
-  nil
 end
 
 # The `@[Link]` annotations of the libs the program calls (hosted link.cr `link_annotations`): every lib a call was

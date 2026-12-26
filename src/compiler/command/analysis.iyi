@@ -6,6 +6,7 @@ module compiler/command/analysis
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/command/json_report::{JsonReport}
 import compiler/command/driver::{CommandDriver, CompilerOptions}
+import compiler/command/environment::{EnvironmentCommand}
 import compiler/collector_growth::{set_collector_growth}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/foundation/entry_source::{EntrySource}
@@ -16,7 +17,7 @@ import compiler/loader::{Loader, IyiPath}
 import compiler/mod/cache::{ModCache}
 import compiler/mod/modfile::{ModErrors}
 import compiler/lower/program::{TypedProgram}
-import compiler/macros/runner::{MacroRunBuild}
+import compiler/macros/runner::{MacroRunBuild, macro_cache_root}
 import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/platform/target::{Target}
 import compiler/syntax/parser::{Parser}
@@ -70,6 +71,8 @@ pub class Analysis
     config.links = !opts.cross_compile
     config.link_flags = opts.link_flags
     config.static_link = opts.static_link
+    config.library_paths = EnvironmentCommand.library_paths
+    config.cache_root = macro_cache_root
     if opts.cross_compile
       config.object_filename = output
     elsif opts.emit_targets.includes?("obj")

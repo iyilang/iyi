@@ -92,6 +92,9 @@ pub struct CompilerConfig
   # What `--link-flags` gives the C compiler driver, and whether an executable is linked with no shared library.
   property link_flags : String = ""
   property static_link : Bool = false
+  # Where a linker looks for libraries before the system's directories, and the compiler's cache directory.
+  property library_paths : Array(String) = [] of String
+  property cache_root : String? = nil
   # The program is analysed and nothing is lowered or written (`--no-codegen`, `iyi check`): Compiler#analysed holds it.
   property no_codegen : Bool = false
   # Which spawns get a note saying where they run (SpawnNotes): `none`, `fallback`, `program` or `all`; and the paths
@@ -566,7 +569,7 @@ pub class Compiler
 
     typed_start("link")
     output = @config.output_filename
-    refusal = link_program(mod, objects, File.basename(output), output, links, @typed_thread_call, @typed_iyi_funs, @config.link_flags, @config.static_link)
+    refusal = link_program(mod, objects, File.basename(output), output, links, @typed_thread_call, @typed_iyi_funs, @config.link_flags, @config.static_link, @config.library_paths, @config.cache_root)
     unless refusal.nil?
       return typed_refuse("link", reached, refusal.as(String))
     end

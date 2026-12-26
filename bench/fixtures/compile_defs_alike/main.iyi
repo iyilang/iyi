@@ -441,3 +441,56 @@ end
 over = Over(Int32).new
 twin = Twin(Int32, Int32).new
 puts over.put(over), over.under(over), twin.join(twin), twin.turn(twin)
+
+# A class is no restriction of an instance it is not: `Whole`, which includes `Origin(Int32)`, stands where it was written beside
+# `Origin(String)`, and so after `Origin(T)`. The same for a class under an instance.
+module Origin(T)
+end
+
+class Whole
+  include Origin(Int32)
+end
+
+class Crate(T)
+end
+
+class Pack < Crate(Int32)
+end
+
+def drawn(x : Origin(T)) : String forall T
+  "any origin of #{T}"
+end
+
+def drawn(x : Origin(String)) : String
+  "strings"
+end
+
+def drawn(x : Whole) : String
+  "whole"
+end
+
+def sent(x : Crate(T)) : String forall T
+  "any crate of #{T}"
+end
+
+def sent(x : Crate(String), y = 1) : String
+  "strings"
+end
+
+def sent(x : Pack) : String
+  "pack"
+end
+
+def kept(x : Crate(T)) : String forall T
+  "any crate of #{T}"
+end
+
+def kept(x : Crate(Int32)) : String
+  "numbers"
+end
+
+def kept(x : Pack) : String
+  "pack"
+end
+
+puts drawn(Whole.new), sent(Pack.new), sent(Crate(String).new), kept(Pack.new), kept(Crate(Int32).new)

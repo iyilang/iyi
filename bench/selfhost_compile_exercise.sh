@@ -8356,8 +8356,8 @@ mutate_compiler_source "a named tuple with a _ in it names a type" \
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "self in a field of a generic class is the bare generic" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    hook.resolve_node?(node, current_type) || current_type' \
-  '    current_type' \
+  '    return current_type if hook.nil? || !(current_type.is_a?(GenericClassType) || current_type.is_a?(GenericModuleType))' \
+  '    return current_type if hook.nil? || true' \
   -- check_port_fn typing_port widened_fields
 mutate_compiler_source "self in a def super reaches is the receiver" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -351,3 +351,36 @@ class Rack(T)
 end
 
 puts Rack(Int32).new.put(Shelf.new), Rack(Int32).told(Tray(Int32).new), Rack(Int32).told(Rack(Int32).new), Rack(Int32).new.any(Rack(Int32).new)
+
+# An argument given by name binds a free variable as one in its place does: each member of a union by itself.
+def kind(*, x : T.class) : String forall T
+  "T #{T}"
+end
+
+def kind(*, x) : String
+  "rest #{x}"
+end
+
+def sort(x : T.class) : String forall T
+  "T #{T}"
+end
+
+def sort(x) : String
+  "rest #{x}"
+end
+
+puts kind(x: [Int32, String][0]), kind(x: [Int32, String][1])
+puts sort(x: [Int32, String][0]), sort(x: [Int32, String][1]), sort([Int32, String][0])
+
+# A def that wants a name the call gives none of is passed by before its restrictions are read, whatever is wrong in them.
+class Sorter
+  def self.put(x : W | Sorter | V, *, y : Int32) : String forall V, W
+    "two"
+  end
+
+  def self.put(*a) : String
+    "rest #{typeof(a)}"
+  end
+end
+
+puts Sorter.put('z')

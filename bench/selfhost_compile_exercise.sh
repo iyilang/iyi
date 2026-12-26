@@ -8406,6 +8406,17 @@ mutate_compiler_source "self is stricter than _" \
       first.as(Union).types.each do |member|
         return false unless restriction_of?' \
   -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a named argument's free variable is bound by all of its type" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '(FreeBindings.mentions?(union_written.as(ASTNode), match_free) || named_arg.type.is_a?(UnionMetaclassType))' \
+  'named_arg.type.is_a?(UnionMetaclassType)' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "restrictions are read before a name the call leaves out is missed" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '        return MatchAttempt.none if definition.args[k].default_value.nil?
+        k += 1' \
+  '        k += 1' \
+  -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a required file that imports has its uncalled defs typed" \
   "$REPO/src/compiler/compiler.iyi" \
   '      mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }' \

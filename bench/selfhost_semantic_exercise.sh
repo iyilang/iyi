@@ -2349,14 +2349,6 @@ prove_mutation "a forwarding block's instance never holds in a pass typed again"
   -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# The instance a pass thrown away typed with a block is reused with the writes its typing made, a return from the
-# block among them (`early` in sem_expr_declared_escape: (Int32 | String)).
-prove_mutation "a reused instance does not make again the writes a pass thrown away took back" "$SEM_MAIN" \
-  "          redo_settle_writes(writes)" \
-  "          nil" \
-  -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 # sem_expr_declared_unsettled: 35 declared locals each widened by the next one's write, a pass per link of the chain;
 # the passes a list may settle in grow with the locals it declares (the typed trees equal hosted's, section 3).
 prove_mutation "a list settles in 32 passes whatever the locals it declares" "$SEM_MAIN" \

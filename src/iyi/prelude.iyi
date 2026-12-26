@@ -4428,15 +4428,27 @@ require "./file"
       # retried whatever the error was, a program filling arenas under a
       # 300 MB job limit spun at 100% CPU here and never ended. The middle
       # is reserved, not committed; `commit` charges it as it is carved.
+      #
+      # Under the runtime lock on Windows. Two threads a step apart took
+      # each other's freed range turn by turn, sixty-four times running,
+      # and a program with gigabytes free ended "out of memory". `map_arena`
+      # takes the lock after this call, so no caller holds it here, and a
+      # stop takes it before it suspends a thread, so none is stopped with
+      # it. What is left to lose the range to is a mapping that is no
+      # arena's, which does not come round again.
       @[Effect(:collector)]; def self.map_aligned : UInt64
         {% if flag?(:win32) %}
           races = 0
+          lock
           loop do
             raw = LibC.VirtualAlloc(nil, MAP * 2_u64, 0x2000_i32, 4_i32).address
             if raw != 0_u64
               base = (raw + MAP - 1_u64) & (0_u64 &- MAP)
               LibC.VirtualFree(Pointer(Void).new(raw), 0_u64, 0x8000_i32)
-              return base if LibC.VirtualAlloc(Pointer(Void).new(base), MAP, 0x2000_i32, 4_i32).address == base
+              if LibC.VirtualAlloc(Pointer(Void).new(base), MAP, 0x2000_i32, 4_i32).address == base
+                unlock
+                return base
+              end
               races = races + 1
               IyiRoots.out_of_memory("an arena", MAP) if LibC.GetLastError != 487 || races == 64
             else

@@ -1226,19 +1226,11 @@ pub class ArgRestriction
       return RestrictResult.matched(arg_type) unless restricted.type.nil?
     end
     return RestrictResult.no_match if arg_type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(arg_type)
-    # A module meets it through what includes it (hosted NonGenericModuleType#restrict); an instance of a generic one does not.
-    includers = [] of Type
-    TypeIntersect.add_including_types(arg_type, includers)
-    met = [] of Type
-    includers.each do |includer|
-      restricted = ArgRestriction.restrict_generic_or_parents(ts, scope, node, includer, owner, free, bound, self_type)
-      return restricted if restricted.error
-      if piece = restricted.type
-        met << piece
-      end
-    end
-    found = TypeIntersect.union_or_nil(ts.program, met)
-    found.nil? ? RestrictResult.no_match : RestrictResult.matched(found.as(Type))
+    # A module meets it through the union of what includes it (hosted NonGenericModuleType#restrict), whose first member binds
+    # the free variables; an instance of a generic one does not.
+    included = TypeIntersect.including_union(ts.program, arg_type)
+    return RestrictResult.no_match if included.nil?
+    ArgRestriction.restrict_generic_or_parents(ts, scope, node, included, owner, free, bound, self_type)
   end
 
   # A generic written with the name NamedTuple, bare or global: the one restriction hosted reads node by node

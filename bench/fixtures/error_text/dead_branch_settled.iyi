@@ -1,0 +1,15 @@
+# A branch a test rules out is typed too, where the statements around it are typed in passes for a write that comes later.
+class Leaf
+end
+
+class Tree
+end
+
+def climb(start : Leaf?) : Nil
+  scope : Leaf? = start
+  if found = scope.is_a?(Tree)
+    scope = found.parent
+  end
+end
+
+climb(nil)

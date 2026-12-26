@@ -293,3 +293,61 @@ def by_entry(x : {a: _}) : String
 end
 
 puts by_kid(Kid(Int32).new), by_kid(Cell(Int32).new), by_entry({a: 1}), by_entry({a: "s"})
+
+# A def written again stands in front of one it is stricter than, where that comes before the def written alike.
+def again(x : T | Array(T)) forall T
+  "free"
+end
+
+def again(x : Array(Int32 | String))
+  "first"
+end
+
+def again(x : Array)
+  "bare"
+end
+
+def again(x : Array(Int32 | String))
+  "again"
+end
+
+puts again([1]), again(['a']), again(1)
+
+# An instance written with the class's own parameter is none a class that names its argument descends from, and in a class
+# method the parameter names nothing. `self` is no stricter than `_`.
+class Rack(T)
+end
+
+class Shelf < Rack(Int32)
+end
+
+class Tray(T) < Rack(T)
+end
+
+class Rack(T)
+  def put(x : Rack(T)) : String
+    "rack"
+  end
+
+  def put(x : Shelf) : String
+    "shelf"
+  end
+
+  def self.told(x : Rack) : String
+    "rack"
+  end
+
+  def self.told(x : Tray(T)) : String
+    "tray"
+  end
+
+  def any(x : _) : String
+    "any"
+  end
+
+  def any(x : self) : String
+    "self"
+  end
+end
+
+puts Rack(Int32).new.put(Shelf.new), Rack(Int32).told(Tray(Int32).new), Rack(Int32).told(Rack(Int32).new), Rack(Int32).new.any(Rack(Int32).new)

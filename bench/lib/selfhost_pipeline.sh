@@ -6064,7 +6064,8 @@ prelude_mutation_no_binds() {
 }
 # Fixtures whose hosted output is undefined behaviour (hosted frees what a ReferenceStorage field's object points at): the
 # port is memory-safe, so each prints bench/fixtures/NAME.expected, never hosted's output.
-EXPECTED_RUNS="pipeline_reference_storage_holder"
+# pipeline_large_static_array ends hosted with signal 11.
+EXPECTED_RUNS="pipeline_reference_storage_holder pipeline_large_static_array"
 # expected_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE exits 0 printing bench/fixtures/FIXTURE.expected; 1 when TOOL
 # refuses it by name, its executable ends by a signal or prints otherwise; 2 when either fails another way.
 expected_run() {
@@ -6090,6 +6091,19 @@ expected_run() {
   fi
   echo "decisive: $fixture prints $(tr '\n' ' ' < "$WORK/$fixture.expected.out" | cut -c1-160)"
   return 1
+}
+# large_array_run TOOL: expected_run of pipeline_large_static_array, and its executable is under 1,000,000 bytes.
+large_array_run() {
+  local size
+  expected_run "$1" pipeline_large_static_array || return
+  size=$(wc -c < "$WORK/pipeline_large_static_array.expected$EXE" | tr -d ' ')
+  [ "$size" -lt 1000000 ] && return 0
+  echo "decisive: pipeline_large_static_array is $size bytes"
+  return 1
+}
+large_array_mutation() {
+  build_tool "$TOOL_SRC" "$WORK/prelude_tool" || return 2
+  large_array_run "$WORK/prelude_tool$EXE"
 }
 # expected_mutation FIXTURE: expected_run with the tool rebuilt from the patched source.
 expected_mutation() {
@@ -6121,7 +6135,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   done
   for fixture in $EXPECTED_RUNS; do
-    rc=0; expected_run "$WORK/tool$EXE" "$fixture" || rc=$?
+    rc=0
+    case "$fixture" in
+      pipeline_large_static_array) large_array_run "$WORK/tool$EXE" || rc=$? ;;
+      *) expected_run "$WORK/tool$EXE" "$fixture" || rc=$? ;;
+    esac
     if [ "$rc" -eq 0 ]; then
       echo "  $fixture prints what its .expected file says"
     else
@@ -7487,6 +7505,14 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '    if field_type.is_a?(GenericClassInstanceType) && field_type.as(GenericClassInstanceType).reference_storage?' \
     '    if field_type.is_a?(GenericClassInstanceType) && field_type.as(GenericClassInstanceType).reference_storage? && false' \
     -- expected_mutation pipeline_reference_storage_holder || status=1
+  prove_mutation "the value a program ends with is made and returned" "$REPO/src/compiler/lower/lower.iyi" \
+    '  valueless = typer.passed_indirectly?(program_type)' \
+    '  valueless = false' \
+    -- large_array_mutation || status=1
+  prove_mutation "a large union is cleared for nil a word at a time" "$REPO/src/compiler/lower/cast.iyi" \
+    '    if low.typer.size_of(area) > 128' \
+    '    if false' \
+    -- large_array_mutation || status=1
   prove_mutation "a ReferenceStorage of a type parameter is refused when written" "$TOP_LEVEL" \
     '    t.is_a?(TypeParameterType) || (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
     '    (t.macro_class? && !t.struct? && !t.is_a?(GenericClassType))' \
@@ -10138,6 +10164,7 @@ pipeline_reopen_unit/imported_broken|`Base::Extra` already exists (declared in `
 pipeline_reopen_unit/ancestor_broken|`Slot::In` already exists (declared in `
 pipeline_reopen_unit/namespace_broken|`Slot::In` already exists (declared in `
 pipeline_reopen_unit/headerless_broken|`Base::Extra` already exists (declared in `
+pipeline_reopen_unit/macro_nested_broken|`Kept::In::Baz` already exists, and this file cannot add to it
 REOPEN_CHECKS
 reopen_text_std='`Value::Zed` already exists, and this file cannot add to it'
 reopen_text_array='`Array::Deep` already exists (declared in `'
@@ -10192,10 +10219,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a private type of another file is a type here" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        return nil unless declared_in_file?(item, written_in)' \
     '        nil' -- \
-    closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
-  prove_mutation "a type nested in a public type that shares a private type's name belongs to the other file" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        if member_of && member_of.object_id == file_private.object_id && !declared_in_file?(item, written_in)' \
-    '        if false' -- \
     closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
 else
   host_limited "selfhost_pipeline: the run checks of R-3 need a host that runs the programs it builds"

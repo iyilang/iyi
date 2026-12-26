@@ -75,3 +75,68 @@ def one_statement(k : Int32, held : Held) : Int32
 end
 
 puts left_with(1, "a"), left_as(1, "a"), one_statement(1, "a")
+
+# A local the callee sets on one path only, read in a block of its own that yields nothing.
+def seen_on(n : Int32, &) : Int32
+  i = 0
+  while i < n
+    i += 1
+    if i == 2
+      seen = i
+    end
+    times(1) do |a|
+      puts seen.inspect
+      a
+    end
+    yield i
+  end
+  i
+end
+
+# The block's own locals: one it writes as another type in a block of its own, one it sets on one path only.
+def own_locals(k : Int32) : Int32
+  wide : Int32 | String = 1
+  once((wide; 3)) do |g|
+    x = 1
+    pairs(3) do |n|
+      x = "own"
+      n
+    end
+    puts x.inspect
+    if k == 1
+      set = 5
+    end
+    pairs(1) do |n|
+      puts set.inspect
+      n
+    end
+    seen_on(3) do |n|
+      puts wide.inspect
+      n
+    end
+    wide = "wide"
+    g
+  end
+end
+
+# A declared local written in a loop, in a block of its own.
+def in_a_loop : Int32
+  wide : Int32 | String = 1
+  once((wide; 3)) do |g|
+    held : Int32 | String = 0
+    i = 0
+    while i < 2
+      i += 1
+      puts held.inspect
+      pairs(1) do |n|
+        held = "looped"
+        n
+      end
+    end
+    puts held.inspect
+    wide = "wide"
+    g
+  end
+end
+
+puts own_locals(1), own_locals(2), in_a_loop

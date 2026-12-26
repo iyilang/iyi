@@ -882,9 +882,6 @@ pub class SpeculationLedger
   # with a block, which a call typing that clone again keeps (MainVisitor#reusable_clone).
   getter variants : Hash(String, Array(DefInstance)) = Hash(String, Array(DefInstance)).new
   getter block_records : NodeMap(TypedInstance) = NodeMap(TypedInstance).new
-  # The list each such clone's returned values are kept in: a clone typed again keeps it, as it keeps its storage, since the
-  # instances the blocks in it were typed for make their `return`s again there (DefInstance#redo).
-  getter block_returns : NodeMap(Array(Type?)) = NodeMap(Array(Type?)).new
   getter captured : NodeMap(CapturedTyping) = NodeMap(CapturedTyping).new
   # The keys of calls to a def without a block parameter given a block, which are keyed only while visit(Expressions)
   # settles (MainVisitor#def_instance_key): their instances are forgotten when the settle ends.
@@ -951,7 +948,7 @@ pub class BlockOwner
   # the yielding method's receiver (hosted: `method ::f` for a block passed to `[1].each` in `f`).
   getter return_owner : Type?
   # Storage belongs to the block, including writes from its nested blocks.
-  getter local_storage : LocalStorage
+  property local_storage : LocalStorage
   # Break flow joins the caller only after every yield has been typed.
   property exits : Array(LocalTable)
   # The types the first `yield` to type the block gave its parameters (MainVisitor#yields_widened?).
@@ -1459,9 +1456,11 @@ pub class MainVisitor < TypeNodeHost
   @dead_refusal_nodes = [] of ASTNode
   @dead_refusal_messages = [] of String
   # How many levels of `@speculation.depth` are `while` passes: a loop's passes keep the refusals a dead branch meets
-  # (hosted raises the first one any pass meets, as a live loop's `earlier_refusals` do); any other speculation drops
-  # them as its own.
+  # (hosted raises the first one any pass meets, as a live loop's `earlier_refusals` do), as those over a statement list do
+  # (`@settle_depth`); any other speculation drops them as its own.
   @loop_speculation : Int32 = 0
+  # How many of the statement lists being typed in passes are for locals a closure may hold (closured_candidate_index).
+  property closured_settles : Int32 = 0
   # Whether the pass kept a variable's whole type where the variable is falsy: no member of it was yet (visit(While)).
   @kept_unfalsy : Bool = false
   # The count of `@dead_refusal_nodes` when the def body being typed went dead after a yield or call that bound
@@ -2148,8 +2147,8 @@ pub class MainVisitor < TypeNodeHost
     end
     if @dead_depth > 0
       @untyped_reasons[node] = message
-      # A speculative pass's refusals are its own to drop, but a loop's: the pass that settles keeps them.
-      if @speculation.depth == @loop_speculation
+      # A speculative pass's refusals are its own to drop, but a loop's and a statement list's: the pass that settles keeps them.
+      if @speculation.depth == @loop_speculation + @settle_depth
         @dead_refusal_nodes << node
         @dead_refusal_messages << message
       end
@@ -6208,6 +6207,8 @@ pub class MainVisitor < TypeNodeHost
     # Hosted main_visitor.cr:237-248 types a simple alias as its underlying type; a recursive one stays itself
     # (`[] of Rec` is `Array(Rec)`).
     t = @program.remove_alias_if_simple(t) if t.is_a?(AliasType)
+    # A number a class gave its generic superclass or module (`class Row < Grid(Char, 6)`), read by the name it has there.
+    return number_read(node, t) if t.is_a?(NumberValueType)
     if t.const?
       c = t.as(Const)
       c.used = true
@@ -6610,6 +6611,7 @@ pub class MainVisitor < TypeNodeHost
             started.held_blocks = hold_blocks
             started.yields = (nodes = @current_yield_nodes) ? nodes.size : 0
             settle = started
+            @closured_settles = @closured_settles + 1 if closured_from >= 0 || in_place_from >= 0
             @speculation.depth = @speculation.depth + 1
             @settle_depth = @settle_depth + 1
             settle_dead_mark = @dead_refusal_nodes.size
@@ -6686,9 +6688,7 @@ pub class MainVisitor < TypeNodeHost
           restore_blocks(pass.held_blocks)
           truncate_yields(pass.yields)
           # What the thrown-away pass met while unreachable is met again by the next pass.
-          while @dead_refusal_nodes.size > settle_dead_mark
-            @dead_refusal_nodes.pop
-          end
+          drop_dead_refusals(settle_dead_mark)
           @vars = pass.vars.dup
           @cleanup_entries = pass.cleanup_entries
           @untyped_locals = pass.untyped.dup
@@ -6711,11 +6711,11 @@ pub class MainVisitor < TypeNodeHost
         truncate_refusals(kept_to) if kept_to < @refusals.size
         @speculation.fresh = pass.fresh_before
         @settle_depth = @settle_depth - 1
+        @closured_settles = @closured_settles - 1 if closured_from >= 0 || in_place_from >= 0
         if @settle_depth == 0
           @settle_undo.truncate(0, 0)
           @speculation.variants.clear
           @speculation.block_records.clear
-          @speculation.block_returns.clear
           # The calls keyed only while settling (def_instance_key) are typed again from here, as hosted types each.
           @speculation.settle_keys.each_key do |settled_key|
             @def_instances.delete(settled_key)
@@ -11233,20 +11233,8 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # The empty list the values *definition* returns are kept in (SpeculationLedger#block_returns).
-  def fresh_returns(definition : Def, block : Block?) : Array(Type?)
-    return [] of Type? if block.nil? || @settle_depth == 0
-    if held = @speculation.block_returns[definition]?
-      held.truncate(0, 0)
-      return held
-    end
-    made = [] of Type?
-    @speculation.block_returns[definition] = made
-    made
-  end
-
   # The empty list the values of *block*'s `break`s are kept in. While visit(Expressions) settles, a call typed again keeps the
-  # list it had, as a clone typed again keeps its returns (fresh_returns): an instance the callee's own blocks were typed for,
+  # list it had: an instance the callee's own blocks were typed for,
   # taken again as it is, leaves the `break`s of this block in the list it knows (DefInstance#redo).
   def start_breaks(block : Block) : Nil
     if @settle_depth > 0 && (held = @block_breaks[block]?)
@@ -11443,8 +11431,10 @@ pub class MainVisitor < TypeNodeHost
       elsif types = write.types
         value = write.value.as(Type)
         now = types[write.name]?
+        # Journaled where it changes nothing too: the instance being typed around this one makes the write again from its own
+        # list, over a table that may not hold it then.
+        note_settle_entry(types, write.name)
         if now.nil? || now.as(Type) != value
-          note_settle_entry(types, write.name)
           types[write.name] = now ? @program.type_merge(now.as(Type), value) : value
         end
       elsif list = write.list
@@ -12228,7 +12218,10 @@ pub class MainVisitor < TypeNodeHost
                   end
                 end
                 # Hosted call.cr 1472-1481: with a free or a `_` output such a block has no type to give.
-                refuse(call_node || blk, UNTYPED_BLOCK) if block_type.nil? && (captured_leaf || @dead_depth > 0)
+                refuse_untyped_block(call_node || blk) if block_type.nil? && (captured_leaf || @dead_depth > 0)
+                # What a pass refused in the block is told when the passes end, and not what the callee makes of an output nothing
+                # gives.
+                return nil if block_type.nil? && @speculation.depth > 0 && @refusals.size > captured_refusals
                 return nil if block_type.nil? && (@dead_depth > 0 || @speculation.blanks != captured_blanks)
                 # Hosted call.cr 1345-1356: an output that names a free variable no argument bound yet (`R?` forall R)
                 # does not resolve (lookup_node_type? is nil), so the block's type binds it, as a bare free output does.
@@ -12469,7 +12462,8 @@ pub class MainVisitor < TypeNodeHost
       @var_unions = LocalTable.new
     end
     @nil_candidates = Set(String).new
-    @nil_resets = Set(String).new
+    reused_resets = reused_unions ? @def_nil_resets[target_def]? : nil
+    @nil_resets = reused_resets || Set(String).new
     @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
     old_break_types = @break_types
@@ -12493,7 +12487,7 @@ pub class MainVisitor < TypeNodeHost
     @while_next_vars = [] of Array(LocalTable)
     @break_types = nil
     @next_types = nil
-    @return_types = fresh_returns(target_def, block)
+    @return_types = [] of Type?
     old_init_found_self = @init_found_self
     old_init_used_ivars = @init_used_ivars
     old_init_block_depth = @init_block_depth
@@ -12520,10 +12514,13 @@ pub class MainVisitor < TypeNodeHost
         writer_owner.typedef_self = @typedef_self
         writer_owner.inert_depth = @inert_depth
         if @settle_depth > 0 && (former = @block_owners[blk]?)
-          # The instances the callee's own blocks were typed for leave the flows of this block's `break`s there again, as its
-          # values (start_breaks).
+          # The instances the callee's own blocks were typed for, taken again as they are, leave the flows of this block's
+          # `break`s, and what it writes to its own locals and reads unset, where they left them before (start_breaks).
           former.exits.truncate(0, 0)
           writer_owner.exits = former.exits
+          held_locals = former.local_storage
+          held_locals.unions.clear
+          writer_owner.local_storage = LocalStorage.new(held_locals.unions, Set(String).new, held_locals.nil_resets, Hash(String, DeclaredLocal).new)
         end
         @block_owners[blk] = writer_owner
         enter_block_path(blk, target_def)
@@ -13073,6 +13070,9 @@ pub class MainVisitor < TypeNodeHost
       end
       unless return_fits?(bt, declared_ret)
         mismatch = return_mismatch(target_def, named_owner, declared_ret, bt)
+        # The def's own fault, wherever the call that typed it stands: a narrowed-out branch keeps its refusals to itself.
+        caller_dead_depth = @dead_depth
+        @dead_depth = 0
         enter_frame(own_frame)
         if s = site
           refuse(s, mismatch)
@@ -13080,6 +13080,7 @@ pub class MainVisitor < TypeNodeHost
           refuse(body.as(ASTNode), mismatch)
         end
         enter_frame(old_call_frame)
+        @dead_depth = caller_dead_depth
         return nil
       end
       answered = retained_return(bt, declared_ret)
@@ -13109,7 +13110,7 @@ pub class MainVisitor < TypeNodeHost
     @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
     @untyped_locals = Hash(String, String).new
-    @return_types = fresh_returns(target_def, block)
+    @return_types = [] of Type?
     frame.returns = @return_types
     @type_filters = nil
     @needs_type_filters = 0
@@ -13351,6 +13352,7 @@ pub class MainVisitor < TypeNodeHost
     return false if input_types.nil?
     return true if input_types.any? { |type| type.is_a?(UnresolvedType) }
     blanks = @speculation.blanks
+    refused = @refusals.size
     block_type = type_block_before_body(blk, input_types, writer_type)
     anchor : ASTNode = blk
     if s = site
@@ -13369,9 +13371,11 @@ pub class MainVisitor < TypeNodeHost
       # to bind (`[1, 2].map { |i| t.v + i }`), and hosted refuses the call; so does one a call with no receiver to be had
       # left without. Elsewhere the body's own refusal stands.
       if @dead_depth > 0 || leaf_call_below?(blk.body)
-        refuse(anchor, UNTYPED_BLOCK)
+        refuse_untyped_block(anchor)
         return false
       end
+      # What a pass refused in the block is told when the passes end, and not what the callee makes of an output nothing gives.
+      return false if @speculation.depth > 0 && @refusals.size > refused
       # The def the block is in is called there, and has no type yet: the call waits for the next pass.
       return @speculation.blanks == blanks
     end
@@ -15164,7 +15168,8 @@ pub class MainVisitor < TypeNodeHost
       if scope = @program.private_def_scope(current.as(Def))
         lookup_owner = scope
       end
-      found = lookup_call_arms(lookup_owner, rec_type, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
+      # `self` in what it takes is that owner too, as it was for the call the expansion stands for when `super` made it.
+      found = lookup_call_arms(lookup_owner, lookup_owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars)
       unless found.cover_all?
         if message = found.error
           refuse_call(node, message)
@@ -15262,6 +15267,18 @@ pub class MainVisitor < TypeNodeHost
 
   # Hosted's words for a block whose type its call needs and nothing gives (call.cr 1472-1481).
   UNTYPED_BLOCK = "can't infer block return type, try to cast the block body with `as`: `{ value.as(Int32) }` writes down the type the block returns, which nothing else here says"
+
+  # Refuses *node*, a call whose block has no type to give its def's output. In a branch nothing enters the block may read a
+  # local a proc closes over and its scope assigns again: hosted has what the local is given elsewhere for it, which is not
+  # known here, so nothing is said of a block in such a list.
+  def refuse_untyped_block(node : ASTNode) : Nil
+    if @dead_depth > 0 && @closured_settles > 0
+      @untyped_reasons[node] = UNTYPED_BLOCK
+    else
+      refuse(node, UNTYPED_BLOCK)
+    end
+    nil
+  end
 
   def leaf_call_untyped?(node : Call, rec_type : Type) : Bool
     return false if node.name == "new" || rec_type.is_a?(UnionType) || TypeQueries.metaclass?(rec_type)
@@ -15885,9 +15902,10 @@ pub class MainVisitor < TypeNodeHost
     target_def = arm.definition
     original_def = target_def
     ut = arm.owner
-    # A `super` arm is typed with the call's own self; the ancestor it was found in is only the def's owner.
-    if node.super?
-      ut = @scope.as(Type)
+    # The arm of a `super`, or of the call an expanded default argument makes, is typed with the call's own self; the type it
+    # was found in is only the def's owner.
+    if node.super? || (node.expansion && node.obj.nil?)
+      ut = @scope || @program
     end
     bound_types = take_match(node, arm)
     union_instance_owner : Type = ut
@@ -17486,6 +17504,7 @@ pub class MainVisitor < TypeNodeHost
     inner.total = @total
     inner.probe_collect = @probe_collect
     inner.settle_depth = @settle_depth
+    inner.closured_settles = @closured_settles
     # A closure in the closure is typed again with it (typed_in_passes?).
     inner.loop_hint_depth = @loop_hint_depth
     inner.typing_stack = @typing_stack

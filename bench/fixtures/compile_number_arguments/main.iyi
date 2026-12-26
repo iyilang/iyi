@@ -111,3 +111,32 @@ puts Held(Char, 5).new.is_a?(Sized(5)), Held(Char, 5).new.is_a?(Sized(6)), Held(
 puts which(Three.new), which(Held(Int32, MOST).new), Held(Int32, 5_u8).new.types
 puts [Held(Int32, 1).new, Held(Int32, 2).new].map(&.n)
 puts Array(1), Array(MOST), Array(1).new.size, StaticArray(Int32, sizeof(Int64)), Array(sizeof(UInt8*))
+
+# The number a class or a module it includes gives a parameter, read by its name in the class's own defs.
+module Wide(W)
+end
+
+class Grid(T, C)
+end
+
+class Row < Grid(Char, 6)
+  include Wide(3)
+
+  def at(x : Int32) : Int32
+    x % C + W
+  end
+
+  def told : String
+    "#{C} #{typeof(C)} #{T} #{[W, 1]}"
+  end
+end
+
+class Line(U) < Grid(U, 5)
+  def turns : Int32
+    n = 0
+    C.times { |i| n += i }
+    n
+  end
+end
+
+puts Row.new.at(8), Row.new.told, Line(Bool).new.turns

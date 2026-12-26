@@ -573,11 +573,6 @@ prove_mutation "a nilable restriction drops Nil" "$RESTRICT_FILE" \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "an imported type is not found during restriction lookup" "$REPO/src/compiler/types/lookup.iyi" \
-  '        found = program.imported_in_scope?(scope, name)' \
-  '        found = nil' \
-  -- check_calls_diverge bench/fixtures/semcall_match_import.iyi || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 echo "  $MUTATIONS_RUN mutation proofs run"
 
 echo

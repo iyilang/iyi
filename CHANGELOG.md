@@ -87,7 +87,8 @@
   the self-hosted compiler.** Where the block was yielded to from inside another
   block, and a proc beside the call closed over a variable assigned again, the
   variable was read as the type it had before: a String as a number. A local such
-  a block may read unset was garbage and is nil.
+  a block may read unset was garbage and is nil. Where the code after a block
+  declares a name the block declares too, the block's is a local of its own.
 - **A block may answer with the value a loop is left with in the self-hosted
   compiler.** `work { |n| while true; break value; end }`, `value` narrowed
   around the block, was refused with "expected argument .. not Nil".
@@ -231,6 +232,16 @@
   scope.is_a?(Leaf)` and then `s.parent`, with `scope : Tree? = ..` assigned
   below, was built. So was a def that answers another type than it declares,
   when its only call stood in a proc in such a branch.
+- **A block whose value a proc gives is not refused in a branch that no value
+  reaches yet, in the self-hosted compiler.** The variable the proc reads may
+  get its type from a later assignment of the loop.
+- **What a block gives back is of every type a declared variable had when it
+  was read in the self-hosted compiler.** `[1, 2].map { |b| first }`, with
+  `first` read before a later assignment gave its source another type, was
+  refused.
+- **A block of a loop reads a variable with every type the loop gives it in
+  the self-hosted compiler, also in a def with a proc.** The block could keep
+  the first type and read a nil as a String.
 - **A proc made in a block that writes the variable it holds afterwards knows
   every type the variable is given in the self-hosted compiler.** One given
   in a later block was missing, and reading it crashed.

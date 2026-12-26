@@ -2146,8 +2146,8 @@ prove_mutation "a local declared over an existing one is accepted" "$SEM_MAIN" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a declaration a loop types again counts as a second one" "$SEM_MAIN" \
-  "      return existing.node.object_id != node.object_id" \
-  "      return true" \
+  "      return false if existing.node.object_id == node.object_id" \
+  "      return true if existing.node.object_id == node.object_id" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2198,7 +2198,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A local declared without a value is in no flow until written; a yielded block's first write must still reach its
 # written type (sem_err_local_block_unassigned, sem_err_local_block_redeclared, sem_expr_declared_widened).
 prove_mutation "a block's write to a local declared without a value is not held to its written type" "$SEM_MAIN" \
-  "        old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }" \
+  "        old_var_declared.each { |name, declared| writer_owners[name] = writer_storage if declared.live && !writer_owners.has_key?(name) }" \
   "        nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -2328,7 +2328,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # block in it, with its own new storage; the call in the block, whose block names no local, still takes its instance.
 prove_mutation "a block typed again in a pass misses the instances its calls typed with a block naming no local" "$SEM_MAIN" \
   "    return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)" \
-  "    return false unless flow.storage.object_id == @var_unions.object_id" \
+  "    return false unless flow.storage.object_id == @var_unions.object_id && (@settle_depth == 0 || !flow.names.empty?)" \
   -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

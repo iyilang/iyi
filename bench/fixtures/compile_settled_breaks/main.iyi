@@ -185,3 +185,176 @@ def declared_in_blocks(title : String) : Int32
 end
 
 puts declared_in_blocks("t")
+
+# A block's own local, and one of that name the code around the block declares after it.
+def named_alike(k : Int32) : Int32
+  wide : Int32 | String = 1
+  once((wide; 3)) do |g|
+    once(1) do |n|
+      name = 2
+      puts name.inspect
+      n
+    end
+    name : Held = nil
+    puts name.inspect
+    wide = "wide"
+    g
+  end
+end
+
+def named_in_a_list(k : Int32) : Int32
+  wide : Int32 | String = 1
+  once(1) do |n|
+    name : Int32 = k
+    puts name, wide.inspect
+    n
+  end
+  name : String = "later"
+  puts name, wide.inspect
+  wide = "wide"
+  k
+end
+
+def named_in_a_loop(k : Int32) : Int32
+  held = nil
+  i = 0
+  while i < 2
+    i += 1
+    puts held.inspect
+    once(1) do |n|
+      name : Int32 = k
+      puts name, held.inspect
+      n
+    end
+    name : Held = nil
+    puts name.inspect
+    held = i == 1 ? "one" : i
+  end
+  i
+end
+
+def named_in_a_block(k : Int32) : Int32
+  seen : Held = nil
+  pairs(2) do |g|
+    pairs(1) do |n|
+      name : Held = k
+      name = "inner" if n == 2
+      puts name.inspect, seen.inspect
+      n
+    end
+    name : Int32 = g
+    puts name
+    seen = g == 1 ? "seen" : g
+    g
+  end
+end
+
+def named_in_a_branch(k : Int32, held : Held) : Int32
+  wide : Int32 | String = 1
+  once(1) do |g|
+    wide = "wide"
+    left = nil
+    if k == 1
+      given = once(2) do |m|
+        inner = once((held = nil; m)) do |n|
+          name : Held = k
+          name = 1
+          left = 2.5
+          n
+        end
+        inner
+      end
+      puts given.inspect, held.inspect
+    else
+      name : Int32 = k
+      puts name
+    end
+    puts left.inspect
+    g
+  end
+end
+
+puts named_in_a_block(3), named_in_a_branch(1, "a"), named_in_a_branch(2, "a")
+puts named_alike(1), named_in_a_list(4), named_in_a_loop(5)
+
+# A local the blocks of three calls deep write, each call the same def given one more: the call typed to bind `T` is typed in a
+# scope of its own, whose instances write to its tables and not to the program's.
+class Wire
+end
+
+class CopperWire < Wire
+end
+
+abstract class Stage
+  abstract def wire : Wire
+  abstract def inner : Stage
+
+  def staged(& : Stage -> T) : T | Nil | Int32 forall T
+    yield inner
+  end
+end
+
+class Outer < Stage
+  def wire : Wire
+    CopperWire.new
+  end
+
+  def inner : Stage
+    Nested.new
+  end
+end
+
+class Nested < Stage
+  def wire : Wire
+    Wire.new
+  end
+
+  def inner : Stage
+    Nested.new
+  end
+end
+
+def run_later(&block : ->) : Nil
+  block.call
+end
+
+def with_stage(&) : Nil
+  yield Outer.new.as(Stage)
+end
+
+run_later do
+  last : Wire? = nil
+  depth = nil
+  with_stage do |stage|
+    stage.staged do |one|
+      one.staged do |two|
+        two.staged do |three|
+          last = three.wire
+          depth = "three"
+          nil
+        end
+      end
+    end
+    puts last.nil?, last.is_a?(CopperWire), depth.inspect
+  end
+end
+
+# The `break` gives the caller's own parameter, read as what it is when the call is typed first, and the closure over the
+# other one has the statements typed again. What the first typing kept of the block holds this up in two places.
+def handed(n : Int32, &) : Int32
+  once(n) { |q| yield q }
+end
+
+def left_for_a_closure(k : Int32, held : Held) : Int32
+  once((held; 3)) do |g|
+    handed(3) { |n| break k.as(Held) if k; k }
+    unless k
+      -> { held }.call
+    else
+      held = k.as(Held)
+    end
+    7
+  end
+end
+
+puts left_for_a_closure(1, "a")

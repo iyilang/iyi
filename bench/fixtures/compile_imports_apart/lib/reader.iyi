@@ -1,0 +1,26 @@
+module lib/reader
+
+import lib/kinds::{Key, Value}
+
+# Defs restricted by an alias of a union are ordered once every file is read, when another file's imports are in force.
+pub class Reader
+  def self.element(value : Value, t : T.class) : String forall T
+    "any"
+  end
+
+  def self.element(value : Value, t : (Key | Nil).class) : String
+    "nilable key"
+  end
+
+  def self.element(value : Value, t : Key.class) : String
+    "key"
+  end
+
+  def self.of_key(value : Value) : String
+    element(value, Key)
+  end
+
+  def self.of_other(value : Value) : String
+    element(value, Int32)
+  end
+end

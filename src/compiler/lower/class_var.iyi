@@ -213,7 +213,7 @@ pub def cvar_owner(low : Lowerer, name : String) : ModuleType
   end
   o = class_var_start(scope)
   own_module_read = !o.class_vars[name]?.nil? && (scope.is_a?(MetaclassType) || scope.object_id == o.object_id || in_class_body?(low))
-  if !o.is_a?(ClassType) && !own_module_read && !module_implementors(o).empty?
+  if !o.is_a?(ClassType) && !own_module_read && module_implementors(o).any? { |t| !t.is_a?(MetaclassType) && !t.is_a?(VirtualMetaclassType) }
     refuse_port("lower: class variable #{name} is declared in #{o.full_name}, which is not a class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")
   end
   if o.full_name.includes?("(")

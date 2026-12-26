@@ -10314,6 +10314,9 @@ passes the changed struct in the calls decided at run time, in `yield` and in
 thread the task left. The difference is meant, and
 `bench/fixtures/compile_argument_order` holds both answers.
 
+A `--crystal` program keeps Crystal's answers, the changed struct in those
+three among them: the shipped compiler builds it.
+
 ---
 
 ## Part IV: `.iyimod`, the module artifact

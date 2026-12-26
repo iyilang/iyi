@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **A 64-bit `and`, `or` or `xor` in the self-hosted AArch64 back end takes a
+  rotate as its second register.** `eor x0, x1, x2, ror #n` is one
+  instruction where a rotate and an `eor` were two, and each SipHash round
+  of `String#hash` has four. A loop of string hashes runs 11% fewer
+  instructions and cycles (M5, `--release`), about 5% less wall time on an
+  M1. It is never folded beside a value a loop carries, where the fused
+  instruction would double the chain (@jwaldrip).
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).

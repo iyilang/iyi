@@ -267,7 +267,12 @@ expect("rotate", "rotate", [r"^  RorImm/64 .*#imm=51"], [op("LslImm"), op("LsrIm
 expect("rotate", "rotate_narrow", [r"^  RorImm/32 .*#imm=27"], [op("LslImm"), op("LsrImm"), op("Orr")])
 expect("rotate", "not_rotate_amounts", [op("LslImm"), op("LsrImm"), op("Orr")], [r"^  RorImm/"])
 expect("rotate", "not_rotate_values", [op("LslImm"), op("LsrImm"), op("Orr")], [r"^  RorImm/"])
-expect("rotate", "xor_rotate", [r"^  RorImm/64", op("Eor")], [op("LslImm"), op("LsrImm"), op("Orr")])
+expect("rotate", "xor_rotate", [op("EorRor") + r".*#imm=51"], [op("RorImm"), op("Eor"), op("LslImm"), op("LsrImm"), op("Orr")])
+expect("rotate", "and_rotate", [op("AndRor") + r".*#imm=45"], [op("RorImm"), op("And"), op("LslImm"), op("LsrImm")])
+expect("rotate", "or_rotate", [op("OrrRor") + r".*#imm=20"], [op("RorImm"), op("Orr"), op("LslImm"), op("LsrImm")])
+expect("rotate", "add_rotate", [r"^  RorImm/64 .*#imm=51", op("Add")], [op("EorRor"), op("AndRor"), op("OrrRor")])
+expect("rotate", "shared_rotate", [r"^  RorImm/64", op("Eor"), op("Add")], [op("EorRor")])
+expect("rotate", "carried_rotate", [r"^  RorImm/64", op("Eor")], [op("EorRor")])
 expect("mulacc", "shared_mul", [op("Mul")], [op("Madd"), op("Msub")])
 expect("mulacc", "constant_add", [op("Mul"), op("AddImm")], [op("Madd"), op("Msub")])
 expect("mulacc", "constant_sub", [op("Mul"), op("SubImm")], [op("Madd"), op("Msub")])
@@ -593,6 +598,9 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     a = addend # fused-mul-addend' mulacc
   prove_fold_mutation "rotate: any two shift amounts are a rotate" src/compiler/native/aarch64/isel.iyi 'k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts' 'k1.as(Int64) + k2.as(Int64) > 0_i64 # rotate-amounts' rotate
   prove_fold_mutation "rotate: shifts of two values are a rotate" src/compiler/native/aarch64/isel.iyi 'left.args[0] == right.args[0] # rotate-source' 'true # rotate-source' rotate
+  prove_fold_mutation "rotated operand: the amount turned the other way" src/compiler/native/aarch64/isel.iyi 'm.imm = amount # rotated-amount' 'm.imm = 64_i64 - amount # rotated-amount' rotate
+  prove_shape_mutation "rotated operand: a rotate with another reader is folded into one" 'single_local_use?(value, block) && !@deferred.has_key?(value) # rotated-one-reader' '!@deferred.has_key?(value) # rotated-one-reader'
+  prove_shape_mutation "rotated operand: the loop's carried value takes a rotated operand" '(is_const_op?(other.as(Inst).op) || other.as(Inst).op == Op::Phi) # rotated-carried' 'is_const_op?(other.as(Inst).op) # rotated-carried'
   prove_fold_mutation "select: exchange conditional arms" src/compiler/native/aarch64/isel.iyi '        regs << csel_cond(tv[k], fv[k], cond) # select-arms' '        regs << csel_cond(fv[k], tv[k], cond) # select-arms' select
   prove_fold_mutation "pair: accept the wrong second offset" src/compiler/native/aarch64/isel.iyi '    return false unless high == low + scale # pair-adjacent-offset' '    return false unless high == low + scale * 2_i64 # pair-adjacent-offset' pairs
   prove_fold_mutation "narrow overflow: branch on the wrong flag" src/compiler/native/aarch64/isel.iyi 'cond = cond_vs # narrow-overflow-cond' 'cond = cond_vc # narrow-overflow-cond' narrow

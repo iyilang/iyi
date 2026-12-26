@@ -6175,6 +6175,8 @@ pub class MainVisitor < TypeNodeHost
     # Hosted main_visitor.cr:237-248 types a simple alias as its underlying type; a recursive one stays itself
     # (`[] of Rec` is `Array(Rec)`).
     t = @program.remove_alias_if_simple(t) if t.is_a?(AliasType)
+    # A number a class gave its generic superclass or module (`class Row < Grid(Char, 6)`), read by the name it has there.
+    return number_read(node, t) if t.is_a?(NumberValueType)
     if t.const?
       c = t.as(Const)
       c.used = true

@@ -8336,6 +8336,11 @@ mutate_compiler_source "Union(A, B) for an abstract def is a generic of its own"
   ' if base && base.object_id == @program.types["Union"].object_id' \
   ' if false && base && base.object_id == @program.types["Union"].object_id' \
   -- check_port_fn typing_port abstract_answers
+mutate_compiler_source "a number a superclass was given is a type in a def" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return number_read(node, t) if t.is_a?(NumberValueType)' \
+  '    return number_read(node, t) if false && t.is_a?(NumberValueType)' \
+  -- check_port_fn typing_port number_arguments
 mutate_compiler_source "self in a def super reaches is the receiver" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    arms = lookup_call_arms(lookup_in, lookup_in, name, node.args, node, walk, false, false)' \

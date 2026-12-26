@@ -2503,7 +2503,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '        lib_type.add_annotation(kind, ann)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "an annotation imported through an alias is no annotation type" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        found = alias_of_generic_instance?(found.as(AliasType)) ? nil : remove_alias(found)' '        nil' -- \
+    '        found = remove_alias(found)' '        nil' -- \
     closure_run_refusal_check pipeline_macro_annotations || status=1
   prove_mutation "a variable's default value is read from its own class only" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
     'found = entry.value if found.nil? && entry.name == name && entry.owner.object_id == link.object_id' \

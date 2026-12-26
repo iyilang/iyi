@@ -149,6 +149,9 @@
   setter's over its `=`. Hover, completion after a dot, signature help and
   rename find names beyond ASCII. What has no name of its own to change, an
   operator or the `red?` of an enum's member, is refused.
+- **A macro of the self-hosted compiler resolves an alias of a generic type.**
+  `alias Rows = Array(Int32)` was an undefined constant to `resolve`, and an
+  alias of a proc was `Proc(*T, R)`.
 - **A range in a macro of the self-hosted compiler is the code written.** Its
   ends are evaluated where something walks it or cuts by it, as the hosted
   compiler does: `{{(first..last).stringify}}` printed the numbers, and `0..n`

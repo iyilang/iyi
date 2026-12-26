@@ -3351,6 +3351,9 @@
   block's `b` in the outer one; the hosted compiler still does. A kept
   block may have a splat parameter, `{ |first, *rest| ... }`, and a proc
   or a `defer` may read a class variable in a method that subclasses share.
+- **A def written again replaces the first in the self-hosted compiler,
+  whatever its parameters say.** With `x : Int32 | Array(Int32)`, `T | Nil`
+  or `*x : Int32, k : Int32` the hosted compiler keeps running the first.
 
 - **`a[0]?` of an array of an alias that names itself builds again.** With
   `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method

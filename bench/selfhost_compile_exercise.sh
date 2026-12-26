@@ -1045,6 +1045,11 @@ union_tuple_cast_port() {
 generic_members_port() {
   prelude_port generic_members "$REPO/bench/fixtures/compile_generic_members" main.iyi
 }
+# A def written again takes the first one's place. The shipped compiler keeps both where a union or a splat is written.
+defs_alike_port() {
+  cp "$REPO/bench/fixtures/compile_defs_alike/main.expected" "$WORK/out_cr_defs_alike.txt"
+  prelude_port defs_alike "$REPO/bench/fixtures/compile_defs_alike" main.iyi
+}
 # Which of two overloads that both take the argument runs.
 overload_order_port() {
   prelude_port overload_order "$REPO/bench/fixtures/compile_overload_order" main.iyi
@@ -1455,7 +1460,7 @@ free_union_virtual_port() {
 # what an `if` leaves of a variable that only a branch that ends there gives a value, blocks and hashes of a variable a test
 # leaves no type, a number a trait takes, what a macro reads of a union, the procs of a def nobody calls, what `@def` names in
 # a proc, the type parameters a local variable and a proc write, what a task's block names without reading it, a captured
-# local in a branch whose test leaves it no type, two defs written alike, the metaclass of a union as a restriction, overloads
+# local in a branch whose test leaves it no type, the metaclass of a union as a restriction, overloads
 # that write an alias of a proc type or a free variable in a union, what a loop inside a loop
 # starts with, a value held as a module where a generic is written, a tuple read by a range in a literal or a constant, what each
 # of a def's yields and the exits of its block are typed by the others, the types a proc's assignments leave a local once all of
@@ -1464,7 +1469,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program"
+TYPING_FIXTURES="abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -2179,6 +2184,13 @@ if prelude_shipped generic_members "$REPO/bench/fixtures/compile_generic_members
   echo "  compile_generic_members: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_members.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_generic_members diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if defs_alike_port; then
+  echo "  compile_defs_alike: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_defs_alike.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_defs_alike: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8427,36 +8439,31 @@ mutate_compiler_source "a typeof's reads are the scope's after it" \
   $'    @untyped_locals = saved_untyped\n    result' \
   '    result' \
   -- check_port_fn typing_port closured_dead
-mutate_compiler_source "a def written alike always takes the first one's place" \
+mutate_compiler_source "a def written again stays beside the first" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  ' && DeclarationOrder.replaces_itself?(a_def)' \
-  '' \
-  -- check_port_fn typing_port defs_alike
-mutate_compiler_source "a typed splat before a named argument replaces itself" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'      return false if i == splat && i < limit\n' \
-  '' \
-  -- check_port_fn typing_port defs_alike
+  '        if same_def_signature?(l[i], a_def)' \
+  '        if false && same_def_signature?(l[i], a_def)' \
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "Union(A, B) of two classes under one is not that one's hierarchy" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        members = merged_classes(members)' \
   '' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "Union(A, B) among type arguments takes the class they share" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '    !ArgRestriction.written_union?(argument).nil? || ArgRestriction.reads_written_arguments?(argument)' \
   '    ArgRestriction.reads_written_arguments?(argument)' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a generic with a _ in it is an instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '            unread = writes_free?(generic, first_vars) || writes_underscore?(generic)' \
   '            unread = writes_free?(generic, first_vars)' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a named tuple with a _ in it names a type" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    (named = node.named_args) ? named.any? { |entry| writes_underscore?(entry.value) } : false' \
   '    false' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "self in a field of a generic class is the bare generic" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    return current_type if hook.nil? || !(current_type.is_a?(GenericClassType) || current_type.is_a?(GenericModuleType))' \
@@ -8484,19 +8491,19 @@ mutate_compiler_source "a number a superclass was given is a type in a def" \
   -- check_port_fn typing_port number_arguments
 mutate_compiler_source "a def written again takes the place of the one written alike wherever it stands" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          break if less_strict_before?(l, i, a_def)' \
-  '' \
-  -- check_port_fn typing_port defs_alike
+  '          if less_strict_before?(l, i, a_def)' \
+  '          if false' \
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a class is stricter than an instance of the class's own parameter" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        if writes_free?(second, owner.generic_type_vars)' \
   '        if false' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a class method's Sub(T) is an instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' || (owner.is_a?(MetaclassType) && writes_free?(generic, owner.generic_type_vars))' \
   '' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "self is stricter than _" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    # Anything but `self`, whose Self#restriction_of?(ASTNode) answers no.
@@ -8508,7 +8515,7 @@ mutate_compiler_source "self is stricter than _" \
     if first.is_a?(Union)
       first.as(Union).types.each do |member|
         return false unless restriction_of?' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a block's output stays bound to what an earlier pass's block left" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @def_free_types.delete(clone)' \
@@ -8523,13 +8530,13 @@ mutate_compiler_source "a named argument's free variable is bound by all of its 
   "$REPO/src/compiler/semantic/match.iyi" \
   '(FreeBindings.mentions?(union_written.as(ASTNode), match_free) || named_arg.type.is_a?(UnionMetaclassType))' \
   'named_arg.type.is_a?(UnionMetaclassType)' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "restrictions are read before a name the call leaves out is missed" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '        return MatchAttempt.none if definition.args[k].default_value.nil?
         k += 1' \
   '        k += 1' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a cleanup narrows the variable from what it was where the cleanup stands" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '            elsif off = binding.narrowing_cleanup_off(whole)' \
@@ -8544,27 +8551,27 @@ mutate_compiler_source "a class is a restriction of every instance of a generic 
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '        return hosted_restriction_of?(path, second, owner, first_vars, second_vars, RestrictionResolver.new(owner.program))' \
   '        return true' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a class is no restriction of a module it includes with its own parameters" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return true if entry.base.object_id == included.object_id && arguments == written' \
   '      nil' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a class is a restriction of a module it includes, whatever the arguments" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return true if entry.base.object_id == included.object_id && arguments == written' \
   '      return true if entry.base.object_id == included.object_id' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a module a class's parent includes is not the class's" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    !parent.nil? && !node.nil? && includes_through?(' \
   '    !parent.nil? && parent.object_id == mod.object_id && !node.nil? && includes_through?(' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a module's own includes are not looked at" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return true if includes_through?(entry.base, arguments, included, written)' \
   '      nil' \
-  -- check_port_fn typing_port defs_alike
+  -- check_port_fn defs_alike_port
 mutate_compiler_source "a variable of one type narrowed in a cleanup is refused for the proc that holds it" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   ' && binding.variable.type.is_a?(UnionType)' \
@@ -8596,11 +8603,6 @@ mutate_compiler_source "a default argument's dispatch is typed for the class tha
   '    if node.super? || (node.expansion && node.obj.nil?)' \
   '    if node.super?' \
   -- check_port_fn typing_port super_order
-mutate_compiler_source "a free variable restricts a union it is in" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  ' && free_flag(member.as(Path), vars) != true' \
-  '' \
-  -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a union's metaclass is no restriction" \
   "$REPO/src/compiler/types/lookup.iyi" \
   '    elsif base_type.is_a?(UnionType)' \

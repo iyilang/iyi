@@ -534,8 +534,8 @@ X86_PRESSURE=1 mutation 'peephole: a result goes to its place over a value read 
 
 # An address made from a buffer's end, or off a pointer ahead of its start, with nothing else to hold the buffer over a collection.
 mutation 'effects: an address at a distance is taken to lie in its base' src/compiler/ir/opt/effects.iyi \
-  '  return false if int_value(first) == 0_i64 # held-first' \
-  '  return false if !int_value(first).nil? # held-first' release held_ahead held_kinds
+  '  return false if int_value(first) == 0_i64                                # held-first' \
+  '  return false if !int_value(first).nil?                                   # held-first' release held_ahead held_kinds
 mutation 'isel: a call between an address and its load is not seen' "$ISEL" \
   '          @stretch = @stretch + 1 # held-call' \
   '          nil # held-call' default,release held_ahead held_store

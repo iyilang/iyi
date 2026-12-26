@@ -12322,11 +12322,6 @@ pub class MainVisitor < TypeNodeHost
                 # So does one that ends in a call on an abstract type no concrete class descends from, whose literal has no
                 # type either (match_block_arg: the block is the output written, or returns nothing).
                 captured_leaf = block_type.nil? && @dead_depth == 0 && leaf_call_below?(block_body)
-                # Nor has one that ends in a call with an operand that never returns, which hosted does not look up (call.cr:113-114).
-                if block_type.is_a?(NoReturnType) && untyped_in_hosted?(block_body)
-                  block_type = nil
-                  captured_leaf = true
-                end
                 if block_type.nil? && (@dead_depth > 0 || captured_leaf)
                   block_type = @program.nil_type if notation.output.nil?
                   if (output = notation.output) && !output.is_a?(Underscore)

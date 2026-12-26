@@ -7502,11 +7502,11 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '    if field_type.is_a?(GenericClassInstanceType) && field_type.as(GenericClassInstanceType).reference_storage? && false' \
     -- expected_mutation pipeline_reference_storage_holder || status=1
   prove_mutation "the value a program ends with is made and returned" "$REPO/src/compiler/lower/lower.iyi" \
-    '  valueless = typer.passed_indirectly?(program_type)' \
+    '  valueless = typer.passed_indirectly?(program_type) && typer.moved_whole?(typer.llvm_type(program_type))' \
     '  valueless = false' \
     -- large_array_mutation || status=1
   prove_mutation "a large union is cleared for nil a word at a time" "$REPO/src/compiler/lower/cast.iyi" \
-    '    if low.typer.size_of(area) > 128' \
+    '    if low.typer.moved_whole?(area)' \
     '    if false' \
     -- large_array_mutation || status=1
   prove_mutation "a ReferenceStorage of a type parameter is refused when written" "$TOP_LEVEL" \

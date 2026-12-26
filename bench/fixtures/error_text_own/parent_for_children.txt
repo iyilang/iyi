@@ -1,0 +1,13 @@
+Showing last frame. Use --error-trace for full trace.
+
+In parent_for_children.iyi:11:1
+
+ 11 | def t(x : Int32 | Nil | B | C) : Int32
+      ^-----------
+Error: expected argument #1 to 't' to be (A | Int32 | Nil), not (A | Int32 | Nil)
+
+The parameter takes only the classes its overload names, and a value typed as their parent may be of another
+
+Overloads are:
+ - t(x : Int32 | Nil | B | C)
+status 1

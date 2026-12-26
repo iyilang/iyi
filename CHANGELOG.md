@@ -8,6 +8,11 @@
   [1_i64]` was false although `1 == 1_i64` is true, and so were tuples, sets,
   tables, slices, deques, lists and named tuples. Each now asks its elements'
   own `==`. `[1] == [1_u32]` without `std/int` is refused, as `1 == 1_u32` is.
+- **Three refusals say their rule (self-hosted compiler).** `x, *y = array`
+  said "must be an Indexable, not Array(Int32)" or "undefined constant
+  ::IndexError"; it says now that one value is not taken apart. A call that
+  leaves `*rest : Int32` empty says it takes at least one value. A parent's
+  value for a `B | C` parameter read "to be A, not A" and is explained.
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).

@@ -1,0 +1,69 @@
+# Calls of the standard library: path uses. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/path::{Path}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+def use_0
+  a = Path.new("/usr/lib/x.tar.gz")
+  r = "#{a}"
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_0
+
+def use_1
+  a = Path.new("/usr/lib/x.tar.gz")
+  r = Path["a", "b"]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_1
+
+def use_2
+  a = Path.new("/usr/lib/x.tar.gz")
+  r = a / "b" / "c"
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_2
+
+def use_3
+  a = Path.new("/usr/lib/x.tar.gz")
+  r = a.each_part { |x| puts x }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_3
+
+def use_4
+  a = Path.new("/usr/lib/x.tar.gz")
+  r = [a, Path.new("/a")].sorted.map(&.to_s)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_4
+
+def use_5
+  a = Path.new("/usr/lib/x.tar.gz")
+  r = a.parents.map(&.to_s)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_5
+
+def use_6
+  a = Path.new("/usr/lib/x.tar.gz")
+  r = a.parts.map { |x| x.size }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_6

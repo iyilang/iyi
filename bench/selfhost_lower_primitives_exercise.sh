@@ -254,25 +254,10 @@ binary_union_check() {
     awk '/lower: visit\(binary <= with operand IR types .* inconsistent with Int64 and Int64 \(hosted codegen_binary_op\)\)/ { found = 1 } END { exit !found }' "$WORK/union.err" || return 1
   done
 }
-convert_refusal_check() {
-  local driver="$1"
-  for spec in "Float64 Float32 checked checked float narrowing"; do
-    set -- $spec
-    from=$1; to=$2; check=$3; shift 3
-    if "$driver" convert_refusal "$from" "$to" "$check" > "$WORK/refuse.out" 2> "$WORK/refuse.err"; then
-      return 1
-    fi
-    awk -v reason="$*" 'index($0, reason) { found=1 } END { exit !found }' "$WORK/refuse.err" || return 1
-  done
-}
 if binary_union_check "$WORK/port$EXE"; then
   echo "  union comparison: both operand positions refused by name"
 else
   echo "  union comparison: missing named refusal"
-  status=1
-fi
-if ! convert_refusal_check "$WORK/port$EXE"; then
-  echo "  conversion: missing named refusal"
   status=1
 fi
 
@@ -308,7 +293,6 @@ lower_primitives_check() {
   "$WORK/mut$EXE" generic_pointerful > "$WORK/mut.pointerful" 2>"$WORK/mut.pointerful.err" || { echo 'INVALID: generic-pointerful mutant did not run'; cat "$WORK/mut.pointerful.err"; return 2; }
   awk '/^generic_pointerful=1$/ { found = 1 } END { exit !found }' "$WORK/mut.pointerful" || return 1
   binary_union_check "$WORK/mut$EXE" || return 1
-  convert_refusal_check "$WORK/mut$EXE" || return 1
   : > "$WORK/primitives.baseline"
   return 0
 }
@@ -414,7 +398,7 @@ prove_mutation "an implicit-self primitive uses a constant instead of self" "$RE
 prove_mutation "an implicit-self pointer primitive uses a constant instead of self" "$REPO/src/compiler/lower/primitives.iyi" \
   "      values << sv.as(LowerVar).pointer" "      values << low.builder.const_zero(sv.as(LowerVar).pointer.type)" -- lower_primitives_check || status=1
 prove_mutation "a reference pointer_set stores the pointer slot" "$REPO/src/compiler/lower/primitives.iyi" \
-  "      ref_stored = values[1]" "      ref_stored = values[0]" -- lower_primitives_check || status=1
+  "    assign(low, values[0], target, actual, values[1])" "    assign(low, values[0], target, actual, passed_by_value?(elem) ? values[1] : values[0])" -- lower_primitives_check || status=1
 prove_mutation "a by-value pointer_set copies the destination" "$REPO/src/compiler/lower/primitives.iyi" \
   '    assign(low, values[0], target, actual, values[1])
     low.last = values[1]
@@ -541,8 +525,6 @@ prove_mutation "virtual class returns the runtime type id" "$REPO/src/compiler/l
   '      low.last = primitive_metaclass_id(low, tid)' '      low.last = tid' -- lower_primitives_check || status=1
 prove_mutation "metaclass switch returns the type id" "$REPO/src/compiler/lower/primitives.iyi" \
   '        low.builder.ret(low.builder.const_int(low.module.types.int32, meta.as(Int32).to_i64))' '        low.builder.ret(low.builder.const_int(low.module.types.int32, id.to_i64))' -- lower_primitives_check || status=1
-prove_mutation "checked float narrowing must refuse" "$REPO/src/compiler/lower/primitives.iyi" \
-  '        pending_visit_node("checked float narrowing #{from.full_name} to #{to.full_name} (hosted codegen_out_of_range)")' '        return value' -- lower_primitives_check || status=1
 prove_mutation "a saturating conversion to an unsigned integer is signed" "$REPO/src/compiler/lower/primitives.iyi" \
   '  id = signed ? IntrinsicId::FPToSISat : IntrinsicId::FPToUISat' '  id = IntrinsicId::FPToSISat' -- lower_primitives_check || status=1
 prove_mutation "a checked conversion to an unsigned integer truncates as signed" "$REPO/src/compiler/lower/primitives.iyi" \

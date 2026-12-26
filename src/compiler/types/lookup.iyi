@@ -1,9 +1,11 @@
 module compiler/types/lookup
 
+import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Generic, Metaclass, NumberLiteral, Path, ProcNotation, Self, Splat, TypeOf, Underscore, Union}
 import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeParameterType}
-import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported}
-import compiler/types/types::{NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
+import compiler/semantic/error_sites::{ErrorSites}
+import compiler/semantic/top_level::{abstract_root_type?, iyi_not_exported, UndefinedConstantHint}
+import compiler/types/types::{GenericClassInstanceType, GenericModuleInstanceType, NamedArgumentType, TupleInstanceType, TypeQueries, TypeSplat}
 import compiler/types/instances::{TypeInstances}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/unification::{TypeUnification}
@@ -18,6 +20,16 @@ pub class LookupError
 
   def to_s : String
     @message
+  end
+end
+
+# The size a StaticArray's `N` names: its number, and the literal that wrote it (hosted keeps the literal in the type's
+# arguments, so `2_u8` and `2` are two types and the instance is named by the literal).
+pub class StaticSize
+  getter value : Int64
+  getter literal : NumberLiteral
+
+  def initialize(@value : Int64, @literal : NumberLiteral)
   end
 end
 
@@ -69,7 +81,7 @@ pub class TypeLookup
       return lookup_self(scope)
     end
     if node.is_a?(TypeOf)
-      return LookupError.new("can't use typeof in type restrictions")
+      return LookupError.new(ErrorSites.looked_up(node, "can't use typeof in type restrictions"))
     end
     if node.is_a?(Underscore)
       return LookupError.new("can't use underscore as generic type argument")
@@ -89,11 +101,11 @@ pub class TypeLookup
         # R-2's wall, any other by `private`.
         unit = hidden.as(Type).namespace
         if unit.is_a?(ModuleType) && unit.as(ModuleType).iyi_unit
-          return LookupError.new(iyi_not_exported(unit.as(ModuleType), hidden.as(Type).to_s, path.names.last, scope))
+          return LookupError.new(ErrorSites.looked_up(path, iyi_not_exported(unit.as(ModuleType), hidden.as(Type).to_s, path.names.last, scope)))
         end
-        return LookupError.new("private constant #{hidden.as(Type).full_name} referenced")
+        return LookupError.new(ErrorSites.looked_up(path, "private constant #{hidden.as(Type).to_s} referenced"))
       end
-      return LookupError.new("undefined constant #{path.to_s}")
+      return LookupError.new(ErrorSites.looked_up(path, "undefined constant #{path.to_s}", UndefinedConstantHint.new(path, scope)))
     end
     expand(found.as(Type))
   end
@@ -121,9 +133,10 @@ pub class TypeLookup
     curr : Type? = nil
     if path.global
       root = program
-      curr = find_item(root, path.names[0], true, true)
+      curr = program.lookup_global_first(path.names[0], scope, true, path)
     else
-      curr = find_first(root, path.names[0])
+      curr = find_first(root, path.names[0], path.location)
+      curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?
     end
     i = 1
     while i < path.names.size
@@ -136,7 +149,7 @@ pub class TypeLookup
         owner = target
       end
       return nil unless owner.is_a?(ModuleType)
-      curr = find_item(owner.as(ModuleType), path.names[i], false, false)
+      curr = find_item(owner.as(ModuleType), path.names[i], false)
       if item = curr
         return nil if !include_private && item.private?
       end
@@ -149,13 +162,22 @@ pub class TypeLookup
   # types, (the scope itself only) its own name, its ancestors, and the names its imports supply. A file's imports live
   # in the scope that wrote them, the program or the unit module the file's header made, so the first of those the
   # walk reaches answers for them (path_lookup.cr:118-176).
-  def find_first(root : ModuleType, name : String) : Type?
+  def find_first(root : ModuleType, name : String, location : Location? = nil) : Type?
     scope : ModuleType? = root
     own = true
     imports_open = true
+    walled : Type? = nil
     while scope
       hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit
-      found = find_item(scope, name, own, false)
+      # A type of a unit module the file that wrote the path does not reach is no name in scope: the walk goes on outward,
+      # and the walled type is the answer only when nothing else is found (hosted path_lookup.cr `iyi_walled_unit?`).
+      found = scope.lookup_type(name)
+      if found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type))
+        walled = found
+        found = find_item_beyond_own(scope, name, own)
+      elsif found.nil?
+        found = find_item_beyond_own(scope, name, own)
+      end
       if found
         found = program.imported_over_shell(found, name) if own || (hosts && imports_open)
       elsif hosts && imports_open
@@ -169,17 +191,22 @@ pub class TypeLookup
       own = false
       scope = scope.namespace
     end
-    nil
+    return nil if walled.nil?
+    program.headerless_import_past_wall(name) || walled
   end
 
   # One item of *scope*: its own types, then (for the first item) its own name,
-  # then its parents, then (for the first item) the namespaces outward
-  # (`Type#lookup_path_item`). A type parameter of a generic scope is one of its
-  # own types (`GenericClassType#lookup_type`).
-  def find_item(scope : ModuleType, name : String, lookup_self : Bool, lookup_in_namespace : Bool) : Type?
+  # then its parents (`Type#lookup_path_item`; the namespaces outward are find_first's walk). A type parameter of a
+  # generic scope is one of its own types (`GenericClassType#lookup_type`).
+  def find_item(scope : ModuleType, name : String, lookup_self : Bool) : Type?
     if found = scope.lookup_type(name)
       return found
     end
+    find_item_beyond_own(scope, name, lookup_self)
+  end
+
+  # `find_item` past the scope's own types: its own name, then its parents.
+  def find_item_beyond_own(scope : ModuleType, name : String, lookup_self : Bool) : Type?
     if lookup_self && !scope.is_a?(SemanticProgram) && scope.name == name
       return scope
     end
@@ -193,7 +220,7 @@ pub class TypeLookup
       if holder.is_a?(ModuleType)
         vars = holder.as(ModuleType).generic_type_vars
         next if vars && vars.includes?(name) && parent.generic_base
-        if match = find_item(holder.as(ModuleType), name, false, false)
+        if match = find_item(holder.as(ModuleType), name, false)
           # An answer in the generic's own parameters is the instance's argument for it (hosted
           # GenericInstanceType#lookup_path_item): `T` under `class Fixed < Mid(String)`, `Mid(U) < Box(U)`.
           if match.is_a?(TypeParameterType) && parent.generic_base
@@ -203,11 +230,6 @@ pub class TypeLookup
           end
           return match
         end
-      end
-    end
-    if lookup_in_namespace && !scope.is_a?(SemanticProgram)
-      if ns = scope.namespace
-        return unit_loses_to_program(find_item(ns, name, false, lookup_in_namespace), name)
       end
     end
     nil
@@ -226,11 +248,12 @@ pub class TypeLookup
   end
 
   # An alias stands for the type its value names, through any chain of aliases
-  # (`Type#remove_alias_if_simple`: every alias the port models is simple).
+  # (`Type#remove_alias_if_simple`); a recursive one (`alias Rec = Int32 | Array(Rec)`) is not simple and stays itself.
   def expand(type : Type) : Type | LookupError
     if type.is_a?(AliasType)
       target = alias_target(type.as(AliasType))
       return target if target.is_a?(LookupError)
+      return type unless type.as(AliasType).simple?
       return expand(target.as(Type))
     end
     type
@@ -243,14 +266,28 @@ pub class TypeLookup
     if known = alias_type.aliased_type
       return known
     end
+    resolved = alias_value(alias_type)
+    return resolved if resolved.is_a?(LookupError)
+    alias_type.aliased_type = resolved.as(Type)
+    resolved.as(Type)
+  end
+
+  # What an alias value names, looked up from the alias's scope with the imports of the file that wrote it (hosted
+  # types.cr:3209-3214 reads the path in the alias's own scope): `Bytes` of `alias V = String | Bytes | Array(V)`
+  # is the one the file imported, wherever the alias is met from (the instance `Array(V)` of a recursive alias,
+  # which stays an alias, is restricted from inside Array's own scope).
+  def alias_value(alias_type : AliasType) : Type | LookupError
     scope : ModuleType = program
     if ns = alias_type.namespace
       scope = ns
     end
+    saved = program.current_imports
+    if imports = program.written_imports(alias_type.value)
+      program.current_imports = imports
+    end
     resolved = lookup(scope, alias_type.value)
-    return resolved if resolved.is_a?(LookupError)
-    alias_type.aliased_type = resolved.as(Type)
-    resolved.as(Type)
+    program.current_imports = saved
+    resolved
   end
 
   # ---- unions, metaclasses, procs, self ----
@@ -263,7 +300,7 @@ pub class TypeLookup
       return member if member.is_a?(LookupError)
       stored = member.as(Type)
       unless can_be_stored?(stored)
-        return LookupError.new("can't use #{shown(stored)} in unions yet, use a more specific type")
+        return LookupError.new(ErrorSites.looked_up(node.types[i], "can't use #{shown(stored)} in unions yet, use a more specific type"))
       end
       types << TypeQueries.virtual_type(stored)
       i = i + 1
@@ -275,9 +312,17 @@ pub class TypeLookup
     base = lookup(scope, node.name)
     return base if base.is_a?(LookupError)
     base_type = base.as(Type)
-    meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(base_type))
+    meta : Type? = nil
+    if base_type.is_a?(GenericClassInstanceType)
+      # Hosted GenericClassInstanceType#metaclass: `Array(Int32).class` written as a restriction.
+      meta = base_type.as(GenericClassInstanceType).metaclass
+    elsif base_type.is_a?(GenericModuleInstanceType)
+      meta = base_type.as(GenericModuleInstanceType).metaclass
+    else
+      meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(base_type))
+    end
     if meta.nil?
-      return LookupError.new("#{base_type.full_name} doesn't have a metaclass")
+      return LookupError.new("#{base_type.to_s} doesn't have a metaclass")
     end
     TypeQueries.virtual_type(meta.as(Type))
   end
@@ -293,7 +338,7 @@ pub class TypeLookup
           return spliced if spliced.is_a?(LookupError)
           spliced_type = spliced.as(Type)
           unless spliced_type.is_a?(TupleInstanceType)
-            return LookupError.new("can only splat tuple type, not #{spliced_type.full_name}")
+            return LookupError.new("can only splat tuple type, not #{spliced_type.to_s}")
           end
           tuple_types = spliced_type.as(TupleInstanceType).tuple_types
           j = 0
@@ -306,7 +351,7 @@ pub class TypeLookup
           return arg if arg.is_a?(LookupError)
           arg_type = arg.as(Type)
           unless can_be_stored?(arg_type)
-            return LookupError.new("can't use #{shown(arg_type)} as proc argument yet, use a more specific type")
+            return LookupError.new(ErrorSites.looked_up(input, "can't use #{shown(arg_type)} as proc argument yet, use a more specific type"))
           end
           inputs << TypeQueries.virtual_type(arg_type)
         end
@@ -320,7 +365,7 @@ pub class TypeLookup
       return result if result.is_a?(LookupError)
       ret_type = result.as(Type)
       unless can_be_stored?(ret_type)
-        return LookupError.new("can't use #{shown(ret_type)} as proc return type yet, use a more specific type")
+        return LookupError.new(ErrorSites.looked_up(output_node, "can't use #{shown(ret_type)} as proc return type yet, use a more specific type"))
       end
       ret = TypeQueries.virtual_type(ret_type)
     end
@@ -368,7 +413,7 @@ pub class TypeLookup
   # `Type#can_be_stored?`): an unbound generic may not, nor the abstract roots the program marks
   # (program.cr 1492-1571: Object, Reference, Value, Number, Int, Float, Struct, Enum and Class).
   def can_be_stored?(type : Type) : Bool
-    if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
+    if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)
       return false
     end
     if type.is_a?(AliasType)
@@ -386,10 +431,7 @@ pub class TypeLookup
   # The type as the hosted compiler writes it in a message: an unbound generic
   # with its type variables (`Box(T)`), anything else by its full name.
   def shown(type : Type) : String
-    if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType)
-      return generic_text(type)
-    end
-    type.full_name
+    type.to_s
   end
 
   # ---- generics ----
@@ -404,12 +446,12 @@ pub class TypeLookup
     end
 
     unless base_type.is_a?(GenericClassType) || base_type.is_a?(GenericModuleType) || base_type.is_a?(GenericTraitType)
-      return LookupError.new("#{base_type.full_name} is not a generic type, it's a #{base_type.type_desc}")
+      return LookupError.new(ErrorSites.looked_up(node, "#{base_type.to_s} is not a generic type, it's a #{base_type.type_desc}"))
     end
 
     if named = node.named_args
       if named.size > 0
-        return LookupError.new("can only use named arguments with NamedTuple")
+        return LookupError.new(ErrorSites.looked_up(node, "can only use named arguments with NamedTuple"))
       end
     end
 
@@ -418,10 +460,10 @@ pub class TypeLookup
     if splat_index?(base_type)
       min_needed = type_vars.size - 1
       if given < min_needed
-        return LookupError.new("wrong number of type vars for #{generic_text(base_type)} (given #{given}, expected #{min_needed}+)")
+        return LookupError.new(ErrorSites.looked_up(node, "wrong number of type vars for #{generic_text(base_type)} (given #{given}, expected #{min_needed}+)"))
       end
     elsif given != type_vars.size
-      return LookupError.new("wrong number of type vars for #{generic_text(base_type)} (given #{given}, expected #{type_vars.size})")
+      return LookupError.new(ErrorSites.looked_up(node, "wrong number of type vars for #{generic_text(base_type)} (given #{given}, expected #{type_vars.size})"))
     end
 
     if base_type.is_a?(GenericClassType) && base_type.full_name == "StaticArray"
@@ -474,7 +516,7 @@ pub class TypeLookup
   # `NamedTuple(a: T, ...)`: named arguments only.
   def lookup_named_tuple(scope : ModuleType, node : Generic) : Type | LookupError
     unless node.type_vars.empty?
-      return LookupError.new("can only instantiate NamedTuple with named arguments")
+      return LookupError.new(ErrorSites.looked_up(node, "can only instantiate NamedTuple with named arguments"))
     end
     entries = [] of NamedArgumentType
     if named = node.named_args
@@ -501,21 +543,22 @@ pub class TypeLookup
   # one (`PIECE = 1024`, then `UInt8[PIECE]`). The hosted pass evaluates any constant expression there
   # (MathInterpreter); a constant with any other value is not ported. Both forms meet here, so the hosted
   # instantiation's rule is kept here too (types.cr, StaticArrayType#new_generic_instance): N may be 0, never less.
-  def static_array_size(scope : ModuleType, size_node : ASTNode) : Int64 | LookupError
+  def static_array_size(scope : ModuleType, size_node : ASTNode) : StaticSize | LookupError
     written = static_array_written_size(scope, size_node)
     return written if written.is_a?(LookupError)
-    size = written.as(Int64)
-    if size < 0 # static-array-negative-size
-      return LookupError.new("can't instantiate StaticArray(T, N) with N = #{size} (N must be positive)")
+    size = written.as(StaticSize)
+    if size.value < 0 # static-array-negative-size
+      return LookupError.new("can't instantiate StaticArray(T, N) with N = #{size.value} (N must be positive)")
     end
     size
   end
 
-  def static_array_written_size(scope : ModuleType, size_node : ASTNode) : Int64 | LookupError
+  # The size a written `N` names, with the literal that wrote it: hosted names the instance with that literal
+  # (`StaticArray(Int32, 2_u8)`, `+2`), and a literal of another kind is another type (NumberLiteral#==).
+  def static_array_written_size(scope : ModuleType, size_node : ASTNode) : StaticSize | LookupError
     if size_node.is_a?(NumberLiteral)
       return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?
-      return spelled_size_refusal(size_node.as(NumberLiteral)) if spelled_size?(size_node.as(NumberLiteral))
-      return size_node.as(NumberLiteral).value.to_i64
+      return StaticSize.new(size_node.as(NumberLiteral).value.to_i64, size_node.as(NumberLiteral))
     end
     if size_node.is_a?(Path)
       found = find_path(instance_scope(scope), size_node.as(Path), true)
@@ -523,31 +566,17 @@ pub class TypeLookup
         value = found.as(Const).value
         if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size
           return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?
-          return spelled_size_refusal(value.as(NumberLiteral)) if spelled_size?(value.as(NumberLiteral))
-          return value.as(NumberLiteral).value.to_i64
+          return StaticSize.new(value.as(NumberLiteral).value.to_i64, value.as(NumberLiteral))
         end
       end
     end
     LookupError.new("a constant size of StaticArray is not ported yet")
   end
 
-  # Whether a size literal prints other than as its number: hosted names the instance with the literal as written
-  # (`StaticArray(Int32, 2_u8)`, `+2`), and two spellings of one size are two types there (NumberLiteral#== compares the
-  # kind). The instance here is named and kept by the number, so a size so written is refused by name.
-  def spelled_size?(literal : NumberLiteral) : Bool
-    return true if literal.to_s != literal.value
-    number = literal.value.to_i64?
-    !number.nil? && number.to_s != literal.value
-  end
-
   # Hosted StaticArrayType#new_generic_instance reads N with `n.value.to_i?`, an Int32: a size past it, or one that is
   # not an integer (`3.5`), is not an integer there.
   def size_not_integer(literal : NumberLiteral) : LookupError
     LookupError.new("can't instantiate StaticArray(T, N) with N = #{literal.to_s} (N must be an integer)")
-  end
-
-  def spelled_size_refusal(literal : NumberLiteral) : LookupError
-    LookupError.new("a StaticArray size written as #{literal.to_s} is not ported: hosted names the type with the literal as written, and `2_u8` and `2` are two types there")
   end
 
   # `StaticArray(T, N)`: N is a number literal or a constant written as one (static_array_size).
@@ -560,10 +589,10 @@ pub class TypeLookup
     return counted if counted.is_a?(LookupError)
     elem_type = elem.as(Type)
     unless can_be_stored?(elem_type)
-      return LookupError.new("can't use #{shown(elem_type)} as a generic type argument yet, use a more specific type")
+      return LookupError.new(ErrorSites.looked_up(node.type_vars[0], "can't use #{shown(elem_type)} as a generic type argument yet, use a more specific type"))
     end
-    size = counted.as(Int64)
-    @instances.static_array_of(TypeQueries.virtual_type(elem_type), size)
+    size = counted.as(StaticSize)
+    @instances.static_array_of(TypeQueries.virtual_type(elem_type), size.value, size.literal)
   end
 
   # The type arguments of a generic written in *scope*. A splat of a tuple
@@ -590,14 +619,14 @@ pub class TypeLookup
         elsif spliced_type.is_a?(TypeParameterType)
           args << TypeSplat.new(program, spliced_type)
         else
-          return LookupError.new("can only splat tuple type, not #{spliced_type.full_name}")
+          return LookupError.new("can only splat tuple type, not #{spliced_type.to_s}")
         end
       else
         found = lookup(scope, type_var)
         return found if found.is_a?(LookupError)
         found_type = found.as(Type)
         unless can_be_stored?(found_type)
-          return LookupError.new("can't use #{shown(found_type)} as a generic type argument yet, use a more specific type")
+          return LookupError.new(ErrorSites.looked_up(type_var, "can't use #{shown(found_type)} as a generic type argument yet, use a more specific type"))
         end
         args << TypeQueries.virtual_type(found_type)
       end

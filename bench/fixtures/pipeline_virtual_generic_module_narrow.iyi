@@ -1,8 +1,8 @@
-# `show` narrows `o` by Named, a module the generic GB includes, so `o` is typed (GB(Int32)+ | GB(T)) and `o.name`
-# is looked up through GB's including types while only K (`K < GB(Int32)`) exists. GD(Int32) (`GD(T) < GB(T)`) is
+# `named` takes the part of `o` that is Named, a module the generic GB includes, so its `o` is (GB(Int32)+ | GB(T)) and
+# `o.name` is looked up through GB's including types while only K (`K < GB(Int32)`) exists. GD(Int32) (`GD(T) < GB(T)`) is
 # made later, under the GB(Int32) K already made, so GB gets no new instance and hosted never looks the call up
-# again: GD(Int32) falls into the arm on GB(Int32)+ and hosted prints `gb` for it (`no`, `k`, `gb`). The port
-# refuses it by name rather than print `gd` (bench/lib/selfhost_pipeline.sh, NEEDS.md).
+# again: GD(Int32) falls into the arm on GB(Int32)+ and hosted prints `gb` for it (`no`, `k`, `gb`), as the port does. With
+# `o.is_a?(Named)` in the place of the overload the port makes GD(Int32) first and prints `gd` (compile_late_narrowing).
 module Named
   abstract def name : String
 end
@@ -33,12 +33,16 @@ class K < GB(Int32)
   end
 end
 
+def named(o : Named) : String
+  o.name
+end
+
+def named(o) : String
+  "no"
+end
+
 def show(o : Base) : Nil
-  if o.is_a?(Named)
-    puts o.name
-  else
-    puts "no"
-  end
+  puts named(o)
 end
 
 arr = [Base.new, K.new, GD(Int32).new] of Base

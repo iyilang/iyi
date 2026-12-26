@@ -1,0 +1,12 @@
+trait Showable
+  abstract def show : String
+end
+
+def keep(times : Int32 = 1, &block : Int32 -> B) : Nil forall B : Showable
+  block.call(times)
+  nil
+end
+
+keep do |x|
+  x + 1
+end

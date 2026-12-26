@@ -104,8 +104,8 @@ check_arms_impl() {
   printf '%s\n' 'arms=0 cover=false' 'error=undefined constant MissingType' > "$WORK/expected"
   cmp -s "$WORK/unresolved-partial" "$WORK/expected" || return 1
   oracle_result sem_arms_unresolved_partial "$WORK/unresolved-partial-oracle" refuse 'undefined constant MissingType' || return $?
-  # Named outside the sem_arms_ family, which the typed-bodies gate floors file by file. A generic's argument that names nothing is the def's own failure, not hosted's error for the call: the arm is passed over,
-  # and the error is reported only when no arm matches.
+  # Named outside the sem_arms_ family, which the typed-bodies gate floors file by file. A missing name in a generic's argument is
+  # never read for a value that is no instance of the generic: the arm does not match, and the call names the arm that is left.
   arm_probe arg_arms_unresolved_soft consume > "$WORK/unresolved-soft" || return $?
   printf '%s\n' 'arms=1 cover=false' 'main#consume:Int32' > "$WORK/expected"
   cmp -s "$WORK/unresolved-soft" "$WORK/expected" || return 1
@@ -133,11 +133,11 @@ check_arms_impl() {
   printf '%s\n' 'arms=1 cover=true' 'Bare.class#pick:Int32' > "$WORK/expected"
   cmp -s "$WORK/named-tail" "$WORK/expected" || return 1
   arm_probe sem_arms_named_order pick parents signature > "$WORK/named-order" || return $?
-  printf '%s\n' 'arms=2 cover=true' 'main#pick:' 'signature=pick(, value : String)' 'main#pick:' 'signature=pick(, value : Object)' > "$WORK/expected"
+  printf '%s\n' 'arms=2 cover=true' 'main#pick:' 'signature=pick(*, value : String)' 'main#pick:' 'signature=pick(*, value : Object)' > "$WORK/expected"
   cmp -s "$WORK/named-order" "$WORK/expected" || return 1
   oracle_result sem_arms_named_order "$WORK/named-order-oracle" accept string || return $?
   arm_probe sem_arms_named_forward named_choose parents signature > "$WORK/named-forward" || return $?
-  printf '%s\n' 'arms=1 cover=true' 'main#named_choose:' 'signature=named_choose(, value : NamedValue)' > "$WORK/expected"
+  printf '%s\n' 'arms=1 cover=true' 'main#named_choose:' 'signature=named_choose(*, value : NamedValue)' > "$WORK/expected"
   cmp -s "$WORK/named-forward" "$WORK/expected" || return 1
   oracle_result sem_arms_named_forward "$WORK/named-forward-oracle" accept broad || return $?
   arm_probe sem_arms_named_free identity parents binding > "$WORK/named-free" || return $?
@@ -189,6 +189,14 @@ fi
 # Mutation callbacks distinguish an observable mismatch from an invalid proof.
 check_arms() {
   check_arms_impl
+}
+# A named argument whose restriction writes a free variable is restricted by the written type, which binds a variable
+# that is still unbound: with that rule on, a copy that binds none beforehand gives the same arms.
+check_arms_bound_names() {
+  mutation_with_line "$REPO/src/compiler/semantic/match.iyi" \
+    '        if written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+    '        if false && written_param && FreeBindings.mentions?(written_param.as(ASTNode), match_free)' \
+    check_arms_impl
 }
 
 arm_probe sem_arms_proc_call call prelude > "$WORK/proc" || { echo "FAIL: proc call probe"; exit 1; }
@@ -269,9 +277,9 @@ prove_mutation 'module-only walk does not search the superclass' "$REPO/src/comp
 prove_mutation 'unmatched numeric calls receive an autocast pass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    unless autocast && (NumericAutocast.any?(args, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))' \
   '    unless autocast && false' -- check_arms || status=1
-prove_mutation 'unresolved restrictions are reported only when no arm matches' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return Matches.new(matches, false, first_error) if matches.empty? && first_error' \
-  '    return Matches.new(matches, false, first_error) if first_error' -- check_arms || status=1
+prove_mutation 'a missing name the argument never makes hosted read refuses the call' "$REPO/src/compiler/semantic/match.iyi" \
+  '      return MatchAttempt.none if missing' \
+  '      return MatchAttempt.hard(message) if missing' -- check_arms || status=1
 prove_mutation 'autocast compares every viable overload' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          return Matches.new(matches, true) if arm.exact && signature.autocast_nodes.nil?' \
   '          return Matches.new(matches, true) if arm.exact' -- check_arms || status=1
@@ -310,8 +318,8 @@ prove_mutation 'named restrictions order overloads by specificity' "$REPO/src/co
             nil
           end' -- check_arms || status=1
 prove_mutation 'named restrictions bind previously unbound type variables' "$REPO/src/compiler/semantic/match.iyi" \
-  '              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound)' \
-  '              nil' -- check_arms || status=1
+  '              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining)' \
+  '              nil' -- check_arms_bound_names || status=1
 prove_mutation 'named numeric nodes participate in the autocast pass' "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    signature.named_autocast_nodes = named_nodes' \
   '    signature.named_autocast_nodes = nil' -- check_arms || status=1

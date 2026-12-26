@@ -124,7 +124,9 @@ visitor = MainVisitor.new(program)
 visitor.total = true
 node.accept(visitor)
 block = node.as(Expressions).expressions.last.as(Call).block.as(Block)
-captured = block.fun_literal.as(ProcLiteral)
+captured_literal = block.fun_literal
+raise "captured block target: no proc literal" unless captured_literal
+captured = captured_literal.as(ProcLiteral)
 walk = LoopTargets.new
 captured.def.body.accept(walk)
 raise "captured block target: #{walk.lines}" unless walk.lines == ["Next 5 Def 4"]

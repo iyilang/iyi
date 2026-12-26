@@ -1,0 +1,8 @@
+# A def that does not type is told once: the def that calls it is typed with the return type it declares, as hosted types it,
+# so it adds no error of its own (bench/selfhost_compile_exercise.sh).
+def first_value : Int32
+end
+
+def second_value : Int32
+  first_value
+end

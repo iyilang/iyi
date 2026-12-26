@@ -1,0 +1,177 @@
+# Calls of the standard library: deque indexable. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/indexable
+import std/deque::{Deque}
+import std/traits::{Comparable}
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Deque#[]
+say(Deque.new(["pear", "fig", "apple"])[2])
+
+# Deque#[]?
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)])[2]?)
+
+# Deque#bsearch
+say(Deque.new(["pear", "fig", "apple"]).bsearch(&.empty?))
+
+# Deque#bsearch_index
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).bsearch_index do |x|
+  next false if x.area == 1
+  (x.area) > 2
+end)
+
+# Deque#dig
+
+# Deque#dig?
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).dig?(index: 3))
+
+# Deque#each
+noting do |notes|
+  Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).each { |(a, b)| notes << "#{a}-#{b.to_s}" }
+end
+
+# Deque#each_cons
+noting do |notes|
+  Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).each_cons(2) { |x| notes << "#{x.inspect}" }
+end
+say(Deque.new(["pear", "fig", "apple"]).each_cons(n: 3))
+
+# Deque#each_index
+noting do |notes|
+  (Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).each_index do |x|
+    break "early" if x == 1
+    notes << "#{x.to_s}"
+  end
+end
+
+# Deque#each_slice
+noting do |notes|
+  Deque.new(["pear", "fig", "apple"]).each_slice(3) { |x| notes << "#{x.inspect}" }
+end
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).each_slice(2))
+
+# Deque#empty?
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).empty?)
+
+# Deque#fetch
+say(Deque.new([3, 1, 2]).fetch(2) { |x| x })
+
+# Deque#fetch
+say(Deque.new([3, 1, 2]).fetch(index: 3, default: 3))
+
+# Deque#first
+say(Deque.new([3, 1, 2]).first)
+
+# Deque#first?
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).first?)
+
+# Deque#index
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).index do |x|
+  break "early" if x.n == 1
+  (x.n) > 2
+end)
+
+# Deque#index
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).index({"apple", 2}))
+
+# Deque#join
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).join(separator: ", "))
+
+# Deque#last
+say((Deque.new([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).last)
+
+# Deque#last?
+say(Deque.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).last?)
+
+# Deque#reverse_each
+noting do |notes|
+  Deque.new(["pear", "fig", "apple"]).reverse_each { notes << "k" }
+end
+
+# Deque#rindex
+say(Deque.new(["pear", "fig", "apple"]).rindex do |x|
+  break if x.size == 1
+  (x.size) > 2
+end)
+
+# Deque#rindex
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).rindex(value: Item.new("b", 2)))
+
+# Deque#to_a
+say(Deque.new([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).to_a)
+
+# Deque#values_at

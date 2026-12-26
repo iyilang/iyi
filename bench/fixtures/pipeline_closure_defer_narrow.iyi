@@ -1,0 +1,50 @@
+# Hosted narrows a variable in a `defer` cleanup from its MetaVar, the union of every value assigned to it, whatever
+# the flow holds where the `defer` stands: the narrowed read in the cleanup below is an `Array(Int32 | String)`, and
+# the `puts [v0].class` of its sibling cleanup, not narrowed, an `Array(String)`. The port narrowed the flow's String.
+def run
+  v0 = 1
+  v0 = "s"
+  defer puts [v0].class
+  defer puts(v0.nil? ? "nil" : [v0].class.to_s)
+  raise "boom"
+end
+
+class Conn
+  def initialize(@name : String)
+  end
+
+  def close : Nil
+    puts "close #{@name}"
+  end
+end
+
+# A connection closed on every way out, opened after a nil.
+def work(fail : Bool) : Nil
+  conn = nil
+  conn = Conn.new("a")
+  defer conn.close if conn
+  return if fail
+  puts "worked"
+end
+
+# The branch a cleanup narrows in ends with it: the next one narrows from every value again, and a value the cleanup
+# assigns is its own.
+def twice(v : Int32 | String)
+  v = 1
+  defer begin
+    if v.is_a?(String)
+      puts "a string"
+    else
+      puts [v].class
+    end
+    puts [v].class
+    v = 2.5
+    puts [v].class if v
+  end
+  puts "last"
+end
+
+work(false)
+work(true)
+twice("x")
+run

@@ -500,7 +500,8 @@ prove_mutation 'the place stays a source file'"'"'s after a {{ }}' "$REPO/src/co
   '      elsif false
         @stacked = false' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a look for a . past the line end keeps the place it read' "$REPO/src/compiler/syntax/parser.iyi" \
-  '    self.location_place = old_place' '    self.location_place = nil' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
+  $'    self.location_place = old_place\n    @token.copy_from(old_token)\n    is_period' \
+  $'    self.location_place = nil\n    @token.copy_from(old_token)\n    is_period' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'an inline site a macro wrote names its literal after its line in the expansion' "$REPO/src/compiler/semantic/inline_macros.iyi" \
   '    site_line = written.expanded_line' '    site_line = written.line_number' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a proc in a yielded block or a pasted value is named after the expansion line' "$REPO/src/compiler/syntax/lexer.iyi" \

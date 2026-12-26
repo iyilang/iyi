@@ -1,6 +1,7 @@
 module compiler/foundation/errors
 
 import compiler/foundation/location::{Location}
+import compiler/foundation/panics::{panic_with}
 
 pub class SyntaxException
   getter message : String
@@ -29,10 +30,97 @@ pub class SyntaxException
   end
 end
 
+# Whether this compile tells its errors itself, as the hosted compiler writes them (compiler/foundation/error_text).
+pub class ErrorTelling
+  @@on : Bool = false
+
+  def self.on=(value : Bool) : Bool
+    @@on = value
+    value
+  end
+
+  def self.on? : Bool
+    @@on
+  end
+
+  # The last error the lexer, the parser or the loader raised: the text raised, the sentence hosted tells, its place and
+  # how much of the line it is about. *plain* is hosted's form for these: no word of a trace above it.
+  @@raised : String = ""
+  @@sentence : String = ""
+  @@place : Location? = nil
+  @@size : Int32 = 0
+  @@plain : Bool = false
+
+  # The imports and requires being loaded, outermost first: what each is told as and where it is written (hosted `while
+  # importing "x"`). An error in a file it loads leaves them here.
+  @@loading : Array(Tuple(String, Location?)) = [] of Tuple(String, Location?)
+
+  def self.loading : Array(Tuple(String, Location?))
+    @@loading
+  end
+
+  def self.begin_import(path : String, written : Location?) : Nil
+    @@loading << {"while importing \"#{path}\"", written} if on?
+    nil
+  end
+
+  def self.begin_require(path : String, written : Location?) : Nil
+    @@loading << {"while requiring \"#{path}\"", written} if on?
+    nil
+  end
+
+  def self.end_load : Nil
+    @@loading.pop if on?
+    nil
+  end
+
+  def self.forget_loading : Nil
+    @@loading = [] of Tuple(String, Location?)
+    nil
+  end
+
+  def self.note(raised : String, sentence : String, place : Location?, size : Int32 = 0, plain : Bool = true) : String
+    @@raised = raised
+    @@sentence = sentence
+    @@place = place
+    @@size = size
+    @@plain = plain
+    raised
+  end
+
+  def self.noted?(raised : String) : Bool
+    !raised.empty? && @@raised == raised
+  end
+
+  def self.sentence : String
+    @@sentence
+  end
+
+  def self.place : Location?
+    @@place
+  end
+
+  def self.size : Int32
+    @@size
+  end
+
+  def self.plain? : Bool
+    @@plain
+  end
+end
+
+# Ends the phase with *message*, which its task boundary hands to the compile. The runtime's `raise` prints a panic's
+# message and the line that raised it first; a compile that tells its errors itself ends the task without that.
+pub def raise(message : String, file : String = __FILE__, line : Int32 = __LINE__) : NoReturn
+  IyiScheduler.panic_current(message) if ErrorTelling.on?
+  panic_with(message, file, line)
+end
+
 # The port refuses, by name and before it writes any IR, a call or operand it cannot
 # lower. Emitting nothing for one would leave a block unterminated and hand the verifier
 # invalid IR, so the emitter stops with exit status 1.
 pub def refuse_port(message : String) : NoReturn
+  raise(message) if ErrorTelling.on?
   STDERR.puts "Error: #{message}"
   exit(1)
 end

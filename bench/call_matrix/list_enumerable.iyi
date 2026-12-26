@@ -1,0 +1,281 @@
+# Calls of the standard library: list enumerable. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/list::{List}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# List#accumulate
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).accumulate(["pear", "fig", "apple"]) { |_, y| ["pear", "fig", "apple"] })
+
+# List#all?
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).all? { |(a, b)| (a.size + b) > 2 })
+
+# List#any?
+say(List.new([3, 1, 2]).any? do |x|
+  break "early" if x == 1
+  (x) > 2
+end)
+
+# List#chunk_while
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).chunk_while { |(a, b), y| (a.size + b + y[1]) > 2 })
+
+# List#compact_map
+say(List.new([3, 1, 2]).compact_map { |x| x if (x) > 2 })
+
+# List#count
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).count do |x|
+  break if x[1] == 1
+  (x[1]) > 2
+end)
+
+# List#cycle
+noting do |notes|
+  List.new([3, 1, 2]).cycle(n: 3) { |x| notes << "#{x.to_s}" }
+end
+
+# List#each_cons
+noting do |notes|
+  List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).each_cons(1) { |x| notes << "#{x.inspect}" }
+end
+say(List.new([3, 1, 2]).each_cons(2))
+
+# List#each_cons_pair
+noting do |notes|
+  List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).each_cons_pair { |x, (a, b)| notes << "#{x[0]}-#{a}-#{b.to_s}" }
+end
+
+# List#each_slice
+noting do |notes|
+  List.new([3, 1, 2]).each_slice(3) { notes << "k" }
+end
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).each_slice(n: 3))
+
+# List#each_step
+noting do |notes|
+  List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).each_step(3) { |a, b| notes << "#{a}-#{b.to_s}" }
+end
+
+# List#each_with_index
+noting do |notes|
+  List.new([3, 1, 2]).each_with_index { |x, _| notes << "#{x.to_s}" }
+end
+
+# List#each_with_object
+noting do |notes|
+  List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).each_with_object(3) { |(a, b), y| notes << "#{a}-#{b.to_s}-#{y.to_s}" }
+end
+
+# List#empty?
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).empty?)
+
+# List#find
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).find { |(a, b)| (a.size + b) > 2 })
+
+# List#find_value
+say(List.new([3, 1, 2]).find_value do |x|
+  break if x == 1
+  (x) > 2 ? "#{x.to_s}" : nil
+end)
+
+# List#first
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).first)
+
+# List#first
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).first(1))
+
+# List#first?
+say(List.new([3, 1, 2]).first?)
+
+# List#flat_map
+say(List.new([3, 1, 2]).flat_map do |x|
+  w = [x, x]
+  w
+end)
+
+# List#group_by
+say(List.new([3, 1, 2]).group_by do |x|
+  next "skip" if x == 1
+  "#{x.to_s}"
+end)
+
+# List#in_groups_of
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).in_groups_of(2, {"apple", 2}))
+
+# List#in_slices_of
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).in_slices_of(n: 3))
+
+# List#includes?
+say(List.new([3, 1, 2]).includes?(2))
+
+# List#index
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).index do |x|
+  break "early" if x[1] == 1
+  (x[1]) > 2
+end)
+
+# List#index_by
+say(List.new([3, 1, 2]).index_by(&->(x : Int32) { "#{x.to_s}" }))
+
+# List#join
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).join(", "))
+
+# List#map
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).map { |x| (x[1]) > 2 ? "#{x[0]}" : nil })
+
+# List#map_with_index
+say(List.new([3, 1, 2]).map_with_index { |_, y| "#{y.to_s}" })
+
+# List#max
+say(List.new([3, 1, 2]).max)
+
+# List#max?
+say(List.new([3, 1, 2]).max?)
+
+# List#max_by
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).max_by(&.first))
+
+# List#max_by?
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).max_by? { "k" })
+
+# List#max_of
+say(List.new([3, 1, 2]).max_of do |x|
+  if (x) > 2
+    "#{x.to_s}"
+  else
+    "no"
+  end
+end)
+
+# List#max_of?
+say(List.new([3, 1, 2]).max_of? do |x|
+  break "early" if x == 1
+  "#{x.to_s}"
+end)
+
+# List#min
+say(List.new([3, 1, 2]).min)
+
+# List#min?
+say(List.new([3, 1, 2]).min?)
+
+# List#min_by
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).min_by do |x|
+  break if x[1] == 1
+  "#{x[0]}"
+end)
+
+# List#min_by?
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).min_by? do |x|
+  next "skip" if x[1] == 1
+  "#{x[0]}"
+end)
+
+# List#min_of
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).min_of { |x| "#{x[0]}" })
+
+# List#min_of?
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).min_of? do |x|
+  w = "#{x[0]}"
+  w
+end)
+
+# List#minmax
+say(List.new([3, 1, 2]).minmax)
+
+# List#minmax?
+say(List.new([3, 1, 2]).minmax?)
+
+# List#minmax_by
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).minmax_by(&->(x : {String, Int32}) { "#{x[0]}" }))
+
+# List#minmax_by?
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).minmax_by? { |_, b| "#{b.to_s}" })
+
+# List#minmax_of
+say(List.new([3, 1, 2]).minmax_of { "k" })
+
+# List#minmax_of?
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).minmax_of?(&.first))
+
+# List#none?
+say(List.new([3, 1, 2]).none?(&.even?))
+
+# List#one?
+say(List.new([3, 1, 2]).one? do |x|
+  break if x == 1
+  (x) > 2
+end)
+
+# List#partition
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).partition { (7) > 2 })
+
+# List#present?
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).present?)
+
+# List#product
+say(List.new([3, 1, 2]).product)
+
+# List#reduce
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).reduce(initial: 3) { |x, y| x })
+
+# List#reduce?
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).reduce? { |x| x })
+
+# List#reject
+say(List.new([3, 1, 2]).reject do |x|
+  break "early" if x == 1
+  (x) > 2
+end)
+
+# List#select
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).select { |_, b| (b) > 2 })
+
+# List#size
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).size)
+
+# List#skip
+say(List.new([3, 1, 2]).skip(n: 3))
+
+# List#skip_while
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).skip_while { |a, b| (a.size + b) > 2 })
+
+# List#sorted
+say(List.new([3, 1, 2]).sorted)
+
+# List#sum
+say(List.new([3, 1, 2]).sum)
+
+# List#sum_by
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).sum_by { |a, b| a.size + b })
+
+# List#take
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).take(1))
+
+# List#take_while
+say(List.new([3, 1, 2]).take_while do |x|
+  next false if x == 1
+  (x) > 2
+end)
+
+# List#tally
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).tally)
+
+# List#tally_by
+say(List.new([3, 1, 2]).tally_by { |x| {"#{x.to_s}", x} })
+
+# List#to_a
+say(List.new([{"pear", 3}, {"fig", 1}, {"apple", 2}]).to_a)
+
+# List#to_h
+say(List.new([3, 1, 2]).to_h(&->(x : Int32) { {"#{x.to_s}", x} }))
+
+# List#zip

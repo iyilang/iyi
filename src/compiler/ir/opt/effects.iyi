@@ -1,5 +1,6 @@
 module compiler/ir/opt/effects
 
+import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, MemAux, CallAux, IntrinsicAux, AsmAux, Ordering, terminator_op?}
 import compiler/ir/function::{Function, Global}
 import compiler/ir/intrinsics::{IntrinsicId}
@@ -163,11 +164,22 @@ def whole_symbol_in?(text : String, form : String) : Bool
   false
 end
 
+# A constant whose operands may name a function or a global. A ConstBytes is not one: it holds only bytes.
+pub def names_held?(value : Value) : Bool
+  return false unless value.is_a?(Inst)
+  case value.as(Inst).op
+  when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate # mutation S6-names: the constants that hold names
+    true
+  else
+    false
+  end
+end
+
 # The functions an inline-assembly template names as a whole symbol, either as
 # the name or with Mach-O's leading underscore. `___iyi_fiber_main@PAGE` names
 # `___iyi_fiber_main` and not `main`.
 pub def asm_named_functions(mod : Module) : Hash(Function, Bool)
-  templates = [] of String
+  templates = Hash(String, Bool).new
   mod.functions.each do |fn|
     fn.blocks.each do |block|
       block.insts.each do |inst|
@@ -179,19 +191,70 @@ pub def asm_named_functions(mod : Module) : Hash(Function, Bool)
           assembly = target.aux.as(AsmAux) if target.aux.is_a?(AsmAux)
         end
         if inline_asm = assembly
-          templates << inline_asm.template
+          templates[inline_asm.template] = true
         end
       end
     end
   end
   named = Hash(Function, Bool).new
+  by_name = Hash(String, Array(Function)).new
+  unusual = [] of Function
   mod.functions.each do |fn|
-    k = 0
-    while k < templates.size && !named.has_key?(fn)
-      if whole_symbol_in?(templates[k], fn.name) || whole_symbol_in?(templates[k], "_" + fn.name)
+    name = fn.name
+    identifier = name.bytesize > 0
+    i = 0
+    while i < name.bytesize
+      identifier = false unless identifier_byte?(name.byte_at(i))
+      i = i + 1
+    end
+    if identifier
+      unless by_name.has_key?(name)
+        by_name[name] = [] of Function
+      end
+      by_name[name] << fn
+    else
+      unusual << fn
+    end
+  end
+  templates.each do |text, _|
+    i = 0
+    while i < text.bytesize
+      unless identifier_byte?(text.byte_at(i))
+        i = i + 1
+        next
+      end
+      start = i
+      i = i + 1
+      while i < text.bytesize && identifier_byte?(text.byte_at(i))
+        i = i + 1
+      end
+      symbol = String.build do |io|
+        at = start
+        while at < i
+          io.write_byte(text.byte_at(at))
+          at = at + 1
+        end
+      end
+      if functions = by_name[symbol]?
+        functions.each { |fn| named[fn] = true }
+      end
+      if symbol.byte_at(0) == 95_u8 && symbol.bytesize > 1
+        unprefixed = String.build do |io|
+          at = 1
+          while at < symbol.bytesize
+            io.write_byte(symbol.byte_at(at))
+            at = at + 1
+          end
+        end
+        if functions = by_name[unprefixed]?
+          functions.each { |fn| named[fn] = true }
+        end
+      end
+    end
+    unusual.each do |fn|
+      if whole_symbol_in?(text, fn.name) || whole_symbol_in?(text, "_" + fn.name)
         named[fn] = true
       end
-      k = k + 1
     end
   end
   named

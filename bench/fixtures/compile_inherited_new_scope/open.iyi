@@ -1,0 +1,26 @@
+# A file that imports only `Lost` writes `class WireLost < Lost(Wire)`: the `DBError` of the default's restriction is not in
+# its scope, so it is the program's name when the program's own file imports it, as this one does.
+import ins_driver::{fresh_link}
+import ins_driver_open::{lost_wire}
+import ins_core_glob::{Link, LinkLost}
+import ins_core_open::{Wire, WireLost}
+import ins_errors::{DBError, StreamError}
+
+class Cable < Link
+  def id : Int32
+    7
+  end
+end
+
+class Plug < Wire
+  def id : Int32
+    9
+  end
+end
+
+puts lost_wire(Plug.new, StreamError.new).class
+puts lost_wire(Plug.new, DBError.new).class
+puts WireLost.new(Plug.new, DBError.new).cause.class
+puts WireLost.new(Plug.new).cause.class
+puts fresh_link(Cable.new).class
+puts LinkLost.new(Cable.new).cause.class

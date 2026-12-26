@@ -1,0 +1,8 @@
+# A named argument that disagrees with the type a free variable took from an earlier argument is named by its name, as
+# hosted names it (`expected argument 'second' to 'pair' to be Int32, not String`), whether that earlier argument was
+# written by position or by name (bench/selfhost_compile_exercise.sh).
+def pair(first : T, second : T) : T forall T
+  first
+end
+
+pair(42, second: "wrong")

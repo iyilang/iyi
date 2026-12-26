@@ -1,0 +1,7 @@
+class A
+  @@count = 0
+  def self.inc : Nil
+    @@cuont += 1
+  end
+end
+A.inc

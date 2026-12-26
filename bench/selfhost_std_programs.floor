@@ -16,7 +16,7 @@ bench/std_bit_array_exercise.iyi	passes
 bench/std_bzip2_exercise.iyi	passes	without generated compression fixtures
 bench/std_capsule_exercise.iyi	passes
 bench/std_colorize_exercise.iyi	passes
-bench/std_complex_exercise.iyi	refused	Error: native: *Std::Math::Math::fma<Float64, Float64, Float64>:Float64: intrinsic fma is not lowered in this slice
+bench/std_complex_exercise.iyi	refused	Error: *Std::Math::Math::fma<Float64, Float64, Float64>:Float64: intrinsic fma is not lowered in this slice
 bench/std_compress_exercise.iyi	passes	without generated compression fixtures
 bench/std_cookie_exercise.iyi	passes
 bench/std_crypto_exercise.iyi	passes
@@ -34,8 +34,8 @@ bench/std_errno_exercise.iyi	passes
 bench/std_file_exercise.iyi	passes
 bench/std_file_utils_exercise.iyi	passes	without the cross-device fixture
 bench/std_fileserver_exercise.iyi	passes
-bench/std_float_exercise.iyi	refused	Error: native: *Int128#/<Int128>:Float64: SIToFP on an i128 is not lowered in this slice
-bench/std_fuzz_exercise.iyi	refused	iyi: panic: lower: constant HANDLER requires an unsupported aggregate initializer (hosted const.cr: create_initialize_const_function)
+bench/std_float_exercise.iyi	refused	Error: *Int128#/<Int128>:Float64: SIToFP on an i128 is not lowered in this slice
+bench/std_fuzz_exercise.iyi	passes
 bench/std_gc_exercise.iyi	passes
 bench/std_hpack_exercise.iyi	passes
 bench/std_hpke_exercise.iyi	passes
@@ -45,7 +45,7 @@ bench/std_http_proxy_exercise.iyi	passes
 bench/std_idna_exercise.iyi	passes
 bench/std_indexable_exercise.iyi	passes
 bench/std_ini_exercise.iyi	passes
-bench/std_int_exercise.iyi	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered in this slice
+bench/std_int_exercise.iyi	refused	Error: __iyi_main: SIToFP on an i128 is not lowered in this slice
 bench/std_io_exercise.iyi	passes
 bench/std_iterator_exercise.iyi	passes
 bench/std_json_exercise.iyi	passes
@@ -54,7 +54,7 @@ bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
 bench/std_log_exercise.iyi	passes
 bench/std_mail_exercise.iyi	passes
-bench/std_math_exercise.iyi	refused	Error: native: *Std::Math::Math::fma<Float64, Float64, Float64>:Float64: intrinsic fma is not lowered in this slice
+bench/std_math_exercise.iyi	refused	Error: *Std::Math::Math::fma<Float64, Float64, Float64>:Float64: intrinsic fma is not lowered in this slice
 bench/std_mime_exercise.iyi	passes
 bench/std_mldsa_exercise.iyi	passes
 bench/std_mlkem1024_exercise.iyi	passes
@@ -150,7 +150,7 @@ bench/std_file_exercise.iyi@linux-x86_64	passes
 bench/std_file_utils_exercise.iyi@linux-x86_64	passes	without the cross-device fixture
 bench/std_fileserver_exercise.iyi@linux-x86_64	passes
 bench/std_float_exercise.iyi@linux-x86_64	passes
-bench/std_fuzz_exercise.iyi@linux-x86_64	refused	iyi: panic: lower: constant HANDLER requires an unsupported aggregate initializer (hosted const.cr: create_initialize_const_function)
+bench/std_fuzz_exercise.iyi@linux-x86_64	passes
 bench/std_gc_exercise.iyi@linux-x86_64	passes
 bench/std_hpack_exercise.iyi@linux-x86_64	passes
 bench/std_hpke_exercise.iyi@linux-x86_64	passes
@@ -261,11 +261,11 @@ bench/std_eiy_exercise.iyi@windows-x86_64	passes
 bench/std_enum_exercise.iyi@windows-x86_64	passes
 bench/std_env_exercise.iyi@windows-x86_64	passes
 bench/std_errno_exercise.iyi@windows-x86_64	passes
-bench/std_file_exercise.iyi@windows-x86_64	refused	Error: link: undefined symbol FlushFileBuffers, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
+bench/std_file_exercise.iyi@windows-x86_64	refused	Error: undefined symbol FlushFileBuffers, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
 bench/std_file_utils_exercise.iyi@windows-x86_64	passes	without the cross-device fixture
 bench/std_fileserver_exercise.iyi@windows-x86_64	passes
-bench/std_float_exercise.iyi@windows-x86_64	refused	Error: native: .2A.Int128.23..2F..3C.Int128.3E..3A.Float64: SIToFP on an i128 is not lowered for x86_64
-bench/std_fuzz_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: constant HANDLER requires an unsupported aggregate initializer (hosted const.cr: create_initialize_const_function)
+bench/std_float_exercise.iyi@windows-x86_64	refused	Error: .2A.Int128.23..2F..3C.Int128.3E..3A.Float64: SIToFP on an i128 is not lowered for x86_64
+bench/std_fuzz_exercise.iyi@windows-x86_64	passes
 bench/std_gc_exercise.iyi@windows-x86_64	passes
 bench/std_hpack_exercise.iyi@windows-x86_64	passes
 bench/std_hpke_exercise.iyi@windows-x86_64	passes
@@ -275,7 +275,7 @@ bench/std_http_proxy_exercise.iyi@windows-x86_64	passes
 bench/std_idna_exercise.iyi@windows-x86_64	passes
 bench/std_indexable_exercise.iyi@windows-x86_64	passes
 bench/std_ini_exercise.iyi@windows-x86_64	passes
-bench/std_int_exercise.iyi@windows-x86_64	refused	Error: native: __iyi_main: SIToFP on an i128 is not lowered for x86_64
+bench/std_int_exercise.iyi@windows-x86_64	refused	Error: __iyi_main: SIToFP on an i128 is not lowered for x86_64
 bench/std_io_exercise.iyi@windows-x86_64	passes
 bench/std_iterator_exercise.iyi@windows-x86_64	passes
 bench/std_json_exercise.iyi@windows-x86_64	passes
@@ -304,7 +304,7 @@ bench/std_parallel_exercise.iyi@windows-x86_64	passes
 bench/std_password_exercise.iyi@windows-x86_64	passes
 bench/std_path_exercise.iyi@windows-x86_64	passes
 bench/std_png_exercise.iyi@windows-x86_64	passes	without generated image fixtures
-bench/std_process_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: a call to the def stdout inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)
+bench/std_process_exercise.iyi@windows-x86_64	refused	Error: lower: a call to the def stdout inside an MSVC handler's body, whose @[Raises] mark (an invoke or a call, hosted call.cr:651) the hosted cleanup settles in an order this lowering does not follow: a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)
 bench/std_random_exercise.iyi@windows-x86_64	passes
 bench/std_reference_storage_exercise.iyi@windows-x86_64	passes
 bench/std_regex_exercise.iyi@windows-x86_64	passes	without generated regular expression corpora
@@ -315,7 +315,7 @@ bench/std_semantic_version_exercise.iyi@windows-x86_64	passes
 bench/std_set_exercise.iyi@windows-x86_64	passes
 bench/std_shared_proc_exercise.iyi@windows-x86_64	passes
 bench/std_shlex_exercise.iyi@windows-x86_64	passes	without the generated shell splitting corpus
-bench/std_signal_exercise.iyi@windows-x86_64	refused	Error: link: undefined symbol FreeConsole, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
+bench/std_signal_exercise.iyi@windows-x86_64	refused	Error: undefined symbol FreeConsole, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor
 bench/std_slice_exercise.iyi@windows-x86_64	passes
 bench/std_smtp_exercise.iyi@windows-x86_64	passes
 bench/std_sse_exercise.iyi@windows-x86_64	passes
@@ -332,7 +332,7 @@ bench/std_text_scale_exercise.iyi@windows-x86_64	passes
 bench/std_time_exercise.iyi@windows-x86_64	passes
 bench/std_tls_exercise.iyi@windows-x86_64	passes
 bench/std_toml_exercise.iyi@windows-x86_64	passes
-bench/std_tuple_exercise.iyi@windows-x86_64	refused	iyi: panic: lower: a block its def never yields to, on an MSVC target, whose calls the hosted cleanup walks before the def's body (cleanup_transformer.cr:656-660) and whose @[Raises] marks (an invoke or a call in an MSVC handler's body, hosted call.cr:651) reach its caller in an order this lowering does not follow
+bench/std_tuple_exercise.iyi@windows-x86_64	refused	Error: lower: a block its def never yields to, on an MSVC target, whose calls the hosted cleanup walks before the def's body (cleanup_transformer.cr:656-660) and whose @[Raises] marks (an invoke or a call in an MSVC handler's body, hosted call.cr:651) reach its caller in an order this lowering does not follow
 bench/std_udp_exercise.iyi@windows-x86_64	passes
 bench/std_unicode_exercise.iyi@windows-x86_64	passes
 bench/std_unit_exercise.iyi@windows-x86_64	passes

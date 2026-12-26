@@ -1,0 +1,23 @@
+import app/base::{Base, Color, Count, LIMIT}
+import app/peek::{peek}
+
+puts ::Base
+puts ::Color::Green.value
+count : ::Count = 3
+puts count
+puts ::LIMIT
+puts ::Base.new.v
+
+def make(base : ::Base) : Int32
+  base.v &+ 1
+end
+
+puts make(::Base.new)
+puts peek
+{% if ::Base %}
+  puts "macro sees ::Base"
+{% end %}
+puts {{ Count.stringify }}
+{% if Count %}
+  puts "macro sees an alias"
+{% end %}

@@ -1,8 +1,9 @@
 # A `defer` in a block whose cleanup writes a variable of the scope after a construct that puts another flow in place of
 # its own: here the array literal's `typeof` (an `if`, a `case`, `&&`, a ternary, a `while` and an explicit `typeof` do
 # the same). Hosted carries the cleanup's writes into the flow after the `defer` from the flow it began with, so the write
-# is lost there: `typeof(v0)` is Bool and `v0.to_s` reads the Array's slot as a Bool (it prints `false` for `[1]`). The
-# port types the flow right (`[1]`), which is not what hosted builds, so it refuses by name.
+# is lost there: `typeof(v0)` is Bool and `v0.to_s` reads the Array's slot as a Bool (it prints `false` for `[1]`; as an
+# Int32 it would print the pointer's low bits, which differ from run to run). The port types the flow as hosted does and
+# builds a `typeof` of it (pipeline_closure_defer_swap_if); a read of the value there it refuses by name.
 def f
   v0 = true
   [1].each do |_i|

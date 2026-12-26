@@ -1,0 +1,32 @@
+module test/language/semantic_accepts_a_call_whose_bound_bjhi_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Show
+    trait Showable
+      abstract def show : Int32
+    end
+
+    struct Foo
+    end
+
+    impl Showable for Foo
+      def show : Int32
+        1
+      end
+    end
+
+    def self.render(x : T) : Int32 forall T : Showable
+      x.show
+    end
+  end
+end
+
+test "accepts a call whose bound type implements the trait" do
+  assert_eq "Int32", static_type(begin
+    App::Show.render(App::Show::Foo.new)
+  end)
+end

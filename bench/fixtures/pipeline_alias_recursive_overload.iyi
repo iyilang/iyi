@@ -1,0 +1,46 @@
+# Two recursive aliases as the restrictions of two overloads. Hosted keeps a recursive alias in its own target's type
+# arguments (type_lookup.cr: a non-simple alias is not removed), so R is Array(R) and S is Array(S), two different types, and
+# a call takes the overload of its own alias: it prints `r`, `s`, `any`. Two aliases that are not simple restrict to nothing
+# of each other (restrictions.cr AliasType#restrict), and one is no restriction of an unrelated class.
+alias R = Array(R)
+alias S = Array(S)
+alias RU = Int32 | Array(RU)
+alias SU = String | Array(SU)
+
+def f(a : R) : String
+  "r"
+end
+
+def f(a : S) : String
+  "s"
+end
+
+def f(a) : String
+  "any"
+end
+
+def g(a : RU) : String
+  "ru"
+end
+
+def g(a : SU) : String
+  "su"
+end
+
+def h(a : R) : String
+  "r"
+end
+
+def h(a : Int32) : String
+  "i"
+end
+
+puts f([] of R)
+puts f([] of S)
+puts f(1)
+puts g(1)
+puts g("x")
+puts g([1] of RU)
+puts g(["x"] of SU)
+puts h([] of R)
+puts h(1)

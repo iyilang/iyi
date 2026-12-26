@@ -8,7 +8,7 @@ REPO_NATIVE="$(native_path "$REPO")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
 IYI="$REPO/bin/iyi"
 FIXTURE="$REPO_NATIVE/bench/fixtures/stub_refused.iyi"
-REFUSAL='closure over self of StubExercise: only a class, a primitive or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)'
+REFUSAL='lower: visit(a proc stored to the C field @cb of LibC::Hook (hosted codegen_primitive_struct_or_union_set, check_proc_is_not_closure)) (hosted codegen.cr) is not ported yet'
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 trap 'rm -rf "$WORK"' EXIT

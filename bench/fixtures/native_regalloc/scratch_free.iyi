@@ -1,0 +1,54 @@
+module scratch_free
+
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
+import compiler/native/target::{isa_amd64, regs_of}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{allocate_linear}
+
+# On x86_64 the two scratch registers serve spill reloads and nothing else, so a function that spills nothing may allocate
+# them like any register, and one that does spill keeps them back for its reloads. `count` values are live at once, each
+# read once at the end; the answer is whether any was spilled and whether any took a scratch register.
+def run(count : Int32, staged : Bool = false) : String
+  fn = MFunction.new("scratch")
+  fn.isa = isa_amd64
+  fn.regs = x86_64_target(false).regs
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  values = [] of Int32
+  k = 0
+  while k < count
+    v = fn.new_vreg(RegClass::Gpr)
+    values << v
+    m = MInst.new(XOp::MovImm.value.to_i32)
+    m.imm = k.to_i64
+    m.defs << Operand.new(OperandKind::Virtual, v)
+    block.insts << m
+    k = k + 1
+  end
+  if staged
+    # An instruction names a scratch register itself, as an asm statement may that stages a value in one: the function keeps both.
+    m = MInst.new(XOp::MovImm.value.to_i32)
+    m.imm = 99_i64
+    m.defs << Operand.new(OperandKind::Physical, regs_of(fn).scratch_gprs.to_a[0])
+    block.insts << m
+  end
+  values.each do |v|
+    m = MInst.new(XOp::CmpImm.value.to_i32)
+    m.imm = 1_i64
+    m.uses << Operand.new(OperandKind::Virtual, v)
+    block.insts << m
+  end
+  allocate_linear(fn)
+  scratch = regs_of(fn).scratch_gprs.to_a
+  spilled = false
+  took = false
+  values.each do |v|
+    h = fn.vreg_home[v]
+    spilled = true if h < 0
+    took = true if h >= 0 && scratch.includes?(h)
+  end
+  "#{spilled ? "spilled" : "kept"} #{took ? "scratch" : "no-scratch"}"
+end
+
+puts "amd64 #{run(13)} #{run(14)} #{run(15)} #{run(30)} #{run(13, true)}"

@@ -5,19 +5,20 @@ module compiler/lower/proc
 # proc literal reaches the outer literal's context as its parent (hosted
 # codegen_fun's closure_parent_context, fun.cr:508-517).
 
+import compiler/foundation/errors::{raise}
 import compiler/foundation/location::{Location}
 import compiler/ir/types::{IrType}
 import compiler/ir/inst::{Attribute}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/closure::{closure_self_type}
-import compiler/lower/fun::{codegen_fun, safe_mangling}
+import compiler/lower/fun::{codegen_fun, def_function_type, def_param_type, safe_mangling}
 import compiler/lower/helpers::{host_filename, load_aligned, note_read, store_aligned, windows_host?}
 import compiler/lower/pending::{refuse_port}
-import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, ProcLiteral, Self, Var}
+import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, OffsetOf, ProcLiteral, Self, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
+import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, GenericClassType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/types/types::{GenericClassInstanceMetaclassType, ProcInstanceType}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 import compiler/types/rendering::{TypeRenderer, symbol_text}
@@ -108,6 +109,8 @@ pub class ProcScan < Visitor
     # normalizer also leaves the deferred expression inline in the handler's ensure, so this scan still sees any
     # unsupported written form.
     return false if node.is_a?(ProcLiteral)
+    # `offsetof(T, @x)` names a field and `typeof(@x)` is never run: neither reads self.
+    return false if node.is_a?(OffsetOf) || node.is_a?(TypeOf)
     if node.is_a?(Def) || node.is_a?(ClassDef) || node.is_a?(ModuleDef)
       @refused = "a nested def or class inside a proc literal (hosted closure)" if @refused.nil?
       return false
@@ -193,7 +196,7 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
 
   class_owner : Type? = nil
   frame = low.current_context.type
-  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?
+  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(GenericClassType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?
     class_owner = frame
   end
   # A generic class's method runs on its instance's metaclass, which is passed as self: the literal has no self of its
@@ -218,17 +221,16 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
   # types the def as the literal's return type (codegen.cr:1066-1075), and codegen_return upcasts the body to it
   # (codegen.cr:1226-1244, cast.cr:543-552). A conversion upcast has not ported is refused there by name.
 
-  if proc.arg_types.any? { |at| low.typer.passed_indirectly?(at) } || low.typer.passed_indirectly?(proc.return_type)
-    refuse_port("a proc literal #{proc_type.full_name} that passes a value above 128 bytes through memory (hosted fun.cr: codegen_fun_signature_non_external, is_fun_literal)")
-  end
   name = proc_literal_name(low, node, proc_type)
+  # A value above 128 bytes travels through memory, as a def's does: a pointer to the caller's bytes, and a result in a slot
+  # of the caller's frame, passed last, with the function returning void (hosted fun.cr codegen_fun_signature_non_external).
   params = [] of IrType
   params << low.module.types.ptr(0) if closure
   proc.arg_types.each do |at|
-    params << low.typer.llvm_type(at)
+    params << def_param_type(low, at)
   end
-  ret_ir = low.typer.llvm_return_type(proc.return_type)
-  fn_type = low.module.types.func(params, ret_ir)
+  fn_type = def_function_type(low, params, proc.return_type)
+  ret_ir = fn_type.return_type
   fn = codegen_fun(low, name, node.def, nil, proc.arg_types, fn_type, ret_ir, proc.return_type, class_owner, closure ? source : nil)
   # Hosted cleanup transforms a proc literal's body as part of the def it is written in (cleanup_transformer.cr:2394,
   # `@current_def` unchanged), so a call there that raises marks that def; its casts mark the literal's own def.

@@ -1,0 +1,14 @@
+module test/language/helper_trait_test
+
+trait Greet
+end
+
+struct User
+end
+
+impl Greet for User
+end
+
+test "parses a trait declaration" do
+  assert_eq true, User.new.is_a?(Greet)
+end

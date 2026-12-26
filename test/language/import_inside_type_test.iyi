@@ -1,0 +1,13 @@
+module test/language/import_inside_type_test
+
+class Box
+  import std/path::{Path}
+
+  def render : String
+    Path.posix("a/b").to_s
+  end
+end
+
+test "puts an import's scope inside the type whose body it is written in" do
+  assert_eq "a/b", Box.new.render
+end

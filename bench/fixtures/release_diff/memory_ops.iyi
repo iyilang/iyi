@@ -1,0 +1,922 @@
+# Zeroing and copying of small aggregates: a StaticArray of every size from 1 to 200 bytes starts zeroed over stack that
+# was just filled with 0xAA, is filled with a pattern, copied (the copy is a memcpy of the aggregate), and the original
+# is changed after the copy. The selector expands the constant-length fills and copies in line up to 128 and 64 bytes;
+# a wrong chunk width, a wrong offset or an overlap shows in a sum.
+
+import std/static_array
+
+def dirty(seed : Int32) : Int64
+  a = StaticArray(UInt8, 512).new
+  i = 0
+  while i < 512
+    a[i] = (0xAA_u8 &+ (seed &+ i).unsafe_to_u8)
+    i += 1
+  end
+  s = 0_i64
+  j = 0
+  while j < 512
+    s = s &+ a[j].to_i64
+    j += 1
+  end
+  s
+end
+
+def size1(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 1).new
+  zero = 0_i64
+  i = 0
+  while i < 1
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 1
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 1
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 1
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size2(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 2).new
+  zero = 0_i64
+  i = 0
+  while i < 2
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 2
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 2
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 2
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size3(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 3).new
+  zero = 0_i64
+  i = 0
+  while i < 3
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 3
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 3
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 3
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size4(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 4).new
+  zero = 0_i64
+  i = 0
+  while i < 4
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 4
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 4
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 4
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size5(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 5).new
+  zero = 0_i64
+  i = 0
+  while i < 5
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 5
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 5
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 5
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size6(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 6).new
+  zero = 0_i64
+  i = 0
+  while i < 6
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 6
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 6
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 6
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size7(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 7).new
+  zero = 0_i64
+  i = 0
+  while i < 7
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 7
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 7
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 7
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size8(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 8).new
+  zero = 0_i64
+  i = 0
+  while i < 8
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 8
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 8
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 8
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size9(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 9).new
+  zero = 0_i64
+  i = 0
+  while i < 9
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 9
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 9
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 9
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size12(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 12).new
+  zero = 0_i64
+  i = 0
+  while i < 12
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 12
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 12
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 12
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size15(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 15).new
+  zero = 0_i64
+  i = 0
+  while i < 15
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 15
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 15
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 15
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size16(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 16).new
+  zero = 0_i64
+  i = 0
+  while i < 16
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 16
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 16
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 16
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size17(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 17).new
+  zero = 0_i64
+  i = 0
+  while i < 17
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 17
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 17
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 17
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size24(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 24).new
+  zero = 0_i64
+  i = 0
+  while i < 24
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 24
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 24
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 24
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size31(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 31).new
+  zero = 0_i64
+  i = 0
+  while i < 31
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 31
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 31
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 31
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size32(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 32).new
+  zero = 0_i64
+  i = 0
+  while i < 32
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 32
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 32
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 32
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size33(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 33).new
+  zero = 0_i64
+  i = 0
+  while i < 33
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 33
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 33
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 33
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size47(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 47).new
+  zero = 0_i64
+  i = 0
+  while i < 47
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 47
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 47
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 47
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size48(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 48).new
+  zero = 0_i64
+  i = 0
+  while i < 48
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 48
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 48
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 48
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size49(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 49).new
+  zero = 0_i64
+  i = 0
+  while i < 49
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 49
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 49
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 49
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size56(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 56).new
+  zero = 0_i64
+  i = 0
+  while i < 56
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 56
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 56
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 56
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size63(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 63).new
+  zero = 0_i64
+  i = 0
+  while i < 63
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 63
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 63
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 63
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size64(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 64).new
+  zero = 0_i64
+  i = 0
+  while i < 64
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 64
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 64
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 64
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size65(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 65).new
+  zero = 0_i64
+  i = 0
+  while i < 65
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 65
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 65
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 65
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size100(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 100).new
+  zero = 0_i64
+  i = 0
+  while i < 100
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 100
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 100
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 100
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size127(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 127).new
+  zero = 0_i64
+  i = 0
+  while i < 127
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 127
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 127
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 127
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size128(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 128).new
+  zero = 0_i64
+  i = 0
+  while i < 128
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 128
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 128
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 128
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size129(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 129).new
+  zero = 0_i64
+  i = 0
+  while i < 129
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 129
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 129
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 129
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+def size200(seed : Int32) : Int64
+  dirty(seed)
+  a = StaticArray(UInt8, 200).new
+  zero = 0_i64
+  i = 0
+  while i < 200
+    zero = zero &+ a[i].to_i64
+    i += 1
+  end
+  i = 0
+  while i < 200
+    a[i] = (i &* 7 &+ seed).unsafe_to_u8
+    i += 1
+  end
+  b = a
+  i = 0
+  while i < 200
+    a[i] = a[i] ^ 0xFF_u8
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < 200
+    s = s &* 31_i64 &+ b[i].to_i64 &+ (a[i].to_i64 << 8)
+    i += 1
+  end
+  zero &* 1000003_i64 &+ s
+end
+
+seeds = [0, 1, 77, 250]
+seeds.each do |seed|
+  puts size1(seed)
+  puts size2(seed)
+  puts size3(seed)
+  puts size4(seed)
+  puts size5(seed)
+  puts size6(seed)
+  puts size7(seed)
+  puts size8(seed)
+  puts size9(seed)
+  puts size12(seed)
+  puts size15(seed)
+  puts size16(seed)
+  puts size17(seed)
+  puts size24(seed)
+  puts size31(seed)
+  puts size32(seed)
+  puts size33(seed)
+  puts size47(seed)
+  puts size48(seed)
+  puts size49(seed)
+  puts size56(seed)
+  puts size63(seed)
+  puts size64(seed)
+  puts size65(seed)
+  puts size100(seed)
+  puts size127(seed)
+  puts size128(seed)
+  puts size129(seed)
+  puts size200(seed)
+end
+
+struct Where
+  getter file : String
+  getter line : Int32
+  getter col : Int32
+  getter flag : Bool
+  getter more : Int32
+  getter other : String
+  getter last : Bool
+
+  def initialize(@file : String = "", @line : Int32 = 0, @col : Int32 = 0, @flag : Bool = false, @more : Int32 = 0, @other : String = "", @last : Bool = false)
+  end
+end
+
+def make(i : Int32) : Where
+  Where.new("f", i, i &+ 1, i.odd?, 0, "", false)
+end
+
+total = 0_i64
+k = 0
+while k < 2000
+  w = make(k)
+  total = total &+ w.line.to_i64 &+ w.col.to_i64 &+ (w.flag ? 1_i64 : 0_i64) &+ w.more.to_i64 &+ w.file.size.to_i64 &+ w.other.size.to_i64 &+ (w.last ? 1_i64 : 0_i64)
+  k += 1
+end
+puts total

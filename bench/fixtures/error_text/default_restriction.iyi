@@ -1,0 +1,6 @@
+def greet(name : String, times : Int32 = "1") : String
+  name * times
+end
+
+puts "a line between the default and the call"
+puts greet("ada")

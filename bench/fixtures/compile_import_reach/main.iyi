@@ -1,0 +1,11 @@
+module main
+
+import shop
+
+# The package's file imports a module nested in it, which is read first and makes `Shop`.
+def till : ::Shop::Drawer
+  Shop.open("front")
+end
+
+puts till.name
+puts till.coins.total

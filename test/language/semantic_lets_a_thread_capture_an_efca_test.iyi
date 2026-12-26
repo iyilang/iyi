@@ -1,0 +1,65 @@
+@[Unsafe("preserves the prelude stand-in used by this test")]
+module test/language/semantic_lets_a_thread_capture_an_efca_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+struct Proc
+  @[Primitive(:proc_call)]
+  @[Raises]
+  def call(*args : *T) : R
+  end
+end
+
+class Bag
+  def initialize
+    @n = 0
+  end
+
+  def add(k : Int32) : Nil
+    @n = k
+  end
+
+  def n : Int32
+    @n
+  end
+end
+
+@[Share(owns: true)]
+class Guard(T)
+  @value : T
+
+  def self.new(&block : -> U) : Guard(U) forall U
+    Guard(U).build(block.call)
+  end
+
+  protected def self.build(value : T) : Guard(T)
+    new(value)
+  end
+
+  private def initialize(@value : T)
+  end
+
+  def lock(&block : T -> _) : Nil
+    block.call(@value)
+    nil
+  end
+
+  def get(&block : T -> R) : R forall R
+    block.call(@value)
+  end
+end
+
+test "lets a thread capture an owning type of a value that is not Share" do
+  assert_eq "Int32", static_type(begin
+    guard = Guard.new { Bag.new }
+    step = 2
+    thread = ::IyiThread.start do
+      guard.lock { |bag| bag.add(step) }
+      nil
+    end
+    thread.join
+    guard.get { |bag| bag.n }
+  end)
+end

@@ -4,35 +4,41 @@ import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
+import compiler/ir/numbering::{BlockSet}
 import compiler/ir/opt/analysis::{Cfg, DefUse, Use}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/opt/fold::{int_value}
 
-# A predecessor list is maintained while a batch of block edits is in flight. The table makes one call linear in
-# the list: a block with K predecessors that each merge into their own predecessor is rewritten K times.
+# A predecessor list is maintained while a batch of block edits is in flight. It names no block twice, before and
+# after, so one walk is enough: a block with K predecessors that each merge into their own predecessor is rewritten K
+# times.
 def replace_predecessor(block : Block, old : Block, replacement : Block) : Nil
-  preds = [] of Block
-  seen = Hash(Block, Bool).new
-  block.preds.each do |pred|
-    next if pred == old || seen.has_key?(pred)
-    seen[pred] = true
-    preds << pred
+  preds = block.preds
+  kept = 0
+  present = false
+  preds.each do |pred|
+    next if pred == old
+    present = true if pred == replacement
+    preds[kept] = pred
+    kept = kept + 1
   end
-  preds << replacement unless seen.has_key?(replacement)
-  block.preds[0, block.preds.size] = preds
+  while preds.size > kept
+    preds.pop
+  end
+  preds << replacement unless present
 end
 
-def remove_unreachable(fn : Function) : Bool
+pub def remove_unreachable(fn : Function) : Bool
   fn.relink
   cfg = Cfg.new(fn)
-  kept = [] of Block
+  return false if cfg.rpo.size == cfg.size
+  kept = Array(Block).new(cfg.rpo.size)
   k = 0
   while k < fn.blocks.size
     kept << fn.blocks[k] if cfg.reachable?(k)
     k = k + 1
   end
-  return false if kept.size == fn.blocks.size
   fn.blocks[0, fn.blocks.size] = kept
   fn.relink
   fn.blocks.each do |block|
@@ -44,6 +50,12 @@ def remove_unreachable(fn : Function) : Bool
   true
 end
 
+# Where an empty block that only branches leads; any other block leads to itself.
+def forwarded_to(block : Block) : Block
+  return block unless block.insts.size == 1 && block.terminator.op == Op::Br
+  block.terminator.targets[0]
+end
+
 def collapse_same_targets(mod : Module, fn : Function) : Bool
   changed = false
   fn.blocks.each do |block|
@@ -51,6 +63,14 @@ def collapse_same_targets(mod : Module, fn : Function) : Bool
     if term.op == Op::CondBr && term.targets[0] == term.targets[1]
       block.insts[block.insts.size - 1] = new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [term.targets[0]] of Block)
       changed = true
+    elsif term.op == Op::CondBr
+      # Both arms are empty hops to one block, or one is that block: the test decides nothing. The common block has
+      # no phi, so no incoming value names which arm was taken.
+      first = forwarded_to(term.targets[0])
+      if first == forwarded_to(term.targets[1]) && first != block && (first.insts.empty? || first.insts[0].op != Op::Phi) # forwarded-arms-collapse
+        block.insts[block.insts.size - 1] = new_inst(Op::Br, mod.types.void, [] of Value, 0_i64, nil, [first] of Block)
+        changed = true
+      end
     end
   end
   fn.relink if changed
@@ -71,16 +91,14 @@ class BlockMerger
       @du = DefUse.new(@fn)
       break
     end
-    @removed = Hash(Block, Bool).new
-    @queued = Hash(Block, Bool).new
+    @removed = BlockSet.new
+    @queued = BlockSet.new
     @work = [] of Block
     @changed = false
   end
 
   def enqueue(block : Block) : Nil
-    return if @removed[block]? || @queued[block]?
-    @queued[block] = true
-    @work << block
+    @work << block if !@removed.includes?(block) && @queued.add?(block)
   end
 
   def replace_phi(phi : Inst, value : Value) : Nil
@@ -100,9 +118,9 @@ class BlockMerger
   end
 
   def merge(block : Block) : Nil
-    return if block == @fn.blocks[0] || @removed[block]? || block.preds.size != 1
+    return if block == @fn.blocks[0] || @removed.includes?(block) || block.preds.size != 1
     pred = block.preds[0]
-    return if pred == block || @removed[pred]?
+    return if pred == block || @removed.includes?(pred)
     term = pred.terminator
     return unless term.op == Op::Br && term.targets[0] == block
     # A self-referential sole incoming value cannot be substituted for its definition.
@@ -123,13 +141,13 @@ class BlockMerger
       first = first + 1
     end
     pred.no_vectorize = true if block.no_vectorize
-    @removed[block] = true
+    @removed.add(block)
     @changed = true
 
-    seen = Hash(Block, Bool).new
-    pred.terminator.targets.each do |succ|
-      next if seen[succ]?
-      seen[succ] = true
+    k = 0
+    pred.terminator.each_target do |succ|
+      k = k + 1
+      next if pred.terminator.targets.index(succ) != k - 1 # a target named before
       succ.insts.each do |inst|
         break unless inst.op == Op::Phi
         inst.move_incoming(block, pred)
@@ -146,12 +164,12 @@ class BlockMerger
     while cursor < @work.size
       block = @work[cursor]
       cursor = cursor + 1
-      @queued[block] = false
+      @queued.delete(block)
       merge(block)
     end
     return false unless @changed
     kept = [] of Block
-    @fn.blocks.each { |block| kept << block unless @removed[block]? }
+    @fn.blocks.each { |block| kept << block unless @removed.includes?(block) }
     @fn.blocks[0, @fn.blocks.size] = kept
     @fn.relink
     true
@@ -160,16 +178,14 @@ end
 
 class EmptyBlockForwarder
   def initialize(@fn : Function)
-    @removed = Hash(Block, Bool).new
-    @queued = Hash(Block, Bool).new
+    @removed = BlockSet.new
+    @queued = BlockSet.new
     @work = [] of Block
     @changed = false
   end
 
   def enqueue(block : Block) : Nil
-    return if @removed[block]? || @queued[block]?
-    @queued[block] = true
-    @work << block
+    @work << block if !@removed.includes?(block) && @queued.add?(block)
   end
 
   def ordinary_branch?(term : Inst) : Bool
@@ -177,10 +193,10 @@ class EmptyBlockForwarder
   end
 
   def can_forward?(block : Block, succ : Block) : Bool
-    return false if block == succ || @removed[succ]? || block.preds.empty?
+    return false if block == succ || @removed.includes?(succ) || block.preds.empty?
     resulting_pred_count = succ.preds.size - 1 + block.preds.size
     block.preds.each do |pred|
-      return false if @removed[pred]? || !ordinary_branch?(pred.terminator)
+      return false if @removed.includes?(pred) || !ordinary_branch?(pred.terminator)
       multiple_successors = false
       pred.terminator.targets.each do |target|
         return false if target == succ
@@ -193,7 +209,7 @@ class EmptyBlockForwarder
   end
 
   def forward(block : Block) : Nil
-    return if block == @fn.blocks[0] || @removed[block]? || block.no_vectorize
+    return if block == @fn.blocks[0] || @removed.includes?(block) || block.no_vectorize
     return unless block.insts.size == 1 && block.terminator.op == Op::Br
     succ = block.terminator.targets[0]
     return unless can_forward?(block, succ)
@@ -234,7 +250,7 @@ class EmptyBlockForwarder
     succ.preds.each { |pred| new_preds << pred unless pred == block }
     preds.each { |pred| new_preds << pred unless new_preds.includes?(pred) }
     succ.preds[0, succ.preds.size] = new_preds
-    @removed[block] = true
+    @removed.add(block)
     @changed = true
     preds.each { |pred| enqueue(pred) }
     enqueue(succ)
@@ -246,12 +262,12 @@ class EmptyBlockForwarder
     while cursor < @work.size
       block = @work[cursor]
       cursor = cursor + 1
-      @queued[block] = false
+      @queued.delete(block)
       forward(block)
     end
     return false unless @changed
     kept = [] of Block
-    @fn.blocks.each { |block| kept << block unless @removed[block]? }
+    @fn.blocks.each { |block| kept << block unless @removed.includes?(block) }
     @fn.blocks[0, @fn.blocks.size] = kept
     @fn.relink
     true
@@ -339,13 +355,39 @@ end
 class BoolPhiThreader
   def initialize(@fn : Function)
     @du = nil.as(DefUse?)
-    @headers = nil.as(Hash(Block, Bool)?)
+    @headers = nil.as(BlockSet?)
     @again = [] of Block
-    @fits = Hash(Block, Bool).new
-    @slots = Hash(Block, Array(Int32)).new
+    @fits = [] of {Block, Bool}
+    @slots = [] of {Block, Array(Int32)}
+  end
+
+  # An i1 phi's incoming that the branch before the edge decided is written as the constant it is there. A nested
+  # `a || b || c` hands each test's phi to the next one's on the edge that proves it true; the phi was then used
+  # outside its own test, and no test of the chain threaded.
+  def name_known_values : Bool
+    changed = false
+    @fn.blocks.each do |block|
+      block.insts.each do |phi|
+        break unless phi.op == Op::Phi
+        next unless phi.type.int? && phi.type.bits == 1
+        k = 0
+        while k < phi.args.size
+          if literal_bit(phi.args[k]) < 0
+            bit = edge_bit(phi.targets[k], phi.args[k])
+            if bit >= 0
+              phi.args[k] = new_inst(Op::ConstInt, phi.type, [] of Value, bit.to_i64) # known-incoming-constant
+              changed = true
+            end
+          end
+          k = k + 1
+        end
+      end
+    end
+    changed
   end
 
   def run : Bool
+    named = name_known_values
     changed = false
     i = 0
     while i < @fn.blocks.size
@@ -358,7 +400,7 @@ class BoolPhiThreader
       changed = true if thread_block(@again[head])
       head = head + 1
     end
-    return false unless changed
+    return named unless changed
     remove_unreachable(@fn)
     true
   end
@@ -379,13 +421,13 @@ class BoolPhiThreader
   def loop_header?(block : Block) : Bool
     headers = @headers
     if headers.nil?
-      fresh = Hash(Block, Bool).new
+      fresh = BlockSet.new
       cfg = Cfg.new(@fn)
       i = 0
       while i < cfg.size
         if cfg.reachable?(i)
           cfg.preds(i).each do |pred|
-            fresh[cfg.block(i)] = true if cfg.reachable?(pred) && cfg.rpo_number(pred) >= cfg.rpo_number(i)
+            fresh.add(cfg.block(i)) if cfg.reachable?(pred) && cfg.rpo_number(pred) >= cfg.rpo_number(i)
           end
         end
         i = i + 1
@@ -393,7 +435,7 @@ class BoolPhiThreader
       @headers = fresh
       headers = fresh
     end
-    headers.has_key?(block)
+    headers.includes?(block)
   end
 
   # The inversion parity between a test's phi and its branch, or -1 when block is not a test.
@@ -436,8 +478,8 @@ class BoolPhiThreader
     return false if loop_header?(block) # mutation R3-header: a loop header is no test
     p = block.insts[0]
     term = block.terminator
-    @fits.clear
-    @slots.clear
+    @fits = [] of {Block, Bool} unless @fits.empty?
+    @slots = [] of {Block, Array(Int32)} unless @slots.empty?
     moved = [] of Bool
     changed = false
     k = 0
@@ -493,9 +535,9 @@ class BoolPhiThreader
   # pass terminates. Each of its phis has exactly one incoming from block, which becomes the value on the new edge.
   # The answer holds for the whole test: the edges that move in only append incomings from other blocks.
   def takes_from?(target : Block, block : Block) : Bool
-    return @fits[target] if @fits.has_key?(target)
+    @fits.each { |known| return known[1] if known[0] == target }
     fits = fits?(target, block)
-    @fits[target] = fits
+    @fits << {target, fits}
     fits
   end
 
@@ -510,15 +552,13 @@ class BoolPhiThreader
 
   # For each phi of target, the slot of its one incoming from block.
   def phi_slots(target : Block, block : Block) : Array(Int32)
-    if known = @slots[target]?
-      return known
-    end
+    @slots.each { |known| return known[1] if known[0] == target }
     slots = [] of Int32
     target.insts.each do |phi|
       break unless phi.op == Op::Phi
       slots << sole_slot(phi.targets, block)
     end
-    @slots[target] = slots
+    @slots << {target, slots}
     slots
   end
 
@@ -551,11 +591,11 @@ class BoolPhiThreader
     end
     values = [] of Value
     blocks = [] of Block
-    gone = Hash(Block, Bool).new
+    gone = BlockSet.new
     j = 0
     while j < p.args.size
       if moved[j]
-        gone[p.targets[j]] = true
+        gone.add(p.targets[j])
       else
         values << p.args[j]
         blocks << p.targets[j]
@@ -570,7 +610,7 @@ class BoolPhiThreader
       j = j + 1
     end
     kept = [] of Block
-    block.preds.each { |pred| kept << pred unless gone.has_key?(pred) }
+    block.preds.each { |pred| kept << pred unless gone.includes?(pred) }
     block.preds[0, block.preds.size] = kept
   end
 end
@@ -583,12 +623,13 @@ end
 pub def run_cfg_simplify(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
   changed = remove_unreachable(fn)
-  changed = true if collapse_same_targets(mod, fn)
   while true
+    collapsed = collapse_same_targets(mod, fn)
+    remove_unreachable(fn) if collapsed # the arms the test no longer reaches
     merged = BlockMerger.new(fn).run
     forwarded = EmptyBlockForwarder.new(fn).run
     threaded = thread_bool_phis(fn)
-    break unless merged || forwarded || threaded
+    break unless collapsed || merged || forwarded || threaded
     changed = true
   end
   changed

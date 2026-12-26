@@ -1,0 +1,17 @@
+# A `defer` cleanup that writes a variable of the scope before and after a construct that puts another flow in place of its
+# own (`if`, `while`, `typeof`, an array literal with elements): hosted stores the later write into the slot of the variable
+# the construct left, typed Bool, so its code faults or writes outside the slot. Hosted builds it, its behaviour is not
+# defined, and the port refuses it by name (see pipeline_closure_defer_swap_refused for the read of such a slot).
+def f
+  v0 = true
+  [1].each do |_i|
+    defer begin
+      v0 = 2
+      puts [1].size
+      v0 = [1]
+    end
+  end
+  puts typeof(v0)
+end
+
+f

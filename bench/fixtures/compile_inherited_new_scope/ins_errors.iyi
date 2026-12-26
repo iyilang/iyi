@@ -1,0 +1,35 @@
+module ins_errors
+
+# The errors of a driver library: a root, a generic subclass whose initialize defaults its cause, and a leaf.
+pub class DBError
+  getter cause : DBError?
+
+  def initialize(@cause : DBError? = nil)
+  end
+end
+
+pub class Lost(T) < DBError
+  getter resource : T
+
+  def initialize(@resource : T, cause : DBError? = nil)
+    super(cause)
+  end
+end
+
+pub class StreamError < DBError
+end
+
+pub class Ids
+  getter ids : Array(Int32)?
+
+  def initialize(@ids : Array(Int32)? = nil)
+  end
+end
+
+pub class Tagged(T) < Ids
+  getter tag : T
+
+  def initialize(@tag : T, ids : Array(Int32)? = nil)
+    super(ids)
+  end
+end

@@ -1,0 +1,26 @@
+# A captured block that ends in a call on an abstract type no concrete class descends from has no type, and `T` is bound by nothing
+# else: the call is refused, as by hosted.
+class Holder
+end
+
+abstract class Maker
+  abstract def build(n : Int32) : Holder | Int32
+end
+
+def held(&factory : -> T) : Int32 forall T
+  factory.call
+  1
+end
+
+def any(&factory : -> _) : Int32
+  factory.call
+  2
+end
+
+def generic(m : Maker?) : String
+  return "none" if m.nil?
+  held { m.build(5) }
+  "held"
+end
+
+puts generic(nil)

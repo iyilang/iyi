@@ -1,9 +1,0 @@
-# Hosted builds this and prints `Array(Int32)`: the read in `[x]` comes after the proc closed over `x` and before the
-# block assigns it again, so hosted keeps it waiting to be bound to the MetaVar, and the block's write (in a block, not
-# a closure) marks it mutably closured without binding it (main_visitor.cr check_closured, check_mutably_closured).
-# That read is typed Int32 while the closure's slot holds `(Int32 | String)`; the port does not read a slot as a
-# narrower type, so it refuses the program by name.
-x = 1
-p = -> { x }
-puts [x].class
-[1].each { x = "s" }

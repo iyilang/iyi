@@ -1,13 +1,15 @@
 module compiler/semantic/restrictions
 
-import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, Path, ProcNotation, Self, Splat, Union, Visibility}
-import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
+import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Self, Splat, Underscore, Union, Visibility}
+import compiler/foundation/errors::{ErrorTelling}
+import compiler/semantic/error_sites::{raise_at, ErrorSites}
+import compiler/semantic/top_level::{AliasType, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
-import compiler/types/lookup::{LookupError, TypeLookup}
+import compiler/types/lookup::{LookupError, StaticSize, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/restrictions::{TypeRestrictions}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 
 # The answer to "what does this argument's restriction name": a type, nil when
@@ -38,7 +40,8 @@ pub class ArgRestriction
   # is what `self` names instead of the receiver (hosted MatchContext#self_restriction_type).
   def self.of(ts : TypeSystem, scope : ModuleType, arg : Arg, owner : Type? = nil, self_type : Type? = nil) : ArgRestriction
     node = arg.restriction
-    return ArgRestriction.none if node.nil?
+    # `x : _` takes any argument (hosted Type#restrict(Underscore)), as a parameter without a type does.
+    return ArgRestriction.none if node.nil? || node.is_a?(Underscore)
     found = ArgRestriction.lookup_bound(ts, scope, node.as(ASTNode), owner, self_type)
     if found.is_a?(LookupError)
       return ArgRestriction.failed(found.as(LookupError).message)
@@ -56,14 +59,17 @@ pub class ArgRestriction
     return element if element.is_a?(LookupError)
     size_node = node.type_vars[1]
     size : Int64 = 0_i64
+    literal : NumberLiteral? = nil
     if size_node.is_a?(Path) && !size_node.as(Path).global && size_node.as(Path).names.size == 1 && size_node.as(Path).names[0] == base.type_vars[1]
       size = instance.as(StaticArrayInstanceType).size_int
+      literal = instance.as(StaticArrayInstanceType).size_literal
     else
       written = TypeLookup.new(ts.instances).static_array_size(scope, size_node)
       return written if written.is_a?(LookupError)
-      size = written.as(Int64)
+      size = written.as(StaticSize).value
+      literal = written.as(StaticSize).literal
     end
-    ts.instances.static_array_of(TypeQueries.virtual_type(element.as(Type)), size)
+    ts.instances.static_array_of(TypeQueries.virtual_type(element.as(Type)), size, literal)
   end
 
   # The type a written type names in *scope*. For a receiver *owner* that is a
@@ -117,6 +123,12 @@ pub class ArgRestriction
       if node.is_a?(Self)
         return self_type.as(Type) if keep_self && self_type
         return instance
+      end
+      if node.is_a?(Metaclass)
+        # `T.class` in a def of the generic: the metaclass of the instance's argument.
+        inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)
+        return inner if inner.is_a?(LookupError)
+        return ArgRestriction.metaclass_of_bound(inner.as(Type))
       end
       if node.is_a?(Generic)
         generic_node = node.as(Generic)
@@ -315,7 +327,7 @@ pub class ArgRestriction
     while i < node.types.size
       member = ArgRestriction.lookup_bound(ts, scope, node.types[i], owner, self_type)
       return member if member.is_a?(LookupError)
-      members << member.as(Type)
+      members << TypeQueries.virtual_type(member.as(Type))
       i = i + 1
     end
     TypeMerge.merge_all(ts.program, members)
@@ -327,7 +339,8 @@ pub class ArgRestriction
   def self.of_bound(ts : TypeSystem, scope : ModuleType, arg : Arg, owner : Type?, bound : Hash(String, Type), self_type : Type? = nil) : ArgRestriction
     return ArgRestriction.of(ts, scope, arg, owner, self_type) if bound.size == 0
     node = arg.restriction
-    return ArgRestriction.none if node.nil?
+    # `x : _` takes any argument (hosted Type#restrict(Underscore)), as a parameter without a type does.
+    return ArgRestriction.none if node.nil? || node.is_a?(Underscore)
     found = ArgRestriction.lookup_free(ts, scope, node.as(ASTNode), owner, bound, self_type)
     if found.is_a?(LookupError)
       return ArgRestriction.failed(found.as(LookupError).message)
@@ -393,6 +406,33 @@ pub class ArgRestriction
     nil
   end
 
+  # What `X.class` names, X being the type a bound name stands for (hosted lookup_type of a Metaclass node).
+  def self.metaclass_of_bound(bound_type : Type) : Type | LookupError
+    meta : Type? = nil
+    if bound_type.is_a?(GenericClassInstanceType)
+      meta = bound_type.as(GenericClassInstanceType).metaclass
+    elsif bound_type.is_a?(GenericModuleInstanceType)
+      meta = bound_type.as(GenericModuleInstanceType).metaclass
+    elsif bound_type.is_a?(UnionType)
+      # Hosted UnionType#metaclass (types.cr 3569): `T.class` of a `T` bound to `Int32 | Nil`.
+      meta = bound_type.as(UnionType).metaclass
+    else
+      meta = TypeUnification.metaclass_of(TypeQueries.virtual_type(bound_type))
+    end
+    return LookupError.new("#{bound_type.full_name} doesn't have a metaclass") if meta.nil?
+    TypeQueries.virtual_type(meta.as(Type))
+  end
+
+  # *message*, a lookup's, with how a type parameter is introduced when *node* is a name shaped like one (hosted
+  # restrictions.cr 966-973): the nearest type's name would be no answer to it.
+  def self.unbound_name(node : ASTNode, message : String) : String
+    return message unless ErrorTelling.on? && node.is_a?(Path) && message.starts_with?("undefined constant ")
+    path = node.as(Path)
+    name = path.names[0]
+    return message if path.names.size != 1 || path.global || name.size > 2 || !name[0].ascii_uppercase? || (name.size == 2 && !name[1].ascii_number?)
+    ErrorSites.looked_up(node, "undefined constant #{path}\n`#{name}` names no type here: a method's own type parameter is introduced by `forall` after the return type, `def f(x : #{name}) : #{name} forall #{name}` (SPEC.md II.7)")
+  end
+
   # The type a written type names when the def's free variables are bound: a name in
   # *bound* is its bound type, a generic written with names is instantiated with its
   # bound arguments (Pointer(T) with T bound is the pointer of that type), and anything
@@ -417,6 +457,12 @@ pub class ArgRestriction
           return ArgRestriction.lookup_under_free(head, path)
         end
       end
+    end
+    if node.is_a?(Metaclass)
+      # `M.class` with M bound: the metaclass of the type M is bound to.
+      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)
+      return inner if inner.is_a?(LookupError)
+      return ArgRestriction.metaclass_of_bound(inner.as(Type))
     end
     if node.is_a?(Generic)
       generic_node = node.as(Generic)
@@ -453,7 +499,8 @@ pub class ArgRestriction
         generic_node.type_vars.each do |arg_node|
           arg = ArgRestriction.lookup_free(ts, scope, arg_node, owner, bound, self_type)
           return arg if arg.is_a?(LookupError)
-          args << arg.as(Type)
+          # A generic's argument is held as its virtual type, as the lookup of the same text outside a generic def holds it.
+          args << TypeQueries.virtual_type(arg.as(Type))
         end
         generic = base_type.as(GenericClassType)
         if generic.reference_storage && !generic.reference_storage_argument?(args[0])
@@ -472,7 +519,7 @@ pub class ArgRestriction
     while i < node.types.size
       member = ArgRestriction.lookup_free(ts, scope, node.types[i], owner, bound, self_type)
       return member if member.is_a?(LookupError)
-      members << member.as(Type)
+      members << TypeQueries.virtual_type(member.as(Type))
       i = i + 1
     end
     TypeMerge.merge_all(ts.program, members)
@@ -484,12 +531,7 @@ pub class ArgRestriction
     current = type
     seen = 0
     while current.is_a?(AliasType) && seen < 8
-      alias_type = current.as(AliasType)
-      scope : ModuleType = ts.program
-      if ns = alias_type.namespace
-        scope = ns
-      end
-      found = TypeLookup.new(ts.instances).lookup(scope, alias_type.value)
+      found = TypeLookup.new(ts.instances).alias_value(current.as(AliasType))
       return found if found.is_a?(LookupError)
       current = found.as(Type)
       seen += 1
@@ -507,6 +549,8 @@ pub class ArgRestriction
     if node.is_a?(Splat)
       return ArgRestriction.restrict_argument(ts, scope, node.as(Splat).exp, arg_type, owner, free, bound, self_type)
     end
+    # `NamedTuple(name: _)`: `_` takes any type (hosted Type#restrict(Underscore)).
+    return RestrictResult.matched(arg_type) if node.is_a?(Underscore)
     if arg_type.is_a?(UnionMetaclassType)
       return ArgRestriction.restrict_union_metaclass(ts, scope, node, arg_type.as(UnionMetaclassType), owner, free, bound, self_type)
     end
@@ -537,18 +581,53 @@ pub class ArgRestriction
     if FreeBindings.mentions?(node, free)
       return RestrictResult.no_match
     end
+    return ArgRestriction.restrict_alternatives(ts, scope, node, arg_type, owner, bound, free, self_type) if node.is_a?(Union)
     found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
     if found.is_a?(LookupError)
+      if by_parts = ArgRestriction.restrict_parts(ts, scope, node, arg_type, owner, free, bound, self_type)
+        return by_parts
+      end
+      # A generic of what no value holds (`{Number, Int32}`) is met by an instance's members or a type's parents, no other way.
+      if node.is_a?(Generic) && found.message.starts_with?("can't use ")
+        return ArgRestriction.restrict_generic_parents(ts, scope, node, arg_type, owner, free, bound, self_type)
+      end
       return RestrictResult.failed(found.as(LookupError).message)
     end
     allowed = ArgRestriction.unwrap_alias(ts, found.as(Type))
     return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
     concrete_arg = ArgRestriction.unwrap_alias(ts, arg_type)
     return RestrictResult.failed(concrete_arg.as(LookupError).message) if concrete_arg.is_a?(LookupError)
-    restricted = ts.restrict(concrete_arg.as(Type), allowed.as(Type))
-    restricted = ArgRestriction.restrict_instance(ts, concrete_arg.as(Type), allowed.as(Type)) if restricted.nil?
+    restricted = ArgRestriction.restrict_type(ts, concrete_arg.as(Type), allowed.as(Type))
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
+  end
+
+  # A proc or a tuple whose written type names no type of its own, a generic with no type arguments in it (`f : Box -> Int32`,
+  # `{Box, Int32}`): hosted restricts each part by what is written for it. nil when the parts do not all match.
+  def self.restrict_parts(ts : TypeSystem, scope : ModuleType, node : ASTNode, arg_type : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type?) : RestrictResult?
+    parts : Array(ASTNode)? = nil
+    types : Array(Type)? = nil
+    holder = "Proc"
+    if arg_type.is_a?(ProcInstanceType)
+      types = arg_type.as(ProcInstanceType).arg_types + [arg_type.as(ProcInstanceType).return_type]
+    elsif arg_type.is_a?(TupleInstanceType)
+      types = arg_type.as(TupleInstanceType).tuple_types
+      holder = "Tuple"
+    end
+    return nil if types.nil?
+    if holder == "Proc" && node.is_a?(ProcNotation) && (output = node.as(ProcNotation).output)
+      parts = (node.as(ProcNotation).inputs || [] of ASTNode) + [output]
+    elsif node.is_a?(Generic) && node.as(Generic).named_args.nil? && node.as(Generic).name.to_s == holder
+      parts = node.as(Generic).type_vars
+    end
+    return nil if parts.nil? || parts.size != types.size || parts.any? { |part| part.is_a?(Splat) }
+    i = 0
+    while i < parts.size
+      met = ArgRestriction.restrict_argument(ts, scope, parts[i], types[i], owner, free, bound, self_type)
+      return nil if met.error || met.type.nil?
+      i += 1
+    end
+    RestrictResult.matched(arg_type)
   end
 
   # Hosted ProcInstanceType#restrict(ProcNotation) (restrictions.cr 1649-1701): a proc argument matches a written proc
@@ -637,9 +716,11 @@ pub class ArgRestriction
         return ArgRestriction.bind_free_name(ts, names[0], arg_type, bound)
       end
       found = ArgRestriction.lookup_free(ts, scope, node, owner, bound, self_type)
-      return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
+      return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError)
       allowed = ArgRestriction.unwrap_alias(ts, found.as(Type))
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
+      # Hosted restricts to no constant (restrictions.cr 950).
+      raise_at(node, "#{allowed.to_s} is not a type, it's a constant") if allowed.as(Type).const?
       name = allowed.as(Type).full_name
       # Hosted holds a metaclass whose instance has a virtual type of its own as the virtual one, which this one is not
       # equal to (TypeQueries.virtualizing_metaclass?): the type variable that names it takes nothing of it, only
@@ -682,12 +763,61 @@ pub class ArgRestriction
     RestrictResult.matched(TypeMerge.merge_all(ts.program, matched))
   end
 
+  # *arg* restricted by *allowed*, the type *written* names. A proc type written with an arrow and its output takes the
+  # argument's own type when each part of the argument restricts to itself (hosted ProcInstanceType#restrict(ProcNotation),
+  # restrictions.cr 1649-1701): `Int32 -> Nil` takes no proc that returns something, as `Proc(Int32, Nil)` or an alias does.
+  def self.restrict_by_written(ts : TypeSystem, written : ASTNode?, arg : Type, allowed : Type) : Type?
+    unless written.is_a?(ProcNotation) && written.output && arg.is_a?(ProcInstanceType) && allowed.is_a?(ProcInstanceType)
+      return ArgRestriction.restrict_type(ts, arg, allowed)
+    end
+    return nil if arg.arg_types.size != allowed.arg_types.size
+    arg.arg_types.each_with_index do |type, i|
+      return nil unless ts.restrict(type, allowed.arg_types[i]) == type
+    end
+    arg.return_type.is_a?(NoReturnType) || ts.restrict(arg.return_type, allowed.return_type) == arg.return_type ? arg : nil
+  end
+
+  # *arg* restricted by *allowed*, which *written* names. A generic takes an instance whose arguments each restrict to
+  # themselves, and a type one of whose parents is such an instance; a union has each member restricted by itself and what
+  # they left joined (hosted UnionType#restrict_type_or_fun_or_generic, restrictions.cr 1143-1148), so
+  # `Array(Int32 | String)` takes the whole of `Array(Int32) | Array(Int32 | String)`.
+  def self.restrict_named(ts : TypeSystem, scope : ModuleType, written : ASTNode?, arg : Type, allowed : Type, owner : Type?, free : Array(String), bound : Hash(String, Type), self_type : Type? = nil) : RestrictResult
+    if arg.is_a?(UnionType) && arg != allowed && written.is_a?(Generic)
+      pieces = [] of Type
+      arg.union_types.each do |member|
+        attempt = ArgRestriction.restrict_named(ts, scope, written, member, allowed, owner, free, bound, self_type)
+        return attempt if attempt.error
+        if piece = attempt.type
+          pieces << piece
+        end
+      end
+      joined = TypeIntersect.union_or_nil(ts.program, pieces)
+      return joined.nil? ? RestrictResult.no_match : RestrictResult.matched(joined.as(Type))
+    end
+    if written.is_a?(Generic)
+      unless ArgRestriction.writes_union_argument?(written)
+        restricted = ts.restrict(arg, allowed)
+        return RestrictResult.matched(restricted) if restricted
+      end
+      return ArgRestriction.restrict_generic_or_parents(ts, scope, written, arg, owner, free, bound, self_type)
+    end
+    restricted = ArgRestriction.restrict_by_written(ts, written, arg, allowed)
+    restricted.nil? ? RestrictResult.no_match : RestrictResult.matched(restricted)
+  end
+
+  # Whether a generic is written with a union among its arguments. As a type, `Array(Dog | Cat)` is `Array(Animal)`, the
+  # class both come from; as a restriction it takes no array of animals.
+  def self.writes_union_argument?(written : ASTNode?) : Bool
+    return false unless written.is_a?(Generic)
+    written.type_vars.any? { |argument| argument.is_a?(Union) || ArgRestriction.writes_union_argument?(argument) }
+  end
+
   # A union restriction with no free names (`Mod | Unres`, `Ty?`), as hosted Type#restrict(other : Union) and
   # UnionType#restrict(other : Union) take it (restrictions.cr 905-921, 1080-1124): each written alternative
   # restricts the argument by itself, and what they took is joined without merging members into a common parent.
   # `Ty+` against `Mod | Unres` takes `(Mod+ | Unres)`, where the union looked up as a type is `Ty+` again. A
   # union argument offers each member to the alternatives in written order; a member one took is not offered on.
-  def self.restrict_alternatives(ts : TypeSystem, scope : ModuleType, node : Union, arg_type : Type, owner : Type?, bound : Hash(String, Type)) : RestrictResult
+  def self.restrict_alternatives(ts : TypeSystem, scope : ModuleType, node : Union, arg_type : Type, owner : Type?, bound : Hash(String, Type), free : Array(String) = [] of String, self_type : Type? = nil) : RestrictResult
     concrete = ArgRestriction.unwrap_alias(ts, arg_type)
     return RestrictResult.failed(concrete.as(LookupError).message) if concrete.is_a?(LookupError)
     argument = concrete.as(Type)
@@ -697,12 +827,14 @@ pub class ArgRestriction
     pieces = [] of Type
     node.types.each do |alternative|
       found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound)
-      return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
+      return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError)
       allowed = ArgRestriction.unwrap_alias(ts, found.as(Type))
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
       members.each_with_index do |member, index|
         next if taken[index]
-        if restricted = ts.restrict(member, allowed.as(Type))
+        attempt = ArgRestriction.restrict_named(ts, scope, alternative, member, allowed.as(Type), owner, free, bound, self_type)
+        return attempt if attempt.error
+        if restricted = attempt.type
           pieces << restricted
           taken[index] = true if argument.is_a?(UnionType)
         end
@@ -710,6 +842,34 @@ pub class ArgRestriction
     end
     return RestrictResult.no_match if pieces.empty?
     RestrictResult.matched(TypeUnification.union_of(ts.program, TypeMerge.compact_types(ts.program, pieces)))
+  end
+
+  # *arg* restricted by the type *allowed* (hosted Type#restrict(Type), GenericInstanceType#restrict(GenericInstanceType) and
+  # UnionType#restrict(Type)). Where *allowed* holds an instance of a generic, each member of *arg* is restricted alone.
+  def self.restrict_type(ts : TypeSystem, arg : Type, allowed : Type) : Type?
+    return ts.restrict(arg, allowed) unless ArgRestriction.holds_instance?(allowed)
+    if arg.is_a?(UnionType)
+      return arg if arg == allowed
+      pieces = [] of Type
+      arg.union_types.each do |member|
+        if piece = ArgRestriction.restrict_type(ts, member, allowed)
+          pieces << piece
+        end
+      end
+      return TypeIntersect.union_or_nil(ts.program, pieces)
+    end
+    restricted = ts.restrict(arg, allowed)
+    return restricted unless restricted.nil?
+    if allowed.is_a?(UnionType)
+      return allowed.union_types.any? { |member| !ArgRestriction.restrict_instance(ts, arg, member).nil? } ? arg : nil
+    end
+    ArgRestriction.restrict_instance(ts, arg, allowed)
+  end
+
+  # Whether *type* is, or is a union that holds, an instance of a generic restricted by its arguments.
+  def self.holds_instance?(type : Type) : Bool
+    return type.union_types.any? { |member| ArgRestriction.holds_instance?(member) } if type.is_a?(UnionType)
+    type.is_a?(GenericInstanceType) && !type.is_a?(TupleInstanceType) && !type.is_a?(NamedTupleInstanceType) && !type.is_a?(ProcInstanceType)
   end
 
   # Hosted GenericInstanceType#restrict(other : GenericInstanceType) (restrictions.cr:1285-1295, 1297-1335): an
@@ -726,7 +886,7 @@ pub class ArgRestriction
     while i < mine.type_args.size
       own = mine.type_args[i]
       unless own.full_name == other.type_args[i].full_name
-        restricted = ts.restrict(own, other.type_args[i])
+        restricted = ArgRestriction.restrict_type(ts, own, other.type_args[i])
         return nil if restricted.nil? || restricted.full_name != own.full_name
       end
       i += 1
@@ -764,9 +924,7 @@ pub class ArgRestriction
   # *arg_type* restricted by the type a free name is bound to: the restriction of a type, else the instance of a
   # generic whose arguments each restrict to themselves (`Array(Int32)` by the `Array(Int32 | String)` T is bound to).
   def self.restrict_to_bound(ts : TypeSystem, arg_type : Type, bound_type : Type) : Type?
-    restricted = ts.restrict(arg_type, bound_type)
-    restricted = ArgRestriction.restrict_instance(ts, arg_type, bound_type) if restricted.nil?
-    restricted
+    ArgRestriction.restrict_type(ts, arg_type, bound_type)
   end
 
   # Hosted GenericInstanceType#restrict(other : Generic): the instance matches the
@@ -800,11 +958,11 @@ pub class ArgRestriction
       size_node = node.type_vars[1]
       receiver : Type? = owner
       receiver = receiver.as(MetaclassType).instance_type if receiver.is_a?(MetaclassType)
-      written : Int64? = nil
+      written : NumberLiteral? = nil
       if size_node.is_a?(Path) && receiver.is_a?(StaticArrayInstanceType) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global
         vars = static.generic_type.as(GenericClassType).type_vars
         if vars.size == 2 && size_node.as(Path).names[0] == vars[1]
-          written = receiver.as(StaticArrayInstanceType).size_int
+          written = receiver.as(StaticArrayInstanceType).size_literal
         end
       end
       if written.nil?
@@ -819,21 +977,34 @@ pub class ArgRestriction
           return RestrictResult.matched(inst)
         end
         found = TypeLookup.new(ts.instances).static_array_written_size(scope, size_node)
-        return RestrictResult.failed(found.as(LookupError).message) if found.is_a?(LookupError)
-        written = found.as(Int64)
+        return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError)
+        written = found.as(StaticSize).literal
       end
-      return RestrictResult.no_match unless written == static.size_int
+      return RestrictResult.no_match unless written == static.size_literal
       return RestrictResult.matched(inst)
     end
     return RestrictResult.no_match if node.type_vars.size != inst.type_args.size
     i = 0
     while i < node.type_vars.size
+      # Hosted ProcInstanceType#restrict(Generic) (restrictions.cr 1738-1761): any result is taken by `Proc(..., Nil)`, which
+      # the argument then is, and one that never returns by any.
+      if inst.is_a?(ProcInstanceType) && i == node.type_vars.size - 1
+        if (output = node.type_vars[i]).is_a?(Path)
+          output_type = ts.program.lookup_written_type?(output, scope)
+          return RestrictResult.matched(ts.proc_of(inst.arg_types, output_type)) if output_type.is_a?(NilType)
+        end
+        break if inst.return_type.is_a?(NoReturnType)
+      end
       inner = ArgRestriction.restrict_argument(ts, scope, node.type_vars[i], inst.type_args[i], owner, free, bound, self_type)
       return inner if inner.error
       return RestrictResult.no_match if inner.type.nil?
       # Hosted restrict_type_var requires the entire element type to match,
       # not just a nonempty intersection (restrictions.cr:1329).
-      return RestrictResult.no_match if inner.type.as(Type).full_name != inst.type_args[i].full_name
+      unless inner.type.as(Type).full_name == inst.type_args[i].full_name
+        # The argument may be a recursive alias, which stays the alias where it is held (`Array(Json)`).
+        held = ArgRestriction.unwrap_alias(ts, inst.type_args[i])
+        return RestrictResult.no_match unless held.is_a?(Type) && held.full_name == inner.type.as(Type).full_name
+      end
       i += 1
     end
     RestrictResult.matched(inst)
@@ -1068,7 +1239,7 @@ pub class FreeBindings
   # is already bound to a different type, so the argument does not match. A splat in a
   # generic (`Tuple(*U)`) binds its name to the tuple of the arguments it takes, which
   # needs *ts* to make that tuple; without it the splat binds nothing.
-  def self.bind(node : ASTNode, arg_type : Type, free : Array(String), bound : Hash(String, Type), ts : TypeSystem? = nil) : Bool
+  def self.bind(node : ASTNode, arg_type : Type, free : Array(String), bound : Hash(String, Type), ts : TypeSystem? = nil, scope : ModuleType? = nil) : Bool
     if node.is_a?(Path)
       names = node.as(Path).names
       if names.size == 1 && FreeBindings.free?(names[0], free)
@@ -1084,12 +1255,12 @@ pub class FreeBindings
       return true
     end
     if node.is_a?(Union)
-      return FreeBindings.bind_union(node.as(Union), arg_type, free, bound, ts)
+      return FreeBindings.bind_union(node.as(Union), arg_type, free, bound, ts, scope)
     end
     if node.is_a?(Metaclass)
       # `H.class` binds H to the metaclass argument's instance (`algorithm : H.class` given SHA384).
       return true unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
-      return FreeBindings.bind(node.as(Metaclass).name, TypeQueries.instance_type(arg_type), free, bound, ts)
+      return FreeBindings.bind(node.as(Metaclass).name, TypeQueries.instance_type(arg_type), free, bound, ts, scope)
     end
     if node.is_a?(ProcNotation) && arg_type.is_a?(ProcInstanceType)
       # Hosted ProcInstanceType#restrict(ProcNotation): each input against its argument type, and the output
@@ -1100,11 +1271,11 @@ pub class FreeBindings
       return true if inputs.size != proc_type.arg_types.size || inputs.any? { |input| input.is_a?(Splat) }
       i = 0
       while i < inputs.size
-        return false if !FreeBindings.bind(inputs[i], proc_type.arg_types[i], free, bound, ts)
+        return false if !FreeBindings.bind(inputs[i], proc_type.arg_types[i], free, bound, ts, scope)
         i += 1
       end
       if output = notation.output
-        return FreeBindings.bind(output, proc_type.return_type, free, bound, ts) unless proc_type.return_type.is_a?(NoReturnType)
+        return FreeBindings.bind(output, proc_type.return_type, free, bound, ts, scope) unless proc_type.return_type.is_a?(NoReturnType)
       end
       return true
     end
@@ -1113,7 +1284,7 @@ pub class FreeBindings
       # the argument's own instance of the generic, else its parents in order, non-generic modules left out; a union's
       # members in order, the first that meets it fixing the variables; a virtual type's base, else its subclasses.
       # An instance of the generic the node names whose arguments bind a free variable to two types does not match.
-      if !FreeBindings.bind_generic(node.as(Generic), arg_type, free, bound, ts, Set(UInt64).new) && arg_type.is_a?(GenericInstanceType) && FreeBindings.names_generic?(node.as(Generic), arg_type.as(GenericInstanceType).generic_type)
+      if !FreeBindings.bind_generic(node.as(Generic), arg_type, free, bound, ts, Set(UInt64).new, scope) && arg_type.is_a?(GenericInstanceType) && FreeBindings.names_generic?(node.as(Generic), arg_type.as(GenericInstanceType).generic_type)
         return false
       end
     end
@@ -1122,18 +1293,18 @@ pub class FreeBindings
 
   # Binds *node*'s free variables against the first instance of the written generic that *type* meets, as hosted's
   # restrict walk finds it. True when one bound consistently with *bound*, false when none did.
-  def self.bind_generic(node : Generic, type : Type, free : Array(String), bound : Hash(String, Type), ts : TypeSystem?, seen : Set(UInt64)) : Bool
+  def self.bind_generic(node : Generic, type : Type, free : Array(String), bound : Hash(String, Type), ts : TypeSystem?, seen : Set(UInt64), scope : ModuleType?) : Bool
     if type.is_a?(UnionType)
       type.as(UnionType).union_types.each do |member|
-        return true if FreeBindings.bind_generic(node, member, free, bound, ts, seen)
+        return true if FreeBindings.bind_generic(node, member, free, bound, ts, seen, scope)
       end
       return false
     end
     if type.is_a?(VirtualType)
       base = type.as(VirtualType).base_type
-      return true if FreeBindings.bind_generic(node, base, free, bound, ts, seen)
+      return true if FreeBindings.bind_generic(node, base, free, bound, ts, seen, scope)
       TypeQueries.subclasses(base).each do |sub|
-        return true if FreeBindings.bind_generic(node, TypeQueries.virtual_type(sub), free, bound, ts, seen)
+        return true if FreeBindings.bind_generic(node, TypeQueries.virtual_type(sub), free, bound, ts, seen, scope)
       end
       return false
     end
@@ -1144,7 +1315,7 @@ pub class FreeBindings
       inst = type.as(GenericInstanceType)
       # Bound in place, as hosted's context is: an instance that fails part way keeps what it bound before the
       # failing argument (`Pair(T, T)` against `Pair(String, Char)` leaves T as String for the parents after it).
-      return FreeBindings.bind_instance(node, inst, free, bound, ts) if FreeBindings.names_generic?(node, inst.generic_type)
+      return FreeBindings.bind_instance(node, inst, free, bound, ts, scope) if FreeBindings.names_generic?(node, inst.generic_type)
       parents = inst.parents
     elsif type.is_a?(ModuleType)
       parents = type.as(ModuleType).parents
@@ -1153,7 +1324,7 @@ pub class FreeBindings
     end
     parents.each do |parent|
       next if parent.is_a?(NonGenericModuleType) || (parent.is_a?(TraitType) && !parent.is_a?(GenericTraitType))
-      return true if FreeBindings.bind_generic(node, parent, free, bound, ts, seen)
+      return true if FreeBindings.bind_generic(node, parent, free, bound, ts, seen, scope)
     end
     false
   end
@@ -1168,7 +1339,7 @@ pub class FreeBindings
   end
 
   # The type arguments of *inst* bound to *node*'s, each in turn.
-  def self.bind_instance(node : Generic, inst : GenericInstanceType, free : Array(String), bound : Hash(String, Type), ts : TypeSystem?) : Bool
+  def self.bind_instance(node : Generic, inst : GenericInstanceType, free : Array(String), bound : Hash(String, Type), ts : TypeSystem?, scope : ModuleType?) : Bool
     if inst.is_a?(NamedTupleInstanceType)
       # Hosted NamedTupleInstanceType#restrict(Generic) (restrictions.cr 1409-1438): the same names, each member against
       # the type written for its name, in the order they were written.
@@ -1177,19 +1348,19 @@ pub class FreeBindings
       tuple = inst.as(NamedTupleInstanceType)
       return true unless ArgRestriction.same_names?(named.as(Array(NamedArgument)), tuple)
       named.as(Array(NamedArgument)).each do |entry|
-        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts)
+        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope)
       end
       return true
     end
     if node.type_vars.any? { |tv| tv.is_a?(Splat) }
       return true if ts.nil?
-      return FreeBindings.bind_splat_generic(node, inst, free, bound, ts.as(TypeSystem))
+      return FreeBindings.bind_splat_generic(node, inst, free, bound, ts.as(TypeSystem), scope)
     end
     # `StaticArray(T, N)`: the port keeps only the element among the instance's arguments; the size is a number, which
     # a free variable written there is bound to (hosted binds it to the NumberLiteral).
     if node.type_vars.size == 2 && inst.is_a?(StaticArrayInstanceType)
       static = inst.as(StaticArrayInstanceType)
-      return false if !FreeBindings.bind(node.type_vars[0], static.element_type, free, bound, ts)
+      return false if !FreeBindings.bind(node.type_vars[0], static.element_type, free, bound, ts, scope)
       size_node = node.type_vars[1]
       if size_node.is_a?(Path) && size_node.as(Path).names.size == 1 && !size_node.as(Path).global && FreeBindings.free?(size_node.as(Path).names[0], free)
         name = size_node.as(Path).names[0]
@@ -1203,7 +1374,7 @@ pub class FreeBindings
     return true if inst.type_args.size != node.type_vars.size
     i = 0
     while i < node.type_vars.size
-      return false if !FreeBindings.bind(node.type_vars[i], inst.type_args[i], free, bound, ts)
+      return false if !FreeBindings.bind(node.type_vars[i], inst.type_args[i], free, bound, ts, scope)
       i += 1
     end
     true
@@ -1211,17 +1382,17 @@ pub class FreeBindings
 
   # The binding side of ArgRestriction.restrict_generic_splat: the splat takes the arguments the others leave, as one
   # tuple (hosted restrictions.cr 1240-1261).
-  def self.bind_splat_generic(node : Generic, inst : GenericInstanceType, free : Array(String), bound : Hash(String, Type), ts : TypeSystem) : Bool
+  def self.bind_splat_generic(node : Generic, inst : GenericInstanceType, free : Array(String), bound : Hash(String, Type), ts : TypeSystem, scope : ModuleType?) : Bool
     types = inst.type_args
     count = types.size - (node.type_vars.size - 1)
     return true if count < 0
     i = 0
     node.type_vars.each do |type_var|
       if type_var.is_a?(Splat)
-        return false if !FreeBindings.bind(type_var.as(Splat).exp, ts.tuple_of(types[i, count]), free, bound, ts)
+        return false if !FreeBindings.bind(type_var.as(Splat).exp, ts.tuple_of(types[i, count]), free, bound, ts, scope)
         i += count
       else
-        return false if !FreeBindings.bind(type_var, types[i], free, bound, ts)
+        return false if !FreeBindings.bind(type_var, types[i], free, bound, ts, scope)
         i += 1
       end
     end
@@ -1231,7 +1402,7 @@ pub class FreeBindings
   # Binds the free names a union restriction writes (`Array(T)?`, `T | Nil`). A member of the argument that an
   # alternative without free names writes out (`Nil`) is set aside. A generic alternative then binds from the
   # member that is an instance of it, and a bare free name from the one member that is left.
-  def self.bind_union(node : Union, arg_type : Type, all_free : Array(String), bound : Hash(String, Type), ts : TypeSystem? = nil) : Bool
+  def self.bind_union(node : Union, arg_type : Type, all_free : Array(String), bound : Hash(String, Type), ts : TypeSystem?, scope : ModuleType?) : Bool
     # A name that is bound already is a type like any other in the union (hosted has_unbound_free_var?), restricted
     # when the argument is matched: only the names still unbound bind here.
     free = [] of String
@@ -1245,7 +1416,7 @@ pub class FreeBindings
       a = 0
       while a < node.types.size
         alternative = node.types[a]
-        written = true if !FreeBindings.mentions?(alternative, free) && FreeBindings.writes?(alternative, members[m], ts)
+        written = true if !FreeBindings.mentions?(alternative, free) && FreeBindings.writes?(alternative, members[m], ts, scope)
         a += 1
       end
       left << members[m] unless written
@@ -1256,11 +1427,13 @@ pub class FreeBindings
     # binds T to Int32 from the Array, then restricts the Int32 by it). The bare names are the second pass for a union
     # argument; any other type meets the alternatives in written order (`f([1])` binds T to Array(Int32)).
     consumed = [] of Type
+    single = !arg_type.is_a?(UnionType)
     pass = 0
     a = 0
     while pass < 2
       alternative = node.types[a]
-      bare = arg_type.is_a?(UnionType) && alternative.is_a?(Path) && alternative.as(Path).names.size == 1 && FreeBindings.free?(alternative.as(Path).names[0], free)
+      bare_name = FreeBindings.bare_free_name(alternative, free)
+      bare = !single && !bare_name.nil?
       if bare != (pass == 1)
         a += 1
         if a >= node.types.size
@@ -1270,8 +1443,9 @@ pub class FreeBindings
         next
       end
       if FreeBindings.mentions?(alternative, free)
-        if bare && bound.has_key?(alternative.as(Path).names[0])
-          # An earlier alternative bound it: the members left are restricted by the type it is bound to.
+        if bare_name && bound.has_key?(bare_name)
+          # An earlier alternative bound it: the members left are restricted by the type it is bound to, and a single
+          # type an earlier alternative took needs no other (`Array(T) | T` given `[1]`).
         elsif alternative.is_a?(Generic)
           # The first member that meets the generic binds it, by the same walk as a single argument (`Named(T)?` takes
           # T from a Kid that includes Named(Int32)).
@@ -1281,7 +1455,7 @@ pub class FreeBindings
           l = 0
           while l < left.size
             member = left[l]
-            if FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new)
+            if FreeBindings.bind_generic(generic_node, member, free, bound, nil, Set(UInt64).new, scope)
               met = true
               consumed << member
               l = left.size
@@ -1295,21 +1469,22 @@ pub class FreeBindings
             end
             l += 1
           end
-          return false if conflict && !met
+          # A bare name written before it took the single type (`T | Array(T)` given `[1]` binds T to Array(Int32)).
+          return false if conflict && !met && !(single && node.types.first(a).any? { |earlier| !FreeBindings.bare_free_name(earlier, free).nil? })
         else
           remaining = [] of Type
           left.each { |member| remaining << member unless consumed.includes?(member) }
           if remaining.size == 1
-            return false if !FreeBindings.bind(alternative, remaining[0], free, bound, ts)
+            return false if !FreeBindings.bind(alternative, remaining[0], free, bound, ts, scope)
           elsif remaining.empty? && !arg_type.is_a?(UnionType)
             # Hosted Type#restrict(Union) tries each alternative on a single type in written order, so the free name
             # binds even a Nil that `Nil` also takes (`x : T?` given nil binds T to Nil).
-            return false if !FreeBindings.bind(alternative, arg_type, free, bound, ts)
+            return false if !FreeBindings.bind(alternative, arg_type, free, bound, ts, scope)
           elsif remaining.size > 1 && !ts.nil?
             # Hosted UnionType#restrict(Union): the free name is matched last and takes the union of the members the
             # written alternatives left (`x : T?` given `Int32 | String` binds T to that union).
             rest : Type = remaining.size == members.size ? arg_type : TypeMerge.merge_all(ts.as(TypeSystem).program, remaining)
-            return false if !FreeBindings.bind(alternative, rest, free, bound, ts)
+            return false if !FreeBindings.bind(alternative, rest, free, bound, ts, scope)
           end
         end
       end
@@ -1322,23 +1497,20 @@ pub class FreeBindings
     true
   end
 
-  # True when *alternative* is the path that names *member*'s type (`Nil` writes Nil).
-  def self.writes?(alternative : ASTNode, member : Type, ts : TypeSystem? = nil) : Bool
+  # True when *alternative*, an alternative of a union restriction with no free name to bind, takes *member*, as hosted
+  # restricts it by the type the alternative names where the def is written (*scope*, the def's owner; its file's
+  # imports): `T | Bad` leaves T nothing of `Errors::Bad`, and `T | Int` none of the integers.
+  def self.writes?(alternative : ASTNode, member : Type, ts : TypeSystem?, scope : ModuleType?) : Bool
     # A union written in parentheses (`T | (Int8 | Int16)`) holds the member through any of its own alternatives.
     if alternative.is_a?(Union)
-      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts) }
+      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts, scope) }
     end
-    return false unless alternative.is_a?(Path)
-    names = alternative.as(Path).names
-    return true if names.join("::") == member.full_name
-    # An abstract type written beside the free name (`b : T | Int`) takes the members that are its subtypes, as hosted's
-    # restrict does, so they are not left for the free variable to bind.
-    if ts && names.size == 1
-      if root = ts.program.types[names[0]]?
-        return member.subtype_of?(root.as(Type))
-      end
-    end
-    false
+    return true if alternative.is_a?(Path) && alternative.as(Path).names.join("::") == member.full_name
+    return false if ts.nil? || !(alternative.is_a?(Path) || alternative.is_a?(Generic) || alternative.is_a?(Metaclass))
+    named = ts.program.lookup_written_type?(alternative, scope || ts.program)
+    return false if named.nil?
+    allowed = TypeMerge.remove_alias(named)
+    member.subtype_of?(allowed) || !ts.restrict(member, allowed).nil?
   end
 
   # The free variables bound by *definition*'s parameter restrictions against
@@ -1351,13 +1523,14 @@ pub class FreeBindings
     return bound if own.nil? && class_vars.nil?
     free = FreeBindings.merged_free(own, class_vars)
     return bound if free.empty?
+    scope = ts.nil? ? nil : ts.program.def_owner(definition)
     splat = definition.splat_index
     prefix = splat ? splat.as(Int32) : definition.args.size
     i = 0
     while i < arg_types.size && i < prefix
       bind_node = definition.args[i].restriction
       if !bind_node.nil?
-        return nil if !FreeBindings.bind(bind_node.as(ASTNode), arg_types[i], free, bound, ts)
+        return nil if !FreeBindings.bind(bind_node.as(ASTNode), arg_types[i], free, bound, ts, scope)
       end
       i += 1
     end
@@ -1372,13 +1545,13 @@ pub class FreeBindings
           si += 1
         end
         splat_tuple = ts.as(TypeSystem).tuple_of(splat_types)
-        return nil if !FreeBindings.bind(splat_restriction.as(Splat).exp, splat_tuple, free, bound, ts)
+        return nil if !FreeBindings.bind(splat_restriction.as(Splat).exp, splat_tuple, free, bound, ts, scope)
       elsif splat_restriction && !ts.nil?
         # A restricted splat (`*xs : T`) restricts each element it takes, in order, binding as a positional
         # parameter does (hosted method_lookup.cr:296-316).
         si = prefix
         while si < arg_types.size
-          return nil if !FreeBindings.bind(splat_restriction, arg_types[si], free, bound, ts)
+          return nil if !FreeBindings.bind(splat_restriction, arg_types[si], free, bound, ts, scope)
           si += 1
         end
       end
@@ -1389,7 +1562,7 @@ pub class FreeBindings
         definition.args.each do |param|
           next unless param.external_name == entry.name
           if restriction = param.restriction
-            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts)
+            return nil if !FreeBindings.bind(restriction, entry.type, free, bound, ts, scope)
           end
         end
       end
@@ -1406,10 +1579,10 @@ pub class FreeBindings
       end
       dsplat_node = dsplat.restriction.as(ASTNode)
       if dsplat_node.is_a?(DoubleSplat)
-        return nil if !FreeBindings.bind(dsplat_node.as(DoubleSplat).exp, ts.as(TypeSystem).named_tuple_of(taken), free, bound, ts)
+        return nil if !FreeBindings.bind(dsplat_node.as(DoubleSplat).exp, ts.as(TypeSystem).named_tuple_of(taken), free, bound, ts, scope)
       else
         taken.each do |entry|
-          return nil if !FreeBindings.bind(dsplat_node, entry.type, free, bound, ts)
+          return nil if !FreeBindings.bind(dsplat_node, entry.type, free, bound, ts, scope)
         end
       end
     end

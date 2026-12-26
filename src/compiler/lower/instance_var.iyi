@@ -21,6 +21,7 @@ module compiler/lower/instance_var
 # a field, so no element is added in front (hosted `instance_var_ptr`: `index += 1` only for a class
 # under Crystal's layout).
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{Global}
 import compiler/ir/types::{IrType}
@@ -45,16 +46,38 @@ pub def self_by_pointer?(t : Type?) : Bool
   passed_by_value?(s)
 end
 
+# The instance variable tables the lowering has asked for, by the object that owns them. all_instance_vars builds a
+# table at each ask, merging the whole chain of the owner's parents entry by entry, and every read, write and
+# initializer of an instance variable asked it: 65 thousand reads of fields were 2.5 G instructions of rebuilt tables
+# in the compiler's own compile. The typing is over once lowering begins, so no table changes until the next
+# program is typed: the lowering starts the memo anew (`reset`), and the compile drops it with the typed program.
+pub class OwnerTables
+  @@tables : Hash(UInt64, Hash(String, MetaTypeVar)) = Hash(UInt64, Hash(String, MetaTypeVar)).new
+
+  def self.reset : Nil
+    @@tables = Hash(UInt64, Hash(String, MetaTypeVar)).new
+  end
+
+  def self.table_of(owner : Type, key : UInt64) : Hash(String, MetaTypeVar)
+    if kept = @@tables[key]?
+      return kept
+    end
+    table = owner.is_a?(ClassType) ? owner.as(ClassType).all_instance_vars : owner.as(GenericClassInstanceType).all_instance_vars
+    @@tables[key] = table
+    table
+  end
+end
+
 # The instance variables of a class or a generic class instance (hosted all_instance_vars), or nil for any other owner.
 pub def owner_instance_vars(owner : Type) : Hash(String, MetaTypeVar)?
   if owner.is_a?(VirtualType)
     return owner_instance_vars(owner.as(VirtualType).base_type)
   end
   if owner.is_a?(ClassType)
-    return owner.as(ClassType).all_instance_vars
+    return OwnerTables.table_of(owner, owner.object_id) # owner-table-key
   end
   if owner.is_a?(GenericClassInstanceType)
-    return owner.as(GenericClassInstanceType).all_instance_vars
+    return OwnerTables.table_of(owner, owner.object_id)
   end
   nil
 end

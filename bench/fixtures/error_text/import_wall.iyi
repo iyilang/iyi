@@ -1,0 +1,7 @@
+module import_wall
+
+import shop/front
+
+# `shop/stock` is in the program, and this file did not import it.
+puts Shop::Front.sign
+puts Shop::Stock.label("closed")

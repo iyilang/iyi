@@ -1,53 +1,255 @@
 module compiler/foundation/location
 
-pub struct Location
+# What a place says about its file, shared by every place in it: the name, the file of the macro that wrote it and
+# whether a pragma named it. A syntax tree holds a place in each of its nodes (two, with the end), 16 bytes each; the
+# file is an index into this table, and what only a macro's expansion carries (LocationExtra) another, 0 for none.
+class LocationFile
   getter filename : String
+  getter macro_origin : String
+  getter pragma_file : Bool
+
+  def initialize(@filename : String, @macro_origin : String, @pragma_file : Bool)
+  end
+end
+
+struct LocationExtra
+  getter macro_expansion : Bool
+  getter site_line : Int32
+  getter origin_line : Int32
+  getter site_column : Int32
+  # The expansion a place is in (MacroTexts), 0 for none.
+  getter text : Int32
+
+  def initialize(@macro_expansion : Bool, @site_line : Int32, @origin_line : Int32, @site_column : Int32, @text : Int32)
+  end
+end
+
+# A macro's expansion, as an error in it is told (hosted VirtualFile): the macro's name and place, the text it wrote and
+# the place that expanded it, which can be in an expansion of its own.
+pub class MacroText
+  getter name : String
+  getter source : String
+  getter defined : Location?
+  getter site : Location?
+
+  def initialize(@name : String, @source : String, @defined : Location?, @site : Location?)
+  end
+end
+
+# The expansions parsed so far, by the number their places carry (Location#macro_text).
+pub class MacroTexts
+  @@texts : Array(MacroText) = [MacroText.new("", "", nil, nil)]
+
+  def self.add(name : String, source : String, defined : Location?, site : Location?) : Int32
+    @@texts << MacroText.new(name, source, defined, site)
+    @@texts.size - 1
+  end
+
+  def self.at(index : Int32) : MacroText
+    @@texts[index]
+  end
+end
+
+# The two tables. A place is made by the lexer and the macro engine, one task at a time (a phase runs as one task), so
+# the tables take no lock. The lexer makes a place for every token with the same file name object, so the last file asked
+# for is kept, and a lookup of it is three identity tests.
+pub class LocationTable
+  @@files : Array(LocationFile) = [LocationFile.new("", "", false)]
+  @@named : Hash(String, Array(Int32)) = Hash(String, Array(Int32)).new
+  # The strings themselves, not their addresses: a freed string's address can be a different string's later.
+  @@last_name : String = ""
+  @@last_origin : String = ""
+  @@last_pragma : Bool = false
+  @@last_index : Int32 = 0
+  @@extras : Array(LocationExtra) = [LocationExtra.new(false, 0, 0, 0, 0)]
+  # The extras by the site and origin lines (a Hash keyed by a tuple hashed four fields a place; this hashes one word), and
+  # the last one asked for: the tokens of one line of a macro's text share it.
+  @@extra_index : Hash(Int64, Array(Int32)) = Hash(Int64, Array(Int32)).new
+  @@last_extra : Int32 = 0
+
+  def self.file(index : Int32) : LocationFile
+    @@files[index]
+  end
+
+  def self.extra(index : Int32) : LocationExtra
+    @@extras[index]
+  end
+
+  def self.file_index(filename : String, macro_origin : String, pragma_file : Bool) : Int32
+    if filename.object_id == @@last_name.object_id && macro_origin.object_id == @@last_origin.object_id && pragma_file == @@last_pragma
+      return @@last_index
+    end
+    found = lookup_file(filename, macro_origin, pragma_file)
+    @@last_name = filename
+    @@last_origin = macro_origin
+    @@last_pragma = pragma_file
+    @@last_index = found
+    found
+  end
+
+  def self.lookup_file(filename : String, macro_origin : String, pragma_file : Bool) : Int32
+    if candidates = @@named[filename]?
+      candidates.each do |index|
+        entry = @@files[index]
+        return index if entry.pragma_file == pragma_file && entry.macro_origin == macro_origin
+      end
+    end
+    index = @@files.size
+    @@files << LocationFile.new(filename, macro_origin, pragma_file)
+    if candidates = @@named[filename]?
+      candidates << index
+    else
+      @@named[filename] = [index]
+    end
+    index
+  end
+
+  def self.extra_index(macro_expansion : Bool, site_line : Int32, origin_line : Int32, site_column : Int32, text : Int32) : Int32
+    if @@last_extra != 0
+      last = @@extras[@@last_extra]
+      return @@last_extra if last.macro_expansion == macro_expansion && last.site_line == site_line && last.origin_line == origin_line && last.site_column == site_column && last.text == text
+    end
+    key = (site_line.to_i64 << 32) | (origin_line.to_i64 & 0xFFFFFFFF_i64)
+    if candidates = @@extra_index[key]?
+      candidates.each do |index|
+        entry = @@extras[index]
+        if entry.macro_expansion == macro_expansion && entry.site_column == site_column && entry.text == text
+          @@last_extra = index
+          return index
+        end
+      end
+    end
+    index = @@extras.size
+    @@extras << LocationExtra.new(macro_expansion, site_line, origin_line, site_column, text)
+    if candidates = @@extra_index[key]?
+      candidates << index
+    else
+      @@extra_index[key] = [index]
+    end
+    @@last_extra = index
+    index
+  end
+end
+
+pub struct Location
+  @file : Int32
   getter line_number : Int32
   getter column_number : Int32
+  @extra : Int32
+
+  def initialize(filename : String = "", line_number : Int32 = 0, column_number : Int32 = 0, macro_expansion : Bool = false, site_line : Int32 = 0, origin_line : Int32 = 0, macro_origin : String = "", pragma_file : Bool = false, site_column : Int32 = 0, text : Int32 = 0)
+    @file = LocationTable.file_index(filename, macro_origin, pragma_file)
+    @line_number = line_number
+    @column_number = column_number
+    @extra = Location.extra_of(macro_expansion, site_line, origin_line, site_column, text)
+  end
+
+  # A place whose file and extra are known by their index in the tables (Token#location).
+  def initialize(@file : Int32, @line_number : Int32, @column_number : Int32, @extra : Int32)
+  end
+
+  # The index of a place's extra: 0 for a place no macro wrote.
+  def self.extra_of(macro_expansion : Bool, site_line : Int32, origin_line : Int32, site_column : Int32, text : Int32) : Int32
+    return 0 unless macro_expansion || site_line != 0 || origin_line != 0 || site_column != 0 || text != 0
+    LocationTable.extra_index(macro_expansion, site_line, origin_line, site_column, text)
+  end
+
+  def filename : String
+    LocationTable.file(@file).filename
+  end
+
   # Written by a macro's expansion. Hosted gives such a node a VirtualFile for a filename
   # (macros.cr:171), so it is in no source file; here the filename stays the calling file's,
   # which the expansion's imports resolve against, and this marks the difference.
-  getter macro_expansion : Bool
+  def macro_expansion : Bool
+    @extra != 0 && LocationTable.extra(@extra).macro_expansion
+  end
+
   # For a location a macro's expansion wrote, the line of the outermost site that expanded it, in the file the
   # filename names (0 when it is not known). Hosted Location#expanded_location answers that site for a VirtualFile.
-  getter site_line : Int32
+  def site_line : Int32
+    @extra == 0 ? 0 : LocationTable.extra(@extra).site_line
+  end
+
   # For a location in the text of an inline macro (`{% if %}`, `{% for %}`), the line that text was written on in
   # its file (hosted VirtualFile#line_origins); 0 for any other location.
-  getter origin_line : Int32
+  def origin_line : Int32
+    @extra == 0 ? 0 : LocationTable.extra(@extra).origin_line
+  end
+
   # For a location a macro's expansion wrote, the file of the macro that wrote it ("" when not known). A macro's package
   # is judged from this and not from the filename, which is the call's (hosted `iyi_macro_origin`: a generated
   # expansion belongs to the macro that wrote it, not to the package that happened to call it). For a place a pragma in a
   # source file named, the file that holds the pragma: a pragma changes the name shown, never the file that owns a macro.
-  getter macro_origin : String
+  def macro_origin : String
+    LocationTable.file(@file).macro_origin
+  end
+
   # The filename is one a `#<loc:"file",line,column>` pragma wrote, kept exactly as written (hosted names it as a plain
   # String), where a file the front end loaded is named as hosted names it (HostNames).
-  getter pragma_file : Bool
+  def pragma_file : Bool
+    LocationTable.file(@file).pragma_file
+  end
+
+  # For a location a macro's expansion wrote, the column of the outermost site that expanded it, with `site_line` (hosted
+  # Location#expanded_location answers that site's line and column for a VirtualFile).
+  def site_column : Int32
+    @extra == 0 ? 0 : LocationTable.extra(@extra).site_column
+  end
+
+  # The number of the macro's expansion a place is in (MacroTexts), 0 when it is in a source file.
+  def text_index : Int32
+    macro_expansion ? parsed_text : 0
+  end
+
+  # The same number for any place read in an expansion, one a pragma put back in a source file as well.
+  def parsed_text : Int32
+    @extra == 0 ? 0 : LocationTable.extra(@extra).text
+  end
+
+  # The expansion a macro wrote this place in; nil for a place in a source file.
+  def macro_text : MacroText?
+    return nil if @extra == 0
+    extra = LocationTable.extra(@extra)
+    extra.macro_expansion && extra.text != 0 ? MacroTexts.at(extra.text) : nil
+  end
+
+  # The expansion whose pragma named this place, a source file's: what a macro was given and wrote back (`getter x : T`).
+  def pasted_by : MacroText?
+    return nil if @extra == 0
+    extra = LocationTable.extra(@extra)
+    !extra.macro_expansion && extra.text != 0 ? MacroTexts.at(extra.text) : nil
+  end
 
   # The file whose `import`s a name written here sees: the file read, which a pragma's name does not change.
   def import_file : String
-    @pragma_file && !@macro_origin.empty? ? @macro_origin : @filename
-  end
-
-  def initialize(@filename : String = "", @line_number : Int32 = 0, @column_number : Int32 = 0, @macro_expansion : Bool = false, @site_line : Int32 = 0, @origin_line : Int32 = 0, @macro_origin : String = "", @pragma_file : Bool = false)
+    file = LocationTable.file(@file)
+    file.pragma_file && !file.macro_origin.empty? ? file.macro_origin : file.filename
   end
 
   # The line `__LINE__` and `__END_LINE__` name here (hosted MagicConstant.expand_line): the line an inline macro's
   # text was written on, else the line of the site that expanded it, else the line written.
   def magic_line : Int32
-    return @origin_line if @origin_line > 0
+    return origin_line if origin_line > 0
     expanded_line
   end
 
   # The line hosted `expanded_location` reads: a macro expansion's site, otherwise the line written.
   def expanded_line : Int32
-    @macro_expansion && @site_line > 0 ? @site_line : @line_number
+    macro_expansion && site_line > 0 ? site_line : @line_number
+  end
+
+  # The column hosted `expanded_location` reads: a macro expansion's site, otherwise the column written.
+  def expanded_column : Int32
+    macro_expansion && site_line > 0 ? site_column : @column_number
   end
 
   def to_s : String
-    if @filename.empty?
+    name = filename
+    if name.empty?
       "#{@line_number}:#{@column_number}"
     else
-      "#{@filename}:#{@line_number}:#{@column_number}"
+      "#{name}:#{@line_number}:#{@column_number}"
     end
   end
 
@@ -58,7 +260,7 @@ pub struct Location
   def ==(other : Location) : Bool
     @line_number == other.line_number &&
       @column_number == other.column_number &&
-      @filename == other.filename
+      filename == other.filename
   end
 
   def !=(other : Location) : Bool
@@ -66,8 +268,8 @@ pub struct Location
   end
 
   def <(other : Location) : Bool
-    if @filename != other.filename
-      return @filename < other.filename
+    if filename != other.filename
+      return filename < other.filename
     end
     if @line_number != other.line_number
       return @line_number < other.line_number
@@ -127,6 +329,11 @@ pub class LocMark
     LocMark.new(pos, ORIGIN, Location.new("", line))
   end
 
+  # Whether one of *marks* moves the lexer's place: an ORIGIN names the line of what follows and moves nothing.
+  def self.moves?(marks : Array(LocMark)) : Bool
+    marks.any? { |mark| mark.kind != ORIGIN }
+  end
+
   # Hosted Macros#line_origins_of: the line of an expansion's *source* at each ORIGIN mark is the line its text was
   # written on, and each line after it the next, until the next mark. nil when no mark is one.
   def self.line_origins(source : String, marks : Array(LocMark)) : Hash(Int32, Int32)?
@@ -146,33 +353,31 @@ pub class LocMark
       at = at + 1
     end
     origins = {} of Int32 => Int32
+    first = LocMark.lines_started_by(starts, positions[0], 0)
     positions.each_with_index do |position, index|
-      first = LocMark.lines_started_by(starts, position)
       last = starts.size
+      after = 0
       if index + 1 < positions.size
-        last = LocMark.lines_started_by(starts, positions[index + 1]) - 1
+        after = LocMark.lines_started_by(starts, positions[index + 1], positions[index + 1] < position ? 0 : first)
+        last = after - 1
       end
       line = first
       while line <= last
         origins[line] = lines[index] + line - first
         line = line + 1
       end
+      first = after
     end
     origins
   end
 
-  # How many lines start at or before byte *position*: the 1-based line that holds it.
-  def self.lines_started_by(starts : Array(Int32), position : Int32) : Int32
-    low = 0
-    high = starts.size
-    while low < high
-      middle = low + (high - low) // 2
-      if starts[middle] <= position
-        low = middle + 1
-      else
-        high = middle
-      end
+  # How many lines start at or before byte *position*: the 1-based line that holds it. *known* of them are known to;
+  # the marks of a text follow one another, so the next one's line is a few lines on.
+  def self.lines_started_by(starts : Array(Int32), position : Int32, known : Int32) : Int32
+    count = known
+    while count < starts.size && starts[count] <= position
+      count = count + 1
     end
-    low
+    count
   end
 end

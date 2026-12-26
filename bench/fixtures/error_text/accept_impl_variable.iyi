@@ -1,0 +1,28 @@
+module accept_impl_variable
+
+pub trait Kept
+  abstract def keep : Int32
+
+  def seen(count : Int32) : Int32
+    @seen = count
+    count
+  end
+end
+
+pub class Folder
+  @open : Bool = false
+
+  def initialize(@name : String)
+  end
+end
+
+# The variables an `impl` assigns are its type's: the module around it extends itself and has none.
+impl Kept for Folder
+  def keep : Int32
+    @open = true
+    @late = 3
+    seen(4) + (@late || 0)
+  end
+end
+
+puts Folder.new("a").keep

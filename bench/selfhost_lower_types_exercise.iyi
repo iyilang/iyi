@@ -10,7 +10,7 @@ import compiler/ir/layout::{DataLayout, LayoutError}
 import compiler/platform/target::{Target}
 import compiler/lower/typer::{LowerTyper, passed_by_value?, primitive_kind}
 import compiler/lower/type_id::{LowerTypeIds}
-import compiler/lower/headed::{headed?}
+import compiler/lower/headed::{headed_types, headed_with_census?}
 import compiler/lower/layouts::{GcLayouts}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
@@ -217,7 +217,7 @@ module BenchSelfhostLowerTypesExercise
 
   # The `headed` mode's block: the `:headed` byte of headed.iyi.
   def self.headed_block(expr : String, prog : SemanticProgram, ids : LowerTypeIds, t : Type) : String
-    word = headed?(t, prog, ids) ? "1" : "0"
+    word = headed_with_census?(t, ids, headed_types(prog, ids)) ? "1" : "0"
     "== #{expr}\nheaded: #{word}\n"
   end
 

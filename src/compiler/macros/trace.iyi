@@ -1,0 +1,29 @@
+module compiler/macros/trace
+
+import compiler/syntax/ast::{Call, Macro}
+
+# Which macro each call was expanded by, kept only while a tool that says so (`iyi tool expand`) asked for it.
+pub class MacroTrace
+  @@on : Bool = false
+  @@macros : Hash(UInt64, Macro) = Hash(UInt64, Macro).new
+  # The calls in the order they were expanded.
+  @@calls : Array(Call) = [] of Call
+
+  def self.calls : Array(Call)
+    @@calls
+  end
+
+  def self.on=(value : Bool) : Nil
+    @@on = value
+  end
+
+  def self.note(call : Call, by : Macro) : Nil
+    return unless @@on
+    @@macros[call.object_id] = by
+    @@calls << call
+  end
+
+  def self.of(call : Call) : Macro?
+    @@macros[call.object_id]?
+  end
+end

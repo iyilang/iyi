@@ -1,0 +1,54 @@
+# `Set{1, 2}` and `Bag{"a" => 1}` name a generic class, whose arguments are the types of the entries (hosted visit(ArrayLiteral),
+# visit(HashLiteral)): the port called `Set.new`, which nothing types, and refused. A tuple literal takes the members of a
+# splatted tuple, in the order they are written.
+import std/set
+
+struct Bag(K, V)
+  @keys = [] of K
+  @values = [] of V
+
+  def []=(key : K, value : V) : V
+    @keys << key
+    @values << value
+    value
+  end
+
+  def show : Nil
+    puts @keys, @values, typeof(self)
+  end
+end
+
+class Plain
+  def initialize
+    @sum = 0
+  end
+
+  def <<(value : Int32) : self
+    @sum += value
+    self
+  end
+
+  getter sum : Int32
+end
+
+def pair(n : Int32) : Tuple(Int32, String)
+  puts "pair #{n}"
+  {n, "p#{n}"}
+end
+
+def spread(*rest)
+  {0, *rest, "end"}
+end
+
+puts Set{1, 2, 2}.size, typeof(Set{1, "a", nil})
+puts Array{1, 2.5}, typeof(Array{1, 2.5})
+puts Hash{"a" => 1, "b" => nil}, typeof(Hash{"a" => 1, "b" => nil})
+Bag{"a" => 1, :b => 2.5}.show
+puts Plain{1, 2, 3}.sum
+[1, 2].each { |n| puts Set{n, n + 1}.size }
+
+puts({*pair(1), 9, *pair(5)})
+all = spread(1, nil, "b")
+puts all, all.size, typeof(all)
+large = {*{1_i64, 2_i64}, *{"x", {3, 4}}}
+puts large, large[3][1]

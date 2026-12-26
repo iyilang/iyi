@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# The hosted compiler behind bench/lib/hostcache.py: `iyi build` is answered from a cache of earlier builds of the very same
+# inputs, and every other command, and every build the cache does not take, is the compiler's own. bench/lib/host.sh puts this
+# in front of the compiler a gate builds with (IYI and IYI_COMPILER); IYI_HOSTCACHE=0 leaves the compiler alone.
+#
+#   IYI_HOSTCACHE_REAL  the compiler to run (default: bin/iyi of this checkout)
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+real="${IYI_HOSTCACHE_REAL:-$here/../../bin/iyi}"
+# bin/iyi is a script that finds the binary; the cache keys on the binary itself.
+case "$real" in
+  */bin/iyi)
+    for built in "${real%/bin/iyi}/.build/iyi.exe" "${real%/bin/iyi}/.build/iyi"; do
+      if [ -x "$built" ]; then real="$built"; break; fi
+    done ;;
+esac
+py=""
+if [ "${IYI_HOSTCACHE:-1}" != 0 ]; then
+  for candidate in python3 python; do
+    if command -v "$candidate" > /dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 6) else 1)' > /dev/null 2>&1; then
+      py="$candidate"
+      break
+    fi
+  done
+fi
+if [ -z "$py" ] || [ "${1:-}" != build ]; then exec "$real" "$@"; fi
+script="$here/hostcache.py"
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) script="$(cygpath -m "$script")"; real="$(cygpath -m "$real")" ;;
+esac
+exec "$py" "$script" "$real" "$@"

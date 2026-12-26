@@ -74,8 +74,9 @@ first_diagnostic() {
   "$PY" - "$1" "$REPO_NATIVE" "$WORK_NATIVE" <<'PY'
 import os, re, sys
 with open(sys.argv[1], 'rb') as f:
-    line = f.readline().decode('utf-8', 'replace').rstrip('\r\n')
-line = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', line).replace('\\', '/')
+    lines = [re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', text) for text in f.read().decode('utf-8', 'replace').splitlines()] or ['']
+# An error's place and source come before its sentence.
+line = next((text for text in lines if text.startswith(('Error: ', 'iyi: panic: '))), lines[0]).replace('\\', '/')
 for root in (sys.argv[2], os.path.realpath(sys.argv[2]), sys.argv[3], os.path.realpath(sys.argv[3])):
     root = root.replace('\\', '/').rstrip('/')
     if root:
@@ -398,6 +399,30 @@ for c_threads in 'libc_threads libc glibc-linked, its threads glibc'"'"'s' \
   fi
 done
 
+# The C compiler driver's linker writes the names of the objects it is handed in the executable, so a name made anew for
+# each link made each build of one program another file.
+check_libc_link_twice() {
+  local stage="$1" tag="$2" built="$WORK/bin/$2$EXE" turn
+  for turn in 1 2; do
+    rm -f "$built"
+    if ! "$stage" build -o "$(native_path "$built")" "$REPO_NATIVE/bench/fixtures/libc_threads.iyi" > "$WORK/$tag.build" 2>&1 || [ ! -f "$built" ]; then
+      echo "stage one did not build libc_threads: $(first_diagnostic "$WORK/$tag.build")"
+      return 2
+    fi
+    mv "$built" "$WORK/$tag.$turn"
+  done
+  cmp "$WORK/$tag.1" "$WORK/$tag.2" && return 0
+  echo 'decisive: two builds of libc_threads, linked by the C compiler, differ'
+  return 1
+}
+if [ "$HOST_ID" != linux-x86_64 ]; then
+  host_limited 'two builds linked by the C compiler: the libc link exists on x86_64 Linux only'
+elif check_libc_link_twice "$STAGE1" link-twice; then
+  echo '  same: libc_threads built twice, byte for byte'
+else
+  status=1
+fi
+
 # bench/fixtures/tls_inherited_threads.iyi: a subclass's copy of a @[ThreadLocal] class variable, made by a fully typed
 # def before the typer reaches the annotation, is thread-local as its origin is, and a subclass's own redeclaration
 # without the annotation is shared: the hosted build prints the thread-local reading (a started thread sees the copy's
@@ -531,8 +556,8 @@ mutation_regresses() {
   return 2
 }
 if ! prove_mutation 'stage-one refusal of a same sample' "$WORK/mutant/src/compiler/stage1.iyi" \
-  '  LibC.exit(CommandExecutor.execute(result, {{ env("IYI_CONFIG_PATH") }}))' \
-  $'  STDERR.puts "Error: sample gate mutation"\n  LibC.exit(1)' -- mutation_regresses; then
+  '    status = CommandExecutor.execute(result, {{ env("IYI_CONFIG_PATH") }}, {{ env("IYI_CONFIG_LIBRARY_PATH") }})' \
+  $'  STDERR.puts "Error: sample gate mutation"\n  1' -- mutation_regresses; then
   status=1
 fi
 
@@ -618,6 +643,15 @@ mutation_c_threads() {
   [ "$rc" -eq 0 ] && return 0
   return 2
 }
+mutation_libc_link_twice() {
+  local mutant="$WORK/link-twice-stage1$EXE"
+  if ! "$IYI" build -o "$(native_path "$mutant")" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/link-twice-build.log" 2>&1; then
+    echo 'mutant did not compile; this proves nothing'
+    cat "$WORK/link-twice-build.log"
+    return 2
+  fi
+  check_libc_link_twice "$mutant" mutant-link-twice
+}
 # A thread-local class variable's initialised flag declared as a plain global: the started thread finds the flag set
 # by the main thread, skips its own initialiser and reads its zero slot (3d, tls_lazy_threads).
 mutation_tls_flag_shared() {
@@ -649,6 +683,7 @@ if [ "$HOST_ID" != linux-x86_64 ]; then
   host_limited "mutation: the C subset's pthread_create leaves the thread's TLS block zero, not the image: its detector builds an x86_64 Linux program"
   host_limited "mutation: a lib's ldflags are refused at the lowering on x86_64 Linux: its detector builds an x86_64 Linux program"
   host_limited "mutation: ldflags are split at spaces only, not at tabs: its detector builds an x86_64 Linux program"
+  host_limited 'mutation: an object handed to the C compiler is named anew for each link: its detector builds an x86_64 Linux program'
   host_limited "mutation: a quote in ldflags is taken as a character: its detector builds an x86_64 Linux program"
   host_limited "mutation: libm, libc's own, makes a program that calls only the subset link libc: its detector builds an x86_64 Linux program"
   host_limited 'mutation: a thread-local class variable on x86_64 Linux is refused as on other Linux targets: its detector builds an x86_64 Linux program'
@@ -732,6 +767,12 @@ else
     -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture"; then
     status=1
   fi
+  if ! prove_mutation "an object handed to the C compiler is named anew for each link" "$REPO/src/compiler/native/link/libc_link.iyi" \
+    '    path = "#{dir}/iyi-link-#{k}.o" # link-object-name' \
+    '    path = File.tempfile("iyi-link-", ".o")' \
+    -- mutation_libc_link_twice; then
+    status=1
+  fi
   if ! prove_mutation "a quote in ldflags is taken as a character" "$REPO/src/compiler/native/link/libc_link.iyi" \
     '    elsif c == 39_u8' \
     '    elsif c == 0_u8' \
@@ -747,7 +788,7 @@ else
   if ! prove_mutation 'a thread-local class variable on x86_64 Linux is refused as on other Linux targets' "$REPO/src/compiler/lower/class_var.iyi" \
     '  if low.module.target.linux? && low.module.target.architecture != "x86_64"' \
     '  if low.module.target.linux?' \
-    -- mutation_refuses_hello 'iyi: panic: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
+    -- mutation_refuses_hello 'Error: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
     status=1
   fi
   if ! prove_mutation "a thread-local class variable's initialised flag is a plain global" "$REPO/src/compiler/lower/class_var.iyi" \
@@ -769,19 +810,19 @@ else
   if ! prove_mutation "the import libraries the prelude's LibC names for the MSVC link are refused as a link line" "$REPO/src/compiler/lower/call.iyi" \
     '    libs_only = target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags' \
     '    libs_only = false # msvc-import-library-ldflags' \
-    -- mutation_refuses_hello 'iyi: panic: lower: visit(a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)) (hosted codegen.cr) is not ported yet'; then
+    -- mutation_refuses_hello 'Error: lower: visit(a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)) (hosted codegen.cr) is not ported yet'; then
     status=1
   fi
   if ! prove_mutation 'a StaticArray sized by a constant is refused' "$REPO/src/compiler/types/lookup.iyi" \
     'if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size' \
     'if false # static-array-constant-size' \
-    -- mutation_refuses_hello 'iyi: panic: a constant size of StaticArray is not ported yet'; then
+    -- mutation_refuses_hello 'Error: a constant size of StaticArray is not ported yet'; then
     status=1
   fi
   if ! prove_mutation "a proc pointer's expansion is not lowered" "$REPO/src/compiler/lower/lower.iyi" \
     ' || node.is_a?(Select) || node.is_a?(ProcPointer)' \
     ' || node.is_a?(Select)' \
-    -- mutation_refuses_hello 'iyi: panic: lower: visit(ProcPointer) (hosted codegen.cr) is not ported yet'; then
+    -- mutation_refuses_hello 'Error: lower: visit(ProcPointer) (hosted codegen.cr) is not ported yet'; then
     status=1
   fi
   if ! prove_mutation 'Crystal::IYI_UNSAFE_MODULES is not defined' "$REPO/src/compiler/compiler.iyi" \

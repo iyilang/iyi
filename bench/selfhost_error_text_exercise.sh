@@ -447,6 +447,16 @@ prove_mutation "a pass over a statement list drops what a branch nothing enters 
   '      if @speculation.depth == @loop_speculation + @settle_depth' \
   '      if @speculation.depth == @loop_speculation' \
   -- told_the_same dead_branch_settled || status=1
+prove_mutation "a def is typed with an output its captured block failed to give" "$SEMANTIC/main_visitor.iyi" \
+  '                return nil if block_type.nil? && @speculation.depth > 0 && @refusals.size > captured_refusals
+' \
+  '' \
+  -- told_the_same block_closured_type || status=1
+prove_mutation "a def is typed with an output its block failed to give" "$SEMANTIC/main_visitor.iyi" \
+  '      return false if @speculation.depth > 0 && @refusals.size > refused
+' \
+  '' \
+  -- told_the_same block_closured_type_yield || status=1
 prove_mutation "a def's answer is refused in the branch that called it" "$SEMANTIC/main_visitor.iyi" \
   '        @dead_depth = 0
         enter_frame(own_frame)' \

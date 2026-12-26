@@ -205,6 +205,9 @@
   scope.is_a?(Leaf)` and then `s.parent`, with `scope : Tree? = ..` assigned
   below, was built. So was a def that answers another type than it declares,
   when its only call stood in a proc in such a branch.
+- **An error in a block that reads a variable a closure holds is told by the
+  self-hosted compiler where it is.** `map { |x| count + x }`, `count` a
+  String after it was a number, said "undefined constant U" in the library.
 - **The self-hosted compiler builds a `defer` that reads a variable a block
   has one of its own of.** `defer puts v` beside `each { |(a, v)| ... }` was
   refused.

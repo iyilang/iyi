@@ -12159,6 +12159,9 @@ pub class MainVisitor < TypeNodeHost
                 end
                 # Hosted call.cr 1472-1481: with a free or a `_` output such a block has no type to give.
                 refuse_untyped_block(call_node || blk) if block_type.nil? && (captured_leaf || @dead_depth > 0)
+                # What a pass refused in the block is told when the passes end, and not what the callee makes of an output nothing
+                # gives.
+                return nil if block_type.nil? && @speculation.depth > 0 && @refusals.size > captured_refusals
                 return nil if block_type.nil? && (@dead_depth > 0 || @speculation.blanks != captured_blanks)
                 # Hosted call.cr 1345-1356: an output that names a free variable no argument bound yet (`R?` forall R)
                 # does not resolve (lookup_node_type? is nil), so the block's type binds it, as a bare free output does.
@@ -13283,6 +13286,7 @@ pub class MainVisitor < TypeNodeHost
     return false if input_types.nil?
     return true if input_types.any? { |type| type.is_a?(UnresolvedType) }
     blanks = @speculation.blanks
+    refused = @refusals.size
     block_type = type_block_before_body(blk, input_types, writer_type)
     anchor : ASTNode = blk
     if s = site
@@ -13304,6 +13308,8 @@ pub class MainVisitor < TypeNodeHost
         refuse_untyped_block(anchor)
         return false
       end
+      # What a pass refused in the block is told when the passes end, and not what the callee makes of an output nothing gives.
+      return false if @speculation.depth > 0 && @refusals.size > refused
       # The def the block is in is called there, and has no type yet: the call waits for the next pass.
       return @speculation.blanks == blanks
     end

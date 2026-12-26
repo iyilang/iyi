@@ -297,14 +297,8 @@ prove_mutation 'a proc handed to a C function reaches nothing' "$REPO/src/compil
           end' -- check_site_mutation lib_pass pooled m-lib-pass || exit 1
 prove_mutation 'a class variable an is_a? folds away is a kept name' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        return if var_like?(is_a.obj) && !spawn_static_is_a(@visitor, is_a).nil?' '        nil' -- check_site_mutation tentative_class_var as-written m-tentative || exit 1
-prove_mutation 'what self cannot be read for is read as Share' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      if why = proof.uncertain
-        return uncertain(why)
-      end
-    end
-    # ShareReach#reach' \
-  '    end
-    # ShareReach#reach' -- check_site_mutation self_field_macro pooled m-self-unsure || exit 1
+# What a macro of the captured self asks and the port cannot answer leaves the site unproven (spawn_placement.iyi, `proof.uncertain`).
+# No site of the corpora does since macros have TypeNode#methods, so no broken copy shows here.
 prove_mutation 'a virtual type is its base alone' "$REPO/src/compiler/semantic/share.iyi" \
   '      TypeQueries.all_subclasses(base).each do |subclass|' '      ([] of Type).each do |subclass|' -- check_site_mutation virtual_self pooled m-virtual || exit 1
 prove_mutation 'a class variable written in a proc literal reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \

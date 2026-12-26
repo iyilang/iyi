@@ -6110,7 +6110,7 @@ mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" 
 mutate_compiler_source "a macro does not know the union a parameter is written with" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '      return written_union_node(node.types) || evaluate(node)' \
-  '      return evaluate(node)' \
+  '      return (node.types.empty? ? written_union_node(node.types) : nil) || evaluate(node)' \
   -- check_port_fn macro_written_types_port
 # Hosted iyi_unit_file.
 mutate_compiler_source "a module stands where a nested one's file was read first" \

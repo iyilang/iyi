@@ -185,3 +185,94 @@ def declared_in_blocks(title : String) : Int32
 end
 
 puts declared_in_blocks("t")
+
+# A block's own local, and one of that name the code around the block declares after it.
+def named_alike(k : Int32) : Int32
+  wide : Int32 | String = 1
+  once((wide; 3)) do |g|
+    once(1) do |n|
+      name = 2
+      puts name.inspect
+      n
+    end
+    name : Held = nil
+    puts name.inspect
+    wide = "wide"
+    g
+  end
+end
+
+def named_in_a_list(k : Int32) : Int32
+  wide : Int32 | String = 1
+  once(1) do |n|
+    name : Int32 = k
+    puts name, wide.inspect
+    n
+  end
+  name : String = "later"
+  puts name, wide.inspect
+  wide = "wide"
+  k
+end
+
+def named_in_a_loop(k : Int32) : Int32
+  held = nil
+  i = 0
+  while i < 2
+    i += 1
+    puts held.inspect
+    once(1) do |n|
+      name : Int32 = k
+      puts name, held.inspect
+      n
+    end
+    name : Held = nil
+    puts name.inspect
+    held = i == 1 ? "one" : i
+  end
+  i
+end
+
+def named_in_a_block(k : Int32) : Int32
+  seen : Held = nil
+  pairs(2) do |g|
+    pairs(1) do |n|
+      name : Held = k
+      name = "inner" if n == 2
+      puts name.inspect, seen.inspect
+      n
+    end
+    name : Int32 = g
+    puts name
+    seen = g == 1 ? "seen" : g
+    g
+  end
+end
+
+def named_in_a_branch(k : Int32, held : Held) : Int32
+  wide : Int32 | String = 1
+  once(1) do |g|
+    wide = "wide"
+    left = nil
+    if k == 1
+      given = once(2) do |m|
+        inner = once((held = nil; m)) do |n|
+          name : Held = k
+          name = 1
+          left = 2.5
+          n
+        end
+        inner
+      end
+      puts given.inspect, held.inspect
+    else
+      name : Int32 = k
+      puts name
+    end
+    puts left.inspect
+    g
+  end
+end
+
+puts named_in_a_block(3), named_in_a_branch(1, "a"), named_in_a_branch(2, "a")
+puts named_alike(1), named_in_a_list(4), named_in_a_loop(5)

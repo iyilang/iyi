@@ -2268,6 +2268,9 @@ run_proof_in "mutation 27: a comma does not continue a call across the line brea
 run_proof_in "mutation 28: a control keyword before a colon is refused as a void value" "$PARSER" \
   'syntax_error("void value expression", @token.location, @token.value.size) unless next_comes_colon_space?' \
   'syntax_error("void value expression", @token.location, @token.value.size)'
+run_proof_in "mutation 28a: a declared name cannot be if" "$PARSER" \
+  $'        if next_comes_colon_space?\n          return check_type_declaration' \
+  $'        if kw != Keyword::IF && next_comes_colon_space?\n          return check_type_declaration'
 run_proof_in "mutation 29: discard the closing call delimiter location" "$PARSER" \
   'CallArgs.new(args, nil, nil, nil, false, end_location, true)' \
   'CallArgs.new(args, nil, nil, nil, false, nil, true)'

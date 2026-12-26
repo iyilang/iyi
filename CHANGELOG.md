@@ -43,6 +43,9 @@
 
 ### Fixed
 
+- **`getter if : Int32` compiles with the self-hosted compiler.** A declared
+  name could not be `if`, `unless`, `while`, `until` or `case`, in `getter`,
+  `property`, `record` or a macro's arguments: "unexpected token ':'".
 - **`hit = (1..3).each do |i| ... end` is nil when its `break` with a value
   is not taken.** It was what the block's last run answered: 300 for `break i
   if i > 20` and then `i * 100`, bytes of memory read as text for `break "x"`

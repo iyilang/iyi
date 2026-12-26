@@ -76,6 +76,10 @@
   before it writes the program.** A read whose type leaves out what the variable
   can hold there stops the build with the variable, its place and a way around
   it, where the program would have died or printed a wrong value.
+- **A block's parameter has the type its def yields in the self-hosted
+  compiler.** With `def each(& : Shape -> T)` that yields a `Circle`, the block's
+  variable was a `Shape`: `typeof`, a generic def's type parameter and the type
+  of `[shape]` said so.
 - **A variable a block reads through two calls has every type it is given in the
   self-hosted compiler.** Where the variable took another type later in the
   block around it, in a loop or beside a proc, a program could read it as the

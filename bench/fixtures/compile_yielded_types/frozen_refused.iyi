@@ -1,0 +1,11 @@
+# The block is typed with what the def's `&` writes first, and answers an Array(Leaf) for good: the Oval yielded makes it another.
+class Leaf
+  def grown(& : Leaf -> T) : T? forall T
+    yield Oval.new
+  end
+end
+
+class Oval < Leaf
+end
+
+Leaf.new.grown { |leaf| [leaf] }

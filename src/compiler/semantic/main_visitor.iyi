@@ -642,10 +642,14 @@ pub class LoopRebinds < DeclaredWrites
   getter all : Bool = false
   @blocks : Int32 = 0
 
-  def initialize(@visitor : MainVisitor, @own : ASTNode)
+  # *renewed*: a call with a block binds every one anew as well, which matters where the loop is typed for the types a def yields,
+  # having been typed for those its `&` writes.
+  def initialize(@visitor : MainVisitor, @own : ASTNode, @renewed : Bool)
   end
 
   def visit_any(node : ASTNode) : Bool
+    return false if @renewed && node.is_a?(TypeOf)
+    @all = true if @renewed && node.is_a?(Block)
     if node.is_a?(While) || node.is_a?(Until)
       @all = true unless node.object_id == @own.object_id
     elsif node.is_a?(If)
@@ -1652,6 +1656,15 @@ pub class MainVisitor < TypeNodeHost
   # call's block is then reached twice at every level, so each level doubled the typing of the levels inside it (hosted
   # types a block once). Kept until the outermost call is done (call_depth is back to 0).
   property scratch_block_types : LocalTable = LocalTable.new
+  # What the def's `&` writes for each parameter of a block typed before the def's body (type_block_before_body).
+  @written_params : NodeMap(Type) = NodeMap(Type).new
+  # What the locals had at the start of each loop and each block in such a block then, by its object id: where the def yields
+  # narrower types, what goes round a loop keeps the wider one (open_loop_hint).
+  property before_body_heads : Hash(UInt64, LocalTable) = Hash(UInt64, LocalTable).new
+  # How many blocks are being typed so, the one in the other.
+  property before_body_depth : Int32 = 0
+  # What such a block answered then, which gave a free variable of the def its type.
+  @frozen_answers : NodeMap(Type) = NodeMap(Type).new
   property call_depth : Int32 = 0
   # A captured block's `next` returns from its proc when no inner jump boundary applies.
   # Keep this separate from current_def, which carries the writer's lookup bindings.
@@ -7747,8 +7760,23 @@ pub class MainVisitor < TypeNodeHost
   # whether it was typed before.
   def open_loop_hint(id : UInt64, vars : LocalTable, body : ASTNode, block : Block?) : Bool
     @loop_hint_depth += 1
-    hint = @loop_hints[id]?
+    if hint = @loop_hints[id]?
+      start_with(hint, vars, body, block, false)
+      return true
+    end
+    open_before_body_hint(id, vars, body, block)
+  end
+
+  # The same with what the locals had while the block around it was typed before the def's body.
+  def open_before_body_hint(id : UInt64, vars : LocalTable, body : ASTNode, block : Block?) : Bool
+    return false if @before_body_depth > 0
+    hint = @before_body_heads[id]?
     return false if hint.nil?
+    start_with(hint, vars, body, block, true)
+    true
+  end
+
+  private def start_with(hint : LocalTable, vars : LocalTable, body : ASTNode, block : Block?, renewed : Bool) : Nil
     rebinds : LoopRebinds? = nil
     hint.each do |name, learned|
       next if block && block.declares?(name)
@@ -7757,17 +7785,18 @@ pub class MainVisitor < TypeNodeHost
         next if widened == current
         scan = rebinds
         if scan.nil?
-          scan = LoopRebinds.new(self, body)
+          scan = LoopRebinds.new(self, body, renewed)
           body.accept(scan)
           rebinds = scan
         end
         vars[name] = widened if scan.macros || scan.all || scan.written?(name)
       end
     end
-    true
+    nil
   end
 
   def close_loop_hint(id : UInt64, settled : LocalTable) : Nil
+    @before_body_heads[id] = settled if @before_body_depth > 0
     @loop_hints[id] = settled
     @loop_hint_depth -= 1
     @loop_hints.clear if @loop_hint_depth == 0
@@ -8519,7 +8548,7 @@ pub class MainVisitor < TypeNodeHost
 
   # Refuses what the block of the call being typed answers a `yield` of its def with: hosted tells it at the call, whose
   # own frame the refusal is not in.
-  private def refuse_yielding_call(node : ASTNode, message : String) : Bool
+  private def refuse_yielding_call(node : ASTNode, message : String, at : ASTNode? = nil) : Bool
     typing = @call_frame
     # A `yield` written in a block is typed inside the calls that yield to the block: its def's own call is further out.
     frame = typing
@@ -8529,9 +8558,18 @@ pub class MainVisitor < TypeNodeHost
     frame = typing if frame.nil?
     return refuse(node, message) if frame.nil?
     enter_frame(frame.outer)
-    result = refuse(frame.site, message)
+    result = refuse(at || frame.site, message)
     enter_frame(typing)
     result
+  end
+
+  # A block typed before the def's body keeps the type it had then (hosted freezes it: call.cr match_block_arg), and what a
+  # yield's own types make of it is told against that.
+  private def refuse_block_answer(node : ASTNode, blk : Block, answer : Type, message : String) : Bool
+    if frozen = @frozen_answers[blk]?
+      return refuse_yielding_call(node, "type must be #{frozen.to_s}, not #{answer.to_s}", blk)
+    end
+    refuse_yielding_call(node, message)
   end
 
   private def same_written_def?(definition : Def) : Bool
@@ -8750,6 +8788,13 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       i = i + 1
+    end
+    # A yield of a value with no type leaves a parameter what the def writes for it.
+    blk.args.each do |arg|
+      next unless type_of?(arg).nil?
+      if written = @written_params[arg]?
+        blk_vars[arg.name] = written
+      end
     end
     @vars = blk_vars
     if binds && (owner = @block_owners[blk]?) && owner.first_types.nil?
@@ -9136,7 +9181,7 @@ pub class MainVisitor < TypeNodeHost
                     if FreeBindings.mentions?(out_node, free_names)
                       bound = @def_free_types[cd]? || Hash(String, Type).new
                       unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.def_owner(cd), @scope)
-                        return refuse_yielding_call(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")
+                        return refuse_block_answer(node, blk, bt, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")
                       end
                       @def_free_types[cd] = bound
                     end
@@ -9144,7 +9189,7 @@ pub class MainVisitor < TypeNodeHost
                   expected_ret = lookup_under(out_node, scope_self)
                   # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
                   unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.subtype_of?(expected_ret)
-                    return refuse_yielding_call(node, "expected block to return #{told_output(out_node, expected_ret)}, not #{bt.to_s}")
+                    return refuse_block_answer(node, blk, bt, "expected block to return #{told_output(out_node, expected_ret)}, not #{bt.to_s}")
                   end
                 end
               end
@@ -11005,7 +11050,6 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def refresh_captured_block(block : Block?) : Nil
-    return unless typed_in_passes?
     if b = block
       if made = @speculation.captured[b]?
         return if b.fun_literal.nil?
@@ -11019,9 +11063,9 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Whether what is typed now can be typed again with wider locals: in a loop, a yielded block (its entry is what it
-  # leaves, visit(Yield)) or a statement list that settles.
+  # leaves, visit(Yield)), a statement list that settles, or a block typed before the body that yields to it.
   def typed_in_passes? : Bool
-    @settle_depth > 0 || @loop_hint_depth > 0
+    @settle_depth > 0 || @loop_hint_depth > 0 || @before_body_depth > 0
   end
 
   # Whether the body of a proc literal or a captured block would be typed now as it was: with the same types of the locals
@@ -13387,6 +13431,7 @@ pub class MainVisitor < TypeNodeHost
     end
     @def_free_types[target_def] = output_bound unless output_bound.empty?
     set_type(blk, block_type)
+    @frozen_answers[blk] = block_type
     if FreeBindings.unbound?(output, free, output_bound)
       # `& : Int32 -> Array(U)` whose block answers an Int32 (hosted call.cr 1489-1504): nothing of it matched.
       return true if output.is_a?(Path) || block_type.is_a?(NoReturnType) || unbound_output_takes?(output, block_type, free, output_bound, rec_type, target_def)
@@ -13456,18 +13501,23 @@ pub class MainVisitor < TypeNodeHost
         return known
       end
     end
+    # What it yields to a block of the code around it is taken back: the def's own yields give that one its types.
+    held_blocks = hold_blocks
     block_vars = @vars.dup
     blk.unpacked_names.each { |name| block_vars.delete(name) }
+    yielded_types = [] of Type?
     blk.args.each_with_index do |arg, index|
       if index < input_types.size
         param_type = input_types[index]
-        if earlier = type_of?(arg)
-          param_type = @program.type_merge(earlier, param_type)
-        end
+        earlier = type_of?(arg)
+        yielded_types << earlier
+        param_type = @program.type_merge(earlier, param_type) if earlier
         block_vars[arg.name] = param_type
         set_type(arg, param_type)
+        @written_params[arg] = param_type
       end
     end
+    open_before_body_hint(blk.object_id, block_vars, blk.body, blk)
     saved_vars = @vars
     saved_current_type = @current_type
     saved_imports = @program.current_imports
@@ -13529,7 +13579,10 @@ pub class MainVisitor < TypeNodeHost
     @init_used_ivars = nil
     @init_block_depth = @init_block_depth + 1
     closured_params(blk, blk.args)
+    @before_body_depth += 1
     accept_settled_body(blk.body)
+    @before_body_depth -= 1
+    @before_body_heads[blk.object_id] = @vars
     @init_block_depth = @init_block_depth - 1
     @init_found_self = saved_init_found_self
     @init_used_ivars = saved_init_used_ivars
@@ -13561,6 +13614,16 @@ pub class MainVisitor < TypeNodeHost
     @untyped_locals = saved_untyped_locals
     @while_break_vars = saved_while_break_vars
     @while_next_vars = saved_while_next_vars
+    restore_blocks(held_blocks)
+    # Hosted's YieldBlockBinder gives the parameters what the def yields and not what its block is written to take, a class for
+    # one of its subclasses.
+    yielded_types.each_with_index do |yielded, index|
+      if yielded
+        set_type(blk.args[index], yielded)
+      else
+        @node_types.delete(blk.args[index])
+      end
+    end
     if (key = memo) && (known = answered)
       @scratch_block_types[key] = known
     end
@@ -17328,7 +17391,8 @@ pub class MainVisitor < TypeNodeHost
       unions = owner.unions
     end
     if known = unions[var.name]?
-      held = @program.type_merge(known, held)
+      # A read can be wider than the variable (open_before_body_hint), and the pointer is to the variable.
+      held = known.subtype_of?(held) ? known : @program.type_merge(known, held)
     end
     if definition = @current_def
       definition.args.each do |arg|
@@ -17510,6 +17574,8 @@ pub class MainVisitor < TypeNodeHost
     inner.settle_depth = @settle_depth
     # A closure in the closure is typed again with it (typed_in_passes?).
     inner.loop_hint_depth = @loop_hint_depth
+    inner.before_body_depth = @before_body_depth
+    inner.before_body_heads = @before_body_heads
     inner.typing_stack = @typing_stack
     inner.call_frame = @call_frame
     inner.typing_keys = @typing_keys

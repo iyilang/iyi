@@ -1451,6 +1451,11 @@ free_nil_default_port() {
   prelude_port free_nil_default "$REPO/bench/fixtures/compile_free_nil_default" main.iyi \
     && refusal_port free_metaclass "$REPO/bench/fixtures/compile_free_nil_default" metaclass_refused.iyi prelude
 }
+# A block's parameters take what its def yields, not what its `&` writes, and what the block answered to that is held.
+yielded_types_port() {
+  prelude_port yielded_types "$REPO/bench/fixtures/compile_yielded_types" main.iyi \
+    && refusal_port yielded_frozen "$REPO/bench/fixtures/compile_yielded_types" frozen_refused.iyi prelude
+}
 # The entry is parsed before the prelude: beside a prelude that does not parse either, its own syntax error is told.
 entry_first_port() {
   local rc=0 told
@@ -2853,6 +2858,15 @@ if prelude_shipped free_nil_default "$REPO/bench/fixtures/compile_free_nil_defau
   echo "  compile_free_nil_default: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_nil_default.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: a nil argument of a union restriction with a free variable diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped yielded_types "$REPO/bench/fixtures/compile_yielded_types" main.iyi \
+   && refusal_shipped yielded_frozen "$REPO/bench/fixtures/compile_yielded_types" frozen_refused.iyi prelude \
+   && yielded_types_port; then
+  echo "  compile_yielded_types: identical stdout and refusal ($(cat "$WORK/msg_cr_yielded_frozen.txt"))"
+else
+  echo "  FAIL: the types of a block's parameters diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5705,8 +5719,8 @@ mutate_compiler_source "a condition that reads a narrowed-out variable says noth
 # The type a condition left the read is not how the variable is stored.
 mutate_compiler_source "a pointer to a local is typed over the type its read was narrowed to" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    if known = unions[var.name]?\n      held = @program.type_merge(known, held)\n    end\n    if definition' \
-  '    if definition' \
+  $'      held = known.subtype_of?(held) ? known : @program.type_merge(known, held)\n    end\n    if definition' \
+  $'    end\n    if definition' \
   -- check_port_fn pointer_of_union_port
 # A write after the pointerof widens it.
 mutate_compiler_source "a pointer to a local assigned another type later is not typed again" \
@@ -7957,6 +7971,42 @@ mutate_compiler_source "a block visited again starts with what a statement in it
   '        elsif !blk.declares?(name)' \
   '        elsif false' \
   -- check_port_fn named_read_port settled_breaks
+mutate_compiler_source "a block's parameters keep the types its def's & writes" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        yielded_types << earlier' \
+  '        yielded_types << param_type' \
+  -- check_port_fn yielded_types_port
+mutate_compiler_source "a closure in a block typed before the def's body stays as it was typed then" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @settle_depth > 0 || @loop_hint_depth > 0 || @before_body_depth > 0' \
+  '    @settle_depth > 0 || @loop_hint_depth > 0' \
+  -- check_port_fn yielded_types_port
+mutate_compiler_source "a block typed before the def's body leaves the block it yields to its types" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    restore_blocks(held_blocks)
+    # Hosted'"'"'s YieldBlockBinder' \
+  '    # Hosted'"'"'s YieldBlockBinder' \
+  -- check_port_fn yielded_types_port
+mutate_compiler_source "what goes round a loop has the yielded type alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    hint = @before_body_heads[id]?' \
+  '    hint = nil.as(LocalTable?)' \
+  -- check_port_fn yielded_types_port
+mutate_compiler_source "a read wider than its variable is a downcast" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  if widening_read?(read_type.as(Type), v.type)' \
+  '  if false' \
+  -- check_port_fn yielded_types_port
+mutate_compiler_source "a pointer to a local is to what the read says" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      held = known.subtype_of?(held) ? known : @program.type_merge(known, held)' \
+  '      held = @program.type_merge(known, held)' \
+  -- check_port_fn yielded_types_port
+mutate_compiler_source "a block that answers another type for what is yielded is told by the def's output" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if frozen = @frozen_answers[blk]?' \
+  '    if false && (frozen = @frozen_answers[blk]?)' \
+  -- check_port_fn yielded_types_port
 mutate_compiler_source "a body that took an instance typed for another entry is taken where none of those is" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        return nil if latest.stale && @speculation.fresh' \

@@ -1,0 +1,203 @@
+# A block's parameters have the types its def yields, a subclass or an including type where the def's `&` writes the class or
+# the module: in `typeof`, for a free variable, and for the type of what the block makes of them.
+abstract class Leaf
+  abstract def sub : Leaf
+
+  def tx(& : Leaf -> T) : T | Nil forall T
+    yield sub
+  end
+
+  def two(& : Leaf -> T) : T | Nil forall T
+    yield Oval.new
+    yield Lobed.new
+  end
+
+  def kept(&block : Leaf -> T) : T forall T
+    block.call(sub)
+  end
+
+  def may(& : Leaf? -> T) : T | Nil forall T
+    yield sub
+  end
+
+  def either(& : Leaf | Int32 -> T) : T | Nil forall T
+    yield sub
+  end
+
+  def loops(& : Leaf -> T) : T | Nil forall T
+    i = 0
+    last = nil
+    while i < 2
+      i += 1
+      last = yield sub
+    end
+    last
+  end
+
+  def none(& : Leaf -> T) : T | Nil forall T
+    if self.is_a?(String)
+      yield sub
+    end
+  end
+
+  def one(& : Leaf ->) : Nil
+    yield sub
+  end
+
+  def told(& : Leaf -> String) : String
+    yield sub
+  end
+end
+
+class Oval < Leaf
+  def sub : Leaf
+    Lobed.new
+  end
+end
+
+class Lobed < Leaf
+  def sub : Leaf
+    Oval.new
+  end
+end
+
+module Shed
+end
+
+class Barn
+  include Shed
+
+  def go(& : Shed -> T) : T forall T
+    yield self
+  end
+
+  def pair(& : Shed, Leaf -> T) : T forall T
+    yield self, Oval.new
+  end
+
+  def tup(& : {Leaf, Int32} -> T) : T forall T
+    yield({Oval.new, 1})
+  end
+end
+
+def gen(x : T) : String forall T
+  "T #{T}"
+end
+
+def pick(x : Array(Oval)) : String
+  "Array(Oval)"
+end
+
+def pick(x : Array(Leaf)) : String
+  "Array(Leaf)"
+end
+
+def pick(x) : String
+  "else #{typeof(x)}"
+end
+
+def wrap(k : Int32) : Nil
+  3.times do |i|
+    Lobed.new.tx { |b| puts gen(b), typeof(b), k }
+  end
+end
+
+Lobed.new.tx { |b| puts gen(b), typeof([b]), [b].is_a?(Array(Oval)), pick([b]), b.is_a?(Oval) }
+Lobed.new.two { |b| puts gen(b), typeof(b), pick([b]) }
+Lobed.new.kept { |b| puts gen(b), typeof(b), pick([b]) }
+Lobed.new.may { |b| puts gen(b), typeof(b), pick([b]) }
+Lobed.new.either { |b| puts gen(b), typeof(b), pick([b]) }
+# The yields of a loop, and of a branch nothing enters.
+puts Lobed.new.loops { |b| puts gen(b), typeof(b); b }.is_a?(Oval)
+puts Lobed.new.none { |b| puts gen(b), typeof(b); 1 }.inspect
+Lobed.new.one { |b| puts gen(b), typeof(b), pick([b]) }
+puts Lobed.new.told { |b| gen(b) }
+puts typeof(Lobed.new.tx { |b| b })
+Barn.new.go { |m| puts gen(m), typeof(m) }
+Barn.new.pair { |m, n| puts gen(m), gen(n) }
+Barn.new.tup { |t| puts typeof(t) }
+Barn.new.tup { |t, u| puts typeof(t), typeof(u) }
+wrap(4)
+Lobed.new.tx do |b|
+  Lobed.new.tx { |c| puts typeof(b), typeof(c) }
+  b = 5
+  puts typeof(b)
+end
+
+# A proc, a task and a kept block that read the parameter are typed with what is yielded.
+def once(&)
+  yield 1
+end
+
+def held(&b : -> T) : T forall T
+  b.call
+end
+
+def handed(& : Leaf -> T) : T | Nil forall T
+  Lobed.new.tx { |leaf| yield leaf }
+end
+
+def handed_on(&)
+  Lobed.new.tx { |leaf| yield leaf }
+end
+
+procs = [] of Proc(String)
+Lobed.new.tx { |b| procs << -> { "#{typeof(b)} #{gen(b)}" }; 1 }
+procs.each { |reader| puts reader.call }
+puts Lobed.new.tx { |b| held { b }.is_a?(Oval) }
+Lobed.new.tx { |b| puts typeof(held { b }), typeof(-> { b }.call) }
+Lobed.new.tx do |b|
+  group do |tasks|
+    tasks.spawn { puts typeof(b); nil }
+    nil
+  end
+  1
+end
+
+# A yield handed on gives the outer block what the inner one takes.
+puts handed { |b| "#{typeof(b)} #{gen(b)} #{pick([b])}" }
+handed_on { |b| puts typeof(b) }
+
+# What goes round a loop, or into a block with another block in it, keeps the wider type as hosted has it, and is read as that
+# from a variable of the narrower one.
+def rings(k : Int32) : Nil
+  Lobed.new.tx do |b|
+    i = 0
+    while i < 2
+      i += 1
+      puts typeof(b), b.is_a?(Oval), typeof(pointerof(b))
+      once { |x| puts held { b }.is_a?(Oval) }
+    end
+    puts typeof(b)
+  end
+  Lobed.new.tx do |b|
+    left = nil
+    i = 0
+    while i < 2
+      i += 1
+      puts typeof(left), left.nil?
+      left = b if i == k
+    end
+    puts typeof(left), typeof([left])
+  end
+  Lobed.new.tx do |b|
+    always = nil
+    i = 0
+    while i < 2
+      i += 1
+      puts typeof(always)
+      always = b
+    end
+    puts typeof(always)
+  end
+  Lobed.new.tx do |b|
+    b.tx do |c|
+      once { |x| 1 }
+      puts typeof(b), typeof(c)
+    end
+    reader = -> { typeof(b).to_s }
+    puts reader.call
+  end
+end
+
+rings(1)

@@ -1989,8 +1989,8 @@ prove_mutation "a generated new's free variable only its initialize's block outp
   builds_mutation_check pipeline_block_forward "undefined constant T" || status=1
 prove_mutation "a yielded block's output is named as written, not by the free variable's binding" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'return refuse_yielding_call(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")' \
-  'return refuse_yielding_call(node, "expected block to return #{out_node}, not #{bt.to_s}")' -- \
+  'return refuse_block_answer(node, blk, bt, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")' \
+  'return refuse_block_answer(node, blk, bt, "expected block to return #{out_node}, not #{bt.to_s}")' -- \
   refuses_with_mutation_check pipeline_unread_typed_block_free_broken "expected block to return Int32, not String" || status=1
 
 echo "== 4i-d. Variables a proc literal or captured block captures and assigns again"
@@ -2309,8 +2309,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   # `Array(String | Nil)` on the same fixture.
   prove_mutation "a captured block is never refreshed when a variable it captured widened" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    return unless typed_in_passes?\n    if b = block' \
-    $'    return\n    if b = block' -- \
+    $'  def refresh_captured_block(block : Block?) : Nil\n    if b = block' \
+    $'  def refresh_captured_block(block : Block?) : Nil\n    return\n    if b = block' -- \
     closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   prove_mutation "a captured block typed again keeps its first function literal" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \

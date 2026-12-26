@@ -12451,12 +12451,14 @@ pub class MainVisitor < TypeNodeHost
         writer_owner.inert_depth = @inert_depth
         if @settle_depth > 0 && (former = @block_owners[blk]?)
           # The instances the callee's own blocks were typed for, taken again as they are, leave the flows of this block's
-          # `break`s, and what it writes to its own locals and reads unset, where they left them before (start_breaks).
+          # `break`s, and what it writes to its own locals and reads unset, where they left them before (start_breaks). Its
+          # declarations stay with those types: an instance taken over writes them before the block is met again, and a
+          # declaration typed again is the one it was (declare_local).
           former.exits.truncate(0, 0)
           writer_owner.exits = former.exits
           held_locals = former.local_storage
           held_locals.unions.clear
-          writer_owner.local_storage = LocalStorage.new(held_locals.unions, Set(String).new, held_locals.nil_resets, Hash(String, DeclaredLocal).new)
+          writer_owner.local_storage = LocalStorage.new(held_locals.unions, Set(String).new, held_locals.nil_resets, held_locals.declared)
         end
         @block_owners[blk] = writer_owner
         enter_block_path(blk, target_def)

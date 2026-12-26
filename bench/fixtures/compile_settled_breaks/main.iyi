@@ -140,3 +140,48 @@ def in_a_loop : Int32
 end
 
 puts own_locals(1), own_locals(2), in_a_loop
+
+# Locals a block declares with a type, the block taken by a restricted parameter and yielded to from a block of the callee's
+# own, beside a declared local the block writes.
+class Pages
+  def each(& : Int32 -> Nil) : self
+    [1, 2].each { |x| yield x }
+    self
+  end
+end
+
+def declared_in_blocks(title : String) : Int32
+  held = {} of Int32 => Int32
+  current : Int32? = nil
+  Pages.new.each do |page|
+    current = held[page] ||= 5
+    width : Int32 = 1
+    late : String
+    late = title + page.to_s
+    Pages.new.each do |inner|
+      shown : Int32 | String = inner
+      shown = late if inner == 2
+      current = inner
+      puts shown.inspect
+    end
+    puts width, late
+  end
+  Pages.new.each do |width|
+    current = width
+    depth : Int32 = width
+    puts depth
+  end
+  i = 0
+  while i < 2
+    i += 1
+    Pages.new.each do |page|
+      step : Int32? = nil
+      step = page if i == 2
+      current = step
+      puts step.inspect
+    end
+  end
+  current || held.size
+end
+
+puts declared_in_blocks("t")

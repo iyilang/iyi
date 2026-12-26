@@ -1029,6 +1029,15 @@ pub class LocalStorage
   end
 end
 
+# A read in a loop that can find its local unassigned, and the table the local's type is kept in.
+struct TurnRead
+  getter node : Var
+  getter unions : LocalTable
+
+  def initialize(@node : Var, @unions : LocalTable)
+  end
+end
+
 # A local with a written type (`c : Int32 = 1`, `c = uninitialized Int32`): hosted MetaVar#freeze_type
 # (main_visitor.cr visit(TypeDeclaration), visit(UninitializedVar)). `assigned` is the hosted MetaVar's type, the
 # union of the values written to it, which an assignment must keep inside `type` (bindings.cr set_type,
@@ -4195,7 +4204,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       set_type(node, t)
-      observe_nil_if_read(node.name, t)
+      observe_nil_if_read(node, t)
       if needs_type_filters?
         @type_filters = TypeFilters.truthy(node.name)
       end
@@ -5548,6 +5557,12 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The reads in the loops being typed that can find their local unassigned. A pass thrown away leaves its own here: a block a
+  # later pass does not visit again was read in it.
+  @turn_reads : Array(TurnRead) = [] of TurnRead
+  # The locals a turn of each loop keeps for the next one (kept_for_next_turn?).
+  @kept_turns : NodeMap(Set(String)) = NodeMap(Set(String)).new
+
   def merge_nil_if_read(name : String) : Nil
     @nil_candidates.add(name)
     nil
@@ -5647,7 +5662,8 @@ pub class MainVisitor < TypeNodeHost
     @var_owners[name]?
   end
 
-  def observe_nil_if_read(name : String, flow : Type) : Nil
+  def observe_nil_if_read(node : Var, flow : Type) : Nil
+    name = node.name
     return unless flow.nilable?
     # Hosted binds the MetaVar to Nil where a read finds the local unassigned on a path (nil_if_read): a written
     # type without Nil refuses that at the MetaVar's location, its first written target.
@@ -5673,8 +5689,38 @@ pub class MainVisitor < TypeNodeHost
       note_settle_entry(unions, name)
       unions[name] = @program.type_merge(stored, @program.nil_type) unless stored.nilable?
     end
-    resets.add(name) if candidates.includes?(name)
+    if candidates.includes?(name)
+      resets.add(name)
+      @turn_reads << TurnRead.new(node, unions) if @loop_hint_depth > 0
+    end
     nil
+  end
+
+  # Whether *loop* starts its next turn with what this one left (*left*) in the local *name*, which nothing binds before it: a
+  # read after *mark* can find it unassigned in its turn, and lacks that type. A `while` is no scope: the value is there in the
+  # next turn. Hosted types the read without it and reads the wrong memory.
+  def kept_for_next_turn?(loop : While, name : String, left : Type, mark : Int32) : Bool
+    # Said once, it holds when the loop is typed again: a call then can stand with its block, and the reads in it, unvisited.
+    if (kept = @kept_turns[loop]?) && kept.includes?(name)
+      return true
+    end
+    # A def the body calls is typed on the way, and has locals of its own by that name.
+    owner = @var_owners[name]?
+    unions = owner ? owner.unions : @var_unions
+    i = mark
+    while i < @turn_reads.size
+      read = @turn_reads[i]
+      i += 1
+      next unless read.unions.object_id == unions.object_id && read.node.name == name
+      if type = type_of?(read.node)
+        next if @program.type_merge(type, left) == type
+        names = @kept_turns[loop]? || Set(String).new
+        names.add(name)
+        @kept_turns[loop] = names
+        return true
+      end
+    end
+    false
   end
 
   # The hosted check_automatic_cast (main_visitor.cr 1171-1181) of a declaration's value: a number literal that is
@@ -8062,6 +8108,7 @@ pub class MainVisitor < TypeNodeHost
     kept_unfalsy = false
     held_blocks = hold_blocks
     yields_mark = (nodes = @current_yield_nodes) ? nodes.size : 0
+    turns_mark = @turn_reads.size
     growth = NestGrowth.new
     endless : String? = nil
     while pass < 32 && endless.nil?
@@ -8139,6 +8186,20 @@ pub class MainVisitor < TypeNodeHost
           changed = true
         end
       end
+      if @turn_reads.size > turns_mark || @kept_turns[node]?
+        body_vars.each do |name, end_t|
+          next if next_vars.has_key?(name)
+          next_states.each do |state|
+            if next_t = state[name]?
+              end_t = @program.type_merge(end_t, next_t)
+            end
+          end
+          if kept_for_next_turn?(node, name, end_t, turns_mark)
+            next_vars[name] = @program.type_merge(end_t, @program.nil_type)
+            changed = true
+          end
+        end
+      end
       # Next carries its own flow back to the loop head (hosted bind_vars).
       next_states.each do |state|
         state.each do |name, next_t|
@@ -8196,6 +8257,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     close_loop_hint(node.object_id, head_vars)
+    @turn_reads.clear if @loop_hint_depth == 0
     @loop_hints.delete(node.object_id) if kept_unfalsy
     @kept_unfalsy = outer_kept_unfalsy || kept_unfalsy
     @break_types = old_break_types

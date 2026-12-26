@@ -76,6 +76,11 @@
   before it writes the program.** A read whose type leaves out what the variable
   can hold there stops the build with the variable, its place and a way around
   it, where the program would have died or printed a wrong value.
+- **What a turn of a `while` leaves in a variable is there in the next turn in
+  the self-hosted compiler.** A variable first assigned inside the loop, on one
+  path only, was read without the type it was given later in the body, and the
+  program printed a wrong value or died. It prints the value now, and `typeof`
+  names its type.
 - **Three kinds of programs with a kept block, or a variable set on one path,
   compile in the self-hosted compiler.** A block kept as a proc with a local of
   a declared type or a parameter given another type, a block below a kept one,

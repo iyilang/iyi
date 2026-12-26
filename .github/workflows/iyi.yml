@@ -393,7 +393,9 @@ jobs:
     runs-on: ubuntu-24.04
     # The stale acceptance suite shares this job; the four-target effect
     # census runs separately so its result remains a fast-tier gate.
-    timeout-minutes: 90
+    # It took 44 to 69 minutes in the seven runs I timed (the runs from
+    # 49238536052 to 49474372518). The limit is 150, over twice the longest.
+    timeout-minutes: 150
     container:
       image: crystallang/crystal:1.21.0-build
     env:
@@ -582,7 +584,10 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-callpath') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # 78 to 80 minutes on a quiet runner, 118 on master on 2026-12-05 and over 120
+    # (cancelled inside the last gate, no failure) on a loaded one: RG9 alone ran
+    # 35 and 55 minutes for the same corpus.
+    timeout-minutes: 180
     container:
       image: crystallang/crystal:1.21.0-build
     name: "The stale key: link, reach, RG4, RG8 and RG9"
@@ -669,7 +674,13 @@ jobs:
     needs: [plan, iyi]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-fresh') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Its census step (bench/stale_census.sh) prints nothing until it ends and
+    # took 26 to 45 minutes in the runs I timed, 38 on #304's run 49474372518.
+    # The job took 35 to 58 minutes in seven runs, and on run 49530022116 the
+    # census was still running when the job was cancelled at its old limit of
+    # 60 (job 152520353501). The census times every bench/std_*_exercise.iyi,
+    # 131 programs on this branch against 113 on master. The limit is 120.
+    timeout-minutes: 120
     permissions:
       actions: read
     container:
@@ -1004,7 +1015,9 @@ jobs:
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-darwin-gates') }}
     # The stale jobs share the debug runner chosen by plan.
     runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
-    timeout-minutes: 180
+    # It took 91 to 127 minutes in the nine runs that finished. The limit is
+    # 240.
+    timeout-minutes: 240
     name: "Stale key and equivalence gates, on macOS"
     defaults:
       run:
@@ -2712,13 +2725,15 @@ jobs:
   # Every std exercise read from its own artifacts for darwin, Windows,
   # aarch64 and musl (bench/std_platforms.sh), beside the foundation: a
   # section of it took 2,175 to 2,222 s of the std job's 4,520 to 4,626
-  # (the four jobs named above it). Sixty minutes, over half again the
-  # longest of those with this job's own build.
+  # (the four jobs named above it). Sixty minutes was over half again the
+  # longest of those with this job's own build. It took 24 to 50 minutes in
+  # the seven runs I timed (the runs from 49238536052 to 49474372518), so the
+  # limit is 120.
   std-platforms:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'std-platforms') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     container:
       image: crystallang/crystal:1.21.0-build
     name: "Every std exercise from its artifacts, for the platforms this runner is not"
@@ -3342,8 +3357,9 @@ jobs:
     # was measured at 2m20s. A hundred and twenty since: the three runs
     # that finished before it took 77, 83 and 83 minutes, and two were
     # cancelled at ninety in their last steps (the test verb, then
-    # `daemon_protocol.py`), the gates they had run all green.
-    timeout-minutes: 120
+    # `daemon_protocol.py`), the gates they had run all green. On macos-15 the
+    # two runs that finished took 85 and 93 minutes, so the limit is 180.
+    timeout-minutes: 180
     name: "An iyi program, run on darwin arm64"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -3792,7 +3808,13 @@ jobs:
     runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
-    timeout-minutes: 105
+    # Each sibling has 60 minutes here (SIBLING_MINUTES below), where
+    # bench/std_siblings.sh gives 35. On macos-15 std_tls_exercise took 17 to
+    # 30 minutes in four runs, and run 49626701393 stopped it at the 35, a
+    # second after it began printing the results of its broken copies (job
+    # 152836686158). A shard took 40 to 72 minutes when it passed, so the
+    # job's limit is 150.
+    timeout-minutes: 150
     strategy:
       fail-fast: false
       matrix:
@@ -3870,6 +3892,8 @@ jobs:
           go-version: stable
           cache: false
       - name: The module exercises of this shard, on darwin
+        env:
+          SIBLING_MINUTES: "60"
         run: bash bench/std_siblings.sh ${{ matrix.shard }} 4
 
   # The standard library's own gates, on the platform the darwin tarball
@@ -5050,6 +5074,12 @@ jobs:
   # with two broken copies at a time on Windows (below), std/http's broken
   # copies alone took 1,479 s there (integration/0.20, job 119078192918),
   # past the thirty-five a sibling had.
+  # Sixty-five minutes a sibling since: std/http's took 33.8 to 47.8 minutes
+  # in seven green shards (jobs 146777556265, 148053218009, 147317177886,
+  # 148504846417, 147653900283, 148226496915 and 148100340345) and was
+  # stopped at its fifty in an eighth (job 148504955381), 95 seconds past
+  # the line the green ones print 150 seconds before they end. The rest of
+  # that shard took 39 minutes, so the job stays inside its two hours.
   # On windows-2022, as the collector and runtime jobs are. On windows-2025
   # these shards, and once the job above, lost their runner ("lost
   # communication with the server") eleven times, in no particular sibling:
@@ -5144,7 +5174,7 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           MUT_JOBS: "2"
-          SIBLING_MINUTES: "50"
+          SIBLING_MINUTES: "65"
         run: bash bench/std_siblings.sh ${{ matrix.shard }} 4
 
   # The gates the Linux job runs that no Windows job did: the runtime's
@@ -5154,11 +5184,19 @@ jobs:
   # a Windows machine before it came here; the two python gates that could
   # not start there ran `bin/iyi`, a shell script, or named a module by
   # its Windows path, and take the exe and a `/` now.
+  #
+  # Its limit is 150 minutes because the job needs 68 to about 91 on this
+  # runner image: 68, 86 and 86 on master (runs 49072892453, 48952534423 and
+  # 48870846851), and 73, 89 and over 90 on one day's pull-request runs (jobs
+  # 151167588715, 151167549655 and 151167597031). That last one was cut off
+  # by the old 90-minute limit six minutes into its final step, Sockets, which
+  # takes six to seven, with every step before it passed. The collector's
+  # gates alone take 26 to 35 minutes.
   windows-gates:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-gates') }}
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 150
     name: "The language and collector gates, on Windows"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -83,6 +83,29 @@ assert_str "127.0.0.1", self_dg.host, "self datagram sender host"
 assert_int server_port, self_dg.port, "self datagram sender port is own port"
 puts "  OS assigns port 0, send_to and receive_from report sender address"
 
+puts "\n== nonraising datagram sends"
+probe = Bytes.new(4) { |i| (65 + i).to_u8 }
+sent_or_error = client.send_to?(probe, "127.0.0.1", server_port)
+assert_true sent_or_error.is_a?(Int32), "send_to? sends to a valid IPv4 destination"
+if sent_or_error.is_a?(Int32)
+  assert_int 4, sent_or_error, "send_to? reports the sent byte count"
+end
+assert_str "ABCD", server.receive_datagram.or_panic.text, "send_to? payload reaches the receiver"
+
+wrong_family = client.send_to?(probe, "::1", server_port)
+assert_true wrong_family.is_a?(SocketError), "send_to? returns a SocketError for an IPv6 address on an IPv4 socket"
+if wrong_family.is_a?(SocketError)
+  assert_true wrong_family.code != 0, "send_to? reports the kernel's address-family refusal"
+end
+assert_true client.send_to?(probe, "999.1.1.1", server_port).is_a?(SocketError), "send_to? returns a SocketError for an invalid address"
+assert_true client.send_to?(probe, "127.0.0.1", 65536).is_a?(SocketError), "send_to? returns a SocketError for an invalid port"
+oversized = Bytes.new(65508)
+assert_true client.send_to?(oversized, "127.0.0.1", server_port).is_a?(SocketError), "send_to? returns a SocketError for an oversized datagram"
+closed_sender = UdpSocket.client
+closed_sender.close
+assert_true closed_sender.send_to?(probe, "127.0.0.1", server_port).is_a?(SocketError), "send_to? returns a SocketError on a closed socket"
+puts "  successful sends arrive, and invalid addresses, ports, sockets and datagrams return errors"
+
 puts "\n== a refused bind answered, and another port taken"
 # `bind?` answers a refusal where `bind` raises it, so a program can go on
 # to another port: what a test server on Windows needs, whose excluded

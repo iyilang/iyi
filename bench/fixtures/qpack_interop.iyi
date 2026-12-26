@@ -1,0 +1,125 @@
+# A line-oriented QPACK peer for the independent implementation exercise.
+# Every byte field is hexadecimal; a dash represents an empty string.
+module bench/fixtures/qpack_interop
+
+import std/qpack::{Encoder, Decoder, HeaderField, IndexingMode, Blocked, QpackError}
+import std/slice::{Bytes}
+
+def unhex(text : String) : Array(UInt8)
+  return [] of UInt8 if text == "-"
+  raise "odd hex length" unless text.bytesize % 2 == 0
+  Array(UInt8).new(text.bytesize // 2) do |i|
+    hi = text.byte_at(i * 2).to_i32
+    lo = text.byte_at(i * 2 + 1).to_i32
+    hi = hi >= 97 ? hi - 87 : hi - 48
+    lo = lo >= 97 ? lo - 87 : lo - 48
+    (hi * 16 + lo).to_u8
+  end
+end
+
+def hex_bytes(bytes : Bytes) : String
+  return "-" if bytes.size == 0
+  String.build do |io|
+    bytes.each do |x|
+      io << "0123456789abcdef"[x.to_i32 >> 4]
+      io << "0123456789abcdef"[x.to_i32 & 15]
+    end
+  end
+end
+
+def hex_string(text : String) : String
+  return "-" if text.bytesize == 0
+  String.build do |io|
+    i = 0
+    while i < text.bytesize
+      x = text.byte_at(i).to_i32
+      io << "0123456789abcdef"[x >> 4]
+      io << "0123456789abcdef"[x & 15]
+      i = i + 1
+    end
+  end
+end
+
+def bytes_from_hex(text : String) : Bytes
+  data = unhex(text)
+  Bytes.new(data.size) { |i| data[i] }
+end
+
+def render_fields(fields : Array(HeaderField)) : String
+  words = [fields.size.to_s]
+  fields.each do |field|
+    words << hex_string(field.name)
+    words << hex_string(field.value)
+    words << (field.never_indexed ? "1" : "0")
+  end
+  words.join(" ")
+end
+
+encoder = Encoder.new(4096_u64, true)
+decoder = Decoder.new(4096_u64, 16_u64)
+while line = STDIN.gets
+  words = line.strip.split(' ')
+  next if words.empty? || words[0].empty?
+  case words[0]
+  when "reset"
+    capacity = words[1].to_i64.to_u64
+    blocked = words[2].to_i64.to_u64
+    encoder = Encoder.new(capacity, words[3] == "1")
+    decoder = Decoder.new(capacity, blocked)
+    result = encoder.apply_peer_settings(capacity, blocked)
+    if result.is_a?(QpackError)
+      puts "ERR #{result.code} #{result.message}"
+    else
+      puts "R #{hex_bytes(encoder.take_encoder_stream)}"
+    end
+  when "encode"
+    stream = words[1].to_i64.to_u64
+    fields = [] of HeaderField
+    i = 2
+    while i < words.size
+      name = String.new(unhex(words[i]))
+      value = String.new(unhex(words[i + 1]))
+      mode = words[i + 2] == "1" ? IndexingMode::NeverIndexed : IndexingMode::Incremental
+      fields << HeaderField.new(name, value, mode)
+      i = i + 3
+    end
+    section = encoder.encode(stream, fields)
+    puts "E #{hex_bytes(encoder.take_encoder_stream)} #{hex_bytes(section)}"
+  when "feed"
+    result = decoder.feed_encoder_stream(bytes_from_hex(words[1]))
+    if result.is_a?(QpackError)
+      puts "ERR #{result.code} #{result.message}"
+    else
+      chunks = ["F", hex_bytes(decoder.take_decoder_stream), result.size.to_s]
+      result.each do |section|
+        fields = section.result
+        if fields.is_a?(QpackError)
+          raise "unblocked section failed: #{fields.message}"
+        end
+        chunks << section.stream_id.to_s
+        chunks << render_fields(fields)
+      end
+      puts chunks.join(" ")
+    end
+  when "section"
+    stream = words[1].to_i64.to_u64
+    result = decoder.decode_section(stream, bytes_from_hex(words[2]))
+    if result.is_a?(QpackError)
+      puts "ERR #{result.code} #{result.message}"
+    elsif result.is_a?(Blocked)
+      puts "B #{result.required_insert_count} #{hex_bytes(decoder.take_decoder_stream)}"
+    else
+      puts "H #{hex_bytes(decoder.take_decoder_stream)} #{render_fields(result)}"
+    end
+  when "ack"
+    result = encoder.feed_decoder_stream(bytes_from_hex(words[1]))
+    if result.is_a?(QpackError)
+      puts "ERR #{result.code} #{result.message}"
+    else
+      puts "A"
+    end
+  else
+    raise "unknown command #{words[0]}"
+  end
+  STDOUT.flush
+end

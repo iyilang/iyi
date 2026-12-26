@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -eu
+
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+IYI="${IYI:-$REPO/bin/iyi}"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT)
+    REPO="$(cygpath -m "$REPO")"
+    WORK="$(cygpath -m "$WORK")"
+    PSEP=';'
+    ;;
+  *) PSEP=':' ;;
+esac
+export IYI_PATH="$REPO/src${PSEP}$REPO/samples/iyi"
+
+"$IYI" build -o "$WORK/stream" "$REPO/bench/std_quic_stream_exercise.iyi" >"$WORK/build.log" 2>&1 || {
+  echo 'stream exercise build failed'
+  tail -40 "$WORK/build.log"
+  exit 1
+}
+"$WORK/stream" >"$WORK/stream.out" 2>&1 || {
+  echo 'stream exercise failed'
+  cat "$WORK/stream.out"
+  exit 1
+}
+grep -qF 'ALL CHECKS PASSED' "$WORK/stream.out" || {
+  echo 'stream exercise missing pass sentinel'
+  exit 1
+}
+cat "$WORK/stream.out"
+
+mkdir -p "$WORK/broken/std"
+python3 - "$REPO/src/std/quic_stream.iyi" "$WORK/broken/std/quic_stream.iyi" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old = 'return QuicError.new("stream data exceeds final size", QuicError::FINAL_SIZE_ERROR) if final_size && last > final_size'
+new = 'return QuicError.new("stream data exceeds final size", QuicError::FINAL_SIZE_ERROR) if false'
+if source.count(old) != 1:
+    raise SystemExit('final-size mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/broken-stream" "$REPO/bench/std_quic_stream_exercise.iyi" >"$WORK/broken-build.log" 2>&1 || {
+  echo 'mutated stream build failed'
+  tail -40 "$WORK/broken-build.log"
+  exit 1
+}
+if "$WORK/broken-stream" >"$WORK/broken.out" 2>&1; then
+  echo 'final-size mutation was accepted'
+  exit 1
+fi
+if ! grep -qF 'failed final size rejects data after FIN' "$WORK/broken.out"; then
+  echo 'final-size mutation failed at the wrong assertion'
+  cat "$WORK/broken.out"
+  exit 1
+fi
+echo 'final-size mutation rejected at expected assertion'

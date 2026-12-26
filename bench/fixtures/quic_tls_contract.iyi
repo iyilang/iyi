@@ -1,0 +1,101 @@
+# QUIC TLS factory and Initial-flight checks. The link stops after recording
+# the ClientHello; real peer handshakes are checked by quic_tls_interop.
+module bench/fixtures/quic_tls_contract
+
+import std/tls::{TlsClient, TlsConfig, TlsError, TlsQuicLevel, TlsQuicLink, TlsVersion}
+
+class CaptureLink < TlsQuicLink
+  getter messages : Array(Tuple(TlsQuicLevel, Array(UInt8)))
+  getter secrets : Int32
+
+  def initialize(@parameters : Array(UInt8))
+    @messages = [] of Tuple(TlsQuicLevel, Array(UInt8))
+    @secrets = 0
+  end
+
+  def transport_parameters : Array(UInt8)
+    @parameters
+  end
+
+  def peer_transport_parameters(bytes : Array(UInt8)) : TlsError?
+    nil
+  end
+
+  def send(level : TlsQuicLevel, bytes : Array(UInt8)) : TlsError?
+    @messages << {level, bytes.dup}
+    nil
+  end
+
+  def receive(level : TlsQuicLevel, left_ms : Int32?) : Array(UInt8) | TlsError
+    TlsError.new("contract link stopped after the ClientHello")
+  end
+
+  def secret(level : TlsQuicLevel, write : Bool, suite : Int32, secret : Array(UInt8)) : Nil
+    @secrets = @secrets + 1
+  end
+end
+
+def check(condition : Bool, label : String) : Nil
+  raise "QUIC TLS contract: #{label}" unless condition
+end
+
+def u16(bytes : Array(UInt8), offset : Int32) : Int32
+  check(offset >= 0 && offset + 2 <= bytes.size, "truncated uint16")
+  (bytes[offset].to_i32 << 8) | bytes[offset + 1].to_i32
+end
+
+parameters = [0x01_u8, 0x01_u8, 0x00_u8]
+link = CaptureLink.new(parameters)
+no_alpn = TlsClient.quic(link, "localhost", 443, TlsConfig.new)
+check(no_alpn.is_a?(TlsError), "missing ALPN was accepted")
+
+config = TlsConfig.new
+config.alpn = ["h3"]
+config.min_version = TlsVersion::TLS12
+old_version = TlsClient.quic(link, "localhost", 443, config)
+check(old_version.is_a?(TlsError), "TLS 1.2 was accepted")
+config.min_version = TlsVersion::TLS13
+oversized = CaptureLink.new(Array(UInt8).new(65532, 0_u8))
+check(TlsClient.quic(oversized, "localhost", 443, config).is_a?(TlsError), "oversized transport parameters were accepted")
+
+client = TlsClient.quic(link, "localhost", 443, config)
+raise "client factory failed: #{client.message}" if client.is_a?(TlsError)
+problem = client.quic_handshake
+raise "QUIC TLS contract: handshake unexpectedly succeeded" unless problem.is_a?(TlsError)
+check(problem.message.includes?("contract link stopped after the ClientHello"), "unexpected handshake error: #{problem.message}")
+check(link.secrets == 0, "traffic secret appeared before ServerHello")
+check(link.messages.size == 1, "expected one Initial handshake message")
+level, hello = link.messages[0]
+check(level == TlsQuicLevel::Initial, "ClientHello used the wrong encryption level")
+check(hello.size >= 45 && hello[0] == 1_u8, "ClientHello has a record header or wrong type")
+length = (hello[1].to_i32 << 16) | (hello[2].to_i32 << 8) | hello[3].to_i32
+check(length == hello.size - 4, "ClientHello length differs")
+check(hello[38] == 0_u8, "QUIC ClientHello has a legacy session ID")
+at = 39
+suites = u16(hello, at)
+at = at + 2 + suites
+check(at < hello.size, "truncated ClientHello cipher suites")
+compression = hello[at].to_i32
+at = at + 1 + compression
+extension_length = u16(hello, at)
+at = at + 2
+finish = at + extension_length
+check(finish == hello.size, "truncated ClientHello extensions")
+seen_parameters = false
+seen_alpn = false
+while at < finish
+  kind = u16(hello, at)
+  size = u16(hello, at + 2)
+  at = at + 4
+  check(size <= finish - at, "truncated ClientHello extension")
+  if kind == 57
+    check(!seen_parameters && hello[at, size] == parameters, "transport parameters differ")
+    seen_parameters = true
+  elsif kind == 16
+    check(!seen_alpn && hello[at, size] == [0_u8, 3_u8, 2_u8, 104_u8, 51_u8], "ALPN differs")
+    seen_alpn = true
+  end
+  at = at + size
+end
+check(seen_parameters && seen_alpn, "ClientHello is missing ALPN or transport parameters")
+puts "QUIC TLS contract: guards and record-free Initial flight pass"

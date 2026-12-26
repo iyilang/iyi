@@ -51,12 +51,12 @@ cache:
      the build makes the directory again and compiles every object;
   8. the reach verdicts at the cache's root, in a cache of their own: the
      fixture's made older than as many others as the rotation keeps
-     (`CacheDir::REACH_KEPT`, 240), and the fixture built again: it reads
+     (`CacheDir::REACH_KEPT`, 320), and the fixture built again: it reads
      them, proving nothing again, and its rotation keeps them and removes
      the oldest others; then 5,000 stale verdicts more, the fixture's the
      oldest of all, and the fixture built while another build's rotation
      removes them: both builds link, the fixture prints what it should,
-     and after one more build 240 verdicts are left, the fixture's among
+     and after one more build 320 verdicts are left, the fixture's among
      them with the bytes it first stored. And no more std modules hold a
      `@[SafeReach]` claim than `CacheDir::REACH_MODULES` counts;
   9. a runner's leftovers, in a cache of their own: two programs left two
@@ -746,7 +746,7 @@ def contested(work):
 # The reach verdicts the rotation keeps (`CacheDir::REACH_KEPT`): one for
 # each std module that holds a `@[SafeReach]` claim
 # (`CacheDir::REACH_MODULES`), for every build and helper it keeps.
-REACH_MODULES = 12
+REACH_MODULES = 16
 REACH_KEPT = 2 * KEPT * REACH_MODULES
 # The verdicts no build reads that step 8 leaves a rotation to cut down
 # while the fixture builds.

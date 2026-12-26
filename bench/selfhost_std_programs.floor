@@ -4,6 +4,8 @@
 # Raise with SELFHOST_STD_PROGRAMS_RAISE=1 bash bench/selfhost_std_programs_exercise.sh; a passes row never falls.
 bench/std_acme_exercise.iyi	passes
 bench/std_aead_exercise.iyi	passes
+bench/std_alt_svc_client_exercise.iyi	passes	without the generated test certificates
+bench/std_alt_svc_exercise.iyi	passes
 bench/std_annotations_exercise.iyi	passes
 bench/std_asn1_exercise.iyi	passes
 bench/std_atomic_exercise.iyi	passes
@@ -40,8 +42,16 @@ bench/std_gc_exercise.iyi	passes
 bench/std_hpack_exercise.iyi	passes
 bench/std_hpke_exercise.iyi	passes
 bench/std_html_exercise.iyi	passes
+bench/std_http3_client_exercise.iyi	passes	without the generated test certificates
+bench/std_http3_exercise.iyi	passes	without the generated test certificates
+bench/std_http3_frame_exercise.iyi	passes
+bench/std_http3_lifecycle_exercise.iyi	passes	without the generated test certificates
+bench/std_http3_server_exercise.iyi	passes	without the generated test certificates
+bench/std_http3_session_exercise.iyi	passes
+bench/std_http3_shutdown_exercise.iyi	passes	without the generated test certificates
 bench/std_http_exercise.iyi	passes
 bench/std_http_proxy_exercise.iyi	passes
+bench/std_http_seams_exercise.iyi	passes
 bench/std_idna_exercise.iyi	passes
 bench/std_indexable_exercise.iyi	passes
 bench/std_ini_exercise.iyi	passes
@@ -73,6 +83,14 @@ bench/std_password_exercise.iyi	passes
 bench/std_path_exercise.iyi	passes
 bench/std_png_exercise.iyi	passes	without generated image fixtures
 bench/std_process_exercise.iyi	passes
+bench/std_qpack_exercise.iyi	passes
+bench/std_quic_core_exercise.iyi	passes	without the generated test certificates
+bench/std_quic_endpoint_exercise.iyi	passes	without the generated test certificates
+bench/std_quic_exercise.iyi	passes
+bench/std_quic_packet_exercise.iyi	passes
+bench/std_quic_params_exercise.iyi	passes
+bench/std_quic_recovery_exercise.iyi	passes
+bench/std_quic_stream_exercise.iyi	passes
 bench/std_random_exercise.iyi	passes
 bench/std_reference_storage_exercise.iyi	passes
 bench/std_regex_exercise.iyi	passes	without generated regular expression corpora

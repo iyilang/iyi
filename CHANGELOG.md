@@ -43,6 +43,10 @@
 
 ### Fixed
 
+- **`std/xml`, `std/colorize` and `std/time` may be used from tasks on
+  several threads.** Nodes made by parallel tasks could get the same `id`;
+  the first question whether colour is on, and the machine's zone, were
+  kept in variables another thread could read half written.
 - **A collection no longer starts a helper thread while the program is
   stopped.** On Linux and macOS a collection the program asked for made its
   missing helpers inside the pause. In a program with threads in C, a

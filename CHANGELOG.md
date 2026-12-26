@@ -17,6 +17,9 @@
   collection between the two freed what `last` pointed into. An address
   that can leave its base's object is now held itself over a call, on
   x86-64 and AArch64. Only modules marked `@[Unsafe]` can write one.
+- **An AArch64 load or store close behind its base is one instruction.** A
+  distance of -256 to 255 that is not a multiple of the width, or below
+  zero, took three; every question for an object's type is such a load.
 - **`x % 2 == 0` is a bit test in `--release`.** A signed remainder by a power
   of two that is only compared with zero was six instructions; it is now a
   mask, so a loop asking it twice an item runs 42% fewer instructions and 12%

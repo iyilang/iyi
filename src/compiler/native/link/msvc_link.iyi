@@ -23,7 +23,7 @@ import std/process::{Process, ProcessResult, ProcessError}
 import std/slice::{Slice, Bytes}
 
 {% if flag?(:win32) %}
-  @[Link("advapi32")]
+  @[::Link("advapi32")]
   lib LibToolRegistry
     fun RegOpenKeyExW(key : Void*, path : UInt16*, options : UInt32, rights : UInt32, opened : Void**) : Int32
     fun RegQueryValueExW(key : Void*, name : UInt16*, reserved : Void*, type : UInt32*, data : UInt8*, size : UInt32*) : Int32

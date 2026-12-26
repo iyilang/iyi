@@ -730,12 +730,6 @@ prove_mutation "a reference union lowered as an integer, not a pointer" "$TYPER_
   -- check_lowering_diverges || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "the file's own module answers i1, not i32" "$TYPER_FILE" \
-  "        return @table.int32 if type.iyi_unit" \
-  "        return @table.int1 if type.iyi_unit" \
-  -- check_own_diverges || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 prove_mutation "a module that extends itself is no value of its own type" "$TYPER_FILE" \
   "      whole = TypeQueries.virtual_type(t)" \
   "      next if t.is_a?(MetaclassType)

@@ -2201,7 +2201,9 @@ pub class DeclarationOrder
         base = path_type(generic_name.as(Path), owner)
         # A generic written alone (`Sub` against `Base(Int32)`) is no restriction of an instance (GenericClassType#restriction_of?).
         return false if base.nil? || first_type.is_a?(GenericClassType) || first_type.is_a?(GenericModuleType) || first_type.is_a?(GenericTraitType)
-        return first_type.as(Type).subtype_of?(base.as(Type))
+        return false unless first_type.as(Type).subtype_of?(base.as(Type))
+        # `Ints`, which includes `Source(Int32)`, is no restriction of `Source(String)`.
+        return hosted_restriction_of?(path, second, owner, first_vars, second_vars, RestrictionResolver.new(owner.program))
       end
       return !first_free && second.is_a?(NumberLiteral) && names_number?(path, second, owner)
     end

@@ -1,0 +1,5 @@
+on_one_way(6, lost + 5): 0 of 30 lost
+in_a_loop(6, lost + 1): 0 of 30 lost
+behind_the_address(6, lost + 5): 0 of 30 lost
+ahead_of_the_load(6, lost + 5): 0 of 30 lost
+again_in_a_loop(6, lost + 3): 0 of 30 lost

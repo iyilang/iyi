@@ -1,0 +1,5 @@
+number_checked(6): 0 of 30 lost
+number_checked_branch(6, lost + 5): 0 of 30 lost
+number_from_ahead(6): 0 of 30 lost
+number_wrapping_add(6, lost + 5): 0 of 30 lost
+ahead_of_number_far(6): 0 of 30 lost

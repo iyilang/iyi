@@ -1,0 +1,10 @@
+after_a_call(6): 0 of 30 lost
+after_calls(6): 0 of 30 lost
+by_number(6): 0 of 30 lost
+by_number_branch(6, lost + 5): 0 of 30 lost
+by_number_seldom(6, lost.to_u32 + 9_u32, 5_u32): 0 of 30 lost
+number_then_ahead(6): 0 of 30 lost
+from_ahead(6): 0 of 30 lost
+from_ahead_seldom(6, lost.to_u32 + 9_u32, 5_u32): 0 of 30 lost
+step_back_in(6, -7): 0 of 30 lost
+word_of_bytes(6): 0 of 30 lost

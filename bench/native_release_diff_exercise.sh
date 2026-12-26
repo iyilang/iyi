@@ -8,7 +8,7 @@
 # overflow inside an optimised loop.
 #
 #   1. the hosted compiler builds the port's tool
-#   2. every program, at every tier, equals the hosted program's run
+#   2. every program, at every tier, equals the hosted program's run, or the .out beside it
 #   3. mutation proofs: each mutant of the tool is built and the programs it is meant to break are run again; a mutant
 #      that every program still equals is not caught, and the proof fails
 #

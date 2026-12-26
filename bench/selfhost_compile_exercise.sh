@@ -8482,6 +8482,11 @@ mutate_compiler_source "what a def takes is read by the imports of the def's own
   '      curr = program.headerless_import?(path.names[0]) if curr.nil?' \
   '      nil' \
   -- check_port_fn typing_port restriction_imports
+mutate_compiler_source "a class is a restriction of every instance of a generic above it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        return hosted_restriction_of?(path, second, owner, first_vars, second_vars, RestrictionResolver.new(owner.program))' \
+  '        return true' \
+  -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a class is no restriction of a module it includes with its own parameters" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      return true if entry.base.object_id == included.object_id && arguments == written' \

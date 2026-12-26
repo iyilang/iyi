@@ -237,6 +237,10 @@
   program's own file imports, as the hosted one does.** It said
   "undefined constant"; where the name does need an import of its own, the
   compiler now names the module to import.
+- **A class no longer goes in front of an instance it does not include in
+  the self-hosted compiler.** With `show(x : Source(T))`,
+  `show(x : Source(String))` and `show(x : Ints)`, where `Ints` includes
+  `Source(Int32)`, the last def was called for the first.
 - **A class goes in front of a module it includes with its own type
   parameters in the self-hosted compiler.** `m(x : Shelf(T))` was taken over
   `m(x : Box)` in a `Box(T)` that includes `Shelf(T)`.

@@ -69,6 +69,10 @@ TOOLS = {
     # shared CI runner other jobs' load reaches |t| = 10 with nothing
     # leaking, so no workflow runs it.
     "ct_timing.sh",
+    # `bash bench/compile_speed_exercise.sh` measures compiler wall and CPU
+    # ratios against 0.22.0 on macOS arm64. Run manually until its time
+    # ceilings have been shown stable on the CI runner.
+    "compile_speed_exercise.sh",
     # `python3 bench/sibling_times.py LOG...` reads the seconds each std
     # sibling took from a run's std-siblings shard logs. Its numbers are the
     # WEIGHTS `bench/std_siblings.sh` deals its shards by; the logs are a

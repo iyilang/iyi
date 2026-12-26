@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import shutil
 import statistics
 import subprocess
 import sys
@@ -89,12 +90,12 @@ def same(left, right):
     return math.isfinite(a) and math.isfinite(b) and abs(a - b) <= 1e-6 * max(abs(a), abs(b))
 
 
-def wait_timed(command, timeout, require_result=True, allow_failure=False):
+def wait_timed(command, timeout, require_result=True, allow_failure=False, env=None):
     start = time.perf_counter()
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         try:
             process = subprocess.Popen(["/usr/bin/time", "-l"] + command, stdin=subprocess.DEVNULL,
-                                       stdout=stdout, stderr=stderr, start_new_session=True)
+                                       stdout=stdout, stderr=stderr, start_new_session=True, env=env)
         except OSError as exc:
             raise GateError("cannot start %s: %s" % (command[0], exc))
         def timed_out(_signum, _frame):
@@ -298,6 +299,70 @@ def compile_rounds(old, new, source, count, directory, timeout):
     return runs
 
 
+def compile_speed(args):
+    if args.runs < 1:
+        raise GateError("runs must be positive")
+    timeout = number(args.timeout, "compile timeout")
+    root = Path(args.directory)
+    root.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for source_arg in args.sources:
+        source = Path(source_arg).resolve()
+        workload = source.stem
+        for tier in ("default", "release"):
+            for case in ("cold", "comment_edit", "code_edit", "unchanged"):
+                runs = {"hosted": [], "native": []}
+                for turn in range(args.runs):
+                    order = (("hosted", args.old), ("native", args.new))
+                    if turn % 2:
+                        order = tuple(reversed(order))
+                    for arm, compiler in order:
+                        directory = root / workload / tier / case / arm
+                        if directory.exists():
+                            shutil.rmtree(directory)
+                        directory.mkdir(parents=True)
+                        local_source = directory / source.name
+                        shutil.copyfile(source, local_source)
+                        output = directory / "program"
+                        env = os.environ.copy()
+                        env["IYI_PATH"] = args.old_path if arm == "hosted" else args.new_path
+                        env["IYI_CACHE_DIR"] = str(directory / "iyi-cache")
+                        env["CRYSTAL_CACHE_DIR"] = str(directory / "crystal-cache")
+                        command = [compiler, "build", str(local_source), "-o", str(output)]
+                        if tier == "release":
+                            command.append("--release")
+                        if case != "cold":
+                            wait_timed(command, timeout, require_result=False, env=env)
+                            if not output.is_file():
+                                raise GateError("warm build did not create " + str(output))
+                        if case in ("comment_edit", "code_edit"):
+                            with local_source.open("a", encoding="utf-8") as out:
+                                if case == "comment_edit":
+                                    out.write("\n# compile-speed comment edit\n")
+                                else:
+                                    out.write('\nputs "compile-speed-code-edit"\n')
+                        sample = wait_timed(command, timeout, require_result=False, env=env)
+                        if not output.is_file():
+                            raise GateError("compiler did not create " + str(output))
+                        try:
+                            completed = subprocess.run([str(output)], capture_output=True, timeout=timeout)
+                        except subprocess.TimeoutExpired:
+                            raise GateError("compiled program timed out: " + workload)
+                        if completed.returncode:
+                            raise GateError("compiled program failed: " + workload)
+                        result = completed.stdout.decode("utf-8", "replace")
+                        if case == "code_edit":
+                            suffix = "compile-speed-code-edit\n"
+                            if not result.endswith(suffix):
+                                raise GateError("code edit did not execute: " + workload)
+                            result = result[:-len(suffix)]
+                        sample["result"] = result.strip() or "<empty>"
+                        runs[arm].append(sample)
+                for metric in ("wall", "cpu"):
+                    rows.append(dict(workload=workload, mode=tier + "_" + case, metric=metric, **runs))
+    write_json(args.out, {"rows": rows})
+
+
 def latency(args):
     if args.runs < 1:
         raise GateError("runs must be positive")
@@ -441,6 +506,10 @@ def judge(args):
     noise, ceilings = parse_ceiling(Path(args.ceiling).read_text(encoding="utf-8"))
     rows = evaluate(read_json(args.measurements), noise, ceilings, args.scale, args.target,
                     results_only=args.results_only)
+    for item in rows:
+        if item["metric"] in args.informational_metric and item["verdict"] not in ("RESULT", "COSMETIC"):
+            item["verdict"] = "INFO"
+            item["failure"] = False
     report(rows, tsv=args.tsv, target=args.target)
     return 1 if any(item["failure"] for item in rows) else 0
 
@@ -454,14 +523,16 @@ def lower(args):
     updates = {}
     for item in rows:
         key, row = item["key"], item["row"]
-        if key not in ceilings and item["metric"] != "instructions":
+        if args.metric and item["metric"] != args.metric:
+            continue
+        if key not in ceilings and item["metric"] != "instructions" and not args.allow_time_rows:
             # Only an instruction ratio holds on another machine and under another load: no time row is added.
             continue
         if item["noisy"]:
             print("  not lowering noisy row: %s" % " ".join(key))
         elif item["metric"] == "instructions" and min(len(row["native"]), len(row["hosted"])) < 5:
             print("  not lowering instruction row with fewer than five runs: %s" % " ".join(key))
-        elif key not in ceilings and not repeats(row):
+        elif key not in ceilings and item["metric"] == "instructions" and not repeats(row):
             print("  not adding a row whose counts do not repeat: %s" % " ".join(key))
         else:
             updates[key] = upward(item["ratio"])
@@ -498,10 +569,24 @@ def parser():
     j.add_argument("--tsv")
     j.add_argument("--results-only", action="store_true",
                    help="compare results only: ratios are reported, not judged")
+    j.add_argument("--informational-metric", action="append", default=[],
+                   help="report this metric without enforcing its ceiling")
     lo = commands.add_parser("lower")
     lo.add_argument("--ceiling", required=True)
     lo.add_argument("--measurements", required=True)
     lo.add_argument("--write", required=True)
+    lo.add_argument("--allow-time-rows", action="store_true")
+    lo.add_argument("--metric", help="record only this metric")
+    comp = commands.add_parser("compile-speed")
+    comp.add_argument("--old", required=True)
+    comp.add_argument("--new", required=True)
+    comp.add_argument("--old-path", required=True)
+    comp.add_argument("--new-path", required=True)
+    comp.add_argument("--sources", nargs="+", required=True)
+    comp.add_argument("--runs", type=int, required=True)
+    comp.add_argument("--timeout", type=float, default=1800)
+    comp.add_argument("--directory", required=True)
+    comp.add_argument("--out", required=True)
     lat = commands.add_parser("latency")
     lat.add_argument("--old", required=True)
     lat.add_argument("--new", required=True)
@@ -524,6 +609,8 @@ def main():
             lower(args)
         elif args.command == "latency":
             latency(args)
+        elif args.command == "compile-speed":
+            compile_speed(args)
         return 0
     except (GateError, OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         print("native speed: %s" % exc, file=sys.stderr)

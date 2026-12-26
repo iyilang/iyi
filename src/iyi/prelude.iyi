@@ -2156,10 +2156,7 @@ require "./file"
     {% elsif flag?(:win32) %}
       fun __iyi_mmap(length : UInt64) : Pointer(Void)
         result = LibC.VirtualAlloc(nil, length, 0x3000_i32, 4_i32)
-        if result.address == 0_u64
-          __iyi_write(2, "iyi: out of memory\n".to_unsafe.as(Void*), 19_u64)
-          __iyi_exit(1)
-        end
+        IyiRoots.out_of_memory("a mapping", length) if result.address == 0_u64
         Pointer(Void).new(result.address)
       end
 
@@ -4441,8 +4438,10 @@ require "./file"
               LibC.VirtualFree(Pointer(Void).new(raw), 0_u64, 0x8000_i32)
               return base if LibC.VirtualAlloc(Pointer(Void).new(base), MAP, 0x2000_i32, 4_i32).address == base
               races = races + 1
+              IyiRoots.out_of_memory("an arena", MAP) if LibC.GetLastError != 487 || races == 64
+            else
+              IyiRoots.out_of_memory("a reservation", MAP * 2_u64)
             end
-            IyiRoots.fatal("iyi: out of memory\n") if raw == 0_u64 || LibC.GetLastError != 487 || races == 64
           end
         {% else %}
           raw = __iyi_mmap(MAP * 2_u64).address
@@ -4465,7 +4464,7 @@ require "./file"
       # charged nothing, and this is no call.
       @[Effect(:collector)]; def self.commit(low : UInt64, high : UInt64) : Nil
         {% if flag?(:win32) %}
-          IyiRoots.fatal("iyi: out of memory\n") if LibC.VirtualAlloc(Pointer(Void).new(low), high - low, 0x1000_i32, 4_i32).address == 0_u64
+          IyiRoots.out_of_memory("a commit", high - low) if LibC.VirtualAlloc(Pointer(Void).new(low), high - low, 0x1000_i32, 4_i32).address == 0_u64
         {% end %}
       end
 
@@ -5328,6 +5327,52 @@ require "./file"
         __iyi_write(2, message.to_unsafe.as(Void*), message.bytesize.to_u64)
         __iyi_exit(1)
       end
+
+      {% if flag?(:win32) %}
+        # The end of a program Windows gave no memory: "iyi: out of memory
+        # (a commit of 65536 bytes, error 1455)". Which of the runtime's
+        # calls it was, how much it asked for and what Windows answered,
+        # read before any other call can change it: 1455 is the commit
+        # limit, 87 a size that cannot be, 487 an address that is taken.
+        # One write from the stack, since there is no memory to put it in.
+        @[NoInline]
+        def self.out_of_memory(what : String, size : UInt64) : NoReturn
+          error = LibC.GetLastError
+          line = uninitialized UInt64[16]
+          at = pointerof(line).address
+          put = put_text(at, "iyi: out of memory (")
+          put = put_text(put, what)
+          put = put_text(put, " of ")
+          put = put_number(put, size)
+          put = put_text(put, " bytes, error ")
+          put = put_number(put, error.to_i64.to_u64)
+          put = put_text(put, ")\n")
+          __iyi_write(2, Pointer(Void).new(at), put - at)
+          __iyi_exit(1)
+        end
+
+        private def self.put_text(put : UInt64, text : String) : UInt64
+          index = 0
+          while index < text.bytesize
+            Pointer(UInt8).new(put + index.to_i64.to_u64).value = text.to_unsafe[index]
+            index = index + 1
+          end
+          put + index.to_i64.to_u64
+        end
+
+        private def self.put_number(put : UInt64, value : UInt64) : UInt64
+          scale = 1_u64
+          while value.unsafe_div(scale) >= 10_u64
+            scale = scale * 10_u64
+          end
+          while scale > 0_u64
+            Pointer(UInt8).new(put).value = (48_u64 + value.unsafe_div(scale).unsafe_mod(10_u64)).unsafe_to_u8
+            put = put + 1_u64
+            scale = scale.unsafe_div(10_u64)
+          end
+          put
+        end
+      {% end %}
 
       # One page of its own for the register spill, mapped on first use the
       # way the allocator's directory is. It is deliberately not heap memory:

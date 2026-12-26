@@ -887,9 +887,12 @@ EOF
     else
       for probe in bigmap filler; do
         "$JOBPY" "$WORK/job.py" 300 "$(cygpath -w "$WORK/$probe.exe")" > "$WORK/$probe.streams" 2>&1 || true
-        if grep -qx "exit 1" "$WORK/$probe.streams" && grep -qx "stderr: iyi: out of memory|" "$WORK/$probe.streams" &&
+        # And which call it was, for how much, with Windows' own number: 1455 is the commit limit.
+        said='a commit of [0-9]+'
+        [ "$probe" = bigmap ] && said='a mapping of 4[0-9]{8}'
+        if grep -qx "exit 1" "$WORK/$probe.streams" && grep -Eqx "stderr: iyi: out of memory \($said bytes, error 1455\)\|" "$WORK/$probe.streams" &&
            ! grep -q "^stdout: .*out of memory" "$WORK/$probe.streams"; then
-          echo "  $probe: 'iyi: out of memory' on standard error, and none of it on standard output"
+          echo "  $probe: $(sed -n 's/^stderr: \(.*\)|$/\1/p' "$WORK/$probe.streams") on standard error, and none of it on standard output"
         else
           echo "  $probe: the sentence is not on standard error alone:"
           sed -n '1,3p' "$WORK/$probe.streams"

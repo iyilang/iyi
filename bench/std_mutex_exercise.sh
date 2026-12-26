@@ -99,9 +99,18 @@ done
 
 echo
 echo "== the same program with optimisation on (--release)"
-build_and_run "release" mutex-release --release >/dev/null
-if ! grep -q "ALL CHECKS PASSED" "$WORK/mutex-release.out" 2>/dev/null; then
-  echo "release: missing pass sentinel"
+# The release run's output stays out of the log while it passes; when it
+# fails, the build log, the exit status and the program's own output are what
+# say why, so they are printed.
+build_and_run "release" mutex-release --release >"$WORK/mutex-release.stdout"
+release_rc=$?
+if [ "$release_rc" -ne 0 ] || ! grep -q "ALL CHECKS PASSED" "$WORK/mutex-release.out" 2>/dev/null; then
+  echo "release: missing pass sentinel (build_and_run exit $release_rc)"
+  sed 's/^/  | /' "$WORK/mutex-release.stdout"
+  if [ -f "$WORK/mutex-release.build.log" ]; then
+    echo "  release build log:"
+    tail -20 "$WORK/mutex-release.build.log" | sed 's/^/  | /'
+  fi
   status=1
 fi
 

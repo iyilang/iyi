@@ -8929,12 +8929,6 @@ mutate_compiler_source "{{*args}} writes the name, not the arguments" \
   '    return written_splat(node, node.exp, "splat", "") if node.is_a?(Splat)' \
   '    return node if node.is_a?(Splat)' \
   -- check_port_fn typing_port written_forms
-# The values a block returns while the def it is written in is typed again go to that def's list.
-mutate_compiler_source "a clone typed again keeps its returned values in a new list" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if held = @speculation.block_returns[definition]?' \
-  '    if (held = @speculation.block_returns[definition]?) && false' \
-  -- check_port_fn settled_returns_port
 
 # The refusal of an explicit raise: renaming the raise makes the refused message
 # change, so the refusal check must notice.

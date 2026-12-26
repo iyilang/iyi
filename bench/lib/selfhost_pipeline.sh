@@ -10134,6 +10134,7 @@ pipeline_reopen_unit/imported_broken|`Base::Extra` already exists (declared in `
 pipeline_reopen_unit/ancestor_broken|`Slot::In` already exists (declared in `
 pipeline_reopen_unit/namespace_broken|`Slot::In` already exists (declared in `
 pipeline_reopen_unit/headerless_broken|`Base::Extra` already exists (declared in `
+pipeline_reopen_unit/macro_nested_broken|`Kept::In::Baz` already exists, and this file cannot add to it
 REOPEN_CHECKS
 reopen_text_std='`Value::Zed` already exists, and this file cannot add to it'
 reopen_text_array='`Array::Deep` already exists (declared in `'
@@ -10188,10 +10189,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a private type of another file is a type here" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        return nil unless declared_in_file?(item, written_in)' \
     '        nil' -- \
-    closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
-  prove_mutation "a type nested in a public type that shares a private type's name belongs to the other file" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '        if member_of && member_of.object_id == file_private.object_id && !declared_in_file?(item, written_in)' \
-    '        if false' -- \
     closure_run_refusal_check pipeline_reopen_unit/allowed || status=1
 else
   host_limited "selfhost_pipeline: the run checks of R-3 need a host that runs the programs it builds"

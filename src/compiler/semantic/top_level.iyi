@@ -6920,7 +6920,6 @@ pub class SemanticProgram < NonGenericModuleType
     start : Type = path.global ? self : base
     names = path.names
     curr : Type = start
-    file_private : Type? = nil
     @reading_at = path.location
     i = 0
     while i < names.size
@@ -6929,15 +6928,6 @@ pub class SemanticProgram < NonGenericModuleType
       # A private top-level type is its file's alone (hosted keeps it in the file's scope, not the program's).
       if i == 0 && item.private? && item.namespace.is_a?(SemanticProgram)
         return nil unless declared_in_file?(item, written_in)
-        file_private = item
-      end
-      # The port keeps one type for a private `Foo` and a public `Foo` of another file, where hosted has two: a type
-      # nested in it that none of this file's declarations wrote belongs to the other.
-      if i > 0 && file_private
-        member_of = item.namespace
-        if member_of && member_of.object_id == file_private.object_id && !declared_in_file?(item, written_in)
-          return nil
-        end
       end
       curr = item
       i = i + 1

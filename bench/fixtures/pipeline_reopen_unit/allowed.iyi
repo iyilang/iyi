@@ -1,7 +1,7 @@
 # Not refused, as hosted builds it: a `.cr` file may declare under any prefix (a qualified declaration is how Crystal
 # reopens), a private type of another file is no type here (it is in its own file's scope), a `module array/extra`
 # header is the parser's own qualified declaration, not one the author wrote, and a public `Held` of this file is not
-# the private `Held` of hidden.iyi (hosted has two; the port keeps one, whose `In` is the other file's).
+# the private `Held` of hidden.iyi.
 require "./legacy.cr"
 require "./hidden.iyi"
 import array/extra::{Thing}

@@ -1174,6 +1174,17 @@ class_var_pointer_port() {
   printf 'made 8\n23\n23\n38\n38\n' > "$WORK/out_cr_class_var_pointer.txt"
   prelude_port class_var_pointer "$REPO/bench/fixtures/compile_class_var_pointer" main.iyi
 }
+# A def that says `: Nil` answers nil where no `break` is taken. The shipped compiler takes what it ends in where that has the
+# `break`'s type: its wrong answer is held beside the right one, and when it mends this the two need no telling apart.
+nil_answer_apart_port() {
+  prelude_shipped nil_answer_apart "$REPO/bench/fixtures/compile_nil_answer" hosted_apart.iyi || return 1
+  printf '300\n1\n7\n30\n3\n' | cmp -s - "$WORK/out_cr_nil_answer_apart.txt" || {
+    printf '%s\n' "the shipped compiler no longer answers 300 1 7 30 3 for hosted_apart.iyi: $(tr '\n' ' ' < "$WORK/out_cr_nil_answer_apart.txt")" > "$WORK/why"
+    return 1
+  }
+  printf 'nil\nnil\nnil\n30\nnil\n' > "$WORK/out_cr_nil_answer_apart.txt"
+  prelude_port nil_answer_apart "$REPO/bench/fixtures/compile_nil_answer" hosted_apart.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -2426,6 +2437,13 @@ if class_var_pointer_port; then
   echo "  compile_class_var_pointer: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_class_var_pointer.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_class_var_pointer: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if nil_answer_apart_port; then
+  echo "  compile_nil_answer/hosted_apart: the port answers nil where the shipped build takes what the def ends in"
+else
+  echo "  FAIL: compile_nil_answer/hosted_apart: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8276,9 +8294,14 @@ mutate_compiler_source "a block that reads a variable a loop's condition leaves 
   -- check_port_fn typing_port emptied_values
 mutate_compiler_source "what a Nil def's body ends in is the call's value" \
   "$REPO/src/compiler/lower/call.iyi" \
-  '&& answers_nil?(def_node) && !within_type?(given, ret)' \
+  '&& answers_nil?(def_node)' \
   '&& answers_nil?(def_node) && false' \
   -- check_port_fn typing_port nil_answer
+mutate_compiler_source "what a Nil def's body ends in is the call's value where a break gives the same type" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '&& answers_nil?(def_node)' \
+  '&& answers_nil?(def_node) && !(ret.is_a?(UnionType) && ret.union_types.includes?(given))' \
+  -- check_port_fn nil_answer_apart_port
 mutate_compiler_source "a yield whose block leaves nothing is no value a test took away" \
   "$REPO/src/compiler/lower/helpers.iyi" \
   '    return false if writer.nil? || !given.is_a?(Compiler::Syntax::Ast::Block)' \

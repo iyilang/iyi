@@ -1462,13 +1462,6 @@ private def answers_nil?(definition : Def) : Bool
   written.is_a?(Path) && written.names.size == 1 && written.names[0] == "Nil"
 end
 
-# Whether every member of *type* is one of *holder*.
-private def within_type?(type : Type, holder : Type) : Bool
-  members = type.is_a?(UnionType) ? type.union_types : [type]
-  held = holder.is_a?(UnionType) ? holder.union_types : [holder]
-  members.all? { |member| held.any? { |one| one == member } }
-end
-
 # Hosted Phi#add emits unreachable for a NoReturn body or call result. Its
 # builder makes that a no-op when the current block already has a terminator.
 pub def finish_block_call_body(low : Lowerer, phi : LowerPhi, body_t : Type, ret : Type) : Nil
@@ -1631,8 +1624,9 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
     visit_node(low, def_node.body)
   end
   given = body_t.as(Type)
-  if !noreturn && !block_ended?(low) && !given.is_a?(NoReturnType) && answers_nil?(def_node) && !within_type?(given, ret)
-    # What a def that says `: Nil` ends in is not its value, and the call's type has the `break`s' beside Nil alone.
+  if !noreturn && !block_ended?(low) && !given.is_a?(NoReturnType) && answers_nil?(def_node)
+    # What a def that says `: Nil` ends in is not its value. Hosted takes it where a `break` gives the call another type: a value of
+    # that type as it is, and of any other type the wrong memory.
     given = low.analysed.program.nil_type
     low.last = llvm_nil(low)
   end

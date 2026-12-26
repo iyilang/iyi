@@ -33,6 +33,10 @@
 
 ### Fixed
 
+- **A call of a def that says `: Nil` answers nil where its block's `break` is
+  not taken, in the self-hosted compiler.** `hit = (1..3).each { |i| break i if
+  i > 20; i * 100 }` gave 300, what the block ended in, as if it had been found;
+  with a `break` of another type it was a wrong value or a refusal.
 - **The self-hosted compiler keeps two files' private types of one name
   apart.** `private struct Item` in two files a program requires was one type
   with the fields of both, or was refused where both have a method of one

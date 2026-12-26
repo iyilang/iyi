@@ -183,6 +183,16 @@
   wrote the def in the self-hosted compiler.** Of `m(x : self, y = 1)` and
   `m(x : Base, y = 1)`, a subclass's call or a `super` that leaves `y` out
   ran the second one, or was refused where there is no second one.
+- **A class answers an abstract def that takes `self` with one that takes
+  `self` in the self-hosted compiler.** `abstract def same?(other : self)` and
+  `def same?(other : self)` in the subclass was "must be implemented by ..",
+  as `Union(A, B)` for `A | B` was. In a generic class, and where the
+  parameter is a `_` or an `Array(_)`, it was refused as not ported.
+- **The self-hosted compiler reads a number a class gives its generic
+  superclass.** `W` in a def of `class Row < Grid(Char, 6)` was a type named 6.
+- **Overloads stand in the hosted order in the self-hosted compiler** where one
+  takes the class's own `G(T)`, a class method takes a subclass's `H(T)`, one
+  takes `_` beside `self`, or one is written again in front of a wider one.
 - **The self-hosted compiler binds a free variable to the first type of a
   module's includers by name, not to the first one made.** `f(x : C(T))` given
   a value held as a module took another overload for some of its classes.

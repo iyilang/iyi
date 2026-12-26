@@ -10656,7 +10656,8 @@ pub class TopLevelVisitor < Visitor
         next unless result.nil?
         found = [] of Def
         owners = [] of ModuleType
-        impl_lookup_defs(target, name, found, owners, Set(UInt64).new)
+        seen = Set(UInt64).new
+        impl_lookup_defs(target, name, found, owners, seen)
         answered = false
         unknown = false
         found.each_with_index do |candidate, index|
@@ -10669,6 +10670,8 @@ pub class TopLevelVisitor < Visitor
           result = "not ported: impl #{trait_label} for #{target_label}, whether #{name} answers the trait's requirement (hosted AbstractDefChecker#answers?)"
           next
         end
+        # The trait's own defs of the name do not answer for it, but they are named: hosted asks after the include.
+        impl_lookup_defs(trait_mod, name, found, owners, seen)
         names = [] of String
         found.each_with_index { |candidate, index| names << impl_def_full_name(owners[index], candidate) }
         result = "impl #{trait_label} for #{target_label} does not answer #{impl_def_full_name(trait_mod, required)}: #{names.join(" and ")} #{names.size == 1 ? "takes" : "take"} other parameters, so a call through #{trait_label} has no method to run. Write the method with the requirement's parameters; where it says `self`, #{target_label} will do"

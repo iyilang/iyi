@@ -219,7 +219,7 @@ prove_mutation "a source of other bytes is read" "$REPO/src/compiler/loader.iyi"
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a second file is left out" "$REPO/src/compiler/loader.iyi" \
-  '    @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }' '    nil' \
+  '    @more_entries.each { |file| resolve_more(file) }' '    nil' \
   -- asks "check hello.iyi err.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

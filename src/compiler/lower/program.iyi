@@ -97,6 +97,7 @@ pub def declare_unit(prog : SemanticProgram, file : String, node : ASTNode) : Ni
   return if prog.loaded_files.includes?(key)
   prog.loaded_files.add(key)
   prog.load_order.root(key)
+  SemanticProgram.declaring = key
   inner = TopLevelVisitor.new(prog, key)
   saved = prog.current_imports
   saved_defs = prog.current_import_defs
@@ -106,6 +107,7 @@ pub def declare_unit(prog : SemanticProgram, file : String, node : ASTNode) : Ni
   prog.file_import_defs[file] = prog.current_import_defs
   node.accept(inner)
   inner.finish
+  SemanticProgram.declaring = nil
   prog.current_imports = saved
   prog.current_import_defs = saved_defs
   if unit = inner.unit

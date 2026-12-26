@@ -1,0 +1,81 @@
+# The bodies of a program that is read and not built: many files at once, what one of them says wrong leaving the others
+# (`iyi lsp`, for the questions over a workspace). Each statement of the root is typed as the definition probes are, in a task
+# a raise ends: a file's own code is one of them.
+
+module compiler/lower/survey
+
+import compiler/command/json_report::{JsonReport}
+import compiler/lower/program::{TypedProgram}
+import compiler/mod/modfile::{ModErrors}
+import compiler/semantic/late_instances::{LateInstances}
+import compiler/semantic/main_visitor::{MainVisitor, ProbeCollect}
+import compiler/semantic/top_level::{normalize_path}
+import compiler/syntax/ast::{ASTNode, Expressions}
+import compiler/syntax/visitor::{Visitor}
+
+# A statement that does not type: its file, what it says, and whether the text of that file is what is wrong. A library's
+# def that one program calls in a way it does not take is met by whoever is typed after it.
+pub class UntypedStatement
+  getter file : String
+  getter message : String
+  getter own : Bool
+
+  def initialize(@file : String, @message : String, @own : Bool)
+  end
+end
+
+pub def survey_bodies(typed : TypedProgram) : Array(UntypedStatement)
+  visitor = typed.visitor
+  root = typed.root
+  statements = root.is_a?(Expressions) ? root.expressions : [root] of ASTNode
+  visitor.preseed_late_instances(LateInstances.seed) unless LateInstances.seed.empty?
+  typed.prog.initializer_symbols_numbered = true
+  ModErrors.caught { visitor.number_initializer_symbols(root) }
+  met = collected(visitor) { visitor.type_apart(statements, 0, statements.size) }
+  # A call on a generic class is typed over the instances the class has then, and a statement before may have found none of
+  # those one after it makes: what it led to is typed again, now that they are all there.
+  wanting = met.numbers.concat(met.late).uniq.sorted
+  met.failed.each_key { |key| visitor.def_instances.delete(key) }
+  visitor.def_instances.forget_late
+  met = collected(visitor) { wanting.each { |number| visitor.type_apart(statements, number, number + 1) } }
+  ModErrors.caught { visitor.recalculate_subclass_calls }
+  ModErrors.caught { visitor.type_unallocated_instance_initializers }
+  ModErrors.caught { visitor.check_late_narrowings }
+  found = [] of UntypedStatement
+  met.numbers.each_with_index do |number, at|
+    file = StatementFile.of(statements[number])
+    place = met.places[at]
+    # What a macro wrote is the file's that called it, unless another macro may have been meant.
+    place = nil if place && place.macro_text && typed.prog.macro_guessed
+    place = JsonReport.site(place) if place
+    own = !place.nil? && normalize_path(place.import_file) == file
+    found << UntypedStatement.new(file, met.messages[at], own)
+  end
+  found
+end
+
+private def collected(visitor : MainVisitor, & : -> Nil) : ProbeCollect
+  collect = ProbeCollect.new
+  visitor.probe_collect = collect
+  yield
+  visitor.probe_collect = nil
+  collect
+end
+
+# The file the first node of a statement that has a place is written in.
+class StatementFile < Visitor
+  getter found : String = ""
+
+  def self.of(statement : ASTNode) : String
+    first = StatementFile.new
+    statement.accept(first)
+    first.found
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if @found.empty? && (place = node.location)
+      @found = normalize_path(place.import_file)
+    end
+    @found.empty?
+  end
+end

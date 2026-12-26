@@ -331,6 +331,11 @@ pub class InstanceTable
     @instances.each { |instance| yield instance if instance }
   end
 
+  # Forgets the instances that typed a call on a generic class over the instances the class had then.
+  def forget_late : Nil
+    @instances.each_with_index { |instance, place| @instances[place] = nil if instance && instance.late_noted }
+  end
+
   def delete(key : String) : Nil
     if place = @places[key]?
       @instances[place] = nil
@@ -722,6 +727,8 @@ pub class ProbeCollect
   # The refusal strict mode would raise in the probe being typed, and whether it is put off (LateInstances.defer?).
   @first : String? = nil
   @first_deferred : Bool = false
+  # Where the program is wrong by it.
+  @first_place : Location? = nil
   # The number of the probe being typed, or of the last one typed, and whether one raised.
   getter number : Int32 = -1
   property raised : Bool = false
@@ -730,6 +737,11 @@ pub class ProbeCollect
   # The probes that did not type, in order: what each said, and whether it is put off.
   getter messages : Array(String) = [] of String
   getter deferrals : Array(Bool) = [] of Bool
+  getter places : Array(Location?) = [] of Location?
+  # The number each of them has among the statements typed.
+  getter numbers : Array(Int32) = [] of Int32
+  # The statements that typed a call on a generic class, over the instances it had then (LateInstances).
+  getter late : Array(Int32) = [] of Int32
   # The instances (by key) whose typing met a refusal, with the first. Hosted keeps an instance its error left, so a later
   # probe that calls it reads its declared return type, or no type when it declares none, and is told nothing
   # (told_instance?). A refusal met after its probe's first is one hosted never reached: the next probe that calls the
@@ -755,6 +767,7 @@ pub class ProbeCollect
     @number = number
     @first = nil
     @first_deferred = false
+    @first_place = nil
     @pending_keys.clear
     @pending_marks.clear
     @pending_refusals.clear
@@ -767,6 +780,7 @@ pub class ProbeCollect
     @unsure = true if refusal.unsure
     @first = refusal.reason
     @first_deferred = deferred
+    @first_place = refusal.origin.node.location
     @told.add(refusal.origin.object_id)
     nil
   end
@@ -776,6 +790,7 @@ pub class ProbeCollect
     return nil if missing.nil? || !@first.nil?
     @unsure = true if unsure
     @first = missing
+    @first_place = at
     @told_names << at unless at.nil?
     # The instance that wrote the name failed with it, and the probe tells it.
     if met = @probe_failures.find { |refusal| refusal.reason == missing }
@@ -852,6 +867,8 @@ pub class ProbeCollect
     if said = @first
       @messages << said
       @deferrals << @first_deferred
+      @places << @first_place
+      @numbers << @number
       @first = nil
     end
   end
@@ -6749,22 +6766,32 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  private def definition_probe?(statement : ASTNode) : Bool
+    statement.is_a?(If) && statement.as(If).iyi_definition_probe
+  end
+
   # Types the definition probes *statements* start with, and returns how many there are. Collected probes are typed in a task:
   # one that raises (what the type system refuses on its own) ends the task, is kept as that probe's error, and the next one
   # is typed by a visitor that holds nothing of it, so every probe is typed in this run however many do not type.
   def type_probes(statements : Array(ASTNode)) : Int32
     count = 0
     while count < statements.size
-      probe = statements[count]
-      break unless probe.is_a?(If) && probe.as(If).iyi_definition_probe
+      break unless definition_probe?(statements[count])
       count += 1
     end
-    collect = @probe_collect
-    if collect.nil? || @total
+    if @probe_collect.nil? || @total
       type_probes_from(statements, 0, count)
-      return count
+    else
+      type_apart(statements, 0, count)
     end
-    from = 0
+    count
+  end
+
+  # Types the *statements* from *from* on, up to *count*, in tasks a raise ends (ProbeCollect): definition probes, and in a
+  # survey the program's own code (lower/survey).
+  def type_apart(statements : Array(ASTNode), from : Int32, count : Int32) : Nil
+    collect = @probe_collect
+    return if collect.nil?
     worker = self
     imports = @program.current_imports
     import_defs = @program.current_import_defs
@@ -6782,7 +6809,7 @@ pub class MainVisitor < TypeNodeHost
       @program.current_import_defs = import_defs
       worker = after_raised_probe
     end
-    count
+    nil
   end
 
   def type_probes_from(statements : Array(ASTNode), from : Int32, count : Int32) : Nil
@@ -6794,8 +6821,13 @@ pub class MainVisitor < TypeNodeHost
       saved_ntf = @needs_type_filters
       @vars = @vars.dup
       @needs_type_filters = 0
-      @in_definition_probe = true
-      @reach_probing = true
+      statement = statements[i]
+      probing = definition_probe?(statement)
+      @in_definition_probe = probing
+      @reach_probing = probing
+      imports = @program.current_imports
+      import_defs = @program.current_import_defs
+      enter_file_scope(statement) unless probing
       enter_frame(nil)
       @told_name_met = false
       LateInstances.begin_root
@@ -6805,14 +6837,17 @@ pub class MainVisitor < TypeNodeHost
         @total = true
         @program.probing = true
       end
-      statements[i].accept(self)
+      statement.accept(self)
       if live = collect
         @total = false
         @program.probing = false
         live.end_probe(@program.take_probe_missing, @program.probe_missing_at, unsure_now?)
+        live.late << i if LateInstances.defer?
       end
       @in_definition_probe = false
       @reach_probing = false
+      @program.current_imports = imports
+      @program.current_import_defs = import_defs
       @vars = saved_vars
       @needs_type_filters = saved_ntf
       i += 1

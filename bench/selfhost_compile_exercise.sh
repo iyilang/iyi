@@ -8083,6 +8083,11 @@ mutate_compiler_source "a generic written out takes a lib's typedef of its insta
   '    return RestrictResult.no_match if arg.is_a?(TypeDefType) && ((written.is_a?(Generic)' \
   '    return RestrictResult.no_match if false && arg.is_a?(TypeDefType) && ((written.is_a?(Generic)' \
   -- check_port_fn typing_port typedef_self
+mutate_compiler_source "a lib's typedef has no parents in a macro" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @typedef.macro_parents' \
+  '    [] of Type' \
+  -- check_port_fn typing_port typedef_self
 mutate_compiler_source "a primitive computes with a lib's typedef as itself" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   '  t1 = t1.remove_typedef unless name == "class"' \

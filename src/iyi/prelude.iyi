@@ -11642,7 +11642,8 @@ require "./file"
       end
     {% end %}
     done = 0_u64
-    if (to | from) & 7_u64 == 0_u64
+    # x86_64 reads and writes a word wherever it lies.
+    if {{ flag?(:x86_64) }} || (to | from) & 7_u64 == 0_u64
       # Four words read before any is written, then the rest one at a time.
       while done &+ 32_u64 <= count
         a = Pointer(UInt64).new(from &+ done).value
@@ -11723,6 +11724,15 @@ require "./file"
 # and a join of 1,000,000 strings took 6.6 ms against 5.1.
 struct Pointer(T)
   def copy_run(source : Pointer(T), count : Int32) : Nil
+    {% if !flag?(:release) && T < Number %}
+      # A number is its bytes, and only a release build makes the loop below a copy of them by itself. A run
+      # that meets its own source goes on element by element.
+      bytes = count.unsafe_to_u64 &* sizeof(T).unsafe_to_u64
+      if count >= 8 && address &- source.address >= bytes && source.address &- address >= bytes
+        memcpy(self.as(Void*), source.as(Void*), bytes)
+        return
+      end
+    {% end %}
     index = 0
     while index < count
       self[index] = source[index]

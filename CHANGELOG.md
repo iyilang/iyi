@@ -49,6 +49,9 @@
 
 ### Fixed
 
+- **A macro compares a type a `lib` names in the self-hosted compiler.**
+  `{% if T < Number %}` with `type Num = Int32` for `T` was refused as not
+  ported; such a type has the parents of the one it names.
 - **The self-hosted compiler keeps two files' private types of one name
   apart.** `private struct Item` in two files a program requires was one type
   with the fields of both, or was refused where both have a method of one

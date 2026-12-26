@@ -83,3 +83,24 @@ puts typeof(named(1)), typeof(listed(1)), typeof(kept([1])), typeof(cleaned(1)),
 flows(0)
 looped(3)
 unreached
+
+# What a def's `yield` leaves is what the block does: nothing, in a loop no value reaches.
+def shown(&) : Nil
+  puts yield 1
+end
+
+def handed(&) : Nil
+  shown { |a| yield a }
+end
+
+def emptied : Nil
+  v = "a"
+  while v.nil?
+    shown { |b| v }
+    handed { |b| v }
+  end
+  shown { |b| b }
+  handed { |b| v }
+end
+
+emptied

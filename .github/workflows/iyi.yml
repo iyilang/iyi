@@ -5169,7 +5169,8 @@ jobs:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-gates') }}
     runs-on: windows-2025
-    timeout-minutes: 90
+    # 71 minutes on a usual runner; one a third slower was cut at 90 with every gate green so far.
+    timeout-minutes: 120
     name: "The language and collector gates, on Windows"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

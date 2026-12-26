@@ -416,12 +416,9 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     pending_visit_node("super to the primitive #{primitive} (hosted call.cr: codegen_primitive with the scope as owner)")
   end
   # `class` on a module-typed value of one includer is that includer's metaclass id (hosted type_id(type.metaclass) of
-  # the one lookup match); the receiver is still evaluated. The other primitives read the value as the module's.
-  trait_class_receiver : Type? = nil
+  # the one lookup match), which lower_primitive_call reads off the module. The other primitives read the value as the module's.
   if single_dispatch && !primitive.nil? && !single_dispatch.as(DispatchTarget).receiver.is_a?(VirtualType) && !single_dispatch.as(DispatchTarget).receiver.is_a?(VirtualMetaclassType)
-    if primitive == "class" && node.obj
-      trait_class_receiver = single_dispatch.as(DispatchTarget).receiver
-    else
+    unless primitive == "class" && node.obj
       pending_visit_node("a primitive dispatched on trait receiver #{single_dispatch.as(DispatchTarget).receiver.full_name} (hosted call.cr: trait dispatch)")
     end
   end
@@ -460,7 +457,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       return
     end
     # The receiver and arguments are lowered first: the hosted cleanup transforms them before it marks the caller.
-    lower_primitive_call(low, node, def_node, trait_class_receiver)
+    lower_primitive_call(low, node, def_node)
     note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
     return
   end
@@ -873,7 +870,8 @@ def virtual_arm_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call, concret
       return level if dispatch_owned_by?(targets, level)
       converts = !low.analysed.unconverted_calls.includes?(node.object_id)
       found = low.analysed.lookup_call_arms(lookup_in, owner, node.name, node.args, node, ArmWalk::Modules, false, false, converts)
-      return level unless found.matches.empty?
+      # A copy of the inherited def, made for another call, is what the call runs above this level.
+      return level unless found.matches.all? { |match| low.analysed.program.inherited_copy?(match.definition) }
     end
     if level.is_a?(ClassType)
       current = level.as(ClassType).superclass

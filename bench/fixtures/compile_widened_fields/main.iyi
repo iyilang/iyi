@@ -71,6 +71,7 @@ class Ring(T)
   @next : self | Nil = nil
   @all = [] of self
   @pair : {self, Int32} | Nil = nil
+  @kind : self.class | Nil = nil
 
   def initialize(@held : T)
   end
@@ -83,7 +84,7 @@ class Ring(T)
   end
 
   def told : String
-    "#{typeof(@next)} #{typeof(@all)} #{typeof(@pair)}"
+    "#{typeof(@next)} #{typeof(@all)} #{typeof(@pair)} #{typeof(@kind)}"
   end
 end
 

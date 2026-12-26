@@ -951,7 +951,7 @@ pub class BlockOwner
   # the yielding method's receiver (hosted: `method ::f` for a block passed to `[1].each` in `f`).
   getter return_owner : Type?
   # Storage belongs to the block, including writes from its nested blocks.
-  getter local_storage : LocalStorage
+  property local_storage : LocalStorage
   # Break flow joins the caller only after every yield has been typed.
   property exits : Array(LocalTable)
   # The types the first `yield` to type the block gave its parameters (MainVisitor#yields_widened?).
@@ -11389,8 +11389,10 @@ pub class MainVisitor < TypeNodeHost
       elsif types = write.types
         value = write.value.as(Type)
         now = types[write.name]?
+        # Journaled where it changes nothing too: the instance being typed around this one makes the write again from its own
+        # list, over a table that may not hold it then.
+        note_settle_entry(types, write.name)
         if now.nil? || now.as(Type) != value
-          note_settle_entry(types, write.name)
           types[write.name] = now ? @program.type_merge(now.as(Type), value) : value
         end
       elsif list = write.list
@@ -12404,7 +12406,8 @@ pub class MainVisitor < TypeNodeHost
       @var_unions = LocalTable.new
     end
     @nil_candidates = Set(String).new
-    @nil_resets = Set(String).new
+    reused_resets = reused_unions ? @def_nil_resets[target_def]? : nil
+    @nil_resets = reused_resets || Set(String).new
     @var_declared = Hash(String, DeclaredLocal).new
     @var_owners = Hash(String, LocalStorage).new
     old_break_types = @break_types
@@ -12448,6 +12451,8 @@ pub class MainVisitor < TypeNodeHost
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         # A local declared without a value is not in @vars until its first write, which may be the block's.
         old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
+        # Nor is one the branch the block is written in narrowed out, which the block can write and the branch read after.
+        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         writer_owner = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, old_dead_depth, @reach_owner)
         writer_owner.literal_def = @literal_def
         writer_owner.literal_enclosing = @literal_enclosing
@@ -12455,10 +12460,13 @@ pub class MainVisitor < TypeNodeHost
         writer_owner.typedef_self = @typedef_self
         writer_owner.inert_depth = @inert_depth
         if @settle_depth > 0 && (former = @block_owners[blk]?)
-          # The instances the callee's own blocks were typed for leave the flows of this block's `break`s there again, as its
-          # values (start_breaks).
+          # The instances the callee's own blocks were typed for, taken again as they are, leave the flows of this block's
+          # `break`s, and what it writes to its own locals and reads unset, where they left them before (start_breaks).
           former.exits.truncate(0, 0)
           writer_owner.exits = former.exits
+          held_locals = former.local_storage
+          held_locals.unions.clear
+          writer_owner.local_storage = LocalStorage.new(held_locals.unions, Set(String).new, held_locals.nil_resets, Hash(String, DeclaredLocal).new)
         end
         @block_owners[blk] = writer_owner
         enter_block_path(blk, target_def)
@@ -15536,6 +15544,7 @@ pub class MainVisitor < TypeNodeHost
       cloned = match.definition.clone
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
+        @program.record_inherited_copy(cloned)
         copies << {change_owner.as(ModuleType), cloned, @program.macro_owner(match.definition)}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
@@ -16593,7 +16602,9 @@ pub class MainVisitor < TypeNodeHost
     # The overloads are tried in the order any call tries them, and what the one taken makes of the arguments is the
     # match's; an `initialize` is looked for in the type itself only (hosted lookup_matches_without_parents).
     walk = name == "initialize" ? ArmWalk::Own : ArmWalk::Parents
-    arms = lookup_call_arms(lookup_in, scope.as(Type), name, node.args, node, walk, false, false)
+    # `self` in what a def there takes is the type it is looked up in, not the receiver (hosted Type#lookup_matches, whose
+    # owner is the ancestor `super` asks).
+    arms = lookup_call_arms(lookup_in, lookup_in, name, node.args, node, walk, false, false)
     if arms.cover_all?
       if arms.matches.size > 1
         @super_arms = arms.matches

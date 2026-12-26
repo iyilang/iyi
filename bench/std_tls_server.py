@@ -16,7 +16,7 @@ the client's Finished and echoing `echo:` and what the client sent, so a
 client whose Finished is wrong is answered with an alert and no echo.
 
 Written for this one purpose over Python's cryptography: the key schedule,
-the record layer and the messages of RFC 8446, no more than the scenarios
+the record layer and the messages of RFC 9846, no more than the scenarios
 use, and for two scenarios a whole TLS 1.2 handshake over the scripted
 client's PRF and records. Not a TLS server for anything else.
 """
@@ -36,11 +36,20 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM, ChaCha20Poly1305
 from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
 from cryptography.x509.oid import NameOID
 
+# Optional MTC peer fixtures, used only by std_mtc_exercise.sh.
+MTC_MODE = os.environ.get("IYI_MTC_SCENARIO")
+MTC_DIR = os.environ.get("IYI_MTC_DIR")
+
 SCENARIOS = {
     "ok": "a correct handshake, ECDSA P-256 leaf, AES-128-GCM",
     "rsa": "an RSA leaf signing CertificateVerify with RSASSA-PSS",
     "p384": "a P-384 leaf signing with ecdsa_secp384r1_sha384",
     "ed25519": "an Ed25519 leaf signing CertificateVerify with ed25519",
+    "mldsa": "an ML-DSA-65 leaf signing CertificateVerify with empty context",
+    "mldsa-bad-cv": "an ML-DSA-65 CertificateVerify signature one bit off",
+    "mldsa-context": "an ML-DSA-65 CertificateVerify signed with a nonempty context",
+    "mldsa-mismatch": "an ML-DSA-65 key named mldsa87",
+    "mldsa-p256": "a P-256 key named mldsa65",
     "aes256": "TLS_AES_256_GCM_SHA384, the SHA-384 key schedule",
     "chacha": "TLS_CHACHA20_POLY1305_SHA256",
     "ccs": "a ChangeCipherSpec before the encrypted flight",
@@ -154,10 +163,16 @@ SCENARIOS = {
     "hybrid-long-ct": "an X25519MLKEM768 share of 1121 bytes",
     "hybrid-bad-ct": "an X25519MLKEM768 ciphertext of random bytes: the client's secret is its implicit rejection's",
     "hybrid-zero-x25519": "an X25519MLKEM768 share whose X25519 key is of small order",
+    "p256-short-share": "SecP256r1MLKEM768 ServerHello one byte short",
+    "p256-long-share": "SecP256r1MLKEM768 ServerHello one byte long",
+    "p256-bad-point": "SecP256r1MLKEM768 ServerHello with an invalid point",
+    "p384-short-share": "SecP384r1MLKEM1024 ServerHello one byte short",
+    "p384-long-share": "SecP384r1MLKEM1024 ServerHello one byte long",
+    "p384-bad-point": "SecP384r1MLKEM1024 ServerHello with an invalid point",
     "hrr-hybrid": "a HelloRetryRequest for X25519MLKEM768, whose share was sent",
 }
 
-# X25519MLKEM768 (draft-ietf-tls-ecdhe-mlkem): cryptography has ML-KEM
+# X25519MLKEM768 (RFC 10024): cryptography has ML-KEM
 # from 48 on, over an OpenSSL that has it. Without it the scenario that
 # completes a hybrid handshake is not served (main writes WORKDIR/mlkem
 # when it is), and the refusals, which need no ML-KEM, still are.
@@ -166,6 +181,12 @@ try:
     mlkem.MLKEM768PrivateKey.generate()
 except Exception:
     mlkem = None
+
+try:
+    from cryptography.hazmat.primitives.asymmetric import mldsa
+    mldsa.MLDSA65PrivateKey.generate()
+except (ImportError, AttributeError, ValueError):
+    mldsa = None
 
 # The tickets issued, by their bytes: (PSK, suite, age_add, when).
 TICKETS = {}
@@ -202,6 +223,8 @@ class Pki:
         self.keys = {"p256": ec.generate_private_key(ec.SECP256R1()), "p384": ec.generate_private_key(ec.SECP384R1()),
                      "rsa": rsa.generate_private_key(public_exponent=65537, key_size=2048),
                      "ed25519": ed25519.Ed25519PrivateKey.generate()}
+        if mldsa:
+            self.keys["mldsa65"] = mldsa.MLDSA65PrivateKey.generate()
         self.leaves = {k: issue("leaf", v, self.inter.subject, self.inter_key, False, ["*.tls.test"]) for k, v in self.keys.items()}
         self.wrong_host = issue("leaf", self.keys["p256"], self.inter.subject, self.inter_key, False, ["other.example"])
         self.expired = issue("leaf", self.keys["p256"], self.inter.subject, self.inter_key, False, ["*.tls.test"],
@@ -215,6 +238,15 @@ class Pki:
         # A leaf whose keyUsage is keyEncipherment alone: it may not sign.
         no_sign = x509.KeyUsage(False, False, True, False, False, False, False, False, False)
         self.no_sign = issue("leaf", self.keys["p256"], self.inter.subject, self.inter_key, False, ["*.tls.test"], extra=[(no_sign, True)])
+        if MTC_MODE:
+            if not MTC_DIR:
+                raise ValueError("IYI_MTC_DIR is required with IYI_MTC_SCENARIO")
+            with open(os.path.join(MTC_DIR, "leaf.der"), "rb") as f:
+                self.mtc_leaf = x509.load_der_x509_certificate(f.read())
+            with open(os.path.join(MTC_DIR, "ca.der"), "rb") as f:
+                self.mtc_ca = x509.load_der_x509_certificate(f.read())
+            with open(os.path.join(MTC_DIR, "key.pem"), "rb") as f:
+                self.keys["mtc"] = serialization.load_pem_private_key(f.read(), password=None)
 
     def staple_for(self, cert):
         """A good OCSP response for *cert*, signed by the intermediate that
@@ -424,6 +456,13 @@ class Conn:
     def serve(self):
         ch, sid, suites, sni, share, alpn, exts = self.client_hello()
         s = sni.split(".")[0]
+        if MTC_MODE:
+            assert sni == "b.example", f"unexpected MTC test name {sni!r}"
+            if MTC_MODE == "unoffered":
+                assert 51764 not in exts, "trust_anchors was offered"
+            else:
+                assert exts.get(51764) == bytes.fromhex("00050481fd5901"), "incorrect trust_anchors offer"
+            s = "mtc"
         token = None
         if s.startswith("untrusted-late-"):
             s, token = "untrusted-late", s[len("untrusted-late-"):]
@@ -529,6 +568,22 @@ class Conn:
         elif s == "sh-wrong-group":
             mine = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
             e += ext(51, b"\x00\x17" + struct.pack(">H", 65) + mine)
+        elif s in ("p256-short-share", "p256-long-share", "p256-bad-point",
+                   "p384-short-share", "p384-long-share", "p384-bad-point"):
+            wide = s.startswith("p384")
+            group, curve, ct_size = (0x11ed, ec.SECP384R1(), 1568) if wide else (0x11eb, ec.SECP256R1(), 1088)
+            client_share = dict(key_shares(exts)).get(group)
+            assert client_share is not None and len(client_share) == (1665 if wide else 1249)
+            point = ec.generate_private_key(curve).public_key().public_bytes(
+                serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+            if s.endswith("bad-point"):
+                point = b"\x04" + bytes(len(point) - 1)
+            mine = point + os.urandom(ct_size)
+            if s.endswith("short-share"):
+                mine = mine[:-1]
+            elif s.endswith("long-share"):
+                mine += b"\x00"
+            e += ext(51, struct.pack(">HH", group, len(mine)) + mine)
         elif s.startswith("hybrid") and s != "hybrid-offer":
             # The client's hybrid share is its ML-KEM-768 encapsulation key,
             # then its X25519 key; this side answers the ciphertext, then
@@ -566,6 +621,12 @@ class Conn:
                 time.sleep(0.5)
             return
         self.sock.sendall(record)
+        if s in ("p256-short-share", "p256-long-share", "p256-bad-point",
+                 "p384-short-share", "p384-long-share", "p384-bad-point"):
+            header, body = self.record()
+            assert header[0] == 21 and body == b"\x02\x2f", f"{s}: expected fatal illegal_parameter, got {header.hex()} {body.hex()}"
+            print(f"{s}: received fatal illegal_parameter", flush=True)
+            return
         if s in ("tls12", "no-echo", "suite-unoffered", "zero-share", "compression", "sh-extension", "oversize", "sh-wrong-group",
                  "sh-and-more", "hybrid-short-ct", "hybrid-long-ct", "hybrid-zero-x25519", "hrr-p384-bad") or (psk is not None and s in ("resume-identity", "resume-hash", "resume-no-share")):
             return
@@ -591,6 +652,13 @@ class Conn:
             self.sock.sendall(plain(20, b"\x01"))
 
         ee_ext = b""
+        if MTC_MODE:
+            available = {
+                "ee-empty": bytes.fromhex("0000"),
+                "ee-zero-id": bytes.fromhex("000100"),
+                "ee-truncated": bytes.fromhex("00020481"),
+            }.get(MTC_MODE, bytes.fromhex("00050481fd5901"))
+            ee_ext += ext(51764, available)
         if s == "alpn" and "http/1.1" in alpn:
             ee_ext += ext(16, struct.pack(">H", 9) + b"\x08http/1.1")
         if s == "alpn-unoffered":
@@ -617,11 +685,14 @@ class Conn:
         if s == "certreq-no-sigalgs":
             messages.append(message(13, b"\x00" + struct.pack(">H", 4) + ext(0xff02, b"")))
         kind = {"rsa": "rsa", "cv-pkcs1": "rsa", "p384": "p384", "cv-wrong-curve": "p384", "ed25519": "ed25519",
-                "bad-cv-ed25519": "ed25519"}.get(s, "p256")
+                "bad-cv-ed25519": "ed25519"}.get(s, "mldsa65" if s.startswith("mldsa") and s != "mldsa-p256" else "p256")
         leaf = {"wrong-host": self.pki.wrong_host, "expired": self.pki.expired, "untrusted": self.pki.untrusted,
                 "untrusted-late": self.pki.untrusted, "untrusted-hold": self.pki.untrusted,
                 "ku-no-sign": self.pki.no_sign}.get(s, self.pki.leaves[kind])
         sent = (leaf, self.pki.inter) * (6 if s == "cert-many" else 1)
+        if MTC_MODE:
+            kind = "mtc"
+            sent = (self.pki.mtc_leaf, self.pki.mtc_ca) if MTC_MODE == "entry-second" else (self.pki.mtc_leaf,)
         # Extensions on the leaf's entry (on every entry for cert-entry-ext):
         # signed_certificate_timestamp, which nobody asked for, and the
         # status_request staples the client did ask for, broken one way each.
@@ -634,6 +705,10 @@ class Conn:
             staple = self.pki.staple_for(self.pki.wrong_host)
             leaf_ext = ext(5, b"\x01" + len(staple).to_bytes(3, "big") + staple)
         entry_ext = [leaf_ext if i == 0 or s == "cert-entry-ext" else b"" for i in range(len(sent))]
+        if MTC_MODE:
+            entry_ext[0] = ext(51764, b"x" if MTC_MODE == "entry-data" else b"")
+            if MTC_MODE == "entry-second":
+                entry_ext[1] = ext(51764, b"")
         entries = b"" if s == "cert-empty" else b"".join(len(der(c)).to_bytes(3, "big") + der(c) + len(e).to_bytes(2, "big") + e
                                                          for c, e in zip(sent, entry_ext))
         messages.append(message(11, b"\x00" + len(entries).to_bytes(3, "big") + entries))
@@ -653,11 +728,16 @@ class Conn:
                 scheme, sig = 0x0403, k.sign(signed, ec.ECDSA(hashes.SHA256()))
             elif kind == "ed25519":
                 scheme, sig = 0x0807, k.sign(signed)
+            elif kind == "mldsa65":
+                scheme = 0x0906 if s == "mldsa-mismatch" else 0x0905
+                sig = k.sign(signed, context=b"wrong" if s == "mldsa-context" else b"")
+            elif s == "mldsa-p256":
+                scheme, sig = 0x0905, k.sign(signed, ec.ECDSA(hashes.SHA256()))
             elif s == "cv-ed25519-p256":
                 scheme, sig = 0x0807, k.sign(signed, ec.ECDSA(hashes.SHA256()))
             else:
                 scheme, sig = 0x0403, k.sign(signed, ec.ECDSA(hashes.SHA256()))
-            if s in ("bad-cv", "bad-cv-ed25519"):
+            if s in ("bad-cv", "bad-cv-ed25519", "mldsa-bad-cv"):
                 sig = sig[:-1] + bytes([sig[-1] ^ 1])
             messages.append(message(15, struct.pack(">HH", scheme, len(sig)) + sig))
         if psk is not None and s != "resume-cert":
@@ -694,6 +774,7 @@ class Conn:
         else:
             self.sock.sendall(writer.seal(22, flight, corrupt=(s == "bad-record-mac")))
         if s in ("bad-finished", "bad-cv", "cv-pkcs1", "cv-wrong-curve", "unsolicited-ext", "alpn-unoffered",
+                 "mldsa-bad-cv", "mldsa-context", "mldsa-mismatch", "mldsa-p256",
                  "wrong-host", "untrusted", "expired", "bad-record-mac", "cert-empty", "certreq-no-sigalgs", "cert-many", "ku-no-sign",
                  "certreq-context", "cert-entry-ext", "sni-ack-data", "staple-garbage", "staple-type", "staple-empty",
                  "staple-twice", "staple-other-cert") or (psk is not None and s in ("resume-cert", "early-unoffered")):
@@ -1045,6 +1126,9 @@ def main():
     if mlkem:
         with open(os.path.join(work, "mlkem"), "w") as f:
             f.write("cryptography has ML-KEM-768\n")
+    if mldsa:
+        with open(os.path.join(work, "mldsa"), "w") as f:
+            f.write("cryptography has ML-DSA-65\n")
     with open(os.path.join(work, "port"), "w") as f:
         f.write(str(server.getsockname()[1]))
     # A thread a connection: the std/tls gate runs its broken copies side

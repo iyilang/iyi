@@ -219,6 +219,7 @@ def arguments(source, run_dir, env):
         'std_zstd_exercise.iyi': 'generated compression fixtures',
         'std_math_exercise.iyi': 'the generated math oracle and inputs',
         'std_file_utils_exercise.iyi': 'the cross-device fixture',
+        'std_mtc_exercise.iyi': 'the generated signature and TLS peer inputs',
     }
     missing = without.get(name)
     return [], 'without ' + missing if missing else ''

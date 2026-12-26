@@ -12,6 +12,9 @@
 # were cancelled at 150 minutes (shard 8's first lane held selfhost_bodies_3b's
 # 7,293 s and selfhost_typed_bodies' 885 s, and three gates more; they were
 # weighed 2,900 and 601 here, and bodies_3b was a first-run estimate).
+# This branch's jobs run longer than those limits (Linux 240, darwin 180 and
+# Windows 240 minutes in .github/workflows/iyi.yml), so a deal that fits the
+# weights above has slack here.
 # One row is a gate filename without .sh and its scheduling weight. A missing
 # row uses DEFAULT_WEIGHT and is printed as unweighted; absent gates are ignored.
 #

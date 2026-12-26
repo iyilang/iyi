@@ -459,7 +459,9 @@ src/std/log.iyi 204
 src/std/mail.iyi 262
 src/std/math.iyi 1148
 src/std/mime.iyi 52
-src/std/mlkem.iyi 78
+src/std/mldsa.iyi 113
+src/std/mlkem.iyi 99
+src/std/mtc.iyi 146
 src/std/mutex.iyi 51
 src/std/named_tuple.iyi 27
 src/std/netip.iyi 145
@@ -507,7 +509,7 @@ src/std/tar.iyi 156
 src/std/term.iyi 34
 src/std/text.iyi 121
 src/std/time.iyi 457
-src/std/tls.iyi 1000
+src/std/tls.iyi 1046
 src/std/toml.iyi 269
 src/std/traits.iyi 64
 src/std/tuple.iyi 38
@@ -520,7 +522,7 @@ src/std/uuid.iyi 33
 src/std/weak_ref.iyi 10
 src/std/websocket.iyi 146
 src/std/webtransport.iyi 82
-src/std/x509.iyi 304
+src/std/x509.iyi 325
 src/std/xml.iyi 487
 src/std/xz.iyi 246
 src/std/yaml.iyi 271

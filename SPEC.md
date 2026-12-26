@@ -5802,7 +5802,7 @@ with the pool started whole, and at 17 to 28 MB grown to the work, against
 either way, the best of two runs of best of five: 95 and 96 ms on one
 worker, 48 and 48 on two, 24 and 24 on four, 13 and 13 on eight, 10 and 10
 on twelve. The floor now counts only the threads that filled an
-allocation slice since the last collection (part 10).
+allocation slice since the last collection (part 10), and is 8 MiB at least.
 `bench/spawn_eligible.sh` holds it on a pool of four: one spawn starts one
 worker, also when it lands, every time, between the worker's first empty
 look and its idle count; four tasks that each spin until all four have started,

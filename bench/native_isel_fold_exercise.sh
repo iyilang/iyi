@@ -254,7 +254,7 @@ expect("indexed", "shared_field", [r"Ldr/64 .*#imm=8", r"Str/64 .*#imm=8"], [op(
 # asked in it, and the base can be the end of the buffer.
 expect("indexed", "held_behind", [op("SubImm") + r".*#imm=8", op("Ldr")], [r"Ldr/64 .*#imm=-8"])
 expect("indexed", "held_index", [op("Ldr")], [op("LdrReg")])
-expect("indexed", "held_pair", [op("SubImm") + r".*#imm=8", op("SubImm") + r".*#imm=16"], [op("Ldp")])
+expect("indexed", "held_pair", [op("SubImm") + r".*#imm=8", op("SubImm") + r".*#imm=16"], [r"^  Ldp/64 .*#imm=-16"])
 expect("indexed", "named_behind", [r"Ldr/64 .*#imm=-8", r"Str/64 .*#imm=-8"], [op("SubImm") + r".*#imm=8$"])
 for fn in ("trunc_zext", "trunc_sext"):
     expect("indexed", fn, [], [op("Ubfm") + r".*#imm=32", op("Sbfm") + r".*#imm=32"])

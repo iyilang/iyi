@@ -213,6 +213,9 @@
   scope.is_a?(Leaf)` and then `s.parent`, with `scope : Tree? = ..` assigned
   below, was built. So was a def that answers another type than it declares,
   when its only call stood in a proc in such a branch.
+- **A block whose value a proc gives is not refused in a branch that no value
+  reaches yet, in the self-hosted compiler.** The variable the proc reads may
+  get its type from a later assignment of the loop.
 - **What a block gives back is of every type a declared variable had when it
   was read in the self-hosted compiler.** `[1, 2].map { |b| first }`, with
   `first` read before a later assignment gave its source another type, was

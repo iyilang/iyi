@@ -45,6 +45,10 @@
   in the self-hosted compiler when the first object below the class is of a
   generic one made later.** `def size; name.size; end` ended the program with
   "can't execute `name`".
+- **A `to_s` that calls itself through a wider type builds where a subclass
+  adds nothing.** `def to_s` with `@next.to_s` in it and no result type,
+  in a class with an empty subclass, was refused by the self-hosted
+  compiler.
 - **A large `StaticArray` that a program ends with, or that is nil in one
   branch, builds in the self-hosted compiler.** One of a megabyte took over
   3 GB to build and could give a program that crashed.

@@ -1,0 +1,48 @@
+# `to_s` that calls itself through a wider type: `@next.to_s` on Node+ gives the class with nothing in it a copy of the `to_s` it
+# inherits, since Object's reads `@type`. The call on Item+ that led there was typed without the copy and runs the inherited one.
+@[Unsafe("reads the first of three")]
+
+abstract class Node
+end
+
+class Item < Node
+  property next : Node?
+
+  def to_s
+    (n = @next) ? n.to_s + "." : "item"
+  end
+
+  def self.make : Item
+    new
+  end
+end
+
+class Plain < Item
+end
+
+class Named < Item
+  def to_s
+    "named"
+  end
+end
+
+class Boxed(T) < Item
+  def initialize(@held : T? = nil)
+  end
+end
+
+class Last < Plain
+end
+
+def shown(node : Node) : String
+  node.is_a?(Item) ? node.to_s : "other"
+end
+
+items = [Item.new, Plain.new, Named.new, Boxed(Int32).new(3), Last.new] of Item
+items[1].next = items[0]
+items[3].next = items[2]
+items[4].next = items[1]
+puts items[0].to_s
+items.each { |item| puts shown(item) }
+puts [Item, Plain, Last].map { |kind| kind.make.to_s }.join(" ")
+puts items[4].to_s, "#{items[3]}"

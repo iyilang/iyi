@@ -5598,6 +5598,8 @@ pub class SemanticProgram < NonGenericModuleType
   # later def, and the later def would read the earlier one's owner, `new` flag or primitive result type. So every
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
+  # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id.
+  @inherited_copies : Set(UInt64) = Set(UInt64).new
   @generated_news : Set(UInt64)
   @typing_news : Set(UInt64)
   @generated_initializes : Set(UInt64)
@@ -6170,6 +6172,17 @@ pub class SemanticProgram < NonGenericModuleType
   private def keep_recorded(definition : Def) : Nil
     @recorded_defs << definition
     nil
+  end
+
+  # *definition* is a copy of the def its type inherits, made for a call whose def reads `@type` in a macro
+  # (MainVisitor#copy_macro_def_arms).
+  def record_inherited_copy(definition : Def) : Nil
+    @inherited_copies.add(definition.node_id)
+    nil
+  end
+
+  def inherited_copy?(definition : Def) : Bool
+    @inherited_copies.includes?(definition.node_id)
   end
 
   # A typed clone gets a new node id; copy the original's defining scope explicitly.

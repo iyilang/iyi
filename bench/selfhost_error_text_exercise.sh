@@ -362,8 +362,8 @@ prove_mutation "a block's output is told as the type it is" "$SEMANTIC/main_visi
   '    type.to_s' \
   -- told_only block_output block_output_written block_output_alias || status=1
 prove_mutation "a union an argument before it bound to one of its members is no overload's" "$SEMANTIC/main_visitor.iyi" \
-  '            if met && (!r.is_a?(Path) || !told_before.empty?) && (defining = @program.def_owner(d))' \
-  '            if met && !r.is_a?(Path) && (defining = @program.def_owner(d))' \
+  '            if met && (!r.is_a?(Path) || !told_before.empty?) && (defining = @program.written_owner(d))' \
+  '            if met && !r.is_a?(Path) && (defining = @program.written_owner(d))' \
   -- told_only free_name_union free_name_union || status=1
 prove_mutation "a class's own variable is told as its name" "$SEMANTIC/main_visitor.iyi" \
   '        variables = FreeBindings.merged_free(variables, generic.type_vars)' \

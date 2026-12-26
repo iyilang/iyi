@@ -251,7 +251,7 @@ pub class DeprecationCheck < Visitor
       return
     end
     scope : ModuleType = @holder || @program
-    if (current = @current) && (owner = @program.def_owner(current))
+    if (current = @current) && (owner = @program.written_owner(current))
       scope = owner
     end
     type = @program.lookup_type_path?(node, scope)

@@ -5538,7 +5538,7 @@ mutate_compiler_source "a proc literal's written type is the alias written" \
 # A block's output binds the free variable beside a nil, through the type system (a union's rest is bound as a whole).
 mutate_compiler_source "a captured block's output binds without the type system" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)' \
+  '                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.written_owner(target_def), rec_type)' \
   '                      if FreeBindings.bind(output, bt, free_names, bound)' \
   -- check_port_fn free_block_output_port
 # An alias is read with the imports of its own file; a block parameter written with an alias is the type it names.

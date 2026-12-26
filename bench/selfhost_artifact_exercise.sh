@@ -10,7 +10,8 @@
 # A build that generates code differs, because the hosted compiler puts the module's machine code in the file and the port
 # has none that another program could link: it holds the bodies that machine code would answer for, in a section hosted goes
 # past. The program builds from such artifacts alone and runs as it does from source, hosted refuses to link one by name, and
-# the port refuses to link hosted's.
+# the port refuses to link hosted's. The samples and the declarations of bench/samples_roundtrip.sh, which the hosted compiler
+# runs in a job of its own, are built twice here too: from source, and from artifacts with every module's source gone.
 #
 #   bash bench/selfhost_artifact_exercise.sh
 set -uo pipefail
@@ -159,7 +160,16 @@ else
 fi
 
 echo
-echo "== 5. Mutation proofs"
+echo "== 5. The samples and what travels, from artifacts with the modules' sources gone"
+if ROUNDTRIP_PORT=1 IYI="$PORT" bash "$REPO/bench/samples_roundtrip.sh" >"$WORK/roundtrip" 2>&1; then
+  echo "  $(grep -c "" "$WORK/roundtrip") cases answer as from source"
+else
+  fail "a program built from its modules' artifacts"
+  cat "$WORK/roundtrip"
+fi
+
+echo
+echo "== 6. Mutation proofs"
 cd "$REPO" || exit 1
 mutant() {
   if ! "$HOSTED" build -o "$WORK/mutant" "$ENTRY" >"$WORK/mutant.log" 2>&1; then

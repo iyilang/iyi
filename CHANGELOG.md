@@ -37,6 +37,14 @@
 
 ### Fixed
 
+- **A method that reads `@type` in a macro keeps the names of its own
+  module in every class that inherits it, in the self-hosted compiler.** An
+  annotation, a class, a constant, an alias or a parameter's type of such a
+  method was looked up where the class was written. With a name of its own
+  there, `{{ @type.annotation(Zone) }}` answered for the wrong `Zone` and
+  said nothing; without one the program was refused, `undefined constant
+  Zone`. `previous_def` in such a method is found too.
+
 - **A Windows program whose threads start together no longer ends "out of
   memory" with memory free.** Two threads that each asked for their first
   heap arena could take each other's address 64 times running, once in

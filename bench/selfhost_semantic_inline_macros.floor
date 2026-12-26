@@ -140,7 +140,7 @@ src/compiler/ir/opt/licm.iyi 39
 src/compiler/ir/opt/mem2reg.iyi 30
 src/compiler/ir/opt/pipeline.iyi 51
 src/compiler/ir/opt/prove.iyi 86
-src/compiler/ir/opt/simplify.iyi 43
+src/compiler/ir/opt/simplify.iyi 44
 src/compiler/ir/opt/sroa.iyi 79
 src/compiler/ir/opt/stack_share.iyi 51
 src/compiler/ir/opt/switch.iyi 28

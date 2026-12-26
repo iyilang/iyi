@@ -11,6 +11,10 @@
   only loads and stores read now names the base and scaled index, or the base
   and constant offset; a power-of-two stride shifts instead of multiplying;
   and a truncation back to a value's own width emits nothing (@jwaldrip).
+- **`x % 2 == 0` is a bit test in `--release`.** A signed remainder by a power
+  of two that is only compared with zero was six instructions; it is now a
+  mask, so a loop asking it twice an item runs 42% fewer instructions and 12%
+  fewer cycles (self-hosted, AArch64) (@jwaldrip).
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).

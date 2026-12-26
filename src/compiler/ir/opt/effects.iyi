@@ -149,11 +149,26 @@ pub def leaves_base?(gep : Inst) : Bool
   !(gep.args.size == 2 && first.type.bits == 32 && !int_value(first).nil?) # held-type-id
 end
 
+# The collector's own functions. What they address is its tables and its pages, which no collection frees, and every allocation and
+# every mark runs them: the rule of held addresses costs there and holds nothing.
+pub def collectors_own?(fn : Function) : Bool
+  fn.name.starts_with?("*IyiHeap::") || fn.name.starts_with?("*IyiMark::")
+end
+
 # Whether a value is an address, or the number one is made of, that is lost to the collector when only its parts are held.
 pub def held_itself?(inst : Inst, uses : DefUse) : Bool
   return leaves_base?(inst) if inst.op == Op::Gep
-  return true if inst.op == Op::IntToPtr                                                                   # held-number
-  (inst.op == Op::Add || inst.op == Op::Sub) && uses.uses(inst).any? { |use| use.user.op == Op::IntToPtr } # held-sum
+  return true if inst.op == Op::IntToPtr # held-number
+  number_of_address?(inst, uses, 4)      # held-sum
+end
+
+# Whether an address is made of a number, by at most so many more steps.
+private def number_of_address?(inst : Inst, uses : DefUse, steps : Int32) : Bool
+  return false unless inst.type.int? && inst.type.bits == 64
+  uses.uses(inst).any? do |use|
+    user = use.user
+    user.op == Op::IntToPtr || (steps > 0 && !has_side_effects?(user) && number_of_address?(user, uses, steps - 1)) # held-steps
+  end
 end
 
 pub def runtime_entry?(f : Function) : Bool

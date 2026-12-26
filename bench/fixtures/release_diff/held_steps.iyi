@@ -1,0 +1,144 @@
+@[Unsafe("addresses in a buffer that nothing else holds, across a collection")]
+# A buffer reached only through an address made from its end: `finish + -1`, `finish + by`. The end lies past the buffer, so what is
+# kept over a call has to be the address itself; the parts of it named in each load leave the buffer to the collector.
+import std/gc::{GC}
+import std/int
+
+@[NoInline]
+def filled(size : Int32, value : Int64) : Pointer(Int64)
+  start = Pointer(Int64).malloc(size.to_u64)
+  i = 0
+  while i < size
+    start[i] = value
+    i += 1
+  end
+  start + size
+end
+
+# A collection, and as many buffers of the size as take the place of one it freed.
+@[NoInline]
+def reuse(size : Int32) : Int64
+  GC.collect
+  sum = 0_i64
+  i = 0
+  while i < 200
+    sum &+= filled(size, 9_i64)[-1]
+    i += 1
+  end
+  sum
+end
+
+@[NoInline]
+def keep(x : Int64) : Int64
+  x &+ 0_i64
+end
+
+@[NoInline]
+def checked_seldom(size : Int32, at : UInt32, count : UInt32) : Int64
+  n = filled(size, 41_i64).address - 8_u64
+  sum = reuse(size)
+  if at < count
+    sum &+ 41_i64
+  else
+    Pointer(Int64).new(n).value &+ sum
+  end
+end
+
+@[NoInline]
+def checked_seldom_two(size : Int32, at : UInt32, count : UInt32) : Int64
+  n = filled(size, 41_i64).address - 16_u64
+  sum = reuse(size)
+  if at < count
+    sum &+ 41_i64
+  else
+    p = Pointer(Int64).new(n)
+    p.value = p.value &+ 0_i64
+    p.value &+ sum
+  end
+end
+
+@[NoInline]
+def checked_behind(size : Int32) : Int64
+  n = filled(size, 41_i64).address - 8_u64
+  sum = reuse(size)
+  Pointer(Int64).new(n).value &+ sum
+end
+
+@[NoInline]
+def wrapped_seldom(size : Int32, at : UInt32, count : UInt32) : Int64
+  n = filled(size, 41_i64).address &- 8_u64
+  sum = reuse(size)
+  if at < count
+    sum &+ 41_i64
+  else
+    Pointer(Int64).new(n).value &+ sum
+  end
+end
+
+@[NoInline]
+def masked_seldom(size : Int32, at : UInt32, count : UInt32) : Int64
+  n = (filled(size, 41_i64).address &- 1_u64) & 0xFFFFFFFFFFFFFFF8_u64
+  sum = reuse(size)
+  if at < count
+    sum &+ 41_i64
+  else
+    Pointer(Int64).new(n).value &+ sum
+  end
+end
+
+@[NoInline]
+def masked_checked(size : Int32, at : UInt32, count : UInt32) : Int64
+  p = Pointer(Int64).new((filled(size, 41_i64).address - 1_u64) & 0xFFFFFFFFFFFFFFF8_u64)
+  sum = reuse(size)
+  if at < count
+    sum &+ 41_i64
+  else
+    p.value &+ sum
+  end
+end
+
+@[NoInline]
+def one_of_two(size : Int32, k : Int32, at : UInt32, count : UInt32) : Int64
+  finish = filled(size, 41_i64)
+  p = k > 3 ? finish + -1 : finish + -2
+  sum = reuse(size)
+  if at < count
+    sum &+ 41_i64
+  else
+    p.value &+ sum
+  end
+end
+
+@[NoInline]
+def one_of_two_numbers(size : Int32, k : Int32, at : UInt32, count : UInt32) : Int64
+  finish = filled(size, 41_i64).address
+  n = finish &- (k > 3 ? 8_u64 : 16_u64)
+  sum = reuse(size)
+  if at < count
+    sum &+ 41_i64
+  else
+    Pointer(Int64).new(n).value &+ sum
+  end
+end
+
+@[NoInline]
+def byte_number(size : Int32, at : UInt32, count : UInt32) : Int64
+  n = filled(size, 41_i64).address.unsafe_shr(3_u64) &- 1_u64
+  m = n.unsafe_shl(3_u64)
+  sum = reuse(size)
+  if at < count
+    sum &+ 41_i64
+  else
+    Pointer(Int64).new(m).value &+ sum
+  end
+end
+
+def tell(name : String, wrong : Int32) : Nil
+  puts "#{name}: #{wrong} of 30 lost"
+end
+
+{% for call in ["checked_seldom(6, lost.to_u32 + 9_u32, 5_u32)", "checked_seldom_two(6, lost.to_u32 + 9_u32, 5_u32)", "checked_behind(6)", "wrapped_seldom(6, lost.to_u32 + 9_u32, 5_u32)", "masked_seldom(6, lost.to_u32 + 9_u32, 5_u32)", "masked_checked(6, lost.to_u32 + 9_u32, 5_u32)", "one_of_two(6, lost + 5, lost.to_u32 + 9_u32, 5_u32)", "one_of_two_numbers(6, lost + 5, lost.to_u32 + 9_u32, 5_u32)", "byte_number(6, lost.to_u32 + 9_u32, 5_u32)"] %}
+  lost = 0
+  30.times { lost += 1 if {{call.id}} < 1800_i64 + 41_i64 || {{call.id}} > 1800_i64 + 82_i64 }
+  tell({{call}}, lost)
+{% end %}

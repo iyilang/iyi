@@ -8,7 +8,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/numbering::{ValueInts}
 import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse, KeptTables}
-import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?, held_itself?}
+import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?, held_itself?, collectors_own?}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/dce::{run_dce}
@@ -26,6 +26,8 @@ import compiler/ir/builder::{Builder}
 # A number read from memory that the block compares and that way tells about is read again there: the compare then takes it from memory
 # itself, and no register holds it. Nothing between the first reading and the branch may write.
 class Sink
+  @collects : Bool
+
   def initialize(@mod : Module, @fn : Function)
     @cfg = KeptTables.cfg(@fn)
     @dom = KeptTables.dom(@fn)
@@ -33,6 +35,7 @@ class Sink
     @homes = ValueInts.new
     @changed = false
     @asked = false
+    @collects = collectors_own?(@fn)
     # The way looked at: the block it leaves and the block it leads to.
     @from = 0
     @to = 0
@@ -159,7 +162,7 @@ class Sink
       inst = block.insts[k]
       k = k - 1
       written = true if writes_memory?(inst)
-      called = true if inst.op == Op::Call
+      called = true if inst.op == Op::Call && !@collects
       next if inst.type.void? || inst.op == Op::Phi || inst.op == Op::Alloca
       if inst.op == Op::Load
         next if written || opaque?(inst) # sink-written

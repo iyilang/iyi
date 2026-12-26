@@ -1,0 +1,97 @@
+@[Unsafe("addresses in a buffer that nothing else holds, across a collection")]
+# A buffer reached only through an address made from its end: `finish + -1`, `finish + by`. The end lies past the buffer, so what is
+# kept over a call has to be the address itself. Here the call stands in a block between the address and its load, behind the address
+# in its own block, or ahead of the load in the load's.
+import std/gc::{GC}
+import std/int
+
+@[NoInline]
+def filled(size : Int32, value : Int64) : Pointer(Int64)
+  start = Pointer(Int64).malloc(size.to_u64)
+  i = 0
+  while i < size
+    start[i] = value
+    i += 1
+  end
+  start + size
+end
+
+# A collection, and as many buffers of the size as take the place of one it freed.
+@[NoInline]
+def reuse(size : Int32) : Int64
+  GC.collect
+  sum = 0_i64
+  i = 0
+  while i < 200
+    sum &+= filled(size, 9_i64)[-1]
+    i += 1
+  end
+  sum
+end
+
+@[NoInline]
+def on_one_way(size : Int32, ask : Int32) : Int64
+  last = filled(size, 41_i64) + -1
+  sum = 1800_i64
+  if ask > 3
+    sum = reuse(size)
+  end
+  last.value &+ sum
+end
+
+@[NoInline]
+def in_a_loop(size : Int32, count : Int32) : Int64
+  last = filled(size, 41_i64) + -1
+  sum = 0_i64
+  i = 0
+  while i < count
+    sum = reuse(size)
+    i += 1
+  end
+  last.value &+ sum
+end
+
+@[NoInline]
+def behind_the_address(size : Int32, ask : Int32) : Int64
+  last = filled(size, 41_i64) + -1
+  sum = reuse(size)
+  if ask > 3
+    return last.value &+ sum
+  end
+  last.value = sum
+  sum
+end
+
+@[NoInline]
+def ahead_of_the_load(size : Int32, ask : Int32) : Int64
+  last = filled(size, 41_i64) + -1
+  if ask > 3
+    last.value = 41_i64
+    sum = reuse(size)
+    return last.value &+ sum
+  end
+  last.value
+end
+
+@[NoInline]
+def again_in_a_loop(size : Int32, count : Int32) : Int64
+  last = filled(size, 41_i64) + -1
+  sum = 0_i64
+  i = 0
+  while i < count
+    sum = last.value
+    sum &+= reuse(size)
+    i += 1
+  end
+  sum
+end
+
+def tell(name : String, wrong : Int32) : Nil
+  puts "#{name}: #{wrong} of 30 lost"
+end
+
+{% for call in ["on_one_way(6, lost + 5)", "in_a_loop(6, lost + 1)", "behind_the_address(6, lost + 5)", "ahead_of_the_load(6, lost + 5)", "again_in_a_loop(6, lost + 3)"] %}
+  lost = 0
+  30.times { lost += 1 if {{call.id}} != 1841_i64 }
+  tell({{call}}, lost)
+{% end %}

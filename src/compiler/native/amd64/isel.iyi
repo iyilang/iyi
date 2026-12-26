@@ -37,7 +37,7 @@ import compiler/ir/module::{Module}
 import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionMap}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
-import compiler/ir/opt/effects::{leaves_base?}
+import compiler/native/held_addresses::{HeldAddresses}
 import compiler/ir/opt/fold::{not_negative?, high_word_zero?}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/native/mir::{seldom_way, MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
@@ -208,10 +208,7 @@ class X64Isel
     @overflow_cc = Hash(Value, Int32).new
     @fused_overflow = Hash(Value, Bool).new
     @places = FunctionInts.new(own)
-    @stretches = FunctionInts.new(own)
-    @stretch = 0
-    @calls = false
-    @far = FunctionMap(Bool).new(own)
+    @held = HeldAddresses.new(@fn, own)
     @users = FunctionMap(Array(Inst)).new(own)
     @block_index = Hash(Block, Int32).new
     @edge_count = 0
@@ -3252,35 +3249,17 @@ class X64Isel
 
   # ---- folds: a producer that is read once, by the branch that ends its block, is emitted by that branch --------
 
-  # Notes an access whose address was made ahead of a call, or in another block. The instructions of one stretch have no call among them.
-  def note_far(address : Value) : Nil
-    @far[address] = true if address.is_a?(Inst) && !is_const_op?(address.as(Inst).op) && @stretches[address]? != @stretch # held-over-call
-  end
-
-  # Whether an address has to be a value of its own: a call may stand between it and one of its accesses.
-  def held_over_call?(address : Inst) : Bool
-    @calls && @far.has_key?(address)
-  end
-
   # Counts operand slots, phi operands included, and notes each instruction's block and place in it.
   def plan_folds : Nil
     block = 0
     @fn.blocks.each do |b|
-      @stretch = @stretch + 1
+      @held.enter(b)
       place = 0
       b.insts.each do |i|
         @inst_blocks[i] = block
         @places[i] = place
         place = place + 1
-        @stretches[i] = @stretch
-        if i.op == Op::Invoke || (i.op == Op::Call && !thread_offset_read?(i))
-          @calls = true
-          @stretch = @stretch + 1 # held-call
-        elsif i.op == Op::Load
-          note_far(i.args[0])
-        elsif i.op == Op::Store
-          note_far(i.args[1])
-        end
+        @held.see(i, i.op == Op::Invoke || (i.op == Op::Call && !thread_offset_read?(i)))
         if i.op == Op::Load && i.args[0].type.address_space == 0
           @mem_uses.count(i.args[0])
         elsif i.op == Op::Store && i.args[1].type.address_space == 0 && i.aux.as(MemAux).ordering != Ordering::SeqCst && i.args[0] != i.args[1]
@@ -3301,6 +3280,7 @@ class X64Isel
       end
       block = block + 1
     end
+    @held.settle
     pass_whole_reads
     block = 0
     @fn.blocks.each do |b|
@@ -3557,7 +3537,7 @@ class X64Isel
     return if plan.is_a?(String)
     shape = plan.as(GepPlan)
     return unless shape.const_off >= -1073741824_i64 && shape.const_off <= 1073741824_i64
-    return if leaves_base?(gep) && held_over_call?(gep) # held-address
+    return if @held.held?(gep) # held-address
     if shape.terms.empty?
       @deferred[gep] = DeferredKind::Address
       return
@@ -3718,11 +3698,6 @@ class X64Isel
     nil
   end
 
-  # Whether a call may stand between a part of an address and the address, over which the program holds the part.
-  def made_ahead?(address : Inst, part : Value) : Bool
-    @calls && part.is_a?(Inst) && !is_const_op?(part.as(Inst).op) && @stretches[part]? != @stretches[address]?
-  end
-
   # `inttoptr y`, read by loads and stores only, where y is integer arithmetic an address can take: base plus a
   # constant for any number of accesses; one with an index only for a single access in the block.
   def plan_int_address(p : Inst, block : Int32) : Nil
@@ -3730,7 +3705,7 @@ class X64Isel
     single = single_local_use?(p, block)
     return unless single || only_accessed?(p)
     return if @deferred.has_key?(p)
-    held = held_over_call?(p) || made_ahead?(p, p.args[0])
+    held = @held.held?(p) || @held.made_ahead?(p, p.args[0])
     offset = !held && read_as_address?(p.args[0]) ? checked_offset(p.args[0]) || far_offset(p.args[0], block) : nil
     unless offset.nil?
       @deferred[p] = DeferredKind::IntAddress
@@ -3750,7 +3725,7 @@ class X64Isel
       return
     end
     return unless single || address.index.nil?
-    return if held || consumed.any? { |c| made_ahead?(p, c) } # held-number-parts
+    return if held || consumed.any? { |c| @held.made_ahead?(p, c) } # held-number-parts
     @deferred[p] = DeferredKind::IntAddress
     consumed.each { |c| @deferred[c] = DeferredKind::IntAddress }
     @int_addresses[p] = address

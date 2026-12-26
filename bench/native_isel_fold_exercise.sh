@@ -255,6 +255,8 @@ expect("indexed", "shared_field", [r"Ldr/64 .*#imm=8", r"Str/64 .*#imm=8"], [op(
 expect("indexed", "held_behind", [op("SubImm") + r".*#imm=8", op("Ldr")], [r"Ldr/64 .*#imm=-8"])
 expect("indexed", "held_index", [op("Ldr")], [op("LdrReg")])
 expect("indexed", "held_pair", [op("SubImm") + r".*#imm=8", op("SubImm") + r".*#imm=16"], [r"^  Ldp/64 .*#imm=-16"])
+# A call that stands on another way holds nothing.
+expect("indexed", "held_apart", [r"Ldr/64 .*#imm=-8"], [op("SubImm") + r".*#imm=8$"])
 expect("indexed", "named_behind", [r"Ldr/64 .*#imm=-8", r"Str/64 .*#imm=-8"], [op("SubImm") + r".*#imm=8$"])
 for fn in ("trunc_zext", "trunc_sext"):
     expect("indexed", fn, [], [op("Ubfm") + r".*#imm=32", op("Sbfm") + r".*#imm=32"])
@@ -571,9 +573,9 @@ check_shape_mutant() {
   return "$rc"
 }
 prove_shape_mutation() {
-  local label=$1 old=$2 new=$3
+  local label=$1 old=$2 new=$3 source=${4:-src/compiler/native/aarch64/isel.iyi}
   rm -f "$MUTATION_INVALID"
-  if ! prove_mutation "$label" src/compiler/native/aarch64/isel.iyi "$old" "$new" -- check_shape_mutant; then
+  if ! prove_mutation "$label" "$source" "$old" "$new" -- check_shape_mutant; then
     fail "mutation was not caught: $label"
   fi
   [ ! -e "$MUTATION_INVALID" ] || fail "mutation check had invalid setup: $label"
@@ -582,8 +584,11 @@ prove_shape_mutation "address: a shared address read as a value is folded away" 
   '(@uses[v]? || 0) == (@mem_uses[v]? || 0) # address-only-uses' 'true # address-only-uses'
 prove_shape_mutation "address: a shared index folds outside its own block" '(@inst_blocks[gep]? == block && scales_by_access?' '(scales_by_access?'
 prove_shape_mutation "address: one that leaves its base is named by its parts behind a call" \
-  'if folds && !(leaves_base?(gep) && held_over_call?(gep)) # held-address' 'if folds # held-address'
-prove_shape_mutation "address: a call is not seen between an address and its load" '@stretch = @stretch + 1 # held-call' 'nil # held-call'
+  'if folds && !@held.held?(gep) # held-address' 'if folds # held-address'
+prove_shape_mutation "address: a call is not seen between an address and its load" \
+  '@stretch = @stretch + 1 # held-call' 'nil # held-call' src/compiler/native/held_addresses.iyi
+prove_shape_mutation "address: a block that ends on another way counts as a call between" \
+  'last != @firsts[k] # held-way' 'true # held-way' src/compiler/native/held_addresses.iyi
 prove_shape_mutation "pair: two loads name the base their addresses leave" \
   'return {pointer, 0_i64} if leaves_base?(gep) && @deferred[gep]? != DeferredKind::Address # held-pair' 'nil # held-pair'
 prove_shape_mutation "pair: two volatile loads become one Ldp" 'a.volatile || b.volatile || ' ''

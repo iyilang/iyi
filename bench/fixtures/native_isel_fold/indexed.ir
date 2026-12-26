@@ -165,6 +165,19 @@ entry:
   ret i64 %sum
 }
 
+define internal i64 @held_apart(ptr %finish, ptr %other, i64 %which) {
+entry:
+  %p = getelementptr inbounds i64, ptr %finish, i64 -1
+  %c = icmp eq i64 %which, 0
+  br i1 %c, label %near, label %far
+near:
+  %v = load i64, ptr %p, align 8
+  ret i64 %v
+far:
+  %x = call i64 (ptr, i64) @load64(ptr %other, i64 0)
+  ret i64 %x
+}
+
 define internal i64 @named_behind(ptr %finish, ptr %other) {
 entry:
   %x = call i64 (ptr, i64) @load64(ptr %other, i64 0)
@@ -225,6 +238,7 @@ entry:
   %r = call i64 (ptr, ptr) @held_pair(ptr %at3, ptr %a64)
   %s = call i64 (ptr, ptr) @named_behind(ptr %at3, ptr %at1)
   %t = call i64 (i64) @frame_across(i64 257)
+  %u = call i64 (ptr, ptr, i64) @held_apart(ptr %at3, ptr %a64, i64 0)
   %p0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %a)
   %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %b)
   %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %c)
@@ -244,5 +258,6 @@ entry:
   %p16 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r)
   %p17 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %s)
   %p18 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %t)
+  %p19 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %u)
   ret i32 0
 }

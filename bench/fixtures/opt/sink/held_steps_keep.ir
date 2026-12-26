@@ -1,0 +1,24 @@
+; iyi-ir 1
+source_filename = "held_steps_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; The number of an address, one step away from it, over a call: the pointer is made where it is read.
+declare i64 @mix(i64, i64)
+
+define external i64 @shifted(i64 %finish, i32 %at, i32 %count) {
+entry:
+  %eighth = lshr i64 %finish, 3
+  %last = sub i64 %eighth, 1
+  %number = shl i64 %last, 3
+  %sum = call i64 (i64, i64) @mix(i64 1, i64 2)
+  %c = icmp ult i32 %at, %count
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 %sum
+no:
+  %p = inttoptr i64 %number to ptr
+  %v = load i64, ptr %p, align 8
+  %r = add i64 %v, %sum
+  ret i64 %r
+}

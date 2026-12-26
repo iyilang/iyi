@@ -8341,6 +8341,33 @@ mutate_compiler_source "a number a superclass was given is a type in a def" \
   '    return number_read(node, t) if t.is_a?(NumberValueType)' \
   '    return number_read(node, t) if false && t.is_a?(NumberValueType)' \
   -- check_port_fn typing_port number_arguments
+mutate_compiler_source "a def written again takes the place of the one written alike wherever it stands" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          break if less_strict_before?(l, i, a_def)' \
+  '' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a class is stricter than an instance of the class's own parameter" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' || writes_free?(second, owner.generic_type_vars) || writes_underscore?(second)' \
+  ' || writes_underscore?(second)' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "a class method's Sub(T) is an instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' || (owner.is_a?(MetaclassType) && writes_free?(generic, owner.generic_type_vars))' \
+  '' \
+  -- check_port_fn typing_port defs_alike
+mutate_compiler_source "self is stricter than _" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    # Anything but `self`, whose Self#restriction_of?(ASTNode) answers no.
+    return !first.is_a?(Self) if second.is_a?(Underscore)
+    if first.is_a?(Union)
+      first.as(Union).types.each do |member|
+        return false unless restriction_of?' \
+  '    return true if second.is_a?(Underscore)
+    if first.is_a?(Union)
+      first.as(Union).types.each do |member|
+        return false unless restriction_of?' \
+  -- check_port_fn typing_port defs_alike
 mutate_compiler_source "self in a def super reaches is the receiver" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    arms = lookup_call_arms(lookup_in, lookup_in, name, node.args, node, walk, false, false)' \

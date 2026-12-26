@@ -1009,6 +1009,8 @@ pub abstract class ModuleType < NamedType
       while i < l.size
         # Written alike is not enough where hosted finds the def no stricter than itself: both stay, the first one first.
         if same_def_signature?(l[i], a_def) && DeclarationOrder.replaces_itself?(a_def)
+          # In front of the one written alike may stand one the new def is stricter than: it goes there, and both stay.
+          break if less_strict_before?(l, i, a_def)
           old = l[i]
           a_def.previous = old
           a_def.doc = old.doc if a_def.doc.nil?
@@ -1024,6 +1026,16 @@ pub abstract class ModuleType < NamedType
         @program.note_alias_restricted(self, a_def.name) if @program.merge_hook.nil? && names_union_alias?(a_def)
       end
     end
+  end
+
+  private def less_strict_before?(l : Array(Def), count : Int32, a_def : Def) : Bool
+    yields = DeclarationOrder.yields?(a_def)
+    i = 0
+    while i < count
+      return true if yields == DeclarationOrder.yields?(l[i]) && DeclarationOrder.stricter?(a_def, l[i], self)
+      i += 1
+    end
+    false
   end
 
   # Hosted types.cr:1138-1155, one walk: a def that is as strict as the new one both
@@ -1953,7 +1965,8 @@ pub class DeclarationOrder
   # Hosted's AST dispatch (restrictions.cr:30-56, 559-776, 820-833) with every lookup answered by
   # RestrictionResolver.
   def self.hosted_restriction_of?(first : ASTNode, second : ASTNode, owner : ModuleType, first_vars : Array(String)?, second_vars : Array(String)?, resolver : RestrictionResolver) : Bool
-    return true if second.is_a?(Underscore)
+    # Anything but `self`, whose Self#restriction_of?(ASTNode) answers no.
+    return !first.is_a?(Self) if second.is_a?(Underscore)
     if first.is_a?(Union)
       first.as(Union).types.each do |member|
         return false unless hosted_restriction_of?(member, second, owner, first_vars, second_vars, resolver)
@@ -2090,7 +2103,8 @@ pub class DeclarationOrder
     if generic_alias_restriction?(first, owner, first_vars) || generic_alias_restriction?(second, owner, second_vars)
       return hosted_restriction_of?(first, second, owner, first_vars, second_vars, RestrictionResolver.new(owner.program))
     end
-    return true if second.is_a?(Underscore)
+    # Anything but `self`, whose Self#restriction_of?(ASTNode) answers no.
+    return !first.is_a?(Self) if second.is_a?(Underscore)
     if first.is_a?(Union)
       first.as(Union).types.each do |member|
         return false unless restriction_of?(member, second, owner, first_vars, second_vars)
@@ -2140,7 +2154,8 @@ pub class DeclarationOrder
         # Hosted Path#restriction_of?(Generic) (restrictions.cr 587-604) compares against `owner.lookup_type?(other)`,
         # which a generic written with the other def's free variables (`Named(T) forall T`) does not resolve: `Kid` is
         # then no restriction of it, and the defs keep their written order.
-        return false if writes_free?(second, second_vars) || writes_underscore?(second)
+        # So is one written with the parameters of the generic class the def is in: no other type descends from that.
+        return false if writes_free?(second, second_vars) || writes_free?(second, owner.generic_type_vars) || writes_underscore?(second)
         first_type = path_type(path, owner)
         generic_name = second.as(Generic).name
         return false if first_type.nil? || !generic_name.is_a?(Path)
@@ -2212,8 +2227,10 @@ pub class DeclarationOrder
             base = path_type(base_node.as(Path), owner)
             other_type = path_type(other, owner)
             # An instance of a class is a restriction of its own generic alone (GenericClassInstanceType#restriction_of?):
-            # `Sub(Int32)` keeps its place after a `Base` written before it. `Sub(T)` and `Sub(_)` name no instance and go first.
-            if base.is_a?(GenericClassType) && other_type.is_a?(GenericClassType) && !writes_free?(generic, first_vars) && !writes_underscore?(generic)
+            # `Sub(Int32)` keeps its place after a `Base` written before it. `Sub(T)` and `Sub(_)` name no instance and go first,
+            # T being the class's own too in a class method, which has none of its class's parameters.
+            unread = writes_free?(generic, first_vars) || writes_underscore?(generic) || (owner.is_a?(MetaclassType) && writes_free?(generic, owner.generic_type_vars))
+            if base.is_a?(GenericClassType) && other_type.is_a?(GenericClassType) && !unread
               return base == other_type
             end
             if base && other_type && (base.is_a?(GenericClassType) || base.is_a?(GenericModuleType) || base.is_a?(GenericTraitType))

@@ -93,10 +93,33 @@ def single(k : Int32) : Nil
   bump.call
 end
 
+# A call for each type of `u` types the one block of the loop: what it runs last with is every type.
+def passed(x, &)
+  yield x
+end
+
+def looped : Nil
+  v = 2.5
+  w = true
+  u = "s"
+  i = 0
+  while i < 3
+    i += 1
+    u = passed(u) do |x|
+      puts show(u) if v
+    end
+    v = 1
+  end
+  held = -> { show(w) }
+  w = 'c'
+  puts held.call
+end
+
 told
 captured
 nested
 before
+looped
 single(0)
 single(5)
 cleaned(1)

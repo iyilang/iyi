@@ -211,6 +211,9 @@
   scope.is_a?(Leaf)` and then `s.parent`, with `scope : Tree? = ..` assigned
   below, was built. So was a def that answers another type than it declares,
   when its only call stood in a proc in such a branch.
+- **A block of a loop reads a variable with every type the loop gives it in
+  the self-hosted compiler, also in a def with a proc.** The block could keep
+  the first type and read a nil as a String.
 - **A proc made in a block that writes the variable it holds afterwards knows
   every type the variable is given in the self-hosted compiler.** One given
   in a later block was missing, and reading it crashed.

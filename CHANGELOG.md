@@ -43,6 +43,17 @@
 
 ### Fixed
 
+- **The self-hosted compiler prints what a def's `{% puts %}` says once.** It
+  printed it again for every time the def was typed. A macro's warning about a
+  value that stands nowhere, `x.id.warning`, is told, and the warnings of a
+  file that does not parse stand before its syntax error.
+- **`TypeNode#class_vars`, `overrides?` and `has_inner_pointers?` are ported
+  to the self-hosted compiler.** The first lists a type's class variables and
+  those it inherits, with type and value.
+- **The self-hosted compiler's errors name calls and classes as they are
+  written.** A def called with named arguments was `double:a`, a struct under
+  `G(Int32)` stood under `G(T)`, and a macro's message that ends a line left
+  an empty one.
 - **The self-hosted compiler checks the types of variables in loops and blocks
   before it writes the program.** A read whose type leaves out what the variable
   can hold there stops the build with the variable, its place and a way around

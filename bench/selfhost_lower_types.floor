@@ -188,7 +188,6 @@ src/compiler/macros/coverage.iyi 4
 src/compiler/macros/engine.iyi 6
 # file shrank: the file declares 4 types and every one is identical; this row was 5 while the file declared more
 src/compiler/macros/interpreter.iyi 5
-src/compiler/macros/macro_parser.iyi 3
 # file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
 src/compiler/macros/methods.iyi 3
 src/compiler/macros/nodes.iyi 2

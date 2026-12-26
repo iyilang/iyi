@@ -510,6 +510,7 @@ pub class Compiler
     end
     runner.end_loading if runner
     if parsed.is_a?(Panicked)
+      @loader.tell_unfinished
       return typed_refuse("parse", "none", parsed.message)
     end
     resolved_modules = parsed

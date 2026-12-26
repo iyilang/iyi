@@ -1,0 +1,2 @@
+# A warning met before the syntax error of its file is told before it.
+x = [1, "a", o: 3]

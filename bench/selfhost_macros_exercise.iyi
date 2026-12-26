@@ -4,7 +4,6 @@ import compiler/macros/ast::{MacroId}
 import compiler/macros/methods::{MacroMethods}
 import compiler/macros/interpreter::{MacroInterpreter, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroInstanceVarFact, MacroTypeFacts}
-import compiler/macros/macro_parser::{MacroParser}
 import compiler/macros/engine::{MacroEngine, MacroReport, MacroSite}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/syntax/parser::{Parser}
@@ -312,7 +311,7 @@ macro add_two(a, b = 10, c = 20)
 end
 add_two(5, c: 30)
 )
-    expanded = engine.expand(src)
+    expanded = expand_text(engine, src)
     assert(expanded.is_a?(Call), "expansion produces Call")
     call_node = expanded.as(Call)
     assert(call_node.name == "+", "outer call is +")
@@ -328,7 +327,7 @@ macro sum_all(*items)
 end
 sum_all(1, 2, 3, 4)
 )
-    expanded = engine.expand(src)
+    expanded = expand_text(engine, src)
     assert(expanded.is_a?(Call), "expansion produces Call")
     puts "ok"
   end
@@ -348,7 +347,7 @@ macro check_sign(val)
 end
 check_sign(5)
 )
-    exp1 = engine.expand(src1)
+    exp1 = expand_text(engine, src1)
     assert(exp1.is_a?(StringLiteral), "if branch produces StringLiteral")
     assert(exp1.as(StringLiteral).value == "positive", "if branch value matches")
 
@@ -362,7 +361,7 @@ macro check_fallback(flag, val)
 end
 check_fallback(false, 99)
 )
-    exp2 = engine.expand(src2)
+    exp2 = expand_text(engine, src2)
     assert(exp2.is_a?(NumberLiteral), "unless branch produces NumberLiteral")
     assert(exp2.as(NumberLiteral).value == "99", "unless branch value matches")
     puts "ok"
@@ -377,7 +376,7 @@ macro loop_range(n)
 end
 loop_range(3)
 )
-    exp_range = engine.expand(src_range)
+    exp_range = expand_text(engine, src_range)
     assert(exp_range.is_a?(Call), "range loop produces Call chain")
 
     src_nt = %(
@@ -386,7 +385,7 @@ macro dict_vals(nt)
 end
 dict_vals({x: 10, y: 20})
 )
-    exp_nt = engine.expand(src_nt)
+    exp_nt = expand_text(engine, src_nt)
     assert(exp_nt.is_a?(NamedTupleLiteral), "named tuple iteration produces NamedTupleLiteral")
     puts "ok"
   end
@@ -400,7 +399,7 @@ macro inspect_expr(e)
 end
 inspect_expr(my_var)
 )
-    expanded = engine.expand(src)
+    expanded = expand_text(engine, src)
     assert(expanded.is_a?(Call), "string concatenation produces Call")
     puts "ok"
   end
@@ -418,7 +417,7 @@ macro get_call_info(c)
 end
 get_call_info(run(10, 20))
 )
-    expanded = engine.expand(src)
+    expanded = expand_text(engine, src)
     assert(expanded.is_a?(NamedTupleLiteral), "AST inspection produces NamedTupleLiteral")
     puts "ok"
   end
@@ -434,7 +433,7 @@ macro make_swap(a, b)
 end
 make_swap(x, y)
 )
-    expanded = engine.expand(src)
+    expanded = expand_text(engine, src)
     assert(expanded.is_a?(Expressions), "swap produces Expressions")
     puts "ok"
   end
@@ -450,7 +449,7 @@ macro make_getter(name, val)
 end
 make_getter(answer, 42)
 )
-    expanded = engine.expand(src)
+    expanded = expand_text(engine, src)
     assert(expanded.is_a?(Def), "def generation produces Def")
     def_node = expanded.as(Def)
     assert(def_node.name == "answer", "def name matches")
@@ -544,7 +543,7 @@ macro emit_defer_and_chain
 end
 emit_defer_and_chain
 )
-    the_macro, the_call = MacroParser.parse_fixture(src)
+    the_macro, the_call = parse_fixture(src)
     expanded = MacroEngine.new.expand(the_macro, the_call, prog)
     macro_probe = MacroNormalizerProbe.new
     expanded.accept(macro_probe)
@@ -553,13 +552,24 @@ emit_defer_and_chain
     assert(macro_probe.temp_assigns.size == 1 && macro_probe.temp_assigns[0] == "__temp_2", "macro output continues unit counter at __temp_2")
 
     prog_prelude = NormalizerProgram.new(true)
-    the_macro_p, the_call_p = MacroParser.parse_fixture(src)
+    the_macro_p, the_call_p = parse_fixture(src)
     expanded_p = MacroEngine.new.expand(the_macro_p, the_call_p, prog_prelude)
     prelude_probe = MacroNormalizerProbe.new
     expanded_p.accept(prelude_probe)
     assert(prelude_probe.call_names.includes?("__iyi_defer_push"), "prelude macro output emits __iyi_defer_push")
     assert(prelude_probe.temp_assigns.size == 3 && prelude_probe.temp_assigns[0] == "__temp_2" && prelude_probe.temp_assigns[1] == "__temp_1" && prelude_probe.temp_assigns[2] == "__temp_2", "prelude macro chain takes __temp_1 and defer flag takes __temp_2 (got #{prelude_probe.temp_assigns})")
     puts "ok"
+  end
+
+  # The macro a fixture defines and the call of it the fixture ends with.
+  def self.parse_fixture(source : String, file : String = "") : {Macro, Call}
+    nodes = Parser.new(source, file).parse.as(Expressions).expressions
+    {nodes.find { |node| node.is_a?(Macro) }.as(Macro), nodes.last.as(Call)}
+  end
+
+  def self.expand_text(engine : MacroEngine, source : String) : ASTNode
+    the_macro, the_call = parse_fixture(source)
+    engine.expand(the_macro, the_call, NormalizerProgram.new)
   end
 
   def self.test_host_flag_context
@@ -578,14 +588,14 @@ host_context_probe
     first.macro_flags = ["s3_target"]
     first.host_flags = ["s3_host"]
     engine = MacroEngine.new(first.macro_flags)
-    macro_one, call_one = MacroParser.parse_fixture(src)
+    macro_one, call_one = parse_fixture(src)
     result_one = engine.expand(macro_one, call_one, first)
     assert(result_one.is_a?(NumberLiteral) && result_one.as(NumberLiteral).value == "41", "target and first host flags select their own branches")
 
     second = NormalizerProgram.new
     second.macro_flags = ["s3_target"]
     second.host_flags = ["s3_other"]
-    macro_two, call_two = MacroParser.parse_fixture(src)
+    macro_two, call_two = parse_fixture(src)
     result_two = engine.expand(macro_two, call_two, second)
     assert(result_two.is_a?(NumberLiteral) && result_two.as(NumberLiteral).value == "42", "a second program supplies its own host flags")
     puts "ok"
@@ -639,7 +649,7 @@ host_context_probe
       assert(MacroRunResult.new("", "", 137, 9, nil).status_text == "KILL", "a run ended by a signal names it")
     {% end %}
     engine = MacroEngine.new(MacroTargetFlags.host([] of String))
-    a_macro, a_call = MacroParser.parse_fixture("macro gen\n  {{ run(\"./g\") }}\nend\ngen\n", "run_refusal.iyi")
+    a_macro, a_call = parse_fixture("macro gen\n  {{ run(\"./g\") }}\nend\ngen\n", "run_refusal.iyi")
     rep = engine.report(a_macro, a_call)
     if f = rep.failure
       assert(f.message.includes?("macro method 'run' is refused"), "a run with no compiler attached is refused by name")
@@ -732,7 +742,7 @@ host_context_probe
     unless root.empty?
       conf = MacroConfinement.new(root, MacroConfinement.library_roots_of(search_path_from_env, dir), dir)
     end
-    a_macro, a_call = MacroParser.parse_fixture("macro check\n#{body}\nend\ncheck\n", definition)
+    a_macro, a_call = parse_fixture("macro check\n#{body}\nend\ncheck\n", definition)
     a_call.location = Location.new(caller_file, 1, 1)
     rep = MacroEngine.new(MacroTargetFlags.host([] of String), confinement: conf).report(a_macro, a_call)
     if f = rep.failure
@@ -805,11 +815,7 @@ elsif Program.args.size > 0
     print BenchSelfhostMacrosExercise.site_dump(source, flags, filename)
   else
     conf = BenchSelfhostMacrosExercise.fixture_confinement(filename)
-    the_macro, the_call = MacroParser.parse_fixture(source, filename)
-    # The call is written in the fixture's file, as the oracle's is: `@caller.first.filename` says so.
-    if call_at = the_call.location
-      the_call.location = Location.new(filename, call_at.line_number, call_at.column_number)
-    end
+    the_macro, the_call = BenchSelfhostMacrosExercise.parse_fixture(source, filename)
     bindings = BenchSelfhostMacrosExercise.parse_free_bindings(source)
     facts = BenchSelfhostMacrosExercise.parse_type_facts(source)
     if bindings.size > 0 || !facts.nil?

@@ -142,6 +142,7 @@ pub class Analysis
       frames = [] of String
       compiler.error_frames.each { |error| frames.concat(JsonReport.frames(error)) }
       frames << JsonReport.message(refusal) if frames.empty?
+      PortWarnings.frames.each { |warning| frames.concat(JsonReport.frames(warning, "warning")) }
       STDERR.puts JsonReport.array(frames)
     else
       if warned = PortWarnings.report(opts.color && ErrorText.colored?)

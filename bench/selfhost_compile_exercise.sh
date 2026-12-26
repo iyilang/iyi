@@ -9046,6 +9046,26 @@ mutate_compiler_source "a task whose own group names its parameter alike uses th
   '      node.args.none? { |arg| arg.name == @name }' \
   '      true' \
   -- check_port_fn typing_port group_shapes
+mutate_compiler_source "a for in a macro's text stands where it is written" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '      return MacroFor.new(vars, exp, body).at_end(token_end_location)' \
+  '      return MacroFor.new(vars, exp, body).at(location).at_end(token_end_location)' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a def of a type's parent overrides the parent's own" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      return true if implemented == false' \
+  '      return true' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a type's class variables leave out the ones it inherits" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    type.parents.each { |parent| collect_class_vars(parent, found) }' \
+  '    nil' \
+  -- check_port_fn typing_port macro_arguments
+mutate_compiler_source "a macro's for in a program's code stands nowhere" \
+  "$REPO/src/compiler/syntax/parser.iyi" \
+  '      macro_control.at(location)' \
+  '      macro_control' \
+  -- check_port_fn typing_port macro_arguments
 mutate_compiler_source "the parameter after a macro's splat takes the last argument" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '      while i < call.args.size' \

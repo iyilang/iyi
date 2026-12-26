@@ -5252,12 +5252,13 @@ pub class Parser < Lexer
       syntax_error("can't nest macro expressions", @token.location)
     end
 
-    macro_control = parse_macro_control(@token.location)
+    location = @token.location
+    macro_control = parse_macro_control(location)
     if macro_control
       skip_space_or_newline
       check(TokenKind::OP_PERCENT_RCURLY)
       next_token_skip_space
-      macro_control
+      macro_control.at(location)
     else
       unexpected_token_in_atomic
     end
@@ -5306,7 +5307,7 @@ pub class Parser < Lexer
       next_token_skip_space
       check(TokenKind::OP_PERCENT_RCURLY)
 
-      return MacroFor.new(vars, exp, body).at(location).at_end(token_end_location)
+      return MacroFor.new(vars, exp, body).at_end(token_end_location)
     when Keyword::IF
       return parse_macro_if(start_location, macro_state).at(location)
     when Keyword::UNLESS
@@ -5342,7 +5343,7 @@ pub class Parser < Lexer
       next_token_skip_space
       check(TokenKind::OP_PERCENT_RCURLY)
 
-      return MacroVerbatim.new(body).at(location).at_end(token_end_location)
+      return MacroVerbatim.new(body).at_end(token_end_location)
     else
       # normal expression inside macro control
     end

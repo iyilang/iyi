@@ -181,9 +181,12 @@ if b' is up to date' not in build():
     raise SystemExit('FAIL: compiler identity baseline rebuilt')
 if sys.platform != 'darwin':
     # A PE image has no build ID to stand for its content, nor an ELF one this compiler linked: the content is read, and
-    # the file's time says nothing.
-    with open(candidate, 'ab') as image:
-        image.write(b'\0')
+    # the file's time says nothing. A new file takes its place: the old one can be busy for a moment after its run, while
+    # something else on the machine reads that process (ETXTBSY).
+    changed = candidate.with_name('changed' + sys.argv[3])
+    changed.write_bytes(candidate.read_bytes() + b'\0')
+    os.chmod(changed, os.stat(sys.argv[1]).st_mode)
+    os.replace(changed, candidate)
 else:
     stamp = candidate.stat().st_mtime
     os.utime(candidate, (stamp + 5, stamp + 5))

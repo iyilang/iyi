@@ -133,6 +133,8 @@ class Isel
     @leaves = [] of Array(Int32)
     @index = FunctionInts.new(own)
     @uses = FunctionInts.new(own)
+    @mem_uses = FunctionInts.new(own)
+    @unindexed = FunctionMap(Bool).new(own)
     @users = FunctionMap(Array(Inst)).new(own)
     @inst_blocks = FunctionInts.new(own)
     @deferred = FunctionMap(DeferredKind).new(own)
@@ -751,6 +753,11 @@ class Isel
     @fn.blocks.each do |b|
       b.insts.each do |i|
         @inst_blocks[i] = block
+        if i.op == Op::Load && !acquire_on_load?(i.aux.as(MemAux).ordering)
+          @mem_uses.count(i.args[0])
+        elsif i.op == Op::Store && !release_on_store?(i.aux.as(MemAux).ordering) && i.args[0] != i.args[1]
+          @mem_uses.count(i.args[1])
+        end
         i.each_arg do |arg|
           @uses.count(arg)
           if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ExtractValue || arg.as(Inst).op == Op::Splat)
@@ -925,7 +932,7 @@ class Isel
   end
 
   def plan_address(v : Value, access : IrType, block : Int32) : Nil
-    return unless v.is_a?(Inst) && single_local_use?(v, block)
+    return unless v.is_a?(Inst) && (@uses[v]? || 0) == (@mem_uses[v]? || 0) # address-only-uses
     gep = v.as(Inst)
     return unless gep.op == Op::Gep
     plan = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args)
@@ -935,16 +942,24 @@ class Isel
       @deferred[gep] = DeferredKind::Address
       return
     end
+    if @inst_blocks[gep]? == block && !@unindexed.has_key?(gep) && scales_by_access?(gep, shape, access)
+      @deferred[gep] = DeferredKind::IndexedAddress
+    else
+      @unindexed[gep] = true
+      @deferred.delete(gep) # mixed-width-address
+    end
+  end
+
+  def scales_by_access?(gep : Inst, shape : GepPlan, access : IrType) : Bool
     flat = flatten_leaves(@layout, access)
-    return unless flat.size == 1 && flat[0][0] == 0_i64 && shape.const_off == 0_i64 && shape.terms.size == 1
+    return false unless flat.size == 1 && flat[0][0] == 0_i64 && shape.const_off == 0_i64 && shape.terms.size == 1
     leaf = flat[0][1]
-    return unless leaf.int? || leaf.float? || leaf.pointer?
+    return false unless leaf.int? || leaf.float? || leaf.pointer?
     bits = mem_bits(leaf)
-    return unless bits == 8 || bits == 16 || bits == 32 || bits == 64
+    return false unless bits == 8 || bits == 16 || bits == 32 || bits == 64
     term = shape.terms[0]
     index = gep.args[term[0]]
-    return unless index.type.int? && index.type.bits <= 64
-    @deferred[gep] = DeferredKind::IndexedAddress if term[1] == (bits // 8).to_i64
+    index.type.int? && index.type.bits <= 64 && term[1] == (bits // 8).to_i64
   end
 
   def bit_test(v : Value) : Int32
@@ -1527,7 +1542,8 @@ class Isel
   # dyn + index * stride, for a dynamic index value.
   def scaled_add(dyn : Int32, index : Value, stride : Int64) : Int32
     scaled = canon(first_leaf(index), index.type)
-    product = binop(MOp::Mul, scaled, const_gpr(stride))
+    shift = single_bit(stride, 64)
+    product = shift >= 0 ? immediate_shift(MOp::LslImm, scaled, shift) : binop(MOp::Mul, scaled, const_gpr(stride))
     binop(MOp::Add, dyn, product)
   end
 
@@ -1575,7 +1591,11 @@ class Isel
     m.uses << vop(a)
     emit(m)
     narrow_nsw = (op == Op::Add || op == Op::Sub || op == Op::Shl) && i.aux_int & 2_i64 != 0_i64 && i.type.int? && (i.type.bits == 8 || i.type.bits == 16 || i.type.bits == 32) # n1-immediate-nsw
-    bind_result(i, [narrow_nsw ? d : canon(d, i.type)])
+    # And, or, xor and an arithmetic shift right of canonical values are canonical as computed: every bit from the
+    # width's sign bit up is the same function of bits that all equal their value's sign. A logical shift of the
+    # zero-extension by one or more leaves that sign bit clear.
+    extended = narrow_nsw || op == Op::And || op == Op::Or || op == Op::Xor || op == Op::AShr || (op == Op::LShr && value >= 1_i64) # canon-immediate
+    bind_result(i, [extended ? d : canon(d, i.type)])
     true
   end
 
@@ -1844,6 +1864,10 @@ class Isel
     # A narrow add, subtract or multiply that carries nsw cannot overflow. Its 64-bit result, computed from canonical
     # operands, already is the sign-extended narrow value.
     if (op == Op::Add || op == Op::Sub || op == Op::Mul) && i.aux_int & 2_i64 != 0_i64 && t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon
+      bind_result(i, [binop(kind, a, b)])
+      return
+    end
+    if op == Op::And || op == Op::Or || op == Op::Xor || op == Op::AShr # canon-closed
       bind_result(i, [binop(kind, a, b)])
       return
     end
@@ -2397,7 +2421,7 @@ class Isel
       return
     end
     if op == Op::Trunc
-      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 ? src : canon(src, t)]) # trunc-keeps
+      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || canonical_already?(i.args[0], t) ? src : canon(src, t)]) # trunc-keeps
     elsif op == Op::ZExt
       bind_result(i, [canon(zext(src, src_type), t)])
     elsif op == Op::SExt
@@ -2413,6 +2437,15 @@ class Isel
     else
       bind_result(i, [src])
     end
+  end
+
+  def canonical_already?(v : Value, t : IrType) : Bool
+    return false unless v.is_a?(Inst) && t.int?
+    widening = v.as(Inst)
+    return false unless widening.op == Op::SExt || widening.op == Op::ZExt
+    from = widening.args[0].type
+    return false unless from.int? && from.bits > 1
+    widening.op == Op::SExt ? from.bits <= t.bits : from.bits < t.bits # canonical-extension
   end
 
   # The sign-extended 64-bit form of a value of type t. Canonical values already are, except i1, whose 1 widens to -1.

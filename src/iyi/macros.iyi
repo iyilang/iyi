@@ -51,7 +51,7 @@ class Object
 
   macro property(*names)
     {% for name in names %}
-      getter {{ name }}
+      getter({{ name }})
       {% if name.is_a?(TypeDeclaration) %}
         def {{ name.var.id }}=(value : {{ name.type }}) : {{ name.type }}
           @{{ name.var.id }} = value
@@ -67,7 +67,7 @@ class Object
 
   macro property?(*names)
     {% for name in names %}
-      getter? {{ name }}
+      getter?({{ name }})
       {% if name.is_a?(TypeDeclaration) %}
         def {{ name.var.id }}=(value : {{ name.type }}) : {{ name.type }}
           @{{ name.var.id }} = value

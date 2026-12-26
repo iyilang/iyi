@@ -130,8 +130,8 @@ pub def passed_by_value?(type : Type) : Bool
 end
 
 # The types that include a module, as the hosted `including_types` gives them: a class or an abstract struct with its
-# subclasses, whose values a value of the module can be. A module's own metaclass includes the module (for `extend`), and
-# that is not an implementor.
+# subclasses, whose values a value of the module can be, and the metaclass of what extends it: a module that extends itself
+# (`extend self`) is a value of its own type.
 pub def module_implementors(type : Type) : Array(Type)
   found = [] of Type
   collect_implementors(type, found)
@@ -150,7 +150,6 @@ def collect_implementors(type : Type, found : Array(Type), visited : Array(UInt6
   return nil if visited.includes?(type.object_id)
   visited << type.object_id
   TypeIntersect.direct_includers(type).each do |t|
-    next if t.is_a?(MetaclassType) || t.is_a?(VirtualMetaclassType)
     if TypeIntersect.module_like?(t)
       collect_implementors(t, found, visited)
     else
@@ -399,7 +398,6 @@ pub class LowerTyper
       return llvm_type(TypeMerge.remove_alias(type), wants_size)
     end
     if type.is_a?(UnionType)
-      return @table.ptr if reference_union?(type.as(UnionType))
       return mixed_union_struct(type, wants_size)
     end
     if type.is_a?(GenericClassType)
@@ -601,6 +599,12 @@ pub class LowerTyper
   # The hosted `union_value_type(MixedUnionType)`: the value area of a mixed union's struct.
   def union_value_type(type : Type) : IrType
     mixed_union_value_area(llvm_type(type))
+  end
+
+  # Whether a value of *type* is too large for loads and stores of its words: up to here the module is hosted's, above it
+  # hosted's own takes seconds and gigabytes, or ends the compiler.
+  def moved_whole?(type : IrType) : Bool
+    size_of(type) > 4096
   end
 
   # The hosted `passed_indirectly?`: a value of more than INDIRECT_ABOVE (128) bytes travels

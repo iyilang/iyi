@@ -245,8 +245,13 @@ for fn in ("load64", "load32", "load16", "load8"):
     expect("indexed", fn, [op("LdrReg")], [op("Mul")])
 for fn in ("store64", "store32", "store16", "store8"):
     expect("indexed", fn, [op("StrReg")], [op("Mul")])
-expect("indexed", "wrong_scale", [op("Mul"), op("Ldr")], [op("LdrReg")])
-expect("indexed", "shared_address", [op("Mul"), op("Ldr"), op("Str")], [op("LdrReg"), op("StrReg")])
+expect("indexed", "wrong_scale", [op("LslImm"), op("Ldr")], [op("LdrReg"), op("Mul")])
+expect("indexed", "shared_address", [op("LdrReg"), op("StrReg")], [op("Mul"), op("LslImm")])
+for fn in ("shared_mixed", "shared_value", "shared_across"):
+    expect("indexed", fn, [op("Ldr")], [op("LdrReg")])
+expect("indexed", "shared_field", [r"Ldr/64 .*#imm=8", r"Str/64 .*#imm=8"], [op("AddImm")])
+for fn in ("trunc_zext", "trunc_sext"):
+    expect("indexed", fn, [], [op("Ubfm") + r".*#imm=32", op("Sbfm") + r".*#imm=32"])
 for fn in ("s16_m7", "u8_p3", "u16_p7", "u32_p10", "u64_p7"):
     expect("division", fn, [op("Umulh"), op("Msub")], [op("Sdiv"), op("Udiv")])
 # A positive signed divisor takes a signed reciprocal: no magnitude, no sign mask to restore.
@@ -312,6 +317,9 @@ for clean in (0, 1):
     expect("narrow", "urem7", [r"^  Msub/64"], [r"^  Msub/64[\s\S]*^  Sbfm/"], clean)
     expect("narrow", "udiv3", [r"^  Umulh/64"], [r"^  Umulh/64[\s\S]*^  Sbfm/"], clean)
     expect("narrow", "udiv1", [r"^  Ubfm/64[\s\S]*^  Sbfm/"], [], clean)
+    for fn, instruction in (("and32", "And"), ("or16", "Orr"), ("xor8", "Eor"), ("and_mask32", "AndImm"), ("ashr8", "Asr"), ("ashr_imm16", "AsrImm"), ("lshr_imm32", "LsrImm")):
+        expect("narrow", fn, [op(instruction)], [op(instruction) + r"[\s\S]*^  Sbfm/"], clean)
+    expect("narrow", "lshr_zero32", [r"^  LsrImm/64[\s\S]*^  Sbfm/"], [], clean)
 # N1: selection changes and their refused forms, before and after MIR cleanup.
 for clean in (0, 1):
     expect("n1_imm_checked", "sadd", [r"^  AddsImm/64 .*#imm=1", op("Bcond")], [r"^  MovImm/64 .*#imm=1$"], clean)
@@ -564,6 +572,9 @@ prove_shape_mutation() {
   fi
   [ ! -e "$MUTATION_INVALID" ] || fail "mutation check had invalid setup: $label"
 }
+prove_shape_mutation "address: a shared address read as a value is folded away" \
+  '(@uses[v]? || 0) == (@mem_uses[v]? || 0) # address-only-uses' 'true # address-only-uses'
+prove_shape_mutation "address: a shared index folds outside its own block" '@inst_blocks[gep]? == block && ' ''
 prove_shape_mutation "pair: two volatile loads become one Ldp" 'a.volatile || b.volatile || ' ''
 prove_shape_mutation "pair: two acquire loads become one Ldp" \
   ' || a.ordering != Ordering::NotAtomic || b.ordering != Ordering::NotAtomic' ''
@@ -585,6 +596,8 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "inversion: leave zero branch unchanged" src/compiler/native/target.iyi '      inst.opcode = MOp::Cbnz.value.to_i32 # invert-zero-branch' '      inst.opcode = inst.opcode # invert-zero-branch' branches
   prove_fold_mutation "deferred: overflow leaf is not a bit test" src/compiler/native/aarch64/isel.iyi '          if other.is_a?(Inst) && @deferred[other]? == DeferredKind::BitTest && bit_test(other) >= 0 # deferred-bit-test' '          if other.is_a?(Inst) && @deferred.has_key?(other) # deferred-bit-test' deferred
   prove_fold_mutation "indexed: omit access-size scale" src/compiler/native/aarch64/encode.iyi '    base = base | 0x1000_i64 if inst.size > 8 # indexed-access-scale' '    base = base | 0_i64 if inst.size > 8 # indexed-access-scale' indexed
+  prove_fold_mutation "indexed: a mixed-width shared address stays indexed" src/compiler/native/aarch64/isel.iyi '      @deferred.delete(gep) # mixed-width-address' '      0 # mixed-width-address' indexed
+  prove_fold_mutation "cast: a zero extension's own width is taken for canonical" src/compiler/native/aarch64/isel.iyi 'from.bits <= t.bits : from.bits < t.bits # canonical-extension' 'from.bits <= t.bits : from.bits <= t.bits # canonical-extension' indexed
   prove_fold_mutation "division: reciprocal constant off by one" src/compiler/native/aarch64/fold.iyi '  multiplier = quotient &+ 1_u64 # division-magic' '  multiplier = quotient &+ 2_u64 # division-magic' division
   prove_fold_mutation "division: signed reciprocal constant short by one" src/compiler/native/aarch64/fold.iyi '  multiplier = q2 &+ 1_u64 # signed-magic' '  multiplier = q2 # signed-magic' division
   prove_fold_mutation "division: signed reciprocal drops the add step" src/compiler/native/aarch64/isel.iyi 'quotient = binop(MOp::Add, quotient, dividend) if magic.adjust # signed-magic-adjust' '# signed-magic-adjust' division
@@ -597,6 +610,8 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "pair: accept the wrong second offset" src/compiler/native/aarch64/isel.iyi '    return false unless high == low + scale # pair-adjacent-offset' '    return false unless high == low + scale * 2_i64 # pair-adjacent-offset' pairs
   prove_fold_mutation "narrow overflow: branch on the wrong flag" src/compiler/native/aarch64/isel.iyi 'cond = cond_vs # narrow-overflow-cond' 'cond = cond_vc # narrow-overflow-cond' narrow
   prove_fold_mutation "narrow wrap: skip the extension of a plain add" src/compiler/native/aarch64/isel.iyi 'if (op == Op::Add || op == Op::Sub || op == Op::Mul) && i.aux_int & 2_i64 != 0_i64 && t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' 'if (op == Op::Add || op == Op::Sub || op == Op::Mul) # nsw-skip-canon' narrow
+  prove_fold_mutation "canon: an add is taken for closed" src/compiler/native/aarch64/isel.iyi 'if op == Op::And || op == Op::Or || op == Op::Xor || op == Op::AShr # canon-closed' 'if op != Op::Mul # canon-closed' narrow
+  prove_fold_mutation "canon: a logical shift by zero is taken for extended" src/compiler/native/aarch64/isel.iyi '(op == Op::LShr && value >= 1_i64) # canon-immediate' '(op == Op::LShr && value >= 0_i64) # canon-immediate' narrow
   prove_fold_mutation "n1 checked immediate: exchange unsigned direction" src/compiler/native/aarch64/isel.iyi '    subtract = sub != (signed && value < 0_i64) # n1-unsigned-direction' '    subtract = (sub != (signed && value < 0_i64)) != !signed # n1-unsigned-direction' n1_imm_checked
   prove_fold_mutation "n1 immediate nsw: accept wrapping arithmetic" src/compiler/native/aarch64/isel.iyi ' && i.aux_int & 2_i64 != 0_i64 && i.type.int?' ' && i.type.int?' n1_nsw_imm
   prove_fold_mutation "n1 ldpsw: lose sign extension" src/compiler/native/aarch64/encode.iyi '      base = if load && inst.size == 32 && inst.signed' '      base = if false' n1_ldpsw

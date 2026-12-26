@@ -955,14 +955,20 @@ pub class ArgRestriction
     TypeIntersect.union_or_nil(ts.program, pieces)
   end
 
-  # Whether a generic is written with a union or an arrow among its arguments. As a type, `Array(Dog | Cat)` is
-  # `Array(Animal)`, the class both come from; as a restriction it takes no array of animals. `Tuple(Int32 -> Nil)` takes no
-  # proc of another result, which implements the type it names all the same.
+  # Whether a generic is written with a union (`Union(Dog, Cat)` too) or an arrow among its arguments. As a type,
+  # `Array(Dog | Cat)` is `Array(Animal)`, the class both come from; as a restriction it takes no array of animals.
+  # `Tuple(Int32 -> Nil)` takes no proc of another result, which implements the type it names all the same.
   def self.reads_written_arguments?(written : ASTNode?) : Bool
     return false unless written.is_a?(Generic)
-    return true if written.type_vars.any? { |argument| argument.is_a?(Union) || argument.is_a?(ProcNotation) || ArgRestriction.reads_written_arguments?(argument) }
+    return true if written.type_vars.any? { |argument| ArgRestriction.read_as_written?(argument) }
     named = written.named_args
-    !named.nil? && named.any? { |argument| argument.value.is_a?(Union) || argument.value.is_a?(ProcNotation) || ArgRestriction.reads_written_arguments?(argument.value) }
+    !named.nil? && named.any? { |argument| ArgRestriction.read_as_written?(argument.value) }
+  end
+
+  def self.read_as_written?(argument : ASTNode) : Bool
+    return true if argument.is_a?(Union) || argument.is_a?(ProcNotation)
+    return false unless argument.is_a?(Generic)
+    !ArgRestriction.written_union?(argument).nil? || ArgRestriction.reads_written_arguments?(argument)
   end
 
   # A union restriction with no free names (`Mod | Unres`, `Ty?`), as hosted Type#restrict(other : Union) and
@@ -1220,19 +1226,11 @@ pub class ArgRestriction
       return RestrictResult.matched(arg_type) unless restricted.type.nil?
     end
     return RestrictResult.no_match if arg_type.is_a?(GenericInstanceType) || !TypeIntersect.module_like?(arg_type)
-    # A module meets it through what includes it (hosted NonGenericModuleType#restrict); an instance of a generic one does not.
-    includers = [] of Type
-    TypeIntersect.add_including_types(arg_type, includers)
-    met = [] of Type
-    includers.each do |includer|
-      restricted = ArgRestriction.restrict_generic_or_parents(ts, scope, node, includer, owner, free, bound, self_type)
-      return restricted if restricted.error
-      if piece = restricted.type
-        met << piece
-      end
-    end
-    found = TypeIntersect.union_or_nil(ts.program, met)
-    found.nil? ? RestrictResult.no_match : RestrictResult.matched(found.as(Type))
+    # A module meets it through the union of what includes it (hosted NonGenericModuleType#restrict), whose first member binds
+    # the free variables; an instance of a generic one does not.
+    included = TypeIntersect.including_union(ts.program, arg_type)
+    return RestrictResult.no_match if included.nil?
+    ArgRestriction.restrict_generic_or_parents(ts, scope, node, included, owner, free, bound, self_type)
   end
 
   # A generic written with the name NamedTuple, bare or global: the one restriction hosted reads node by node

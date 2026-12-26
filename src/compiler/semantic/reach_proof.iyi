@@ -20,6 +20,7 @@
 
 module compiler/semantic/reach_proof
 
+import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/errors::{raise}
 import compiler/foundation/location::{Location}
 import compiler/semantic/error_sites::{ErrorSites, raise_at}
@@ -1198,10 +1199,10 @@ pub class ReachProof
     text = ""
     if node.is_a?(Call) && (node.block || node.block_arg)
       obj = node.obj
-      text = obj ? "`#{ReachProof.one_line(obj.to_s)[0, 60]}.#{node.name} { ... }`" : "`#{node.name} { ... }`"
+      text = obj ? "`#{ErrorText.first_chars(ReachProof.one_line(obj.to_s), 60)}.#{node.name} { ... }`" : "`#{node.name} { ... }`"
     else
       plain = ReachProof.one_line(node.to_s)
-      plain = "#{plain[0, 77]}..." if plain.size > 80
+      plain = "#{ErrorText.first_chars(plain, 77)}..." if plain.size > 80
       text = "`#{plain}`"
     end
     "#{text}#{event.suffix}"

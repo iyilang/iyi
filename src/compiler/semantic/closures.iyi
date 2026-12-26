@@ -2,7 +2,7 @@ module compiler/semantic/closures
 
 import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
+import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type, UnionType}
 import compiler/types/types::{ProcInstanceType}
 import compiler/types/merge::{TypeMerge}
 import compiler/semantic/main_visitor::{MainVisitor}
@@ -258,9 +258,9 @@ pub class ClosureFrame
           end
           # A read in a branch whose test left the variable no type (`if v.is_a?(Nil)` of an Array) has the union too.
           if odd.nil? && binding.untyped_reads.any? { |entry| binding.bound.has_key?(entry) }
-            record_hints(binding, whole)
+            record_hints(binding)
           end
-          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil?
+          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil? && binding.variable.type.is_a?(UnionType)
             @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var of every type assigned to it (#{whole}) in ways the port does not follow (hosted filter_vars, iyi_defer_read?)"
           end
           if odd
@@ -268,9 +268,13 @@ pub class ClosureFrame
             # the hints, and one still odd then is refused. One the walk knows hosted leaves unbound is typed from the flow as
             # here (`x = 1; p = -> { x }; puts [x].class; [1].each { x = "s" }` reads `x` as Int32), and the lowering reads the
             # closure's slot as that member of its union.
-            decided = record_hints(binding, whole)
+            decided = record_hints(binding)
             if !decided || binding.bound_odd_read?(whole)
               @refusal ||= "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again; hosted types every read of it as #{whole}, the port typed one as #{odd.full_name} (hosted check_mutably_closured)"
+            elsif off = binding.narrowing_cleanup_off(whole)
+              # A cleanup hosted leaves unbound narrows the variable from every value it is assigned all the same.
+              record_narrows(binding)
+              @refusal ||= narrowing_refusal(name, whole, off)
             end
           end
         else
@@ -285,7 +289,7 @@ pub class ClosureFrame
           whole = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.held_types(program))).full_name
           if off = binding.narrowing_cleanup_off(whole)
             record_narrows(binding)
-            @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup, which hosted narrows from every type assigned to it, #{whole}; the port narrowed it from #{off.full_name} (hosted filter_vars, iyi_defer_read?)"
+            @refusal ||= narrowing_refusal(name, whole, off)
           end
         end
       end
@@ -293,6 +297,10 @@ pub class ClosureFrame
         @refusal = "not ported: variable '#{name}' was typed as the union of its assignments at a read or assignment hosted does not bind to its closured MetaVar (hosted check_mutably_closured)"
       end
     end
+  end
+
+  def narrowing_refusal(name : String, whole : String, off : Type) : String
+    "not ported: variable '#{name}' is narrowed in a defer cleanup, which hosted narrows from every type assigned to it, #{whole}; the port narrowed it from #{off.full_name} (hosted filter_vars, iyi_defer_read?)"
   end
 
   # The group a variable's hints share: the position of the frame that made it, and its name; nil without a position.
@@ -312,24 +320,17 @@ pub class ClosureFrame
   # recorded, and the program typed again with them) or one hosted leaves unbound, typed from the flow as it is here
   # (`x = 1; p = -> { x }; puts [x].class; [1].each { x = "s" }` reads `x` as Int32); False when the walk cannot tell the two
   # apart, which stays refused.
-  def record_hints(binding : ClosureBinding, whole : String) : Bool
+  def record_hints(binding : ClosureBinding) : Bool
     return false unless binding.h_closured && binding.h_mutably && !binding.unsure
     group = ClosureFrame.hint_group(binding)
     return false if group.nil?
-    # A `defer` cleanup's read typed other than the union and not bound is typed by hosted from the variable as it stands at the
-    # `defer` and the writes after it, leaving out a type overwritten before it (`v = 2.5; v = 1; defer puts [v].class;
-    # v = "s"` prints Array(Int32 | String)), which the union would add: that stays refused by name.
-    binding.reads_seen.each do |seen|
-      key, type, cleanup = seen
-      return false if cleanup && type.full_name != whole && !binding.bound.has_key?("R|#{key}")
-    end
     found = ClosuredHints.found
     binding.assign_keys.each { |key| found.assigns[key] = group.as(String) }
     binding.bound.each_key do |key|
       if key.starts_with?("R|")
-        found.reads[key[2, key.size - 2]] = group.as(String)
+        found.reads[key[2, key.bytesize - 2]] = group.as(String)
       elsif key.starts_with?("A|")
-        found.bound_assigns[key[2, key.size - 2]] = true
+        found.bound_assigns[key[2, key.bytesize - 2]] = true
       end
     end
     true
@@ -368,7 +369,7 @@ pub class ClosureFrame
     active = ClosuredHints.active
     binding.hinted.each do |entry|
       return false unless binding.bound.has_key?(entry)
-      key = entry[2, entry.size - 2]
+      key = entry[2, entry.bytesize - 2]
       if entry.starts_with?("R|")
         return false unless active.reads[key]? == group
       elsif active.assigns[key]? != group

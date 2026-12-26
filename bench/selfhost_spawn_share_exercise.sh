@@ -259,6 +259,8 @@ prove_mutation 'a class variable written after its initializer reads as unwritte
   '      if where = written(cvar)' '      if where = (false ? written(cvar) : nil)' -- check_site_mutation class_var_written pooled m-cvar || exit 1
 prove_mutation 'a receiverless call of a self method captures nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    capture_self if receiverless_self?(node)' '    nil' -- check_site_mutation receiverless_self pooled m-self || exit 1
+prove_mutation "a macro of the type does not answer the program's own call of its name" "$REPO/src/compiler/semantic/share.iyi" \
+  '        asked = node.global ?' '        asked = false ?' -- check_site_mutation normalized_raise pooled m-global || exit 1
 prove_mutation 'the reach walk follows no call' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      @calls << target if @defs.add(target.node_id)' '      @defs.add(target.node_id)' -- check_site_mutation reached_constant pooled m-calls || exit 1
 # A claim is the proof's to hold or to refuse (ReachProof, bench/selfhost_error_text_exercise.sh): the state it covers keeps
@@ -295,14 +297,8 @@ prove_mutation 'a proc handed to a C function reaches nothing' "$REPO/src/compil
           end' -- check_site_mutation lib_pass pooled m-lib-pass || exit 1
 prove_mutation 'a class variable an is_a? folds away is a kept name' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        return if var_like?(is_a.obj) && !spawn_static_is_a(@visitor, is_a).nil?' '        nil' -- check_site_mutation tentative_class_var as-written m-tentative || exit 1
-prove_mutation 'what self cannot be read for is read as Share' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '      if why = proof.uncertain
-        return uncertain(why)
-      end
-    end
-    # ShareReach#reach' \
-  '    end
-    # ShareReach#reach' -- check_site_mutation self_field_macro pooled m-self-unsure || exit 1
+# What a macro of the captured self asks and the port cannot answer leaves the site unproven (spawn_placement.iyi, `proof.uncertain`).
+# No site of the corpora does since macros have TypeNode#methods, so no broken copy shows here.
 prove_mutation 'a virtual type is its base alone' "$REPO/src/compiler/semantic/share.iyi" \
   '      TypeQueries.all_subclasses(base).each do |subclass|' '      ([] of Type).each do |subclass|' -- check_site_mutation virtual_self pooled m-virtual || exit 1
 prove_mutation 'a class variable written in a proc literal reads as unwritten' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
@@ -341,14 +337,14 @@ prove_mutation 'an instance of another type is read' "$REPO/src/compiler/semanti
 prove_mutation 'a site the typer expanded is expanded again' "$REPO/src/compiler/semantic/share.iyi" \
   '    if expanded = @expansions[node]?' '    if expanded = (false ? @expansions[node]? : nil)' -- check_site_mutation forall_nested pooled m-expansions || exit 1
 prove_mutation 'an expansion that failed with no variable to blame is read as expanded' "$REPO/src/compiler/semantic/share.iyi" \
-  '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    nil' -- check_site_mutation self_field_macro pooled m-unsure || exit 1
+  '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    nil' -- check_site_mutation cut_splice pooled m-unsure || exit 1
 prove_mutation 'an expansion that failed in a forall def is unsure' "$REPO/src/compiler/semantic/share.iyi" \
   '    @unsure = true unless (free = @definition.free_vars) && !free.empty?' '    @unsure = true' -- check_site_mutation forall_uncalled 'unproven:holds macro code' m-unsure-forall || exit 1
 prove_mutation 'a site names no def for @def' "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  'normalizer.top_level_names, false, in_def)
+  'normalizer.program_facts, false, in_def)
   first = report.sites.first
   if f = report.failure
-    return f' 'normalizer.top_level_names, false)
+    return f' 'normalizer.program_facts, false)
   first = report.sites.first
   if f = report.failure
     return f' -- check_site_mutation names_args 'unproven:holds macro code' m-site-def || exit 1

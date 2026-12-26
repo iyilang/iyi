@@ -158,6 +158,22 @@ prove_mutation "a caret is one dash short" "$REPO/src/compiler/foundation/error_
   'paint(size > 0 ? "^#{rest * (size - 1)}" : "^", "32;1")' \
   'paint(size > 1 ? "^#{rest * (size - 2)}" : "^", "32;1")' \
   -- told_the_same caret || status=1
+prove_mutation "a caret counts the bytes of an indent" "$REPO/src/compiler/foundation/error_text.iyi" \
+  '    column = place.column_number - (line.size - kept.size)' \
+  '    column = place.column_number - (line.bytesize - kept.bytesize)' \
+  -- told_the_same letters_indent || status=1
+prove_mutation "a long call is cut in the middle of a character" "$SEMANTIC/unsafe_check.iyi" \
+  '#{ErrorText.first_chars(text, 45)}...' \
+  '#{text[0, 45]}...' \
+  -- told_the_same letters_cut || status=1
+prove_mutation "a one-character string is shown as a byte" "$SEMANTIC/error_report.iyi" \
+  '.value.chars[0].inspect}? A' \
+  '.value[0].inspect}? A' \
+  -- told_the_same letters_one_char || status=1
+prove_mutation "the nearest type is looked for in lower-case ASCII" "$SEMANTIC/error_report.iyi" \
+  'Levenshtein.find(Unicode.downcase(name), near)' \
+  'Levenshtein.find(name.downcase, near)' \
+  -- told_the_same letters_near_type || status=1
 prove_mutation "a token put back after a look ahead has lost its macro" "$REPO/src/compiler/syntax/token.iyi" \
   '    @macro_text = other.macro_text' \
   '    @macro_text = 0' \
@@ -223,6 +239,10 @@ prove_mutation "a macro's raise of an argument is told at the macro's call alone
   '          ErrorSites.macro_raised(receiver, said, true) if ErrorTelling.on?' \
   '          ErrorSites.macro_raised(receiver, said) if ErrorTelling.on?' \
   -- told_the_same macro_raise_node || status=1
+prove_mutation "a range's end that fails is told at the walk" "$REPO/src/compiler/macros/interpreter.iyi" \
+  'fail_at(call, failure.message, placed: false)' \
+  'fail_at(call, failure.message)' \
+  -- told_the_same range_end_refused || status=1
 prove_mutation "a macro method's error is told in the macro alone" "$REPO/src/compiler/macros/interpreter.iyi" \
   '          ErrorSites.at(read, message, MacroTextHint.new(node))' \
   '          ErrorSites.at(node, message, MacroTextHint.new(node))' \
@@ -377,10 +397,6 @@ prove_mutation "a restriction with an underscore is told as a type" "$SEMANTIC/m
   '    return true if writes_underscore?(restriction)' \
   '    nil' \
   -- told_only underscore_restriction underscore_restriction || status=1
-prove_mutation "an error in a block is told as the free variable the block was to give" "$SEMANTIC/top_level.iyi" \
-  '    unless @total_mode || untold' \
-  '    unless @total_mode' \
-  -- told_only block_captured block_captured_yielded block_captured_kept spawn_in_loop || status=1
 prove_mutation "a proc takes an abstract root" "$SEMANTIC/main_visitor.iyi" \
   '    type = type.as(VirtualType).base_type if type.is_a?(VirtualType)
     return true if type.is_a?(UnresolvedType)' \
@@ -423,6 +439,33 @@ prove_mutation "Nil has a new" "$SEMANTIC/new.iyi" \
   '"NamedTuple", "Nil", "Bool"' \
   '"NamedTuple", "Bool"' \
   -- told_only nil_new nil_new || status=1
+prove_mutation "a pass over a statement list drops what a branch nothing enters refused" "$SEMANTIC/main_visitor.iyi" \
+  '      if @speculation.depth == @loop_speculation + @settle_depth' \
+  '      if @speculation.depth == @loop_speculation' \
+  -- told_the_same dead_branch_settled || status=1
+prove_mutation "a def is typed with an output its captured block failed to give" "$SEMANTIC/main_visitor.iyi" \
+  '                return nil if block_type.nil? && @speculation.depth > 0 && @refusals.size > captured_refusals
+' \
+  '' \
+  -- told_the_same block_closured_type || status=1
+prove_mutation "a def is typed with an output its block failed to give" "$SEMANTIC/main_visitor.iyi" \
+  '      return false if @speculation.depth > 0 && @refusals.size > refused
+' \
+  '' \
+  -- told_the_same block_closured_type_yield || status=1
+prove_mutation "a def's answer is refused in the branch that called it" "$SEMANTIC/main_visitor.iyi" \
+  '        @dead_depth = 0
+        enter_frame(own_frame)' \
+  '        enter_frame(own_frame)' \
+  -- told_the_same dead_call_mismatch || status=1
+prove_mutation "a name the program's file imports is no name in a file that does not reach it" "$SEMANTIC/top_level.iyi" \
+  '    t = headerless_import?(first_name) || moved_package_item(first_name, path) if t.nil?' \
+  '    t = moved_package_item(first_name, path) if t.nil?' \
+  -- told_the_same unreached_name || status=1
+prove_mutation "a class that hides a library's of its name is not told" "$SEMANTIC/error_report.iyi" \
+  '    return nil unless shadow.as(ModuleType).all_instance_vars.empty?' \
+  '    return nil' \
+  -- told_only shadowing_class shadowing_class || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

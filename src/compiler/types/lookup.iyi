@@ -209,7 +209,7 @@ pub class TypeLookup
       curr = program.lookup_global_first(path.names[0], path)
     else
       curr = find_first(root, path.names[0], path.location)
-      curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?
+      curr = program.headerless_import?(path.names[0]) if curr.nil?
     end
     i = 1
     while i < path.names.size
@@ -244,7 +244,7 @@ pub class TypeLookup
       hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit
       # A type of a unit module the file that wrote the path does not reach is no name in scope: the walk goes on outward,
       # and the walled type is the answer only when nothing else is found (hosted path_lookup.cr `iyi_walled_unit?`).
-      found = scope.lookup_type(name)
+      found = scope.is_a?(SemanticProgram) ? program.type_read_at(name, location) : scope.lookup_type(name)
       if found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type))
         walled = found
         found = find_item_beyond_own(scope, name, own)
@@ -265,7 +265,7 @@ pub class TypeLookup
       scope = scope.namespace
     end
     return nil if walled.nil?
-    program.headerless_import_past_wall(name) || walled
+    program.headerless_import?(name) || walled
   end
 
   # One item of *scope*: its own types, then (for the first item) its own name,
@@ -469,6 +469,16 @@ pub class TypeLookup
         end
       end
       return @instances.instantiate_generic(generic, params)
+    end
+    if scope.is_a?(GenericModuleType)
+      own_module = scope.as(GenericModuleType)
+      written = [] of Type
+      own_module.type_vars.each do |type_var|
+        if param = own_module.lookup_type(type_var)
+          written << param
+        end
+      end
+      return @instances.instantiate_generic_module(own_module, written)
     end
     TypeQueries.virtual_type(scope)
   end

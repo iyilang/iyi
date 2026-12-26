@@ -206,8 +206,10 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
     end
     return false unless expand_call_splats(node)" -- bodies_at_floor || status=1
 body_prove prove_mutation "a proc literal inherits its enclosing scope" "$MAIN_VISITOR" \
-  "    inner.scope = @scope" \
-  "    inner.scope = @program" -- bodies_at_floor || status=1
+  "    inner.scope = @scope
+    inner.typedef_self = @typedef_self" \
+  "    inner.scope = @program
+    inner.typedef_self = @typedef_self" -- bodies_at_floor || status=1
 body_prove prove_mutation "unit definitions resolve in their lexical scope" "$MAIN_VISITOR" \
   "      if mod.iyi_unit" \
   "      if false" -- bodies_at_floor || status=1
@@ -253,8 +255,10 @@ ensure_at_floor() {
   [ "$matched" -ge "${floor:-0}" ]
 }
 body_prove prove_mutation "ensure assignments reach following code" "$MAIN_VISITOR" \
-  "          @vars[name] = type" \
-  "          nil" -- ensure_at_floor || status=1
+  "        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?
+          @vars[name] = type" \
+  "        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?
+          nil" -- ensure_at_floor || status=1
 
 # The oracle and port both normalize this fixture with the iyi prelude mode.
 defer_at_floor() {

@@ -207,3 +207,290 @@ puts m17(x: 3)
 puts m18(3) { 1 }
 puts P(Int32).k(3)
 puts Q.new(3).f(3)
+
+# `Union(B, C)` names what B and C descend from, so it stands in the place of that class's def and of an array of it, where
+# `B | C` stands before both; an alias of the class stays first.
+class Animal
+end
+
+class Dog < Animal
+end
+
+class Cat < Animal
+end
+
+alias Beast = Animal
+
+def by_class(x : Animal) : String
+  "class"
+end
+
+def by_class(x : Union(Dog, Cat)) : String
+  "union"
+end
+
+def by_class(x) : String
+  "rest"
+end
+
+def by_alias(x : Beast) : String
+  "alias"
+end
+
+def by_alias(x : Union(Dog, Cat)) : String
+  "union"
+end
+
+def by_list(x : Array(Animal)) : String
+  "class"
+end
+
+def by_list(x : Array(Union(Dog, Cat))) : String
+  "union"
+end
+
+def by_list(x) : String
+  "rest"
+end
+
+def by_meta(x : Animal.class) : String
+  "class"
+end
+
+def by_meta(x : Union(Dog, Cat).class) : String
+  "union"
+end
+
+def by_meta(x) : String
+  "rest"
+end
+
+puts by_class(Animal.new), by_class(Dog.new), by_alias(Dog.new), by_alias(Animal.new)
+puts by_list([Animal.new]), by_list([Dog.new, Cat.new]), by_list([Dog.new]), by_meta(Animal), by_meta(Dog)
+
+# A `_` in a generic or a named tuple names no type: the def goes before the bare generic's parent, and takes the place of a
+# tuple of the same size.
+class Cell(T)
+end
+
+class Kid(T) < Cell(T)
+end
+
+def by_kid(x : Cell) : String
+  "Cell"
+end
+
+def by_kid(x : Kid(_)) : String
+  "Kid"
+end
+
+def by_entry(x : {a: Int32}) : String
+  "Int32"
+end
+
+def by_entry(x : {a: _}) : String
+  "any"
+end
+
+puts by_kid(Kid(Int32).new), by_kid(Cell(Int32).new), by_entry({a: 1}), by_entry({a: "s"})
+
+# A def written again stands in front of one it is stricter than, where that comes before the def written alike.
+def again(x : T | Array(T)) forall T
+  "free"
+end
+
+def again(x : Array(Int32 | String))
+  "first"
+end
+
+def again(x : Array)
+  "bare"
+end
+
+def again(x : Array(Int32 | String))
+  "again"
+end
+
+puts again([1]), again(['a']), again(1)
+
+# An instance written with the class's own parameter is none a class that names its argument descends from, and in a class
+# method the parameter names nothing. `self` is no stricter than `_`.
+class Rack(T)
+end
+
+class Shelf < Rack(Int32)
+end
+
+class Tray(T) < Rack(T)
+end
+
+class Rack(T)
+  def put(x : Rack(T)) : String
+    "rack"
+  end
+
+  def put(x : Shelf) : String
+    "shelf"
+  end
+
+  def self.told(x : Rack) : String
+    "rack"
+  end
+
+  def self.told(x : Tray(T)) : String
+    "tray"
+  end
+
+  def any(x : _) : String
+    "any"
+  end
+
+  def any(x : self) : String
+    "self"
+  end
+end
+
+puts Rack(Int32).new.put(Shelf.new), Rack(Int32).told(Tray(Int32).new), Rack(Int32).told(Rack(Int32).new), Rack(Int32).new.any(Rack(Int32).new)
+
+# An argument given by name binds a free variable as one in its place does: each member of a union by itself.
+def kind(*, x : T.class) : String forall T
+  "T #{T}"
+end
+
+def kind(*, x) : String
+  "rest #{x}"
+end
+
+def sort(x : T.class) : String forall T
+  "T #{T}"
+end
+
+def sort(x) : String
+  "rest #{x}"
+end
+
+puts kind(x: [Int32, String][0]), kind(x: [Int32, String][1])
+puts sort(x: [Int32, String][0]), sort(x: [Int32, String][1]), sort([Int32, String][0])
+
+# A def that wants a name the call gives none of is passed by before its restrictions are read, whatever is wrong in them.
+class Sorter
+  def self.put(x : W | Sorter | V, *, y : Int32) : String forall V, W
+    "two"
+  end
+
+  def self.put(*a) : String
+    "rest #{typeof(a)}"
+  end
+end
+
+puts Sorter.put('z')
+
+# A class goes in front of a module it includes with its own parameters, as it is written there or through a parent.
+module Ledge(T)
+end
+
+module Rim(T)
+  include Ledge(T)
+end
+
+module Pair(T, U)
+end
+
+class Below(T)
+  include Rim(T)
+end
+
+class Over(T) < Below(T)
+  def put(x : Ledge(T)) : String
+    "ledge"
+  end
+
+  def put(x : Over) : String
+    "over"
+  end
+
+  def under(x : Below(T)) : String
+    "below"
+  end
+
+  def under(x : Over) : String
+    "over"
+  end
+end
+
+class Twin(T, U)
+  include Pair(Array(T), U)
+
+  def join(x : Pair(Array(T), U)) : String
+    "pair"
+  end
+
+  def join(x : Twin) : String
+    "twin"
+  end
+
+  def turn(x : Pair(Array(U), T)) : String
+    "pair"
+  end
+
+  def turn(x : Twin) : String
+    "twin"
+  end
+end
+
+over = Over(Int32).new
+twin = Twin(Int32, Int32).new
+puts over.put(over), over.under(over), twin.join(twin), twin.turn(twin)
+
+# A class is no restriction of an instance it is not: `Whole`, which includes `Origin(Int32)`, stands where it was written beside
+# `Origin(String)`, and so after `Origin(T)`. The same for a class under an instance.
+module Origin(T)
+end
+
+class Whole
+  include Origin(Int32)
+end
+
+class Crate(T)
+end
+
+class Pack < Crate(Int32)
+end
+
+def drawn(x : Origin(T)) : String forall T
+  "any origin of #{T}"
+end
+
+def drawn(x : Origin(String)) : String
+  "strings"
+end
+
+def drawn(x : Whole) : String
+  "whole"
+end
+
+def sent(x : Crate(T)) : String forall T
+  "any crate of #{T}"
+end
+
+def sent(x : Crate(String), y = 1) : String
+  "strings"
+end
+
+def sent(x : Pack) : String
+  "pack"
+end
+
+def kept(x : Crate(T)) : String forall T
+  "any crate of #{T}"
+end
+
+def kept(x : Crate(Int32)) : String
+  "numbers"
+end
+
+def kept(x : Pack) : String
+  "pack"
+end
+
+puts drawn(Whole.new), sent(Pack.new), sent(Crate(String).new), kept(Pack.new), kept(Crate(Int32).new)

@@ -192,6 +192,10 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
 
   program_type = analysed.type_of?(root)
   raise "BUG: the analysed program has no type for its root expression (hosted codegen.cr: codegen)" if program_type.nil?
+  # Nothing reads the value a program ends with, which hosted returns by value. A large one is not even made: a word at a
+  # time, a StaticArray of 1 MB takes gigabytes and gives a program that crashes.
+  valueless = typer.passed_indirectly?(program_type) && typer.moved_whole?(typer.llvm_type(program_type))
+  program_type = program.nil_type if valueless
   low.main_ret_type = program_type
   ret_ir = typer.llvm_return_type(program_type.as(Type))
   entry_type = m.types.func([i32, ptr] of IrType, ret_ir)
@@ -225,7 +229,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   program_frame.closured.each { |var| captured << var.name }
   preallocate_locals(low, root, captured)
   allocate_closure(low, program_frame)
-  low.needs_value = true
+  low.needs_value = !valueless
   codegen_node(low, root)
   codegen_return(low, ret_ir)
   low.finish_main_function
@@ -1401,20 +1405,7 @@ pub def codegen_var(low : Lowerer, node : Var) : Nil
     low.last = nil
     return
   end
-  if widening_read?(read_type.as(Type), v.type)
-    held = v.already_loaded ? v.pointer : to_lhs(low, v.pointer, v.type)
-    low.last = upcast(low, held, v.type, read_type.as(Type))
-    return
-  end
   low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)
-end
-
-# Hosted iyi_widening_read?: the slot is narrower than the read, as where a `defer` reads a variable whose name a block's own
-# assignment has (hosted gives the cleanup every type assigned to the name, `[{1, 2}].each { |(a, v)| }` included).
-private def widening_read?(read : Type, slot : Type) : Bool
-  return false if read == slot || slot.is_a?(UnionType) || slot.is_a?(VirtualType) || slot.is_a?(VirtualMetaclassType)
-  return false unless read.is_a?(UnionType) || read.is_a?(VirtualType) || read.is_a?(VirtualMetaclassType)
-  slot.implements?(read)
 end
 
 # The hosted `codegen_assign` for a class variable target with a type (codegen.cr:1543-1556): the value is evaluated

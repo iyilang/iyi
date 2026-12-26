@@ -1,0 +1,12 @@
+# Refused, as hosted refuses it: a macro wrote `Kept::In`, so this file did not, in a private type of its own too.
+private class Kept
+  macro nested
+    class In
+    end
+  end
+
+  nested
+end
+
+class Kept::In::Baz
+end

@@ -15534,6 +15534,7 @@ pub class MainVisitor < TypeNodeHost
       cloned = match.definition.clone
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
+        @program.record_inherited_copy(cloned)
         copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)

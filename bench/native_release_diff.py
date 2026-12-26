@@ -179,6 +179,11 @@ def main():
     lines = []
     programs = [os.path.abspath(p) for p in programs]
     work, hosted, tool, repo = (os.path.abspath(v) for v in (work, hosted, tool, repo))
+    # A compiler that does not run, or finds no library, is not one that refuses every program.
+    probe = os.path.join(work, "probe.iyi")
+    open(probe, "w").write("puts 1\n")
+    if process((probe, work, hosted, tool, repo, []))[0:1] == [("set-aside", probe, "hosted refuses")]:
+        sys.exit(f"native_release_diff.py: {hosted} does not build `puts 1` here")
     tasks = [(p, work, hosted, tool, repo, tiers) for p in programs]
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for rows in pool.map(process, tasks):

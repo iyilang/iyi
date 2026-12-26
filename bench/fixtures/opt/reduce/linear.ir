@@ -1,0 +1,23 @@
+; iyi-ir 1
+source_filename = "linear"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define external i64 @linear(i64 %seed) {
+entry:
+  br label %head
+head:
+  %iv = phi i64 [ 100, label %entry ], [ %next, label %body ]
+  %total = phi i64 [ 0, label %entry ], [ %sum, label %body ]
+  %more = icmp sgt i64 %iv, 0
+  br i1 %more, label %body, label %done
+body:
+  %scaled = mul i64 2654435761, %iv
+  %shifted = sub i64 %scaled, 40000000000
+  %n = add i64 %seed, %shifted
+  %quotient = sdiv i64 %n, 10
+  %sum = add i64 %total, %quotient
+  %next = sub i64 %iv, 1
+  br label %head
+done:
+  ret i64 %total
+}

@@ -1,0 +1,22 @@
+; iyi-ir 1
+source_filename = "product"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define external i32 @product(i32 %k, i32 %n) {
+entry:
+  br label %head
+head:
+  %iv = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %total = phi i32 [ 0, label %entry ], [ %sum, label %body ]
+  %more = icmp slt i32 %iv, %n
+  br i1 %more, label %body, label %done
+body:
+  %scaled = mul i32 %iv, %k
+  %first = add i32 %scaled, %k
+  %second = add i32 %first, 5
+  %sum = add i32 %total, %second
+  %next = add i32 %iv, 3
+  br label %head
+done:
+  ret i32 %total
+}

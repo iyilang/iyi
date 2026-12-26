@@ -5664,7 +5664,11 @@ require "./file"
         @[Effect(:collector)]; def self.discover_stack_base : UInt64
           buffer = __iyi_mmap(MAPS).address
           handle = __iyi_open_read("/proc/self/maps".to_unsafe)
-          fatal("iyi: /proc/self/maps unreadable\n") if handle < 0
+          # No descriptor left, or no /proc (a bare chroot).
+          if handle < 0
+            __iyi_munmap(buffer, MAPS)
+            return stack_end_by_page(ARGV_UNSAFE.address)
+          end
           kept = 0_u64
           base = 0_u64
           while base == 0_u64
@@ -5697,6 +5701,23 @@ require "./file"
           __iyi_munmap(buffer, MAPS)
           fatal("iyi: no mapping in /proc/self/maps holds the program's arguments\n") if base == 0
           base
+        end
+
+        # The first page above *probe* the kernel has no mapping for, asked a
+        # page at a time (`msync` with MS_ASYNC writes nothing back and
+        # answers ENOMEM for a hole). The arguments and the environment are
+        # all there is above the arguments' page, so a few pages answer. A
+        # mapping right above the stack would be counted with it, which the
+        # maps file tells apart: this is asked when that cannot be read.
+        @[Effect(:collector)]; def self.stack_end_by_page(probe : UInt64) : UInt64
+          page = probe - probe % 4096_u64
+          asked = 0_i64
+          while asked == 0
+            page = page + 4096_u64
+            asked = __iyi_conc_syscall3(IYI_SYS_MSYNC, page.to_i64, 4096_i64, 1_i64)
+          end
+          fatal("iyi: /proc/self/maps unreadable\n") if asked != -12 # ENOMEM
+          page
         end
       {% end %}
 

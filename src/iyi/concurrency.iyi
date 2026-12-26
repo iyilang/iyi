@@ -261,6 +261,7 @@ end
 {% elsif flag?(:x86_64) %}
   IYI_SYS_MMAP          =   9_i64
   IYI_SYS_MPROTECT      =  10_i64
+  IYI_SYS_MSYNC         =  26_i64
   IYI_SYS_CLOCK_GETTIME = 228_i64
   IYI_SYS_EPOLL_CTL     = 233_i64
   IYI_SYS_EPOLL_PWAIT   = 281_i64
@@ -273,6 +274,7 @@ end
 {% else %}
   IYI_SYS_MMAP          = 222_i64
   IYI_SYS_MPROTECT      = 226_i64
+  IYI_SYS_MSYNC         = 227_i64
   IYI_SYS_CLOCK_GETTIME = 113_i64
   IYI_SYS_EVENTFD2      =  19_i64
   IYI_SYS_EPOLL_CTL     =  21_i64
@@ -2693,18 +2695,27 @@ class IyiScheduler
       st.wake_fd = 1_i64
     {% else %}
       return if st.wake_fd != 0_i64
-      port = pollfd
+      fd = new_doorbell(pollfd)
+      raise "the scheduler's doorbell could not be made: #{fd}" if fd < 0
+      st.wake_fd = fd
+    {% end %}
+  end
+
+  {% if flag?(:linux) %}
+    # An eventfd in the epoll *port*, or the error the kernel gave, negative.
+    @[Effect(:scheduler)]; def self.new_doorbell(port : Int64) : Int64
       # EFD_NONBLOCK | EFD_CLOEXEC.
       fd = __iyi_conc_syscall3(IYI_SYS_EVENTFD2, 0_i64, 0x80800_i64, 0_i64)
-      raise "eventfd2 failed: #{fd}" if fd < 0
+      return fd if fd < 0
       event = Pointer(UInt8).malloc(16_u64)
       event.as(Pointer(UInt64)).value = 1_u64
       Pointer(UInt64).new(event.address + IYI_POLL_DATA_OFFSET).value = fd.to_u64
       added = __iyi_conc_syscall6(IYI_SYS_EPOLL_CTL, port, 1_i64, fd, event.address.to_i64, 0_i64, 0_i64)
-      raise "epoll_ctl could not add the scheduler's doorbell" if added < 0
-      st.wake_fd = fd
-    {% end %}
-  end
+      return fd if added >= 0
+      __iyi_close(fd)
+      added
+    end
+  {% end %}
 
   # What other threads handed this one, taken under the lock: the fibers
   # they woke onto the end of the run queue, in the order they came; the
@@ -5515,17 +5526,23 @@ class IyiScheduler
     {% else %}
       fd = state.pollfd
       return fd if fd > 0
-      {% if flag?(:darwin) %}
-        fd = LibC.kqueue.to_i64
-        raise "kqueue failed" if fd < 0
-      {% else %}
-        fd = __iyi_conc_syscall3(IYI_SYS_EPOLL_CREATE1, 0_i64, 0_i64, 0_i64)
-        raise "epoll_create1 failed" if fd < 0
-      {% end %}
+      fd = new_poller
+      raise {{ flag?(:darwin) ? "kqueue failed" : "epoll_create1 failed" }} if fd < 0
       state.pollfd = fd
       fd
     {% end %}
   end
+
+  {% unless flag?(:win32) %}
+    # A poller of nobody's yet; negative when the process may open no more.
+    @[Effect(:scheduler)]; def self.new_poller : Int64
+      {% if flag?(:darwin) %}
+        LibC.kqueue.to_i64
+      {% else %}
+        __iyi_conc_syscall3(IYI_SYS_EPOLL_CREATE1, 0_i64, 0_i64, 0_i64)
+      {% end %}
+    end
+  {% end %}
 
   def self.events_buffer : UInt64
     st = state
@@ -5981,9 +5998,13 @@ class IyiWorkers
   # is, a wait in the poller here, on this stack - the one stack on this
   # thread no other worker can resume. A switch back here is how a fiber
   # that parked with nothing after it gives the worker back.
-  @[Effect(:scheduler)]; def self.work : Nil
+  # *port* and *bell* are the poller and the doorbell `grow` made for it;
+  # the first worker (`start`) makes its own.
+  @[Effect(:scheduler)]; def self.work(port : Int64 = 0_i64, bell : Int64 = 0_i64) : Nil
     {% if !flag?(:gc_none) && !flag?(:gc_boehm) %}
       st = IyiScheduler.state
+      st.pollfd = port if port > 0
+      st.wake_fd = bell if bell > 0
       root = IyiScheduler.current
       st.make_ring
       # Where the monitor raises this worker's preemption word: its own
@@ -6461,8 +6482,31 @@ class IyiWorkers
       IyiStat.add(IyiStat::OWES, 1_u64)
       return
     end
+    # What the worker waits in is made here, before its thread: a process
+    # out of descriptors - a server with every one of them a connection -
+    # goes on with the workers it has, and the next push that finds none
+    # idle asks again. Made by the worker as it first went idle, the
+    # refusal was a panic that ended the server.
+    port = 0_i64
+    bell = 0_i64
+    {% unless flag?(:win32) %}
+      port = IyiScheduler.new_poller
+      {% if flag?(:linux) %}
+        if port >= 0
+          bell = IyiScheduler.new_doorbell(port)
+          if bell < 0
+            __iyi_close(port)
+            port = -1_i64
+          end
+        end
+      {% end %}
+      if port < 0
+        word(pointerof(@@spinning)).value.sub(1_i64)
+        return
+      end
+    {% end %}
     word(pointerof(@@launched)).value.add(1_i64)
-    IyiThread.start { IyiWorkers.work }
+    IyiThread.start { IyiWorkers.work(port, bell) }
   end
 
   # Whether the runtime's lock is free, waited for up to 100 us: another

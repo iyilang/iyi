@@ -6351,8 +6351,8 @@ mutate_compiler_source "a closure refused in a pass thrown away is taken as it w
 # A pass thrown away leaves its refusal behind: the next one may type the block.
 mutate_compiler_source "an untyped block in unreachable code is refused in the last pass only" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      if @dead_depth > 0 || leaf_call_below?(blk.body)\n        refuse(anchor, UNTYPED_BLOCK)' \
-  $'      if @dead_depth > 0 && @speculation.depth == 0\n        refuse(anchor, UNTYPED_BLOCK)' \
+  $'      if @dead_depth > 0 || leaf_call_below?(blk.body)\n        refuse_untyped_block(anchor)' \
+  $'      if @dead_depth > 0 && @speculation.depth == 0\n        refuse_untyped_block(anchor)' \
   -- check_port_fn dead_block_closured_port
 # A closure in a closure.
 mutate_compiler_source "a proc literal in a proc literal keeps the types of its first typing" \
@@ -6982,7 +6982,7 @@ mutate_compiler_source "a captured block that nothing reaches, with no output wr
   -- check_port_fn abstract_leaf_port
 mutate_compiler_source "a captured block with no type to give its call is taken" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                refuse(call_node || blk, UNTYPED_BLOCK) if block_type.nil? && (captured_leaf || @dead_depth > 0)
+  '                refuse_untyped_block(call_node || blk) if block_type.nil? && (captured_leaf || @dead_depth > 0)
 ' \
   '' \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_untyped_block_refused.iyi"
@@ -8308,8 +8308,8 @@ mutate_compiler_source "Union(A, B) among type arguments takes the class they sh
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a generic with a _ in it is an instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  ' && !writes_free?(generic, first_vars) && !writes_underscore?(generic)' \
-  ' && !writes_free?(generic, first_vars)' \
+  '            unread = writes_free?(generic, first_vars) || writes_underscore?(generic)' \
+  '            unread = writes_free?(generic, first_vars)' \
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a named tuple with a _ in it names a type" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

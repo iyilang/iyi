@@ -471,7 +471,7 @@ src/iyi/number.iyi 67
 src/iyi/object.iyi 28
 src/iyi/prelude.iyi 764
 src/iyi/prelude.iyi@darwin 777
-src/iyi/prelude.iyi@windows 870
+src/iyi/prelude.iyi@windows 873
 src/iyi/primitives.iyi 587
 src/iyi/range.iyi 16
 src/iyi/set.iyi 13

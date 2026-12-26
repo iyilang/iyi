@@ -218,6 +218,8 @@
 - **A class goes in front of a module it includes with its own type
   parameters in the self-hosted compiler.** `m(x : Shelf(T))` was taken over
   `m(x : Box)` in a `Box(T)` that includes `Shelf(T)`.
+- **A cleanup may test a variable of one type that a proc holds.** The
+  self-hosted compiler refused it.
 - **An argument given by name binds a free variable in the self-hosted
   compiler as one in its place does.** `kind(x: a)` with `a` one of two
   classes took the def for the rest instead of `x : T.class`.

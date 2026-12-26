@@ -85,10 +85,20 @@ def panicked(k : Int32) : Nil
   end
 end
 
+# One type is all there is to narrow, whoever else holds the variable.
+def single(k : Int32) : Nil
+  v = k
+  defer puts(v.is_a?(Int32) && v > 1 ? "big" : "small")
+  bump = -> { v = v + 1 }
+  bump.call
+end
+
 told
 captured
 nested
 before
+single(0)
+single(5)
 cleaned(1)
 cleaned(2)
 panicked(0)

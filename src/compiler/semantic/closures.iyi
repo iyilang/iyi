@@ -2,7 +2,7 @@ module compiler/semantic/closures
 
 import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
+import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type, UnionType}
 import compiler/types/types::{ProcInstanceType}
 import compiler/types/merge::{TypeMerge}
 import compiler/semantic/main_visitor::{MainVisitor}
@@ -260,7 +260,7 @@ pub class ClosureFrame
           if odd.nil? && binding.untyped_reads.any? { |entry| binding.bound.has_key?(entry) }
             record_hints(binding)
           end
-          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil?
+          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil? && binding.variable.type.is_a?(UnionType)
             @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var of every type assigned to it (#{whole}) in ways the port does not follow (hosted filter_vars, iyi_defer_read?)"
           end
           if odd

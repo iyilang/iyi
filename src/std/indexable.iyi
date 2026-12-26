@@ -171,7 +171,7 @@ pub trait Indexable
   def reverse_each(& : Elem -> Nil) : Nil
     i = size - 1
     while i >= 0
-      yield unsafe_fetch(i)
+      yield unsafe_fetch(i) if i < size
       i = i - 1
     end
   end
@@ -313,7 +313,7 @@ pub trait Indexable
   def rindex(& : Elem -> Bool) : Int32?
     i = size - 1
     while i >= 0
-      return i if yield unsafe_fetch(i)
+      return i if i < size && (yield unsafe_fetch(i))
       i = i - 1
     end
     nil
@@ -333,7 +333,7 @@ pub trait Indexable
   # ```
   def bsearch(& : Elem -> Bool) : Elem?
     idx = bsearch_index { |val| yield val }
-    idx ? unsafe_fetch(idx) : nil
+    idx ? self[idx]? : nil
   end
 
   # The index of the first element the block answers true for, found by
@@ -349,7 +349,7 @@ pub trait Indexable
     high = size
     while low < high
       mid = low + (high - low) // 2
-      if yield unsafe_fetch(mid)
+      if mid >= size || (yield unsafe_fetch(mid))
         high = mid
       else
         low = mid + 1
@@ -580,7 +580,7 @@ pub trait Indexable
     return false unless size == other.size
     i = 0
     while i < size
-      return false unless yield unsafe_fetch(i), other.unsafe_fetch(i)
+      return false unless i < other.size && (yield unsafe_fetch(i), other.unsafe_fetch(i))
       i = i + 1
     end
     true
@@ -925,7 +925,7 @@ class ::Array(T)
       end
       i = i + 1
     end
-    unsafe_set_size(kept)
+    unsafe_set_size(kept) if kept < size
     self
   end
 

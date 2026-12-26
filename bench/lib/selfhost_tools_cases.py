@@ -3,8 +3,15 @@ TREE = {
  "args.iyi": 'puts Program.args.join("|")\nputs read_input\nexit(3)\n',
  "err.iyi": 'x = 1\nx.nope\n',
  "typo.iyi": 'x = "abc"\nputs x.sise\n',
+ "çay.iyi": 'ç = 1\nputs pointerof(ç).value\n',
+ "ışık/şeker.iyi": 'def aç(ş : Int32) : String\n  "ığ"; raise "şok #{ş}" if ş > 1\n  "ö"\nend\nputs aç(1), Program.args.join("·")\nputs aç(2)\n',
+ "ışık/ğ_test.iyi": 'puts "ş"\nexit(1)\n',
+ "ışık/yanlış.iyi": 'şeker = 1\n"ığ"; puts şekar\n',
  "syn.iyi": 'def foo\n  1 +\n',
  "crash.iyi": 'def f(n : Int32) : Int32\n  raise "boom" if n == 0\n  f(n - 1)\nend\nputs f(3)\n',
+ "fault.iyi": '@[Unsafe("reads an address that is not there")]\nmodule fault\nimport raw_part::{first}\n\nputs first\nputs Pointer(Int32).new(8_u64).value\n',
+ # Ends by the signal it is given, or with the exit code; Windows has the codes alone.
+ "ends.iyi": 'import std/process::{Process}\n\nif signal = Program.args[1]?\n  Process.run("kill", ["-#{signal}", Process.pid.to_s])\nend\nexit(Program.args[0].to_i)\n',
  "wide.iyi": 'import std/int\n\nn = 7_i128\n30.times { n *= 11_i128 }\nputs n // 3_i128\n',
  "warn.iyi": '@[Deprecated("use new_way")]\ndef old_way : Nil\nend\nold_way\nputs "w"\n',
  "flag.iyi": '{% if flag?(:mine) %}\n  puts "mine"\n{% else %}\n  puts "not mine"\n{% end %}\n{% if flag?(:release) %}\n  puts "release"\n{% end %}\n{% if flag?(:debug) %}\n  puts "debug"\n{% end %}\n',
@@ -83,11 +90,12 @@ TOOLS = "bind context dependencies expand flags format hierarchy implementations
 g("help", *[f"tool {t} --help" for t in TOOLS])
 # build
 g("build", "build", "build hello.iyi", "build -o out hello.iyi", "build -o adir hello.iyi", "build -o adir/ hello.iyi", "build -o nodir/x hello.iyi", "build -o hello.iyi hello.iyi", ["build", "-o", "", "hello.iyi"], "build nope.iyi", "build adir", ["build", ""], "build bad.txt", "build UP.IYI", "build cr.cr", "build err.iyi", "build syn.iyi", "build typo.iyi", "build miss.iyi", "build empty.iyi", "build --nonesuch hello.iyi", "build -o", "build hello.iyi adir/x.iyi", "build --prelude empty empty.iyi")
-g("build flags", "build --release hello.iyi", *[f"build -O {l} hello.iyi" for l in "0123sz"], "build -O9 hello.iyi", "build -Dmine flag.iyi", "build --debug hello.iyi", "build --no-debug hello.iyi", "build --static hello.iyi", "build --single-module hello.iyi", "build --threads 2 hello.iyi", "build --threads 0 hello.iyi", "build --threads x hello.iyi", "build --stats hello.iyi", "build --progress hello.iyi", "build --time hello.iyi", "build --verbose hello.iyi", "build --no-codegen hello.iyi", "build --no-codegen err.iyi", "build --error-trace err.iyi", "build --no-color err.iyi", "build -f json err.iyi", "build -f json hello.iyi", "build -f json nope.iyi", "build -f xml hello.iyi", "build --emit asm hello.iyi", "build --emit obj hello.iyi", "build --emit llvm-ir hello.iyi", "build --emit llvm-bc hello.iyi", "build --emit zzz hello.iyi", "build --cross-compile hello.iyi", "build --cross-compile --target aarch64-apple-darwin hello.iyi", "build --target x86_64-unknown-linux-gnu hello.iyi", "build --target zz hello.iyi", "build --mcpu native hello.iyi", "build --mcpu nonesuch hello.iyi", "build --mattr +avx2 hello.iyi", "build --mcmodel small hello.iyi", "build --mcmodel zz hello.iyi", "build --frame-pointers always hello.iyi", "build --frame-pointers zz hello.iyi", "build --x86-asm-syntax intel hello.iyi", "build --link-flags -s hello.iyi", "build --ll hello.iyi", "build --warnings all warn.iyi", "build --warnings none warn.iyi", "build --warnings zz warn.iyi", "build --error-on-warnings warn.iyi", "build --error-on-warnings hello.iyi", "build --exclude-warnings warn.iyi warn.iyi", "build --explain-spawn spawn.iyi", "build --explain-spawn-std hello.iyi", "build --iyi-keep App hello.iyi", "build --emit-iyimod mods -o a.out app/app.iyi", "build --use-iyimod nodir -o a.out app/app.iyi", "build --use-iyimod adir -o a.out app/app.iyi", "build --use-iyimod hello.iyi -o a.out app/app.iyi", "build --crystal cr.cr", "build --prelude nope hello.iyi", ["build", "--prelude", "", "hello.iyi"], "build --force hello.iyi", "build --emit-bind adir hello.iyi")
+g("build flags", "build --release hello.iyi", *[f"build -O {l} hello.iyi" for l in "0123sz"], "build -O9 hello.iyi", "build -Dmine flag.iyi", "build --debug hello.iyi", "build --no-debug hello.iyi", "build --static hello.iyi", "build --single-module hello.iyi", "build --threads 2 hello.iyi", "build --threads 0 hello.iyi", "build --threads x hello.iyi", "build --stats hello.iyi", "build --progress hello.iyi", "build --time hello.iyi", "build --verbose hello.iyi", "build --no-codegen hello.iyi", "build --no-codegen err.iyi", "build --error-trace err.iyi", "build --no-color err.iyi", "build -f json err.iyi", "build -f json hello.iyi", "build -f json nope.iyi", "build -f xml hello.iyi", "build --emit asm hello.iyi", "build --emit obj hello.iyi", "build --emit llvm-ir hello.iyi", "build --emit llvm-bc hello.iyi", "build --emit zzz hello.iyi", "build --cross-compile hello.iyi", "build --cross-compile --target aarch64-apple-darwin hello.iyi", "build --target x86_64-unknown-linux-gnu hello.iyi", "build --target zz hello.iyi", "build --mcpu native hello.iyi", "build --mcpu nonesuch hello.iyi", "build --mattr +avx2 hello.iyi", "build --mcmodel small hello.iyi", "build --mcmodel zz hello.iyi", "build --frame-pointers always hello.iyi", "build --frame-pointers zz hello.iyi", "build --x86-asm-syntax intel hello.iyi", "build --link-flags -s hello.iyi", "build --ll hello.iyi", "build --warnings all warn.iyi", "build --warnings none warn.iyi", "build --warnings zz warn.iyi", "build --error-on-warnings warn.iyi", "build --error-on-warnings hello.iyi", "build --exclude-warnings warn.iyi warn.iyi", "build --explain-spawn spawn.iyi", "build --explain-spawn-std hello.iyi", "build --iyi-keep App hello.iyi", "build -Dgc_none hello.iyi", "run -Dgc_boehm hello.iyi", "build -Dheap_partitions hello.iyi", "build --emit-iyimod mods -o a.out app/app.iyi", "build --use-iyimod nodir -o a.out app/app.iyi", "build --use-iyimod adir -o a.out app/app.iyi", "build --use-iyimod hello.iyi -o a.out app/app.iyi", "build --crystal cr.cr", "build --prelude nope hello.iyi", ["build", "--prelude", "", "hello.iyi"], "build --force hello.iyi", "build --emit-bind adir hello.iyi")
 g("build flags", "build --stdin-filename s.iyi", stdin='puts "in"\n'); g("build flags", "run --stdin-filename s.iyi", stdin='puts "in"\n'); g("build flags", "check --stdin-filename s.iyi", stdin='x = 1\nx.nope\n'); g("build flags", "run --stdin-filename s.cr", "check --stdin-filename s.cr", stdin='puts "in"\n'); g("build flags", "build -", "run -", stdin='puts "in"\n')
 r("build", "build hello.iyi", "build hello.iyi", "build --force hello.iyi", "build --stats hello.iyi", name="build twice, --force, --stats")
 # run
 g("run", "run", "run hello.iyi", "hello.iyi", "run args.iyi a b", "run args.iyi -- a b", "args.iyi a b", "args.iyi -- a -b", "run crash.iyi", "run --release hello.iyi", "run -Dmine flag.iyi", "flag.iyi -Dmine", "-Dmine flag.iyi", "run --release flag.iyi", "run -d flag.iyi", "run nope.iyi", "run err.iyi", "run syn.iyi", "run -o prog hello.iyi", "run --no-codegen hello.iyi", "run --time hello.iyi", "run --stats hello.iyi", "run warn.iyi", "run --error-on-warnings warn.iyi", "run --sandbox hello.iyi", "run --emit obj hello.iyi", "run --nonesuch hello.iyi", "run cr.cr", "run spawn.iyi", stdin="line\n")
+g("run", "run fault.iyi", "run ends.iyi -- 0 KILL", "run ends.iyi -- 0 USR1", "run ends.iyi -- 0 INT", "run ends.iyi -- -1", "run ends.iyi -- -1073741819", "run ends.iyi -- -1073740940", "run ends.iyi -- -536870911")
 g("run", "run app.iyi", "run ./app.iyi", "run ../hello.iyi", "check app.iyi", "build app.iyi", "test", "run lib.iyi", "vet app.iyi", cwd="app"); g("run", "run app/app.iyi", "run @ROOT@/app/app.iyi", "check app/app.iyi")
 g("run", "run m.iyi", "check m.iyi", cwd="brokenapp"); g("run", "run reqapp.iyi", "check reqapp.iyi", "mod tidy", "mod reach", cwd="reqapp", env={"http_proxy": "http://127.0.0.1:1", "https_proxy": "http://127.0.0.1:1"})
 # check
@@ -100,7 +108,9 @@ g("tool", "tool", "tool nonesuch", "tool f", "tool flags", "tool flags adir", "t
 g("vet", "vet", "vet types.iyi", "vet hello.iyi", "vet -f json types.iyi", "vet err.iyi", "vet nope.iyi", "vet --tallies types.iyi", "vet app/app.iyi")
 g("fmt", "fmt ugly.iyi", "format ugly.iyi", "tool format ugly.iyi", "fmt --check ugly.iyi", "fmt --check hello.iyi", "fmt nope.iyi", "fmt syn.iyi", "fmt adir", "fmt -e adir", "fmt --nonesuch", "fmt cr.cr", "fmt UP.IYI"); g("fmt", "fmt -", "fmt - --stdin-filename a.iyi", "fmt --check -", stdin="x   = 1\n"); g("fmt", "fmt", "fmt --check", cwd="app")
 g("fix", "fix", "fix typo.iyi", "fix --json typo.iyi", "fix err.iyi", "fix hello.iyi", "fix nope.iyi", "fix adir", "fix syn.iyi", "fix a b", "fix --nonesuch")
-g("doc", "doc", "doc app/lib.iyi", "doc --json app/lib.iyi", "doc String", "doc --json String", "doc Nonesuch", "doc nope.iyi", "doc hello.iyi", "doc std/file", "doc adir", "doc a b", "doc --package", "doc --nonesuch", "doc Int32"); g("doc", "doc --package", "doc lib.iyi", "doc lib", cwd="app")
+# letters beyond ASCII in names of files, in names and before an error
+g("letters", "build çay.iyi", "fix çay.iyi", "fix --json çay.iyi", "build ışık/şeker.iyi", "run ışık/şeker.iyi -- ş ı", "test ışık", "check ışık/yanlış.iyi", "check -f json ışık/yanlış.iyi", "fix ışık/yanlış.iyi", "fmt --check ışık", "vet ışık/şeker.iyi", "tool implementations -c ışık/şeker.iyi:5:6 ışık/şeker.iyi", "tool context -c ışık/şeker.iyi:5:6 ışık/şeker.iyi", "tool hierarchy ışık/şeker.iyi")
+g("doc", "doc", "doc app/lib.iyi", "doc --json app/lib.iyi", "doc String", "doc --json String", "doc Nonesuch", "doc nope.iyi", "doc hello.iyi", "doc std/file", "doc adir", "doc a b", "doc --package", "doc --nonesuch", "doc Int32", "doc Nil", "doc Void"); g("doc", "doc --package", "doc lib.iyi", "doc lib", cwd="app")
 g("mod", "mod", "mod nonesuch", "mod tidy", "mod tidy x", "mod tidy --check", "mod reach", "mod reach x", "mod release", "mod release 1.0", "mod release v0.1.0", "mod verify", "mod verify x", "mod download", "mod download zz", "mod dump", "mod dump nope", "mod dump hello.iyi", "mod dump adir", "mod diff", "mod diff a b", "mod diff hello.iyi hello.iyi", "mod context", "mod context hello.iyi", "mod context app/app.iyi", "mod context --json app/app.iyi", "mod context app/lib.iyi", "mod context nope.iyi")
 g("mod", "mod tidy", "mod tidy --check", "mod reach", "mod release", "mod release v0.1.0", "mod verify", cwd="app"); g("mod", "mod tidy", "mod reach", "mod verify", cwd="brokenapp")
 r("mod", "build --emit-iyimod mods -o a.out app.iyi", "mod dump mods/lib.iyimod", "mod dump --declarations mods/lib.iyimod", "mod dump --json mods/lib.iyimod", "mod diff mods/lib.iyimod mods/lib.iyimod", "mod diff --exit-code mods/lib.iyimod mods/lib.iyimod", "build --use-iyimod mods -o b.out app.iyi", cwd="app", name="emit, dump, diff and use an artifact")
@@ -433,6 +443,54 @@ X
 """
 EMIT = "build --target x86_64-unknown-linux-gnu --no-codegen --emit-iyimod mods work/main.iyi"
 r("mod", ["$", MOVES], EMIT, ["$", "sed -i 's/struct Tally/class Tally/; s/getter/property/' work/tally.iyi"], EMIT, ["$", "sed -i 's/class Tally/struct Tally/; s/property/getter/' work/tally.iyi"], EMIT, ["$", "rm -r mods"], name="a spawn that changed sides since the artifact was written")
+
+# A signal to `iyi run` or `iyi test` alone, as an editor or a service manager sends one. Each script says how iyi ended,
+# whether the program outlived it, and what was printed.
+ENDING = r"""cat > waits.iyi <<'X'
+import std/file::{File}
+import std/process::{Process}
+import std/signal::{Signal}
+
+group do |g|
+  if Program.args[0]? == "asks"
+    g.spawn(unit: :same) do
+      Signal.wait(Signal::TERM)
+      puts "bye"
+      exit(7)
+      0
+    end
+  end
+  sleep(200)
+  File.write("pid", Process.pid.to_s)
+  sleep(60000)
+end
+X
+cp waits.iyi waits_test.iyi
+# A program that ended and that nobody has collected still takes a signal: in CI's container nothing collects an orphan.
+lives() {
+  kill -0 $1 2>/dev/null || return 1
+  case "$(cat /proc/$1/stat 2>/dev/null)" in *") Z "*) return 1;; esac
+}
+ends() {
+  signal=$1; shift
+  "$@" > said 2>&1 &
+  runner=$!
+  while [ ! -s pid ] && kill -0 $runner; do sleep 0.1; done
+  kill -$signal $runner
+  # One that takes no notice, as a shell that ignores the signal has it started, is not waited for.
+  (sleep 20; kill -9 $runner) >/dev/null 2>&1 &
+  wait $runner 2>/dev/null
+  echo "$signal: ended $?"
+  { kill $!; wait $!; } 2>/dev/null
+  tries=0
+  while lives $(cat pid) && [ $tries -lt 20 ]; do sleep 0.1; tries=$((tries + 1)); done
+  lives $(cat pid) && kill -9 $(cat pid) && echo "the program is left"
+  cat said
+  rm -f said pid
+}
+"""
+r("run", ["$", ENDING + "ends TERM iyi run waits.iyi -- asks; ends HUP iyi run waits.iyi -- asks; ends TERM iyi run waits.iyi"], ["$", "rm waits*.iyi"], name="a run told to end ends its program")
+r("test", ["$", ENDING + "for signal in TERM HUP; do ends $signal iyi test waits_test.iyi; done"], ["$", "rm -r waits*.iyi $TMPDIR/iyi-test*"], name="a test run told to end ends its tests")
 
 # A program as an object, for this host's linker and another one's.
 r("build flags", "build --cross-compile --link-flags -lm crash.iyi", ["$", "readelf -SW crash.o | grep -o 'note.GNU-stack *PROGBITS'; cc crash.o -o linked -lm -rdynamic && { ./linked; echo ran $?; }"], ["$", "rm linked"], name="an object of a program is linked by the host's linker")

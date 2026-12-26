@@ -1,0 +1,13 @@
+class Shape(T)
+  def grow(by : T, twice : T)
+    {by, twice}
+  end
+end
+
+class Square < Shape(Int32)
+  def grow(by : Char)
+    super(by, twice: 1)
+  end
+end
+
+puts Square.new.grow('c')

@@ -104,6 +104,19 @@ optional.missing_option { |flag| chosen << "missing " + flag }
 left_over = optional.parse(["--color", "-v", "--color=never", "--color", "always", "-l3", "-l", "--color", "x", "-z9", "-z", "--color"])
 assert_str "color=,v,color=never,color=always,l=3,l=,color=x,z=9,z=,color=", chosen.join(","), "a bracketed value may be left out"
 assert_true left_over.empty?, "an optional value took x, #{left_over.inspect}"
+# What is written as a flag is never an optional value, whether this parser
+# knows it (a bundle, one with its value, one it does not know) or not
+# (#348); a lone `-` is one, and so is anything given with `=`.
+shaped = OptionParser.new
+read = [] of String
+shaped.on("--color [WHEN]", "colour") { |v| read << "color=" + v }
+shaped.on("-q", "quiet") { |v| read << "q" }
+shaped.on("-x", "x") { |v| read << "x" }
+shaped.on("--name NAME", "name") { |v| read << "name=" + v }
+shaped.invalid_option { |flag| read << "invalid " + flag }
+left_shaped = shaped.parse(["--color", "-qx", "--color", "--name=ada", "--color", "--bogus", "--color", "-", "--color=-q", "--name", "-q", "--color", "--", "file"])
+assert_str "color=,q,x,color=,name=ada,color=,invalid --bogus,color=-,color=-q,name=-q,color=", read.join(","), "what is written as a flag is not an optional value"
+assert_str "file", left_shaped.join(","), "`--` after an optional value ends the flags"
 puts "  --color [WHEN], -l [LEVEL] and -z[N] run with or without a value"
 
 puts "\n== pairs, a banner and commands"

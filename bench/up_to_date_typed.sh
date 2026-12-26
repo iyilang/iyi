@@ -181,9 +181,12 @@ if b' is up to date' not in build():
     raise SystemExit('FAIL: compiler identity baseline rebuilt')
 if sys.platform != 'darwin':
     # A PE image has no build ID to stand for its content, nor an ELF one this compiler linked: the content is read, and
-    # the file's time says nothing.
-    with open(candidate, 'ab') as image:
-        image.write(b'\0')
+    # the file's time says nothing. A new file takes its place: the old one can be busy for a moment after its run, while
+    # something else on the machine reads that process (ETXTBSY).
+    changed = candidate.with_name('changed' + sys.argv[3])
+    changed.write_bytes(candidate.read_bytes() + b'\0')
+    os.chmod(changed, os.stat(sys.argv[1]).st_mode)
+    os.replace(changed, candidate)
 else:
     stamp = candidate.stat().st_mtime
     os.utime(candidate, (stamp + 5, stamp + 5))
@@ -192,6 +195,36 @@ if b' is up to date' in build():
 if b' is up to date' not in build():
     raise SystemExit('FAIL: compiler identity did not stabilize')
 print('PASS: compiler identity invalidated')
+PY
+# A cache keeps the records of the 256 outputs built last, each with its lock and what a killed build left beside it.
+python3 - "$STAGE1" "$NATIVE_CACHE" "$EXE" <<'PY'
+import hashlib, os, pathlib, subprocess, sys
+
+cache = pathlib.Path(sys.argv[2])
+def build(output):
+    return subprocess.run([sys.argv[1], 'build', '--prelude=empty', '-o', output + sys.argv[3], 'main.iyi'],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout
+def record(i):
+    return 'up-to-date-' + hashlib.sha256(b'%d' % i).hexdigest()
+build('program')
+if b' is up to date' not in build('program'):
+    raise SystemExit('FAIL: rotation baseline rebuilt')
+for i in range(300):
+    for name in (record(i), record(i) + '.lock') + ((record(i) + '.tmp-9-0',) if i == 7 else ()):
+        (cache / name).write_bytes(b'')
+        os.utime(cache / name, (1000 + i, 1000 + i))
+(cache / 'up-to-date-').write_bytes(b'')
+build('rotated')
+names = {p.name for p in cache.glob('up-to-date-*')}
+outputs = {name[:75] for name in names if len(name) >= 75}
+if len(outputs) != 256:
+    raise SystemExit('FAIL: the cache keeps the records of %d outputs, not of 256' % len(outputs))
+old = [name for i in range(40) for name in names if name.startswith(record(i))]
+if old or record(299) not in names or 'up-to-date-' not in names:
+    raise SystemExit('FAIL: the rotation kept %s or dropped the last built' % old[:3])
+if b' is up to date' not in build('rotated') or b' is up to date' not in build('program'):
+    raise SystemExit('FAIL: the rotation dropped the record of a build that had just been made')
+print('PASS: records rotate')
 PY
 python3 - "$STAGE1" "$EXE" <<'PY'
 import statistics, subprocess, sys, time

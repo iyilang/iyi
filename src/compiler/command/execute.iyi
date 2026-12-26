@@ -10,6 +10,7 @@ import compiler/command/affected_check::{AffectedCheck}
 import compiler/command/analysis::{Analysis}
 import compiler/command/context::{ContextCommand}
 import compiler/command/doc::{DocCommand}
+import compiler/command/endings::{Endings}
 import compiler/command/environment::{EnvironmentCommand}
 import compiler/command/fix::{FixCommand}
 import compiler/command/get::{GetCommand}
@@ -40,7 +41,7 @@ import compiler/platform/linker::{LinkAnnotation, Linker}
 import compiler/platform/target::{Target}
 import compiler/native/driver::{native_program_targets, native_target?}
 import std/random::{Random}
-import std/process::{Process, ProcessResult, ProcessError}
+import std/process::{ChildProcess, Process, ProcessError, ProcessStatus}
 import std/file
 import std/dir::{Dir}
 import std/time::{Time}
@@ -230,6 +231,11 @@ pub class CommandExecutor
     unless native_target?(target)
       return LeftToHosted.new("build for #{target}, but for #{native_program_targets}")
     end
+    # The prelude's other allocators and its partitioned heap: their C library, their entry points and what they ask of types
+    # are written for LLVM's back end.
+    if allocator = opts.flags.find { |flag| flag == "gc_none" || flag == "gc_boehm" || flag == "heap_partitions" }
+      return LeftToHosted.new("build with another heap than the collector's (-D#{allocator})")
+    end
     named = opts.emit_targets.reject { |kind| kind == "obj" }.map { |kind| "--emit #{kind}" }
     named << "--ll" if opts.dump_ll
     if switch = named.first?
@@ -378,7 +384,9 @@ pub class CommandExecutor
       return fail("temporary output already exists: #{temp}")
     end
     defer remove_temporary(temp)
-    status = compile(opts, temp, config_path)
+    compiler = Analysis.compiler(opts, temp, config_path)
+    return fail(compiler) if compiler.is_a?(String)
+    status = build_program(compiler, opts, temp)
     StageClock.clear
     unless status == 0
       remove_temporary(temp)
@@ -388,26 +396,41 @@ pub class CommandExecutor
     STDERR.flush
     StageClock.start("Execute")
     began = Time.monotonic
-    child = Process.run(temp, opts.arguments, capture: false)
+    Endings.share
+    child = Process.spawn(temp, opts.arguments)
+    ended = child.is_a?(ChildProcess) ? Endings.of(child) : nil
     took = Time.monotonic - began
     remove_temporary(temp)
     StageClock.finish
     puts "Execute: #{took}" if opts.time && !opts.stats
-    if child.is_a?(ProcessResult)
-      if child.signal != 0
-        STDERR.puts "iyi: the program was killed by signal #{child.signal}"
-        return 1
-      end
-      return child.exit_code
-    elsif child.is_a?(ProcessError)
-      return fail(child.message)
+    return fail(child.message) if child.is_a?(ProcessError)
+    if ended
+      return ended.exit_code if application_code?(ended)
+      sentence = TestRunner.death_sentence(ended, compiler.unsafe_modules)
+      return ended.exit_code if sentence.nil?
+      STDERR.puts "#{CommandDriver.program_name}: #{sentence}"
+      return 1
     end
     fail("the program was cancelled")
+  end
+
+  # Whether a program chose the exit code it ended with, though the top bits read as a system's error (hosted
+  # Command.application_code?, command.cr): Windows leaves bit 29 clear in a status of its own.
+  private def self.application_code?(ended : ProcessStatus) : Bool
+    {% if flag?(:win32) %}
+      ended.exit_code & 0x20000000 != 0
+    {% else %}
+      false
+    {% end %}
   end
 
   def self.compile(opts : CompilerOptions, output : String, config_path : String? = nil, config_library : String? = nil) : Int32
     compiler = Analysis.compiler(opts, output, config_path)
     return fail(compiler) if compiler.is_a?(String)
+    build_program(compiler, opts, output, config_library)
+  end
+
+  private def self.build_program(compiler : Compiler, opts : CompilerOptions, output : String, config_library : String? = nil) : Int32
     previous = File.info?(output)
     return 1 unless Analysis.compile(compiler, opts)
     if dir = opts.emit_iyimod

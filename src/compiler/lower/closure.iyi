@@ -32,28 +32,30 @@ def captured_self_type(low : Lowerer, context : LowerContext) : Type
   raise "BUG: closure over self has no frame type" if t.nil?
   self_var = context.vars["self"]?
   raise "BUG: closure over self has no receiver" if self_var.nil?
-  st = t.as(Type)
+  held = t.as(Type)
+  # A lib's typedef is held as the type it names.
+  st = held.remove_typedef
   variable = self_var.as(LowerVar)
-  if variable.type.full_name != st.full_name
+  if variable.type.remove_typedef.full_name != st.full_name
     refuse_port("closure over self of #{variable.type.full_name} in a frame of #{st.full_name} (hosted malloc_closure downcasts llvm_self, not ported)")
   end
   reference_owner = st.is_a?(ClassType) || st.is_a?(GenericClassInstanceType) || st.is_a?(VirtualType)
   if reference_owner && !st.is_a?(MetaclassType) && !owner_struct?(st)
-    return st
+    return held
   end
   # A struct self is stored in the context whole: copied from the receiver's storage address (store_value: a value passed
   # indirectly is copied from memory to memory), and the closure's own self is that slot (setup_closure_vars).
   if self_by_pointer?(st)
-    return st
+    return held
   end
   # A primitive self is a value (hosted PrimitiveType#passed_by_value? is false): malloc_closure stores it and
   # setup_closure_vars loads it (codegen.cr:2732-2737, fun.cr:945-946).
-  return st if primitive_kind(st) != "" && !low.typer.passed_indirectly?(st)
+  return held if primitive_kind(st) != "" && !low.typer.passed_indirectly?(st)
   # An enum, Nil and a Proc are not passed by value either (hosted types.cr passed_by_value?: only a struct class, a tuple,
   # a named tuple and a mixed union are): malloc_closure stores the value of llvm_self in the slot and setup_closure_vars
   # loads it back, as for a primitive.
   if (st.is_a?(EnumType) || st.is_a?(NilType) || st.is_a?(ProcInstanceType)) && !low.typer.passed_indirectly?(st)
-    return st
+    return held
   end
   refuse_port("closure over self of #{st.full_name}: only a class, a primitive or a struct passed by pointer is ported (hosted malloc_closure, codegen.cr:2661-2668)")
 end

@@ -9,7 +9,7 @@
 @[Unsafe("reads source files through the C library's file calls declared in its lib, which the compiler does not check")]
 module compiler/loader
 
-import compiler/artifact/declarations::{Declarations, HeaderMarker}
+import compiler/artifact/declarations::{Declarations, DeferMarker, HeaderMarker}
 import compiler/artifact/iyimod::{Artifact}
 import compiler/artifact/shelf::{ArtifactShelf}
 import compiler/command/build_inputs::{BuildInputs}
@@ -17,6 +17,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
 import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger, SiteTrees}
 import compiler/macros/engine::{MacroEngine}
+import compiler/macros/confinement::{MacroConfinement}
 import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir, relative_to, HostNames}
@@ -274,7 +275,7 @@ pub class IyiPath
       next unless Dir.exists?(dir)
       Dir.children(dir).each do |name|
         next unless name.ends_with?(".iyi")
-        module_name = "#{prefix}#{name[0, name.size - 4]}"
+        module_name = "#{prefix}#{name[0, name.bytesize - 4]}"
         names << module_name unless names.includes?(module_name)
       end
     end
@@ -307,7 +308,7 @@ pub class IyiPath
       found = find(mod_path, relative_to, header_root)
       return found.nil? ? nil : [found.as(String)]
     end
-    slash = Loader.last_index_of(mod_path, '/') || 0
+    slash = mod_path.rindex('/') || 0
     # The directory is asked of the file system as written: a `..` after a directory that is missing, a file or a link
     # means what the kernel says (hosted File.exists?), not what the text collapses to.
     unless relative
@@ -547,6 +548,17 @@ class PackageHit
   end
 end
 
+# The entry as Loader#parse_entry read it.
+class EntryTree
+  getter name : String
+  getter source : String
+  getter parser : Parser
+  getter tree : ASTNode
+
+  def initialize(@name : String, @source : String, @parser : Parser, @tree : ASTNode)
+  end
+end
+
 # Traverses the import graph from a root entry file, detects cycles,
 # and produces the ordered list of modules in topological dependency order.
 pub class Loader
@@ -611,8 +623,9 @@ pub class Loader
   # The imports being loaded, outermost first, by the path each resolved to: a refusal that is no one node's is told under
   # each of them (hosted `while importing "x"`, SemanticVisitor#import_file).
   property import_trail : Array(String)
-  # The trees of the files guessed and parsed before the walk (ParseAhead).
+  # The trees of the files guessed and parsed before the walk (ParseAhead), and the entry's (parse_entry).
   @ahead : ParseAhead? = nil
+  @entry : EntryTree? = nil
 
   def initialize(@iyi_path : IyiPath = IyiPath.new)
     @import_trail = [] of String
@@ -679,6 +692,7 @@ pub class Loader
       unless prelude_fn = found_prelude
         refuse_missing_prelude(cleaned_root)
       end
+      parse_entry(cleaned_root)
       @ahead = ParseAhead.new(ahead_files(Loader.clean_path(prelude_fn), cleaned_root)) if ParseAhead.possible?
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
     elsif named = @missing_prelude
@@ -690,6 +704,7 @@ pub class Loader
       ahead.forget
       @ahead = nil
     end
+    @entry = nil
     @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }
     resolve_finished_hooks
 
@@ -873,6 +888,28 @@ pub class Loader
     fn
   end
 
+  private def record_entry_name(clean_fn : String) : Nil
+    named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)
+    {% if flag?(:win32) %}
+      named = HostNames.disk_case(named)
+    {% end %}
+    HostNames.record(clean_fn, named)
+  end
+
+  # Parses the entry *root* before the prelude, as hosted does: one that does not parse is refused with nothing else read. The
+  # walk takes the tree when it comes to the entry.
+  private def parse_entry(root : String) : Nil
+    source = EntrySource.read?(root)
+    return nil if source.nil? || ModZip.malformed_at(source)
+    header = IyiPath.module_header_of(source)
+    record_entry_name(root)
+    parser = Parser.new(source, root)
+    parser.host_paths = true
+    parser.iyi_package_name = header ? root_package_name_for(header, root) : nil
+    @entry = EntryTree.new(root, source, parser, parser.parse)
+    nil
+  end
+
   # The files the walk is likely to load, the prelude's and the entry's *root* first: what each names is read from its text
   # (AheadFile) and looked for where the walk looks first. Nothing is recorded and nothing refused here: a file guessed
   # wrong is not asked for, and one that is not guessed is parsed by the walk.
@@ -885,6 +922,7 @@ pub class Loader
       header = IyiPath.module_header_of(entry)
       queue << {root, header ? root_package_name_for(header, root) : nil, nil}
     end
+    parsed = @entry
     at = 0
     while at < queue.size
       name, package, checkout = queue[at]
@@ -894,7 +932,7 @@ pub class Loader
       source = EntrySource.read?(name)
       next if source.nil?
       file = AheadFile.new(name, source, package)
-      files << file
+      files << file unless parsed && parsed.name == name
       file.loads.each do |path, imported|
         if imported
           if load = ahead_import(path, checkout)
@@ -967,11 +1005,7 @@ pub class Loader
     if import_name = found_as
       HostNames.record(clean_fn, HostNames.native(import_name))
     elsif importing_file.nil? && by_import
-      named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)
-      {% if flag?(:win32) %}
-        named = HostNames.disk_case(named)
-      {% end %}
-      HostNames.record(clean_fn, named)
+      record_entry_name(clean_fn)
     else
       HostNames.record(clean_fn, File.expand_path(clean_fn, @working_dir || hosted_current_dir))
     end
@@ -993,6 +1027,13 @@ pub class Loader
     else
       package_name = package_name_for(clean_fn, source, importing_file, by_import, module_path)
       ast = (ahead = @ahead) ? ahead.take(clean_fn, source, package_name) : nil
+      if (entry = @entry) && entry.name == clean_fn
+        @entry = nil
+        if entry.source == source && entry.parser.iyi_package_name == package_name
+          ast = entry.tree
+          entry.parser.tell_warnings
+        end
+      end
       if ast.nil?
         parser = Parser.new(source, clean_fn)
         parser.host_paths = true
@@ -1432,6 +1473,7 @@ pub class Loader
     artifact = @shelf.as(ArtifactShelf).read(file, refusals)
     refuse_load(refusals[0], @loading_import) if artifact.nil?
     @artifacts[file] = artifact
+    MacroConfinement.written_from(file, artifact.source_path)
     declarations = Declarations.new(artifact, @shelf.as(ArtifactShelf).whole?)
     source = declarations.module_text
     parser = Parser.new(source, file)
@@ -1440,6 +1482,7 @@ pub class Loader
     @module_packages[artifact.module_name] = artifact.package_name unless artifact.package_name.empty?
     ast = parser.parse
     ast.accept(HeaderMarker.new)
+    ast.accept(DeferMarker.new) unless artifact.crystal_library
     {source, ast}
   end
 
@@ -1493,11 +1536,13 @@ pub class Loader
   end
 
   # The loader entries a top-level macro call's expansion writes, none when the macro cannot be expanded here (it reads
-  # what only the declarations pass knows, calls a macro method not ported, or ends the file): the declarations pass
-  # expands the call itself and refuses a `require` the loader never saw.
+  # what only the declarations pass knows, calls a macro method not ported, or ends the file) or its text does not parse
+  # here, where no local of the file is known (`i += 1`): the declarations pass expands the call itself and refuses a
+  # `require` the loader never saw.
   private def expand_macro_call(a_macro : Macro, call : Call, filename : String, user_imports : Array(String)) : Array(ImportEntry)
     written = [] of ImportEntry
-    report = @macro_engine.report(a_macro, call)
+    # A copy: what the macro appends to a list of the call's block it appends once, where the declarations pass expands it.
+    report = @macro_engine.report(a_macro, call.clone.as(Call))
     return written if report.failure || report.skipped
     return written if report.output.bytesize == 0
     written_parser = Parser.new(report.output, filename, nil, [Set(String).new] of Set(String))
@@ -1509,8 +1554,12 @@ pub class Loader
       written_parser.macro_site_column = site.expanded_column
       written_parser.macro_text = MacroTexts.add(a_macro.name, report.output, a_macro.location, site)
     end
-    parsed = written_parser.parse
-    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports)
+    written_parser.quiet_refusal = true
+    parsed = group do |g|
+      task = g.spawn { written_parser.parse }
+      task.value
+    end
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports) unless parsed.is_a?(Panicked)
     written
   end
 
@@ -1546,17 +1595,8 @@ pub class Loader
     nil
   end
 
-  def self.last_index_of(s : String, c : Char) : Int32?
-    i = s.bytesize - 1
-    while i >= 0
-      return i if s[i] == c
-      i = i - 1
-    end
-    nil
-  end
-
   def self.dirname(path : String) : String
-    idx = last_index_of(path, '/')
+    idx = path.rindex('/')
     if i = idx
       if i == 0
         "/"
@@ -1576,7 +1616,7 @@ pub class Loader
       stop = stop - 1
     end
     path = path[0, stop] if stop < path.bytesize
-    idx = last_index_of(path, '/')
+    idx = path.rindex('/')
     if i = idx
       path[i + 1, path.bytesize - i - 1]
     else
@@ -1840,7 +1880,7 @@ pub class Loader
     modules.each { |info| all[info.filename] = info }
     modules.each do |info|
       next if info.filename == entry.filename || reached.has_key?(info.filename) || imported.has_key?(info.filename)
-      Loader.splice(info, 0, -1, all, imported, runtime, placed, into)
+      Loader.splice_file(info, all, imported, runtime, placed, into)
     end
     nodes = runtime[entry.filename]? || [] of ASTNode
     header = entry.header_requires
@@ -1851,7 +1891,7 @@ pub class Loader
     end
     Loader.splice(entry, 0, cut, all, imported, runtime, placed, into)
     Loader.initialiser_order(modules, release).each do |info|
-      Loader.splice(info, 0, -1, all, imported, runtime, placed, into) if imported.has_key?(info.filename)
+      Loader.splice_file(info, all, imported, runtime, placed, into) if imported.has_key?(info.filename)
     end
     Loader.splice(entry, cut, -1, all, imported, runtime, placed, into)
   end
@@ -1864,8 +1904,15 @@ pub class Loader
     modules.each { |info| all[info.filename] = info }
     placed[fn] = true
     if dep = all[fn]?
-      Loader.splice(dep, 0, -1, all, Loader.imported_files(modules), runtime, placed, into)
+      Loader.splice_file(dep, all, Loader.imported_files(modules), runtime, placed, into)
     end
+  end
+
+  # Appends the code of a file other than the entry, whose variables are its own (Expressions#code_of).
+  def self.splice_file(info : ModuleInfo, all : Hash(String, ModuleInfo), imported : Hash(String, Bool), runtime : Hash(String, Array(ASTNode)), placed : Hash(String, Bool), into : Array(ASTNode)) : Nil
+    nodes = [] of ASTNode
+    Loader.splice(info, 0, -1, all, imported, runtime, placed, nodes)
+    into << Expressions.of_file(nodes, info.filename) unless nodes.empty?
   end
 
   # Appends *info*'s top-level code from index *from* up to *to* (-1: its end) to *into*, a require that loads a file
@@ -1884,7 +1931,7 @@ pub class Loader
             unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)
               placed[fn] = true
               if dep = all[fn]?
-                Loader.splice(dep, 0, -1, all, imported, runtime, placed, into)
+                Loader.splice_file(dep, all, imported, runtime, placed, into)
               end
             end
           end

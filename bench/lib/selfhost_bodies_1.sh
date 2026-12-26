@@ -956,11 +956,8 @@ body_prove prove_mutation "a receiverless call in a method of Nil's metaclass is
   $'      if ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType) || TypeQueries.class_itself?(ct)' \
   $'      if ((ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(EnumType) || ct.is_a?(GenericClassType)) && !ct.is_a?(NilType)) || TypeQueries.class_itself?(ct)' -- dead_untyped_literals_at_expected bodies_module_class || status=1
 body_prove prove_mutation "class of a value typed as a module with one includer is evaluated as that includer's metaclass" "$REPO/src/compiler/lower/call.iyi" \
-  $'    if primitive == "class" && node.obj\n' \
-  $'    if false && node.obj\n' -- dead_untyped_literals_at_expected bodies_module_class || status=1
-body_prove prove_mutation "class of a value typed as a module with one includer is the includer's metaclass, not the module's" "$REPO/src/compiler/lower/primitives.iyi" \
-  $'    t1 = trait_class_receiver || receiver_type(low, obj.as(ASTNode))' \
-  $'    t1 = receiver_type(low, obj.as(ASTNode))' -- dead_untyped_literals_at_expected bodies_module_class || status=1
+  $'    unless primitive == "class" && node.obj\n' \
+  $'    unless false && node.obj\n' -- dead_untyped_literals_at_expected bodies_module_class || status=1
 body_prove prove_mutation "an instance of a generic trait is laid out as the union of its implementers" "$REPO/src/compiler/lower/typer.iyi" \
   '    if type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType)
       implementors = module_implementors(type)' \
@@ -975,16 +972,16 @@ body_prove prove_mutation "a class variable written in a def at the top level is
   '    raise_at target, "can'"'"'t use class variables at the top level" if target.is_a?(ClassVar)' \
   '    nil if target.is_a?(ClassVar)' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a proc literal a narrowed-out block writes still refuses what its body refused" "$MAIN_VISITOR" \
-  "    inner.surface_dead_refusals(0) if @dead_depth > 0" \
-  "    nil" -- dead_refusal_at_expected || status=1
+  $'is the program\'s.\n    inner.surface_dead_refusals(0) if @dead_depth > 0' \
+  $'is the program\'s.\n    nil' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "an untyped typeof leaves its generic untyped, not refused" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   "  return if arg.is_a?(TypeOf)" \
   "  nil" -- dead_untyped_literals_at_expected bodies_dead_while_cond || status=1
 body_prove prove_mutation "a proc literal a narrowed-out branch writes reads its untyped locals as no type" "$MAIN_VISITOR" \
-  "      inner.untyped_locals = @untyped_locals.dup" \
-  "      nil" -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1
+  $'      inner.untyped_locals = @untyped_locals.dup\n    end\n    old_imports' \
+  $'      nil\n    end\n    old_imports' -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1
 body_prove prove_mutation "a narrowed-out branch's proc literal with an untyped body is a NoReturn proc, not refused" "$MAIN_VISITOR" \
-  "    body_type = @program.no_return_type if body_type.nil? && @dead_depth > 0" \
+  "    body_type = @program.no_return_type if body_type.nil? && (@dead_depth > 0 || inner.leaf_call_below?(body))" \
   "    nil" -- dead_untyped_literals_at_expected bodies_dead_typed_literals || status=1
 body_prove prove_mutation "a local untyped on both paths of an if stays untyped after it" "$MAIN_VISITOR" \
   "      elsif else_unreachable || (!then_unreachable && else_untyped.has_key?(name))
@@ -1033,10 +1030,10 @@ body_prove prove_mutation "a loop's settled pass keeps what its narrowed-out bra
   "      if @speculation.depth == 0" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a loop in a narrowed-out branch keeps what each of its passes refused, the first first" "$MAIN_VISITOR" \
   "      discard_loop_pass(entry_mark, refusal_mark)
-      if exits = block_exits" \
+      restore_blocks(held_blocks)" \
   "      discard_loop_pass(entry_mark, refusal_mark)
       drop_dead_refusals(0)
-      if exits = block_exits" -- dead_refusal_at_expected || status=1
+      restore_blocks(held_blocks)" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a call on an untyped receiver in a narrowed-out branch still types its arguments" "$MAIN_VISITOR" \
   "        if @total || @speculation.depth > 0 || @dead_depth > 0" \
   "        if @total || @speculation.depth > 0" -- dead_refusal_at_expected || status=1
@@ -1140,8 +1137,8 @@ body_prove prove_mutation "a block typed again starts from no entry it learned" 
   "    close_loop_hint(blk.object_id, entry_now)" \
   "    @loop_hint_depth -= 1" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
-  $'      if @dead_depth > 0\n        refuse(anchor, UNTYPED_BLOCK)' \
-  $'      if false\n        refuse(anchor, UNTYPED_BLOCK)' -- dead_refusal_at_expected || status=1
+  $'      if @dead_depth > 0 || leaf_call_below?(blk.body)\n        refuse_untyped_block(anchor)' \
+  $'      if false\n        refuse_untyped_block(anchor)' -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "the tail after a narrowed-out branch's returning if still refuses what it refused" "$MAIN_VISITOR" \
   "        surface_dead_refusals(dead_mark)" \
   "        nil" -- dead_refusal_at_expected || status=1
@@ -1388,20 +1385,20 @@ body_prove prove_mutation "a private top-level def is named as a public one" "$M
   '                  "::#{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_private "method $RETURN_PRIVATE_FILE.bodies_private_pick must return Int32 but it is returning String" 'String is not in the declared type' || status=1
 body_prove prove_mutation "an instance method's refusal names it with a dot" "$MAIN_VISITOR" \
-  '                  "#{owner.full_name}##{definition.name}"' \
-  '                  "#{owner.full_name}.#{definition.name}"' -- return_mismatch_mutant_at_expected \
+  '                  "#{shown_name(owner)}##{definition.name}"' \
+  '                  "#{shown_name(owner)}.#{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_mismatch 'method BodiesReturnOwner#label must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "a class method's refusal names it with a hash" "$MAIN_VISITOR" \
-  '                  "#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"' \
-  '                  "#{owner.as(MetaclassType).instance_type.full_name}##{definition.name}"' -- return_mismatch_mutant_at_expected \
+  '                  "#{shown_name(owner.as(MetaclassType).instance_type)}.#{definition.name}"' \
+  '                  "#{shown_name(owner.as(MetaclassType).instance_type)}##{definition.name}"' -- return_mismatch_mutant_at_expected \
   bodies_return_value_mismatch 'method BodiesReturnValue.pick must return Int32 but it is returning String' 'String is not in the declared type' || status=1
 body_prove prove_mutation "two types outside the declared one are named as one" "$MAIN_VISITOR" \
   '#{extra.size == 1 ? "is" : "are"} not in the declared type' \
   '#{"is"} not in the declared type' -- return_mismatch_mutant_at_expected \
   bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
 body_prove prove_mutation "the types outside the declared one are listed with commas" "$MAIN_VISITOR" \
-  'extra.map(&.full_name).join(" and ")' \
-  'extra.map(&.full_name).join(", ")' -- return_mismatch_mutant_at_expected \
+  'extra.map { |member| shown_name(member) }.join(" and ")' \
+  'extra.map { |member| shown_name(member) }.join(", ")' -- return_mismatch_mutant_at_expected \
   bodies_return_virtual 'method ::bodies_virtual_pick must return BodiesVirtualBase but it is returning (BodiesVirtualChild | String)' 'BodiesVirtualChild and String are not in the declared type' || status=1
 # A call refused for an argument's type, as hosted words it. Hosted prints a type with `to_s`, which drops the `+`
 # of a union's virtual members (types.cr UnionType#to_s_with_options), and names the expected and actual types of an

@@ -259,6 +259,14 @@ Hosted is wrong in these programs and the port is right, so the gates hold the p
   port points at the value it has (fixture compile_class_var_pointer).
 - `x.is_a?(M)`, M a module: hosted answers false for an instance of a generic class that is first made after the method
   holding the test was typed, or runs into undefined behaviour. The port answers true (fixture compile_late_narrowing).
+- `def f(x : Reference) : Int32`: hosted refuses a def with a declared return type that takes a `Reference`, called or not
+  ("can't use Reference as the type of a variable yet"), and accepts the same def without the return type. The port accepts both.
+
+- A proc called with a Bool or an integer narrower than 32 bits: the port says in the call how the number is extended
+  (`zeroext`, `signext`; not integers on Windows), since the proc may hold a C function, and one clang compiled reads all 32 bits. Hosted leaves it
+  out, and such a function reads -7 as 65529. One call serves a def's proc and a C function's, so the lowering gates drop the
+  attribute from a call through a proc before they compare (bench/lib/lower_gate.iyi without_proc_extension);
+  bench/native_c_abi_exercise.sh checks it.
 
 In these the port is wrong:
 

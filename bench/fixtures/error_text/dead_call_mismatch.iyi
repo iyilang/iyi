@@ -1,0 +1,20 @@
+# What a def answers is its own fault also where its one call stands in a branch a test rules out, in a proc there too.
+class Leaf
+end
+
+class Tree
+end
+
+struct Mark
+  def size : Int32
+    "a"
+  end
+end
+
+def measure(found : Leaf?) : Nil
+  if found.is_a?(Tree)
+    later = -> { Mark.new.size }
+  end
+end
+
+measure(nil)

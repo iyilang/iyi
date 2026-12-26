@@ -43,7 +43,7 @@ import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_current_dir}
-import compiler/foundation/error_text::{ErrorFrame, ErrorText}
+import compiler/foundation/error_text::{ErrorFrame, ErrorText, KeptNames}
 import compiler/semantic/error_report::{ErrorReport}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/std_hints::{StdHints}
@@ -144,10 +144,12 @@ pub class Compiler
   property config : CompilerConfig
   property loader : Loader
   property emit_ir : Bool
-  property refusal : String?
+  @refusal : String?
   # The program a CompilerConfig#no_codegen or #top_level_only compile ended with, and the files it read.
   getter analysed : TypedProgram? = nil
   getter analysed_modules : Array(ModuleInfo) = [] of ModuleInfo
+  # The program's own modules marked `@[Unsafe]`, for what is said when a run of it dies of a memory fault.
+  getter unsafe_modules : String = ""
   # The imported modules as CompilerConfig#describes_modules asks for them.
   getter artifacts : Array(Artifact) = [] of Artifact
   # What the libs the program uses ask a linker for.
@@ -177,6 +179,10 @@ pub class Compiler
   @late_probes : Array(String) = [] of String
 
   LATE_RUNS = 5
+
+  # Whether the refusal is what the spawns' check says of a program that typed: it is the program a build would lower, so
+  # no other typing is asked for.
+  @typed_through : Bool = false
 
   # Hosted types the definition probes one at a time and keeps what each finds, so a program with several defs that do not type
   # is refused with every one (CodeErrors: one error per definition, the later ones after the first). A run types them all and
@@ -249,9 +255,15 @@ pub class Compiler
     @late_first = nil
     result = compile_once(root_filename)
     while !@refusal.nil? && !@config.keep_going && @closured_runs < CLOSURED_RUNS && @late_runs < LATE_RUNS
+      break if @typed_through
       first = @refusal
+      # Another run does not take back a type that grows without end.
+      break if first && (ClosuredHints.endless?(first) || @probe_errors.any? { |said| ClosuredHints.endless?(said) })
       retyped = !first.nil? && first.as(String) == "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
-      if ClosuredHints.in_place_used? && !retyped
+      if ClosuredHints.in_place_used? && ClosuredHints.certain? && !retyped && !LateInstances.discovering? && !LateInstances.unsettled?
+        # No body typed on the spot led to what is wrong.
+        break
+      elsif ClosuredHints.in_place_used? && !retyped
         # A body was typed again on the spot, and a typing from source may say something else.
         ClosuredHints.abandon_in_place
         LateInstances.reset
@@ -287,6 +299,7 @@ pub class Compiler
       elsif !ClosuredHints.adopt
         break
       end
+      ClosuredHints.certain = false
       @refusal = nil
       @error_text = nil
       @error_frames = [] of ErrorFrame
@@ -587,6 +600,7 @@ pub class Compiler
       return nil
     end
     typed = declared
+    @unsafe_modules = typed.prog.unsafe_modules
     if @config.top_level_only
       @analysed = typed
       @analysed_modules = resolved_modules
@@ -662,7 +676,9 @@ pub class Compiler
     casts = group do |g|
       task = g.spawn do
         typed.visitor.refuse_pending_casts
+        @typed_through = LateInstances.deferred.nil?
         settle_spawns(typed, root_filename)
+        @typed_through = false
         if @config.describes_modules
           @artifacts = ArtifactWriter.new(typed, ArtifactBuild.new(@config.compiler_version, triple, flags, @loader.module_packages, @loader.artifacts, @config.no_codegen)).prepare
         end
@@ -878,6 +894,10 @@ pub class Compiler
     nil
   end
 
+  def refusal : String?
+    (message = @refusal) ? KeptNames.shown(message) : nil
+  end
+
   # Records the start of a phase when probing. A phase that exits the process (refuse_port) leaves its start as the last line.
   def typed_start(phase : String) : Nil
     adapt_collector_growth
@@ -993,7 +1013,7 @@ pub class Compiler
           next if dep.nil?
           moved[fn] = true
           taken = dep.ast.is_a?(Expressions) ? dep.ast.as(Expressions).expressions : [dep.ast]
-          expand_body_requires(Expressions.new(taken), dep, by_file, moved, true).as(Expressions).expressions.each { |inner| nodes << inner }
+          nodes << Expressions.of_file(expand_body_requires(Expressions.new(taken), dep, by_file, moved, true).as(Expressions).expressions, fn)
           dep.ast = Expressions.new([] of ASTNode)
         end
       else
@@ -1009,9 +1029,9 @@ pub class Compiler
   # is appended, as hosted `top_level_semantic` followed by `semantic_after_top_level` appends none (the typed oracle's
   # sequence, bench/selfhost_typed_oracle.cr).
   pub def self.typed_declare(resolved : Array(ModuleInfo), flags : Array(String), loader : Loader, prelude : Bool, probes : Bool = true) : TypedProgram
-    resolved.each do |mod_info|
-      refuse_exception_handlers(mod_info.ast)
-    end
+    # Under the library the typing refuses the handlers of what it types (MainVisitor#visit(ExceptionHandler)): a def nothing
+    # calls may hold one, as in hosted.
+    resolved.each { |mod_info| refuse_exception_handlers(mod_info.ast) } unless prelude
     unsafe_modules = Compiler.unsafe_modules_listed(resolved)
     TopLevelVisitor.forget_expanded_sources
     prog = SemanticProgram.new
@@ -1155,11 +1175,10 @@ pub class Compiler
     root = assemble_root(classes, libs, all_defs, funs, top_level)
     user_files = Set(String).new
     user_files.add(normalize_path(entry.filename))
+    # A file a `require` loads is none of them, whatever it imports: hosted keeps its imports as the module's or the entry's
+    # that requires it (iyi_module_imports), so its defs are typed where they are called.
     resolved.each do |mod_info|
-      unless mod_info.user_imports.empty?
-        user_files.add(normalize_path(mod_info.filename))
-        mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }
-      end
+      mod_info.user_imports.each { |file| user_files.add(normalize_path(file)) }
     end
     typed.prog.user_files = user_files
     append_definition_probes(typed.prog, root, user_files) if probes
@@ -1206,7 +1225,7 @@ pub class Compiler
 
   # Flatten unit-level expression groups without entering a declaration's scope.
   def self.unit_tops(node : ASTNode, tops : Array(ASTNode)) : Nil
-    if node.is_a?(Expressions)
+    if node.is_a?(Expressions) && node.code_of.nil?
       node.as(Expressions).expressions.each { |child| Compiler.unit_tops(child, tops) }
     elsif !node.is_a?(Nop)
       tops << node
@@ -1249,6 +1268,13 @@ pub class Compiler
     children.each do |child|
       if child.is_a?(Annotation)
         annotations << child
+        next
+      end
+      # A file required in the body: what it declares is the module's, and its code has variables of its own.
+      if child.is_a?(Expressions) && (file = child.code_of)
+        parts = Compiler.module_parts(ModuleDef.new(md.name, Expressions.new(child.expressions)), flags, host_flags)
+        declarations.concat(parts[0])
+        runtime << Expressions.of_file(parts[1], file) unless parts[1].empty?
         next
       end
       # A `require` written below a header's first code loads nothing (a file already loaded) or is refused by name
@@ -1407,24 +1433,10 @@ pub class Compiler
 
   # --- Helper utilities ---
 
-  def self.last_index_of(s : String, char : Char) : Int32?
-    i = s.size - 1
-    while i >= 0
-      return i if s[i] == char
-      i = i - 1
-    end
-    nil
-  end
-
   def self.module_name_from_path(fn : String) : String
-    idx = last_index_of(fn, '/')
-    base = if i = idx
-             fn[i + 1, fn.size - i - 1]
-           else
-             fn
-           end
+    base = Loader.basename(fn)
     if base.ends_with?(".iyi")
-      base[0, base.size - 4]
+      base[0, base.bytesize - 4]
     else
       base
     end

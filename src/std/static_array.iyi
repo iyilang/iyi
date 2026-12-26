@@ -104,8 +104,12 @@ struct ::StaticArray(T, N)
   # a[-1] # => 30
   # ```
   def [](index : Int) : T
-    idx = index_within(index) || raise "Index out of bounds: #{index} (size: #{N})"
-    to_unsafe[idx]
+    # The check is written out here: index_within costs 47 in the inliner's model, over its 40 limit outside a loop,
+    # so a call from a method outside a loop stayed a call.
+    idx = index.to_i64
+    idx += N.to_i64 if idx < 0
+    raise "Index out of bounds: #{index} (size: #{N})" if idx < 0 || idx >= N
+    to_unsafe[idx.to_i]
   end
 
   # The element at *index*, counting from the end when negative, or nil
@@ -136,8 +140,10 @@ struct ::StaticArray(T, N)
   # a # => StaticArray[1, 2, 0]
   # ```
   def []=(index : Int, value : T) : T
-    idx = index_within(index) || raise "Index out of bounds: #{index} (size: #{N})"
-    to_unsafe[idx] = value
+    idx = index.to_i64
+    idx += N.to_i64 if idx < 0
+    raise "Index out of bounds: #{index} (size: #{N})" if idx < 0 || idx >= N
+    to_unsafe[idx.to_i] = value
     value
   end
 

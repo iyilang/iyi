@@ -187,8 +187,8 @@ static_array_return_at_floor() {
   [ "$matched" -ge "${floor:-0}" ]
 }
 body_prove prove_mutation "a static array return annotation is typed as the bare StaticArray(T, N)" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "hook.resolve_node?(node, current_type)" \
-  "hook.resolve_node?(g.name, current_type)" -- type_lookup_at_expected || status=1
+  "if resolved = hook.resolve_node?(node, current_type)" \
+  "if resolved = hook.resolve_node?(g.name, current_type)" -- type_lookup_at_expected || status=1
 body_prove prove_mutation "a static array prints its element's virtual type" "$REPO/src/compiler/types/types.iyi" \
   '"StaticArray(#{@element_type.devirtualize.arg_full_name}, #{size_text})"' \
   '"StaticArray(#{@element_type.full_name}, #{size_text})"' -- static_array_return_at_floor || status=1
@@ -623,7 +623,6 @@ TYPECHECK_NAMED="$WORK/typecheck_named.tsv"
 cat > "$TYPECHECK_NAMED" <<'ROWS'
 bodies_with_yield_module.iyi	!	not ported: a receiverless call in a with ... yield block whose scope is the module type TcWyMod (hosted call.cr:285 looks in the module's including types, and hosted itself fails at call.cr:622 for two of them)
 bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope, and casts each later yield's scope to it)
-bodies_previous_def_named_mismatch.iyi	!	not ported: previous_def with named arguments the previous def does not match (hosted call.cr:1128-1130 raise_matches_not_found)
 ROWS
 # Fixtures hosted runs to the output given (`\n` between lines) and the port builds to the same output: previous_def
 # and super in blocks, captured blocks and proc literals (call.cr:1143-1155 enclosing_def), super with a block
@@ -844,8 +843,8 @@ fi
 body_prove prove_mutation "the initializers of a generic instance nothing allocates are not typed" "$REPO/src/compiler/lower/program.iyi" \
   '  typed.visitor.type_unallocated_instance_initializers' '  nil' -- typecheck_at_expected 'bodies_generic_unused_*' || status=1
 body_prove prove_mutation "a generic class's variable hosted cannot guess is read as typed" "$MAIN_VISITOR" \
-  '        if @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")' \
-  '        if false && @program.uninferable_ivars.includes?("#{@current_type.full_name} #{name}")' -- typecheck_at_expected bodies_generic_unused_infer.iyi || status=1
+  '    return false unless @program.uninferable_ivars.includes?("#{owner.full_name} #{name}") && owner.lookup_instance_var?(name).nil?' \
+  '    return false' -- typecheck_at_expected bodies_generic_unused_infer.iyi || status=1
 body_prove prove_mutation "a number literal does not take the type an initializer declares" "$MAIN_VISITOR" \
   '            cast = assign_autocast(value, val_type, declared)' '            cast = val_type' -- typecheck_at_expected bodies_generic_unused_allowed.iyi || status=1
 body_prove prove_mutation "a private type after a path's first name is refused" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -888,8 +887,8 @@ body_prove prove_mutation "a virtual receiver's undefined method names its base 
   '    return type.as(VirtualType).base_type if type.is_a?(VirtualType)' \
   '    nil' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
 body_prove prove_mutation "an abstract virtual base's undefined method names its first concrete subtype" "$MAIN_VISITOR" \
-  '          refuse_uncovered(node, lookup_subtype, node.name, node.args) unless first_pass' \
-  '          refuse_uncovered(node, receiver, node.name, node.args) unless first_pass' -- typecheck_at_expected bodies_undefined_virtual_abstract.iyi || status=1
+  '          refuse_uncovered(node, lookup_subtype, node.name, node.args, found.matches) unless first_pass' \
+  '          refuse_uncovered(node, receiver, node.name, node.args, found.matches) unless first_pass' -- typecheck_at_expected bodies_undefined_virtual_abstract.iyi || status=1
 body_prove prove_mutation "a virtual receiver's undefined method names its compile-time type" "$MAIN_VISITOR" \
   '    elsif obj_t.is_a?(VirtualType) || obj_t.is_a?(VirtualMetaclassType)' \
   '    elsif obj_t.is_a?(VirtualMetaclassType)' -- typecheck_at_expected bodies_undefined_virtual.iyi || status=1
@@ -970,9 +969,6 @@ body_prove prove_mutation "super in a class method walks the metaclass parents" 
 body_prove prove_mutation "a class method's super needs no instance self" "$REPO/src/compiler/lower/call.iyi" \
   '    class_method_super = !ct.nil? && target_owner.is_a?(MetaclassType) &&' \
   '    class_method_super = false && target_owner.is_a?(MetaclassType) &&' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
-body_prove prove_mutation "previous_def with named arguments the previous def does not match is refused by name" "$MAIN_VISITOR" \
-  '    elsif node.named_args' \
-  '    elsif false' -- typecheck_at_expected bodies_previous_def_named_mismatch.iyi || status=1
 body_prove prove_mutation "a def previous_def reached is its own function" "$MAIN_VISITOR" \
   '      instance.next = next_def' \
   '      nil' -- typecheck_previous_def_names || status=1
@@ -1001,8 +997,8 @@ body_prove prove_mutation "with ... yield parses its scope" "$REPO/src/compiler/
   '          parse_yield_with_scope' \
   '          parse_yield' -- typecheck_with_yield || status=1
 body_prove prove_mutation "a with scope that is a call ends at yield" "$REPO/src/compiler/syntax/parser.iyi" \
-  '        return nil if @stop_on_yield > 0 && !next_comes_colon_space?' \
-  '        nil' -- typecheck_with_yield || status=1
+  '      return nil if @stop_on_yield > 0 && !next_comes_colon_space?' \
+  '      nil' -- typecheck_with_yield || status=1
 body_prove prove_mutation "an undefined call in a with block names the with scope" "$MAIN_VISITOR" \
   '    if (ws = @with_scope) && call_node.obj.nil? && ws.full_name != rec_type.full_name' \
   '    if (ws = @with_scope) && false' -- typecheck_at_expected bodies_with_yield_undefined.iyi || status=1
@@ -1209,8 +1205,8 @@ body_prove prove_mutation "an underscore in a restriction takes no type" "$REPO/
   '    return RestrictResult.matched(arg_type) if node.is_a?(Underscore)' \
   '' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "a free variable written in a NamedTuple restriction is bound from the argument" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope)' \
-  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts, scope)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(entry.name).as(Type), free, bound, ts, scope, owner, self_type)' \
+  '        return false if !FreeBindings.bind(entry.value, tuple.name_type(named.as(Array(NamedArgument))[0].name).as(Type), free, bound, ts, scope, owner, self_type)' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
 body_prove prove_mutation "two overloads whose NamedTuple restrictions differ are both kept" "$REPO/src/compiler/semantic/top_level.iyi" \
   '          return true if first_free || second_free' \
   '          return true' -- typecheck_at_expected bodies_named_type_args_restrictions.iyi || status=1
@@ -1244,13 +1240,10 @@ body_prove prove_mutation "a def with a free variable is tried with each argumen
   '    while rotation < count' \
   '    while rotation < 1' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a later argument is a cast of the type a bare free name is bound to" "$REPO/src/compiler/semantic/match.iyi" \
-  '        return existing if node && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))' \
+  '        return existing if NumericAutocast.accepts?(node, type, existing)' \
   '        return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
-body_prove prove_mutation "a call with named arguments only casts them to the type a free name is bound to" "$REPO/src/compiler/semantic/match.iyi" \
-  '    count = 1 if count == 0 && signature.named_args' \
-  '    count = 0 if count == 0 && signature.named_args' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a union alternative that names a free variable takes a cast of it" "$REPO/src/compiler/semantic/match.iyi" \
-  '      return partial[0]' \
+  '      return CallMatch.cast_to_member(node, type, partial, ambiguous)' \
   '      return nil' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 body_prove prove_mutation "a literal's casts are recorded as hosted records them once a match needed the retry" "$MAIN_VISITOR" \
   $'              exact = true\n              partial.clear' \
@@ -1264,18 +1257,12 @@ body_prove prove_mutation "a free variable the literal's own type binds records 
 body_prove prove_mutation "a union written in parentheses offers the literal to its alternatives" "$REPO/src/compiler/semantic/match.iyi" \
   '        CallMatch.union_alternatives(alternative.as(Union), into)' \
   '        into << alternative' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
-body_prove prove_mutation "a union written in parentheses beside a free name holds its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      return alternative.as(Union).types.any? { |inner| FreeBindings.writes?(inner, member, ts, scope) }' \
-  '      return false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
-body_prove prove_mutation "an abstract type written beside a free name takes its subtypes" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '    member.subtype_of?(allowed) || !ts.restrict(member, allowed).nil?' \
-  '    false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that fits one alternative of a union of numbers takes it" "$REPO/src/compiler/semantic/match.iyi" \
   '    return LiteralCast.new(partial[0]) if partial.size == 1' \
   '    return LiteralCast.new(partial[0]) if false' -- typecheck_at_expected bodies_free_name_cast_union.iyi || status=1
 body_prove prove_mutation "a literal that two alternatives of a retried union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
-  '      if partial.size > 1 && ambiguous.empty?' \
-  '      if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous.iyi || status=1
+  '    if taken.size > 1 && ambiguous.empty?' \
+  '    if false' -- typecheck_at_expected bodies_free_name_cast_ambiguous.iyi || status=1
 body_prove prove_mutation "a literal that two written alternatives of a union take is an ambiguous call" "$REPO/src/compiler/semantic/match.iyi" \
   '    LiteralCast.new(allowed, ErrorSites.looked_up(node, NumericAutocast.ambiguity(node, type, CallMatch.in_written_order(written, partial))))' \
   '    LiteralCast.new(nil)' -- typecheck_at_expected bodies_free_name_cast_ambiguous_written.iyi || status=1

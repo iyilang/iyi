@@ -29,6 +29,7 @@ src/compiler/command/diagnostic.iyi declarations
 src/compiler/command/doc.iyi verify
 src/compiler/command/doctor.iyi verify
 src/compiler/command/driver.iyi verify
+src/compiler/command/endings.iyi verify
 src/compiler/command/environment.iyi verify
 src/compiler/command/execute.iyi verify
 src/compiler/command/fix.iyi verify
@@ -120,9 +121,10 @@ src/compiler/llvm/pass_manager.iyi parse
 src/compiler/llvm/target.iyi parse
 src/compiler/llvm/values.iyi parse
 src/compiler/loader.iyi verify
-src/compiler/lower/abi/aarch64.iyi verify
 src/compiler/lower/asm.iyi verify
 src/compiler/lower/block.iyi verify
+src/compiler/lower/c_abi.iyi verify
+src/compiler/lower/c_call.iyi verify
 src/compiler/lower/c_proc.iyi verify
 src/compiler/lower/call.iyi verify
 src/compiler/lower/cast.iyi verify

@@ -1,0 +1,20 @@
+# The loop of `inner` is typed in passes and keeps the first error of each, `outer` is typed in passes around it: the last
+# of them still knows that `inner` failed.
+def outer(x : Int32)
+  first = outer(x - 2)
+  second = inner(x - 1)
+end
+
+def inner(x : Int32)
+  return "a#{x}" if x <= 2
+  held = nil
+  k = 0
+  while k < 2
+    held = inner(x - 2)
+    k += 1
+    1 + "a"
+  end
+end
+
+puts typeof(outer(1))
+puts inner(2).inspect

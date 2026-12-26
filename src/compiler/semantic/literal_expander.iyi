@@ -51,7 +51,7 @@ import compiler/foundation/errors::{raise}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/syntax/ast::{ASTNode, Arg, And, ArrayLiteral, Assign, BoolLiteral, Block, Call, Case, Cast, CharLiteral, ClassVar, Def, EnumDef, Expressions, Generic, HashLiteral, If, InstanceVar, IsA, MacroExpression, MacroFor, MacroIf, MacroVerbatim, Metaclass, MultiAssign, NilLiteral, Nop, Not, NumberLiteral, Or, Path, RangeLiteral, Select, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TupleLiteral, TypeOf, Underscore, Var, When}
 import compiler/syntax/ast::{ImplicitObj, NilableCast, ProcLiteral, ProcPointer, RespondsTo, Unreachable}
-import compiler/syntax/transformer::{Transformer}
+import compiler/syntax/transformer::{SourceTransformer, Transformer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/foundation/location::{Location}
 
@@ -76,7 +76,7 @@ pub class ExpansionPlacer < Visitor
 end
 
 pub class LiteralExpander < Transformer
-  # The node the body typer is expanding. Set, an exhaustive `case`, an array and a hash literal inside it are left as
+  # The node the body typer is expanding. Set, an exhaustive `case`, an array, a hash and a range literal inside it are left as
   # written, for the typer's own visit (visited_apart?).
   property root : ASTNode? = nil
 
@@ -198,7 +198,9 @@ pub class LiteralExpander < Transformer
     node
   end
 
+  # `t[1..]` in a literal, an interpolation or a `when` reads a tuple by the range as it is written.
   def transform(node : RangeLiteral) : ASTNode
+    return node if visited_apart?(node)
     path = Path.global(["Range"] of String)
     bool = BoolLiteral.new(node.exclusive)
     call = Call.new(path, "new", [node.from, node.to, bool] of ASTNode)
@@ -1075,17 +1077,17 @@ pub class LiteralExpander < Transformer
   # at its end, after `_select_action`, as the hosted select_action_name does.
   def select_action_name(name : String) : String
     if name.ends_with?("!")
-      return name[0, name.size - 1] + "_select_action!"
+      return name[0, name.bytesize - 1] + "_select_action!"
     end
     if name.ends_with?("?")
-      return name[0, name.size - 1] + "_select_action?"
+      return name[0, name.bytesize - 1] + "_select_action?"
     end
     name + "_select_action"
   end
 end
 
 # Points every `it` in a copied branch at the temporary the branch binds it to.
-class ItRenamer < Transformer
+class ItRenamer < SourceTransformer
   def initialize(@name : String)
   end
 

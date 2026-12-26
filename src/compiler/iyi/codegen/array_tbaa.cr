@@ -15,9 +15,11 @@ require "./codegen"
 # analysis metadata (`!tbaa`) with two sibling tags under one root: an
 # array's own field (an instance variable of an `Array` instance, read or
 # assigned) or one of its elements (`Pointer#array_slot`, which array.iyi
-# reads and writes its buffer with and nothing else does). LLVM takes two
-# accesses with the two tags for distinct memory. Every other access stays
-# untagged, which LLVM takes as one that may touch anything, as before.
+# reads and writes its buffer with and nothing else does, and
+# `#array_slot_forget`, which zeroes one taken out, a table's key or value
+# too). LLVM takes two accesses with the two tags for distinct memory. Every
+# other access stays untagged, which LLVM takes as one that may touch
+# anything, as before.
 #
 # Why the two never meet:
 #
@@ -25,9 +27,10 @@ require "./codegen"
 #   a char, a bool, a symbol, an enum, a pointer or a reference - of a
 #   buffer array.iyi made: every `@buffer` is null, `Pointer(T).malloc`'s
 #   or a step into one (`initialize`, `reserve`, `shift`, `keep_span`), and
-#   an `unsafe_build` array's is `new(capacity)`'s. An element that is a
-#   struct is left untagged, so a `ReferenceStorage` holding an object
-#   inline, or a tuple, never puts anything's fields under the element tag.
+#   an `unsafe_build` array's is `new(capacity)`'s. A table's keys and values
+#   are `Pointer(T).malloc`'s too. An element that is a struct is left
+#   untagged, so a `ReferenceStorage` holding an object inline, or a tuple,
+#   never puts anything's fields under the element tag.
 # * The field tag goes only on an `Array` instance's own fields, which live
 #   in an object, never in a scalar slot. A subclass or a reopening reads
 #   its fields through its own type, which is not an `Array` instance and

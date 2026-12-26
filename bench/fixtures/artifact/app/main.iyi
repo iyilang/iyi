@@ -3,6 +3,7 @@ module app/main
 import app/shapes::{Box, Gallery, Shape, Stack, Color, LIMIT, describe, shout}
 import app/deep/uses::{total}
 import app/held::{held}
+import app/letters::{Çay, Çeşit, Ölçü, Renk, Sesli, demle, sayı, yaz, ŞEKER, ÖLÇÜLER}
 import app/claims::{codes, lent, lent_size, name, names, plain, reg, shown, text}
 
 struct Disc
@@ -30,3 +31,14 @@ name("b")
 puts codes, names, shown, lent.size, lent_size, text, plain, reg
 shout("done")
 puts held
+
+def dinle(s : Sesli) : String
+  s.ses(2)
+end
+
+çay = Çay.new("ığdır")
+puts ŞEKER, ÖLÇÜLER, çay.ad, çay.büyük?, çay.büyük?(9), çay.çeşitler[0].ğ.ı
+puts demle(çay), demle(çay, renk: Renk::İnci), demle(çay, renk: :kırmızı)
+çeşit = Çeşit.new("ş").çevir { |ş| ş.size }
+puts çeşit.ğ, typeof(çeşit), typeof(çay.çeşitler), dinle(çay), Renk::Yeşil.yeşil?, sayı(2)
+yaz ö

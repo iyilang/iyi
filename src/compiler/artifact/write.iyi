@@ -8,6 +8,7 @@ import compiler/artifact/iyimod::{Artifact, ImportEdge, IyiMod, SpawnRecord}
 import compiler/artifact/travel::{Travel}
 import compiler/artifact/written::{WrittenIndex}
 import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/mod/modfile::{ModErrors}
@@ -142,6 +143,7 @@ pub class ArtifactWriter
     artifact.type_ids = collector.type_ids
     artifact.held_bodies = collector.held
     artifact.held_positions = collector.held_positions
+    artifact.held_claims = collector.held_claims
     artifact.reaches = @reach.summarise(file, @share)
     artifact.hashes = IyiMod.hashes_for(artifact, source)
     artifact.spawns = spawns(file)
@@ -184,12 +186,10 @@ pub class ArtifactWriter
       number = start.expanded_line
       while number <= finish.expanded_line
         line = number <= lines.size ? lines[number - 1] : ""
-        size = line.size
-        from = number == start.expanded_line ? start.expanded_column - 1 : 0
-        to = number == finish.expanded_line ? finish.expanded_column : size
-        from = from > size ? size : from
-        to = to > size ? size : to
-        io << line[from, to > from ? to - from : 0] << "\n"
+        before = number == start.expanded_line ? ErrorText.first_chars(line, start.expanded_column - 1) : ""
+        through = number == finish.expanded_line ? ErrorText.first_chars(line, finish.expanded_column) : line
+        io << through[before.bytesize, through.bytesize] if through.bytesize > before.bytesize
+        io << "\n"
         number += 1
       end
     end

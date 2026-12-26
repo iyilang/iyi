@@ -3,10 +3,12 @@
 
 module compiler/semantic/error_report
 
+import std/unicode::{Unicode}
 import compiler/foundation/call_marks::{CallMarks}
-import compiler/foundation/error_text::{ErrorFrame, ErrorTrace}
+import compiler/foundation/error_text::{ErrorFrame, ErrorTrace, KeptNames}
 import compiler/foundation/location::{Location}
 import compiler/foundation/working_dir::{HostNames}
+import compiler/macros/strings::{MacroStrings}
 import compiler/semantic/arrival_hints::{ArrivalHints}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, VariableTypeHint}
 import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites, MacroTextHint}
@@ -15,7 +17,7 @@ import compiler/semantic/match::{CallMatch}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?, underscore}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?}
 import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
@@ -84,7 +86,7 @@ class ConstantHints
 
   # `App::Greeter` as an import writes it, `app/greeter`.
   def written_path(type : Type) : String
-    type.to_s.split("::").map { |part| underscore(part) }.join("/")
+    type.to_s.split("::").map { |part| MacroStrings.underscore(part) }.join("/")
   end
 
   private def package_module(name : String) : String?
@@ -132,7 +134,7 @@ class ConstantHints
   private def unimported_module(path : Path) : String?
     place = path.location
     return nil if place.nil? || !place.filename.ends_with?(".iyi")
-    written = path.names.map { |part| underscore(part) }.join("/")
+    written = path.names.map { |part| MacroStrings.underscore(part) }.join("/")
     return nil unless StdHints.module_file?(written)
     "`#{path}` is module `#{written}`, which this file has not imported: `import #{written}` (SPEC.md R-2b)"
   end
@@ -141,10 +143,10 @@ class ConstantHints
   # types around it.
   private def similar_path(path : Path, scope : Type) : String?
     start = path.global ? @program : TypeQueries.instance_type(scope)
-    similar_from(start, path.names, true)
+    similar_from(start, path.names, true, path.location)
   end
 
-  private def similar_from(scope : Type, names : Array(String), outward : Bool) : String?
+  private def similar_from(scope : Type, names : Array(String), outward : Bool, written : Location?) : String?
     type : Type? = scope
     index = 0
     while index < names.size
@@ -152,18 +154,19 @@ class ConstantHints
       break if previous.nil?
       name = names[index]
       type = previous.is_a?(NamedType) ? previous.as(NamedType).types[name]? : nil
+      type = nil if type && index == 0 && private_elsewhere?(type, written)
       break if type && index > 0 && type.private?
       if type.nil?
         near = [] of String
         shown = [] of String
         if previous.is_a?(NamedType)
           previous.as(NamedType).types.each do |type_name, candidate|
-            next if index > 0 && candidate.private?
-            near << type_name.downcase
+            next if index > 0 ? candidate.private? : private_elsewhere?(candidate, written)
+            near << Unicode.downcase(type_name)
             shown << type_name
           end
         end
-        if best = Levenshtein.find(name.downcase, near)
+        if best = Levenshtein.find(Unicode.downcase(name), near)
           at = near.index { |candidate| candidate == best }
           return (names[0, index] + [shown[at || 0]]).join("::")
         end
@@ -173,16 +176,22 @@ class ConstantHints
     end
     if scope.is_a?(ModuleType)
       scope.as(ModuleType).parents.each do |parent|
-        if match = similar_from(parent, names, false)
+        if match = similar_from(parent, names, false, written)
           return match
         end
       end
     end
     return nil if !outward || scope.is_a?(SemanticProgram)
     if around = scope.namespace
-      return similar_from(around, names, true)
+      return similar_from(around, names, true, written)
     end
     nil
+  end
+
+  # Whether *type* is another file's private top-level type, which hosted keeps out of the program's names.
+  private def private_elsewhere?(type : Type, written : Location?) : Bool
+    return false unless written && type.private? && type.namespace.is_a?(SemanticProgram)
+    !@program.declared_in_file?(type, TopLevelVisitor.expanded_source(written.filename))
   end
 end
 
@@ -448,7 +457,7 @@ pub class ErrorReport
       return overloads(message, hint.as(OverloadsHint))
     elsif hint.is_a?(VariableTypeHint)
       variable = hint.as(VariableTypeHint)
-      near = similar_variable(variable)
+      near = variable.near ? similar_variable(variable) : nil
       return "#{message}#{near ? "\nDid you mean '#{near}'?" : ""}\n\n#{annotation_wanted(variable)}"
     end
     message
@@ -504,7 +513,7 @@ pub class ErrorReport
     hint.defs.each do |definition|
       text = "#{text}\n - #{@visitor.format_overload_signature(hint.owner, definition, types)}" unless definition.abstract
     end
-    text
+    text + hint.missing
   end
 
   # The module of the standard library whose def of the name takes this many arguments.
@@ -523,7 +532,7 @@ pub class ErrorReport
     expected = hint.expected
     sole = expected.size == 1 ? expected[0].full_name : ""
     if argument.is_a?(StringLiteral) && argument.as(StringLiteral).value.size == 1 && sole == "Char"
-      found << "Did you mean #{argument.as(StringLiteral).value[0].inspect}? A one-character string is still a `String`; `#{hint.name}` takes a `Char`, written in single quotes"
+      found << "Did you mean #{argument.as(StringLiteral).value.chars[0].inspect}? A one-character string is still a `String`; `#{hint.name}` takes a `Char`, written in single quotes"
     elsif argument.is_a?(CharLiteral) && sole == "String"
       found << "Did you mean #{argument.as(CharLiteral).value.to_s.inspect}? `#{hint.name}` takes a `String`, written in double quotes; single quotes make a `Char`"
     end
@@ -662,8 +671,8 @@ pub class ErrorReport
     found = [] of Def
     similar_candidates(hint.owner, hint, outside, found, Set(String).new)
     return nil if found.empty?
-    lower = hint.name.downcase
-    found.each { |definition| return definition.name if definition.name.downcase == lower }
+    lower = Unicode.downcase(hint.name)
+    found.each { |definition| return definition.name if Unicode.downcase(definition.name) == lower }
     Levenshtein.find(hint.name, found.map { |definition| definition.name })
   end
 
@@ -748,11 +757,13 @@ pub class ErrorReport
     type = TypeQueries.instance_type(owner)
     return nil unless type.is_a?(NamedType) && !type.is_a?(SemanticProgram)
     others = [] of Type
-    if other = @program.types[type.name]?
+    # The program's own, not another file's private one.
+    name = KeptNames.shown(type.name)
+    if (other = @program.type_read_at(name, nil)) && !other.private?
       others << other
     end
     @constants.units.each do |unit|
-      if other = unit.types[type.name]?
+      if other = unit.types[name]?
         others << other
       end
     end
@@ -766,8 +777,8 @@ pub class ErrorReport
       shadowed = type
     end
     return nil if shadow.nil? || shadowed.nil?
-    vars = shadow.all_instance_vars?
-    return nil if vars.nil? || !vars.empty?
+    return nil unless shadow.is_a?(NonGenericClassType) || shadow.is_a?(NonGenericModuleType)
+    return nil unless shadow.as(ModuleType).all_instance_vars.empty?
     places = shadow.locations
     return nil if places.nil? || places.empty?
     around = shadowed.namespace
@@ -794,7 +805,7 @@ pub class ErrorReport
     verb = at ? name[0, at] : name
     return nil if verb.empty?
     tail = at ? name[at, name.bytesize - at] : ""
-    ["#{verb}ed#{tail}", "#{verb}d#{tail}", "#{verb}#{verb[verb.size - 1]}ed#{tail}"].each do |candidate|
+    ["#{verb}ed#{tail}", "#{verb}d#{tail}", "#{verb}#{verb.chars.last}ed#{tail}"].each do |candidate|
       return candidate if candidate != name && public_def?(owner, candidate)
     end
     nil

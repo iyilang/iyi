@@ -75,7 +75,7 @@ done
 # that mutation, not against a missing or newly generated baseline.
 msvc_handlers="lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer lowcross_defer_overflow lowcross_defer_nested"
 cross_target_fixtures "$WORK/port$EXE" cross_core_text 0 lower_proc_same_line lower_defer_closure lower_proc_yielded_blocks lower_indirect_defer || exit 1
-cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_cycle lowcross_defer_cycleorder lowcross_defer_yieldorder lowcross_defer_recursive lowcross_defer_rethrow_end lowens_invoke lowprim_float_to_int_checked lowprim_float_to_int_sat || exit 1
+cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_defer_overflow lowcross_defer_nested lowcross_defer_invoke lowcross_defer_marks lowcross_defer_cycle lowcross_defer_cycleorder lowcross_defer_yieldorder lowcross_defer_yieldown lowcross_defer_recursive lowcross_defer_rethrow_end lowens_invoke lowprim_float_to_int_checked lowprim_float_to_int_sat || exit 1
 CROSS_TARGET=x86_64-unknown-linux-gnu cross_target_fixtures "$WORK/port$EXE" cross_core_text 1 lowcross_utf8_name || exit 1
 for unsettled in wait_lowcross_defer_cycleplain:def:plain_of wait_lowcross_defer_constdead:def:reads_dead wait_lowcross_defer_constexit:def:reads_dead wait_lowcross_defer_consthelper:def:reads_dead wait_lowcross_defer_constfunreach:def:helper wait_lowcross_defer_constfunassign:def:helper wait_lowcross_defer_constfunafter:def:reads_dead wait_lowcross_defer_constfunfun:fun:late_reader wait_lowcross_defer_constfunearly:fun:early wait_lowcross_defer_constfunlater:fun:late wait_lowcross_defer_constfunnested:fun:late wait_lowcross_defer_constwellknown:def:reads_dead wait_lowcross_defer_constfunfolded:fun:late wait_lowcross_defer_yieldheld:def:go wait_lowcross_defer_yieldnever:block; do
   what="${unsettled#*:}"
@@ -242,7 +242,7 @@ prove_mutation "main returns 1" "$REPO/src/compiler/lower/lower.iyi" \
 prove_mutation "a declared variable's value is not stored" "$REPO/src/compiler/lower/lower.iyi" \
   "assign(low, slot.pointer, slot.type, vt.as(Type), v.as(Value))" "low.last = v" -- lower_core_check || status=1
 prove_mutation "a return of a constant zero" "$REPO/src/compiler/lower/lower.iyi" \
-  "low.builder.ret(returned)" "low.builder.ret(low.builder.const_zero(ret_ir))" -- lower_core_check || status=1
+  "low.builder.ret(c_result(low, returned, ret_type.as(Type)))" "low.builder.ret(low.builder.const_zero(returned.type))" -- lower_core_check || status=1
 prove_mutation "a declared variable is read without a load" "$REPO/src/compiler/lower/lower.iyi" \
   "low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)" "low.last = downcast(low, v.pointer, read_type.as(Type), v.type, true)" -- lower_core_check || status=1
 prove_mutation "the alloca block is named after the entry block" "$REPO/src/compiler/lower/context.iyi" \
@@ -293,7 +293,7 @@ cross_module_check() {
   CROSS_MODULE=1 cross_core_check "$@"
 }
 prove_mutation "an MSVC target's second proc of a name is counted before the escaping" "$REPO/src/compiler/lower/proc.iyi" \
-  '    return name[0, 5] + count.to_s + name[5, name.size - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
+  '    return name[0, 5] + count.to_s + name[5, name.bytesize - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
 prove_mutation "an MSVC target's exception handler leaves its function without the personality" "$REPO/src/compiler/lower/ensure.iyi" \
   '    low.current_context.fun.personality = windows_personality_fun(low)' '    windows_personality_fun(low)' -- cross_core_check $msvc_handlers || status=1
 prove_mutation "an MSVC target's exception handler writes only its normal exits" "$REPO/src/compiler/lower/ensure.iyi" \
@@ -326,7 +326,7 @@ prove_mutation "a handler whose ensure never returns keeps its body's type" "$RE
 prove_mutation "an MSVC target's call to a def that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
   'invoke_target?(low, mark, "the def #{target.name}", func.name)' 'false' -- cross_core_check lowcross_defer_invoke || status=1
 prove_mutation "an MSVC target's call to a fun that raises is a call, not an invoke" "$REPO/src/compiler/lower/call.iyi" \
-  'invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real)' 'false' -- cross_core_check lowens_invoke || status=1
+  '(lib_fun_raises_itself?(low, lib_fun) || invoke_target?(low, mark, "the fun #{lib_fun.name}", nil, real))' 'false' -- cross_core_check lowens_invoke || status=1
 prove_mutation "a call to a target that raises does not mark its caller" "$REPO/src/compiler/lower/helpers.iyi" \
   '  return if mark == 0 || !low.marks
   record_step(' '  return
@@ -371,9 +371,9 @@ prove_mutation "a yielding def that raises by itself marks its caller before its
   '  set_ensure_exception_handler(low, node)' '  set_ensure_exception_handler(low, node)
   note_raises(low, 1) if def_raises?(low, def_node)' -- cross_core_check lowcross_defer_cycleorder || status=1
 prove_mutation "a raising primitive marks its caller before its receiver is lowered" "$REPO/src/compiler/lower/call.iyi" \
-  '    lower_primitive_call(low, node, def_node, trait_class_receiver)
+  '    lower_primitive_call(low, node, def_node)
     note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)' '    note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
-    lower_primitive_call(low, node, def_node, trait_class_receiver)' -- cross_core_check lowcross_defer_cycleorder || status=1
+    lower_primitive_call(low, node, def_node)' -- cross_core_check lowcross_defer_cycleorder || status=1
 # A call with a block on an MSVC target replays the cleanup's walk when it ends: the block first, then the yielding
 # def's body as a def of its own (lowcross_defer_yieldorder: show_a reads full_a after the block's checked add, show_b
 # before each_b's reaches full_b, the cycles are entered where the block enters them, the block reads VALUE_E first).
@@ -437,7 +437,7 @@ redeclared_fun_check() {
   return "$rc"
 }
 prove_mutation "a deferred fun's body does not reuse the declaration an earlier call made" "$REPO/src/compiler/lower/lower.iyi" \
-  '    fn = declared_or_defined_fun(low, name, fun_def_type(low, rec, ret))' '    fn = low.module.define_function(name, fun_def_type(low, rec, ret))' -- redeclared_fun_check || status=1
+  '    fn = declared_or_defined_fun(low, name, c_signature(' '    fn = low.module.define_function(name, c_signature(' -- redeclared_fun_check || status=1
 # The once entry is `__crystal_once` without the iyi prelude: one named otherwise is not in the module, and the port
 # refuses the read by that name.
 once_name_check() {
@@ -459,6 +459,18 @@ const_order_mutant() {
 }
 prove_mutation "a call to a def whose mark is not settled inside an MSVC handler's body is guessed, not refused" "$REPO/src/compiler/lower/helpers.iyi" \
   '  if mark == 2' '  if false' -- const_order_mutant wait_lowcross_defer_constdead || status=1
+# Caught when the call the mark settles is refused: lowcross_defer_yieldown is compared whole above.
+own_mark_mutant() {
+  local rc=0
+  const_order_mutant lowcross_defer_yieldown "def told" || rc=$?
+  case "$rc" in
+    0) echo "decisive: the call to told is refused"; return 1 ;;
+    1) return 0 ;;
+  esac
+  return 2
+}
+prove_mutation "a def's own @[Raises] is held to the replay, which does not know it" "$REPO/src/compiler/lower/call.iyi" \
+  '(own || invoke_target?(' '(invoke_target?(' -- own_mark_mutant || status=1
 prove_mutation "a constant read in a branch of a fun body is cleaned there, as if the branch were kept" "$REPO/src/compiler/lower/const.iyi" \
   '      @now = false
       node.as(If).then.accept(self)' '      node.as(If).then.accept(self)' -- const_order_mutant wait_lowcross_defer_constdead || status=1
@@ -488,11 +500,11 @@ prove_mutation "a well-known fun lowered on entry settles the reads it reaches" 
 prove_mutation "a folded constant a fun body not lowered yet reads marks nothing, as a bare literal does" "$REPO/src/compiler/lower/const.iyi" \
   '    return folded_value_raises?(low, c) ? 2 : 0' '    return 0' -- const_order_mutant wait_lowcross_defer_constfunfolded "fun late" || status=1
 prove_mutation "a call invoked into a def still being emitted holds when the def's body ends without raising" "$REPO/src/compiler/lower/helpers.iyi" \
-  '  return if what.nil? || low.raise_calls[name]? == 1' '  return' -- const_order_mutant wait_lowcross_defer_cycleplain "def plain_of" || status=1
+  '  return if what.nil? || !low.held_to_hosted || low.raise_calls[name]? == 1' '  return' -- const_order_mutant wait_lowcross_defer_cycleplain "def plain_of" || status=1
 prove_mutation "a call in a handler lowered inside a call with a block keeps the mark its target had then" "$REPO/src/compiler/lower/call.iyi" \
   '    if mark == 2 || (mark == 1) != decision.invoked' '    if false' -- const_order_mutant wait_lowcross_defer_yieldheld "def go" || status=1
 prove_mutation "a block its def never yields to is left out of the walk" "$REPO/src/compiler/lower/call.iyi" \
-  '  if !window.as(MarkWindow).block_seen && block_marks?(low, block.body)' '  if false' -- const_order_mutant wait_lowcross_defer_yieldnever block || status=1
+  '  if !window.as(MarkWindow).block_seen && low.held_to_hosted && block_marks?(low, block.body)' '  if false' -- const_order_mutant wait_lowcross_defer_yieldnever block || status=1
 linux_core_check() {
   CROSS_TARGET=x86_64-unknown-linux-gnu cross_core_check "$@"
 }

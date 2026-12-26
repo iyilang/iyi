@@ -1,0 +1,7 @@
+class Pair(T)
+  def initialize(@a : T, @b : T)
+  end
+end
+
+wide = 3_i64
+puts Pair.new(1, wide)

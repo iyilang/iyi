@@ -259,6 +259,17 @@ pub struct DelimiterState
   def initialize(@kind : DelimiterKind, @nest : String, @the_end : String, @open_count : Int32 = 0, @heredoc_indent : Int32 = 0, @allow_escapes : Bool = true)
   end
 
+  # The character that opens the literal once more inside it, as `(` in `%q(a (b) c)`. A heredoc has none, and no
+  # character ends it: its terminator's own line does.
+  def opener : Char?
+    @kind == DelimiterKind::HEREDOC ? nil : @nest.byte_at(0).unsafe_chr
+  end
+
+  # The character that ends the literal.
+  def closer : Char?
+    @kind == DelimiterKind::HEREDOC ? nil : @the_end.byte_at(0).unsafe_chr
+  end
+
   def self.default : DelimiterState
     DelimiterState.new(DelimiterKind::STRING, "\0", "\0", 0, 0, true)
   end
@@ -675,6 +686,12 @@ pub class Token
     @pragma_file = other.pragma_file
     @macro_origin = other.macro_origin
     @file_index = other.file_index
+    @macro_expansion = other.macro_expansion
+    @macro_site_line = other.macro_site_line
+    @macro_site_column = other.macro_site_column
+    @macro_text = other.macro_text
+    @origin_line = other.origin_line
+    @extra_index = -1
     @delimiter_state = other.delimiter_state
     @macro_state = other.macro_state
     @passed_backslash_newline = other.passed_backslash_newline

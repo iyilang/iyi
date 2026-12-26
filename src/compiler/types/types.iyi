@@ -7,7 +7,7 @@ import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibil
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
-import compiler/semantic/top_level::{NonGenericModuleType, UnionMetaclassType}
+import compiler/semantic/top_level::{MacroTypeLinks, NonGenericModuleType, UnionMetaclassType}
 
 pub class VirtualType < Type
   property base_type : Type
@@ -775,6 +775,19 @@ pub class GenericClassInstanceMetaclassType < MetaclassType
     "metaclass"
   end
 
+  def macro_ancestry : Array(Type)
+    @parents[0].macro_ancestry
+  end
+
+  def macro_methods(top_site : Bool) : Array(Def)
+    MacroTypeLinks.allocated(super)
+  end
+
+  def macro_superclass : Type?
+    above = generic_instance_type.superclass
+    above ? MacroTypeLinks.metaclass_type(above) : super
+  end
+
   # Hosted gives an instance's metaclass its generic's metaclass's parents with the arguments put in
   # (types.cr:3390-3407); this one holds the generic's metaclass instead, so its comparisons are refused.
   def macro_answerable? : Bool
@@ -1339,6 +1352,43 @@ pub class NumberValueType < Type
     raise("can't instantiate StaticArray(T, N) with N = #{full_name} (N must be an integer)") if size.nil?
     raise("can't instantiate StaticArray(T, N) with N = #{full_name} (N must be positive)") if size < 0
     size.to_i64
+  end
+end
+
+# How deep the types that the passes of a loop, a block, a closure or a recursion carry are nested. The types of one depth
+# are finitely many, so passes that never settle nest one deeper in every pass: `a = [a]` in a loop. Without a cycle among
+# the *names* that change, a type goes from name to name and is settled after a pass for each: a depth that still grows
+# after more is refused here, as hosted refuses it at 300. The text of such a type doubles in each pass.
+pub class NestGrowth
+  @nests : Hash(String, Int32) = Hash(String, Int32).new
+  @deepest : Type? = nil
+  @passes : Int32 = 0
+
+  # In the pass that ends *name* went from *was* to *now*.
+  def note(name : String, was : Type, now : Type) : Nil
+    nest = now.generic_nest
+    before = @nests[name]? || was.generic_nest
+    @nests[name] = nest > before ? nest : before
+    return nil unless nest > before
+    if held = @deepest
+      return nil unless nest > held.generic_nest
+    end
+    @deepest = now
+    nil
+  end
+
+  # Ends the pass: what to say of a type that grows without end, or nil.
+  def endless : String?
+    grown = @deepest
+    @deepest = nil
+    return nil if grown.nil?
+    @passes += 1
+    return nil unless @passes > @nests.size + 1
+    if grown.is_a?(UnionType)
+      grown = grown.as(UnionType).union_types.max_by { |member| member.generic_nest }
+    end
+    kind = grown.is_a?(TupleInstanceType) ? "tuple" : grown.is_a?(NamedTupleInstanceType) ? "named tuple" : "generic"
+    "#{kind} type too nested: #{grown.to_s}"
   end
 end
 

@@ -1,0 +1,332 @@
+module compiler/lower/c_abi
+
+# How a C function takes its arguments and gives its result on each target: the port of src/compiler/iyi/codegen/abi.cr
+# and abi/*.cr, written against the ABIs themselves (the rules clang compiles C by). A call to a lib's fun, the body of
+# a `fun`, a proc literal C code may call and a call of a proc that may be a C function all ask here.
+#
+# A number, a pointer and a function pointer are passed as they are; one narrower than an `int` says whether it is
+# extended with zeros or its sign, since a callee clang compiles reads the whole 32-bit register (but for Win64). A C
+# struct, a C union and a tuple are *aggregates*, a value in memory on this side, and travel one of three ways:
+#   - coerced: their bytes are read as registers of the target's choice (an integer, a float, two of them);
+#   - by address: a copy the caller makes, whose address is passed (`byval` where the ABI puts the bytes themselves in
+#     the argument area), or, for a result, room the caller gives (`sret`);
+#   - not at all, one of no bytes.
+#
+#   - x86_64 System V (psABI 3.2.3): an aggregate of at most 16 bytes is classed by eightbytes, INTEGER when one holds an
+#     integer, else SSE, and goes to registers whole or not at all; a larger one, and one with a field off its alignment,
+#     is in memory.
+#   - x86_64 Windows: 1, 2, 4 or 8 bytes travel as an integer of that size, any other by address.
+#   - aarch64 (AAPCS64, and Apple's): up to four floats of one size travel in floating-point registers, any other of at
+#     most 16 bytes in one or two integer registers, and a larger one by address.
+
+import compiler/ir/inst::{Attribute, CallAux, CallConv}
+import compiler/ir/types::{IrType, TypeTable}
+import compiler/lower/pending::{pending_visit_node}
+import compiler/lower/typer::{LowerTyper, passed_by_value?, primitive_bytes, primitive_kind}
+import compiler/platform/target::{Target}
+import compiler/semantic/lib_checks::{LibChecks}
+import compiler/semantic/top_level::{EnumType, ModuleType, NilType, NoReturnType, Type, VoidType}
+import compiler/types/indirection::{TypeIndirection}
+import compiler/types/merge::{TypeMerge}
+import compiler/types/types::{ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
+
+# One argument or the result of a C signature. *type* is what the call passes or gets: void for one that does not travel.
+pub class CPass
+  getter type : IrType
+  # The bytes of an aggregate are at the address passed (an argument), or go where the caller's first argument points (a result).
+  getter memory : Bool
+  # The type of the memory a coerced aggregate is read from or written to, never smaller than the aggregate; nil for a scalar.
+  getter storage : IrType?
+  getter attributes : Array(Attribute)
+
+  def initialize(@type : IrType, @memory : Bool = false, @storage : IrType? = nil, @attributes : Array(Attribute) = [] of Attribute)
+  end
+
+  # Nothing is passed.
+  def ignored? : Bool
+    @type.void? && !@memory
+  end
+end
+
+pub class CSignature
+  getter args : Array(CPass)
+  getter result : CPass
+  getter fn_type : IrType
+  getter param_attributes : Array(Array(Attribute))
+
+  def initialize(@args : Array(CPass), @result : CPass, @fn_type : IrType, @param_attributes : Array(Array(Attribute)))
+  end
+
+  # Which parameter argument *index* is, nil for one that does not travel.
+  def parameter_index(index : Int32) : Int32?
+    return nil if @args[index].ignored?
+    before = @result.memory ? 1 : 0
+    index.times { |earlier| before += 1 unless @args[earlier].ignored? }
+    before
+  end
+
+  def result_attributes : Array(Attribute)
+    @result.memory ? [] of Attribute : @result.attributes
+  end
+
+  def call_aux : CallAux
+    CallAux.new(@fn_type, CallConv::C, false, [] of Attribute, @param_attributes, result_attributes)
+  end
+end
+
+# A number or address inside an aggregate: the bytes it lies in, and whether it is a float.
+private class CLeaf
+  getter offset : Int64
+  getter bytes : Int64
+  getter float : Bool
+
+  def initialize(@offset : Int64, @bytes : Int64, @float : Bool)
+  end
+end
+
+private enum Abi
+  SysV
+  Win64
+  AArch64
+  Other # numbers and pointers alone
+end
+
+private def abi_of(target : Target) : Abi
+  return target.windows? ? Abi::Win64 : Abi::SysV if target.architecture == "x86_64"
+  return Abi::AArch64 if target.architecture == "aarch64" || target.architecture == "arm64"
+  Abi::Other
+end
+
+# Whether a value of *type* is an aggregate to C: a C struct, a C union or a tuple. Any other value kept in memory here (a
+# static array) is passed as its address, as C passes an array.
+pub def c_aggregate?(type : Type) : Bool
+  concrete = TypeIndirection.remove_indirection(type).remove_typedef
+  TypeQueries.extern?(concrete) || concrete.is_a?(TupleInstanceType)
+end
+
+# Whether a proc of *type* that closes over nothing is a C function: every argument and the result is something C can take
+# and one of them is a C struct or union (hosted Def#proc_c_calling_convention?) or a 128-bit integer, which Win64 passes
+# by address and returns in xmm0. Any other proc is called as a def is, which for numbers and pointers is the same.
+pub def c_proc?(typer : LowerTyper, type : ProcInstanceType) : Bool
+  found = false
+  returned = TypeMerge.remove_alias(type.return_type)
+  if TypeQueries.extern?(returned) || wide_integer?(returned)
+    found = true
+  elsif !returned.is_a?(VoidType) && !returned.nil_type? && (!LibChecks.allowed?(returned) || typer.passed_indirectly?(returned))
+    return false
+  end
+  type.arg_types.each do |argument|
+    taken = TypeMerge.remove_alias(argument)
+    if TypeQueries.extern?(taken) || wide_integer?(taken) # proc-wide-integer-is-c
+      found = true
+    elsif !LibChecks.allowed?(taken)
+      return false
+    end
+  end
+  found
+end
+
+private def wide_integer?(type : Type) : Bool
+  primitive_kind(type) == "int" && primitive_bytes(type) == 16
+end
+
+# The signature of a C function of these argument types and result; the arguments past *fixed* are what a call passes in
+# place of `...`.
+pub def c_signature(typer : LowerTyper, target : Target, arg_types : Array(Type), result_type : Type, fixed : Int32? = nil) : CSignature
+  shapes = Shapes.new(typer, abi_of(target))
+  result = shapes.result(result_type)
+  args = arg_types.map { |type| shapes.argument(type) }
+  params = [] of IrType
+  attributes = [] of Array(Attribute)
+  if result.memory
+    params << typer.table.ptr(0)
+    attributes << result.attributes
+  end
+  count = params.size
+  args.each_with_index do |pass, index|
+    next if pass.ignored?
+    params << pass.type
+    attributes << pass.attributes
+    count = params.size if fixed.nil? || index < fixed
+  end
+  returned = result.memory ? typer.table.void : result.type
+  fn_type = typer.table.func(fixed.nil? ? params : params[0, count], returned, !fixed.nil?)
+  CSignature.new(args, result, fn_type, attributes)
+end
+
+# `zeroext` or `signext` for a number of fewer bits than an `int`. Win64 leaves what is above one undefined, whoever
+# passes it, but for a bool.
+private def extension(type : Type, abi : Abi) : Array(Attribute)
+  number = TypeIndirection.remove_indirection(type).remove_typedef
+  number = number.as(EnumType).base_type if number.is_a?(EnumType)
+  kind = primitive_kind(number)
+  none = [] of Attribute
+  return none unless kind == "bool" || (kind == "int" && abi != Abi::Win64 && primitive_bytes(number) < 4) # win64-narrow-undefined
+  none << Attribute.new(kind == "int" && !number.full_name.starts_with?("U") ? "signext" : "zeroext")
+  none
+end
+
+# What a call through a proc says of an argument of *type*, and a proc literal's function of its result: the function may
+# be C's, or have a C caller.
+pub def narrow_extension(target : Target, type : Type) : Array(Attribute)
+  extension(type, abi_of(target))
+end
+
+# The arguments of one signature, in order: System V counts the registers the ones before took.
+private class Shapes
+  @types : TypeTable
+  @integers : Int32 = 6
+  @floats : Int32 = 8
+
+  def initialize(@typer : LowerTyper, @abi : Abi)
+    @types = @typer.table
+  end
+
+  def result(type : Type) : CPass
+    return CPass.new(@types.void) if type.is_a?(NilType) || type.is_a?(NoReturnType) || type.is_a?(VoidType)
+    unless c_aggregate?(type) || (type.is_a?(StaticArrayInstanceType) && passed_by_value?(type))
+      return CPass.new(@typer.llvm_c_type(type), attributes: extension(type, @abi))
+    end
+    ir = @typer.llvm_struct_type(TypeIndirection.remove_indirection(type).remove_typedef)
+    parts = coerced(type, ir)
+    return CPass.new(@types.void) if parts && parts.empty?
+    return registers(parts) if parts
+    @integers -= 1
+    CPass.new(@types.void, true, ir, [Attribute.new("sret", 0_u64, nil, ir)])
+  end
+
+  def argument(type : Type) : CPass
+    unless c_aggregate?(type)
+      passed = type.is_a?(NilType) ? @types.ptr(0) : @typer.llvm_c_type(type)
+      if passed.float?
+        @floats -= 1 if @floats > 0
+      elsif passed.int? && passed.bits > 64
+        @integers -= 2 if @integers >= 2
+      elsif @integers > 0
+        @integers -= 1
+      end
+      return CPass.new(passed, attributes: extension(type, @abi))
+    end
+    ir = @typer.llvm_struct_type(TypeIndirection.remove_indirection(type).remove_typedef)
+    parts = coerced(type, ir)
+    return CPass.new(@types.void) if parts && parts.empty?
+    if parts && @abi == Abi::SysV
+      floats = parts.count { |part| part.float? }
+      integers = parts.sum { |part| part.float? ? 0 : (part.bits > 64 ? 2 : 1) }
+      if integers <= @integers && floats <= @floats
+        @integers -= integers
+        @floats -= floats
+      else
+        parts = nil # aggregate-whole-or-in-memory
+      end
+    end
+    return registers(parts) if parts
+    # Only System V has the bytes in the argument area; everywhere else the address of the caller's copy is an argument.
+    attributes = [] of Attribute
+    attributes << Attribute.new("byval", 0_u64, nil, ir) if @abi == Abi::SysV
+    CPass.new(@types.ptr(0), true, ir, attributes)
+  end
+
+  # An aggregate that travels as *parts*: one register, two of System V's (a struct of them), or an array of alike ones.
+  private def registers(parts : Array(IrType)) : CPass
+    first = parts[0]
+    type = first
+    if parts.size > 1
+      type = @abi == Abi::SysV ? @types.struct_of(parts) : @types.array_of(first, parts.size.to_i64)
+    end
+    CPass.new(type, false, type)
+  end
+
+  # The registers the aggregate *type*, laid out as *ir*, travels in, none for one of no bytes; nil for one in memory.
+  private def coerced(type : Type, ir : IrType) : Array(IrType)?
+    size = @typer.size_of(ir)
+    return [] of IrType if size == 0
+    case @abi
+    when Abi::Other
+      pending_visit_node("a C struct passed by value on this target (hosted codegen/abi.cr)")
+    when Abi::Win64
+      return nil unless size == 1 || size == 2 || size == 4 || size == 8 # win64-register-sizes
+      [@types.int(size.to_i32 * 8)]
+    when Abi::AArch64
+      if size <= 32
+        floats = homogeneous_floats(leaves_of(type), size)
+        return floats if floats
+      end
+      return nil if size > 16
+      return [@types.int128] if @typer.align_of(ir) == 16
+      Array(IrType).new((size.to_i32 + 7) // 8) { @types.int64 }
+    else
+      return nil if size > 16
+      eightbytes(leaves_of(type), size, @typer.align_of(ir))
+    end
+  end
+
+  # Up to four floats of one size that cover the aggregate, each `float` or `double`; nil for any other (AAPCS64, a
+  # homogeneous floating-point aggregate).
+  private def homogeneous_floats(leaves : Array(CLeaf), size : Int64) : Array(IrType)?
+    return nil if leaves.empty?
+    bytes = leaves[0].bytes
+    return nil if size % bytes != 0 || size // bytes > 4 # homogeneous-floats-at-most-four
+    return nil unless leaves.all? { |leaf| leaf.float && leaf.bytes == bytes && leaf.offset % bytes == 0 }
+    count = (size // bytes).to_i32
+    count.times { |index| return nil unless leaves.any? { |leaf| leaf.offset == bytes * index.to_i64 } }
+    Array(IrType).new(count) { bytes == 4 ? @types.float(32) : @types.double }
+  end
+
+  # The registers of an aggregate of at most 16 bytes by its eightbytes, nil when a field is off its alignment.
+  private def eightbytes(leaves : Array(CLeaf), size : Int64, align : Int32) : Array(IrType)?
+    return nil if leaves.any? { |leaf| leaf.offset % leaf.bytes != 0 } # unaligned-field-in-memory
+    # A 128-bit integer is two eightbytes that keep their 16-byte boundary where they travel in memory.
+    return [@types.int128] if align == 16
+    Array(IrType).new((size.to_i32 + 7) // 8) do |index|
+      start = index.to_i64 * 8
+      held = leaves.select { |leaf| leaf.offset < start + 8 && leaf.offset + leaf.bytes > start }
+      if held.any? { |leaf| !leaf.float } # integer-class-wins
+        @types.int64
+      else
+        held.all? { |leaf| leaf.offset == start && leaf.bytes == 4 } ? @types.float(32) : @types.double
+      end
+    end
+  end
+
+  # The numbers and addresses *type* holds, those of a union's members each at its start.
+  private def leaves_of(type : Type) : Array(CLeaf)
+    found = [] of CLeaf
+    collect(type, 0_i64, found)
+    found
+  end
+
+  private def collect(type : Type, base : Int64, found : Array(CLeaf)) : Nil
+    current = TypeIndirection.remove_indirection(type).remove_typedef
+    if TypeQueries.extern?(current)
+      ir = @typer.llvm_struct_type(current)
+      overlaid = TypeQueries.extern_union?(current)
+      index = 0
+      current.as(ModuleType).all_instance_vars.each do |name, field|
+        collect(field.type, overlaid ? base : base + @typer.offset_of(ir, index), found)
+        index += 1
+      end
+    elsif current.is_a?(TupleInstanceType)
+      ir = @typer.llvm_type(current)
+      current.tuple_types.each_with_index { |member, index| collect(member, base + @typer.offset_of(ir, index), found) }
+    elsif current.is_a?(StaticArrayInstanceType)
+      stride = @typer.size_of(@typer.llvm_embedded_type(current.element_type))
+      current.size_int.times { |index| collect(current.element_type, base + stride * index, found) }
+    else
+      collect_ir(@typer.llvm_embedded_c_type(current), base, found)
+    end
+    nil
+  end
+
+  private def collect_ir(ir : IrType, base : Int64, found : Array(CLeaf)) : Nil
+    if ir.struct?
+      ir.struct_element_types.each_with_index { |field, index| collect_ir(field, base + @typer.offset_of(ir, index), found) }
+    elsif ir.array?
+      stride = @typer.size_of(ir.element_type)
+      ir.array_length.times { |index| collect_ir(ir.element_type, base + stride * index.to_i64, found) }
+    else
+      found << CLeaf.new(base, @typer.size_of(ir), ir.float?)
+    end
+    nil
+  end
+end

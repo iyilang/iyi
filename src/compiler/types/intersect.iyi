@@ -64,6 +64,8 @@ pub class TypeIntersect
       return including_descendent(program, t1, t2)
     end
     if module_like?(t1)
+      # An instance of a generic module meets that generic as it is, not as what includes it (type_intersect.cr 66-71).
+      return t1 if t1.is_a?(GenericModuleInstanceType) && t1.generic_type == t2
       found = base_descendent(t1, t2)
       return found unless found.nil?
       return including_descendent(program, t1, t2)

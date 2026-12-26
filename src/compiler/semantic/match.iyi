@@ -262,7 +262,7 @@ pub class CallMatch
     definition.args.each do |arg|
       written = arg.restriction
       next if written.nil? || !FreeBindings.mentions?(written.as(ASTNode), [name])
-      return false unless written.is_a?(Union)
+      return false unless written.is_a?(Union) || (written.is_a?(Generic) && ArgRestriction.written_union?(written))
       met = true
     end
     met
@@ -294,6 +294,7 @@ pub class CallMatch
       return definition.yields_found if walked.object_id == body.object_id
     end
     finder = YieldFinder.new
+    definition.args.each { |arg| arg.accept(finder) }
     body.accept(finder)
     definition.yields_walked = body
     definition.yields_found = finder.found
@@ -305,20 +306,24 @@ pub class CallMatch
   def self.attempt(ts : TypeSystem, signature : CallSignature, definition : Def, owner : Type, defining : ModuleType, block_checked : Bool = false, self_type : Type? = nil) : MatchAttempt
     first = CallMatch.attempt_in_order(ts, signature, definition, owner, defining, block_checked, self_type)
     nodes = signature.autocast_nodes
-    free = definition.free_vars
-    return first if nodes.nil? || free.nil? || free.as(Array(String)).empty?
-    return first unless first.match.nil? && first.error.nil?
+    return first if nodes.nil? || !first.match.nil? || !first.error.nil?
+    free = definition.free_vars || NO_NAMES
+    own = !free.empty?
+    # The variables of a generic class its bare name leaves to the call are bound in the written order only (`Box.new(1, n)`).
+    if signature.infer_class_vars && (generic = CallMatch.inferable_generic(ts.program, owner, defining, definition))
+      free = FreeBindings.merged_free(definition.free_vars, generic.type_vars)
+    end
+    return first if free.empty?
     # Hosted Type#lookup_matches_without_parents: a def with free variables that fails with numeric autocast on is tried
     # again with each positional argument restricted first, the ones before it after the rest, and the first order that
     # matches is the match. The first argument restricted binds a bare free name to its own type; each later argument
     # for that name must equal it or be cast to it (`Math.gcd(4, wide)` takes T from `wide`, `Math.max(2, 2.5)` from
     # 2.5). A cast argument is given the bound type, which is what the def is then matched with.
-    # The written order casts the named arguments too, so a call with no positional one has that order to try.
+    # A call with named arguments only has one order, the first attempt's.
     rotation = 0
-    count = signature.arg_types.size
-    count = 1 if count == 0 && signature.named_args
+    count = own ? signature.arg_types.size : 1
     while rotation < count
-      cast = CallMatch.cast_to_free_names(ts, defining, owner, self_type, signature, definition, free.as(Array(String)), nodes.as(Array(ASTNode)), rotation)
+      cast = CallMatch.cast_to_free_names(ts, defining, owner, self_type, signature, definition, free, nodes.as(Array(ASTNode)), rotation)
       unless cast.nil?
         retried = CallMatch.attempt_in_order(ts, cast.as(FreeCast).signature, definition, owner, defining, block_checked, self_type, cast.as(FreeCast).bound)
         if found = retried.match
@@ -402,7 +407,13 @@ pub class CallMatch
     cast.named_autocast_nodes = signature.named_autocast_nodes
     cast.splatted = signature.splatted
     cast.infer_class_vars = signature.infer_class_vars
-    FreeCast.new(cast, ambiguous.empty? ? nil : ambiguous[0], changed ? nil : bound)
+    # An argument that stays a member of the type its variable is bound to (`f(1, [n])` with `n : Int32 | String`) does not bind
+    # it again.
+    apart = !changed || order.any? do |j|
+      name = (written = definition.args[j].restriction) ? FreeBindings.bare_free_name(written, free) : nil
+      !name.nil? && bound[name]? != types[j]
+    end
+    FreeCast.new(cast, ambiguous.empty? ? nil : ambiguous[0], apart ? bound : nil)
   end
 
   # One argument of cast_to_free_names: the type it counts as against *restriction*. A bare free name takes the type
@@ -421,9 +432,11 @@ pub class CallMatch
           bound[names[0]] = type
           return type
         end
-        return type if existing.as(Type).full_name == type.full_name
-        return existing if node && NumericAutocast.accepts?(node.as(ASTNode), type, existing.as(Type))
-        return nil
+        return type if existing.full_name == type.full_name || ts.restrict(type, existing)
+        return nil if node.nil?
+        return existing if NumericAutocast.accepts?(node, type, existing)
+        return nil unless existing.is_a?(UnionType)
+        return CallMatch.cast_to_member(node, type, existing.union_types.select { |member| NumericAutocast.accepts?(node, type, member) }, ambiguous)
       end
     end
     return type unless FreeBindings.mentions?(restriction, free)
@@ -431,7 +444,7 @@ pub class CallMatch
     # whether the argument fits is the alternatives' to say (hosted restricts the literal by each in turn).
     names_left = !restriction.is_a?(Union) || free.any? { |name| !bound.has_key?(name) && FreeBindings.mentions?(restriction, [name]) }
     trial = bound.dup
-    if names_left && FreeBindings.bind(restriction, type, free, trial, ts, defining)
+    if names_left && FreeBindings.bind(restriction, type, free, trial, ts, defining, owner, self_type)
       trial.each { |name, bound_type| bound[name] = bound_type }
       return type
     end
@@ -458,13 +471,20 @@ pub class CallMatch
         partial << allowed.as(Type) unless partial.any? { |seen| seen.full_name == allowed.as(Type).full_name }
       end
       return type if fits
-      return nil if partial.empty?
-      if partial.size > 1 && ambiguous.empty?
-        ambiguous << ErrorSites.looked_up node.as(ASTNode), NumericAutocast.ambiguity(node.as(ASTNode), type, partial.map { |member| member.full_name })
-      end
-      return partial[0]
+      return nil if node.nil?
+      return CallMatch.cast_to_member(node, type, partial, ambiguous)
     end
     nil
+  end
+
+  # The first of the union's members *taken* the literal *node* can be cast to; two of them are an ambiguous call, told
+  # through *ambiguous*.
+  def self.cast_to_member(node : ASTNode, type : Type, taken : Array(Type), ambiguous : Array(String)) : Type?
+    return nil if taken.empty?
+    if taken.size > 1 && ambiguous.empty?
+      ambiguous << ErrorSites.looked_up(node, NumericAutocast.ambiguity(node, type, taken.map { |member| member.full_name }))
+    end
+    taken[0]
   end
 
   # The type a literal (or a typed integer that fits) takes of the one another argument bound a bare free variable to
@@ -575,6 +595,15 @@ pub class CallMatch
     if splat && definition.args[splat.as(Int32)].name.empty? && given > prefix
       return MatchAttempt.none
     end
+    # Hosted method_lookup.cr:267-273: a parameter after the splat that a call without named arguments leaves unfilled is
+    # met before any restriction is, whatever is wrong in those.
+    if splat && ((given_names = signature.named_args).nil? || given_names.empty?)
+      k = prefix + 1
+      while k < count
+        return MatchAttempt.none if definition.args[k].default_value.nil?
+        k += 1
+      end
+    end
     # Hosted method_lookup.cr:293-299: a restricted splat (other than a
     # `*Splat` restriction) takes at least one argument, so zero splatted
     # arguments do not match.
@@ -609,7 +638,7 @@ pub class CallMatch
       end
     end
     if match_free.size > 0
-      maybe_bound = preset ? preset.dup : FreeBindings.of_def(definition, signature.arg_types, ts, class_vars)
+      maybe_bound = preset ? preset.dup : FreeBindings.of_def(definition, signature.arg_types, ts, class_vars, nil, owner, self_type)
       return MatchAttempt.none if maybe_bound.nil?
       bound = maybe_bound.as(Hash(String, Type))
       unbound = [] of String
@@ -623,7 +652,7 @@ pub class CallMatch
             if restriction = definition.args[index].restriction
               unbound.clear
               match_free.each { |name| unbound << name unless bound.has_key?(name) }
-              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining)
+              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining, owner, self_type)
             end
           elsif dsplat
             if dsplat_collects
@@ -631,7 +660,7 @@ pub class CallMatch
             elsif restriction = dsplat_restriction
               unbound.clear
               match_free.each { |name| unbound << name unless bound.has_key?(name) }
-              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining)
+              return MatchAttempt.none unless FreeBindings.bind(restriction, named_arg.type, unbound, bound, ts, defining, owner, self_type)
             end
           end
           named_i += 1
@@ -640,7 +669,7 @@ pub class CallMatch
       if dsplat_collects
         unbound.clear
         match_free.each { |name| unbound << name unless bound.has_key?(name) }
-        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts, defining)
+        return MatchAttempt.none unless FreeBindings.bind(dsplat_restriction.as(DoubleSplat).exp, ts.named_tuple_of(collected), unbound, bound, ts, defining, owner, self_type)
       end
     end
 
@@ -668,7 +697,7 @@ pub class CallMatch
       written = arg.restriction
       if written && (FreeBindings.mentions?(written.as(ASTNode), match_free) || arg_type.is_a?(UnionMetaclassType))
         if CallMatch.two_free_names_in_union?(written.as(ASTNode), match_free, opened)
-          return MatchAttempt.hard("can't specify more than one free var in union restriction")
+          return MatchAttempt.hard(ErrorSites.looked_up(written.as(ASTNode), "can't specify more than one free var in union restriction"))
         end
         match_free.each { |name| opened << name if !opened.includes?(name) && FreeBindings.mentions?(written.as(ASTNode), [name]) }
         if refusal = CallMatch.union_metaclass_refusal(written, arg_type, true)
@@ -689,9 +718,10 @@ pub class CallMatch
         end
         return MatchAttempt.none if answered.nil?
         matched << answered.as(Type)
-        unless cast_taken || CallMatch.covers?(arg_type, answered.as(Type))
-          exact = false
-          narrowed = true if arg_type.is_a?(UnionType) && written.is_a?(Union)
+        unless cast_taken
+          exact = false unless CallMatch.covers?(arg_type, answered.as(Type))
+          # `Named(T) | U` given an An makes `An | Cat` of it, from which T and U would be bound otherwise.
+          narrowed = true if answered.as(Type) != arg_type
         end
         mandatory[i] = true
         declared << answered.as(Type)
@@ -762,7 +792,7 @@ pub class CallMatch
         element = signature.arg_types[i]
         if element_restriction
           if CallMatch.two_free_names_in_union?(splat_restriction.as(ASTNode), match_free, opened)
-            return MatchAttempt.hard("can't specify more than one free var in union restriction")
+            return MatchAttempt.hard(ErrorSites.looked_up(splat_restriction.as(ASTNode), "can't specify more than one free var in union restriction"))
           end
           if FreeBindings.mentions?(splat_restriction.as(ASTNode), match_free)
             # `*x : T`: the first element binds T, which restricts the others.
@@ -770,6 +800,7 @@ pub class CallMatch
             return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, splat_restriction, element) if answer.error
             answered = answer.type
             exact = false unless answered.nil? || CallMatch.covers?(element, answered)
+            narrowed = true unless answered.nil? || answered.as(Type) == element
             answered = CallMatch.free_cast(splat_restriction.as(ASTNode), signature, i, match_free, bound) if answered.nil?
             return MatchAttempt.none if answered.nil?
             matched << answered
@@ -857,6 +888,7 @@ pub class CallMatch
               return MatchAttempt.none if restricted.nil?
               value = restricted.as(Type)
               exact = false unless cast_taken || CallMatch.covers?(named_arg.type, value)
+              narrowed = true unless cast_taken || match_free.empty? || value == named_arg.type
             end
           end
           found_unmatched = true
@@ -867,20 +899,24 @@ pub class CallMatch
         return MatchAttempt.none if splat && index == splat.as(Int32)
         return MatchAttempt.none if mandatory[index]
         mandatory[index] = true
-        # Hosted restricts a named argument as a positional one (method_lookup.cr:372): a union's metaclass is restricted
-        # by the written restriction's own rule.
+        # Hosted restricts a named argument as a positional one (method_lookup.cr:372): by the written restriction's own
+        # rule, where that writes a free variable or the argument is a union's metaclass.
         union_written = definition.args[index].restriction
-        if union_written && named_arg.type.is_a?(UnionMetaclassType)
+        if union_written && (FreeBindings.mentions?(union_written.as(ASTNode), match_free) || named_arg.type.is_a?(UnionMetaclassType))
           answer = ArgRestriction.restrict_argument(ts, defining, union_written.as(ASTNode), named_arg.type, owner, match_free, bound, self_type)
           if answer.error
             return MatchAttempt.refused(answer.error.to_s) if answer.error.to_s.starts_with?("a union's metaclass ")
             return CallMatch.restriction_failure(ts, defining, owner, answer.error.to_s, union_written.as(ASTNode), named_arg.type)
           end
-          return MatchAttempt.none if answer.type.nil?
-          exact = false unless CallMatch.covers?(named_arg.type, answer.type.as(Type))
-          named_matched << NamedArgumentType.new(named_arg.name, answer.type.as(Type))
-          named_i += 1
-          next
+          if answered = answer.type
+            exact = false unless CallMatch.covers?(named_arg.type, answered)
+            narrowed = true if answered != named_arg.type
+            named_matched << NamedArgumentType.new(named_arg.name, answered)
+            named_i += 1
+            next
+          end
+          # A literal may still be cast to it.
+          return MatchAttempt.none if named_arg.type.is_a?(UnionMetaclassType)
         end
         restriction = ArgRestriction.of_bound(ts, defining, definition.args[index], owner, bound, self_type)
         if restriction.error && (by_parts = CallMatch.restrict_by_parts(ts, defining, definition.args[index].restriction, named_arg.type, owner, match_free, bound, self_type))
@@ -918,6 +954,7 @@ pub class CallMatch
           value = restricted.as(Type)
         end
         exact = false unless cast_taken || CallMatch.covers?(named_arg.type, value)
+        narrowed = true unless cast_taken || match_free.empty? || value == named_arg.type
         named_matched << NamedArgumentType.new(named_arg.name, value)
         named_i += 1
       end
@@ -975,7 +1012,7 @@ pub class CallMatch
           defaulted_unbound = [] of String
           free_names.each { |name| defaulted_unbound << name if bound[name]?.nil? && FreeBindings.mentions?(default_restriction, [name]) }
           unless defaulted_unbound.empty?
-            FreeBindings.bind(default_restriction, ts.program.nil_type, defaulted_unbound, bound, ts, defining) if default_node.is_a?(NilLiteral)
+            FreeBindings.bind(default_restriction, ts.program.nil_type, defaulted_unbound, bound, ts, defining, owner, self_type) if default_node.is_a?(NilLiteral)
             defaulted_unbound.each { |name| defaulted_free << name }
           end
         end
@@ -1016,6 +1053,8 @@ pub class CallMatch
           end
           deferred = true unless FreeNameFinder.mentioned_in?(definition, free_names[j])
           deferred = true if CallMatch.written_by_unions_only?(definition, free_names[j])
+          # So is one a splat names that the call gives nothing, a name written for a parameter before it (`f(x: 1)`).
+          deferred = true if splat && given < splat.as(Int32) && splat_restriction && FreeBindings.mentions?(splat_restriction, [free_names[j]])
           unless deferred
             message = "undefined constant #{free_names[j]}"
             # One only the return type names fails the call that got this far, whatever another overload takes.
@@ -1400,6 +1439,8 @@ pub class LiteralCast
   end
 
   def self.of(node : ASTNode, type : Type, allowed : Type, written : ASTNode?) : LiteralCast
+    # A recursive alias is the union it stands for (`alias Json = Int64 | Array(Json)`).
+    allowed = TypeMerge.remove_alias(allowed) if allowed.is_a?(AliasType)
     return LiteralCast.new(allowed) if NumericAutocast.accepts?(node, type, allowed)
     partial = NumericAutocast.union_partials(node, type, allowed)
     return LiteralCast.new(nil) if partial.empty?

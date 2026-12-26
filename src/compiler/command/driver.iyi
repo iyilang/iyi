@@ -965,15 +965,6 @@ pub class CommandDriver
     result
   end
 
-  private def last_index_of(s : String, char : Char) : Int32?
-    i = s.size - 1
-    while i >= 0
-      return i if s[i] == char
-      i = i - 1
-    end
-    nil
-  end
-
   private def first_opt(arr : Array(String)) : String?
     arr.empty? ? nil : arr[0]
   end
@@ -1769,9 +1760,9 @@ pub class CommandDriver
   # `*_test.iyi` in any case of the extension, so that `x_test.IYI` is found
   # and refused by name (`iyi_miscased?`) rather than walked past.
   private def test_source_name?(entry : String) : Bool
-    return false if entry.size < 9
-    return false unless entry[entry.size - 4, 4].downcase == ".iyi"
-    entry[0..entry.size - 5].ends_with?("_test")
+    return false if entry.bytesize < 9
+    return false unless entry[entry.bytesize - 4, 4].downcase == ".iyi"
+    entry[0..entry.bytesize - 5].ends_with?("_test")
   end
 
   # lexer.cr `iyi_miscased?`: a name whose extension is `.iyi` in another case.
@@ -3169,12 +3160,7 @@ pub class CommandDriver
     end
 
     if !opts.specified_output && filenames.size > 0
-      first_fn = filenames[0]
-      slash_idx = last_index_of(first_fn, '/')
-      base_fn = slash_idx ? first_fn[slash_idx + 1, first_fn.size - slash_idx - 1] : first_fn
-      dot_idx = last_index_of(base_fn, '.')
-      stem = dot_idx ? base_fn[0, dot_idx] : base_fn
-      opts.output_filename = "#{stem}#{output_extension}"
+      opts.output_filename = "#{Path.new(filenames[0]).stem}#{output_extension}"
     end
 
     if filenames.size == 0 || (cursor_command && opts.cursor_location.nil?)

@@ -1,6 +1,6 @@
 module compiler/lower/locals
 
-import compiler/syntax/ast::{ASTNode, Assign, Block, Call, ClassDef, Def, FunDef, If, LibDef, Macro, ModuleDef, Out, Path, ProcLiteral, TypeDeclaration, UninitializedVar, Var}
+import compiler/syntax/ast::{ASTNode, Assign, Block, Call, ClassDef, Def, Expressions, FunDef, If, LibDef, Macro, ModuleDef, Out, Path, ProcLiteral, TypeDeclaration, UninitializedVar, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/ir/values::{Value}
 import compiler/lower/cast::{assign}
@@ -43,6 +43,7 @@ pub class LocalOrder < Visitor
   end
 
   def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Expressions) && node.code_of
     return false if node.is_a?(Block) || node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ProcLiteral) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro)
     return false if node.is_a?(If) && node.as(If).iyi_definition_probe
     return false if node.is_a?(Assign) && node.as(Assign).target.is_a?(Path)
@@ -104,7 +105,8 @@ end
 
 pub def preallocate_locals(low : Lowerer, body : ASTNode, skip : Array(String)) : Nil
   collector = LocalOrder.new(low.analysed, false)
-  body.accept(collector)
+  # A file's code is walked for itself alone (LocalOrder#visit_any).
+  body.is_a?(Expressions) && body.code_of ? body.expressions.each { |node| node.accept(collector) } : body.accept(collector)
   resets = low.current_context.nil_resets
   collector.vars.each do |var|
     name = var.name
@@ -133,6 +135,8 @@ pub def prepare_initializer(low : Lowerer, value : ASTNode) : Nil
   if reason = facts.refusal
     refuse_port(reason)
   end
+  low.current_context.var_unions = low.analysed.def_var_unions[value]?
+  low.current_context.nil_resets = low.analysed.def_nil_resets[value]?
   low.current_context.closure_facts = facts
   captured = frame.closured.map { |var| var.name }
   preallocate_locals(low, value, captured)

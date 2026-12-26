@@ -161,9 +161,6 @@ def validate_aliases(visitor : MainVisitor, program : SemanticProgram, root : Na
           program.current_imports = program.file_imports[filename]? || program.file_imports[normalize_path(filename)]? || saved
         end
       end
-      if message = program.not_generic_error?(written.value, written.namespace || program)
-        raise message
-      end
       # An alias of a generic type's body names no type parameter: it is one type, not one for each instance.
       holder = written.namespace
       type_vars = holder.is_a?(GenericClassType) ? holder.as(GenericClassType).type_vars : holder.is_a?(GenericModuleType) ? holder.as(GenericModuleType).type_vars : nil
@@ -223,7 +220,7 @@ pub def lower_program(typed : TypedProgram, triple : String, name : String, stub
   m.value_names = value_names
   typer = LowerTyper.new(m.types, m.layout, iyi_object_layout?(typed.prog))
   sink = stream ? stream.open(m) : nil
-  codegen_program(typed.root, typed.visitor, typer, m, stub_defs, stubbed_defs, context_out, sink, typed.spawns)
+  codegen_program(typed.root, typed.visitor, typer, m, stub_defs, stubbed_defs, context_out, sink, typed.spawns, held_to_hosted: false)
   sink.finish if sink
   m
 end
@@ -661,12 +658,8 @@ end
 
 # The first line of a refusal's reason, so one table row stays on one line.
 def first_line(text : String) : String
-  i = 0
-  while i < text.size
-    return text[0, i] if text[i] == '\n'
-    i = i + 1
-  end
-  text
+  ending = text.index('\n')
+  ending ? text[0, ending] : text
 end
 
 # lower_def_probe reads this type before entering the function. Only replace

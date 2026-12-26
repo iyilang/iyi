@@ -10,6 +10,7 @@ module compiler/lower/helpers
 # symbol constants) are not here: each is ported by the slice that reads it.
 
 import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst, DebugLoc}
+import compiler/foundation/error_text::{KeptNames}
 import compiler/foundation/location::{Location}
 import compiler/ir/values::{Value, double_bits, double_of_bits, single_bits, u64_as_i64}
 import compiler/semantic/match::{NumericAutocast}
@@ -228,7 +229,9 @@ end
 # and the program's pointer is `getelementptr inbounds` of that global at 0, 1, eight bytes past the
 # header. Otherwise the global is Crystal's `{ i32 type_id, i32 bytesize, i32 length, [N+1 x i8] }`
 # and the pointer is the global itself. Equal texts share one pointer.
-pub def build_string_constant(low : Lowerer, str : String, global_name : String? = nil) : Value
+pub def build_string_constant(low : Lowerer, text : String, global_name : String? = nil) : Value
+  # A type of a name another file's type has too is kept under one of its own, which is no part of the program's text.
+  str = low.analysed.program.twin_names.empty? ? text : KeptNames.shown(text)
   if found = low.strings[str]?
     return found
   end
@@ -303,6 +306,9 @@ end
 # (settle_pending_invokes). Inside a block's inline the def lowering it may lose a mark the replay of the cleanup's
 # order finds not there (call.iyi replay_block_marks), so a call to it is held to raising even when it raises now; a
 # call to a function (*callee*, the def's or the fun's) first lowered inside is held to the replayed mark.
+#
+# A program compiled to run is not held to hosted's module (Lowerer#held_to_hosted): there a call whose mark is not
+# settled is invoked: an invoke of a target that never raises runs as a call does.
 pub def invoke_target?(low : Lowerer, mark : Int32, what : String, name : String? = nil, callee : String? = nil) : Bool
   return false if low.rescue_block.nil?
   inside = callee || name
@@ -319,6 +325,7 @@ pub def invoke_target?(low : Lowerer, mark : Int32, what : String, name : String
     return true
   end
   if mark == 2
+    return true unless low.held_to_hosted
     refuse_unsettled_call(what, "a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
   end
   mark == 1
@@ -334,7 +341,7 @@ end
 pub def settle_pending_invokes(low : Lowerer, name : String) : Nil
   return unless low.marks
   what = low.pending_invokes.delete(name)
-  return if what.nil? || low.raise_calls[name]? == 1
+  return if what.nil? || !low.held_to_hosted || low.raise_calls[name]? == 1
   refuse_unsettled_call(what, "a recursive def, a fun lowered later, or a def or fun reading a constant whose first read the cleanup orders through a fun body (cleanup_transformer.cr:594-596, 767-784, 2643-2652)")
 end
 
@@ -453,12 +460,11 @@ end
 # emit_unused_fun_defs) is read from its calls: a lib fun's mark, and a def's own mark when the def is a primitive or
 # raises by itself. Any other def, or a fun reached again through the funs it calls, leaves the mark unsettled.
 pub def lib_fun_raises(low : Lowerer, lib_fun : LibFun, seen : Array(String) = [] of String) : Int32
-  return 1 if lib_fun.raises
+  return 1 if lib_fun_raises_itself?(low, lib_fun)
   node = lib_fun.node
   return 0 if node.nil?
   body = node.as(FunDef).body
   return 0 if body.nil?
-  return 1 if body_casts?(low, body.as(ASTNode))
   real = lib_fun.real_name
   return 2 if low.emitting[real]? || seen.includes?(real)
   if lowered = low.raise_calls[real]?
@@ -476,13 +482,20 @@ pub def lib_fun_raises(low : Lowerer, lib_fun : LibFun, seen : Array(String) = [
   mark
 end
 
-# Whether a call to *lib_fun* reads the mark of its lowered body (note_read), rather than a mark of its own.
-pub def lib_fun_read?(low : Lowerer, lib_fun : LibFun) : Bool
-  return false if lib_fun.raises
+# A lib fun's own raise mark, as def_raises? is a def's: `@[Raises]`, or a cast in its body.
+pub def lib_fun_raises_itself?(low : Lowerer, lib_fun : LibFun) : Bool
+  return true if lib_fun.raises
   node = lib_fun.node
   return false if node.nil?
   body = node.as(FunDef).body
-  return false if body.nil? || body_casts?(low, body.as(ASTNode))
+  !body.nil? && body_casts?(low, body.as(ASTNode))
+end
+
+# Whether a call to *lib_fun* reads the mark of its lowered body (note_read), rather than a mark of its own.
+pub def lib_fun_read?(low : Lowerer, lib_fun : LibFun) : Bool
+  return false if lib_fun_raises_itself?(low, lib_fun)
+  node = lib_fun.node
+  return false if node.nil? || node.as(FunDef).body.nil?
   real = lib_fun.real_name
   low.raise_calls.has_key?(real) && low.emitting[real]? != true
 end

@@ -131,3 +131,24 @@ def by_hand(x)
 end
 
 puts by_alias(Hen.new.as(Tame | Nil)), by_alias(Fox.new.as(Tame | Nil)), by_hand(Hen.new.as(Tame | Nil)), by_hand(Fox.new.as(Tame | Nil))
+
+# A recursive alias in a union written out is placed by the types it stands for.
+alias Twig = Int32 | Array(Twig)
+
+def twig(x : Union(Twig, String)) : String
+  "twig #{typeof(x)}"
+end
+
+def twig(x : Array(Int32)) : String
+  "numbers"
+end
+
+def twig(x : Int32) : String
+  "number"
+end
+
+def twig(x : Array(Twig)?) : String
+  "twigs"
+end
+
+puts twig(1), twig("s"), twig([1] of Twig), twig([1]), twig(nil)

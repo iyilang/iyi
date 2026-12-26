@@ -1,0 +1,11 @@
+def later(&job : Int32 -> U) : U forall U
+  job.call(1)
+end
+
+runs = 0
+later do |n|
+  count = -> { runs += n }
+  count.call
+  missing(n)
+end
+puts runs

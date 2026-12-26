@@ -38,8 +38,9 @@ pub class TypeIndirection
       return type
     end
     if type.is_a?(NonGenericModuleType) || type.is_a?(GenericModuleInstanceType) || type.is_a?(GenericTraitInstanceType) || (type.is_a?(TraitType) && !type.is_a?(GenericTraitType))
+      # Where one abstract struct includes the module, its values are that struct's subclasses.
       if including = TypeIntersect.including_union(type.program, type)
-        return including
+        return including.is_a?(VirtualType) ? remove_indirection(including) : including
       end
       return type
     end
@@ -120,6 +121,12 @@ pub class TypeIndirection
     type.is_a?(NonGenericModuleType) && !type.is_a?(SemanticProgram) && !type.is_a?(FileModule) && !type.is_a?(LibType)
   end
 
+  # Whether *type* is such a type and nothing includes it, so that no value of it exists.
+  def self.nothing_includes?(type : Type?) : Bool
+    return false if type.nil? || !includer_dispatch?(type)
+    remove_indirection(type).object_id == type.object_id
+  end
+
   # Whether *type* is such a type or a union that holds one.
   def self.includer_dispatch_member?(type : Type) : Bool
     return type.as(UnionType).union_types.any? { |member| includer_dispatch?(member) } if type.is_a?(UnionType)
@@ -129,7 +136,7 @@ pub class TypeIndirection
   # The union of the includers a call through *type* dispatches over (see includer_dispatch?); *type* itself
   # when it is not such a type or nothing includes it yet.
   def self.includers_value_type(type : Type) : Type
-    return remove_indirection(type) if includer_dispatch?(type)
-    type
+    return type unless includer_dispatch?(type)
+    TypeIntersect.including_union(type.program, type) || type
   end
 end

@@ -103,8 +103,6 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).
         rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
-        # A lib's \`type H = Void*\` delegates its defs and parents to the type it names (hosted TypeDefType).
-        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf
           @type_filters = nil
@@ -134,7 +132,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       # Hosted prepare_call (main_visitor.cr:1680): \`@scope || current_type.metaclass\`, so a constant's
       # initializer (typed with no scope in its owner) calls the owner's class methods (\`A = blocks([...])\`).
       # \`::shout\` is the program's, whatever the scope has.
-      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
+      rec_type = node.global ? @program : scope_self || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
     end
     if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
       @needs_type_filters = saved_call_ntf
@@ -170,8 +168,6 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).
         rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
-        # A lib's \`type H = Void*\` delegates its defs and parents to the type it names (hosted TypeDefType).
-        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf
           @type_filters = nil
@@ -201,7 +197,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       # Hosted prepare_call (main_visitor.cr:1680): \`@scope || current_type.metaclass\`, so a constant's
       # initializer (typed with no scope in its owner) calls the owner's class methods (\`A = blocks([...])\`).
       # \`::shout\` is the program's, whatever the scope has.
-      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
+      rec_type = node.global ? @program : scope_self || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
     end
     if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
       @needs_type_filters = saved_call_ntf
@@ -210,8 +206,10 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
     end
     return false unless expand_call_splats(node)" -- bodies_at_floor || status=1
 body_prove prove_mutation "a proc literal inherits its enclosing scope" "$MAIN_VISITOR" \
-  "    inner.scope = @scope" \
-  "    inner.scope = @program" -- bodies_at_floor || status=1
+  "    inner.scope = @scope
+    inner.typedef_self = @typedef_self" \
+  "    inner.scope = @program
+    inner.typedef_self = @typedef_self" -- bodies_at_floor || status=1
 body_prove prove_mutation "unit definitions resolve in their lexical scope" "$MAIN_VISITOR" \
   "      if mod.iyi_unit" \
   "      if false" -- bodies_at_floor || status=1
@@ -257,8 +255,10 @@ ensure_at_floor() {
   [ "$matched" -ge "${floor:-0}" ]
 }
 body_prove prove_mutation "ensure assignments reach following code" "$MAIN_VISITOR" \
-  "          @vars[name] = type" \
-  "          nil" -- ensure_at_floor || status=1
+  "        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?
+          @vars[name] = type" \
+  "        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?
+          nil" -- ensure_at_floor || status=1
 
 # The oracle and port both normalize this fixture with the iyi prelude mode.
 defer_at_floor() {
@@ -466,9 +466,9 @@ captured_free_output_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "captured block output binds its callee's free variable" "$MAIN_VISITOR" \
-  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
+  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
                         @def_free_types[target_def] = bound unless bound.empty?" \
-  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
+  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
                         nil" -- captured_free_output_at_floor || status=1
 captured_wildcard_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }

@@ -1,0 +1,6 @@
+# Each turn of the block makes the type of the variable it writes one level deeper.
+h = nil
+3.times do |i|
+  h = {"next" => h, "value" => i}
+end
+puts h.inspect

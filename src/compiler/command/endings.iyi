@@ -1,0 +1,67 @@
+# What becomes of the programs this compiler runs when it is asked to end itself (command.cr execute, test.cr TestTree).
+
+@[Unsafe("hands Windows' job calls a structure this module made and a handle no one else holds")]
+module compiler/command/endings
+
+import std/process::{ChildProcess, ProcessStatus}
+import std/signal::{Signal}
+
+{% if flag?(:win32) %}
+  lib LibKernel32
+    fun CreateJobObjectW(attributes : Void*, name : UInt16*) : Void*
+    fun AssignProcessToJobObject(job : Void*, process : Void*) : Int32
+    fun SetInformationJobObject(job : Void*, info_class : Int32, info : Void*, size : Int32) : Int32
+  end
+{% end %}
+
+pub class Endings
+  # The end of *child*, a program run in this one's place. An end asked of this process alone, by an editor or a service
+  # manager, is passed on: left running, the program kept what it had open, a server its port. A terminal's ^C reaches the
+  # program by itself, and this process waits for what the program makes of it.
+  def self.of(child : ChildProcess) : ProcessStatus?
+    status : ProcessStatus? = nil
+    group do |g|
+      {% unless flag?(:win32) %}
+        g.spawn(unit: :same) do
+          Signal.each(Signal::TERM, Signal::HUP) { child.terminate }
+          0
+        end
+      {% end %}
+      Signal.ignore(Signal::INT)
+      ended = child.wait
+      status = ended if ended.is_a?(ProcessStatus)
+      g.cancel_children
+    end
+    status
+  end
+
+  # Waits until this process is told to end, and answers the exit code that says so; nil when the wait is given up.
+  # Closing a Windows console is its TERM, and 129.
+  def self.asked : Int32?
+    {% if flag?(:win32) %}
+      told = Signal.wait(Signal::INT, Signal::TERM)
+      return nil unless told.is_a?(Signal)
+      told == Signal::TERM ? 129 : 130
+    {% else %}
+      told = Signal.wait(Signal::INT, Signal::TERM, Signal::HUP)
+      told.is_a?(Signal) ? 128 + told.value : nil
+    {% end %}
+  end
+
+  # Has Windows end what this process starts when this process ends, however that is: nothing runs in a process that is
+  # terminated. The job's one handle is this process's and closes with it, and what still runs in the job is ended then
+  # (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0x2000). A program may leave the job, as it may under a shell (0x800). Without a
+  # job, the programs are on their own.
+  def self.share : Nil
+    {% if flag?(:win32) %}
+      job = LibKernel32.CreateJobObjectW(Pointer(Void).new(0_u64), Pointer(UInt16).new(0_u64))
+      return if job.address == 0_u64
+      # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, class 9: 144 bytes, the LimitFlags at byte 16.
+      limits = Pointer(UInt64).malloc(18_u64)
+      18.times { |index| limits[index] = 0_u64 }
+      limits[2] = 0x2800_u64
+      LibKernel32.SetInformationJobObject(job, 9, limits.as(Void*), 144)
+      LibKernel32.AssignProcessToJobObject(job, LibC.GetCurrentProcess)
+    {% end %}
+  end
+end

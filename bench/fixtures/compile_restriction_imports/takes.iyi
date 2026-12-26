@@ -1,0 +1,45 @@
+module takes
+
+pub def one(x : Badge) : String
+  "one"
+end
+
+pub def either(x : Badge | Int32) : String
+  x.is_a?(Int32) ? "number" : "badge"
+end
+
+pub def within(x : Array(Badge)) : Int32
+  x.size
+end
+
+pub def none(x : Badge? = nil) : String
+  x.nil? ? "none" : "some"
+end
+
+pub def first(x : Box(T)) : String forall T
+  "box of #{T}"
+end
+
+pub def first(x : Badge) : String
+  "badge"
+end
+
+pub class Taker
+  getter count : Int32
+
+  def initialize(x : Badge)
+    @count = 1
+  end
+
+  def self.make(x : Badge) : Taker
+    new(x)
+  end
+
+  def take(x : Badge) : String
+    "taken"
+  end
+
+  def take(x) : String
+    "left"
+  end
+end

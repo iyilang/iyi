@@ -770,7 +770,7 @@ pub class Lexer
   end
 
   # A constant's name starts with a capital or a title-case letter of any script: `Ünder` is one.
-  private def constant_start?(char : Char) : Bool
+  def self.constant_start?(char : Char) : Bool
     char.ascii_uppercase? || (char.ord > 0x9F && (Unicode.uppercase?(char) || Unicode.titlecase?(char)))
   end
 
@@ -1709,7 +1709,7 @@ pub class Lexer
       end
       scan_ident(start_pos)
     else
-      if constant_start?(ch)
+      if Lexer.constant_start?(ch)
         skip_ascii { |b| ident_byte?(b) }
         while Lexer.ident_part?(current_char)
           next_char
@@ -2788,59 +2788,25 @@ pub class Lexer
       set_token_raw_from_start(start_pos)
       return @token
     end
-    str_end = delimiter_state.the_end
-    str_nest = delimiter_state.nest
-    open_count = delimiter_state.open_count
+    opener = delimiter_state.opener
+    closer = delimiter_state.closer
 
     case ch = current_char
     when '\0'
       raise_unterminated_quoted(delimiter_state)
-    when str_end[0]
-      if delimiter_state.kind == DelimiterKind::HEREDOC
-        # A heredoc ends only at its terminator's own line (check_heredoc_end): hosted's end is a String there,
-        # which its Char case never matches, so a body's `A` (or `USAGE` within a line) is text.
-        next_char
-        next_string_token_noescape(delimiter_state)
-        @token.value = string_range(start_pos)
-        set_token_raw_from_start(start_pos)
-        return @token
-      end
-      if str_end.bytesize > 1
-        if matches_string?(str_end)
-          advance_bytes(str_end.bytesize)
-          if open_count == 0
-            @token.type = delimiter_state.kind.array? ? TokenKind::STRING_ARRAY_END : TokenKind::DELIMITER_END
-          else
-            @token.type = TokenKind::STRING
-            @token.value = str_end
-            @token.delimiter_state = delimiter_state.with_open_count_delta(-1)
-          end
-          set_token_raw_from_start(start_pos)
-          return @token
-        end
+    when closer
+      next_char
+      if delimiter_state.open_count == 0
+        @token.type = delimiter_state.kind.array? ? TokenKind::STRING_ARRAY_END : TokenKind::DELIMITER_END
       else
-        next_char
-        if open_count == 0
-          @token.type = delimiter_state.kind.array? ? TokenKind::STRING_ARRAY_END : TokenKind::DELIMITER_END
-        else
-          @token.type = TokenKind::STRING
-          @token.value = str_end
-          @token.delimiter_state = delimiter_state.with_open_count_delta(-1)
-        end
-        set_token_raw_from_start(start_pos)
-        return @token
+        @token.type = TokenKind::STRING
+        @token.value = delimiter_state.the_end
+        @token.delimiter_state = delimiter_state.with_open_count_delta(-1)
       end
-    end
-
-    if str_nest.bytesize == 1 && ch == str_nest[0] && str_nest != str_end
+    when opener
       next_char(TokenKind::STRING)
-      @token.value = str_nest
+      @token.value = delimiter_state.nest
       @token.delimiter_state = delimiter_state.with_open_count_delta(1)
-      set_token_raw_from_start(start_pos)
-      return @token
-    end
-
-    case ch
     when '\\'
       if delimiter_state.allow_escapes
         if delimiter_state.kind == DelimiterKind::REGEX
@@ -2855,16 +2821,13 @@ pub class Lexer
             @token.value = "\\" + char.to_s
           end
         else
-          # A heredoc's name is no delimiter an escape can write: in `<<-text`, `\t` is a tab (hosted compares the
-          # name, a String, with the Char, which never holds).
-          heredoc = delimiter_state.kind == DelimiterKind::HEREDOC
           case char = next_char
           when '\\'
             string_token_escape_value("\\")
-          when heredoc ? '\\' : str_end[0]
-            string_token_escape_value(str_end)
-          when heredoc ? '\\' : str_nest[0]
-            string_token_escape_value(str_nest)
+          when closer
+            string_token_escape_value(delimiter_state.the_end)
+          when opener
+            string_token_escape_value(delimiter_state.nest)
           when '#'
             string_token_escape_value("#")
           when 'a'
@@ -2931,7 +2894,7 @@ pub class Lexer
         end
       elsif delimiter_state.kind.array?
         case char = next_char
-        when '\\', ' ', '\t', '\r', '\n', str_end[0], str_nest[0]
+        when '\\', .ascii_whitespace?, closer, opener
           string_token_escape_value(char.to_s)
         else
           next_char
@@ -3008,37 +2971,13 @@ pub class Lexer
     @token.value = val
   end
 
-  private def matches_string?(s : String) : Bool
-    return false if @pos + s.bytesize > @source.bytesize
-    i = 0
-    ptr = @source.to_unsafe + @pos
-    s_ptr = s.to_unsafe
-    while i < s.bytesize
-      return false if ptr[i] != s_ptr[i]
-      i = i + 1
-    end
-    true
-  end
-
-  private def advance_bytes(n : Int32)
-    i = 0
-    while i < n
-      next_char
-      i = i + 1
-    end
-  end
-
   def next_string_token_noescape(delimiter_state : DelimiterState)
-    str_end = delimiter_state.the_end
-    str_nest = delimiter_state.nest
-
-    while current_char != '\0' && current_char != '\\' && current_char != '#' && current_char != '\n' && current_char != '\r'
-      if str_end.bytesize == 1 && current_char == str_end[0]
-        break
-      elsif str_nest.bytesize == 1 && current_char == str_nest[0]
-        break
-      elsif str_end.bytesize > 1 && matches_string?(str_end)
-        break
+    opener = delimiter_state.opener
+    closer = delimiter_state.closer
+    while true
+      case char = current_char
+      when '\0', '\\', '#', '\n', '\r' then break
+      else                                  break if char == closer || char == opener
       end
       next_char
     end
@@ -3046,16 +2985,12 @@ pub class Lexer
   end
 
   def next_string_array_token_noescape(delimiter_state : DelimiterState)
-    str_end = delimiter_state.the_end
-    str_nest = delimiter_state.nest
-
-    while current_char != '\0' && current_char != '\\' && current_char != '#' && !current_char.ascii_whitespace?
-      if str_end.bytesize == 1 && current_char == str_end[0]
-        break
-      elsif str_nest.bytesize == 1 && current_char == str_nest[0]
-        break
-      elsif str_end.bytesize > 1 && matches_string?(str_end)
-        break
+    opener = delimiter_state.opener
+    closer = delimiter_state.closer
+    while true
+      case char = current_char
+      when '\0', '\\', '#' then break
+      else                      break if char.ascii_whitespace? || char == closer || char == opener
       end
       next_char
     end
@@ -3070,9 +3005,15 @@ pub class Lexer
       next_char
     end
     indent = @column_number - 1
-    str_end = delimiter_state.the_end
-    if matches_string?(str_end)
-      advance_bytes(str_end.bytesize)
+    reached_end = true
+    delimiter_state.the_end.each_char do |char|
+      unless char == current_char
+        reached_end = false
+        break
+      end
+      next_char
+    end
+    if reached_end
       if current_char == '\n' || current_char == '\r' || current_char == '\0'
         @token.type = TokenKind::DELIMITER_END
         @token.delimiter_state = delimiter_state.with_heredoc_indent(indent)
@@ -3238,14 +3179,6 @@ pub class Lexer
       end
     end
     nil
-  end
-
-  private def delimiter_matches_char?(delimiter : String, char : Char) : Bool
-    if delimiter.bytesize == 1 && char.ord <= 0x10FFFF
-      delimiter.byte_at(0) == char.ord
-    else
-      delimiter == char.to_s
-    end
   end
 
   # Leaves a `#{...}` interpolation: the `}` that matches it restores the string
@@ -3482,7 +3415,7 @@ pub class Lexer
       when '\\'
         char = next_char
         if ds = delimiter_state
-          if delimiter_matches_char?(ds.the_end, char)
+          if char == ds.closer
             char = next_char
           elsif char == '\\'
             char = next_char
@@ -3494,7 +3427,7 @@ pub class Lexer
         next
       when '\'', '"'
         if ds = delimiter_state
-          if delimiter_matches_char?(ds.the_end, char)
+          if char == ds.closer
             delimiter_state = nil
           end
         else
@@ -3525,7 +3458,7 @@ pub class Lexer
         end
       when '}'
         if ds = delimiter_state
-          if ds.the_end == "}"
+          if ds.closer == '}'
             if ds.open_count == 0
               delimiter_state = nil
             else
@@ -3550,13 +3483,13 @@ pub class Lexer
         end
       else
         if ds = delimiter_state
-          if delimiter_matches_char?(ds.the_end, char)
+          if char == ds.closer
             if ds.open_count == 0
               delimiter_state = nil
             else
               delimiter_state = ds.with_open_count_delta(-1)
             end
-          elsif delimiter_matches_char?(ds.nest, char)
+          elsif char == ds.opener
             delimiter_state = ds.with_open_count_delta(1)
           end
         elsif whitespace

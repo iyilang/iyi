@@ -1,0 +1,11 @@
+# The value of a variable is made before the object is there to read.
+class Meter
+  @start : Int32 = 1
+  @last : Int32 = @start + 1
+
+  def last : Int32
+    @last
+  end
+end
+
+puts Meter.new.last

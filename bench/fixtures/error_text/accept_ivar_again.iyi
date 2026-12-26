@@ -1,0 +1,15 @@
+# A class that declares its variable again has the type written last.
+class Row
+  @size : Int32 | String
+  @size : Int32
+
+  def initialize
+    @size = 1
+  end
+
+  def size : Int32
+    @size
+  end
+end
+
+puts Row.new.size

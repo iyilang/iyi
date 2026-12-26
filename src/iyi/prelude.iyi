@@ -158,9 +158,9 @@ require "./atomic"
   end
 
   # `IyiPanic.hook` (concurrency.iyi says what it is), which `raise` calls
-  # itself here. One thread, so the program dies once and one flag says it
-  # was told: the hook's own panic does not call it again, nor does one a
-  # defer raises.
+  # itself here. The runtime starts no thread on these targets, so the
+  # program dies once and one flag says it was told: the hook's own panic
+  # does not call it again, nor does one a defer raises.
   class IyiPanic
     {% unless flag?(:wasm32) && !flag?(:wasi) %}
       struct Report
@@ -172,6 +172,9 @@ require "./atomic"
         end
       end
 
+      # A program may declare an `IyiThread.start` of its own, and its block is
+      # checked as a thread's: any `raise` in it reaches this.
+      @[UnsafeReach("set once, by the program before any task starts, then only read")]
       @@hook : Proc(Report, Nil)? = nil
 
       def self.hook=(h : Proc(Report, Nil)?) : Nil
@@ -5118,6 +5121,20 @@ require "./file"
       byte = value.unsafe_to_u8
 
       word = byte.to_u64 * 0x0101010101010101_u64
+      # AArch64 stores pairs: 32 bytes a turn, then the last 32 bytes, which
+      # may overlap the last turn's. Unaligned stores are fine on this memory.
+      {% if flag?(:aarch64) %}
+        if count >= 32_u64
+          asm("mov x0, $0\nmov x2, $2\ncbz x2, 2f\n1:\nstp $1, $1, [x0], #16\nstp $1, $1, [x0], #16\nsub x2, x2, #1\ncbnz x2, 1b\n2:\nsub x0, $3, #32\nstp $1, $1, [x0]\nstp $1, $1, [x0, #16]"
+            :: "r"(destination.address), "r"(word), "r"((count &- 1_u64).unsafe_shr(5_u64)), "r"(destination.address &+ count) : "x0", "x2", "memory" : "volatile")
+          return destination
+        end
+        if count >= 16_u64
+          asm("stp $1, $1, [$0]\nsub x0, $2, #16\nstp $1, $1, [x0]"
+            :: "r"(destination.address), "r"(word), "r"(destination.address &+ count) : "x0", "memory" : "volatile")
+          return destination
+        end
+      {% end %}
       words = destination.as(Pointer(UInt64))
       filled = 0_u64
       while filled + 8_u64 <= count
@@ -5151,6 +5168,13 @@ require "./file"
       fun bzero(destination : Void*, count : UInt64) : Nil
         address = destination.address
         filled = 0_u64
+        {% if flag?(:aarch64) %}
+          if count >= 32_u64
+            asm("mov x0, $0\nmov x2, $1\ncbz x2, 2f\n1:\nstp xzr, xzr, [x0], #16\nstp xzr, xzr, [x0], #16\nsub x2, x2, #1\ncbnz x2, 1b\n2:\nsub x0, $2, #32\nstp xzr, xzr, [x0]\nstp xzr, xzr, [x0, #16]"
+              :: "r"(address), "r"((count &- 1_u64).unsafe_shr(5_u64)), "r"(address &+ count) : "x0", "x2", "memory" : "volatile")
+            return
+          end
+        {% end %}
         while filled + 8_u64 <= count
           {% if flag?(:aarch64) %}
             asm("str xzr, [$0]" :: "r"(address + filled) : "memory" : "volatile")
@@ -11501,8 +11525,11 @@ require "./file"
 # copied that way, and which the floor gates (`bench/dependency_floor.sh` and
 # the exercises') would read as a dependency taken on.
 #
-# `memcpy` goes 32 bytes a turn while both ends are word-aligned, then a word,
-# and a byte at a time otherwise and for the tail. LLVM's loop-idiom pass
+# On AArch64 `memcpy` moves 32 bytes a turn as two register pairs, at any
+# alignment, and ends with the last 32 bytes, which may overlap the turn
+# before; 8 to 31 bytes are two moves from each end. Elsewhere it goes 32
+# bytes a turn while both ends are word-aligned, then a word, and a byte at a
+# time otherwise and for the tail. LLVM's loop-idiom pass
 # leaves `memcpy` alone, so its loops are not folded into calls to itself.
 # It does not leave `memmove` alone, and folds a copy loop whose ends may
 # overlap into exactly the `llvm.memmove` that calls this function: so
@@ -11514,6 +11541,23 @@ require "./file"
   fun memcpy(destination : Void*, source : Void*, count : UInt64) : Void*
     to = destination.address
     from = source.address
+    {% if flag?(:aarch64) %}
+      if count >= 32_u64
+        asm("mov x0, $0\nmov x1, $1\nmov x2, $2\ncbz x2, 2f\n1:\nldp x3, x4, [x1], #16\nldp x5, x6, [x1], #16\nstp x3, x4, [x0], #16\nstp x5, x6, [x0], #16\nsub x2, x2, #1\ncbnz x2, 1b\n2:\nsub x1, $3, #32\nsub x0, $4, #32\nldp x3, x4, [x1]\nldp x5, x6, [x1, #16]\nstp x3, x4, [x0]\nstp x5, x6, [x0, #16]"
+          :: "r"(to), "r"(from), "r"((count &- 1_u64).unsafe_shr(5_u64)), "r"(from &+ count), "r"(to &+ count) : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "memory" : "volatile")
+        return destination
+      end
+      if count >= 16_u64
+        asm("ldp x3, x4, [$0]\nsub x0, $2, #16\nldp x5, x6, [x0]\nstp x3, x4, [$1]\nsub x0, $3, #16\nstp x5, x6, [x0]"
+          :: "r"(from), "r"(to), "r"(from &+ count), "r"(to &+ count) : "x0", "x3", "x4", "x5", "x6", "memory" : "volatile")
+        return destination
+      end
+      if count >= 8_u64
+        asm("ldr x3, [$0]\nsub x0, $2, #8\nldr x4, [x0]\nstr x3, [$1]\nsub x0, $3, #8\nstr x4, [x0]"
+          :: "r"(from), "r"(to), "r"(from &+ count), "r"(to &+ count) : "x0", "x3", "x4", "memory" : "volatile")
+        return destination
+      end
+    {% end %}
     done = 0_u64
     if (to | from) & 7_u64 == 0_u64
       # Four words read before any is written, then the rest one at a time.
@@ -11545,8 +11589,20 @@ require "./file"
     from = source.address
     return destination if to == from
     return memcpy(destination, source, count) if to &+ count <= from || from &+ count <= to
+    # AArch64 moves whole 32-byte blocks first, each loaded before it is
+    # stored, so an overlap cannot overwrite a byte not yet read: from the low
+    # end when the destination is below, from the high end when it is above.
+    # The loops below then move what is left a byte at a time.
+    blocks = count.unsafe_shr(5_u64)
     if to < from
       done = 0_u64
+      {% if flag?(:aarch64) %}
+        if blocks > 0_u64
+          asm("mov x0, $0\nmov x1, $1\nmov x2, $2\n1:\nldp x3, x4, [x1], #16\nldp x5, x6, [x1], #16\nstp x3, x4, [x0], #16\nstp x5, x6, [x0], #16\nsub x2, x2, #1\ncbnz x2, 1b"
+            :: "r"(to), "r"(from), "r"(blocks) : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "memory" : "volatile")
+          done = blocks.unsafe_shl(5_u64)
+        end
+      {% end %}
       while done < count
         {% if flag?(:aarch64) %}
           asm("ldrb w9, [$1]\nstrb w9, [$0]" :: "r"(to &+ done), "r"(from &+ done) : "x9", "memory" : "volatile")
@@ -11557,6 +11613,13 @@ require "./file"
       end
     else
       left = count
+      {% if flag?(:aarch64) %}
+        if blocks > 0_u64
+          asm("mov x0, $0\nmov x1, $1\nmov x2, $2\n1:\nsub x1, x1, #32\nsub x0, x0, #32\nldp x3, x4, [x1]\nldp x5, x6, [x1, #16]\nstp x3, x4, [x0]\nstp x5, x6, [x0, #16]\nsub x2, x2, #1\ncbnz x2, 1b"
+            :: "r"(to &+ count), "r"(from &+ count), "r"(blocks) : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "memory" : "volatile")
+          left = count &- blocks.unsafe_shl(5_u64)
+        end
+      {% end %}
       while left > 0_u64
         left = left &- 1_u64
         {% if flag?(:aarch64) %}
@@ -11582,6 +11645,30 @@ struct Pointer(T)
       self[index] = source[index]
       index = index + 1
     end
+  end
+end
+
+# iyi: what an array or a table has taken out, zeroed: *count* elements, or
+# the one at *offset*. The collector scans a chunk whole, past the size and
+# what `shift` stepped over, and what a slot still named stayed alive with
+# the array (#439). The compiler writes these, as it knows whether a `T`
+# holds a pointer: where none does the chunk is never scanned, and nothing
+# is written. No write barrier: that shades what a store makes reachable,
+# and a zero makes nothing so. What the slot named is on the taker's stack,
+# which the last stop of a mark reads, or is stored through a barrier of its
+# own.
+struct Pointer(T)
+  @[Primitive(:pointer_forget)]
+  def forget_run(count : Int64) : Nil
+  end
+
+  # One slot, tagged as an element where it is one scalar (array_tbaa.cr).
+  @[Primitive(:pointer_forget)]
+  def array_slot_forget : Nil
+  end
+
+  def array_forget(offset : Int32) : Nil
+    (self + offset.to_i64).array_slot_forget
   end
 end
 

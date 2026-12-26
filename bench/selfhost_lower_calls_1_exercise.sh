@@ -692,8 +692,8 @@ prove_mutation "a forwarded initialize loses its definition location" "$REPO/src
 # as one type, `UnionSelMod | UnionSelUnres` is UnionSelTy+ again and takes UnionSelOther away from its own overload
 # (lowcall_union_restriction_overload exits 111 where hosted exits 112).
 prove_mutation "a union restriction restricts the argument per alternative" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  $'    if union.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg,' \
-  $'    if false\n      return ArgRestriction.restrict_alternatives(ts, scope, union.as(Union), arg,' -- lower_calls_check || status=1
+  $'    if written.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, written, arg,' \
+  $'    if false && written.is_a?(Union)\n      return ArgRestriction.restrict_alternatives(ts, scope, written, arg,' -- lower_calls_check || status=1
 # Hosted resolves an alias of a union merged: `AliasRedefAB` is AliasRedefTy+, as strict as AliasRedefC both ways
 # (VirtualType#restriction_of?), so the later def replaces the earlier. Placed only by the declaration pass, before
 # the alias resolves merged, both stay and AliasRedefC keeps its own overload (lowcall_alias_union_redefine exits
@@ -995,7 +995,7 @@ block_loop_rw_check() {
   summary_check "$WORK/block-loop-rw-mut.out"
 }
 prove_mutation "a loop yield sees only the first block invocation" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    while revisit && (ctx = callee_context_vars)' '    while false && revisit && (ctx = callee_context_vars)' -- block_loop_rw_check || status=1
+  '    while revisit && (ctx = callee_context_vars)' $'    revisit = false\n    while revisit && (ctx = callee_context_vars)' -- block_loop_rw_check || status=1
 
 block_branch_rw_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/block-branch-rw-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/block-branch-rw-mut.build.log" 2>&1; then
@@ -1212,9 +1212,9 @@ else
   # ancestor it was found in. The mutant sets that ancestor in the branch. Switching the branch off proves nothing:
   # the arms are looked up with the call's self as their owner already (lookup_call_arms in the super lookup).
   prove_mutation "a super dispatch arm is typed with the ancestor, not the call's self" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if node.super?
-      ut = @scope.as(Type)' '    if node.super?
-      ut = @super_lookups[node]' -- lower_calls_check || status=1
+    '      ut = @scope || @program
+' '      ut = @super_lookups[node]? || @scope || @program
+' -- lower_calls_check || status=1
   # A super arm needs no comparison of the receiver's type id with the arm's owner (hosted codegen_dispatch, call.cr:473-475).
   prove_mutation "a super dispatch arm compares the receiver's type id" "$REPO/src/compiler/lower/call.iyi" \
     ' || node.super?
@@ -1342,7 +1342,7 @@ prove_mutation "a written self.new on the bare generic path is lowered in the in
 # `T` unbound, the typing failure hosted does not have.
 prove_mutation "a new infers its class's type variables only when every argument is given" "$REPO/src/compiler/semantic/match.iyi" \
   '        class_vars = generic.type_vars' '        class_vars = generic.type_vars if given == definition.args.size' -- lower_calls_check \
-  "^expected argument #1 to 'Cell\\(T\\)\\.new' to be T, not Int32" lowcall_generic_bare_default_new src/compiler/semantic/main_visitor.iyi || status=1
+  "^no overload matches 'Cell\\(T\\)\\.new' with type Int32" lowcall_generic_bare_default_new src/compiler/semantic/main_visitor.iyi || status=1
 # The symbol table: lower_gate.iyi drops every line that names a string constant (`@"'`), the table's initialiser
 # included, so the comparison of section 2 sees only the indexes. symbol_check lowers each fixture (every function
 # identical) and compares the names the `:symbol_table` initialiser lists, in order, with the hosted module. The

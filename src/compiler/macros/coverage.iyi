@@ -62,9 +62,13 @@ pub class MacroCoverage
     add(told, told.location || node.location, true) unless node.location.nil?
   end
 
-  # *site*, a macro call or an inline macro, is expanded.
-  def self.expanded(site : ASTNode, stopped : Bool) : Nil
+  # *site*, a macro call or an inline macro, is expanded. What the loader reads (*silent*) the declarations pass expands.
+  def self.expanded(site : ASTNode, stopped : Bool, silent : Bool) : Nil
     return unless @@on
+    if silent
+      @@nodes = [] of CoveredNode
+      return
+    end
     if known = @@sites[site.node_id]?
       @@expansions[known] = @@nodes
     else

@@ -24,6 +24,7 @@ if Program.args == ["version"]
   exit(0)
 end
 puts "asked #{Program.args.inspect}"
+puts "socket #{(Program.env("IYI_DAEMON_SOCKET") || Program.env("CRYSTAL_DAEMON_SOCKET")).inspect}" if said == "socket"
 STDOUT.flush
 if said == "waits"
   sleep(60000)
@@ -32,6 +33,7 @@ puts "read #{read_input.inspect}"
 STDERR.puts "told"
 exit(7)
 '''
+NO_DAEMON = "this install has no iyi-daemon, so there is no build daemon to start or to ask: `iyi build` compiles without one"
 # A command line for each thing that is left to iyi-hosted, and what the sentence calls it.
 LEFT = [
     ("migrate --out x src", "run `migrate`"),
@@ -48,6 +50,7 @@ LEFT = [
     ("build --emit asm a.iyi", "--emit asm"),
     ("build --ll a.iyi", "--ll"),
     ("build --iyi-keep App a.iyi", "--iyi-keep"),
+    ("build -Dgc_none a.iyi", "-Dgc_none"),
     ("build --cross-compile --target aarch64-unknown-linux-gnu a.iyi", "aarch64-unknown-linux-gnu"),
 ]
 
@@ -75,16 +78,27 @@ class Checks:
         shutil.copy2(os.path.join(install, "bin", "iyi" + EXE), self.bin)
         self.iyi = os.path.join(self.bin, "iyi" + EXE)
         self.beside = os.path.join(self.bin, "iyi-hosted" + EXE)
+        for name in ("IYI_DAEMON", "CRYSTAL_DAEMON", "IYI_DAEMON_SOCKET", "CRYSTAL_DAEMON_SOCKET"):
+            os.environ.pop(name, None)
         self.env = dict(os.environ, IYI_PATH=os.path.join(install, "share", "iyi", "src"), IYI_CACHE_DIR=os.path.join(self.dir, "cache"))
         self.project = os.path.join(self.dir, "p")
         for name, text in {"a.iyi": "puts 1\n", "a.cr": "puts 1\n", "stand_in.iyi": STAND_IN.replace("VERSION", VERSION)}.items():
             with open(os.path.join(self.project, name), "w") as out:
                 out.write(text)
+        self.daemon(True)
         self.stand_in = os.path.join(self.dir, "stand_in" + EXE)
         subprocess.run([self.iyi, "build", "-o", self.stand_in, "stand_in.iyi"], cwd=self.project, env=self.env, check=True)
 
-    def iyi_with(self, argv, said="same", stdin=b""):
-        ran = subprocess.run([self.iyi] + argv, cwd=self.project, env=dict(self.env, STAND_IN=said), input=stdin, capture_output=True, timeout=120)
+    def daemon(self, there):
+        """Puts a server of the build daemon beside the port, or takes it away."""
+        path = os.path.join(self.bin, "iyi-daemon")
+        if there:
+            open(path, "w").close()
+        elif os.path.exists(path):
+            os.remove(path)
+
+    def iyi_with(self, argv, said="same", stdin=b"", env={}):
+        ran = subprocess.run([self.iyi] + argv, cwd=self.project, env=dict(self.env, STAND_IN=said, **env), input=stdin, capture_output=True, timeout=120)
         return ran.returncode, ran.stdout.decode().replace("\r\n", "\n"), ran.stderr.decode().replace("\r\n", "\n")
 
     def place(self, source):
@@ -128,6 +142,23 @@ def main():
         shown = "[" + ", ".join(f'"{word}"' for word in asked) + "]"
         seen = checks.iyi_with(asked, stdin=b"in put")
         checks.check(f"handed: {line}", seen == (7, f'asked {shown}\nread "in put"\n', "told\n"), seen)
+    asked = ["build", "--crystal", "a.iyi"]
+    sockets = dict(IYI_DAEMON_SOCKET=os.path.join(checks.dir, "old.sock"), CRYSTAL_DAEMON_SOCKET=os.path.join(checks.dir, "old.sock"))
+    seen = checks.iyi_with(asked, said="socket", env=sockets)
+    checks.check("a daemon's socket is handed on with a daemon here", f'socket "{sockets["IYI_DAEMON_SOCKET"]}"' in seen[1].replace("\\\\", "\\"), seen)
+    checks.daemon(False)
+    seen = checks.iyi_with(asked, said="socket", env=sockets)
+    checks.check("and is kept back without one", "socket nil\n" in seen[1], seen)
+    seen = checks.iyi_with(["run", "a.iyi"], env=sockets)
+    checks.check("a daemon's socket breaks no build", seen == (0, "1\n", ""), seen)
+    for line in ("daemon", "daemon start", "daemon build --socket s a.iyi", "daemon nonesuch"):
+        seen = checks.iyi_with(line.split(" "))
+        checks.check(f"no daemon: {line}", seen[:2] == (1, "") and seen[2] == f"Error: {NO_DAEMON}\n", seen)
+    for line in ("daemon --help", "daemon build --help", "help daemon"):
+        seen = checks.iyi_with(line.split(" "))
+        checks.check(f"no daemon: {line}", seen == (0, f"iyi daemon: {NO_DAEMON}\n", ""), seen)
+    checks.check("no daemon: help does not name one", "daemon" not in checks.iyi_with(["help"])[1], "it does")
+    checks.daemon(True)
     if WINDOWS:
         # Microsoft's linker does not write over a program database it did not make.
         database = os.path.join(checks.project, "b.pdb")

@@ -8,8 +8,8 @@
 #    line, the caret under it, the sentence, its hints and what follows) is equal, and both refuse. The programs named
 #    accept_* are ones a rule must not catch: both compilers build them.
 #    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: they lack the frames of a
-#    `getter` with a missing type, or have one more, of the call whose block parameter names a private type
-#    (private_block_output). One that became equal fails the gate until it leaves the list.
+#    `getter` with a missing type or have one more, of the call whose block parameter names a private type or whose block
+#    assigns a value of the wrong type (private_block_output, ivar_loop_mismatch). One that became equal fails the gate until it leaves the list.
 # 2. Each kind of rule and of text, taken out of the port, is caught by section 1's check.
 #
 # A program is given by its name, from the fixtures' own directory, so the text carries no path of this machine. The number
@@ -33,7 +33,7 @@ exec 9>&1
 status=0
 JOBS="${ERROR_TEXT_JOBS:-4}"
 FIXTURES="$REPO/bench/fixtures/error_text"
-TRACE_OPEN=" field_type_near expansion_getter private_block_output "
+TRACE_OPEN=" field_type_near expansion_getter private_block_output ivar_loop_mismatch "
 SEMANTIC="$REPO/src/compiler/semantic"
 
 case "$HOST_ID" in
@@ -158,6 +158,26 @@ prove_mutation "a caret is one dash short" "$REPO/src/compiler/foundation/error_
   'paint(size > 0 ? "^#{rest * (size - 1)}" : "^", "32;1")' \
   'paint(size > 1 ? "^#{rest * (size - 2)}" : "^", "32;1")' \
   -- told_the_same caret || status=1
+prove_mutation "a caret counts the bytes of an indent" "$REPO/src/compiler/foundation/error_text.iyi" \
+  '    column = place.column_number - (line.size - kept.size)' \
+  '    column = place.column_number - (line.bytesize - kept.bytesize)' \
+  -- told_the_same letters_indent || status=1
+prove_mutation "a long call is cut in the middle of a character" "$SEMANTIC/unsafe_check.iyi" \
+  '#{ErrorText.first_chars(text, 45)}...' \
+  '#{text[0, 45]}...' \
+  -- told_the_same letters_cut || status=1
+prove_mutation "a one-character string is shown as a byte" "$SEMANTIC/error_report.iyi" \
+  '.value.chars[0].inspect}? A' \
+  '.value[0].inspect}? A' \
+  -- told_the_same letters_one_char || status=1
+prove_mutation "the nearest type is looked for in lower-case ASCII" "$SEMANTIC/error_report.iyi" \
+  'Levenshtein.find(Unicode.downcase(name), near)' \
+  'Levenshtein.find(name.downcase, near)' \
+  -- told_the_same letters_near_type || status=1
+prove_mutation "a token put back after a look ahead has lost its macro" "$REPO/src/compiler/syntax/token.iyi" \
+  '    @macro_text = other.macro_text' \
+  '    @macro_text = 0' \
+  -- told_the_same expansion_colon || status=1
 prove_mutation "a stray break is taken" "$SEMANTIC/main_visitor.iyi" \
   '      return refuse(node, "invalid break")' \
   '      return false' \
@@ -219,6 +239,10 @@ prove_mutation "a macro's raise of an argument is told at the macro's call alone
   '          ErrorSites.macro_raised(receiver, said, true) if ErrorTelling.on?' \
   '          ErrorSites.macro_raised(receiver, said) if ErrorTelling.on?' \
   -- told_the_same macro_raise_node || status=1
+prove_mutation "a range's end that fails is told at the walk" "$REPO/src/compiler/macros/interpreter.iyi" \
+  'fail_at(call, failure.message, placed: false)' \
+  'fail_at(call, failure.message)' \
+  -- told_the_same range_end_refused || status=1
 prove_mutation "a macro method's error is told in the macro alone" "$REPO/src/compiler/macros/interpreter.iyi" \
   '          ErrorSites.at(read, message, MacroTextHint.new(node))' \
   '          ErrorSites.at(node, message, MacroTextHint.new(node))' \
@@ -315,6 +339,137 @@ prove_mutation "a spawn's old spelling is an unknown name" "$SEMANTIC/main_visit
   '    if retired = retired_spawn(call_node, name, owner)' \
   '    if false && (retired = retired_spawn(call_node, name, owner))' \
   -- told_only spawn_parallel_retired spawn_parallel_retired || status=1
+prove_mutation "a handler in a def nobody calls is refused" "$REPO/src/compiler/compiler.iyi" \
+  '    resolved.each { |mod_info| refuse_exception_handlers(mod_info.ast) } unless prelude' \
+  '    resolved.each { |mod_info| refuse_exception_handlers(mod_info.ast) }' \
+  -- told_only accept_uncalled_rescue accept_uncalled_rescue || status=1
+prove_mutation "a type's body reads an instance variable" "$SEMANTIC/main_visitor.iyi" \
+  '    if @scope.nil? && (@jump_block.nil? || @current_type.is_a?(SemanticProgram))' \
+  '    if false' \
+  -- told_only ivar_in_type_body ivar_in_type_body || status=1
+prove_mutation "a variable's value reads an instance variable" "$SEMANTIC/main_visitor.iyi" \
+  '    if target_scope.is_a?(MetaclassType)
+      return refuse(node, "@instance_vars are not yet' \
+  '    if target_scope.is_a?(MetaclassType) && (cd = body_def) && !cd.receiver.nil?
+      return refuse(node, "@instance_vars are not yet' \
+  -- told_only ivar_in_value ivar_in_value || status=1
+prove_mutation "a class writes its parent's type parameter" "$SEMANTIC/top_level.iyi" \
+  '      refuse_parent_parameter(node, base, owner)' \
+  '      nil' \
+  -- told_only parent_parameter parent_parameter_include parent_parameter_super || status=1
+prove_mutation "a block's output is told as the type it is" "$SEMANTIC/main_visitor.iyi" \
+  '    output.is_a?(Path) || output.is_a?(Self) ? @program.remove_alias(type).to_s : output.to_s' \
+  '    type.to_s' \
+  -- told_only block_output block_output_written block_output_alias || status=1
+prove_mutation "a union an argument before it bound to one of its members is no overload's" "$SEMANTIC/main_visitor.iyi" \
+  '            if met && (!r.is_a?(Path) || !told_before.empty?) && (defining = @program.def_owner(d))' \
+  '            if met && !r.is_a?(Path) && (defining = @program.def_owner(d))' \
+  -- told_only free_name_union free_name_union || status=1
+prove_mutation "a class's own variable is told as its name" "$SEMANTIC/main_visitor.iyi" \
+  '        variables = FreeBindings.merged_free(variables, generic.type_vars)' \
+  '        nil' \
+  -- told_only free_name_class free_name_class || status=1
+prove_mutation "a super no parent overload accepts is told by the defs the parent inherits too" "$SEMANTIC/main_visitor.iyi" \
+  '    if among && !among.empty?' \
+  '    if false && among' \
+  -- told_only super super_own_overloads || status=1
+prove_mutation "a splatted argument is marked by its place among the types" "$SEMANTIC/main_visitor.iyi" \
+  '      return (@written_args[call_node.object_id]? || args)[' \
+  '      return args[' \
+  -- told_only splat_argument splat_argument_place splat_argument_inside || status=1
+prove_mutation "a parameter like the name a call gives is not named" "$SEMANTIC/call_error.iyi" \
+  '      near = defs.size == 1 ?' \
+  '      near = false ?' \
+  -- told_only named_argument_near named_argument_near || status=1
+prove_mutation "a number a parameter takes by a cast is where the call fails" "$SEMANTIC/main_visitor.iyi" \
+  '          if LiteralCast.of(nodes[i], arg_t, exp_t, r).type' \
+  '          if false' \
+  -- told_only cast_argument cast_argument || status=1
+prove_mutation "the argument types no overload takes are not listed" "$SEMANTIC/main_visitor.iyi" \
+  '    return "" if missing.empty?' \
+  '    return ""' \
+  -- told_only missing_overloads missing_overloads missing_overloads_pairs || status=1
+prove_mutation "a new with named arguments is not told as one" "$SEMANTIC/main_visitor.iyi" \
+  ' || target_def.name.starts_with?("new:"))' \
+  ')' \
+  -- told_only generic_new_named generic_new_named || status=1
+prove_mutation "a restriction with an underscore is told as a type" "$SEMANTIC/main_visitor.iyi" \
+  '    return true if writes_underscore?(restriction)' \
+  '    nil' \
+  -- told_only underscore_restriction underscore_restriction || status=1
+prove_mutation "an error in a block is told as the free variable the block was to give" "$SEMANTIC/top_level.iyi" \
+  '    unless @total_mode || untold' \
+  '    unless @total_mode' \
+  -- told_only block_captured block_captured_yielded block_captured_kept spawn_in_loop || status=1
+prove_mutation "a proc takes an abstract root" "$SEMANTIC/main_visitor.iyi" \
+  '    type = type.as(VirtualType).base_type if type.is_a?(VirtualType)
+    return true if type.is_a?(UnresolvedType)' \
+  '    return true if type.is_a?(UnresolvedType)' \
+  -- told_only proc_root proc_root_argument proc_root_result || status=1
+prove_mutation "a class method of a generic class is told without its variables" "$SEMANTIC/main_visitor.iyi" \
+  '"#{shown_name(owner.as(MetaclassType).instance_type)}.#{definition.name}"' \
+  '"#{owner.as(MetaclassType).instance_type.full_name}.#{definition.name}"' \
+  -- told_only answers_generic answers_generic || status=1
+prove_mutation "a variable declared again keeps the type written first" "$SEMANTIC/instance_vars.iyi" \
+  ' && first.object_id == og.owner.object_id && held.type != arg_type' \
+  ' && false' \
+  -- told_only accept_ivar_again accept_ivar_again || status=1
+prove_mutation "a union inside a type keeps a plus in what an initialize is told" "$SEMANTIC/instance_vars.iyi" \
+  '  shown = TypeRenderer.message_name(type)' \
+  '  shown = type.to_s' \
+  -- told_only initialize_union initialize_union || status=1
+prove_mutation "an ensure in a def is told where its body starts" "$REPO/src/compiler/syntax/ast.iyi" \
+  '    ex.ensure_location = @ensure_location' \
+  '' \
+  -- told_only ensure_suffix ensure_suffix || status=1
+prove_mutation "a value a type's body assigns is read before its variable is known" "$SEMANTIC/main_visitor.iyi" \
+  '      refuse_unguessed_ivar(node, owner)
+      collect_initializer(' \
+  '      collect_initializer(' \
+  -- told_only ivar_value_missing ivar_value_missing || status=1
+prove_mutation "a variable like the one a type's body assigns is named" "$SEMANTIC/error_report.iyi" \
+  '      near = variable.near ? similar_variable(variable) : nil' \
+  '      near = similar_variable(variable)' \
+  -- told_only ivar_value_near ivar_value_near || status=1
+prove_mutation "a derive's macro fails where the derive stands" "$SEMANTIC/top_level.iyi" \
+  '        refuse_port(failure.message) if failure.skipped' \
+  '        refuse_port(failure.message)' \
+  -- told_only derive_macro_method derive_macro_method || status=1
+prove_mutation "the frame around a derive's macro is the derive" "$SEMANTIC/top_level.iyi" \
+  '        ErrorSites.reading = call' \
+  '        nil' \
+  -- told_only derive_macro_method derive_macro_method || status=1
+prove_mutation "Nil has a new" "$SEMANTIC/new.iyi" \
+  '"NamedTuple", "Nil", "Bool"' \
+  '"NamedTuple", "Bool"' \
+  -- told_only nil_new nil_new || status=1
+prove_mutation "a pass over a statement list drops what a branch nothing enters refused" "$SEMANTIC/main_visitor.iyi" \
+  '      if @speculation.depth == @loop_speculation + @settle_depth' \
+  '      if @speculation.depth == @loop_speculation' \
+  -- told_the_same dead_branch_settled || status=1
+prove_mutation "a def is typed with an output its captured block failed to give" "$SEMANTIC/main_visitor.iyi" \
+  '                return nil if block_type.nil? && @speculation.depth > 0 && @refusals.size > captured_refusals
+' \
+  '' \
+  -- told_the_same block_closured_type || status=1
+prove_mutation "a def is typed with an output its block failed to give" "$SEMANTIC/main_visitor.iyi" \
+  '      return false if @speculation.depth > 0 && @refusals.size > refused
+' \
+  '' \
+  -- told_the_same block_closured_type_yield || status=1
+prove_mutation "a def's answer is refused in the branch that called it" "$SEMANTIC/main_visitor.iyi" \
+  '        @dead_depth = 0
+        enter_frame(own_frame)' \
+  '        enter_frame(own_frame)' \
+  -- told_the_same dead_call_mismatch || status=1
+prove_mutation "a name the program's file imports is no name in a file that does not reach it" "$SEMANTIC/top_level.iyi" \
+  '    t = headerless_import?(first_name) || moved_package_item(first_name, path) if t.nil?' \
+  '    t = moved_package_item(first_name, path) if t.nil?' \
+  -- told_the_same unreached_name || status=1
+prove_mutation "a class that hides a library's of its name is not told" "$SEMANTIC/error_report.iyi" \
+  '    return nil unless shadow.as(ModuleType).all_instance_vars.empty?' \
+  '    return nil' \
+  -- told_only shadowing_class shadowing_class || status=1
 
 echo
 if [ "$status" -eq 0 ]; then

@@ -137,7 +137,7 @@ pub class DataLayout
         off = align_up(off, a.to_i64)
       end
       offsets << off
-      size = off + store_size(f)
+      size = off + (t.packed_struct? ? alloc_size(f) : store_size(f)) # packed-keeps-field-padding
       off = off + alloc_size(f)
     end
     made = StructLayout.new(t, align, size, offsets)

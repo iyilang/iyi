@@ -3,6 +3,7 @@
 
 module compiler/lsp/inlay
 
+import compiler/foundation/error_text::{ErrorText}
 import compiler/command/cursor::{ContextTool, Cursor}
 import compiler/foundation/location::{Location}
 import compiler/lower/program::{TypedProgram}
@@ -148,8 +149,9 @@ pub class InlayHints < GraphWalk
     end
     said = reason[from, ends - from]
     if said.size > 100
-      cut = said.rindex(' ', 100) || 100
-      said = "#{said[0, cut]}…"
+      said = ErrorText.first_chars(said, 101)
+      cut = said.rindex(' ')
+      said = "#{cut ? said[0, cut] : ErrorText.first_chars(said, 100)}…"
     end
     reason[0, from] + said
   end

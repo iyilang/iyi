@@ -523,8 +523,8 @@ if [ "$HOST_OS" = windows ]; then
 mut_run=$((mut_run + 1))
 if prove_mutation "the PE import table drops ucrtbase's malloc" \
   "$REPO/src/compiler/native/link/pe_imports.iyi" \
-  '    names << "malloc"' \
-  '    # names << "malloc"' \
+  ' "malloc",' \
+  '' \
   -- check_malloc_import; then
   mut_caught=$((mut_caught + 1))
 else

@@ -189,6 +189,9 @@ IYI_NATIVE_BIN := iyi-native$(EXE)
 native ?=
 IYI_HOSTED_AS := $(if $(native),iyi-hosted,iyi)$(EXE)
 IYI_NATIVE_AS := $(if $(native),iyi,iyi-native)$(EXE)
+# The build daemon goes with the hosted compiler as `iyi`; with `native=1` no package has it (`make iyi-daemon` builds it).
+IYI_DAEMON_AS := $(if $(native),,$(IYI_DAEMON_BIN))
+IYI_PACKAGED := $(O)/iyi$(EXE) $(addprefix $(O)/,$(IYI_DAEMON_AS)) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_NATIVE_BIN)
 
 # iyi: what a downloadable build of iyi is called.
 IYI_VERSION ?= $(shell cat src/IYI_VERSION)
@@ -385,16 +388,18 @@ format: ## Format sources
 # the same reason, `safe.directory` included: inside the build image the
 # checkout is owned by another user and git 2.35+ refuses `ls-files`
 # without it, which would turn this gate into a crash rather than a check.
-# Five fixture sets are left out because their text is what they test: the
+# Six fixture sets are left out because their text is what they test: the
 # formatter deletes a `#<loc:...>` pragma line (magic_names/, the pipeline's
 # run-after-pragma fixture), cannot parse a malformed one (pragma_bad), and
 # drops the blank line a header-form entry starts with (compile_header_forms/),
-# and cannot parse a def without parentheses (compile_def_parens_refused);
+# and cannot parse a def without parentheses (compile_def_parens_refused)
+# or an entry with a syntax error (compile_entry_first/);
 # error_text/ holds programs whose errors, places and spacing are compared.
 	git -c safe.directory='*' ls-files -z --cached --others --exclude-standard '*.cr' '*.iyi' \
 	  ':!:bench/fixtures/magic_names/**' ':!:bench/fixtures/pipeline_macro_run_pragma.iyi' \
 	  ':!:bench/fixtures/compile_header_forms/**' \
 	  ':!:bench/fixtures/compile_def_parens_refused.iyi' \
+	  ':!:bench/fixtures/compile_entry_first/**' \
 	  ':!:bench/fixtures/error_text/**' \
 	  | xargs -0 ./bin/crystal tool format$(if $(check), --check)
 
@@ -412,10 +417,10 @@ uninstall: uninstall_compiler uninstall_man uninstall_completions
 
 # iyi: the binary and its prelude, and nothing else — an iyi program requires
 # only the prelude and the prelude requires only itself, so what is installed
-# beside `bin/iyi` is 1,596 KB rather than a standard library.
+# beside `bin/iyi` is 1,603 KB rather than a standard library.
 .PHONY: install_iyi
 install_iyi: ## iyi: install `iyi` and its prelude at DESTDIR
-install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_NATIVE_BIN)
+install_iyi: $(IYI_PACKAGED)
 # The library is replaced, not merged into. `cp -R` writes the files it has
 # and leaves the ones a release deleted where they are, and this directory is
 # not a pile of files - `crystal/dwarf.cr` requires `./dwarf/**`, so one stale
@@ -431,8 +436,9 @@ install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(
 # Beside `iyi`, because that is where `iyi daemon start` looks. Shipped rather
 # than left to be built: the daemon halves a `--crystal` build (SPEC.md IV.1d),
 # and a feature that needs `make` first is a feature nobody who downloaded a
-# tarball has.
-	$(INSTALL) -m 0755 "$(O)/$(IYI_DAEMON_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)"
+# tarball has. With `native=1` the one an install before left goes: a compiler of
+# another version is not to be served by it.
+	$(if $(native),rm -f "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)",$(INSTALL) -m 0755 "$(O)/$(IYI_DAEMON_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)")
 	$(INSTALL) -m 0755 "$(O)/$(IYI_FETCH_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_FETCH_BIN)"
 
 # The compiler written in iyi reads the same `share/iyi/src` and the same cache, and nothing else here: it links no LLVM,
@@ -452,7 +458,7 @@ install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(
 # iyi: the other library, because `--crystal` is not a developer's switch.
 #
 # A program built with it gets Crystal's standard library, and an install that
-# ships only iyi's own 1,596 KB answers `require "json"` with "can't find file",
+# ships only iyi's own 1,603 KB answers `require "json"` with "can't find file",
 # which is the headline feature failing in the thing people download.
 #
 # `compiler/` was cut from this, on the grounds that a compiler carrying its own
@@ -474,7 +480,7 @@ install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(
 	cp -R -p $(if $(deref_symlinks),-L,-P) src/. "$(DESTDIR)$(DATADIR)/iyi/crystal/"
 	rm -rf "$(DESTDIR)$(DATADIR)/iyi/crystal/iyi"
 # And `std/`, for the reason it is above under its own name: nothing in
-# Crystal's library requires `std/...`, the directory's 6,123 KB is a second
+# Crystal's library requires `std/...`, the directory's 6,127 KB is a second
 # copy of a library that already shipped, and while it is there it answers
 # `import std/text` out of `share/iyi/crystal` — which is how the accident
 # looked before `src/std` was installed at all, and which would let that
@@ -507,12 +513,12 @@ uninstall_iyi: ## iyi: remove what install_iyi installed
 # So it is asked of the binary rather than of the build: `--version` says which
 # it is.
 .PHONY: check_iyi_is_release
-check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_NATIVE_BIN)
-	@for bin in $(IYI_FETCH_BIN) iyi$(EXE) $(IYI_DAEMON_BIN) $(IYI_NATIVE_BIN); do \
+check_iyi_is_release: $(IYI_PACKAGED)
+	@for bin in $(IYI_FETCH_BIN) iyi$(EXE) $(IYI_DAEMON_AS) $(IYI_NATIVE_BIN); do \
 	   if $(O)/$$bin --version | grep -q "not built in release mode"; then \
 	     echo "$(O)/$$bin is not an optimised build, and a tarball ships what it packages."; \
 	     echo "It is up to date by file times, so make will not rebuild it. Force it:"; \
-	     echo "  make -B iyi iyi-daemon iyi-fetch iyi-native release=1"; \
+	     echo "  make -B iyi $(if $(native),,iyi-daemon )iyi-fetch iyi-native release=1"; \
 	     exit 1; \
 	   fi; \
 	 done
@@ -523,7 +529,7 @@ check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN
 iyi-tarball: ## iyi: build a relocatable tarball at $(O)
 # bake-format off: Mbake bug with Duplicate target rule https://github.com/EbodShojaei/bake/issues/106
 iyi-tarball: release := 1
-iyi-tarball: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) $(O)/$(IYI_NATIVE_BIN) check_iyi_is_release
+iyi-tarball: $(IYI_PACKAGED) check_iyi_is_release
 # bake-format on
 	rm -rf "$(O)/iyi-package"
 # `release=1` again, for the sub-make: `release := 1` above is this goal's
@@ -644,7 +650,7 @@ $(O)/$(CRYSTAL_BIN): $(DEPS) $(SOURCES)
 # iyi: the same compiler under its own name — the commands iyi has, a usage
 # line that names them, and a version that says what it is a fork of. It links
 # what `crystal` links, because it *is* `crystal`; what differs is the surface.
-# Its prelude is its own, and it is 1,596 KB: `iyi` installed as `bin/iyi` finds
+# Its prelude is its own, and it is 1,603 KB: `iyi` installed as `bin/iyi` finds
 # `share/iyi/src/iyi/prelude.iyi` beside it and needs nothing else — no
 # `IYI_PATH`, no standard library, because an iyi program requires only the
 # prelude and the prelude requires only itself.

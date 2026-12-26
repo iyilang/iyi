@@ -478,6 +478,7 @@ names_mutant_check() {
   if [ "$HOST_OS" = windows ]; then
     cp "$WORK/names.case_entry.hosted" "$WORK/names.mutant_case_entry.hosted"
     names_case mutant_case_entry "$names_path" 'magic_names/MAIN.iyi' > "$WORK/names.mutant.out" || rc=$?
+    [ "$rc" = 2 ] && tail -n 12 "$WORK/names.mutant.out"
     [ "$rc" = 0 ] || { names_tool="$WORK/native$EXE"; return "$rc"; }
   fi
   names_case mutant_relative "$names_path" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" &&
@@ -504,7 +505,8 @@ names_mutant_check() {
     names_place mutant_place_pragma 'magic_names/pragma_cast.iyi' >> "$WORK/names.mutant.out" &&
     names_place mutant_place_site 'magic_names/cast_site.iyi' >> "$WORK/names.mutant.out" || rc=$?
   names_tool="$WORK/native$EXE"
-  [ "$rc" = 2 ] && return 2
+  # A tool that built every program but one of these is no answer about names: say which, and what it printed.
+  [ "$rc" = 2 ] && tail -n 12 "$WORK/names.mutant.out"
   return "$rc"
 }
 names_status=0
@@ -652,8 +654,8 @@ prove_mutation "a pragma's file is a file hosted names" "$REPO/src/compiler/synt
 if [ "$HOST_OS" = windows ]; then
   names_status=0
   prove_mutation "the entry is named with the case it was typed in" "$REPO/src/compiler/loader.iyi" \
-    '        named = HostNames.disk_case(named)' \
-    '        named = named.to_s' \
+    '      named = HostNames.disk_case(named)' \
+    '      named = named.to_s' \
     -- names_mutant_check || names_status=1
   prove_mutation "an imported file keeps the front end's separators" "$REPO/src/compiler/loader.iyi" \
     'HostNames.record(clean_fn, HostNames.native(import_name))' \

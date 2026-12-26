@@ -1,0 +1,6 @@
+# What is wrong inside a task in a loop is told where it stands, not as the type its `spawn` was to answer.
+group do |g|
+  while line = lines.shift?
+    g.spawn { puts line.size }
+  end
+end

@@ -122,6 +122,7 @@ pub enum MOp
   FRint # imm: the rounding mode field (0 nearest-even, 1 up, 2 down, 3 toward zero, 4 away, 6 current mode exact)
   FMinNm
   FMaxNm
+  FMAdd  # defs[0] = uses[0] * uses[1] + uses[2], rounded once
   FCmp   # flags <- a ? b (fp); size 32 or 64
   FCvt   # fpr <- fpr; size is the destination width
   Scvtf  # fpr <- signed 64-bit gpr; size is the destination width
@@ -162,6 +163,7 @@ pub enum MOp
   Stp        # [uses[2] + imm] <- uses[0], then uses[1]
   AddsImm    # dst <- a + imm, sets flags; size 32 or 64
   SubsImm    # dst <- a - imm, sets flags; size 32 or 64
+  RorImm     # aarch64: dst <- a rotated right by imm; size 32 or 64
 end
 
 pub struct Operand

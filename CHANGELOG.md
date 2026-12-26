@@ -213,7 +213,8 @@
   the variable was captured and assigned again.
 - **The self-hosted compiler takes a def whose parameter names a type only the
   program's own file imports, as the hosted one does.** It said
-  "undefined constant".
+  "undefined constant"; where the name does need an import of its own, the
+  compiler now names the module to import.
 - **An argument given by name binds a free variable in the self-hosted
   compiler as one in its place does.** `kind(x: a)` with `a` one of two
   classes took the def for the rest instead of `x : T.class`.

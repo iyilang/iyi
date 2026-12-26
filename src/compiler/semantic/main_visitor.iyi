@@ -5311,12 +5311,10 @@ pub class MainVisitor < TypeNodeHost
       free.each { |name, type| bound[name] = type }
     end
     names = definition.free_vars || [] of String
-    @program.matching = true
     answer = ArgRestriction.restrict_argument(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound)
     if answer.error && (by_parts = CallMatch.restrict_by_parts(type_node_system(@program), defining.as(ModuleType), restriction, val_type, @scope, names, bound, nil))
       answer = by_parts
     end
-    @program.matching = false
     if failure = answer.error
       # A name nothing has fails the call its default is typed for, as an argument's restriction does.
       return val_type if !failure.starts_with?("undefined constant ") || lookup_default_restriction?(restriction)

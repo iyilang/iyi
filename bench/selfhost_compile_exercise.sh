@@ -6807,7 +6807,7 @@ mutate_compiler_source "a type lookup skips the unit the file that wrote the pat
   -- check_port_fn inherited_new_shadow_port
 mutate_compiler_source "a type walk past a walled type ends at the program's imports" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  '    program.headerless_import_past_wall(name) || walled
+  '    program.headerless_import?(name) || walled
 ' \
   '    walled
 ' \
@@ -7087,8 +7087,8 @@ mutate_compiler_source "a new from an inherited initialize reads the initialize'
   -- check_port_fn inherited_new_scope_port
 mutate_compiler_source "a path reads no name the program's files imported that its own file declares" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  '      curr = program.headerless_declared_first?(path.names[0], path) if curr.nil?' \
-  '      curr = nil if curr.nil?' \
+  '      curr = program.headerless_import?(path.names[0]) if curr.nil?' \
+  '      nil' \
   -- check_port_fn inherited_new_program_port
 # A free variable only union restrictions write, which the argument met by another alternative, is not looked up.
 mutate_compiler_source "a union restriction's free variable the argument did not bind is looked up" \
@@ -8425,21 +8425,16 @@ mutate_compiler_source "restrictions are read before a name the call leaves out 
         k += 1' \
   '        k += 1' \
   -- check_port_fn typing_port defs_alike
-mutate_compiler_source "what a def takes is read by the imports of the def's own file alone" \
-  "$REPO/src/compiler/types/lookup.iyi" \
-  'program.matching ? program.headerless_import_past_wall(path.names[0]) : program.headerless_declared_first?(path.names[0], path)' \
-  'program.headerless_declared_first?(path.names[0], path)' \
-  -- check_port_fn typing_port restriction_imports
-mutate_compiler_source "what a parameter with a default takes is read by the imports of the def's own file alone" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    @program.matching = true' \
-  '    @program.matching = false' \
-  -- check_port_fn typing_port restriction_imports
 mutate_compiler_source "a cleanup narrows the variable from what it was where the cleanup stands" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '            elsif off = binding.narrowing_cleanup_off(whole)' \
   '            elsif !decided && (off = binding.narrowing_cleanup_off(whole))' \
   -- check_port_fn typing_port closure_carried
+mutate_compiler_source "what a def takes is read by the imports of the def's own file alone" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '      curr = program.headerless_import?(path.names[0]) if curr.nil?' \
+  '      nil' \
+  -- check_port_fn typing_port restriction_imports
 mutate_compiler_source "a cleanup closed before the variable is written again is refused" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '            if !decided || binding.bound_odd_read?(whole)' \

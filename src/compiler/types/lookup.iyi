@@ -209,9 +209,7 @@ pub class TypeLookup
       curr = program.lookup_global_first(path.names[0], path)
     else
       curr = find_first(root, path.names[0], path.location)
-      if curr.nil?
-        curr = program.matching ? program.headerless_import_past_wall(path.names[0]) : program.headerless_declared_first?(path.names[0], path)
-      end
+      curr = program.headerless_import?(path.names[0]) if curr.nil?
     end
     i = 1
     while i < path.names.size
@@ -267,7 +265,7 @@ pub class TypeLookup
       scope = scope.namespace
     end
     return nil if walled.nil?
-    program.headerless_import_past_wall(name) || walled
+    program.headerless_import?(name) || walled
   end
 
   # One item of *scope*: its own types, then (for the first item) its own name,

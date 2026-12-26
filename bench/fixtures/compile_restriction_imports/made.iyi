@@ -7,3 +7,21 @@ pub class Box(T)
   def initialize(@held : T)
   end
 end
+
+pub class Maker(T)
+  getter badges : Int32
+
+  def initialize(@held : T, &make : -> Badge)
+    @badges = [make.call].size
+  end
+
+  def more : Array(Badge)
+    list = [] of Badge
+    list << Badge.new
+    list
+  end
+
+  def has(x) : Bool
+    x.is_a?(Badge) || x.is_a?(Array(Badge))
+  end
+end

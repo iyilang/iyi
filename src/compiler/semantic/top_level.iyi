@@ -5641,10 +5641,6 @@ pub class SemanticProgram < NonGenericModuleType
   getter headerless_imports : Hash(String, Type) = Hash(String, Type).new
   # The defs those files import by name.
   getter headerless_import_defs : Hash(String, Array(Def)) = Hash(String, Array(Def)).new
-  # A call's arguments are being matched with a def's restrictions (CallMatch.attempt), where a name the program's file
-  # imported is found from any file: only what is read once a def is chosen meets the import wall (hosted Path restrictions
-  # are looked up without `iyi_check_import_reach`).
-  property matching : Bool = false
   # While a lookup for the not-reopening check stands in the program, the table imported_type? reads in place of the
   # current file's (nil otherwise).
   property reopen_imports : Hash(String, Type)? = nil
@@ -7668,28 +7664,12 @@ pub class SemanticProgram < NonGenericModuleType
     imported_type_in(headerless_imports, name) || moved_package_item(name, written)
   end
 
-  # A name the files without a `module` header import, read from a scope of a file with one that does not import it:
-  # hosted's walk ends at the program, whose imports those are, and the wall (R-1) lets a path through to a type its own
-  # file declares. `ConnectionLost.new(c)` of `class ConnectionLost < Lost(Connection)` reads the `cause : DBError? = nil`
-  # of `Lost` in ConnectionLost's scope, and `DBError` is the program's name when the program's own file imports it.
-  def headerless_declared_first?(name : String, path : Path) : Type?
-    found = imported_type_in(headerless_imports, name)
-    return nil if found.nil?
-    written = path.location
-    return nil if written.nil?
-    if declared = found.locations
-      declared.each do |location|
-        return found if location.filename == written.filename
-      end
-    end
-    nil
-  end
-
-  # The walk past a walled type ends at the program, whose imports are the ones the files without a `module` header wrote
-  # (hosted: the program's `using_modules?`, read after the scopes between): `Base?` of an initialize in `lib/errors` read from
-  # `class Child < Lost(Conn)` of `lib/core`, which declares its own `Base` the writer's file does not reach, is the `Base` the
-  # program's file imported.
-  def headerless_import_past_wall(name : String) : Type?
+  # A lookup that found nothing, or a walled type, on its way out of a file with a `module` header ends at the program, whose
+  # imports are the names the files without one wrote (hosted: the program's `using_modules?`, read after the scopes between).
+  # `ConnectionLost.new(c)` of `class ConnectionLost < Lost(Connection)` reads the `cause : DBError? = nil` of `Lost` in
+  # ConnectionLost's scope, where `DBError` is the program's name; `f(q : Q)` of a module that does not import Q takes the
+  # program's Q. What is then read of a type its file does not reach meets the import wall (import_wall_error?).
+  def headerless_import?(name : String) : Type?
     imported_type_in(headerless_imports, name)
   end
 
@@ -7981,7 +7961,9 @@ pub class SemanticProgram < NonGenericModuleType
       own = false
       scope = scope.namespace
     end
-    t = moved_package_item(first_name, path) if t.nil?
+    # The walk ends at the program, whose imports are the names the files without a `module` header import: the import wall
+    # answers for one the path's own file does not reach.
+    t = headerless_import?(first_name) || moved_package_item(first_name, path) if t.nil?
     if t.nil?
       return nil
     end
